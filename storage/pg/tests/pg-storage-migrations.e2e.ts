@@ -163,6 +163,7 @@ const SHIPPED_MIGRATIONS = [
   "122-ontology-migrate-executions",
   "123-ontology-migration-runs",
   "124-ontology-migration-staged-values",
+  "125-compact-replacement-plans",
 ]
 
 const steps = postgresStorageMigrations.steps
