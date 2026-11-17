@@ -11,6 +11,7 @@ const config: ShellConfig = {
   name: "Acme Orders",
   appUrl: "https://app.acme.test/",
   apiOrigin: "https://api.acme.test",
+  updates: true,
 }
 
 const signIn = "https://api.acme.test/auth/sign-in?returnTo=https%3A%2F%2Fapp.acme.test%2Forders"

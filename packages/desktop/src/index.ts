@@ -115,7 +115,7 @@ async function packageForThisSystem(
   signing: AppleSigning | null
 ): Promise<DesktopBuild> {
   const mac = process.platform === "darwin"
-  const app = await writeDesktopApp(options)
+  const app = await writeDesktopApp(options, { updates: signing !== null })
   const runner = await writeRunner(options, { universal: mac })
   const out = desktopDir(options.projectRoot, "dist")
   await rm(out, { recursive: true, force: true })
@@ -135,6 +135,8 @@ async function packageForThisSystem(
           // macOS asks before a page first listens, as for dictation, and shows this as the reason.
           extendInfo: {
             NSMicrophoneUsageDescription: `${app.name} uses the microphone when you dictate.`,
+            // The updater would otherwise install any version the deployment serves but this one.
+            ElectronSquirrelPreventDowngrades: true,
           },
         }
       : {}),

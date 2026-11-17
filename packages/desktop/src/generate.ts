@@ -49,7 +49,10 @@ export function desktopDir(
  * Writes the Electron app that opens `appUrl` into the project's `.sixb/desktop/app`. The directory
  * is build-owned, like the rest of `.sixb`: it is cleared on every call.
  */
-export async function writeDesktopApp(options: DesktopAppOptions): Promise<GeneratedApp> {
+export async function writeDesktopApp(
+  options: DesktopAppOptions,
+  { updates = false }: { readonly updates?: boolean } = {}
+): Promise<GeneratedApp> {
   const identity = await readAppIdentity(options.appUrl)
   const version = await readProjectVersion(options.projectRoot)
   const dir = desktopDir(options.projectRoot, "app")
@@ -60,6 +63,7 @@ export async function writeDesktopApp(options: DesktopAppOptions): Promise<Gener
     name: identity.name,
     appUrl: new URL(options.appUrl).href,
     apiOrigin: new URL(options.apiOrigin).origin,
+    updates,
   }
   const manifest = {
     name: "sixb-desktop-app",
