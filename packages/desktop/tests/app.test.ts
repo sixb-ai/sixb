@@ -160,6 +160,7 @@ describe("generated desktop app", () => {
       name: "Acme Orders",
       appUrl,
       apiOrigin: "https://api.acme.test",
+      updates: false,
     })
     expect(JSON.parse(await readFile(join(app.dir, "package.json"), "utf-8"))).toMatchObject({
       productName: "Acme Orders",
@@ -234,6 +235,7 @@ describe("generated desktop app", () => {
       name: "Acme",
       appUrl: "https://app.acme.test/",
       apiOrigin: "https://api.acme.test",
+      updates: false,
     }
 
     expect(isApiPage(config, "https://api.acme.test/auth/device?user_code=AB")).toBe(true)
