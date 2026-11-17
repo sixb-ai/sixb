@@ -382,18 +382,28 @@ export class PgOntologyReplacementPlanStorage implements OntologyReplacementPlan
             )
             ELSE identities.expand_at
           END
-        FROM unnest(
-          ${identities.map((identity) => identity.kind)}::text[],
-          ${identities.map((identity) => identity.key)}::text[],
-          ${booleanTexts(identities.map((identity) => identity.classified))}::text[]::boolean[],
-          ${identities.map((identity) => identity.change)}::text[],
-          ${booleanTexts(existence.map((value) => value.plannedExists))}::text[]::boolean[],
-          ${booleanTexts(existence.map((value) => value.flips))}::text[]::boolean[]
-        ) AS planned(entity_kind, identity_key, classified, change, planned_exists, flips)
-        WHERE identities.version_id = ${versionId}
-          AND identities.entity_kind = planned.entity_kind
-          AND identities.identity_key = planned.identity_key
-          AND identities.read_revision IS NOT NULL AND identities.planned_revision IS NULL
+        FROM (
+          -- Each key is sought by its index, whatever the plan tables' statistics say: they are
+          -- taken before any revision was read, and would have every identity scanned per key.
+          SELECT planned.*, target.ctid AS target
+          FROM unnest(
+            ${identities.map((identity) => identity.kind)}::text[],
+            ${identities.map((identity) => identity.key)}::text[],
+            ${booleanTexts(identities.map((identity) => identity.classified))}::text[]::boolean[],
+            ${identities.map((identity) => identity.change)}::text[],
+            ${booleanTexts(existence.map((value) => value.plannedExists))}::text[]::boolean[],
+            ${booleanTexts(existence.map((value) => value.flips))}::text[]::boolean[]
+          ) AS planned(entity_kind, identity_key, classified, change, planned_exists, flips)
+          CROSS JOIN LATERAL (
+            SELECT ctid FROM ${sql(IDENTITIES)}
+            WHERE version_id = ${versionId} AND entity_kind = planned.entity_kind
+              AND identity_key = planned.identity_key COLLATE "C"
+              AND read_revision IS NOT NULL AND planned_revision IS NULL
+            -- Keeps the planner from flattening the lookup into a join it would reorder.
+            OFFSET 0
+          ) AS target
+        ) AS planned
+        WHERE identities.ctid = planned.target
       `
       if (planned.count !== identities.length) {
         throw new MaterializationValidationError(
