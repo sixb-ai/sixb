@@ -61,9 +61,25 @@ exposes, which says how to add to it. The window stays on the app and API origin
   signs every binary with the hardened runtime, the runner with the JIT entitlements Bun needs, then
   the disk image is signed, notarized once (which covers the app inside) and stapled.
   `APPLE_CERTIFICATE` goes into a temporary keychain, on the search list until the build ends, so a
-  laptop and a CI runner sign the same way.
+  laptop and a CI runner sign the same way. An interrupted build removes it too (`src/cleanup.ts`).
 - **Packager.** `@electron/packager` fails under Bun whenever it verifies a download, so
   `src/packager.mjs` runs it under Electron's own binary as Node.
+
+### Updates
+
+A packaged macOS app keeps itself current from the deployment that serves it (`src/shell/updates.ts`):
+Electron's `autoUpdater` reads `/__sixb/desktop/darwin/releases.json` at launch and every 4 hours,
+downloads a newer version in the background, and the new version takes over the next time the app
+starts. Nothing shows on screen, and checking stops once a version is downloaded, since another check
+would download it again.
+
+- macOS installs an update only when it's signed by the same Developer ID as the running app, so
+  `shell.json` says whether the build was signed, and one that wasn't doesn't try.
+- The app reads the feed itself first, since Electron downloads whichever version isn't the running
+  one. `ElectronSquirrelPreventDowngrades` refuses an older one at install as well. It takes 1.2.0 to
+  be older than 1.2.0-beta.1, so releases have plain versions.
+- Run from the disk image or Downloads, the app can't replace itself, so it first offers to move to
+  Applications, which relaunches it there. Someone who says no isn't asked again.
 
 ### Signing in
 
