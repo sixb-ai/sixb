@@ -21,7 +21,7 @@ import {
 } from "./codegen"
 import { devReloadResponse } from "./dev-reload"
 import { readAppFrameOrigins } from "./frame-origins"
-import { collectPublicEnv, renderCustomAppRuntimeScript } from "./runtime"
+import { collectPublicEnv, type DesktopPlatform, renderCustomAppRuntimeScript } from "./runtime"
 import { type PageRoute, routePatternKey, scanAppRoutes } from "./scanner"
 import { sectionCatalog } from "./sections/catalog"
 import { IMMUTABLE_ASSET_PATTERN, SERVICE_WORKER_PATH } from "./service-worker"
@@ -357,7 +357,12 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
     const frameOrigins = readAppFrameOrigins(process.env)
     const desktopDir = readDesktopDir(process.env)
     const withRuntime = (html: string) =>
-      injectRuntimeConfig(html, { apiBaseUrl, authEnabled, publicEnv })
+      injectRuntimeConfig(html, {
+        apiBaseUrl,
+        authEnabled,
+        publicEnv,
+        desktopPlatforms: desktopReleasePlatforms(desktopDir),
+      })
     const { htmlPath, manifestPath, sharedHtmlPath, sharedMainPath } = await prepareGeneratedApp()
     await prepareAuthExperience()
     let htmlImportVersion = 0
@@ -556,11 +561,24 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
     }
 
     const runtimeApiBaseUrl = handlerOptions.apiBaseUrl ?? apiBaseUrl
-    const indexHtml = injectRuntimeConfig(await Bun.file(indexPath).text(), {
-      apiBaseUrl: runtimeApiBaseUrl,
-      authEnabled: handlerOptions.authEnabled ?? authEnabled,
-      publicEnv,
-    })
+    const builtIndexHtml = await Bun.file(indexPath).text()
+    const renderIndexHtml = (desktopPlatforms: readonly DesktopPlatform[]) =>
+      injectRuntimeConfig(builtIndexHtml, {
+        apiBaseUrl: runtimeApiBaseUrl,
+        authEnabled: handlerOptions.authEnabled ?? authEnabled,
+        publicEnv,
+        desktopPlatforms,
+      })
+    const indexHtml = renderIndexHtml([])
+    const indexHtmlWithDesktop = renderIndexHtml(["darwin"])
+    // Asked for each page, so a release shows up the moment it's published.
+    const indexResponse = (request: Request) =>
+      htmlResponse(
+        request,
+        desktopReleasePlatforms(desktopDir).length > 0 ? indexHtmlWithDesktop : indexHtml,
+        runtimeApiBaseUrl,
+        frameOrigins
+      )
     const sharedShell = await Bun.file(sharedIndexPath).text()
     const sharedIndexHtml = injectRuntimeConfig(sharedShell, {
       apiBaseUrl: runtimeApiBaseUrl,
@@ -619,7 +637,7 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
         }
 
         if (url.pathname === "/" || url.pathname === "") {
-          return htmlResponse(req, indexHtml, runtimeApiBaseUrl, frameOrigins)
+          return indexResponse(req)
         }
 
         const resolvedPath = resolveStaticPath(outdir, url.pathname)
@@ -630,7 +648,7 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
         const directFile = Bun.file(resolvedPath)
         if (await directFile.exists()) {
           if (resolvedPath === indexPath) {
-            return htmlResponse(req, indexHtml, runtimeApiBaseUrl, frameOrigins)
+            return indexResponse(req)
           }
           return staticFileResponse(req, resolvedPath, staticAssetHeaders(url.pathname))
         }
@@ -642,7 +660,7 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
         const htmlFile = Bun.file(`${resolvedPath}.html`)
         if (await htmlFile.exists()) {
           if (`${resolvedPath}.html` === indexPath) {
-            return htmlResponse(req, indexHtml, runtimeApiBaseUrl, frameOrigins)
+            return indexResponse(req)
           }
           return fileResponse(req, htmlFile)
         }
@@ -652,7 +670,7 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
           return fileResponse(req, nestedIndexFile)
         }
 
-        return htmlResponse(req, indexHtml, runtimeApiBaseUrl, frameOrigins)
+        return indexResponse(req)
       },
     }
   }
@@ -843,6 +861,11 @@ function readDesktopDir(env: NodeJS.ProcessEnv): string | undefined {
   return dir ? resolve(dir) : undefined
 }
 
+/** The systems the folder holds a release for, which the page offers without asking. */
+function desktopReleasePlatforms(desktopDir: string | undefined): readonly DesktopPlatform[] {
+  return desktopDir && existsSync(join(desktopDir, "darwin", "install.dmg")) ? ["darwin"] : []
+}
+
 async function desktopReleaseResponse(
   request: Request,
   pathname: string,
@@ -869,6 +892,9 @@ async function desktopReleaseResponse(
   return staticFileResponse(request, resolvedPath, {
     "cache-control": "no-cache",
     etag,
+    // Without a file name, which Bun would otherwise add and browsers would prefer: the web app's
+    // link names the download after the app.
+    "content-disposition": "attachment",
   })
 }
 
@@ -1059,6 +1085,7 @@ function injectRuntimeConfig(
     readonly apiBaseUrl?: string
     readonly authEnabled: boolean
     readonly publicEnv: Record<string, string>
+    readonly desktopPlatforms?: readonly DesktopPlatform[]
   }
 ): string {
   const existingRuntimeScript = /<script>window\.__SIXB_RUNTIME__ = (.*?);<\/script>/
@@ -1073,6 +1100,7 @@ function injectRuntimeConfig(
         }
       : {}),
     publicEnv: config.publicEnv,
+    ...(config.desktopPlatforms?.length ? { desktop: { platforms: config.desktopPlatforms } } : {}),
   })
   if (existingRuntimeScript.test(html)) {
     return html.replace(existingRuntimeScript, () => script)
