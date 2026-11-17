@@ -118,6 +118,7 @@ export {
   type AppShellProviderProps,
 } from "./shell/app-shell"
 export { Brand, type BrandProps } from "./shell/brand"
+export { type DesktopDownload, useDesktopDownload } from "./shell/desktop-download"
 export {
   type NavEntry,
   type NavGroup,
