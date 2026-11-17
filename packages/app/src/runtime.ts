@@ -6,7 +6,14 @@ export interface CustomAppRuntimeConfig {
   readonly auth: {
     readonly enabled: boolean
   }
+  readonly desktop?: {
+    /** The systems this app serves a desktop release for. */
+    readonly platforms: readonly DesktopPlatform[]
+  }
 }
+
+/** The systems the desktop app is released for. */
+export type DesktopPlatform = "darwin"
 
 export function collectPublicEnv(): Record<string, string> {
   return Object.fromEntries(

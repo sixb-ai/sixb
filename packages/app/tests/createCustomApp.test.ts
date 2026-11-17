@@ -323,6 +323,7 @@ describe("createCustomApp.start", () => {
       const head = await fetch(url("/darwin/install.dmg"), { method: "HEAD" })
       expect(head.status).toBe(200)
       expect(head.headers.get("cache-control")).toBe("no-cache")
+      expect(head.headers.get("content-disposition")).toBe("attachment")
 
       // A download that was cut off picks up where it stopped.
       const rest = await fetch(url("/darwin/install.dmg"), { headers: { range: "bytes=4-" } })
@@ -357,6 +358,27 @@ describe("createCustomApp.start", () => {
       ]) {
         expect((await fetch(url(path))).status, path).toBe(404)
       }
+    } finally {
+      await server.stop()
+    }
+  })
+
+  // Guard check: inject the platforms once at startup, and the release published later is missed.
+  test("writes into each page whether a desktop release is published", async () => {
+    const desktop = join(tempRoot, "desktop")
+    process.env.SIXB_DESKTOP_DIR = desktop
+    const server = await (await createCustomApp({ rootDir: tempRoot })).start({ port: 0 })
+    const platforms = async (path: string) => {
+      const html = await (await fetch(`http://127.0.0.1:${server.port}${path}`)).text()
+      const runtime = html.match(/window\.__SIXB_RUNTIME__ = (.*);<\/script>/)?.[1]
+      return (JSON.parse(runtime ?? "{}") as { desktop?: { platforms: string[] } }).desktop
+    }
+    try {
+      expect(await platforms("/")).toBeUndefined()
+      await mkdir(join(desktop, "darwin"), { recursive: true })
+      await writeFile(join(desktop, "darwin", "install.dmg"), "dmg")
+      expect(await platforms("/")).toEqual({ platforms: ["darwin"] })
+      expect(await platforms("/some/page")).toEqual({ platforms: ["darwin"] })
     } finally {
       await server.stop()
     }
