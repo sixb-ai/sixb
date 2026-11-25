@@ -235,6 +235,7 @@ const shippedMigrationIds = [
   "113-agent-turn-vectors",
   "114-branch-copy-executions",
   "115-skipped-action-effects",
+  "116-ontology-type-shapes",
 ]
 
 afterEach(async () => {
@@ -2610,6 +2611,7 @@ describe("SQLite storage migrations", () => {
         "ontology_source_roots",
         "ontology_source_rows",
         "ontology_sources",
+        "ontology_type_shapes",
       ])
       // A commit references its execution; who asked and what wrote live only there.
       expect(readMemoryTableColumns(db, "ontology_commits")).toContain("execution_id")

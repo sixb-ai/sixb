@@ -347,6 +347,7 @@ export const sqliteStorageMigrations = defineMigrations({
     sqliteSql("113-agent-turn-vectors", agentTurnVectorsSql),
     sqliteSql("114-branch-copy-executions", branchCopyExecutionsSql),
     sqliteSql("115-skipped-action-effects", skippedActionEffectsSql),
+    sqliteSql("116-ontology-type-shapes", ontologyTypeShapesSql),
   ],
 })
 
@@ -809,3 +810,4 @@ import branchCopyExecutionsSql from "./migrations/114-branch-copy-executions.sql
 import skippedActionEffectsSql from "./migrations/115-skipped-action-effects.sql" with {
   type: "text",
 }
+import ontologyTypeShapesSql from "./migrations/116-ontology-type-shapes.sql" with { type: "text" }

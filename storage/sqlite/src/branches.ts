@@ -28,9 +28,9 @@ export interface SqliteBranchHost<TStorage> {
 }
 
 /**
- * The tables a branch keeps as production held them: its data, members, projection state, and the
- * artifacts objects hold with what readers keep in them and what Sixb derived from them. Every
- * table in neither list fails a test, so each new one is a decision.
+ * The tables a branch keeps as production held them: its data, the shapes its objects fit, members,
+ * projection state, and the artifacts objects hold with what readers keep in them and what Sixb
+ * derived from them. Every table in neither list fails a test, so each new one is a decision.
  */
 export const SQLITE_BRANCH_KEPT_TABLES = [
   "objects",
@@ -46,6 +46,7 @@ export const SQLITE_BRANCH_KEPT_TABLES = [
   "ontology_replacement_plans",
   "ontology_replacement_plan_identities",
   "ontology_replacement_plan_work",
+  "ontology_type_shapes",
   "object_vectors",
   "object_unique_values",
   "object_unique_properties",
