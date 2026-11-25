@@ -47,7 +47,8 @@ export class InMemoryStorageBranches implements Branches<InMemoryStorage> {
  * What a branch starts with, from production's snapshot and an empty storage's.
  *
  * It keeps the data: objects, links, edits, telemetry, vectors, unique values, projection state,
- * commits, members (users, their identities, service accounts and group memberships), and the
+ * the shapes the objects fit, commits, members (users, their identities, service accounts and group
+ * memberships), and the
  * artifacts objects hold, with their versions, restore points, what readers keep in them and what
  * Sixb derived from them. Every other store starts empty on purpose: a branch missing data is
  * visible, a branch holding a session or a credential is not. Run history goes with it: each
@@ -110,6 +111,8 @@ export function branchSnapshot(
       linkSlotOverrides: production.ontology.linkSlotOverrides,
       replacementPlans: production.ontology.replacementPlans,
       commitTouches: production.ontology.commitTouches,
+      // The shape each type's objects fit: the branch's code is checked against it, as a deploy is.
+      typeShapes: production.ontology.typeShapes,
       // Pending work.
       outbox: empty.ontology.outbox,
       vectorIndexing: empty.ontology.vectorIndexing,

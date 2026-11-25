@@ -159,6 +159,7 @@ const SHIPPED_MIGRATIONS = [
   "118-skipped-action-effects",
   "119-hosted-branches",
   "120-hosted-branch-namespaces",
+  "121-ontology-type-shapes",
 ]
 
 const steps = postgresStorageMigrations.steps
@@ -1472,6 +1473,7 @@ describe("Postgres storage migrations", () => {
         "ontology_source_roots",
         "ontology_source_rows",
         "ontology_sources",
+        "ontology_type_shapes",
       ])
       // A commit references its execution; who asked and what wrote live only there.
       const commitColumns = await readTableColumns(sql, "ontology_commits")
