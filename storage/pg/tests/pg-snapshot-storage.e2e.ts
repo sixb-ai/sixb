@@ -214,7 +214,7 @@ test("a snapshot loads into a branch namespace only, one load at a time", async 
   const storage = await testStorage()
   try {
     const root = await load(storage, things).catch((error: unknown) => error)
-    expect(String(root)).toContain("loads into a branch namespace only")
+    expect(String(root)).toContain("loads only into a branch's database")
 
     const branch = await storage.createBranchNamespace("one-at-a-time")
     const first = load(branch, things)

@@ -1,5 +1,6 @@
 import { dirname, resolve } from "node:path"
 import { runDevSupervisor } from "../lib/dev-supervisor"
+import { hostedBranchRuntime } from "../lib/hosted-branch"
 import type { DevOptions } from "./dev-runner"
 import { assertDevEnv } from "./env"
 
@@ -31,6 +32,10 @@ export async function runDev(options: DevOptions = {}) {
     }
     process.exit(process.exitCode ?? 0)
   }
-  await assertDevEnv(dirname(resolve(options.entry ?? "sixb.config.ts")))
+  const root = dirname(resolve(options.entry ?? "sixb.config.ts"))
+
+  // A branch production runs takes the `dev` values production could read, or none: its notice
+  // says what it lacks.
+  if (hostedBranchRuntime() === null) await assertDevEnv(root)
   await runDevSupervisor(options)
 }

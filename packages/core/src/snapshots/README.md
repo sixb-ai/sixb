@@ -130,4 +130,9 @@ Otherwise the type travels as created objects, and the manifest and the import r
 | SQLite | `<path>/branches/<name>/storage.sqlite`, or a database in memory |
 | In-memory | an instance of its own |
 
+A hosted branch never uses one in production's database: production gives it a database and a
+role of its own on its instance ([`branches/README.md`](../branches/README.md)), and its runtime
+loads its copy there (`PostgresStorage({ branch })`). Namespaces (`createBranchNamespace`) serve
+tests only: no runtime creates one.
+
 `branchNamespaces(storage)` refuses a provider without namespaces.
