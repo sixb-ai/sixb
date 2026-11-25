@@ -415,9 +415,22 @@ function pinnedVersions(
  * The tokens go first, so no new request of the branch is accepted. A write accepted before may
  * still land after the files went, and a file that cannot be deleted now stays: retention deletes
  * the files of a slice that is gone once they are an hour old.
+ *
+ * With `branch`, a slice production cut for another branch is left as it is: an id a branch's
+ * row holds came from what the branch's own code reported, and may name another branch's slice.
  */
-export async function dropLakeSlice(host: LakeSliceHost, sliceId: string): Promise<void> {
-  await requireSlices(host).delete({ projectId: host.id, id: sliceId })
+export async function dropLakeSlice(
+  host: LakeSliceHost,
+  sliceId: string,
+  options: { readonly branch?: string } = {}
+): Promise<void> {
+  const slices = requireSlices(host)
+  if (options.branch !== undefined) {
+    const slice = await slices.get({ projectId: host.id, id: sliceId })
+    if (slice && slice.branch !== options.branch) return
+  }
+
+  await slices.delete({ projectId: host.id, id: sliceId })
 
   const forks = host.lakeStorage.forks
   if (!forks || host.lakeStorage.fork) return

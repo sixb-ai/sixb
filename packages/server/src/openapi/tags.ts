@@ -31,6 +31,11 @@ export const OPENAPI_TAGS = {
     name: "Webhooks",
     description: "Webhook run history",
   },
+  branches: {
+    name: "Branches",
+    description:
+      "Git branches production runs next to itself, on a copy of what their creator reads",
+  },
   datasets: {
     name: "Datasets",
     description: "Dataset definitions",
