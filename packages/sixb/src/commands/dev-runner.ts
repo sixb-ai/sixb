@@ -267,7 +267,11 @@ async function openHostedBranch(
     projectRoot,
     storage: await hostedBranchStorage(projectRoot, host.branch.name),
     database: hostedBranchDatabase(),
-    hosted: { key: hosted.key, origin: hosted.publicOrigin },
+    hosted: {
+      key: hosted.key,
+      origin: hosted.publicOrigin,
+      productionOrigin: hosted.productionOrigin,
+    },
     onLoading,
   })
 }

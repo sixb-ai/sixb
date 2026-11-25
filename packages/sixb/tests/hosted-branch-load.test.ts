@@ -122,7 +122,11 @@ test("loads the copy production delivered into the branch's storage, and runs on
     projectRoot: root,
     storage: branchStorage,
     database: BRANCH_DATABASE,
-    hosted: { key: "k".repeat(43), origin: "https://feature-invoices.preview.shop.test" },
+    hosted: {
+      key: "k".repeat(43),
+      origin: "https://feature-invoices.preview.shop.test",
+      productionOrigin: null,
+    },
   })
 
   expect(branch.copied).toBe(true)
@@ -153,7 +157,11 @@ test("loads the copy production delivered into the branch's storage, and runs on
     projectRoot: root,
     storage: branchStorage,
     database: BRANCH_DATABASE,
-    hosted: { key: "k".repeat(43), origin: "https://feature-invoices.preview.shop.test" },
+    hosted: {
+      key: "k".repeat(43),
+      origin: "https://feature-invoices.preview.shop.test",
+      productionOrigin: null,
+    },
   })
   expect(again.copied).toBe(false)
 })
@@ -171,7 +179,11 @@ test("refuses to start without a copy production delivered", async () => {
     projectRoot: root,
     storage: new InMemoryStorage(),
     database: BRANCH_DATABASE,
-    hosted: { key: "k".repeat(43), origin: "https://feature-invoices.preview.shop.test" },
+    hosted: {
+      key: "k".repeat(43),
+      origin: "https://feature-invoices.preview.shop.test",
+      productionOrigin: null,
+    },
   }).catch((error: unknown) => error)
 
   expect(String(refused)).toContain("has no copy of production")
@@ -204,7 +216,11 @@ test("keeps no copy when a new one fails to load, and says so at the next start"
       projectRoot: root,
       storage: new InMemoryStorage(),
       database: BRANCH_DATABASE,
-      hosted: { key: "k".repeat(43), origin: "https://feature-invoices.preview.shop.test" },
+      hosted: {
+        key: "k".repeat(43),
+        origin: "https://feature-invoices.preview.shop.test",
+        productionOrigin: null,
+      },
     })
   await start()
 
