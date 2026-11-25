@@ -51,6 +51,12 @@ export interface WriteLakeSliceOptions {
   readonly path: string
   /** The branch the slice is for. */
   readonly branch: string
+  /**
+   * Versions to hold instead of a dataset's latest at the point, one per dataset, such as the one
+   * a projection applied to the objects the branch copied: the branch's projection then continues
+   * from it.
+   */
+  readonly pinned?: readonly DatasetVersionRef[]
 }
 
 export interface IssueLakeSliceTokenInput {
@@ -78,6 +84,7 @@ export interface LakeSliceHost {
 
 /** What production cuts a slice from: its lake and the datasets it declares. */
 export interface LakeSliceCutHost extends LakeSliceHost {
+  readonly lakeStorage: Pick<LakeStorage, "forks" | "getVersion">
   readonly definitions: { readonly datasets: Pick<DefinitionCatalog<DatasetDefinition>, "list"> }
 }
 
@@ -114,9 +121,20 @@ export async function writeLakeSlice(
     datasetIds: datasets.map((dataset) => dataset.id),
   })
 
+  const pinned = pinnedVersions(input.pinned ?? [], datasets)
   const held: LakeSliceVersion[] = []
   for (const dataset of datasets) {
-    const version = versions.get(dataset.id)
+    const pin = pinned.get(dataset.id)
+    const version =
+      pin === undefined
+        ? versions.get(dataset.id)
+        : await host.lakeStorage.getVersion(dataset.id, pin)
+
+    if (pin !== undefined && !version) {
+      throw new Error(
+        `[Sixb] The slice pins version '${pin}' of '${dataset.id}', which no longer exists. Take the version the projection applies now.`
+      )
+    }
     if (!version) continue
 
     held.push({
@@ -233,6 +251,30 @@ export async function releaseLakeSliceFiles(host: LakeSliceHost): Promise<number
 
   const live = await liveLakeSlices(host)
   return forks.releaseFiles({ liveSlices: live.map((slice) => slice.files) })
+}
+
+/** One version per declared dataset: a slice holds a single version of each. */
+function pinnedVersions(
+  pins: readonly DatasetVersionRef[],
+  datasets: readonly { readonly id: string }[]
+): ReadonlyMap<string, string> {
+  const pinned = new Map<string, string>()
+  for (const { datasetId, versionId } of pins) {
+    const earlier = pinned.get(datasetId)
+    if (earlier !== undefined && earlier !== versionId) {
+      throw new Error(
+        `[Sixb] The slice pins '${datasetId}' at both '${earlier}' and '${versionId}'. A slice holds one version of each dataset: pin one.`
+      )
+    }
+    if (!datasets.some((dataset) => dataset.id === datasetId)) {
+      throw new Error(
+        `[Sixb] The slice pins '${datasetId}', which production does not declare. Pin only its datasets.`
+      )
+    }
+    pinned.set(datasetId, versionId)
+  }
+
+  return pinned
 }
 
 /**

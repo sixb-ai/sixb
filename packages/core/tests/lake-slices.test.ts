@@ -172,6 +172,47 @@ describe("lake slices", () => {
     expect(String(issued)).toContain("There is no lake slice 'lakeslice_x'")
   })
 
+  test("hold a pinned version instead of the latest, such as the one a projection applied", async () => {
+    const { lakeStorage, trusted, cut } = await seed()
+    const applied = await lakeStorage.getLatestVersion(orders.id)
+    await trusted.datasets.ingest(orders, { changes: [change.upsert({ id: "ord-2", total: 4 })] })
+    const latest = await lakeStorage.getLatestVersion(orders.id)
+
+    const slice = await cut({
+      branch: "order-reminders",
+      pinned: [{ datasetId: orders.id, versionId: `${applied?.versionId}` }],
+    })
+
+    expect(applied?.versionId).not.toBe(latest?.versionId)
+    expect(slice.versions).toContainEqual({
+      datasetId: orders.id,
+      versionId: `${applied?.versionId}`,
+    })
+  })
+
+  // Red check: in writeLakeSlice, build `pinned` as a plain Map (the last pin wins), or skip a
+  // pinned dataset whose version is gone as an unpinned one without a version.
+  test("refuse two pins of one dataset, or a pinned version that no longer exists", async () => {
+    const { host, lakeStorage, trusted, cut } = await seed()
+    const applied = await lakeStorage.getLatestVersion(orders.id)
+    await trusted.datasets.ingest(orders, { changes: [change.upsert({ id: "ord-2", total: 4 })] })
+    const latest = await lakeStorage.getLatestVersion(orders.id)
+    const pin = (pinned: { datasetId: string; versionId: string }[]) =>
+      cut({ branch: "order-reminders", pinned }).catch((error) => error)
+
+    const twice = await pin([
+      { datasetId: orders.id, versionId: `${applied?.versionId}` },
+      { datasetId: orders.id, versionId: `${latest?.versionId}` },
+    ])
+    const gone = await pin([{ datasetId: orders.id, versionId: "memory:999" }])
+
+    expect(String(twice)).toContain(`pins '${orders.id}' at both`)
+    expect(String(gone)).toContain("which no longer exists")
+    expect(
+      await host.storage.lakeSlices.listLive({ projectId: host.id, liveAfter: new Date(0) })
+    ).toEqual([])
+  })
+
   test("keep the files of slices a branch may still read", async () => {
     setSystemTime(new Date("2026-11-24T10:00:00.000Z"))
     const { host, lakeStorage, cut } = await seed()
@@ -195,7 +236,9 @@ describe("lake slices", () => {
     const withoutForks: LakeSliceCutHost = {
       id: host.id,
       storage: host.storage,
-      lakeStorage: {},
+      lakeStorage: {
+        getVersion: (datasetId, versionId) => host.lakeStorage.getVersion(datasetId, versionId),
+      },
       definitions: host.definitions,
     }
 
