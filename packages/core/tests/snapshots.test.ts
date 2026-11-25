@@ -60,8 +60,8 @@ describe("a snapshot holds all of production, whoever it is taken for", () => {
     ])
   })
 
-  // The version applied is absent here: no projection ran. A branch reading the dataset in place
-  // takes the rest from the version production applied, which the manifest carries when it is.
+  // The version applied is absent here: no projection ran, and the snapshot cut no lake slice, so
+  // the type travels as created objects, which its projection cannot update on the branch.
   test("a type a projection feeds says so", async () => {
     const { host, optionsFor } = await deploy()
     const { records } = await readAll(exportSnapshot(hostSnapshotSource(host), optionsFor()))
@@ -73,6 +73,7 @@ describe("a snapshot holds all of production, whoever it is taken for", () => {
     expect(invoice?.projection).toEqual({
       projectionId: "snapshot_invoices",
       datasetId: "snapshot_books",
+      notReprojectable: "the branch does not read production's datasets in place",
     })
   })
 

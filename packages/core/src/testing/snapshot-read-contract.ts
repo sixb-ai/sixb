@@ -118,7 +118,15 @@ export function runSnapshotReadContractSuite<TStorage extends Storage>(
           const end = records.at(-1)
           expect(end).toEqual({
             kind: "end",
-            counts: { objects: 5, links: 5, points: 3, vectors: 2, users: 2 },
+            counts: {
+              objects: 5,
+              links: 5,
+              points: 3,
+              vectors: 2,
+              users: 2,
+              sourceRoots: 0,
+              edits: 0,
+            },
           })
         } finally {
           await production.closeBroker()
