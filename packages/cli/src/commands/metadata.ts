@@ -55,6 +55,7 @@ Data:
   sixb sync-runs list ...
   sixb pipelines list|get|run ...     Pipelines you may run, each with its latest run
   sixb pipeline-runs list|get ...
+  sixb schedules run <schedule-id>    Run a cron schedule now
 
 Files:
   sixb files upload|download ...
@@ -490,6 +491,12 @@ List options:
 
 Lists, inspects, or triggers pipelines you may run. \`sixb pipeline-runs\` shows the history and
 each run's steps.`,
+  schedules: `Usage:
+  sixb schedules run <schedule-id>
+
+Runs a cron schedule now, as its next occurrence would: the syncs, pipelines and workflows it starts
+run as on any occurrence. It takes the right to run each of them. On a branch, where no cron
+schedule runs on its own clock, this is how one runs.`,
   "pipeline-runs": `Usage:
   sixb pipeline-runs list [options]
   sixb pipeline-runs get <run-id>
