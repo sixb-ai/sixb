@@ -492,6 +492,7 @@ export const postgresStorageMigrations = defineMigrations<PostgresMigrationConte
     pgSql("119-skipped-action-effects", skippedActionEffectsSql),
     pgSql("120-lake-slice-credentials", lakeSliceCredentialsSql),
     pgSql("121-hosted-branches", hostedBranchesSql),
+    pgSql("122-hosted-branch-namespaces", hostedBranchNamespacesSql),
   ],
 })
 
@@ -625,3 +626,6 @@ import lakeSliceCredentialsSql from "./migrations/120-lake-slice-credentials.sql
   type: "text",
 }
 import hostedBranchesSql from "./migrations/121-hosted-branches.sql" with { type: "text" }
+import hostedBranchNamespacesSql from "./migrations/122-hosted-branch-namespaces.sql" with {
+  type: "text",
+}
