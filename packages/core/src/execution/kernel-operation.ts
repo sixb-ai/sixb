@@ -5,6 +5,7 @@ const KERNEL_OPERATION_TYPES: ReadonlySet<string> = new Set<KernelOperation["typ
   "ontology.indexVectors",
   "artifacts.transcribeMedia",
   "agents.indexTurns",
+  "ontology.loadSnapshot",
   "ontology.exportSnapshot",
 ])
 
@@ -22,6 +23,7 @@ export function kernelOperationId(operation: KernelOperation): string {
       return operation.digest
     case "agents.indexTurns":
       return operation.threadId
+    case "ontology.loadSnapshot":
     case "ontology.exportSnapshot":
       return operation.snapshotId
     default:
@@ -39,6 +41,7 @@ export function kernelOperationFromId(type: KernelOperation["type"], id: string)
       return { type, digest: id }
     case "agents.indexTurns":
       return { type, threadId: id }
+    case "ontology.loadSnapshot":
     case "ontology.exportSnapshot":
       return { type, snapshotId: id }
     default:

@@ -33,6 +33,8 @@ export type KernelOperation =
   | { readonly type: "artifacts.transcribeMedia"; readonly digest: string }
   /** Embedding a conversation's turns, so the Agent can search them later, by its thread. */
   | { readonly type: "agents.indexTurns"; readonly threadId: string }
+  /** Loading a snapshot into a branch as one base commit, by the snapshot's id. */
+  | { readonly type: "ontology.loadSnapshot"; readonly snapshotId: string }
   /** Reading all of production for a snapshot, whoever it is taken for, by the snapshot's id. */
   | { readonly type: "ontology.exportSnapshot"; readonly snapshotId: string }
 

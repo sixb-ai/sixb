@@ -487,6 +487,7 @@ export const postgresStorageMigrations = defineMigrations<PostgresMigrationConte
     pgSql("114-artifact-video-export-asks", artifactVideoExportAsksSql),
     pgSql("115-agent-message-artifact-context", agentMessageArtifactContextSql),
     pgSql("116-agent-turn-vectors", agentTurnVectorsSql),
+    pgSql("117-snapshot-load-executions", snapshotLoadExecutionsSql),
   ],
 })
 
@@ -609,3 +610,6 @@ import agentMessageArtifactContextSql from "./migrations/115-agent-message-artif
   type: "text",
 }
 import agentTurnVectorsSql from "./migrations/116-agent-turn-vectors.sql" with { type: "text" }
+import snapshotLoadExecutionsSql from "./migrations/117-snapshot-load-executions.sql" with {
+  type: "text",
+}

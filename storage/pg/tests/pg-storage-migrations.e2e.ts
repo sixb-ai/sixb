@@ -155,6 +155,7 @@ const SHIPPED_MIGRATIONS = [
   "114-artifact-video-export-asks",
   "115-agent-message-artifact-context",
   "116-agent-turn-vectors",
+  "117-snapshot-load-executions",
 ]
 
 const steps = postgresStorageMigrations.steps
