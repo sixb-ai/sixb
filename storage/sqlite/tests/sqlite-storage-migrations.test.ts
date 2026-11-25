@@ -234,6 +234,7 @@ const shippedMigrationIds = [
   "112-agent-message-artifact-context",
   "113-agent-turn-vectors",
   "114-snapshot-load-executions",
+  "115-lake-slices",
 ]
 
 afterEach(async () => {
