@@ -236,6 +236,7 @@ const shippedMigrationIds = [
   "114-snapshot-load-executions",
   "115-lake-slices",
   "116-skipped-action-effects",
+  "117-lake-slice-credentials",
 ]
 
 afterEach(async () => {

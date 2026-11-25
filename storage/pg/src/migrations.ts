@@ -490,6 +490,7 @@ export const postgresStorageMigrations = defineMigrations<PostgresMigrationConte
     pgSql("117-snapshot-load-executions", snapshotLoadExecutionsSql),
     pgSql("118-lake-slices", lakeSlicesSql),
     pgSql("119-skipped-action-effects", skippedActionEffectsSql),
+    pgSql("120-lake-slice-credentials", lakeSliceCredentialsSql),
   ],
 })
 
@@ -617,5 +618,8 @@ import snapshotLoadExecutionsSql from "./migrations/117-snapshot-load-executions
 }
 import lakeSlicesSql from "./migrations/118-lake-slices.sql" with { type: "text" }
 import skippedActionEffectsSql from "./migrations/119-skipped-action-effects.sql" with {
+  type: "text",
+}
+import lakeSliceCredentialsSql from "./migrations/120-lake-slice-credentials.sql" with {
   type: "text",
 }

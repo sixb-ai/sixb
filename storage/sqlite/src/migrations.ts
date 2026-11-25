@@ -348,6 +348,7 @@ export const sqliteStorageMigrations = defineMigrations({
     sqliteSql("114-snapshot-load-executions", snapshotLoadExecutionsSql),
     sqliteSql("115-lake-slices", lakeSlicesSql),
     sqliteSql("116-skipped-action-effects", skippedActionEffectsSql),
+    sqliteSql("117-lake-slice-credentials", lakeSliceCredentialsSql),
   ],
 })
 
@@ -809,5 +810,8 @@ import snapshotLoadExecutionsSql from "./migrations/114-snapshot-load-executions
 }
 import lakeSlicesSql from "./migrations/115-lake-slices.sql" with { type: "text" }
 import skippedActionEffectsSql from "./migrations/116-skipped-action-effects.sql" with {
+  type: "text",
+}
+import lakeSliceCredentialsSql from "./migrations/117-lake-slice-credentials.sql" with {
   type: "text",
 }
