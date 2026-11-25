@@ -19,8 +19,8 @@ export interface PgBranchCopiedTable {
 export type PgBranchReplacement = "copyExecution" | "null"
 
 /**
- * The data: objects, links, edits, telemetry, vectors, unique values, projection state, members,
- * and the artifacts objects hold.
+ * The data: objects, links, edits, telemetry, vectors, unique values, projection state, the shapes
+ * objects fit, members, and the artifacts objects hold.
  */
 export const PG_BRANCH_COPIED_TABLES: readonly PgBranchCopiedTable[] = [
   // Objects with every partition, links, and the edits over both.
@@ -51,6 +51,9 @@ export const PG_BRANCH_COPIED_TABLES: readonly PgBranchCopiedTable[] = [
   { name: "ontology_replacement_plans" },
   { name: "ontology_replacement_plan_identities" },
   { name: "ontology_replacement_plan_work" },
+
+  // The shape each type's objects fit: the branch's code is checked against it, as a deploy is.
+  { name: "ontology_type_shapes" },
 
   // Members: who they are and their groups. Not how they signed in.
   { name: "auth_users" },
