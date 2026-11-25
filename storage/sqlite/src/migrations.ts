@@ -347,6 +347,7 @@ export const sqliteStorageMigrations = defineMigrations({
     sqliteSql("113-agent-turn-vectors", agentTurnVectorsSql),
     sqliteSql("114-snapshot-load-executions", snapshotLoadExecutionsSql),
     sqliteSql("115-lake-slices", lakeSlicesSql),
+    sqliteSql("116-skipped-action-effects", skippedActionEffectsSql),
   ],
 })
 
@@ -807,3 +808,6 @@ import snapshotLoadExecutionsSql from "./migrations/114-snapshot-load-executions
   type: "text",
 }
 import lakeSlicesSql from "./migrations/115-lake-slices.sql" with { type: "text" }
+import skippedActionEffectsSql from "./migrations/116-skipped-action-effects.sql" with {
+  type: "text",
+}

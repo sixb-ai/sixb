@@ -157,6 +157,7 @@ const SHIPPED_MIGRATIONS = [
   "116-agent-turn-vectors",
   "117-snapshot-load-executions",
   "118-lake-slices",
+  "119-skipped-action-effects",
 ]
 
 const steps = postgresStorageMigrations.steps
