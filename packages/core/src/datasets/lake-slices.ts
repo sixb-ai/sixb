@@ -235,6 +235,15 @@ export async function releaseLakeSliceFiles(host: LakeSliceHost): Promise<number
   return forks.releaseFiles({ liveSlices: live.map((slice) => slice.files) })
 }
 
+/**
+ * Deletes a slice and its tokens, such as one whose branch was never made: its versions and files
+ * are released by the next retention pass instead of two weeks later. Deleting a missing slice
+ * does nothing.
+ */
+export async function dropLakeSlice(host: LakeSliceHost, sliceId: string): Promise<void> {
+  await requireSlices(host).delete({ projectId: host.id, id: sliceId })
+}
+
 // A slice's files never change, and every request of a scan asks for them: kept for the last
 // slices asked about.
 const LISTED_SLICES_KEPT = 64
