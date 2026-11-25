@@ -13,6 +13,8 @@ export async function runDevSupervisor(options: DevOptions): Promise<void> {
   // Opened once the app is first served, and kept open across restarts: the app reloads itself.
   let desktopWindow: Promise<{ close(): void } | null> | null = null
   let child: { process: ReturnType<typeof spawn>; exited: Promise<number | null> } | null = null
+  /** Whether a child ran already: a restart reuses the branch's copy, whatever `--refresh` said. */
+  let spawned = false
   let stopping = false
   let restarting = false
   let pending = false
@@ -89,12 +91,13 @@ export async function runDevSupervisor(options: DevOptions): Promise<void> {
             SIXB_DEV_CHILD: "1",
             SIXB_DEV_GENERATION: crypto.randomUUID(),
             // A restart reuses the branch's copy: --refresh takes a new one once, at start.
-            SIXB_DEV_RESTART: started ? "1" : "",
+            SIXB_DEV_RESTART: spawned ? "1" : "",
             SIXB_DEV_READY: "",
           },
           detached: process.platform !== "win32",
           stdio: ["ignore", "inherit", "inherit", "ipc"],
         })
+        spawned = true
         const current = {
           process: proc,
           exited: new Promise<number | null>((resolve, reject) => {
