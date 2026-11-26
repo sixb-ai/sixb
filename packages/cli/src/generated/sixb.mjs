@@ -3900,7 +3900,8 @@ async function signOutSession(options) {
   if (accessToken) {
     const response = await fetch(`${baseUrl}/api/auth/sign-out`, {
       method: "POST",
-      headers: { authorization: `Bearer ${accessToken}` }
+      headers: { authorization: `Bearer ${accessToken}` },
+      ...options.signal ? { signal: options.signal } : {}
     });
     if (!response.ok && response.status !== 401) {
       throw await responseError(response, "sign out");
@@ -4490,7 +4491,8 @@ async function signOutReplaced(replaced) {
         clear: () => {
           tokens = null;
         }
-      }
+      },
+      signal: AbortSignal.timeout(1e4)
     });
   } catch (error) {
     process.stderr.write(`Could not sign out the session this login replaced: ${error instanceof Error ? error.message : String(error)}. Revoke it from your account's sessions in the app.

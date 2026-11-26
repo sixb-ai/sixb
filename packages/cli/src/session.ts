@@ -132,6 +132,8 @@ export async function getSessionAccessToken(options: {
 export async function signOutSession(options: {
   readonly baseUrl: string
   readonly store: SixbSessionStore
+  /** Bounds the sign-out request. */
+  readonly signal?: AbortSignal
 }): Promise<void> {
   let accessToken: string | null = null
   try {
@@ -144,6 +146,7 @@ export async function signOutSession(options: {
     const response = await fetch(`${baseUrl}/api/auth/sign-out`, {
       method: "POST",
       headers: { authorization: `Bearer ${accessToken}` },
+      ...(options.signal ? { signal: options.signal } : {}),
     })
     if (!response.ok && response.status !== 401) {
       throw await responseError(response, "sign out")

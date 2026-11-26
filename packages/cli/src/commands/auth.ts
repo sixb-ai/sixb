@@ -130,6 +130,7 @@ async function signOutReplaced(replaced: SixbProfile): Promise<void> {
           tokens = null
         },
       },
+      signal: AbortSignal.timeout(10_000),
     })
   } catch (error) {
     process.stderr.write(
