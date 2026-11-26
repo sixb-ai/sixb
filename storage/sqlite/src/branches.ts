@@ -51,6 +51,7 @@ export const SQLITE_BRANCH_KEPT_TABLES = [
   "ontology_migration_runs",
   "ontology_migration_run_lanes",
   "ontology_migrations_settled",
+  "ontology_migration_staged_values",
   "object_vectors",
   "object_unique_values",
   "object_unique_properties",

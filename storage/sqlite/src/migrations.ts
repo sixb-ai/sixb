@@ -350,6 +350,7 @@ export const sqliteStorageMigrations = defineStorageMigrations({
     sqliteSql("116-ontology-type-shapes", ontologyTypeShapesSql),
     sqliteSql("117-ontology-migrate-executions", ontologyMigrateExecutionsSql),
     sqliteSql("118-ontology-migration-runs", ontologyMigrationRunsSql),
+    sqliteSql("119-ontology-migration-staged-values", ontologyMigrationStagedValuesSql),
   ],
 })
 
@@ -817,5 +818,8 @@ import ontologyMigrateExecutionsSql from "./migrations/117-ontology-migrate-exec
   type: "text",
 }
 import ontologyMigrationRunsSql from "./migrations/118-ontology-migration-runs.sql" with {
+  type: "text",
+}
+import ontologyMigrationStagedValuesSql from "./migrations/119-ontology-migration-staged-values.sql" with {
   type: "text",
 }
