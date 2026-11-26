@@ -159,9 +159,6 @@ export function runSandboxCliContractSuite(implementation: SandboxCliContractImp
       const commands = [
         ["--help"],
         ["status", "--help"],
-        ["context", "--help"],
-        ["history", "--help"],
-        ["history", "search", "--help"],
         ["project", "--help"],
         ["project", "show", "--help"],
         ["ontology", "--help"],
@@ -176,6 +173,9 @@ export function runSandboxCliContractSuite(implementation: SandboxCliContractImp
         ["files", "--help"],
         ["workflows", "--help"],
         ["workflow-runs", "--help"],
+        ["threads", "--help"],
+        ["threads", "search", "--help"],
+        ["memory", "--help"],
       ] as const
 
       for (const args of commands) {
@@ -251,9 +251,10 @@ export function runSandboxCliContractSuite(implementation: SandboxCliContractImp
         const report = JSON.parse(result.stdout)
         expect(report).toEqual({
           ok: true,
-          profile: "sixb-agent-runtime/v1",
+          connected: true,
+          apiUrl: api.baseUrl.startsWith("unix:") ? "http://localhost" : api.baseUrl,
           cli: { version: implementation.version.split(" ").at(-1) },
-          javascript: {
+          runtime: {
             name: implementation.runtime,
             version: expect.stringMatching(/^\d+\.\d+(?:\.\d+)?/),
           },
@@ -366,12 +367,12 @@ export function runSandboxCliContractSuite(implementation: SandboxCliContractImp
             message: "Unknown workflows start option '--input-file'.",
           },
           {
-            args: ["history", "search", "invoices", "--since", "last week"],
+            args: ["threads", "search", "invoices", "--since", "last week"],
             message:
               "--since must be a date (2026-11-20) or a timestamp with its offset (2026-11-20T15:04Z).",
           },
           {
-            args: ["history", "search", "invoices", "--limit", "26"],
+            args: ["threads", "search", "invoices", "--limit", "26"],
             message: "--limit must be an integer from 1 through 25.",
           },
         ] as const
@@ -1074,17 +1075,21 @@ export function runSandboxCliContractSuite(implementation: SandboxCliContractImp
       try {
         const found = await runCli(
           implementation,
-          ["history", "search", "the reminder", "--since", "2026-11-01"],
+          ["threads", "search", "the reminder", "--since", "2026-11-01"],
           apiEnv(api)
         )
         expect(found.exitCode).toBe(0)
         expect(found.stderr).toBe("")
         expect(found.stdout).toContain("── thread/1 · untitled")
 
-        const read = await runCli(implementation, ["history", "--thread", "thread/1", "1"], {
-          ...apiEnv(api),
-          SIXB_THREAD_ID: "thread_own",
-        })
+        const read = await runCli(
+          implementation,
+          ["threads", "messages", "thread/1", "--seq", "1"],
+          {
+            ...apiEnv(api),
+            SIXB_THREAD_ID: "thread_own",
+          }
+        )
         expect(read.exitCode).toBe(0)
         expect(read.stderr).toBe("")
         expect(read.stdout).toContain("── #1 user\nDraft it.")
@@ -1344,7 +1349,7 @@ export function runSandboxCliProcessSmoke(runtime: SandboxCliProcess): void {
 
         expect(version).toEqual({ exitCode: 0, stdout: `${runtime.version}\n`, stderr: "" })
         expect(status).toMatchObject({ exitCode: 0, stderr: "" })
-        expect(JSON.parse(status.stdout).javascript.name).toBe(runtime.runtime)
+        expect(JSON.parse(status.stdout).runtime.name).toBe(runtime.runtime)
         expect(invalid).toMatchObject({ exitCode: 2, stdout: "" })
         expect(JSON.parse(invalid.stderr).error.code).toBe("invalid_arguments")
         expect(missing).toMatchObject({ exitCode: 3, stdout: "" })

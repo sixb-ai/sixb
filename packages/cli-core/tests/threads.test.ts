@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { createInstanceApiClient } from "../src"
-import { history } from "../src/commands/history"
+import { memory } from "../src/commands/memory"
+import { threads } from "../src/commands/threads"
 import { CliError } from "../src/output"
 
 let server: ReturnType<typeof Bun.serve> | undefined
@@ -46,8 +50,8 @@ const MESSAGES = [
   },
 ]
 
-function startThread(
-  page: { readonly offset: number; readonly limit: number },
+function startThreadApi(
+  page: { readonly offset: number; readonly limit: number } = { offset: 0, limit: 20 },
   stored: readonly unknown[] = MESSAGES
 ) {
   const requests: string[] = []
@@ -57,13 +61,19 @@ function startThread(
     fetch(request) {
       const url = new URL(request.url)
       requests.push(`${url.pathname}${url.search}`)
-      const messages = stored.slice(page.offset, page.offset + page.limit)
-      return Response.json({
-        messages,
-        authors: [{ type: "user", id: "usr_ava", displayName: "Ava" }],
-        hasMore: page.offset + messages.length < 3,
-        total: 3,
-      })
+      if (url.pathname === "/api/agent-threads") {
+        return Response.json({ threads: [{ id: "thread_1", title: "Login fix" }] })
+      }
+      if (url.pathname.endsWith("/messages")) {
+        const messages = stored.slice(page.offset, page.offset + page.limit)
+        return Response.json({
+          messages,
+          authors: [{ type: "user", id: "usr_ava", displayName: "Ava" }],
+          hasMore: page.offset + messages.length < 3,
+          total: 3,
+        })
+      }
+      return Response.json({ ok: true })
     },
   })
 
@@ -73,26 +83,45 @@ function startThread(
   return { api, requests }
 }
 
-async function run(
+async function runThreads(
   args: readonly string[],
   page = { offset: 0, limit: 20 },
   stored: readonly unknown[] = MESSAGES
 ) {
-  const { api, requests } = startThread(page, stored)
+  const { api, requests } = startThreadApi(page, stored)
   const stdout = spyOn(process.stdout, "write").mockImplementation(() => true)
 
   try {
-    await history(api, args)
+    await threads(api, args)
     return { requests, output: stdout.mock.calls.map(([chunk]) => String(chunk)).join("") }
   } finally {
     stdout.mockRestore()
   }
 }
 
-describe("sixb history", () => {
-  test("prints the run's conversation as text, oldest first, a page at a time", async () => {
+describe("sixb threads", () => {
+  test("lists threads, gets thread metadata, runs, and approvals", async () => {
+    const listed = await runThreads(["list", "--limit", "5", "--offset", "10"])
+    expect(listed.requests).toEqual(["/api/agent-threads?limit=5&offset=10"])
+    expect(JSON.parse(listed.output)).toEqual({ threads: [{ id: "thread_1", title: "Login fix" }] })
+
+    expect((await runThreads(["get", "thread_1"])).requests).toEqual([
+      "/api/agent-threads/thread_1",
+    ])
+    expect((await runThreads(["runs", "thread_1"])).requests).toEqual([
+      "/api/agent-threads/thread_1/runs",
+    ])
+    expect((await runThreads(["approvals", "thread_1"])).requests).toEqual([
+      "/api/agent-threads/thread_1/approvals",
+    ])
+  })
+
+  test("prints conversation messages as text, oldest first, using SIXB_THREAD_ID by default", async () => {
     process.env.SIXB_THREAD_ID = "thread/1"
-    const { requests, output } = await run(["--limit", "2"], { offset: 0, limit: 2 })
+    const { requests, output } = await runThreads(["messages", "--limit", "2"], {
+      offset: 0,
+      limit: 2,
+    })
 
     expect(requests).toEqual(["/api/agent-threads/thread%2F1/messages?order=asc&offset=0&limit=2"])
     expect(output).toContain("── #1 user · Ava · 2026-10-31T14:03:00.000Z\nFix the login page.")
@@ -101,23 +130,33 @@ describe("sixb history", () => {
       '── #2 assistant · 2026-10-31T14:04:00.000Z\n[bash] {"command":"ls src"}\n→ {"exitCode":0,"stdout":"login.tsx"}\nThe page is fixed.'
     )
     expect(output).not.toContain("private thoughts")
-    // A long text is cut in a page, and says where it is whole.
-    expect(output).toContain("more characters: sixb history 1]")
-    expect(output.trimEnd().endsWith("Messages 1–2 of 3. Next: sixb history --offset 2")).toBe(true)
+    expect(output).toContain("more characters: sixb threads messages --seq 1]")
+    expect(
+      output.trimEnd().endsWith("Messages 1–2 of 3. Next: sixb threads messages --offset 2")
+    ).toBe(true)
   })
 
-  test("prints one message whole", async () => {
-    process.env.SIXB_THREAD_ID = "thread_1"
-    const { requests, output } = await run(["1"], { offset: 0, limit: 1 })
+  test("prints one message whole with --seq and supports explicit thread id and --json", async () => {
+    delete process.env.SIXB_THREAD_ID
+    const { requests, output } = await runThreads(["messages", "thread_1", "--seq", "1"], {
+      offset: 0,
+      limit: 1,
+    })
 
     expect(requests).toEqual(["/api/agent-threads/thread_1/messages?order=asc&offset=0&limit=1"])
     expect(output).toContain("x".repeat(5_000))
     expect(output).not.toContain("more characters")
+
+    const asJson = await runThreads(["messages", "thread_1", "--seq", "1", "--json"], {
+      offset: 0,
+      limit: 1,
+    })
+    expect(JSON.parse(asJson.output)).toMatchObject({ seq: 1, role: "user" })
   })
 
   // Reproduce: drop renderOutputFile from renderMessage; the call then shows only its cut copy.
   test("says where a call's whole output is when it was saved to a file", async () => {
-    const env = { SIXB_CONTEXT_DIR: "/work/.sixb/agent", SIXB_API_BASE_URL: "https://api.test" }
+    const env = { SIXB_CONTEXT_DIR: "/work/.sixb/agent", SIXB_API_URL: "https://api.test" }
     const before = { ...process.env }
     Object.assign(process.env, { SIXB_THREAD_ID: "thread_1", ...env })
     const saved = {
@@ -142,7 +181,9 @@ describe("sixb history", () => {
     }
 
     try {
-      const { output } = await run(["1"], { offset: 0, limit: 1 }, [saved])
+      const { output } = await runThreads(["messages", "--seq", "1"], { offset: 0, limit: 1 }, [
+        saved,
+      ])
 
       expect(output).toContain(
         "  [whole output, 213,456 bytes: /work/.sixb/agent/tool-outputs/call_1.txt, written back to the sandbox at each run while the conversation shows this call; else: sixb files download url https://api.test/api/agent-threads/thread_1/messages/msg_2/files/content?path=%2Fparts%2F1%2FoutputFile%2FfileRef --output <file>]"
@@ -157,8 +198,8 @@ describe("sixb history", () => {
 
   // Reproduce: build the download link from SIXB_THREAD_ID again, or keep the sandbox path for
   // another conversation; the link then reads the run's own thread, or names a file not there.
-  test("reads another conversation with --thread, and says how to read more of it", async () => {
-    const env = { SIXB_CONTEXT_DIR: "/work/.sixb/agent", SIXB_API_BASE_URL: "https://api.test" }
+  test("reads another conversation by id, and says how to read more of it", async () => {
+    const env = { SIXB_CONTEXT_DIR: "/work/.sixb/agent", SIXB_API_URL: "https://api.test" }
     const before = { ...process.env }
     Object.assign(process.env, { SIXB_THREAD_ID: "thread_own", ...env })
     const saved = {
@@ -182,8 +223,8 @@ describe("sixb history", () => {
     }
 
     try {
-      const { requests, output } = await run(
-        ["--thread", "thread/earlier", "--limit", "2"],
+      const { requests, output } = await runThreads(
+        ["messages", "thread/earlier", "--limit", "2"],
         { offset: 0, limit: 2 },
         [MESSAGES[0], saved]
       )
@@ -191,7 +232,7 @@ describe("sixb history", () => {
       expect(requests).toEqual([
         "/api/agent-threads/thread%2Fearlier/messages?order=asc&offset=0&limit=2",
       ])
-      expect(output).toContain("more characters: sixb history --thread 'thread/earlier' 1]")
+      expect(output).toContain("more characters: sixb threads messages 'thread/earlier' --seq 1]")
       expect(output).toContain(
         "  [whole output, 2,048 bytes: sixb files download url https://api.test/api/agent-threads/thread%2Fearlier/messages/msg_2/files/content?path=%2Fparts%2F0%2FoutputFile%2FfileRef --output <file>]"
       )
@@ -199,41 +240,36 @@ describe("sixb history", () => {
       expect(
         output
           .trimEnd()
-          .endsWith("Messages 1–2 of 3. Next: sixb history --thread 'thread/earlier' --offset 2")
+          .endsWith("Messages 1–2 of 3. Next: sixb threads messages 'thread/earlier' --offset 2")
       ).toBe(true)
     } finally {
-      for (const key of ["SIXB_CONTEXT_DIR", "SIXB_API_BASE_URL"] as const) {
+      for (const key of Object.keys(env) as (keyof typeof env)[]) {
         if (before[key] === undefined) delete process.env[key]
         else process.env[key] = before[key]
       }
     }
   })
 
-  test("reads another conversation without a conversation of its own", async () => {
-    delete process.env.SIXB_THREAD_ID
-    const { requests, output } = await run(["--thread", "thread_2", "1"], { offset: 0, limit: 1 })
-
-    expect(requests).toEqual(["/api/agent-threads/thread_2/messages?order=asc&offset=0&limit=1"])
-    expect(output).toContain("── #1 user · Ava")
-  })
-
   test("says when the conversation has no such message", async () => {
     process.env.SIXB_THREAD_ID = "thread_1"
-    const error = await run(["7"], { offset: 6, limit: 1 }).catch((caught) => caught)
-
+    const error = await runThreads(["messages", "--seq", "7"], { offset: 6, limit: 1 }).catch(
+      (caught) => caught
+    )
     expect(error).toBeInstanceOf(CliError)
-    expect((error as CliError).body).toMatchObject({
-      code: "not_found",
-      message: "The conversation has no message #7.",
+    expect(error).toMatchObject({
+      exitCode: 3,
+      body: { code: "not_found", message: "The conversation has no message #7." },
     })
   })
 
-  test("needs a run that answers a conversation", async () => {
+  test("requires a thread id when SIXB_THREAD_ID is unset", async () => {
     delete process.env.SIXB_THREAD_ID
-    const error = await run([]).catch((caught) => caught)
-
+    const error = await runThreads(["messages"]).catch((caught) => caught)
     expect(error).toBeInstanceOf(CliError)
-    expect((error as CliError).body.message).toContain("SIXB_THREAD_ID is not set")
+    expect(error).toMatchObject({
+      exitCode: 2,
+      body: { code: "invalid_arguments" },
+    })
   })
 })
 
@@ -289,18 +325,18 @@ async function search(args: readonly string[], answer: unknown = FOUND) {
       return Response.json(answer)
     },
   })
-  const api = createInstanceApiClient({ kind: "local", baseUrl: `http://127.0.0.1:${server.port}` })
+  const api = createInstanceApiClient({ baseUrl: `http://127.0.0.1:${server.port}` })
   const stdout = spyOn(process.stdout, "write").mockImplementation(() => true)
 
   try {
-    await history(api, ["search", ...args])
+    await threads(api, ["search", ...args])
     return { bodies, output: stdout.mock.calls.map(([chunk]) => String(chunk)).join("") }
   } finally {
     stdout.mockRestore()
   }
 }
 
-describe("sixb history search", () => {
+describe("sixb threads search", () => {
   test("lists the conversations found, each with its best turns, and how to read on", async () => {
     const { bodies, output } = await search(["reminder", "for", "late invoices", "--limit", "5"])
 
@@ -315,14 +351,14 @@ describe("sixb history search", () => {
         "started 2026-11-20T15:04Z · last message 2026-11-21T09:10Z · shared",
         "  #3 · 2026-11-20T15:04Z · Request: Draft a reminder for invoice 1042. Answer: The reminder is ready.",
         '    Published: "Acme reminder" (artifact:art_1)',
-        "    Read it: sixb history --thread thread_acme --offset 2 --limit 4",
+        "    Read it: sixb threads messages thread_acme --offset 2 --limit 4",
         "",
         "── thread_q3 · untitled",
         "started 2026-11-12T08:00Z",
         "  #1 · 2026-11-12T08:00Z · Request: Summarize Q3.",
-        "    Read it: sixb history --thread thread_q3 --offset 0 --limit 2",
+        "    Read it: sixb threads messages thread_q3 --offset 0 --limit 2",
         "",
-        "A whole conversation: sixb history --thread <id>.",
+        "A whole conversation: sixb threads messages <id>.",
         "Only turns from 2026-10-01T00:00:00.000Z on were searched: add --until 2026-10-01T00:00:00.000Z to search earlier ones.",
         "",
       ].join("\n")
@@ -416,6 +452,52 @@ describe("sixb history search", () => {
       expect((error as CliError).body.message).toBe(
         "Search text must be nonempty and at most 8000 characters."
       )
+    }
+  })
+})
+
+describe("sixb memory", () => {
+  test("reads a memory repo directly with get and pulls into an explicit --dir", async () => {
+    server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch() {
+        return Response.json({
+          revision: 3,
+          files: [{ path: "MEMORY.md", contents: "# Memory\n\n- Keep it simple\n" }],
+        })
+      },
+    })
+    const api = createInstanceApiClient({ baseUrl: `http://127.0.0.1:${server.port}` })
+    const chunks: string[] = []
+    const stdout = spyOn(process.stdout, "write").mockImplementation((chunk) => {
+      chunks.push(String(chunk))
+      return true
+    })
+
+    const dir = await mkdtemp(join(tmpdir(), "sixb-memory-dir-"))
+    try {
+      await memory(api, ["get", "user"])
+      expect(JSON.parse(chunks.join(""))).toEqual({
+        repo: "user",
+        revision: 3,
+        files: [{ path: "MEMORY.md", contents: "# Memory\n\n- Keep it simple\n" }],
+      })
+
+      chunks.length = 0
+      await memory(api, ["pull", "user", "--dir", dir])
+      expect(JSON.parse(chunks.join(""))).toMatchObject({
+        repo: "user",
+        revision: 3,
+        updated: ["MEMORY.md"],
+        conflicts: [],
+      })
+      expect(await readFile(join(dir, "user", "MEMORY.md"), "utf8")).toBe(
+        "# Memory\n\n- Keep it simple\n"
+      )
+    } finally {
+      stdout.mockRestore()
+      await rm(dir, { recursive: true, force: true })
     }
   })
 })

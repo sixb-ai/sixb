@@ -31,7 +31,8 @@ const CLI_COMMANDS = {
   "pipeline-runs": ["list", "get"],
   models: ["list", "get", "text", "image", "speech", "transcribe", "calls"],
   api: ["get", "post"],
-  memory: ["save", "pull"],
+  memory: ["get", "save", "pull"],
+  threads: ["list", "get", "messages", "runs", "approvals", "search"],
 } as const
 
 type CliGroup = keyof typeof CLI_COMMANDS
@@ -149,13 +150,21 @@ export function classifyCommand(command: string): BashIntent {
 }
 
 /**
- * `sixb history …` piped only into `head` or `tail`, as models often run it: the same command, its
- * text output cut short. Its view reads that text line by line, so it shows as the command itself.
+ * `sixb threads messages|search …` (or `sixb history …` in older threads) piped only into `head` or
+ * `tail`, as models often run it: the same command, its text output cut short. Its view reads that
+ * text line by line, so it shows as the command itself.
  */
+const PAGED_TEXT_COMMANDS: ReadonlySet<SixbCommandName> = new Set([
+  "history",
+  "history.search",
+  "threads.messages",
+  "threads.search",
+])
+
 function pagedHistoryCommand(segments: readonly ShellSegment[]): AtomicBashIntent | null {
   const [first, ...pagers] = segments
   const intent = classifyAtomicCommand(first)
-  if (intent.kind !== "sixb" || !intent.command.startsWith("history")) return null
+  if (intent.kind !== "sixb" || !PAGED_TEXT_COMMANDS.has(intent.command)) return null
 
   const onlyPaged = pagers.every(
     (segment) =>
@@ -351,7 +360,7 @@ function classifySkillRead(
 
 // --- Earlier conversations --------------------------------------------------
 
-/** A conversation `sixb history search` found, as the chat lists it. */
+/** A conversation `sixb threads search` found, as the chat lists it. */
 export interface FoundConversation {
   readonly id: string
   readonly title?: string
@@ -625,7 +634,8 @@ function describeSixb(
       }
       return seq ? icon("transcript", m.historyMessage, seq) : icon("transcript", m.history)
     }
-    case "history.search": {
+    case "history.search":
+    case "threads.search": {
       const query = positionals(intent.args).join(" ").trim()
       return withDetail(
         icon("conversations", m.historySearch),
@@ -808,8 +818,24 @@ function describeSixb(
         memorySaveMessage(intent.args)
       )
     }
+    case "memory.get":
     case "memory.pull":
       return icon("memory", m.memoryPull)
+    case "threads.messages": {
+      const seq = optionValue(intent.args, "--seq")
+      // Another of the user's conversations, which a search found, never this one's history.
+      if (positionals(intent.args).length > 0) {
+        return seq
+          ? icon("transcript", m.earlierMessage, seq)
+          : icon("transcript", m.earlierConversation)
+      }
+      return seq ? icon("transcript", m.historyMessage, seq) : icon("transcript", m.history)
+    }
+    case "threads.list":
+    case "threads.get":
+    case "threads.runs":
+    case "threads.approvals":
+      return icon("transcript", m.history)
     default:
       return withDetail(icon("terminal", m.sixbCommand), truncateMiddle(intent.args.join(" "), 64))
   }

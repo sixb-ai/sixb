@@ -308,6 +308,19 @@ describe("describeBash", () => {
       "Read an earlier conversation"
     )
     expect(described("sixb history --offset 20").title).toBe("Read the earlier conversation")
+
+    expect(described("sixb threads search late invoices").title).toBe(
+      "Searched your earlier conversations"
+    )
+    expect(described("sixb threads messages thr_1 --seq 4").title).toBe(
+      "Read message 4 of an earlier conversation"
+    )
+    expect(described("sixb threads messages thr_1 --offset 20").title).toBe(
+      "Read an earlier conversation"
+    )
+    expect(described("sixb threads messages --offset 20").title).toBe(
+      "Read the earlier conversation"
+    )
   })
 
   // Guard proof: return null from pagedHistoryCommand; the piped search becomes a compound step,
@@ -321,6 +334,15 @@ describe("describeBash", () => {
     expect(classifyCommand("sixb history --thread thr_1 | tail -20")).toMatchObject({
       kind: "sixb",
       command: "history",
+    })
+    expect(classifyCommand(`sixb threads search "quote email" 2>&1 | head -50`)).toEqual({
+      kind: "sixb",
+      command: "threads.search",
+      args: ["quote email"],
+    })
+    expect(classifyCommand("sixb threads messages thr_1 | tail -20")).toMatchObject({
+      kind: "sixb",
+      command: "threads.messages",
     })
 
     // Anything else in the pipe changes the text, so the step stays a compound one.
@@ -337,14 +359,14 @@ describe("describeBash", () => {
       "started 2026-11-20T15:04Z · last message 2026-11-21T09:10Z · shared",
       "  #3 · 2026-11-20T15:04Z · Request: Draft a reminder for invoice 1042. Answer: Done.",
       '    Published: "Acme reminder" (artifact:art_1)',
-      "    Read it: sixb history --thread thread_acme --offset 2 --limit 4",
+      "    Read it: sixb threads messages thread_acme --offset 2 --limit 4",
       "",
       "── thread_q3 · untitled",
       "started 2026-11-12T08:00Z",
       "  #1 · 2026-11-12T08:00Z · Summarize Q3.",
-      "    Read it: sixb history --thread thread_q3 --offset 0 --limit 2",
+      "    Read it: sixb threads messages thread_q3 --offset 0 --limit 2",
       "",
-      "A whole conversation: sixb history --thread <id>.",
+      "A whole conversation: sixb threads messages <id>.",
     ].join("\n")
 
     expect(foundConversations(listing)).toEqual([
