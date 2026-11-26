@@ -5,6 +5,7 @@ import { join } from "node:path"
 import {
   can,
   defineGroup,
+  defineMigration,
   defineObjectType,
   defineRole,
   InMemoryBlobStorage,
@@ -16,6 +17,7 @@ import {
   prop,
   resolveAuthorizationContext,
   SixbHost,
+  type SixbHostOptions,
 } from "@sixb/core"
 import { branchRuntimeOf, copyForBranch, HOSTED_BRANCH_COPY } from "@sixb/core/internal/branches"
 import { putOnBranch } from "@sixb/core/internal/runtime"
@@ -30,11 +32,16 @@ const Order = defineObjectType({
   name: "Order",
   properties: [prop("id", "string", { required: true, primary: true })],
 })
+const Ticket = defineObjectType({
+  id: "ticket",
+  name: "Ticket",
+  properties: [prop("id", "string", { required: true, primary: true }), prop("title", "string")],
+})
 const developers = defineGroup("developers")
 const roles = [
   defineRole("developers", {
     grantedTo: [developers],
-    grants: [can.view(Order), can.manage(project.source)],
+    grants: [can.view([Order, Ticket]), can.manage(project.source)],
   }),
 ]
 
@@ -49,10 +56,11 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true })
 })
 
-function options(storage: InMemoryStorage) {
+/** The project's host options, or the branch's own `changes` to them. */
+function options(storage: InMemoryStorage, changes: Partial<SixbHostOptions> = {}) {
   return {
     id: "shop",
-    ontology: [Order],
+    ontology: [Order, Ticket],
     groups: [developers],
     roles,
     auth: { id: "test", kind: "dev" as const },
@@ -61,6 +69,7 @@ function options(storage: InMemoryStorage) {
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
     queues: new InMemoryQueues(),
+    ...changes,
   }
 }
 
@@ -233,4 +242,92 @@ test("keeps no copy when a new one fails to load, and says so at the next start"
   expect(String(await start().catch((error: unknown) => error))).toContain(
     "has no copy of production"
   )
+})
+
+/** Production with Bo and three tickets, and its copy delivered to the branch. */
+async function productionWithTickets() {
+  const productionStorage = new InMemoryStorage()
+  const production = new SixbHost(options(productionStorage))
+  await productionStorage.auth.users.create({
+    projectId: "shop",
+    id: "usr_bo",
+    email: "bo@shop.test",
+  })
+  const trusted = createTestSixb(production)
+  for (const id of ["t-1", "t-2", "t-3"]) {
+    await trusted.objects(Ticket).upsert({ properties: { id, title: `Ticket ${id}` } })
+  }
+  await deliverCopy(production)
+}
+
+/** The branch's runtime on its own code, as `sixb dev` loads it in the sandbox. */
+function branchOn(changes: Partial<SixbHostOptions>) {
+  const storage = new InMemoryStorage()
+  const loaded = new SixbHost(
+    putOnBranch(options(new InMemoryStorage(), changes), {
+      name: "feature/invoices",
+      dataFrom: "production",
+    })
+  )
+  const start = () =>
+    hostedBranchFromProduction({
+      host: loaded,
+      projectRoot: root,
+      storage,
+      database: BRANCH_DATABASE,
+      hosted: {
+        key: "k".repeat(43),
+        origin: "https://feature-invoices.preview.shop.test",
+        productionOrigin: null,
+      },
+    })
+  return { start }
+}
+
+// Guard check: in `loadCopy` (lib/branch-from-production.ts), pass no `migrations` to the import:
+// `title` is left out of the copy, and every heading is empty.
+test("runs the branch's migrations on the copy", async () => {
+  const Retitled = defineObjectType({
+    id: Ticket.id,
+    name: "Ticket",
+    properties: [
+      prop("id", "string", { required: true, primary: true }),
+      prop("heading", "string"),
+    ],
+  })
+  const retitle = defineMigration("ticket-heading", Retitled).renameProperty("title", "heading")
+  await productionWithTickets()
+
+  const branch = await branchOn({ ontology: [Order, Retitled], migrations: [retitle] }).start()
+
+  const tickets = await createTestSixb(branch.host as never)
+    .objects(Retitled)
+    .query()
+    .list()
+  expect(tickets.objects.map((row) => `${row.properties.id}:${row.properties.heading}`)).toEqual([
+    "t-1:Ticket t-1",
+    "t-2:Ticket t-2",
+    "t-3:Ticket t-3",
+  ])
+})
+
+// Guard check: in `loadCopy`, hand the import the spent stream again instead of reading the spool
+// anew: the second load ends before its manifest.
+test("loads the copy again from its spool without a type the branch's code doesn't fit", async () => {
+  const Numbered = defineObjectType({
+    id: Ticket.id,
+    name: "Ticket",
+    properties: [prop("id", "string", { required: true, primary: true }), prop("title", "integer")],
+  })
+  await productionWithTickets()
+
+  const branch = await branchOn({ ontology: [Order, Numbered] }).start()
+
+  const loaded = await loadedCopyOf(root, HOSTED_BRANCH_COPY)
+  expect(loaded?.skipped.map((skip) => skip.objectTypeId)).toEqual([Ticket.id])
+  const tickets = await createTestSixb(branch.host as never)
+    .objects(Numbered)
+    .query()
+    .list()
+  expect(tickets.objects).toEqual([])
 })

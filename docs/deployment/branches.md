@@ -124,8 +124,8 @@ someone in past that session.
 | Nobody opens it for 14 days | Loses its copy; the next open takes a new one |
 | Its git branch is deleted | Is deleted. A merge alone deletes nothing |
 
-Each type is checked against the branch's own definitions as its copy loads: a type the branch
-changed incompatibly is left out, and the branch says which and why.
+A branch is the dry run of its [migrations](../ontology/migrations.md) on production's data: see
+[your migrations on the copy](#your-migrations-on-the-copy).
 
 A branch reaches production's database, production's API, the git host, the npm and yarn
 registries, DuckDB's extensions (`https://extensions.duckdb.org`) when the project's lake is
@@ -144,3 +144,19 @@ sessions, or connects to another database, and says so on the branch. A stopped 
 longer log in. PostgreSQL lets every role connect to the cluster's other databases unless they
 revoke `CONNECT` from `PUBLIC`: revoke it on those too, or limit branch roles (`sixb_branch_…`) in
 `pg_hba.conf` (large objects a branch creates there also keep its role from being dropped).
+
+## Your migrations on the copy
+
+The copy carries the shapes production's objects fit, so the branch's pending
+[migrations](../ontology/migrations.md) run on it as a deploy would:
+
+| The branch's code | Its copy |
+|---|---|
+| Renames `gate` with `renameProperty("gate", "gateCode")` | Holds `gateCode`, edits included |
+| Makes `hours` required, and every job has one | Loads, as a deploy would pass |
+| Retypes `hours`, and some jobs hold values it refuses, with no migration | Leaves the type out, with the lines a deploy prints |
+| Removes a property or link with no migration | Leaves it out of the objects, and says a deploy would refuse it |
+
+Values your production code no longer declares never travel: the copy says which changes of
+them it couldn't check. A migration added after the copy needs a new copy (**Refresh** in the
+Console, or `sixb.branches.refresh`) to run on the keys the copy left out.
