@@ -12956,6 +12956,10 @@ export type GetObjectLineageResponses = {
                         type: "storage.createBranch"
                         copyId: string
                       }
+                    | {
+                        type: "ontology.migrate"
+                        runId: string
+                      }
                 }
               | {
                   type: "script"
@@ -13026,6 +13030,10 @@ export type GetObjectLineageResponses = {
                     | {
                         type: "storage.createBranch"
                         copyId: string
+                      }
+                    | {
+                        type: "ontology.migrate"
+                        runId: string
                       }
                 }
               | {
@@ -29367,6 +29375,10 @@ export type GetObjectLinkLineageResponses = {
                         type: "storage.createBranch"
                         copyId: string
                       }
+                    | {
+                        type: "ontology.migrate"
+                        runId: string
+                      }
                 }
               | {
                   type: "script"
@@ -29437,6 +29449,10 @@ export type GetObjectLinkLineageResponses = {
                     | {
                         type: "storage.createBranch"
                         copyId: string
+                      }
+                    | {
+                        type: "ontology.migrate"
+                        runId: string
                       }
                 }
               | {
@@ -29793,6 +29809,10 @@ export type ListEventsResponses = {
                       type: "storage.createBranch"
                       copyId: string
                     }
+                  | {
+                      type: "ontology.migrate"
+                      runId: string
+                    }
               }
             | {
                 type: "script"
@@ -29976,6 +29996,10 @@ export type ListEventsResponses = {
                   | {
                       type: "storage.createBranch"
                       copyId: string
+                    }
+                  | {
+                      type: "ontology.migrate"
+                      runId: string
                     }
               }
             | {
@@ -30161,6 +30185,10 @@ export type ListEventsResponses = {
                       type: "storage.createBranch"
                       copyId: string
                     }
+                  | {
+                      type: "ontology.migrate"
+                      runId: string
+                    }
               }
             | {
                 type: "script"
@@ -30334,6 +30362,10 @@ export type ListEventsResponses = {
                       type: "storage.createBranch"
                       copyId: string
                     }
+                  | {
+                      type: "ontology.migrate"
+                      runId: string
+                    }
               }
             | {
                 type: "script"
@@ -30455,6 +30487,10 @@ export type ListEventsResponses = {
                   | {
                       type: "storage.createBranch"
                       copyId: string
+                    }
+                  | {
+                      type: "ontology.migrate"
+                      runId: string
                     }
               }
             | {
@@ -30638,6 +30674,10 @@ export type ListEventsResponses = {
                       type: "storage.createBranch"
                       copyId: string
                     }
+                  | {
+                      type: "ontology.migrate"
+                      runId: string
+                    }
               }
             | {
                 type: "script"
@@ -30819,6 +30859,10 @@ export type ListEventsResponses = {
                   | {
                       type: "storage.createBranch"
                       copyId: string
+                    }
+                  | {
+                      type: "ontology.migrate"
+                      runId: string
                     }
               }
             | {
