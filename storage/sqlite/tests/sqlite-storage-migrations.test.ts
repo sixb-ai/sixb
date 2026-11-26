@@ -238,6 +238,7 @@ const shippedMigrationIds = [
   "116-skipped-action-effects",
   "117-lake-slice-credentials",
   "118-ontology-type-shapes",
+  "119-ontology-migrate-executions",
 ]
 
 afterEach(async () => {

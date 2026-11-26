@@ -37,6 +37,8 @@ export type KernelOperation =
   | { readonly type: "ontology.loadSnapshot"; readonly snapshotId: string }
   /** Reading all of production for a snapshot, whoever it is taken for, by the snapshot's id. */
   | { readonly type: "ontology.exportSnapshot"; readonly snapshotId: string }
+  /** Applying the ontology migrations of one run, by the run's id. */
+  | { readonly type: "ontology.migrate"; readonly runId: string }
 
 /** Workload currently executing. This is provenance and never grants authority by itself. */
 export type ExecutionExecutor =

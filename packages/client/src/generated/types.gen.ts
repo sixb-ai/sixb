@@ -12551,6 +12551,18 @@ export type GetObjectLineageResponses = {
                         type: "agents.indexTurns"
                         threadId: string
                       }
+                    | {
+                        type: "ontology.loadSnapshot"
+                        snapshotId: string
+                      }
+                    | {
+                        type: "ontology.exportSnapshot"
+                        snapshotId: string
+                      }
+                    | {
+                        type: "ontology.migrate"
+                        runId: string
+                      }
                 }
               | {
                   type: "script"
@@ -12617,6 +12629,18 @@ export type GetObjectLineageResponses = {
                     | {
                         type: "agents.indexTurns"
                         threadId: string
+                      }
+                    | {
+                        type: "ontology.loadSnapshot"
+                        snapshotId: string
+                      }
+                    | {
+                        type: "ontology.exportSnapshot"
+                        snapshotId: string
+                      }
+                    | {
+                        type: "ontology.migrate"
+                        runId: string
                       }
                 }
               | {
@@ -28978,6 +29002,18 @@ export type GetObjectLinkLineageResponses = {
                         type: "agents.indexTurns"
                         threadId: string
                       }
+                    | {
+                        type: "ontology.loadSnapshot"
+                        snapshotId: string
+                      }
+                    | {
+                        type: "ontology.exportSnapshot"
+                        snapshotId: string
+                      }
+                    | {
+                        type: "ontology.migrate"
+                        runId: string
+                      }
                 }
               | {
                   type: "script"
@@ -29044,6 +29080,18 @@ export type GetObjectLinkLineageResponses = {
                     | {
                         type: "agents.indexTurns"
                         threadId: string
+                      }
+                    | {
+                        type: "ontology.loadSnapshot"
+                        snapshotId: string
+                      }
+                    | {
+                        type: "ontology.exportSnapshot"
+                        snapshotId: string
+                      }
+                    | {
+                        type: "ontology.migrate"
+                        runId: string
                       }
                 }
               | {
@@ -29396,6 +29444,18 @@ export type ListEventsResponses = {
                       type: "agents.indexTurns"
                       threadId: string
                     }
+                  | {
+                      type: "ontology.loadSnapshot"
+                      snapshotId: string
+                    }
+                  | {
+                      type: "ontology.exportSnapshot"
+                      snapshotId: string
+                    }
+                  | {
+                      type: "ontology.migrate"
+                      runId: string
+                    }
               }
             | {
                 type: "script"
@@ -29575,6 +29635,18 @@ export type ListEventsResponses = {
                   | {
                       type: "agents.indexTurns"
                       threadId: string
+                    }
+                  | {
+                      type: "ontology.loadSnapshot"
+                      snapshotId: string
+                    }
+                  | {
+                      type: "ontology.exportSnapshot"
+                      snapshotId: string
+                    }
+                  | {
+                      type: "ontology.migrate"
+                      runId: string
                     }
               }
             | {
@@ -29756,6 +29828,18 @@ export type ListEventsResponses = {
                       type: "agents.indexTurns"
                       threadId: string
                     }
+                  | {
+                      type: "ontology.loadSnapshot"
+                      snapshotId: string
+                    }
+                  | {
+                      type: "ontology.exportSnapshot"
+                      snapshotId: string
+                    }
+                  | {
+                      type: "ontology.migrate"
+                      runId: string
+                    }
               }
             | {
                 type: "script"
@@ -29925,6 +30009,18 @@ export type ListEventsResponses = {
                       type: "agents.indexTurns"
                       threadId: string
                     }
+                  | {
+                      type: "ontology.loadSnapshot"
+                      snapshotId: string
+                    }
+                  | {
+                      type: "ontology.exportSnapshot"
+                      snapshotId: string
+                    }
+                  | {
+                      type: "ontology.migrate"
+                      runId: string
+                    }
               }
             | {
                 type: "script"
@@ -30042,6 +30138,18 @@ export type ListEventsResponses = {
                   | {
                       type: "agents.indexTurns"
                       threadId: string
+                    }
+                  | {
+                      type: "ontology.loadSnapshot"
+                      snapshotId: string
+                    }
+                  | {
+                      type: "ontology.exportSnapshot"
+                      snapshotId: string
+                    }
+                  | {
+                      type: "ontology.migrate"
+                      runId: string
                     }
               }
             | {
@@ -30221,6 +30329,18 @@ export type ListEventsResponses = {
                       type: "agents.indexTurns"
                       threadId: string
                     }
+                  | {
+                      type: "ontology.loadSnapshot"
+                      snapshotId: string
+                    }
+                  | {
+                      type: "ontology.exportSnapshot"
+                      snapshotId: string
+                    }
+                  | {
+                      type: "ontology.migrate"
+                      runId: string
+                    }
               }
             | {
                 type: "script"
@@ -30398,6 +30518,18 @@ export type ListEventsResponses = {
                   | {
                       type: "agents.indexTurns"
                       threadId: string
+                    }
+                  | {
+                      type: "ontology.loadSnapshot"
+                      snapshotId: string
+                    }
+                  | {
+                      type: "ontology.exportSnapshot"
+                      snapshotId: string
+                    }
+                  | {
+                      type: "ontology.migrate"
+                      runId: string
                     }
               }
             | {

@@ -494,6 +494,7 @@ export const postgresStorageMigrations = defineStorageMigrations<PostgresMigrati
     pgSql("121-hosted-branches", hostedBranchesSql),
     pgSql("122-hosted-branch-namespaces", hostedBranchNamespacesSql),
     pgSql("123-ontology-type-shapes", ontologyTypeShapesSql),
+    pgSql("124-ontology-migrate-executions", ontologyMigrateExecutionsSql),
   ],
 })
 
@@ -631,3 +632,6 @@ import hostedBranchNamespacesSql from "./migrations/122-hosted-branch-namespaces
   type: "text",
 }
 import ontologyTypeShapesSql from "./migrations/123-ontology-type-shapes.sql" with { type: "text" }
+import ontologyMigrateExecutionsSql from "./migrations/124-ontology-migrate-executions.sql" with {
+  type: "text",
+}
