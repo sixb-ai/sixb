@@ -203,6 +203,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
   private readonly options: PostgresStorageOptions
   private readonly schemaName: string
   private readonly shutdownTimeoutSeconds: number
+  private readonly poolSize: number
   private readonly transactionScope = new AsyncLocalStorage<boolean>()
   private readonly sortIndexes = new PgSortIndexCatalog()
 
@@ -235,6 +236,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
       1,
       Math.round((options.shutdownTimeoutMillis ?? 5000) / 1000)
     )
+    this.poolSize = options.max ?? 10
 
     const statementTimeoutMillis = resolveTimeoutMillis(
       options.statementTimeoutMillis,
@@ -248,7 +250,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
 
     this.sql = createPgClient({
       ...this.connectionOptions(),
-      max: options.max ?? 10,
+      max: this.poolSize,
       schemaName: this.schemaName,
       ...(options.idleTimeoutMillis !== undefined
         ? { idleTimeoutMillis: options.idleTimeoutMillis }
@@ -301,6 +303,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
               sortIndexes: new PgSortIndexCatalog(),
               runOntologyOperation: (run) => runPgTransaction(sql, run),
               transactionContext: null,
+              poolSize: this.poolSize,
             }).executions,
           open: (session) => PostgresStorage.#openBranch(this.options, session),
         })
@@ -311,6 +314,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
       maxConcurrentAggregates: options.maxConcurrentAggregates,
       runOntologyOperation: (run) => runPgTransaction(this.sql, run),
       transactionContext: null,
+      poolSize: this.poolSize,
     })
     const scope = createStorageOperationScope(
       async (run) => {
@@ -498,6 +502,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
         sortIndexes: this.sortIndexes,
         runOntologyOperation: async (run) => run(client),
         transactionContext,
+        poolSize: 1,
       }),
       ping: async () => {
         await client`SELECT 1`
@@ -514,6 +519,7 @@ function createPostgresStores(
   options: {
     readonly runOntologyOperation: <T>(run: (sql: SQLClient) => Promise<T>) => Promise<T>
     readonly transactionContext: PgOntologyTransactionContext | null
+    readonly poolSize: number
     readonly sortIndexes: PgSortIndexCatalog
     readonly maxConcurrentAggregates?: number
   }
@@ -528,6 +534,7 @@ function createPostgresStores(
       sql,
       runRootOperation: options.runOntologyOperation,
       transactionContext: options.transactionContext,
+      poolSize: options.poolSize,
     }),
     auth,
     executions,
