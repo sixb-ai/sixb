@@ -28,9 +28,10 @@ export interface SqliteBranchHost<TStorage> {
 }
 
 /**
- * The tables a branch keeps as production held them: its data, the shapes its objects fit, members,
- * projection state, and the artifacts objects hold with what readers keep in them and what Sixb
- * derived from them. Every table in neither list fails a test, so each new one is a decision.
+ * The tables a branch keeps as production held them: its data, the shapes its objects fit and the
+ * migrations run on them, members, projection state, and the artifacts objects hold with what
+ * readers keep in them and what Sixb derived from them. Every table in neither list fails a test,
+ * so each new one is a decision.
  */
 export const SQLITE_BRANCH_KEPT_TABLES = [
   "objects",
@@ -47,6 +48,9 @@ export const SQLITE_BRANCH_KEPT_TABLES = [
   "ontology_replacement_plan_identities",
   "ontology_replacement_plan_work",
   "ontology_type_shapes",
+  "ontology_migration_runs",
+  "ontology_migration_run_lanes",
+  "ontology_migrations_settled",
   "object_vectors",
   "object_unique_values",
   "object_unique_properties",
@@ -278,8 +282,9 @@ export class SqliteStorageBranches<TStorage extends { close(): void }>
 
 /**
  * Empties what a branch starts without. Each copied commit names the copy's execution, since the
- * executions that made them are run history; a service account forgets the session it was
- * created in. Foreign keys are off meanwhile: the copy's execution is recorded afterwards, and
+ * executions that made them are run history, and so does a migration run production left open,
+ * which the branch finishes on its copy; a service account forgets the session it was created in.
+ * Foreign keys are off meanwhile: the copy's execution is recorded afterwards, and
  * `assertForeignKeys` checks the whole database then.
  */
 function prepareBranchDatabase(db: Database, executionId: string): void {
@@ -288,6 +293,7 @@ function prepareBranchDatabase(db: Database, executionId: string): void {
     db.transaction(() => {
       for (const table of SQLITE_BRANCH_EMPTIED_TABLES) db.run(`DELETE FROM "${table}"`)
       db.run("UPDATE ontology_commits SET execution_id = ?", [executionId])
+      db.run("UPDATE ontology_migration_runs SET execution_id = ?", [executionId])
       db.run("UPDATE auth_service_accounts SET created_by_session_id = NULL")
     })()
   } finally {

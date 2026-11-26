@@ -20,7 +20,7 @@ export type PgBranchReplacement = "copyExecution" | "null"
 
 /**
  * The data: objects, links, edits, telemetry, vectors, unique values, projection state, the shapes
- * objects fit, members, and the artifacts objects hold.
+ * objects fit and the migrations run on them, members, and the artifacts objects hold.
  */
 export const PG_BRANCH_COPIED_TABLES: readonly PgBranchCopiedTable[] = [
   // Objects with every partition, links, and the edits over both.
@@ -54,6 +54,13 @@ export const PG_BRANCH_COPIED_TABLES: readonly PgBranchCopiedTable[] = [
 
   // The shape each type's objects fit: the branch's code is checked against it, as a deploy is.
   { name: "ontology_type_shapes" },
+
+  // Ontology migrations: those each type settled, and the runs, so the branch runs only those
+  // production hasn't. A run open in production goes too, and the branch finishes it on its copy:
+  // its batches name the copy's execution, as the copied commits do.
+  { name: "ontology_migration_runs", replace: { execution_id: "copyExecution" } },
+  { name: "ontology_migration_run_lanes" },
+  { name: "ontology_migrations_settled" },
 
   // Members: who they are and their groups. Not how they signed in.
   { name: "auth_users" },
