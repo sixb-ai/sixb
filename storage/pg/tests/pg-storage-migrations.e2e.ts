@@ -161,6 +161,7 @@ const SHIPPED_MIGRATIONS = [
   "120-hosted-branch-namespaces",
   "121-ontology-type-shapes",
   "122-ontology-migrate-executions",
+  "123-ontology-migration-runs",
 ]
 
 const steps = postgresStorageMigrations.steps
@@ -1466,6 +1467,9 @@ describe("Postgres storage migrations", () => {
         "ontology_commit_touches",
         "ontology_commits",
         "ontology_link_overrides",
+        "ontology_migration_run_lanes",
+        "ontology_migration_runs",
+        "ontology_migrations_settled",
         "ontology_object_overrides",
         "ontology_outbox",
         "ontology_replacement_plan_identities",
