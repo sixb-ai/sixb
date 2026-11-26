@@ -25457,7 +25457,9 @@
                             "storage",
                             "source",
                             "sandboxes",
+                            "sandbox-provider",
                             "sandbox-shares-host",
+                            "preview-domain",
                             "sandbox-env"
                           ]
                         },

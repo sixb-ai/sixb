@@ -103,7 +103,10 @@ const SETUP_SNIPPETS: Partial<Record<Unavailable["code"], string>> = {
   storage: "storage: new PostgresStorage({ connectionString: process.env.DATABASE_URL }),",
   source: 'source: { repository: "your-org/your-repo" },',
   sandboxes: "sandboxes: new VercelSandboxFactory({ credentials }),",
+  "sandbox-provider": "sandboxes: new VercelSandboxFactory({ credentials }),",
   "sandbox-shares-host": "sandboxes: new VercelSandboxFactory({ credentials }),",
+  "preview-domain":
+    'source: { repository: "your-org/your-repo", previewDomain: "your-preview.dev" },',
 }
 
 const SETUP_GUIDE = "https://docs.sixb.ai/deployment/branches"

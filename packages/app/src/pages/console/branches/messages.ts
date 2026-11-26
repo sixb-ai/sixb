@@ -21,8 +21,12 @@ export const en = {
       "Branches live next to production's database. Use PostgreSQL for production's storage:",
     source: "Branches run your project's code from its git repository. Name it in sixb.config.ts:",
     sandboxes: "Each branch runs on a machine of its own. Add one in sixb.config.ts:",
+    "sandbox-provider":
+      "The machine provider in sixb.config.ts can't run branches: use @sixb/sandboxes-vercel, or @sixb/sandboxes-smolvm for a public repository.",
     "sandbox-shares-host":
       "The local machine setting would run branches on production's own server. Use separate machines instead:",
+    "preview-domain":
+      "These machines can only be reached from production's own server. Give branches a web address of their own in sixb.config.ts:",
     "sandbox-env":
       "The machine setup gives every branch its own environment variables. Remove them: branches use your project's development settings.",
   },
@@ -163,8 +167,12 @@ export const fr: Translation<BranchesMessages> = {
     source:
       "Les branches exécutent le code de votre projet depuis son dépôt git. Indiquez-le dans sixb.config.ts :",
     sandboxes: "Chaque branche tourne sur sa propre machine. Ajoutez-en une dans sixb.config.ts :",
+    "sandbox-provider":
+      "Le fournisseur de machines de sixb.config.ts ne peut pas exécuter de branches : utilisez @sixb/sandboxes-vercel, ou @sixb/sandboxes-smolvm pour un dépôt public.",
     "sandbox-shares-host":
       "Le réglage de machine locale exécuterait les branches sur le serveur de production. Utilisez plutôt des machines séparées :",
+    "preview-domain":
+      "Ces machines ne sont joignables que depuis le serveur de production. Donnez aux branches une adresse web à elles dans sixb.config.ts :",
     "sandbox-env":
       "La configuration des machines donne à chaque branche ses propres variables d’environnement. Retirez-les : les branches utilisent les paramètres de développement de votre projet.",
   },

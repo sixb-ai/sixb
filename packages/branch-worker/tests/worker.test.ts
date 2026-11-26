@@ -1,5 +1,6 @@
 import { describe, expect, jest, test } from "bun:test"
 import { InMemoryStorage, type SixbHostView } from "@sixb/core"
+import { branchesUnavailable } from "@sixb/core/internal/branches"
 import type { BranchRecord } from "@sixb/core/storage"
 import { BRANCH_TICK_MS } from "../src/held-branch"
 import { BRANCH_UNOPENED_MS, BranchWorker } from "../src/worker"
@@ -349,6 +350,8 @@ describe("the branch worker", () => {
     expect(BranchWorker.unmetRequirement(commandsOnly, "development")).toContain(
       "a sandbox provider that runs branches"
     )
+    // The Console says the provider it has can't, rather than ask for one.
+    expect(branchesUnavailable(commandsOnly, "development")?.code).toBe("sandbox-provider")
   })
 
   // smolvm hands source credentials to a forwarder in the guest, which `git clone` never uses: a
@@ -367,6 +370,7 @@ describe("the branch worker", () => {
     expect(BranchWorker.unmetRequirement(forwarding, "development")).toContain(
       "carry the source's credentials themselves"
     )
+    expect(branchesUnavailable(forwarding, "development")?.code).toBe("sandbox-provider")
   })
 
   // A branch's saved sandbox goes with it, by name. Guard check: drop the `destroy` check from
@@ -384,6 +388,7 @@ describe("the branch worker", () => {
     expect(BranchWorker.unmetRequirement(lacking, "development")).toContain(
       "stops and deletes a saved sandbox by name"
     )
+    expect(branchesUnavailable(lacking, "development")?.code).toBe("sandbox-provider")
   })
 
   // Guard check: drop the `sharesHost` check from `unmetRequirement`.
@@ -432,5 +437,6 @@ describe("the branch worker", () => {
     expect(
       BranchWorker.unmetRequirement(hostWith(host, { sandboxes: undefined }), "production")
     ).toContain("sandbox factory")
+    expect(branchesUnavailable(hostWith(host, { sandboxes: undefined }))?.code).toBe("sandboxes")
   })
 })

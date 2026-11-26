@@ -229,6 +229,47 @@ describe("Console › Branches", () => {
     expect(view.queryByRole("button", { name: "New branch" })).toBeNull()
   })
 
+  // smolvm serves branches on production's loopback: Open would lead nowhere. Red check: drop the
+  // `preview-domain` case from `branchesUnavailable` (`core/branches/hosting.ts`), and the worker
+  // test that asks for it fails; drop its line from `setup`, and this one does.
+  test("asks for a preview domain when the machines can't be reached", () => {
+    const { view } = renderPage({
+      branches: [],
+      unavailable: { code: "preview-domain", message: "a preview domain" },
+      now: NOW,
+    })
+
+    expect(
+      view.getByText(
+        "These machines can only be reached from production's own server. Give branches a web address of their own in sixb.config.ts:"
+      )
+    ).toBeDefined()
+    expect(
+      view.getByText(
+        'source: { repository: "your-org/your-repo", previewDomain: "your-preview.dev" },'
+      )
+    ).toBeDefined()
+  })
+
+  // A provider that cannot run branches once read "Add one in sixb.config.ts", as if none were
+  // there. Guard check: answer `sandboxes` for it in `branchesUnavailable`
+  // (`core/branches/hosting.ts`), and the worker's tests fail; drop its line from `setup`, and
+  // this one does.
+  test("says the machine provider configured can't run branches, and which can", () => {
+    const { view } = renderPage({
+      branches: [],
+      unavailable: { code: "sandbox-provider", message: "a sandbox provider that runs branches" },
+      now: NOW,
+    })
+
+    expect(
+      view.getByText(
+        "The machine provider in sixb.config.ts can't run branches: use @sixb/sandboxes-vercel, or @sixb/sandboxes-smolvm for a public repository."
+      )
+    ).toBeDefined()
+    expect(view.getByText("sandboxes: new VercelSandboxFactory({ credentials }),")).toBeDefined()
+  })
+
   // Hiding the page protects no data: the page says why there is nothing, rather than leave.
   test("tells someone without the grant that they don't have access", () => {
     const { view } = renderPage(
