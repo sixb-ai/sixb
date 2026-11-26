@@ -110,11 +110,14 @@ describe("materializer write ownership", () => {
     ).flat()
 
     // A migration run is the other writer, as a kernel operation whose commits no event announces:
-    // it rewrites the keys a type no longer has, so there is no materialization to go through. It
-    // inserts its commits through `insert*RuntimeCommit` in `commits.ts`.
+    // it rewrites the keys a type no longer has and applies the values its steps staged, so there
+    // is no materialization to go through. It inserts its commits through `insert*RuntimeCommit` in
+    // `commits.ts`.
     const kernelWriters = [
       "storage/pg/src/ontology-storage/migrations.ts",
       "storage/sqlite/src/ontology-storage/migrations.ts",
+      "storage/pg/src/ontology-storage/migration-values.ts",
+      "storage/sqlite/src/ontology-storage/migration-values.ts",
     ]
     const runtimeCommits = [
       "storage/pg/src/ontology-storage/commits.ts",
