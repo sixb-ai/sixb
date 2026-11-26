@@ -2,7 +2,8 @@ import type { SixbBranch } from "../branch-mode"
 import { putOnBranch } from "../branch-mode"
 import type { LakeStorage } from "../lake-storage/types"
 import { hostOptionsOf, SixbHost, type SixbHostView } from "../runtime/host"
-import type { BranchError, BranchState } from "../storage/branches"
+import type { BranchData, BranchError, BranchState } from "../storage/branches"
+import { parseCopyTypes } from "../storage/branches/record"
 import type { Storage } from "../storage/types"
 import { branchBlobStorage } from "./blobs"
 import { branchHandoverAuth } from "./handover"
@@ -150,7 +151,13 @@ export interface BranchLoadedCopy {
   readonly takenAt: string
   readonly objects: number
   /** Types left out: those no longer fitting the branch's definitions. */
-  readonly skipped: readonly { readonly objectTypeId: string; readonly reason: string }[]
+  readonly skipped: BranchData["skipped"]
+  /** What a deploy of the branch's code would refuse in what the copy held. */
+  readonly refusedByDeploy: BranchData["refusedByDeploy"]
+  /** What a deploy would check that the copy can't. */
+  readonly unchecked: BranchData["unchecked"]
+  /** The branch's migrations the copy ran, by type. */
+  readonly migrated: BranchData["migrated"]
   readonly lakeSliceId: string | null
 }
 
@@ -214,14 +221,10 @@ export function parseLoadedCopy(value: unknown): BranchLoadedCopy | null {
   const copy = value as Record<string, unknown>
   if (typeof copy.takenAt !== "string" || typeof copy.objects !== "number") return null
 
-  const skipped = Array.isArray(copy.skipped) ? copy.skipped : []
   return {
     takenAt: copy.takenAt,
     objects: copy.objects,
-    skipped: skipped.map((entry) => {
-      const skip = (entry ?? {}) as Record<string, unknown>
-      return { objectTypeId: String(skip.objectTypeId), reason: String(skip.reason) }
-    }),
+    ...parseCopyTypes(copy),
     lakeSliceId: typeof copy.lakeSliceId === "string" ? copy.lakeSliceId : null,
   }
 }

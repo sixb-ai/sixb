@@ -285,6 +285,33 @@ function branchNotice(branch: BranchFromProduction, apiUrl: string): string[] {
     "Off on this branch: connectors, action writebacks and effects, syncs, inbound webhooks, emails, cron schedules and directory checks. Your project's own fetch calls and the agent's web tools still go out.",
     `Run a cron schedule on this branch: sixb schedules run <id> --api-url ${apiUrl}`,
     ...(branch.lake === "in place" ? [] : [`Datasets: ${branch.lake}.`]),
+    ...copyNotice(branch.copy),
+  ]
+}
+
+/** What the copy left out, what it couldn't check, and the migrations it ran. */
+function copyNotice(copy: BranchFromProduction["copy"]): string[] {
+  const named = (ids: readonly string[]) => ids.map((id) => `'${id}'`).join(", ")
+  const indented = (lines: readonly string[]) => lines.map((line) => `  ${line}`)
+
+  return [
+    // What a deploy would refuse says so as the deploy does, a line per change, counted.
+    ...copy.skipped.flatMap(({ objectTypeId, reason, findings }) => [
+      `Not copied: ${objectTypeId}: ${reason}.`,
+      ...indented(findings),
+    ]),
+    ...copy.refusedByDeploy.flatMap(({ objectTypeId, findings }) => [
+      `Left out of ${objectTypeId}: what this branch removed, which a deploy would refuse:`,
+      ...indented(findings),
+    ]),
+    ...copy.unchecked.flatMap(({ objectTypeId, lines }) => [
+      `Not checked on ${objectTypeId}: its values aren't in the copy.`,
+      ...indented(lines),
+    ]),
+    ...copy.migrated.map(
+      ({ objectTypeId, migrationIds }) =>
+        `Migrated on the copy: ${objectTypeId}, by ${named(migrationIds)}.`
+    ),
   ]
 }
 

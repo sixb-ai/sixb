@@ -125,7 +125,8 @@ someone in past that session.
 | Its git branch is deleted | Is deleted. A merge alone deletes nothing |
 
 A branch is the dry run of its [migrations](../ontology/migrations.md) on production's data: see
-[your migrations on the copy](#your-migrations-on-the-copy).
+[your migrations on the copy](#your-migrations-on-the-copy). The Console lists what the copy left
+out, what a deploy would print, and the types the migrations ran on.
 
 A branch reaches production's database, production's API, the git host, the npm and yarn
 registries, DuckDB's extensions (`https://extensions.duckdb.org`) when the project's lake is
@@ -157,8 +158,9 @@ The copy carries the shapes production's objects fit, so the branch's pending
 | Retypes `hours`, and some jobs hold values it refuses, with no migration | Leaves the type out, with the lines a deploy prints |
 | Removes a property or link with no migration | Leaves it out of the objects, and says a deploy would refuse it |
 
-Values your production code no longer declares never travel: the copy says which changes of
-them it couldn't check. A migration added after the copy needs a new copy (**Refresh** in the
-Console, or `sixb.branches.refresh`) to run on the keys the copy left out. A copy of a production
-still on Sixb 0.2.x carries no shapes: a property removed with no migration leaves its whole type
-out, with the lines a deploy prints.
+The Console says what the copy left out, what it couldn't check, and the migrations it ran.
+Values your production code no longer declares never travel: a change to them is listed as not
+checked, and the copy says when a deploy would still refuse them. A migration added after the copy
+needs a new copy (**Refresh** in the Console, or `sixb.branches.refresh`) to run on the keys the
+copy left out. A copy of a production still on Sixb 0.2.x carries no shapes: a property removed
+with no migration leaves its whole type out, with the lines a deploy prints.

@@ -1,3 +1,4 @@
+import { SNAPSHOT_SKIP_KINDS } from "@sixb/core/internal/snapshots"
 import { z } from "zod"
 
 export const BranchNameBodySchema = z.object({
@@ -38,7 +39,26 @@ export const BranchSchema = z.object({
       takenAt: z.string(),
       objects: z.number(),
       /** Types left out: they no longer fit the branch's definitions. */
-      skipped: z.array(z.object({ objectTypeId: z.string(), reason: z.string() })),
+      skipped: z.array(
+        z.object({
+          objectTypeId: z.string(),
+          kind: z.enum(SNAPSHOT_SKIP_KINDS),
+          reason: z.string(),
+          /** The lines a deploy of the branch's code prints for it. */
+          findings: z.array(z.string()),
+        })
+      ),
+      /** What a deploy of the branch's code would refuse in what the copy held, left out of it. */
+      refusedByDeploy: z.array(
+        z.object({ objectTypeId: z.string(), findings: z.array(z.string()) })
+      ),
+      /**
+       * What a deploy would check that the copy can't: changes of keys production's code no longer
+       * declares, whose values never travel, or of a projection's values.
+       */
+      unchecked: z.array(z.object({ objectTypeId: z.string(), lines: z.array(z.string()) })),
+      /** The branch's migrations the copy ran, by type. */
+      migrated: z.array(z.object({ objectTypeId: z.string(), migrationIds: z.array(z.string()) })),
       lakeSliceId: z.string().nullable(),
     })
     .nullable(),

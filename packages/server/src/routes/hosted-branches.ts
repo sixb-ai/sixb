@@ -174,7 +174,16 @@ function serializeBranch(branch: BranchView) {
     data: branch.data && {
       ...branch.data,
       takenAt: branch.data.takenAt.toISOString(),
-      skipped: branch.data.skipped.map((skip) => ({ ...skip })),
+      skipped: branch.data.skipped.map((skip) => ({ ...skip, findings: [...skip.findings] })),
+      refusedByDeploy: branch.data.refusedByDeploy.map((type) => ({
+        ...type,
+        findings: [...type.findings],
+      })),
+      unchecked: branch.data.unchecked.map((type) => ({ ...type, lines: [...type.lines] })),
+      migrated: branch.data.migrated.map((type) => ({
+        ...type,
+        migrationIds: [...type.migrationIds],
+      })),
     },
     refreshRequestedAt: branch.refreshRequestedAt?.toISOString() ?? null,
     openedAt: branch.openedAt.toISOString(),

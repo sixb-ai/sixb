@@ -8479,7 +8479,21 @@ export type DeleteBranchResponses = {
       objects: number
       skipped: Array<{
         objectTypeId: string
+        kind: "removed" | "primary" | "migrating" | "conflict" | "unfit"
         reason: string
+        findings: Array<string>
+      }>
+      refusedByDeploy: Array<{
+        objectTypeId: string
+        findings: Array<string>
+      }>
+      unchecked: Array<{
+        objectTypeId: string
+        lines: Array<string>
+      }>
+      migrated: Array<{
+        objectTypeId: string
+        migrationIds: Array<string>
       }>
       lakeSliceId: string | null
     } | null
@@ -8553,7 +8567,21 @@ export type ListBranchesResponses = {
         objects: number
         skipped: Array<{
           objectTypeId: string
+          kind: "removed" | "primary" | "migrating" | "conflict" | "unfit"
           reason: string
+          findings: Array<string>
+        }>
+        refusedByDeploy: Array<{
+          objectTypeId: string
+          findings: Array<string>
+        }>
+        unchecked: Array<{
+          objectTypeId: string
+          lines: Array<string>
+        }>
+        migrated: Array<{
+          objectTypeId: string
+          migrationIds: Array<string>
         }>
         lakeSliceId: string | null
       } | null
@@ -8641,7 +8669,21 @@ export type OpenBranchResponses = {
       objects: number
       skipped: Array<{
         objectTypeId: string
+        kind: "removed" | "primary" | "migrating" | "conflict" | "unfit"
         reason: string
+        findings: Array<string>
+      }>
+      refusedByDeploy: Array<{
+        objectTypeId: string
+        findings: Array<string>
+      }>
+      unchecked: Array<{
+        objectTypeId: string
+        lines: Array<string>
+      }>
+      migrated: Array<{
+        objectTypeId: string
+        migrationIds: Array<string>
       }>
       lakeSliceId: string | null
     } | null
@@ -8716,7 +8758,21 @@ export type RefreshBranchResponses = {
       objects: number
       skipped: Array<{
         objectTypeId: string
+        kind: "removed" | "primary" | "migrating" | "conflict" | "unfit"
         reason: string
+        findings: Array<string>
+      }>
+      refusedByDeploy: Array<{
+        objectTypeId: string
+        findings: Array<string>
+      }>
+      unchecked: Array<{
+        objectTypeId: string
+        lines: Array<string>
+      }>
+      migrated: Array<{
+        objectTypeId: string
+        migrationIds: Array<string>
       }>
       lakeSliceId: string | null
     } | null
@@ -8791,7 +8847,21 @@ export type StopBranchResponses = {
       objects: number
       skipped: Array<{
         objectTypeId: string
+        kind: "removed" | "primary" | "migrating" | "conflict" | "unfit"
         reason: string
+        findings: Array<string>
+      }>
+      refusedByDeploy: Array<{
+        objectTypeId: string
+        findings: Array<string>
+      }>
+      unchecked: Array<{
+        objectTypeId: string
+        lines: Array<string>
+      }>
+      migrated: Array<{
+        objectTypeId: string
+        migrationIds: Array<string>
       }>
       lakeSliceId: string | null
     } | null

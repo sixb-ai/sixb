@@ -33,7 +33,13 @@ interface BranchRecord {
   }
   /** What the copy held once loaded, and the types it left out: what a hosted branch reports. */
   readonly objects?: number
-  readonly skipped?: readonly { readonly objectTypeId: string; readonly reason: string }[]
+  readonly skipped?: BranchLoadedCopy["skipped"]
+  /** What a deploy of the branch's code would refuse in what the copy held. */
+  readonly refusedByDeploy?: BranchLoadedCopy["refusedByDeploy"]
+  /** What a deploy would check that the copy can't. */
+  readonly unchecked?: BranchLoadedCopy["unchecked"]
+  /** The branch's migrations the copy ran, by type. */
+  readonly migrated?: BranchLoadedCopy["migrated"]
 }
 
 type BranchIndex = Record<string, BranchRecord>
@@ -63,6 +69,8 @@ export interface BranchFromProduction {
   readonly takenAt: string
   /** What production's datasets give the branch, or why they give it nothing. */
   readonly lake: "in place" | string
+  /** What the copy left out, couldn't check, and the migrations it ran. */
+  readonly copy: Pick<BranchLoadedCopy, "skipped" | "refusedByDeploy" | "unchecked" | "migrated">
 }
 
 export interface HostedBranchFromProductionInput {
@@ -155,7 +163,33 @@ export async function hostedBranchFromProduction(
     runtime,
   }) as LoadedSixbHost
 
-  return { host, namespace: name, copied: fetched, takenAt: record.takenAt, lake }
+  return {
+    host,
+    namespace: name,
+    copied: fetched,
+    takenAt: record.takenAt,
+    lake,
+    copy: copyReport(record),
+  }
+}
+
+/** What the copy says of its types; a record an earlier CLI wrote reads with its defaults. */
+function copyReport(record: BranchRecord): BranchFromProduction["copy"] {
+  const { skipped, refusedByDeploy, unchecked, migrated } = parseLoadedCopy({
+    takenAt: record.takenAt,
+    objects: record.objects ?? 0,
+    ...copyTypes(record),
+  })!
+  return { skipped, refusedByDeploy, unchecked, migrated }
+}
+
+function copyTypes(record: BranchRecord) {
+  return {
+    skipped: record.skipped ?? [],
+    refusedByDeploy: record.refusedByDeploy ?? [],
+    unchecked: record.unchecked ?? [],
+    migrated: record.migrated ?? [],
+  }
 }
 
 /** The copy a branch's runtime loaded, as its index records it, or null before it has. */
@@ -171,7 +205,7 @@ export async function loadedCopyOf(
   return parseLoadedCopy({
     takenAt: record.takenAt,
     objects: record.objects ?? 0,
-    skipped: record.skipped ?? [],
+    ...copyTypes(record),
     lakeSliceId: record.lake?.sliceId ?? null,
   })
 }
@@ -269,7 +303,22 @@ async function loadCopy(input: {
       userId: report.takenBy.id,
       apiUrl: pending.apiUrl,
       objects: report.types.reduce((total, type) => total + type.objects, 0),
-      skipped: report.skipped.map(({ objectTypeId, reason }) => ({ objectTypeId, reason })),
+      skipped: report.skipped.map((skip) => ({ ...skip, findings: [...skip.findings] })),
+      refusedByDeploy: report.types.flatMap((type) =>
+        type.refusedByDeploy.length > 0
+          ? [{ objectTypeId: type.objectTypeId, findings: [...type.refusedByDeploy] }]
+          : []
+      ),
+      unchecked: report.types.flatMap((type) =>
+        type.unchecked.length > 0
+          ? [{ objectTypeId: type.objectTypeId, lines: [...type.unchecked] }]
+          : []
+      ),
+      migrated: report.types.flatMap((type) =>
+        type.migrationIds.length > 0
+          ? [{ objectTypeId: type.objectTypeId, migrationIds: [...type.migrationIds] }]
+          : []
+      ),
       ...(rest
         ? {
             credential: rest.lake.credential,

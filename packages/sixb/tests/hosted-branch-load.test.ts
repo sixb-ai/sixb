@@ -286,7 +286,7 @@ function branchOn(changes: Partial<SixbHostOptions>) {
 
 // Guard check: in `loadCopy` (lib/branch-from-production.ts), pass no `migrations` to the import:
 // `title` is left out of the copy, and every heading is empty.
-test("runs the branch's migrations on the copy", async () => {
+test("runs the branch's migrations on the copy, and says which ran", async () => {
   const Retitled = defineObjectType({
     id: Ticket.id,
     name: "Ticket",
@@ -309,6 +309,10 @@ test("runs the branch's migrations on the copy", async () => {
     "t-2:Ticket t-2",
     "t-3:Ticket t-3",
   ])
+
+  const migrated = [{ objectTypeId: Ticket.id, migrationIds: ["ticket-heading"] }]
+  expect(branch.copy).toEqual({ skipped: [], refusedByDeploy: [], unchecked: [], migrated })
+  expect((await loadedCopyOf(root, HOSTED_BRANCH_COPY))?.migrated).toEqual(migrated)
 })
 
 // Guard check: in `loadCopy`, hand the import the spent stream again instead of reading the spool
@@ -323,8 +327,10 @@ test("loads the copy again from its spool without a type the branch's code doesn
 
   const branch = await branchOn({ ontology: [Order, Numbered] }).start()
 
-  const loaded = await loadedCopyOf(root, HOSTED_BRANCH_COPY)
-  expect(loaded?.skipped.map((skip) => skip.objectTypeId)).toEqual([Ticket.id])
+  expect(branch.copy.skipped).toEqual([
+    expect.objectContaining({ objectTypeId: Ticket.id, kind: "unfit" }),
+  ])
+  expect(branch.copy.skipped[0]?.findings[0]).toContain("'title'")
   const tickets = await createTestSixb(branch.host as never)
     .objects(Numbered)
     .query()

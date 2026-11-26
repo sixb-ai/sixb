@@ -53,8 +53,26 @@ export function runBranchStorageContractSuite<TStorage extends BranchStorage>(
             takenAt: new Date("2026-11-24T12:01:00.000Z"),
             objects: 50_000,
             skipped: [
-              { objectTypeId: "Payroll", reason: "the branch no longer defines this type" },
+              {
+                objectTypeId: "Payroll",
+                kind: "unfit",
+                reason: "its objects don't fit",
+                findings: ["✗ Payroll: 'amount' was removed, and 2 objects hold it."],
+              },
             ],
+            refusedByDeploy: [
+              {
+                objectTypeId: "Invoice",
+                findings: ["✗ Invoice: 'old' was removed, and 1 object holds it."],
+              },
+            ],
+            unchecked: [
+              {
+                objectTypeId: "Invoice",
+                lines: ["Invoice: 'legacy' is now required: not checked."],
+              },
+            ],
+            migrated: [{ objectTypeId: "Invoice", migrationIds: ["invoice-total"] }],
             lakeSliceId: "lakeslice_1",
           },
           refreshRequestedAt: new Date("2026-11-24T12:02:00.000Z"),

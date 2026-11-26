@@ -829,6 +829,9 @@ export class HeldBranch {
               takenAt: new Date(status.copy.takenAt),
               objects: status.copy.objects,
               skipped: status.copy.skipped,
+              refusedByDeploy: status.copy.refusedByDeploy,
+              unchecked: status.copy.unchecked,
+              migrated: status.copy.migrated,
               lakeSliceId: status.copy.lakeSliceId,
             },
           }

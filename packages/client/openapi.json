@@ -25373,11 +25373,84 @@
                                     "objectTypeId": {
                                       "type": "string"
                                     },
+                                    "kind": {
+                                      "type": "string",
+                                      "enum": [
+                                        "removed",
+                                        "primary",
+                                        "migrating",
+                                        "conflict",
+                                        "unfit"
+                                      ]
+                                    },
                                     "reason": {
                                       "type": "string"
+                                    },
+                                    "findings": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
                                     }
                                   },
-                                  "required": ["objectTypeId", "reason"],
+                                  "required": ["objectTypeId", "kind", "reason", "findings"],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "refusedByDeploy": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "objectTypeId": {
+                                      "type": "string"
+                                    },
+                                    "findings": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  },
+                                  "required": ["objectTypeId", "findings"],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "unchecked": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "objectTypeId": {
+                                      "type": "string"
+                                    },
+                                    "lines": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  },
+                                  "required": ["objectTypeId", "lines"],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "migrated": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "objectTypeId": {
+                                      "type": "string"
+                                    },
+                                    "migrationIds": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  },
+                                  "required": ["objectTypeId", "migrationIds"],
                                   "additionalProperties": false
                                 }
                               },
@@ -25386,7 +25459,15 @@
                                 "nullable": true
                               }
                             },
-                            "required": ["takenAt", "objects", "skipped", "lakeSliceId"],
+                            "required": [
+                              "takenAt",
+                              "objects",
+                              "skipped",
+                              "refusedByDeploy",
+                              "unchecked",
+                              "migrated",
+                              "lakeSliceId"
+                            ],
                             "additionalProperties": false,
                             "nullable": true
                           },
@@ -25653,11 +25734,78 @@
                               "objectTypeId": {
                                 "type": "string"
                               },
+                              "kind": {
+                                "type": "string",
+                                "enum": ["removed", "primary", "migrating", "conflict", "unfit"]
+                              },
                               "reason": {
                                 "type": "string"
+                              },
+                              "findings": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
                               }
                             },
-                            "required": ["objectTypeId", "reason"],
+                            "required": ["objectTypeId", "kind", "reason", "findings"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "refusedByDeploy": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "objectTypeId": {
+                                "type": "string"
+                              },
+                              "findings": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": ["objectTypeId", "findings"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "unchecked": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "objectTypeId": {
+                                "type": "string"
+                              },
+                              "lines": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": ["objectTypeId", "lines"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "migrated": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "objectTypeId": {
+                                "type": "string"
+                              },
+                              "migrationIds": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": ["objectTypeId", "migrationIds"],
                             "additionalProperties": false
                           }
                         },
@@ -25666,7 +25814,15 @@
                           "nullable": true
                         }
                       },
-                      "required": ["takenAt", "objects", "skipped", "lakeSliceId"],
+                      "required": [
+                        "takenAt",
+                        "objects",
+                        "skipped",
+                        "refusedByDeploy",
+                        "unchecked",
+                        "migrated",
+                        "lakeSliceId"
+                      ],
                       "additionalProperties": false,
                       "nullable": true
                     },
@@ -25867,11 +26023,78 @@
                               "objectTypeId": {
                                 "type": "string"
                               },
+                              "kind": {
+                                "type": "string",
+                                "enum": ["removed", "primary", "migrating", "conflict", "unfit"]
+                              },
                               "reason": {
                                 "type": "string"
+                              },
+                              "findings": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
                               }
                             },
-                            "required": ["objectTypeId", "reason"],
+                            "required": ["objectTypeId", "kind", "reason", "findings"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "refusedByDeploy": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "objectTypeId": {
+                                "type": "string"
+                              },
+                              "findings": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": ["objectTypeId", "findings"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "unchecked": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "objectTypeId": {
+                                "type": "string"
+                              },
+                              "lines": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": ["objectTypeId", "lines"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "migrated": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "objectTypeId": {
+                                "type": "string"
+                              },
+                              "migrationIds": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": ["objectTypeId", "migrationIds"],
                             "additionalProperties": false
                           }
                         },
@@ -25880,7 +26103,15 @@
                           "nullable": true
                         }
                       },
-                      "required": ["takenAt", "objects", "skipped", "lakeSliceId"],
+                      "required": [
+                        "takenAt",
+                        "objects",
+                        "skipped",
+                        "refusedByDeploy",
+                        "unchecked",
+                        "migrated",
+                        "lakeSliceId"
+                      ],
                       "additionalProperties": false,
                       "nullable": true
                     },
@@ -26118,11 +26349,78 @@
                               "objectTypeId": {
                                 "type": "string"
                               },
+                              "kind": {
+                                "type": "string",
+                                "enum": ["removed", "primary", "migrating", "conflict", "unfit"]
+                              },
                               "reason": {
                                 "type": "string"
+                              },
+                              "findings": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
                               }
                             },
-                            "required": ["objectTypeId", "reason"],
+                            "required": ["objectTypeId", "kind", "reason", "findings"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "refusedByDeploy": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "objectTypeId": {
+                                "type": "string"
+                              },
+                              "findings": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": ["objectTypeId", "findings"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "unchecked": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "objectTypeId": {
+                                "type": "string"
+                              },
+                              "lines": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": ["objectTypeId", "lines"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "migrated": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "objectTypeId": {
+                                "type": "string"
+                              },
+                              "migrationIds": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": ["objectTypeId", "migrationIds"],
                             "additionalProperties": false
                           }
                         },
@@ -26131,7 +26429,15 @@
                           "nullable": true
                         }
                       },
-                      "required": ["takenAt", "objects", "skipped", "lakeSliceId"],
+                      "required": [
+                        "takenAt",
+                        "objects",
+                        "skipped",
+                        "refusedByDeploy",
+                        "unchecked",
+                        "migrated",
+                        "lakeSliceId"
+                      ],
                       "additionalProperties": false,
                       "nullable": true
                     },
@@ -26369,11 +26675,78 @@
                               "objectTypeId": {
                                 "type": "string"
                               },
+                              "kind": {
+                                "type": "string",
+                                "enum": ["removed", "primary", "migrating", "conflict", "unfit"]
+                              },
                               "reason": {
                                 "type": "string"
+                              },
+                              "findings": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
                               }
                             },
-                            "required": ["objectTypeId", "reason"],
+                            "required": ["objectTypeId", "kind", "reason", "findings"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "refusedByDeploy": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "objectTypeId": {
+                                "type": "string"
+                              },
+                              "findings": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": ["objectTypeId", "findings"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "unchecked": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "objectTypeId": {
+                                "type": "string"
+                              },
+                              "lines": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": ["objectTypeId", "lines"],
+                            "additionalProperties": false
+                          }
+                        },
+                        "migrated": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "objectTypeId": {
+                                "type": "string"
+                              },
+                              "migrationIds": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": ["objectTypeId", "migrationIds"],
                             "additionalProperties": false
                           }
                         },
@@ -26382,7 +26755,15 @@
                           "nullable": true
                         }
                       },
-                      "required": ["takenAt", "objects", "skipped", "lakeSliceId"],
+                      "required": [
+                        "takenAt",
+                        "objects",
+                        "skipped",
+                        "refusedByDeploy",
+                        "unchecked",
+                        "migrated",
+                        "lakeSliceId"
+                      ],
                       "additionalProperties": false,
                       "nullable": true
                     },
