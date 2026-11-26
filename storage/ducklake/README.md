@@ -791,7 +791,9 @@ lock: production's reads and writes go on while a slice is cut.
   timestamps as text), and DuckLake prunes every file by its row-id range, so this reads no data
   file. The slice keeps no row in its catalog, so it imports into a PostgreSQL catalog table by
   table, without re-encoding anything. The copies take file ids above the point's, which the
-  branch's own files then follow. Inlined deletes are applied by the copies, not copied.
+  branch's own files then follow. Inlined deletes are applied by the copies, not copied. An
+  inlined table with no row live at the version is left out: it may hold a later schema's rows,
+  such as after a column added since a pinned version.
 - **Copies** are written by production's DuckDB, once, beside the data path
   (`<dataPath>-branch-copies/`, never under it, where DuckLake's orphan search would delete them).
   Each one is the file read at its version, with each row's id (`_ducklake_internal_row_id`) and
