@@ -8,7 +8,12 @@ import type {
 } from "../lake-storage/forks"
 import type { DatasetVersionRef, LakeStorage } from "../lake-storage/types"
 import type { DefinitionCatalog } from "../runtime/definitions"
-import type { LakeSliceRecord, LakeSliceStorage, Storage } from "../storage"
+import type {
+  LakeSliceCredentialMinter,
+  LakeSliceRecord,
+  LakeSliceStorage,
+  Storage,
+} from "../storage"
 import type { DatasetDefinition } from "./types"
 
 /**
@@ -17,7 +22,7 @@ import type { DatasetDefinition } from "./types"
  *
  * The slice holds every dataset production declares, at its version as of the point, whatever
  * that person reads: opening a branch takes a grant that trusts them with all of production's
- * data, and whoever cuts a slice or issues its tokens checks it.
+ * data, and whoever cuts or renews a slice checks it (`branches/copy.ts`, `branches/credential.ts`).
  */
 
 /** Path prefix of the production route that serves a slice's files. */
@@ -85,6 +90,8 @@ export interface WriteLakeSliceOptions {
   readonly credentialHash?: string
   /** The groups the credential reads with at most: those the copy read with. */
   readonly credentialGroupIds?: readonly string[]
+  /** What the person signed in with: the credential dies when it is revoked or signed out. */
+  readonly credentialMintedBy?: LakeSliceCredentialMinter
 }
 
 export interface IssueLakeSliceTokenInput {
@@ -130,7 +137,7 @@ export interface LakeSliceHost {
 
 /** What production cuts a slice from: its lake and the datasets it declares. */
 export interface LakeSliceCutHost extends LakeSliceHost {
-  readonly lakeStorage: Pick<LakeStorage, "forks" | "getVersion">
+  readonly lakeStorage: Pick<LakeStorage, "forks" | "fork" | "getVersion">
   readonly definitions: { readonly datasets: Pick<DefinitionCatalog<DatasetDefinition>, "list"> }
 }
 
@@ -206,6 +213,7 @@ export async function writeLakeSlice(
           branch: input.branch,
           ...(input.credentialHash ? { credentialHash: input.credentialHash } : {}),
           ...(input.credentialGroupIds ? { credentialGroupIds: input.credentialGroupIds } : {}),
+          ...(input.credentialMintedBy ? { credentialMintedBy: input.credentialMintedBy } : {}),
           point: input.point,
           versions: refs,
           files: [...files],
@@ -224,7 +232,7 @@ export async function writeLakeSlice(
 
 /**
  * Issues a token that reads the files of a slice. It checks nothing of the slice's person: its
- * caller does.
+ * caller does, as cutting the slice or authorizing the branch's credential (`branches/credential.ts`).
  */
 export async function issueLakeSliceToken(
   host: LakeSliceHost,
