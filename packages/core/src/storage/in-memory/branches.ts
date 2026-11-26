@@ -126,6 +126,7 @@ export function branchSnapshot(
       // copy: its batches name the copy's execution, as the copied commits do.
       migrationRuns,
       settledMigrations: production.ontology.settledMigrations,
+      stagedMigrationValues: production.ontology.stagedMigrationValues,
       // Pending work.
       outbox: empty.ontology.outbox,
       vectorIndexing: empty.ontology.vectorIndexing,
