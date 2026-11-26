@@ -6,6 +6,7 @@ import type { ProviderMaterializationTransactionLifecycle } from "../provider"
 import type { AssertSourceMaterializationExecution } from "../sources"
 import { InMemoryOntologyCommitStorage } from "./commits"
 import { InMemoryOntologyMaterializationStorage } from "./materializations"
+import { InMemoryOntologyMigrationStorage } from "./migrations"
 import { InMemoryOntologyOutboxStorage } from "./outbox"
 import { InMemoryOntologyReplacementPlanStorage } from "./replacement-plans"
 import {
@@ -49,6 +50,7 @@ export class InMemoryOntologyStorage implements OntologyStorage {
   readonly outbox: InMemoryOntologyOutboxStorage
   readonly uniqueValues: InMemoryOntologyUniqueValueStorage
   readonly typeShapes: InMemoryOntologyTypeShapeStorage
+  readonly migrations: InMemoryOntologyMigrationStorage
   private testHooks: InMemoryOntologyStorageTestHooks = {}
   private readonly testingAdapter: InMemoryOntologyStorageTestingAdapter = {
     setTestHooks: (hooks) => this.setTestHooks(hooks),
@@ -90,6 +92,11 @@ export class InMemoryOntologyStorage implements OntologyStorage {
       this.state,
       objects,
       timeseries,
+      options.runRootOperation
+    )
+    this.migrations = new InMemoryOntologyMigrationStorage(
+      this.state,
+      objects,
       options.runRootOperation
     )
     const hooks: InMemoryOntologyStorageTestHooks = {

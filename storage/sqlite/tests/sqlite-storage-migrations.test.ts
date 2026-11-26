@@ -236,6 +236,7 @@ const shippedMigrationIds = [
   "114-branch-copy-executions",
   "115-skipped-action-effects",
   "116-ontology-type-shapes",
+  "117-ontology-migrate-executions",
 ]
 
 afterEach(async () => {

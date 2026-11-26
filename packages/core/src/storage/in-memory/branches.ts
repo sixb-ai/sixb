@@ -47,12 +47,13 @@ export class InMemoryStorageBranches implements Branches<InMemoryStorage> {
  * What a branch starts with, from production's snapshot and an empty storage's.
  *
  * It keeps the data: objects, links, edits, telemetry, vectors, unique values, projection state,
- * the shapes the objects fit, commits, members (users, their identities, service accounts and group
- * memberships), and the
+ * the shapes the objects fit and the migrations run on them, commits, members (users, their
+ * identities, service accounts and group memberships), and the
  * artifacts objects hold, with their versions, restore points, what readers keep in them and what
  * Sixb derived from them. Every other store starts empty on purpose: a branch missing data is
  * visible, a branch holding a session or a credential is not. Run history goes with it: each
- * commit names the one execution `create` records instead of the one that made it. An artifact's
+ * commit names the one execution `create` records instead of the one that made it, and so does a
+ * migration run production left open, which the branch finishes on its copy. An artifact's
  * comments, the conversations it is shared in and the Agent turns that wrote it stay behind, as
  * conversations and runs do; so do its frame grants, which are credentials.
  *
@@ -68,6 +69,13 @@ export function branchSnapshot(
     [...production.ontology.commitsById].map(([id, commit]) => [
       id,
       { ...commit, executionId: copyExecutionId },
+    ])
+  )
+
+  const migrationRuns = new Map(
+    [...production.ontology.migrationRuns].map(([key, run]) => [
+      key,
+      { ...run, executionId: copyExecutionId },
     ])
   )
 
@@ -113,6 +121,11 @@ export function branchSnapshot(
       commitTouches: production.ontology.commitTouches,
       // The shape each type's objects fit: the branch's code is checked against it, as a deploy is.
       typeShapes: production.ontology.typeShapes,
+      // Ontology migrations: those each type settled, and the runs, so the branch runs only those
+      // production hasn't. A run open in production goes too, and the branch finishes it on its
+      // copy: its batches name the copy's execution, as the copied commits do.
+      migrationRuns,
+      settledMigrations: production.ontology.settledMigrations,
       // Pending work.
       outbox: empty.ontology.outbox,
       vectorIndexing: empty.ontology.vectorIndexing,
