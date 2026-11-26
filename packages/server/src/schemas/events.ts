@@ -91,6 +91,7 @@ export const EventExecutorSchema = z.discriminatedUnion("type", [
       z.object({ type: z.literal("artifacts.transcribeMedia"), digest: z.string() }),
       z.object({ type: z.literal("agents.indexTurns"), threadId: z.string() }),
       z.object({ type: z.literal("storage.createBranch"), copyId: z.string() }),
+      z.object({ type: z.literal("ontology.migrate"), runId: z.string() }),
     ]),
   }),
   z.object({ type: z.literal("script"), runId: z.string(), path: z.string() }),

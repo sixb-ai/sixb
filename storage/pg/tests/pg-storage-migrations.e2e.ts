@@ -160,6 +160,7 @@ const SHIPPED_MIGRATIONS = [
   "119-hosted-branches",
   "120-hosted-branch-namespaces",
   "121-ontology-type-shapes",
+  "122-ontology-migrate-executions",
 ]
 
 const steps = postgresStorageMigrations.steps

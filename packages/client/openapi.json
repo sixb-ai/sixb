@@ -38545,6 +38545,20 @@
                                             },
                                             "required": ["type", "copyId"],
                                             "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "type": {
+                                                "type": "string",
+                                                "enum": ["ontology.migrate"]
+                                              },
+                                              "runId": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": ["type", "runId"],
+                                            "additionalProperties": false
                                           }
                                         ]
                                       }
@@ -38756,6 +38770,20 @@
                                               }
                                             },
                                             "required": ["type", "copyId"],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "type": {
+                                                "type": "string",
+                                                "enum": ["ontology.migrate"]
+                                              },
+                                              "runId": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": ["type", "runId"],
                                             "additionalProperties": false
                                           }
                                         ]
@@ -84058,6 +84086,20 @@
                                             },
                                             "required": ["type", "copyId"],
                                             "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "type": {
+                                                "type": "string",
+                                                "enum": ["ontology.migrate"]
+                                              },
+                                              "runId": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": ["type", "runId"],
+                                            "additionalProperties": false
                                           }
                                         ]
                                       }
@@ -84269,6 +84311,20 @@
                                               }
                                             },
                                             "required": ["type", "copyId"],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "type": {
+                                                "type": "string",
+                                                "enum": ["ontology.migrate"]
+                                              },
+                                              "runId": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": ["type", "runId"],
                                             "additionalProperties": false
                                           }
                                         ]
@@ -85327,6 +85383,20 @@
                                                 },
                                                 "required": ["type", "copyId"],
                                                 "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "type": {
+                                                    "type": "string",
+                                                    "enum": ["ontology.migrate"]
+                                                  },
+                                                  "runId": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": ["type", "runId"],
+                                                "additionalProperties": false
                                               }
                                             ]
                                           }
@@ -85879,6 +85949,20 @@
                                                   }
                                                 },
                                                 "required": ["type", "copyId"],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "type": {
+                                                    "type": "string",
+                                                    "enum": ["ontology.migrate"]
+                                                  },
+                                                  "runId": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": ["type", "runId"],
                                                 "additionalProperties": false
                                               }
                                             ]
@@ -86433,6 +86517,20 @@
                                                 },
                                                 "required": ["type", "copyId"],
                                                 "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "type": {
+                                                    "type": "string",
+                                                    "enum": ["ontology.migrate"]
+                                                  },
+                                                  "runId": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": ["type", "runId"],
+                                                "additionalProperties": false
                                               }
                                             ]
                                           }
@@ -86955,6 +87053,20 @@
                                                 },
                                                 "required": ["type", "copyId"],
                                                 "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "type": {
+                                                    "type": "string",
+                                                    "enum": ["ontology.migrate"]
+                                                  },
+                                                  "runId": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": ["type", "runId"],
+                                                "additionalProperties": false
                                               }
                                             ]
                                           }
@@ -87364,6 +87476,20 @@
                                                   }
                                                 },
                                                 "required": ["type", "copyId"],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "type": {
+                                                    "type": "string",
+                                                    "enum": ["ontology.migrate"]
+                                                  },
+                                                  "runId": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": ["type", "runId"],
                                                 "additionalProperties": false
                                               }
                                             ]
@@ -87915,6 +88041,20 @@
                                                 },
                                                 "required": ["type", "copyId"],
                                                 "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "type": {
+                                                    "type": "string",
+                                                    "enum": ["ontology.migrate"]
+                                                  },
+                                                  "runId": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": ["type", "runId"],
+                                                "additionalProperties": false
                                               }
                                             ]
                                           }
@@ -88464,6 +88604,20 @@
                                                   }
                                                 },
                                                 "required": ["type", "copyId"],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "type": {
+                                                    "type": "string",
+                                                    "enum": ["ontology.migrate"]
+                                                  },
+                                                  "runId": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": ["type", "runId"],
                                                 "additionalProperties": false
                                               }
                                             ]
