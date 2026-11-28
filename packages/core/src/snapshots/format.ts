@@ -126,6 +126,12 @@ export interface SnapshotTypeShape {
 export interface SnapshotProjection {
   readonly projectionId: string
   readonly datasetId: string
+  /**
+   * The properties production's projection feeds, from its definition: a type copied as created
+   * objects holds their values as edits, which a deploy would leave to the projection. Absent from
+   * a snapshot taken before it was added.
+   */
+  readonly propertyIds?: readonly string[]
   readonly applied?: {
     readonly datasetVersionId: string
     readonly projectionRevision: string
