@@ -290,7 +290,7 @@ function branchNotice(branch: BranchFromProduction, apiUrl: string): string[] {
 }
 
 /** What the copy left out, what it couldn't check, and the migrations it ran. */
-function copyNotice(copy: BranchFromProduction["copy"]): string[] {
+export function copyNotice(copy: BranchFromProduction["copy"]): string[] {
   const named = (ids: readonly string[]) => ids.map((id) => `'${id}'`).join(", ")
   const indented = (lines: readonly string[]) => lines.map((line) => `  ${line}`)
 
@@ -305,7 +305,7 @@ function copyNotice(copy: BranchFromProduction["copy"]): string[] {
       ...indented(findings),
     ]),
     ...copy.unchecked.flatMap(({ objectTypeId, lines }) => [
-      `Not checked on ${objectTypeId}: its values aren't in the copy.`,
+      `Not checked on ${objectTypeId}: the copy doesn't hold its values as production does.`,
       ...indented(lines),
     ]),
     ...copy.migrated.map(
