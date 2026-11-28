@@ -159,4 +159,6 @@ The copy carries the shapes production's objects fit, so the branch's pending
 
 Values your production code no longer declares never travel: the copy says which changes of
 them it couldn't check. A migration added after the copy needs a new copy (**Refresh** in the
-Console, or `sixb.branches.refresh`) to run on the keys the copy left out.
+Console, or `sixb.branches.refresh`) to run on the keys the copy left out. A copy of a production
+still on Sixb 0.2.x carries no shapes: a property removed with no migration leaves its whole type
+out, with the lines a deploy prints.
