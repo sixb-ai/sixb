@@ -104,7 +104,11 @@ export function validateObjectPatchPropertyIds(
 export function validateEffectiveObject(
   ontology: OntologyDefinitionCatalog,
   ref: OntologyObjectRef,
-  properties: Readonly<Record<string, JsonValue>>
+  properties: Readonly<Record<string, JsonValue>>,
+  options?: {
+    /** Required properties a missing value is accepted for: a branch's check didn't read them. */
+    readonly unrequired?: ReadonlySet<string>
+  }
 ): void {
   materializationValidation(() => {
     const objectType = ontology.resolveObjectType(ref.objectTypeId)
@@ -113,7 +117,8 @@ export function validateEffectiveObject(
       if (
         property.mode !== "telemetry" &&
         property.required &&
-        properties[property.id] === undefined
+        properties[property.id] === undefined &&
+        !options?.unrequired?.has(property.id)
       ) {
         throw withFailureMessage(
           new Error(
