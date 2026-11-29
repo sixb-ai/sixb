@@ -7804,6 +7804,7 @@ export type RequestSyncRunResponses = {
       syncId: string
       connectionId?: string
       queuedAt: string
+      created: boolean
     }>
   }
 }
@@ -8338,6 +8339,7 @@ export type RequestPipelineRunResponses = {
     jobId: string
     pipelineId: string
     queuedAt: string
+    created: boolean
   }
 }
 
@@ -10411,6 +10413,7 @@ export type RequestWorkflowRunResponses = {
     jobId: string
     workflowId: string
     queuedAt: string
+    created: boolean
   }
 }
 

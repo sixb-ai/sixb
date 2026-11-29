@@ -13,6 +13,7 @@ import { assertParamArtifactsUpdatable } from "../shared/params/artifact-refs"
 import { assertParamUsersActive } from "../shared/params/user-refs"
 import type { CreateExecutionInput, Storage, WorkflowRunRecord } from "../storage"
 import { WORKFLOW_RUN_FAILURE_CODES, WorkflowRunError } from "../storage"
+import { runAdmissionTransaction } from "../workers/queued-run-dispatch"
 import { WorkflowValidationError } from "./errors"
 import type { WorkflowRunRequestResult } from "./request"
 import { snapshotWorkflowInput } from "./snapshot"
@@ -203,7 +204,10 @@ async function persistWorkflowRun(
   const execution = await input.createExecution(`exec_${randomUUID()}`, request.runId)
   const queuedAt = new Date()
   try {
-    return await input.storage.transaction(
+    // The run's primary key, not the isolation, makes two requests for one id one run.
+    return await runAdmissionTransaction(
+      input.storage,
+      { joinsQueuedRun: false },
       async (tx): Promise<PersistedWorkflowRun> => {
         const raced = await tx.workflowRuns?.getById({
           projectId: input.projectId,
@@ -227,8 +231,7 @@ async function persistWorkflowRun(
           queuedAt,
         })
         return { run, execution, queuedAt, created: true }
-      },
-      { isolation: "serializable" }
+      }
     )
   } catch (error) {
     if (!(error instanceof WorkflowRunError)) throw error

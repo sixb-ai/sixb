@@ -88,8 +88,13 @@ export class PgPipelineRunStorage implements PipelineRunStorage {
           ${input.queuedAt ?? new Date()},
           ${null}
         )
+        ON CONFLICT (project_id, id) DO NOTHING
         RETURNING *
       `
+
+      // Inside a transaction a failed insert would abort it, so an id that exists already is
+      // skipped rather than refused, and read under a lock below.
+      if (!row) return this.requeueAfterEnqueueFailure(input)
 
       return rowToPipelineRunRecord(row)
     } catch (error) {
