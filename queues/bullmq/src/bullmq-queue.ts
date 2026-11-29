@@ -121,8 +121,9 @@ export class BullMqQueue<
 
     const worker = this.getWorker(params.projectId)
     const claimed: ClaimedQueueJob<TQueueJob>[] = []
+    const held: HeldJob<TQueueJob>[] = []
 
-    for (let i = 0; i < limit; i++) {
+    for (let i = 0; i < limit && !params.signal?.aborted; i++) {
       const token = randomUUID()
       // Only an empty-handed waiting claim blocks; the rest of the batch takes what is ready.
       const bullJob = (
@@ -131,6 +132,12 @@ export class BullMqQueue<
           : await worker.getNextJob(token, { block: false })
       ) as BullJob<QueueJobData<TQueueJob>> | undefined
       if (!bullJob) break
+
+      // A blocking fetch does not watch the signal: what it brings once aborted goes back below.
+      if (params.signal?.aborted) {
+        held.push({ bullJob, token })
+        break
+      }
 
       // Replaced while a delivery whose lease lapsed held it: it waits as its replacement.
       if ((bullJob.data as ReplaceableData<TQueueJob>).replacement) {
@@ -147,7 +154,14 @@ export class BullMqQueue<
         continue
       }
 
+      held.push({ bullJob, token })
       claimed.push(toClaimed<TQueueJob>(bullJob, token, leaseMs, claimedAtMs))
+    }
+
+    // An aborted claim claims nothing: every job it holds is handed back as it was.
+    if (params.signal?.aborted) {
+      await Promise.all(held.map(({ bullJob, token }) => this.handBack(worker, bullJob, token)))
+      return []
     }
 
     return claimed
@@ -262,7 +276,8 @@ export class BullMqQueue<
 
   /**
    * Blocks on the lane's wake-up key (BZPOPMIN) until a job arrives or `signal` aborts. Each fetch
-   * returns empty after BullMQ's `drainDelay` (5s), which bounds how long an abort waits. BullMQ
+   * returns empty after BullMQ's `drainDelay` (5s), which bounds how long an abort waits; a job
+   * that ends a fetch begun before the abort still comes back, and `claim` hands it back. BullMQ
    * blocks one fetch per Worker and answers a concurrent one at once, so waiting claims take turns
    * rather than spin.
    */
@@ -288,6 +303,22 @@ export class BullMqQueue<
       }
     }
     return undefined
+  }
+
+  /**
+   * Hands back a job a claim fetched but does not deliver. It returns to the head of the waiting
+   * list with its lock released, and the attempt its fetch counted is taken back first, while the
+   * claim still holds it, so the next claim reads the job's own count.
+   */
+  private async handBack(
+    worker: BullWorker<QueueJobData<TQueueJob>>,
+    bullJob: BullJob<QueueJobData<TQueueJob>>,
+    token: string
+  ): Promise<void> {
+    const jobKey = worker.toKey(toBullMqJobId(bullJob.data.id))
+    await this.shared.connections.queueConnection.hincrby(jobKey, "ats", -1)
+
+    await bullJob.moveToWait(token)
   }
 
   /** What BullMQ adds for a job: its data, under the job's own id, due at its `availableAt`. */
@@ -428,6 +459,12 @@ function noop(): void {}
 
 /** How many times a replace reads a job again that was claimed or settled while it read it. */
 const REPLACE_ATTEMPTS = 5
+
+/** A job a claim moved to active under its token. */
+interface HeldJob<TQueueJob extends QueueJob> {
+  readonly bullJob: BullJob<QueueJobData<TQueueJob>>
+  readonly token: string
+}
 
 /** A job's data, with the job asked for in its place while a worker held it. */
 type ReplaceableData<TQueueJob extends QueueJob> = QueueJobData<TQueueJob> & {
