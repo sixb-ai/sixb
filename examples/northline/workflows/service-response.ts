@@ -81,6 +81,8 @@ export const reviewDispatch = defineIntervention("review-dispatch", {
     scheduledEnd: input.scheduledEnd,
   }))
 
+// Annotated: this chain's inferred type is longer than TypeScript writes into a declaration
+// file (TS7056), and examples are typechecked with declarations on.
 export const serviceResponseWorkflow: WorkflowDefinition = defineWorkflow("service-response")
   .input({ serviceCase: ref(ServiceCase) })
   .when(dispatchReviewRequested, ({ event }) => ({ serviceCase: event.subject }))

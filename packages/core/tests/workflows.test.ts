@@ -524,6 +524,33 @@ describe("defineWorkflow", () => {
     expect(manual.triggers).toEqual([])
   })
 
+  // Before the fix every `.then()` pushed onto one shared node list: reproduce by making
+  // `appendWorkflowNode` in builders.ts push onto `chain.nodes`, and `base` ends with two nodes.
+  test("a chain is a value: extending it leaves it as it was", () => {
+    const daily = defineSchedule("daily-reconciliation").cron("0 6 * * *")
+    const draft = runtimeDefineWorkflow("reconcile-transaction").input({
+      transaction: ref(Transaction),
+    })
+
+    const scheduled = draft.when(daily)
+    const base = draft.then(findBestInvoice)
+    const reviewed = base.then(reviewInvoiceMatch)
+    const approved = base.then(approveInvoiceMatch)
+
+    expect(draft.then(findBestInvoice).triggers).toEqual([])
+    expect(scheduled.then(findBestInvoice).triggers).toHaveLength(1)
+    expect(base.nodes.map((node) => node.id)).toEqual(["find-best-invoice"])
+    expect(reviewed.nodes.map((node) => node.id)).toEqual([
+      "find-best-invoice",
+      "review-invoice-match",
+    ])
+    expect(approved.nodes.map((node) => node.id)).toEqual([
+      "find-best-invoice",
+      "approve-invoice-match",
+    ])
+    expect(Object.isFrozen(base.nodes)).toBe(true)
+  })
+
   test("stores each node type in linear order, with its mapper when one is given", () => {
     const workflow = runtimeDefineWorkflow("review-then-attach")
       .input({
