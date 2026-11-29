@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import type { JsonValue } from "@sixb/core"
 import {
   type ActionDefinition,
   defineAction,
@@ -24,9 +25,15 @@ import {
 import { drainActionRuns } from "@sixb/core/internal/actions"
 import { agentServiceAccountId } from "@sixb/core/internal/agents"
 import { bindDurablePrimitiveExecution } from "@sixb/core/internal/primitive-execution"
+import { RunOwnedElsewhereError } from "@sixb/core/internal/workers"
 import { snapshotWorkflowInput, workflowAgentStepActorId } from "@sixb/core/internal/workflows"
 import type { LanguageModel } from "@sixb/core/models"
-import type { ActionRunRecord, QueueWorkflowRunInput, WorkflowRunStorage } from "@sixb/core/storage"
+import type {
+  ActionRunRecord,
+  QueueWorkflowRunInput,
+  Storage,
+  WorkflowRunStorage,
+} from "@sixb/core/storage"
 import {
   claimTestRun,
   createTestSixb,
@@ -38,6 +45,7 @@ import { EventsRuntimeWorkflowRunObserver } from "../src/events"
 import {
   runWorkflowJob as executeWorkflowJob,
   runWorkflowResumeJob as executeWorkflowResumeJob,
+  failRunThatCannotResume,
 } from "../src/run-workflow-job"
 import type {
   RunWorkflowJobInput,
@@ -301,6 +309,70 @@ function createRuntime(host: WorkflowWorkerHost): WorkflowWorkerContext {
     },
     { host }
   )
+}
+
+const transactionRef = { objectTypeId: "Transaction", primaryId: "txn_1" }
+const invoiceRef = { objectTypeId: "Invoice", primaryId: "inv_1" }
+
+/** What the submit route does: the answer and the wake in one transaction. */
+async function submitAndWake(
+  host: SixbHost,
+  runId: string,
+  nodeIndex: number,
+  response: Readonly<Record<string, JsonValue>>
+): Promise<void> {
+  await host.storage.workflowInterventions!.submit({
+    projectId: host.id,
+    id: `${runId}:intervention:${nodeIndex}`,
+    response,
+  })
+  await host.storage.workflowRuns!.wake({
+    projectId: host.id,
+    id: runId,
+    nodeRunId: `${runId}:node:${nodeIndex}`,
+  })
+}
+
+/** Storage whose transactions die as they finish `nodeRunId`, as a killed worker's would. */
+function dyingAt(storage: Storage, nodeRunId: string): Storage {
+  const transaction: Storage["transaction"] = (run, options) =>
+    storage.transaction(
+      (tx) =>
+        run(
+          new Proxy(tx, {
+            get(target, property) {
+              const value: unknown = Reflect.get(target, property)
+              if (property !== "workflowRuns" || !target.workflowRuns) return value
+
+              const runs = target.workflowRuns
+              const finish: typeof runs.nodes.finish = async (input) => {
+                if (input.id === nodeRunId) throw new Error("[Test] The worker died here.")
+                return runs.nodes.finish(input)
+              }
+              const nodes = new Proxy(runs.nodes, {
+                get: (store, name) => (name === "finish" ? finish : bound(store, name)),
+              })
+              return new Proxy(runs, {
+                get: (store, name) => (name === "nodes" ? nodes : bound(store, name)),
+              })
+            },
+          })
+        ),
+      options
+    )
+
+  return new Proxy(storage, {
+    get: (target, property) => (property === "transaction" ? transaction : bound(target, property)),
+  })
+}
+
+function bound(target: object, property: string | symbol): unknown {
+  const value: unknown = Reflect.get(target, property)
+  return typeof value === "function" ? value.bind(target) : value
+}
+
+async function waitUntil(condition: () => boolean): Promise<void> {
+  while (!condition()) await new Promise<void>((resolve) => setImmediate(resolve))
 }
 
 async function queueWorkflowRunFixture(
@@ -1101,7 +1173,144 @@ describe("runWorkflowJob", () => {
     expect(run?.status).toBe("running")
   })
 
-  test("keeps runs waiting when submitted intervention responses are invalid", async () => {
+  // Before the fix the second delivery recovered the run the first had resumed and reran its step:
+  // reproduce by deleting `assertHeldByThisDelivery` in workflow-run-session.ts.
+  test("leaves a run another delivery of its wake resumed to that delivery", async () => {
+    const gate = Promise.withResolvers<void>()
+    let attached = 0
+    const attachAfterGate = defineWorkflowStep("attach-reviewed-invoice")
+      .input({ invoice: ref(Invoice) })
+      .output({ invoice: ref(Invoice) })
+      .run(async ({ input }) => {
+        attached += 1
+        await gate.promise
+        return { invoice: input.invoice }
+      })
+    const workflow = defineWorkflow("two-deliveries-one-wake")
+      .input({ transaction: ref(Transaction) })
+      .then(findBestInvoice)
+      .then(reviewBeforeAttach)
+      .then(attachAfterGate)
+    const sixb = createSixb({ workflows: [workflow] })
+    const runtime = createRuntime(sixb)
+    const runId = "wfrun_two_deliveries"
+    const job = { id: runId, workflowId: workflow.id, nodeRunId: `${runId}:node:1` }
+
+    await runWorkflowJob({
+      runtime,
+      job: { id: runId, workflowId: workflow.id, input: { transaction: transactionRef } },
+    })
+    await submitAndWake(sixb, runId, 1, { invoice: invoiceRef })
+
+    const first = executeWorkflowResumeJob({
+      runtime,
+      job: { ...job, execution: testRunExecution(runId, "first-delivery") },
+    })
+    await waitUntil(() => attached === 1)
+
+    const second = await executeWorkflowResumeJob({
+      runtime,
+      job: { ...job, execution: testRunExecution(runId, "second-delivery") },
+    }).catch((error: unknown) => error)
+
+    gate.resolve()
+    expect((await first).status).toBe("succeeded")
+    expect(second).toBeInstanceOf(RunOwnedElsewhereError)
+    expect(attached).toBe(1)
+  })
+
+  // Before the fix the late delivery failed the run at the review it waited on next: reproduce by
+  // making the `waitsOnNode` check in `createForInterventionResume` throw instead of settling.
+  test("leaves a run that moved on to its next review to it, on a late delivery", async () => {
+    const secondReview = defineIntervention("second-review")
+      .input({ invoice: ref(Invoice) })
+      .response({ invoice: ref(Invoice) })
+    const workflow = defineWorkflow("late-delivery")
+      .input({ transaction: ref(Transaction) })
+      .then(findBestInvoice)
+      .then(reviewBeforeAttach)
+      .then(secondReview)
+    const sixb = createSixb({ workflows: [workflow] })
+    const runtime = createRuntime(sixb)
+    const runId = "wfrun_late_delivery"
+    const firstWake = { id: runId, workflowId: workflow.id, nodeRunId: `${runId}:node:1` }
+
+    await runWorkflowJob({
+      runtime,
+      job: { id: runId, workflowId: workflow.id, input: { transaction: transactionRef } },
+    })
+    await submitAndWake(sixb, runId, 1, { invoice: invoiceRef })
+    await executeWorkflowResumeJob({
+      runtime,
+      job: { ...firstWake, execution: testRunExecution(runId, "first-delivery") },
+    })
+
+    const late = await executeWorkflowResumeJob({
+      runtime,
+      job: { ...firstWake, execution: testRunExecution(runId, "late-delivery") },
+    })
+    await failRunThatCannotResume(
+      {
+        projectId: sixb.id,
+        storage: sixb.storage,
+        workflow,
+        runId,
+        nodeRunId: firstWake.nodeRunId,
+      },
+      new WorkflowValidationError("[Test] The late delivery's own failure.")
+    )
+
+    const run = await sixb.storage.workflowRuns!.getById({ projectId: sixb.id, id: runId })
+    const review = await sixb.storage.workflowInterventions!.getById({
+      projectId: sixb.id,
+      id: `${runId}:intervention:2`,
+    })
+    expect(late.status).toBe("waiting")
+    expect(run).toMatchObject({ status: "waiting", wait: { nodeRunId: `${runId}:node:2` } })
+    expect(review?.status).toBe("pending")
+  })
+
+  // Before the fix the resume and the review's answer were two writes: a crash between them left a
+  // running run with a waiting review, which recovery fails. Reproduce by finishing the review
+  // node after `resumeWorkflowRun`'s transaction, and the run below is no longer waiting.
+  test("records a review's answer with the resume, so a crash between them loses neither", async () => {
+    const workflow = defineWorkflow("answer-with-resume")
+      .input({ transaction: ref(Transaction) })
+      .then(findBestInvoice)
+      .then(reviewBeforeAttach)
+      .then(attachReviewedInvoice, ({ steps }) => ({ invoice: steps.reviewBeforeAttach.invoice }))
+    const sixb = createSixb({ workflows: [workflow] })
+    const runtime = createRuntime(sixb)
+    const runId = "wfrun_answer_with_resume"
+    const job = { id: runId, workflowId: workflow.id, nodeRunId: `${runId}:node:1` }
+
+    await runWorkflowJob({
+      runtime,
+      job: { id: runId, workflowId: workflow.id, input: { transaction: transactionRef } },
+    })
+    await submitAndWake(sixb, runId, 1, { invoice: invoiceRef })
+
+    // The worker dies as it records the answer, inside the resume's transaction.
+    const crashed = await executeWorkflowResumeJob({
+      runtime: { ...runtime, storage: dyingAt(sixb.storage, job.nodeRunId) },
+      job: { ...job, execution: testRunExecution(runId, "crashed-delivery") },
+    }).catch((error: unknown) => error)
+
+    const afterCrash = await sixb.storage.workflowRuns!.getById({ projectId: sixb.id, id: runId })
+    const resumed = await executeWorkflowResumeJob({
+      runtime,
+      job: { ...job, execution: testRunExecution(runId, "next-delivery") },
+    })
+
+    expect(crashed).toBeInstanceOf(Error)
+    expect(afterCrash).toMatchObject({ status: "waiting", wait: { nodeRunId: job.nodeRunId } })
+    expect(afterCrash?.wait?.wakeAt).toBeInstanceOf(Date)
+    expect(resumed.status).toBe("succeeded")
+  })
+
+  test("ends a run whose submitted response no longer fits, naming the node", async () => {
+    // Before the fix this run stayed `waiting` forever: reproduce by making `cannotResume` in
+    // run-workflow-job.ts return false, and the run below is still waiting.
     const workflow = defineWorkflow("intervention-invalid-response")
       .input({
         transaction: ref(Transaction),
@@ -1132,16 +1341,16 @@ describe("runWorkflowJob", () => {
       },
     })
 
-    await expect(
-      runWorkflowResumeJob({
-        runtime,
-        job: {
-          id: "wfrun_invalid_resume_response",
-          workflowId: workflow.id,
-          nodeRunId: "wfrun_invalid_resume_response:node:1",
-        },
-      })
-    ).rejects.toBeInstanceOf(WorkflowValidationError)
+    const error = await runWorkflowResumeJob({
+      runtime,
+      job: {
+        id: "wfrun_invalid_resume_response",
+        workflowId: workflow.id,
+        nodeRunId: "wfrun_invalid_resume_response:node:1",
+      },
+    }).catch((caught: unknown) => caught)
+
+    expect(error).toBeInstanceOf(WorkflowValidationError)
 
     const run = await sixb.storage.workflowRuns!.getById({
       projectId: sixb.id,
@@ -1153,10 +1362,22 @@ describe("runWorkflowJob", () => {
       order: "asc",
     })
 
-    expect(run?.status).toBe("waiting")
+    expect(run).toMatchObject({
+      status: "failed",
+      error: {
+        code: "workflow.node_failed",
+        message:
+          "Workflow node execution failed. It could not resume at node 'review-before-attach'.",
+        details: {
+          nodeId: "review-before-attach",
+          nodeRunId: "wfrun_invalid_resume_response:node:1",
+        },
+      },
+    })
+    expect(run?.wait).toBeUndefined()
     expect(nodes.nodes.map((node) => `${node.nodeId}:${node.status}`)).toEqual([
       "find-best-invoice:succeeded",
-      "review-before-attach:waiting",
+      "review-before-attach:failed",
     ])
   })
 

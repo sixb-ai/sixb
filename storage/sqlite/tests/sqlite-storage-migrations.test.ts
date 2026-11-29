@@ -239,6 +239,7 @@ const shippedMigrationIds = [
   "117-ontology-migrate-executions",
   "118-ontology-migration-runs",
   "119-ontology-migration-staged-values",
+  "120-workflow-run-waits",
 ]
 
 afterEach(async () => {
@@ -659,6 +660,97 @@ describe("SQLite storage migrations", () => {
           )
           .get()
       ).toEqual({ count: 6 })
+    } finally {
+      db.close()
+    }
+  })
+
+  // Removal proof: drop 120's UPDATE; every run reads with no wait, and the answered review and the
+  // finished agent step have no wake time for the runs pass to find.
+  test("a run waiting from before 120 waits on its last node, due once something woke it", async () => {
+    const db = new Database(":memory:")
+    try {
+      const steps = sqliteStorageMigrations.steps
+      const index = steps.findIndex((step) => step.id === "120-workflow-run-waits")
+      for (const step of steps.slice(0, index)) await step.up(db)
+
+      const at = "2026-11-28T09:00:00.000Z"
+      const submittedAt = "2026-11-20T09:30:00.000Z"
+      const finishedAt = "2026-11-21T14:00:00.000Z"
+      const park = (runId: string, nodeType: string, nodeStatus: string) => {
+        db.run(
+          `INSERT INTO workflow_runs (project_id, id, execution_id, workflow_id, status, input,
+             started_at, attempt) VALUES ('p', ?, ?, 'approve-invoice', 'waiting', '{}', ?, 1)`,
+          [runId, `exec-${runId}`, at]
+        )
+        for (const [nodeIndex, status] of [
+          [0, "succeeded"],
+          [1, nodeStatus],
+        ] as const) {
+          db.run(
+            `INSERT INTO workflow_node_runs (project_id, id, workflow_run_id, workflow_id, node_index,
+               node_type, node_id, node_key, status, input, started_at, finished_at)
+             VALUES ('p', ?, ?, 'approve-invoice', ?, ?, 'node', 'node', ?, '{}', ?, ?)`,
+            [
+              `${runId}:node:${nodeIndex}`,
+              runId,
+              nodeIndex,
+              nodeIndex === 0 ? "step" : nodeType,
+              status,
+              at,
+              status === "succeeded" ? finishedAt : null,
+            ]
+          )
+        }
+      }
+      const review = (runId: string, status: string) =>
+        db.run(
+          `INSERT INTO workflow_interventions (project_id, id, workflow_id, workflow_run_id,
+             node_run_id, node_index, node_id, node_key, intervention_id, input, default_response,
+             status, requested_at, submitted_at)
+           VALUES ('p', ?, 'approve-invoice', ?, ?, 1, 'node', 'node', 'node', '{}', '{}', ?, ?, ?)`,
+          [
+            `${runId}:intervention:1`,
+            runId,
+            `${runId}:node:1`,
+            status,
+            at,
+            status === "submitted" ? submittedAt : null,
+          ]
+        )
+
+      park("answered", "intervention", "waiting")
+      review("answered", "submitted")
+      park("pending", "intervention", "waiting")
+      review("pending", "pending")
+      park("agent-done", "agent", "succeeded")
+
+      for (const step of steps.slice(index, index + 1)) await step.up(db)
+
+      const rows = db
+        .query(`SELECT id, wait_reason, wait_node_run_id, wake_at FROM workflow_runs ORDER BY id`)
+        .all()
+      // Due when the review was answered and the agent step ended, not on upgrade day.
+      expect(rows).toEqual([
+        {
+          id: "agent-done",
+          wait_reason: "agent",
+          wait_node_run_id: "agent-done:node:1",
+          wake_at: finishedAt,
+        },
+        {
+          id: "answered",
+          wait_reason: "intervention",
+          wait_node_run_id: "answered:node:1",
+          wake_at: submittedAt,
+        },
+        {
+          id: "pending",
+          wait_reason: "intervention",
+          wait_node_run_id: "pending:node:1",
+          wake_at: null,
+        },
+      ])
     } finally {
       db.close()
     }

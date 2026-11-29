@@ -1,12 +1,8 @@
 import type { ValueType, WorkflowDefinition, WorkflowStepOutputs } from "@sixb/core"
 import type { WorkflowIOSnapshot, WorkflowNodeDefinition } from "@sixb/core/internal/workflows"
-import type {
-  WorkflowAgentNodeRunRecord,
-  WorkflowInterventionRecord,
-  WorkflowNodeRunRecord,
-  WorkflowRunRecord,
-} from "@sixb/core/storage"
+import type { WorkflowInterventionRecord, WorkflowNodeRunRecord } from "@sixb/core/storage"
 import type { WorkflowJob, WorkflowLogSession, WorkflowWorkerContext } from "../types"
+import type { WorkflowPark } from "./park"
 
 export interface WorkflowExecutionState {
   readonly workflowInput: Readonly<Record<string, unknown>>
@@ -44,14 +40,9 @@ export type WorkflowNodeOutcome =
     }
   | {
       readonly status: "waiting"
-      readonly intervention: WorkflowInterventionRecord
-    }
-  | {
-      readonly status: "waiting"
-      readonly agentExecution: WorkflowAgentNodeRunRecord
-      readonly nodeRun: WorkflowNodeRunRecord
-      readonly run: WorkflowRunRecord
-      readonly waitingAt: Date
+      readonly park: WorkflowPark<unknown>
+      /** The review the run now waits on, which is announced with the park. */
+      readonly intervention?: WorkflowInterventionRecord
     }
 
 export interface WorkflowNodePrepareInput<TNode extends WorkflowNodeDefinition> {

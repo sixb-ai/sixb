@@ -11,6 +11,8 @@ import { createSixbError, toSixbFailure } from "@sixb/core/internal/errors"
 import { assertValidFileRefs } from "@sixb/core/internal/ontology"
 import type { WorkflowRunView } from "@sixb/core/internal/request-execution"
 import {
+  cancelWorkflowRunWithWaits,
+  enqueueWorkflowResume,
   snapshotWorkflowInterventionResponse,
   type WorkflowInterventionNodeDefinition,
 } from "@sixb/core/internal/workflows"
@@ -515,34 +517,36 @@ async function emitWorkflowRunCancelled(input: {
   readonly host: SixbHostView
   readonly workflow: WorkflowDefinition
   readonly run: WorkflowRunRecord
-  readonly node?: WorkflowNodeRunRecord
+  readonly nodes: readonly WorkflowNodeRunRecord[]
 }): Promise<void> {
-  const { host, workflow, run, node } = input
+  const { host, workflow, run, nodes } = input
   if (!run.finishedAt) {
     throw new Error(`[SixbServer] Cancelled workflow run '${run.id}' has no finishedAt.`)
   }
   await host.events.append({
     events: [
-      ...(node?.finishedAt
-        ? [
-            {
-              type: "workflow.run.node.finished" as const,
-              payload: {
-                workflowId: node.workflowId,
-                runId: node.workflowRunId,
-                nodeRunId: node.id,
-                nodeIndex: node.nodeIndex,
-                totalNodes: workflow.nodes.length,
-                nodeType: node.nodeType,
-                nodeId: node.nodeId,
-                nodeKey: node.nodeKey,
-                status: "cancelled" as const,
-                finishedAt: node.finishedAt.toISOString(),
-                ...(node.error ? { error: node.error } : {}),
+      ...nodes.flatMap((node) =>
+        node.finishedAt
+          ? [
+              {
+                type: "workflow.run.node.finished" as const,
+                payload: {
+                  workflowId: node.workflowId,
+                  runId: node.workflowRunId,
+                  nodeRunId: node.id,
+                  nodeIndex: node.nodeIndex,
+                  totalNodes: workflow.nodes.length,
+                  nodeType: node.nodeType,
+                  nodeId: node.nodeId,
+                  nodeKey: node.nodeKey,
+                  status: "cancelled" as const,
+                  finishedAt: node.finishedAt.toISOString(),
+                  ...(node.error ? { error: node.error } : {}),
+                },
               },
-            },
-          ]
-        : []),
+            ]
+          : []
+      ),
       {
         type: "workflow.run.finished",
         payload: {
@@ -743,25 +747,47 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
             `Workflow "${workflow.id}" intervention "${node.intervention.id}" response`
           )
 
-          const submitted = await storage.submit({
-            projectId: host.id,
-            id: intervention.id,
-            response,
-            submittedBy: serializePrincipal(requestActor(sixb)),
+          const { submitted, woken } = await host.storage.transaction(async (tx) => {
+            if (!tx.workflowInterventions || !tx.workflowRuns) {
+              throw new Error("[SixbServer] Workflow storage disappeared during submission.")
+            }
+
+            const submitted = await tx.workflowInterventions.submit({
+              projectId: host.id,
+              id: intervention.id,
+              response,
+              submittedBy: serializePrincipal(requestActor(sixb)),
+            })
+
+            // The run is due from this commit on, so a lost resume job only delays it.
+            const woken = await tx.workflowRuns.wake({
+              projectId: host.id,
+              id: submitted.workflowRunId,
+              nodeRunId: submitted.nodeRunId,
+            })
+            if (!woken) {
+              // The answer rolls back with this: a run that ended has nothing to resume with it.
+              throw new Error(
+                `[SixbServer] Workflow run '${submitted.workflowRunId}' no longer waits for this review; it has ended.`
+              )
+            }
+
+            return { submitted, woken }
           })
 
-          const [job] = await host.queues.workflows.enqueue({
-            projectId: host.id,
-            jobs: [
-              {
-                type: "workflow.run.resume.requested",
-                payload: {
-                  runId: submitted.workflowRunId,
-                  nodeRunId: submitted.nodeRunId,
-                },
-              },
-            ],
-          })
+          // A wake that moved nothing has its resume asked for already.
+          const job = woken.earlier
+            ? await enqueueWorkflowResume(host.queues.workflows, {
+                projectId: host.id,
+                run: woken.run,
+              }).catch((error: unknown) => {
+                console.error(
+                  `[SixbServer] Could not queue the resume of workflow run '${submitted.workflowRunId}'; the runs pass will.`,
+                  error
+                )
+                return undefined
+              })
+            : undefined
 
           await emitWorkflowInterventionSubmitted(host, submitted)
 
@@ -1106,106 +1132,38 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
             set.status = 400
             return { error: `Workflow run is already ${existing.status}` }
           }
-          const listed = await storage.nodes.list({
-            projectId: host.id,
-            workflowRunId: existing.id,
-            order: "asc",
-          })
-
           const cancelledAt = new Date()
           const cancellationMessage = "Workflow run cancelled."
-          const result = await host.storage.transaction(async (tx) => {
-            const runs = tx.workflowRuns
-            if (!runs) {
-              throw new Error("[SixbServer] Workflow storage disappeared during cancellation.")
-            }
-            const run = await runs.getById({ projectId: host.id, id: existing.id })
-            if (!run || !["queued", "running", "waiting"].includes(run.status)) {
-              throw new Error(`[SixbServer] Workflow run '${existing.id}' is no longer active.`)
-            }
-            const active = [...listed.nodes]
-              .reverse()
-              .find((node) => node.status === "running" || node.status === "waiting")
-            let cancelledNode: WorkflowNodeRunRecord | undefined
-            if (active?.nodeType === "agent") {
-              const execution = await runs.agentNodes.getByNodeRunId({
-                projectId: host.id,
-                nodeRunId: active.id,
-              })
-              if (execution?.status === "queued" || execution?.status === "running") {
-                await runs.agentNodes.cancel({
-                  projectId: host.id,
-                  nodeRunId: active.id,
-                  completedAt: cancelledAt,
-                  error: toAgentCancellationFailure({
-                    message: cancellationMessage,
-                    at: cancelledAt,
-                    agentStepId: active.nodeId,
-                    workflowId: run.workflowId,
-                    runId: run.id,
-                    nodeRunId: active.id,
-                  }),
-                })
-              }
-            }
-            if (active?.nodeType === "intervention" && tx.workflowInterventions) {
-              const pending = await tx.workflowInterventions.list({
-                projectId: host.id,
-                workflowRunId: run.id,
-                nodeRunId: active.id,
-                statuses: ["pending"],
-                limit: 1,
-              })
-              const intervention = pending.interventions[0]
-              if (intervention) {
-                await tx.workflowInterventions.cancel({
-                  projectId: host.id,
-                  id: intervention.id,
-                  cancelledAt,
-                  cancelledBy: serializePrincipal(requestActor(sixb)),
-                })
-              }
-            }
-            if (active) {
-              cancelledNode = await runs.nodes.finish({
-                projectId: host.id,
-                id: active.id,
-                status: "cancelled",
-                finishedAt: cancelledAt,
-                error: toWorkflowCancellationFailure({
-                  message: cancellationMessage,
-                  at: cancelledAt,
-                  workflowId: run.workflowId,
-                  runId: run.id,
-                  nodeRunId: active.id,
-                }),
-                executionToken: run.execution?.token,
-              })
-            }
-            const cancelledRun = await runs.finish({
-              projectId: host.id,
-              id: run.id,
-              status: "cancelled",
-              finishedAt: cancelledAt,
-              error: toWorkflowCancellationFailure({
+          const result = await cancelWorkflowRunWithWaits(host.storage, {
+            projectId: host.id,
+            runId: existing.id,
+            cancelledAt,
+            cancelledBy: serializePrincipal(requestActor(sixb)),
+            error: toWorkflowCancellationFailure({
+              message: cancellationMessage,
+              at: cancelledAt,
+              workflowId: existing.workflowId,
+              runId: existing.id,
+            }),
+            agentError: (node) =>
+              toAgentCancellationFailure({
                 message: cancellationMessage,
                 at: cancelledAt,
-                workflowId: run.workflowId,
-                runId: run.id,
+                agentStepId: node.nodeId,
+                workflowId: existing.workflowId,
+                runId: existing.id,
+                nodeRunId: node.id,
               }),
-              executionToken: run.execution?.token,
-            })
-            return { run: cancelledRun, node: cancelledNode }
           })
 
           await emitWorkflowRunCancelled({ host, workflow, ...result })
-          if (result.node?.nodeType === "agent") {
+          for (const node of result.nodes.filter((cancelled) => cancelled.nodeType === "agent")) {
             await publishAgentRunCancel(host.broker, {
               projectId: host.id,
-              runId: result.node.id,
+              runId: node.id,
             }).catch((error) => {
               console.error(
-                `[SixbServer] Could not signal cancellation for workflow agent node '${result.node?.id}'.`,
+                `[SixbServer] Could not signal cancellation for workflow agent node '${node.id}'.`,
                 error
               )
             })

@@ -10,6 +10,7 @@ import type {
   WorkflowRunRecord,
   WorkflowRunStorage,
 } from "@sixb/core/storage"
+import type { WorkflowPark } from "./execution/park"
 import type { WorkflowNodeLifecycleContext, WorkflowRunObserver } from "./types"
 
 export const noopWorkflowRunObserver: WorkflowRunObserver = {
@@ -110,47 +111,25 @@ export class WorkflowRunRecorder {
     return node
   }
 
-  async waitActiveNode(params: {
-    readonly nodeRunId: string
-    readonly waitingAt?: Date
-  }): Promise<WorkflowNodeRunRecord> {
-    const waitingAt = params.waitingAt ?? new Date()
-    const node = await this.dependencies.workflowRuns.nodes.wait({
-      projectId: this.dependencies.projectId,
-      id: params.nodeRunId,
-      waitingAt,
-      executionToken: this.dependencies.execution?.token,
-    })
-    this.nodeRuns.push(node)
-    if (this.activeNodeRunId === node.id) {
-      this.activeNodeRunId = null
+  /** Announces a park: the node, then the run, waiting for the same reason. */
+  async recordParkedNode(park: WorkflowPark<unknown>): Promise<void> {
+    const waiting = {
+      waitingAt: park.waitingAt,
+      reason: park.reason,
+      ...(park.run.wait?.wakeAt ? { wakeAt: park.run.wait.wakeAt } : {}),
     }
-    await this.notify(async () => {
-      await this.dependencies.observer.onNodeWaiting?.(node, {
-        ...this.nodeContext(),
-        waitingAt,
-      })
-    })
-    return node
-  }
 
-  async recordParkedNode(params: {
-    readonly node: WorkflowNodeRunRecord
-    readonly run: WorkflowRunRecord
-    readonly waitingAt: Date
-  }): Promise<void> {
-    this.nodeRuns.push(params.node)
-    if (this.activeNodeRunId === params.node.id) this.activeNodeRunId = null
+    this.nodeRuns.push(park.node)
+    if (this.activeNodeRunId === park.node.id) this.activeNodeRunId = null
+
     await this.notify(async () => {
-      await this.dependencies.observer.onNodeWaiting?.(params.node, {
+      await this.dependencies.observer.onNodeWaiting?.(park.node, {
         ...this.nodeContext(),
-        waitingAt: params.waitingAt,
+        ...waiting,
       })
     })
     await this.notify(async () => {
-      await this.dependencies.observer.onRunWaiting?.(params.run, {
-        waitingAt: params.waitingAt,
-      })
+      await this.dependencies.observer.onRunWaiting?.(park.run, waiting)
     })
   }
 
@@ -165,10 +144,15 @@ export class WorkflowRunRecorder {
       output: params.output,
       executionToken: this.dependencies.execution?.token,
     })
+    await this.recordFinishedNode(node)
+    return node
+  }
+
+  /** Announces a node a write elsewhere finished: a review, in the transaction that resumed. */
+  async recordFinishedNode(node: WorkflowNodeRunRecord): Promise<void> {
     this.nodeRuns.push(node)
     this.activeNodeRunId = null
     await this.notify(() => this.dependencies.observer.onNodeFinished(node, this.nodeContext()))
-    return node
   }
 
   async finishActiveNodeAfterError(params: {
@@ -208,20 +192,6 @@ export class WorkflowRunRecorder {
     })
     this.finished = true
     await this.notify(() => this.dependencies.observer.onRunFinished(run))
-    return run
-  }
-
-  async waitRun(params: { readonly waitingAt?: Date } = {}): Promise<WorkflowRunRecord> {
-    const waitingAt = params.waitingAt ?? new Date()
-    const run = await this.dependencies.workflowRuns.wait({
-      projectId: this.dependencies.projectId,
-      id: this.dependencies.runId,
-      waitingAt,
-      executionToken: this.dependencies.execution?.token,
-    })
-    await this.notify(async () => {
-      await this.dependencies.observer.onRunWaiting?.(run, { waitingAt })
-    })
     return run
   }
 

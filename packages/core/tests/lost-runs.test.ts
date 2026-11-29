@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { InMemoryQueues, InMemoryStorage } from "../src"
 import type { EventsAppendInput } from "../src/events/service"
 import { ORPHANED_RUN_AFTER_MS } from "../src/storage/run-claim"
-import { claimTestRun, queueTestPipelineRun } from "../src/testing"
+import { claimTestRun, createTestWorkflowExecution, queueTestPipelineRun } from "../src/testing"
 import { queueTestSyncRun } from "../src/testing/sync-execution"
 import { countLostRuns, republishLostRuns } from "../src/workers/lost-runs"
 
@@ -39,6 +39,8 @@ function createFixture() {
     queuePipeline: (id: string, queuedAt = longAgo) =>
       queueTestPipelineRun(storage, { id, projectId, pipelineId: "customers", queuedAt }),
     claimSyncJobs: () => queues.syncRuns.claim({ projectId, workerId: "test", limit: 10 }),
+    claimWorkflowJobs: () => queues.workflows.claim({ projectId, workerId: "test", limit: 10 }),
+    parkWorkflow: (id: string, wakeAt: Date) => parkTestWorkflowRun(storage, id, wakeAt),
     claimPipelineJobs: () => queues.pipelines.claim({ projectId, workerId: "test", limit: 10 }),
   }
 }
@@ -304,6 +306,56 @@ describe("republishLostRuns", () => {
     expect(await fixture.claimPipelineJobs()).toEqual([])
   })
 
+  // Before the fix the pass replaced the job: reproduce by passing `replace: true` from the
+  // workflow lane's `wake`, and the job waiting out its backoff is due at once, its tries reset.
+  test("asks again for a due run's resume, and leaves a job still waiting its turn", async () => {
+    const fixture = createFixture()
+    const later = new Date(Date.now() + 60 * 60_000).toISOString()
+    await fixture.parkWorkflow("wf-backing-off", new Date(now.getTime() - 60_000))
+    await fixture.parkWorkflow("wf-lost-job", new Date(now.getTime() - 60_000))
+
+    // One resume is waiting out a backoff after a failed try; the other's job was lost.
+    await fixture.queues.workflows.enqueue({
+      projectId,
+      jobs: [
+        {
+          id: "wf-backing-off:resume",
+          type: "workflow.run.resume.requested",
+          payload: { runId: "wf-backing-off", nodeRunId: "wf-backing-off:node:0" },
+          availableAt: later,
+        },
+      ],
+    })
+
+    await expect(fixture.pass()).resolves.toEqual({ republished: 2, settled: 0 })
+
+    const claimed = await fixture.claimWorkflowJobs()
+    expect(claimed.map(({ job }) => job.id)).toEqual(["wf-lost-job:resume"])
+  })
+
+  // Before the fix a run due weeks ago resumed on upgrade day: reproduce by making the workflow
+  // lane's `dueSince` return `now`, and the run below gets a resume job instead.
+  test("ends a waiting run due for a week instead of resuming it", async () => {
+    const fixture = createFixture()
+    const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60_000)
+    await fixture.parkWorkflow("wf-stale", weekAgo)
+
+    await expect(fixture.pass()).resolves.toEqual({ republished: 0, settled: 1 })
+
+    const run = await fixture.storage.workflowRuns.getById({ projectId, id: "wf-stale" })
+    const nodes = await fixture.storage.workflowRuns.nodes.list({
+      projectId,
+      workflowRunId: "wf-stale",
+    })
+    expect(run).toMatchObject({ status: "cancelled", error: { code: "runtime.cancelled" } })
+    expect(run?.error?.message).toContain("due a week ago")
+    expect(nodes.nodes.map((node) => node.status)).toEqual(["cancelled"])
+    expect(fixture.emitted).toMatchObject([
+      { type: "workflow.run.finished", payload: { runId: "wf-stale", status: "cancelled" } },
+    ])
+    expect(await fixture.claimWorkflowJobs()).toEqual([])
+  })
+
   test("counts what the next pass would do, and moves nothing", async () => {
     const fixture = createFixture()
     const longer = new Date(now.getTime() - 7 * 24 * 60 * 60_000)
@@ -353,4 +405,40 @@ describe("republishLostRuns", () => {
 interface ForgetsExecution {
   readonly rows: Map<string, object>
   readonly runs: Map<string, object>
+}
+
+/** A workflow run parked on its first node, made due at `wakeAt`. */
+async function parkTestWorkflowRun(
+  storage: InMemoryStorage,
+  id: string,
+  wakeAt: Date
+): Promise<void> {
+  const runs = storage.workflowRuns
+  const executionId = await createTestWorkflowExecution(storage.executions, {
+    projectId,
+    workflowId: "approve-invoice",
+    runId: id,
+  })
+  await runs.queue({ id, projectId, executionId, workflowId: "approve-invoice", input: {} })
+  const { execution } = await claimTestRun(runs, { projectId, id })
+  await runs.nodes.start({
+    id: `${id}:node:0`,
+    projectId,
+    workflowRunId: id,
+    workflowId: "approve-invoice",
+    nodeIndex: 0,
+    nodeType: "intervention",
+    nodeId: "approve-payment",
+    nodeKey: "approvePayment",
+    input: {},
+    executionToken: execution.token,
+  })
+  await runs.park({
+    projectId,
+    id,
+    nodeRunId: `${id}:node:0`,
+    reason: "intervention",
+    executionToken: execution.token,
+  })
+  await runs.wake({ projectId, id, nodeRunId: `${id}:node:0`, wakeAt })
 }

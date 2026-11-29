@@ -2109,8 +2109,7 @@ async function queueWorkflowAgentNode(input: {
     actorId: actorId,
     prompt: "Resolve 'alpha'.",
   })
-  await runs.nodes.wait({ projectId: PROJECT_ID, id: nodeRunId })
-  await runs.wait({ projectId: PROJECT_ID, id: input.runId })
+  await runs.park({ projectId: PROJECT_ID, id: input.runId, nodeRunId: nodeRunId, reason: "agent" })
   await sixb.queues.agents.enqueue({
     projectId: PROJECT_ID,
     jobs: [
@@ -2139,12 +2138,14 @@ async function succeedWorkflowAgentNode(runs: WorkflowRunStorage, nodeRunId: str
     executionToken: token,
     status: "succeeded",
   })
-  await runs.nodes.finish({
+  const node = await runs.nodes.finish({
     projectId: PROJECT_ID,
     id: nodeRunId,
     status: "succeeded",
     output: { answer: "Project Alpha", confidence: 0.96 },
   })
+  // As the agent session's finish does, in the same transaction: the run is due from here.
+  await runs.wake({ projectId: PROJECT_ID, id: node.workflowRunId, nodeRunId })
 }
 
 class FailingRunStreamBroker extends InMemoryBroker {
@@ -7208,8 +7209,7 @@ describe("AgentWorker", () => {
       actorId: actorId,
       prompt: "Resolve 'alpha'.",
     })
-    await runs.nodes.wait({ projectId: PROJECT_ID, id: nodeRunId })
-    await runs.wait({ projectId: PROJECT_ID, id: runId })
+    await runs.park({ projectId: PROJECT_ID, id: runId, nodeRunId: nodeRunId, reason: "agent" })
     await sixb.queues.agents.enqueue({
       projectId: PROJECT_ID,
       jobs: [
@@ -8092,8 +8092,12 @@ describe("AgentWorker", () => {
       nodeKey: "approve",
       input: {},
     })
-    await runs.nodes.wait({ projectId: PROJECT_ID, id: approvalRunId })
-    await runs.wait({ projectId: PROJECT_ID, id: runId })
+    await runs.park({
+      projectId: PROJECT_ID,
+      id: runId,
+      nodeRunId: approvalRunId,
+      reason: "intervention",
+    })
 
     const enqueued: string[] = []
     sixb.queues.workflows.enqueue = async (params) => {
@@ -8892,8 +8896,7 @@ describe("AgentWorker", () => {
       actorId: actorId,
       prompt: "Resolve 'alpha'.",
     })
-    await runs.nodes.wait({ projectId: PROJECT_ID, id: nodeRunId })
-    await runs.wait({ projectId: PROJECT_ID, id: runId })
+    await runs.park({ projectId: PROJECT_ID, id: runId, nodeRunId: nodeRunId, reason: "agent" })
     await sixb.queues.agents.enqueue({
       projectId: PROJECT_ID,
       jobs: [
@@ -9044,8 +9047,7 @@ describe("AgentWorker", () => {
       actorId,
       prompt: "Resolve 'alpha'.",
     })
-    await runs.nodes.wait({ projectId: PROJECT_ID, id: nodeRunId })
-    await runs.wait({ projectId: PROJECT_ID, id: runId })
+    await runs.park({ projectId: PROJECT_ID, id: runId, nodeRunId: nodeRunId, reason: "agent" })
     await sixb.queues.agents.enqueue({
       projectId: PROJECT_ID,
       jobs: [

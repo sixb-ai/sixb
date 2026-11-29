@@ -12,6 +12,7 @@ import {
   workflowAgentStepActorId,
 } from "@sixb/core/internal/workflows"
 import type { WorkflowNodeExecutor } from "../execution/node-executor"
+import { parkWorkflowRun } from "../execution/park"
 import { throwIfAborted } from "../normalize"
 import { requireRecordInput, resolveNodeInput } from "./mapper"
 
@@ -110,45 +111,24 @@ export const agentNodeExecutor: WorkflowNodeExecutor<WorkflowAgentNodeDefinition
       principal: identity.principal,
     })
     const waitingAt = new Date()
-    const parked = await context.runtime.storage.transaction(async (tx) => {
-      const workflowRuns = tx.workflowRuns
-      if (!workflowRuns) {
-        throw createSixbError(
-          "internal.unexpected",
-          `[SixbWorkflowWorker] Workflow '${context.workflow.id}' agent node '${node.id}' requires storage.workflowRuns.`,
-          {
-            details: {
-              agentStepId: node.agentStep.id,
-              workflowId: context.workflow.id,
-              workflowRunId: context.job.id,
-              nodeId: node.id,
-              nodeRunId: nodeRun.id,
-            },
-          }
-        )
-      }
-      await tx.executions.create(agentExecution)
-      const agentNodeRun = await workflowRuns.agentNodes.create({
-        projectId: context.runtime.projectId,
-        nodeRunId: nodeRun.id,
-        executionId: agentExecution.id,
-        actorId: actorId,
-        prompt,
-        createdAt: waitingAt,
-      })
-      const waitingNode = await workflowRuns.nodes.wait({
-        projectId: context.runtime.projectId,
-        id: nodeRun.id,
-        waitingAt,
-        executionToken: context.job.execution?.token,
-      })
-      const waitingRun = await workflowRuns.wait({
-        projectId: context.runtime.projectId,
-        id: context.job.id,
-        waitingAt,
-        executionToken: context.job.execution?.token,
-      })
-      return { agentExecution: agentNodeRun, nodeRun: waitingNode, run: waitingRun }
+    const park = await parkWorkflowRun({
+      context,
+      nodeRun,
+      reason: "agent",
+      waitingAt,
+      alongside: async (tx) => {
+        await tx.executions.create(agentExecution)
+        await tx.workflowRuns?.agentNodes.create({
+          projectId: context.runtime.projectId,
+          nodeRunId: nodeRun.id,
+          executionId: agentExecution.id,
+          actorId: actorId,
+          prompt,
+          createdAt: waitingAt,
+        })
+
+        return {}
+      },
     })
 
     context.markSideEffectBoundaryPassed()
@@ -170,6 +150,6 @@ export const agentNodeExecutor: WorkflowNodeExecutor<WorkflowAgentNodeDefinition
       )
     }
 
-    return { status: "waiting", ...parked, waitingAt }
+    return { status: "waiting", park }
   },
 }

@@ -272,3 +272,8 @@ export {
   runWorkflowInterventionStorageContractSuite,
   type WorkflowInterventionStorageContractSuiteOptions,
 } from "./workflow-intervention-storage-contract"
+export {
+  runWorkflowRunStorageContractSuite,
+  type WorkflowRunStorageContractStorage,
+  type WorkflowRunStorageContractSuiteOptions,
+} from "./workflow-run-storage-contract"

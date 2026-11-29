@@ -20,12 +20,15 @@ import {
 import { flushSixbErrors } from "@sixb/core/internal/error-reporting"
 import { createSixbError } from "@sixb/core/internal/errors"
 import { LOGS_STREAM } from "@sixb/core/internal/logging"
+import { enqueueWorkflowResume } from "@sixb/core/internal/workflows"
 import { type DecisionModel, decisionOutput, question } from "@sixb/core/models"
 import type { ClaimedQueueJob, WorkflowQueueJob } from "@sixb/core/queues"
 import {
+  claimTestRun,
   createTestSixb,
   createTestWorkflowExecution,
   type TestExecutionHost,
+  testRunExecution,
 } from "@sixb/core/testing"
 import { WorkflowWorker } from "../src"
 
@@ -94,6 +97,34 @@ const workers: WorkflowWorker[] = []
 class InspectableWorkflowWorker extends WorkflowWorker {
   decideExecutionError(claimed: ClaimedQueueJob<WorkflowQueueJob>, error: unknown) {
     return this.onExecutionError(claimed, error)
+  }
+
+  claimDelivery(claimed: ClaimedQueueJob<WorkflowQueueJob>) {
+    return this.claimRun(claimed, testRunExecution(claimed.job.payload.runId, "inspected"))
+  }
+}
+
+/** A delivery of a run's resume job, as a claim hands it over. */
+function resumeDelivery(
+  projectId: string,
+  runId: string,
+  attempt: number
+): ClaimedQueueJob<WorkflowQueueJob> {
+  const now = new Date().toISOString()
+
+  return {
+    leaseId: `lease:${runId}`,
+    claimedAt: now,
+    leaseExpiresAt: now,
+    job: {
+      id: `${runId}:resume`,
+      projectId,
+      createdAt: now,
+      availableAt: now,
+      attempt,
+      type: "workflow.run.resume.requested",
+      payload: { runId, nodeRunId: `${runId}:node:1` },
+    },
   }
 }
 
@@ -304,6 +335,164 @@ describe("WorkflowWorker", () => {
     await expect(
       worker.decideExecutionError(claimed, new Error("storage unavailable"))
     ).resolves.toMatchObject({ kind: "retry", availableAt: expect.any(String) })
+  })
+
+  // Before the fix any delivery that hit a coded error failed the run with the token it read: a
+  // stale one ended a run another delivery was running. Reproduce by dropping `holds` from
+  // `onExecutionError` in worker.ts.
+  test("leaves a run another delivery holds when a stale one hits a coded error", async () => {
+    const workflow = defineWorkflow("stale-coded-error")
+      .input({ transaction: ref(Transaction) })
+      .then(findBestInvoice)
+    const sixb = createSixb({ workflows: [workflow] })
+    const worker = new InspectableWorkflowWorker(sixb)
+    const runId = "workflow-run-held-elsewhere"
+    await requestWorkflowRun(sixb, workflow, runId, {
+      transaction: { objectTypeId: "Transaction", primaryId: "txn_1" },
+    })
+    await claimTestRun(sixb.storage.workflowRuns!, {
+      projectId: sixb.id,
+      id: runId,
+      token: "the-live-delivery",
+    })
+
+    const stale = { ...resumeDelivery(sixb.id, runId, 1) }
+    const decision = await worker.decideExecutionError(
+      { ...stale, job: { ...stale.job, type: "workflow.run.requested", payload: { runId } } },
+      createSixbError("internal.unexpected", "[Test] A stale delivery's own failure.")
+    )
+
+    expect(decision).toEqual({ kind: "fail" })
+    expect(
+      await sixb.storage.workflowRuns!.getById({ projectId: sixb.id, id: runId })
+    ).toMatchObject({ status: "running", execution: { token: "the-live-delivery" } })
+  })
+
+  // Before the fix the last failed try ended the wait the job named, which an older job names
+  // wrongly, and so ended nothing: reproduce by passing `payload.nodeRunId` alone from
+  // `retryResume` in worker.ts, and the run below still waits.
+  test("ends a run whose resume keeps failing at the node the run waits on", async () => {
+    const workflow = defineWorkflow("resume-keeps-failing")
+      .input({ transaction: ref(Transaction) })
+      .then(findBestInvoice)
+      .then(reviewInvoice, ({ steps }) => ({ invoice: steps.findBestInvoice.invoice }))
+    const sixb = createSixb({ workflows: [workflow] })
+    const worker = new InspectableWorkflowWorker(sixb)
+    workers.push(worker)
+    const runs = sixb.storage.workflowRuns!
+    const runId = "workflow-run-resume-keeps-failing"
+    await requestWorkflowRun(sixb, workflow, runId, {
+      transaction: { objectTypeId: "Transaction", primaryId: "txn_1" },
+    })
+    await worker.start()
+    await waitFor(
+      () => runs.getById({ projectId: sixb.id, id: runId }),
+      (run) => run?.status === "waiting"
+    )
+    await worker.stop()
+    await runs.wake({ projectId: sixb.id, id: runId, nodeRunId: `${runId}:node:1` })
+
+    // The last of its tries, under a job older than the run's park.
+    const last = resumeDelivery(sixb.id, runId, 5)
+    const decision = await worker.decideExecutionError(
+      {
+        ...last,
+        job: {
+          ...last.job,
+          type: "workflow.run.resume.requested",
+          payload: { runId, nodeRunId: `${runId}:node:0` },
+        },
+      },
+      new Error("[Test] Storage is unavailable.")
+    )
+
+    expect(decision).toMatchObject({ kind: "fail" })
+    expect(await runs.getById({ projectId: sixb.id, id: runId })).toMatchObject({
+      status: "failed",
+      error: { details: { nodeRunId: `${runId}:node:1` } },
+    })
+  })
+
+  // Before the fix an early delivery went back through the queue's retry, spending a try: four of
+  // them and one storage blip failed a healthy run. Reproduce by making the early branch of
+  // `resumeDelivery` in worker.ts throw, and the job below is not a fresh one.
+  test("completes an early delivery and leaves a fresh job at the run's wake time", async () => {
+    const workflow = defineWorkflow("early-resume")
+      .input({ transaction: ref(Transaction) })
+      .then(findBestInvoice)
+      .then(reviewInvoice, ({ steps }) => ({ invoice: steps.findBestInvoice.invoice }))
+    const sixb = createSixb({ workflows: [workflow] })
+    const worker = new InspectableWorkflowWorker(sixb)
+    workers.push(worker)
+    const runs = sixb.storage.workflowRuns!
+    const runId = "workflow-run-early"
+    await requestWorkflowRun(sixb, workflow, runId, {
+      transaction: { objectTypeId: "Transaction", primaryId: "txn_1" },
+    })
+    await worker.start()
+    await waitFor(
+      () => runs.getById({ projectId: sixb.id, id: runId }),
+      (run) => run?.status === "waiting"
+    )
+    await worker.stop()
+
+    jest.useFakeTimers()
+    try {
+      const wakeAt = new Date(Date.now() + 3_600_000)
+      await runs.wake({ projectId: sixb.id, id: runId, nodeRunId: `${runId}:node:1`, wakeAt })
+
+      const delivery = await worker.claimDelivery(resumeDelivery(sixb.id, runId, 4))
+      const early = await sixb.queues.workflows.claim({ projectId: sixb.id, workerId: "test" })
+      jest.advanceTimersByTime(3_600_001)
+      const [due] = await sixb.queues.workflows.claim({ projectId: sixb.id, workerId: "test" })
+
+      expect(delivery.outcome).toBe("settled")
+      expect(early).toEqual([])
+      expect(due?.job).toMatchObject({ id: `${runId}:resume`, attempt: 1 })
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  // Before the fix a run a newer version parked read as parked by an older one, resumed at once
+  // and failed: reproduce by dropping the `isKnownWaitReason` check from `resumeDelivery`, and the
+  // delivery is deferred to a resume instead of settled.
+  test("leaves a run waiting for a reason this version does not know to the version that does", async () => {
+    const workflow = defineWorkflow("newer-wait")
+      .input({ transaction: ref(Transaction) })
+      .then(findBestInvoice)
+      .then(reviewInvoice, ({ steps }) => ({ invoice: steps.findBestInvoice.invoice }))
+    const sixb = createSixb({ workflows: [workflow] })
+    const worker = new InspectableWorkflowWorker(sixb)
+    workers.push(worker)
+    const runs = sixb.storage.workflowRuns!
+    const runId = "workflow-run-newer-wait"
+    await requestWorkflowRun(sixb, workflow, runId, {
+      transaction: { objectTypeId: "Transaction", primaryId: "txn_1" },
+    })
+    await worker.start()
+    await waitFor(
+      () => runs.getById({ projectId: sixb.id, id: runId }),
+      (run) => run?.status === "waiting"
+    )
+    await worker.stop()
+
+    // As a newer version would leave it: waiting on a sleep, due now.
+    const parked = await runs.getById({ projectId: sixb.id, id: runId })
+    const memory = runs as unknown as { runs: Map<string, typeof parked> }
+    memory.runs.set(`${sixb.id}:${runId}`, {
+      ...parked!,
+      wait: { reason: "sleep", nodeRunId: `${runId}:node:1`, wakeAt: new Date(0) },
+    })
+
+    const delivery = await worker.claimDelivery(resumeDelivery(sixb.id, runId, 3))
+
+    // Left to the runs pass, which asks again with a fresh job each round: no try is spent here.
+    expect(delivery.outcome).toBe("settled")
+    expect(await sixb.queues.workflows.claim({ projectId: sixb.id, workerId: "test" })).toEqual([])
+    expect(await runs.getById({ projectId: sixb.id, id: runId })).toMatchObject({
+      status: "waiting",
+    })
   })
 
   test("streams a run-scoped log line to the broker", async () => {
@@ -761,18 +950,12 @@ describe("WorkflowWorker", () => {
         approvedInvoice: { objectTypeId: "Invoice", primaryId: "inv_reviewed" },
       },
     })
-    await sixb.queues.workflows.enqueue({
+    const due = await sixb.storage.workflowRuns!.wake({
       projectId: sixb.id,
-      jobs: [
-        {
-          type: "workflow.run.resume.requested",
-          payload: {
-            runId: "wfrun_worker_resume_failed",
-            nodeRunId: "wfrun_worker_resume_failed:node:1",
-          },
-        },
-      ],
+      id: "wfrun_worker_resume_failed",
+      nodeRunId: "wfrun_worker_resume_failed:node:1",
     })
+    await enqueueWorkflowResume(sixb.queues.workflows, { projectId: sixb.id, run: due!.run })
 
     const run = await waitFor(
       () =>

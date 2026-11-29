@@ -7,8 +7,11 @@ import {
   type ClaimableRun,
   isOrphanedRun,
   isStaleRun,
+  isStaleSince,
   ORPHANED_RUN_AFTER_MS,
 } from "../storage/run-claim"
+import { cancelWorkflowRunWithWaits } from "../workflows/cancel"
+import { workflowResumeJob } from "../workflows/wake"
 import { recoverJobId } from "./job-ids"
 import { type ProjectionRunRecovery, republishQueuedProjectionRuns } from "./lost-projection-runs"
 
@@ -24,12 +27,19 @@ const COUNT_LIMIT = 1_000
 
 const SOURCE = "SixbRunRecovery"
 const LOST_WORKER = "Its worker was lost, and it was too old or too unclear to resume."
+const STALE_WAKE = "It was due a week ago and never resumed: what it would do next is too late now."
 
 export interface RepublishLostRunsInput {
   readonly projectId: string
   readonly storage: Pick<
     Storage,
-    "executions" | "syncRuns" | "pipelineRuns" | "workflowRuns" | "projectionRuns"
+    | "executions"
+    | "syncRuns"
+    | "pipelineRuns"
+    | "workflowRuns"
+    | "workflowInterventions"
+    | "projectionRuns"
+    | "transaction"
   >
   readonly queues: Pick<Queues, "syncRuns" | "pipelines" | "workflows" | "projections">
   readonly events: Pick<DomainEventLog, "emit">
@@ -72,6 +82,14 @@ interface RunLane<TRun extends LostRunCandidate> {
   enqueue(jobs: readonly RecoveryJob[]): Promise<unknown>
   /** End what the run left running, its steps or its nodes. */
   cancelChildren?(run: TRun, failure: LostRunFailure): Promise<void>
+  /** Waiting runs left past their wake time, oldest first: their resume job may be lost. */
+  listDue?(input: { readonly dueBy: Date; readonly limit: number }): Promise<readonly TRun[]>
+  /** When a due run became due, for the stale rule. */
+  dueSince?(run: TRun): Date
+  /** Ask again for the resume of each, under the one job id each run keeps. */
+  wake?(runs: readonly TRun[]): Promise<unknown>
+  /** End a run due so long ago it should not go on, with what it waits for. */
+  cancelDue?(run: TRun, failure: LostRunFailure): Promise<EventsAppendInput["events"][number]>
   cancel(run: TRun, failure: LostRunFailure): Promise<EventsAppendInput["events"][number]>
 }
 
@@ -90,6 +108,10 @@ interface RecoveryJob {
  *   the triggers that were waiting on it fire again.
  * - A run lost for a week ends `cancelled` too, whatever it was: nothing it was asked for should
  *   happen by surprise that late, least of all a workflow's side effects.
+ * - A waiting workflow run past its wake time gets its resume job again, unless one is still
+ *   waiting or running: that one keeps its place and its tries. Whatever made the run due recorded
+ *   the time before asking for the job, so a lost job never strands it. A run due for a week ends
+ *   `cancelled`, with what it waits for, as a lost run that old does.
  *
  * A delivery that finds the run held or finished does nothing, so this can be wrong about a job
  * being lost without doing harm. Projections have no older version to settle, and retry without a
@@ -144,8 +166,14 @@ async function countLane<TRun extends LostRunCandidate>(
 
   const lost = await listLostRuns(input, lane, COUNT_LIMIT)
   const end = lost.filter((run) => isBeyondRecovery(run, input.now)).length
+  const due = await listDueRuns(input, lane, COUNT_LIMIT)
+  const stale = due.filter((run) => isStaleDue(lane, run, input.now)).length
 
-  return { primitive: lane.primitive, goOn: lost.length - end, end }
+  return {
+    primitive: lane.primitive,
+    goOn: lost.length - end + due.length - stale,
+    end: end + stale,
+  }
 }
 
 function listLostRuns<TRun extends LostRunCandidate>(
@@ -161,6 +189,25 @@ function listLostRuns<TRun extends LostRunCandidate>(
     orphanedBefore: new Date(now.getTime() - ORPHANED_RUN_AFTER_MS),
     limit,
   })
+}
+
+function listDueRuns<TRun extends LostRunCandidate>(
+  { now }: Pick<RepublishLostRunsInput, "now">,
+  lane: RunLane<TRun>,
+  limit: number
+): Promise<readonly TRun[]> {
+  if (!lane.listDue) return Promise.resolve([])
+
+  return lane.listDue({ dueBy: new Date(now.getTime() - JOB_ON_ITS_WAY_MS), limit })
+}
+
+function isStaleDue<TRun extends LostRunCandidate>(
+  lane: RunLane<TRun>,
+  run: TRun,
+  now: Date
+): boolean {
+  const since = lane.dueSince?.(run)
+  return since !== undefined && isStaleSince(since, now)
 }
 
 function isBeyondRecovery(run: LostRunCandidate, now: Date): boolean {
@@ -187,11 +234,24 @@ async function recoverLane<TRun extends LostRunCandidate>(
   const jobs = lost.filter((run) => !isBeyondRecovery(run, now)).map(recoveryJob)
 
   if (jobs.length > 0) await lane.enqueue(jobs)
+
+  const due = await listDueRuns(input, lane, input.limit ?? DEFAULT_LIMIT)
+  const staleDue = due.filter((run) => isStaleDue(lane, run, now))
+  const wakes = due.filter((run) => !isStaleDue(lane, run, now))
+
+  for (const run of staleDue) {
+    await settleDueRun(input, lane, run).catch((error) => failures.push(error))
+  }
+  if (wakes.length > 0) await lane.wake?.(wakes)
+
   if (failures.length > 0) {
     throw new AggregateError(failures, "[Sixb] Could not end every run beyond recovery.")
   }
 
-  return { republished: jobs.length, settled: beyondRecovery.length - failures.length }
+  return {
+    republished: jobs.length + wakes.length,
+    settled: beyondRecovery.length + staleDue.length - failures.length,
+  }
 }
 
 async function settleRun<TRun extends LostRunCandidate>(
@@ -203,6 +263,23 @@ async function settleRun<TRun extends LostRunCandidate>(
 
   await lane.cancelChildren?.(run, failure)
   const finished = await lane.cancel(run, failure)
+
+  await input.events.emit(
+    { events: [finished], correlationId: await readCorrelationId(input, run) },
+    { source: SOURCE }
+  )
+}
+
+async function settleDueRun<TRun extends LostRunCandidate>(
+  input: RepublishLostRunsInput,
+  lane: RunLane<TRun>,
+  run: TRun
+): Promise<void> {
+  if (!lane.cancelDue) return
+
+  const stale = new Error(`[Sixb] Run '${run.id}' was due a week ago and never resumed.`)
+  const failure = runFailure(input, run, stale, STALE_WAKE)
+  const finished = await lane.cancelDue(run, failure)
 
   await input.events.emit(
     { events: [finished], correlationId: await readCorrelationId(input, run) },
@@ -340,6 +417,38 @@ function workflowLane({ projectId, storage, queues, now }: LaneInput) {
     enqueue: (jobs) =>
       queues.workflows.enqueue({ projectId, jobs: queueJobs("workflow.run.requested", jobs) }),
 
+    listDue: (filter) => runs.listDue({ ...filter, projectId }),
+
+    dueSince: (run) => run.wait?.wakeAt ?? now,
+
+    // A job still waiting or running keeps its place, its backoff and its tries.
+    wake: (due) =>
+      queues.workflows.enqueue({
+        projectId,
+        jobs: due.flatMap((run) => workflowResumeJob(run, "settled") ?? []),
+      }),
+
+    async cancelDue(run, failure) {
+      const { run: cancelled } = await cancelWorkflowRunWithWaits(storage, {
+        projectId,
+        runId: run.id,
+        cancelledAt: now,
+        error: failure,
+        agentError: () => failure,
+      })
+
+      return {
+        type: "workflow.run.finished",
+        payload: {
+          workflowId: run.workflowId,
+          runId: run.id,
+          status: "cancelled",
+          finishedAt: (cancelled.finishedAt ?? now).toISOString(),
+          error: failure,
+        },
+      }
+    },
+
     async cancelChildren(run, failure) {
       const { nodes } = await runs.nodes.list({
         projectId,
@@ -375,7 +484,16 @@ function workflowLane({ projectId, storage, queues, now }: LaneInput) {
 }
 
 function lostWorkerFailure(input: RepublishLostRunsInput, run: LostRunCandidate): LostRunFailure {
-  const lost = withFailureMessage(new Error(`[Sixb] Run '${run.id}' lost its worker.`), LOST_WORKER)
+  return runFailure(input, run, new Error(`[Sixb] Run '${run.id}' lost its worker.`), LOST_WORKER)
+}
+
+function runFailure(
+  input: RepublishLostRunsInput,
+  run: LostRunCandidate,
+  cause: Error,
+  explanation: string
+): LostRunFailure {
+  const lost = withFailureMessage(cause, explanation)
 
   return captureSixbFailure(lost, {
     allowedCodes: ["runtime.cancelled"],

@@ -163,6 +163,7 @@ const SHIPPED_MIGRATIONS = [
   "122-ontology-migrate-executions",
   "123-ontology-migration-runs",
   "124-ontology-migration-staged-values",
+  "125-workflow-run-waits",
 ]
 
 const steps = postgresStorageMigrations.steps
@@ -603,6 +604,110 @@ describe("Postgres storage migrations", () => {
           },
         },
       ])
+    })
+  })
+
+  test("a run waiting from before 125 waits on its last node, due once something woke it", async () => {
+    // Removal proof: drop 125's UPDATE; every run below reads with no wait, and the answered review
+    // and the finished agent step have no wake time for the runs pass to find. Make it set now():
+    // both are due on upgrade day instead of when they were answered.
+    const index = indexOf("125-workflow-run-waits")
+    await withDatabase({ migrateThrough: index }, async ({ storage, sql, migrateThrough }) => {
+      const runs = storage.workflowRuns
+      const park = async (runId: string, nodeType: "intervention" | "agent") => {
+        const executionId = await createTestWorkflowExecution(storage.executions, {
+          projectId: "project-a",
+          workflowId: "approve-invoice",
+          runId,
+        })
+        await runs.queue({
+          id: runId,
+          projectId: "project-a",
+          executionId,
+          workflowId: "approve-invoice",
+          input: {},
+        })
+        await startTestRun(runs, { projectId: "project-a", id: runId })
+        await runs.nodes.start({
+          id: `${runId}:node:0`,
+          projectId: "project-a",
+          workflowRunId: runId,
+          workflowId: "approve-invoice",
+          nodeIndex: 0,
+          nodeType,
+          nodeId: "approve-payment",
+          nodeKey: "approvePayment",
+          input: {},
+        })
+
+        // What the older version's two separate waits wrote.
+        await sql.unsafe("UPDATE workflow_node_runs SET status = 'waiting' WHERE id = $1", [
+          `${runId}:node:0`,
+        ])
+        await sql.unsafe(
+          `UPDATE workflow_runs SET status = 'waiting', execution_token = NULL,
+             execution_queue_lease_expires_at = NULL WHERE id = $1`,
+          [runId]
+        )
+      }
+      const review = (runId: string) =>
+        storage.workflowInterventions.create({
+          id: `${runId}:intervention:0`,
+          projectId: "project-a",
+          workflowId: "approve-invoice",
+          workflowRunId: runId,
+          nodeRunId: `${runId}:node:0`,
+          nodeIndex: 0,
+          nodeId: "approve-payment",
+          nodeKey: "approvePayment",
+          interventionId: "approve-payment",
+          input: {},
+          defaultResponse: {},
+        })
+
+      await park("answered", "intervention")
+      await review("answered")
+      await storage.workflowInterventions.submit({
+        projectId: "project-a",
+        id: "answered:intervention:0",
+        response: { approved: true },
+        submittedAt: new Date("2026-11-20T09:30:00.000Z"),
+      })
+      await park("pending", "intervention")
+      await review("pending")
+      await park("agent-done", "agent")
+      await sql.unsafe(
+        `UPDATE workflow_node_runs SET status = 'succeeded',
+           finished_at = '2026-11-21T14:00:00.000Z' WHERE id = $1`,
+        ["agent-done:node:0"]
+      )
+
+      await migrateThrough(index + 1)
+
+      const read = (id: string) => runs.getById({ projectId: "project-a", id })
+      const answered = await read("answered")
+      const pending = await read("pending")
+      const agentDone = await read("agent-done")
+
+      // Due when the review was answered and the agent step ended, not on upgrade day.
+      expect(answered?.wait).toEqual({
+        reason: "intervention",
+        nodeRunId: "answered:node:0",
+        wakeAt: new Date("2026-11-20T09:30:00.000Z"),
+      })
+      expect(pending?.wait).toEqual({ reason: "intervention", nodeRunId: "pending:node:0" })
+      expect(agentDone?.wait).toEqual({
+        reason: "agent",
+        nodeRunId: "agent-done:node:0",
+        wakeAt: new Date("2026-11-21T14:00:00.000Z"),
+      })
+
+      const due = await runs.listDue({
+        projectId: "project-a",
+        dueBy: new Date(Date.now() + 60_000),
+        limit: 10,
+      })
+      expect(due.map((run) => run.id).sort()).toEqual(["agent-done", "answered"])
     })
   })
 

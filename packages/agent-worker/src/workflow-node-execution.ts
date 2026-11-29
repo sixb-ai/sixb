@@ -372,8 +372,13 @@ async function loadWorkflowAgentNodeExecution(
   // A delivery that outlived the node's success only owes the workflow its resume.
   if (executionRecord.status === "succeeded") {
     await enqueueWorkflowAgentNodeResume(
-      { projectId: context.id, workflowQueue: input.host.queues.workflows },
-      nodeRun
+      {
+        projectId: context.id,
+        storage: context.storage,
+        workflowQueue: input.host.queues.workflows,
+      },
+      nodeRun,
+      "settled"
     )
     return null
   }

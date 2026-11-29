@@ -79,6 +79,24 @@ export function runWorkflowInterventionStorageContractSuite<
       })
     })
 
+    test("asking again for a pending intervention gives it back, and nothing else", async () => {
+      await withStorage(async (storage) => {
+        const first = await storage.create(interventionInput({ id: "review" }))
+
+        // A run that parks again on its review, after a crash, gets the one it asked for.
+        const repeat = await storage.create(
+          interventionInput({ id: "review", defaultResponse: { decision: "reject" } })
+        )
+        const otherNode = await storage
+          .create(interventionInput({ id: "review", nodeRunId: "node-2" }))
+          .catch((error) => error)
+
+        expect(repeat).toEqual(first)
+        expect(otherNode).toBeInstanceOf(WorkflowInterventionError)
+        expect((await storage.list({ projectId })).total).toBe(1)
+      })
+    })
+
     test("submits, cancels, expires, and rejects invalid transitions", async () => {
       await withStorage(async (storage) => {
         await storage.create(interventionInput({ id: "submit-me" }))

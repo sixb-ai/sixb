@@ -6,6 +6,7 @@ export {
   defineWorkflowStep,
   interventionField,
 } from "./builders"
+export { type CancelWorkflowRunWithWaitsInput, cancelWorkflowRunWithWaits } from "./cancel"
 export { WorkflowDefinitionError, WorkflowValidationError } from "./errors"
 export type { WorkflowNodeFailureIdentity } from "./failure"
 export { createWorkflowNodeFailure, unwrapWorkflowNodeFailure } from "./failure"
@@ -104,3 +105,4 @@ export {
   validateWorkflowStepOutput,
   validateWorkflowsAtStartup,
 } from "./validation"
+export { enqueueWorkflowResume, workflowResumeJob } from "./wake"
