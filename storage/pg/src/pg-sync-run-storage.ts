@@ -94,8 +94,13 @@ export class PgSyncRunStorage implements SyncRunStorage {
           ${input.expectedLatestVersionId ?? null},
           ${input.commitMessage ?? null}
         )
+        ON CONFLICT (project_id, id) DO NOTHING
         RETURNING *, checkpoint IS NOT NULL AS checkpoint_present
       `
+
+      // Inside a transaction a failed insert would abort it, so an id that exists already is
+      // skipped rather than refused, and read under a lock below.
+      if (!row) return this.requeueAfterEnqueueFailure(input)
 
       return rowToSyncRunRecord(row)
     } catch (error) {

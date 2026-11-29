@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 import { createSixbError, type SixbCodedError } from "../errors/internal"
 import type { CreateExecutionInput, ExecutionRecord, Storage } from "../storage"
+import { isStorageSerializationFailure } from "../storage"
 import { joinJobId } from "./job-ids"
 
 /** A durable run that waits for a worker: the part of a Sync or Pipeline run dispatch reads. */
@@ -96,6 +97,39 @@ type PersistedRun<TRun extends QueuedRun> =
       readonly jobId?: string
     }
 
+/** How many times a joining admission runs before its serialization failure reaches the caller. */
+const JOIN_ATTEMPTS = 5
+
+/**
+ * Run the transaction that admits a run: it creates the run's execution and its queued run, or
+ * finds the run that already answers the request.
+ *
+ * A request that names its run needs only the default isolation. The run table's primary key
+ * decides between two requests for one id: the second insert waits for the first, then fails, and
+ * its transaction rolls back with its execution. Do not raise it to SERIALIZABLE. There, reading
+ * an absent id locks the B-tree page the id would sit on, so requests for neighbouring ids, which
+ * share that page, abort each other: about five attempts per run with ten callers.
+ *
+ * A request that joins a queued run reads the oldest one before it inserts, and no key protects
+ * that read: two such requests would each find none and queue two runs. That transaction runs
+ * SERIALIZABLE, and the one PostgreSQL aborts runs again here, finds the other's run and joins it.
+ */
+export async function runAdmissionTransaction<T>(
+  storage: Storage,
+  options: { readonly joinsQueuedRun: boolean },
+  run: (tx: Storage) => Promise<T>
+): Promise<T> {
+  if (!options.joinsQueuedRun) return storage.transaction(run)
+
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await storage.transaction(run, { isolation: "serializable" })
+    } catch (error) {
+      if (!isStorageSerializationFailure(error) || attempt >= JOIN_ATTEMPTS) throw error
+    }
+  }
+}
+
 /** Persist an execution and a queued run before publishing the run's queue job. */
 export async function dispatchQueuedRun<TRun extends QueuedRun, TResult>(
   input: DispatchQueuedRunInput<TRun, TResult>
@@ -126,9 +160,10 @@ async function persistRun<TRun extends QueuedRun, TResult>(
   const queuedAt = new Date()
 
   try {
-    return await input.storage.transaction(
-      (tx) => persistRunInTransaction(input, tx, runId, execution, queuedAt),
-      { isolation: "serializable" }
+    return await runAdmissionTransaction(
+      input.storage,
+      { joinsQueuedRun: input.joinQueuedRun === true },
+      (tx) => persistRunInTransaction(input, tx, runId, execution, queuedAt)
     )
   } catch (error) {
     if (!(error instanceof primitive.RunError)) throw error

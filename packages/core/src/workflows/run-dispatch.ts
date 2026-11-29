@@ -229,7 +229,6 @@ async function persistWorkflowRun(
   try {
     return await workflowAdmissionTransaction(
       input.storage,
-      { joinsUnderKeyLock: joinKey !== undefined },
       async (tx): Promise<PersistedWorkflowRun> => {
         if (!tx.workflowRuns) {
           throw new WorkflowValidationError("[Sixb] Workflow run storage is not configured.")
@@ -349,21 +348,22 @@ async function answerJoin(
 }
 
 /**
- * The transaction that admits a run, joining a queued one or queueing its own. A join is decided
- * under its key's lock (`oldestQueued`), at READ COMMITTED, asked for explicitly: each read after
- * the lock must see what the request before it committed, which a snapshot taken earlier (a
- * server defaulting to REPEATABLE READ) would hide. A serializable predicate read would add nothing
- * the lock doesn't, and conflict with the requests of every other key. A request that doesn't join
- * keeps the isolation it has always had.
+ * The transaction that admits a run, joining a queued one or queueing its own. Keys and locks
+ * decide between concurrent requests, not a snapshot, so it runs at READ COMMITTED, asked for
+ * explicitly:
+ * - Two requests for one id: the run's primary key keeps one. The other's insert waits, fails, and
+ *   its transaction rolls back with its execution; it then answers with the run that won.
+ * - A join is decided under its key's lock (`oldestQueued`): each read after the lock must see what
+ *   the request before it committed, which a snapshot taken earlier would hide.
+ *
+ * Do not raise it to SERIALIZABLE. There, reading an absent id locks the B-tree page the id would
+ * sit on, so requests for neighbouring ids, which share that page, abort each other.
  */
 function workflowAdmissionTransaction<T>(
   storage: Storage,
-  options: { readonly joinsUnderKeyLock: boolean },
   admit: (tx: Storage) => Promise<T>
 ): Promise<T> {
-  return storage.transaction(admit, {
-    isolation: options.joinsUnderKeyLock ? "readCommitted" : "serializable",
-  })
+  return storage.transaction(admit, { isolation: "readCommitted" })
 }
 
 /**
