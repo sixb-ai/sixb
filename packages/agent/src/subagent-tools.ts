@@ -1,3 +1,4 @@
+import { posix } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import {
   AGENT_REASONING_LEVELS,
@@ -44,7 +45,7 @@ import type {
 import { AgentStorageError } from "@sixb/core/storage"
 import { delay } from "./abort"
 import { renderHandedFiles, sentSettings } from "./agent-prompt"
-import { formatBytes, SANDBOX_ATTACHMENT_LIMITS } from "./attachments"
+import { CHILD_FILES_DIRECTORY, formatBytes, SANDBOX_ATTACHMENT_LIMITS } from "./attachments"
 import {
   handedFileRefs,
   type InstalledChildFile,
@@ -57,6 +58,7 @@ import { ChildMailClosedError, FamilyMailbox } from "./family-mailbox"
 import { agentToolErrorText } from "./model-adapters"
 import { renderModelLine } from "./model-lines"
 import type { TurnChildren } from "./run-agent-turn"
+import { SANDBOX_CONTEXT_DIRECTORY } from "./run-sandbox"
 import {
   type ContinuationWorkspace,
   continuationTrigger,
@@ -380,22 +382,30 @@ export class SubagentCoordinator {
     return continuing
   }
 
-  async createTools(): Promise<readonly ModelTool[]> {
+  async createTools(
+    options: { readonly lendsWorkspace?: boolean; readonly contextDirectory?: string } = {}
+  ): Promise<readonly ModelTool[]> {
+    const lendsWorkspace = options.lendsWorkspace === true
+    const contextDirectory = options.contextDirectory ?? SANDBOX_CONTEXT_DIRECTORY
+    const childFilesDir = `${posix.join(contextDirectory, CHILD_FILES_DIRECTORY)}/<key>/`
     const spawn: ModelTool<SpawnSubagentInput> = {
       name: "spawn_agent",
       strict: true,
       description: [
-        "Start an isolated child agent and return immediately.",
+        lendsWorkspace
+          ? "Start a child agent in this workspace and return immediately. Collect its result with `wait` and its key."
+          : "Start an isolated child agent and return immediately. Collect its result with `wait` and its key.",
         "Use a short, stable key for the same logical delegation so retries cannot duplicate work.",
         renderSubagentModelGuide(this.models),
         ...modelChoice(this.models).advice,
         OMIT_MODEL,
-        `Pass files to copy files or directories of your sandbox into the child's, at the same paths, before it starts. What the child writes to out/ comes back with wait's result when it finishes, which lists where each file is.`,
-        "Pass readOnly for a review or an investigation that must leave the files as they are: the child gets no edit or write tool; its commands still run.",
-        `A child that has not answered after ${this.models.maxSteps} steps (model calls) stops and fails with agent.step_limit_reached; pass maxSteps to stop it sooner.`,
-        `At most ${this.context.subagentConcurrencyPerRun} child agents may be active for this run.`,
+        lendsWorkspace
+          ? "The child works in this workspace on these same files and sees your changes: name the paths it needs in its task, give each writing child its own files to change, and its changes stay here when it finishes (no out/). Published artifacts appear in $SIXB_ARTIFACTS once wait returns."
+          : `Pass files to copy files or directories of your sandbox into the child's at the same paths before it starts. What the child writes to out/ comes back in wait's result under ${childFilesDir} (and in $SIXB_ATTACHMENTS as <key>/<path>, up to the latest ${SANDBOX_ATTACHMENT_LIMITS.maxFiles} tool files). Published artifacts appear in $SIXB_ARTIFACTS once wait returns.`,
+        "Pass readOnly for a review or investigation that should leave files unchanged: the child gets no edit or write tool, though its commands still run.",
+        `A child that has not answered after ${this.models.maxSteps} steps stops with agent.step_limit_reached; pass maxSteps to stop it sooner. At most ${this.context.subagentConcurrencyPerRun} children may be active at once.`,
       ].join("\n"),
-      inputSchema: spawnInputSchema(this.models),
+      inputSchema: spawnInputSchema(this.models, { lendsWorkspace }),
       parseInput: parseSpawnInput,
       execute: async (value, { signal }) => {
         const output = await this.spawn(value, signal)
@@ -408,10 +418,9 @@ export class SubagentCoordinator {
       name: "message_agent",
       strict: true,
       description: [
-        "Send a message to a child agent still at work, by the key you spawned it with. It reads the message before its next step, or before its first while it is queued, and its answer accounts for it.",
-        "Use it to correct its course, add information it needs, or narrow its task, instead of waiting for an answer you would discard. Then collect its answer with wait as usual.",
-        "A child that finished, or paused for the user's approval, cannot read one.",
-        "While a child waits on the question it asked you, your message is its answer. A child that wait listed as awaiting_answer, paused on its question when an earlier turn ended, continues where it stopped with your message as its answer.",
+        "Send a message to a child agent still at work, by the key you spawned it with. It reads the message before its next step (or before its first while queued), and its answer accounts for it.",
+        "Use it to correct course, add context, or narrow scope instead of discarding its work. A finished child or one paused for approval cannot read one.",
+        "Also use it to answer a child's question (from wait's `questions`, `<sixb_child_questions>`, or `<sixb_waiting_children>`): answer from what you know or the project's data, or tell it to proceed with its best assumption; only ask the user with `ask` (once other children finish) if only the user can answer. A child listed as `awaiting_answer` from an earlier turn continues where it stopped once you reply.",
       ].join("\n"),
       inputSchema: messageInputSchema(),
       parseInput: parseMessageInput,
@@ -1417,7 +1426,10 @@ function formatScaled(value: number, scale: number): string {
   return (Math.round((value / scale) * 100) / 100).toString()
 }
 
-function spawnInputSchema(models: AgentRunDelegation): JsonObject {
+function spawnInputSchema(
+  models: AgentRunDelegation,
+  options: { readonly lendsWorkspace?: boolean } = {}
+): JsonObject {
   return {
     type: "object",
     properties: {
@@ -1450,15 +1462,19 @@ function spawnInputSchema(models: AgentRunDelegation): JsonObject {
         description:
           "At most this many steps (model calls) for the child. Omit it to use the limit.",
       },
-      files: {
-        type: "array",
-        minItems: 1,
-        maxItems: SANDBOX_ATTACHMENT_LIMITS.maxFiles,
-        uniqueItems: true,
-        items: { type: "string", minLength: 1 },
-        description:
-          "Paths of files or directories in your sandbox, such as an attachment from $SIXB_ATTACHMENTS or out/chart.png.",
-      },
+      ...(options.lendsWorkspace
+        ? {}
+        : {
+            files: {
+              type: "array",
+              minItems: 1,
+              maxItems: SANDBOX_ATTACHMENT_LIMITS.maxFiles,
+              uniqueItems: true,
+              items: { type: "string", minLength: 1 },
+              description:
+                "Paths of files or directories in your sandbox, such as an attachment from $SIXB_ATTACHMENTS or out/chart.png.",
+            },
+          }),
       readOnly: {
         type: "boolean",
         description:
