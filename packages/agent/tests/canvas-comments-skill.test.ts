@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { renderInstanceHelp } from "@sixb/cli"
+import { renderHelp } from "@sixb/cli"
 import { quoteArtifactComment } from "@sixb/core/artifacts"
 import { BUILT_IN_SKILLS } from "../src/skills/built-in"
 
@@ -59,6 +59,6 @@ describe("the canvas guide's comments", () => {
     expect(guide).toContain('sixb artifacts comments reply <artifact-id> <comment-id> "<why>"')
 
     // The sandbox's CLI has the commands the guide names.
-    expect(renderInstanceHelp()).toContain("sixb artifacts comments resolve|reply")
+    expect(renderHelp()).toContain("sixb artifacts comments resolve|reply")
   })
 })

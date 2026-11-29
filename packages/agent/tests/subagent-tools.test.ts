@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test"
 import { readAgentRunDelegation } from "@sixb/core/internal/agents"
 import type { LanguageModelCatalog } from "@sixb/core/models"
 import { createModelCatalog } from "@sixb/core/models"
-import { renderSubagentModelGuide } from "../src/subagent-tools"
+import type { ConversationAgentRunRecord } from "@sixb/core/storage"
+import { renderSubagentModelGuide, SubagentCoordinator } from "../src/subagent-tools"
 import { WorkerTestModel } from "./worker-model-fixture"
 
 /** The models a turn's plan offers its children, from the project's catalog. */
@@ -139,5 +140,60 @@ describe("subagent model guidance", () => {
         'Use a tier by default (model: "light" | "standard" | "heavy"). Use a specific model when its description fits the task.',
       ].join("\n")
     )
+  })
+})
+
+describe("spawn_agent capability shaping", () => {
+  const catalog = createModelCatalog({
+    language: [
+      new WorkerTestModel({
+        definition: {
+          kind: "language",
+          providerId: "gateway",
+          modelId: "openai/gpt-5.5",
+          name: "GPT",
+          capabilities: { localTools: true },
+        },
+      }),
+    ],
+  })
+
+  function coordinator() {
+    return new SubagentCoordinator(
+      { models: delegationOf(catalog.language), toolNames: [] },
+      { subagentConcurrencyPerRun: 4 } as never,
+      { id: "run_parent", projectId: "proj_1", threadId: "thr_1" } as ConversationAgentRunRecord,
+      {} as never,
+      () => {}
+    )
+  }
+
+  test("omits files from spawn_agent schema and description when lending the workspace", async () => {
+    // Removal proof: ignore lendsWorkspace in SubagentCoordinator.createTools; spawn_agent then
+    // advertises files and out/ in shared workspaces, contradicting the workspace rule.
+    const [spawn] = await coordinator().createTools({ lendsWorkspace: true })
+    const properties = Object.keys(
+      (spawn?.inputSchema as { readonly properties?: Record<string, unknown> })?.properties ?? {}
+    )
+
+    expect(spawn?.description).toContain("Start a child agent in this workspace")
+    expect(spawn?.description).toContain("no out/")
+    expect(spawn?.description).not.toContain("Pass files to copy")
+    expect(properties).not.toContain("files")
+    expect(properties).toContain("readOnly")
+  })
+
+  test("includes files and the run context directory when spawning isolated children", async () => {
+    const [spawn] = await coordinator().createTools({
+      lendsWorkspace: false,
+      contextDirectory: "/tmp/sixb-agent/run_1",
+    })
+    const properties = Object.keys(
+      (spawn?.inputSchema as { readonly properties?: Record<string, unknown> })?.properties ?? {}
+    )
+
+    expect(spawn?.description).toContain("Start an isolated child agent")
+    expect(spawn?.description).toContain("/tmp/sixb-agent/run_1/children/<key>/")
+    expect(properties).toContain("files")
   })
 })

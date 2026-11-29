@@ -26,6 +26,7 @@ import type {
 import { NEVER_ABORTED_SIGNAL, waitForAbort } from "./abort"
 import {
   type AgentExecutionMode,
+  hasMediaSandboxModels,
   measureAgentSystemPrompt,
   renderCurrentTime,
   sentSettings,
@@ -79,7 +80,7 @@ import {
 } from "./sandbox-api-context"
 import { AgentSandboxFileRegistry } from "./sandbox-file-registry"
 import type { AgentSandboxHandle } from "./sandbox-handle"
-import { MEMORY_SKILL } from "./skills/built-in"
+import { MEMORY_SKILL, MODELS_SKILL } from "./skills/built-in"
 import {
   preflightSubagentContext,
   type SubagentThreadContext,
@@ -198,8 +199,13 @@ export interface CreateConversationAgentEnvironmentInput extends CreateAgentEnvi
   readonly run: ConversationAgentRunRecord
   /** The conversation's history as the turn started (`AgentTurnContext.history`). */
   readonly history: AgentTurnHistory
-  /** Framework-owned tools of the conversational Agent: delegation. */
-  readonly frameworkTools?: readonly ModelTool[]
+  /** Framework-owned tools of the conversational Agent: delegation and user questions. */
+  readonly frameworkTools?:
+    | readonly ModelTool[]
+    | ((capabilities: {
+        readonly lendsWorkspace: boolean
+        readonly contextDirectory: string
+      }) => readonly ModelTool[] | Promise<readonly ModelTool[]>)
   /** Its children, which `wait` and `stop` reach beside its background commands. */
   readonly children?: WaitableChildren
   /**
@@ -273,6 +279,13 @@ export async function createConversationAgentEnvironment(
     signal: sandboxSignal,
     onFailure: (error) => failure.abort(error),
   })
+  const frameworkTools =
+    typeof input.frameworkTools === "function"
+      ? await input.frameworkTools({
+          lendsWorkspace: sandbox.lend !== undefined,
+          contextDirectory: sandbox.contextDirectory,
+        })
+      : input.frameworkTools
   let environment: AgentExecutionEnvironment | undefined
   // A workspace the prompt describes is acquired once: by the summary that continues the turn's
   // prompt when the turn compacts, else when the environment starts.
@@ -363,7 +376,7 @@ export async function createConversationAgentEnvironment(
           web: plan.web,
           networkPolicy: sandbox.networkPolicy,
         }),
-        ...(input.frameworkTools ?? []),
+        ...(frameworkTools ?? []),
       ],
       messages: conversationModelMessages({
         threadContext,
@@ -395,7 +408,7 @@ export async function createConversationAgentEnvironment(
           failure.signal.throwIfAborted()
         },
       },
-      frameworkTools: input.frameworkTools,
+      frameworkTools,
       loadMemory,
       conversationRequest,
     }
@@ -436,7 +449,7 @@ export async function createConversationAgentEnvironment(
       history: messages,
       imageBudget,
       ontologyDocs,
-      frameworkTools: input.frameworkTools,
+      frameworkTools,
       ...(input.children ? { children: input.children } : {}),
       ...(sandbox.lend && input.stopChildren ? { beforeSave: input.stopChildren } : {}),
       ...(memory ? { memory } : {}),
@@ -1049,8 +1062,12 @@ async function startAgentEnvironment(
     attachmentContext,
     ...(input.toolOutputs ? { toolOutputs: input.toolOutputs } : {}),
     ...(input.sandboxSignal ? { signal: input.sandboxSignal } : {}),
-    // A conversation's memory section names the memory skill; other runs never see it.
-    skills: input.memory && mode === "conversation" ? [...plan.skills, MEMORY_SKILL] : plan.skills,
+    // Conditional built-in skills: installed only when their prompt section names them.
+    skills: [
+      ...plan.skills,
+      ...(input.memory && mode === "conversation" ? [MEMORY_SKILL] : []),
+      ...(hasMediaSandboxModels(plan.sandboxModels) ? [MODELS_SKILL] : []),
+    ],
     ontologyFiles: input.ontologyDocs?.files ?? [],
     ...(installedArtifacts ? { artifacts: installedArtifacts } : {}),
     ...(input.memory ? { memory: input.memory.repos } : {}),

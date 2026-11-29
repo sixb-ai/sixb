@@ -5441,6 +5441,15 @@ describe("AgentWorker", () => {
       const systemOf = (request: LanguageModelRequest | undefined) =>
         JSON.stringify(request?.messages.find((message) => message.role === "system")?.content)
       expect(systemOf(parentCalls[0])).toContain("The agents you start with spawn_agent work in")
+      const spawnTool = parentCalls[0]?.tools?.find((tool) => tool.name === "spawn_agent")
+      expect(spawnTool?.description).toContain("Start a child agent in this workspace")
+      expect(spawnTool?.description).not.toContain("Pass files to copy")
+      expect(
+        Object.keys(
+          (spawnTool?.inputSchema as { readonly properties?: Record<string, unknown> })
+            ?.properties ?? {}
+        )
+      ).not.toContain("files")
       expect(systemOf(childCalls[0])).toContain("You work in your parent's workspace")
       expect(systemOf(childCalls[0])).toContain(
         `Working directory: \\"${workspace?.workingDirectory}\\"`
@@ -6331,7 +6340,7 @@ describe("AgentWorker", () => {
       expect(system).toContain("- project/: what everyone in this project should know")
       expect(system).not.toContain("# After")
       expect(system).toContain(
-        "To organize entries into topic files or merge a conflict, read .sixb/agent/skills/sixb-memory/SKILL.md."
+        "For in-place edits, topic files, or merge conflicts, read .sixb/agent/skills/sixb-memory/SKILL.md."
       )
 
       const sandbox = await waitFor(
@@ -6696,7 +6705,8 @@ describe("AgentWorker", () => {
   test("compacts a small window once, then grows into the room it left", async () => {
     // Reproduce: select the boundary with budget.keepRecentTokens alone in
     // prepareAgentConversationContext, with no aim under the limit; each compaction then keeps
-    // half the limit as it is, and the turns after it compact again one after another.
+    // half the limit as it is, past what a checkpoint may leave, and the next one comes a turn or
+    // two later.
     const requests: LanguageModelRequest[] = []
     // The window sits just above what every request carries (the system prompt, the built-in
     // tools' schemas and one turn), so a compaction has history to drop.
@@ -6719,7 +6729,9 @@ describe("AgentWorker", () => {
       let threadId: string | undefined
       const runIds: string[] = []
       const compacted: boolean[] = []
-      for (let turn = 0; turn < 18; turn += 1) {
+      // Turns go on until the second compaction: what the prompt and the tools weigh moves which
+      // turns compact, never whether there are two to compare.
+      for (let turn = 0; turn < 40 && compacted.filter(Boolean).length < 2; turn += 1) {
         const requested = await requestAgent(sixb, {
           ...(threadId === undefined ? {} : { threadId }),
           text: `Turn ${turn}. ${"u".repeat(3_000)}`,
@@ -7339,7 +7351,7 @@ describe("AgentWorker", () => {
         })
       )
       expect(capturedSystem).toContain("headless workflow agent")
-      expect(capturedSystem).toContain("never ask a user for approval or a follow-up question")
+      expect(capturedSystem).toContain("ask a user for approval or follow-up")
       // The task works for whoever started the workflow.
       expect(capturedSystem).toContain('they mean the user {"type":"user","id":"usr_requester"}.')
       // Regression proof: give workflow plans every project skill, or the conversation's
@@ -9168,15 +9180,14 @@ describe("AgentWorker", () => {
       )
       const systemPrompt = firstEnvironment.turnContext.systemPrompt
       expect(systemPrompt).toContain("<sixb_mode_rules>")
-      expect(systemPrompt).toContain("use relative paths from this prompt or sandboxPath values")
-      expect(systemPrompt).toContain("inside a live Sixb project modeled as an ontology")
-      expect(systemPrompt).toContain(
-        "Use the `sixb` CLI only for the live project data or capability needed by the task"
-      )
-      expect(systemPrompt).toContain("Do not run `sixb --help`")
-      expect(systemPrompt).toContain("sixb objects inspect <type> <id>")
+      expect(systemPrompt).toContain("with relative paths from this prompt or `sandboxPath`")
+      expect(systemPrompt).toContain("You operate inside a live Sixb project")
+      expect(systemPrompt).toContain("Use the `sixb` CLI for live project data or actions")
+      expect(systemPrompt).toContain("never `sixb --help`")
+      expect(systemPrompt).toContain("`inspect <type> <id>`")
       // The project has no skills; the catalog holds only the built-in one.
-      expect(systemPrompt).toContain("Available Agent Skills:\n- sixb-artifacts: ")
+      expect(systemPrompt).toContain("Skills ($SIXB_SKILLS_DIR):")
+      expect(systemPrompt).toContain("\n- sixb-artifacts: ")
       expect(systemPrompt).not.toContain("<agent_instructions>")
       expect(systemPrompt).not.toContain("/tmp/sixb-recording-sandbox")
 
@@ -10458,7 +10469,7 @@ describe("AgentWorker", () => {
     expect(system).toContain(
       '<memory repo="project">\n# Ours\n- Quarters start in February\n</memory>'
     )
-    expect(system).toContain("It is read-only for you: only the parent Agent saves to it.")
+    expect(system).toContain("Read-only for you: only the parent Agent saves memory.")
     expect(system).not.toContain("Never ask for confirmation in text")
     expect(system).not.toContain("sixb memory save")
     // The task is dated as its requester reads the time, in their settings.
@@ -13631,7 +13642,7 @@ describe("AgentWorker", () => {
       })
       const run = await waitForTerminalRun(storage, runId)
       expect(run.status).toBe("succeeded")
-      expect(capturedSystem).toContain("Path: .sixb/agent/skills/acme-style/SKILL.md")
+      expect(capturedSystem).toContain("(.sixb/agent/skills/acme-style/SKILL.md)")
       expect(capturedSystem).toContain("Use when drafting Acme customer-facing messages.")
       expect(capturedSystem).toContain(
         "<agent_instructions>\nAlways answer in French.\n</agent_instructions>"
@@ -14030,14 +14041,13 @@ describe("AgentWorker", () => {
       expect(capturedSystem).not.toContain("Asia/Kolkata")
       expect(capturedSystem).toContain("<sixb_mode_rules>")
       expect(capturedSystem).toContain("<sixb_runtime_context>")
-      expect(capturedSystem).toContain("inside a live Sixb project modeled as an ontology")
-      expect(capturedSystem).toContain(
-        "Use the `sixb` CLI only for the live project data or capability needed by the task"
-      )
-      expect(capturedSystem).toContain("Do not run `sixb --help`")
+      expect(capturedSystem).toContain("You operate inside a live Sixb project")
+      expect(capturedSystem).toContain("Use the `sixb` CLI for live project data or actions")
+      expect(capturedSystem).toContain("never `sixb --help`")
       expect(capturedSystem).toContain("Sixb CLI")
       expect(capturedSystem).not.toContain("<agent_instructions>")
-      expect(capturedSystem).toContain("Available Agent Skills:\n- sixb-artifacts: ")
+      expect(capturedSystem).toContain("Skills ($SIXB_SKILLS_DIR):")
+      expect(capturedSystem).toContain("\n- sixb-artifacts: ")
       const createOptions = sandboxes.createOptions[0]
       expect(createOptions?.network).toMatchObject({
         mode: "restricted",
@@ -16081,7 +16091,7 @@ describe("agent tools act as the requester", () => {
       expect(readdirSync(runFilesRoot)).toEqual([])
       // Its prompt describes the folder, and says the parent sees what it changes there.
       expect(childSystem).toContain(`Working directory: ${JSON.stringify(folder)}`)
-      expect(childSystem).toContain("You work in your parent's workspace, on the same files")
+      expect(childSystem).toContain("You work in your parent's workspace on the same files")
       expect(childSystem).not.toContain("out/")
     } finally {
       jest.useRealTimers()
