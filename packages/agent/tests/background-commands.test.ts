@@ -261,11 +261,13 @@ describe("background commands", () => {
       command: `sh -c 'trap "" TERM; echo $$ > child.pid; while true; do sleep 0.05; done' & wait`,
     })
     await waitFor(() => existsSync(join(root, "child.pid")))
-    const child = Number(readFileSync(join(root, "child.pid"), "utf8"))
+    const group = groupOf(started)
 
+    // The whole group, not the process that ignores SIGTERM: the `sleep` it was running dies at
+    // the same SIGKILL but can be reaped after it, and `afterEach` fails a group it still finds.
     try {
       expect(await graced.stop(started.id)).toMatchObject({ status: "stopped" })
-      await waitFor(() => gone(child), { label: "the process that ignores SIGTERM exits" })
+      await waitFor(() => !groupRunning(group), { label: "the command's group exits" })
     } finally {
       await graced.stopAll()
     }
@@ -297,7 +299,7 @@ describe("background commands", () => {
     const group = Number(
       readFileSync(started.outputPath.replace(/\.log$/, ".pid"), "utf8").split(" ")[1]
     )
-    await waitFor(() => gone(group), { label: "the command's group exits" })
+    await waitFor(() => !groupRunning(group), { label: "the command's group exits" })
   })
 
   // Removal proof: await `started` without the signal in BackgroundCommands' start; the start
@@ -828,7 +830,7 @@ describe("background commands on the computer", () => {
     runner = newRunner()
     try {
       const second = await open("agt_run_2")
-      await waitFor(() => gone(group), { label: "the command's group exits" })
+      await waitFor(() => !groupRunning(group), { label: "the command's group exits" })
       expect(gone(unrelated)).toBe(false)
       await second.run.release?.(second.acquired)
     } finally {
