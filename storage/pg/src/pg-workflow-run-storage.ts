@@ -15,6 +15,7 @@ import {
   assertWorkflowAgentNodeRunExecution,
   assertWorkflowRunExecution,
   planWorkflowRunClaim,
+  workflowRunConcurrencyLimit,
 } from "@sixb/core/internal/workflow-run-storage-provider"
 import type { WorkflowIOSnapshot } from "@sixb/core/internal/workflows"
 import type {
@@ -57,6 +58,7 @@ import type {
   WokenWorkflowRun,
   WorkflowAgentNodeRunRecord,
   WorkflowAgentNodeRunStorage,
+  WorkflowConcurrencyKeyInput,
   WorkflowDefinitionRecord,
   WorkflowDefinitionStorage,
   WorkflowNodeRunRecord,
@@ -86,7 +88,12 @@ import {
 } from "./run-claim-sql"
 import { appendRunListFilters, hasEmptyStatuses, queryRunList } from "./run-list-query"
 import { isUniqueViolation } from "./storage-errors"
-import { type PgStoreClient, runPgTransaction } from "./transactions"
+import {
+  isWithinPgTransaction,
+  lockAdvisoryKeys,
+  type PgStoreClient,
+  runPgTransaction,
+} from "./transactions"
 
 const WORKFLOW_RUNS: PgRunTable<WorkflowRunDatabaseRow, WorkflowRunRecord> = {
   name: "workflow_runs",
@@ -133,7 +140,8 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
           input,
           queued_at,
           started_at,
-          attempt
+          attempt,
+          concurrency_key
         ) VALUES (
           ${input.projectId},
           ${input.id},
@@ -143,7 +151,8 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
           ${serializeRecord(input.input)}::text::jsonb,
           ${queuedAt},
           ${queuedAt},
-          ${0}
+          ${0},
+          ${input.concurrencyKey ?? null}
         )
         RETURNING *
       `
@@ -164,7 +173,10 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
     return runPgTransaction(this.sql, async (tx) => {
       const existing = await lockPgRun(tx, WORKFLOW_RUNS, input.projectId, input.id)
 
-      const plan = planWorkflowRunClaim(existing, input)
+      const limit = workflowRunConcurrencyLimit(existing, input)
+      const ahead = limit === undefined ? [] : await readRunsAhead(tx, existing, limit)
+
+      const plan = planWorkflowRunClaim(existing, input, ahead)
       if (!plan.take) return plan.claim
 
       return takePgRun(tx, WORKFLOW_RUNS, input, plan, { definition_hash: plan.definitionHash })
@@ -173,6 +185,44 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
 
   async listLost(input: ListLostRunsInput): Promise<readonly WorkflowRunRecord[]> {
     return listLostPgRuns(this.sql, WORKFLOW_RUNS, input)
+  }
+
+  async oldestQueued(input: WorkflowConcurrencyKeyInput): Promise<WorkflowRunRecord | null> {
+    // Outside a transaction, nothing follows the read for the lock to cover.
+    if (isWithinPgTransaction(this.sql)) await lockConcurrencyKey(this.sql, input)
+
+    const [row] = await this.sql<WorkflowRunDatabaseRow[]>`
+      SELECT * FROM workflow_runs
+      WHERE project_id = ${input.projectId}
+        AND workflow_id = ${input.workflowId}
+        AND concurrency_key = ${input.concurrencyKey}
+        AND status = ${"queued"}
+      ORDER BY queued_at, id
+      LIMIT 1
+    `
+
+    return row ? rowToWorkflowRunRecord(row) : null
+  }
+
+  async countAhead(params: { projectId: string; id: string }): Promise<number> {
+    const [row] = await this.sql<{ ahead: number | string }[]>`
+      SELECT count(*) AS ahead
+      FROM workflow_runs AS run
+      JOIN workflow_runs AS other
+        ON other.project_id = run.project_id
+        AND other.workflow_id = run.workflow_id
+        AND other.concurrency_key = run.concurrency_key
+        AND other.id <> run.id
+        AND (
+          other.status IN ('running', 'waiting')
+          OR (other.status = 'queued' AND (other.queued_at, other.id) < (run.queued_at, run.id))
+        )
+      WHERE run.project_id = ${params.projectId}
+        AND run.id = ${params.id}
+        AND run.status = ${"queued"}
+    `
+
+    return Number(row?.ahead ?? 0)
   }
 
   async releaseExecution(input: ReleaseRunExecutionInput): Promise<void> {
@@ -1062,6 +1112,48 @@ function parseRecord(value: WorkflowIOSnapshot | string): WorkflowIOSnapshot {
   return typeof value === "string" ? (JSON.parse(value) as WorkflowIOSnapshot) : value
 }
 
+/** One lock per key of a workflow: what a claim of its runs, and a request joining one, take. */
+async function lockConcurrencyKey(
+  tx: PgStoreClient,
+  key: WorkflowConcurrencyKeyInput
+): Promise<void> {
+  await lockAdvisoryKeys(tx, [
+    `workflow-runs:${JSON.stringify([key.projectId, key.workflowId, key.concurrencyKey])}`,
+  ])
+}
+
+/**
+ * The runs of a queued run's key that come before it, under the key's lock: in progress first,
+ * then queued before it, at most `limit`. Two runs of a key claimed at once would each see the
+ * other still queued; the lock makes the second see the first.
+ */
+async function readRunsAhead(
+  tx: PgStoreClient,
+  run: WorkflowRunRecord,
+  limit: number
+): Promise<readonly WorkflowRunRecord[]> {
+  const { concurrencyKey } = run
+  if (concurrencyKey === undefined) return []
+
+  await lockConcurrencyKey(tx, { ...run, concurrencyKey })
+
+  const rows = await tx<WorkflowRunDatabaseRow[]>`
+    SELECT * FROM workflow_runs
+    WHERE project_id = ${run.projectId}
+      AND workflow_id = ${run.workflowId}
+      AND concurrency_key = ${concurrencyKey}
+      AND id <> ${run.id}
+      AND (
+        status IN ('running', 'waiting')
+        OR (status = 'queued' AND (queued_at, id) < (${run.queuedAt ?? run.startedAt}, ${run.id}))
+      )
+    ORDER BY status = 'queued', queued_at, id
+    LIMIT ${limit}
+  `
+
+  return rows.map(rowToWorkflowRunRecord)
+}
+
 function rowToWorkflowRunRecord(row: WorkflowRunDatabaseRow): WorkflowRunRecord {
   return {
     id: row.id,
@@ -1081,6 +1173,7 @@ function rowToWorkflowRunRecord(row: WorkflowRunDatabaseRow): WorkflowRunRecord 
     ...(row.current_node_index === null
       ? {}
       : { currentNodeIndex: Number(row.current_node_index) }),
+    ...(row.concurrency_key === null ? {} : { concurrencyKey: row.concurrency_key }),
   }
 }
 
@@ -1239,6 +1332,7 @@ interface WorkflowRunDatabaseRow extends PgRunExecutionColumns {
   wake_at: Date | string | null
   definition_hash: string | null
   current_node_index: number | string | null
+  concurrency_key: string | null
 }
 
 interface WorkflowNodeRunDatabaseRow {

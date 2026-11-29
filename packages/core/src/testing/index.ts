@@ -274,6 +274,11 @@ export {
 } from "./workflow-intervention-storage-contract"
 export { runWorkflowNodeAttemptsContractSuite } from "./workflow-node-attempts-contract"
 export {
+  runWorkflowRunConcurrencyContractSuite,
+  type WorkflowRunConcurrencyContractStorage,
+  type WorkflowRunConcurrencyContractSuiteOptions,
+} from "./workflow-run-concurrency-contract"
+export {
   runWorkflowRunShapeContractSuite,
   type WorkflowRunShapeContractSuiteOptions,
 } from "./workflow-run-shape-contract"

@@ -1108,6 +1108,7 @@ export type {
   WorkflowAgentNodeRunRecord,
   WorkflowAgentNodeRunStatus,
   WorkflowAgentNodeRunStorage,
+  WorkflowConcurrencyKeyInput,
   WorkflowContractShape,
   WorkflowDefinitionRecord,
   WorkflowDefinitionRef,

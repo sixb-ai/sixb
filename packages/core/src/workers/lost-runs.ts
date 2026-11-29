@@ -11,6 +11,7 @@ import {
   ORPHANED_RUN_AFTER_MS,
 } from "../storage/run-claim"
 import { cancelWorkflowRunWithWaits } from "../workflows/cancel"
+import { wakeNextWorkflowRun } from "../workflows/concurrency"
 import { workflowResumeJob } from "../workflows/wake"
 import { recoverJobId } from "./job-ids"
 import { type ProjectionRunRecovery, republishQueuedProjectionRuns } from "./lost-projection-runs"
@@ -436,6 +437,7 @@ function workflowLane({ projectId, storage, queues, now }: LaneInput) {
         error: failure,
         agentError: () => failure,
       })
+      await wakeNextWorkflowRun(queues.workflows, runs, cancelled)
 
       return {
         type: "workflow.run.finished",
@@ -468,6 +470,7 @@ function workflowLane({ projectId, storage, queues, now }: LaneInput) {
         status: "cancelled",
         error: failure,
       })
+      await wakeNextWorkflowRun(queues.workflows, runs, finished)
 
       return {
         type: "workflow.run.finished",

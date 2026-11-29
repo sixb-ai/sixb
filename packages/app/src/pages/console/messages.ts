@@ -19,6 +19,12 @@ export const en = {
     stepsDescription:
       "Each step the run reached, in order. Open one to see what it read and wrote.",
     noSteps: "No step has started yet.",
+    /** A queued run held by its workflow's concurrency limit. */
+    waitingBehind: (count: number) =>
+      plural("en", count, {
+        one: "Waiting behind 1 run with the same key.",
+        other: `Waiting behind ${count} runs with the same key.`,
+      }),
     nodeKinds: {
       step: "Step",
       action: "Action",
@@ -151,6 +157,11 @@ export const fr: Translation<ConsoleMessages> = {
     stepsDescription:
       "Chaque étape atteinte par l’exécution, dans l’ordre. Ouvrez-en une pour voir ce qu’elle a lu et écrit.",
     noSteps: "Aucune étape n’a encore commencé.",
+    waitingBehind: (count: number) =>
+      plural("fr", count, {
+        one: "En attente derrière 1 exécution de même clé.",
+        other: `En attente derrière ${count} exécutions de même clé.`,
+      }),
     nodeKinds: {
       step: "Étape",
       action: "Action",

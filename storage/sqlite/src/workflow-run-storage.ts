@@ -15,6 +15,7 @@ import {
   assertWorkflowAgentNodeRunExecution,
   assertWorkflowRunExecution,
   planWorkflowRunClaim,
+  workflowRunConcurrencyLimit,
 } from "@sixb/core/internal/workflow-run-storage-provider"
 import type { WorkflowIOSnapshot } from "@sixb/core/internal/workflows"
 import type {
@@ -57,6 +58,7 @@ import type {
   WokenWorkflowRun,
   WorkflowAgentNodeRunRecord,
   WorkflowAgentNodeRunStorage,
+  WorkflowConcurrencyKeyInput,
   WorkflowDefinitionRecord,
   WorkflowDefinitionStorage,
   WorkflowNodeRunRecord,
@@ -157,8 +159,9 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
             input,
             queued_at,
             started_at,
-            attempt
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            attempt,
+            concurrency_key
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `
         )
         .run(
@@ -170,7 +173,8 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
           serializeRecord(input.input),
           queuedAt.toISOString(),
           queuedAt.toISOString(),
-          0
+          0,
+          input.concurrencyKey ?? null
         )
     } catch (error) {
       if (isUniqueConstraintError(error)) {
@@ -189,7 +193,11 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
     return this.db.transaction((): WorkflowRunClaim => {
       const existing = requireSqliteRun(this.db, WORKFLOW_RUNS, input.projectId, input.id)
 
-      const plan = planWorkflowRunClaim(existing, input)
+      // SQLite runs one write transaction at a time: the runs ahead cannot change under it.
+      const limit = workflowRunConcurrencyLimit(existing, input)
+      const ahead = limit === undefined ? [] : this.readRunsAhead(existing, limit)
+
+      const plan = planWorkflowRunClaim(existing, input, ahead)
       if (!plan.take) return plan.claim
 
       return takeSqliteRun(this.db, WORKFLOW_RUNS, input, plan, {
@@ -200,6 +208,75 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
 
   async listLost(input: ListLostRunsInput): Promise<readonly WorkflowRunRecord[]> {
     return listLostSqliteRuns(this.db, WORKFLOW_RUNS, input)
+  }
+
+  /** A transaction here holds the database's one write lock, which covers the key. */
+  async oldestQueued(input: WorkflowConcurrencyKeyInput): Promise<WorkflowRunRecord | null> {
+    const row = this.db
+      .query(
+        `
+        SELECT * FROM workflow_runs
+        WHERE project_id = ? AND workflow_id = ? AND concurrency_key = ? AND status = 'queued'
+        ORDER BY queued_at, id
+        LIMIT 1
+      `
+      )
+      .get(input.projectId, input.workflowId, input.concurrencyKey) as WorkflowRunDatabaseRow | null
+
+    return row ? rowToWorkflowRunRecord(row) : null
+  }
+
+  async countAhead(params: { projectId: string; id: string }): Promise<number> {
+    const row = this.db
+      .query(
+        `
+        SELECT count(*) AS ahead
+        FROM workflow_runs AS run
+        JOIN workflow_runs AS other
+          ON other.project_id = run.project_id
+          AND other.workflow_id = run.workflow_id
+          AND other.concurrency_key = run.concurrency_key
+          AND other.id <> run.id
+          AND (
+            other.status IN ('running', 'waiting')
+            OR (other.status = 'queued' AND (other.queued_at, other.id) < (run.queued_at, run.id))
+          )
+        WHERE run.project_id = ? AND run.id = ? AND run.status = 'queued'
+      `
+      )
+      .get(params.projectId, params.id) as { ahead: number } | null
+
+    return row?.ahead ?? 0
+  }
+
+  /** The runs of a queued run's key that come before it: in progress first, at most `limit`. */
+  private readRunsAhead(run: WorkflowRunRecord, limit: number): readonly WorkflowRunRecord[] {
+    if (run.concurrencyKey === undefined) return []
+
+    const rows = this.db
+      .query(
+        `
+        SELECT * FROM workflow_runs
+        WHERE project_id = ? AND workflow_id = ? AND concurrency_key = ? AND id <> ?
+          AND (
+            status IN ('running', 'waiting')
+            OR (status = 'queued' AND (queued_at, id) < (?, ?))
+          )
+        ORDER BY status = 'queued', queued_at, id
+        LIMIT ?
+      `
+      )
+      .all(
+        run.projectId,
+        run.workflowId,
+        run.concurrencyKey,
+        run.id,
+        (run.queuedAt ?? run.startedAt).toISOString(),
+        run.id,
+        limit
+      ) as WorkflowRunDatabaseRow[]
+
+    return rows.map(rowToWorkflowRunRecord)
   }
 
   async releaseExecution(input: ReleaseRunExecutionInput): Promise<void> {
@@ -1270,6 +1347,7 @@ function rowToWorkflowRunRecord(row: WorkflowRunDatabaseRow): WorkflowRunRecord 
     ...rowToWorkflowRunWait(row),
     ...(row.definition_hash === null ? {} : { definitionHash: row.definition_hash }),
     ...(row.current_node_index === null ? {} : { currentNodeIndex: row.current_node_index }),
+    ...(row.concurrency_key === null ? {} : { concurrencyKey: row.concurrency_key }),
   }
 }
 
@@ -1379,6 +1457,7 @@ interface WorkflowRunDatabaseRow extends SqliteRunExecutionColumns {
   wake_at: string | null
   definition_hash: string | null
   current_node_index: number | null
+  concurrency_key: string | null
 }
 
 interface WorkflowNodeRunDatabaseRow {

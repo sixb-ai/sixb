@@ -22,6 +22,7 @@ import type {
   WorkflowRunRecord,
   WorkflowRunStorage,
 } from "../storage/workflow-runs"
+import { wakeNextWorkflowRun } from "../workflows/concurrency"
 import { enqueueWorkflowResume } from "../workflows/wake"
 import { resolveAgentExecutionAuthorization } from "./authority"
 import { createAgentRunExecutionToken } from "./ids"
@@ -141,7 +142,8 @@ export async function claimWorkflowAgentNode(
   if (!host.storage.workflowRuns) {
     throw new Error("[Sixb] Workflow agent nodes require workflow storage.")
   }
-  const agentNodes = host.storage.workflowRuns.agentNodes
+  const workflowRuns = host.storage.workflowRuns
+  const agentNodes = workflowRuns.agentNodes
   const execution = {
     token: createAgentRunExecutionToken(),
     queueLeaseExpiresAt: new Date(input.leaseExpiresAt),
@@ -303,6 +305,7 @@ export async function claimWorkflowAgentNode(
         },
         { source: "SixbAgentWorker" }
       )
+      await wakeNextWorkflowRun(host.workflowQueue, workflowRuns, failed.run)
       return failed
     },
     close: cancel.stop,

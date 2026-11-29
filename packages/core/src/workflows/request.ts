@@ -29,8 +29,9 @@ export interface WorkflowRunRequestResult {
   readonly queuedAt: string
   readonly jobId?: string
   /**
-   * `false` when a deterministic `runId` already existed for the same workflow,
-   * so no second queue job was enqueued.
+   * `false` when a deterministic `runId` already existed for the same workflow, so no second
+   * queue job was enqueued, or when the request joined a run of its concurrency key that had not
+   * started (`.concurrency({ join: true })`): `runId` is then that run's.
    */
   readonly created: boolean
 }

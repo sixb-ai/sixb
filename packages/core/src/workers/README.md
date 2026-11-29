@@ -135,9 +135,39 @@ syncs and not about the dataset: guarding every sync from its start would fail i
 landed while it read.
 
 A run that ends wakes the oldest run waiting for it, with a job of its own. The waiting job comes back
-once a minute in case that word gets lost, and the `runs` pass brings a job to a sibling whose lease
-lapsed. Only a sibling with an execution counts: an older version's run never promised this rule, so
-it holds nothing back, as on that version.
+in case that word gets lost, a minute later at first and twice as late each time it still has to
+wait, up to ten minutes, and the `runs` pass brings a job to a sibling whose lease lapsed. Only a
+sibling with an execution counts: an older version's run never promised this rule, so it holds
+nothing back, as on that version.
+
+### Runs of a workflow per concurrency key
+
+`.concurrency({ key, limit, join })` is the same rule, per workflow and key, with a limit, and
+decided the same way, in the claim:
+
+- **Stored at request.** The key is computed once from the input and stored (`concurrency_key`); a
+  workflow-wide limit stores `""`, no limit stores nothing. The claim reads the limit from the
+  worker's definitions, so a deploy that changes it applies to runs not started yet.
+- **Claimed under the key's lock.** A queued run with a key starts only while fewer than `limit`
+  runs of its key are `running` or `waiting`, or `queued` before it (oldest requested first, then by
+  id). Otherwise the claim says `waiting` and the run keeps its job, retried with the backoff above.
+  Counting the older queued ones is what keeps two runs claimed at once from both starting, and a
+  younger run's recheck from overtaking an older one; the advisory lock on `(project, workflow,
+  key)` serializes claims of one key with requests joining it.
+- **Woken by the run that ends.** Every place a run ends (the worker's observer, the agent worker,
+  cancel routes, the `runs` pass, a failed publication) calls `wakeNextWorkflowRun`, after its
+  commit: the oldest queued run of the key gets its job again under its own id with `replace`, so
+  a job waiting out its backoff is delivered now and a lost one is asked for again. Under a limit
+  above 1, a run that starts wakes the next one as well, since two runs ending together wake the
+  same one. A wake too many costs one claim that says `waiting`; a lost wake costs a backoff.
+- **Joined at request.** With `join`, the request's transaction calls `oldestQueued`, which takes the
+  same lock first: a request that finds nothing queues the run the next request joins, and no claim
+  starts that run in between. Such a request runs at the default isolation: the lock is the
+  arbiter, where a serializable predicate read would conflict with the requests of other keys. It
+  publishes `joinJobId`, as a joining sync trigger does.
+- **What recovery sees.** A held run is a queued run past 30 seconds, so the `runs` pass lists it
+  and enqueues under its id, a no-op while its job waits, and a job again if it was lost. After a
+  week held, it ends `cancelled` like any run lost that long.
 
 ### Runs of an older version
 

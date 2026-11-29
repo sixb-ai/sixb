@@ -13,6 +13,8 @@ import { assertParamArtifactsUpdatable } from "../shared/params/artifact-refs"
 import { assertParamUsersActive } from "../shared/params/user-refs"
 import type { CreateExecutionInput, Storage, WorkflowRunRecord } from "../storage"
 import { WORKFLOW_RUN_FAILURE_CODES, WorkflowRunError } from "../storage"
+import { joinJobId } from "../workers/job-ids"
+import { wakeNextWorkflowRun, workflowRunConcurrencyKey } from "./concurrency"
 import { WorkflowValidationError } from "./errors"
 import type { WorkflowRunRequestResult } from "./request"
 import { snapshotWorkflowInput } from "./snapshot"
@@ -72,11 +74,19 @@ interface DispatchWorkflowRunInput {
 interface PreparedWorkflowRun {
   readonly runId: string
   readonly snapshot: WorkflowIOSnapshot
+  /** Computed once, here, and stored with the run. */
+  readonly concurrencyKey?: string
 }
 
 type PersistedWorkflowRun =
   | {
       readonly created: false
+      readonly run: WorkflowRunRecord
+    }
+  | {
+      /** A run of the same key that has not started: the request joins it. */
+      readonly created: false
+      readonly joined: true
       readonly run: WorkflowRunRecord
     }
   | {
@@ -136,6 +146,8 @@ export async function dispatchWorkflowRun(
 ): Promise<WorkflowRunRequestResult> {
   const request = prepareWorkflowRun(input)
   const persisted = await persistWorkflowRun(input, request)
+  if ("joined" in persisted) return joinWorkflowRun(input, persisted.run)
+
   if (!persisted.created) {
     await input.validateExistingRun?.(persisted.run)
     if (input.validateExistingRun && persisted.run.status === "queued") {
@@ -150,13 +162,17 @@ export async function dispatchWorkflowRun(
 
 function prepareWorkflowRun(input: DispatchWorkflowRunInput): PreparedWorkflowRun {
   const value = input.input ?? {}
+  const snapshot = snapshotWorkflowInput({
+    workflow: input.workflow,
+    value,
+    valueTypesById: input.valueTypesById,
+  })
+  const concurrencyKey = workflowRunConcurrencyKey(input.workflow, snapshot)
+
   return {
     runId: resolveWorkflowRunId(input.runId),
-    snapshot: snapshotWorkflowInput({
-      workflow: input.workflow,
-      value,
-      valueTypesById: input.valueTypesById,
-    }),
+    snapshot,
+    ...(concurrencyKey === undefined ? {} : { concurrencyKey }),
   }
 }
 
@@ -202,8 +218,12 @@ async function persistWorkflowRun(
 
   const execution = await input.createExecution(`exec_${randomUUID()}`, request.runId)
   const queuedAt = new Date()
+  const joinKey = input.workflow.concurrency?.join ? request.concurrencyKey : undefined
+
   try {
-    return await input.storage.transaction(
+    return await runAdmissionTransaction(
+      input.storage,
+      { joinsQueuedRun: joinKey !== undefined },
       async (tx): Promise<PersistedWorkflowRun> => {
         const raced = await tx.workflowRuns?.getById({
           projectId: input.projectId,
@@ -217,6 +237,17 @@ async function persistWorkflowRun(
           throw new WorkflowValidationError("[Sixb] Workflow run storage is not configured.")
         }
 
+        if (joinKey !== undefined) {
+          // Locks the key until this commit: a request that finds nothing queues the run the
+          // next one joins, and the run cannot start in between.
+          const waiting = await tx.workflowRuns.oldestQueued({
+            projectId: input.projectId,
+            workflowId: input.workflow.id,
+            concurrencyKey: joinKey,
+          })
+          if (waiting) return { run: waiting, created: false, joined: true }
+        }
+
         await tx.executions.create(execution)
         const run = await tx.workflowRuns.queue({
           projectId: input.projectId,
@@ -225,10 +256,12 @@ async function persistWorkflowRun(
           workflowId: input.workflow.id,
           input: request.snapshot,
           queuedAt,
+          ...(request.concurrencyKey === undefined
+            ? {}
+            : { concurrencyKey: request.concurrencyKey }),
         })
         return { run, execution, queuedAt, created: true }
-      },
-      { isolation: "serializable" }
+      }
     )
   } catch (error) {
     if (!(error instanceof WorkflowRunError)) throw error
@@ -240,6 +273,48 @@ async function persistWorkflowRun(
     assertExistingWorkflowRun(raced, input.workflow.id, request.snapshot)
     return { run: raced, created: false }
   }
+}
+
+/**
+ * The transaction that admits a run, joining a queued one or queueing its own. A join is decided
+ * under its key's lock (`oldestQueued`), at the default isolation: a serializable predicate read
+ * would add nothing the lock doesn't, and conflict with the requests of every other key. A request
+ * that doesn't join keeps the isolation it has always had.
+ */
+function runAdmissionTransaction<T>(
+  storage: Storage,
+  options: { readonly joinsQueuedRun: boolean },
+  admit: (tx: Storage) => Promise<T>
+): Promise<T> {
+  return storage.transaction(admit, options.joinsQueuedRun ? {} : { isolation: "serializable" })
+}
+
+/**
+ * A request that joined a queued run gets that run back. Its own job may be gone, so the request
+ * brings one under the join id: however many join, the run gets one more job, as syncs do.
+ */
+async function joinWorkflowRun(
+  input: DispatchWorkflowRunInput,
+  run: WorkflowRunRecord
+): Promise<WorkflowRunRequestResult> {
+  const jobId = joinJobId(run.id)
+
+  const [job] = await input.queue.enqueue({
+    projectId: input.projectId,
+    jobs: [
+      {
+        id: jobId,
+        type: "workflow.run.requested",
+        payload: { runId: run.id },
+        ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
+      },
+    ],
+  })
+  if (!job || job.id !== jobId) {
+    throw new WorkflowRunError(`[Sixb] Queue did not acknowledge workflow run '${run.id}'.`)
+  }
+
+  return { ...existingWorkflowRunResult(run), jobId }
 }
 
 async function publishWorkflowRun(
@@ -267,6 +342,9 @@ async function publishWorkflowRun(
             queuedAt: persisted.queuedAt.toISOString(),
             ...(job?.id ? { jobId: job.id } : {}),
             ...(input.source === undefined ? {} : { source: input.source }),
+            ...(persisted.run.concurrencyKey === undefined
+              ? {}
+              : { concurrencyKey: persisted.run.concurrencyKey }),
           },
         },
       ],
@@ -320,12 +398,14 @@ async function failWorkflowRunPublication(
     defaultCode: "internal.unexpected",
     details: { workflowId: run.workflowId, runId: run.id },
   })
-  await workflowRuns.finish({
+  const failed = await workflowRuns.finish({
     projectId: input.projectId,
     id: run.id,
     status: "failed",
     error: failure,
   })
+  // A younger run of its key may wait behind it, as a run requested before it.
+  await wakeNextWorkflowRun(input.queue, workflowRuns, failed)
   reportRunFailure(input.errorReporterHost, error, {
     projectId: input.projectId,
     runKind: "workflow",

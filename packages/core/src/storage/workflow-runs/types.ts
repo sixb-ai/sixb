@@ -192,6 +192,12 @@ export interface WorkflowRunRecord {
   readonly definitionHash?: string
   /** The last node the run started, by index: the one it runs or waits on while it is active. */
   readonly currentNodeIndex?: number
+  /**
+   * The key the run shares a concurrency limit under, with the other runs of its workflow,
+   * computed when it was requested: empty for a workflow-wide limit. Absent when its workflow had
+   * no limit then.
+   */
+  readonly concurrencyKey?: string
 }
 
 /** How many of a node's earlier errors its record keeps: the most recent ones. */
@@ -232,6 +238,7 @@ export interface QueueWorkflowRunInput {
   readonly workflowId: string
   readonly input: WorkflowIOSnapshot
   readonly queuedAt?: Date
+  readonly concurrencyKey?: string
 }
 
 export type ConfirmWorkflowRunExecutionOwnershipInput = ConfirmRunExecutionInput
@@ -244,6 +251,19 @@ export interface ClaimWorkflowRunInput extends ClaimRunInput {
    * this worker. Without it, nothing is checked or recorded.
    */
   readonly definitionHashes?: ReadonlyMap<string, string>
+  /**
+   * How many runs of each workflow may be in progress per concurrency key, by workflow id. A queued
+   * run with a key starts only while fewer than that many runs of its key are running or waiting,
+   * or queued before it; otherwise it is `waiting`, and keeps its job. Without it, nothing waits.
+   */
+  readonly concurrencyLimits?: ReadonlyMap<string, number>
+}
+
+/** The runs of one workflow that share a concurrency key. */
+export interface WorkflowConcurrencyKeyInput {
+  readonly projectId: string
+  readonly workflowId: string
+  readonly concurrencyKey: string
 }
 
 /** A claim, or `unknown`: the run would have been taken, but its workflow isn't one the worker knows. */
@@ -535,6 +555,18 @@ export interface WorkflowRunStorage {
   recordDefinition(input: RecordWorkflowRunDefinitionInput): Promise<WorkflowRunRecord>
   /** Takes a waiting run back to `running` for the execution that resumes it. */
   resume(input: ResumeWorkflowRunInput): Promise<ResumedWorkflowRun>
+  /**
+   * The queued run of a key that starts next, oldest requested first: the one a run that ends
+   * wakes, and the one a request joins. In a transaction it locks the key first, until the
+   * transaction ends, as a claim of a run of that key does: two requests that both find nothing
+   * cannot both queue a run, and a run cannot start between a request joining it and its commit.
+   */
+  oldestQueued(input: WorkflowConcurrencyKeyInput): Promise<WorkflowRunRecord | null>
+  /**
+   * How many runs a queued run waits behind: the runs of its key in progress, and those queued
+   * before it. 0 for a run with no key, or one no longer queued.
+   */
+  countAhead(params: { readonly projectId: string; readonly id: string }): Promise<number>
   finish(input: FinishWorkflowRunInput): Promise<WorkflowRunRecord>
   getById(params: { projectId: string; id: string }): Promise<WorkflowRunRecord | null>
   /** The runs of these executions, in first-occurrence input order; a missing one is omitted. */

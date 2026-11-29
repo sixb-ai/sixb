@@ -25,7 +25,10 @@ import { WorkflowRunError } from "./errors"
 import {
   assertWorkflowAgentNodeRunExecution,
   assertWorkflowRunExecution,
+  compareQueued,
+  isAheadInKey,
   planWorkflowRunClaim,
+  workflowRunConcurrencyLimit,
 } from "./provider"
 import type {
   CancelledWorkflowRun,
@@ -63,6 +66,7 @@ import type {
   WokenWorkflowRun,
   WorkflowAgentNodeRunRecord,
   WorkflowAgentNodeRunStorage,
+  WorkflowConcurrencyKeyInput,
   WorkflowDefinitionRecord,
   WorkflowDefinitionStorage,
   WorkflowNodeRunRecord,
@@ -91,6 +95,14 @@ function normalizeAgentFailure(
   failure: SixbFailure<AgentRunFailureCode> | undefined
 ): SixbFailure<AgentRunFailureCode> | undefined {
   return failure ? parseSixbFailure(failure, AGENT_RUN_FAILURE_CODES) : undefined
+}
+
+function inKey(run: WorkflowRunRecord, key: WorkflowConcurrencyKeyInput): boolean {
+  return (
+    run.projectId === key.projectId &&
+    run.workflowId === key.workflowId &&
+    run.concurrencyKey === key.concurrencyKey
+  )
 }
 
 function assertNonNegativeInteger(value: number, fieldName: string): void {
@@ -182,6 +194,7 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
       queuedAt,
       startedAt: queuedAt,
       attempt: 0,
+      ...(input.concurrencyKey === undefined ? {} : { concurrencyKey: input.concurrencyKey }),
     }
 
     this.runs.set(key, cloneRecord(record))
@@ -191,7 +204,10 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
   async startOrReclaim(input: ClaimWorkflowRunInput): Promise<WorkflowRunClaim> {
     const existing = this.requireExistingWorkflowRun(input.projectId, input.id)
 
-    const plan = planWorkflowRunClaim(cloneRecord(existing), input)
+    const limit = workflowRunConcurrencyLimit(existing, input)
+    const ahead = limit === undefined ? [] : this.runsAhead(existing).slice(0, limit)
+
+    const plan = planWorkflowRunClaim(cloneRecord(existing), input, ahead)
     if (!plan.take) return plan.claim
 
     const { outcome, startedAt, attempt, execution, definitionHash } = plan
@@ -212,6 +228,33 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
 
   async listLost(input: ListLostRunsInput): Promise<readonly WorkflowRunRecord[]> {
     return selectLostRuns(this.runs.values(), input).map((run) => cloneRecord(run))
+  }
+
+  async oldestQueued(input: WorkflowConcurrencyKeyInput): Promise<WorkflowRunRecord | null> {
+    const [oldest] = [...this.runs.values()]
+      .filter((run) => run.status === "queued" && inKey(run, input))
+      .sort(compareQueued)
+
+    return oldest ? cloneRecord(oldest) : null
+  }
+
+  async countAhead(params: { projectId: string; id: string }): Promise<number> {
+    const run = this.runs.get(storageKey(params.projectId, params.id))
+    if (run?.status !== "queued" || run.concurrencyKey === undefined) return 0
+
+    return this.runsAhead(run).length
+  }
+
+  /** The runs of a queued run's key that come before it: in progress first, then oldest queued. */
+  private runsAhead(run: WorkflowRunRecord): readonly WorkflowRunRecord[] {
+    const { concurrencyKey } = run
+    if (concurrencyKey === undefined) return []
+
+    const key = { projectId: run.projectId, workflowId: run.workflowId, concurrencyKey }
+    return [...this.runs.values()]
+      .filter((other) => inKey(other, key) && isAheadInKey(other, run))
+      .sort((left, right) => Number(left.status === "queued") - Number(right.status === "queued"))
+      .map((other) => cloneRecord(other))
   }
 
   async releaseExecution(input: ReleaseRunExecutionInput): Promise<void> {
