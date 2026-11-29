@@ -19,7 +19,8 @@ import {
 } from "@sixb/core"
 import { PipelineRunDispatcher } from "@sixb/core/internal/pipelines"
 import { ProjectionRunDispatcher } from "@sixb/core/internal/projections"
-import { createTestSixb } from "@sixb/core/testing"
+import { SyncRunDispatcher } from "@sixb/core/internal/syncs"
+import { createTestSixb, startTestRun } from "@sixb/core/testing"
 import { PostgresStorage } from "../src"
 import { createPgClient } from "../src/pg-client"
 import { createTestStorage, disposeTestStorage } from "./helpers"
@@ -28,10 +29,12 @@ import { createTestStorage, disposeTestStorage } from "./helpers"
 //
 // Reproduce the conflicts these tests guard against: pass `{ isolation: "serializable" }` again in
 // `runAdmissionTransaction` (packages/core/src/workers/queued-run-dispatch.ts) for a request that
-// does not join, or in `workflowAdmissionTransaction` (packages/core/src/workflows/run-dispatch.ts)
-// for a workflow request. Reading a run id that does not exist yet then locks the B-tree page it would sit
+// does not join. Reading a run id that does not exist yet then locks the B-tree page it would sit
 // on, neighbouring ids share that page, and requests fail with `serialization_failure`; requests
 // for one id fail the same way instead of finding the run.
+//
+// Triggers join the run that has not started yet. Each guard of that path names how to remove it
+// above the test that proves it.
 
 /** Requests in flight at once: enough for several transactions to overlap on one page. */
 const CONCURRENT = 20
@@ -82,16 +85,26 @@ afterEach(async () => {
   for (const dispose of disposables.splice(0).reverse()) await dispose()
 })
 
-async function project() {
+async function project(options: { readonly defaultIsolation?: "repeatable read" } = {}) {
   const { storage: owner, schemaName, connectionString } = await createTestStorage()
   disposables.push(() => disposeTestStorage(owner))
+
+  // Every session opened from here on starts its transactions at that level unless told otherwise.
+  if (options.defaultIsolation) {
+    const admin = createPgClient({ connectionString, schemaName, max: 1 })
+    await admin.unsafe(
+      `ALTER DATABASE "${new URL(connectionString).pathname.slice(1)}"
+         SET default_transaction_isolation = '${options.defaultIsolation}'`
+    )
+    await admin.end()
+  }
+
+  const sql = createPgClient({ connectionString, schemaName, max: 1 })
+  disposables.push(() => sql.end())
 
   // The test storage keeps five connections; requests at once need one each.
   const storage = new PostgresStorage({ connectionString, schemaName, max: CONCURRENT + 2 })
   disposables.push(() => storage.close())
-
-  const sql = createPgClient({ connectionString, schemaName, max: 1 })
-  disposables.push(() => sql.end())
 
   const queues = new InMemoryQueues()
   const lakeStorage = new InMemoryLakeStorage()
@@ -124,7 +137,94 @@ async function project() {
   const jobs = async (queue: "workflows" | "syncRuns" | "pipelines" | "projections") =>
     (await queues[queue].claim({ projectId: host.id, workerId: "test", limit: 100 })).length
 
-  return { host, sixb: createTestSixb(host), storage, lakeStorage, count, jobs }
+  const joins = async (table: "sync_run_joins" | "pipeline_run_joins") => {
+    const [row] = await sql.unsafe<{ joins: number }[]>(
+      `SELECT count(*)::int AS joins FROM "${schemaName}".${table}`
+    )
+    return row?.joins
+  }
+
+  const isolation = async () => {
+    const [row] = await sql.unsafe<{ level: string }[]>(
+      "SELECT current_setting('default_transaction_isolation') AS level"
+    )
+    return row?.level
+  }
+
+  return {
+    host,
+    sixb: createTestSixb(host),
+    storage,
+    lakeStorage,
+    count,
+    jobs,
+    joins,
+    isolation,
+  }
+}
+
+type Project = Awaited<ReturnType<typeof project>>
+
+/**
+ * An event schedule's trigger of the threads sync or pipeline, as the orchestrator sends it: one
+ * run id per event, derived from it, so a replayed event asks for the same run.
+ */
+function triggers(kind: "sync" | "pipeline", { host, storage }: Project) {
+  const dependencies = {
+    id: host.id,
+    definitions: host.definitions,
+    storage,
+    queues: host.queues,
+    branch: null,
+  }
+  const syncs = new SyncRunDispatcher(dependencies)
+  const pipelines = new PipelineRunDispatcher(dependencies)
+  const runId = (eventId: string) => `${kind}:on-thread-change:event:${eventId}`
+  const provenance = (eventId: string) => ({
+    source: { type: "event", eventId } as const,
+    correlationId: eventId,
+  })
+
+  const table = kind === "sync" ? "sync_runs" : "pipeline_runs"
+
+  return {
+    table,
+    joinTable: kind === "sync" ? "sync_run_joins" : "pipeline_run_joins",
+    executorKind: kind,
+
+    dispatch: async (eventId: string, id = runId(eventId)) => {
+      if (kind === "pipeline") {
+        return pipelines.dispatch({
+          pipelineId: "prepare-threads",
+          runId: id,
+          ...provenance(eventId),
+        })
+      }
+
+      const [run] = await syncs.dispatch({
+        syncId: "import-threads",
+        runId: id,
+        ...provenance(eventId),
+      })
+      if (!run) throw new Error("A static sync queues one run.")
+      return run
+    },
+
+    /** Start the run and end it, as a worker that finished it would. */
+    finish: async (id: string) => {
+      const run = { projectId: host.id, id }
+
+      if (kind === "sync") {
+        await startTestRun(storage.syncRuns, run)
+        await storage.syncRuns.finish({ ...run, status: "cancelled" })
+      } else {
+        await startTestRun(storage.pipelineRuns, run)
+        await storage.pipelineRuns.finish({ ...run, status: "cancelled" })
+      }
+    },
+
+    runId,
+  } as const
 }
 
 /** Commit `count` versions of the threads dataset, one after the other, as syncs flush them. */
@@ -262,35 +362,6 @@ describe("Run requests on PostgreSQL", () => {
     expect(await jobs("pipelines")).toBe(1)
   })
 
-  // Reproduce: drop the serializable isolation for a joining request in `runAdmissionTransaction`,
-  // and several triggers each find no queued run and queue their own; drop its retry instead, and
-  // the triggers PostgreSQL aborts fail with `serialization_failure`.
-  test("concurrent triggers of one pipeline queue one run and join it", async () => {
-    const { host, storage, count } = await project()
-    const dispatcher = new PipelineRunDispatcher({
-      id: host.id,
-      definitions: host.definitions,
-      storage,
-      queues: host.queues,
-    })
-
-    const results = await settle(
-      Array.from({ length: CONCURRENT }, (_, index) =>
-        dispatcher.dispatch({
-          pipelineId: "prepare-threads",
-          runId: `threads-version-${index}`,
-          source: { type: "datasetVersion", datasetId: "raw.threads", versionId: `v${index}` },
-          correlationId: `threads-version-${index}`,
-        })
-      )
-    )
-
-    expect(createdCounts(results)).toEqual({ created: 1, existing: CONCURRENT - 1, errors: [] })
-    const runIds = new Set(results.map((result) => typeof result !== "string" && result.runId))
-    expect(runIds.size).toBe(1)
-    expect(await count("pipeline_runs", "pipeline")).toEqual({ runs: 1, executions: 1 })
-  })
-
   // Reproduce: pass `{ isolation: "serializable" }` again for the transaction in
   // `persistProjectionRun` (packages/core/src/projections/run-dispatch.ts). Dispatches for
   // neighbouring versions then read and write the same index pages and fail with
@@ -329,5 +400,90 @@ describe("Run requests on PostgreSQL", () => {
     // A dispatch that lost the race wrote nothing: its execution rolled back with its run.
     expect(await count("projection_runs", "projection")).toEqual({ runs: 1, executions: 1 })
     expect(await jobs("projections")).toBe(1)
+  })
+})
+
+describe.each(["sync", "pipeline"] as const)("Triggers of a %s on PostgreSQL", (kind) => {
+  // Reproduce: drop the key's lock from `oldestQueued` (storage/pg/src/pg-*-run-storage.ts). The
+  // triggers then each find no queued run and queue their own.
+  test("concurrent triggers queue one run and join it", async () => {
+    const target = await project()
+    const trigger = triggers(kind, target)
+
+    const results = await settle(
+      Array.from({ length: CONCURRENT }, (_, index) => trigger.dispatch(`thread-${index}`))
+    )
+
+    expect(createdCounts(results)).toEqual({ created: 1, existing: CONCURRENT - 1, errors: [] })
+    const runIds = new Set(results.map((result) => typeof result !== "string" && result.runId))
+    expect(runIds.size).toBe(1)
+    expect(await target.count(trigger.table, trigger.executorKind)).toEqual({
+      runs: 1,
+      executions: 1,
+    })
+    expect(await target.joins(trigger.joinTable)).toBe(CONCURRENT - 1)
+  })
+
+  // Reproduce: open the joining transaction at the default isolation in `runAdmissionTransaction`,
+  // and let `runPgTransaction` (storage/pg/src/transactions.ts) open a transaction given no level at
+  // the server's default: either one alone still asks for READ COMMITTED. A trigger's snapshot is
+  // then taken before it waits for the key, it never sees the run the one before it queued, and
+  // queues its own.
+  test("concurrent triggers queue one run on a database that defaults to REPEATABLE READ", async () => {
+    const target = await project({ defaultIsolation: "repeatable read" })
+    const trigger = triggers(kind, target)
+    expect(await target.isolation()).toBe("repeatable read")
+
+    const results = await settle(
+      Array.from({ length: CONCURRENT }, (_, index) => trigger.dispatch(`thread-${index}`))
+    )
+
+    expect(createdCounts(results)).toEqual({ created: 1, existing: CONCURRENT - 1, errors: [] })
+    expect(await target.count(trigger.table, trigger.executorKind)).toEqual({
+      runs: 1,
+      executions: 1,
+    })
+  })
+
+  // Reproduce: drop `lockRunId` from `persistRunInTransaction`. A trigger delivered twice at once
+  // then waits on the key alone, finds the run its twin queued under its own id, and records a join
+  // of that id to itself.
+  test("one trigger delivered many times at once queues its run once and joins nothing", async () => {
+    const target = await project()
+    const trigger = triggers(kind, target)
+
+    const results = await settle(
+      Array.from({ length: CONCURRENT }, () => trigger.dispatch("thread-1"))
+    )
+
+    expect(createdCounts(results)).toEqual({ created: 1, existing: CONCURRENT - 1, errors: [] })
+    expect(await target.count(trigger.table, trigger.executorKind)).toEqual({
+      runs: 1,
+      executions: 1,
+    })
+    expect(await target.joins(trigger.joinTable)).toBe(0)
+  })
+
+  // The orchestrator reads retained events again from the start on every deploy. Reproduce: make
+  // `findRequestedRun` (packages/core/src/workers/queued-run-dispatch.ts) ignore a join. The
+  // triggers that joined then find no run under their ids, nothing queued, and queue a new one.
+  test("triggers replayed after the run they joined ended queue nothing", async () => {
+    const target = await project()
+    const trigger = triggers(kind, target)
+    const events = Array.from({ length: CONCURRENT }, (_, index) => `thread-${index}`)
+
+    for (const eventId of events) await trigger.dispatch(eventId)
+    await trigger.finish(trigger.runId("thread-0"))
+
+    const replayed = await settle(events.map((eventId) => trigger.dispatch(eventId)))
+
+    expect(createdCounts(replayed)).toEqual({ created: 0, existing: CONCURRENT, errors: [] })
+    expect(new Set(replayed.map((result) => typeof result !== "string" && result.runId))).toEqual(
+      new Set([trigger.runId("thread-0")])
+    )
+    expect(await target.count(trigger.table, trigger.executorKind)).toEqual({
+      runs: 1,
+      executions: 1,
+    })
   })
 })

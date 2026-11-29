@@ -81,7 +81,8 @@ before it starts:
 | A run is waiting to start | The trigger joins it; no new run is queued |
 | A run is running | One new run is queued; later triggers join it |
 
-A joined run shows the trigger that queued it. A workflow's triggers queue a run each, unless the
+A joined run shows the trigger that queued it. A trigger delivered again, as after a restart, gets
+the run it joined back and queues nothing. A workflow's triggers queue a run each, unless the
 workflow joins the runs of one key with
 [`.concurrency({ key, join: true })`](../workflows/concurrency.md#join-a-run-that-has-not-started):
 a trigger then joins the run of its key that has not started.

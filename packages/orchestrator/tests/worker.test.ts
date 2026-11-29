@@ -26,9 +26,12 @@ import {
   type EventDraft,
   type StableEventEnvelope,
 } from "@sixb/core/internal/events"
+import { PipelineRunDispatcher } from "@sixb/core/internal/pipelines"
 import type { ProjectionDispatchDescriptor } from "@sixb/core/internal/projections"
+import { SyncRunDispatcher } from "@sixb/core/internal/syncs"
 import { WorkflowRunDispatcher } from "@sixb/core/internal/workflows"
 import type { DatasetVersion } from "@sixb/core/lake-storage"
+import { startTestRun } from "@sixb/core/testing"
 import {
   LakeChangeFeed,
   type LakeChangeFeedInput,
@@ -1373,6 +1376,101 @@ describe("OrchestratorWorker", () => {
 
     await waitFor(() => dispatches.length > 0)
     expect(dispatches.map((input) => input.datasetVersion.versionId)).toEqual(["after-start"])
+  })
+
+  // The orchestrator reads retained events again from the start whenever it starts. Reproduce the
+  // duplicate run: make `findRequestedRun` (packages/core/src/workers/queued-run-dispatch.ts)
+  // ignore a join. The trigger that joined then finds no run under its id, nothing queued, and
+  // queues a run of its own on the restart.
+  test("a restart replays the triggers a sync and a pipeline run answered, and queues nothing new", async () => {
+    const changed = defineSchedule("invoice-changed").on(events.object(Invoice).updated())
+    const sync = defineSync("sync-invoices")
+      .when(changed)
+      .from(connector)
+      .read(() => [])
+      .intoDataset(rawInvoices)
+    const pipeline = definePipeline("prepare-invoices")
+      .when(changed)
+      .then(
+        definePipelineStep("copy-invoices")
+          .inputs({ invoices: rawInvoices })
+          .output(cleanInvoices)
+          .run(() => {})
+      )
+    const broker = new InMemoryBroker()
+    const eventRuntime = createEvents(PROJECT_ID, broker)
+    const queues = new InMemoryQueues()
+    const storage = new InMemoryStorage()
+    const host = new SixbHost({
+      id: PROJECT_ID,
+      ontology: [Invoice],
+      connectors: [connector],
+      datasets: [rawInvoices, cleanInvoices],
+      syncs: [sync],
+      pipelines: [pipeline],
+      schedules: [changed],
+      broker,
+      queues,
+      storage,
+      lakeStorage: new InMemoryLakeStorage(),
+      blobStorage: new InMemoryBlobStorage(),
+    })
+
+    let dispatched = 0
+    const syncs = new SyncRunDispatcher(host)
+    const pipelines = new PipelineRunDispatcher(host)
+    const start = async () => {
+      const worker = new OrchestratorWorker({
+        projectId: PROJECT_ID,
+        events: eventRuntime,
+        queues,
+        routes: compileRoutes({ schedules: [changed], syncs: [sync], pipelines: [pipeline] }),
+        dispatchers: {
+          syncs: { dispatch: (input) => syncs.dispatch(input).finally(() => dispatched++) },
+          pipelines: {
+            dispatch: (input) => pipelines.dispatch(input).finally(() => dispatched++),
+          },
+          workflows: createTestWorkflowRunDispatcher(queues),
+        },
+        reporter: {},
+      })
+      workers.push(worker)
+      await worker.start()
+      return worker
+    }
+
+    // Two changes while the runs wait: the second joins the run the first queued.
+    await eventRuntime.publishEnvelopes([
+      makeInvoiceUpdatedEvent(400, 700),
+      makeInvoiceUpdatedEvent(700, 800),
+    ])
+    const worker = await start()
+    await waitFor(() => dispatched === 4)
+
+    const runsOf = async () => ({
+      syncs: (await storage.syncRuns.list({ projectId: PROJECT_ID })).runs,
+      pipelines: (await storage.pipelineRuns.list({ projectId: PROJECT_ID })).runs,
+    })
+    const before = await runsOf()
+    expect(before.syncs).toHaveLength(1)
+    expect(before.pipelines).toHaveLength(1)
+
+    const syncRun = { projectId: PROJECT_ID, id: before.syncs[0]!.id }
+    await startTestRun(storage.syncRuns, syncRun)
+    await storage.syncRuns.finish({ ...syncRun, status: "cancelled" })
+
+    const pipelineRun = { projectId: PROJECT_ID, id: before.pipelines[0]!.id }
+    await startTestRun(storage.pipelineRuns, pipelineRun)
+    await storage.pipelineRuns.finish({ ...pipelineRun, status: "cancelled" })
+
+    // A deploy: the next orchestrator reads both changes again.
+    await worker.stop()
+    await start()
+    await waitFor(() => dispatched === 8)
+
+    const after = await runsOf()
+    expect(after.syncs.map((run) => run.id)).toEqual([before.syncs[0]!.id])
+    expect(after.pipelines.map((run) => run.id)).toEqual([before.pipelines[0]!.id])
   })
 
   test("stop drains pending direct dispatches", async () => {

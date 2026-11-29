@@ -17,9 +17,11 @@ import type {
   ListLostRunsInput,
   ListSyncRunsInput,
   ListSyncRunsResult,
+  OldestQueuedSyncRunInput,
   PrepareSyncRunCommitInput,
   QueueSyncRunInput,
   ReleaseRunExecutionInput,
+  RequestedRun,
   RunClaim,
   SyncRunRecord,
   SyncRunStorage,
@@ -38,6 +40,7 @@ import {
   pgRunExecutionFields,
   releasePgRun,
 } from "./run-claim-sql"
+import { getPgRequestedRun, lockPgJoinKey, lockPgRunId, PgRunJoinStorage } from "./run-joins-sql"
 import { appendRunListFilters, hasEmptyStatuses, queryRunList } from "./run-list-query"
 import { isUniqueViolation } from "./storage-errors"
 import { lockAdvisoryKeys, type PgStoreClient, runPgTransaction } from "./transactions"
@@ -52,10 +55,21 @@ const SYNC_RUNS: PgRunTable<DatabaseRow, SyncRunRecord> = {
 }
 
 export class PgSyncRunStorage implements SyncRunStorage {
+  readonly joins: PgRunJoinStorage
+
   constructor(
     private readonly sql: PgStoreClient,
     private readonly executions: ExecutionStorage
-  ) {}
+  ) {
+    this.joins = new PgRunJoinStorage(
+      sql,
+      "sync_run_joins",
+      (join) =>
+        new SyncRunError(
+          `[SixbPg] Sync run '${join.runId}' already joined another run in project '${join.projectId}'.`
+        )
+    )
+  }
 
   async queue(input: QueueSyncRunInput): Promise<SyncRunRecord> {
     await assertSyncRunExecution({
@@ -323,6 +337,43 @@ export class PgSyncRunStorage implements SyncRunStorage {
       hasMore,
       total,
     }
+  }
+
+  async oldestQueued(input: OldestQueuedSyncRunInput): Promise<SyncRunRecord | null> {
+    await lockPgJoinKey(
+      this.sql,
+      `sync-run-join:${JSON.stringify([input.projectId, input.syncId, input.connectionId ?? null])}`
+    )
+
+    const [row] =
+      input.connectionId === undefined
+        ? await this.sql<DatabaseRow[]>`
+            SELECT *, checkpoint IS NOT NULL AS checkpoint_present FROM sync_runs
+            WHERE project_id = ${input.projectId} AND sync_id = ${input.syncId}
+              AND connection_id IS NULL AND status = 'queued'
+            ORDER BY queued_at, id
+            LIMIT 1
+          `
+        : await this.sql<DatabaseRow[]>`
+            SELECT *, checkpoint IS NOT NULL AS checkpoint_present FROM sync_runs
+            WHERE project_id = ${input.projectId} AND sync_id = ${input.syncId}
+              AND connection_id = ${input.connectionId} AND status = 'queued'
+            ORDER BY queued_at, id
+            LIMIT 1
+          `
+
+    return row ? rowToSyncRunRecord(row) : null
+  }
+
+  async lockRunId(params: { projectId: string; id: string }): Promise<void> {
+    await lockPgRunId(this.sql, "sync_runs", params)
+  }
+
+  async getRequested(params: {
+    projectId: string
+    id: string
+  }): Promise<RequestedRun<SyncRunRecord>> {
+    return getPgRequestedRun(this.sql, SYNC_RUNS, "sync_run_joins", params)
   }
 
   async listLatestBySyncIds(input: ListLatestSyncRunsInput): Promise<ListLatestSyncRunsResult> {

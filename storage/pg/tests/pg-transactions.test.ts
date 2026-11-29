@@ -50,6 +50,7 @@ describe("runPgTransaction", () => {
   test.each([
     // Never the server's default: a transaction always names its level.
     [undefined, "BEGIN ISOLATION LEVEL READ COMMITTED"],
+    ["readCommitted", "BEGIN ISOLATION LEVEL READ COMMITTED"],
     ["serializable", "BEGIN ISOLATION LEVEL SERIALIZABLE"],
   ] as const)("folds isolation %p into %p, commits, and releases", async (isolation, begin) => {
     const pool = fakePool()

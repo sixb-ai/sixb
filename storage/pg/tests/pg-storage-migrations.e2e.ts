@@ -175,6 +175,7 @@ const SHIPPED_MIGRATIONS = [
   "134-workflow-node-conditions",
   "135-workflow-children",
   "136-workflow-run-retries",
+  "137-sync-pipeline-run-joins",
 ]
 
 const steps = postgresStorageMigrations.steps
@@ -2512,12 +2513,12 @@ describe("Postgres storage migrations", () => {
           })
           expect(report?.applied).toEqual(SHIPPED_MIGRATIONS)
           expect(await readMigrationRows(sql)).toEqual(
-            SHIPPED_MIGRATIONS.map((id, index) => ({
+            SHIPPED_MIGRATIONS.map((id) => ({
               adapter_id: POSTGRES_STORAGE_ADAPTER_ID,
               checksum_length: 64,
               id,
               status: "applied",
-              version: index + 1,
+              version: Number.parseInt(id, 10),
             }))
           )
           await expect(migrateStorage(storage)).resolves.toMatchObject({ status: "current" })
