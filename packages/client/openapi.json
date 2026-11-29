@@ -28527,6 +28527,7 @@
                                   "internal.unexpected",
                                   "runtime.cancelled",
                                   "workflow.node_failed",
+                                  "workflow.definition_changed",
                                   "ai.usage_limit_exceeded",
                                   "ai.usage_limit_unavailable"
                                 ]
@@ -29006,6 +29007,7 @@
                                 "internal.unexpected",
                                 "runtime.cancelled",
                                 "workflow.node_failed",
+                                "workflow.definition_changed",
                                 "ai.usage_limit_exceeded",
                                 "ai.usage_limit_unavailable"
                               ]
@@ -30511,6 +30513,7 @@
                                   "internal.unexpected",
                                   "runtime.cancelled",
                                   "workflow.node_failed",
+                                  "workflow.definition_changed",
                                   "ai.usage_limit_exceeded",
                                   "ai.usage_limit_unavailable"
                                 ]
@@ -30716,6 +30719,7 @@
                                 "internal.unexpected",
                                 "runtime.cancelled",
                                 "workflow.node_failed",
+                                "workflow.definition_changed",
                                 "ai.usage_limit_exceeded",
                                 "ai.usage_limit_unavailable"
                               ]
@@ -30951,6 +30955,7 @@
                                   "internal.unexpected",
                                   "runtime.cancelled",
                                   "workflow.node_failed",
+                                  "workflow.definition_changed",
                                   "ai.usage_limit_exceeded",
                                   "ai.usage_limit_unavailable"
                                 ]
@@ -31715,7 +31720,8 @@
                                               "sync.execution_failed",
                                               "webhook.delivery_failed",
                                               "webhook.delivery_rejected",
-                                              "workflow.node_failed"
+                                              "workflow.node_failed",
+                                              "workflow.definition_changed"
                                             ]
                                           },
                                           "message": {
@@ -32584,6 +32590,7 @@
                                 "internal.unexpected",
                                 "runtime.cancelled",
                                 "workflow.node_failed",
+                                "workflow.definition_changed",
                                 "ai.usage_limit_exceeded",
                                 "ai.usage_limit_unavailable"
                               ]
@@ -32819,6 +32826,7 @@
                                   "internal.unexpected",
                                   "runtime.cancelled",
                                   "workflow.node_failed",
+                                  "workflow.definition_changed",
                                   "ai.usage_limit_exceeded",
                                   "ai.usage_limit_unavailable"
                                 ]
@@ -40087,7 +40095,8 @@
                         "sync.execution_failed",
                         "webhook.delivery_failed",
                         "webhook.delivery_rejected",
-                        "workflow.node_failed"
+                        "workflow.node_failed",
+                        "workflow.definition_changed"
                       ],
                       "description": "Stable machine-readable failure code for programmatic handling."
                     }
@@ -46700,7 +46709,8 @@
                                                     "sync.execution_failed",
                                                     "webhook.delivery_failed",
                                                     "webhook.delivery_rejected",
-                                                    "workflow.node_failed"
+                                                    "workflow.node_failed",
+                                                    "workflow.definition_changed"
                                                   ]
                                                 },
                                                 "message": {
@@ -48938,7 +48948,8 @@
                                                   "sync.execution_failed",
                                                   "webhook.delivery_failed",
                                                   "webhook.delivery_rejected",
-                                                  "workflow.node_failed"
+                                                  "workflow.node_failed",
+                                                  "workflow.definition_changed"
                                                 ]
                                               },
                                               "message": {
@@ -50386,7 +50397,8 @@
                                                     "sync.execution_failed",
                                                     "webhook.delivery_failed",
                                                     "webhook.delivery_rejected",
-                                                    "workflow.node_failed"
+                                                    "workflow.node_failed",
+                                                    "workflow.definition_changed"
                                                   ]
                                                 },
                                                 "message": {
@@ -51744,7 +51756,8 @@
                                                   "sync.execution_failed",
                                                   "webhook.delivery_failed",
                                                   "webhook.delivery_rejected",
-                                                  "workflow.node_failed"
+                                                  "workflow.node_failed",
+                                                  "workflow.definition_changed"
                                                 ]
                                               },
                                               "message": {
@@ -54105,7 +54118,8 @@
                                                   "sync.execution_failed",
                                                   "webhook.delivery_failed",
                                                   "webhook.delivery_rejected",
-                                                  "workflow.node_failed"
+                                                  "workflow.node_failed",
+                                                  "workflow.definition_changed"
                                                 ]
                                               },
                                               "message": {
@@ -61129,7 +61143,8 @@
                                           "sync.execution_failed",
                                           "webhook.delivery_failed",
                                           "webhook.delivery_rejected",
-                                          "workflow.node_failed"
+                                          "workflow.node_failed",
+                                          "workflow.definition_changed"
                                         ]
                                       },
                                       "message": {
@@ -61760,7 +61775,8 @@
                                         "sync.execution_failed",
                                         "webhook.delivery_failed",
                                         "webhook.delivery_rejected",
-                                        "workflow.node_failed"
+                                        "workflow.node_failed",
+                                        "workflow.definition_changed"
                                       ]
                                     },
                                     "message": {
@@ -62759,7 +62775,8 @@
                                           "sync.execution_failed",
                                           "webhook.delivery_failed",
                                           "webhook.delivery_rejected",
-                                          "workflow.node_failed"
+                                          "workflow.node_failed",
+                                          "workflow.definition_changed"
                                         ]
                                       },
                                       "message": {
@@ -63746,7 +63763,8 @@
                                                     "sync.execution_failed",
                                                     "webhook.delivery_failed",
                                                     "webhook.delivery_rejected",
-                                                    "workflow.node_failed"
+                                                    "workflow.node_failed",
+                                                    "workflow.definition_changed"
                                                   ]
                                                 },
                                                 "message": {

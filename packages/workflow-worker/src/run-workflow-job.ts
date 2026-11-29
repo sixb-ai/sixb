@@ -13,6 +13,7 @@ import type {
   WorkflowRunRecord,
 } from "@sixb/core/storage"
 import { AGENT_RUN_FAILURE_CODES, WORKFLOW_RUN_FAILURE_CODES } from "@sixb/core/storage"
+import { isPutBack } from "./execution/definition-check"
 import { workflowNodeExecutors } from "./execution/node-executors"
 import { WorkflowRunSession } from "./execution/workflow-run-session"
 import { statusForFailure } from "./normalize"
@@ -36,7 +37,8 @@ export async function runWorkflowJob(input: RunWorkflowJobInput): Promise<Workfl
         ? await WorkflowRunSession.recoverRunning(input, { executors: workflowNodeExecutors })
         : WorkflowRunSession.create(input, { executors: workflowNodeExecutors })
   } catch (error) {
-    await failRunBeforeItsSession(input, error)
+    // A worker of an older release leaves the run to the newer one: it is not the run's failure.
+    if (!isPutBack(error)) await failRunBeforeItsSession(input, error)
     throw error
   }
 
@@ -117,7 +119,26 @@ async function failRunBeforeItsSession(input: RunWorkflowJobInput, error: unknow
     defaultCode: status === "cancelled" ? "runtime.cancelled" : "internal.unexpected",
     details: { workflowId: input.job.workflowId, runId: input.job.id },
   })
-  const failed = await input.runtime.workflowRuns.finish({
+
+  const runs = input.runtime.workflowRuns
+
+  // A recovered run fails with the node it left running, not beside it.
+  const { nodes } = await runs.nodes.list({
+    projectId: input.runtime.projectId,
+    workflowRunId: input.job.id,
+    statuses: ["running"],
+  })
+  for (const node of nodes) {
+    await runs.nodes.finish({
+      projectId: input.runtime.projectId,
+      id: node.id,
+      executionToken: input.job.execution.token,
+      status,
+      error: failure,
+    })
+  }
+
+  const failed = await runs.finish({
     projectId: input.runtime.projectId,
     id: input.job.id,
     executionToken: input.job.execution.token,
@@ -291,7 +312,8 @@ function resumeFailure(
   nodeRun: WorkflowNodeRunRecord | null,
   error: unknown
 ): SixbFailure<WorkflowRunFailureCode> {
-  if (!nodeRun) {
+  // A change to the workflow names the node that changed, which need not be the one it waited on.
+  if (!nodeRun || (isSixbError(error) && error.code === "workflow.definition_changed")) {
     return captureSixbFailure(error, {
       allowedCodes: WORKFLOW_RUN_FAILURE_CODES,
       defaultCode: "internal.unexpected",

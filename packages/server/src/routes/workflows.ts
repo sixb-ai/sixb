@@ -515,7 +515,7 @@ async function emitWorkflowInterventionCancelled(input: {
 
 async function emitWorkflowRunCancelled(input: {
   readonly host: SixbHostView
-  readonly workflow: WorkflowDefinition
+  readonly workflow: WorkflowDefinition | null
   readonly run: WorkflowRunRecord
   readonly nodes: readonly WorkflowNodeRunRecord[]
 }): Promise<void> {
@@ -523,6 +523,8 @@ async function emitWorkflowRunCancelled(input: {
   if (!run.finishedAt) {
     throw new Error(`[SixbServer] Cancelled workflow run '${run.id}' has no finishedAt.`)
   }
+
+  const totalNodes = nodes.length > 0 ? await countWorkflowNodes(host, workflow, run, nodes) : 0
   await host.events.append({
     events: [
       ...nodes.flatMap((node) =>
@@ -535,7 +537,7 @@ async function emitWorkflowRunCancelled(input: {
                   runId: node.workflowRunId,
                   nodeRunId: node.id,
                   nodeIndex: node.nodeIndex,
-                  totalNodes: workflow.nodes.length,
+                  totalNodes,
                   nodeType: node.nodeType,
                   nodeId: node.nodeId,
                   nodeKey: node.nodeKey,
@@ -559,6 +561,28 @@ async function emitWorkflowRunCancelled(input: {
       },
     ],
   })
+}
+
+/**
+ * A run of a workflow a deploy removed can still be cancelled: its node count comes from the shape it
+ * last ran on, or, for a run that never recorded one, from how far it got.
+ */
+async function countWorkflowNodes(
+  host: SixbHostView,
+  workflow: WorkflowDefinition | null,
+  run: WorkflowRunRecord,
+  nodes: readonly WorkflowNodeRunRecord[]
+): Promise<number> {
+  if (workflow) return workflow.nodes.length
+
+  const stored = run.definitionHash
+    ? await host.storage.workflowRuns?.definitions.get({
+        projectId: host.id,
+        hash: run.definitionHash,
+      })
+    : null
+
+  return stored?.shape.nodes.length ?? Math.max(...nodes.map((node) => node.nodeIndex)) + 1
 }
 
 export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
@@ -1111,11 +1135,8 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
             set.status = 404
             return { error: "Workflow run not found" }
           }
+          // A deploy may have removed the workflow: its runs can still be cancelled.
           const workflow = sixb.workflows.getById(existing.workflowId)
-          if (!workflow) {
-            set.status = 404
-            return { error: "Workflow not found" }
-          }
           if (existing.status === "cancelled") {
             const nodes = await sixb.workflows.runs.listNodes(existing.id, { order: "asc" })
             if (!nodes) {

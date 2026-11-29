@@ -4,13 +4,10 @@ import type { AgentRunFailureCode } from "../agents"
 import { AGENT_RUN_FAILURE_CODES } from "../agents"
 import type { ExecutionStorage } from "../executions"
 import {
-  type ClaimRunInput,
   holdsRun,
   type ListLostRunsInput,
   mayFinishRun,
-  planRunClaim,
   type ReleaseRunExecutionInput,
-  type RunClaim,
   selectLostRuns,
 } from "../run-claim"
 import {
@@ -24,11 +21,16 @@ import {
   toStatusSet,
 } from "../run-listing"
 import { WorkflowRunError } from "./errors"
-import { assertWorkflowAgentNodeRunExecution, assertWorkflowRunExecution } from "./provider"
+import {
+  assertWorkflowAgentNodeRunExecution,
+  assertWorkflowRunExecution,
+  planWorkflowRunClaim,
+} from "./provider"
 import type {
   CancelledWorkflowRun,
   CancelWorkflowAgentNodeRunInput,
   CancelWorkflowRunInput,
+  ClaimWorkflowRunInput,
   ConfirmWorkflowAgentNodeRunExecutionOwnershipInput,
   ConfirmWorkflowRunExecutionOwnershipInput,
   CreateWorkflowAgentNodeRunInput,
@@ -48,6 +50,8 @@ import type {
   ParkWorkflowRunInput,
   QueueWorkflowRunInput,
   ReclaimWorkflowAgentNodeRunInput,
+  RecordWorkflowRunDefinitionInput,
+  RegisterWorkflowDefinitionsInput,
   ResumedWorkflowRun,
   ResumeWorkflowRunInput,
   StartWorkflowAgentNodeRunInput,
@@ -56,8 +60,11 @@ import type {
   WokenWorkflowRun,
   WorkflowAgentNodeRunRecord,
   WorkflowAgentNodeRunStorage,
+  WorkflowDefinitionRecord,
+  WorkflowDefinitionStorage,
   WorkflowNodeRunRecord,
   WorkflowNodeRunStorage,
+  WorkflowRunClaim,
   WorkflowRunFailureCode,
   WorkflowRunRecord,
   WorkflowRunStorage,
@@ -92,6 +99,7 @@ function assertNonNegativeInteger(value: number, fieldName: string): void {
 export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
   readonly nodes: InMemoryWorkflowNodeRunStorage
   readonly agentNodes: InMemoryWorkflowAgentNodeRunStorage
+  readonly definitions = new InMemoryWorkflowDefinitionStorage()
 
   private readonly runs = new Map<string, WorkflowRunRecord>()
   /** Wakes that landed while their run was running, for the node it parks on next. */
@@ -102,6 +110,8 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
       requireRunningWorkflowRun: (projectId, id) => this.requireRunningWorkflowRun(projectId, id),
       assertExecutionOwnership: (projectId, id, token) =>
         this.assertExecutionOwnership(projectId, id, token),
+      recordCurrentNode: (projectId, id, nodeIndex) =>
+        this.recordCurrentNode(projectId, id, nodeIndex),
     })
     this.agentNodes = new InMemoryWorkflowAgentNodeRunStorage(
       {
@@ -118,6 +128,7 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
       keptWakes: structuredClone(this.keptWakes),
       nodes: this.nodes.snapshot(),
       agentNodes: this.agentNodes.snapshot(),
+      definitions: this.definitions.snapshot(),
     }
   }
 
@@ -130,6 +141,7 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
     for (const [key, wake] of structuredClone(snapshot.keptWakes)) this.keptWakes.set(key, wake)
     this.nodes.restore(snapshot.nodes)
     this.agentNodes.restore(snapshot.agentNodes)
+    this.definitions.restore(snapshot.definitions)
   }
 
   async queue(input: QueueWorkflowRunInput): Promise<WorkflowRunRecord> {
@@ -173,13 +185,13 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
     return cloneRecord(record)
   }
 
-  async startOrReclaim(input: ClaimRunInput): Promise<RunClaim<WorkflowRunRecord>> {
+  async startOrReclaim(input: ClaimWorkflowRunInput): Promise<WorkflowRunClaim> {
     const existing = this.requireExistingWorkflowRun(input.projectId, input.id)
 
-    const plan = planRunClaim(cloneRecord(existing), input)
+    const plan = planWorkflowRunClaim(cloneRecord(existing), input)
     if (!plan.take) return plan.claim
 
-    const { outcome, startedAt, attempt, execution } = plan
+    const { outcome, startedAt, attempt, execution, definitionHash } = plan
     const run: WorkflowRunRecord = {
       ...existing,
       status: "running",
@@ -188,6 +200,7 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
       attempt,
       execution: cloneRecord(execution),
       error: undefined,
+      ...(definitionHash === undefined ? {} : { definitionHash }),
     }
 
     this.runs.set(storageKey(input.projectId, input.id), cloneRecord(run))
@@ -363,11 +376,23 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
       attempt: 1,
       execution: input.execution ? cloneRecord(input.execution) : undefined,
       wait: undefined,
+      ...(input.definitionHash === undefined ? {} : { definitionHash: input.definitionHash }),
     }
 
     this.runs.set(storageKey(input.projectId, input.id), cloneRecord(run))
     this.keptWakes.delete(storageKey(input.projectId, input.id))
     return { outcome: "resumed", run: cloneRecord(run) }
+  }
+
+  async recordDefinition(input: RecordWorkflowRunDefinitionInput): Promise<WorkflowRunRecord> {
+    const existing = this.runs.get(storageKey(input.projectId, input.id))
+    if (existing?.status !== "running" || existing.execution?.token !== input.executionToken) {
+      throw this.staleExecution(input.id)
+    }
+
+    const next: WorkflowRunRecord = { ...existing, definitionHash: input.definitionHash }
+    this.runs.set(storageKey(input.projectId, input.id), cloneRecord(next))
+    return cloneRecord(next)
   }
 
   async confirmExecutionOwnership(
@@ -505,6 +530,11 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
     this.assertRecordExecutionOwnership(this.requireExistingWorkflowRun(projectId, id), token)
   }
 
+  private recordCurrentNode(projectId: string, id: string, nodeIndex: number): void {
+    const record = this.requireExistingWorkflowRun(projectId, id)
+    this.runs.set(storageKey(projectId, id), { ...record, currentNodeIndex: nodeIndex })
+  }
+
   private assertRecordExecutionOwnership(record: WorkflowRunRecord, token?: string): void {
     if (!holdsRun(record, token)) throw this.staleExecution(record.id)
   }
@@ -523,6 +553,7 @@ export class InMemoryWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
     private readonly workflowRuns: {
       requireRunningWorkflowRun(projectId: string, id: string): WorkflowRunRecord
       assertExecutionOwnership(projectId: string, id: string, token?: string): void
+      recordCurrentNode(projectId: string, id: string, nodeIndex: number): void
     }
   ) {}
 
@@ -577,6 +608,7 @@ export class InMemoryWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
     }
 
     this.nodes.set(key, cloneRecord(record))
+    this.workflowRuns.recordCurrentNode(input.projectId, input.workflowRunId, input.nodeIndex)
     return cloneRecord(record)
   }
 
@@ -970,11 +1002,54 @@ interface KeptWake {
   readonly wakeAt: Date
 }
 
+class InMemoryWorkflowDefinitionStorage implements WorkflowDefinitionStorage {
+  private readonly definitions = new Map<string, WorkflowDefinitionRecord>()
+
+  snapshot(): InMemoryWorkflowDefinitionStorageSnapshot {
+    return structuredClone(this.definitions)
+  }
+
+  restore(snapshot: InMemoryWorkflowDefinitionStorageSnapshot): void {
+    this.definitions.clear()
+    for (const [key, record] of structuredClone(snapshot)) {
+      this.definitions.set(key, record)
+    }
+  }
+
+  async register(input: RegisterWorkflowDefinitionsInput): Promise<void> {
+    const registeredAt = new Date(input.registeredAt ?? new Date())
+
+    for (const definition of input.definitions) {
+      const key = storageKey(input.projectId, definition.hash)
+      if (this.definitions.has(key)) continue
+
+      this.definitions.set(key, {
+        projectId: input.projectId,
+        hash: definition.hash,
+        workflowId: definition.workflowId,
+        shape: structuredClone(definition.shape),
+        registeredAt,
+      })
+    }
+  }
+
+  async get(params: {
+    readonly projectId: string
+    readonly hash: string
+  }): Promise<WorkflowDefinitionRecord | null> {
+    const record = this.definitions.get(storageKey(params.projectId, params.hash))
+    return record ? structuredClone(record) : null
+  }
+}
+
+type InMemoryWorkflowDefinitionStorageSnapshot = Map<string, WorkflowDefinitionRecord>
+
 export interface InMemoryWorkflowRunStorageSnapshot {
   readonly runs: Map<string, WorkflowRunRecord>
   readonly keptWakes: Map<string, KeptWake>
   readonly nodes: InMemoryWorkflowNodeRunStorageSnapshot
   readonly agentNodes: InMemoryWorkflowAgentNodeRunStorageSnapshot
+  readonly definitions: InMemoryWorkflowDefinitionStorageSnapshot
 }
 
 export type InMemoryWorkflowNodeRunStorageSnapshot = Map<string, WorkflowNodeRunRecord>

@@ -219,3 +219,34 @@ Cron schedules do not supply input, so workflows attached to them must declare `
 To pause for a review before sending, add an intervention. See
 [Human-in-the-Loop](interventions.md) for defining the review and submitting a response, and
 [How runs behave](runs.md) for run IDs, retries after a crash, waits and cancellation.
+
+## Change a workflow while runs wait
+
+A run waiting on a review or an AI task resumes on the code you deploy next, not the code it started
+on. Before it goes on, it checks that nothing it already did has moved:
+
+| Change to a node the run already started | The run |
+|---|---|
+| None to its position, kind, id or key | Resumes |
+| An enum value added to what it returned | Resumes: what it stored still fits |
+| Moved, removed, renamed, or replaced by another node | Fails |
+| A field added to or removed from its output, or a value it returned no longer allowed | Fails |
+
+Nodes the run hasn't reached yet can change freely: add, remove or reorder them. A change to an
+action's code, or to an AI task's instructions, never stops a run.
+
+A run that can't resume ends `failed` with the code `workflow.definition_changed`, and its message
+names the node, such as `Node 2, intervention 'review-reminder', is now step 'check-amount'.`
+Request it again, under a new run id, to start over on the new version.
+
+During a deploy, a worker leaves some runs to another one instead of ending them:
+
+- A run of a workflow it doesn't define, one you removed or one an older worker doesn't know yet,
+  goes back to the queue until a worker that defines it takes it.
+- A run a newer release ran last goes back to the queue for that release, for 30 minutes after the
+  newer release's first worker started. Past that, the older code is a rollback, and the run fails
+  as above.
+
+A run left this way still cancels with `POST /api/workflow-runs/:runId/cancel`. One waiting to start,
+or due to resume, that no worker takes up ends `cancelled` after a week. One still waiting for its
+review stays waiting until you cancel it.

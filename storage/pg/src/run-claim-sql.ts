@@ -1,4 +1,9 @@
-import { type ClaimableRun, laterLease, planRunClaim } from "@sixb/core/internal/storage"
+import {
+  type ClaimableRun,
+  laterLease,
+  planRunClaim,
+  type RunClaimPlan,
+} from "@sixb/core/internal/storage"
 import type {
   ClaimRunInput,
   ConfirmRunExecutionInput,
@@ -68,10 +73,37 @@ export async function claimPgRun<TRow extends PgRunExecutionColumns, TRun extend
   const plan = planRunClaim(existing, input, sibling)
   if (!plan.take) return plan.claim
 
+  return takePgRun(tx, table, input, plan)
+}
+
+/**
+ * What a primitive records on its run beside the shared columns, as a delivery takes it: its own
+ * columns, by name, typed by its row. An absent value leaves the column as it is.
+ */
+export type PgRunClaimSet<TRow> = {
+  readonly [TColumn in Exclude<keyof TRow & string, keyof PgRunExecutionColumns>]?: Extract<
+    TRow[TColumn],
+    string | number
+  >
+}
+
+/** Writes a plan that takes the run, in the transaction that locked it. */
+export async function takePgRun<TRow extends PgRunExecutionColumns, TRun>(
+  tx: PgStoreClient,
+  table: PgRunTable<TRow, TRun>,
+  input: Pick<ClaimRunInput, "projectId" | "id">,
+  plan: Extract<RunClaimPlan<TRun>, { readonly take: true }>,
+  set: PgRunClaimSet<TRow> = {}
+): Promise<{ readonly outcome: "started" | "resumed"; readonly run: TRun }> {
+  const recorded = Object.entries(set).filter(
+    (entry): entry is [string, string | number] => entry[1] !== undefined
+  )
+  const recordedSet = recorded.map(([column], index) => `, ${column} = $${index + 7}`).join("")
+
   const [updated] = await tx.unsafe<TRow[]>(
     `UPDATE ${table.name}
      SET status = 'running', started_at = $1, attempt = $2, execution_token = $3,
-         execution_queue_lease_expires_at = $4, error = NULL
+         execution_queue_lease_expires_at = $4, error = NULL${recordedSet}
      WHERE project_id = $5 AND id = $6
      RETURNING ${table.returning}`,
     [
@@ -81,6 +113,7 @@ export async function claimPgRun<TRow extends PgRunExecutionColumns, TRun extend
       plan.execution.queueLeaseExpiresAt,
       input.projectId,
       input.id,
+      ...recorded.map(([, value]) => value),
     ]
   )
   if (!updated) throw table.notFound(input.projectId, input.id)

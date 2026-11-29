@@ -1350,7 +1350,7 @@ describe("runWorkflowJob", () => {
       },
     }).catch((caught: unknown) => caught)
 
-    expect(error).toBeInstanceOf(WorkflowValidationError)
+    expect(error).toMatchObject({ code: "workflow.definition_changed" })
 
     const run = await sixb.storage.workflowRuns!.getById({
       projectId: sixb.id,
@@ -1365,13 +1365,8 @@ describe("runWorkflowJob", () => {
     expect(run).toMatchObject({
       status: "failed",
       error: {
-        code: "workflow.node_failed",
-        message:
-          "Workflow node execution failed. It could not resume at node 'review-before-attach'.",
-        details: {
-          nodeId: "review-before-attach",
-          nodeRunId: "wfrun_invalid_resume_response:node:1",
-        },
+        code: "workflow.definition_changed",
+        details: { nodeId: "review-before-attach", nodeIndex: 1 },
       },
     })
     expect(run?.wait).toBeUndefined()

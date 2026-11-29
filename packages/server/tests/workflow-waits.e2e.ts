@@ -216,9 +216,10 @@ describe("a waiting workflow run", () => {
     const run = await waitForRun(after.storage, runId, (current) => current?.status === "failed")
 
     expect(run?.error).toMatchObject({
-      code: "workflow.node_failed",
-      message: "Workflow node execution failed. It could not resume at node 'approve-payment'.",
-      details: { nodeId: "approve-payment", nodeRunId: `${runId}:node:1` },
+      code: "workflow.definition_changed",
+      message:
+        "The workflow changed in a way this run can't resume on. Node 2, intervention 'approve-payment', has a response that no longer fits its schema.",
+      details: { nodeId: "approve-payment", nodeIndex: 1, nodeRunId: `${runId}:node:1` },
     })
     expect(run?.wait).toBeUndefined()
     expect(await nodeStatuses(after.storage, runId)).toEqual([

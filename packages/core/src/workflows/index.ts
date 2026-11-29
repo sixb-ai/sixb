@@ -23,6 +23,15 @@ export {
   type WorkflowRunDispatcherDependencies,
   type WorkflowRunDispatchPort,
 } from "./run-dispatch"
+export type {
+  WorkflowContractShape,
+  WorkflowDefinitionRef,
+  WorkflowFieldShape,
+  WorkflowNodeShape,
+  WorkflowSchemaShape,
+  WorkflowShape,
+} from "./shape"
+export { hashWorkflowShape, workflowShape } from "./shape"
 export {
   snapshotWorkflowActionInput,
   snapshotWorkflowAgentStepInput,

@@ -1,5 +1,10 @@
 import type { Database } from "bun:sqlite"
-import { type ClaimableRun, laterLease, planRunClaim } from "@sixb/core/internal/storage"
+import {
+  type ClaimableRun,
+  laterLease,
+  planRunClaim,
+  type RunClaimPlan,
+} from "@sixb/core/internal/storage"
 import type {
   ClaimRunInput,
   ConfirmRunExecutionInput,
@@ -64,11 +69,38 @@ export function claimSqliteRun<TRow extends SqliteRunExecutionColumns, TRun exte
   const plan = planRunClaim(requireSqliteRun(db, table, input.projectId, input.id), input, sibling)
   if (!plan.take) return plan.claim
 
+  return takeSqliteRun(db, table, input, plan)
+}
+
+/**
+ * What a primitive records on its run beside the shared columns, as a delivery takes it: its own
+ * columns, by name, typed by its row. An absent value leaves the column as it is.
+ */
+export type SqliteRunClaimSet<TRow> = {
+  readonly [TColumn in Exclude<keyof TRow & string, keyof SqliteRunExecutionColumns>]?: Extract<
+    TRow[TColumn],
+    string | number
+  >
+}
+
+/** Writes a plan that takes the run, in the transaction that read it. */
+export function takeSqliteRun<TRow extends SqliteRunExecutionColumns, TRun>(
+  db: Database,
+  table: SqliteRunTable<TRow, TRun>,
+  input: Pick<ClaimRunInput, "projectId" | "id">,
+  plan: Extract<RunClaimPlan<TRun>, { readonly take: true }>,
+  set: SqliteRunClaimSet<TRow> = {}
+): { readonly outcome: "started" | "resumed"; readonly run: TRun } {
+  const recorded = Object.entries(set).filter(
+    (entry): entry is [string, string | number] => entry[1] !== undefined
+  )
+  const recordedSet = recorded.map(([column]) => `, ${column} = ?`).join("")
+
   db.query(
     `
     UPDATE ${table.name}
     SET status = 'running', started_at = ?, attempt = ?, execution_token = ?,
-        execution_queue_lease_expires_at = ?, error = NULL
+        execution_queue_lease_expires_at = ?, error = NULL${recordedSet}
     WHERE project_id = ? AND id = ?
   `
   ).run(
@@ -76,6 +108,7 @@ export function claimSqliteRun<TRow extends SqliteRunExecutionColumns, TRun exte
     plan.attempt,
     plan.execution.token,
     plan.execution.queueLeaseExpiresAt.toISOString(),
+    ...recorded.map(([, value]) => value),
     input.projectId,
     input.id
   )

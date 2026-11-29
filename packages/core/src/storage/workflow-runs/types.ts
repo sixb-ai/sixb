@@ -1,6 +1,7 @@
 import type { AgentMessagePart } from "../../agents/message"
 import type { SixbErrorCode, SixbFailure } from "../../errors/types"
 import type { JsonValue } from "../../json"
+import type { WorkflowShape } from "../../workflows/shape"
 import type { WorkflowIOSnapshot } from "../../workflows/types"
 import type { AgentExecutionStatus, AgentRunFailureCode, AgentRunFinishReason } from "../agents"
 import type {
@@ -12,6 +13,14 @@ import type {
   RunExecution,
 } from "../run-claim"
 
+export type {
+  WorkflowContractShape,
+  WorkflowDefinitionRef,
+  WorkflowFieldShape,
+  WorkflowNodeShape,
+  WorkflowSchemaShape,
+  WorkflowShape,
+} from "../../workflows/shape"
 export type { WorkflowIOSnapshot } from "../../workflows/types"
 
 export type WorkflowRunStatus =
@@ -50,6 +59,7 @@ export const WORKFLOW_RUN_FAILURE_CODES = [
   "internal.unexpected",
   "runtime.cancelled",
   "workflow.node_failed",
+  "workflow.definition_changed",
   "ai.usage_limit_exceeded",
   "ai.usage_limit_unavailable",
 ] as const satisfies readonly [SixbErrorCode, ...SixbErrorCode[]]
@@ -172,6 +182,15 @@ export interface WorkflowRunRecord {
   readonly execution?: WorkflowRunExecution
   /** Set while the run is `waiting`. A run parked by an older version may have none. */
   readonly wait?: WorkflowRunWait
+  /**
+   * The hash of the workflow's shape this run last ran on, in `definitions`: recorded when a
+   * worker starts the run, and again on every resume or recovery that checked the run still fits
+   * it. Absent for a run an older version started and nothing resumed since: its shape is unknown,
+   * and only its node runs say what it did.
+   */
+  readonly definitionHash?: string
+  /** The last node the run started, by index: the one it runs or waits on while it is active. */
+  readonly currentNodeIndex?: number
 }
 
 export interface WorkflowNodeRunRecord {
@@ -201,6 +220,21 @@ export interface QueueWorkflowRunInput {
 }
 
 export type ConfirmWorkflowRunExecutionOwnershipInput = ConfirmRunExecutionInput
+
+export interface ClaimWorkflowRunInput extends ClaimRunInput {
+  /**
+   * The shape hash of every workflow the claiming worker defines, by workflow id. A run it starts
+   * records its workflow's; one it takes back records it once checked (`recordDefinition`). A run
+   * of any other workflow is left as it is, `unknown`: the workflow was removed, or is newer than
+   * this worker. Without it, nothing is checked or recorded.
+   */
+  readonly definitionHashes?: ReadonlyMap<string, string>
+}
+
+/** A claim, or `unknown`: the run would have been taken, but its workflow isn't one the worker knows. */
+export type WorkflowRunClaim =
+  | RunClaim<WorkflowRunRecord>
+  | { readonly outcome: "unknown"; readonly run: WorkflowRunRecord }
 
 /**
  * Parks a running run on one of its running nodes. Both become `waiting` in one transaction, which
@@ -272,6 +306,8 @@ export interface ResumeWorkflowRunInput {
   readonly nodeRunId?: string
   readonly resumedAt?: Date
   readonly execution?: WorkflowRunExecution
+  /** The shape the run was checked against before it resumed. Kept as it was when absent. */
+  readonly definitionHash?: string
 }
 
 /**
@@ -389,13 +425,51 @@ export interface ListWorkflowNodeRunsResult {
   readonly total: number
 }
 
+/** Records the shape a run taken back after a crash runs on, once it was checked against it. */
+export interface RecordWorkflowRunDefinitionInput {
+  readonly projectId: string
+  readonly id: string
+  readonly executionToken: string
+  readonly definitionHash: string
+}
+
+/** One shape of a workflow, as a worker that ran it registered it. */
+export interface WorkflowDefinitionRecord {
+  readonly projectId: string
+  readonly hash: string
+  readonly workflowId: string
+  readonly shape: WorkflowShape
+  readonly registeredAt: Date
+}
+
+export interface RegisterWorkflowDefinitionsInput {
+  readonly projectId: string
+  readonly definitions: readonly {
+    readonly workflowId: string
+    readonly hash: string
+    readonly shape: WorkflowShape
+  }[]
+  readonly registeredAt?: Date
+}
+
+/** The shapes runs record by hash. A shape, once registered, never changes. */
+export interface WorkflowDefinitionStorage {
+  /** Records the shapes not registered yet. One already there is left as it is. */
+  register(input: RegisterWorkflowDefinitionsInput): Promise<void>
+  get(params: {
+    readonly projectId: string
+    readonly hash: string
+  }): Promise<WorkflowDefinitionRecord | null>
+}
+
 export interface WorkflowRunStorage {
   readonly nodes: WorkflowNodeRunStorage
   readonly agentNodes: WorkflowAgentNodeRunStorage
+  readonly definitions: WorkflowDefinitionStorage
 
   queue(input: QueueWorkflowRunInput): Promise<WorkflowRunRecord>
   /** Takes the run for one execution, or says why this delivery cannot. */
-  startOrReclaim(input: ClaimRunInput): Promise<RunClaim<WorkflowRunRecord>>
+  startOrReclaim(input: ClaimWorkflowRunInput): Promise<WorkflowRunClaim>
   /** Projects a renewed queue lease onto the run. */
   confirmExecutionOwnership(
     input: ConfirmWorkflowRunExecutionOwnershipInput
@@ -413,6 +487,8 @@ export interface WorkflowRunStorage {
    */
   wake(input: WakeWorkflowRunInput): Promise<WokenWorkflowRun | null>
   cancel(input: CancelWorkflowRunInput): Promise<CancelledWorkflowRun>
+  /** Fenced by the execution's token, like every write to a running run. */
+  recordDefinition(input: RecordWorkflowRunDefinitionInput): Promise<WorkflowRunRecord>
   /** Takes a waiting run back to `running` for the execution that resumes it. */
   resume(input: ResumeWorkflowRunInput): Promise<ResumedWorkflowRun>
   finish(input: FinishWorkflowRunInput): Promise<WorkflowRunRecord>
@@ -443,6 +519,7 @@ export interface WorkflowAgentNodeRunStorage {
 }
 
 export interface WorkflowNodeRunStorage {
+  /** Records the node as running, and as the run's `currentNodeIndex`. */
   start(input: StartWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord>
   finish(input: FinishWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord>
   getById(params: { projectId: string; id: string }): Promise<WorkflowNodeRunRecord | null>
