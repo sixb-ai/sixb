@@ -50,8 +50,12 @@ export type NewQueueJob<TQueueJob extends QueueJob> =
          *   the id waits as this job.
          *
          * Either way the job starts again at attempt 0.
+         *
+         * `"settled"` takes the place of a settled job only: one waiting or claimed is left as it
+         * is, its place, `availableAt` and attempt included. It asks for a job to exist without
+         * disturbing one that does.
          */
-        readonly replace?: boolean
+        readonly replace?: boolean | "settled"
       }
     : never
 
