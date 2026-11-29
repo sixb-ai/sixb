@@ -11,6 +11,7 @@ import {
   assertProjectionRunDurableExecution,
   assertProjectionRunIdentityMatches,
 } from "../storage/projection-runs/provider"
+import { runAdmissionTransaction } from "../workers/queued-run-dispatch"
 import { getProjectionRegistry } from "./capability"
 import { ProjectionValidationError } from "./errors"
 import { createProjectionRunId } from "./run-id"
@@ -162,7 +163,14 @@ async function persistProjectionRun(input: {
   const queuedAt = new Date()
 
   try {
-    return await input.dependencies.storage.transaction(
+    // Locks, not the isolation, decide between concurrent dispatches. Queueing locks the run and
+    // its dataset version before it reads either: a second dispatch of one version waits, finds the
+    // run by its primary key and rolls back with its execution, and the read that keeps a version
+    // immutable sees every run queued before it. Do not raise it to SERIALIZABLE: dispatches for
+    // neighbouring versions, whose index entries share a page, would abort each other.
+    return await runAdmissionTransaction(
+      input.dependencies.storage,
+      { joinsQueuedRun: false },
       async (tx): Promise<PersistedProjectionRun> => {
         const projectionRuns = requireProjectionRunStorage(tx)
         const raced = await projectionRuns.getById({
@@ -183,8 +191,7 @@ async function persistProjectionRun(input: {
           queuedAt,
         })
         return { publish: true, run, queuedAt, created: true }
-      },
-      { isolation: "serializable" }
+      }
     )
   } catch (error) {
     if (!(error instanceof ProjectionRunError)) throw error

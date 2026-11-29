@@ -3,8 +3,10 @@ import {
   col,
   defineConnector,
   defineDataset,
+  defineObjectType,
   definePipeline,
   definePipelineStep,
+  defineProjection,
   defineSync,
   defineWorkflow,
   defineWorkflowStep,
@@ -12,9 +14,11 @@ import {
   InMemoryBroker,
   InMemoryLakeStorage,
   InMemoryQueues,
+  prop,
   SixbHost,
 } from "@sixb/core"
 import { PipelineRunDispatcher } from "@sixb/core/internal/pipelines"
+import { ProjectionRunDispatcher } from "@sixb/core/internal/projections"
 import { createTestSixb } from "@sixb/core/testing"
 import { PostgresStorage } from "../src"
 import { createPgClient } from "../src/pg-client"
@@ -32,6 +36,16 @@ import { createTestStorage, disposeTestStorage } from "./helpers"
 const CONCURRENT = 20
 
 const Threads = defineDataset("raw.threads", { schema: [col("id", "string")] })
+
+const Thread = defineObjectType({
+  id: "Thread",
+  name: "Thread",
+  properties: [prop("id", "string", { primary: true, required: true })],
+})
+
+const projectThreads = defineProjection("project-threads", Thread)
+  .fromDataset(Threads)
+  .properties({ id: "id" })
 
 const mailbox = defineConnector("mailbox", {
   type: "test",
@@ -79,10 +93,12 @@ async function project() {
   disposables.push(() => sql.end())
 
   const queues = new InMemoryQueues()
+  const lakeStorage = new InMemoryLakeStorage()
   const host = new SixbHost({
     id: "requests",
-    ontology: [],
+    ontology: [Thread],
     datasets: [Threads],
+    projections: [projectThreads],
     connectors: [mailbox],
     syncs: [importThreads],
     pipelines: [prepareThreads],
@@ -90,7 +106,7 @@ async function project() {
     storage,
     queues,
     broker: new InMemoryBroker(),
-    lakeStorage: new InMemoryLakeStorage(),
+    lakeStorage,
     blobStorage: new InMemoryBlobStorage(),
   })
 
@@ -104,10 +120,34 @@ async function project() {
     return row
   }
 
-  const jobs = async (queue: "workflows" | "syncRuns" | "pipelines") =>
+  const jobs = async (queue: "workflows" | "syncRuns" | "pipelines" | "projections") =>
     (await queues[queue].claim({ projectId: host.id, workerId: "test", limit: 100 })).length
 
-  return { host, sixb: createTestSixb(host), storage, count, jobs }
+  return { host, sixb: createTestSixb(host), storage, lakeStorage, count, jobs }
+}
+
+/** Commit `count` versions of the threads dataset, one after the other, as syncs flush them. */
+async function commitThreadVersions(lakeStorage: InMemoryLakeStorage, count: number) {
+  await lakeStorage.createDataset(Threads)
+
+  const versions = []
+  for (let index = 0; index < count; index += 1) {
+    const write = await lakeStorage.beginWrite({ dataset: Threads, mode: "snapshot" })
+    await write.writeRows([{ id: `thread-${index}` }])
+    versions.push(await write.commit())
+  }
+  return versions
+}
+
+function projectionDispatch(version: Awaited<ReturnType<typeof commitThreadVersions>>[number]) {
+  return {
+    projectionId: projectThreads.id,
+    datasetVersion: {
+      datasetId: version.datasetId,
+      versionId: version.versionId,
+      createdAt: version.createdAt.toISOString(),
+    },
+  }
 }
 
 /** Every settled request, an error as its message. */
@@ -248,5 +288,45 @@ describe("Run requests on PostgreSQL", () => {
     const runIds = new Set(results.map((result) => typeof result !== "string" && result.runId))
     expect(runIds.size).toBe(1)
     expect(await count("pipeline_runs", "pipeline")).toEqual({ runs: 1, executions: 1 })
+  })
+
+  // Reproduce: pass `{ isolation: "serializable" }` again for the transaction in
+  // `persistProjectionRun` (packages/core/src/projections/run-dispatch.ts). Dispatches for
+  // neighbouring versions then read and write the same index pages and fail with
+  // `serialization_failure`; dispatches of one version fail the same way instead of finding the run.
+  test("concurrent projection dispatches for neighbouring dataset versions all queue their run", async () => {
+    const { host, lakeStorage, count, jobs } = await project()
+    const dispatcher = new ProjectionRunDispatcher(host)
+    const versions = await commitThreadVersions(lakeStorage, CONCURRENT)
+
+    const results = await settle(
+      versions.map((version) => dispatcher.dispatch(projectionDispatch(version)))
+    )
+
+    expect(createdCounts(results)).toEqual({ created: CONCURRENT, existing: 0, errors: [] })
+    expect(await count("projection_runs", "projection")).toEqual({
+      runs: CONCURRENT,
+      executions: CONCURRENT,
+    })
+    expect(await jobs("projections")).toBe(CONCURRENT)
+  })
+
+  test("one dataset version dispatched to a projection at once, live and by the reconciler, is one run", async () => {
+    const { host, lakeStorage, count, jobs } = await project()
+    const dispatcher = new ProjectionRunDispatcher(host)
+    const [version] = await commitThreadVersions(lakeStorage, 1)
+    if (!version) throw new Error("No dataset version was committed.")
+
+    const results = await settle(
+      Array.from({ length: CONCURRENT }, () => dispatcher.dispatch(projectionDispatch(version)))
+    )
+
+    expect(createdCounts(results)).toEqual({ created: 1, existing: CONCURRENT - 1, errors: [] })
+    const runIds = new Set(results.map((result) => typeof result !== "string" && result.runId))
+    expect(runIds.size).toBe(1)
+
+    // A dispatch that lost the race wrote nothing: its execution rolled back with its run.
+    expect(await count("projection_runs", "projection")).toEqual({ runs: 1, executions: 1 })
+    expect(await jobs("projections")).toBe(1)
   })
 })
