@@ -11,6 +11,9 @@ const JOB_ON_ITS_WAY_MS = 30_000
 const longAgo = new Date("2026-11-01T00:00:00.000Z")
 const now = new Date("2026-11-01T01:00:00.000Z")
 
+/** The job the pass brings a run queued at `queuedAt`: one of its own, never the run's id. */
+const queuedJob = (runId: string, queuedAt = longAgo) => `${runId}:queued:${queuedAt.getTime()}`
+
 function createFixture() {
   const storage = new InMemoryStorage()
   const queues = new InMemoryQueues()
@@ -54,16 +57,38 @@ describe("republishLostRuns", () => {
 
     const [syncJob] = await fixture.claimSyncJobs()
     expect(syncJob?.job).toMatchObject({
-      id: "sync-lost",
+      id: queuedJob("sync-lost"),
       type: "sync.run.requested",
       payload: { runId: "sync-lost" },
     })
     const [pipelineJob] = await fixture.claimPipelineJobs()
     expect(pipelineJob?.job).toMatchObject({
-      id: "pipeline-lost",
+      id: queuedJob("pipeline-lost"),
       type: "pipeline.run.requested",
       payload: { runId: "pipeline-lost" },
     })
+  })
+
+  // A run queued again after its publication failed keeps its id, whose job may be settled. Bring
+  // it back under the run's own id again (`recoveryJob`) to watch this fail: the queue ignores the
+  // job, and the run waits until it is a week old.
+  test("brings a job to a queued run whose own job is settled", async () => {
+    const fixture = createFixture()
+    await fixture.queueSync("sync-requeued")
+    await fixture.queues.syncRuns.enqueue({
+      projectId,
+      jobs: [
+        { id: "sync-requeued", type: "sync.run.requested", payload: { runId: "sync-requeued" } },
+      ],
+    })
+    for (const { job, leaseId } of await fixture.claimSyncJobs()) {
+      await fixture.queues.syncRuns.complete({ projectId, jobId: job.id, leaseId })
+    }
+
+    await expect(fixture.pass()).resolves.toEqual({ republished: 1, settled: 0 })
+
+    const jobs = await fixture.claimSyncJobs()
+    expect(jobs.map(({ job }) => job.id)).toEqual([queuedJob("sync-requeued")])
   })
 
   // A job still in the queue must absorb this one: republishing is what makes it safe to repeat.
@@ -167,7 +192,7 @@ describe("republishLostRuns", () => {
     await expect(fixture.pass(1)).resolves.toEqual({ republished: 1, settled: 0 })
 
     const [job] = await fixture.claimSyncJobs()
-    expect(job?.job.id).toBe("sync-oldest")
+    expect(job?.job.id).toBe(queuedJob("sync-oldest"))
   })
 
   test("a lane that fails does not hold the other, and still reaches the caller", async () => {
@@ -283,7 +308,7 @@ describe("republishLostRuns", () => {
     await expect(fixture.pass()).rejects.toThrow("Could not end every run beyond recovery")
 
     const [job] = await fixture.claimSyncJobs()
-    expect(job?.job.id).toBe("sync-lost")
+    expect(job?.job.id).toBe(queuedJob("sync-lost"))
   })
 
   // Drop the settling from `recoverLane` to watch the trigger pass wait on this run for good.
@@ -293,14 +318,17 @@ describe("republishLostRuns", () => {
     const longer = new Date(now.getTime() - 7 * 24 * 60 * 60_000)
     await fixture.queueSync("sync-stale", longer)
     await fixture.queuePipeline("pipeline-stale", longer)
-    await fixture.queueSync("sync-outage", new Date(longer.getTime() + 60_000))
+    const outage = new Date(longer.getTime() + 60_000)
+    await fixture.queueSync("sync-outage", outage)
 
     await expect(fixture.pass()).resolves.toEqual({ republished: 1, settled: 2 })
 
     await expect(
       fixture.storage.syncRuns.getById({ projectId, id: "sync-stale" })
     ).resolves.toMatchObject({ status: "cancelled", error: { code: "runtime.cancelled" } })
-    expect((await fixture.claimSyncJobs()).map(({ job }) => job.id)).toEqual(["sync-outage"])
+    expect((await fixture.claimSyncJobs()).map(({ job }) => job.id)).toEqual([
+      queuedJob("sync-outage", outage),
+    ])
     expect(await fixture.claimPipelineJobs()).toEqual([])
   })
 

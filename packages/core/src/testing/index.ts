@@ -191,6 +191,11 @@ export {
   runRunClaimStorageContractSuite,
 } from "./run-claim-storage-contract"
 export {
+  type RunJoinStorageContractStorage,
+  type RunJoinStorageContractSuiteOptions,
+  runRunJoinStorageContractSuite,
+} from "./run-join-storage-contract"
+export {
   RecoveryGate,
   type RunRecoveryFixture,
   runRunRecoveryContractSuite,

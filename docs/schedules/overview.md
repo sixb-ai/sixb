@@ -60,8 +60,9 @@ before it starts:
 | A run is waiting to start | The trigger joins it; no new run is queued |
 | A run is running | One new run is queued; later triggers join it |
 
-A joined run shows the trigger that queued it. Workflow triggers and manual run requests always
-queue their own run.
+A joined run shows the trigger that queued it. A trigger delivered again, as after a restart, gets
+the run it joined back and queues nothing. Workflow triggers and manual run requests always queue
+their own run.
 
 ## Run on an event
 

@@ -17,6 +17,7 @@ import {
 import {
   createAgentOperationScope,
   createAuthOperationScope,
+  createJoinableRunOperationScope,
   createObjectOperationScope,
   createOntologyOperationScope,
   createOperationScopedFacade,
@@ -269,10 +270,10 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
     this.aiCosts = createOperationScopedFacade(stores.aiCosts, scope)
     this.aiLimits = createOperationScopedFacade(stores.aiLimits, scope)
     this.actionRuns = createOperationScopedFacade(stores.actionRuns, scope)
-    this.pipelineRuns = createOperationScopedFacade(stores.pipelineRuns, scope)
+    this.pipelineRuns = createJoinableRunOperationScope(stores.pipelineRuns, scope)
     this.workflowRuns = createWorkflowRunOperationScope(stores.workflowRuns, scope)
     this.workflowInterventions = createOperationScopedFacade(stores.workflowInterventions, scope)
-    this.syncRuns = createOperationScopedFacade(stores.syncRuns, scope)
+    this.syncRuns = createJoinableRunOperationScope(stores.syncRuns, scope)
     this.projectionRuns = createOperationScopedFacade(stores.projectionRuns, scope)
     this.timeseries = createOperationScopedFacade(stores.timeseries, scope)
     this.webhookRuns = createOperationScopedFacade(stores.webhookRuns, scope)
@@ -329,7 +330,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
             active = false
           }
         },
-        { isolation: options.isolation === "serializable" ? "serializable" : undefined }
+        { isolation: options.isolation === "default" ? undefined : options.isolation }
       )
     } catch (error) {
       if (isRetryableTransactionConflict(error)) {

@@ -21,11 +21,13 @@ import type {
   ListPipelineRunsResult,
   ListPipelineStepRunsInput,
   ListPipelineStepRunsResult,
+  OldestQueuedPipelineRunInput,
   PipelineRunRecord,
   PipelineRunStorage,
   PipelineStepRunRecord,
   QueuePipelineRunInput,
   ReleaseRunExecutionInput,
+  RequestedRun,
   RunClaim,
   StartPipelineStepRunInput,
 } from "@sixb/core/storage"
@@ -41,6 +43,7 @@ import {
   type SqliteRunTable,
   sqliteRunExecutionFields,
 } from "./run-claim-sql"
+import { SqliteRunJoinStorage } from "./run-joins-sql"
 import {
   appendRunListFilters,
   hasEmptyStatuses,
@@ -74,11 +77,20 @@ const PIPELINE_RUNS: SqliteRunTable<PipelineRunDatabaseRow, PipelineRunRecord> =
 export class SqlitePipelineRunStorage implements PipelineRunStorage {
   private readonly connection: SqliteStoreConnection
   private readonly db: Database
+  readonly joins: SqliteRunJoinStorage
   private readonly executions: ExecutionStorage
 
   constructor(options: SqlitePipelineRunStorageOptions) {
     this.connection = openSqliteStoreConnection(options)
     this.db = this.connection.db
+    this.joins = new SqliteRunJoinStorage(
+      this.db,
+      "pipeline_run_joins",
+      (join) =>
+        new PipelineRunError(
+          `[SixbSqlite] Pipeline run '${join.runId}' already joined another run in project '${join.projectId}'.`
+        )
+    )
     this.executions = options.executions
   }
 
@@ -453,6 +465,34 @@ export class SqlitePipelineRunStorage implements PipelineRunStorage {
 
     return {
       runs: rows.map(rowToPipelineRunRecord),
+    }
+  }
+
+  async oldestQueued(input: OldestQueuedPipelineRunInput): Promise<PipelineRunRecord | null> {
+    const row = this.db
+      .query(
+        `
+        SELECT * FROM pipeline_runs
+        WHERE project_id = ? AND pipeline_id = ? AND status = 'queued'
+        ORDER BY queued_at, id
+        LIMIT 1
+      `
+      )
+      .get(input.projectId, input.pipelineId) as PipelineRunDatabaseRow | null
+
+    return row ? rowToPipelineRunRecord(row) : null
+  }
+
+  // One write transaction runs at a time here: nothing else can be admitted meanwhile.
+  async lockRunId(_params: { projectId: string; id: string }): Promise<void> {}
+
+  async getRequested(params: {
+    projectId: string
+    id: string
+  }): Promise<RequestedRun<PipelineRunRecord>> {
+    return {
+      run: await this.getById(params),
+      join: await this.joins.get({ projectId: params.projectId, runId: params.id }),
     }
   }
 

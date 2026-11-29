@@ -49,6 +49,7 @@ function pgError(code: string, fields: Record<string, string> = {}): Error {
 describe("runPgTransaction", () => {
   test.each([
     [undefined, "BEGIN"],
+    ["readCommitted", "BEGIN ISOLATION LEVEL READ COMMITTED"],
     ["serializable", "BEGIN ISOLATION LEVEL SERIALIZABLE"],
   ] as const)("folds isolation %p into %p, commits, and releases", async (isolation, begin) => {
     const pool = fakePool()

@@ -4,6 +4,7 @@ import type { AuthStorage } from "./auth"
 import type { ObjectStorage } from "./objects"
 import { createGuardedObjectReadStorage, requireObjectReadScopeFactory } from "./objects/guard"
 import type { OntologyStorage } from "./ontology"
+import type { RunJoinStorage } from "./run-joins"
 import type { WorkflowRunStorage } from "./workflow-runs"
 
 export type StorageOperationRunner = <TResult>(
@@ -340,6 +341,15 @@ export function createWorkflowRunOperationScope<T extends WorkflowRunStorage>(
     nodes: createOperationScopedFacade(target.nodes, scope),
     agentNodes: createOperationScopedFacade(target.agentNodes, scope),
   }) as T
+}
+
+/** A sync or pipeline run store, with its joins scoped as its own methods are. */
+export function createJoinableRunOperationScope<T extends { readonly joins: RunJoinStorage }>(
+  target: T,
+  scope: StorageOperationScope
+): T {
+  const joins: RunJoinStorage = createOperationScopedFacade(target.joins, scope)
+  return createOperationScopedFacade<T>(target, scope, { joins } as Partial<T>)
 }
 
 function isAsyncFunction(value: unknown): value is (...args: unknown[]) => Promise<unknown> {

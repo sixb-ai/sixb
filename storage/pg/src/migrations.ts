@@ -486,6 +486,7 @@ export const postgresStorageMigrations = defineMigrations<PostgresMigrationConte
     pgSql("113-video-generation", videoGenerationSql),
     pgSql("114-artifact-video-export-asks", artifactVideoExportAsksSql),
     pgSql("115-agent-message-artifact-context", agentMessageArtifactContextSql),
+    pgSql("117-sync-pipeline-run-joins", syncPipelineRunJoinsSql),
   ],
 })
 
@@ -605,5 +606,8 @@ import artifactVideoExportAsksSql from "./migrations/114-artifact-video-export-a
   type: "text",
 }
 import agentMessageArtifactContextSql from "./migrations/115-agent-message-artifact-context.sql" with {
+  type: "text",
+}
+import syncPipelineRunJoinsSql from "./migrations/117-sync-pipeline-run-joins.sql" with {
   type: "text",
 }

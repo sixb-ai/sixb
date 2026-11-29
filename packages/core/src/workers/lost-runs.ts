@@ -9,7 +9,7 @@ import {
   isStaleRun,
   ORPHANED_RUN_AFTER_MS,
 } from "../storage/run-claim"
-import { recoverJobId } from "./job-ids"
+import { queuedJobId, recoverJobId } from "./job-ids"
 import { type ProjectionRunRecovery, republishQueuedProjectionRuns } from "./lost-projection-runs"
 
 /**
@@ -246,11 +246,14 @@ async function recoverProjections(input: RepublishLostRunsInput): Promise<Republ
 }
 
 /**
- * A queued run's id is stable, so a job still waiting in the queue absorbs this one. A running run's
- * own job may be settled, so it gets one of its own.
+ * Neither job id a run was published under is safe to bring it back: a queued run's own job may be
+ * settled, from before it was queued again, and so may a running run's. Each gets one that names
+ * what it is waiting for, stable while it waits, so the next pass's job is absorbed by this one.
  */
 function recoveryJob(run: LostRunCandidate): RecoveryJob {
-  const id = run.status === "queued" ? run.id : recoverJobId(run.id, run.attempt)
+  if (run.status !== "queued") return { id: recoverJobId(run.id, run.attempt), runId: run.id }
+
+  const id = run.queuedAt ? queuedJobId(run.id, run.queuedAt) : run.id
 
   return { id, runId: run.id }
 }
