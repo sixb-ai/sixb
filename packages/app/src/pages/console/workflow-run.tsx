@@ -4,9 +4,10 @@ import {
   getWorkflowOptions,
   getWorkflowRunOptions,
 } from "@sixb/client/hooks"
+import { useLocale } from "@sixb/ui/lib/i18n"
 import { cn } from "@sixb/ui/lib/utils"
 import { useQuery } from "@tanstack/react-query"
-import { Bot, ChevronRight, Cog, Hand, Workflow, Zap } from "lucide-react"
+import { Bot, ChevronRight, Cog, Hand, Hourglass, Workflow, Zap } from "lucide-react"
 import { type ComponentType, useMemo, useState } from "react"
 import { Link, useParams } from "react-router-dom"
 import { AgentExecutionTrace } from "../../agent/agent-execution-trace"
@@ -52,6 +53,7 @@ const nodeIcons: Record<RunNode["nodeType"], ComponentType<{ readonly className?
   action: Zap,
   intervention: Hand,
   agent: Bot,
+  sleep: Hourglass,
 }
 
 const noSchemas: readonly unknown[] = []
@@ -232,6 +234,7 @@ function StepRow({
   const io = definition ? workflowNodeIoSchemas(definition) : null
   const files = (root: "input" | "output") => workflowStepFileLinks(run.id, node.nodeKey, root)
   const isIntervention = node.nodeType === "intervention"
+  const waitLabel = useTimedWaitLabel(run, node)
 
   return (
     <div>
@@ -246,6 +249,18 @@ function StepRow({
           <span className="block truncate text-sm font-medium">{humanize(node.nodeKey)}</span>
           <span className="mt-0.5 flex items-center gap-1.5 text-[0.8125rem] text-muted-foreground">
             <span>{messages.nodeKinds[node.nodeType]}</span>
+            {node.attempt > 1 ? (
+              <>
+                <MetaDot />
+                <span className="tabular-nums">{messages.attempt(node.attempt)}</span>
+              </>
+            ) : null}
+            {waitLabel ? (
+              <>
+                <MetaDot />
+                <span className="tabular-nums">{waitLabel}</span>
+              </>
+            ) : null}
             {node.finishedAt ? (
               <>
                 <MetaDot />
@@ -267,6 +282,18 @@ function StepRow({
       {open ? (
         <div className="flex flex-col gap-4 border-t border-border/60 bg-muted/20 px-4 py-4">
           {node.error ? <FailureSummary failure={node.error} /> : null}
+          {node.earlierErrors?.length ? (
+            <div className="flex flex-col gap-2">
+              <h3 className="text-[0.8125rem] font-semibold">{messages.earlierAttempts}</h3>
+              <ol className="flex flex-col gap-2">
+                {node.earlierErrors.map((failure) => (
+                  <li key={`${failure.at}:${failure.message}`}>
+                    <FailureSummary failure={failure} compact />
+                  </li>
+                ))}
+              </ol>
+            </div>
+          ) : null}
           {isIntervention && node.status === "waiting" ? (
             <p className="text-[0.8125rem] text-muted-foreground">
               {messages.waiting}{" "}
@@ -301,6 +328,35 @@ function StepRow({
       ) : null}
     </div>
   )
+}
+
+/**
+ * Why the run waits on this node, when it waits for a time: "Retrying in 8s" for a step between
+ * two attempts, "Sleeping until 14:00" for a sleep. Read when the page draws.
+ */
+function useTimedWaitLabel(run: Run, node: RunNode): string | null {
+  const messages = useConsoleMessages().run
+  const locale = useLocale()
+  const wait = run.status === "waiting" && run.wait?.nodeRunId === node.id ? run.wait : undefined
+  if (!wait?.wakeAt) return null
+
+  if (wait.reason === "retry") {
+    const now = new Date().toISOString()
+    return wait.wakeAt > now
+      ? messages.retryingIn(formatDuration(now, wait.wakeAt))
+      : messages.retryingNow
+  }
+
+  if (wait.reason === "sleep") {
+    const wakeAt = new Date(wait.wakeAt)
+    const sameDay = wakeAt.toDateString() === new Date().toDateString()
+    const time = sameDay
+      ? wakeAt.toLocaleTimeString(locale, { timeStyle: "short" })
+      : wakeAt.toLocaleString(locale, { dateStyle: "medium", timeStyle: "short" })
+    return messages.sleepingUntil(time)
+  }
+
+  return null
 }
 
 /** An agent step's model, usage and what it did, read when the step opens. */

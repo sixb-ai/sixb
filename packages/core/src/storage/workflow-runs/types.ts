@@ -31,10 +31,10 @@ export type WorkflowRunStatus =
   | "failed"
   | "cancelled"
 export type WorkflowNodeRunStatus = Exclude<WorkflowRunStatus, "queued">
-export type WorkflowNodeRunType = "step" | "action" | "intervention" | "agent"
+export type WorkflowNodeRunType = "step" | "action" | "intervention" | "agent" | "sleep"
 
 /** What a waiting run waits for. */
-export const WORKFLOW_WAIT_REASONS = ["intervention", "agent"] as const
+export const WORKFLOW_WAIT_REASONS = ["intervention", "agent", "sleep", "retry"] as const
 
 export type WorkflowWaitReason = (typeof WORKFLOW_WAIT_REASONS)[number]
 
@@ -60,6 +60,7 @@ export const WORKFLOW_RUN_FAILURE_CODES = [
   "runtime.cancelled",
   "workflow.node_failed",
   "workflow.definition_changed",
+  "workflow.step_timeout",
   "ai.usage_limit_exceeded",
   "ai.usage_limit_unavailable",
 ] as const satisfies readonly [SixbErrorCode, ...SixbErrorCode[]]
@@ -193,6 +194,9 @@ export interface WorkflowRunRecord {
   readonly currentNodeIndex?: number
 }
 
+/** How many of a node's earlier errors its record keeps: the most recent ones. */
+export const WORKFLOW_NODE_EARLIER_ERRORS_LIMIT = 10
+
 export interface WorkflowNodeRunRecord {
   readonly id: string
   readonly projectId: string
@@ -207,7 +211,18 @@ export interface WorkflowNodeRunRecord {
   readonly startedAt: Date
   readonly finishedAt?: Date
   readonly output?: WorkflowIOSnapshot
+  /**
+   * The latest failed attempt's error, until the node succeeds: it stays while the next attempt
+   * runs.
+   */
   readonly error?: SixbFailure<WorkflowRunFailureCode>
+  /** The attempt the node is on, from 1. A worker that stops mid-attempt does not count one. */
+  readonly attempt: number
+  /**
+   * The errors of the attempts before the latest, oldest first: at most
+   * `WORKFLOW_NODE_EARLIER_ERRORS_LIMIT`, the most recent ones. Absent when there were none.
+   */
+  readonly earlierErrors?: readonly SixbFailure<WorkflowRunFailureCode>[]
 }
 
 export interface QueueWorkflowRunInput {
@@ -358,6 +373,26 @@ export interface StartWorkflowNodeRunInput {
   readonly executionToken?: string
 }
 
+/**
+ * Records that a running node's attempt failed and that the node tries again: the node stays
+ * running, on the next attempt, and `error` becomes its error. The error it had, if any, moves to
+ * its earlier errors.
+ */
+export interface RetryWorkflowNodeRunInput {
+  readonly id: string
+  readonly projectId: string
+  readonly error: SixbFailure<WorkflowRunFailureCode>
+  readonly executionToken?: string
+}
+
+/** Takes a node its run waited on back to running, for the execution that resumed the run. */
+export interface ResumeWorkflowNodeRunInput {
+  readonly id: string
+  readonly projectId: string
+  readonly executionToken?: string
+}
+
+/** A node that finishes keeps its earlier errors, and the error it had joins them. */
 export type FinishWorkflowNodeRunInput =
   | {
       readonly id: string
@@ -530,6 +565,10 @@ export interface WorkflowAgentNodeRunStorage {
 export interface WorkflowNodeRunStorage {
   /** Records the node as running, and as the run's `currentNodeIndex`. */
   start(input: StartWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord>
+  /** Records a failed attempt of a running node, which goes on to its next one. */
+  retry(input: RetryWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord>
+  /** Takes the waiting node of a resumed run back to running. */
+  resume(input: ResumeWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord>
   finish(input: FinishWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord>
   getById(params: { projectId: string; id: string }): Promise<WorkflowNodeRunRecord | null>
   list(input: ListWorkflowNodeRunsInput): Promise<ListWorkflowNodeRunsResult>

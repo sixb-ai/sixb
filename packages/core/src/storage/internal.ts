@@ -106,6 +106,8 @@ export {
   throwNestedStorageTransaction,
 } from "./transaction"
 export { repeatsInterventionRequest } from "./workflow-interventions/request"
+export { withEarlierError } from "./workflow-runs/attempts"
+export { WORKFLOW_NODE_EARLIER_ERRORS_LIMIT, WORKFLOW_WAIT_REASONS } from "./workflow-runs/types"
 export {
   assertCancelSawNodes,
   isKnownWaitReason,

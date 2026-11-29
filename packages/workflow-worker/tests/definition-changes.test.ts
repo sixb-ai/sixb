@@ -704,3 +704,104 @@ describe("a rolling deploy", () => {
     })
   })
 })
+
+describe("a deploy that changes a workflow while a run sleeps", () => {
+  const remind = defineWorkflowStep("remind")
+    .input({ kind: "string" })
+    .output({ reminded: "string" })
+    .run(({ input }) => ({ reminded: input.kind }))
+  const archive = defineWorkflowStep("archive")
+    .input({ reminded: "string" })
+    .output({})
+    .run(() => ({}))
+  const draft = () =>
+    defineWorkflow("follow-up")
+      .input({ thread: ref(EmailThread) })
+      .then(classify(["invoice", "quote"]))
+
+  /** Classify, sleep an hour, remind: the workflow as it was when the run started. */
+  const followUp = () =>
+    draft()
+      .sleep(60 * 60_000)
+      .then(remind)
+  /** A step added after the sleep: nothing the run did moves. */
+  const followUpThenArchive = () => followUp().then(archive)
+  /** A step added before the sleep: the sleep the run is in moves. */
+  const followUpAfterCheck = () =>
+    draft()
+      .then(checkSender, ({ input }) => ({ thread: input.thread }))
+      .sleep(60 * 60_000)
+      .then(remind, ({ steps }) => ({ kind: steps.classify.kind }))
+
+  /** Runs the workflow on the first release until it sleeps, then stops that worker. */
+  async function waitForSleep(host: SixbHost, runId: string) {
+    const worker = await startWorker(host)
+    await createTestSixb(host).workflows.requestById({
+      workflowId: "follow-up",
+      runId,
+      input: { thread },
+    })
+    await waitFor(
+      () => readRun(host, runId),
+      (run) => run?.status === "waiting"
+    )
+    await worker.stop()
+  }
+
+  /** The hour passes: the run is due now, and its resume is asked for. */
+  async function wakeUp(host: SixbHost, runId: string, sleepIndex: number) {
+    const due = await host.storage.workflowRuns!.wake({
+      projectId: host.id,
+      id: runId,
+      nodeRunId: `${runId}:node:${sleepIndex}`,
+    })
+    await enqueueWorkflowResume(host.queues.workflows, { projectId: host.id, run: due!.run })
+  }
+
+  test("a compatible change resumes the run once its sleep is over, on the new shape", async () => {
+    const shared = sharedServices()
+    const v1 = release([followUp()], shared)
+    await waitForSleep(v1, "thread-1")
+
+    const after = followUpThenArchive()
+    const v2 = release([after], shared)
+    await startWorker(v2)
+    await wakeUp(v2, "thread-1", 1)
+
+    const run = await waitFor(
+      () => readRun(v2, "thread-1"),
+      (value) => value?.status !== "waiting" && value?.status !== "running"
+    )
+    expect(run).toMatchObject({ status: "succeeded", definitionHash: shapeHash(after) })
+    expect(await readNodes(v2, "thread-1")).toEqual([
+      "classify:succeeded",
+      "sleep:succeeded",
+      "remind:succeeded",
+      "archive:succeeded",
+    ])
+  })
+
+  // Remove `assertStartedNodesUnchanged` from `createForTimedResume` to watch the run resume
+  // through the inserted step instead.
+  test("a node inserted before the sleep fails the run, naming the sleep", async () => {
+    const shared = sharedServices()
+    const v1 = release([followUp()], shared)
+    await waitForSleep(v1, "thread-1")
+
+    const v2 = release([followUpAfterCheck()], shared)
+    await startWorker(v2)
+    await wakeUp(v2, "thread-1", 1)
+
+    const run = await waitFor(
+      () => readRun(v2, "thread-1"),
+      (value) => value?.status === "failed"
+    )
+    expect(run?.error).toMatchObject({
+      code: "workflow.definition_changed",
+      message:
+        "The workflow changed in a way this run can't resume on. Node 2, sleep 'sleep', is now step 'check-sender'.",
+      details: { nodeRunId: "thread-1:node:1" },
+    })
+    expect(await readNodes(v2, "thread-1")).toEqual(["classify:succeeded", "sleep:failed"])
+  })
+})

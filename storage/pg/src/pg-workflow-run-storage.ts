@@ -8,6 +8,8 @@ import {
   parkWakeAt,
   planWake,
   planWorkflowRunResume,
+  WORKFLOW_NODE_EARLIER_ERRORS_LIMIT,
+  withEarlierError,
 } from "@sixb/core/internal/storage"
 import {
   assertWorkflowAgentNodeRunExecution,
@@ -45,7 +47,10 @@ import type {
   RegisterWorkflowDefinitionsInput,
   ReleaseRunExecutionInput,
   ResumedWorkflowRun,
+  ResumeWorkflowNodeRunInput,
   ResumeWorkflowRunInput,
+  RetryWorkflowNodeRunInput,
+  RunClaim,
   StartWorkflowAgentNodeRunInput,
   StartWorkflowNodeRunInput,
   WakeWorkflowRunInput,
@@ -281,7 +286,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
 
       const [node] = await tx<WorkflowNodeRunDatabaseRow[]>`
         UPDATE workflow_node_runs
-        SET status = ${"waiting"}, finished_at = ${null}, output = ${null}, error = ${null}
+        SET status = ${"waiting"}, finished_at = ${null}, output = ${null}
         WHERE project_id = ${input.projectId} AND id = ${input.nodeRunId}
         RETURNING *
       `
@@ -396,7 +401,17 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
       const nodes = await tx<WorkflowNodeRunDatabaseRow[]>`
         UPDATE workflow_node_runs
         SET status = ${"cancelled"}, finished_at = ${cancelledAt}, output = ${null},
-          error = ${error}::text::jsonb
+          error = ${error}::text::jsonb,
+          earlier_errors = CASE WHEN error IS NULL THEN earlier_errors ELSE (
+            -- The error it had joins its earlier ones, as at every other end of a node.
+            SELECT jsonb_agg(kept.item ORDER BY kept.position) FROM (
+              SELECT item, position
+              FROM jsonb_array_elements(COALESCE(earlier_errors, '[]'::jsonb) || jsonb_build_array(error))
+                WITH ORDINALITY AS appended(item, position)
+              ORDER BY position DESC
+              LIMIT ${WORKFLOW_NODE_EARLIER_ERRORS_LIMIT}
+            ) AS kept
+          ) END
         WHERE project_id = ${input.projectId}
           AND id = ANY(${locked}::text[])
         RETURNING *
@@ -882,17 +897,7 @@ export class PgWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
 
   async finish(input: FinishWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord> {
     return runPgTransaction(this.sql, async (tx) => {
-      const [existing] = await tx<WorkflowNodeRunDatabaseRow[]>`
-        SELECT * FROM workflow_node_runs
-        WHERE project_id = ${input.projectId} AND id = ${input.id}
-        FOR UPDATE
-      `
-
-      if (!existing) {
-        throw new WorkflowRunError(
-          `[SixbPg] Workflow node run '${input.id}' not found for project '${input.projectId}'.`
-        )
-      }
+      const existing = await lockWorkflowNodeRun(tx, input.projectId, input.id)
       await assertWorkflowNodeParentExecutionOwnership(tx, existing, input.executionToken)
 
       if (existing.status !== "running" && existing.status !== "waiting") {
@@ -900,6 +905,8 @@ export class PgWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
           `[SixbPg] Workflow node run '${input.id}' for project '${input.projectId}' is already terminal.`
         )
       }
+
+      const earlierErrors = serializeEarlierErrors(existing)
 
       const [updated] =
         input.status === "succeeded"
@@ -909,7 +916,8 @@ export class PgWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
                 status = ${input.status},
                 finished_at = ${input.finishedAt ?? new Date()},
                 output = ${input.output ? serializeRecord(input.output) : null}::text::jsonb,
-                error = ${null}
+                error = ${null},
+                earlier_errors = ${earlierErrors}::text::jsonb
               WHERE project_id = ${input.projectId} AND id = ${input.id}
               RETURNING *
             `
@@ -919,10 +927,58 @@ export class PgWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
                 status = ${input.status},
                 finished_at = ${input.finishedAt ?? new Date()},
                 output = ${null},
-                error = ${input.error === undefined ? null : serializeSixbFailure(input.error, WORKFLOW_RUN_FAILURE_CODES)}::text::jsonb
+                error = ${input.error === undefined ? null : serializeSixbFailure(input.error, WORKFLOW_RUN_FAILURE_CODES)}::text::jsonb,
+                earlier_errors = ${earlierErrors}::text::jsonb
               WHERE project_id = ${input.projectId} AND id = ${input.id}
               RETURNING *
             `
+
+      return rowToWorkflowNodeRunRecord(updated)
+    })
+  }
+
+  async retry(input: RetryWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord> {
+    return runPgTransaction(this.sql, async (tx) => {
+      const existing = await lockWorkflowNodeRun(tx, input.projectId, input.id)
+      await assertWorkflowNodeParentRunning(tx, existing, input.executionToken)
+
+      if (existing.status !== "running") {
+        throw new WorkflowRunError(
+          `[SixbPg] Workflow node run '${input.id}' for project '${input.projectId}' must be running to try again.`
+        )
+      }
+
+      const [updated] = await tx<WorkflowNodeRunDatabaseRow[]>`
+        UPDATE workflow_node_runs
+        SET
+          attempt = attempt + 1,
+          error = ${serializeSixbFailure(input.error, WORKFLOW_RUN_FAILURE_CODES)}::text::jsonb,
+          earlier_errors = ${serializeEarlierErrors(existing)}::text::jsonb
+        WHERE project_id = ${input.projectId} AND id = ${input.id}
+        RETURNING *
+      `
+
+      return rowToWorkflowNodeRunRecord(updated)
+    })
+  }
+
+  async resume(input: ResumeWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord> {
+    return runPgTransaction(this.sql, async (tx) => {
+      const existing = await lockWorkflowNodeRun(tx, input.projectId, input.id)
+      await assertWorkflowNodeParentRunning(tx, existing, input.executionToken)
+
+      if (existing.status !== "waiting") {
+        throw new WorkflowRunError(
+          `[SixbPg] Workflow node run '${input.id}' for project '${input.projectId}' must be waiting to resume.`
+        )
+      }
+
+      const [updated] = await tx<WorkflowNodeRunDatabaseRow[]>`
+        UPDATE workflow_node_runs
+        SET status = ${"running"}
+        WHERE project_id = ${input.projectId} AND id = ${input.id}
+        RETURNING *
+      `
 
       return rowToWorkflowNodeRunRecord(updated)
     })
@@ -1083,7 +1139,70 @@ function rowToWorkflowNodeRunRecord(row: WorkflowNodeRunDatabaseRow): WorkflowNo
     finishedAt: row.finished_at ? new Date(row.finished_at) : undefined,
     output: row.output ? parseRecord(row.output) : undefined,
     error: row.error === null ? undefined : parseSixbFailure(row.error, WORKFLOW_RUN_FAILURE_CODES),
+    attempt: Number(row.attempt),
+    ...(row.earlier_errors === null
+      ? {}
+      : {
+          earlierErrors: parseJson<JsonValue[]>(row.earlier_errors as JsonValue[] | string).map(
+            (error) => parseSixbFailure(error, WORKFLOW_RUN_FAILURE_CODES)
+          ),
+        }),
   }
+}
+
+/** The node's earlier errors once its latest error, if it has one, joins them. */
+function serializeEarlierErrors(row: WorkflowNodeLockRow): string | null {
+  const earlier = withEarlierError(
+    row.earlier_errors === null
+      ? undefined
+      : parseJson<JsonValue[]>(row.earlier_errors as JsonValue[] | string).map((error) =>
+          parseSixbFailure(error, WORKFLOW_RUN_FAILURE_CODES)
+        ),
+    row.error === null ? undefined : parseSixbFailure(row.error, WORKFLOW_RUN_FAILURE_CODES)
+  )
+
+  return earlier ? JSON.stringify(earlier) : null
+}
+
+/** What a write to a node reads of it under its lock: never its input or output. */
+type WorkflowNodeLockRow = Pick<
+  WorkflowNodeRunDatabaseRow,
+  "project_id" | "id" | "workflow_run_id" | "status" | "error" | "earlier_errors"
+>
+
+async function lockWorkflowNodeRun(
+  tx: PgStoreClient,
+  projectId: string,
+  id: string
+): Promise<WorkflowNodeLockRow> {
+  const [row] = await tx<WorkflowNodeLockRow[]>`
+    SELECT project_id, id, workflow_run_id, status, error, earlier_errors
+    FROM workflow_node_runs
+    WHERE project_id = ${projectId} AND id = ${id}
+    FOR UPDATE
+  `
+  if (!row) {
+    throw new WorkflowRunError(
+      `[SixbPg] Workflow node run '${id}' not found for project '${projectId}'.`
+    )
+  }
+
+  return row
+}
+
+/** A node moves between attempts only for the execution that holds its running run. */
+async function assertWorkflowNodeParentRunning(
+  tx: PgStoreClient,
+  node: Pick<WorkflowNodeRunDatabaseRow, "project_id" | "workflow_run_id">,
+  token?: string
+): Promise<void> {
+  const run = await lockWorkflowRun(tx, node.project_id, node.workflow_run_id)
+  if (run.status !== "running") {
+    throw new WorkflowRunError(
+      `[SixbPg] Workflow run '${run.id}' for project '${run.project_id}' must be running.`
+    )
+  }
+  assertWorkflowRunExecutionOwnership(run, token)
 }
 
 function assertNonNegativeInteger(value: number, fieldName: string): void {
@@ -1137,6 +1256,8 @@ interface WorkflowNodeRunDatabaseRow {
   finished_at: Date | string | null
   output: WorkflowIOSnapshot | string | null
   error: JsonValue | null
+  attempt: number | string
+  earlier_errors: JsonValue | string | null
 }
 
 interface WorkflowAgentNodeRunDatabaseRow {
@@ -1234,7 +1355,7 @@ function assertWorkflowRunExecutionOwnership(row: WorkflowRunDatabaseRow, token?
 
 async function assertWorkflowNodeParentExecutionOwnership(
   sql: PgStoreClient,
-  node: WorkflowNodeRunDatabaseRow,
+  node: Pick<WorkflowNodeRunDatabaseRow, "project_id" | "workflow_run_id">,
   token?: string
 ): Promise<void> {
   const [run] = await sql<WorkflowRunDatabaseRow[]>`

@@ -147,6 +147,40 @@ describe("workflowShape", () => {
     expect(shapeHash(reordered)).not.toBe(base)
   })
 
+  // Leave the step policies or the sleep out of `nodeShape` to watch these hashes stay equal.
+  test("changes with a step's retry policy or time limit, and with a sleep's duration", () => {
+    const step = (options?: Parameters<typeof defineWorkflowStep>[1]) =>
+      defineWorkflowStep("load-thread", options)
+        .input({ thread: ref(EmailThread) })
+        .output({ thread: ref(EmailThread) })
+        .run(({ input }) => ({ thread: input.thread }))
+    const followUp = (
+      options?: Parameters<typeof defineWorkflowStep>[1],
+      sleepMs: number | "computed" = 60_000
+    ) => {
+      const draft = defineWorkflow("follow-up")
+        .input({ thread: ref(EmailThread) })
+        .then(step(options))
+      return sleepMs === "computed"
+        ? draft.sleep(() => ({ until: new Date() }))
+        : draft.sleep(sleepMs)
+    }
+    const base = shapeHash(followUp())
+
+    expect(shapeHash(followUp())).toBe(base)
+    expect(shapeHash(followUp({ retry: { attempts: 3 } }))).toBe(base)
+    expect(shapeHash(followUp({ retry: { attempts: 5 } }))).not.toBe(base)
+    expect(shapeHash(followUp({ timeoutMs: 120_000 }))).not.toBe(base)
+    expect(shapeHash(followUp(undefined, 120_000))).not.toBe(base)
+    expect(shapeHash(followUp(undefined, "computed"))).not.toBe(base)
+    expect(workflowShape(followUp(undefined, "computed")).nodes[1]).toEqual({
+      type: "sleep",
+      id: "sleep",
+      key: "sleep",
+      durationMs: "computed",
+    })
+  })
+
   test("writes each node's declaration, and embedded definitions as references", () => {
     const shape = workflowShape(classifyThread())
 
@@ -164,6 +198,7 @@ describe("workflowShape", () => {
             kind: { type: "enum", valueType: "string", values: ["invoice", "quote"] },
             amount: { type: "valueTypeRef", valueTypeId: "money" },
           },
+          retry: { attempts: 3, backoffMs: 2_000, maxBackoffMs: 300_000 },
         },
         {
           type: "action",

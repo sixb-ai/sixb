@@ -30,6 +30,7 @@ import type {
   WorkflowDefinition,
   WorkflowInterventionNodeDefinition,
   WorkflowNodeDefinition,
+  WorkflowSleepNodeDefinition,
   WorkflowStepNodeDefinition,
   WorkflowTriggerDefinition,
 } from "./types"
@@ -403,7 +404,29 @@ function validateWorkflowNodeDefinition(workflowId: string, node: WorkflowNodeDe
     return
   }
 
+  if (node.type === "sleep") {
+    validateSleepNodeDefinition(workflowId, node)
+    return
+  }
+
   throw new WorkflowDefinitionError(`Workflow "${workflowId}" contains an unsupported node type.`)
+}
+
+function validateSleepNodeDefinition(workflowId: string, node: WorkflowSleepNodeDefinition): void {
+  if (typeof node.id !== "string" || !node.id.trim() || typeof node.key !== "string") {
+    throw new WorkflowDefinitionError(`Workflow "${workflowId}" contains a sleep without an id.`)
+  }
+
+  const byDuration =
+    typeof node.durationMs === "number" &&
+    Number.isSafeInteger(node.durationMs) &&
+    node.durationMs > 0
+  const byTime = typeof node.until === "function"
+  if (byDuration === byTime) {
+    throw new WorkflowDefinitionError(
+      `Workflow "${workflowId}" sleep "${node.id}" needs either a duration in milliseconds or a function returning { until }.`
+    )
+  }
 }
 
 function validateAgentNodeDefinition(workflowId: string, node: WorkflowAgentNodeDefinition): void {

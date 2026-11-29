@@ -272,6 +272,7 @@ export {
   runWorkflowInterventionStorageContractSuite,
   type WorkflowInterventionStorageContractSuiteOptions,
 } from "./workflow-intervention-storage-contract"
+export { runWorkflowNodeAttemptsContractSuite } from "./workflow-node-attempts-contract"
 export {
   runWorkflowRunShapeContractSuite,
   type WorkflowRunShapeContractSuiteOptions,

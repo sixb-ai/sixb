@@ -13,6 +13,7 @@ import type {
   AgentStepBuilder,
   AgentStepDefinition,
   DefineAgentStepConfig,
+  DefineWorkflowStepOptions,
   InterventionBuilder,
   InterventionDefaultsRuntimeHandler,
   InterventionDefinition,
@@ -24,6 +25,8 @@ import type {
   WorkflowChainDefinition,
   WorkflowNodeDefinition,
   WorkflowScheduleMapper,
+  WorkflowSleepNodeDefinition,
+  WorkflowStepRetryPolicy,
   WorkflowTriggerDefinition,
 } from "./types"
 import {
@@ -51,6 +54,7 @@ type RuntimeWorkflowThen = (
   nodeDefinition: RuntimeWorkflowThenDefinition,
   mapper?: RuntimeWorkflowMapper
 ) => WorkflowChainDefinition
+type RuntimeWorkflowSleep = (wake: unknown, ...extraArgs: unknown[]) => WorkflowChainDefinition
 type RuntimeWorkflowDraftBuilder = {
   when(schedule: ScheduleDefinition): RuntimeWorkflowDraftBuilder
   when(
@@ -58,7 +62,17 @@ type RuntimeWorkflowDraftBuilder = {
     mapper: RuntimeWorkflowScheduleMapper
   ): RuntimeWorkflowDraftBuilder
   readonly then: RuntimeWorkflowThen
+  readonly sleep: RuntimeWorkflowSleep
 }
+
+/** Steps try 100 times at most: past that, a step is waiting on something, not retrying. */
+const MAX_STEP_ATTEMPTS = 100
+
+/** The longest timer the runtime keeps: a longer one fires at once. About 24.8 days. */
+const MAX_TIMEOUT_MS = 2_147_483_647
+
+/** The longest wait a run can be parked for, which keeps its wake time a valid date: 100 years. */
+const MAX_WAIT_MS = 100 * 365 * 24 * 60 * 60_000
 
 /**
  * See the action-param helper for why widened booleans are rejected. Optional
@@ -96,8 +110,12 @@ export function interventionField(
   }
 }
 
-export function defineWorkflowStep<const TId extends string>(id: TId): StepBuilder<TId> {
+export function defineWorkflowStep<const TId extends string>(
+  id: TId,
+  options?: DefineWorkflowStepOptions
+): StepBuilder<TId> {
   assertNonEmpty(id, "Step", "id")
+  const policy = stepPolicyFromOptions(id, options)
 
   return {
     input(input: RuntimeWorkflowInput): unknown {
@@ -111,6 +129,7 @@ export function defineWorkflowStep<const TId extends string>(id: TId): StepBuild
                 input,
                 output,
                 handler,
+                ...policy,
               }
             },
           }
@@ -183,6 +202,75 @@ export function defineAgentStep<const TId extends string>(
       }
     },
   } as unknown as AgentStepBuilder<TId>
+}
+
+function stepPolicyFromOptions(
+  stepId: string,
+  options: DefineWorkflowStepOptions | undefined
+): Pick<StepDefinition, "retry" | "timeoutMs"> {
+  if (options === undefined) return {}
+
+  const given: unknown = options
+  if (!isRecord(given)) {
+    throw new WorkflowDefinitionError(`Step "${stepId}" options must be an object.`)
+  }
+
+  const { retry, timeoutMs } = given
+  if (timeoutMs !== undefined) {
+    assertPositiveMs(`Step "${stepId}" timeoutMs`, timeoutMs, MAX_TIMEOUT_MS)
+  }
+
+  return {
+    ...(retry === undefined ? {} : { retry: stepRetryFromOptions(stepId, retry) }),
+    ...(timeoutMs === undefined ? {} : { timeoutMs }),
+  }
+}
+
+function stepRetryFromOptions(stepId: string, retry: unknown): WorkflowStepRetryPolicy {
+  if (!isRecord(retry)) {
+    throw new WorkflowDefinitionError(
+      `Step "${stepId}" retry must be an object, such as { attempts: 5 }.`
+    )
+  }
+
+  const { attempts, backoffMs, maxBackoffMs } = retry
+  if (
+    attempts !== undefined &&
+    (typeof attempts !== "number" ||
+      !Number.isSafeInteger(attempts) ||
+      attempts < 1 ||
+      attempts > MAX_STEP_ATTEMPTS)
+  ) {
+    throw new WorkflowDefinitionError(
+      `Step "${stepId}" retry.attempts must be an integer from 1 to ${MAX_STEP_ATTEMPTS}. Use 1 to turn retries off.`
+    )
+  }
+  if (backoffMs !== undefined) {
+    assertPositiveMs(`Step "${stepId}" retry.backoffMs`, backoffMs, MAX_WAIT_MS)
+  }
+  if (maxBackoffMs !== undefined) {
+    assertPositiveMs(`Step "${stepId}" retry.maxBackoffMs`, maxBackoffMs, MAX_WAIT_MS)
+  }
+  if (backoffMs !== undefined && maxBackoffMs !== undefined && maxBackoffMs < backoffMs) {
+    throw new WorkflowDefinitionError(
+      `Step "${stepId}" retry.maxBackoffMs must not be shorter than retry.backoffMs.`
+    )
+  }
+
+  return Object.freeze({
+    ...(attempts === undefined ? {} : { attempts }),
+    ...(backoffMs === undefined ? {} : { backoffMs }),
+    ...(maxBackoffMs === undefined ? {} : { maxBackoffMs }),
+  })
+}
+
+function assertPositiveMs(label: string, value: unknown, max: number): asserts value is number {
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) {
+    throw new WorkflowDefinitionError(`${label} must be a positive whole number of milliseconds.`)
+  }
+  if (value > max) {
+    throw new WorkflowDefinitionError(`${label} must be at most ${max.toLocaleString("en-US")} ms.`)
+  }
 }
 
 function groupIdsFromAgentStepConfig(
@@ -358,6 +446,8 @@ function createWorkflowDraftBuilder(
         mapper,
         ...extraArgs,
       ]),
+    sleep: (wake, ...extraArgs) =>
+      appendSleepNode({ id, input, triggers, nodes: [] }, [wake, ...extraArgs]),
   }
 }
 
@@ -385,6 +475,44 @@ function appendWorkflowNode(
   const node = createNode(id, nodes, nodeDefinition, mapper)
 
   return createWorkflowDefinition({ ...chain, nodes: Object.freeze([...nodes, node]) })
+}
+
+function appendSleepNode(
+  chain: RuntimeWorkflowChain,
+  args: readonly unknown[]
+): WorkflowChainDefinition {
+  const [wake, ...extraArgs] = args
+  const { id: workflowId, nodes } = chain
+
+  if (extraArgs.length > 0) {
+    throw new WorkflowDefinitionError(`Invalid workflow "${workflowId}" .sleep(...) call.`)
+  }
+
+  const node = createSleepNode(workflowId, nodes, wake)
+
+  return createWorkflowDefinition({ ...chain, nodes: Object.freeze([...nodes, node]) })
+}
+
+/**
+ * A sleep is named by its place among the workflow's sleeps, `sleep` then `sleep-2`, so a step
+ * added before it keeps its name.
+ */
+function createSleepNode(
+  workflowId: string,
+  nodes: readonly WorkflowNodeDefinition[],
+  wake: unknown
+): WorkflowSleepNodeDefinition {
+  const ordinal = nodes.filter((node) => node.type === "sleep").length + 1
+  const id = ordinal === 1 ? "sleep" : `sleep-${ordinal}`
+  const key = deriveWorkflowNodeKey(id)
+  assertUniqueNode(workflowId, nodes, id, key)
+
+  if (typeof wake === "function") {
+    return { type: "sleep", id, key, until: wake }
+  }
+
+  assertPositiveMs(`Workflow "${workflowId}" .sleep(durationMs)`, wake, MAX_WAIT_MS)
+  return { type: "sleep", id, key, durationMs: wake }
 }
 
 function createNode(
@@ -418,6 +546,7 @@ function createWorkflowDefinition(chain: RuntimeWorkflowChain): WorkflowChainDef
     nodes: chain.nodes,
     // biome-ignore lint/suspicious/noThenProperty: Workflows intentionally expose a chainable .then(...) DSL.
     then: (...args: unknown[]) => appendWorkflowNode(chain, args),
+    sleep: (...args: unknown[]) => appendSleepNode(chain, args),
   } as unknown as WorkflowChainDefinition
 }
 

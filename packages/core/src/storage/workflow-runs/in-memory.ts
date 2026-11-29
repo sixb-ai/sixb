@@ -20,6 +20,7 @@ import {
   storageKey,
   toStatusSet,
 } from "../run-listing"
+import { withEarlierError } from "./attempts"
 import { WorkflowRunError } from "./errors"
 import {
   assertWorkflowAgentNodeRunExecution,
@@ -53,7 +54,9 @@ import type {
   RecordWorkflowRunDefinitionInput,
   RegisterWorkflowDefinitionsInput,
   ResumedWorkflowRun,
+  ResumeWorkflowNodeRunInput,
   ResumeWorkflowRunInput,
+  RetryWorkflowNodeRunInput,
   StartWorkflowAgentNodeRunInput,
   StartWorkflowNodeRunInput,
   WakeWorkflowRunInput,
@@ -605,11 +608,52 @@ export class InMemoryWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
       status: "running",
       input: cloneRecord(input.input),
       startedAt: new Date(input.startedAt ?? new Date()),
+      attempt: 1,
     }
 
     this.nodes.set(key, cloneRecord(record))
     this.workflowRuns.recordCurrentNode(input.projectId, input.workflowRunId, input.nodeIndex)
     return cloneRecord(record)
+  }
+
+  async retry(input: RetryWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord> {
+    const existing = this.requireRunningNodeRun(input.projectId, input.id)
+    this.workflowRuns.requireRunningWorkflowRun(input.projectId, existing.workflowRunId)
+    this.workflowRuns.assertExecutionOwnership(
+      input.projectId,
+      existing.workflowRunId,
+      input.executionToken
+    )
+
+    const next: WorkflowNodeRunRecord = {
+      ...existing,
+      attempt: existing.attempt + 1,
+      error: normalizeFailure(input.error),
+      ...earlierErrorsField(withEarlierError(existing.earlierErrors, existing.error)),
+    }
+
+    this.nodes.set(storageKey(input.projectId, input.id), cloneRecord(next))
+    return cloneRecord(next)
+  }
+
+  async resume(input: ResumeWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord> {
+    const existing = this.nodes.get(storageKey(input.projectId, input.id))
+    if (existing?.status !== "waiting") {
+      throw new WorkflowRunError(
+        `[Sixb] Workflow node run '${input.id}' for project '${input.projectId}' must be waiting to resume.`
+      )
+    }
+    this.workflowRuns.requireRunningWorkflowRun(input.projectId, existing.workflowRunId)
+    this.workflowRuns.assertExecutionOwnership(
+      input.projectId,
+      existing.workflowRunId,
+      input.executionToken
+    )
+
+    const next: WorkflowNodeRunRecord = { ...existing, status: "running" }
+
+    this.nodes.set(storageKey(input.projectId, input.id), cloneRecord(next))
+    return cloneRecord(next)
   }
 
   async finish(input: FinishWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord> {
@@ -623,6 +667,7 @@ export class InMemoryWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
       ...existing,
       status: input.status,
       finishedAt: new Date(input.finishedAt ?? new Date()),
+      ...earlierErrorsField(withEarlierError(existing.earlierErrors, existing.error)),
     }
 
     const next: WorkflowNodeRunRecord =
@@ -669,6 +714,7 @@ export class InMemoryWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
         finishedAt: new Date(input.cancelledAt),
         output: undefined,
         error: input.error,
+        ...earlierErrorsField(withEarlierError(node.earlierErrors, node.error)),
       }
 
       this.nodes.set(storageKey(node.projectId, node.id), cloneRecord(cancelled))
@@ -689,12 +735,12 @@ export class InMemoryWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
       )
     }
 
+    // The error stays: a node that waits to try again shows why.
     const next: WorkflowNodeRunRecord = {
       ...existing,
       status: "waiting",
       finishedAt: undefined,
       output: undefined,
-      error: undefined,
     }
 
     this.nodes.set(storageKey(input.projectId, input.id), cloneRecord(next))
@@ -1062,3 +1108,9 @@ export interface InMemoryWorkflowRunStorageSnapshot {
 
 export type InMemoryWorkflowNodeRunStorageSnapshot = Map<string, WorkflowNodeRunRecord>
 export type InMemoryWorkflowAgentNodeRunStorageSnapshot = Map<string, WorkflowAgentNodeRunRecord>
+
+function earlierErrorsField(
+  earlierErrors: WorkflowNodeRunRecord["earlierErrors"]
+): Pick<WorkflowNodeRunRecord, "earlierErrors"> {
+  return earlierErrors ? { earlierErrors } : {}
+}

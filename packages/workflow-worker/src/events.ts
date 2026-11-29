@@ -82,7 +82,7 @@ export class EventsRuntimeWorkflowRunObserver implements WorkflowRunObserver {
     node: WorkflowNodeRunRecord,
     context: WorkflowNodeLifecycleContext & WorkflowWaitingLifecycleContext
   ): Promise<void> {
-    if (node.nodeType !== "intervention" && node.nodeType !== "agent") {
+    if (node.nodeType === "action") {
       throw new Error(
         `[SixbWorkflowWorker] Workflow node run '${node.id}' is waiting, but is not a waitable node.`
       )

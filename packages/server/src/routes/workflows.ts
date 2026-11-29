@@ -11,6 +11,7 @@ import { reportRunFailure } from "@sixb/core/internal/error-reporting"
 import { captureSixbFailure, createSixbError, toSixbFailure } from "@sixb/core/internal/errors"
 import { assertValidFileRefs } from "@sixb/core/internal/ontology"
 import type { WorkflowRunView } from "@sixb/core/internal/request-execution"
+import { isKnownWaitReason } from "@sixb/core/internal/storage"
 import {
   cancelWorkflowRunWithWaits,
   enqueueWorkflowResume,
@@ -107,6 +108,15 @@ function serializeWorkflowRunSummary(run: WorkflowRunView) {
     finishedAt: run.finishedAt ? toIsoString(run.finishedAt) : undefined,
     error: run.error,
     requestedBy: serializePrincipal(run.requestedBy ?? SYSTEM_PRINCIPAL),
+    ...(run.status === "waiting" && run.wait && isKnownWaitReason(run.wait.reason)
+      ? {
+          wait: {
+            reason: run.wait.reason,
+            nodeRunId: run.wait.nodeRunId,
+            ...(run.wait.wakeAt ? { wakeAt: toIsoString(run.wait.wakeAt) } : {}),
+          },
+        }
+      : {}),
   }
 }
 
@@ -136,6 +146,8 @@ function serializeWorkflowNodeRun(node: WorkflowNodeRunView) {
     finishedAt: node.finishedAt ? toIsoString(node.finishedAt) : undefined,
     output: node.output,
     error: node.error,
+    attempt: node.attempt,
+    ...(node.earlierErrors ? { earlierErrors: node.earlierErrors } : {}),
     ...(node.agentExecution
       ? { agentExecution: serializeWorkflowAgentExecutionSummary(node.agentExecution) }
       : {}),
@@ -393,6 +405,15 @@ function serializeWorkflow(
           key: node.key,
           input: node.agentStep.input,
           output: node.agentStep.output,
+        }
+      }
+
+      if (node.type === "sleep") {
+        return {
+          type: "sleep" as const,
+          id: node.id,
+          key: node.key,
+          ...(node.durationMs === undefined ? {} : { durationMs: node.durationMs }),
         }
       }
 

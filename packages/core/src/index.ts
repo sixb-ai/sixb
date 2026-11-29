@@ -866,6 +866,7 @@ export type {
   AgentStepPromptBuilder,
   AgentStepPromptContext,
   DefineAgentStepConfig,
+  DefineWorkflowStepOptions,
   InferAgentStepInput,
   InferAgentStepOutput,
   InferInterventionInput,
@@ -905,8 +906,10 @@ export type {
   WorkflowRuntimeFacade,
   WorkflowScheduleMapper,
   WorkflowScheduleTriggerDefinition,
+  WorkflowSleepUntil,
   WorkflowStepMapper,
   WorkflowStepOutputs,
+  WorkflowStepRetryPolicy,
   WorkflowTriggerDefinition,
 } from "./workflows"
 export {
@@ -920,6 +923,7 @@ export {
   isStepDefinition,
   isWorkflowDefinition,
   WorkflowDefinitionError,
+  WorkflowStepError,
   WorkflowValidationError,
 } from "./workflows"
 

@@ -3,11 +3,13 @@ import { stableJsonStringify } from "../json"
 import type { LanguageModelTier } from "../models/catalog"
 import type { ModelReasoning } from "../models/language-model"
 import type { ObjectFieldSchema, PrimitiveSchema, SchemaOrRef } from "../ontology"
+import { resolveStepRetryPolicy } from "./retry"
 import type {
   AgentStepDefinition,
   InterventionDefinition,
   WorkflowDefinition,
   WorkflowNodeDefinition,
+  WorkflowStepRetryPolicy,
 } from "./types"
 import { interventionResponseFieldSchema, isInterventionResponseFieldRequired } from "./validation"
 
@@ -55,6 +57,16 @@ export type WorkflowNodeShape =
       readonly key: string
       readonly input: WorkflowContractShape
       readonly output: WorkflowContractShape
+      /** The policy the step runs with, defaults filled in. */
+      readonly retry: Required<WorkflowStepRetryPolicy>
+      readonly timeoutMs?: number
+    }
+  | {
+      readonly type: "sleep"
+      readonly id: string
+      readonly key: string
+      /** How long it sleeps, or `"computed"` for a time its function reads from the run. */
+      readonly durationMs: number | "computed"
     }
   | {
       readonly type: "action"
@@ -131,6 +143,16 @@ function nodeShape(node: WorkflowNodeDefinition): WorkflowNodeShape {
         key: node.key,
         input: contractShape(node.step.input),
         output: contractShape(node.step.output),
+        retry: resolveStepRetryPolicy(node.step),
+        ...(node.step.timeoutMs === undefined ? {} : { timeoutMs: node.step.timeoutMs }),
+      }
+
+    case "sleep":
+      return {
+        type: "sleep",
+        id: node.id,
+        key: node.key,
+        durationMs: node.durationMs ?? "computed",
       }
 
     case "action":
