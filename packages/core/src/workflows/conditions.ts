@@ -248,6 +248,7 @@ function nodeOutputShape(node: WorkflowNodeDefinition): Readonly<Record<string, 
     case "intervention":
       return node.intervention.response
     case "workflow":
+    case "forEach":
       return childNodeOutputFields(node)
     case "action":
     case "sleep":

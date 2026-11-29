@@ -4,6 +4,7 @@ import {
   validateWorkflowInput,
   validateWorkflowOutput,
   type WorkflowChildNodeDefinition,
+  type WorkflowForEachNodeDefinition,
   type WorkflowIOSnapshot,
   workflowChildRunId,
 } from "@sixb/core/internal/workflows"
@@ -64,7 +65,7 @@ export function succeeded(key: string, output: WorkflowIOSnapshot): WorkflowNode
 
 /** A child's input, checked against the child workflow's and recorded as its run will store it. */
 export function childInput(
-  node: WorkflowChildNodeDefinition,
+  node: WorkflowChildNodeDefinition | WorkflowForEachNodeDefinition,
   context: WorkflowNodeExecutionContext,
   value: unknown
 ): WorkflowIOSnapshot {

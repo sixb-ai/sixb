@@ -15,6 +15,8 @@ export {
 export { dispatchWorkflowChildren, type WorkflowChildRunRequest } from "./child-dispatch"
 export {
   enqueueChildrenCascade,
+  hashForEachItems,
+  MAX_FOR_EACH_ITEMS,
   type WorkflowParentNodeDefinition,
   wakeAfterWorkflowRunEnded,
   workflowChildRunId,
@@ -131,6 +133,10 @@ export type {
   WorkflowDefinition,
   WorkflowDraftBuilder,
   WorkflowEndNodeDefinition,
+  WorkflowForEachItems,
+  WorkflowForEachNodeDefinition,
+  WorkflowForEachOptions,
+  WorkflowForEachOutput,
   WorkflowInterventionNodeDefinition,
   WorkflowIOSnapshot,
   WorkflowMapperContext,

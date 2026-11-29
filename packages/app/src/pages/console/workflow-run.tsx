@@ -15,6 +15,7 @@ import {
   GitBranch,
   Hand,
   Hourglass,
+  Repeat,
   Workflow,
   Zap,
 } from "lucide-react"
@@ -53,7 +54,7 @@ import { RunLogs } from "./logs"
 import { useConsoleMessages } from "./messages"
 import { conditionLabel, workflowNodeIoSchemas, workflowSchemas } from "./ontology/workflows/utils"
 import { PillSkeleton, StatsSkeleton } from "./skeletons"
-import { ChildRuns } from "./workflow-run-children"
+import { ChildRuns, childrenEnded, childrenExpected } from "./workflow-run-children"
 
 type Run = GetWorkflowRunResponse["run"]
 type RunNode = GetWorkflowRunResponse["nodes"][number]
@@ -67,6 +68,7 @@ const nodeIcons: Record<RunNode["nodeType"], ComponentType<{ readonly className?
   sleep: Hourglass,
   end: Flag,
   workflow: GitBranch,
+  forEach: Repeat,
 }
 
 const noSchemas: readonly unknown[] = []
@@ -270,6 +272,14 @@ function StepRow({
           <span className="block truncate text-sm font-medium">{humanize(node.nodeKey)}</span>
           <span className="mt-0.5 flex items-center gap-1.5 text-[0.8125rem] text-muted-foreground">
             <span>{messages.nodeKinds[node.nodeType]}</span>
+            {node.children ? (
+              <>
+                <MetaDot />
+                <span className="tabular-nums">
+                  {messages.childrenDone(childrenEnded(node.children), childrenExpected(node))}
+                </span>
+              </>
+            ) : null}
             {node.attempt > 1 ? (
               <>
                 <MetaDot />

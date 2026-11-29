@@ -52,6 +52,7 @@ import { WorkflowNodeRunner } from "./workflow-node-runner"
 const REOPENED_ON_RESUME: ReadonlySet<WorkflowNodeRunRecord["nodeType"]> = new Set([
   "step",
   "workflow",
+  "forEach",
 ])
 
 interface WorkflowResumeContext {
@@ -1309,6 +1310,7 @@ function restoreCompletedNodeOutput(input: {
     case "sleep":
       return null
     case "end":
+    case "forEach":
       // What the run ends with; a declared output was checked when the node recorded it.
       return { ...output }
     case "workflow":

@@ -159,7 +159,7 @@ async function serializeWorkflowNodeRunWithChildren(
   storage: Pick<WorkflowRunStorage, "children">,
   node: WorkflowNodeRunView
 ) {
-  if (node.nodeType !== "workflow") {
+  if (node.nodeType !== "workflow" && node.nodeType !== "forEach") {
     return serializeWorkflowNodeRun(node)
   }
 
@@ -478,6 +478,18 @@ function serializeWorkflowNode(node: WorkflowNodeDefinition) {
 
   if (node.type === "workflow") {
     return { type: "workflow" as const, id: node.id, key: node.key, workflowId: node.workflow.id }
+  }
+
+  if (node.type === "forEach") {
+    return {
+      type: "forEach" as const,
+      id: node.id,
+      key: node.key,
+      workflowId: node.workflow.id,
+      concurrency: node.concurrency,
+      results: node.results,
+      allowFailures: node.allowFailures,
+    }
   }
 
   return {

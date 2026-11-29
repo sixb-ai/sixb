@@ -118,6 +118,15 @@ type WorkflowNodeKindShape =
       readonly key: string
       readonly workflow: WorkflowDefinitionRef<"workflow">
     }
+  | {
+      readonly type: "forEach"
+      readonly id: string
+      readonly key: string
+      readonly workflow: WorkflowDefinitionRef<"workflow">
+      readonly concurrency: number
+      readonly results: boolean
+      readonly allowFailures: boolean
+    }
 
 /**
  * What a workflow declares, as data: its input, its triggers and its nodes in order. Code
@@ -223,6 +232,17 @@ function nodeShape(node: WorkflowNodeDefinition): WorkflowNodeKindShape {
         id: node.id,
         key: node.key,
         workflow: { kind: "workflow", id: node.workflow.id },
+      }
+
+    case "forEach":
+      return {
+        type: "forEach",
+        id: node.id,
+        key: node.key,
+        workflow: { kind: "workflow", id: node.workflow.id },
+        concurrency: node.concurrency,
+        results: node.results,
+        allowFailures: node.allowFailures,
       }
   }
 }

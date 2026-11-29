@@ -268,6 +268,7 @@ function resumedNodeChild(nodeRun: WorkflowNodeRunRecord): WorkflowNodeFailureId
     case "sleep":
       return { type: "sleep" }
     case "workflow":
+    case "forEach":
       return { type: "workflow", childWorkflowId: nodeRun.nodeId }
     default:
       return { type: "intervention", interventionId: nodeRun.nodeId }
