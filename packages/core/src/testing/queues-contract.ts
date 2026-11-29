@@ -533,6 +533,34 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
         })
       }, 10_000)
 
+      // A provider's blocking read may outlive the abort and bring a job back. To see this fail
+      // on BullMQ, remove both `signal.aborted` checks that follow a fetch in `BullMqQueue.claim`.
+      test("with a signal, hands out no job that arrives after the signal aborts", async () => {
+        await withQueues(async (queues) => {
+          const waiting = new AbortController()
+          const claim = queues.syncRuns.claim({
+            projectId: "project-a",
+            workerId: "worker-1",
+            signal: waiting.signal,
+          })
+          await sleep(50)
+          waiting.abort()
+
+          const [queued] = await queues.syncRuns.enqueue({
+            projectId: "project-a",
+            jobs: [{ type: "sync.run.requested", payload: { runId: "s-1" } }],
+          })
+
+          expect(await claim).toEqual([])
+
+          // Untouched: claimable at once, on its first attempt, due when it was enqueued.
+          const next = await queues.syncRuns.claim({ projectId: "project-a", workerId: "worker-2" })
+          expect(next.map((claimed) => claimed.job.id)).toEqual([queued!.id])
+          expect(next[0]?.job.attempt).toBe(1)
+          expect(next[0]?.job.availableAt).toBe(queued!.availableAt)
+        })
+      }, 10_000)
+
       test("isolates jobs across distinct projectIds", async () => {
         await withQueues(async (queues) => {
           await queues.syncRuns.enqueue({

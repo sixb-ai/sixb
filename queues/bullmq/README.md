@@ -69,6 +69,8 @@ Per-project queues keep tenants isolated — `getNextJob` on one project's queue
 
 Retries are caller-driven: `enqueue` always sets BullMQ `attempts: 1` so BullMQ never auto-retries. Sixb's own `retry(availableAt)` uses `moveToDelayed`, which is the only release primitive available to a manually-fetched job.
 
+A blocking fetch does not watch the claim's `signal`, so a job that arrives after the abort is still moved to active. The claim hands it back with `job.moveToWait(token)` and takes back the `attemptsStarted` its fetch counted: the job waits at the head of the list, unlocked, its attempt unspent, and the aborted claim returns nothing.
+
 For terminal failures, BullMQ's native record keeps the `SixbFailure.message` as `failedReason` and the stable `SixbFailure.code` as the error name in its stack trace. The queue contract does not yet expose a queryable structured dead-letter history; adding one requires a dedicated read contract.
 
 ## Connections
