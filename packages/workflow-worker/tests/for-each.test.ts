@@ -7,10 +7,12 @@ import {
 import type { WorkflowNodeRunRecord } from "@sixb/core/storage"
 import { createTestSixb } from "@sixb/core/testing"
 import {
+  announced,
   children,
   classifyThread,
   createHost,
   ended,
+  entered,
   failing,
   gates,
   nodeOf,
@@ -20,7 +22,6 @@ import {
   start,
   threads,
   useChildrenFixture,
-  waitFor,
 } from "./children-fixture"
 
 useChildrenFixture()
@@ -144,14 +145,12 @@ describe(".forEach(childWorkflow, items)", () => {
         runId: "history",
         input: { count: 6 },
       })
+      const running = entered(["t3"])
       await start(host)
 
       // Someone cancels item 3's run while it runs.
       const child = "history:workflow:1:3"
-      await waitFor(
-        async () =>
-          (await runs(host).getById({ projectId: host.id, id: child }))?.status === "running"
-      )
+      await running
       const cancelledAt = new Date()
       const error = {
         code: "runtime.cancelled" as const,
@@ -313,14 +312,11 @@ describe("cancelling a parent", () => {
       runId: "history",
       input: { count: 8 },
     })
+    const running = entered(["t0", "t1"])
     await start(host)
 
-    await waitFor(async () => {
-      const listed = await children(host, "history")
-      return (
-        listed.length === 8 && listed.filter((child) => child.status === "running").length === 2
-      )
-    })
+    // The first two children run their step, held at its gate; the other six wait for a slot.
+    await running
 
     // Ended as the runs pass or a failed resume ends a run: not through the cancel route.
     const cancelledAt = new Date()
@@ -340,8 +336,11 @@ describe("cancelling a parent", () => {
     await wakeAfterWorkflowRunEnded(host.queues.workflows, runs(host), run)
 
     // Its resume job ends the children on a worker; the held ones stay held meanwhile.
-    await waitFor(async () =>
-      (await children(host, "history")).every((child) => child.status === "cancelled")
+    await announced(
+      host,
+      "workflow.run.finished",
+      (event) => event.payload.runId.startsWith("history:") && event.payload.status === "cancelled",
+      8
     )
     open()
 

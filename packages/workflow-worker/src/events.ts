@@ -35,6 +35,7 @@ export class EventsRuntimeWorkflowRunObserver implements WorkflowRunObserver {
           workflowId: run.workflowId,
           runId: run.id,
           startedAt: run.startedAt.toISOString(),
+          ...(run.parentRunId === undefined ? {} : { parentRunId: run.parentRunId }),
         },
       },
     ])
@@ -188,6 +189,7 @@ export class EventsRuntimeWorkflowRunObserver implements WorkflowRunObserver {
           status: requireTerminalStatus(run.status, `Workflow run '${run.id}'`),
           finishedAt: run.finishedAt.toISOString(),
           ...(run.error ? { error: run.error } : {}),
+          ...(run.parentRunId === undefined ? {} : { parentRunId: run.parentRunId }),
         },
       },
     ])

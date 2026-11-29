@@ -9,6 +9,7 @@ import type {
   LostWorkflowRunRecord,
   QueueWorkflowChildRunsInput,
   WorkflowChildRunCounts,
+  WorkflowNodeRunRecord,
   WorkflowRunClaim,
   WorkflowRunRecord,
 } from "./types"
@@ -90,6 +91,10 @@ export function planWorkflowRunClaim(
     return { take: false, claim: { outcome: "waiting", run, sibling } }
   }
 
+  // A retried run goes on from what it ran: the worker records the shape once it checked that the
+  // run still fits it, as for a run it takes back, so a run that doesn't keeps the one it ran on.
+  if (run.currentNodeIndex !== undefined) return plan
+
   return definitionHash === undefined ? plan : { ...plan, definitionHash }
 }
 
@@ -123,6 +128,32 @@ export function assertQueuesChildren(
   throw new WorkflowRunError(
     `[Sixb] Workflow run '${input.parentRunId}' no longer runs under this execution: it starts no child runs.`
   )
+}
+
+/**
+ * What a retry takes a run back from, read under the run's lock (see `RetryWorkflowRunInput`):
+ * a failed run with no child still active and, for a child, a parent that still waits on its node.
+ */
+export function assertMayRetryRun(input: {
+  readonly run: WorkflowRunRecord
+  readonly parent?: Pick<WorkflowRunRecord, "status"> | null
+  readonly parentNode?: Pick<WorkflowNodeRunRecord, "status"> | null
+  readonly activeChildren: number
+}): void {
+  const { run } = input
+  const refuse = (why: string) => {
+    throw new WorkflowRunError(`[Sixb] Workflow run '${run.id}' can't be retried: ${why}`)
+  }
+
+  if (run.status !== "failed") refuse(`it is ${run.status}, and only a failed run is retried.`)
+  if (input.activeChildren > 0) refuse("the runs it started are still stopping.")
+  if (run.parentRunId === undefined) return
+
+  if (run.parentNodeRunId === undefined) refuse("a retry of its parent replaced it.")
+
+  const parentWaits = input.parent?.status === "running" || input.parent?.status === "waiting"
+  const nodeWaits = input.parentNode?.status === "running" || input.parentNode?.status === "waiting"
+  if (!parentWaits || !nodeWaits) refuse("its parent no longer waits for it; retry the parent.")
 }
 
 /**

@@ -17,6 +17,8 @@ export interface WorkflowChildRunRequest {
   readonly workflow: WorkflowDefinition
   readonly input: WorkflowIOSnapshot
   readonly itemIndex?: number
+  /** An ended child of the node, from an attempt before a retry, that this one replaces. */
+  readonly replaces?: string
 }
 
 export interface DispatchWorkflowChildrenInput {
@@ -91,6 +93,7 @@ export async function dispatchWorkflowChildren(
           input: child.input,
           ...(concurrencyKey === undefined ? {} : { concurrencyKey }),
           ...(child.itemIndex === undefined ? {} : { itemIndex: child.itemIndex }),
+          ...(child.replaces === undefined ? {} : { replaces: child.replaces }),
         }
       })
 

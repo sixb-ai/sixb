@@ -18,6 +18,7 @@ import {
   validateWorkflowInterventionResponse,
   validateWorkflowOutput,
   validateWorkflowStepOutput,
+  workflowInterventionRecordId,
 } from "@sixb/core/internal/workflows"
 import type {
   SixbFailure,
@@ -142,7 +143,10 @@ export class WorkflowRunSession {
     })
   }
 
-  /** Restore a run this delivery claimed after an earlier execution left it running. */
+  /**
+   * Restore a run this delivery claimed after an earlier execution left it running, or one a retry
+   * queued again: either goes on from its node runs, the retried one at the node that failed.
+   */
   static async recoverRunning(
     input: RunWorkflowJobInput | RunWorkflowResumeJobInput,
     options: { readonly executors: WorkflowNodeExecutorRegistry }
@@ -215,6 +219,7 @@ export class WorkflowRunSession {
       observer: input.observer ?? noopWorkflowRunObserver,
       initialCompletedNodes: recovery.completed,
       initialRunningNode: recovery.running,
+      initialRestartNode: recovery.restart,
       alreadyStarted: true,
       execution: job.execution,
     })
@@ -338,7 +343,7 @@ export class WorkflowRunSession {
       projectId: runtime.projectId,
       workflowId: workflow.id,
       workflowRunId: job.id,
-      nodeRunId: waitingNode.id,
+      nodeRun: waitingNode,
     })
 
     assertResumeMatchesRun({ workflow, job, run, intervention, waitingNode })
@@ -1001,28 +1006,39 @@ function requireWorkflow(
   return workflow
 }
 
+/**
+ * The review the node waits on: the one its attempt asked for. A node a retry restarted asked for
+ * one on each attempt; one an older version parked asked for one under an id of its own, alone.
+ */
 async function requireInterventionForNode(input: {
   readonly storage: WorkflowInterventionStorage
   readonly projectId: string
   readonly workflowId: string
   readonly workflowRunId: string
-  readonly nodeRunId: string
+  readonly nodeRun: WorkflowNodeRunRecord
 }): Promise<WorkflowInterventionRecord> {
+  const { nodeRun } = input
+  const asked = await input.storage.getById({
+    projectId: input.projectId,
+    id: workflowInterventionRecordId(input.workflowRunId, nodeRun.nodeIndex, nodeRun.attempt),
+  })
+  if (asked?.nodeRunId === nodeRun.id) return asked
+
   const result = await input.storage.list({
     projectId: input.projectId,
-    nodeRunId: input.nodeRunId,
+    nodeRunId: nodeRun.id,
     limit: 2,
   })
   const intervention = result.interventions[0]
   if (!intervention || result.total !== 1) {
     throw createSixbError(
       "internal.unexpected",
-      `[SixbWorkflowWorker] Workflow node '${input.nodeRunId}' must reference exactly one intervention.`,
+      `[SixbWorkflowWorker] Workflow node '${nodeRun.id}' must reference exactly one intervention.`,
       {
         details: {
           workflowId: input.workflowId,
           workflowRunId: input.workflowRunId,
-          nodeRunId: input.nodeRunId,
+          nodeRunId: nodeRun.id,
         },
       }
     )
@@ -1361,11 +1377,14 @@ function analyzeRunningWorkflowHistory(input: {
 }): {
   readonly completed: readonly WorkflowNodeRunRecord[]
   readonly running?: WorkflowNodeRunRecord
+  /** The node a retry restarts: the run's last, which failed or was cancelled. */
+  readonly restart?: WorkflowNodeRunRecord
   readonly resumeFromIndex: number
   readonly ended: boolean
 } {
   const completed: WorkflowNodeRunRecord[] = []
   let running: WorkflowNodeRunRecord | undefined
+  let restart: WorkflowNodeRunRecord | undefined
 
   for (let index = 0; index < input.nodeRuns.length; index++) {
     const { nodeRun } = requireWorkflowHistoryEntry({
@@ -1387,6 +1406,14 @@ function analyzeRunningWorkflowHistory(input: {
       continue
     }
 
+    // A node a retry asked to restart. One that failed without it, under an execution that died
+    // before failing the run, is not retried here: the run ends, as it always did.
+    const ended = nodeRun.status === "failed" || nodeRun.status === "cancelled"
+    if (ended && nodeRun.restartRequestedAt !== undefined && isLatestHistoryEntry) {
+      restart = nodeRun
+      continue
+    }
+
     throw createSixbError(
       "internal.unexpected",
       `[SixbWorkflowWorker] Running workflow '${input.workflow.id}' has an unrecoverable node '${nodeRun.id}' in status '${nodeRun.status}'.`,
@@ -1401,13 +1428,14 @@ function analyzeRunningWorkflowHistory(input: {
     )
   }
 
-  const resumeFromIndex = running?.nodeIndex ?? completed.length
+  const resumeFromIndex = running?.nodeIndex ?? restart?.nodeIndex ?? completed.length
   const last = completed.at(-1)
   return {
     completed,
     ...(running ? { running } : {}),
+    ...(restart ? { restart } : {}),
     resumeFromIndex,
-    ended: !running && last?.nodeType === "end" && last.status === "succeeded",
+    ended: !running && !restart && last?.nodeType === "end" && last.status === "succeeded",
   }
 }
 

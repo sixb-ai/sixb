@@ -144,7 +144,7 @@ describe("sixb tokens and service-accounts", () => {
 })
 
 describe("expanded API coverage", () => {
-  test("triggers syncs and pipelines, and cancels workflow runs", async () => {
+  test("triggers syncs and pipelines, and cancels and retries workflow runs", async () => {
     expect((await runCommand(["syncs", "run", "crm"])).requests).toEqual([
       { method: "POST", path: "/api/syncs/crm/runs", body: {} },
     ])
@@ -153,6 +153,9 @@ describe("expanded API coverage", () => {
     ])
     expect((await runCommand(["workflow-runs", "cancel", "run_1"])).requests).toEqual([
       { method: "POST", path: "/api/workflow-runs/run_1/cancel", body: {} },
+    ])
+    expect((await runCommand(["workflow-runs", "retry", "run_1"])).requests).toEqual([
+      { method: "POST", path: "/api/workflow-runs/run_1/retry", body: {} },
     ])
   })
 

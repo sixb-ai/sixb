@@ -86,16 +86,45 @@ export function forEachPolicy(input: {
  * with `:<itemIndex>` after it for one item of a `.forEach()`. Deterministic, so a node that
  * starts its children again after a crash finds the ones it already started.
  *
- * Retrying a failed run (later) restarts a node under the same run id: the ids it derives then
- * have to carry the node's attempt, in a form that cannot read as an item index.
+ * A retry of the run restarts the node on a later attempt, under the same run id: from attempt 2,
+ * `:attempt:<attempt>` follows the node's index, so the node asks for its children afresh. A word
+ * stands before the number, so it never reads as an item index: `…:workflow:3:attempt:2:17` is
+ * item 17 of attempt 2, and `…:workflow:3:17` item 17 of attempt 1.
  */
 export function workflowChildRunId(
   parentRunId: string,
   nodeIndex: number,
-  itemIndex?: number
+  itemIndex?: number,
+  attempt = 1
 ): string {
-  const base = `${parentRunId}:workflow:${nodeIndex}`
+  const base = `${parentRunId}:workflow:${nodeIndex}${attemptSegment(attempt)}`
   return itemIndex === undefined ? base : `${base}:${itemIndex}`
+}
+
+/**
+ * The id of the action run an action node asks for, `<runId>:action:<nodeIndex>`, with
+ * `:attempt:<attempt>` after it from attempt 2: a retry of the run asks for the action afresh,
+ * instead of getting the failed run its first attempt recorded.
+ */
+export function workflowActionRunId(runId: string, nodeIndex: number, attempt = 1): string {
+  return `${runId}:action:${nodeIndex}${attemptSegment(attempt)}`
+}
+
+/** The id of the review a review node asks for, `<runId>:intervention:<nodeIndex>`, as above. */
+export function workflowInterventionRecordId(
+  runId: string,
+  nodeIndex: number,
+  attempt = 1
+): string {
+  return `${runId}:intervention:${nodeIndex}${attemptSegment(attempt)}`
+}
+
+function attemptSegment(attempt: number): string {
+  if (!Number.isSafeInteger(attempt) || attempt < 1) {
+    throw new RangeError(`[Sixb] A node's attempt is an integer from 1, not ${attempt}.`)
+  }
+
+  return attempt === 1 ? "" : `:attempt:${attempt}`
 }
 
 /**

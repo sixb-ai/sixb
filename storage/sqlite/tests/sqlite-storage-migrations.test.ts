@@ -245,6 +245,7 @@ const shippedMigrationIds = [
   "123-workflow-concurrency-keys",
   "124-workflow-node-conditions",
   "125-workflow-children",
+  "126-workflow-run-retries",
 ]
 
 afterEach(async () => {

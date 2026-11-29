@@ -21,13 +21,33 @@ export function workflowNodeFailure(
 ): SixbCodedError {
   if (isSixbError(error) && KEPT_CODES.has(error.code)) return error
 
+  const reason = input.node.type === "step" ? stepErrorReason(error) : undefined
+
   return createWorkflowNodeFailure(error, {
     workflowId: input.context.workflow.id,
     workflowRunId: input.context.job.id,
     nodeId: input.node.id,
     ...(input.nodeRunId ? { nodeRunId: input.nodeRunId } : {}),
+    ...(reason ? { reason } : {}),
     child: workflowNodeFailureChild(input.node, error),
   })
+}
+
+/** The longest reason a failure keeps: a sentence, never a payload. */
+const REASON_LIMIT = 240
+
+/**
+ * What a step's own code said when it threw: the first line of its message, bounded, never its
+ * stack. Sixb's errors speak through their codes and are left out.
+ */
+function stepErrorReason(error: unknown): string | undefined {
+  if (!(error instanceof Error) || isSixbError(error)) return undefined
+
+  const [line = ""] = error.message.trim().split("\n")
+  const reason = line.trim()
+  if (!reason) return undefined
+
+  return reason.length > REASON_LIMIT ? `${reason.slice(0, REASON_LIMIT - 1)}…` : reason
 }
 
 const KEPT_CODES: ReadonlySet<string> = new Set([

@@ -5,6 +5,7 @@ import {
   type WorkflowAgentNodeRunView,
   type WorkflowDefinition,
   type WorkflowNodeRunView,
+  WorkflowRunRetryError,
 } from "@sixb/core"
 import { publishAgentRunCancel } from "@sixb/core/internal/agents"
 import { reportRunFailure } from "@sixb/core/internal/error-reporting"
@@ -17,7 +18,9 @@ import {
   enqueueWorkflowResume,
   failWaitingWorkflowRun,
   hashWorkflowShape,
+  planWorkflowRunRetry,
   ranOnNewerRelease,
+  readWorkflowRunRetryState,
   snapshotWorkflowInterventionResponse,
   startedNodesChange,
   type WorkflowInterventionNodeDefinition,
@@ -55,6 +58,9 @@ import {
   CancelWorkflowRunResponseSchema,
   RequestWorkflowRunBodySchema,
   RequestWorkflowRunResponseSchema,
+  RetryWorkflowRunBodySchema,
+  RetryWorkflowRunRefusedSchema,
+  RetryWorkflowRunResponseSchema,
   SubmitWorkflowInterventionBodySchema,
   SubmitWorkflowInterventionResponseSchema,
   WorkflowAgentNodeExecutionSchema,
@@ -154,6 +160,19 @@ async function waitingBehind(
   return ahead >= limit ? { waitingBehind: ahead } : {}
 }
 
+/** For a failed run: where a retry restarts it, or why it can't, from what storage holds now. */
+async function retryPlan(
+  host: SixbHostView,
+  storage: WorkflowRunStorage,
+  run: WorkflowRunView
+): Promise<{ readonly retry?: ReturnType<typeof planWorkflowRunRetry> }> {
+  if (run.status !== "failed") return {}
+
+  const workflow = host.definitions.workflows.getById(run.workflowId)
+  const state = await readWorkflowRunRetryState(storage, run, workflow)
+  return { retry: planWorkflowRunRetry(state) }
+}
+
 /** A node's run, with how its children stand for a node that starts them. */
 async function serializeWorkflowNodeRunWithChildren(
   storage: Pick<WorkflowRunStorage, "children">,
@@ -188,6 +207,7 @@ function serializeWorkflowNodeRun(node: WorkflowNodeRunView) {
     error: node.error,
     attempt: node.attempt,
     ...(node.earlierErrors ? { earlierErrors: node.earlierErrors } : {}),
+    ...(node.restartAttempt === undefined ? {} : { restartAttempt: node.restartAttempt }),
     ...(node.agentExecution
       ? { agentExecution: serializeWorkflowAgentExecutionSummary(node.agentExecution) }
       : {}),
@@ -1278,6 +1298,7 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
           const serializedRun = {
             ...serializeWorkflowRunDetail(run),
             ...(await waitingBehind(host, storage, run)),
+            ...(await retryPlan(host, storage, run)),
           }
 
           if (agentExecution) {
@@ -1470,6 +1491,56 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
           tags: [OPENAPI_TAGS.workflowRuns.name],
           operationId: "cancelWorkflowRun",
           security: accessTokenSecurityRequirement("cancelWorkflowRun"),
+        },
+      }
+    )
+    .post(
+      "/api/workflow-runs/:runId/retry",
+      async (context) => {
+        const { params, body, set } = context
+        const sixb = requireRequestSixb(context)
+        try {
+          RetryWorkflowRunBodySchema.parse(body ?? {})
+          if (!host.storage.workflowRuns) {
+            return unconfiguredStorageResponse(set, "Workflow run storage")
+          }
+
+          const retried = await sixb.workflows.runs.retry(params.runId)
+          if (!retried) {
+            set.status = 404
+            return { error: "Workflow run not found" }
+          }
+
+          set.status = 202
+          return RetryWorkflowRunResponseSchema.parse({
+            run: serializeWorkflowRunDetail(retried.run),
+            nodeIndex: retried.nodeIndex,
+          })
+        } catch (error) {
+          if (error instanceof WorkflowRunRetryError) {
+            set.status = 409
+            return { error: error.message, reason: error.reason }
+          }
+
+          return handleRouteError(error, set)
+        }
+      },
+      {
+        params: WorkflowRunParamsSchema,
+        body: RetryWorkflowRunBodySchema,
+        response: {
+          202: RetryWorkflowRunResponseSchema,
+          400: ErrorResponseSchema,
+          403: ErrorResponseSchema,
+          404: ErrorResponseSchema,
+          409: RetryWorkflowRunRefusedSchema,
+          501: ErrorResponseSchema,
+        },
+        detail: {
+          summary: "Retry a failed workflow run where it failed",
+          tags: [OPENAPI_TAGS.workflowRuns.name],
+          operationId: "retryWorkflowRun",
+          security: accessTokenSecurityRequirement("retryWorkflowRun"),
         },
       }
     )

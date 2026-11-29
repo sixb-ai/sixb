@@ -334,6 +334,7 @@ export type {
   WorkflowRunNodeFinishedEvent,
   WorkflowRunNodeStartedEvent,
   WorkflowRunQueuedEvent,
+  WorkflowRunRetriedEvent,
   WorkflowRunStartedEvent,
 } from "./events"
 export {
@@ -933,6 +934,8 @@ export {
   isStepDefinition,
   isWorkflowDefinition,
   WorkflowDefinitionError,
+  WorkflowRunRetryError,
+  type WorkflowRunRetryRefusal,
   WorkflowStepError,
   WorkflowValidationError,
 } from "./workflows"
@@ -1278,6 +1281,7 @@ export type {
   WorkflowNodeRunListResult,
   WorkflowNodeRunView,
   WorkflowRunListResult,
+  WorkflowRunRetryOutcome,
   WorkflowRunsRuntime,
   WorkflowRunView,
   WorkflowsRuntime,

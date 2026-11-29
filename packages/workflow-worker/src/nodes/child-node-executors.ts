@@ -41,14 +41,20 @@ export const workflowNodeExecutor: WorkflowNodeExecutor<WorkflowChildNodeDefinit
   },
 
   execute({ node, nodeIndex, nodeRun, prepared, context }) {
-    const id = workflowChildRunId(context.job.id, nodeIndex)
+    const id = workflowChildRunId(context.job.id, nodeIndex, undefined, nodeRun.attempt)
+    const child = { id, workflow: node.workflow, input: prepared.inputSnapshot }
 
     return runChildren({
       node,
       nodeRun,
       context,
       expected: 1,
-      children: () => [{ id, workflow: node.workflow, input: prepared.inputSnapshot }],
+      children: () => [child],
+      // Restarted by a retry, it asks for its child afresh, however the last one ended.
+      replacements: {
+        among: ["succeeded", "failed", "cancelled"],
+        replace: (earlier) => (earlier.id === id ? null : { ...child, replaces: earlier.id }),
+      },
       finish: async () => {
         const child = await requireChild(context, id)
         if (child.status !== "succeeded") throw childFailed({ context, node, nodeRun, child })

@@ -629,6 +629,9 @@ import type {
   RetryAgentRunData,
   RetryAgentRunErrors,
   RetryAgentRunResponses,
+  RetryWorkflowRunData,
+  RetryWorkflowRunErrors,
+  RetryWorkflowRunResponses,
   RevokeAuthAccessTokenData,
   RevokeAuthAccessTokenErrors,
   RevokeAuthAccessTokenResponses,
@@ -2588,6 +2591,26 @@ export const cancelWorkflowRun = <ThrowOnError extends boolean = false>(
       { scheme: "bearer", type: "http" },
     ],
     url: "/api/workflow-runs/{runId}/cancel",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  })
+
+/**
+ * Retry a failed workflow run where it failed
+ */
+export const retryWorkflowRun = <ThrowOnError extends boolean = false>(
+  options: Options<RetryWorkflowRunData, ThrowOnError>
+) =>
+  (options.client ?? client).post<RetryWorkflowRunResponses, RetryWorkflowRunErrors, ThrowOnError>({
+    security: [
+      { name: "x-sixb-csrf", type: "apiKey" },
+      { scheme: "bearer", type: "http" },
+      { scheme: "bearer", type: "http" },
+    ],
+    url: "/api/workflow-runs/{runId}/retry",
     ...options,
     headers: {
       "Content-Type": "application/json",

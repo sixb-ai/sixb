@@ -299,6 +299,9 @@ export async function claimWorkflowAgentNode(
                 status: input.status,
                 finishedAt: requireFinishedAt(failed.run).toISOString(),
                 ...(failed.run.error ? { error: failed.run.error } : {}),
+                ...(failed.run.parentRunId === undefined
+                  ? {}
+                  : { parentRunId: failed.run.parentRunId }),
               },
             },
           ],

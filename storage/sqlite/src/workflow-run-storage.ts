@@ -12,6 +12,7 @@ import {
   withEarlierError,
 } from "@sixb/core/internal/storage"
 import {
+  assertMayRetryRun,
   assertQueuesChildren,
   assertWorkflowAgentNodeRunExecution,
   assertWorkflowRunExecution,
@@ -53,10 +54,12 @@ import type {
   RecordWorkflowRunJoinInput,
   RegisterWorkflowDefinitionsInput,
   ReleaseRunExecutionInput,
+  RestartWorkflowNodeRunInput,
   ResumedWorkflowRun,
   ResumeWorkflowNodeRunInput,
   ResumeWorkflowRunInput,
   RetryWorkflowNodeRunInput,
+  RetryWorkflowRunInput,
   StartWorkflowAgentNodeRunInput,
   StartWorkflowNodeRunInput,
   WakeWorkflowRunInput,
@@ -326,18 +329,26 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
   }
 
   /** A transaction here holds the database's one write lock, which covers the key. */
-  async oldestQueued(input: WorkflowConcurrencyKeyInput): Promise<WorkflowRunRecord | null> {
+  async oldestQueued(
+    input: WorkflowConcurrencyKeyInput & { readonly joinable?: boolean }
+  ): Promise<WorkflowRunRecord | null> {
     const row = this.db
       .query(
         `
         SELECT * FROM workflow_runs
         WHERE project_id = ? AND workflow_id = ? AND concurrency_key = ? AND status = 'queued'
           AND (sibling_limit IS NULL OR admitted_at IS NOT NULL)
+          AND (? = 0 OR current_node_index IS NULL)
         ORDER BY queued_at, coalesce(item_index, 0), id
         LIMIT 1
       `
       )
-      .get(input.projectId, input.workflowId, input.concurrencyKey) as WorkflowRunDatabaseRow | null
+      .get(
+        input.projectId,
+        input.workflowId,
+        input.concurrencyKey,
+        input.joinable ? 1 : 0
+      ) as WorkflowRunDatabaseRow | null
 
     return row ? rowToWorkflowRunRecord(row) : null
   }
@@ -432,6 +443,8 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
 
       try {
         this.db.transaction(() => {
+          this.detachReplacedChildren(input)
+
           for (const run of input.runs) {
             insert.run(
               input.projectId,
@@ -463,6 +476,31 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
 
       return input.runs.map((run) => this.requireWorkflowRun(input.projectId, run.id))
     })()
+  }
+
+  /**
+   * The ended children of the node a retry restarted that the batch replaces: they leave the node,
+   * so its counts and its admission see only the children that replace them.
+   */
+  private detachReplacedChildren(input: QueueWorkflowChildRunsInput): void {
+    const replaced = input.runs.flatMap((run) => (run.replaces === undefined ? [] : [run.replaces]))
+    if (replaced.length === 0) return
+
+    const detached = this.db
+      .query(
+        `
+        UPDATE workflow_runs SET parent_node_run_id = NULL
+        WHERE project_id = ? AND id IN (SELECT value FROM json_each(?))
+          AND parent_node_run_id = ? AND status IN ('succeeded', 'failed', 'cancelled')
+        RETURNING id
+      `
+      )
+      .all(input.projectId, JSON.stringify(replaced), input.parentNodeRunId)
+    if (detached.length === replaced.length) return
+
+    throw new WorkflowRunError(
+      `[SixbSqlite] A run a child of '${input.parentRunId}' replaces is not an ended child of node run '${input.parentNodeRunId}'.`
+    )
   }
 
   /**
@@ -935,6 +973,79 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
     })()
   }
 
+  async retry(input: RetryWorkflowRunInput): Promise<WorkflowRunRecord> {
+    assertNonNegativeInteger(input.nodeIndex, "nodeIndex")
+
+    return this.db.transaction(() => {
+      const existing = this.requireWorkflowRun(input.projectId, input.id)
+      const { parentRunId, parentNodeRunId } = existing
+
+      const parent =
+        parentRunId === undefined
+          ? undefined
+          : (this.db
+              .query("SELECT status FROM workflow_runs WHERE project_id = ? AND id = ?")
+              .get(input.projectId, parentRunId) as Pick<WorkflowRunRecord, "status"> | null)
+      const parentNode =
+        parentNodeRunId === undefined
+          ? undefined
+          : (this.db
+              .query("SELECT status FROM workflow_node_runs WHERE project_id = ? AND id = ?")
+              .get(input.projectId, parentNodeRunId) as Pick<
+              WorkflowNodeRunRecord,
+              "status"
+            > | null)
+      const active = this.db
+        .query(
+          `SELECT count(*) AS count FROM workflow_runs
+           WHERE project_id = ? AND parent_run_id = ? AND status IN ('queued', 'running', 'waiting')`
+        )
+        .get(input.projectId, input.id) as { count: number }
+
+      assertMayRetryRun({ run: existing, parent, parentNode, activeChildren: active.count })
+
+      const retriedAt = (input.retriedAt ?? new Date()).toISOString()
+      this.db
+        .query(
+          `
+          UPDATE workflow_runs
+          SET
+            status = 'queued',
+            queued_at = ?,
+            finished_at = NULL,
+            output = NULL,
+            error = NULL,
+            attempt = 0,
+            execution_token = NULL,
+            execution_queue_lease_expires_at = NULL,
+            wait_reason = NULL,
+            wait_node_run_id = NULL,
+            wake_at = NULL,
+            current_node_index = ?,
+            admitted_at = NULL
+          WHERE project_id = ? AND id = ?
+        `
+        )
+        .run(retriedAt, input.nodeIndex, input.projectId, input.id)
+
+      // The mark a worker restarts the node by: nothing else makes a failed node run again.
+      this.db
+        .query(
+          `UPDATE workflow_node_runs SET restart_requested_at = ?
+           WHERE project_id = ? AND workflow_run_id = ? AND node_index = ?
+             AND status IN ('failed', 'cancelled')`
+        )
+        .run(retriedAt, input.projectId, input.id, input.nodeIndex)
+
+      // A `.forEach()` child takes its turn among its node's children again.
+      if (parentNodeRunId !== undefined && existing.siblingLimit !== undefined) {
+        this.admitChildren(input.projectId, parentNodeRunId, existing.siblingLimit, retriedAt)
+      }
+
+      return this.requireWorkflowRun(input.projectId, input.id)
+    })()
+  }
+
   /** Reads `idx_workflow_runs_project_wake`, which holds only waiting runs with a wake time. */
   async listDue(input: ListDueWorkflowRunsInput): Promise<readonly WorkflowRunRecord[]> {
     const rows = this.db
@@ -1055,6 +1166,12 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
     if (input.workflowIds) {
       whereClauses.push(`workflow_id IN (${input.workflowIds.map(() => "?").join(", ")})`)
       args.push(...input.workflowIds)
+    }
+
+    if (input.excludeWorkflowIds && input.excludeWorkflowIds.length > 0) {
+      const placeholders = input.excludeWorkflowIds.map(() => "?").join(", ")
+      whereClauses.push(`workflow_id NOT IN (${placeholders})`)
+      args.push(...input.excludeWorkflowIds)
     }
 
     appendRunListFilters(whereClauses, args, input)
@@ -1673,6 +1790,38 @@ export class SqliteWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
     })()
   }
 
+  async restart(input: RestartWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord> {
+    return this.db.transaction(() => {
+      const existing = this.requireNodeRow(input.projectId, input.id)
+      this.assertNodeParentRunning(existing, input.executionToken)
+
+      const updated = this.db
+        .query(
+          `
+          UPDATE workflow_node_runs
+          SET status = 'running', input = ?, started_at = ?, finished_at = NULL, output = NULL,
+            attempt = attempt + 1, restart_attempt = attempt + 1, restart_requested_at = NULL
+          WHERE project_id = ? AND id = ? AND status IN ('failed', 'cancelled')
+            AND restart_requested_at IS NOT NULL
+          RETURNING *
+        `
+        )
+        .get(
+          serializeRecord(input.input),
+          (input.startedAt ?? new Date()).toISOString(),
+          input.projectId,
+          input.id
+        ) as WorkflowNodeRunDatabaseRow | null
+      if (!updated) {
+        throw new WorkflowRunError(
+          `[SixbSqlite] Workflow node run '${input.id}' for project '${input.projectId}' restarts only once a retry of its run asked for it (it is ${existing.status}).`
+        )
+      }
+
+      return rowToWorkflowNodeRunRecord(updated)
+    })()
+  }
+
   async resume(input: ResumeWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord> {
     return this.db.transaction(() => {
       const existing = this.requireNodeRow(input.projectId, input.id)
@@ -1884,6 +2033,10 @@ function rowToWorkflowNodeRunRecord(row: WorkflowNodeRunDatabaseRow): WorkflowNo
             parseSixbFailure(error, WORKFLOW_RUN_FAILURE_CODES)
           ),
         }),
+    ...(row.restart_attempt == null ? {} : { restartAttempt: row.restart_attempt }),
+    ...(row.restart_requested_at == null
+      ? {}
+      : { restartRequestedAt: new Date(row.restart_requested_at) }),
   }
 }
 
@@ -1967,6 +2120,8 @@ interface WorkflowNodeRunDatabaseRow {
   error: string | null
   attempt: number
   earlier_errors: string | null
+  restart_attempt?: number | null
+  restart_requested_at?: string | null
 }
 
 interface WorkflowAgentNodeRunDatabaseRow {
