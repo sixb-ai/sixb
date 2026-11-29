@@ -1,5 +1,6 @@
 import { actionNodeExecutor } from "../nodes/action-node-executor"
 import { agentNodeExecutor } from "../nodes/agent-node-executor"
+import { workflowNodeExecutor } from "../nodes/child-node-executors"
 import { endNodeExecutor } from "../nodes/end-node-executor"
 import { interventionNodeExecutor } from "../nodes/intervention-node-executor"
 import { sleepNodeExecutor } from "../nodes/sleep-node-executor"
@@ -13,4 +14,5 @@ export const workflowNodeExecutors = {
   intervention: interventionNodeExecutor,
   sleep: sleepNodeExecutor,
   step: stepNodeExecutor,
+  workflow: workflowNodeExecutor,
 } satisfies WorkflowNodeExecutorRegistry

@@ -133,6 +133,7 @@ async function runtimeFor(target: Project, run: WorkflowRunRecord): Promise<Work
 
   return {
     projectId,
+    events: target.host.events,
     ontology: target.host.definitions.ontology,
     storage: target.host.storage,
     queues: target.host.queues,

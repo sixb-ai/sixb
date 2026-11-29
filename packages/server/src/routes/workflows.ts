@@ -22,7 +22,7 @@ import {
   startedNodesChange,
   type WorkflowInterventionNodeDefinition,
   type WorkflowNodeDefinition,
-  wakeNextWorkflowRun,
+  wakeAfterWorkflowRunEnded,
   workflowConditionShape,
   workflowDefinitionChanged,
   workflowShape,
@@ -112,6 +112,7 @@ function serializeWorkflowRunSummary(run: WorkflowRunView) {
     finishedAt: run.finishedAt ? toIsoString(run.finishedAt) : undefined,
     error: run.error,
     requestedBy: serializePrincipal(run.requestedBy ?? SYSTEM_PRINCIPAL),
+    ...(run.parentRunId === undefined ? {} : { parentRunId: run.parentRunId }),
     ...(run.status === "waiting" && run.wait && isKnownWaitReason(run.wait.reason)
       ? {
           wait: {
@@ -151,6 +152,22 @@ async function waitingBehind(
 
   const ahead = await storage.countAhead({ projectId: run.projectId, id: run.id })
   return ahead >= limit ? { waitingBehind: ahead } : {}
+}
+
+/** A node's run, with how its children stand for a node that starts them. */
+async function serializeWorkflowNodeRunWithChildren(
+  storage: Pick<WorkflowRunStorage, "children">,
+  node: WorkflowNodeRunView
+) {
+  if (node.nodeType !== "workflow") {
+    return serializeWorkflowNodeRun(node)
+  }
+
+  const children = await storage.children.count({
+    projectId: node.projectId,
+    parentNodeRunId: node.id,
+  })
+  return { ...serializeWorkflowNodeRun(node), children }
 }
 
 function serializeWorkflowNodeRun(node: WorkflowNodeRunView) {
@@ -459,6 +476,10 @@ function serializeWorkflowNode(node: WorkflowNodeDefinition) {
     return { type: "end" as const, id: node.id, key: node.key }
   }
 
+  if (node.type === "workflow") {
+    return { type: "workflow" as const, id: node.id, key: node.key, workflowId: node.workflow.id }
+  }
+
   return {
     type: "intervention" as const,
     id: node.id,
@@ -532,8 +553,8 @@ class NewerReleaseRunError extends Error {
 
 /**
  * Ends the run as a resume that met the change would: its review cancelled, its node and the run
- * `failed`, through the run's own fence, then the run next in line for its key woken, and the end
- * reported and announced. A run something else moved
+ * `failed`, through the run's own fence, then what its end lets go on woken (the next run of its
+ * key, its parent), and the end reported and announced. A run something else moved
  * on meanwhile is left as it is.
  */
 async function failRunOnDefinitionChange(
@@ -568,7 +589,7 @@ async function failRunOnDefinitionChange(
     )
   }
 
-  await wakeNextWorkflowRun(host.queues.workflows, runs, failed.run)
+  await wakeAfterWorkflowRunEnded(host.queues.workflows, runs, failed.run)
 
   reportRunFailure(host, error, {
     projectId: host.id,
@@ -1146,7 +1167,7 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
             node: cancelledNode,
             run: cancelledRun,
           })
-          await wakeNextWorkflowRun(host.queues.workflows, runStorage, cancelledRun)
+          await wakeAfterWorkflowRunEnded(host.queues.workflows, runStorage, cancelledRun)
 
           return CancelWorkflowInterventionResponseSchema.parse({
             intervention: serializeWorkflowIntervention(cancelled),
@@ -1188,6 +1209,10 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
 
           const result = await sixb.workflows.runs.list({
             workflowId: parsed.workflowId,
+            ...(parsed.parentRunId === undefined ? {} : { parentRunId: parsed.parentRunId }),
+            ...(parsed.parentNodeRunId === undefined
+              ? {}
+              : { parentNodeRunId: parsed.parentNodeRunId }),
             statuses: parsed.status ? [parsed.status] : undefined,
             startedAfter: parseDate(parsed.startedAfter),
             startedBefore: parseDate(parsed.startedBefore),
@@ -1256,7 +1281,9 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
 
           return WorkflowRunDetailResponseSchema.parse({
             run: serializedRun,
-            nodes: nodes.nodes.map(serializeWorkflowNodeRun),
+            nodes: await Promise.all(
+              nodes.nodes.map((node) => serializeWorkflowNodeRunWithChildren(storage, node))
+            ),
           })
         } catch (error) {
           return handleRouteError(error, set)
@@ -1384,8 +1411,12 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
           })
 
           await emitWorkflowRunCancelled({ host, workflow, ...result })
-          await wakeNextWorkflowRun(host.queues.workflows, storage, result.run)
-          for (const node of result.nodes.filter((cancelled) => cancelled.nodeType === "agent")) {
+          await wakeAfterWorkflowRunEnded(host.queues.workflows, storage, result.run)
+
+          // The run is fenced: it starts no child from here, and a claim refuses its queued ones.
+          // What it started ends on a worker, in batches, from the job its end asked for.
+          const agentNodes = result.nodes.filter((cancelled) => cancelled.nodeType === "agent")
+          for (const node of agentNodes) {
             await publishAgentRunCancel(host.broker, {
               projectId: host.id,
               runId: node.id,

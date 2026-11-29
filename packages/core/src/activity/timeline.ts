@@ -235,6 +235,10 @@ export async function composeActivityTimeline(
 
       if (executor.kind === "workflow") {
         const run = workflowRunByExecution.get(execution.id)
+
+        // A run a workflow node started shows on its parent's page, not as activity of its own.
+        if (run?.parentRunId !== undefined) return []
+
         return [
           {
             kind: "workflow",

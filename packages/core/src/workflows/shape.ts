@@ -112,6 +112,12 @@ type WorkflowNodeKindShape =
       /** What the run ends with: its mapper's output, or the current one. */
       readonly output: "mapped" | "current"
     }
+  | {
+      readonly type: "workflow"
+      readonly id: string
+      readonly key: string
+      readonly workflow: WorkflowDefinitionRef<"workflow">
+    }
 
 /**
  * What a workflow declares, as data: its input, its triggers and its nodes in order. Code
@@ -208,6 +214,15 @@ function nodeShape(node: WorkflowNodeDefinition): WorkflowNodeKindShape {
         id: node.id,
         key: node.key,
         output: node.mapper === undefined ? "current" : "mapped",
+      }
+
+    // The child is named, never written in place: changing it changes its own shape only.
+    case "workflow":
+      return {
+        type: "workflow",
+        id: node.id,
+        key: node.key,
+        workflow: { kind: "workflow", id: node.workflow.id },
       }
   }
 }
