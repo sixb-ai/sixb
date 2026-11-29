@@ -42,12 +42,13 @@ Steps run in order. Sixb validates their inputs and outputs, and a failed step s
 
 ## Pass data between steps
 
-The first step receives the workflow's input. Each following `.then(step)` receives the previous
-step's output, which must contain the fields it needs.
+The first step receives the workflow's input. Each following `.then(step)` receives the fields it
+declares from the previous step's output; any others are left out, and a missing one fails the run.
 
 To change that input, pass a mapper as the second argument to `.then()`. It receives the original
 workflow `input` and earlier outputs in `steps`. Step IDs become camelCase keys:
-`prepare-reminder` becomes `steps.prepareReminder`.
+`prepare-reminder` becomes `steps.prepareReminder`. A mapper returns exactly the step's input: a
+field the step does not declare fails the run.
 
 ## Run an action
 
