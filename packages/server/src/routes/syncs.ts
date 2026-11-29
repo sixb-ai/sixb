@@ -327,6 +327,7 @@ export function registerSyncRoutes(app: Elysia, host: SixbHostView) {
               syncId: run.syncId,
               connectionId: run.connectionId,
               queuedAt: run.queuedAt,
+              created: run.created,
             })),
           }
         } catch (error) {

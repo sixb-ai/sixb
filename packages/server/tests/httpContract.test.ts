@@ -2192,9 +2192,10 @@ describe("SixbServer HTTP contract", () => {
       const {
         runs: [requestSyncRunBody],
       } = (await requestSyncRunResponse.json()) as {
-        runs: [{ runId: string; jobId: string; syncId: string }]
+        runs: [{ runId: string; jobId: string; syncId: string; created: boolean }]
       }
       expect(requestSyncRunBody.runId).toStartWith("run_")
+      expect(requestSyncRunBody.created).toBe(true)
       expect(requestSyncRunBody.jobId).toBeTruthy()
       expect(requestSyncRunBody.syncId).toBe("sync-github-events")
 
@@ -2237,8 +2238,10 @@ describe("SixbServer HTTP contract", () => {
         runId: string
         jobId: string
         pipelineId: string
+        created: boolean
       }
       expect(requestPipelineRunBody.runId).toStartWith("run_")
+      expect(requestPipelineRunBody.created).toBe(true)
       expect(requestPipelineRunBody.jobId).toBeTruthy()
       expect(requestPipelineRunBody.pipelineId).toBe("github-events-pipeline")
 
@@ -2285,8 +2288,10 @@ describe("SixbServer HTTP contract", () => {
         runId: string
         jobId: string
         workflowId: string
+        created: boolean
       }
       expect(requestWorkflowRunBody.runId).toStartWith("run_")
+      expect(requestWorkflowRunBody.created).toBe(true)
       expect(requestWorkflowRunBody.jobId).toBeTruthy()
       expect(requestWorkflowRunBody.workflowId).toBe("inspect-device-workflow")
 
@@ -2323,6 +2328,28 @@ describe("SixbServer HTTP contract", () => {
           }),
         }),
       ])
+
+      // The same run id again answers with that run: nothing new is queued.
+      const requestedAgainResponse = await fetch(
+        `${baseUrl}/api/workflows/inspect-device-workflow/runs`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            input: { deviceId: "fan-2" },
+            runId: requestWorkflowRunBody.runId,
+          }),
+        }
+      )
+      expect(requestedAgainResponse.status).toBe(202)
+      expect(await requestedAgainResponse.json()).toMatchObject({
+        runId: requestWorkflowRunBody.runId,
+        workflowId: "inspect-device-workflow",
+        created: false,
+      })
+      expect(
+        await sixb.queues.workflows.claim({ projectId: sixb.id, workerId: "contract-test" })
+      ).toEqual([])
     })
   })
 
