@@ -1,4 +1,4 @@
-import type { ValueType, WorkflowDefinition } from "@sixb/core"
+import { type ValueType, type WorkflowDefinition, WorkflowValidationError } from "@sixb/core"
 import { captureSixbFailure, createSixbError } from "@sixb/core/internal/errors"
 import { resolveLoggingService } from "@sixb/core/internal/logging"
 import { waitsOnNode } from "@sixb/core/internal/storage"
@@ -28,6 +28,7 @@ import type {
   WorkflowRunStorage,
 } from "@sixb/core/storage"
 import { WORKFLOW_RUN_FAILURE_CODES } from "@sixb/core/storage"
+import { currentRunOutput } from "../nodes/end-node-executor"
 import { statusForFailure, throwIfAborted } from "../normalize"
 import { noopWorkflowRunObserver, WorkflowRunRecorder } from "../recorder"
 import type {
@@ -43,6 +44,7 @@ import {
   whereStoredValuesFit,
 } from "./definition-check"
 import type { WorkflowExecutionState, WorkflowNodeExecutorRegistry } from "./node-executor"
+import { workflowNodeFailure } from "./node-failure"
 import { WorkflowNodeRunner } from "./workflow-node-runner"
 
 interface WorkflowResumeContext {
@@ -98,6 +100,7 @@ export class WorkflowRunSession {
       current: workflowInput,
       currentSnapshot: workflowInputSnapshot,
       steps: {},
+      recorded: { input: workflowInputSnapshot, steps: {} },
     }
     const recorder = new WorkflowRunRecorder({
       projectId: runtime.projectId,
@@ -224,7 +227,7 @@ export class WorkflowRunSession {
       runner: new WorkflowNodeRunner({ recorder, executors: options.executors }),
       onRunFailed: input.onRunFailed,
     })
-    session.resumeFromIndex = recovery.resumeFromIndex
+    session.resumeFromIndex = recovery.ended ? workflow.nodes.length : recovery.resumeFromIndex
     session.sideEffectBoundaryPassed = listed.nodes.length > 0
     return session
   }
@@ -420,7 +423,7 @@ export class WorkflowRunSession {
       workflowRuns: runtime.workflowRuns,
       observer: input.observer ?? noopWorkflowRunObserver,
       initialCompletedNodes: nodeRuns.nodes.filter(
-        (nodeRun) => nodeRun.nodeIndex < intervention.nodeIndex && nodeRun.status === "succeeded"
+        (nodeRun) => nodeRun.nodeIndex < intervention.nodeIndex && isSettled(nodeRun)
       ),
       alreadyStarted: true,
       execution: job.execution,
@@ -443,6 +446,7 @@ export class WorkflowRunSession {
     state.current = responseOutput
     state.currentSnapshot = responseSnapshot
     state.steps[interventionNode.key] = responseOutput
+    state.recorded.steps[interventionNode.key] = responseSnapshot
     session.resumeFromIndex = intervention.nodeIndex + 1
 
     return session
@@ -557,7 +561,7 @@ export class WorkflowRunSession {
       workflowRuns: runtime.workflowRuns,
       observer: input.observer ?? noopWorkflowRunObserver,
       initialCompletedNodes: nodeRuns.nodes.filter(
-        (completed) => completed.nodeIndex <= nodeRun.nodeIndex && completed.status === "succeeded"
+        (completed) => completed.nodeIndex <= nodeRun.nodeIndex && isSettled(completed)
       ),
       alreadyStarted: true,
       execution: job.execution,
@@ -576,6 +580,7 @@ export class WorkflowRunSession {
     state.current = outputRecord
     state.currentSnapshot = nodeRun.output
     state.steps[agentNode.key] = outputRecord
+    state.recorded.steps[agentNode.key] = nodeRun.output
     session.resumeFromIndex = nodeRun.nodeIndex + 1
     return session
   }
@@ -619,7 +624,7 @@ export class WorkflowRunSession {
       valueTypesById,
     })
     const completedBefore = nodeRuns.nodes.filter(
-      (completed) => completed.nodeIndex < nodeRun.nodeIndex && completed.status === "succeeded"
+      (completed) => completed.nodeIndex < nodeRun.nodeIndex && isSettled(completed)
     )
 
     // The node moves with the run: a running run never has its sleep or its step left waiting.
@@ -728,6 +733,9 @@ export class WorkflowRunSession {
       if (result.status === "waiting") {
         return result.run
       }
+
+      // An `.endIf()` held: the nodes after it do not run.
+      if (result.status === "ended") return null
     }
 
     return null
@@ -805,10 +813,12 @@ export class WorkflowRunSession {
   }
 
   private async finishWorkflowRun(): Promise<WorkflowRunRecord> {
+    // Checked before the write, however the run ends, a recovered `.endIf()` after a deploy
+    // included: an output that does not fit its declaration fails the run, naming the node.
+    const output = this.runOutput()
+
     try {
-      return await this.dependencies.recorder.finishRunSucceeded(
-        this.dependencies.state.currentSnapshot
-      )
+      return await this.dependencies.recorder.finishRunSucceeded(output)
     } catch (error) {
       if (this.sideEffectBoundaryPassed) {
         throw createWorkflowBookkeepingError({
@@ -818,6 +828,21 @@ export class WorkflowRunSession {
         })
       }
       throw error
+    }
+  }
+
+  /** The output the run ends with, or the node failure of the node it comes from. */
+  private runOutput(): WorkflowIOSnapshot {
+    try {
+      return currentRunOutput(this.dependencies).snapshot
+    } catch (error) {
+      if (!(error instanceof WorkflowValidationError)) throw error
+
+      const { workflow, job } = this.dependencies
+      throw workflowNodeFailure(error, {
+        node: outputNode(workflow, this.dependencies.recorder.completedNodes),
+        context: { workflow, job },
+      })
     }
   }
 
@@ -1183,12 +1208,18 @@ function reconstructWorkflowState(input: {
     current: workflowInput,
     currentSnapshot: input.run.input,
     steps: {},
+    recorded: { input: input.run.input, steps: {} },
   }
   const nodeRunsByIndex = new Map(input.nodeRuns.map((nodeRun) => [nodeRun.nodeIndex, nodeRun]))
 
   for (let nodeIndex = 0; nodeIndex < input.upToNodeIndex; nodeIndex++) {
     const node = input.workflow.nodes[nodeIndex]
     const nodeRun = nodeRunsByIndex.get(nodeIndex)
+
+    // A run that ended at an `.endIf()` has no node after it.
+    const previous = nodeRunsByIndex.get(nodeIndex - 1)
+    if (previous?.nodeType === "end" && previous.status === "succeeded") break
+
     if (!node || !nodeRun) {
       throw createSixbError(
         "internal.unexpected",
@@ -1222,6 +1253,9 @@ function applyCompletedNodeToState(input: {
   readonly state: WorkflowExecutionState
   readonly valueTypesById: ReadonlyMap<string, ValueType>
 }): void {
+  // A skipped node leaves the state as it was: its key stays undefined, the current output too.
+  if (input.nodeRun.status === "skipped") return
+
   if (input.nodeRun.status !== "succeeded") {
     throw createSixbError(
       "internal.unexpected",
@@ -1246,7 +1280,12 @@ function applyCompletedNodeToState(input: {
 
   input.state.current = stateOutput
   input.state.currentSnapshot = input.nodeRun.output ?? {}
+
+  // An end node is the run's last: as when it ran, nothing reads its output from `steps`.
+  if (input.node.type === "end") return
+
   input.state.steps[input.node.key] = stateOutput
+  input.state.recorded.steps[input.node.key] = input.nodeRun.output ?? {}
 }
 
 function restoreCompletedNodeOutput(input: {
@@ -1261,6 +1300,9 @@ function restoreCompletedNodeOutput(input: {
     case "action":
     case "sleep":
       return null
+    case "end":
+      // What the run ends with; a declared output was checked when the node recorded it.
+      return { ...output }
     case "step":
       return {
         ...validateWorkflowStepOutput({
@@ -1299,6 +1341,7 @@ function analyzeRunningWorkflowHistory(input: {
   readonly completed: readonly WorkflowNodeRunRecord[]
   readonly running?: WorkflowNodeRunRecord
   readonly resumeFromIndex: number
+  readonly ended: boolean
 } {
   const completed: WorkflowNodeRunRecord[] = []
   let running: WorkflowNodeRunRecord | undefined
@@ -1312,7 +1355,7 @@ function analyzeRunningWorkflowHistory(input: {
       expectedIndex: index,
     })
 
-    if (nodeRun.status === "succeeded") {
+    if (isSettled(nodeRun)) {
       completed.push(nodeRun)
       continue
     }
@@ -1338,11 +1381,39 @@ function analyzeRunningWorkflowHistory(input: {
   }
 
   const resumeFromIndex = running?.nodeIndex ?? completed.length
+  const last = completed.at(-1)
   return {
     completed,
     ...(running ? { running } : {}),
     resumeFromIndex,
+    ended: !running && last?.nodeType === "end" && last.status === "succeeded",
   }
+}
+
+/**
+ * The node a run's output comes from: the last one that ran and returned an output, or the
+ * workflow's last node for a run that ends with its input.
+ */
+function outputNode(
+  workflow: WorkflowDefinition,
+  completed: readonly WorkflowNodeRunRecord[]
+): WorkflowNodeDefinition {
+  const returned = [...completed]
+    .reverse()
+    .find(
+      (nodeRun) =>
+        nodeRun.status === "succeeded" &&
+        nodeRun.nodeType !== "action" &&
+        nodeRun.nodeType !== "sleep"
+    )
+  const node = workflow.nodes[returned?.nodeIndex ?? workflow.nodes.length - 1]
+  if (!node) throw new Error(`[SixbWorkflowWorker] Workflow '${workflow.id}' has no node.`)
+  return node
+}
+
+/** A node the run is done with: it ran to its end, or its condition was false. */
+function isSettled(nodeRun: WorkflowNodeRunRecord): boolean {
+  return nodeRun.status === "succeeded" || nodeRun.status === "skipped"
 }
 
 function requireWorkflowHistoryEntry(input: {

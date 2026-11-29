@@ -18,6 +18,7 @@ import {
   validateWorkflowInterventionDefaultResponse,
   validateWorkflowInterventionInput,
   validateWorkflowInterventionResponse,
+  validateWorkflowOutput,
   validateWorkflowStepInput,
   validateWorkflowStepOutput,
 } from "./validation"
@@ -62,6 +63,22 @@ export function snapshotWorkflowInput(params: {
     shape: params.workflow.input as Readonly<Record<string, SchemaOrRef>>,
     value,
     path: `Workflow "${params.workflow.id}" input`,
+    valueTypesById: params.valueTypesById,
+  })
+}
+
+/** A run's declared output, checked and serialized as the run records it. */
+export function snapshotWorkflowOutput(params: {
+  readonly workflowId: string
+  readonly output: Readonly<Record<string, SchemaOrRef>>
+  readonly value: unknown
+  readonly valueTypesById: ReadonlyMap<string, ValueType>
+}): WorkflowIOSnapshot {
+  const value = validateWorkflowOutput(params)
+  return snapshotWorkflowContractRecord({
+    shape: params.output,
+    value,
+    path: `Workflow "${params.workflowId}" output`,
     valueTypesById: params.valueTypesById,
   })
 }

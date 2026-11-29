@@ -4,11 +4,13 @@ import { AGENT_REASONING_LEVELS, isAgentToolDefinition } from "../agents"
 import { formatLanguageModelTiers, isLanguageModelTier } from "../models/catalog"
 import { isModelReasoning } from "../models/language-model"
 import type { SchemaOrRef } from "../ontology"
+import type { Predicate } from "../predicates"
 import type { SandboxFactory } from "../sandboxes"
 import type { ScheduleDefinition, ScheduleDefinitionForEvent } from "../schedules"
 import { isScheduleDefinition } from "../schedules"
 import { isGroupDefinition } from "../security"
 import { workflowConcurrency } from "./concurrency"
+import { buildWorkflowCondition, validateWorkflowCondition } from "./conditions"
 import { WorkflowDefinitionError } from "./errors"
 import type {
   AgentStepBuilder,
@@ -25,6 +27,7 @@ import type {
   WorkflowBuilder,
   WorkflowChainDefinition,
   WorkflowConcurrencyDefinition,
+  WorkflowEndNodeDefinition,
   WorkflowNodeDefinition,
   WorkflowScheduleMapper,
   WorkflowSleepNodeDefinition,
@@ -58,6 +61,7 @@ type RuntimeWorkflowThen = (
 ) => WorkflowChainDefinition
 type RuntimeWorkflowSleep = (wake: unknown, ...extraArgs: unknown[]) => WorkflowChainDefinition
 type RuntimeWorkflowDraftBuilder = {
+  output(output: unknown): RuntimeWorkflowDraftBuilder
   when(schedule: ScheduleDefinition): RuntimeWorkflowDraftBuilder
   when(
     schedule: ScheduleDefinitionForEvent,
@@ -66,6 +70,8 @@ type RuntimeWorkflowDraftBuilder = {
   concurrency(config: unknown): RuntimeWorkflowDraftBuilder
   readonly then: RuntimeWorkflowThen
   readonly sleep: RuntimeWorkflowSleep
+  readonly if: (...args: unknown[]) => unknown
+  readonly endIf: (...args: unknown[]) => WorkflowChainDefinition
 }
 
 /** Steps try 100 times at most: past that, a step is waiting on something, not retrying. */
@@ -392,21 +398,28 @@ export function defineWorkflow<const TId extends string>(id: TId): WorkflowBuild
 
   return {
     input(input: RuntimeWorkflowInput): unknown {
-      return createWorkflowDraftBuilder(id, input)
+      return createWorkflowDraftBuilder({ id, input, triggers: [] })
     },
   } as unknown as WorkflowBuilder<TId>
+}
+
+/** What a draft holds before its first node: its triggers, concurrency and declared output. */
+interface RuntimeWorkflowDraft {
+  readonly id: string
+  readonly input: RuntimeWorkflowInput
+  readonly triggers: readonly WorkflowTriggerDefinition[]
+  readonly concurrency?: WorkflowConcurrencyDefinition
+  readonly output?: RuntimeWorkflowInput
 }
 
 /**
  * A draft holds the triggers; `.then()` turns it into a chain. Every call returns a new value and
  * leaves the one it was called on as it was, so a chain shared by two workflows stays the same.
  */
-function createWorkflowDraftBuilder(
-  id: string,
-  input: RuntimeWorkflowInput,
-  triggers: readonly WorkflowTriggerDefinition[] = [],
-  concurrency?: WorkflowConcurrencyDefinition
-): RuntimeWorkflowDraftBuilder {
+function createWorkflowDraftBuilder(draft: RuntimeWorkflowDraft): RuntimeWorkflowDraftBuilder {
+  const { id } = draft
+  const chain: RuntimeWorkflowChain = { ...draft, nodes: [] }
+
   function when(schedule: ScheduleDefinition): RuntimeWorkflowDraftBuilder
   function when(
     schedule: ScheduleDefinitionForEvent,
@@ -438,13 +451,16 @@ function createWorkflowDraftBuilder(
       ...(mapper !== undefined ? { mapper } : {}),
     }
 
-    return createWorkflowDraftBuilder(id, input, Object.freeze([...triggers, trigger]), concurrency)
+    return createWorkflowDraftBuilder({
+      ...draft,
+      triggers: Object.freeze([...draft.triggers, trigger]),
+    })
   }
 
   return {
     when,
     concurrency(config: unknown, ...extraArgs: unknown[]) {
-      if (concurrency) {
+      if (draft.concurrency) {
         throw new WorkflowDefinitionError(
           `Workflow "${id}" sets .concurrency(...) twice. Keep one call.`
         )
@@ -453,23 +469,33 @@ function createWorkflowDraftBuilder(
         throw new WorkflowDefinitionError(`Invalid workflow "${id}" .concurrency(...) call.`)
       }
 
-      return createWorkflowDraftBuilder(id, input, triggers, workflowConcurrency(id, config))
+      return createWorkflowDraftBuilder({ ...draft, concurrency: workflowConcurrency(id, config) })
+    },
+    output(shape: unknown, ...extraArgs: unknown[]) {
+      if (extraArgs.length > 0 || !isRecord(shape)) {
+        throw new WorkflowDefinitionError(
+          `Workflow "${id}" .output(...) takes the fields a run returns, such as { kind: "string" }.`
+        )
+      }
+      if (draft.output !== undefined) {
+        throw new WorkflowDefinitionError(`Workflow "${id}" declares .output(...) twice.`)
+      }
+
+      return createWorkflowDraftBuilder({ ...draft, output: shape as RuntimeWorkflowInput })
     },
     // biome-ignore lint/suspicious/noThenProperty: Workflows intentionally expose a chainable .then(...) DSL.
     then: (nodeDefinition, mapper, ...extraArgs: unknown[]) =>
-      appendWorkflowNode({ id, input, triggers, concurrency, nodes: [] }, [
-        nodeDefinition,
-        mapper,
-        ...extraArgs,
-      ]),
-    sleep: (wake, ...extraArgs) =>
-      appendSleepNode({ id, input, triggers, nodes: [] }, [wake, ...extraArgs]),
+      appendWorkflowNode(chain, [nodeDefinition, mapper, ...extraArgs]),
+    sleep: (wake, ...extraArgs) => appendSleepNode(chain, [wake, ...extraArgs]),
+    if: (...args) => conditionalBuilder(chain, args),
+    endIf: (...args) => appendEndNode(chain, args),
   }
 }
 
 interface RuntimeWorkflowChain {
   readonly id: string
   readonly input: RuntimeWorkflowInput
+  readonly output?: RuntimeWorkflowInput
   readonly triggers: readonly WorkflowTriggerDefinition[]
   readonly concurrency?: WorkflowConcurrencyDefinition
   readonly nodes: readonly WorkflowNodeDefinition[]
@@ -477,7 +503,8 @@ interface RuntimeWorkflowChain {
 
 function appendWorkflowNode(
   chain: RuntimeWorkflowChain,
-  args: readonly unknown[]
+  args: readonly unknown[],
+  condition?: unknown
 ): WorkflowChainDefinition {
   const [nodeDefinition, mapper, ...extraArgs] = args
   const { id, nodes } = chain
@@ -489,14 +516,15 @@ function appendWorkflowNode(
     throw new WorkflowDefinitionError(`Invalid workflow "${id}" .then(...) call.`)
   }
 
-  const node = createNode(id, nodes, nodeDefinition, mapper)
+  const node = withCondition(chain, createNode(id, nodes, nodeDefinition, mapper), condition)
 
   return createWorkflowDefinition({ ...chain, nodes: Object.freeze([...nodes, node]) })
 }
 
 function appendSleepNode(
   chain: RuntimeWorkflowChain,
-  args: readonly unknown[]
+  args: readonly unknown[],
+  condition?: unknown
 ): WorkflowChainDefinition {
   const [wake, ...extraArgs] = args
   const { id: workflowId, nodes } = chain
@@ -505,9 +533,97 @@ function appendSleepNode(
     throw new WorkflowDefinitionError(`Invalid workflow "${workflowId}" .sleep(...) call.`)
   }
 
-  const node = createSleepNode(workflowId, nodes, wake)
+  const node = withCondition(chain, createSleepNode(workflowId, nodes, wake), condition)
 
   return createWorkflowDefinition({ ...chain, nodes: Object.freeze([...nodes, node]) })
+}
+
+/**
+ * `.if(condition)`: the node `.then()` or `.sleep()` adds next carries the condition, built and
+ * checked then, against the nodes before it, so its errors name that node.
+ */
+function conditionalBuilder(chain: RuntimeWorkflowChain, args: readonly unknown[]) {
+  const [condition, ...extraArgs] = args
+  if (extraArgs.length > 0 || condition === undefined) {
+    throw new WorkflowDefinitionError(`Invalid workflow "${chain.id}" .if(...) call.`)
+  }
+
+  return {
+    // biome-ignore lint/suspicious/noThenProperty: Workflows intentionally expose a chainable .then(...) DSL.
+    then: (...thenArgs: unknown[]) => appendWorkflowNode(chain, thenArgs, condition),
+    sleep: (...sleepArgs: unknown[]) => appendSleepNode(chain, sleepArgs, condition),
+  }
+}
+
+/**
+ * `.endIf(condition, output?)`: an end node, named by its place among the workflow's ends, `end`
+ * then `end-2`, as sleeps are. The output mapper is for a workflow that declares `.output()`.
+ */
+function appendEndNode(
+  chain: RuntimeWorkflowChain,
+  args: readonly unknown[]
+): WorkflowChainDefinition {
+  const [condition, mapper, ...extraArgs] = args
+  const { id: workflowId, nodes } = chain
+
+  if (extraArgs.length > 0) {
+    throw new WorkflowDefinitionError(`Invalid workflow "${workflowId}" .endIf(...) call.`)
+  }
+  if (mapper !== undefined && !isRuntimeWorkflowMapper(mapper)) {
+    throw new WorkflowDefinitionError(
+      `Workflow "${workflowId}" .endIf(condition, output) takes a function as its output.`
+    )
+  }
+  if (mapper !== undefined && chain.output === undefined) {
+    throw new WorkflowDefinitionError(
+      `Workflow "${workflowId}" .endIf(condition, output) returns an output the workflow does not declare. Add .output({...}) before the first node, or end with the current output: .endIf(condition).`
+    )
+  }
+
+  const ordinal = nodes.filter((node) => node.type === "end").length + 1
+  const id = ordinal === 1 ? "end" : `end-${ordinal}`
+  const key = deriveWorkflowNodeKey(id)
+  assertUniqueNode(workflowId, nodes, id, key)
+
+  const predicate = conditionFor(chain, id, ".endIf(...)", condition)
+  const node: WorkflowEndNodeDefinition = {
+    type: "end",
+    id,
+    key,
+    condition: predicate,
+    ...(mapper !== undefined ? { mapper } : {}),
+  }
+
+  return createWorkflowDefinition({ ...chain, nodes: Object.freeze([...nodes, node]) })
+}
+
+function withCondition(
+  chain: RuntimeWorkflowChain,
+  node: WorkflowNodeDefinition,
+  condition: unknown
+): WorkflowNodeDefinition {
+  if (condition === undefined) return node
+
+  const predicate = conditionFor(chain, node.id, ".if(...)", condition)
+  return { ...node, condition: predicate } as WorkflowNodeDefinition
+}
+
+/** The predicate a condition builds for `nodeId`, checked against the nodes before it. */
+function conditionFor(
+  chain: RuntimeWorkflowChain,
+  nodeId: string,
+  call: ".if(...)" | ".endIf(...)",
+  condition: unknown
+): Predicate {
+  const { id: workflowId } = chain
+
+  return validateWorkflowCondition({
+    workflowId,
+    nodeId,
+    condition: buildWorkflowCondition({ workflowId, nodeId, call, condition }),
+    workflowInput: chain.input,
+    nodesBefore: chain.nodes,
+  })
 }
 
 /**
@@ -559,12 +675,15 @@ function createWorkflowDefinition(chain: RuntimeWorkflowChain): WorkflowChainDef
     kind: "workflow",
     id: chain.id,
     input: chain.input,
+    ...(chain.output === undefined ? {} : { output: chain.output }),
     triggers: chain.triggers,
     ...(chain.concurrency === undefined ? {} : { concurrency: chain.concurrency }),
     nodes: chain.nodes,
     // biome-ignore lint/suspicious/noThenProperty: Workflows intentionally expose a chainable .then(...) DSL.
     then: (...args: unknown[]) => appendWorkflowNode(chain, args),
     sleep: (...args: unknown[]) => appendSleepNode(chain, args),
+    if: (...args: unknown[]) => conditionalBuilder(chain, args),
+    endIf: (...args: unknown[]) => appendEndNode(chain, args),
   } as unknown as WorkflowChainDefinition
 }
 

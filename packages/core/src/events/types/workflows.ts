@@ -39,7 +39,7 @@ export interface WorkflowRunNodeStartedEvent extends EventEnvelope {
     nodeRunId: string
     nodeIndex: number
     totalNodes: number
-    nodeType: "step" | "action" | "intervention" | "agent" | "sleep"
+    nodeType: "step" | "action" | "intervention" | "agent" | "sleep" | "end"
     nodeId: string
     nodeKey: string
     startedAt: string
@@ -78,6 +78,24 @@ export interface WorkflowRunNodeWaitingEvent extends EventEnvelope {
   }
 }
 
+/** A node that runs on a condition, which was false: the run went on without it. */
+export interface WorkflowRunNodeSkippedEvent extends EventEnvelope {
+  type: "workflow.run.node.skipped"
+  topic: "workflows"
+  partitionKey: string
+  payload: {
+    workflowId: string
+    runId: string
+    nodeRunId: string
+    nodeIndex: number
+    totalNodes: number
+    nodeType: "step" | "action" | "intervention" | "agent" | "sleep" | "end"
+    nodeId: string
+    nodeKey: string
+    skippedAt: string
+  }
+}
+
 export interface WorkflowRunNodeFinishedEvent extends EventEnvelope {
   type: "workflow.run.node.finished"
   topic: "workflows"
@@ -88,7 +106,7 @@ export interface WorkflowRunNodeFinishedEvent extends EventEnvelope {
     nodeRunId: string
     nodeIndex: number
     totalNodes: number
-    nodeType: "step" | "action" | "intervention" | "agent" | "sleep"
+    nodeType: "step" | "action" | "intervention" | "agent" | "sleep" | "end"
     nodeId: string
     nodeKey: string
     status: "succeeded" | "failed" | "cancelled"
@@ -172,6 +190,7 @@ export type WorkflowEvent =
   | WorkflowRunNodeStartedEvent
   | WorkflowRunWaitingEvent
   | WorkflowRunNodeWaitingEvent
+  | WorkflowRunNodeSkippedEvent
   | WorkflowRunNodeFinishedEvent
   | WorkflowRunFinishedEvent
   | WorkflowInterventionRequestedEvent

@@ -656,6 +656,8 @@ export class InMemoryWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
       )
     }
 
+    const startedAt = new Date(input.startedAt ?? new Date())
+    const skipped = input.status === "skipped"
     const record: WorkflowNodeRunRecord = {
       id: input.id,
       projectId: input.projectId,
@@ -665,9 +667,10 @@ export class InMemoryWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
       nodeType: input.nodeType,
       nodeId: input.nodeId,
       nodeKey: input.nodeKey,
-      status: "running",
+      status: skipped ? "skipped" : "running",
       input: cloneRecord(input.input),
-      startedAt: new Date(input.startedAt ?? new Date()),
+      startedAt,
+      ...(skipped ? { finishedAt: new Date(startedAt) } : {}),
       attempt: 1,
     }
 

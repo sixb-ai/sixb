@@ -65,6 +65,17 @@ describe(".concurrency()", () => {
     expect(workflowShape(workflow).concurrency).toEqual({ limit: 1, join: false, keyed: false })
   })
 
+  // Give the draft's `.sleep()` a chain without the draft's concurrency, as it had, to watch it go.
+  test("is kept whatever node the workflow starts with", () => {
+    const draft = defineWorkflow("classify-inbox").input(threadInput).concurrency({ limit: 2 })
+
+    expect(draft.sleep(60_000).concurrency).toEqual({ limit: 2, join: false })
+    expect(draft.if(({ input }) => input.p.thread.isPresent()).then(classify).concurrency).toEqual({
+      limit: 2,
+      join: false,
+    })
+  })
+
   test("the shape says whether runs have a key, never how it is computed", () => {
     const keyed = classifyThread(true)
     const otherKey = defineWorkflow("classify-thread")

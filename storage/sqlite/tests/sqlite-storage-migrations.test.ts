@@ -243,6 +243,7 @@ const shippedMigrationIds = [
   "121-workflow-definitions",
   "122-workflow-node-attempts",
   "123-workflow-concurrency-keys",
+  "124-workflow-node-conditions",
 ]
 
 afterEach(async () => {
@@ -851,6 +852,71 @@ describe("SQLite storage migrations", () => {
          VALUES ('p', 'run:node:1', 'run', 'classify', 1, 'sleep', 'sleep', 'sleep', 'waiting',
            '{}', ?)`,
         [at]
+      )
+      expect(
+        db
+          .query(
+            "SELECT count(*) AS count FROM sqlite_master WHERE type = 'index' AND tbl_name = 'workflow_node_runs'"
+          )
+          .get()
+      ).toEqual({ count: 8 })
+    } finally {
+      db.close()
+    }
+  })
+
+  // Removal proof: drop 124's INSERT and the node run is gone, with the review that points at it;
+  // copy the columns of 013 only and its attempt and earlier errors are lost; keep the old CHECKs
+  // and inserting a skipped node or an end node fails.
+  test("rebuilds node runs from before 124 with their attempts, skips and ends allowed", async () => {
+    const db = new Database(":memory:")
+    try {
+      db.run("PRAGMA foreign_keys = ON")
+      const steps = sqliteStorageMigrations.steps
+      const index = steps.findIndex((step) => step.id === "124-workflow-node-conditions")
+      for (const step of steps.slice(0, index)) await step.up(db)
+
+      const at = "2026-11-29T09:00:00.000Z"
+      db.run(
+        `INSERT INTO workflow_runs (project_id, id, execution_id, workflow_id, status, input,
+           started_at, attempt) VALUES ('p', 'run', 'exec-run', 'classify', 'waiting', '{}', ?, 1)`,
+        [at]
+      )
+      db.run(
+        `INSERT INTO workflow_node_runs (project_id, id, workflow_run_id, workflow_id, node_index,
+           node_type, node_id, node_key, status, input, started_at, attempt, earlier_errors)
+         VALUES ('p', 'run:node:0', 'run', 'classify', 0, 'intervention', 'review', 'review',
+           'waiting', '{}', ?, 2, '[]')`,
+        [at]
+      )
+      db.run(
+        `INSERT INTO workflow_interventions (project_id, id, workflow_id, workflow_run_id,
+           node_run_id, node_index, node_id, node_key, intervention_id, input, default_response,
+           status, requested_at)
+         VALUES ('p', 'run:intervention:0', 'classify', 'run', 'run:node:0', 0, 'review',
+           'review', 'review', '{}', '{}', 'pending', ?)`,
+        [at]
+      )
+
+      db.run("PRAGMA foreign_keys = OFF")
+      for (const step of steps.slice(index, index + 1)) await step.up(db)
+      db.run("PRAGMA foreign_keys = ON")
+      expect(db.query("PRAGMA foreign_key_check").all()).toEqual([])
+
+      expect(db.query("SELECT id, attempt, earlier_errors FROM workflow_node_runs").all()).toEqual([
+        { id: "run:node:0", attempt: 2, earlier_errors: "[]" },
+      ])
+      expect(db.query("SELECT node_run_id FROM workflow_interventions").all()).toEqual([
+        { node_run_id: "run:node:0" },
+      ])
+
+      db.run(
+        `INSERT INTO workflow_node_runs (project_id, id, workflow_run_id, workflow_id, node_index,
+           node_type, node_id, node_key, status, input, started_at, finished_at)
+         VALUES ('p', 'run:node:1', 'run', 'classify', 1, 'step', 'record', 'record', 'skipped',
+           '{}', ?, ?), ('p', 'run:node:2', 'run', 'classify', 2, 'end', 'end', 'end',
+           'succeeded', '{}', ?, ?)`,
+        [at, at, at, at]
       )
       expect(
         db

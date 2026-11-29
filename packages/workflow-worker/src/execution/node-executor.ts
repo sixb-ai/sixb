@@ -9,6 +9,15 @@ export interface WorkflowExecutionState {
   current: Readonly<Record<string, unknown>>
   currentSnapshot: WorkflowIOSnapshot
   readonly steps: WorkflowStepOutputs
+  /**
+   * The input and each node's output as the run records them. Conditions read these, so a run
+   * evaluates the same values live and once recovered: a `Date` a step returned reads as the
+   * string it was recorded as.
+   */
+  readonly recorded: {
+    readonly input: WorkflowIOSnapshot
+    readonly steps: Record<string, WorkflowIOSnapshot>
+  }
 }
 
 export interface WorkflowNodeExecutionContext {
@@ -37,6 +46,8 @@ export type WorkflowNodeOutcome =
       readonly status?: "succeeded"
       readonly outputSnapshot?: WorkflowIOSnapshot
       readonly statePatch?: WorkflowNodeStatePatch
+      /** An `.endIf()` that holds: the run ends here, with this output. */
+      readonly endsRun?: true
     }
   | {
       readonly status: "waiting"

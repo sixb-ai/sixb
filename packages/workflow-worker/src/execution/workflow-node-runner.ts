@@ -1,5 +1,9 @@
 import { createSixbError } from "@sixb/core/internal/errors"
-import type { WorkflowIOSnapshot, WorkflowNodeDefinition } from "@sixb/core/internal/workflows"
+import {
+  evaluateWorkflowCondition,
+  type WorkflowIOSnapshot,
+  type WorkflowNodeDefinition,
+} from "@sixb/core/internal/workflows"
 import type { WorkflowRunRecord } from "@sixb/core/storage"
 import { isAbortError, throwIfAborted } from "../normalize"
 import type { WorkflowRunRecorder } from "../recorder"
@@ -28,6 +32,17 @@ export class WorkflowNodeRunner {
   }): Promise<WorkflowNodeRunResult> {
     const executor = this.executorFor(input.node)
     const recorded = this.dependencies.recorder.recoveredNodeAt(input.nodeIndex)
+
+    // A node recorded running already passed its condition: recovery never evaluates it again.
+    if (!recorded && !conditionHolds(input.node, input.context)) {
+      await this.dependencies.recorder.skipNode({
+        nodeIndex: input.nodeIndex,
+        nodeType: input.node.type,
+        nodeId: input.node.id,
+        nodeKey: input.node.key,
+      })
+      return { status: "skipped" }
+    }
 
     let prepared: PreparedWorkflowNode
     try {
@@ -115,9 +130,7 @@ export class WorkflowNodeRunner {
 
     applyStatePatch(input.context.state, outcome.statePatch, outcome.outputSnapshot, details)
 
-    return {
-      status: "succeeded",
-    }
+    return { status: outcome.endsRun ? "ended" : "succeeded" }
   }
 
   private executorFor<TNode extends WorkflowNodeDefinition>(
@@ -143,8 +156,19 @@ function throwNodeExecutionError(
 }
 
 export type WorkflowNodeRunResult =
-  | { readonly status: "succeeded" }
+  | { readonly status: "succeeded" | "skipped" | "ended" }
   | { readonly status: "waiting"; readonly run: WorkflowRunRecord }
+
+/** A node without a condition always runs. */
+function conditionHolds(node: WorkflowNodeDefinition, context: WorkflowNodeExecutionContext) {
+  if (node.condition === undefined) return true
+
+  const { recorded } = context.state
+  return evaluateWorkflowCondition(node.condition, {
+    workflowInput: recorded.input,
+    steps: recorded.steps,
+  })
+}
 
 function assertStatePatchIsPersistable(
   patch: WorkflowNodeStatePatch | undefined,
@@ -173,6 +197,9 @@ function applyStatePatch(
 
   if (patch.steps) {
     Object.assign(state.steps, patch.steps)
+
+    const snapshot = requireOutputSnapshot(outputSnapshot, details)
+    for (const key of Object.keys(patch.steps)) state.recorded.steps[key] = snapshot
   }
 }
 

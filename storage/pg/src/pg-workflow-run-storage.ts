@@ -1038,6 +1038,7 @@ export class PgWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
 
   async start(input: StartWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord> {
     assertNonNegativeInteger(input.nodeIndex, "nodeIndex")
+    const startedAt = input.startedAt ?? new Date()
 
     return runPgTransaction(this.sql, async (tx) => {
       const [workflowRun] = await tx<WorkflowRunDatabaseRow[]>`
@@ -1083,7 +1084,8 @@ export class PgWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
             node_key,
             status,
             input,
-            started_at
+            started_at,
+            finished_at
           ) VALUES (
             ${input.projectId},
             ${input.id},
@@ -1093,9 +1095,10 @@ export class PgWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
             ${input.nodeType},
             ${input.nodeId},
             ${input.nodeKey},
-            ${"running"},
+            ${input.status ?? "running"},
             ${serializeRecord(input.input)}::text::jsonb,
-            ${input.startedAt ?? new Date()}
+            ${startedAt},
+            ${input.status === "skipped" ? startedAt : null}
           )
           RETURNING *
         `
