@@ -916,6 +916,7 @@ export type {
   ListPipelineRunsResult,
   ListPipelineStepRunsInput,
   ListPipelineStepRunsResult,
+  OldestQueuedPipelineRunInput,
   PipelineRunFailureCode,
   PipelineRunRecord,
   PipelineRunStatus,
@@ -978,6 +979,12 @@ export type {
   RunExecution,
 } from "./run-claim"
 export type {
+  RecordRunJoinInput,
+  RequestedRun,
+  RunJoinRecord,
+  RunJoinStorage,
+} from "./run-joins"
+export type {
   CreateShareGrantInput,
   GetShareGrantByIdInput,
   GetShareGrantByTokenHashInput,
@@ -1012,6 +1019,7 @@ export type {
   ListLatestSyncRunsResult,
   ListSyncRunsInput,
   ListSyncRunsResult,
+  OldestQueuedSyncRunInput,
   PrepareSyncRunCommitInput,
   QueueSyncRunInput,
   SyncRunFailureCode,

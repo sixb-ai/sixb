@@ -13,6 +13,7 @@ import {
   type RunClaim,
   selectLostRuns,
 } from "../run-claim"
+import { InMemoryRunJoins, type RequestedRun, type RunJoinRecord } from "../run-joins"
 import {
   cloneRecord,
   compareStartedAt,
@@ -36,6 +37,7 @@ import type {
   ListPipelineRunsResult,
   ListPipelineStepRunsInput,
   ListPipelineStepRunsResult,
+  OldestQueuedPipelineRunInput,
   PipelineRunFailureCode,
   PipelineRunRecord,
   PipelineRunStorage,
@@ -60,6 +62,7 @@ function assertNonNegativeInteger(value: number | undefined, fieldName: string):
 export class InMemoryPipelineRunStorage implements PipelineRunStorage {
   private readonly runs = new Map<string, PipelineRunRecord>()
   private readonly steps = new Map<string, PipelineStepRunRecord>()
+  readonly joins = new InMemoryRunJoins("Pipeline", PipelineRunError)
 
   constructor(private readonly executions: ExecutionStorage) {}
 
@@ -67,6 +70,7 @@ export class InMemoryPipelineRunStorage implements PipelineRunStorage {
     return {
       runs: structuredClone(this.runs),
       steps: structuredClone(this.steps),
+      joins: this.joins.snapshot(),
     }
   }
 
@@ -80,6 +84,8 @@ export class InMemoryPipelineRunStorage implements PipelineRunStorage {
     for (const [key, record] of structuredClone(snapshot.steps)) {
       this.steps.set(key, record)
     }
+
+    this.joins.restore(snapshot.joins)
   }
 
   async queue(input: QueuePipelineRunInput): Promise<PipelineRunRecord> {
@@ -392,6 +398,32 @@ export class InMemoryPipelineRunStorage implements PipelineRunStorage {
     }
   }
 
+  async oldestQueued(input: OldestQueuedPipelineRunInput): Promise<PipelineRunRecord | null> {
+    const [oldest] = [...this.runs.values()]
+      .filter(
+        (record) =>
+          record.projectId === input.projectId &&
+          record.pipelineId === input.pipelineId &&
+          record.status === "queued"
+      )
+      .sort(compareQueuedAt)
+
+    return oldest ? cloneRecord(oldest) : null
+  }
+
+  // One transaction runs at a time here: nothing else can be admitted meanwhile.
+  async lockRunId(_params: { projectId: string; id: string }): Promise<void> {}
+
+  async getRequested(params: {
+    projectId: string
+    id: string
+  }): Promise<RequestedRun<PipelineRunRecord>> {
+    return {
+      run: await this.getById(params),
+      join: await this.joins.get({ projectId: params.projectId, runId: params.id }),
+    }
+  }
+
   private requireExistingPipelineRun(projectId: string, id: string): PipelineRunRecord {
     const record = this.runs.get(storageKey(projectId, id))
     if (!record) {
@@ -451,7 +483,15 @@ function staleExecution(id: string): PipelineRunError {
   )
 }
 
+function compareQueuedAt(left: PipelineRunRecord, right: PipelineRunRecord): number {
+  const byTime = left.queuedAt.getTime() - right.queuedAt.getTime()
+  if (byTime !== 0) return byTime
+
+  return left.id < right.id ? -1 : left.id > right.id ? 1 : 0
+}
+
 export interface InMemoryPipelineRunStorageSnapshot {
   readonly runs: Map<string, PipelineRunRecord>
   readonly steps: Map<string, PipelineStepRunRecord>
+  readonly joins: Map<string, RunJoinRecord>
 }

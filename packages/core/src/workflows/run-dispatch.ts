@@ -20,6 +20,7 @@ import type {
 } from "../storage"
 import { WORKFLOW_RUN_FAILURE_CODES, WorkflowRunError } from "../storage"
 import { joinJobId } from "../workers/job-ids"
+import { runAdmissionTransaction } from "../workers/queued-run-dispatch"
 import { wakeNextWorkflowRun, workflowRunConcurrencyKey } from "./concurrency"
 import { WorkflowValidationError } from "./errors"
 import type { WorkflowRunRequestResult } from "./request"
@@ -227,8 +228,9 @@ async function persistWorkflowRun(
   const joinKey = input.workflow.concurrency?.join ? request.concurrencyKey : undefined
 
   try {
-    return await workflowAdmissionTransaction(
+    return await runAdmissionTransaction(
       input.storage,
+      { joinsQueuedRun: joinKey !== undefined },
       async (tx): Promise<PersistedWorkflowRun> => {
         if (!tx.workflowRuns) {
           throw new WorkflowValidationError("[Sixb] Workflow run storage is not configured.")
@@ -345,25 +347,6 @@ async function answerJoin(
   }
 
   return { run, created: false, joined: true, join, replayed: true }
-}
-
-/**
- * The transaction that admits a run, joining a queued one or queueing its own. Keys and locks
- * decide between concurrent requests, not a snapshot, so it runs at READ COMMITTED, asked for
- * explicitly:
- * - Two requests for one id: the run's primary key keeps one. The other's insert waits, fails, and
- *   its transaction rolls back with its execution; it then answers with the run that won.
- * - A join is decided under its key's lock (`oldestQueued`): each read after the lock must see what
- *   the request before it committed, which a snapshot taken earlier would hide.
- *
- * Do not raise it to SERIALIZABLE. There, reading an absent id locks the B-tree page the id would
- * sit on, so requests for neighbouring ids, which share that page, abort each other.
- */
-function workflowAdmissionTransaction<T>(
-  storage: Storage,
-  admit: (tx: Storage) => Promise<T>
-): Promise<T> {
-  return storage.transaction(admit, { isolation: "readCommitted" })
 }
 
 /**

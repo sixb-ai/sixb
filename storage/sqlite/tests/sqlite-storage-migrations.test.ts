@@ -250,6 +250,7 @@ const shippedMigrationIds = [
   "128-workflow-node-conditions",
   "129-workflow-children",
   "130-workflow-run-retries",
+  "131-sync-pipeline-run-joins",
 ]
 
 afterEach(async () => {
@@ -2059,12 +2060,12 @@ describe("SQLite storage migrations", () => {
     }
 
     expect(readMigrationRows(sqliteStoragePath(tempDir))).toEqual(
-      shippedMigrationIds.map((id, index) => ({
+      shippedMigrationIds.map((id) => ({
         adapter_id: SQLITE_STORAGE_ADAPTER_ID,
         checksum_length: 64,
         id,
         status: "applied",
-        version: index + 1,
+        version: Number.parseInt(id, 10),
       }))
     )
   })

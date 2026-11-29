@@ -149,8 +149,10 @@ runRunRecoveryContractSuite("Workflow", async () => {
   }
 })
 
-// A job without a stable id: publish a run's job with a fresh id to watch this claim two.
-test("a manual run keeps one job however often it is republished", async () => {
+// A job without a stable id: publish the pass's job with a fresh id each time to watch this claim
+// three. The pass brings its own job, beside the run's: the run's id may be settled, from before the
+// run was queued again.
+test("a manual run gets one job from the runs pass however often it is republished", async () => {
   const step = defineWorkflowStep("step")
     .input({})
     .output({})
@@ -169,21 +171,27 @@ test("a manual run keeps one job however often it is republished", async () => {
 
   await createTestSixb(host).workflows.requestById({ workflowId: workflow.id, runId, input: {} })
 
-  const pass = await republishLostRuns({
-    projectId: host.id,
-    storage: host.storage,
-    queues: host.queues,
-    events: host.events,
-    now: new Date(Date.now() + 60_000),
-  })
-  expect(pass).toEqual({ republished: 1, settled: 0 })
+  const pass = () =>
+    republishLostRuns({
+      projectId: host.id,
+      storage: host.storage,
+      queues: host.queues,
+      events: host.events,
+      now: new Date(Date.now() + 60_000),
+    })
+  expect(await pass()).toEqual({ republished: 1, settled: 0 })
+  expect(await pass()).toEqual({ republished: 1, settled: 0 })
 
   const jobs = await host.queues.workflows.claim({
     projectId: host.id,
     workerId: "observer",
     limit: 10,
   })
-  expect(jobs.map((claimed) => claimed.job.id)).toEqual([runId])
+  const run = await host.storage.workflowRuns?.getById({ projectId: host.id, id: runId })
+  expect(jobs.map((claimed) => claimed.job.id)).toEqual([
+    runId,
+    `${runId}:queued:${run?.queuedAt?.getTime()}`,
+  ])
 })
 
 // Drop the `givenUp` check from `executeRun` to watch this run resume for good.

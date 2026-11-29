@@ -21,11 +21,13 @@ import type {
   ListPipelineRunsResult,
   ListPipelineStepRunsInput,
   ListPipelineStepRunsResult,
+  OldestQueuedPipelineRunInput,
   PipelineRunRecord,
   PipelineRunStorage,
   PipelineStepRunRecord,
   QueuePipelineRunInput,
   ReleaseRunExecutionInput,
+  RequestedRun,
   RunClaim,
   StartPipelineStepRunInput,
 } from "@sixb/core/storage"
@@ -42,6 +44,7 @@ import {
   pgRunExecutionFields,
   releasePgRun,
 } from "./run-claim-sql"
+import { getPgRequestedRun, lockPgJoinKey, lockPgRunId, PgRunJoinStorage } from "./run-joins-sql"
 import { appendRunListFilters, hasEmptyStatuses, queryRunList } from "./run-list-query"
 import { isUniqueViolation } from "./storage-errors"
 import { type PgStoreClient, runPgTransaction } from "./transactions"
@@ -56,10 +59,21 @@ const PIPELINE_RUNS: PgRunTable<PipelineRunDatabaseRow, PipelineRunRecord> = {
 }
 
 export class PgPipelineRunStorage implements PipelineRunStorage {
+  readonly joins: PgRunJoinStorage
+
   constructor(
     private readonly sql: PgStoreClient,
     private readonly executions: ExecutionStorage
-  ) {}
+  ) {
+    this.joins = new PgRunJoinStorage(
+      sql,
+      "pipeline_run_joins",
+      (join) =>
+        new PipelineRunError(
+          `[SixbPg] Pipeline run '${join.runId}' already joined another run in project '${join.projectId}'.`
+        )
+    )
+  }
 
   async queue(input: QueuePipelineRunInput): Promise<PipelineRunRecord> {
     await assertPipelineRunExecution({
@@ -407,6 +421,34 @@ export class PgPipelineRunStorage implements PipelineRunStorage {
     return {
       runs: rows.map(rowToPipelineRunRecord),
     }
+  }
+
+  async oldestQueued(input: OldestQueuedPipelineRunInput): Promise<PipelineRunRecord | null> {
+    await lockPgJoinKey(
+      this.sql,
+      `pipeline-run-join:${JSON.stringify([input.projectId, input.pipelineId])}`
+    )
+
+    const [row] = await this.sql<PipelineRunDatabaseRow[]>`
+      SELECT * FROM pipeline_runs
+      WHERE project_id = ${input.projectId} AND pipeline_id = ${input.pipelineId}
+        AND status = 'queued'
+      ORDER BY queued_at, id
+      LIMIT 1
+    `
+
+    return row ? rowToPipelineRunRecord(row) : null
+  }
+
+  async lockRunId(params: { projectId: string; id: string }): Promise<void> {
+    await lockPgRunId(this.sql, "pipeline_runs", params)
+  }
+
+  async getRequested(params: {
+    projectId: string
+    id: string
+  }): Promise<RequestedRun<PipelineRunRecord>> {
+    return getPgRequestedRun(this.sql, PIPELINE_RUNS, "pipeline_run_joins", params)
   }
 
   async listSteps(input: ListPipelineStepRunsInput): Promise<ListPipelineStepRunsResult> {
