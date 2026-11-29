@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { RunExecution, Storage, WorkflowRunClaim, WorkflowRunStorage } from "../storage"
+import { WorkflowRunError } from "../storage"
 import { createTestWorkflowExecution } from "./workflow-execution"
 
 export type WorkflowRunConcurrencyContractStorage = Pick<
@@ -94,6 +95,10 @@ export function runWorkflowRunConcurrencyContractSuite<
     test("a run keeps the key it was requested with", async () => {
       await withRuns(async ({ runs, queue }) => {
         await queue("keyed", { key: "thread-1" })
+        await expect(runs.getRequested({ projectId, id: "keyed" })).resolves.toEqual({
+          run: await runs.getById({ projectId, id: "keyed" }),
+          join: null,
+        })
         await queue("workflow-wide", { key: "" })
         await queue("unlimited")
 
@@ -229,24 +234,110 @@ export function runWorkflowRunConcurrencyContractSuite<
       })
     })
 
-    test("a held run whose job was lost is listed by the runs pass, and keeps waiting", async () => {
+    // Reproduce: list keyed queued runs as any queued run (`listLostPgRuns` and its kin). The held
+    // runs, older, then fill `limit`, and the idle key's run, the one actually lost, is left out.
+    test("the runs pass sees a key's next run once its key has room, never the runs held behind", async () => {
       await withRuns(async ({ runs, queue, claim }) => {
-        await queue("first", { key: "thread-1", second: 0 })
-        await queue("held", { key: "thread-1", second: 1 })
-        await claim("first")
-        await claim("held")
+        await queue("busy-running", { key: "busy", second: 0 })
+        for (let index = 1; index <= 5; index += 1) {
+          await queue(`busy-held-${index}`, { key: "busy", second: index })
+        }
+        await queue("idle-next", { key: "idle", second: 10 })
+        await queue("unkeyed", { second: 11 })
+        await claim("busy-running")
 
-        const lost = await runs.listLost({
+        const lost = await listLost(runs, { limit: 2 })
+        expect(lost.map((run) => run.id)).toEqual(["idle-next", "unkeyed"])
+        expect(lost[0]?.roomSince).toEqual(new Date(requestedAt.getTime() + 10_000))
+      })
+    })
+
+    // Reproduce: compare the runs in progress with 1 instead of the workflow's limit in the stores'
+    // `listLost`. Under limit 2, the next run whose job was lost then waits for the key to be idle.
+    test("under a limit above 1, a key's next run is looked at while its key has room", async () => {
+      await withRuns(async ({ runs, queue, claim }) => {
+        await queue("running", { key: "thread-1", second: 0 })
+        await queue("next", { key: "thread-1", second: 1 })
+        await claim("running", { "classify-thread": 2 })
+
+        const limits = new Map([["classify-thread", 2]])
+        await expect(listLost(runs)).resolves.toEqual([])
+        const lost = await listLost(runs, { concurrencyLimits: limits })
+        expect(lost.map((run) => run.id)).toEqual(["next"])
+
+        await expect(
+          listLost(runs, { concurrencyLimits: new Map([["classify-thread", 1]]) })
+        ).resolves.toEqual([])
+      })
+    })
+
+    test("a key's next run has had room since the last run of its key ended", async () => {
+      await withRuns(async ({ runs, queue, claim }) => {
+        await queue("reviewed", { key: "thread-1", second: 0 })
+        await queue("next", { key: "thread-1", second: 1 })
+        await claim("reviewed")
+
+        // Held for as long as the run ahead is in progress, whatever the run's age.
+        await expect(listLost(runs)).resolves.toEqual([])
+
+        const endedAt = new Date(requestedAt.getTime() + 8 * 24 * 60 * 60_000)
+        await runs.finish({
           projectId,
-          queuedBefore: claimedAt,
-          lapsedBy: requestedAt,
-          orphanedBefore: requestedAt,
-          limit: 10,
+          id: "reviewed",
+          executionToken: "reviewed",
+          status: "succeeded",
+          output: {},
+          finishedAt: endedAt,
         })
-        expect(lost.map((run) => run.id)).toEqual(["held"])
 
-        // The job the pass brings finds the run still behind its sibling: nothing runs twice.
-        await expect(claim("held")).resolves.toMatchObject({ outcome: "waiting" })
+        const [next] = await listLost(runs, { queuedBefore: later })
+        expect(next).toMatchObject({ id: "next", roomSince: endedAt })
+        await expect(listLost(runs, { queuedBefore: endedAt })).resolves.toHaveLength(1)
+        await expect(
+          listLost(runs, { queuedBefore: new Date(endedAt.getTime() - 1) })
+        ).resolves.toEqual([])
+
+        // The job the pass brings starts it: its key has room.
+        await expect(claim("next")).resolves.toMatchObject({ outcome: "started" })
+      })
+    })
+
+    test("a join is kept under the run id its request asked for, once", async () => {
+      await withRuns(async ({ runs }) => {
+        const join = {
+          projectId,
+          runId: "thread-changed:event-2",
+          workflowId: "classify-thread",
+          joinedRunId: "thread-changed:event-1",
+          input: { thread: { objectTypeId: "EmailThread", primaryId: "thread-1" } },
+          requestedBy: { type: "user", id: "user_ada" } as const,
+          source: { type: "event", eventId: "event-2" } as const,
+          correlationId: "event-2",
+          joinedAt: requestedAt,
+        }
+
+        await expect(runs.joins.record(join)).resolves.toEqual(join)
+        await expect(runs.joins.get({ projectId, runId: join.runId })).resolves.toEqual(join)
+        await expect(runs.getRequested({ projectId, id: join.runId })).resolves.toEqual({
+          run: null,
+          join,
+        })
+        await expect(runs.getRequested({ projectId, id: "nothing" })).resolves.toEqual({
+          run: null,
+          join: null,
+        })
+
+        const again = await runs.joins
+          .record({ ...join, joinedRunId: "another" })
+          .catch((error) => error)
+        expect(again).toBeInstanceOf(WorkflowRunError)
+        await expect(runs.joins.get({ projectId, runId: join.runId })).resolves.toMatchObject({
+          joinedRunId: "thread-changed:event-1",
+        })
+
+        await expect(
+          runs.joins.get({ projectId: "another-project", runId: join.runId })
+        ).resolves.toBeNull()
       })
     })
 
@@ -291,6 +382,24 @@ export function runWorkflowRunConcurrencyContractSuite<
         expect(queued.map((run) => run.id)).toEqual([...new Set(joined)])
       })
     })
+  })
+}
+
+function listLost(
+  runs: WorkflowRunStorage,
+  options: {
+    readonly queuedBefore?: Date
+    readonly limit?: number
+    readonly concurrencyLimits?: ReadonlyMap<string, number>
+  } = {}
+) {
+  return runs.listLost({
+    projectId,
+    queuedBefore: options.queuedBefore ?? claimedAt,
+    lapsedBy: requestedAt,
+    orphanedBefore: requestedAt,
+    limit: options.limit ?? 10,
+    ...(options.concurrencyLimits ? { concurrencyLimits: options.concurrencyLimits } : {}),
   })
 }
 

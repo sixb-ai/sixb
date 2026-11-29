@@ -1,9 +1,15 @@
 import { agentServiceAccountId } from "../../agents/authority"
 import type { ExecutionStorage } from "../executions"
 import { findAgentRunExecution, findPrimitiveRunExecution } from "../executions/run-link"
-import { planRunClaim, type RunClaimPlan } from "../run-claim"
+import { planRunClaim, type RunClaimPlan, selectLostRuns } from "../run-claim"
 import { WorkflowRunError } from "./errors"
-import type { ClaimWorkflowRunInput, WorkflowRunClaim, WorkflowRunRecord } from "./types"
+import type {
+  ClaimWorkflowRunInput,
+  ListLostWorkflowRunsInput,
+  LostWorkflowRunRecord,
+  WorkflowRunClaim,
+  WorkflowRunRecord,
+} from "./types"
 
 /** What a delivery does with a workflow run, and the shape it records when it starts the run. */
 export type WorkflowRunClaimPlan =
@@ -83,6 +89,45 @@ export function compareQueued(
   if (byTime !== 0) return byTime
 
   return left.id < right.id ? -1 : left.id > right.id ? 1 : 0
+}
+
+/**
+ * `listLost` over rows held in memory, workflows' rule included (see `WorkflowRunStorage.listLost`):
+ * of the queued runs with a key, only the oldest of a key with room under its limit is looked at,
+ * and only from when its key had room for it. Stores that query say the same in their own
+ * language.
+ */
+export function selectLostWorkflowRuns(
+  runs: Iterable<WorkflowRunRecord>,
+  input: ListLostWorkflowRunsInput
+): readonly LostWorkflowRunRecord[] {
+  const all = [...runs].filter((run) => run.projectId === input.projectId)
+  const byKey = new Map<string, WorkflowRunRecord[]>()
+
+  for (const run of all) {
+    if (run.concurrencyKey === undefined) continue
+
+    const key = JSON.stringify([run.workflowId, run.concurrencyKey])
+    byKey.set(key, [...(byKey.get(key) ?? []), run])
+  }
+
+  const candidates = all.flatMap((run): LostWorkflowRunRecord[] => {
+    if (run.status !== "queued" || run.concurrencyKey === undefined) return [run]
+
+    const key = byKey.get(JSON.stringify([run.workflowId, run.concurrencyKey])) ?? []
+    const [head] = key.filter((other) => other.status === "queued").sort(compareQueued)
+    const inProgress = key.filter(
+      (other) => other.status === "running" || other.status === "waiting"
+    ).length
+    const limit = input.concurrencyLimits?.get(run.workflowId) ?? 1
+    if (head?.id !== run.id || inProgress >= limit) return []
+
+    const ends = key.flatMap((other) => (other.finishedAt ? [other.finishedAt.getTime()] : []))
+    const roomSince = Math.max(run.queuedAt?.getTime() ?? 0, ...ends)
+    return [{ ...run, roomSince: new Date(roomSince) }]
+  })
+
+  return selectLostRuns(candidates, input)
 }
 
 /** Validate the semantic link between a durable workflow run and its immutable execution. */

@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test"
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { join } from "node:path"
 import { InMemoryQueues, migrateStorage, type SixbHost } from "@sixb/core"
 import { republishLostRuns } from "@sixb/core/internal/workers"
@@ -263,6 +263,171 @@ describe("an email thread classified on every change", () => {
     expect(record).toEqual({ runs: 2, unfinished: 0, overlaps: 0, outOfOrder: 0 })
   })
 })
+
+/** A database of its own whose default isolation is REPEATABLE READ, migrated, dropped after. */
+async function repeatableReadProject() {
+  const database = `workflow_concurrency_rr_${randomUUID().replaceAll("-", "_")}`
+  const admin = new SQL({ url: connectionString, max: 1 })
+  await admin.unsafe(`CREATE DATABASE "${database}"`)
+  await admin.unsafe(
+    `ALTER DATABASE "${database}" SET default_transaction_isolation TO 'repeatable read'`
+  )
+  cleanups.push(async () => {
+    await admin.unsafe(`DROP DATABASE IF EXISTS "${database}" WITH (FORCE)`)
+    await admin.close()
+  })
+
+  const url = new URL(connectionString)
+  url.pathname = `/${database}`
+  const project = createProjectHost({
+    connectionString: url.toString(),
+    schemaName: "inbox",
+    poolSize: 10,
+  })
+  cleanups.push(() => project.storage.close())
+  await migrateStorage(project.storage)
+
+  return { ...project, url: url.toString() }
+}
+
+describe("on a database that defaults to REPEATABLE READ", () => {
+  // Reproduce: run the join's admission at the database's default (`workflowAdmissionTransaction`
+  // in run-dispatch.ts). Each request's snapshot then predates the one before it, and ten queue
+  // ten.
+  test("ten changes at once join one run", async () => {
+    const { host, storage } = await repeatableReadProject()
+
+    const results = await Promise.all(
+      Array.from({ length: 10 }, () => requestRun(host, classifyThreadJoined.id, "thread-acme"))
+    )
+
+    expect(new Set(results.map((result) => result.runId)).size).toBe(1)
+    const { runs } = await storage.workflowRuns.list({ projectId })
+    expect(runs).toHaveLength(1)
+  })
+
+  // Reproduce: drop `{ isolation: "readCommitted" }` from `PgWorkflowRunStorage.startOrReclaim`.
+  // The first claim's snapshot, taken at its row lock, misses the run requested before it that
+  // committed while it waited for the key, and both start.
+  test("two claims of one key, one waiting for the other's commit, start one run", async () => {
+    const { host, storage, url } = await repeatableReadProject()
+    await requestRun(host, classifyThread.id, "thread-acme", "later")
+
+    // Hold the key, as a claim in progress does, so both claims below wait for it.
+    const holder = await new SQL({ url, max: 1 }).reserve()
+    cleanups.push(async () => holder.release())
+    await holder.unsafe("BEGIN")
+    await holder.unsafe("SELECT pg_advisory_xact_lock($1, $2)", [
+      ...advisoryLockParts(
+        `workflow-runs:${JSON.stringify([projectId, classifyThread.id, "thread-acme"])}`
+      ),
+    ])
+
+    const claim = (id: string) =>
+      storage.workflowRuns.startOrReclaim({
+        projectId,
+        id,
+        execution: { token: id, queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+        concurrencyLimits: new Map([[classifyThread.id, 1]]),
+      })
+
+    const later = claim("later")
+    await waitForAdvisoryWaiters(url, 1)
+
+    // Requested before it, committed after its snapshot: a slow requester, or a clock behind.
+    await requestRun(host, classifyThread.id, "thread-acme", "earlier")
+    await withSchemaSql(url, (sql) =>
+      sql.unsafe(
+        "UPDATE workflow_runs SET queued_at = queued_at - interval '1 minute' WHERE id = 'earlier'"
+      )
+    )
+    const earlier = claim("earlier")
+    await waitForAdvisoryWaiters(url, 2)
+
+    await holder.unsafe("COMMIT")
+    const outcomes = await Promise.all([later, earlier])
+
+    expect(outcomes.map((claimed) => claimed.outcome).sort()).toEqual(["started", "waiting"])
+    expect(outcomes.find((claimed) => claimed.outcome === "started")?.run.id).toBe("earlier")
+  })
+})
+
+describe("requests for one run id at once", () => {
+  // Reproduce: drop `lockRunId` from the admission in run-dispatch.ts. A duplicate then reads
+  // before the first commits, finds the first's run queued for its key, and records a join to it
+  // under the run's own id.
+  test("a duplicate of a request that queued its run gets that run, and joins nothing", async () => {
+    const schemaName = await createSchema()
+    const { host, storage } = createProjectHost({ connectionString, schemaName, poolSize: 10 })
+    cleanups.push(() => storage.close())
+
+    for (let trial = 0; trial < 10; trial += 1) {
+      const results = await Promise.all(
+        Array.from({ length: 4 }, () =>
+          requestRun(host, classifyThreadJoined.id, `thread-${trial}`, `request-${trial}`)
+        )
+      )
+      expect(new Set(results.map((result) => result.runId))).toEqual(new Set([`request-${trial}`]))
+    }
+
+    const joins = await withSchemaSql(connectionString, (sql) =>
+      sql.unsafe(`SELECT run_id FROM "${schemaName}".workflow_run_joins`)
+    )
+    expect([...joins]).toEqual([])
+  })
+
+  // Reproduce: drop `lockRunId` as above. The request for the first key joins its queued run while
+  // the one for the second, under another key's lock, queues a run of that same id.
+  test("one run id asked for with two keys at once: one is admitted, the other refused", async () => {
+    const schemaName = await createSchema()
+    const { host, storage } = createProjectHost({ connectionString, schemaName, poolSize: 10 })
+    cleanups.push(() => storage.close())
+
+    for (let trial = 0; trial < 10; trial += 1) {
+      await requestRun(host, classifyThreadJoined.id, `a-${trial}`, `waiting-${trial}`)
+
+      const results = await Promise.allSettled([
+        requestRun(host, classifyThreadJoined.id, `a-${trial}`, `twice-${trial}`),
+        requestRun(host, classifyThreadJoined.id, `b-${trial}`, `twice-${trial}`),
+      ])
+      expect(results.map((result) => result.status).sort()).toEqual(["fulfilled", "rejected"])
+    }
+  })
+})
+
+/** The two keys PostgreSQL's advisory lock takes for `key`, as the stores compute them. */
+function advisoryLockParts(key: string): [number, number] {
+  const hash = createHash("sha256").update(key).digest()
+  return [hash.readInt32BE(0), hash.readInt32BE(4)]
+}
+
+/** Waits until `count` sessions wait for an advisory lock: bounded, never a fixed sleep. */
+async function waitForAdvisoryWaiters(url: string, count: number): Promise<void> {
+  const deadline = Date.now() + 15_000
+  const probe = new SQL({ url, max: 1 })
+  try {
+    for (;;) {
+      const [row] = await probe.unsafe(
+        "SELECT count(*)::int AS waiting FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'advisory'"
+      )
+      if (Number(row?.waiting) >= count) return
+      if (Date.now() > deadline) throw new Error("[Test] The claims never waited for the key.")
+      await Bun.sleep(10)
+    }
+  } finally {
+    await probe.close()
+  }
+}
+
+async function withSchemaSql<T>(url: string, run: (sql: SQL) => Promise<T>): Promise<T> {
+  const sql = new SQL({ url, max: 1 })
+  try {
+    await sql.unsafe('SET search_path TO "inbox"')
+    return await run(sql)
+  } finally {
+    await sql.close()
+  }
+}
 
 describe("a bulk load", () => {
   test(

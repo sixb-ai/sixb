@@ -383,8 +383,12 @@ describe("a waiting workflow run", () => {
       "approve-payment:waiting",
     ])
 
-    const second = await startProcess({ schemaName, queues })
+    // The pass looks before the next worker starts. The answer's resume job is still in the queue,
+    // so a worker started first resumes the run itself, and the pass then finds nothing due: what
+    // this test checks is that the pass asks for the resume again, and that the answer holds.
+    const second = await startProcess({ schemaName, queues, worker: false })
     expect(await runRunsPass(second.host)).toMatchObject({ republished: 1 })
+    await second.worker.start()
 
     const run = await waitForRun(
       second.storage,
@@ -468,8 +472,12 @@ describe("a running workflow run", () => {
     await stopping
     await sameStartTime(schemaName, runId)
 
-    const second = await startProcess({ schemaName, queues })
+    // The pass looks before the next worker starts. The stopped worker handed its job back, so a
+    // worker started first takes the run up itself, and the pass then finds nothing lapsed: what
+    // this test checks is that the pass brings the run back, and that the resume keeps node order.
+    const second = await startProcess({ schemaName, queues, worker: false })
     expect(await runRunsPass(second.host)).toMatchObject({ republished: 1 })
+    await second.worker.start()
 
     const run = await waitForRun(
       second.storage,

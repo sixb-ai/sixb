@@ -15,6 +15,7 @@ import {
 } from "../src"
 import { createTestSixb } from "../src/testing"
 import { workflowShape } from "../src/workflows"
+import { WorkflowRunDispatcher } from "../src/workflows/run-dispatch"
 
 const EmailThread = defineObjectType({
   id: "EmailThread",
@@ -209,5 +210,111 @@ describe("requesting a run under a concurrency key", () => {
     const next = await sixb.workflows.requestById({ workflowId: workflow.id, input: thread("t") })
     expect(next.created).toBe(true)
     expect(next.runId).not.toBe("first")
+  })
+})
+
+// Reproduce: return null from `findJoin` in run-dispatch.ts. Every replay of a joined trigger, and
+// every retry of a joined request, then starts a run of its own once the joined one has ended.
+describe("a request that joined, delivered again", () => {
+  async function finish(host: SixbHost, runId: string) {
+    const runs = host.storage.workflowRuns
+    if (!runs) throw new Error("[Test] Workflow run storage is not configured.")
+
+    await runs.startOrReclaim({
+      projectId: host.id,
+      id: runId,
+      execution: { token: runId, queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+    })
+    await runs.finish({
+      projectId: host.id,
+      id: runId,
+      executionToken: runId,
+      status: "succeeded",
+      output: {},
+    })
+  }
+
+  async function runIds(host: SixbHost): Promise<readonly string[]> {
+    const listed = await host.storage.workflowRuns?.list({ projectId: host.id, order: "asc" })
+    return (listed?.runs ?? []).map((run) => run.id)
+  }
+
+  test("an event schedule replayed after the joined run ended starts nothing new", async () => {
+    const workflow = classifyThread(true)
+    const host = createHost([workflow])
+    const dispatcher = new WorkflowRunDispatcher(host)
+    const deliver = (eventId: string) =>
+      dispatcher.dispatch({
+        workflowId: workflow.id,
+        runId: `thread-changed:${eventId}`,
+        input: thread("thread-1"),
+        scheduleId: "thread-changed",
+        source: { type: "event", eventId },
+        correlationId: eventId,
+      })
+
+    const first = await deliver("event-1")
+    const second = await deliver("event-2")
+    expect(second).toMatchObject({ runId: first.runId, created: false })
+
+    await finish(host, first.runId)
+
+    // The orchestrator restarts and reads its retained events again, from the earliest.
+    const replayedFirst = await deliver("event-1")
+    const replayedSecond = await deliver("event-2")
+
+    expect(replayedFirst).toMatchObject({ runId: first.runId, created: false })
+    expect(replayedSecond).toMatchObject({ runId: first.runId, created: false })
+    expect(await runIds(host)).toEqual([first.runId])
+
+    const join = await host.storage.workflowRuns?.joins.get({
+      projectId: host.id,
+      runId: "thread-changed:event-2",
+    })
+    expect(join).toMatchObject({
+      workflowId: workflow.id,
+      joinedRunId: first.runId,
+      source: { type: "event", eventId: "event-2" },
+      correlationId: "event-2",
+    })
+  })
+
+  test("a request retried with its run id gets the run it joined, and a new input is refused", async () => {
+    const workflow = classifyThread(true)
+    const host = createHost([workflow])
+    const sixb = createTestSixb(host)
+    const request = (runId: string, primaryId = "thread-1") =>
+      sixb.workflows.requestById({ workflowId: workflow.id, runId, input: thread(primaryId) })
+
+    await request("first")
+    await request("retried")
+    await finish(host, "first")
+
+    await expect(request("retried")).resolves.toMatchObject({ runId: "first", created: false })
+    expect(await runIds(host)).toEqual(["first"])
+
+    const changed = await request("retried", "thread-2").catch((error) => error)
+    expect(changed.message).toContain("already exists with a different request payload")
+  })
+
+  test("a trigger replayed under another event's provenance is refused", async () => {
+    const workflow = classifyThread(true)
+    const host = createHost([workflow])
+    const dispatcher = new WorkflowRunDispatcher(host)
+    const deliver = (eventId: string, runId: string) =>
+      dispatcher.dispatch({
+        workflowId: workflow.id,
+        runId,
+        input: thread("thread-1"),
+        scheduleId: "thread-changed",
+        source: { type: "event", eventId },
+        correlationId: eventId,
+      })
+
+    await deliver("event-1", "run-1")
+    await deliver("event-2", "run-2")
+
+    const mismatch = await deliver("event-3", "run-2").catch((error) => error)
+    expect(mismatch.message).toContain("different automatic provenance")
   })
 })

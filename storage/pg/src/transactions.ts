@@ -22,15 +22,20 @@ export type PgStoreClient = SQL | SQLClient
 
 export interface RunPgTransactionOptions {
   /** Open the transaction at an explicit isolation; omit for the server default. */
-  readonly isolation?: "repeatableRead" | "serializable"
+  readonly isolation?: "readCommitted" | "repeatableRead" | "serializable"
 }
 
-type PgTransactionIsolation = "unverifiedDefault" | "repeatableRead" | "serializable"
+type PgTransactionIsolation =
+  | "unverifiedDefault"
+  | "readCommitted"
+  | "repeatableRead"
+  | "serializable"
 
 // The isolation level is folded into `BEGIN` rather than a separate `SET TRANSACTION`: one
 // round-trip instead of two, and the level takes effect before any statement of the transaction.
 const BEGIN_STATEMENTS: Readonly<Record<PgTransactionIsolation, string>> = {
   unverifiedDefault: "BEGIN",
+  readCommitted: "BEGIN ISOLATION LEVEL READ COMMITTED",
   repeatableRead: "BEGIN ISOLATION LEVEL REPEATABLE READ",
   serializable: "BEGIN ISOLATION LEVEL SERIALIZABLE",
 }

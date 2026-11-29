@@ -47,6 +47,11 @@ export interface RepublishLostRunsInput {
   readonly now: Date
   /** Most runs of each primitive one call looks at, longest lost first. */
   readonly limit?: number
+  /**
+   * Each workflow's concurrency limit, by id, so a key's next run counts as lost while its key has
+   * room under the limit. Without it, only once nothing of its key is in progress.
+   */
+  readonly workflowConcurrencyLimits?: ReadonlyMap<string, number>
   /** Brings back queued projection runs. Without it, only lapsed ones get a job. */
   readonly projections?: ProjectionRunRecovery
   /** Stops a backlog of queued projection runs, which no limit caps, between two of them. */
@@ -337,7 +342,10 @@ function queueJobs<TType extends string>(type: TType, jobs: readonly RecoveryJob
   return jobs.map(({ id, runId }) => ({ id, type, payload: { runId } }))
 }
 
-type LaneInput = Pick<RepublishLostRunsInput, "projectId" | "storage" | "queues" | "now">
+type LaneInput = Pick<
+  RepublishLostRunsInput,
+  "projectId" | "storage" | "queues" | "now" | "workflowConcurrencyLimits"
+>
 
 function syncLane({ projectId, storage, queues }: LaneInput) {
   const runs = storage.syncRuns
@@ -407,13 +415,18 @@ function pipelineLane({ projectId, storage, queues }: LaneInput) {
   } satisfies RunLane<NonNullable<Awaited<ReturnType<typeof runs.getById>>>>
 }
 
-function workflowLane({ projectId, storage, queues, now }: LaneInput) {
+function workflowLane({ projectId, storage, queues, now, workflowConcurrencyLimits }: LaneInput) {
   const runs = storage.workflowRuns
   if (!runs) return undefined
 
   return {
     primitive: "workflow",
-    listLost: (filter) => runs.listLost({ ...filter, projectId }),
+    listLost: (filter) =>
+      runs.listLost({
+        ...filter,
+        projectId,
+        ...(workflowConcurrencyLimits ? { concurrencyLimits: workflowConcurrencyLimits } : {}),
+      }),
 
     enqueue: (jobs) =>
       queues.workflows.enqueue({ projectId, jobs: queueJobs("workflow.run.requested", jobs) }),

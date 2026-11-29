@@ -162,12 +162,24 @@ decided the same way, in the claim:
   same one. A wake too many costs one claim that says `waiting`; a lost wake costs a backoff.
 - **Joined at request.** With `join`, the request's transaction calls `oldestQueued`, which takes the
   same lock first: a request that finds nothing queues the run the next request joins, and no claim
-  starts that run in between. Such a request runs at the default isolation: the lock is the
-  arbiter, where a serializable predicate read would conflict with the requests of other keys. It
-  publishes `joinJobId`, as a joining sync trigger does.
-- **What recovery sees.** A held run is a queued run past 30 seconds, so the `runs` pass lists it
-  and enqueues under its id, a no-op while its job waits, and a job again if it was lost. After a
-  week held, it ends `cancelled` like any run lost that long.
+  starts that run in between. Such a request runs at READ COMMITTED, asked for explicitly: the lock
+  is the arbiter, and each read after it must see what the request before committed, where a
+  snapshot (a server defaulting to REPEATABLE READ) would hide it and a serializable predicate
+  read would conflict with the requests of other keys. It publishes `joinJobId`, as a joining
+  sync trigger does.
+- **Joins are recorded.** A request that joins records its run id, input and provenance in
+  `workflow_run_joins` in the same transaction. Its run id answers with the joined run from then
+  on, so a trigger the orchestrator replays from its retained events, or a retried request, starts
+  nothing, however long ago the joined run ended. A request of a workflow with `join` locks its
+  run id first (`lockRunId`), so two requests for one id with different keys are admitted one
+  after the other; a workflow without `join` skips it, its primary key dedupes, and a join
+  workflow and a non-join one sharing an explicit run id can both answer it. Syncs and pipelines
+  join without such a record: a replayed trigger whose joined run has ended queues a new one.
+- **What recovery sees.** A held run is not lost, so the `runs` pass doesn't list it: for each key
+  it looks only at the oldest queued run, once nothing of its key is running or waiting, and counts
+  from when the key had room (`roomSince`: the latest of its queue time and the last end in its
+  key). Held runs neither use up the pass's limit nor go stale behind a long review, and
+  `countLostRuns` doesn't count them.
 
 ### Runs of an older version
 

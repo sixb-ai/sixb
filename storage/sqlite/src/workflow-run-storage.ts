@@ -33,18 +33,20 @@ import type {
   ListDueWorkflowRunsInput,
   ListLatestWorkflowRunsInput,
   ListLatestWorkflowRunsResult,
-  ListLostRunsInput,
+  ListLostWorkflowRunsInput,
   ListWorkflowAgentNodeRunsInput,
   ListWorkflowAgentNodeRunsResult,
   ListWorkflowNodeRunsInput,
   ListWorkflowNodeRunsResult,
   ListWorkflowRunsInput,
   ListWorkflowRunsResult,
+  LostWorkflowRunRecord,
   ParkedWorkflowRun,
   ParkWorkflowRunInput,
   QueueWorkflowRunInput,
   ReclaimWorkflowAgentNodeRunInput,
   RecordWorkflowRunDefinitionInput,
+  RecordWorkflowRunJoinInput,
   RegisterWorkflowDefinitionsInput,
   ReleaseRunExecutionInput,
   ResumedWorkflowRun,
@@ -64,6 +66,8 @@ import type {
   WorkflowNodeRunRecord,
   WorkflowNodeRunStorage,
   WorkflowRunClaim,
+  WorkflowRunJoinRecord,
+  WorkflowRunJoinStorage,
   WorkflowRunRecord,
   WorkflowRunStorage,
   WorkflowRunWait,
@@ -76,7 +80,6 @@ import {
 import { queryLatestRunsByOwnerId } from "./latest-run-query"
 import {
   confirmSqliteRunExecution,
-  listLostSqliteRuns,
   releaseSqliteRun,
   requireSqliteRun,
   type SqliteRunExecutionColumns,
@@ -121,6 +124,7 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
   readonly nodes: SqliteWorkflowNodeRunStorage
   readonly agentNodes: SqliteWorkflowAgentNodeRunStorage
   readonly definitions: SqliteWorkflowDefinitionStorage
+  readonly joins: SqliteWorkflowRunJoinStorage
 
   private readonly connection: SqliteStoreConnection
   private readonly db: Database
@@ -134,6 +138,7 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
     this.nodes = new SqliteWorkflowNodeRunStorage(this.db)
     this.agentNodes = new SqliteWorkflowAgentNodeRunStorage(this.db, this.executions)
     this.definitions = new SqliteWorkflowDefinitionStorage(this.db)
+    this.joins = new SqliteWorkflowRunJoinStorage(this.db)
   }
 
   async queue(input: QueueWorkflowRunInput): Promise<WorkflowRunRecord> {
@@ -206,8 +211,77 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
     })()
   }
 
-  async listLost(input: ListLostRunsInput): Promise<readonly WorkflowRunRecord[]> {
-    return listLostSqliteRuns(this.db, WORKFLOW_RUNS, input)
+  /**
+   * What `listLostSqliteRuns` lists for running and unkeyed queued runs; of the keyed queued ones,
+   * the oldest of each key with room under its limit, from when its key had room.
+   */
+  async listLost(input: ListLostWorkflowRunsInput): Promise<readonly LostWorkflowRunRecord[]> {
+    const limits = JSON.stringify(Object.fromEntries(input.concurrencyLimits ?? []))
+    const rows = this.db
+      .query(
+        `
+        WITH heads AS (
+          SELECT head.*, (
+            SELECT max(head.queued_at, coalesce(max(ended.finished_at), head.queued_at))
+            FROM workflow_runs AS ended
+            WHERE ended.project_id = head.project_id
+              AND ended.workflow_id = head.workflow_id
+              AND ended.concurrency_key = head.concurrency_key
+              AND ended.finished_at IS NOT NULL
+          ) AS room_since
+          FROM workflow_runs AS head
+          WHERE head.project_id = ?
+            AND head.concurrency_key IS NOT NULL
+            AND head.status = 'queued'
+            AND NOT EXISTS (
+              SELECT 1 FROM workflow_runs AS older
+              WHERE older.project_id = head.project_id
+                AND older.workflow_id = head.workflow_id
+                AND older.concurrency_key = head.concurrency_key
+                AND older.status = 'queued'
+                AND (older.queued_at, older.id) < (head.queued_at, head.id)
+            )
+            AND (
+              SELECT count(*) FROM workflow_runs AS active
+              WHERE active.project_id = head.project_id
+                AND active.workflow_id = head.workflow_id
+                AND active.concurrency_key = head.concurrency_key
+                AND active.status IN ('running', 'waiting')
+            ) < coalesce(json_extract(?, '$."' || head.workflow_id || '"'), 1)
+        ),
+        lost AS (
+          SELECT *, NULL AS room_since FROM workflow_runs
+          WHERE project_id = ?
+            AND status IN ('queued', 'running')
+            AND (
+              (status = 'queued' AND concurrency_key IS NULL AND queued_at <= ?)
+              OR (status = 'running' AND execution_queue_lease_expires_at <= ?)
+              OR (status = 'running' AND execution_queue_lease_expires_at IS NULL AND started_at <= ?)
+            )
+          UNION ALL
+          SELECT * FROM heads WHERE room_since <= ?
+        )
+        SELECT * FROM lost
+        ORDER BY status = 'running' DESC,
+          COALESCE(execution_queue_lease_expires_at, room_since, started_at, queued_at)
+        LIMIT ?
+      `
+      )
+      .all(
+        input.projectId,
+        limits,
+        input.projectId,
+        input.queuedBefore.toISOString(),
+        input.lapsedBy.toISOString(),
+        input.orphanedBefore.toISOString(),
+        input.queuedBefore.toISOString(),
+        input.limit
+      ) as (WorkflowRunDatabaseRow & { room_since: string | null })[]
+
+    return rows.map((row) => ({
+      ...rowToWorkflowRunRecord(row),
+      ...(row.room_since === null ? {} : { roomSince: new Date(row.room_since) }),
+    }))
   }
 
   /** A transaction here holds the database's one write lock, which covers the key. */
@@ -225,6 +299,16 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
 
     return row ? rowToWorkflowRunRecord(row) : null
   }
+
+  async getRequested(params: { projectId: string; id: string }) {
+    return {
+      run: await this.getById(params),
+      join: await this.joins.get({ projectId: params.projectId, runId: params.id }),
+    }
+  }
+
+  /** A transaction here holds the database's one write lock. */
+  async lockRunId(_params: { projectId: string; id: string }): Promise<void> {}
 
   async countAhead(params: { projectId: string; id: string }): Promise<number> {
     const row = this.db
@@ -717,6 +801,81 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
 
     return rowToWorkflowRunRecord(record)
   }
+}
+
+export class SqliteWorkflowRunJoinStorage implements WorkflowRunJoinStorage {
+  constructor(private readonly db: Database) {}
+
+  async record(input: RecordWorkflowRunJoinInput): Promise<WorkflowRunJoinRecord> {
+    try {
+      this.db
+        .query(
+          `
+          INSERT INTO workflow_run_joins (
+            project_id, run_id, workflow_id, joined_run_id, input, requested_by, source,
+            correlation_id, joined_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `
+        )
+        .run(
+          input.projectId,
+          input.runId,
+          input.workflowId,
+          input.joinedRunId,
+          serializeRecord(input.input),
+          input.requestedBy === undefined ? null : JSON.stringify(input.requestedBy),
+          JSON.stringify(input.source),
+          input.correlationId,
+          (input.joinedAt ?? new Date()).toISOString()
+        )
+    } catch (error) {
+      if (!isUniqueConstraintError(error)) throw error
+
+      throw new WorkflowRunError(
+        `[SixbSqlite] Workflow run '${input.runId}' already joined another run in project '${input.projectId}'.`
+      )
+    }
+
+    const recorded = await this.get(input)
+    if (!recorded)
+      throw new WorkflowRunError(`[SixbSqlite] Join '${input.runId}' was not recorded.`)
+    return recorded
+  }
+
+  async get(params: {
+    readonly projectId: string
+    readonly runId: string
+  }): Promise<WorkflowRunJoinRecord | null> {
+    const row = this.db
+      .query("SELECT * FROM workflow_run_joins WHERE project_id = ? AND run_id = ?")
+      .get(params.projectId, params.runId) as WorkflowRunJoinDatabaseRow | null
+
+    return row
+      ? {
+          projectId: row.project_id,
+          runId: row.run_id,
+          workflowId: row.workflow_id,
+          joinedRunId: row.joined_run_id,
+          input: parseRecord(row.input),
+          ...(row.requested_by === null ? {} : { requestedBy: JSON.parse(row.requested_by) }),
+          source: JSON.parse(row.source),
+          correlationId: row.correlation_id,
+          joinedAt: new Date(row.joined_at),
+        }
+      : null
+  }
+}
+
+interface WorkflowRunJoinDatabaseRow {
+  project_id: string
+  run_id: string
+  workflow_id: string
+  joined_run_id: string
+  input: string
+  requested_by: string | null
+  source: string
+  correlation_id: string
+  joined_at: string
 }
 
 export class SqliteWorkflowDefinitionStorage implements WorkflowDefinitionStorage {

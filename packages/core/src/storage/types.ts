@@ -331,17 +331,20 @@ export type {
   FinishWorkflowNodeRunInput,
   FinishWorkflowRunInput,
   ListDueWorkflowRunsInput,
+  ListLostWorkflowRunsInput,
   ListWorkflowAgentNodeRunsInput,
   ListWorkflowAgentNodeRunsResult,
   ListWorkflowNodeRunsInput,
   ListWorkflowNodeRunsResult,
   ListWorkflowRunsInput,
   ListWorkflowRunsResult,
+  LostWorkflowRunRecord,
   ParkedWorkflowRun,
   ParkWorkflowRunInput,
   QueueWorkflowRunInput,
   ReclaimWorkflowAgentNodeRunInput,
   RecordWorkflowRunDefinitionInput,
+  RecordWorkflowRunJoinInput,
   RegisterWorkflowDefinitionsInput,
   ResumedWorkflowRun,
   ResumeWorkflowRunInput,
@@ -368,6 +371,8 @@ export type {
   WorkflowRunClaim,
   WorkflowRunExecution,
   WorkflowRunFailureCode,
+  WorkflowRunJoinRecord,
+  WorkflowRunJoinStorage,
   WorkflowRunRecord,
   WorkflowRunStatus,
   WorkflowRunStorage,
@@ -384,7 +389,12 @@ export {
 import type { Branches } from "../provider-branches"
 
 export interface StorageTransactionOptions {
-  readonly isolation?: "default" | "serializable"
+  /**
+   * `readCommitted` asks for it explicitly, for a transaction whose correctness rests on a lock it
+   * takes rather than on a snapshot: under `default`, the database's own level applies. Providers
+   * that run one write transaction at a time ignore it.
+   */
+  readonly isolation?: "default" | "readCommitted" | "serializable"
 }
 
 export interface Storage {

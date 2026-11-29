@@ -33,18 +33,20 @@ import type {
   ListDueWorkflowRunsInput,
   ListLatestWorkflowRunsInput,
   ListLatestWorkflowRunsResult,
-  ListLostRunsInput,
+  ListLostWorkflowRunsInput,
   ListWorkflowAgentNodeRunsInput,
   ListWorkflowAgentNodeRunsResult,
   ListWorkflowNodeRunsInput,
   ListWorkflowNodeRunsResult,
   ListWorkflowRunsInput,
   ListWorkflowRunsResult,
+  LostWorkflowRunRecord,
   ParkedWorkflowRun,
   ParkWorkflowRunInput,
   QueueWorkflowRunInput,
   ReclaimWorkflowAgentNodeRunInput,
   RecordWorkflowRunDefinitionInput,
+  RecordWorkflowRunJoinInput,
   RegisterWorkflowDefinitionsInput,
   ReleaseRunExecutionInput,
   ResumedWorkflowRun,
@@ -64,6 +66,8 @@ import type {
   WorkflowNodeRunRecord,
   WorkflowNodeRunStorage,
   WorkflowRunClaim,
+  WorkflowRunJoinRecord,
+  WorkflowRunJoinStorage,
   WorkflowRunRecord,
   WorkflowRunStorage,
   WorkflowRunWait,
@@ -78,7 +82,6 @@ import { queryLatestRunsByOwnerId } from "./latest-run-query"
 import type { SqlParameter } from "./pg-client"
 import {
   confirmPgRunExecution,
-  listLostPgRuns,
   lockPgRun,
   type PgRunExecutionColumns,
   type PgRunTable,
@@ -109,6 +112,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
   readonly nodes: PgWorkflowNodeRunStorage
   readonly agentNodes: PgWorkflowAgentNodeRunStorage
   readonly definitions: PgWorkflowDefinitionStorage
+  readonly joins: PgWorkflowRunJoinStorage
 
   constructor(
     private readonly sql: PgStoreClient,
@@ -117,6 +121,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
     this.nodes = new PgWorkflowNodeRunStorage(sql)
     this.agentNodes = new PgWorkflowAgentNodeRunStorage(sql, executions)
     this.definitions = new PgWorkflowDefinitionStorage(sql)
+    this.joins = new PgWorkflowRunJoinStorage(sql)
   }
 
   async queue(input: QueueWorkflowRunInput): Promise<WorkflowRunRecord> {
@@ -169,22 +174,87 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
     }
   }
 
+  /**
+   * At READ COMMITTED, asked for explicitly: the runs ahead are read after the key's lock, and must
+   * include what the claim before committed, which a snapshot taken at the row lock (a server
+   * defaulting to REPEATABLE READ) would hide.
+   */
   async startOrReclaim(input: ClaimWorkflowRunInput): Promise<WorkflowRunClaim> {
-    return runPgTransaction(this.sql, async (tx) => {
-      const existing = await lockPgRun(tx, WORKFLOW_RUNS, input.projectId, input.id)
+    return runPgTransaction(
+      this.sql,
+      async (tx) => {
+        const existing = await lockPgRun(tx, WORKFLOW_RUNS, input.projectId, input.id)
 
-      const limit = workflowRunConcurrencyLimit(existing, input)
-      const ahead = limit === undefined ? [] : await readRunsAhead(tx, existing, limit)
+        const limit = workflowRunConcurrencyLimit(existing, input)
+        const ahead = limit === undefined ? [] : await readRunsAhead(tx, existing, limit)
 
-      const plan = planWorkflowRunClaim(existing, input, ahead)
-      if (!plan.take) return plan.claim
+        const plan = planWorkflowRunClaim(existing, input, ahead)
+        if (!plan.take) return plan.claim
 
-      return takePgRun(tx, WORKFLOW_RUNS, input, plan, { definition_hash: plan.definitionHash })
-    })
+        return takePgRun(tx, WORKFLOW_RUNS, input, plan, { definition_hash: plan.definitionHash })
+      },
+      { isolation: "readCommitted" }
+    )
   }
 
-  async listLost(input: ListLostRunsInput): Promise<readonly WorkflowRunRecord[]> {
-    return listLostPgRuns(this.sql, WORKFLOW_RUNS, input)
+  /**
+   * What `listLostPgRuns` lists for running and unkeyed queued runs; of the keyed queued ones, the
+   * oldest of each key with room under its limit, from when its key had room. The heads come from
+   * the concurrency index in key order, so 13,000 runs held behind 1,000 keys cost one index pass
+   * and two probes per key, and a held run never takes a lost one's place in `limit`.
+   */
+  async listLost(input: ListLostWorkflowRunsInput): Promise<readonly LostWorkflowRunRecord[]> {
+    const limits = JSON.stringify(Object.fromEntries(input.concurrencyLimits ?? []))
+    const rows = await this.sql<(WorkflowRunDatabaseRow & { room_since: Date | null })[]>`
+      WITH lost AS (
+        SELECT run.*, NULL::timestamptz AS room_since FROM workflow_runs AS run
+        WHERE run.project_id = ${input.projectId}
+          AND run.status IN ('queued', 'running')
+          AND (
+            (run.status = 'queued' AND run.concurrency_key IS NULL
+              AND run.queued_at <= ${input.queuedBefore})
+            OR (run.status = 'running'
+              AND run.execution_queue_lease_expires_at <= ${input.lapsedBy})
+            OR (run.status = 'running' AND run.execution_queue_lease_expires_at IS NULL
+              AND run.started_at <= ${input.orphanedBefore})
+          )
+        UNION ALL
+        SELECT head.*, room.since AS room_since
+        FROM (
+          SELECT DISTINCT ON (queued.workflow_id, queued.concurrency_key) queued.*
+          FROM workflow_runs AS queued
+          WHERE queued.project_id = ${input.projectId}
+            AND queued.concurrency_key IS NOT NULL
+            AND queued.status = 'queued'
+          ORDER BY queued.workflow_id, queued.concurrency_key, queued.queued_at, queued.id
+        ) AS head
+        CROSS JOIN LATERAL (
+          SELECT GREATEST(head.queued_at, max(ended.finished_at)) AS since
+          FROM workflow_runs AS ended
+          WHERE ended.project_id = head.project_id
+            AND ended.workflow_id = head.workflow_id
+            AND ended.concurrency_key = head.concurrency_key
+            AND ended.finished_at IS NOT NULL
+        ) AS room
+        WHERE room.since <= ${input.queuedBefore}
+          AND (
+            SELECT count(*) FROM workflow_runs AS active
+            WHERE active.project_id = head.project_id
+              AND active.workflow_id = head.workflow_id
+              AND active.concurrency_key = head.concurrency_key
+              AND active.status IN ('running', 'waiting')
+          ) < COALESCE((${limits}::text::jsonb ->> head.workflow_id)::int, 1)
+      )
+      SELECT * FROM lost
+      ORDER BY status = 'running' DESC,
+        COALESCE(execution_queue_lease_expires_at, room_since, started_at, queued_at)
+      LIMIT ${input.limit}
+    `
+
+    return rows.map((row) => ({
+      ...rowToWorkflowRunRecord(row),
+      ...(row.room_since === null ? {} : { roomSince: new Date(row.room_since) }),
+    }))
   }
 
   async oldestQueued(input: WorkflowConcurrencyKeyInput): Promise<WorkflowRunRecord | null> {
@@ -196,12 +266,38 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
       WHERE project_id = ${input.projectId}
         AND workflow_id = ${input.workflowId}
         AND concurrency_key = ${input.concurrencyKey}
-        AND status = ${"queued"}
+        AND status = 'queued'
       ORDER BY queued_at, id
       LIMIT 1
     `
 
     return row ? rowToWorkflowRunRecord(row) : null
+  }
+
+  /** One round trip for both: every request asks it. */
+  async getRequested(params: { projectId: string; id: string }) {
+    const [row] = await this.sql<
+      { run: WorkflowRunDatabaseRow | null; joined: WorkflowRunJoinDatabaseRow | null }[]
+    >`
+      SELECT
+        (SELECT to_jsonb(run) FROM workflow_runs AS run
+          WHERE run.project_id = ${params.projectId} AND run.id = ${params.id}) AS run,
+        (SELECT to_jsonb(joined) FROM workflow_run_joins AS joined
+          WHERE joined.project_id = ${params.projectId} AND joined.run_id = ${params.id}) AS joined
+    `
+
+    return {
+      run: row?.run ? rowToWorkflowRunRecord(parseJson(row.run)) : null,
+      join: row?.joined ? rowToWorkflowRunJoinRecord(parseJson(row.joined)) : null,
+    }
+  }
+
+  async lockRunId(params: { projectId: string; id: string }): Promise<void> {
+    if (!isWithinPgTransaction(this.sql)) return
+
+    await lockAdvisoryKeys(this.sql, [
+      `workflow-run-id:${JSON.stringify([params.projectId, params.id])}`,
+    ])
   }
 
   async countAhead(params: { projectId: string; id: string }): Promise<number> {
@@ -671,6 +767,78 @@ interface WorkflowDefinitionDatabaseRow {
   shape: WorkflowShape | string
   registered_at: Date | string
   last_registered_at: Date | string
+}
+
+export class PgWorkflowRunJoinStorage implements WorkflowRunJoinStorage {
+  constructor(private readonly sql: PgStoreClient) {}
+
+  async record(input: RecordWorkflowRunJoinInput): Promise<WorkflowRunJoinRecord> {
+    try {
+      const [row] = await this.sql<WorkflowRunJoinDatabaseRow[]>`
+        INSERT INTO workflow_run_joins (
+          project_id, run_id, workflow_id, joined_run_id, input, requested_by, source,
+          correlation_id, joined_at
+        ) VALUES (
+          ${input.projectId},
+          ${input.runId},
+          ${input.workflowId},
+          ${input.joinedRunId},
+          ${serializeRecord(input.input)}::text::jsonb,
+          ${input.requestedBy === undefined ? null : JSON.stringify(input.requestedBy)}::text::jsonb,
+          ${JSON.stringify(input.source)}::text::jsonb,
+          ${input.correlationId},
+          ${input.joinedAt ?? new Date()}
+        )
+        RETURNING *
+      `
+
+      return rowToWorkflowRunJoinRecord(row)
+    } catch (error) {
+      if (!isUniqueViolation(error)) throw error
+
+      throw new WorkflowRunError(
+        `[SixbPg] Workflow run '${input.runId}' already joined another run in project '${input.projectId}'.`
+      )
+    }
+  }
+
+  async get(params: {
+    readonly projectId: string
+    readonly runId: string
+  }): Promise<WorkflowRunJoinRecord | null> {
+    const [row] = await this.sql<WorkflowRunJoinDatabaseRow[]>`
+      SELECT * FROM workflow_run_joins
+      WHERE project_id = ${params.projectId} AND run_id = ${params.runId}
+    `
+
+    return row ? rowToWorkflowRunJoinRecord(row) : null
+  }
+}
+
+interface WorkflowRunJoinDatabaseRow {
+  project_id: string
+  run_id: string
+  workflow_id: string
+  joined_run_id: string
+  input: WorkflowIOSnapshot | string
+  requested_by: WorkflowRunJoinRecord["requestedBy"] | string | null
+  source: WorkflowRunJoinRecord["source"] | string
+  correlation_id: string
+  joined_at: Date | string
+}
+
+function rowToWorkflowRunJoinRecord(row: WorkflowRunJoinDatabaseRow): WorkflowRunJoinRecord {
+  return {
+    projectId: row.project_id,
+    runId: row.run_id,
+    workflowId: row.workflow_id,
+    joinedRunId: row.joined_run_id,
+    input: parseRecord(row.input),
+    ...(row.requested_by === null ? {} : { requestedBy: parseJson(row.requested_by) }),
+    source: parseJson(row.source),
+    correlationId: row.correlation_id,
+    joinedAt: new Date(row.joined_at),
+  }
 }
 
 export class PgWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunStorage {

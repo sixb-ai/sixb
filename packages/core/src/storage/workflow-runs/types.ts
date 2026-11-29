@@ -1,9 +1,11 @@
 import type { AgentMessagePart } from "../../agents/message"
 import type { SixbErrorCode, SixbFailure } from "../../errors/types"
+import type { AuthorizablePrincipal } from "../../execution/types"
 import type { JsonValue } from "../../json"
 import type { WorkflowShape } from "../../workflows/shape"
 import type { WorkflowIOSnapshot } from "../../workflows/types"
 import type { AgentExecutionStatus, AgentRunFailureCode, AgentRunFinishReason } from "../agents"
+import type { DurableExecutionSource } from "../executions/types"
 import type {
   ClaimRunInput,
   ConfirmRunExecutionInput,
@@ -257,6 +259,24 @@ export interface ClaimWorkflowRunInput extends ClaimRunInput {
    * or queued before it; otherwise it is `waiting`, and keeps its job. Without it, nothing waits.
    */
   readonly concurrencyLimits?: ReadonlyMap<string, number>
+}
+
+export interface ListLostWorkflowRunsInput extends ListLostRunsInput {
+  /**
+   * Each workflow's concurrency limit, by id. A key's next run has room while fewer runs of its key
+   * are in progress. A workflow left out counts as limit 1: its key's next run is looked at once
+   * nothing of its key is in progress.
+   */
+  readonly concurrencyLimits?: ReadonlyMap<string, number>
+}
+
+/** A run the runs pass looks at, as `listLost` lists it. */
+export interface LostWorkflowRunRecord extends WorkflowRunRecord {
+  /**
+   * For a queued run with a key: since when its key has had room for it, the latest of when it was
+   * queued and when the last run of its key ended. It is lost, and stale, counting from then.
+   */
+  readonly roomSince?: Date
 }
 
 /** The runs of one workflow that share a concurrency key. */
@@ -526,10 +546,46 @@ export interface WorkflowDefinitionStorage {
   }): Promise<WorkflowDefinitionRecord | null>
 }
 
+/**
+ * A request that joined a queued run of its key (`.concurrency({ join: true })`). Its own run id
+ * answers with that run from then on, so a trigger replayed, or a request retried with the same
+ * run id, gets the run it joined back instead of starting another one. It records who asked and
+ * through what, as the request's own execution would have.
+ */
+export interface WorkflowRunJoinRecord {
+  readonly projectId: string
+  /** The run id the request asked for. No run has it. */
+  readonly runId: string
+  readonly workflowId: string
+  /** The run it joined. */
+  readonly joinedRunId: string
+  /** The request's input, as a run would have stored it: a repeat must ask for the same. */
+  readonly input: WorkflowIOSnapshot
+  readonly requestedBy?: AuthorizablePrincipal
+  readonly source: DurableExecutionSource
+  readonly correlationId: string
+  readonly joinedAt: Date
+}
+
+export type RecordWorkflowRunJoinInput = Omit<WorkflowRunJoinRecord, "joinedAt"> & {
+  readonly joinedAt?: Date
+}
+
+/** The joins requests made, by the run id each asked for. */
+export interface WorkflowRunJoinStorage {
+  /** Fails with `WorkflowRunError` when a join is already recorded under that run id. */
+  record(input: RecordWorkflowRunJoinInput): Promise<WorkflowRunJoinRecord>
+  get(params: {
+    readonly projectId: string
+    readonly runId: string
+  }): Promise<WorkflowRunJoinRecord | null>
+}
+
 export interface WorkflowRunStorage {
   readonly nodes: WorkflowNodeRunStorage
   readonly agentNodes: WorkflowAgentNodeRunStorage
   readonly definitions: WorkflowDefinitionStorage
+  readonly joins: WorkflowRunJoinStorage
 
   queue(input: QueueWorkflowRunInput): Promise<WorkflowRunRecord>
   /** Takes the run for one execution, or says why this delivery cannot. */
@@ -540,7 +596,13 @@ export interface WorkflowRunStorage {
   ): Promise<WorkflowRunRecord>
   /** Hands the run back. Does nothing once the token no longer holds a running run. */
   releaseExecution(input: ReleaseRunExecutionInput): Promise<void>
-  listLost(input: ListLostRunsInput): Promise<readonly WorkflowRunRecord[]>
+  /**
+   * `ListLostRuns`, with one rule of its own: a queued run with a concurrency key is lost only
+   * when it is the oldest queued run of its key, fewer runs of its key than its workflow's limit
+   * are running or waiting, and that has been so since before `queuedBefore` (`roomSince`). A run
+   * held behind others is not lost, however long it waits: the run that ends wakes it.
+   */
+  listLost(input: ListLostWorkflowRunsInput): Promise<readonly LostWorkflowRunRecord[]>
   /** Runs left waiting past their wake time: the ones whose resume job may have been lost. */
   listDue(input: ListDueWorkflowRunsInput): Promise<readonly WorkflowRunRecord[]>
   /** Parks the run on a running node, fenced by the execution's token. */
@@ -562,6 +624,20 @@ export interface WorkflowRunStorage {
    * cannot both queue a run, and a run cannot start between a request joining it and its commit.
    */
   oldestQueued(input: WorkflowConcurrencyKeyInput): Promise<WorkflowRunRecord | null>
+  /**
+   * What a run id names, in one read: its run, or the join a request recorded under it. At most
+   * one of them exists.
+   */
+  getRequested(params: { readonly projectId: string; readonly id: string }): Promise<{
+    readonly run: WorkflowRunRecord | null
+    readonly join: WorkflowRunJoinRecord | null
+  }>
+  /**
+   * In a transaction, holds a run id until it ends: requests for one run id are admitted one at a
+   * time, whatever their key, so a repeat finds the run or the join the first one recorded. A
+   * store that runs one write transaction at a time has nothing to do.
+   */
+  lockRunId(params: { readonly projectId: string; readonly id: string }): Promise<void>
   /**
    * How many runs a queued run waits behind: the runs of its key in progress, and those queued
    * before it. 0 for a run with no key, or one no longer queued.

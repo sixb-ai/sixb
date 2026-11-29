@@ -11,7 +11,13 @@ import type { Queues } from "../queues"
 import type { SixbDefinitions } from "../runtime/definitions"
 import { assertParamArtifactsUpdatable } from "../shared/params/artifact-refs"
 import { assertParamUsersActive } from "../shared/params/user-refs"
-import type { CreateExecutionInput, Storage, WorkflowRunRecord } from "../storage"
+import type {
+  CreateExecutionInput,
+  Storage,
+  WorkflowRunJoinRecord,
+  WorkflowRunRecord,
+  WorkflowRunStorage,
+} from "../storage"
 import { WORKFLOW_RUN_FAILURE_CODES, WorkflowRunError } from "../storage"
 import { joinJobId } from "../workers/job-ids"
 import { wakeNextWorkflowRun, workflowRunConcurrencyKey } from "./concurrency"
@@ -68,6 +74,8 @@ interface DispatchWorkflowRunInput {
   readonly updatableArtifacts?: (artifactIds: ReadonlySet<string>) => Promise<ReadonlySet<string>>
   /** Automatic callers own publication retries; validate provenance before any replay effect. */
   readonly validateExistingRun?: (run: WorkflowRunRecord) => Promise<void>
+  /** The same, for a join an earlier delivery of an automatic request recorded. */
+  readonly validateExistingJoin?: (join: WorkflowRunJoinRecord) => void
   readonly createExecution: (executionId: string, runId: string) => Promise<CreateExecutionInput>
 }
 
@@ -84,10 +92,13 @@ type PersistedWorkflowRun =
       readonly run: WorkflowRunRecord
     }
   | {
-      /** A run of the same key that has not started: the request joins it. */
+      /** A run of the same key that has not started, which the request joined. */
       readonly created: false
       readonly joined: true
       readonly run: WorkflowRunRecord
+      readonly join: WorkflowRunJoinRecord
+      /** The join was recorded by an earlier delivery of this same request. */
+      readonly replayed: boolean
     }
   | {
       readonly created: true
@@ -125,6 +136,7 @@ export class WorkflowRunDispatcher implements WorkflowRunDispatchPort {
       },
       metadata: input.metadata,
       validateExistingRun: (run) => assertAutomaticExecutionIdentity(this.dependencies, input, run),
+      validateExistingJoin: (join) => assertAutomaticJoinIdentity(input, join),
       createExecution: async (executionId, runId) =>
         createPrimitiveExecutionRecord({
           id: executionId,
@@ -146,7 +158,7 @@ export async function dispatchWorkflowRun(
 ): Promise<WorkflowRunRequestResult> {
   const request = prepareWorkflowRun(input)
   const persisted = await persistWorkflowRun(input, request)
-  if ("joined" in persisted) return joinWorkflowRun(input, persisted.run)
+  if ("joined" in persisted) return joinWorkflowRun(input, persisted)
 
   if (!persisted.created) {
     await input.validateExistingRun?.(persisted.run)
@@ -185,14 +197,8 @@ async function persistWorkflowRun(
     throw new WorkflowValidationError("[Sixb] Workflow run storage is not configured.")
   }
 
-  const existing = await workflowRuns.getById({
-    projectId: input.projectId,
-    id: request.runId,
-  })
-  if (existing) {
-    assertExistingWorkflowRun(existing, input.workflow.id, request.snapshot)
-    return { run: existing, created: false }
-  }
+  const existing = await answerRunId(input, workflowRuns, request)
+  if (existing) return existing
 
   // A replayed run keeps the input it was accepted with; only a new run checks its users.
   await assertParamUsersActive({
@@ -221,21 +227,23 @@ async function persistWorkflowRun(
   const joinKey = input.workflow.concurrency?.join ? request.concurrencyKey : undefined
 
   try {
-    return await runAdmissionTransaction(
+    return await workflowAdmissionTransaction(
       input.storage,
-      { joinsQueuedRun: joinKey !== undefined },
+      { joinsUnderKeyLock: joinKey !== undefined },
       async (tx): Promise<PersistedWorkflowRun> => {
-        const raced = await tx.workflowRuns?.getById({
-          projectId: input.projectId,
-          id: request.runId,
-        })
-        if (raced) {
-          assertExistingWorkflowRun(raced, input.workflow.id, request.snapshot)
-          return { run: raced, created: false }
-        }
         if (!tx.workflowRuns) {
           throw new WorkflowValidationError("[Sixb] Workflow run storage is not configured.")
         }
+
+        // The same run id, asked for twice at once by a workflow that joins, whatever the key each
+        // asks with: the second waits here, then finds what the first recorded, its run or its
+        // join. A workflow that never joins records no join, and its run's primary key dedupes.
+        if (joinKey !== undefined) {
+          await tx.workflowRuns.lockRunId({ projectId: input.projectId, id: request.runId })
+        }
+
+        const raced = await answerRunId(input, tx.workflowRuns, request)
+        if (raced) return raced
 
         if (joinKey !== undefined) {
           // Locks the key until this commit: a request that finds nothing queues the run the
@@ -245,7 +253,22 @@ async function persistWorkflowRun(
             workflowId: input.workflow.id,
             concurrencyKey: joinKey,
           })
-          if (waiting) return { run: waiting, created: false, joined: true }
+
+          if (waiting) {
+            const join = await tx.workflowRuns.joins.record({
+              projectId: input.projectId,
+              runId: request.runId,
+              workflowId: input.workflow.id,
+              joinedRunId: waiting.id,
+              input: request.snapshot,
+              ...(execution.requestedBy === undefined
+                ? {}
+                : { requestedBy: execution.requestedBy }),
+              source: execution.source,
+              correlationId: execution.correlationId,
+            })
+            return { run: waiting, created: false, joined: true, join, replayed: false }
+          }
         }
 
         await tx.executions.create(execution)
@@ -265,38 +288,95 @@ async function persistWorkflowRun(
     )
   } catch (error) {
     if (!(error instanceof WorkflowRunError)) throw error
-    const raced = await workflowRuns.getById({
-      projectId: input.projectId,
-      id: request.runId,
-    })
+
+    const raced = await answerRunId(input, workflowRuns, request)
     if (!raced) throw error
-    assertExistingWorkflowRun(raced, input.workflow.id, request.snapshot)
-    return { run: raced, created: false }
+    return raced
   }
 }
 
 /**
- * The transaction that admits a run, joining a queued one or queueing its own. A join is decided
- * under its key's lock (`oldestQueued`), at the default isolation: a serializable predicate read
- * would add nothing the lock doesn't, and conflict with the requests of every other key. A request
- * that doesn't join keeps the isolation it has always had.
+ * What the request's run id already names, in one read: its run, or the join an earlier delivery
+ * of the request recorded. Either answers the request, which then starts nothing.
  */
-function runAdmissionTransaction<T>(
+async function answerRunId(
+  input: DispatchWorkflowRunInput,
+  workflowRuns: WorkflowRunStorage,
+  request: PreparedWorkflowRun
+): Promise<PersistedWorkflowRun | null> {
+  const named = await workflowRuns.getRequested({
+    projectId: input.projectId,
+    id: request.runId,
+  })
+
+  if (named.run) {
+    assertExistingWorkflowRun(named.run, input.workflow.id, request.snapshot)
+    return { run: named.run, created: false }
+  }
+
+  return named.join ? answerJoin(input, workflowRuns, request, named.join) : null
+}
+
+/**
+ * A join recorded under this request's run id: a trigger replayed, or a request retried, after it
+ * joined. It answers with the run it joined, as a run of that id would answer with itself, so the
+ * repeat starts nothing, however long ago that run ended.
+ */
+async function answerJoin(
+  input: DispatchWorkflowRunInput,
+  workflowRuns: WorkflowRunStorage,
+  request: PreparedWorkflowRun,
+  join: WorkflowRunJoinRecord
+): Promise<Extract<PersistedWorkflowRun, { readonly joined: true }>> {
+  if (join.workflowId !== input.workflow.id || !isDeepStrictEqual(join.input, request.snapshot)) {
+    throw new WorkflowValidationError(
+      `[Sixb] Workflow run '${request.runId}' already exists with a different request payload.`
+    )
+  }
+  input.validateExistingJoin?.(join)
+
+  const run = await workflowRuns.getById({ projectId: input.projectId, id: join.joinedRunId })
+  if (!run) {
+    throw new WorkflowRunError(
+      `[Sixb] Workflow run '${request.runId}' joined run '${join.joinedRunId}', which is gone.`
+    )
+  }
+
+  return { run, created: false, joined: true, join, replayed: true }
+}
+
+/**
+ * The transaction that admits a run, joining a queued one or queueing its own. A join is decided
+ * under its key's lock (`oldestQueued`), at READ COMMITTED, asked for explicitly: each read after
+ * the lock must see what the request before it committed, which a snapshot taken earlier (a
+ * server defaulting to REPEATABLE READ) would hide. A serializable predicate read would add nothing
+ * the lock doesn't, and conflict with the requests of every other key. A request that doesn't join
+ * keeps the isolation it has always had.
+ */
+function workflowAdmissionTransaction<T>(
   storage: Storage,
-  options: { readonly joinsQueuedRun: boolean },
+  options: { readonly joinsUnderKeyLock: boolean },
   admit: (tx: Storage) => Promise<T>
 ): Promise<T> {
-  return storage.transaction(admit, options.joinsQueuedRun ? {} : { isolation: "serializable" })
+  return storage.transaction(admit, {
+    isolation: options.joinsUnderKeyLock ? "readCommitted" : "serializable",
+  })
 }
 
 /**
  * A request that joined a queued run gets that run back. Its own job may be gone, so the request
- * brings one under the join id: however many join, the run gets one more job, as syncs do.
+ * brings one under the join id: however many join, the run gets one more job, as syncs do. A
+ * repeat of a request that joined asks for that job again only as a trigger does, for a run still
+ * queued: a caller repeating itself is answered, as for any run it already has.
  */
 async function joinWorkflowRun(
   input: DispatchWorkflowRunInput,
-  run: WorkflowRunRecord
+  joined: Extract<PersistedWorkflowRun, { readonly joined: true }>
 ): Promise<WorkflowRunRequestResult> {
+  const { run } = joined
+  const republish = !joined.replayed || (input.validateExistingJoin && run.status === "queued")
+  if (!republish) return existingWorkflowRunResult(run)
+
   const jobId = joinJobId(run.id)
 
   const [job] = await input.queue.enqueue({
@@ -469,6 +549,24 @@ async function assertAutomaticExecutionIdentity(
   ) {
     throw new WorkflowValidationError(
       `[Sixb] Workflow run '${run.id}' already exists with different automatic provenance.`
+    )
+  }
+}
+
+/** A join an earlier delivery of this trigger recorded carries the trigger's own provenance. */
+function assertAutomaticJoinIdentity(
+  input: AutomaticWorkflowRunDispatchInput,
+  join: WorkflowRunJoinRecord
+): void {
+  if (
+    join.source.type !== input.source.type ||
+    !("eventId" in join.source) ||
+    join.source.eventId !== input.source.eventId ||
+    join.correlationId !== input.correlationId ||
+    join.requestedBy !== undefined
+  ) {
+    throw new WorkflowValidationError(
+      `[Sixb] Workflow run '${input.runId}' already exists with different automatic provenance.`
     )
   }
 }
