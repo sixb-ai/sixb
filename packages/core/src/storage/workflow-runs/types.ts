@@ -34,10 +34,24 @@ export type WorkflowRunStatus =
   | "cancelled"
 /** A node whose condition was false is recorded `skipped`, finished as it is recorded. */
 export type WorkflowNodeRunStatus = Exclude<WorkflowRunStatus, "queued"> | "skipped"
-export type WorkflowNodeRunType = "step" | "action" | "intervention" | "agent" | "sleep" | "end"
+export type WorkflowNodeRunType =
+  | "step"
+  | "action"
+  | "intervention"
+  | "agent"
+  | "sleep"
+  | "end"
+  | "workflow"
+  | "forEach"
 
 /** What a waiting run waits for. */
-export const WORKFLOW_WAIT_REASONS = ["intervention", "agent", "sleep", "retry"] as const
+export const WORKFLOW_WAIT_REASONS = [
+  "intervention",
+  "agent",
+  "sleep",
+  "retry",
+  "children",
+] as const
 
 export type WorkflowWaitReason = (typeof WORKFLOW_WAIT_REASONS)[number]
 
@@ -64,6 +78,7 @@ export const WORKFLOW_RUN_FAILURE_CODES = [
   "workflow.node_failed",
   "workflow.definition_changed",
   "workflow.step_timeout",
+  "workflow.child_failed",
   "ai.usage_limit_exceeded",
   "ai.usage_limit_unavailable",
 ] as const satisfies readonly [SixbErrorCode, ...SixbErrorCode[]]
@@ -201,6 +216,23 @@ export interface WorkflowRunRecord {
    * no limit then.
    */
   readonly concurrencyKey?: string
+  /** For a run a workflow node started: the run that waits on it. Its requester is the parent's. */
+  readonly parentRunId?: string
+  /** The node of `parentRunId` that started it, and that its end wakes. */
+  readonly parentNodeRunId?: string
+  /** Its item's place among a `.forEach()` node's children, from 0. */
+  readonly itemIndex?: number
+  /**
+   * For a `.forEach()` child: how many children of its parent node may be in progress at once,
+   * decided when the node started them.
+   */
+  readonly siblingLimit?: number
+  /**
+   * For a `.forEach()` child: when its node gave it one of its `siblingLimit` slots. Until then it
+   * cannot start, and holds no place in its key's line. Its node admits children in item order,
+   * the next ones each time one ends.
+   */
+  readonly admittedAt?: Date
 }
 
 /** How many of a node's earlier errors its record keeps: the most recent ones. */
@@ -459,6 +491,10 @@ export type FinishWorkflowNodeRunInput =
 
 export interface ListWorkflowRunsInput {
   readonly projectId: string
+  /** The children of this run, or with `null`, only runs no workflow node started. */
+  readonly parentRunId?: string | null
+  /** The children one node started, in item order. */
+  readonly parentNodeRunId?: string
   readonly workflowId?: string
   readonly workflowIds?: readonly string[]
   readonly statuses?: readonly WorkflowRunStatus[]
@@ -587,8 +623,88 @@ export interface WorkflowRunJoinStorage {
   }): Promise<WorkflowRunJoinRecord | null>
 }
 
+/** One run a workflow node starts, as `children.queue` takes it. */
+export interface QueueWorkflowChildRunInput {
+  readonly id: string
+  readonly executionId: string
+  readonly workflowId: string
+  readonly input: WorkflowIOSnapshot
+  readonly concurrencyKey?: string
+  readonly itemIndex?: number
+}
+
+export interface QueueWorkflowChildRunsInput {
+  readonly projectId: string
+  readonly parentRunId: string
+  readonly parentNodeRunId: string
+  /** The parent's execution: a parent no longer running under it queues nothing. */
+  readonly executionToken: string
+  readonly siblingLimit?: number
+  readonly queuedAt?: Date
+  readonly runs: readonly QueueWorkflowChildRunInput[]
+}
+
+/** A node's children by status, and in all. */
+export interface WorkflowChildRunCounts {
+  readonly total: number
+  readonly queued: number
+  readonly running: number
+  readonly waiting: number
+  readonly succeeded: number
+  readonly failed: number
+  readonly cancelled: number
+}
+
+export interface CancelQueuedWorkflowChildRunsInput {
+  readonly projectId: string
+  readonly parentRunId: string
+  readonly limit: number
+  readonly cancelledAt?: Date
+  readonly error?: SixbFailure<WorkflowRunFailureCode>
+}
+
+/**
+ * The runs workflow nodes start, linked to their parent by `parentRunId` and `parentNodeRunId`.
+ * The transaction that ends a child, finished or cancelled, decides under its node's lock, at any
+ * isolation: it admits the node's next queued children while its parent is active, as many as the
+ * child's end makes room for, and, when it was the node's last active child, makes the parent due.
+ * A parent never waits on children that have all ended, and a node never has more than its limit
+ * admitted.
+ */
+export interface WorkflowChildRunStorage {
+  /**
+   * Queues children for a running parent, in one transaction: a parent that no longer runs under
+   * `executionToken` (cancelled, or taken over) queues none. With `siblingLimit`, it admits as
+   * many as the node has room for, at `queuedAt`. Their executions must exist. Fails with
+   * `WorkflowRunError` when a run of one of these ids exists.
+   */
+  queue(input: QueueWorkflowChildRunsInput): Promise<readonly WorkflowRunRecord[]>
+  /** A node's children by status, from an index, without reading their payloads. */
+  count(params: {
+    readonly projectId: string
+    readonly parentNodeRunId: string
+  }): Promise<WorkflowChildRunCounts>
+  /**
+   * The children of a node admitted at `admittedAt` and still queued: the ones a batch queued, or
+   * a child's end, admitted. Their jobs are asked for after that commit, and only theirs.
+   */
+  admitted(params: {
+    readonly projectId: string
+    readonly parentNodeRunId: string
+    readonly admittedAt: Date
+  }): Promise<readonly WorkflowRunRecord[]>
+  /** Ends queued children of a run `cancelled`, at most `limit` at once, oldest first. */
+  cancelQueued(input: CancelQueuedWorkflowChildRunsInput): Promise<readonly WorkflowRunRecord[]>
+  /** Children still active whose parent has ended: what a cancel left to finish. */
+  listOrphaned(params: {
+    readonly projectId: string
+    readonly limit: number
+  }): Promise<readonly WorkflowRunRecord[]>
+}
+
 export interface WorkflowRunStorage {
   readonly nodes: WorkflowNodeRunStorage
+  readonly children: WorkflowChildRunStorage
   readonly agentNodes: WorkflowAgentNodeRunStorage
   readonly definitions: WorkflowDefinitionStorage
   readonly joins: WorkflowRunJoinStorage

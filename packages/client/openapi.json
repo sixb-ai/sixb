@@ -29020,6 +29020,7 @@
                                   "workflow.node_failed",
                                   "workflow.definition_changed",
                                   "workflow.step_timeout",
+                                  "workflow.child_failed",
                                   "ai.usage_limit_exceeded",
                                   "ai.usage_limit_unavailable"
                                 ]
@@ -29095,7 +29096,7 @@
                             "properties": {
                               "reason": {
                                 "type": "string",
-                                "enum": ["intervention", "agent", "sleep", "retry"]
+                                "enum": ["intervention", "agent", "sleep", "retry", "children"]
                               },
                               "nodeRunId": {
                                 "type": "string"
@@ -30009,6 +30010,7 @@
                                 "workflow.node_failed",
                                 "workflow.definition_changed",
                                 "workflow.step_timeout",
+                                "workflow.child_failed",
                                 "ai.usage_limit_exceeded",
                                 "ai.usage_limit_unavailable"
                               ]
@@ -30084,7 +30086,7 @@
                           "properties": {
                             "reason": {
                               "type": "string",
-                              "enum": ["intervention", "agent", "sleep", "retry"]
+                              "enum": ["intervention", "agent", "sleep", "retry", "children"]
                             },
                             "nodeRunId": {
                               "type": "string"
@@ -31572,6 +31574,7 @@
                                   "workflow.node_failed",
                                   "workflow.definition_changed",
                                   "workflow.step_timeout",
+                                  "workflow.child_failed",
                                   "ai.usage_limit_exceeded",
                                   "ai.usage_limit_unavailable"
                                 ]
@@ -31647,7 +31650,7 @@
                             "properties": {
                               "reason": {
                                 "type": "string",
-                                "enum": ["intervention", "agent", "sleep", "retry"]
+                                "enum": ["intervention", "agent", "sleep", "retry", "children"]
                               },
                               "nodeRunId": {
                                 "type": "string"
@@ -31796,6 +31799,7 @@
                                 "workflow.node_failed",
                                 "workflow.definition_changed",
                                 "workflow.step_timeout",
+                                "workflow.child_failed",
                                 "ai.usage_limit_exceeded",
                                 "ai.usage_limit_unavailable"
                               ]
@@ -31871,7 +31875,7 @@
                           "properties": {
                             "reason": {
                               "type": "string",
-                              "enum": ["intervention", "agent", "sleep", "retry"]
+                              "enum": ["intervention", "agent", "sleep", "retry", "children"]
                             },
                             "nodeRunId": {
                               "type": "string"
@@ -32062,6 +32066,7 @@
                                   "workflow.node_failed",
                                   "workflow.definition_changed",
                                   "workflow.step_timeout",
+                                  "workflow.child_failed",
                                   "ai.usage_limit_exceeded",
                                   "ai.usage_limit_unavailable"
                                 ]
@@ -32135,6 +32140,7 @@
                                     "workflow.node_failed",
                                     "workflow.definition_changed",
                                     "workflow.step_timeout",
+                                    "workflow.child_failed",
                                     "ai.usage_limit_exceeded",
                                     "ai.usage_limit_unavailable"
                                   ]
@@ -32903,7 +32909,8 @@
                                               "webhook.delivery_rejected",
                                               "workflow.node_failed",
                                               "workflow.definition_changed",
-                                              "workflow.step_timeout"
+                                              "workflow.step_timeout",
+                                              "workflow.child_failed"
                                             ]
                                           },
                                           "message": {
@@ -33774,6 +33781,7 @@
                                 "workflow.node_failed",
                                 "workflow.definition_changed",
                                 "workflow.step_timeout",
+                                "workflow.child_failed",
                                 "ai.usage_limit_exceeded",
                                 "ai.usage_limit_unavailable"
                               ]
@@ -33849,7 +33857,7 @@
                           "properties": {
                             "reason": {
                               "type": "string",
-                              "enum": ["intervention", "agent", "sleep", "retry"]
+                              "enum": ["intervention", "agent", "sleep", "retry", "children"]
                             },
                             "nodeRunId": {
                               "type": "string"
@@ -34040,6 +34048,7 @@
                                   "workflow.node_failed",
                                   "workflow.definition_changed",
                                   "workflow.step_timeout",
+                                  "workflow.child_failed",
                                   "ai.usage_limit_exceeded",
                                   "ai.usage_limit_unavailable"
                                 ]
@@ -34113,6 +34122,7 @@
                                     "workflow.node_failed",
                                     "workflow.definition_changed",
                                     "workflow.step_timeout",
+                                    "workflow.child_failed",
                                     "ai.usage_limit_exceeded",
                                     "ai.usage_limit_unavailable"
                                   ]
@@ -41385,7 +41395,8 @@
                         "webhook.delivery_rejected",
                         "workflow.node_failed",
                         "workflow.definition_changed",
-                        "workflow.step_timeout"
+                        "workflow.step_timeout",
+                        "workflow.child_failed"
                       ],
                       "description": "Stable machine-readable failure code for programmatic handling."
                     }
@@ -48000,7 +48011,8 @@
                                                     "webhook.delivery_rejected",
                                                     "workflow.node_failed",
                                                     "workflow.definition_changed",
-                                                    "workflow.step_timeout"
+                                                    "workflow.step_timeout",
+                                                    "workflow.child_failed"
                                                   ]
                                                 },
                                                 "message": {
@@ -50240,7 +50252,8 @@
                                                   "webhook.delivery_rejected",
                                                   "workflow.node_failed",
                                                   "workflow.definition_changed",
-                                                  "workflow.step_timeout"
+                                                  "workflow.step_timeout",
+                                                  "workflow.child_failed"
                                                 ]
                                               },
                                               "message": {
@@ -51690,7 +51703,8 @@
                                                     "webhook.delivery_rejected",
                                                     "workflow.node_failed",
                                                     "workflow.definition_changed",
-                                                    "workflow.step_timeout"
+                                                    "workflow.step_timeout",
+                                                    "workflow.child_failed"
                                                   ]
                                                 },
                                                 "message": {
@@ -53050,7 +53064,8 @@
                                                   "webhook.delivery_rejected",
                                                   "workflow.node_failed",
                                                   "workflow.definition_changed",
-                                                  "workflow.step_timeout"
+                                                  "workflow.step_timeout",
+                                                  "workflow.child_failed"
                                                 ]
                                               },
                                               "message": {
@@ -55413,7 +55428,8 @@
                                                   "webhook.delivery_rejected",
                                                   "workflow.node_failed",
                                                   "workflow.definition_changed",
-                                                  "workflow.step_timeout"
+                                                  "workflow.step_timeout",
+                                                  "workflow.child_failed"
                                                 ]
                                               },
                                               "message": {
@@ -62439,7 +62455,8 @@
                                           "webhook.delivery_rejected",
                                           "workflow.node_failed",
                                           "workflow.definition_changed",
-                                          "workflow.step_timeout"
+                                          "workflow.step_timeout",
+                                          "workflow.child_failed"
                                         ]
                                       },
                                       "message": {
@@ -63072,7 +63089,8 @@
                                         "webhook.delivery_rejected",
                                         "workflow.node_failed",
                                         "workflow.definition_changed",
-                                        "workflow.step_timeout"
+                                        "workflow.step_timeout",
+                                        "workflow.child_failed"
                                       ]
                                     },
                                     "message": {
@@ -64073,7 +64091,8 @@
                                           "webhook.delivery_rejected",
                                           "workflow.node_failed",
                                           "workflow.definition_changed",
-                                          "workflow.step_timeout"
+                                          "workflow.step_timeout",
+                                          "workflow.child_failed"
                                         ]
                                       },
                                       "message": {
@@ -65062,7 +65081,8 @@
                                                     "webhook.delivery_rejected",
                                                     "workflow.node_failed",
                                                     "workflow.definition_changed",
-                                                    "workflow.step_timeout"
+                                                    "workflow.step_timeout",
+                                                    "workflow.child_failed"
                                                   ]
                                                 },
                                                 "message": {

@@ -7,6 +7,8 @@ import type {
   ClaimWorkflowRunInput,
   ListLostWorkflowRunsInput,
   LostWorkflowRunRecord,
+  QueueWorkflowChildRunsInput,
+  WorkflowChildRunCounts,
   WorkflowRunClaim,
   WorkflowRunRecord,
 } from "./types"
@@ -27,8 +29,31 @@ export function workflowRunConcurrencyLimit(
   input: Pick<ClaimWorkflowRunInput, "concurrencyLimits">
 ): number | undefined {
   if (run.status !== "queued" || run.concurrencyKey === undefined) return undefined
+  if (!isInLine(run)) return undefined
 
   return input.concurrencyLimits?.get(run.workflowId)
+}
+
+/**
+ * Whether a queued run is in line for its key. A `.forEach()` child is only once its node admitted
+ * it: until then it cannot start, so it holds no place behind the key's runs, and none behind it.
+ */
+export function isInLine(run: Pick<WorkflowRunRecord, "siblingLimit" | "admittedAt">): boolean {
+  return run.siblingLimit === undefined || run.admittedAt !== undefined
+}
+
+/**
+ * Whether a claim leaves a queued child as it is: its parent has ended, so it never starts, or its
+ * node has not admitted it yet. Its delivery settles; its node asks for it again once it admits it.
+ */
+export function isChildHeldBack(
+  run: Pick<WorkflowRunRecord, "status" | "parentRunId" | "siblingLimit" | "admittedAt">,
+  parent: Pick<WorkflowRunRecord, "status"> | null | undefined
+): boolean {
+  if (run.status !== "queued" || run.parentRunId === undefined) return false
+  if (!isInLine(run)) return true
+
+  return parent?.status !== "running" && parent?.status !== "waiting"
 }
 
 /**
@@ -43,7 +68,8 @@ export function workflowRunConcurrencyLimit(
 export function planWorkflowRunClaim(
   run: WorkflowRunRecord,
   input: ClaimWorkflowRunInput,
-  ahead: readonly WorkflowRunRecord[] = []
+  ahead: readonly WorkflowRunRecord[] = [],
+  parent?: Pick<WorkflowRunRecord, "status"> | null
 ): WorkflowRunClaimPlan {
   const plan = planRunClaim(run, input)
   if (!plan.take) return plan
@@ -56,6 +82,8 @@ export function planWorkflowRunClaim(
   // A run taken back is checked against the shape first, and records it only once it passes.
   if (plan.outcome !== "started") return plan
 
+  if (isChildHeldBack(run, parent)) return { take: false, claim: { outcome: "settled", run } }
+
   const limit = workflowRunConcurrencyLimit(run, input)
   const [sibling] = ahead
   if (limit !== undefined && sibling && ahead.length >= limit) {
@@ -65,28 +93,70 @@ export function planWorkflowRunClaim(
   return definitionHash === undefined ? plan : { ...plan, definitionHash }
 }
 
+/** A node's children by status, from the records or from counts a store grouped by status. */
+export function countWorkflowChildren(
+  children: Iterable<Pick<WorkflowRunRecord, "status"> & { readonly count?: number }>
+): WorkflowChildRunCounts {
+  const counts = { total: 0, queued: 0, running: 0, waiting: 0, succeeded: 0, failed: 0 }
+  let cancelled = 0
+
+  for (const child of children) {
+    const count = child.count ?? 1
+    counts.total += count
+    if (child.status === "cancelled") cancelled += count
+    else counts[child.status] += count
+  }
+
+  return { ...counts, cancelled }
+}
+
+/**
+ * The parent a node queues children for: running, under the execution that queues them. Anything
+ * else, a parent cancelled or taken over meanwhile, queues none.
+ */
+export function assertQueuesChildren(
+  parent: WorkflowRunRecord | null | undefined,
+  input: Pick<QueueWorkflowChildRunsInput, "parentRunId" | "executionToken">
+): void {
+  if (parent?.status === "running" && parent.execution?.token === input.executionToken) return
+
+  throw new WorkflowRunError(
+    `[Sixb] Workflow run '${input.parentRunId}' no longer runs under this execution: it starts no child runs.`
+  )
+}
+
 /**
  * Whether `other` comes before a queued `run` of its key: it is in progress, or was requested
  * before it. Stores that query say the same in their own language.
  */
 export function isAheadInKey(
-  other: Pick<WorkflowRunRecord, "id" | "status" | "queuedAt">,
-  run: Pick<WorkflowRunRecord, "id" | "queuedAt">
+  other: Pick<
+    WorkflowRunRecord,
+    "id" | "status" | "queuedAt" | "itemIndex" | "siblingLimit" | "admittedAt"
+  >,
+  run: Pick<WorkflowRunRecord, "id" | "queuedAt" | "itemIndex">
 ): boolean {
   if (other.id === run.id) return false
   if (other.status === "running" || other.status === "waiting") return true
-  if (other.status !== "queued") return false
+  if (other.status !== "queued" || !isInLine(other)) return false
 
   return compareQueued(other, run) < 0
 }
 
-/** Oldest requested first; the id settles runs requested in the same millisecond. */
+/**
+ * Oldest requested first, then by item: the children a node queues in one batch share a time, and
+ * their ids do not sort by item (`…:10` before `…:2`). The id settles the rest. Stores that query
+ * order by `(queued_at, coalesce(item_index, 0), id)`.
+ */
 export function compareQueued(
-  left: Pick<WorkflowRunRecord, "id" | "queuedAt">,
-  right: Pick<WorkflowRunRecord, "id" | "queuedAt">
+  left: Pick<WorkflowRunRecord, "id" | "queuedAt" | "itemIndex">,
+  right: Pick<WorkflowRunRecord, "id" | "queuedAt" | "itemIndex">
 ): number {
   const byTime = (left.queuedAt?.getTime() ?? 0) - (right.queuedAt?.getTime() ?? 0)
   if (byTime !== 0) return byTime
+
+  const byItem = (left.itemIndex ?? 0) - (right.itemIndex ?? 0)
+  if (byItem !== 0) return byItem
 
   return left.id < right.id ? -1 : left.id > right.id ? 1 : 0
 }
@@ -105,14 +175,21 @@ export function selectLostWorkflowRuns(
   const byKey = new Map<string, WorkflowRunRecord[]>()
 
   for (const run of all) {
-    if (run.concurrencyKey === undefined) continue
+    if (run.concurrencyKey === undefined || (run.status === "queued" && !isInLine(run))) continue
 
     const key = JSON.stringify([run.workflowId, run.concurrencyKey])
     byKey.set(key, [...(byKey.get(key) ?? []), run])
   }
 
   const candidates = all.flatMap((run): LostWorkflowRunRecord[] => {
-    if (run.status !== "queued" || run.concurrencyKey === undefined) return [run]
+    if (run.status !== "queued") return [run]
+
+    // A child waits for its node to admit it; once admitted, it is lost from then without a job.
+    if (run.siblingLimit !== undefined && run.concurrencyKey === undefined) {
+      return run.admittedAt ? [{ ...run, roomSince: run.admittedAt }] : []
+    }
+    if (run.concurrencyKey === undefined) return [run]
+    if (!isInLine(run)) return []
 
     const key = byKey.get(JSON.stringify([run.workflowId, run.concurrencyKey])) ?? []
     const [head] = key.filter((other) => other.status === "queued").sort(compareQueued)
@@ -123,7 +200,11 @@ export function selectLostWorkflowRuns(
     if (head?.id !== run.id || inProgress >= limit) return []
 
     const ends = key.flatMap((other) => (other.finishedAt ? [other.finishedAt.getTime()] : []))
-    const roomSince = Math.max(run.queuedAt?.getTime() ?? 0, ...ends)
+    const roomSince = Math.max(
+      run.queuedAt?.getTime() ?? 0,
+      run.admittedAt?.getTime() ?? 0,
+      ...ends
+    )
     return [{ ...run, roomSince: new Date(roomSince) }]
   })
 

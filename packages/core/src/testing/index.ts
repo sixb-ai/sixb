@@ -275,6 +275,11 @@ export {
 export { runWorkflowNodeAttemptsContractSuite } from "./workflow-node-attempts-contract"
 export { runWorkflowNodeConditionsContractSuite } from "./workflow-node-conditions-contract"
 export {
+  runWorkflowRunChildrenContractSuite,
+  type WorkflowRunChildrenContractStorage,
+  type WorkflowRunChildrenContractSuiteOptions,
+} from "./workflow-run-children-contract"
+export {
   runWorkflowRunConcurrencyContractSuite,
   type WorkflowRunConcurrencyContractStorage,
   type WorkflowRunConcurrencyContractSuiteOptions,

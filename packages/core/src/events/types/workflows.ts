@@ -1,5 +1,5 @@
 import type { SixbFailure } from "../../errors/types"
-import type { WorkflowRunFailureCode } from "../../storage/workflow-runs/types"
+import type { WorkflowNodeRunType, WorkflowRunFailureCode } from "../../storage/workflow-runs/types"
 import type { WorkflowRunSource } from "../../workflows/types"
 import type { EventEnvelope } from "../envelope"
 
@@ -15,6 +15,8 @@ export interface WorkflowRunQueuedEvent extends EventEnvelope {
     source?: WorkflowRunSource
     /** The key the run shares its workflow's concurrency limit under; empty for workflow-wide. */
     concurrencyKey?: string
+    /** For a run a workflow node started: the run that waits on it. */
+    parentRunId?: string
   }
 }
 
@@ -39,7 +41,7 @@ export interface WorkflowRunNodeStartedEvent extends EventEnvelope {
     nodeRunId: string
     nodeIndex: number
     totalNodes: number
-    nodeType: "step" | "action" | "intervention" | "agent" | "sleep" | "end"
+    nodeType: WorkflowNodeRunType
     nodeId: string
     nodeKey: string
     startedAt: string
@@ -67,12 +69,12 @@ export interface WorkflowRunNodeWaitingEvent extends EventEnvelope {
     nodeRunId: string
     nodeIndex: number
     totalNodes: number
-    nodeType: "step" | "intervention" | "agent" | "sleep"
+    nodeType: "step" | "intervention" | "agent" | "sleep" | "workflow" | "forEach"
     nodeId: string
     nodeKey: string
     waitingAt: string
-    /** What the run waits for: a step waits to `retry`. */
-    reason: "intervention" | "agent" | "sleep" | "retry"
+    /** What the run waits for: a step waits to `retry`, a workflow node for its `children`. */
+    reason: "intervention" | "agent" | "sleep" | "retry" | "children"
     /** When the run is due, for a wait that ends at a known time. */
     wakeAt?: string
   }
@@ -89,7 +91,7 @@ export interface WorkflowRunNodeSkippedEvent extends EventEnvelope {
     nodeRunId: string
     nodeIndex: number
     totalNodes: number
-    nodeType: "step" | "action" | "intervention" | "agent" | "sleep" | "end"
+    nodeType: WorkflowNodeRunType
     nodeId: string
     nodeKey: string
     skippedAt: string
@@ -106,7 +108,7 @@ export interface WorkflowRunNodeFinishedEvent extends EventEnvelope {
     nodeRunId: string
     nodeIndex: number
     totalNodes: number
-    nodeType: "step" | "action" | "intervention" | "agent" | "sleep" | "end"
+    nodeType: WorkflowNodeRunType
     nodeId: string
     nodeKey: string
     status: "succeeded" | "failed" | "cancelled"
