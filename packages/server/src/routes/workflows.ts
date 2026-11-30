@@ -7,14 +7,21 @@ import {
   type WorkflowNodeRunView,
 } from "@sixb/core"
 import { publishAgentRunCancel } from "@sixb/core/internal/agents"
-import { createSixbError, toSixbFailure } from "@sixb/core/internal/errors"
+import { reportRunFailure } from "@sixb/core/internal/error-reporting"
+import { captureSixbFailure, createSixbError, toSixbFailure } from "@sixb/core/internal/errors"
 import { assertValidFileRefs } from "@sixb/core/internal/ontology"
 import type { WorkflowRunView } from "@sixb/core/internal/request-execution"
 import {
   cancelWorkflowRunWithWaits,
   enqueueWorkflowResume,
+  failWaitingWorkflowRun,
+  hashWorkflowShape,
+  ranOnNewerRelease,
   snapshotWorkflowInterventionResponse,
+  startedNodesChange,
   type WorkflowInterventionNodeDefinition,
+  workflowDefinitionChanged,
+  workflowShape,
 } from "@sixb/core/internal/workflows"
 import type {
   WorkflowInterventionRecord,
@@ -34,7 +41,7 @@ import {
 } from "../files/content"
 import { SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT } from "../openapi/security"
 import { OPENAPI_TAGS } from "../openapi/tags"
-import { ErrorResponseSchema } from "../schemas/common"
+import { codedErrorResponseSchema, ErrorResponseSchema } from "../schemas/common"
 import { FileContentQuerySchema } from "../schemas/files"
 import {
   CancelWorkflowInterventionBodySchema,
@@ -402,23 +409,149 @@ function serializeWorkflow(
   })
 }
 
-function requireRegisteredInterventionNode(
+/**
+ * The review's node as the workflow declares it now, once every node its run started still matches
+ * it: the check the run's resume makes. A review whose run a deploy moved can never be answered, so
+ * it doesn't wait for one: the run ends `failed` with `workflow.definition_changed`, as its resume
+ * would end it, and the answer is refused. A run a newer release still rolling out ran last is that
+ * release's to judge, as a worker leaves it: the answer is refused for now, and nothing changes.
+ */
+async function requireUnchangedInterventionNode(
+  host: SixbHostView,
   workflow: WorkflowDefinition,
   intervention: WorkflowInterventionRecord
-): WorkflowInterventionNodeDefinition {
+): Promise<WorkflowInterventionNodeDefinition> {
+  const runs = host.storage.workflowRuns
+  if (!runs) throw new Error("[SixbServer] Workflow run storage is not configured.")
+
+  const [run, started] = await Promise.all([
+    runs.getById({ projectId: host.id, id: intervention.workflowRunId }),
+    runs.nodes.list({
+      projectId: host.id,
+      workflowRunId: intervention.workflowRunId,
+      order: "asc",
+    }),
+  ])
+  const change = run ? startedNodesChange({ workflow, nodeRuns: started.nodes }) : null
+
+  if (run && change) {
+    const definitionHash = hashWorkflowShape(workflowShape(workflow))
+    if (await ranOnNewerRelease({ workflowRuns: runs, projectId: host.id, run, definitionHash })) {
+      throw new NewerReleaseRunError(run)
+    }
+
+    await failRunOnDefinitionChange(host, workflow, run, intervention, change)
+
+    throw createSixbError(
+      "workflow.definition_changed",
+      `[SixbServer] Workflow '${workflow.id}' changed since this review opened: ${change.reason} Workflow run '${run.id}' ended failed; request the workflow again to start over on the new version.`,
+      { details: { workflowId: workflow.id, workflowRunId: run.id, nodeId: change.nodeRun.nodeId } }
+    )
+  }
+
   const node = workflow.nodes[intervention.nodeIndex]
-  if (
-    node?.type !== "intervention" ||
-    node.id !== intervention.nodeId ||
-    node.key !== intervention.nodeKey ||
-    node.intervention.id !== intervention.interventionId
-  ) {
+  if (node?.type !== "intervention" || node.intervention.id !== intervention.interventionId) {
     throw new Error(
       `[SixbServer] Workflow intervention '${intervention.id}' does not match a registered intervention node.`
     )
   }
 
   return node
+}
+
+/** An answer for a run a newer release ran last, refused until that release has rolled out. */
+class NewerReleaseRunError extends Error {
+  readonly name = "NewerReleaseRunError"
+
+  constructor(run: WorkflowRunRecord) {
+    super(
+      `[SixbServer] Workflow run '${run.id}' last ran on a newer version of workflow '${run.workflowId}' than this server's, which is still rolling out. Answer the review again once the deploy is done.`
+    )
+  }
+}
+
+/**
+ * Ends the run as a resume that met the change would: its review cancelled, its node and the run
+ * `failed`, through the run's own fence, then reported and announced. A run something else moved
+ * on meanwhile is left as it is.
+ */
+async function failRunOnDefinitionChange(
+  host: SixbHostView,
+  workflow: WorkflowDefinition,
+  run: WorkflowRunRecord,
+  intervention: WorkflowInterventionRecord,
+  change: { readonly nodeRun: WorkflowNodeRunRecord; readonly reason: string }
+): Promise<void> {
+  const error = workflowDefinitionChanged({
+    workflowId: workflow.id,
+    workflowRunId: run.id,
+    ...change,
+  })
+
+  const failed = await failWaitingWorkflowRun(host.storage, {
+    projectId: host.id,
+    runId: run.id,
+    nodeRunId: intervention.nodeRunId,
+    error,
+    failure: (waiting) =>
+      captureSixbFailure(error, {
+        allowedCodes: WORKFLOW_RUN_FAILURE_CODES,
+        defaultCode: "internal.unexpected",
+        details: { workflowId: waiting.workflowId, runId: waiting.id },
+      }),
+  })
+  if (!failed) {
+    throw new Error(
+      `[SixbServer] Workflow run '${run.id}' no longer waits for this review; it has moved on.`
+    )
+  }
+
+  reportRunFailure(host, error, {
+    projectId: host.id,
+    attempt: failed.run.attempt,
+    runKind: "workflow",
+    run: { runId: failed.run.id, workflowId: failed.run.workflowId },
+    failure: failed.failure,
+  })
+
+  const node = failed.node
+  await host.events.emit(
+    {
+      events: [
+        ...(node?.finishedAt
+          ? [
+              {
+                type: "workflow.run.node.finished" as const,
+                payload: {
+                  workflowId: node.workflowId,
+                  runId: node.workflowRunId,
+                  nodeRunId: node.id,
+                  nodeIndex: node.nodeIndex,
+                  totalNodes: workflow.nodes.length,
+                  nodeType: node.nodeType,
+                  nodeId: node.nodeId,
+                  nodeKey: node.nodeKey,
+                  status: "failed" as const,
+                  finishedAt: node.finishedAt.toISOString(),
+                  ...(node.error ? { error: node.error } : {}),
+                },
+              },
+            ]
+          : []),
+        {
+          type: "workflow.run.finished",
+          payload: {
+            workflowId: failed.run.workflowId,
+            runId: failed.run.id,
+            status: "failed",
+            finishedAt: (failed.run.finishedAt ?? new Date()).toISOString(),
+            error: failed.failure,
+          },
+        },
+      ],
+    },
+    { source: "SixbServer" }
+  )
 }
 
 function assertPendingIntervention(intervention: WorkflowInterventionRecord): void {
@@ -454,7 +587,7 @@ async function emitWorkflowInterventionSubmitted(
 
 async function emitWorkflowInterventionCancelled(input: {
   readonly host: SixbHostView
-  readonly workflow: WorkflowDefinition
+  readonly workflow: WorkflowDefinition | null
   readonly intervention: WorkflowInterventionRecord
   readonly node: WorkflowNodeRunRecord
   readonly run: WorkflowRunRecord
@@ -470,6 +603,7 @@ async function emitWorkflowInterventionCancelled(input: {
     throw new Error(`[SixbServer] Cancelled workflow run '${run.id}' has no finishedAt.`)
   }
 
+  const totalNodes = await countWorkflowNodes(host, workflow, run, [node])
   await host.events.append({
     events: [
       {
@@ -490,7 +624,7 @@ async function emitWorkflowInterventionCancelled(input: {
           runId: node.workflowRunId,
           nodeRunId: node.id,
           nodeIndex: node.nodeIndex,
-          totalNodes: workflow.nodes.length,
+          totalNodes,
           nodeType: node.nodeType,
           nodeId: node.nodeId,
           nodeKey: node.nodeKey,
@@ -758,7 +892,7 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
             return { error: "Workflow not found" }
           }
 
-          const node = requireRegisteredInterventionNode(workflow, intervention)
+          const node = await requireUnchangedInterventionNode(host, workflow, intervention)
           const parsedBody = SubmitWorkflowInterventionBodySchema.parse(body)
           const response = snapshotWorkflowInterventionResponse({
             workflowId: workflow.id,
@@ -821,6 +955,12 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
             jobId: job?.id ?? "",
           })
         } catch (error) {
+          if (error instanceof NewerReleaseRunError) {
+            set.status = 503
+            set.headers["retry-after"] = "60"
+            return { error: error.message }
+          }
+
           return handleRouteError(error, set)
         }
       },
@@ -831,7 +971,9 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
           202: SubmitWorkflowInterventionResponseSchema,
           400: ErrorResponseSchema,
           404: ErrorResponseSchema,
+          409: codedErrorResponseSchema(["workflow.definition_changed"]),
           501: ErrorResponseSchema,
+          503: ErrorResponseSchema,
         },
         detail: {
           summary: "Submit a workflow intervention response",
@@ -864,12 +1006,8 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
           }
           assertPendingIntervention(intervention)
 
+          // A deploy may have moved the review's node, or removed the workflow: it still cancels.
           const workflow = sixb.workflows.getById(intervention.workflowId)
-          if (!workflow) {
-            set.status = 404
-            return { error: "Workflow not found" }
-          }
-          requireRegisteredInterventionNode(workflow, intervention)
 
           const run = await sixb.workflows.runs.getById(intervention.workflowRunId)
           if (!run) {

@@ -7,6 +7,19 @@ export {
   interventionField,
 } from "./builders"
 export { type CancelWorkflowRunWithWaitsInput, cancelWorkflowRunWithWaits } from "./cancel"
+export {
+  describeNode,
+  isWorkflowDefinitionChange,
+  ROLLING_DEPLOY_WINDOW_MS,
+  ranOnNewerRelease,
+  startedNodesChange,
+  workflowDefinitionChanged,
+} from "./definition-change"
+export {
+  type FailedWaitingWorkflowRun,
+  type FailWaitingWorkflowRunInput,
+  failWaitingWorkflowRun,
+} from "./end-waiting-run"
 export { WorkflowDefinitionError, WorkflowValidationError } from "./errors"
 export type { WorkflowNodeFailureIdentity } from "./failure"
 export { createWorkflowNodeFailure, unwrapWorkflowNodeFailure } from "./failure"

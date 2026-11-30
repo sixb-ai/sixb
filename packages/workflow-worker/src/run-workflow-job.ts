@@ -5,14 +5,17 @@ import {
   WorkflowValidationError,
 } from "@sixb/core"
 import { captureSixbFailure, isSixbError, withFailureMessage } from "@sixb/core/internal/errors"
-import { waitsOnNode } from "@sixb/core/internal/storage"
-import { createWorkflowNodeFailure, unwrapWorkflowNodeFailure } from "@sixb/core/internal/workflows"
+import {
+  createWorkflowNodeFailure,
+  failWaitingWorkflowRun,
+  unwrapWorkflowNodeFailure,
+} from "@sixb/core/internal/workflows"
 import type {
   WorkflowNodeRunRecord,
   WorkflowRunFailureCode,
   WorkflowRunRecord,
 } from "@sixb/core/storage"
-import { AGENT_RUN_FAILURE_CODES, WORKFLOW_RUN_FAILURE_CODES } from "@sixb/core/storage"
+import { WORKFLOW_RUN_FAILURE_CODES } from "@sixb/core/storage"
 import { isPutBack } from "./execution/definition-check"
 import { workflowNodeExecutors } from "./execution/node-executors"
 import { WorkflowRunSession } from "./execution/workflow-run-session"
@@ -201,57 +204,15 @@ async function endRunThatCannotResume(
   input: FailRunThatCannotResumeInput,
   error: unknown
 ): Promise<void> {
-  const { projectId, storage, workflow, runId } = input
-  const execution = {
-    token: `runx_${crypto.randomUUID()}`,
-    queueLeaseExpiresAt: new Date(Date.now() + 60_000),
-  }
+  const { workflow } = input
 
-  // Locks in the order every writer takes them: the review or the agent step's row, the node, then
-  // the run. A run that moved on rolls all of it back.
-  const failed = await storage
-    .transaction(async (tx) => {
-      const runs = tx.workflowRuns
-      if (!runs)
-        throw new Error("[SixbWorkflowWorker] Workflow storage disappeared during a resume.")
-
-      const waiting = await runs.getById({ projectId, id: runId })
-      if (!waiting || !waitsOnNode(waiting, input.nodeRunId)) return null
-
-      const nodeRun = await runs.nodes.getById({ projectId, id: input.nodeRunId })
-      const failure = resumeFailure(waiting, nodeRun, error)
-      if (nodeRun) await endWaitOf(tx, nodeRun, error)
-
-      // Nothing holds a waiting run, so its node ends without a token.
-      const node =
-        nodeRun?.status === "waiting" || nodeRun?.status === "running"
-          ? await runs.nodes.finish({ projectId, id: nodeRun.id, status: "failed", error: failure })
-          : null
-
-      // Taken as a resume takes it, under the run's lock: it ends only if it still waits on the
-      // node this resume was for. A run another delivery moved on is that delivery's.
-      const taken = await runs.resume({
-        projectId,
-        id: runId,
-        nodeRunId: input.nodeRunId,
-        execution,
-      })
-      if (taken.outcome !== "resumed") throw new MovedOn()
-
-      const run = await runs.finish({
-        projectId,
-        id: runId,
-        executionToken: execution.token,
-        status: "failed",
-        error: failure,
-      })
-
-      return { node, run, failure }
-    })
-    .catch((reason: unknown) => {
-      if (reason instanceof MovedOn) return null
-      throw reason
-    })
+  const failed = await failWaitingWorkflowRun(input.storage, {
+    projectId: input.projectId,
+    runId: input.runId,
+    nodeRunId: input.nodeRunId,
+    error,
+    failure: (run, nodeRun) => resumeFailure(run, nodeRun, error),
+  })
   if (!failed) return
 
   input.onRunFailed?.(unwrapWorkflowNodeFailure(error), failed.run, failed.failure)
@@ -266,44 +227,6 @@ async function endRunThatCannotResume(
     await observer.onRunFinished(failed.run)
   } catch (observerError) {
     console.error("[SixbWorkflowWorker] Workflow lifecycle observer failed:", observerError)
-  }
-}
-
-/** Rolls back an end that found the run moved on under its lock. */
-class MovedOn extends Error {
-  readonly name = "MovedOn"
-}
-
-/** What the run waited on ends with it: a review still pending, an agent step still going. */
-async function endWaitOf(tx: Storage, nodeRun: WorkflowNodeRunRecord, error: unknown) {
-  const { projectId } = nodeRun
-
-  if (nodeRun.nodeType === "intervention" && tx.workflowInterventions) {
-    const { interventions } = await tx.workflowInterventions.list({
-      projectId,
-      nodeRunId: nodeRun.id,
-      statuses: ["pending"],
-      limit: 1,
-    })
-    const pending = interventions[0]
-    if (pending) await tx.workflowInterventions.cancel({ projectId, id: pending.id })
-  }
-
-  if (nodeRun.nodeType === "agent" && tx.workflowRuns) {
-    const agentNode = await tx.workflowRuns.agentNodes.getByNodeRunId({
-      projectId,
-      nodeRunId: nodeRun.id,
-    })
-    if (agentNode?.status !== "queued" && agentNode?.status !== "running") return
-
-    await tx.workflowRuns.agentNodes.cancel({
-      projectId,
-      nodeRunId: nodeRun.id,
-      error: captureSixbFailure(error, {
-        allowedCodes: AGENT_RUN_FAILURE_CODES,
-        defaultCode: "internal.unexpected",
-      }),
-    })
   }
 }
 

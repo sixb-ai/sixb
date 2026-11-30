@@ -237,7 +237,9 @@ action's code, or to an AI task's instructions, never stops a run.
 
 A run that can't resume ends `failed` with the code `workflow.definition_changed`, and its message
 names the node, such as `Node 2, intervention 'review-reminder', is now step 'check-amount'.`
-Request it again, under a new run id, to start over on the new version.
+Request it again, under a new run id, to start over on the new version. A run waiting for a review
+ends this way when someone answers it: the answer is refused with a `409` that gives the same
+reason ([Human-in-the-Loop](interventions.md#submit-a-response)).
 
 During a deploy, a worker leaves some runs to another one instead of ending them:
 

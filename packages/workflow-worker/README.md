@@ -38,6 +38,11 @@ definitions as `{ kind, id }`, no code. It is the one serializer: Review reads t
   completes instead: the runs pass asks for it again every 30 s with a fresh job, so the tries its
   resume gets are left whole for the worker that can run it, and ends it `cancelled` once it has
   been due for a week.
+- **An answer to a review** runs the same node check in the submit route
+  (`startedNodesChange` and `ranOnNewerRelease`, `@sixb/core/internal/workflows`) before it is
+  taken: a review on a moved node can never be answered, so the route ends the run with
+  `failWaitingWorkflowRun`, the fenced end `failRunThatCannotResume` uses, and answers 409. A run a
+  newer release ran last is refused with a 503 and left waiting.
 - `nodes.start` records the run's `currentNodeIndex` in the same statement, so the waiting runs a
   change will fail are one query for a review, with no node run read. A run with no hash was started
   by an older version and not resumed since: only its node runs say what shape it ran on.

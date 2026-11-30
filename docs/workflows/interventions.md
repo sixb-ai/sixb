@@ -118,3 +118,12 @@ export function ReviewReminder({
 Use the record's ID as the form's React `key` when switching between reviews. After submission,
 refresh your pending-review query. To stop a run from your app, use
 `cancelWorkflowInterventionMutation()` with the same `interventionId`.
+
+A submission can be refused after a deploy changed the workflow:
+
+| Response | Why | The run |
+|---|---|---|
+| `409`, code `workflow.definition_changed` | A node the run already started moved, as [a resume would find](overview.md#change-a-workflow-while-runs-wait) | Ends `failed`, naming the node |
+| `503`, with `Retry-After` | A newer release, still rolling out, ran the run last | Keeps waiting: submit again once the deploy is done |
+
+Cancelling a review works whatever the deploy changed.

@@ -15,6 +15,7 @@ import {
   approveInvoice,
   createProjectHost,
   lastPart,
+  type ProjectVersion,
   reconcileBatch,
   stepCalls,
 } from "./fixtures/workflow-waits/project"
@@ -27,6 +28,8 @@ import { createTestBrowserPolicy } from "./helpers"
 // To see what each guard proves, remove it and run this file:
 // - the due-run lane in `republishLostRuns` (lost-runs.ts): "a lost resume job" stays waiting.
 // - `failRunThatCannotResume` in `runWorkflowResumeJob`: "a deploy" leaves the run waiting.
+// - the definition check of the submit route (`requireUnchangedInterventionNode`): "answered after a
+//   deploy inserted a step" is refused with a 400, and its run waits forever.
 // - the CAS in `planWorkflowRunResume` (storage wait.ts): "two workers" record the approval twice.
 // - the `orderColumn: "node_index"` of `PgWorkflowNodeRunStorage.list`: "nodes that started in the
 //   same millisecond" fails the run with `node history has nodeIndex '10' at index 2`.
@@ -75,7 +78,7 @@ async function createSchema(): Promise<string> {
 async function startProcess(options: {
   readonly schemaName: string
   readonly queues: InMemoryQueues
-  readonly version?: "v1" | "v2"
+  readonly version?: ProjectVersion
   readonly worker?: boolean
   readonly api?: boolean
 }) {
@@ -220,6 +223,45 @@ describe("a waiting workflow run", () => {
       message:
         "The workflow changed in a way this run can't resume on. Node 2, intervention 'approve-payment', has a response that no longer fits its schema.",
       details: { nodeId: "approve-payment", nodeIndex: 1, nodeRunId: `${runId}:node:1` },
+    })
+    expect(run?.wait).toBeUndefined()
+    expect(await nodeStatuses(after.storage, runId)).toEqual([
+      "match-invoice:succeeded",
+      "approve-payment:failed",
+    ])
+    expect(await runRunsPass(after.host)).toMatchObject({ republished: 0 })
+  })
+
+  test("answered after a deploy inserted a step before its review ends failed, and says why", async () => {
+    const schemaName = await createSchema()
+    const queues = new InMemoryQueues()
+    const before = await startProcess({ schemaName, queues })
+    const runId = "approval-after-inserted-step"
+
+    await requestApproval(before.host, runId)
+    await waitForRun(before.storage, runId, (run) => run?.status === "waiting")
+    await before.worker.stop()
+
+    // The reviewer answers through the new release, whose approval is one node further.
+    const after = await startProcess({ schemaName, queues, version: "v3", api: true })
+    const response = await submitApproval(after.baseUrl, runId)
+
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({
+      code: "workflow.definition_changed",
+      error: expect.stringContaining(
+        "Node 2, intervention 'approve-payment', is now step 'check-supplier'."
+      ),
+    })
+
+    const run = await readRun(after.storage, runId)
+    expect(run).toMatchObject({
+      status: "failed",
+      error: {
+        code: "workflow.definition_changed",
+        message:
+          "The workflow changed in a way this run can't resume on. Node 2, intervention 'approve-payment', is now step 'check-supplier'.",
+      },
     })
     expect(run?.wait).toBeUndefined()
     expect(await nodeStatuses(after.storage, runId)).toEqual([

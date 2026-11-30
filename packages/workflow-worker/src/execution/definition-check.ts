@@ -1,17 +1,19 @@
 import type { WorkflowDefinition } from "@sixb/core"
-import { createSixbError, isSixbError, withFailureMessage } from "@sixb/core/internal/errors"
-import { WorkflowValidationError } from "@sixb/core/internal/workflows"
+import {
+  describeNode,
+  isWorkflowDefinitionChange,
+  ranOnNewerRelease,
+  startedNodesChange,
+  WorkflowValidationError,
+  workflowDefinitionChanged,
+} from "@sixb/core/internal/workflows"
 import type {
   WorkflowNodeRunRecord,
   WorkflowRunRecord,
   WorkflowRunStorage,
 } from "@sixb/core/storage"
 
-/**
- * How long after a release's first worker registered its shape a worker of an older release leaves
- * that release's runs to it: past this, the older code is a rollback, not a deploy rolling out.
- */
-export const ROLLING_DEPLOY_WINDOW_MS = 30 * 60_000
+export { ROLLING_DEPLOY_WINDOW_MS } from "@sixb/core/internal/workflows"
 
 /**
  * A run this worker can't run but another can: its workflow isn't defined here (removed, or newer
@@ -65,28 +67,6 @@ export async function unlessNewerRelease<T>(
   }
 }
 
-async function ranOnNewerRelease(input: {
-  readonly workflowRuns: WorkflowRunStorage
-  readonly projectId: string
-  readonly run: WorkflowRunRecord
-  readonly definitionHash: string | undefined
-}): Promise<boolean> {
-  const recorded = input.run.definitionHash
-  if (!recorded || !input.definitionHash || recorded === input.definitionHash) return false
-
-  const [theirs, ours] = await Promise.all([
-    input.workflowRuns.definitions.get({ projectId: input.projectId, hash: recorded }),
-    input.workflowRuns.definitions.get({ projectId: input.projectId, hash: input.definitionHash }),
-  ])
-  if (!theirs || !ours) return false
-
-  const registeredAt = theirs.registeredAt.getTime()
-  return (
-    registeredAt > ours.registeredAt.getTime() &&
-    Date.now() - registeredAt < ROLLING_DEPLOY_WINDOW_MS
-  )
-}
-
 /**
  * A run resumes on the code the worker runs now, which a deploy may have changed since the run
  * started. It goes on only where nothing it already did has moved: each node it started is still
@@ -102,29 +82,14 @@ export function assertStartedNodesUnchanged(input: {
   readonly workflowRunId: string
   readonly nodeRuns: readonly WorkflowNodeRunRecord[]
 }): void {
-  const { workflow, workflowRunId } = input
+  const change = startedNodesChange(input)
+  if (!change) return
 
-  for (const nodeRun of input.nodeRuns) {
-    const node = workflow.nodes[nodeRun.nodeIndex]
-    const started = describeNode(nodeRun)
-
-    const reason = !node
-      ? `${started} is no longer in the workflow.`
-      : node.type !== nodeRun.nodeType || node.id !== nodeRun.nodeId
-        ? `${started} is now ${node.type} '${node.id}'.`
-        : node.key !== nodeRun.nodeKey
-          ? `${started} now has the key '${node.key}' instead of '${nodeRun.nodeKey}'.`
-          : null
-
-    if (reason) {
-      throw workflowDefinitionChanged({
-        workflowId: workflow.id,
-        workflowRunId,
-        nodeRun,
-        reason,
-      })
-    }
-  }
+  throw workflowDefinitionChanged({
+    workflowId: input.workflow.id,
+    workflowRunId: input.workflowRunId,
+    ...change,
+  })
 }
 
 /**
@@ -160,38 +125,4 @@ export function whereStoredValuesFit<T>(
       cause: error,
     })
   }
-}
-
-export function isWorkflowDefinitionChange(error: unknown): boolean {
-  return isSixbError(error) && error.code === "workflow.definition_changed"
-}
-
-function describeNode(nodeRun: WorkflowNodeRunRecord): string {
-  return `Node ${nodeRun.nodeIndex + 1}, ${nodeRun.nodeType} '${nodeRun.nodeId}',`
-}
-
-function workflowDefinitionChanged(input: {
-  readonly workflowId: string
-  readonly workflowRunId: string
-  readonly nodeRun?: WorkflowNodeRunRecord
-  readonly reason: string
-  readonly cause?: unknown
-}): Error {
-  const { nodeRun } = input
-  const error = createSixbError(
-    "workflow.definition_changed",
-    `[SixbWorkflowWorker] Workflow run '${input.workflowRunId}' can't resume on workflow '${input.workflowId}' as it is now: ${input.reason}`,
-    {
-      ...(input.cause === undefined ? {} : { cause: input.cause }),
-      details: {
-        workflowId: input.workflowId,
-        workflowRunId: input.workflowRunId,
-        ...(nodeRun
-          ? { nodeRunId: nodeRun.id, nodeId: nodeRun.nodeId, nodeIndex: nodeRun.nodeIndex }
-          : {}),
-      },
-    }
-  )
-
-  return withFailureMessage(error, input.reason)
 }

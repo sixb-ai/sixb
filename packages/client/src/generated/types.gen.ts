@@ -9882,9 +9882,25 @@ export type SubmitWorkflowInterventionErrors = {
     error: string
   }
   /**
+   * Response for status 409
+   */
+  409: {
+    error: string
+    /**
+     * Stable machine-readable failure code for programmatic handling.
+     */
+    code: "workflow.definition_changed"
+  }
+  /**
    * Response for status 501
    */
   501: {
+    error: string
+  }
+  /**
+   * Response for status 503
+   */
+  503: {
     error: string
   }
 }
