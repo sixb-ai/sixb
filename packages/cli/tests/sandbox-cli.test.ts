@@ -1,5 +1,4 @@
 import { describe, expect, spyOn, test } from "bun:test"
-import { spawn as spawnProcess } from "node:child_process"
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
@@ -294,11 +293,12 @@ describe("Sixb CLI project delegation", () => {
       await writeFile(
         join(projectSixb, "command.js"),
         [
-          'const { appendFileSync } = require("node:fs")',
+          'const { appendFileSync, writeFileSync } = require("node:fs")',
           'process.on("SIGINT", () => {',
           '  appendFileSync(process.env.SIGNAL_LOG, "SIGINT\\n")',
           "  setTimeout(() => process.exit(130), 300)",
           "})",
+          "writeFileSync(process.env.PID_FILE, String(process.pid))",
           'console.log("ready")',
           "setInterval(() => {}, 1000)",
         ].join("\n")
@@ -311,22 +311,30 @@ describe("Sixb CLI project delegation", () => {
       await chmod(installed, 0o755)
       await copyFile(artifactPath, join(tempDir, "cli", "lib", "sixb.mjs"))
 
-      // Its own process group, as a terminal or an agent's command gives it, so the test can signal
-      // the whole group the way they do without signalling itself.
       const signalLog = join(tempDir, "signals.log")
-      const child = spawnProcess(installed, ["dev"], {
+      const pidFile = join(tempDir, "child.pid")
+      const child = Bun.spawn({
+        cmd: [installed, "dev"],
         cwd: join(tempDir, "project"),
-        env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, SIGNAL_LOG: signalLog },
-        stdio: ["ignore", "pipe", "pipe"],
-        detached: true,
+        env: {
+          PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
+          SIGNAL_LOG: signalLog,
+          PID_FILE: pidFile,
+        },
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
       })
-      const exited = new Promise<number | null>((resolve) => child.once("exit", resolve))
       const killTimer = setTimeout(() => child.kill("SIGKILL"), LAUNCH_TIMEOUT_MS)
       try {
-        await new Promise<void>((resolve) => child.stdout?.once("data", () => resolve()))
+        const { value } = await child.stdout.getReader().read()
+        expect(new TextDecoder().decode(value)).toContain("ready")
 
-        process.kill(-(child.pid ?? 0), "SIGINT")
-        expect(await exited).toBe(130)
+        // A ctrl+c, or an agent stopping the command, signals the whole group: both processes.
+        child.kill("SIGINT")
+        process.kill(Number(await readFile(pidFile, "utf8")), "SIGINT")
+
+        expect(await child.exited).toBe(130)
         expect(await readFile(signalLog, "utf8")).toBe("SIGINT\n")
       } finally {
         clearTimeout(killTimer)
