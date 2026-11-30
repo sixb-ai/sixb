@@ -100,7 +100,8 @@ const HASH_LENGTH = 12
 export const SCRAM_ITERATIONS = 15_000
 
 const DEFAULT_LIMITS = {
-  connectionLimit: 5,
+  // The runtime's objects pool (4) and its lake catalog's (3), with one to spare.
+  connectionLimit: 8,
   statementTimeoutMillis: 15 * 60_000,
   transactionTimeoutMillis: 30 * 60_000,
   idleInTransactionMillis: 60_000,
