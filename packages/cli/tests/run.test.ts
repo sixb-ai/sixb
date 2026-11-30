@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, test } from "bun:test"
-import { createInstanceApiClient, renderInstanceHelp } from "../src"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import { createInstanceApiClient, renderInstanceHelp, runApiCommand } from "../src"
 import { renderHelp } from "../src/commands/metadata"
 
 let server: ReturnType<typeof Bun.serve> | undefined
@@ -36,6 +36,41 @@ describe("instance CLI connections", () => {
     expect(agent).not.toContain("sixb login")
     expect(agent).not.toContain("sixb serve")
     expect(agent).toContain("$SIXB_ONTOLOGY_DIR")
+  })
+
+  // Reproduce: drop the leading-connection-flag branch from runApiCommand (src/cli.ts); the command
+  // reads as unknown, and a project's sixb is handed `--api-url` as its command.
+  test("runs an API command named after the connection flags, and helps with account commands", async () => {
+    const paths: string[] = []
+    server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request) {
+        paths.push(new URL(request.url).pathname)
+        return Response.json({ id: "flagged-project" })
+      },
+    })
+    const output: string[] = []
+    const stdout = spyOn(process.stdout, "write").mockImplementation((chunk) => {
+      output.push(String(chunk))
+      return true
+    })
+    try {
+      const apiUrl = `http://127.0.0.1:${server.port}`
+      expect(await runApiCommand(["--api-url", apiUrl, "project", "show"])).toBe(true)
+      expect(await runApiCommand([`--api-url=${apiUrl}`, "project", "show"])).toBe(true)
+      // A connection flag before a project command is the project's to refuse.
+      expect(await runApiCommand(["--api-url", apiUrl, "dev"])).toBe(false)
+      for (const command of ["login", "logout", "profile"]) {
+        expect(await runApiCommand(["help", command])).toBe(true)
+      }
+    } finally {
+      stdout.mockRestore()
+    }
+
+    expect(paths).toEqual(["/api/project", "/api/project"])
+    expect(output.join("")).toContain("sixb login <api-url>")
+    expect(output.join("")).toContain("sixb profile list")
   })
 
   test("sends the configured bearer token when provided", async () => {

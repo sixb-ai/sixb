@@ -49,7 +49,7 @@ signed in as you can send it messages, and the agent's commands run there withou
 To keep a computer available without the desktop app, such as a machine that stays on, run:
 
 ```bash
-bunx sixb connect ~/projects/notes
+bunx sixb@latest connect ~/projects/notes
 ```
 
 It asks once before allowing each folder for the project you're connected to, runs turns sent to

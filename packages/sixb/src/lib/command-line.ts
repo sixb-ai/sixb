@@ -498,15 +498,18 @@ export const ROOT_HELP: CliHelp = {
   })),
 }
 
+/** Whether `name` is one of this package's own commands, rather than one `@sixb/cli` runs. */
+export function isProjectCommand(name: string): boolean {
+  return commandTree.some((node) => node.name === name)
+}
+
 export function parseCliArgs(args: readonly string[]): ParsedCli {
   const first = args[0]
   if (!first) return { kind: "help", help: ROOT_HELP }
-  if (first === "--help" || first === "-h") {
+  // `sixb --help dev` reads as `sixb help dev`.
+  if (first === "--help" || first === "-h") return parseHelpArgs(args.slice(1))
+  if (first === "--version" || first === "-v" || first === "version") {
     if (args.length !== 1) throw new CliUsageError(`${first} accepts no arguments.`, ROOT_HELP)
-    return { kind: "help", help: ROOT_HELP }
-  }
-  if (first === "--version" || first === "-v") {
-    if (args.length !== 1) throw new CliUsageError("--version accepts no arguments.", ROOT_HELP)
     return { kind: "version" }
   }
   if (first === "help") return parseHelpArgs(args.slice(1))

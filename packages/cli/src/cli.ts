@@ -17,6 +17,13 @@ const CONNECTION_FLAGS = new Set(["api-url", "profile", "token"])
 export async function runApiCommand(args: readonly string[]): Promise<boolean> {
   const [command, ...rest] = args
 
+  // `sixb --profile prod objects list`: the connection, then the command.
+  if (command && CONNECTION_FLAGS.has(command.slice(2).split("=")[0] ?? "")) {
+    if (!isInstanceCommand(extractConnectionOptions(args).commandArgs[0] ?? "")) return false
+    await runInstanceCommand(args)
+    return true
+  }
+
   if (!command) {
     writeText(renderHelp())
     return true
@@ -27,8 +34,13 @@ export async function runApiCommand(args: readonly string[]): Promise<boolean> {
       writeText(renderHelp())
       return true
     }
-    if (!isInstanceCommand(rest[0] ?? "")) return false
-    await runInstanceCli({ args: [...rest, "--help"], connection: { baseUrl: "" } })
+    const [subject = ""] = rest
+    if (subject === "login") await login(["--help"])
+    else if (subject === "logout") await logout(["--help"])
+    else if (subject === "profile") await profile(["--help"])
+    else if (isInstanceCommand(subject)) {
+      await runInstanceCli({ args: [...rest, "--help"], connection: { baseUrl: "" } })
+    } else return false
     return true
   }
 

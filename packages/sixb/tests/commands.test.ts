@@ -137,6 +137,44 @@ describe("sixb command line", () => {
   })
 
   // Reproduce: render the help without `error.message` in src/index.ts's catch.
+  // Reproduce: drop the unknown-command check from main in src/index.ts; the parser's usage screen
+  // prints instead, which a program reading stderr can't parse.
+  test.concurrent("reports an unknown command as @sixb/cli does, JSON where a program reads", async () => {
+    const result = await runCli(["bogus"])
+
+    expect(result.exitCode).toBe(2)
+    expect(JSON.parse(result.stderr)).toEqual({
+      error: { code: "invalid_arguments", message: "Unknown command 'bogus'. Run 'sixb --help'." },
+    })
+  })
+
+  // Reproduce: drop the `--help` branch's parseHelpArgs in parseCliArgs, or `-` from the unknown check
+  // in src/index.ts; `--help dev` fails and `--bogus` prints a screen a program can't parse.
+  test.concurrent("reads --help dev as help dev, and reports an unknown option as JSON", async () => {
+    const help = await runCli(["--help", "dev"])
+    expect(help.exitCode).toBe(0)
+    expect(help.stdout).toContain("sixb dev")
+
+    const login = await runCli(["help", "login"])
+    expect(login.exitCode).toBe(0)
+    expect(login.stdout).toContain("sixb login <api-url>")
+
+    const option = await runCli(["--bogus"])
+    expect(option.exitCode).toBe(2)
+    expect(JSON.parse(option.stderr).error.message).toBe(
+      "Unknown option '--bogus'. Run 'sixb --help'."
+    )
+  })
+
+  // Reproduce: drop `version` from parseCliArgs; `sixb version` reads as an unknown command.
+  test.concurrent("prints its version for --version, -v and version", async () => {
+    for (const flag of ["--version", "-v", "version"]) {
+      const result = await runCli([flag])
+      expect(result.exitCode, flag).toBe(0)
+      expect(result.stdout).toMatch(/^sixb v\d+\.\d+\.\d+/)
+    }
+  })
+
   test.concurrent("prints a usage error above the command's help", async () => {
     const result = await runCli(["check", "--unknown-option"])
 

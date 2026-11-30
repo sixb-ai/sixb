@@ -6,6 +6,7 @@ import {
   booleanOption,
   type CliOptionName,
   CliUsageError,
+  isProjectCommand,
   parseCliArgs,
   repeatedOption,
   stringOption,
@@ -95,6 +96,22 @@ async function main(): Promise<void> {
       process.exitCode = reportError(error)
       return
     }
+  }
+
+  // Neither an API command nor one of ours: said as `@sixb/cli` says it, JSON where a program reads.
+  const first = args[0]
+  const known =
+    !first ||
+    isProjectCommand(first) ||
+    ["help", "version", "--help", "-h", "--version", "-v"].includes(first)
+  if (!known) {
+    process.exitCode = reportError(
+      new CliError({
+        code: "invalid_arguments",
+        message: `Unknown ${first.startsWith("-") ? "option" : "command"} '${first}'. Run 'sixb --help'.`,
+      })
+    )
+    return
   }
 
   const parsed = parseCliArgs(args)

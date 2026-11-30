@@ -4781,6 +4781,12 @@ async function readTokenFromStdin() {
 var CONNECTION_FLAGS = new Set(["api-url", "profile", "token"]);
 async function runApiCommand(args) {
   const [command, ...rest] = args;
+  if (command && CONNECTION_FLAGS.has(command.slice(2).split("=")[0] ?? "")) {
+    if (!isInstanceCommand(extractConnectionOptions(args).commandArgs[0] ?? ""))
+      return false;
+    await runInstanceCommand(args);
+    return true;
+  }
   if (!command) {
     writeText(renderHelp());
     return true;
@@ -4790,9 +4796,17 @@ async function runApiCommand(args) {
       writeText(renderHelp());
       return true;
     }
-    if (!isInstanceCommand(rest[0] ?? ""))
+    const [subject = ""] = rest;
+    if (subject === "login")
+      await login(["--help"]);
+    else if (subject === "logout")
+      await logout(["--help"]);
+    else if (subject === "profile")
+      await profile(["--help"]);
+    else if (isInstanceCommand(subject)) {
+      await runInstanceCli({ args: [...rest, "--help"], connection: { baseUrl: "" } });
+    } else
       return false;
-    await runInstanceCli({ args: [...rest, "--help"], connection: { baseUrl: "" } });
     return true;
   }
   if (command === "login")
@@ -4877,6 +4891,7 @@ function extractConnectionOptions(args) {
 import { spawn as spawn2 } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
+import { constants } from "node:os";
 import { dirname as dirname5, join as join5, resolve } from "node:path";
 var PROJECT_COMMANDS = new Set([
   "dev",
@@ -4906,22 +4921,21 @@ function findProjectSixb(cwd = process.cwd()) {
 async function runProjectSixb(entry, args) {
   return new Promise((resolveExit, reject) => {
     const child = spawn2(process.execPath, [entry, ...args], { stdio: "inherit" });
-    const onSigint = () => child.kill("SIGINT");
-    const onSigterm = () => child.kill("SIGTERM");
-    process.on("SIGINT", onSigint);
-    process.on("SIGTERM", onSigterm);
+    const wait = () => {};
+    const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+    for (const signal of signals)
+      process.on(signal, wait);
+    const unhook = () => {
+      for (const signal of signals)
+        process.off(signal, wait);
+    };
     child.on("error", (error) => {
-      process.off("SIGINT", onSigint);
-      process.off("SIGTERM", onSigterm);
+      unhook();
       reject(error);
     });
     child.on("close", (code, signal) => {
-      process.off("SIGINT", onSigint);
-      process.off("SIGTERM", onSigterm);
-      if (signal)
-        resolveExit(128);
-      else
-        resolveExit(code ?? 1);
+      unhook();
+      resolveExit(signal ? 128 + (constants.signals[signal] ?? 0) : code ?? 1);
     });
   });
 }
@@ -4961,9 +4975,9 @@ async function main(args) {
     if (root) {
       fail(`This project has no sixb installed, which runs 'sixb ${command}'.`, "runtime_unavailable", `Run 'bun install' in ${root}, or 'bun add sixb' if the project doesn't list it.`);
     }
-    fail(`'sixb ${command}' runs in a Sixb project, and there is none here.`, "runtime_unavailable", command === "connect" ? "Run it with 'bunx sixb connect', which needs no project." : "Run it in a project folder, or create one: bun create sixb <dir>.");
+    fail(`'sixb ${command}' runs in a Sixb project, and there is none here.`, "runtime_unavailable", command === "connect" ? "Run it with 'bunx sixb@latest connect', which needs no project." : "Run it in a project folder, or create one: bun create sixb <dir>.");
   }
-  fail(`Unknown command '${command}'. Run 'sixb --help'.`);
+  fail(`Unknown ${command?.startsWith("-") ? "option" : "command"} '${command}'. Run 'sixb --help'.`);
 }
 try {
   await main(process.argv.slice(2));
