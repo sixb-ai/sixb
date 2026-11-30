@@ -8,8 +8,8 @@ reaches on its own is out of core's sight (see the last section).
 
 ## Entering it
 
-The host says so, as it says `NODE_ENV`. `sixb dev --from production` sets both variables; a
-project never does.
+The host says so, as it says `NODE_ENV`. Whatever starts a branch sets both variables (production
+does, for each branch it runs); a project never does.
 
 | Variable | Value |
 |---|---|

@@ -211,7 +211,7 @@ export interface SixbHostOptions<in out TParams extends ParamsConfig = ParamsCon
 export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
   readonly projectId: string
   /**
-   * The branch this runtime runs as, set by the host (`sixb dev --from production`), or `null`.
+   * The branch this runtime runs as, set by whatever starts the branch, or `null`.
    * On a branch, core refuses what would reach outside it: see `branch-mode/README.md`.
    */
   readonly branch: SixbBranch | null

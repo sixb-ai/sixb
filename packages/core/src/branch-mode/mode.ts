@@ -37,7 +37,7 @@ const INVALID_BRANCH_NAME = /[\s\u0000-\u001f\u007f]/
 /**
  * Read the branch the host says this process runs as.
  *
- * Both variables are set together, by `sixb dev --from production`, or neither is. A branch never
+ * Both variables are set together, by whatever starts the branch, or neither is. A branch never
  * runs with `NODE_ENV=production`: production is not a branch, and a deployment that inherited
  * the variables by mistake must stop here rather than start with its gates on.
  */
@@ -58,9 +58,8 @@ export function resolveBranchMode(
   if (name === undefined || dataFrom === undefined) {
     const found = name === undefined ? BRANCH_DATA_FROM_ENV : BRANCH_NAME_ENV
     throw new RuntimeError(
-      `[Sixb] ${BRANCH_NAME_ENV} and ${BRANCH_DATA_FROM_ENV} are set together, by ` +
-        `\`sixb dev --from production\`, but only ${found} is set. Unset it, or start the branch ` +
-        "with `sixb dev --from production`."
+      `[Sixb] ${BRANCH_NAME_ENV} and ${BRANCH_DATA_FROM_ENV} are set together, by whatever ` +
+        `starts the branch, but only ${found} is set. Unset it.`
     )
   }
 
@@ -82,7 +81,7 @@ export function resolveBranchMode(
     throw new RuntimeError(
       `[Sixb] Branch "${name}" cannot run with NODE_ENV=production: production never runs as a ` +
         `branch. Remove ${BRANCH_NAME_ENV} and ${BRANCH_DATA_FROM_ENV} from production's ` +
-        "environment, or run the branch with `sixb dev --from production`."
+        "environment: production sets them only for the branches it runs."
     )
   }
 

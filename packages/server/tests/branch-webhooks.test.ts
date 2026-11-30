@@ -13,7 +13,7 @@ import { putOnBranch } from "@sixb/core/internal/runtime"
 import { createSixbApi, SixbServer } from "../src/server"
 import { createTestBrowserPolicy } from "./helpers"
 
-/** The host as `sixb dev --from production` starts it, or as production does. */
+/** The host as a branch's runtime starts it. */
 function createHost(input: { branch: boolean; handled: string[]; storage: InMemoryStorage }) {
   const connector = defineConnector("github", {
     type: "test",

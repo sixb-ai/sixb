@@ -48,7 +48,7 @@ const Invoice = defineObjectType({
 })
 
 /**
- * A host on `branch`, as `sixb dev --from production` starts one. The variables are read when core
+ * A host on `branch`, as a branch's runtime starts one. The variables are read when core
  * loads, so a test process puts its host on a branch through its options instead; the test that
  * spawns a process below proves the variables.
  */
