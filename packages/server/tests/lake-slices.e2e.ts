@@ -3,18 +3,7 @@ import { randomUUID } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import {
-  can,
-  change,
-  col,
-  defineDataset,
-  defineGroup,
-  defineMarking,
-  defineRole,
-  migrateStorage,
-  resolveAuthorizationContext,
-  SixbHost,
-} from "@sixb/core"
+import { change, col, defineDataset, defineMarking, migrateStorage, SixbHost } from "@sixb/core"
 import { issueLakeSliceToken, writeLakeSlice } from "@sixb/core/internal/lake-slices"
 import {
   exportSnapshot,
@@ -26,13 +15,12 @@ import { createTestSixb } from "@sixb/core/testing"
 import { SQL } from "bun"
 import { DuckLakeStorage } from "../../../storage/ducklake/src"
 import { PostgresStorage } from "../../../storage/pg/src"
-import { createTestingScope } from "../../core/src/execution/scopes"
 import { decodeSnapshot, type SnapshotRecord } from "../../core/src/snapshots/format"
 import { createTestRuntimeDeps } from "../../core/tests/test-runtime-deps"
 import { createSixbApi, SixbServer } from "../src/server"
 import { createTestBrowserPolicy } from "./helpers"
 
-// The read path of a branch: production cuts the slice of what one person reads in full, its API
+// The read path of a branch: production cuts the slice of every dataset for one person, its API
 // serves the slice's files to the slice token, and a branch lake attached to the slice reads
 // production's rows in place. Production's lake runs on a PostgreSQL catalog, as in production.
 
@@ -49,16 +37,7 @@ const payroll = defineDataset("hr.payroll", {
   schema: [col("id", "string"), col("salary", "float64")],
   primaryKey: "id",
 })
-const staff = defineGroup("staff")
-const finance = defineGroup("finance")
-const financeClearance = defineRole("finance-clearance", {
-  grantedTo: [finance],
-  clearances: [financial],
-})
-const reader = defineRole("reader", {
-  grantedTo: [staff],
-  grants: [can.view(orders), can.view(invoices)],
-})
+// Nobody holds a grant or a clearance for these: a slice holds every dataset all the same.
 
 const id = randomUUID().replaceAll("-", "_")
 const storageSchema = `lake_slices_${id}`
@@ -111,7 +90,9 @@ afterAll(async () => {
 })
 
 describe("a branch reads production's datasets in place", () => {
-  test("exact rows of what its person reads in full, through the slice file route", async () => {
+  // Red check: in writeLakeSlice, keep only the datasets a person may view, or those without a
+  // marked column: the invoices or the payroll are then missing from the branch.
+  test("exact rows of every dataset, through the slice file route", async () => {
     setSystemTime(new Date("2026-11-24T10:00:00.000Z"))
     const host = productionHost()
     await seed(host)
@@ -121,29 +102,26 @@ describe("a branch reads production's datasets in place", () => {
     server = Bun.serve({ port: 0, fetch: (request) => app.fetch(request) })
     const filesUrl = new URL("api/lake/slice-files/", server.url).toString()
 
-    // Production: the slice of what Alice reads in full, and her token.
-    const alice = createTestSixb(host, {
-      authorization: resolveAuthorizationContext({
-        principal: { type: "user", id: "usr_alice" },
-        groupIds: [staff.id],
-        roles: host.definitions.security.listResolvedRoles(),
-      }),
-    })
+    // Production: the slice for Alice, who holds no clearance for the invoices' amounts, and
+    // her token. It holds every dataset all the same.
     const point = await production.forks.currentPoint()
     const slicePath = join(rootDir, "branch", "lake.ducklake")
     await Bun.write(join(rootDir, "branch", ".keep"), "")
-    const slice = await writeLakeSlice(host, alice, {
+    const slice = await writeLakeSlice(host, {
+      userId: "usr_alice",
       point,
       path: slicePath,
       branch: "order-reminders",
     })
-    const { token, expiresAt } = await issueLakeSliceToken(host, alice, { sliceId: slice.id })
+    const { token, expiresAt } = await issueLakeSliceToken(host, { sliceId: slice.id })
     await commitAfterPoint(host)
 
-    const ordersVersion = slice.versions.find((version) => version.datasetId === orders.id)
-    expect(slice.versions.map((version) => version.datasetId)).toEqual([orders.id])
-    expect(slice.skipped).toEqual([
-      { datasetId: invoices.id, reason: "missing_clearance", columns: ["amount"] },
+    const versionOf = (datasetId: string) =>
+      `${slice.versions.find((version) => version.datasetId === datasetId)?.versionId}`
+    expect(slice.versions.map((version) => version.datasetId).sort()).toEqual([
+      invoices.id,
+      orders.id,
+      payroll.id,
     ])
 
     // The branch: the slice as its own catalog, production's files read through the route.
@@ -157,35 +135,43 @@ describe("a branch reads production's datasets in place", () => {
       },
     })
     try {
-      expect((await branch.listDatasets()).map((dataset) => dataset.id)).toEqual([orders.id])
-      expect(await branch.getDataset(invoices.id)).toBeNull()
-      expect(await branch.getDataset(payroll.id)).toBeNull()
+      expect((await branch.listDatasets()).map((dataset) => dataset.id).sort()).toEqual([
+        invoices.id,
+        orders.id,
+        payroll.id,
+      ])
 
       const rows = await sorted(branch.readRows({ datasetId: orders.id }))
       expect(rows).toEqual(
-        await sorted(
-          production.readRows({ datasetId: orders.id, versionId: `${ordersVersion?.versionId}` })
-        )
+        await sorted(production.readRows({ datasetId: orders.id, versionId: versionOf(orders.id) }))
       )
       expect(rows.length).toBe(2_000 - 300 - 2 + 3)
       expect(rows.some((row) => row.includes("after the point"))).toBe(false)
+
+      // The marked amounts travel too.
+      const amounts = await sorted(branch.readRows({ datasetId: invoices.id }))
+      expect(amounts).toEqual(
+        await sorted(
+          production.readRows({ datasetId: invoices.id, versionId: versionOf(invoices.id) })
+        )
+      )
+      expect(amounts).toHaveLength(50)
     } finally {
       await branch.close()
     }
 
-    // A file of a dataset outside the slice is refused to the same token.
+    // A file outside the slice is refused to the same token: a payroll version written since,
+    // as a later slice serves it.
     const files = async (id: string) =>
       (await host.storage.lakeSlices?.get({ projectId: host.id, id }))?.files ?? []
-    // The invoices' files, as a slice of someone cleared for them would serve them.
-    const bob = createTestSixb(host, {
-      authorization: resolveAuthorizationContext({
-        principal: { type: "user", id: "usr_bob" },
-        groupIds: [staff.id, finance.id],
-        roles: host.definitions.security.listResolvedRoles(),
-      }),
+    await createTestSixb(host).datasets.ingest(payroll, {
+      changes: Array.from({ length: 2_000 }, (_, index) =>
+        change.upsert({ id: `emp-late-${index}`, salary: index })
+      ),
     })
-    const bobs = await writeLakeSlice(host, bob, {
-      point,
+    const bobs = await writeLakeSlice(host, {
+      userId: "usr_bob",
+      point: await production.forks.currentPoint(),
       path: join(rootDir, "bob.ducklake"),
       branch: "b",
     })
@@ -233,14 +219,7 @@ describe("a snapshot for a branch", () => {
   test("cuts the lake slice at the moment of its objects, whatever the lake commits meanwhile", async () => {
     const host = productionHost()
     await seed(host)
-    const scope = createTestingScope({
-      projectId: host.id,
-      context: resolveAuthorizationContext({
-        principal: { type: "user", id: "usr_alice" },
-        groupIds: [staff.id],
-        roles: host.definitions.security.listResolvedRoles(),
-      }),
-    })
+    const takenBy = { type: "user", id: "usr_alice" } as const
 
     // A dataset commit lands right after the snapshot took the lake's point, inside its read.
     const forks = production.forks
@@ -259,7 +238,7 @@ describe("a snapshot for a branch", () => {
     const records: SnapshotRecord[] = []
     try {
       const snapshot = exportSnapshot(hostSnapshotSource(host), {
-        scope,
+        takenBy,
         lake: {
           path: slicePath,
           branch: "order-reminders",
@@ -295,20 +274,13 @@ describe("a snapshot for a branch", () => {
   // the failed snapshot's slice then stays live, holding production's files for two weeks.
   test("leaves no slice when it fails", async () => {
     const host = productionHost()
-    const scope = createTestingScope({
-      projectId: host.id,
-      context: resolveAuthorizationContext({
-        principal: { type: "user", id: "usr_alice" },
-        groupIds: [staff.id],
-        roles: host.definitions.security.listResolvedRoles(),
-      }),
-    })
+    const takenBy = { type: "user", id: "usr_alice" } as const
     const live = async () =>
       (await storage.lakeSlices.listLive({ projectId: host.id, liveAfter: new Date(0) })).length
     const before = await live()
 
     const snapshot = exportSnapshot(hostSnapshotSource(host), {
-      scope,
+      takenBy,
       lake: {
         path: join(rootDir, "failed.ducklake"),
         branch: "order-reminders",
@@ -329,14 +301,7 @@ describe("a snapshot for a branch", () => {
   // the slice, whose cut had succeeded, stays live.
   test("deletes the slice it cut when its token cannot be issued", async () => {
     const host = productionHost()
-    const scope = createTestingScope({
-      projectId: host.id,
-      context: resolveAuthorizationContext({
-        principal: { type: "user", id: "usr_alice" },
-        groupIds: [staff.id],
-        roles: host.definitions.security.listResolvedRoles(),
-      }),
-    })
+    const takenBy = { type: "user", id: "usr_alice" } as const
     const live = async () =>
       (await storage.lakeSlices.listLive({ projectId: host.id, liveAfter: new Date(0) })).length
     const before = await live()
@@ -347,7 +312,7 @@ describe("a snapshot for a branch", () => {
     }
     try {
       const snapshot = exportSnapshot(hostSnapshotSource(host), {
-        scope,
+        takenBy,
         lake: { path: join(rootDir, "tokenless.ducklake"), branch: "b", onSlice: () => undefined },
       })
       const failed = await (async () => {
@@ -369,8 +334,6 @@ function productionHost(): SixbHost {
     ontology: [],
     datasets: [orders, invoices, payroll],
     markings: [financial],
-    groups: [staff, finance],
-    roles: [reader, financeClearance],
     storage,
     lakeStorage: production,
     auth: { id: "test", kind: "dev" },

@@ -747,7 +747,7 @@ catalog row.
 ```txt
 production                                 branch
 ──────────                                 ──────
-catalog ── slice at S, one person ──►       catalog = the slice (DuckDB file), writes local
+catalog ── slice at S, every dataset ──►    catalog = the slice (DuckDB file), writes local
 files   ◄── GET/HEAD, ranges, token ──      loopback proxy ── disk cache
 ```
 
@@ -780,8 +780,7 @@ lock: production's reads and writes go on while a slice is cut.
   S and values deleted since. Each table's rows are counted against production's version at the
   end; a slice that holds others, or that fails, is deleted. A DuckLake build whose catalog has a
   table the slice does not know, inlined families included, is refused.
-- **Commits** say what the slice's reader sees: the producer core passes (`visibleProducer`, so
-  no run, step or execution id they could not see), inputs and lineage naming only the slice's
+- **Commits** carry the producer core passes, inputs and lineage naming only the slice's
   datasets, an unknown lineage without its reason. Author and commit message are left empty.
 - **Inlined rows** are read back through DuckLake by row id: a PostgreSQL catalog stores them
   encoded (strings as `bytea`, timestamps as text), the slice as a DuckDB catalog does. DuckLake

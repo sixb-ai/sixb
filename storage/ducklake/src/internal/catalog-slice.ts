@@ -31,7 +31,7 @@ export interface SliceTable {
   /** The snapshot of the dataset's version the slice holds. */
   readonly snapshotId: bigint
   readonly datasetId: string
-  /** The version's producer, as its reader sees it. */
+  /** The version's producer, as core gives it. */
   readonly producer?: DatasetProducer
   /**
    * Set on a dataset's source-ordering table. A row of it without `content` is a tombstone: the
@@ -127,7 +127,7 @@ const INLINED_TABLE = /^ducklake_inlined_(data_\d+_\d+|data_tables|delete_\d+)$/
  *   slice stores them as a DuckDB catalog does.
  * - A source-ordering table keeps no tombstone (`withoutTombstones`): a file holding one is served
  *   as a copy without it, and inlined ones are left out.
- * - Snapshots: those of the versions, with their commit metadata as their reader sees it, and the
+ * - Snapshots: those of the versions, with their commit metadata as a slice keeps it, and the
  *   point's own, with no change of its own.
  * - Nothing else: no other table, view, macro, file scheduled for deletion, or commit.
  *
@@ -275,7 +275,7 @@ async function copySnapshots(
     SELECT * FROM ${meta("ducklake_snapshot")} WHERE snapshot_id IN (${kept.join(", ")})
   `)
 
-  // A version's commit names only the slice's tables, and says what its reader sees.
+  // A version's commit names only the slice's tables.
   const tableIds = new Set(input.tables.map((table) => table.tableId.toString()))
   const datasetIds = new Set(input.tables.map((table) => table.datasetId))
   const changes =

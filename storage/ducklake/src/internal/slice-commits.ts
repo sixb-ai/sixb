@@ -3,14 +3,12 @@ import { decodeLineage, encodeLineage } from "./lineage-encoding"
 import { parseCommitMetadata, type SixbCommitMetadata } from "./versions"
 
 /**
- * The Sixb commit metadata of a version, as a slice keeps it: what its reader sees in production
- * and what the branch needs, nothing more.
+ * The Sixb commit metadata of a version, as a slice keeps it: what the branch needs, nothing more.
  *
- * - The producer is the one given, as the reader sees it (`visibleProducer`): no run, step or
- *   execution id they could not see.
+ * - The producer is the one given.
  * - Inputs and lineage name only the slice's datasets. The branch reads no other dataset, and a
  *   lineage ref to one would only name it. A version's columns keep the markings their own
- *   definition and the slice's datasets declare; its reader reads all of them in full anyway.
+ *   definition and the slice's datasets declare.
  * - An unknown lineage stays unknown, without the reason, which may name an upstream version.
  * - Everything else is kept as written: modes, row counts and the facts writes on the branch rely
  *   on, such as validated keys.
