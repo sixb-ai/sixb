@@ -54,6 +54,14 @@ class ForkableLake extends InMemoryLakeStorage {
     },
     openFile: async () => null,
     releaseFiles: async () => 0,
+    // A copy never reaches the branch's own lake files.
+    branchFiles: {
+      open: async () => null,
+      write: async () => {},
+      delete: async () => {},
+      list: async () => ({ files: [] }),
+      drop: async () => {},
+    },
   }
 }
 
