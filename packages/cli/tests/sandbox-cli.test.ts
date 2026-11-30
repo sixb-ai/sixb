@@ -317,7 +317,8 @@ describe("Sixb CLI project delegation", () => {
         cmd: [installed, "dev"],
         cwd: join(tempDir, "project"),
         env: {
-          PATH: `${dirname(process.execPath)}:/usr/bin:/bin`,
+          // As `launch` does: the launcher looks `bun` up on PATH.
+          PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ""}`,
           SIGNAL_LOG: signalLog,
           PID_FILE: pidFile,
         },
