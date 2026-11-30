@@ -164,16 +164,19 @@ export function WorkflowInterventionPanel({ node }: { node: WorkflowRunNode }) {
       aria-label={messages.title}
       className="rounded-xl border border-violet-500/30 bg-card p-4"
     >
-      <div className="mb-3 flex min-w-0 items-center gap-2">
+      <div className="mb-3 flex min-w-0 items-start gap-2">
         <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300">
           <UserCheck aria-hidden className="h-4 w-4" />
         </span>
         <div className="min-w-0">
-          <h3 className="truncate text-sm font-medium">
-            {workflowNode?.type === "intervention" && workflowNode.description
-              ? workflowNode.description
-              : messages.title}
-          </h3>
+          {/* The description is what the reviewer is asked: it wraps, whole, on any screen. */}
+          {workflowNode?.type === "intervention" && workflowNode.description ? (
+            <h3 className="text-sm font-medium text-pretty break-words">
+              {workflowNode.description}
+            </h3>
+          ) : (
+            <h3 className="truncate text-sm font-medium">{messages.title}</h3>
+          )}
           {intervention ? (
             <p className="text-xs text-muted-foreground">
               {messages.requested(format.relative(intervention.requestedAt))}
