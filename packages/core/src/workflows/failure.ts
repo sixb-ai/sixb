@@ -14,8 +14,9 @@ interface WorkflowNodeFailureIdentityBase {
   readonly failurePhase?: "output-preflight" | "agent-loop" | "structured-finalizer"
   readonly modelId?: string
   /**
-   * What the project's own code said when it threw, in a line: whoever reads the run sees why the
-   * step failed. The failure's message stays the public one, for everyone else.
+   * What the error said, in a line: what the project's own code said when a step threw, or an
+   * error nobody expected in any other node. Whoever reads the run sees why the node failed. The
+   * failure's message stays the public one, for everyone else.
    */
   readonly reason?: string
 }

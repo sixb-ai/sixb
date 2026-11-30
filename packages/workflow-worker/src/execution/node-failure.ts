@@ -4,6 +4,7 @@ import {
   createWorkflowNodeFailure,
   type WorkflowNodeDefinition,
   type WorkflowNodeFailureIdentity,
+  WorkflowValidationError,
 } from "@sixb/core/internal/workflows"
 import type { WorkflowNodeExecutionContext } from "./node-executor"
 
@@ -21,7 +22,7 @@ export function workflowNodeFailure(
 ): SixbCodedError {
   if (isSixbError(error) && KEPT_CODES.has(error.code)) return error
 
-  const reason = input.node.type === "step" ? stepErrorReason(error) : undefined
+  const reason = errorReason(error, input.node)
 
   return createWorkflowNodeFailure(error, {
     workflowId: input.context.workflow.id,
@@ -37,11 +38,20 @@ export function workflowNodeFailure(
 const REASON_LIMIT = 240
 
 /**
- * What a step's own code said when it threw: the first line of its message, bounded, never its
- * stack. Sixb's errors speak through their codes and are left out.
+ * What the error said, in a line: the first line of its message, bounded, never its stack. A
+ * step's is what the project's code said. Any other node's is kept when nobody expected it, such
+ * as a store that failed: a validation error may quote the value it refused, an AI task's error
+ * what the model saw, and a failed action run is its own record, so those say what happened through
+ * their failure alone. Sixb's errors speak through their codes and are left out.
  */
-function stepErrorReason(error: unknown): string | undefined {
+function errorReason(error: unknown, node: WorkflowNodeDefinition): string | undefined {
   if (!(error instanceof Error) || isSixbError(error)) return undefined
+
+  const expected =
+    error instanceof WorkflowValidationError ||
+    error instanceof ActionRunFailedError ||
+    node.type === "agent"
+  if (node.type !== "step" && expected) return undefined
 
   const [line = ""] = error.message.trim().split("\n")
   const reason = line.trim()
