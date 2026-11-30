@@ -83,6 +83,7 @@ import type {
 import {
   AGENT_RUN_FAILURE_CODES,
   WORKFLOW_RUN_FAILURE_CODES,
+  WorkflowReplacedChildRetriedError,
   WorkflowRunError,
 } from "@sixb/core/storage"
 import { queryLatestRunsByOwnerId } from "./latest-run-query"
@@ -485,6 +486,24 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
   private detachReplacedChildren(input: QueueWorkflowChildRunsInput): void {
     const replaced = input.runs.flatMap((run) => (run.replaces === undefined ? [] : [run.replaces]))
     if (replaced.length === 0) return
+
+    // A child a retry of its own took up again since the node read it stays the node's.
+    const retried = this.db
+      .query(
+        `
+        SELECT id FROM workflow_runs
+        WHERE project_id = ? AND id IN (SELECT value FROM json_each(?))
+          AND parent_node_run_id = ? AND status IN ('queued', 'running', 'waiting')
+        ORDER BY id
+      `
+      )
+      .all(input.projectId, JSON.stringify(replaced), input.parentNodeRunId) as { id: string }[]
+    if (retried.length > 0) {
+      throw new WorkflowReplacedChildRetriedError({
+        parentNodeRunId: input.parentNodeRunId,
+        runIds: retried.map((run) => run.id),
+      })
+    }
 
     const detached = this.db
       .query(

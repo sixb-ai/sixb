@@ -15,7 +15,7 @@ import {
   toStatusSet,
 } from "../run-listing"
 import { withEarlierError } from "./attempts"
-import { WorkflowRunError } from "./errors"
+import { WorkflowReplacedChildRetriedError, WorkflowRunError } from "./errors"
 import {
   assertMayRetryRun,
   assertQueuesChildren,
@@ -318,6 +318,7 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
 
     const queuedAt = new Date(input.queuedAt ?? new Date())
     const queued: WorkflowRunRecord[] = []
+    this.assertReplacesEndedChildren(input)
 
     for (const child of input.runs) {
       const { replaces, ...request } = child
@@ -341,6 +342,23 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
     }
 
     return queued.map((run) => cloneRecord(this.requireExistingWorkflowRun(run.projectId, run.id)))
+  }
+
+  /** Before anything is written: a child a retry of its own took up again is not replaced. */
+  private assertReplacesEndedChildren(input: QueueWorkflowChildRunsInput): void {
+    const retried = input.runs.flatMap(({ replaces }) => {
+      const replaced =
+        replaces === undefined ? undefined : this.runs.get(storageKey(input.projectId, replaces))
+      return replaced?.parentNodeRunId === input.parentNodeRunId && isActiveRun(replaced)
+        ? [replaced.id]
+        : []
+    })
+    if (retried.length === 0) return
+
+    throw new WorkflowReplacedChildRetriedError({
+      parentNodeRunId: input.parentNodeRunId,
+      runIds: retried,
+    })
   }
 
   /** An ended child of the node a retry restarted leaves it, for the child that replaces it. */

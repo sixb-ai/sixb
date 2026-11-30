@@ -1148,5 +1148,6 @@ export {
   InMemoryWorkflowNodeRunStorage,
   InMemoryWorkflowRunStorage,
   WORKFLOW_RUN_FAILURE_CODES,
+  WorkflowReplacedChildRetriedError,
   WorkflowRunError,
 } from "./workflow-runs"

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { RunExecution, Storage, WorkflowRunRecord, WorkflowRunStorage } from "../storage"
-import { WorkflowRunError } from "../storage"
+import { WorkflowReplacedChildRetriedError, WorkflowRunError } from "../storage"
 import { createTestWorkflowExecution } from "./workflow-execution"
 
 export type WorkflowRunRetryContractStorage = Pick<
@@ -74,8 +74,18 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
     const runs = storage.workflowRuns
     if (!runs) throw new Error("[Test] Workflow run storage is not configured for this suite.")
 
-    const execution = (id: string, workflowId: string) =>
-      createTestWorkflowExecution(storage.executions, { projectId, workflowId, runId: id })
+    // A batch the store refused goes again with the executions it was given.
+    const execution = async (id: string, workflowId: string) => {
+      const existing = await storage.executions.getById({
+        projectId,
+        id: `test_workflow_execution:${id}`,
+      })
+
+      return (
+        existing?.id ??
+        createTestWorkflowExecution(storage.executions, { projectId, workflowId, runId: id })
+      )
+    }
 
     const queue: RetryContext["queue"] = async (id, queued = {}) => {
       const executionId = await execution(id, "classify")
@@ -571,6 +581,129 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
           .retry({ projectId, id: childId("history", 0), nodeIndex: 0 })
           .catch((error: unknown) => error)
         expect(refused).toBeInstanceOf(WorkflowRunError)
+      })
+    })
+
+    /** `history`'s node 1 restarted by a retry, after its children 0 and 2 failed and 1 succeeded. */
+    const restartedForEach = async (retry: RetryContext) => {
+      const { runs, queueChildren, fail, claim } = retry
+      await startParent(retry)
+      await queueChildren("history", [0, 1, 2], { siblingLimit: 2 })
+
+      for (const item of [0, 1, 2]) {
+        await claimChild(retry, childId("history", item))
+        await runs.finish({
+          projectId,
+          id: childId("history", item),
+          executionToken: childId("history", item),
+          ...(item === 1
+            ? { status: "succeeded" as const, output: {} }
+            : { status: "failed" as const, error: failure }),
+        })
+      }
+
+      await fail("history")
+      await runs.retry({ projectId, id: "history", nodeIndex: 1 })
+      await claim("history")
+      await runs.nodes.restart({
+        projectId,
+        id: "history:node:1",
+        input: { items: 3 },
+        executionToken: "history",
+      })
+    }
+
+    // Removal proof: drop the refusal of in-flight children from a store's `children.queue`; the
+    // batch detaches the retried child (in memory), or fails with a bare `WorkflowRunError`.
+    test("a child retried alone after its node restarted stays the node's, counted once", async () => {
+      await withRuns(async (retry) => {
+        const { runs, queueChildren } = retry
+        await restartedForEach(retry)
+
+        // The node has read its ended children; a retry of child 0 alone takes it up first.
+        const child = await runs.retry({
+          projectId,
+          id: childId("history", 0),
+          nodeIndex: 0,
+          retriedAt,
+        })
+        expect(child).toMatchObject({ status: "queued", parentNodeRunId: "history:node:1" })
+        expect(child.admittedAt).toBeInstanceOf(Date)
+
+        const refused = await queueChildren("history", [0, 2], {
+          replaces: true,
+          siblingLimit: 2,
+        }).catch((error: unknown) => error)
+        expect(refused).toBeInstanceOf(WorkflowReplacedChildRetriedError)
+        expect(refused).toMatchObject({ runIds: [childId("history", 0)] })
+
+        // Nothing of the batch was written: item 2's child is still the node's.
+        await expect(runs.getById({ projectId, id: childId("history", 2) })).resolves.toMatchObject(
+          { parentNodeRunId: "history:node:1" }
+        )
+        await expect(runs.getById({ projectId, id: childId("history", 0, 2) })).resolves.toBeNull()
+
+        // Without it, the batch replaces item 2 beside the retried child, which keeps item 0.
+        await queueChildren("history", [2], { replaces: true, siblingLimit: 2 })
+        await expect(
+          runs.children.count({ projectId, parentNodeRunId: "history:node:1" })
+        ).resolves.toMatchObject({ total: 3, queued: 2, succeeded: 1, failed: 0 })
+        await expect(
+          runs.getById({ projectId, id: childId("history", 2, 2) })
+        ).resolves.toMatchObject({ admittedAt: expect.any(Date) })
+
+        // The node counts each once: the parent wakes when the last of the two ends, not before.
+        await runs.park({
+          projectId,
+          id: "history",
+          nodeRunId: "history:node:1",
+          reason: "children",
+          executionToken: "history",
+        })
+        for (const id of [childId("history", 0), childId("history", 2, 2)]) {
+          const before = await runs.getById({ projectId, id: "history" })
+          expect(before?.wait?.wakeAt).toBeUndefined()
+
+          await claimChild(retry, id)
+          await runs.finish({
+            projectId,
+            id,
+            status: "succeeded",
+            output: {},
+            executionToken: id,
+          })
+        }
+        const parent = await runs.getById({ projectId, id: "history" })
+        expect(parent?.wait?.wakeAt).toBeInstanceOf(Date)
+      })
+    })
+
+    test("a child retried alone and the batch that replaces it, at once: one of them wins", async () => {
+      await withRuns(async (retry) => {
+        const { runs, queueChildren } = retry
+        await restartedForEach(retry)
+
+        const [retried, replaced] = await Promise.allSettled([
+          runs.retry({ projectId, id: childId("history", 0), nodeIndex: 0, retriedAt }),
+          queueChildren("history", [0, 2], { replaces: true, siblingLimit: 2 }),
+        ])
+
+        const counts = await runs.children.count({
+          projectId,
+          parentNodeRunId: "history:node:1",
+        })
+        expect(counts).toMatchObject({ total: 3, succeeded: 1 })
+
+        if (retried.status === "fulfilled") {
+          expect(replaced.status === "rejected" ? replaced.reason : null).toBeInstanceOf(
+            WorkflowReplacedChildRetriedError
+          )
+          expect(counts).toMatchObject({ queued: 1, failed: 1 })
+        } else {
+          expect(replaced.status).toBe("fulfilled")
+          expect(retried.reason).toBeInstanceOf(WorkflowRunError)
+          expect(counts).toMatchObject({ queued: 2, failed: 0 })
+        }
       })
     })
 

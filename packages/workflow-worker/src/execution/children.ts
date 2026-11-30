@@ -71,7 +71,8 @@ export async function runChildren(input: {
   }
 
   // Each replacement takes its child's place in one transaction: a node recovered mid-way finds
-  // the children still to replace where they were, and no item twice.
+  // the children still to replace where they were, and no item twice. A child retried alone since
+  // this read stays the node's, in its item's place, and its replacement is never queued.
   if (nodeRun.restartAttempt !== undefined && input.replacements) {
     const replacing = await childrenToReplace(context, nodeRun, input.replacements)
     if (replacing.length > 0) await dispatch(replacing)

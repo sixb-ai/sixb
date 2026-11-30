@@ -3,7 +3,12 @@ import type { DomainEventLog } from "../events"
 import { createPrimitiveExecutionRecord } from "../execution/durable"
 import type { Queue, WorkflowQueueJob } from "../queues"
 import type { Storage } from "../storage"
-import type { QueueWorkflowChildRunInput, WorkflowRunRecord } from "../storage/workflow-runs"
+import type { ExecutionRecord } from "../storage/executions"
+import {
+  type QueueWorkflowChildRunInput,
+  WorkflowReplacedChildRetriedError,
+  type WorkflowRunRecord,
+} from "../storage/workflow-runs"
 import { workflowRunConcurrencyKey } from "./concurrency"
 import { WorkflowValidationError } from "./errors"
 import type { WorkflowDefinition, WorkflowIOSnapshot } from "./types"
@@ -67,46 +72,13 @@ export async function dispatchWorkflowChildren(
   const queued: WorkflowRunRecord[] = []
 
   for (let start = 0; start < input.children.length; start += CHILD_BATCH) {
-    const batch = input.children.slice(start, start + CHILD_BATCH)
     const queuedAt = new Date()
-
-    const runs = await storage.transaction(async (tx) => {
-      if (!tx.workflowRuns) {
-        throw new WorkflowValidationError("[Sixb] Workflow run storage is not configured.")
-      }
-
-      const executions = batch.map((child) =>
-        createPrimitiveExecutionRecord({
-          id: `exec_${randomUUID()}`,
-          primitive: { kind: "workflow", id: child.workflow.id, runId: child.id },
-          origin: { type: "execution", parent: parentExecution },
-        })
-      )
-      await tx.executions.createMany(executions)
-
-      const children: QueueWorkflowChildRunInput[] = batch.map((child, index) => {
-        const concurrencyKey = workflowRunConcurrencyKey(child.workflow, child.input)
-        return {
-          id: child.id,
-          executionId: executions[index]?.id ?? "",
-          workflowId: child.workflow.id,
-          input: child.input,
-          ...(concurrencyKey === undefined ? {} : { concurrencyKey }),
-          ...(child.itemIndex === undefined ? {} : { itemIndex: child.itemIndex }),
-          ...(child.replaces === undefined ? {} : { replaces: child.replaces }),
-        }
-      })
-
-      return tx.workflowRuns.children.queue({
-        projectId,
-        parentRunId: parent.runId,
-        parentNodeRunId: parent.nodeRunId,
-        executionToken: parent.executionToken,
-        queuedAt,
-        ...(input.siblingLimit === undefined ? {} : { siblingLimit: input.siblingLimit }),
-        runs: children,
-      })
-    })
+    const runs = await queueBatch(
+      input,
+      parentExecution,
+      input.children.slice(start, start + CHILD_BATCH),
+      queuedAt
+    )
 
     await input.events.emit(
       {
@@ -132,6 +104,76 @@ export async function dispatchWorkflowChildren(
   }
 
   return queued
+}
+
+/**
+ * One batch, in one transaction. A child the batch replaces that a retry of its own took up again
+ * since the node read it stays the node's child, as that retry made it, and the item is that run's:
+ * the store refuses the batch, which goes again without the replacement. The execution written for
+ * the replacement rolls back with the rest.
+ */
+async function queueBatch(
+  input: DispatchWorkflowChildrenInput,
+  parentExecution: ExecutionRecord,
+  requests: readonly WorkflowChildRunRequest[],
+  queuedAt: Date
+): Promise<readonly WorkflowRunRecord[]> {
+  const { projectId, storage, parent } = input
+  let batch = requests
+
+  while (batch.length > 0) {
+    try {
+      return await storage.transaction(async (tx) => {
+        if (!tx.workflowRuns) {
+          throw new WorkflowValidationError("[Sixb] Workflow run storage is not configured.")
+        }
+
+        const executions = batch.map((child) =>
+          createPrimitiveExecutionRecord({
+            id: `exec_${randomUUID()}`,
+            primitive: { kind: "workflow", id: child.workflow.id, runId: child.id },
+            origin: { type: "execution", parent: parentExecution },
+          })
+        )
+        await tx.executions.createMany(executions)
+
+        const children: QueueWorkflowChildRunInput[] = batch.map((child, index) => {
+          const concurrencyKey = workflowRunConcurrencyKey(child.workflow, child.input)
+          return {
+            id: child.id,
+            executionId: executions[index]?.id ?? "",
+            workflowId: child.workflow.id,
+            input: child.input,
+            ...(concurrencyKey === undefined ? {} : { concurrencyKey }),
+            ...(child.itemIndex === undefined ? {} : { itemIndex: child.itemIndex }),
+            ...(child.replaces === undefined ? {} : { replaces: child.replaces }),
+          }
+        })
+
+        return tx.workflowRuns.children.queue({
+          projectId,
+          parentRunId: parent.runId,
+          parentNodeRunId: parent.nodeRunId,
+          executionToken: parent.executionToken,
+          queuedAt,
+          ...(input.siblingLimit === undefined ? {} : { siblingLimit: input.siblingLimit }),
+          runs: children,
+        })
+      })
+    } catch (error) {
+      if (!(error instanceof WorkflowReplacedChildRetriedError)) throw error
+
+      const retried = new Set(error.runIds)
+      const kept = batch.filter(
+        (child) => child.replaces === undefined || !retried.has(child.replaces)
+      )
+      if (kept.length === batch.length) throw error
+
+      batch = kept
+    }
+  }
+
+  return []
 }
 
 /** A lost job costs a wait, not the child: the runs pass finds a child that may start, jobless. */

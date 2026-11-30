@@ -70,5 +70,9 @@ queued run with a current node, so a `started` claim of it goes through `recover
   and `workflowChildRunId` add `:attempt:<n>`. A restarted child node replaces the children of its
   earlier attempts (`replacements` in `runChildren`): all of them for `.then(childWorkflow)`, the
   failed and cancelled ones for `.forEach()`, each by a child for the same item, queued with
-  `replaces`, which detaches the old one from the node in the same transaction.
+  `replaces`, which detaches the old one from the node in the same transaction. The node reads
+  them outside any transaction, so a child retried on its own meanwhile may be back in progress:
+  the store refuses the batch whole (`WorkflowReplacedChildRetriedError`, under the child's lock,
+  taken before the node's), and `dispatchWorkflowChildren` queues it again without that child's
+  replacement. The child stays the node's, counted once, as its own retry made it.
 - An AI step is refused: its execution row is one per node run, and the agent worker owns it.

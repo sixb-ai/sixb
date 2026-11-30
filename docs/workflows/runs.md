@@ -191,7 +191,8 @@ The same from the Console's run page, `POST /api/workflow-runs/:runId/retry`, or
   that failed before its node started, such as on a mapper that threw, restarts at that node.
 - A [`.forEach()`](children.md) keeps the runs that succeeded and starts the failed items again, as
   new runs; a `.then(childWorkflow)` starts a new run of its child. Their IDs carry the attempt:
-  `<runId>:workflow:<nodeIndex>:attempt:<attempt>`, then `:<item>` for an item.
+  `<runId>:workflow:<nodeIndex>:attempt:<attempt>`, then `:<item>` for an item. A child you
+  retried on its own while its parent restarts keeps its item, and is not started again.
 - It runs on the workflow as deployed now, which must still fit what the run did: each node it ran
   at the same position, with the same kind, id and key. Its stored outputs are checked again as it
   restarts.

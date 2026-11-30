@@ -1,4 +1,4 @@
-export { WorkflowRunError } from "./errors"
+export { WorkflowReplacedChildRetriedError, WorkflowRunError } from "./errors"
 export {
   InMemoryWorkflowAgentNodeRunStorage,
   InMemoryWorkflowNodeRunStorage,

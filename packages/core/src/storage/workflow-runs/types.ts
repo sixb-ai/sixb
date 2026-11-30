@@ -678,7 +678,9 @@ export interface QueueWorkflowChildRunInput {
   readonly itemIndex?: number
   /**
    * A child of the same node, ended, that this one replaces, for a node a retry of its parent
-   * restarted: it leaves the node in the transaction that queues this one.
+   * restarted: it leaves the node in the transaction that queues this one. One a retry of its own
+   * took up again is not replaced: the batch is refused, whole, with
+   * `WorkflowReplacedChildRetriedError` naming it.
    */
   readonly replaces?: string
 }

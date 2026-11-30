@@ -24,6 +24,8 @@ import { createTestBrowserPolicy } from "./helpers"
 //   again and fails, and "a nightly pass" times out.
 // - the attempt in `workflowActionRunId`: the restarted action node gets the failed action run
 //   back, and "a filing" fails again.
+// - the retry of a batch without the children retried alone (`queueBatch`, child-dispatch.ts):
+//   "retrying a pass, then one of its failed children" fails the pass again.
 
 const projectId = "mailroom"
 const thread = { objectTypeId: "EmailThread", primaryId: "thread-417" }
@@ -217,6 +219,68 @@ describe("retrying a failed run on PostgreSQL", () => {
     await expect(
       storage.workflowRuns.children.count({ projectId, parentNodeRunId: "nightly:node:1" })
     ).resolves.toMatchObject({ total: 100, succeeded: 100, failed: 0 })
+  }, 90_000)
+
+  test("retrying a pass, then one of its failed children, leaves the pass to succeed", async () => {
+    const schemaName = await createSchema()
+    const { host, storage, baseUrl } = await startProcess({
+      schemaName,
+      queues: new InMemoryQueues(),
+    })
+    for (const id of ["t1", "t3"]) world.brokenThreads.add(id)
+
+    await request(host, classifyHistory.id, "backfill", { count: 4 })
+    await waitForRun(storage, "backfill", failed)
+    world.brokenThreads.clear()
+
+    // The restarted node's read of the children it replaces returns only once the child's own
+    // retry has been answered, as an operator retrying every failed run of a list gets it.
+    const lookup = { armed: true, reached: Promise.withResolvers<void>() }
+    const release = Promise.withResolvers<void>()
+    const list = storage.workflowRuns.list.bind(storage.workflowRuns)
+    storage.workflowRuns.list = async (input) => {
+      if (!lookup.armed || !input.parentNodeRunId || !input.statuses?.includes("failed")) {
+        return list(input)
+      }
+
+      lookup.armed = false
+      const page = await list(input)
+      lookup.reached.resolve()
+      await release.promise
+      return page
+    }
+    cleanups.push(async () => release.resolve())
+
+    expect((await post(baseUrl, "api/workflow-runs/backfill/retry")).status).toBe(202)
+    await lookup.reached.promise
+    const child = await post(baseUrl, "api/workflow-runs/backfill:workflow:1:1/retry")
+    release.resolve()
+    expect(child.status).toBe(202)
+
+    // Guard proof: rethrow `WorkflowReplacedChildRetriedError` in `queueBatch` (child-dispatch.ts);
+    // the pass fails again, and its end cancels the child retried alone.
+    const run = await waitForRun(
+      storage,
+      "backfill",
+      (current) =>
+        current?.status !== "queued" &&
+        current?.status !== "running" &&
+        current?.status !== "waiting"
+    )
+    expect(run).toMatchObject({ status: "succeeded", output: { line: "4 classified, 0 failed" } })
+
+    // The child retried alone keeps item 1; item 3 runs again under the node's new attempt.
+    const current = await storage.workflowRuns.list({
+      projectId,
+      parentNodeRunId: "backfill:node:1",
+      order: "asc",
+    })
+    expect(current.runs.map((run) => `${run.id}:${run.status}`).sort()).toEqual([
+      "backfill:workflow:1:0:succeeded",
+      "backfill:workflow:1:1:succeeded",
+      "backfill:workflow:1:2:succeeded",
+      "backfill:workflow:1:attempt:2:3:succeeded",
+    ])
   }, 90_000)
 
   test("a filing the ledger refused asks the action afresh once retried", async () => {

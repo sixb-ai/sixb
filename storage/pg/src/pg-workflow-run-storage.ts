@@ -85,6 +85,7 @@ import type {
 import {
   AGENT_RUN_FAILURE_CODES,
   WORKFLOW_RUN_FAILURE_CODES,
+  WorkflowReplacedChildRetriedError,
   WorkflowRunError,
 } from "@sixb/core/storage"
 import { queryLatestRunsByOwnerId } from "./latest-run-query"
@@ -850,8 +851,18 @@ export class PgWorkflowChildRunStorage implements WorkflowChildRunStorage {
     return runPgTransaction(
       this.sql,
       async (tx) => {
-        // The node, then the run, as every writer of both: the node's counters, then the parent's
-        // token, held until the children commit, so a cancel waits for them, then ends them.
+        // The children it replaces, the node, then the run, as every writer of them: a child's end
+        // and its retry take the child before its parent's node. The node's counters, then the
+        // parent's token, held until the children commit, so a cancel waits for them, then ends them.
+        const replaced = replacedChildIds(input)
+        if (replaced.length > 0) {
+          await tx`
+            SELECT 1 FROM workflow_runs
+            WHERE project_id = ${input.projectId} AND id = ANY(${replaced}::text[])
+            ORDER BY id
+            FOR UPDATE
+          `
+        }
         await tx`
           SELECT 1 FROM workflow_node_runs
           WHERE project_id = ${input.projectId} AND id = ${input.parentNodeRunId}
@@ -1883,8 +1894,24 @@ async function detachReplacedChildren(
   tx: PgStoreClient,
   input: QueueWorkflowChildRunsInput
 ): Promise<void> {
-  const replaced = input.runs.flatMap((run) => (run.replaces === undefined ? [] : [run.replaces]))
+  const replaced = replacedChildIds(input)
   if (replaced.length === 0) return
+
+  // Locked already: a child a retry of its own took up again since the node read it stays its own.
+  const retried = await tx<{ id: string }[]>`
+    SELECT id FROM workflow_runs
+    WHERE project_id = ${input.projectId}
+      AND id = ANY(${replaced}::text[])
+      AND parent_node_run_id = ${input.parentNodeRunId}
+      AND status IN ('queued', 'running', 'waiting')
+    ORDER BY id
+  `
+  if (retried.length > 0) {
+    throw new WorkflowReplacedChildRetriedError({
+      parentNodeRunId: input.parentNodeRunId,
+      runIds: retried.map((run) => run.id),
+    })
+  }
 
   const detached = await tx<{ id: string }[]>`
     UPDATE workflow_runs SET parent_node_run_id = NULL
@@ -1899,6 +1926,10 @@ async function detachReplacedChildren(
   throw new WorkflowRunError(
     `[SixbPg] A run a child of '${input.parentRunId}' replaces is not an ended child of node run '${input.parentNodeRunId}'.`
   )
+}
+
+function replacedChildIds(input: QueueWorkflowChildRunsInput): string[] {
+  return input.runs.flatMap((run) => (run.replaces === undefined ? [] : [run.replaces]))
 }
 
 async function readParentStatus(

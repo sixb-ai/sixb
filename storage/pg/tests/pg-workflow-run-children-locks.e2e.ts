@@ -1,11 +1,13 @@
 import { afterEach, expect, test } from "bun:test"
+import { WorkflowReplacedChildRetriedError } from "@sixb/core/storage"
 import { createTestWorkflowExecution } from "@sixb/core/testing"
 import { SQL } from "bun"
 import type { PostgresStorage } from "../src"
 import { createTestStorage, disposeTestStorage, waitForLockWait } from "./helpers"
 
 // The locks a node's children take on PostgreSQL, against what another transaction holds: a cancel
-// that has ended the parent and not committed yet, and a cancel holding a queued child's row.
+// that has ended the parent and not committed yet, a cancel holding a queued child's row, and a
+// retry holding the ended child a batch replaces.
 
 const projectId = "children-locks"
 const claimedAt = new Date("2100-06-01T12:00:00.000Z")
@@ -155,4 +157,84 @@ test("a child's end admits past a queued sibling a cancel holds, without waiting
     ["p:workflow:0:1", false],
     ["p:workflow:0:2", true],
   ])
+}, 60_000)
+
+// Reproduce: drop the lock `children.queue` takes on the children it replaces before the node
+// (pg-workflow-run-storage.ts). The batch then holds the node while it waits on the child, and the
+// retry holding the child waits on the node: the retry's node lock times out.
+test("a batch that replaces a child waits for a retry of that child, before it takes the node", async () => {
+  const { storage, connectionString, schemaName } = await createTestStorage()
+  cleanups.push(() => disposeTestStorage(storage))
+  await parentWithChildren(storage, 1, 1)
+  const runs = storage.workflowRuns
+  const child = "p:workflow:0:0"
+  await runs.startOrReclaim({
+    projectId,
+    id: child,
+    execution: { token: "c0", queueLeaseExpiresAt: later },
+    claimedAt,
+  })
+  await runs.finish({
+    projectId,
+    id: child,
+    executionToken: "c0",
+    status: "failed",
+    error: {
+      code: "workflow.node_failed",
+      message: "Failed.",
+      retryable: false,
+      at: "2026-06-01T12:01:00.000Z",
+    },
+  })
+
+  // A retry of the child alone, as `workflowRuns.retry` takes its locks: the child, then the node.
+  const sql = new SQL({ url: connectionString, max: 1 })
+  const retry = await sql.reserve()
+  cleanups.push(async () => {
+    retry.release()
+    await sql.close()
+  })
+  await retry.unsafe("BEGIN ISOLATION LEVEL READ COMMITTED")
+  await retry.unsafe("SET LOCAL lock_timeout = '2s'")
+  await retry.unsafe(`SELECT 1 FROM "${schemaName}".workflow_runs WHERE id = '${child}' FOR UPDATE`)
+
+  const replacement = "p:workflow:0:attempt:2:0"
+  const queued = runs.children.queue({
+    projectId,
+    parentRunId: "p",
+    parentNodeRunId: "p:node:0",
+    executionToken: "p",
+    siblingLimit: 1,
+    runs: [
+      {
+        id: replacement,
+        workflowId: "child",
+        executionId: await createTestWorkflowExecution(storage.executions, {
+          projectId,
+          workflowId: "child",
+          runId: replacement,
+        }),
+        input: {},
+        itemIndex: 0,
+        replaces: child,
+      },
+    ],
+  })
+  const refused = queued.catch((error: unknown) => error)
+  await waitForLockWait(connectionString, queued)
+
+  await retry.unsafe(
+    `UPDATE "${schemaName}".workflow_node_runs SET children_active = children_active + 1 WHERE id = 'p:node:0'`
+  )
+  await retry.unsafe(
+    `UPDATE "${schemaName}".workflow_runs SET status = 'queued', finished_at = NULL WHERE id = '${child}'`
+  )
+  await retry.unsafe("COMMIT")
+
+  expect(await refused).toBeInstanceOf(WorkflowReplacedChildRetriedError)
+  await expect(runs.getById({ projectId, id: replacement })).resolves.toBeNull()
+  await expect(runs.getById({ projectId, id: child })).resolves.toMatchObject({
+    status: "queued",
+    parentNodeRunId: "p:node:0",
+  })
 }, 60_000)
