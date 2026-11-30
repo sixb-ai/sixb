@@ -791,8 +791,10 @@
       "devDependencies": {
         "@sixb/broker-redis": "workspace:*",
         "@sixb/core": "workspace:*",
+        "@sixb/ducklake": "workspace:*",
         "@sixb/pg": "workspace:*",
         "@sixb/sandboxes-local": "workspace:*",
+        "@sixb/server": "workspace:*",
         "@types/bun": "latest",
         "typescript": "^5.7.0",
       },
