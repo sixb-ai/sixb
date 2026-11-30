@@ -1,6 +1,5 @@
 export { runApiCommand } from "./cli"
 export { renderHelp, renderInstanceHelp } from "./commands/metadata"
-export type { StatusReport } from "./commands/status"
 export type { AgentMemoryManifest, AgentMemoryRepo } from "./memory"
 export {
   AGENT_MEMORY_ENTRY,

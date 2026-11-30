@@ -12,12 +12,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import {
-  AGENT_RUNTIME_PROFILE,
-  type ChildRunner,
-  ComputerRunner,
-  runApiCredential,
-} from "@sixb/agent"
+import { type ChildRunner, ComputerRunner, runApiCredential } from "@sixb/agent"
 import { agentMemoryFileHash } from "@sixb/cli"
 import {
   AgentDefinitionError,
@@ -213,6 +208,7 @@ import { workflowStepTools } from "../src/workflow-node-execution"
 import * as workspaceFiles from "../src/workspace-files"
 import { WorkspaceRunFilesConflictError } from "../src/workspace-files"
 import { expectReplayedPrefix, withJsonbKeyOrder } from "./replay-bytes"
+import { STATUS_SCRIPT, sandboxStatus } from "./sandbox-status"
 
 const PROJECT_ID = "agent-worker-tests"
 const TEST_AGENT_API_BASE_URL = "http://localhost:3002/api/"
@@ -1359,20 +1355,8 @@ class RecordingSandbox implements Sandbox {
         durationMs: 1,
       }
     }
-    if (command === "bash" && (script === "sixb status" || script === "sixb status --json")) {
-      return {
-        exitCode: 0,
-        stdout: JSON.stringify({
-          ok: true,
-          connected: true,
-          apiUrl: "http://localhost",
-          cli: { version: "1" },
-          runtime: { name: "node", version: "22.0.0" },
-          project: { id: PROJECT_ID },
-        }),
-        stderr: "",
-        durationMs: 1,
-      }
+    if (command === "bash" && script === STATUS_SCRIPT) {
+      return { exitCode: 0, stdout: sandboxStatus(PROJECT_ID), stderr: "", durationMs: 1 }
     }
     if (command === "bash" && script === "create-view-image") {
       this.files.set(join(this.workingDirectory, "scratch", "bash-image.png"), TEST_PNG_BYTES)
@@ -14108,7 +14092,7 @@ describe("AgentWorker", () => {
       expect(env?.SIXB_CONTEXT_DIR).toContain("/.sixb/agent")
       expect(env?.SIXB_SKILLS_DIR).toContain("/.sixb/agent/skills")
       expect(env?.SIXB_BIN_DIR).toContain("/.sixb/agent/bin")
-      expect(env?.SIXB_AGENT_RUNTIME_PROFILE).toBe(AGENT_RUNTIME_PROFILE)
+      expect(env?.SIXB_"sixb-agent-runtime/v1").toBe("sixb-agent-runtime/v1")
       expect(env?.SIXB_RUNTIME_PROBE_FILE).toContain("/.sixb/agent/runtime/read-probe.txt")
       expect(env?.BASH_ENV).toContain("/.sixb/agent/context/bash-env")
       expect(env?.SIXB_ATTACHMENTS).toContain("/.sixb/agent/context/attachments.json")

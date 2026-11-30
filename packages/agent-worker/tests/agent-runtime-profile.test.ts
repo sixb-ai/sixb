@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test"
 import { chmod, mkdir, writeFile } from "node:fs/promises"
 import { join } from "node:path"
-import { AGENT_RUNTIME_PROFILE, runApiCredential } from "@sixb/agent"
+import { runApiCredential } from "@sixb/agent"
 import type { CommandResult, RunCommandOptions, Sandbox } from "@sixb/core"
 import { LocalSandboxFactory } from "@sixb/sandboxes-local"
 import { AgentRuntimeProfileError } from "../../agent/src/agent-runtime/errors"
@@ -368,7 +368,7 @@ describe("sixb-agent-runtime/v1 preflight", () => {
       expect(String(error)).not.toContain("failed to fetch")
       expect(error).toMatchObject({
         provider: "test-provider",
-        profile: AGENT_RUNTIME_PROFILE,
+        profile: "sixb-agent-runtime/v1",
         check: "gateway-connectivity",
       })
     }

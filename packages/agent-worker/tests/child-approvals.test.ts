@@ -39,6 +39,7 @@ import { CHILD_WAIT_RECHECK_MS, OTHER_TURN_RECHECK_MS } from "../../agent/src/su
 import { commandScript } from "../../agent/tests/command-script"
 import { testStream, WorkerTestModel } from "../../agent/tests/worker-model-fixture"
 import { AgentWorker } from "../src"
+import { STATUS_SCRIPT, sandboxStatus } from "./sandbox-status"
 
 // A child's held call pauses the child durably; once its requester decides, the turn that resumes
 // continues it as the next run of its thread, and its siblings never stop for it.
@@ -173,18 +174,7 @@ class GatewaySandbox implements Sandbox {
     if (command !== "bash") return ok("")
 
     if (script.includes("SIXB_BASH_ENV_READY")) return ok("node\t22.0.0\tsixb CLI 1\n")
-    if (script === "sixb status" || script === "sixb status --json") {
-      return ok(
-        JSON.stringify({
-          ok: true,
-          connected: true,
-          apiUrl: "http://localhost",
-          cli: { version: "1" },
-          runtime: { name: "node", version: "22.0.0" },
-          project: { id: projectId },
-        })
-      )
-    }
+    if (script === STATUS_SCRIPT) return ok(sandboxStatus(projectId))
     if (script === HELD_COMMAND) {
       await holdTheCall(this.host, String(options.env?.SIXB_RUN_ID))
       await this.afterHold(String(options.env?.SIXB_RUN_ID))

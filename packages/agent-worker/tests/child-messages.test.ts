@@ -30,6 +30,7 @@ import { createTestSixb } from "@sixb/core/testing"
 import { commandScript } from "../../agent/tests/command-script"
 import { testStream, WorkerTestModel } from "../../agent/tests/worker-model-fixture"
 import { AgentWorker } from "../src"
+import { STATUS_SCRIPT, sandboxStatus } from "./sandbox-status"
 
 // The parent steers a child at work with message_agent: the child reads the message before its
 // next step, or in one more step when it arrives as the child answers, and both keep it.
@@ -117,18 +118,7 @@ class TestSandbox implements Sandbox {
     if (command !== "bash") return ok("")
 
     if (script.includes("SIXB_BASH_ENV_READY")) return ok("node\t22.0.0\tsixb CLI 1\n")
-    if (script === "sixb status" || script === "sixb status --json") {
-      return ok(
-        JSON.stringify({
-          ok: true,
-          connected: true,
-          apiUrl: "http://localhost",
-          cli: { version: "1" },
-          runtime: { name: "node", version: "22.0.0" },
-          project: { id: projectId },
-        })
-      )
-    }
+    if (script === STATUS_SCRIPT) return ok(sandboxStatus(projectId))
     if (script.includes(STOPPING_COMMAND)) {
       throw new SandboxNotRunningError(`[Sandbox] sandbox ${this.id} stopped.`)
     }

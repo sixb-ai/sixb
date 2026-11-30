@@ -1,4 +1,4 @@
-import { EXIT_API, INSTANCE_CLI_VERSION, type StatusReport } from "@sixb/cli"
+import { EXIT_API, INSTANCE_CLI_VERSION } from "@sixb/cli"
 import type { CommandResult, Sandbox } from "@sixb/core"
 import { loginShell } from "../login-shell"
 import { AgentRuntimeProfileError } from "./errors"
@@ -194,7 +194,7 @@ function assertStatusReport(
   projectId: string,
   localRuntime: { readonly name: AgentJavascriptRuntime; readonly version: string }
 ): void {
-  let report: StatusReport
+  let report: SandboxStatus
   try {
     const value: unknown = JSON.parse(stdout)
     report = parseStatusReport(value)
@@ -213,15 +213,20 @@ function assertStatusReport(
   }
 }
 
-function parseStatusReport(value: unknown): StatusReport {
+/** What the check reads from `sixb status --json`. */
+interface SandboxStatus {
+  readonly cli: { readonly version: string }
+  readonly runtime: { readonly name: AgentJavascriptRuntime; readonly version: string }
+  readonly project: { readonly id: string }
+}
+
+function parseStatusReport(value: unknown): SandboxStatus {
   const report = record(value)
   const cli = record(report.cli)
   const runtime = record(report.runtime)
   const project = record(report.project)
   if (
-    report.ok !== true ||
     report.connected !== true ||
-    typeof report.apiUrl !== "string" ||
     typeof cli.version !== "string" ||
     cli.version.length === 0 ||
     (runtime.name !== "bun" && runtime.name !== "node") ||
@@ -233,9 +238,6 @@ function parseStatusReport(value: unknown): StatusReport {
     throw new Error("invalid status report")
   }
   return {
-    ok: true,
-    connected: true,
-    apiUrl: report.apiUrl,
     cli: { version: cli.version },
     runtime: { name: runtime.name, version: runtime.version },
     project: { id: project.id },

@@ -31,6 +31,7 @@ import { SubagentInbox } from "../../agent/src/subagent-inbox"
 import { commandScript } from "../../agent/tests/command-script"
 import { testStream, WorkerTestModel } from "../../agent/tests/worker-model-fixture"
 import { AgentWorker } from "../src"
+import { STATUS_SCRIPT, sandboxStatus } from "./sandbox-status"
 
 // A child asks its parent with ask: the parent's wait returns the question at once,
 // and message_agent answers it while the child waits. When the parent's turn ends first, the child
@@ -138,18 +139,7 @@ class TestSandbox implements Sandbox {
       return { exitCode: 4, stdout: "", stderr: "", durationMs: 1 }
     }
     if (script.includes("SIXB_BASH_ENV_READY")) return ok("node\t22.0.0\tsixb CLI 1\n")
-    if (script === "sixb status" || script === "sixb status --json") {
-      return ok(
-        JSON.stringify({
-          ok: true,
-          connected: true,
-          apiUrl: "http://localhost",
-          cli: { version: "1" },
-          runtime: { name: "node", version: "22.0.0" },
-          project: { id: projectId },
-        })
-      )
-    }
+    if (script === STATUS_SCRIPT) return ok(sandboxStatus(projectId))
     return ok("")
   }
 
