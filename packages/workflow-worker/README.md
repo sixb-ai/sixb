@@ -32,8 +32,10 @@ definitions as `{ kind, id }`, no code. It is the one serializer: Review reads t
   A run that passes records the hash: `resume` for a waiting run, `recordDefinition` for one taken
   back after a crash, so a run's hash is always a shape it ran on.
 - **Put back, not failed** (`WorkflowPutBackError`): a run of an unknown workflow, and one whose check
-  failed while it last ran on a newer release than this worker's, registered less than
-  `ROLLING_DEPLOY_WINDOW_MS` (30 min) ago. A queued or running run's job comes back with a backoff of
+  failed while it last ran on a newer release than this worker's, whose shape a worker registered
+  less than `ROLLING_DEPLOY_WINDOW_MS` (30 min) ago. Releases are ordered by `registeredAt`, the
+  first time a shape was seen; the window runs from `lastRegisteredAt`, which each worker start
+  moves, so a shape deployed again after a rollback gets its window again. A queued or running run's job comes back with a backoff of
   its own (5 s doubling to 10 min) and spends none of the run's attempts. A waiting run's resume job
   completes instead: the runs pass asks for it again every 30 s with a fresh job, so the tries its
   resume gets are left whole for the worker that can run it, and ends it `cancelled` once it has

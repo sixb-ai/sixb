@@ -110,7 +110,7 @@ export function runWorkflowRunShapeContractSuite<TStorage extends WorkflowRunSha
   }
 
   describe(label, () => {
-    test("registers each shape once, and reads it back by hash", async () => {
+    test("registers each shape once, moves its last registration, and reads it back by hash", async () => {
       await withRuns(async (runs) => {
         await runs.definitions.register({
           projectId,
@@ -121,11 +121,18 @@ export function runWorkflowRunShapeContractSuite<TStorage extends WorkflowRunSha
           registeredAt,
         })
 
-        // A second worker of the same release registers the same shapes: nothing changes.
+        // A worker of the same release starts later: the shape stays, its last registration moves.
+        // Removal proof: leave `last_registered_at` as it is on conflict; it stays `registeredAt`.
         await runs.definitions.register({
           projectId,
           definitions: [{ workflowId: "review", hash: "hash-v1", shape: reviewV2 }],
           registeredAt: later,
+        })
+        // One that started before it, registering only now, never moves it back.
+        await runs.definitions.register({
+          projectId,
+          definitions: [{ workflowId: "review", hash: "hash-v1", shape: reviewV1 }],
+          registeredAt,
         })
         await runs.definitions.register({ projectId, definitions: [] })
 
@@ -135,6 +142,7 @@ export function runWorkflowRunShapeContractSuite<TStorage extends WorkflowRunSha
           workflowId: "review",
           shape: reviewV1,
           registeredAt,
+          lastRegisteredAt: later,
         })
         await expect(runs.definitions.get({ projectId, hash: "hash-v2" })).resolves.toMatchObject({
           shape: reviewV2,

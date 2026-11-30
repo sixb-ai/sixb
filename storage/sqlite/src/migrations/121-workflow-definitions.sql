@@ -1,12 +1,14 @@
 -- The shapes of the workflows workers run: nodes in order, their kinds, ids, keys and schemas, as
 -- JSON. A worker registers its own when it starts, once per shape, and a run records the hash of the
 -- one it last ran on, so a resume can tell what changed and a review can say which runs will fail.
+-- `last_registered_at` moves on each start: a rolling deploy orders releases by it.
 CREATE TABLE workflow_definitions (
   project_id TEXT NOT NULL,
   hash TEXT NOT NULL,
   workflow_id TEXT NOT NULL,
   shape TEXT NOT NULL CHECK (json_valid(shape) AND json_type(shape) = 'object'),
   registered_at TEXT NOT NULL,
+  last_registered_at TEXT NOT NULL,
   PRIMARY KEY (project_id, hash)
 );
 

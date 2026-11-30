@@ -42,7 +42,7 @@ export function isPutBack(error: unknown): error is WorkflowPutBackError {
 
 /**
  * Runs `check`, and turns a definition change into a put-back when the run last ran on a newer
- * release than this worker's, registered less than {@link ROLLING_DEPLOY_WINDOW_MS} ago: during a
+ * release than this worker's, last registered less than {@link ROLLING_DEPLOY_WINDOW_MS} ago: during a
  * rolling deploy, an older worker must not fail what the newer one started. Past the window, or for
  * a run that last ran on an older release, the change stands.
  */

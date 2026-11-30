@@ -562,14 +562,18 @@ export class PgWorkflowDefinitionStorage implements WorkflowDefinitionStorage {
       registered_at: registeredAt,
     }))
 
-    // One statement for every shape: a known shape is left as it is, without a write.
+    // One statement for every shape: a known shape keeps it, and only moves its last registration.
     await this.sql`
-      INSERT INTO workflow_definitions (project_id, hash, workflow_id, shape, registered_at)
-      SELECT project_id, hash, workflow_id, shape, registered_at
+      INSERT INTO workflow_definitions (
+        project_id, hash, workflow_id, shape, registered_at, last_registered_at
+      )
+      SELECT project_id, hash, workflow_id, shape, registered_at, registered_at
       FROM jsonb_to_recordset(${JSON.stringify(rows)}::text::jsonb) AS registered (
         project_id TEXT, hash TEXT, workflow_id TEXT, shape JSONB, registered_at TIMESTAMPTZ
       )
-      ON CONFLICT (project_id, hash) DO NOTHING
+      ON CONFLICT (project_id, hash) DO UPDATE
+        SET last_registered_at = EXCLUDED.last_registered_at
+        WHERE workflow_definitions.last_registered_at < EXCLUDED.last_registered_at
     `
   }
 
@@ -589,6 +593,7 @@ export class PgWorkflowDefinitionStorage implements WorkflowDefinitionStorage {
           workflowId: row.workflow_id,
           shape: parseJson(row.shape),
           registeredAt: new Date(row.registered_at),
+          lastRegisteredAt: new Date(row.last_registered_at),
         }
       : null
   }
@@ -600,6 +605,7 @@ interface WorkflowDefinitionDatabaseRow {
   workflow_id: string
   shape: WorkflowShape | string
   registered_at: Date | string
+  last_registered_at: Date | string
 }
 
 export class PgWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunStorage {

@@ -1021,7 +1021,14 @@ class InMemoryWorkflowDefinitionStorage implements WorkflowDefinitionStorage {
 
     for (const definition of input.definitions) {
       const key = storageKey(input.projectId, definition.hash)
-      if (this.definitions.has(key)) continue
+      const known = this.definitions.get(key)
+
+      if (known) {
+        if (registeredAt > known.lastRegisteredAt) {
+          this.definitions.set(key, { ...known, lastRegisteredAt: registeredAt })
+        }
+        continue
+      }
 
       this.definitions.set(key, {
         projectId: input.projectId,
@@ -1029,6 +1036,7 @@ class InMemoryWorkflowDefinitionStorage implements WorkflowDefinitionStorage {
         workflowId: definition.workflowId,
         shape: structuredClone(definition.shape),
         registeredAt,
+        lastRegisteredAt: registeredAt,
       })
     }
   }

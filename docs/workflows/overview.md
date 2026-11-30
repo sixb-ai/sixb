@@ -245,9 +245,9 @@ During a deploy, a worker leaves some runs to another one instead of ending them
 
 - A run of a workflow it doesn't define, one you removed or one an older worker doesn't know yet,
   goes back to the queue until a worker that defines it takes it.
-- A run a newer release ran last goes back to the queue for that release, for 30 minutes after the
-  newer release's first worker started. Past that, the older code is a rollback, and the run fails
-  as above.
+- A run a newer release ran last goes back to the queue for that release, for 30 minutes after a
+  worker of the newer release last started, so a release deployed again after a rollback gets its
+  30 minutes again. Past that, the older code is a rollback, and the run fails as above.
 
 A run left this way still cancels with `POST /api/workflow-runs/:runId/cancel`. One waiting to start,
 or due to resume, that no worker takes up ends `cancelled` after a week. One still waiting for its

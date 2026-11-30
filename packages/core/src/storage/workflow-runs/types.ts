@@ -439,7 +439,13 @@ export interface WorkflowDefinitionRecord {
   readonly hash: string
   readonly workflowId: string
   readonly shape: WorkflowShape
+  /** When a worker first registered it: a rolling deploy orders releases by this. */
   readonly registeredAt: Date
+  /**
+   * When a worker last registered it: a rolling deploy's window runs from this, so a shape
+   * deployed again after a rollback gets its window again.
+   */
+  readonly lastRegisteredAt: Date
 }
 
 export interface RegisterWorkflowDefinitionsInput {
@@ -454,7 +460,10 @@ export interface RegisterWorkflowDefinitionsInput {
 
 /** The shapes runs record by hash. A shape, once registered, never changes. */
 export interface WorkflowDefinitionStorage {
-  /** Records the shapes not registered yet. One already there is left as it is. */
+  /**
+   * Records the shapes not registered yet. One already there keeps its shape and `registeredAt`,
+   * and takes `registeredAt` as its `lastRegisteredAt` when that is later.
+   */
   register(input: RegisterWorkflowDefinitionsInput): Promise<void>
   get(params: {
     readonly projectId: string

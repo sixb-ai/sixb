@@ -54,15 +54,20 @@ export function startedNodeChange(
 }
 
 /**
- * Whether the run last ran on a newer release than the one whose shape is `definitionHash`,
- * registered less than {@link ROLLING_DEPLOY_WINDOW_MS} ago: during a rolling deploy, an older
- * release must not fail what the newer one started. Past the window, or for a run that last ran on
- * an older release, a definition change stands.
+ * Whether the run last ran on a newer release than the one whose shape is `definitionHash`, one
+ * whose workers started less than {@link ROLLING_DEPLOY_WINDOW_MS} ago: during a rolling deploy,
+ * an older release must not fail what the newer one started. Past the window, or for a run that
+ * last ran on an older release, a definition change stands.
+ *
+ * Releases are ordered by when their shape was first seen, and the window runs from the last
+ * start of a worker of the newer one: a release deployed again after a rollback gets its window
+ * again, and an older worker restarted meanwhile stays the older one.
  */
 export async function ranOnNewerRelease(input: {
   readonly workflowRuns: WorkflowRunStorage
   readonly projectId: string
-  readonly run: WorkflowRunRecord
+  /** The run: the hash of the shape it last ran on. */
+  readonly run: Pick<WorkflowRunRecord, "definitionHash">
   /** The hash of this release's shape of the run's workflow. */
   readonly definitionHash: string | undefined
 }): Promise<boolean> {
@@ -75,10 +80,9 @@ export async function ranOnNewerRelease(input: {
   ])
   if (!theirs || !ours) return false
 
-  const registeredAt = theirs.registeredAt.getTime()
   return (
-    registeredAt > ours.registeredAt.getTime() &&
-    Date.now() - registeredAt < ROLLING_DEPLOY_WINDOW_MS
+    theirs.registeredAt > ours.registeredAt &&
+    Date.now() - theirs.lastRegisteredAt.getTime() < ROLLING_DEPLOY_WINDOW_MS
   )
 }
 

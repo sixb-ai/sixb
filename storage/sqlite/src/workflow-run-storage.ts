@@ -622,9 +622,13 @@ export class SqliteWorkflowDefinitionStorage implements WorkflowDefinitionStorag
     const registeredAt = (input.registeredAt ?? new Date()).toISOString()
     const insert = this.db.query(
       `
-      INSERT INTO workflow_definitions (project_id, hash, workflow_id, shape, registered_at)
-      VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT (project_id, hash) DO NOTHING
+      INSERT INTO workflow_definitions (
+        project_id, hash, workflow_id, shape, registered_at, last_registered_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT (project_id, hash) DO UPDATE
+        SET last_registered_at = excluded.last_registered_at
+        WHERE workflow_definitions.last_registered_at < excluded.last_registered_at
     `
     )
 
@@ -635,6 +639,7 @@ export class SqliteWorkflowDefinitionStorage implements WorkflowDefinitionStorag
           definition.hash,
           definition.workflowId,
           JSON.stringify(definition.shape),
+          registeredAt,
           registeredAt
         )
       }
@@ -656,6 +661,7 @@ export class SqliteWorkflowDefinitionStorage implements WorkflowDefinitionStorag
           workflowId: row.workflow_id,
           shape: JSON.parse(row.shape),
           registeredAt: new Date(row.registered_at),
+          lastRegisteredAt: new Date(row.last_registered_at),
         }
       : null
   }
@@ -667,6 +673,7 @@ interface WorkflowDefinitionDatabaseRow {
   workflow_id: string
   shape: string
   registered_at: string
+  last_registered_at: string
 }
 
 export class SqliteWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunStorage {
