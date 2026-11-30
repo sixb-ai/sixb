@@ -3,8 +3,8 @@
 A git branch of the project, run next to production. Production makes the branch a database of
 its own on production's PostgreSQL instance, owned by a role limited to it. The branch's own
 `sixb dev` runs in a sandbox, behind a front that answers only production, as the same runtime
-`sixb dev --from production` runs on a laptop: it loads its copy of what its creator reads into its
-database, and serves.
+`sixb dev --from production` runs on a laptop: it loads its copy of all of production's data into
+its database, and serves.
 
 | Where | What |
 |---|---|

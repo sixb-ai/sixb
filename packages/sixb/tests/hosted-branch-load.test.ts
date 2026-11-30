@@ -75,7 +75,6 @@ async function deliverCopy(production: SixbHost) {
   for await (const part of copyForBranch(production, {
     person,
     branch: "feature/invoices",
-    requestId: "copy-1",
     directory: root,
   })) {
     parts.push(part)

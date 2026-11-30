@@ -321,7 +321,7 @@ function branchLake(
       sliceFilesUrl: new URL("api/lake/slice-files/", apiBase(record.apiUrl)).toString(),
       branchFilesUrl: new URL("api/lake/branch-files/", apiBase(record.apiUrl)).toString(),
       // Asked for once, then again only when production answers that the last one expired.
-      // Production renews it for its person while they still read every version.
+      // Production renews it while its person may still copy production to a branch.
       token: async () => (await renewToken(record.apiUrl, credential, sliceId)).value,
     },
     cacheDirectory: join(directory, name, "lake-cache"),

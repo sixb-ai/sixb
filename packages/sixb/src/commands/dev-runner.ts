@@ -277,7 +277,7 @@ function branchNotice(branch: BranchFromProduction, apiUrl: string): string[] {
   const age = Math.max(0, Math.round((Date.now() - Date.parse(branch.takenAt)) / 60_000))
   const when = age < 60 ? `${age} min ago` : `${Math.round(age / 60)} h ago`
   return [
-    `Branch: production's data as its creator reads it, ${branch.copied ? "copied now" : `copied ${when}`} (${branch.takenAt}). Refresh it from production for a new copy.`,
+    `Branch: production's data, ${branch.copied ? "copied now" : `copied ${when}`} (${branch.takenAt}). Refresh it from production for a new copy.`,
     "Off on this branch: connectors, action writebacks and effects, syncs, inbound webhooks, emails, cron schedules and directory checks. Your project's own fetch calls and the agent's web tools still go out.",
     `Run a cron schedule on this branch: sixb schedules run <id> --api-url ${apiUrl}`,
     ...(branch.lake === "in place" ? [] : [`Datasets: ${branch.lake}.`]),
