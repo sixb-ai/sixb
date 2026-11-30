@@ -307,6 +307,35 @@ export interface LakeStorage {
   /** Set when this lake is a branch's: which versions the branch wrote. */
   readonly fork?: LakeFork
 
+  /**
+   * This lake on a branch, with the project's settings: the slice production cut for it is its
+   * catalog, kept in the branch's own database, and production keeps the files it writes.
+   * Optional: a lake without it gives a branch no production dataset.
+   */
+  openBranch?(input: OpenLakeBranchInput): LakeStorage
+
   /** Release external resources. Optional: a provider that owns none omits it. */
   close?(): void | Promise<void>
+}
+
+export interface OpenLakeBranchInput {
+  /**
+   * The branch's own PostgreSQL database, as a `postgres://` URL, and the schema its lake catalog
+   * is kept in. The first open on a schema without a catalog imports the slice into it, whole or
+   * not at all; every later open, from any machine, attaches what is there.
+   */
+  readonly database: { readonly url: string; readonly schema: string }
+  /** The slice production cut for the branch, as a local file. Called only to import it. */
+  readonly slice: () => string | Promise<string>
+  /** Production's routes for the slice's files and the branch's own, and the slice token. */
+  readonly production: {
+    /** Production's API origin followed by `/api/lake/slice-files/`. */
+    readonly sliceFilesUrl: string
+    /** Production's API origin followed by `/api/lake/branch-files/`. */
+    readonly branchFilesUrl: string
+    /** Called again when production answers that the last one expired. */
+    readonly token: () => string | Promise<string>
+  }
+  /** This machine's directory for the lake: production's files are cached there by name. */
+  readonly cacheDirectory: string
 }

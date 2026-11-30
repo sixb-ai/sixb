@@ -1,5 +1,7 @@
 import { LakeStorageError } from "@sixb/core/lake-storage"
 import type { DuckLakeStorageOptions } from "../types"
+import { ensureBranchCatalog } from "./branch-catalog"
+import type { BranchLake } from "./branch-lake"
 import { localCatalogCoordinationKey } from "./catalog-key"
 import type { DuckDbReader } from "./duckdb-reader"
 import {
@@ -11,7 +13,6 @@ import {
   setupDuckLake,
 } from "./duckdb-runtime"
 import { DuckLakeReadGate } from "./ducklake-read-gate"
-import type { ProductionFilesProxy } from "./production-files-proxy"
 import {
   buildAttachSql,
   buildConfigurePostgresMetadataPoolSql,
@@ -46,6 +47,7 @@ export class DuckLakeConnectionManager {
   private closed = false
   private closePromise: Promise<void> | undefined
   private runtimePoisoned = false
+  private branchCatalogReady = false
   private pinnedReaders = 0
   private refreshRequested = false
   private readonly shutdown = new AbortController()
@@ -54,7 +56,7 @@ export class DuckLakeConnectionManager {
 
   constructor(
     private readonly options: DuckLakeStorageOptions,
-    private readonly productionFiles?: ProductionFilesProxy
+    private readonly branch?: BranchLake
   ) {
     this.observedLocalCatalogGeneration = currentLocalCatalogGeneration(options)
     this.maxStreamingReads = options.maxStreamingReads ?? 4
@@ -286,8 +288,8 @@ export class DuckLakeConnectionManager {
         attach: false,
         installExtensions: false,
       })
-      if (this.productionFiles) {
-        await runtime.run(this.productionFiles.secretSql())
+      if (this.branch) {
+        await runtime.runStatements(this.branch.secretSql())
       }
       // Projection checkpoints use physical offsets. Reapply this after caller setup SQL so it
       // cannot weaken immutable snapshot ordering, including after runtime recreation.
@@ -486,6 +488,12 @@ export class DuckLakeConnectionManager {
   }
 
   private async attachRuntime(runtime: DuckDbRuntime): Promise<void> {
+    // A branch's catalog is imported from its slice the first time it opens, by any process.
+    if (this.branch && !this.branchCatalogReady) {
+      await runtime.withExclusive((exclusive) => ensureBranchCatalog(this.options, exclusive))
+      this.branchCatalogReady = true
+    }
+
     await runtime.runStatements([
       buildAttachSql(this.options),
       ...(this.options.catalog.type === "postgres"

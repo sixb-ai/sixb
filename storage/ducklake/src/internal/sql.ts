@@ -239,8 +239,8 @@ export function requiredExtensions(options: DuckLakeStorageOptions): readonly st
     }
   }
 
-  // A branch reads production's files over HTTP.
-  if (options.productionFiles !== undefined) {
+  // A branch reads production's files over HTTP, and writes its own through S3.
+  if (options.branch !== undefined) {
     extensions.add("httpfs")
   }
 
@@ -267,11 +267,6 @@ export function buildAttachSql(options: DuckLakeStorageOptions): string {
   }
 
   parameters.push(`CREATE_IF_NOT_EXISTS ${options.createIfNotExists ?? true}`)
-
-  // A slice records no data path of the branch's: what the branch writes goes to its own.
-  if (options.productionFiles !== undefined) {
-    parameters.push("OVERRIDE_DATA_PATH true")
-  }
 
   if (options.readOnly) {
     parameters.push("READ_ONLY")
@@ -335,6 +330,10 @@ function postgresPoolParameters(
   appendPoolNumber(parameters, "wait_timeout_millis", pool?.waitTimeoutMillis)
   appendPoolNumber(parameters, "max_lifetime_millis", pool?.maxLifetimeMillis)
   appendPoolNumber(parameters, "idle_timeout_millis", pool?.idleTimeoutMillis)
+
+  if (pool?.acquireMode !== undefined) {
+    parameters.push({ name: "acquire_mode", value: quoteSqlString(pool.acquireMode) })
+  }
 
   if (pool?.enableReaperThread !== undefined) {
     parameters.push({ name: "enable_reaper_thread", value: String(pool.enableReaperThread) })

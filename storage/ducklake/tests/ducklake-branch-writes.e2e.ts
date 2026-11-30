@@ -4,14 +4,16 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { change, col, type DatasetDefinition, defineDataset } from "@sixb/core"
 import type { DatasetVersionRef } from "@sixb/core/lake-storage"
-import { DuckLakeStorage } from "../src"
+import type { DuckLakeStorage, DuckLakeStorageOptions } from "../src"
 import { PRODUCTION_FILES_ROOT } from "../src/internal/catalog-slice"
 import type { DuckLakeConnectionManager } from "../src/internal/ducklake-connection-manager"
 import { resolveDatasetTableRef } from "../src/internal/ducklake-dataset-table-ref"
 import type { DuckLakeSnapshotReader } from "../src/internal/ducklake-snapshot-reader"
 import { duckLakeAlias, duckLakeMetadataTableName, quoteSqlString } from "../src/internal/sql"
 import { parseVersionId } from "../src/internal/versions"
-import { collectRows, createLocalDuckLakeStorage, localDuckLakeOptions } from "./test-utils"
+import { BranchSchemas } from "./branch-database"
+import { serveProduction } from "./production-routes"
+import { collectRows, createLocalDuckLakeStorage } from "./test-utils"
 
 // A branch writes over the slice it was cut with: its versions are its own, their changes read at
 // a cost that follows what it changed, and its maintenance never touches production's files.
@@ -105,11 +107,7 @@ describe("a branch writing over its slice", () => {
         readonly snapshotReader: DuckLakeSnapshotReader
       }
       const range = await internals.connections.withAttachedRuntime(async (runtime) => {
-        const table = await resolveDatasetTableRef(
-          localDuckLakeOptions(lake.rootDir),
-          runtime,
-          orders.id
-        )
+        const table = await resolveDatasetTableRef(optionsOf(branch), runtime, orders.id)
         if (!table) throw new Error("No table")
         return internals.snapshotReader.readChangeRange(
           runtime,
@@ -236,12 +234,23 @@ function rows(count: number) {
   }))
 }
 
+/** The options a lake runs with, as its own SQL names its catalog. */
+function optionsOf(storage: DuckLakeStorage): DuckLakeStorageOptions {
+  return (
+    storage as unknown as { readonly connections: { readonly options: DuckLakeStorageOptions } }
+  ).connections.options
+}
+
+/** The slice the stand-in route keeps the branch's files under. */
+const SLICE = "lakeslice_branch_writes"
+
 /** A production lake for one test, with what the test does to it. */
 async function productionLake() {
   const rootDir = await mkdtemp(join(tmpdir(), "sixb-ducklake-branch-writes-"))
   await mkdir(join(rootDir, "production"))
   const production = createLocalDuckLakeStorage(join(rootDir, "production"))
-  let route: ReturnType<typeof serve> | undefined
+  const branches = new BranchSchemas()
+  let route: ReturnType<typeof serveProduction> | undefined
 
   /** Production's dataset in one small file per commit, none of whose rows is deleted. */
   async function writeSmallFiles(dataset: DatasetDefinition, files: number) {
@@ -259,7 +268,7 @@ async function productionLake() {
       readonly connections: DuckLakeConnectionManager
     }
     await connections.withAttachedRuntime(async (runtime) => {
-      await runtime.run(sql(quoteSqlString(duckLakeAlias(localDuckLakeOptions(rootDir)))))
+      await runtime.run(sql(quoteSqlString(duckLakeAlias(optionsOf(storage)))))
     })
   }
 
@@ -269,7 +278,7 @@ async function productionLake() {
       readonly connections: DuckLakeConnectionManager
     }
     return connections.withAttachedRuntime(async (runtime) => {
-      const options = localDuckLakeOptions(rootDir)
+      const options = optionsOf(storage)
       const table = await resolveDatasetTableRef(options, runtime, dataset.id)
       if (!table) throw new Error(`No table for '${dataset.id}'`)
       const files = await runtime.query(
@@ -302,57 +311,22 @@ async function productionLake() {
       record: async () => undefined,
     })
 
-    route = serve(files)
+    route = serveProduction(production, files, SLICE)
     return { branch: reopen("cache"), version }
   }
 
   /** The branch's lake, as a process with its own file cache opens it. */
   function reopen(cache: string): DuckLakeStorage {
-    return new DuckLakeStorage({
-      catalog: { type: "duckdb", path: join(rootDir, "slice.ducklake") },
-      dataPath: join(rootDir, "branch", "data"),
-      productionFiles: {
-        url: `${route?.url}`,
+    return production.openBranch({
+      database: branches.database("writes"),
+      slice: () => join(rootDir, "slice.ducklake"),
+      production: {
+        sliceFilesUrl: `${route?.sliceFilesUrl}`,
+        branchFilesUrl: `${route?.branchFilesUrl}`,
         token: () => "token",
-        cacheDirectory: join(rootDir, "branch", cache),
       },
+      cacheDirectory: join(rootDir, "branch", cache),
     })
-  }
-
-  /** Production's file route, reduced to the slice's files, counting what reaches it. */
-  function serve(listed: ReadonlySet<string>) {
-    let bytes = 0
-    let writes = 0
-    const server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      async fetch(request) {
-        if (request.method !== "GET" && request.method !== "HEAD") {
-          writes += 1
-          return new Response(null, { status: 405 })
-        }
-        const path = new URL(request.url).pathname
-          .slice(1)
-          .split("/")
-          .map(decodeURIComponent)
-          .join("/")
-        const file = listed.has(path) ? await production.forks.openFile(path) : null
-        if (!file) return new Response(null, { status: 404 })
-        if (request.method === "HEAD") {
-          return new Response(null, { headers: { "content-length": String(file.sizeBytes) } })
-        }
-        const [, start, end] = /^bytes=(\d+)-(\d+)$/.exec(request.headers.get("range") ?? "") ?? []
-        const range = { start: Number(start), endInclusive: Number(end) }
-        bytes += range.endInclusive - range.start + 1
-        return new Response(file.read(range), { status: 206 })
-      },
-    })
-    return {
-      url: `http://127.0.0.1:${server.port}/`,
-      bytes: () => bytes,
-      writes: () => writes,
-      stop: () => server.stop(true),
-    }
   }
 
   return {
@@ -370,6 +344,7 @@ async function productionLake() {
     async close() {
       route?.stop()
       await production.close()
+      await branches.drop()
       await rm(rootDir, { recursive: true, force: true })
     },
   }

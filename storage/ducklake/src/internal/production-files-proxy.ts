@@ -3,8 +3,8 @@ import { existsSync, rmSync } from "node:fs"
 import { mkdir, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { LakeStorageError } from "@sixb/core/lake-storage"
-import type { DuckLakeProductionFilesOptions } from "../types"
 import { PRODUCTION_FILES_ROOT } from "./catalog-slice"
+import { encodeRoutePath, type ProductionRoute } from "./production-route"
 import { quoteSqlString } from "./sql"
 
 /**
@@ -20,24 +20,17 @@ import { quoteSqlString } from "./sql"
  */
 export class ProductionFilesProxy {
   private server: ReturnType<typeof Bun.serve> | undefined
-  private token: Promise<string> | undefined
   private readonly password = randomBytes(24).toString("base64url")
-  private readonly upstream: string
   private readonly fetching = new Map<string, Promise<void>>()
 
-  constructor(private readonly options: DuckLakeProductionFilesOptions) {
-    const url = new URL(options.url)
-    if (url.protocol !== "https:" && url.protocol !== "http:") {
-      throw new LakeStorageError(
-        `[SixbDuckLake] productionFiles.url must be production's HTTPS file route; got '${options.url}'.`
-      )
-    }
-    this.upstream = url.href.endsWith("/") ? url.href : `${url.href}/`
-  }
+  constructor(
+    private readonly route: ProductionRoute,
+    private readonly cacheDirectory: string
+  ) {}
 
   /** The secret through which DuckDB reads production's files, starting the proxy if needed. */
   secretSql(): string {
-    if (!this.server) removeTemporaryFiles(this.options.cacheDirectory)
+    if (!this.server) removeTemporaryFiles(this.cacheDirectory)
     this.server ??= Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -208,52 +201,29 @@ export class ProductionFilesProxy {
     return size
   }
 
-  /** One request to production's file route, with a fresh token once if the last one expired. */
+  /** One request to production's file route; anything but a success fails the read. */
   private async fetchUpstream(
     path: string,
     init: { readonly method?: string; readonly range?: string }
   ): Promise<Response> {
-    for (let attempt = 0; ; attempt++) {
-      const token = await this.currentToken(attempt > 0)
-      const encoded = path.split("/").map(encodeURIComponent).join("/")
-      const response = await fetch(`${this.upstream}${encoded}`, {
-        method: init.method ?? "GET",
-        headers: {
-          authorization: `Bearer ${token}`,
-          ...(init.range ? { range: init.range } : {}),
-        },
-        redirect: "error",
-      })
-      if (response.ok) return response
+    const response = await this.route.request(encodeRoutePath(path), {
+      method: init.method ?? "GET",
+      headers: init.range ? { range: init.range } : {},
+    })
+    if (response.ok) return response
 
-      await response.body?.cancel()
-      if (response.status === 401 && attempt === 0) continue
-
-      const message =
-        response.status === 401
-          ? "Production refused the branch's lake token. Open the branch again from production to get a new one."
-          : response.status === 404
-            ? `Production serves no file '${path}' for this branch: the slice no longer holds it.`
-            : `Production answered ${response.status} for '${path}'.`
-      console.error(`[SixbDuckLake] ${message}`)
-      throw new LakeStorageError(`[SixbDuckLake] ${message}`)
-    }
-  }
-
-  private currentToken(renew: boolean): Promise<string> {
-    if (renew || this.token === undefined) {
-      const token = Promise.resolve(this.options.token())
-      this.token = token
-      token.catch(() => {
-        if (this.token === token) this.token = undefined
-      })
-    }
-    return this.token
+    await response.body?.cancel()
+    const message =
+      response.status === 404
+        ? `Production serves no file '${path}' for this branch: the slice no longer holds it.`
+        : `Production answered ${response.status} for '${path}'.`
+    console.error(`[SixbDuckLake] ${message}`)
+    throw new LakeStorageError(`[SixbDuckLake] ${message}`)
   }
 
   private directory(path: string): string {
     const key = createHash("sha256").update(path).digest("hex")
-    return join(this.options.cacheDirectory, key.slice(0, 2), key)
+    return join(this.cacheDirectory, key.slice(0, 2), key)
   }
 
   private authorized(header: string | null): boolean {

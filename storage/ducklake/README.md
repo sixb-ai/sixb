@@ -741,14 +741,18 @@ secrets manually when the typed options are not enough.
 ## Branches
 
 A branch reads production's datasets in place: production writes a slice of its catalog, and
-the branch attaches it as its own catalog. Nothing on the branch can write a production file or
-catalog row.
+the branch imports it into a catalog of its own, in the branch's PostgreSQL database. Production
+serves the files the slice reads and keeps the ones the branch writes, under the slice's prefix.
+Nothing on the branch can write a production file or catalog row, and no storage credential
+reaches it.
 
 ```txt
-production                                 branch
-──────────                                 ──────
-catalog ── slice at S, every dataset ──►    catalog = the slice (DuckDB file), writes local
-files   ◄── GET/HEAD, ranges, token ──      loopback proxy ── disk cache
+production                                    branch
+──────────                                    ──────
+catalog ── slice at S, every dataset ──►       catalog in the branch's PostgreSQL database
+files   ◄── slice-files: GET/HEAD, token ──    loopback proxy ── disk cache
+<data>-branch-files/<slice>/ ◄── branch-files: ── loopback S3 endpoint (DuckLake's writes)
+                    GET/HEAD/PUT/DELETE, list, token
 ```
 
 **The boundary is what the file route serves**: the files the slice's record lists, which the
@@ -782,10 +786,12 @@ lock: production's reads and writes go on while a slice is cut.
   table the slice does not know, inlined families included, is refused.
 - **Commits** carry the producer core passes, inputs and lineage naming only the slice's
   datasets, an unknown lineage without its reason. Author and commit message are left empty.
-- **Inlined rows** are read back through DuckLake by row id: a PostgreSQL catalog stores them
-  encoded (strings as `bytea`, timestamps as text), the slice as a DuckDB catalog does. DuckLake
-  prunes every file by its row-id range, so this reads no data file. Inlined deletes are applied
-  by the copies, not copied.
+- **Inlined rows** are served as a copy too, one per table, with their row ids, read back
+  through DuckLake by id: a PostgreSQL catalog stores them encoded (strings as `bytea`,
+  timestamps as text), and DuckLake prunes every file by its row-id range, so this reads no data
+  file. The slice keeps no row in its catalog, so it imports into a PostgreSQL catalog table by
+  table, without re-encoding anything. The copies take file ids above the point's, which the
+  branch's own files then follow. Inlined deletes are applied by the copies, not copied.
 - **Copies** are written by production's DuckDB, once, beside the data path
   (`<dataPath>-branch-copies/`, never under it, where DuckLake's orphan search would delete them).
   Each one is the file read at its version, with each row's id (`_ducklake_internal_row_id`) and
@@ -808,32 +814,64 @@ lock: production's reads and writes go on while a slice is cut.
 DuckLake reads a version's files through its own metadata connections, outside the cut's
 transaction: a version another process expires mid-cut fails those reads, and the cut refuses.
 
-A branch opens the slice with `productionFiles`:
+A branch opens with `openBranch`, which keeps the project's DuckDB settings:
 
 ```ts
-new DuckLakeStorage({
-  catalog: { type: "duckdb", path: ".sixb/branch/lake.ducklake" }, // the slice
-  dataPath: ".sixb/branch/lake", // what the branch writes
-  productionFiles: {
-    url: "https://api.example.com/api/lake/slice-files/",
+const branchLake = lakeStorage.openBranch({
+  database: { url: branchDatabaseUrl, schema: "lake" }, // the branch's own PostgreSQL
+  slice: () => slicePath, // read only to import it, the first time
+  production: {
+    sliceFilesUrl: "https://api.example.com/api/lake/slice-files/",
+    branchFilesUrl: "https://api.example.com/api/lake/branch-files/",
     token: () => sliceToken(), // called again when production answers 401
-    cacheDirectory: ".sixb/branch/lake-cache",
   },
+  cacheDirectory: ".sixb/branch/lake-cache", // this machine's, one process at a time
 })
 ```
 
-The provider then runs a loopback proxy and a DuckDB HTTP secret scoped to the `.invalid` host,
-with a password only this process knows. The proxy:
+**The catalog is imported once, whole or not at all.** The first open on a schema without a
+catalog lets DuckLake create an empty one in a staging schema (`<schema>_import_<random>`), then
+one PostgreSQL transaction, under an advisory lock on the schema, replaces its rows with the
+slice's, checks every table's row count, moves the tables into the schema and drops the staging
+ones. Every id is the slice's: snapshots, tables, columns, files and versions (`ducklake:61211`
+stays production's). The catalog's data path becomes the branch's own. A failed import leaves the
+schema as it was, and the next open imports again; two processes opening a new branch at once
+import it once. Every later open, from any machine, attaches what is there, without the slice.
+The branch's role needs `CREATE` on its database for the staging schema.
 
-- forwards GET and HEAD with the slice token, and refuses every other method (405);
-- caches what it reads on disk in 1 MiB blocks by file name, since production's files never
-  change: a block is fetched once, then read from disk across queries and restarts. Nothing
-  evicts the cache; it goes with the branch's directory, and leftovers of a stopped write go when
-  the proxy starts;
-- fetches missing blocks in runs of at most 16 MiB, each block once however many reads ask, and
-  asks for a new token once on a 401.
+**Connections.** The branch's DuckDB uses at most 3 PostgreSQL connections per process
+(`pg_pool_max_connections`), and a query that finds them all taken waits for one
+(`pg_pool_acquire_mode = 'wait'`, 30 s) rather than opening another: a branch's role allows about
+8, shared with the objects' pool of 4, and one is left for the import's own attachment, closed
+before the catalog opens, and for an operator. Measured under reads, appends that compact, merges
+and retention at once, it used 2. Below 4, reads are paged, never streamed.
 
-The slice is attached with `OVERRIDE_DATA_PATH`, so the branch writes under its own `dataPath`.
+The provider then runs two loopback servers, each behind a secret only this process knows:
+
+- **Production's files**, through a proxy DuckDB reaches with an HTTP secret scoped to the
+  `.invalid` host. It forwards GET and HEAD with the slice token, refuses every other method
+  (405), and caches what it reads on disk in 1 MiB blocks by file name, since production's files
+  never change: a block is fetched once, then read from disk across queries and restarts, in runs
+  of at most 16 MiB, each block once however many reads ask. Nothing evicts the cache; leftovers
+  of a stopped write go when the proxy starts.
+- **The branch's own files**, through an S3-compatible endpoint, since DuckDB writes only to S3:
+  the catalog's data path is `s3://sixb-branch-lake/`, and an S3 secret scoped to it carries a
+  key id only this process knows. It answers exactly what DuckDB 1.5 sends for a DuckLake data
+  path and forwards each to production's branch file route with the slice token: GET (ranges)
+  and HEAD, PUT and multipart uploads (assembled on disk, then sent once), DELETE and batch
+  deletes, and ListObjectsV2 without a delimiter (the orphan search). Anything else, a copy or
+  another bucket, is refused (`NotImplemented`). Its reads are not cached on disk yet.
+
+Both ask for a new token once on a 401, with one token between them.
+
+**Production keeps the branch's files** beside its data path (`<dataPath>-branch-files/<slice
+id>/<path>`, never under it, where DuckLake's orphan search would delete them), on disk or in the
+same bucket with its own credentials, as the copies. `lakeStorage.forks.branchFiles` implements
+core's `LakeBranchFiles`; a path is relative to the slice's prefix, and none with an empty, `.` or
+`..` segment is accepted. The route reaches only the prefix of the slice the token was issued for,
+and takes a file of up to 2 GiB. A slice's files go when the slice does: `dropLakeSlice` deletes
+them at once, and retention (`releaseFiles`) deletes those of a slice no longer live once they
+are an hour old, as long as a slice recorded after it read the live ones may be writing.
 
 ### Writing on a branch
 
@@ -854,9 +892,11 @@ The slice is attached with `OVERRIDE_DATA_PATH`, so the branch writes under its 
   exists, refuse the cut.
 - **Its maintenance keeps production's files.** A table that still reads one of production's
   files only flushes what the branch keeps in its catalog: rewriting or merging it would copy
-  production's rows into the branch. A table the branch alone wrote compacts as in production. Retention never expires the snapshots the slice was cut with, and never
-  deletes a file under `http://sixb-production-lake.invalid/`: those leave the deletion schedule
-  before DuckLake reads it.
+  production's rows into the branch. A table the branch alone wrote compacts as in production.
+  Retention never expires the snapshots the slice was cut with, and never deletes a file under
+  `http://sixb-production-lake.invalid/`: those leave the deletion schedule before DuckLake reads
+  it. The branch's own expired and orphaned files are deleted from production's storage, under
+  its slice's prefix, through the route.
 
 
 ## Blob Storage
@@ -880,7 +920,8 @@ Local DuckLake e2e tests:
 bun --filter @sixb/ducklake test:e2e:local
 ```
 
-Docker-backed PostgreSQL and SeaweedFS (S3-compatible) e2e tests:
+Docker-backed PostgreSQL and SeaweedFS (S3-compatible) e2e tests, branches included: a branch's
+catalog is always PostgreSQL:
 
 ```bash
 bun --filter @sixb/ducklake test:e2e:remote

@@ -1,10 +1,10 @@
 import { afterAll, beforeAll, describe, expect, setSystemTime, spyOn, test } from "bun:test"
 import { randomUUID } from "node:crypto"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, readdir, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { change, col, defineDataset, defineMarking, migrateStorage, SixbHost } from "@sixb/core"
-import { issueLakeSliceToken, writeLakeSlice } from "@sixb/core/internal/lake-slices"
+import { dropLakeSlice, issueLakeSliceToken, writeLakeSlice } from "@sixb/core/internal/lake-slices"
 import {
   exportSnapshot,
   hostSnapshotSource,
@@ -42,6 +42,8 @@ const payroll = defineDataset("hr.payroll", {
 const id = randomUUID().replaceAll("-", "_")
 const storageSchema = `lake_slices_${id}`
 const lakeSchema = `lake_slices_catalog_${id}`
+// Each branch's lake catalog, in a schema of its own named from this one.
+const branchSchema = `branch_${id.slice(0, 12)}`
 let rootDir: string
 let storage: PostgresStorage
 let production: DuckLakeStorage
@@ -82,6 +84,11 @@ afterAll(async () => {
   try {
     await sql.unsafe(`DROP SCHEMA IF EXISTS "${storageSchema}" CASCADE`)
     await sql.unsafe(`DROP SCHEMA IF EXISTS "${lakeSchema}" CASCADE`)
+    const branches =
+      await sql`SELECT nspname FROM pg_namespace WHERE nspname LIKE ${`${branchSchema}%`}`
+    for (const { nspname } of branches) {
+      await sql.unsafe(`DROP SCHEMA IF EXISTS "${nspname}" CASCADE`)
+    }
   } finally {
     await sql.close()
   }
@@ -101,6 +108,7 @@ describe("a branch reads production's datasets in place", () => {
     )
     server = Bun.serve({ port: 0, fetch: (request) => app.fetch(request) })
     const filesUrl = new URL("api/lake/slice-files/", server.url).toString()
+    const branchFilesUrl = new URL("api/lake/branch-files/", server.url).toString()
 
     // Production: the slice for Alice, who holds no clearance for the invoices' amounts, and
     // her token. It holds every dataset all the same.
@@ -124,15 +132,12 @@ describe("a branch reads production's datasets in place", () => {
       payroll.id,
     ])
 
-    // The branch: the slice as its own catalog, production's files read through the route.
-    const branch = new DuckLakeStorage({
-      catalog: { type: "duckdb", path: slicePath },
-      dataPath: join(rootDir, "branch", "data"),
-      productionFiles: {
-        url: filesUrl,
-        token: () => token,
-        cacheDirectory: join(rootDir, "branch", "cache"),
-      },
+    // The branch: the slice imported as its catalog, production's files read through the route.
+    const branch = production.openBranch({
+      database: { url: `${process.env.DATABASE_URL}`, schema: `${branchSchema}_alice` },
+      slice: () => slicePath,
+      production: { sliceFilesUrl: filesUrl, branchFilesUrl, token: () => token },
+      cacheDirectory: join(rootDir, "branch", "cache"),
     })
     try {
       expect((await branch.listDatasets()).map((dataset) => dataset.id).sort()).toEqual([
@@ -193,14 +198,11 @@ describe("a branch reads production's datasets in place", () => {
       (await fetch(new URL(`${inside}`, filesUrl), { headers: { authorization } })).status
     ).toBe(401)
     const logged = spyOn(console, "error").mockImplementation(() => undefined)
-    const late = new DuckLakeStorage({
-      catalog: { type: "duckdb", path: slicePath },
-      dataPath: join(rootDir, "late", "data"),
-      productionFiles: {
-        url: filesUrl,
-        token: () => token,
-        cacheDirectory: join(rootDir, "late", "cache"),
-      },
+    const late = production.openBranch({
+      database: { url: `${process.env.DATABASE_URL}`, schema: `${branchSchema}_late` },
+      slice: () => slicePath,
+      production: { sliceFilesUrl: filesUrl, branchFilesUrl, token: () => token },
+      cacheDirectory: join(rootDir, "late", "cache"),
     })
     try {
       const refused = await sorted(late.readRows({ datasetId: orders.id })).catch((error) => error)
@@ -208,6 +210,101 @@ describe("a branch reads production's datasets in place", () => {
     } finally {
       logged.mockRestore()
       await late.close()
+    }
+  }, 60_000)
+})
+
+describe("a branch writes its lake through production", () => {
+  // Red check: in openLakeBranchFiles, keep a branch's files under any slice but the token's:
+  // Bob's token reaches Alice's branch's files.
+  test("into production's storage, under its slice's prefix, which its token alone reaches", async () => {
+    const host = productionHost()
+    await seed(host)
+    const app = createSixbApi(
+      new SixbServer({ host, quiet: true, browser: createTestBrowserPolicy() })
+    )
+    const api = Bun.serve({ port: 0, fetch: (request) => app.fetch(request) })
+    const sliceFilesUrl = new URL("api/lake/slice-files/", api.url).toString()
+    const branchFilesUrl = new URL("api/lake/branch-files/", api.url).toString()
+
+    try {
+      const [alice, bob] = ["usr_alice", "usr_bob"].map((user) =>
+        createTestSixb(host, {
+          authorization: resolveAuthorizationContext({
+            principal: { type: "user", id: user },
+            groupIds: [staff.id],
+            roles: host.definitions.security.listResolvedRoles(),
+          }),
+        })
+      )
+      const point = await production.forks.currentPoint()
+      const cut = async (reader: typeof alice, name: string) => {
+        const slice = await writeLakeSlice(host, reader, {
+          point,
+          path: join(rootDir, `${name}.ducklake`),
+          branch: name,
+        })
+        return { slice, ...(await issueLakeSliceToken(host, reader, { sliceId: slice.id })) }
+      }
+      const mine = await cut(alice, "writes-alice")
+      const theirs = await cut(bob, "writes-bob")
+      const stored = await listFiles(join(rootDir, "production"))
+
+      const open = (cache: string) =>
+        production.openBranch({
+          database: { url: `${process.env.DATABASE_URL}`, schema: `${branchSchema}_writes` },
+          slice: () => join(rootDir, "writes-alice.ducklake"),
+          production: { sliceFilesUrl, branchFilesUrl, token: () => mine.token },
+          cacheDirectory: join(rootDir, "writes", cache),
+        })
+      const branch = open("first")
+      try {
+        const write = await branch.beginWrite({ dataset: orders, mode: "append" })
+        await write.writeRows(
+          Array.from({ length: 1_500 }, (_, index) => ({
+            id: `branch-${index}`,
+            customer: "written on the branch",
+            total: index,
+          }))
+        )
+        await write.commit()
+      } finally {
+        await branch.close()
+      }
+
+      // Another machine finds the branch's rows: its catalog and its files outlive the first.
+      const reopened = open("second")
+      try {
+        const rows = await sorted(reopened.readRows({ datasetId: orders.id }))
+        expect(rows.filter((row) => row.includes("written on the branch"))).toHaveLength(1_500)
+      } finally {
+        await reopened.close()
+      }
+
+      // The files are in production's storage, beside its data path, under Alice's slice alone.
+      const kept = join(rootDir, "production-branch-files")
+      const written = await listFiles(join(kept, mine.slice.id))
+      expect(written.length).toBeGreaterThan(0)
+      expect(await listFiles(join(kept, theirs.slice.id))).toEqual([])
+      expect(await listFiles(join(rootDir, "production"))).toEqual(stored)
+
+      const path = `${written[0]}`
+      const as = (token: string) => ({ headers: { authorization: `Bearer ${token}` } })
+      const url = (target: string) => new URL(target, branchFilesUrl)
+      expect((await fetch(url(path), as(mine.token))).status).toBe(200)
+      expect((await fetch(url(path), as(theirs.token))).status).toBe(404)
+      expect((await fetch(url(path), { method: "DELETE", ...as(theirs.token) })).status).toBe(204)
+      expect(await listFiles(join(kept, mine.slice.id))).toEqual(written)
+      expect((await fetch(url(`..%2F${mine.slice.id}%2F${path}`), as(theirs.token))).status).toBe(
+        400
+      )
+
+      // Dropping the slice deletes the files its branch wrote.
+      await dropLakeSlice(host, mine.slice.id)
+      expect(await listFiles(join(kept, mine.slice.id))).toEqual([])
+      expect((await fetch(url(path), as(mine.token))).status).toBe(401)
+    } finally {
+      await api.stop(true)
     }
   }, 60_000)
 })
@@ -380,4 +477,13 @@ async function sorted(rows: AsyncIterable<DatasetRow>): Promise<string[]> {
   const lines: string[] = []
   for await (const row of rows) lines.push(JSON.stringify(row))
   return lines.sort()
+}
+
+/** Every file under a directory, by path relative to it. */
+async function listFiles(directory: string): Promise<string[]> {
+  const entries = await readdir(directory, { recursive: true, withFileTypes: true }).catch(() => [])
+  return entries
+    .filter((entry) => entry.isFile())
+    .map((entry) => join(entry.parentPath, entry.name).slice(directory.length + 1))
+    .sort()
 }

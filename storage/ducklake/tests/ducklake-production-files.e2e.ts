@@ -4,9 +4,12 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { change, col, defineDataset } from "@sixb/core"
 import type { DatasetVersionRef } from "@sixb/core/lake-storage"
-import { DuckLakeStorage } from "../src"
+import type { DuckLakeStorage } from "../src"
+import { BRANCH_DATA_PATH, BranchFilesEndpoint } from "../src/internal/branch-files-endpoint"
 import { PRODUCTION_FILES_ROOT } from "../src/internal/catalog-slice"
 import { ProductionFilesProxy } from "../src/internal/production-files-proxy"
+import { ProductionRoute, SliceToken } from "../src/internal/production-route"
+import { BranchSchemas } from "./branch-database"
 import { collectRows, createLocalDuckLakeStorage } from "./test-utils"
 
 const orders = defineDataset("branch.files.orders", {
@@ -16,8 +19,10 @@ const orders = defineDataset("branch.files.orders", {
 
 let rootDir: string
 let production: DuckLakeStorage
+let branches: BranchSchemas
 
 beforeEach(async () => {
+  branches = new BranchSchemas()
   rootDir = await mkdtemp(join(tmpdir(), "sixb-ducklake-production-files-"))
   await mkdir(join(rootDir, "production"))
   production = createLocalDuckLakeStorage(join(rootDir, "production"))
@@ -34,6 +39,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await production.close()
+  await branches.drop()
   await rm(rootDir, { recursive: true, force: true })
 })
 
@@ -103,11 +109,10 @@ describe("a branch reading production's files", () => {
 
   // Red check: let ProductionFilesProxy.serve forward any method, or skip its password check.
   test("the proxy serves DuckDB alone, and only reads", async () => {
-    const proxy = new ProductionFilesProxy({
-      url: "http://127.0.0.1:9/",
-      token: () => "token",
-      cacheDirectory: join(rootDir, "cache"),
-    })
+    const proxy = new ProductionFilesProxy(
+      new ProductionRoute("http://127.0.0.1:9/", new SliceToken(() => "token"), "sliceFilesUrl"),
+      join(rootDir, "cache")
+    )
     try {
       const secret = proxy.secretSql()
       const port = /HTTP_PROXY '127\.0\.0\.1:(\d+)'/.exec(secret)?.[1]
@@ -130,6 +135,69 @@ describe("a branch reading production's files", () => {
       expect(elsewhere.status).toBe(403)
     } finally {
       await proxy.close()
+    }
+  })
+
+  // Red check: in BranchFilesEndpoint.serve, skip the key id check, or let dispatch forward a
+  // request it does not know: production then receives it.
+  test("the branch file endpoint serves DuckDB alone, and only the requests DuckLake makes", async () => {
+    const received: string[] = []
+    const upstream = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        const url = new URL(request.url)
+        received.push(
+          `${request.method} ${url.pathname}${url.search} ${request.headers.get("authorization")}`
+        )
+        await request.arrayBuffer()
+        return new Response(null, { status: 204 })
+      },
+    })
+    const endpoint = new BranchFilesEndpoint(
+      new ProductionRoute(
+        `${upstream.url}branch/`,
+        new SliceToken(() => "token"),
+        "branchFilesUrl"
+      ),
+      join(rootDir, "endpoint")
+    )
+    try {
+      const secret = endpoint.secretSql()
+      const port = /ENDPOINT '127\.0\.0\.1:(\d+)'/.exec(secret)?.[1]
+      const keyId = /KEY_ID '([^']+)'/.exec(secret)?.[1]
+      const bucket = BRANCH_DATA_PATH.slice("s3://".length, -1)
+      const signed = (credential = keyId) => ({
+        authorization: `AWS4-HMAC-SHA256 Credential=${credential}/20261130/us-east-1/s3/aws4_request, SignedHeaders=host, Signature=0`,
+      })
+      const send = (path: string, init: RequestInit = {}) =>
+        fetch(`http://127.0.0.1:${port}/${path}`, {
+          ...init,
+          headers: { ...signed(), ...init.headers },
+        })
+
+      const anonymous = await fetch(`http://127.0.0.1:${port}/${bucket}/main/t/a.parquet`)
+      const forged = await fetch(`http://127.0.0.1:${port}/${bucket}/main/t/a.parquet`, {
+        headers: signed("AKIAFORGED"),
+      })
+      const otherBucket = await send("production-lake/main/t/a.parquet")
+      const copy = await send(`${bucket}/main/t/b.parquet`, {
+        method: "PUT",
+        headers: { "x-amz-copy-source": `/${bucket}/main/t/a.parquet` },
+      })
+      const delimited = await send(`${bucket}?list-type=2&delimiter=%2F`)
+      const acl = await send(`${bucket}/main/t/a.parquet?acl`)
+      const written = await send(`${bucket}/main/t/a.parquet`, { method: "PUT", body: "parquet" })
+
+      expect([anonymous.status, forged.status]).toEqual([403, 403])
+      expect(otherBucket.status).toBe(404)
+      expect([copy.status, delimited.status, acl.status]).toEqual([501, 501, 501])
+      expect(await copy.text()).toContain("NotImplemented")
+      expect(written.status).toBe(200)
+      expect(received).toEqual(["PUT /branch/main/t/a.parquet Bearer token"])
+    } finally {
+      await endpoint.close()
+      upstream.stop(true)
     }
   })
 })
@@ -156,10 +224,11 @@ async function slice(): Promise<{
 }
 
 function openBranch(slicePath: string, url: string, token: () => string): DuckLakeStorage {
-  return new DuckLakeStorage({
-    catalog: { type: "duckdb", path: slicePath },
-    dataPath: join(rootDir, "branch", "data"),
-    productionFiles: { url, token, cacheDirectory: join(rootDir, "branch", "cache") },
+  return production.openBranch({
+    database: branches.database("files"),
+    slice: () => slicePath,
+    production: { sliceFilesUrl: url, branchFilesUrl: url, token },
+    cacheDirectory: join(rootDir, "branch", "cache"),
   })
 }
 

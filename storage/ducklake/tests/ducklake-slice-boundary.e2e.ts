@@ -6,7 +6,8 @@ import { join } from "node:path"
 import { DuckDBInstance } from "@duckdb/node-api"
 import { change, col, type DatasetDefinition, defineDataset } from "@sixb/core"
 import type { DatasetVersionRef, LakeSliceVersion } from "@sixb/core/lake-storage"
-import { DuckLakeStorage } from "../src"
+import type { DuckLakeStorage } from "../src"
+import { BranchSchemas } from "./branch-database"
 import { collectRows, createLocalDuckLakeStorage } from "./test-utils"
 
 // What leaves production: the slice's catalog and the files it serves. A branch holds the token,
@@ -426,6 +427,7 @@ async function productionLake() {
   await mkdir(join(rootDir, "production"))
   let production = createLocalDuckLakeStorage(join(rootDir, "production"))
   const servers: { stop(force: boolean): void }[] = []
+  const branches = new BranchSchemas()
 
   async function write(dataset: DatasetDefinition, rows: Record<string, unknown>[]) {
     await production.createDataset(dataset)
@@ -545,11 +547,12 @@ async function productionLake() {
   }
 
   function openBranch(slicePath: string, url: string): DuckLakeStorage {
-    const directory = join(rootDir, `branch-${Math.random()}`)
-    return new DuckLakeStorage({
-      catalog: { type: "duckdb", path: slicePath },
-      dataPath: join(directory, "data"),
-      productionFiles: { url, token: () => "token", cacheDirectory: join(directory, "cache") },
+    const name = `${Math.random()}`.slice(2, 10)
+    return production.openBranch({
+      database: branches.database(name),
+      slice: () => slicePath,
+      production: { sliceFilesUrl: url, branchFilesUrl: url, token: () => "token" },
+      cacheDirectory: join(rootDir, `branch-${name}`, "cache"),
     })
   }
 
@@ -598,6 +601,7 @@ async function productionLake() {
     async close() {
       for (const server of servers.splice(0)) server.stop(true)
       await production.close()
+      await branches.drop()
       await rm(rootDir, { recursive: true, force: true })
     },
   }

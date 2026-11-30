@@ -12,10 +12,11 @@ import type {
   LakeWriteSession,
   LatestVersionsSince,
   ListLatestVersionsSinceInput,
+  OpenLakeBranchInput,
   ReadDatasetChangesInput,
   ReadDatasetRowsInput,
 } from "@sixb/core/lake-storage"
-import { LakeStorageError } from "@sixb/core/lake-storage"
+import { BranchLake, branchLakeOptions, normalizeBranchOptions } from "./internal/branch-lake"
 import { DuckLakeChangeReader } from "./internal/ducklake-change-reader"
 import { DuckLakeCompaction } from "./internal/ducklake-compaction"
 import { DuckLakeConnectionManager } from "./internal/ducklake-connection-manager"
@@ -26,7 +27,6 @@ import { DuckLakeRowReader } from "./internal/ducklake-row-reader"
 import { DuckLakeSnapshotReader } from "./internal/ducklake-snapshot-reader"
 import { DuckLakeSqlExecutor } from "./internal/ducklake-sql-executor"
 import { DuckLakeWriteCoordinator } from "./internal/ducklake-write-coordinator"
-import { ProductionFilesProxy } from "./internal/production-files-proxy"
 import { assertDuckDbHoldsChanges } from "./internal/value-limits"
 import { isBranchVersionId } from "./internal/versions"
 import type { DuckLakeStorageOptions } from "./types"
@@ -53,11 +53,13 @@ export class DuckLakeStorage implements LakeStorageWithSql<"duckdb"> {
   private readonly compaction: DuckLakeCompaction
   private readonly snapshotReader: DuckLakeSnapshotReader
   private readonly writes: DuckLakeWriteCoordinator
-  private readonly productionFiles: ProductionFilesProxy | undefined
+  private readonly branch: BranchLake | undefined
+  private readonly configured: DuckLakeStorageOptions
 
   constructor(options: DuckLakeStorageOptions) {
+    this.configured = options
     const normalizedOptions: DuckLakeStorageOptions = {
-      ...options,
+      ...normalizeBranchOptions(options),
       alias: options.alias ?? "sixb_lake",
       createIfNotExists: options.createIfNotExists ?? true,
       readOnly: options.readOnly ?? false,
@@ -66,8 +68,8 @@ export class DuckLakeStorage implements LakeStorageWithSql<"duckdb"> {
         path: options.duckdb?.path ?? ":memory:",
       },
     }
-    this.productionFiles = productionFilesProxy(normalizedOptions)
-    this.connections = new DuckLakeConnectionManager(normalizedOptions, this.productionFiles)
+    this.branch = options.branch ? new BranchLake(options.branch) : undefined
+    this.connections = new DuckLakeConnectionManager(normalizedOptions, this.branch)
     this.datasets = new DuckLakeDatasetCatalog(normalizedOptions, this.connections)
     this.snapshotReader = new DuckLakeSnapshotReader(
       normalizedOptions,
@@ -98,7 +100,7 @@ export class DuckLakeStorage implements LakeStorageWithSql<"duckdb"> {
       this.writes.withCommitRuntime(run)
     )
     this.forks = new DuckLakeForks(normalizedOptions, this.connections, this.snapshotReader)
-    this.fork = this.productionFiles ? { ownsVersion: isBranchVersionId } : undefined
+    this.fork = this.branch ? { ownsVersion: isBranchVersionId } : undefined
     this.sql = new DuckLakeSqlExecutor(
       normalizedOptions,
       this.connections,
@@ -176,24 +178,21 @@ export class DuckLakeStorage implements LakeStorageWithSql<"duckdb"> {
   }
 
   /**
+   * This lake on a branch: the slice production cut is its catalog, imported the first time into
+   * the branch's PostgreSQL schema; the project's DuckDB settings carry over, and production keeps
+   * what the branch writes. See the README, "Branches".
+   */
+  openBranch(input: OpenLakeBranchInput): DuckLakeStorage {
+    return new DuckLakeStorage(branchLakeOptions(this.configured, input))
+  }
+
+  /**
    * `close()` is provider-specific and intentionally not part of the core
    * LakeStorage interface.
    */
   async close(): Promise<void> {
     await this.compaction.close()
     await this.connections.close()
-    await this.productionFiles?.close()
+    await this.branch?.close()
   }
-}
-
-/** A branch's way to production's files, when its catalog is a slice of production's. */
-function productionFilesProxy(options: DuckLakeStorageOptions): ProductionFilesProxy | undefined {
-  if (options.productionFiles === undefined) return undefined
-
-  if (options.catalog.type !== "duckdb" || options.dataPath === undefined) {
-    throw new LakeStorageError(
-      "[SixbDuckLake] A branch reading production's files attaches its slice as a DuckDB-file catalog, with a dataPath for what it writes."
-    )
-  }
-  return new ProductionFilesProxy(options.productionFiles)
 }

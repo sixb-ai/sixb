@@ -7,31 +7,50 @@ import { DuckDBInstance } from "@duckdb/node-api"
 import { change, col, defineDataset } from "@sixb/core"
 import { runLakeForksContractSuite } from "@sixb/core/testing"
 import { DuckLakeStorage, type DuckLakeStorageOptions } from "../src"
+import { BranchSchemas, listBucket, listLocalFiles } from "./branch-database"
 import { collectRows } from "./test-utils"
 
 // A PostgreSQL catalog keeps rows inlined in the catalog encoded (strings as bytea, timestamps as
-// text): the slice must decode them as DuckLake does. Files on S3 are served through production.
-const roots = new WeakMap<DuckLakeStorage, string>()
+// text): the slice must decode them as DuckLake does. Files on S3 are served through production,
+// and a branch's own files are kept there under its slice's prefix.
+const lakes = new WeakMap<
+  DuckLakeStorage,
+  { rootDir: string; dataPath: string; branches: BranchSchemas }
+>()
 
 for (const data of ["local", "s3"] as const) {
   runLakeForksContractSuite(`DuckLakeStorage postgres catalog, ${data} files, forks contract`, {
     async createStorage() {
       const rootDir = await mkdtemp(join(tmpdir(), "sixb-ducklake-forks-remote-"))
-      const storage = new DuckLakeStorage(productionOptions(rootDir, data))
-      roots.set(storage, rootDir)
+      const options = productionOptions(rootDir, data)
+      const storage = new DuckLakeStorage(options)
+      lakes.set(storage, {
+        rootDir,
+        dataPath: `${options.dataPath}`,
+        branches: new BranchSchemas(),
+      })
       return storage
     },
     async teardown(storage) {
       await storage.close()
-      const rootDir = roots.get(storage)
-      if (rootDir) await rm(rootDir, { recursive: true, force: true })
+      const lake = lakes.get(storage)
+      await lake?.branches.drop()
+      if (lake) await rm(lake.rootDir, { recursive: true, force: true })
     },
-    openBranch: ({ slicePath, filesUrl, token, directory }) =>
-      new DuckLakeStorage({
-        catalog: { type: "duckdb", path: slicePath },
-        dataPath: join(directory, "data"),
-        productionFiles: { url: filesUrl, token, cacheDirectory: join(directory, "cache") },
-      }),
+    openBranch: (production, { branch, ...input }) => {
+      const lake = lakes.get(production)
+      if (!lake) throw new Error("No such production lake")
+      return production.openBranch({ ...input, database: lake.branches.database(branch) })
+    },
+    async listStorage(production) {
+      const lake = lakes.get(production)
+      if (!lake) throw new Error("No such production lake")
+      if (!lake.dataPath.startsWith("s3://")) return listLocalFiles(lake.rootDir)
+
+      // The data path and the directories beside it share its name as a prefix.
+      const key = new URL(lake.dataPath).pathname.slice(1).replace(/\/$/, "")
+      return listBucket(key)
+    },
   })
 }
 

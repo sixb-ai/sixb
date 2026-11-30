@@ -114,7 +114,7 @@ export class DuckLakeMaintenance implements LakeMaintenance {
     }
 
     // A branch's lake holds production's versions it was cut with: they stay, whatever their age.
-    if (this.options.productionFiles !== undefined) {
+    if (this.options.branch !== undefined) {
       for (const snapshotId of await this.productionSnapshots()) protect.add(snapshotId)
     }
 
@@ -208,7 +208,7 @@ export class DuckLakeMaintenance implements LakeMaintenance {
 
   /** The disk branches' copies take, by dataset: each copy's name starts with its table's uuid. */
   private async copyBytesByDataset(): Promise<ReadonlyMap<string, number>> {
-    if (this.options.productionFiles !== undefined) return new Map()
+    if (this.options.branch !== undefined) return new Map()
 
     const { dataPath, tables } = await this.connections.withAttachedRuntime(async (runtime) => ({
       dataPath: await catalogDataPath(this.options, runtime),
@@ -319,7 +319,7 @@ export class DuckLakeMaintenance implements LakeMaintenance {
 
     return this.connections.withMaintenanceRuntime(retention.signal, async (runtime) => {
       // A branch never deletes production's files: they leave its schedule unread by DuckLake.
-      if (this.options.productionFiles !== undefined && !retention.dryRun) {
+      if (this.options.branch !== undefined && !retention.dryRun) {
         await runtime.run(
           `DELETE FROM ${duckLakeMetadataTableName(this.options, "ducklake_files_scheduled_for_deletion")} WHERE path LIKE ${quoteSqlString(`${PRODUCTION_FILES_ROOT}%`)}`
         )

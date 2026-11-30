@@ -237,7 +237,7 @@ export class DuckLakeCompaction {
     runtime: DuckDbQueryRuntime,
     storage: ReadonlyMap<bigint, DuckLakeTableStorage>
   ): Promise<boolean> {
-    if (this.options.productionFiles === undefined || storage.size === 0) return false
+    if (this.options.branch === undefined || storage.size === 0) return false
 
     const [row] = await runtime.query(`
       SELECT count(*) AS files FROM ${duckLakeMetadataTableName(this.options, "ducklake_data_file")}

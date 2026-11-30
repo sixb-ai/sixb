@@ -946,7 +946,7 @@ export class DuckLakeSnapshotReader {
     // branch's changed its table in this catalog, so those are counted, and the version itself.
     const from = BigInt(fromSnapshotId)
     const to = BigInt(toSnapshotId)
-    const forked = this.options.productionFiles !== undefined && from < BRANCH_SNAPSHOT_BASE
+    const forked = this.options.branch !== undefined && from < BRANCH_SNAPSHOT_BASE
     const counted = forked ? (to >= BRANCH_SNAPSHOT_BASE ? BRANCH_SNAPSHOT_BASE : to + 1n) : from
     const [count] = await runtime.query(`
       SELECT count(*) AS snapshot_count

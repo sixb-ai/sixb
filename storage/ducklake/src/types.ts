@@ -62,6 +62,11 @@ export interface DuckDbRuntimeOptions {
  */
 export interface DuckLakePostgresPoolOptions {
   readonly maxConnections?: number
+  /**
+   * What a query does when every connection is taken: `"force"` opens another (DuckDB's default),
+   * `"wait"` waits up to `waitTimeoutMillis`, `"try"` fails at once.
+   */
+  readonly acquireMode?: "force" | "wait" | "try"
   readonly waitTimeoutMillis?: number
   readonly maxLifetimeMillis?: number
   readonly idleTimeoutMillis?: number
@@ -131,15 +136,23 @@ export type DuckDbSecretOptions =
   | AzureSecretOptions
 
 /**
- * How a branch reads production's files, for a catalog production sliced for it (see the README,
- * "Branches"). The provider reaches them through a loopback proxy that caches them on disk.
+ * A branch's lake, as `openBranch` opens it (see the README, "Branches"): its catalog is the slice
+ * production cut, imported into the branch's PostgreSQL catalog the first time; production serves
+ * the files the slice reads and keeps the ones the branch writes.
  */
-export interface DuckLakeProductionFilesOptions {
-  /** Production's lake file route: its API origin followed by `/api/lake/slice-files/`. */
-  readonly url: string
+export interface DuckLakeBranchOptions {
+  /** The slice's local file. Called only to import it into a catalog that has none yet. */
+  readonly slice: () => string | Promise<string>
+  /** Production's route for the slice's files: its API origin and `/api/lake/slice-files/`. */
+  readonly sliceFilesUrl: string
+  /** Production's route for the branch's own files: its API origin and `/api/lake/branch-files/`. */
+  readonly branchFilesUrl: string
   /** The slice's token. Called again when production answers that the last one expired. */
   readonly token: () => string | Promise<string>
-  /** Where production's files are cached by name. Kept across restarts; nothing evicts it. */
+  /**
+   * This machine's directory for the lake: production's files cached by name, kept across restarts
+   * and never evicted, and uploads staged. One process at a time.
+   */
   readonly cacheDirectory: string
 }
 
@@ -166,8 +179,8 @@ export interface DuckLakeStorageOptions {
   readonly createIfNotExists?: boolean
   readonly readOnly?: boolean
   /**
-   * For a branch whose catalog is a slice of production's: where production's files are read.
-   * The catalog must be a DuckDB file, and `dataPath` holds what the branch writes.
+   * Set by `openBranch` on a branch's lake. The catalog is the branch's PostgreSQL schema, and the
+   * provider sets the data path: production keeps the branch's files.
    */
-  readonly productionFiles?: DuckLakeProductionFilesOptions
+  readonly branch?: DuckLakeBranchOptions
 }

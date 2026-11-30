@@ -1,12 +1,17 @@
-import { test as bunTest, describe, expect } from "bun:test"
+import { afterEach, test as bunTest, describe, expect, setSystemTime } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { col, defineDataset } from "../datasets"
 import { change } from "../datasets/changes"
 import type { DatasetDefinition } from "../datasets/types"
-import type { LakeForks } from "../lake-storage/forks"
-import type { DatasetRow, DatasetVersionRef, LakeStorage } from "../lake-storage/types"
+import type { LakeFile, LakeForks } from "../lake-storage/forks"
+import type {
+  DatasetRow,
+  DatasetVersionRef,
+  LakeStorage,
+  OpenLakeBranchInput,
+} from "../lake-storage/types"
 
 /** A lake production can cut slices of. */
 export type ForkableLakeStorage = LakeStorage & { readonly forks: LakeForks }
@@ -16,17 +21,23 @@ export interface LakeForksContractSuiteOptions<TStorage extends ForkableLakeStor
   readonly createStorage: () => TStorage | Promise<TStorage>
   readonly teardown?: (storage: TStorage) => void | Promise<void>
   /**
-   * The lake a branch attaches a slice as: the slice at `slicePath` is its catalog, `filesUrl`
-   * serves production's files to `token`, and `directory` is the branch's own.
+   * Production's lake opened on a branch (`openBranch`), in a database of the runner's: the same
+   * `branch` opens the same catalog again, as another process or machine would.
    */
-  readonly openBranch: (input: OpenBranchLakeInput) => LakeStorage | Promise<LakeStorage>
+  readonly openBranch: (
+    production: TStorage,
+    input: OpenBranchLakeInput
+  ) => LakeStorage | Promise<LakeStorage>
+  /**
+   * Every file production's storage holds, data path and beside it, by a name of the runner's.
+   * Lets the suite check that a branch's writes land only under its own slice's prefix.
+   */
+  readonly listStorage: (production: TStorage) => Promise<readonly string[]>
 }
 
-export interface OpenBranchLakeInput {
-  readonly slicePath: string
-  readonly filesUrl: string
-  readonly token: () => string
-  readonly directory: string
+export interface OpenBranchLakeInput extends Omit<OpenLakeBranchInput, "database"> {
+  /** Names the branch's catalog. */
+  readonly branch: string
 }
 
 const invoices = defineDataset("contract.forks.invoices", {
@@ -49,6 +60,10 @@ const salaries = defineDataset("contract.forks.salaries", {
 const later = defineDataset("contract.forks.later", { schema: [col("id", "string")] })
 
 const TOKEN = "contract-slice-token"
+const OTHER_TOKEN = "contract-other-slice-token"
+/** The slices the stand-in route serves the branch files of, by token. */
+const SLICE = "lakeslice_contract"
+const OTHER_SLICE = "lakeslice_contract_other"
 
 /**
  * Each test seeds a history, cuts a slice and opens a branch on real files: seconds on a slow
@@ -80,6 +95,41 @@ export function runLakeForksContractSuite<TStorage extends ForkableLakeStorage>(
     }
   }
 
+  /** A slice of `datasetIds` at the lake's point now, its file and the route that serves it. */
+  const cutSlice = async (production: TStorage, directory: string, datasetIds: string[]) => {
+    const point = await production.forks.currentPoint()
+    const at = await production.forks.versionsAt({ point, datasetIds })
+    const versions = datasetIds.map((datasetId) => ref(at, datasetId))
+    const slicePath = join(directory, "slice.ducklake")
+    const served = await production.forks.writeSlice({
+      point,
+      versions,
+      path: slicePath,
+      record: async () => undefined,
+    })
+    return { point, versions, slicePath, served, route: serveProduction(production, served) }
+  }
+
+  /** The branch's lake, as a process with its own cache directory opens it. */
+  const openBranch = (
+    production: TStorage,
+    input: { readonly slicePath: string; readonly url: string; readonly cache: string }
+  ) =>
+    options.openBranch(production, {
+      branch: "contract",
+      slice: () => input.slicePath,
+      production: {
+        sliceFilesUrl: `${input.url}slice/`,
+        branchFilesUrl: `${input.url}branch/`,
+        token: () => TOKEN,
+      },
+      cacheDirectory: input.cache,
+    })
+
+  afterEach(() => {
+    setSystemTime()
+  })
+
   describe(label, () => {
     test("a branch reads exactly the sliced versions, as of the point", async () => {
       await withLakes(async ({ production, directory }) => {
@@ -108,13 +158,12 @@ export function runLakeForksContractSuite<TStorage extends ForkableLakeStorage>(
           },
         })
         expect(recorded).toEqual([served])
-        const files = await serveFiles(production, served)
+        const route = serveProduction(production, served)
         try {
-          const branch = await options.openBranch({
+          const branch = await openBranch(production, {
             slicePath,
-            filesUrl: files.url,
-            token: () => TOKEN,
-            directory: join(directory, "branch"),
+            url: route.url,
+            cache: join(directory, "cache"),
           })
           try {
             expect((await branch.listDatasets()).map((dataset) => dataset.id).sort()).toEqual(
@@ -127,41 +176,40 @@ export function runLakeForksContractSuite<TStorage extends ForkableLakeStorage>(
               expect(await sortedRows(branch.readRows({ datasetId: version.datasetId }))).toEqual(
                 await sortedRows(production.readRows(version))
               )
+              // The version keeps production's id: the branch's catalog holds production's ids.
               expect(
                 (await branch.listVersions(version.datasetId)).map((listed) => listed.versionId)
               ).toEqual([version.versionId])
+              // So does its snapshot, as of its commit.
+              expect(
+                (await branch.getVersion(version.datasetId, version.versionId))?.createdAt
+              ).toEqual(
+                (await production.getVersion(version.datasetId, version.versionId))?.createdAt
+              )
             }
-            expect(files.refused()).toBe(0)
+            expect(route.refused()).toBe(0)
           } finally {
             await branch.close?.()
           }
         } finally {
-          files.stop()
+          route.stop()
         }
       })
     })
 
-    test("a branch writing over the slice changes nothing in production", async () => {
+    // Red check (@sixb/ducklake): in LakeBranchFileStore.sliceRoot, leave the slice's id out of
+    // the prefix: the branch's files are listed for every slice.
+    test("a branch's writes land under its slice's prefix in production's storage, and nowhere else", async () => {
       await withLakes(async ({ production, directory }) => {
         await seedHistory(production)
-        const point = await production.forks.currentPoint()
-        const at = await production.forks.versionsAt({ point, datasetIds: [invoices.id] })
-        const versions = [ref(at, invoices.id)]
-        const slicePath = join(directory, "slice.ducklake")
-        const served = await production.forks.writeSlice({
-          point,
-          versions,
-          path: slicePath,
-          record: async () => undefined,
-        })
+        const cut = await cutSlice(production, directory, [invoices.id])
         const before = await sortedRows(production.readRows({ datasetId: invoices.id }))
-        const files = await serveFiles(production, served)
+        const stored = new Set(await options.listStorage(production))
         try {
-          const branch = await options.openBranch({
-            slicePath,
-            filesUrl: files.url,
-            token: () => TOKEN,
-            directory: join(directory, "branch"),
+          const branch = await openBranch(production, {
+            slicePath: cut.slicePath,
+            url: cut.route.url,
+            cache: join(directory, "cache"),
           })
           try {
             const merge = await branch.beginMerge({ dataset: invoicesWithStatus })
@@ -170,21 +218,223 @@ export function runLakeForksContractSuite<TStorage extends ForkableLakeStorage>(
               change.upsert({ id: "inv-9999", customer: "Branch", amount: 1, status: "draft" }),
             ])
             await merge.commit()
+            await appendOnBranch(branch, 2_000)
 
             expect((await sortedRows(branch.readRows({ datasetId: invoices.id }))).length).toBe(
-              before.length
+              before.length + 2_000
             )
           } finally {
             await branch.close?.()
           }
         } finally {
-          files.stop()
+          cut.route.stop()
         }
 
+        // Production's versions and rows are as they were.
         expect((await production.getLatestVersion(invoices.id))?.versionId).toBe(
-          versions[0]?.versionId
+          cut.versions[0]?.versionId
         )
         expect(await sortedRows(production.readRows({ datasetId: invoices.id }))).toEqual(before)
+
+        // Every file the branch wrote is under its slice's prefix, and is all production stores anew.
+        const written = await listAll(production, SLICE)
+        const added = (await options.listStorage(production)).filter((name) => !stored.has(name))
+        expect(written.length).toBeGreaterThan(0)
+        expect(added.length).toBe(written.length)
+        for (const name of added) {
+          expect(name).toContain(SLICE)
+          expect(written.some((path) => name.endsWith(path))).toBe(true)
+        }
+        expect(await listAll(production, OTHER_SLICE)).toEqual([])
+      })
+    })
+
+    // Red check (@sixb/ducklake): in branch-catalog.ts `ensureBranchCatalog`, import whether or
+    // not the schema holds a catalog: the second process asks for the slice again.
+    test("a branch opened again, by another process, finds what the first one wrote", async () => {
+      await withLakes(async ({ production, directory }) => {
+        await seedHistory(production)
+        const cut = await cutSlice(production, directory, [invoices.id])
+        try {
+          const first = await openBranch(production, {
+            slicePath: cut.slicePath,
+            url: cut.route.url,
+            cache: join(directory, "first"),
+          })
+          let rows: string[]
+          let versions: string[]
+          try {
+            await appendOnBranch(first, 1_500)
+            const merge = await first.beginMerge({ dataset: invoicesWithStatus })
+            await merge.writeChanges([change.delete({ id: "inv-0010" })])
+            await merge.commit()
+            rows = await sortedRows(first.readRows({ datasetId: invoices.id }))
+            versions = (await first.listVersions(invoices.id)).map((version) => version.versionId)
+          } finally {
+            await first.close?.()
+          }
+
+          // Another machine: no cache, and no slice file (it would import it only once).
+          const second = await options.openBranch(production, {
+            branch: "contract",
+            slice: () => {
+              throw new Error("The catalog was imported already")
+            },
+            production: {
+              sliceFilesUrl: `${cut.route.url}slice/`,
+              branchFilesUrl: `${cut.route.url}branch/`,
+              token: () => TOKEN,
+            },
+            cacheDirectory: join(directory, "second"),
+          })
+          try {
+            expect(versions.length).toBe(3)
+            expect(
+              (await second.listVersions(invoices.id)).map((version) => version.versionId)
+            ).toEqual(versions)
+            expect(await sortedRows(second.readRows({ datasetId: invoices.id }))).toEqual(rows)
+          } finally {
+            await second.close?.()
+          }
+        } finally {
+          cut.route.stop()
+        }
+      })
+    })
+
+    // Red check (@sixb/ducklake): in BranchFilesEndpoint.deleteUpstream, forward nothing: the
+    // branch's replaced file stays in production's storage.
+    test("a branch's maintenance deletes its own files and none of production's", async () => {
+      await withLakes(async ({ production, directory }) => {
+        await seedHistory(production)
+        const cut = await cutSlice(production, directory, [invoices.id])
+        try {
+          const branch = await openBranch(production, {
+            slicePath: cut.slicePath,
+            url: cut.route.url,
+            cache: join(directory, "cache"),
+          })
+          try {
+            await appendOnBranch(branch, 2_000)
+            const written = await listAll(production, SLICE)
+
+            // Replacing every row leaves the branch's first file unread by its latest version.
+            const replace = await branch.beginWrite({
+              dataset: invoicesWithStatus,
+              mode: "snapshot",
+            })
+            await replace.writeRows(
+              Array.from({ length: 1_200 }, (_, index) => ({
+                id: `rep-${index}`,
+                customer: "Replaced",
+                amount: index,
+                status: null,
+              }))
+            )
+            await replace.commit()
+
+            setSystemTime(new Date(Date.now() + 4 * 60 * 60_000))
+            const report = await branch.maintenance?.applyRetention({
+              keepVersionsForMs: 60 * 60_000,
+              deleteFilesAfterMs: 60 * 60_000,
+            })
+
+            const kept = await listAll(production, SLICE)
+            expect(report?.deletedFiles ?? 0).toBeGreaterThan(0)
+            expect(written.some((path) => !kept.includes(path))).toBe(true)
+            expect(cut.route.writes()).toBe(0)
+            for (const path of cut.served) {
+              expect(await production.forks.openFile(path)).not.toBeNull()
+            }
+            expect(
+              (await sortedRows(branch.readRows(cut.versions[0] as DatasetVersionRef))).length
+            ).toBe(
+              (await sortedRows(production.readRows(cut.versions[0] as DatasetVersionRef))).length
+            )
+          } finally {
+            await branch.close?.()
+          }
+        } finally {
+          cut.route.stop()
+        }
+      })
+    })
+
+    // Red check (@sixb/ducklake): in LakeBranchFileStore.location, skip `assertServedPath`.
+    test("keeps each branch's files under its own slice, and no path outside it", async () => {
+      await withLakes(async ({ production }) => {
+        const files = production.forks.branchFiles
+        const bytes = new TextEncoder().encode("0123456789")
+        await files.write(
+          SLICE,
+          "main/orders/a.parquet",
+          new Response(bytes).body as ReadableStream
+        )
+        await files.write(
+          SLICE,
+          "main/orders/b.parquet",
+          new Response(bytes).body as ReadableStream
+        )
+
+        const file = await files.open(SLICE, "main/orders/a.parquet")
+        expect(file?.sizeBytes).toBe(10)
+        expect(
+          new Uint8Array(
+            await new Response(file?.read({ start: 2, endInclusive: 5 })).arrayBuffer()
+          )
+        ).toEqual(bytes.subarray(2, 6))
+        expect(await files.open(OTHER_SLICE, "main/orders/a.parquet")).toBeNull()
+        expect(await files.list(OTHER_SLICE, { prefix: "", limit: 10 })).toEqual({ files: [] })
+
+        const first = await files.list(SLICE, { prefix: "main/", limit: 1 })
+        const second = await files.list(SLICE, { prefix: "main/", limit: 1, after: first.next })
+        expect([...first.files, ...second.files].map((listed) => listed.path)).toEqual([
+          "main/orders/a.parquet",
+          "main/orders/b.parquet",
+        ])
+        expect(second.next).toBeUndefined()
+
+        for (const outside of ["../x", "a/../../b", "/etc/passwd", "", "a//b", "a\\b"]) {
+          const opened = await files.open(SLICE, outside).catch((error) => error)
+          expect(opened).toBeInstanceOf(Error)
+          const written = await files
+            .write(SLICE, outside, new Response(bytes).body as ReadableStream)
+            .catch((error) => error)
+          expect(written).toBeInstanceOf(Error)
+        }
+        for (const slice of ["..", "../lakeslice_contract", "a/b", ""]) {
+          const opened = await files.open(slice, "main/orders/a.parquet").catch((error) => error)
+          expect(opened).toBeInstanceOf(Error)
+        }
+
+        await files.delete(SLICE, "main/orders/a.parquet")
+        await files.delete(SLICE, "main/orders/missing.parquet")
+        expect(await files.open(SLICE, "main/orders/a.parquet")).toBeNull()
+
+        await files.drop(SLICE)
+        expect(await files.list(SLICE, { prefix: "", limit: 10 })).toEqual({ files: [] })
+      })
+    })
+
+    // Red check (@sixb/ducklake): in LakeBranchFileStore.release, delete a gone slice's files
+    // whatever their age: those of a slice recorded after the live ones were read go too.
+    test("releases a gone slice's branch files once they are past a grace, and a live one's never", async () => {
+      await withLakes(async ({ production }) => {
+        const files = production.forks.branchFiles
+        const body = () => new Response("parquet").body as ReadableStream<Uint8Array>
+        await files.write(SLICE, "main/t/live.parquet", body())
+        await files.write(OTHER_SLICE, "main/t/gone.parquet", body())
+
+        // A slice recorded after the live ones were read: its files are new, and stay.
+        expect(await production.forks.releaseFiles({ liveSlices: [] })).toBe(0)
+        expect(await listAll(production, OTHER_SLICE)).toEqual(["main/t/gone.parquet"])
+
+        setSystemTime(new Date(Date.now() + 2 * 60 * 60_000))
+        expect(
+          await production.forks.releaseFiles({ liveSlices: [{ id: SLICE, files: [] }] })
+        ).toBe(1)
+        expect(await listAll(production, OTHER_SLICE)).toEqual([])
+        expect(await listAll(production, SLICE)).toEqual(["main/t/live.parquet"])
       })
     })
 
@@ -338,40 +588,104 @@ async function sortedRows(rows: AsyncIterable<DatasetRow>): Promise<string[]> {
   return lines.sort()
 }
 
-/** A stand-in for production's file route: the slice's files to its token, nothing else. */
-async function serveFiles(lake: ForkableLakeStorage, listed: ReadonlySet<string>) {
+/** Appends rows to the invoices on a branch: one more file of its own. */
+async function appendOnBranch(branch: LakeStorage, count: number): Promise<void> {
+  const write = await branch.beginWrite({ dataset: invoicesWithStatus, mode: "append" })
+  await write.writeRows(
+    Array.from({ length: count }, (_, index) => ({
+      id: `branch-${count}-${index}`,
+      customer: `branch-customer-${index % 17}`,
+      amount: index / 3,
+      status: "draft",
+    }))
+  )
+  await write.commit()
+}
+
+/** Every file of a slice's branch, by path. */
+async function listAll(lake: ForkableLakeStorage, sliceId: string): Promise<string[]> {
+  const paths: string[] = []
+  let after: string | undefined
+  for (;;) {
+    const page = await lake.forks.branchFiles.list(sliceId, {
+      prefix: "",
+      limit: 100,
+      ...(after === undefined ? {} : { after }),
+    })
+    paths.push(...page.files.map((file) => file.path))
+    if (page.next === undefined) return paths
+    after = page.next
+  }
+}
+
+/**
+ * A stand-in for production's lake routes: `slice/` serves the slice's files to its token, and
+ * `branch/` keeps the files of the slice each token names. Nothing else.
+ */
+function serveProduction(lake: ForkableLakeStorage, listed: ReadonlySet<string>) {
   let refused = 0
+  let writes = 0
+  const slices = new Map([
+    [`Bearer ${TOKEN}`, SLICE],
+    [`Bearer ${OTHER_TOKEN}`, OTHER_SLICE],
+  ])
+
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     async fetch(request) {
-      const path = new URL(request.url).pathname
-        .slice(1)
-        .split("/")
-        .map(decodeURIComponent)
-        .join("/")
-      const file =
-        request.headers.get("authorization") === `Bearer ${TOKEN}` && listed.has(path)
-          ? await lake.forks.openFile(path)
-          : null
-      if (!file) {
-        refused += 1
-        return new Response(null, { status: 404 })
+      const url = new URL(request.url)
+      const [route, ...segments] = url.pathname.slice(1).split("/")
+      const path = segments.map(decodeURIComponent).join("/")
+      const sliceId = slices.get(request.headers.get("authorization") ?? "")
+
+      if (route === "slice") {
+        if (request.method !== "GET" && request.method !== "HEAD") writes += 1
+        const file =
+          sliceId === SLICE &&
+          listed.has(path) &&
+          (request.method === "GET" || request.method === "HEAD")
+            ? await lake.forks.openFile(path)
+            : null
+        if (!file) {
+          refused += 1
+          return new Response(null, { status: 404 })
+        }
+        return fileResponse(request, file)
       }
 
-      const range = /^bytes=(\d+)-(\d+)$/.exec(request.headers.get("range") ?? "")
-      if (request.method === "HEAD" || !range) {
-        return new Response(request.method === "HEAD" ? null : file.read(), {
-          headers: { "content-length": String(file.sizeBytes), "accept-ranges": "bytes" },
+      if (route !== "branch" || !sliceId) {
+        refused += 1
+        return new Response(null, { status: route === "branch" ? 401 : 404 })
+      }
+
+      const files = lake.forks.branchFiles
+      if (request.method === "GET" && path === "") {
+        const page = await files.list(sliceId, {
+          prefix: url.searchParams.get("prefix") ?? "",
+          limit: Number(url.searchParams.get("limit") ?? 1_000),
+          ...(url.searchParams.get("after") ? { after: `${url.searchParams.get("after")}` } : {}),
+        })
+        return Response.json({
+          files: page.files.map((file) => ({
+            ...file,
+            lastModified: file.lastModified.toISOString(),
+          })),
+          next: page.next ?? null,
         })
       }
+      if (request.method === "PUT") {
+        await files.write(sliceId, path, request.body ?? new ReadableStream())
+        return new Response(null, { status: 204 })
+      }
+      if (request.method === "DELETE") {
+        await files.delete(sliceId, path)
+        return new Response(null, { status: 204 })
+      }
 
-      const start = Number(range[1])
-      const endInclusive = Math.min(Number(range[2]), file.sizeBytes - 1)
-      return new Response(file.read({ start, endInclusive }), {
-        status: 206,
-        headers: { "content-range": `bytes ${start}-${endInclusive}/${file.sizeBytes}` },
-      })
+      const file = await files.open(sliceId, path)
+      if (!file) return new Response(null, { status: 404 })
+      return fileResponse(request, file)
     },
   })
 
@@ -379,6 +693,36 @@ async function serveFiles(lake: ForkableLakeStorage, listed: ReadonlySet<string>
     url: `http://127.0.0.1:${server.port}/`,
     listed,
     refused: () => refused,
+    /** Requests that would change one of production's own files. */
+    writes: () => writes,
     stop: () => server.stop(true),
   }
 }
+
+function fileResponse(
+  request: Request,
+  file: { readonly sizeBytes: number; readonly lastModified?: Date; read: LakeFileRead }
+): Response {
+  const headers: Record<string, string> = {
+    "content-length": String(file.sizeBytes),
+    "accept-ranges": "bytes",
+    ...(file.lastModified ? { "last-modified": file.lastModified.toUTCString() } : {}),
+  }
+  const range = /^bytes=(\d+)-(\d+)$/.exec(request.headers.get("range") ?? "")
+  if (request.method === "HEAD" || !range) {
+    return new Response(request.method === "HEAD" ? null : file.read(), { headers })
+  }
+
+  const start = Number(range[1])
+  const endInclusive = Math.min(Number(range[2]), file.sizeBytes - 1)
+  return new Response(file.read({ start, endInclusive }), {
+    status: 206,
+    headers: {
+      ...headers,
+      "content-length": String(endInclusive - start + 1),
+      "content-range": `bytes ${start}-${endInclusive}/${file.sizeBytes}`,
+    },
+  })
+}
+
+type LakeFileRead = LakeFile["read"]
