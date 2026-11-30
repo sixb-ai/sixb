@@ -40,6 +40,7 @@ const HTTP_STATUS_BY_ERROR_CODE: Partial<Record<SixbErrorCode, number>> = {
   "vector.response_invalid": 502,
   "ai.usage_limit_exceeded": 429,
   "ai.usage_limit_unavailable": 429,
+  "storage.unavailable": 503,
 }
 
 interface RouteResponseSet {
@@ -102,6 +103,15 @@ export function handleRouteError(
   code?: SixbErrorCode
   details?: ReadonlyJsonValue
 } {
+  // An unreachable database, or one that refuses this runtime's login, is no fault of the caller:
+  // 503, and none of the database's own words, which name its roles and hosts.
+  if (isStorageUnavailable(error)) {
+    console.error(`[SixbServer] Storage is unavailable: ${summarize(error)}`)
+    set.status = 503
+    set.headers = { ...headersOf(set), "Retry-After": "5" }
+    return { error: STORAGE_UNAVAILABLE, code: "storage.unavailable" }
+  }
+
   if (isSixbError(error)) {
     set.status = HTTP_STATUS_BY_ERROR_CODE[error.code] ?? 500
     if (error.code === "ai.usage_limit_exceeded") setRetryAfterFromDetails(set, error.details)
@@ -146,6 +156,51 @@ export function handleRouteError(
   const message = error instanceof Error ? error.message : String(error)
   set.status = 400
   return { error: message }
+}
+
+const STORAGE_UNAVAILABLE =
+  "[SixbServer] Storage is temporarily unavailable. Try again in a moment."
+
+/**
+ * PostgreSQL's classes of failures that say nothing of the request: a connection that fails
+ * (08), a login refused (28), too many connections (53300), an operator's shutdown (57P01–57P03).
+ */
+const UNAVAILABLE_SQLSTATE = /^(08...|28...|53300|57P0[1-3])$/
+
+/** What postgres.js says of a connection it could not open or keep. */
+const UNAVAILABLE_CLIENT_CODES = new Set([
+  "CONNECTION_CLOSED",
+  "CONNECTION_DESTROYED",
+  "CONNECT_TIMEOUT",
+])
+
+/**
+ * Whether `error` is storage being unavailable: coded so by a provider, or a raw PostgreSQL
+ * failure of the connection itself, which a provider let through.
+ */
+function isStorageUnavailable(error: unknown): boolean {
+  if (isSixbError(error)) return error.code === "storage.unavailable"
+  if (!(error instanceof Error)) return false
+
+  const { code, severity } = error as { readonly code?: unknown; readonly severity?: unknown }
+  if (typeof code === "string" && UNAVAILABLE_CLIENT_CODES.has(code)) return true
+  if (typeof severity !== "string") return false
+
+  return (
+    severity === "FATAL" ||
+    severity === "PANIC" ||
+    (typeof code === "string" && UNAVAILABLE_SQLSTATE.test(code))
+  )
+}
+
+function summarize(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function headersOf(set: RouteResponseSet): Record<string, unknown> {
+  return typeof set.headers === "object" && set.headers !== null
+    ? (set.headers as Record<string, unknown>)
+    : {}
 }
 
 function setRetryAfterFromDetails(set: RouteResponseSet, details: ReadonlyJsonValue | undefined) {
