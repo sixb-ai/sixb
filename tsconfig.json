@@ -188,6 +188,7 @@
       "@sixb/env-doppler": ["./env/doppler/src/index.ts"],
       "@sixb/ducklake": ["./storage/ducklake/src/index.ts"],
       "@sixb/cli": ["./packages/cli/src/index.ts"],
+      "@sixb/cli/assets": ["./packages/cli/src/cli-assets.ts"],
       "sixb/command": ["./packages/sixb/src/index.ts"],
       "@sixb/desktop": ["./packages/desktop/src/index.ts"],
       "@sixb/lake-local": ["./storage/lake-local/src/index.ts"],

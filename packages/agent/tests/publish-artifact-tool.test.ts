@@ -10,7 +10,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { loadCliAssets } from "@sixb/cli"
+import { loadCliAssets } from "@sixb/cli/assets"
 import {
   AgentToolPublicError,
   AuthorizationError,

@@ -1,6 +1,4 @@
 export { runApiCommand } from "./cli"
-export type { CliAssets } from "./cli-assets"
-export { loadCliAssets } from "./cli-assets"
 export { renderHelp, renderInstanceHelp } from "./commands/metadata"
 export type { StatusReport } from "./commands/status"
 export type { AgentMemoryManifest, AgentMemoryRepo } from "./memory"

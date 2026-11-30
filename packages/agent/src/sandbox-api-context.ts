@@ -5,8 +5,8 @@ import {
   AGENT_MEMORY_STARTER,
   type AgentMemoryManifest,
   agentMemoryFileHash,
-  loadCliAssets,
 } from "@sixb/cli"
+import { loadCliAssets } from "@sixb/cli/assets"
 import type {
   AgentMemoryRepoView,
   AgentProjectFile,

@@ -30,6 +30,12 @@
       "bun": "./src/index.ts",
       "import": "./dist/index.js",
       "default": "./dist/index.js"
+    },
+    "./assets": {
+      "types": "./dist/cli-assets.d.ts",
+      "bun": "./src/cli-assets.ts",
+      "import": "./dist/cli-assets.js",
+      "default": "./dist/cli-assets.js"
     }
   },
   "scripts": {
