@@ -684,7 +684,7 @@ export const fr: Translation<WorkflowMessages> = {
       started: "Début",
       took: "Durée",
       finished: "Fin",
-      notStarted: "Pas encore commencée",
+      notStarted: "Pas commencée",
       runningFor: (span: string) => `En cours depuis ${span}`,
       waitingFor: (span: string) => `${span} d’attente`,
     },
