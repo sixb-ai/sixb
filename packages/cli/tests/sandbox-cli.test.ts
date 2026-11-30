@@ -229,7 +229,6 @@ describe("Sixb CLI project delegation", () => {
         ["objects", "--help"],
         ["tokens", "--help"],
         ["login", "--help"],
-        ["api", "--help"],
       ]) {
         const res = await run("project/app", args)
         expect(res.exitCode, res.stderr).toBe(0)

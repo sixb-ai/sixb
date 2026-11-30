@@ -1207,23 +1207,29 @@ export function runSandboxCliContractSuite(implementation: SandboxCliContractImp
       }
     })
 
-    test("allows relative /api/ calls via `api`, while refusing origin and header overrides", async () => {
+    // Guard proof: drop MOVED_COMMANDS from src/main.ts; these read "Unknown command".
+    test("names the new command for one that moved, before any request", async () => {
       const api = startGraphApi()
       try {
-        const raw = await runCli(implementation, ["api", "GET", "/api/project"], apiEnv(api))
-        expect(raw.exitCode).toBe(0)
-        expect(JSON.parse(raw.stdout)).toEqual({
-          id: "contract-project",
-          name: "Contract project",
-        })
+        for (const [args, message] of [
+          [["api", "--port", "3001"], "'sixb api' is now 'sixb serve api'."],
+          [["worker-group", "sync"], "'sixb worker-group' is now 'sixb serve worker-group'."],
+          [["token", "list"], "'sixb token' is now 'sixb tokens'."],
+          [["history", "3"], "'sixb history' is now 'sixb threads messages'."],
+        ] as const) {
+          const result = await runCli(implementation, args, apiEnv(api))
+          expect(result.exitCode).toBe(2)
+          expect(JSON.parse(result.stderr).error.message).toBe(message)
+        }
+        expect(api.requests).toHaveLength(0)
+      } finally {
+        api.close()
+      }
+    })
 
-        const externalOrigin = await runCli(
-          implementation,
-          ["api", "GET", "https://attacker.invalid/api/project"],
-          apiEnv(api)
-        )
-        expect(externalOrigin.exitCode).toBe(2)
-
+    test("refuses origin and header overrides before any request", async () => {
+      const api = startGraphApi()
+      try {
         const originFlag = await runCli(
           implementation,
           ["project", "show", "--origin", "https://attacker.invalid"],
@@ -1237,7 +1243,7 @@ export function runSandboxCliContractSuite(implementation: SandboxCliContractImp
           apiEnv(api)
         )
         expect(headerFlag.exitCode).toBe(2)
-        expect(api.requests).toHaveLength(1)
+        expect(api.requests).toHaveLength(0)
       } finally {
         api.close()
       }

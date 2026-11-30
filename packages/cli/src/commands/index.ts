@@ -1,7 +1,6 @@
 import type { ApiClient } from "../api-client"
 import { fail } from "../output"
 import { actions } from "./actions"
-import { apiCommand } from "./api"
 import { artifacts } from "./artifacts"
 import { datasets, runnables } from "./data"
 import { files } from "./files"
@@ -32,7 +31,6 @@ export type CommandCategory =
   | "Threads and memory"
   | "Artifacts and models"
   | "Observability"
-  | "Raw API"
 
 export interface CommandEntry {
   readonly name: InstanceCommand
@@ -68,7 +66,6 @@ export const INSTANCE_COMMANDS = [
   "logs",
   "activity",
   "connectors",
-  "api",
 ] as const
 
 export type InstanceCommand = (typeof INSTANCE_COMMANDS)[number]
@@ -210,12 +207,6 @@ export const COMMAND_REGISTRY: readonly CommandEntry[] = [
     category: "Observability",
     summary: "Inspect connector accounts",
     run: connectors,
-  },
-  {
-    name: "api",
-    category: "Raw API",
-    summary: "Send an authenticated request to any relative /api/ path",
-    run: apiCommand,
   },
 ] as const
 

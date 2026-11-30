@@ -80,11 +80,10 @@ Artifacts:
   sixb artifacts export <artifact-id> --output <path.mp4>
                                       A video's MP4, rendered, then downloaded
 
-Observability and raw API:
+Observability:
   sixb logs list ...
   sixb activity summary|visits|users ...
-  sixb connectors accounts <connector-id>
-  sixb api <METHOD> <path> ...        Direct request to any relative /api/ route`
+  sixb connectors accounts <connector-id>`
 
 const USER_REFERENCE_NOTE = `A user parameter or property is {"type":"user","id":"<user-id>"}. Find the id with
 \`sixb users search <name>\`.`
@@ -526,11 +525,6 @@ List, create, and revoke shared-access grants.`,
   sixb activity users [--from <RFC3339>] [--to <RFC3339>] [--limit <n>]`,
   connectors: `Usage:
   sixb connectors accounts <connector-id>`,
-  api: `Usage:
-  sixb api <METHOD> <path> [--file <path|->|--input <json>] [--query <key=value>]... [--json]
-
-Send a request directly to any relative /api/... route using the active connection, auth, and
-grant boundary. METHOD is GET, POST, PUT, PATCH, DELETE, or HEAD.`,
 } as const
 
 export const QUERY_EXAMPLES: Readonly<Record<string, string>> = {

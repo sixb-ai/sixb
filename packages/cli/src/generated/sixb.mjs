@@ -266,11 +266,10 @@ Artifacts:
   sixb artifacts export <artifact-id> --output <path.mp4>
                                       A video's MP4, rendered, then downloaded
 
-Observability and raw API:
+Observability:
   sixb logs list ...
   sixb activity summary|visits|users ...
-  sixb connectors accounts <connector-id>
-  sixb api <METHOD> <path> ...        Direct request to any relative /api/ route`;
+  sixb connectors accounts <connector-id>`;
 var USER_REFERENCE_NOTE = `A user parameter or property is {"type":"user","id":"<user-id>"}. Find the id with
 \`sixb users search <name>\`.`;
 var HELP_FOOTER = `Run \`sixb <group> --help\` or \`sixb <group> <command> --help\` for exact arguments.
@@ -688,12 +687,7 @@ List, create, and revoke shared-access grants.`,
   sixb activity visits [--from <RFC3339>] [--to <RFC3339>] [--limit <n>]
   sixb activity users [--from <RFC3339>] [--to <RFC3339>] [--limit <n>]`,
   connectors: `Usage:
-  sixb connectors accounts <connector-id>`,
-  api: `Usage:
-  sixb api <METHOD> <path> [--file <path|->|--input <json>] [--query <key=value>]... [--json]
-
-Send a request directly to any relative /api/... route using the active connection, auth, and
-grant boundary. METHOD is GET, POST, PUT, PATCH, DELETE, or HEAD.`
+  sixb connectors accounts <connector-id>`
 };
 var QUERY_EXAMPLES = {
   exact: '{"kind":"refs","refs":[{"objectTypeId":"RepositoryIssue","primaryId":"github:issue:owner/repo#297"}]}',
@@ -842,63 +836,6 @@ async function actions(api, args, requestWaitMs = ACTION_REQUEST_WAIT_MS) {
     }
   }
   fail(`Unknown actions command '${sub}'.`);
-}
-
-// src/commands/api.ts
-var METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"]);
-async function apiCommand(client, args) {
-  if (args.length === 0 || isHelp(args[0]) || requestsHelp(args)) {
-    return writeText(GROUP_HELP.api);
-  }
-  const { positionals, options } = parseCommandArgs(args, {
-    "--file": "string",
-    "--input": "string",
-    "--query": "strings",
-    "--json": "boolean"
-  }, "api", 2);
-  const rawMethod = (positionals[0] ?? "").toUpperCase();
-  if (!METHODS.has(rawMethod)) {
-    fail(`Unsupported HTTP method '${positionals[0] ?? ""}'. Use GET, POST, PUT, PATCH, DELETE, or HEAD.`);
-  }
-  const path = positionals[1] ?? "";
-  if (options["--file"] && options["--input"]) {
-    fail("--file and --input cannot be used together.");
-  }
-  let body;
-  if (options["--file"]) {
-    body = await readJson(options["--file"]);
-  } else if (options["--input"] !== undefined) {
-    try {
-      body = JSON.parse(options["--input"]);
-    } catch {
-      fail("--input must be valid JSON.", "invalid_json");
-    }
-  }
-  if (body !== undefined && (rawMethod === "GET" || rawMethod === "HEAD")) {
-    fail(`${rawMethod} requests cannot include a body.`);
-  }
-  const query = parseQueryPairs(options["--query"]);
-  const result = await client.request(rawMethod, path, {
-    ...query ? { query } : {},
-    ...body === undefined ? {} : { body }
-  });
-  if (rawMethod === "POST" || rawMethod === "PUT" || rawMethod === "PATCH") {
-    return writeRequestResult(result);
-  }
-  writeJson(result);
-}
-function parseQueryPairs(entries) {
-  if (!entries || entries.length === 0)
-    return;
-  const query = {};
-  for (const entry of entries) {
-    const separator = entry.indexOf("=");
-    if (separator <= 0) {
-      fail(`Invalid --query '${entry}'. Use key=value.`);
-    }
-    query[entry.slice(0, separator)] = entry.slice(separator + 1);
-  }
-  return query;
 }
 
 // src/commands/artifacts.ts
@@ -3906,12 +3843,6 @@ var COMMAND_REGISTRY = [
     category: "Observability",
     summary: "Inspect connector accounts",
     run: connectors
-  },
-  {
-    name: "api",
-    category: "Raw API",
-    summary: "Send an authenticated request to any relative /api/ path",
-    run: apiCommand
   }
 ];
 var COMMAND_BY_NAME = new Map(COMMAND_REGISTRY.map((entry) => [entry.name, entry]));
@@ -4961,6 +4892,17 @@ function isNotFound(error) {
 
 // src/main.ts
 var CONNECTION_FLAGS = new Set(["api-url", "profile", "token"]);
+var MOVED_COMMANDS = {
+  api: "sixb serve api",
+  app: "sixb serve app",
+  orchestrator: "sixb serve orchestrator",
+  rules: "sixb serve rules",
+  worker: "sixb serve worker",
+  "worker-group": "sixb serve worker-group",
+  token: "sixb tokens",
+  "service-account": "sixb service-accounts",
+  history: "sixb threads messages"
+};
 async function main(args) {
   const [command, ...rest] = args;
   if (!command) {
@@ -5031,6 +4973,10 @@ async function main(args) {
   if (PROJECT_COMMANDS.has(command)) {
     const { message, hint } = projectCliUnavailable(command);
     fail(message, "runtime_unavailable", hint);
+  }
+  const moved = MOVED_COMMANDS[command];
+  if (moved) {
+    fail(`'sixb ${command}' is now '${moved}'.`, "invalid_arguments", `Run '${moved} --help'.`);
   }
   fail(`Unknown command '${command}'. Run 'sixb --help'.`);
 }

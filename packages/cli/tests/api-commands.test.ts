@@ -76,44 +76,6 @@ async function runCommand(
   }
 }
 
-describe("sixb api escape hatch", () => {
-  test("sends GET, POST, and DELETE requests to relative /api/ paths with query and JSON input", async () => {
-    const get = await runCommand(["api", "GET", "/api/project", "--query", "expand=true"])
-    expect(get.error).toBeUndefined()
-    expect(get.requests).toEqual([{ method: "GET", path: "/api/project?expand=true" }])
-
-    const post = await runCommand([
-      "api",
-      "post",
-      "/api/share-grants",
-      "--input",
-      '{"definitionId":"share_1"}',
-    ])
-    expect(post.error).toBeUndefined()
-    expect(post.requests).toEqual([
-      { method: "POST", path: "/api/share-grants", body: { definitionId: "share_1" } },
-    ])
-
-    const del = await runCommand(["api", "DELETE", "/api/share-grants/grant_1"])
-    expect(del.error).toBeUndefined()
-    expect(del.requests).toEqual([{ method: "DELETE", path: "/api/share-grants/grant_1" }])
-  })
-
-  test("refuses non-/api/ paths, external origins, and unknown header flags", async () => {
-    for (const args of [
-      ["api", "GET", "https://attacker.invalid/api/project"],
-      ["api", "GET", "/health"],
-      ["api", "GET", "/api/project", "--header", "Authorization: secret"],
-      ["api", "GET", "/api/project", "--input", "{}"],
-    ]) {
-      const result = await runCommand(args)
-      expect(result.error).toBeInstanceOf(CliError)
-      expect((result.error as CliError).exitCode).toBe(2)
-      expect(result.requests).toHaveLength(0)
-    }
-  })
-})
-
 describe("sixb tokens and service-accounts", () => {
   test("lists, creates, and revokes personal access tokens", async () => {
     const listed = await runCommand(["tokens", "list"])
