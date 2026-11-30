@@ -61,7 +61,7 @@ export function runSnapshotLoadContractSuite<TStorage extends Storage>(
 
         try {
           const report = await importSnapshot({
-            snapshot: exportSnapshot(hostSnapshotSource(production), ownerOptions(production)),
+            snapshot: exportSnapshot(hostSnapshotSource(production), ownerOptions()),
             storage: branchStorage,
             ontology: ontology(),
           })
@@ -218,7 +218,7 @@ export function runSnapshotLoadContractSuite<TStorage extends Storage>(
         const failure = new Error("the stream broke")
 
         try {
-          const snapshot = exportSnapshot(hostSnapshotSource(production), ownerOptions(production))
+          const snapshot = exportSnapshot(hostSnapshotSource(production), ownerOptions())
           const broken = (async function* () {
             let frames = 0
             for await (const frame of snapshot) {
@@ -238,7 +238,7 @@ export function runSnapshotLoadContractSuite<TStorage extends Storage>(
 
           // Nothing was kept, so the same namespace takes the snapshot again.
           const report = await importSnapshot({
-            snapshot: exportSnapshot(hostSnapshotSource(production), ownerOptions(production)),
+            snapshot: exportSnapshot(hostSnapshotSource(production), ownerOptions()),
             storage: branchStorage,
             ontology: ontology(),
           })
@@ -246,7 +246,7 @@ export function runSnapshotLoadContractSuite<TStorage extends Storage>(
 
           // A second load would mix two snapshots: it is refused.
           const again = await importSnapshot({
-            snapshot: exportSnapshot(hostSnapshotSource(production), ownerOptions(production)),
+            snapshot: exportSnapshot(hostSnapshotSource(production), ownerOptions()),
             storage: branchStorage,
             ontology: ontology(),
           }).catch((error: unknown) => error)
@@ -269,7 +269,7 @@ export function runSnapshotLoadContractSuite<TStorage extends Storage>(
           const first = await storage.createBranchNamespace("first")
           const second = await storage.createBranchNamespace("second")
           await importSnapshot({
-            snapshot: exportSnapshot(hostSnapshotSource(production), ownerOptions(production)),
+            snapshot: exportSnapshot(hostSnapshotSource(production), ownerOptions()),
             storage: first,
             ontology: ontology(),
           })

@@ -1,5 +1,6 @@
 -- Loading a snapshot into a branch runs as the kernel operation `ontology.loadSnapshot`: its base
--- commit is the operation's. SQLite cannot change a CHECK in place, so the executions table is
+-- commit is the operation's. Production reads itself for a branch's copy as
+-- `ontology.exportSnapshot`. SQLite cannot change a CHECK in place, so the executions table is
 -- rebuilt with every row, then its indexes.
 CREATE TABLE executions_v2 (
   project_id TEXT NOT NULL CHECK (length(trim(project_id)) > 0),
@@ -40,7 +41,7 @@ CREATE TABLE executions_v2 (
     authority_kernel_operation IS NULL
       OR authority_kernel_operation IN (
         'ontology.recover', 'ontology.indexVectors', 'artifacts.transcribeMedia',
-        'agents.indexTurns', 'ontology.loadSnapshot'
+        'agents.indexTurns', 'ontology.loadSnapshot', 'ontology.exportSnapshot'
       )
   ),
   authority_delegation_kind TEXT CHECK (

@@ -3,20 +3,15 @@ import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
-  can,
-  defineGroup,
   defineMarking,
   defineObjectType,
-  defineRole,
   type EmbeddingModel,
   link,
   OntologyRegistry,
   prop,
   ref,
-  resolveAuthorizationContext,
   SixbHost,
 } from "../src"
-import { createTestingScope } from "../src/execution/scopes"
 import {
   branchNamespaces,
   exportSnapshot,
@@ -38,7 +33,6 @@ import {
   Team,
   Ticket,
 } from "./helpers/snapshot-desk"
-import { groupsOf } from "./helpers/view-conditions"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
 function importInto(storage: Storage, chunks: readonly Uint8Array[], ontology?: OntologyRegistry) {
@@ -51,32 +45,29 @@ function importInto(storage: Storage, chunks: readonly Uint8Array[], ontology?: 
   })
 }
 
-describe("what an import reports of what the person read", () => {
-  test("properties hidden from the person are said so, with what was imported", async () => {
+describe("what an import reports", () => {
+  test("a copy taken for an agent holds every type, object, vector and member", async () => {
     const { host, optionsFor } = await deploy()
-    const { chunks } = await readAll(
-      exportSnapshot(hostSnapshotSource(host), optionsFor(["agents"]))
-    )
+    const { chunks } = await readAll(exportSnapshot(hostSnapshotSource(host), optionsFor()))
 
     const report = await importInto(new InMemoryStorage(), chunks)
-    expect(report.types.find((type) => type.objectTypeId === "ticket")).toMatchObject({
-      objects: 2,
-      links: 2,
-      vectors: 2,
-      hiddenPropertyIds: ["code", "notes"],
-    })
-    expect(report.skipped).toEqual([
-      { objectTypeId: "invoice", reason: "the person who took it cannot read this type" },
+    expect(report.skipped).toEqual([])
+    expect(report.users).toBe(2)
+    expect(report.types.map(({ objectTypeId, objects }) => [objectTypeId, objects])).toEqual([
+      ["invoice", 1],
+      ["team", 1],
+      ["ticket", 3],
     ])
+    expect(report.types.find((type) => type.objectTypeId === "ticket")).toMatchObject({
+      links: 3,
+      vectors: 6,
+    })
   })
 
   test("a type a projection feeds is named, imported as created objects", async () => {
     const { host, optionsFor } = await deploy()
     const manager = await readAll(
-      exportSnapshot(
-        hostSnapshotSource(host),
-        optionsFor(["managers"], { type: "user", id: "usr_bob" })
-      )
+      exportSnapshot(hostSnapshotSource(host), optionsFor({ type: "user", id: "usr_bob" }))
     )
 
     const report = await importInto(new InMemoryStorage(), manager.chunks)
@@ -89,9 +80,7 @@ describe("what an import reports of what the person read", () => {
   // Reproduce: drop assertComplete from importSnapshot, and a stream missing a page imports.
   test("a stream whose end counts more than it holds is refused", async () => {
     const { host, optionsFor } = await deploy()
-    const { records } = await readAll(
-      exportSnapshot(hostSnapshotSource(host), optionsFor(["agents"]))
-    )
+    const { records } = await readAll(exportSnapshot(hostSnapshotSource(host), optionsFor()))
     const { encodeSnapshotFrame, SNAPSHOT_SIGNATURE } = await import("../src/snapshots/format")
 
     // The frames of the export, less its first page of tickets.
@@ -120,7 +109,7 @@ describe("what an import reports of what the person read", () => {
   test("a frame or bytes after the end are refused, and nothing is loaded", async () => {
     const { host, optionsFor } = await deploy()
     const { chunks, records } = await readAll(
-      exportSnapshot(hostSnapshotSource(host), optionsFor(["agents"]))
+      exportSnapshot(hostSnapshotSource(host), optionsFor())
     )
     const { encodeSnapshotFrame } = await import("../src/snapshots/format")
     const extraFrame = await encodeSnapshotFrame(records.at(-1)!, { compress: true })
@@ -141,10 +130,9 @@ describe("what an import reports of what the person read", () => {
 })
 
 describe("importing a snapshot into a branch", () => {
-  // Reproduce: pass no `withheld` to validateEffectiveObject in edits/operations.ts (an edit),
-  // edits/plan.ts (a new link) or telemetry/plan.ts (a point), and that write fails with a bare
-  // "Missing required property 'ssn'".
-  test("a required property hidden from the person keeps its type, and a write says why", async () => {
+  // Reproduce: read the export through a principal scope for `takenBy`, with Ada's groups, in
+  // takeSnapshot, and `ssn` stays in production: the edit then fails for its missing value.
+  test("a required marked property travels with its value, whoever takes the copy", async () => {
     const pii = defineMarking("pii")
     const Person = defineObjectType({
       id: "person",
@@ -153,59 +141,27 @@ describe("importing a snapshot into a branch", () => {
         prop("id", "string", { required: true, primary: true }),
         prop("name", "string"),
         prop("ssn", "string", { required: true, markings: [pii] }),
-        prop("heartRate", "double", { mode: "telemetry" }),
       ],
-      links: [link.ref("mentors", "person")],
-    })
-    const staff = defineRole("staff", {
-      grantedTo: [defineGroup("staff")],
-      grants: [can.view(Person)],
     })
     const production = new SixbHost({
       id: projectId,
       ontology: [Person],
       markings: [pii],
-      groups: groupsOf([staff]),
-      roles: [staff],
       ...createTestRuntimeDeps(),
     })
-    await production.storage.auth?.users.create({
-      projectId,
-      id: "usr_ada",
-      email: "ada@example.com",
-    })
-    for (const [id, name] of [
-      ["p1", "Ada"],
-      ["p2", "Grace"],
-    ]) {
-      await createTestSixb(production)
-        .objects(Person)
-        .upsert({ properties: { id, name, ssn: `078-05-112${id.at(-1)}` } })
-    }
+    await createTestSixb(production)
+      .objects(Person)
+      .upsert({ properties: { id: "p1", name: "Ada", ssn: "078-05-1121" } })
 
-    // Ada reads people, without the clearance `ssn` asks for.
-    const scope = createTestingScope({
-      projectId,
-      context: resolveAuthorizationContext({
-        principal: { type: "user", id: "usr_ada" },
-        groupIds: ["staff"],
-        roles: production.definitions.security.listResolvedRoles(),
-      }),
-    })
-    const { chunks } = await readAll(exportSnapshot(hostSnapshotSource(production), { scope }))
+    // Ada holds no clearance for `ssn`.
+    const { chunks } = await readAll(
+      exportSnapshot(hostSnapshotSource(production), {
+        takenBy: { type: "user", id: "usr_ada" },
+      })
+    )
 
     const storage = new InMemoryStorage()
-    const report = await importInto(storage, chunks, new OntologyRegistry({ sources: [Person] }))
-    expect(report.skipped).toEqual([])
-    expect(report.types).toEqual([
-      expect.objectContaining({
-        objectTypeId: "person",
-        objects: 2,
-        hiddenPropertyIds: ["ssn"],
-        requiredHiddenPropertyIds: ["ssn"],
-      }),
-    ])
-
+    await importInto(storage, chunks, new OntologyRegistry({ sources: [Person] }))
     const branch = createTestSixb(
       new SixbHost({
         id: projectId,
@@ -215,55 +171,21 @@ describe("importing a snapshot into a branch", () => {
         storage,
       })
     )
+    expect((await branch.objects(Person).byId("p1").get())?.properties.ssn).toBe("078-05-1121")
+
+    const rename = { id: "p1", name: "Ada L." } as { id: string; name: string; ssn: string }
+    await branch.objects(Person).upsert({ properties: rename })
     expect((await branch.objects(Person).byId("p1").get())?.properties).toEqual({
       id: "p1",
-      name: "Ada",
+      name: "Ada L.",
+      ssn: "078-05-1121",
     })
-
-    const reason = "'person.ssn' is required and hidden from ada@example.com, who took this copy"
-
-    // The typed API asks for `ssn`; an Action's `update` sends a write without it, as this does.
-    const rename = { id: "p1", name: "Ada L." } as { id: string; name: string; ssn: string }
-    const edit = await branch
-      .objects(Person)
-      .upsert({ properties: rename })
-      .catch((error: unknown) => error)
-    expect(String(edit)).toContain(reason)
-
-    const point = await branch
-      .objects(Person)
-      .byId("p1")
-      .telemetry(Person.p.heartRate)
-      .append({ value: 61, at: new Date(Date.UTC(2026, 0, 1)) })
-      .catch((error: unknown) => error)
-    expect(String(point)).toContain(reason)
-
-    // A new link writes both its objects again, as their final state is validated.
-    const mentor = await branch
-      .objects(Person)
-      .byId("p1")
-      .link(Person.l.mentors, { objectTypeId: Person.id, primaryId: "p2" })
-      .catch((error: unknown) => error)
-    expect(String(mentor)).toContain(reason)
-
-    // A delete leaves no object to validate.
-    await branch.objects(Person).byId("p2").delete()
-    expect(await branch.objects(Person).byId("p2").get()).toBeNull()
-
-    // A write that gives the property a value is valid, as anywhere else.
-    await branch
-      .objects(Person)
-      .upsert({ properties: { id: "p1", name: "Ada L.", ssn: "000-00-0000" } })
-    expect((await branch.objects(Person).byId("p1").get())?.properties.name).toBe("Ada L.")
   })
 
   test("each type is checked against the branch's definitions", async () => {
     const { host, optionsFor } = await deploy()
     const { chunks } = await readAll(
-      exportSnapshot(
-        hostSnapshotSource(host),
-        optionsFor(["managers"], { type: "user", id: "usr_bob" })
-      )
+      exportSnapshot(hostSnapshotSource(host), optionsFor({ type: "user", id: "usr_bob" }))
     )
 
     // The branch renamed nothing on teams, but dropped `name` and the escalations link; it made
@@ -311,7 +233,7 @@ describe("importing a snapshot into a branch", () => {
 
   test("vectors are kept only where the branch embeds them as production did", async () => {
     const { host, optionsFor } = await deploy()
-    const manager = optionsFor(["managers"], { type: "user", id: "usr_bob" })
+    const manager = optionsFor({ type: "user", id: "usr_bob" })
     const { chunks } = await readAll(exportSnapshot(hostSnapshotSource(host), manager))
 
     const other: EmbeddingModel = {
@@ -367,7 +289,7 @@ describe("importing a snapshot into a branch", () => {
       const path = join(directory, "production.sixbsnap")
       const written = await writeSnapshotFile(
         path,
-        exportSnapshot(hostSnapshotSource(host), optionsFor(["agents"]))
+        exportSnapshot(hostSnapshotSource(host), optionsFor())
       )
       expect(written.bytes).toBeGreaterThan(0)
 
@@ -376,7 +298,7 @@ describe("importing a snapshot into a branch", () => {
         storage: await branchNamespaces(host.storage).createBranchNamespace("from-file"),
         ontology: new OntologyRegistry({ sources: [Team, Ticket, Invoice] }),
       })
-      expect(report.types.map((type) => type.objects)).toEqual([1, 2])
+      expect(report.types.map((type) => type.objects)).toEqual([1, 1, 3])
 
       const bytes = await Bun.file(path).bytes()
       await writeFile(path, bytes.subarray(0, bytes.length - 3))
@@ -397,14 +319,11 @@ describe("importing a snapshot into a branch", () => {
 
     try {
       const report = await importSnapshot({
-        snapshot: spoolSnapshot(
-          exportSnapshot(hostSnapshotSource(host), optionsFor(["agents"])),
-          directory
-        ),
+        snapshot: spoolSnapshot(exportSnapshot(hostSnapshotSource(host), optionsFor()), directory),
         storage: new InMemoryStorage(),
         ontology: new OntologyRegistry({ sources: [Team, Ticket, Invoice] }),
       })
-      expect(report.types.map((type) => type.objects)).toEqual([1, 2])
+      expect(report.types.map((type) => type.objects)).toEqual([1, 1, 3])
       expect(await readdir(directory)).toEqual([])
     } finally {
       await rm(directory, { recursive: true, force: true })
