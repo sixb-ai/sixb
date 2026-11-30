@@ -66,7 +66,8 @@ const orders = defineDataset("erp.orders", {
   schema: [col("id", "string"), col("customer", "string"), col("total", "float64")],
   primaryKey: "id",
 })
-// Bo may view invoices but not read their amounts: the copy leaves them out.
+// Bo may view invoices but not read their amounts: the copy holds them all the same, since
+// copying takes a grant that trusts him with all of production's data.
 const invoices = defineDataset("erp.invoices", {
   schema: [col("id", "string"), col("amount", "decimal", { markings: [financial] })],
   primaryKey: "id",
@@ -276,7 +277,6 @@ async function deliverCopy(root: string): Promise<{ readonly sliceId: string }> 
   for await (const part of copyForBranch(production, {
     person: bo(),
     branch: NAME,
-    requestId: `copy-${randomUUID()}`,
     directory,
   })) {
     parts.push(part)
@@ -343,7 +343,10 @@ describe("a hosted branch's lake", () => {
       const sliceId = `${delivered?.lakeSliceId}`
       const slice = await sliceOf(sliceId)
       expect(slice?.receivedAt).toBeInstanceOf(Date)
-      expect(slice?.versions.map((version) => version.datasetId)).toEqual([orders.id])
+      expect(slice?.versions.map((version) => version.datasetId).sort()).toEqual([
+        invoices.id,
+        orders.id,
+      ])
       const sliced = slice?.versions[0]?.versionId
 
       // Production goes on after the copy: the branch never sees it.
@@ -385,10 +388,13 @@ describe("a hosted branch's lake", () => {
 
       const first = await start()
       expect(first.started).toMatchObject({ copied: true, lake: "in place" })
-      expect((await first.branchLake.listDatasets()).map((dataset) => dataset.id)).toEqual([
+      expect((await first.branchLake.listDatasets()).map((dataset) => dataset.id).sort()).toEqual([
+        invoices.id,
         orders.id,
       ])
-      expect(await first.branchLake.getDataset(invoices.id)).toBeNull()
+      const amounts = await sorted(first.branchLake.readRows({ datasetId: invoices.id }))
+      expect(amounts).toEqual(await sorted(lake.readRows({ datasetId: invoices.id })))
+      expect(amounts).toHaveLength(20)
 
       const read = await sorted(first.branchLake.readRows({ datasetId: orders.id }))
       expect(read).toEqual(

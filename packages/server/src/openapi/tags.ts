@@ -33,8 +33,7 @@ export const OPENAPI_TAGS = {
   },
   branches: {
     name: "Branches",
-    description:
-      "Git branches production runs next to itself, on a copy of what their creator reads",
+    description: "Git branches production runs next to itself, on a copy of its data",
   },
   datasets: {
     name: "Datasets",

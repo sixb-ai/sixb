@@ -2189,7 +2189,7 @@ export const listBranches = <ThrowOnError extends boolean = false>(
   })
 
 /**
- * Open a git branch next to production, on a copy of what you read
+ * Open a git branch next to production, on a copy of its data
  */
 export const openBranch = <ThrowOnError extends boolean = false>(
   options: Options<OpenBranchData, ThrowOnError>

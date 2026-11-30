@@ -46,7 +46,7 @@ export interface BranchWorkerOptions {
 
 /**
  * Runs the project's git branches next to production, where they're wanted: claims a branch
- * nobody holds once its remote has it, copies what its creator reads, opens its sandbox, starts
+ * nobody holds once its remote has it, copies production's data, opens its sandbox, starts
  * its runtime, pulls what is pushed to it, and stops it once nobody uses it. One read of the
  * remote tells every branch what it holds. It also deletes the copy of a branch unopened for 14
  * days, and everything of a deleted one. Several workers can run: the lease on a branch's row

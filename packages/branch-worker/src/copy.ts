@@ -27,7 +27,7 @@ export interface BranchSandboxFiles {
 
 /**
  * A new copy of production for the branch: production makes the branch's database anew, so what
- * it wrote goes, and copies what its creator reads now (`copyForBranch`, a few copies at a time).
+ * it wrote goes, and copies all of its data now (`copyForBranch`, a few copies at a time).
  * The copy reaches the sandbox whole before production keeps its lake slice as received. The
  * branch's runtime loads it when it starts, as its role, and its front says what it loaded.
  *
@@ -59,7 +59,6 @@ export async function copyIntoSandbox(
       for await (const part of copyForBranch(host, {
         person,
         branch: branch.name,
-        requestId: `branch_copy_${branch.namespace}_${Date.now()}`,
         directory: staging,
       })) {
         await file.write(part)
@@ -98,12 +97,14 @@ export function copyPath(files: Pick<BranchSandboxFiles, "projectDirectory">): s
 
 /**
  * The branch's creator as production knows them now: an active member, in their groups. A
- * branch takes no new copy for someone who left, nor more than they read.
+ * branch takes no new copy for someone who left, or who no longer holds the grant it takes.
  */
 async function creatorContext(host: SixbHostView, userId: string) {
   const auth = host.storage.auth
   if (!auth) {
-    throw new Error("[SixbBranchWorker] A branch copies what its creator reads, from storage.auth.")
+    throw new Error(
+      "[SixbBranchWorker] A branch's copy needs storage.auth: it checks that its creator may still copy production."
+    )
   }
 
   const user = await auth.users.getById({ projectId: host.id, id: userId })

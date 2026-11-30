@@ -40,8 +40,8 @@ export interface BranchView {
 }
 
 /**
- * The branches that run next to production. Opening one copies what you read in production into
- * a schema of its own and runs the git branch's code on it; refreshing takes a new copy, which
+ * The branches that run next to production. Opening one copies all of production's data into a
+ * database of its own and runs the git branch's code on it; refreshing takes a new copy, which
  * discards what the branch wrote; deleting drops its sandbox, its database and its role. A branch
  * worker (`sixb serve worker branches`) does the work: these only say what is wanted.
  */
@@ -135,7 +135,7 @@ export function createBranchesRuntime(
 
       const creator = execution.requestedBy
       if (creator?.type !== "user") {
-        throw new Error("[Sixb] A branch copies what one person reads: only a person opens one.")
+        throw new Error("[Sixb] A branch is copied for one person: only a person opens one.")
       }
 
       const now = new Date()
@@ -185,9 +185,9 @@ export function createBranchesRuntime(
 }
 
 /**
- * Who may open, view, refresh, stop and delete branches: whoever manages the project's code, as
- * for a laptop's copy. A branch's code can widen what it does with its creator's data, so the
- * people who see a branch stay a trusted set.
+ * Who may open, view, refresh, stop and delete branches: whoever manages the project's code. A
+ * branch holds all of production's data, so the people who reach one are those trusted with all
+ * of it.
  */
 export function assertMayManageBranches(runtime: SixbRuntimeContext): void {
   assertAuthorized(runtime, { kind: "source.manage" })

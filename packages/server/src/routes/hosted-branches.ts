@@ -63,7 +63,7 @@ export function registerHostedBranchRoutes(app: Elysia, _host: SixbHostView) {
         body: BranchNameBodySchema,
         response: { 202: BranchSchema, ...errors },
         detail: {
-          summary: "Open a git branch next to production, on a copy of what you read",
+          summary: "Open a git branch next to production, on a copy of its data",
           tags: [OPENAPI_TAGS.branches.name],
           operationId: "openBranch",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,

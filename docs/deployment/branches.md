@@ -1,8 +1,19 @@
 # Branches next to production
 
-Run a git branch of your project next to production, on a copy of what you read there: its API
-and its app. Nothing the branch does reaches production: it calls no connector and sends nothing,
-and its cron schedules run only when you run one (`sixb schedules run`).
+Run a git branch of your project next to production, on a copy of all of its data: its API and
+its app. Nothing the branch does reaches production: it calls no connector and sends nothing, and
+its cron schedules run only when you run one (`sixb schedules run`).
+
+## What a branch holds
+
+A branch's copy holds all of production's data as of when it was taken: every object of every
+type, marked properties included, every link, every member, and every dataset. It is not narrowed
+to what the person who opens the branch can read. Opening one takes `can.manage(project.source)`:
+grant it only to people trusted with all of production's data.
+
+- The branch applies the project's own roles and markings to whoever uses it, and only people
+  holding the grant sign in.
+- The branch's code reads all of its copy: the grant is the boundary, not what its code does.
 
 ## Set it up
 
@@ -50,7 +61,7 @@ SIXB_BRANCH_ALLOW=https://redis.dev.shop.example \
 ## Open a branch
 
 ```ts
-await sixb.branches.open("feature/invoices")    // copy what you read, then start it
+await sixb.branches.open("feature/invoices")    // copy production's data, then start it
 await sixb.branches.refresh("feature/invoices") // a new copy: what the branch wrote goes
 await sixb.branches.stop("feature/invoices")
 await sixb.branches.delete("feature/invoices")  // sandbox, database and role go

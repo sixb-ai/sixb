@@ -244,7 +244,7 @@ async function branchOrders(): Promise<readonly string[]> {
 
 describe("a branch production runs", () => {
   test(
-    "serves the git branch's code on a copy of what its creator reads",
+    "serves the git branch's code on a copy of production's data",
     async () => {
       await bo().branches.open(NAME)
 
@@ -254,13 +254,11 @@ describe("a branch production runs", () => {
       )
 
       expect(ready?.error).toBeNull()
-      expect(ready).toMatchObject({ state: "ready", data: { objects: 2 } })
+      // Bo cannot read payslips, which the copy holds all the same; shipments no longer fit the
+      // branch's own definitions.
+      expect(ready).toMatchObject({ state: "ready", data: { objects: 3 } })
       expect(ready?.notices).toEqual([])
-      // Payslips are unreadable to Bo; shipments no longer fit the branch's own definitions.
-      expect(ready?.data?.skipped.map((skip) => skip.objectTypeId).sort()).toEqual([
-        Payslip.id,
-        Shipment.id,
-      ])
+      expect(ready?.data?.skipped.map((skip) => skip.objectTypeId)).toEqual([Shipment.id])
       expect(await branchOrders()).toEqual(["ord-1", "ord-2"])
 
       const unkeyed = await fetch(new URL("/api/objects?objectTypeId=order", ready!.url!))

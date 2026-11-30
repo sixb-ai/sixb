@@ -3366,7 +3366,7 @@ export const listBranchesOptions = (options?: Options<ListBranchesData>) =>
   })
 
 /**
- * Open a git branch next to production, on a copy of what you read
+ * Open a git branch next to production, on a copy of its data
  */
 export const openBranchMutation = (
   options?: Partial<Options<OpenBranchData>>

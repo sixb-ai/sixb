@@ -3,8 +3,8 @@
 A git branch of the project, run next to production. Production makes the branch a database of
 its own on production's PostgreSQL instance, owned by a role limited to it. The branch's own
 `sixb dev` runs in a sandbox, in branch mode, behind a front that answers only production: it loads
-its copy of what its creator reads into its database, and serves. Branch mode (`branch-mode/README.md`) holds the branch to its gates: nothing it
-does reaches production.
+its copy of all of production's data into its database, and serves. Branch mode
+(`branch-mode/README.md`) holds the branch to its gates: nothing it does reaches production.
 
 ```txt
 sixb.branches.open(name)        branches row (wanted: running)
@@ -35,6 +35,21 @@ sixb serve worker branches      reads the remote's heads (git ls-remote, every 1
 | `@sixb/pg` `hosted-branches.ts` | The database and its role |
 | `storage/branches` | Each branch's row: what is wanted of it, and what its worker found |
 | CLI `dev-branch.ts`, `branch-providers.ts`, `branch-from-production.ts` | The runtime's front, the database it runs on, and its copy's load |
+
+## What a copy holds
+
+Opening a branch takes `can.manage(project.source)`, which trusts its holder with all of
+production's data, so a copy is not narrowed to what they read: every object of every type,
+marked properties included, every link, every member and group, and every dataset at its version
+in the lake slice (`snapshots/README.md`, `datasets/lake-slices.ts`). Only objects whose type no
+longer fits the branch's definitions are left out, and reported. The grant is the boundary: a
+branch's code reads all of its copy, and can widen nothing.
+
+| What stays a person's | How |
+|---|---|
+| Who took it | `copyForBranch` refuses a service account and anyone without the grant; the snapshot and the slice record the person (`takenBy`, `userId`) |
+| Who runs on it | The runtime runs requests as that person, under the project's own roles and markings; on a hosted branch, everyone signs in through production's handover, which checks the grant |
+| The branch credential | Reads production's object files for every type and its lake slice (`copyReader`), only while the copy's person, and whoever minted the credential, are active and still hold the grant (through the groups the copy was taken with, or their token's), the slice is live and confirmed, and the session or token it was minted with stands (`authorizeBranchCredential`) |
 
 ## Lifecycle
 
