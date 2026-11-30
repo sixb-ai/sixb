@@ -2,8 +2,8 @@ import { createHash } from "node:crypto"
 import { RuntimeError } from "../runtime/errors"
 
 /**
- * The branch a runtime runs as, when it runs as one: the git branch's code on a copy of what its
- * creator reads in production. `null` everywhere else, production and plain `sixb dev` included.
+ * The branch a runtime runs as, when it runs as one: the git branch's code on a copy of
+ * production's data. `null` everywhere else, production and plain `sixb dev` included.
  */
 export interface SixbBranch {
   /** The git branch's name, such as `"feature/invoices"`. */

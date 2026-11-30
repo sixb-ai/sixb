@@ -1,10 +1,11 @@
 # Branch mode
 
-A branch runs a git branch's code on a copy of what its creator reads in production. It may hold
-anything that person can read, and it reaches nothing outside it through Sixb: connectors,
-writebacks, effects, syncs, webhooks, emails, cron and directory checks are refused
-here, in core, and the project's configuration cannot turn that off. What the project's code
-reaches on its own is out of core's sight (see the last section).
+A branch runs a git branch's code on a copy of all of production's data, taken by someone holding
+`can.manage(project.source)`. It may hold anything production holds, and it reaches nothing
+outside it through Sixb: connectors, writebacks, effects, syncs, webhooks, emails and directory
+checks are refused here, in core, and cron runs only by hand; the project's configuration cannot
+turn that off. What the project's code reaches on its own is out of core's sight (see the last
+section).
 
 ## Entering it
 

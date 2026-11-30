@@ -181,7 +181,8 @@ export interface ProjectReference {
   readonly models: { readonly kind: "models" }
   /**
    * The project's source: its code, and the branches that run it on a copy of production's data.
-   * `can.manage(project.source)` takes a copy of what its holder reads to a branch.
+   * `can.manage(project.source)` copies all of production's data to a branch, whatever its holder
+   * reads: grant it only to people trusted with all of it.
    */
   readonly source: { readonly kind: "source" }
 }
