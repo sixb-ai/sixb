@@ -683,6 +683,29 @@ export default {
     expect(result.output).toContain("Nothing was deployed")
   })
 
+  // Reproduce: drop the remediation from toCliError in src/index.ts; the JSON error keeps the
+  // message and loses what to do about it.
+  test("keeps what to do in the JSON error the command line prints", async () => {
+    const cwd = await tempDir()
+    const result = await runCliToCompletion({
+      cmd: [
+        "bun",
+        resolve(import.meta.dir, "..", "src", "index.ts"),
+        "deploy",
+        "--dry-run",
+        "--json",
+      ],
+      cwd,
+      timeoutMs: FAST_CLI_TIMEOUT_MS,
+    })
+
+    expect(result.exitCode).toBe(1)
+    const { error } = JSON.parse(result.stderr) as { error: Record<string, string> }
+    expect(error).toMatchObject({ code: "command_failed" })
+    expect(error.message).toContain("No sixb.deploy.ts in")
+    expect(error.hint).toContain("Create sixb.deploy.ts in the project directory")
+  })
+
   test("explains a missing sixb.deploy.ts", async () => {
     const cwd = await tempDir()
     const result = await deploy({}, () => runDeploy({ dryRun: true, json: true, cwd }))

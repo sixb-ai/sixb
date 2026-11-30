@@ -12,7 +12,7 @@ import {
   stringOption,
   wantsManagementJson,
 } from "./lib/command-line"
-import { errorMessage } from "./lib/errors"
+import { errorMessage, errorRemediation } from "./lib/errors"
 
 const args = process.argv.slice(2)
 
@@ -403,9 +403,9 @@ async function main(): Promise<void> {
 }
 
 main().catch(async (error) => {
-  const exitCode = cliExitCode(error)
+  const failure = toCliError(error)
   if (wantsManagementJson(args)) {
-    process.stderr.write(`${JSON.stringify({ error: cliErrorBody(error) })}\n`)
+    reportError(failure, { json: true })
   } else {
     // Loaded on demand: a command that succeeds never needs it.
     const { renderCliError, renderHelp } = await import("./ui")
@@ -414,39 +414,37 @@ main().catch(async (error) => {
     else if (error instanceof Error && error.name === "PromptCancelledError") process.exit(130)
     else await renderCliError(error)
   }
-  process.exit(exitCode)
+  process.exit(failure.exitCode)
 })
 
-function cliExitCode(error: unknown): number {
-  if (error instanceof CliUsageError) return error.exitCode
-  if (error instanceof CliError) return error.exitCode
-  if (isApiError(error)) return 3
-  if (errorMessage(error).startsWith("Usage:")) return 2
-  return 1
-}
-
-function cliErrorBody(error: unknown): {
-  readonly code: string
-  readonly status?: number
-  readonly message: string
-  readonly hint?: string
-  readonly issues?: readonly unknown[]
-} {
-  if (error instanceof CliError) return error.body
+/** Any failure as `@sixb/cli`'s error: its code, message, hint and exit code, as `--json` prints. */
+function toCliError(error: unknown): CliError {
+  if (error instanceof CliError) return error
   if (error instanceof CliUsageError) {
-    return { code: "invalid_arguments", message: error.message, hint: error.help.usage }
+    return new CliError(
+      { code: "invalid_arguments", message: error.message, hint: error.help.usage },
+      error.exitCode
+    )
   }
   if (isApiError(error)) {
-    return {
-      code: "api_error",
-      ...(error.status === undefined ? {} : { status: error.status }),
-      message: error.message,
-    }
+    return new CliError(
+      {
+        code: "api_error",
+        ...(error.status === undefined ? {} : { status: error.status }),
+        message: error.message,
+      },
+      3
+    )
   }
-  return {
-    code: errorMessage(error).startsWith("Usage:") ? "invalid_arguments" : "command_failed",
-    message: errorMessage(error),
-  }
+  const remediation = errorRemediation(error)
+  return new CliError(
+    {
+      code: "command_failed",
+      message: errorMessage(error),
+      ...(remediation ? { hint: remediation } : {}),
+    },
+    1
+  )
 }
 
 /**
