@@ -1,6 +1,6 @@
 import type { CliHelp } from "../lib/command-line"
 import { errorMessage, errorRemediation } from "../lib/errors"
-import { commandHelpView, errorView, helpView, versionView } from "./screens"
+import { commandHelpView, errorView, usageErrorView, versionView } from "./screens"
 import { glyph, SPINNER_FRAMES, tone } from "./theme"
 
 export * from "./deploy-screens"
@@ -42,11 +42,13 @@ export async function renderVersion(version: string): Promise<void> {
 
 /** Root or command help, after the usage error that led to it when there is one. */
 export async function renderHelp(help: CliHelp, usageError?: string): Promise<void> {
-  await renderStatic(
-    help.path.length === 0
-      ? helpView({ errorMessage: usageError })
-      : commandHelpView({ help, errorMessage: usageError })
-  )
+  if (help.path.length > 0) {
+    return renderStatic(commandHelpView({ help, errorMessage: usageError }))
+  }
+  if (usageError) return renderStatic(usageErrorView(usageError))
+  // Every command, as `@sixb/cli` lists them.
+  const { renderHelp: renderRootHelp } = await import("@sixb/cli")
+  await renderStatic(`${renderRootHelp()}\n`)
 }
 
 // ─── Tasks ───────────────────────────────────────────────────────────────────

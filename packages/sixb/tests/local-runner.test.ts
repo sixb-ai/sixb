@@ -11,7 +11,7 @@ import { createSixbClient } from "@sixb/client"
 import type { Connection } from "../src/lib/connection"
 import { thisComputerId } from "../src/runner/computer"
 import { createKeepAwake } from "../src/runner/keep-awake"
-import { LocalRunner, stopOnHangUp, stopOnQuit } from "../src/runner/local-runner"
+import { LocalRunner, stopInTime, stopOnHangUp } from "../src/runner/local-runner"
 
 // This computer as a runner: which turns `sixb` claims while it is open, how its session tells
 // the project so, and how it lets go of the turns it runs when its terminal closes.
@@ -98,8 +98,8 @@ async function avasRunner(
   const connection: Connection = {
     apiUrl: API,
     client,
-    project: { id: "p", timeZone: "UTC", locale: "en" },
-    user: { id: "usr_ava", email: "ava@example.test", name: "Ava" },
+    project: { id: "p" },
+    user: { id: "usr_ava" },
     authorization: async () => "",
   }
 
@@ -630,39 +630,16 @@ describe("a closed terminal", () => {
   })
 })
 
-describe("quitting sixb", () => {
+describe("stopping in time", () => {
   afterEach(() => {
     jest.useRealTimers()
   })
 
-  // Guard proof: stop only a busy runner in stopOnQuit, as quitting once did; the background
-  // commands then run on after sixb exits.
-  test("stops the background commands its turns left, though no turn runs", async () => {
-    const steps: string[] = []
-    await stopOnQuit(
-      {
-        busy: false,
-        runsBackgroundCommands: true,
-        stop: async () => {
-          steps.push("stop")
-        },
-      },
-      10_000,
-      (text) => steps.push(text)
-    )
-
-    expect(steps).toEqual(["Stopping the background commands running here…", "stop"])
-  })
-
-  test("waits for them no longer than its bound", async () => {
+  test("waits for the turns to stop no longer than its bound", async () => {
     jest.useFakeTimers()
-    const quitting = stopOnQuit(
-      { busy: true, runsBackgroundCommands: true, stop: () => new Promise(() => {}) },
-      10_000,
-      () => {}
-    )
+    const stopping = stopInTime({ stop: () => new Promise(() => {}) })
     jest.advanceTimersByTime(10_000)
 
-    await quitting
+    await stopping
   })
 })

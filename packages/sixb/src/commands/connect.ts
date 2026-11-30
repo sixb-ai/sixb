@@ -2,8 +2,7 @@ import { realpath, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { resolve } from "node:path"
 import { createInterface } from "node:readline/promises"
-import { CliError, readConfig } from "@sixb/cli"
-import { normalizeApiUrl } from "../lib/api-client"
+import { CliError, normalizeApiUrl, readConfig } from "@sixb/cli"
 import { type Connection, connect } from "../lib/connection"
 import { forgetFolderAt, readAllowedFolders, setFoldersAllowed } from "../runner/allowed-folders"
 import { thisComputer } from "../runner/computer"
@@ -88,14 +87,17 @@ async function forget(
   named: string,
   options: { readonly json: boolean; readonly apiUrl?: string; readonly profile?: string }
 ): Promise<void> {
-  // Named, or the profile's: read from the config file, so a session that has ended still forgets.
-  // Never a default address, which would forget nothing and say it had.
+  // In the order every command resolves its instance, but read from the config file, so a session
+  // that has ended still forgets. Never a default address, which would forget nothing and say it
+  // had.
   const config = await readConfig()
-  const profileName = options.profile ?? process.env.SIXB_PROFILE ?? config.currentProfile
+  const profileUrl = (name: string | undefined) =>
+    name ? config.profiles[name]?.apiUrl : undefined
   const instance =
     options.apiUrl ??
-    process.env.SIXB_API_URL ??
-    (profileName ? config.profiles[profileName]?.apiUrl : undefined)
+    (options.profile
+      ? profileUrl(options.profile)
+      : (process.env.SIXB_API_URL ?? profileUrl(process.env.SIXB_PROFILE ?? config.currentProfile)))
   if (!instance) {
     throw refusal("[SixbCLI] Name the instance with --api-url or --profile, or sign in first.")
   }

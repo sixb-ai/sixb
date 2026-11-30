@@ -1,5 +1,5 @@
 import { realpath, stat } from "node:fs/promises"
-import { normalizeApiUrl } from "../lib/api-client"
+import { normalizeApiUrl } from "@sixb/cli"
 import {
   type Connection,
   connect,

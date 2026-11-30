@@ -1,4 +1,5 @@
 import {
+  normalizeApiUrl,
   ProfileUnansweredError,
   profileSessionStore,
   type ResolvedProfile,
@@ -16,16 +17,15 @@ import {
   type SixbSessionTokens,
   startSixbDeviceLogin,
 } from "@sixb/client"
-import { normalizeApiUrl } from "./api-client"
 import { errorMessage } from "./errors"
 
 /** A project the app talks to, as the person signed in to it. */
 export interface Connection {
   readonly apiUrl: string
   readonly client: SixbClient
-  readonly project: { readonly id: string; readonly timeZone: string; readonly locale: string }
+  readonly project: { readonly id: string }
   /** Who is signed in; absent where the project runs without sign-in. */
-  readonly user?: { readonly id: string; readonly email: string; readonly name: string }
+  readonly user?: { readonly id: string }
   /** The person's own credential, as an `Authorization` header, read fresh for each use. */
   authorization(): Promise<string>
 }
@@ -89,16 +89,8 @@ export async function connect(input: {
     return {
       apiUrl: resolved.apiUrl,
       client,
-      project: project.data,
-      ...(signedIn
-        ? {
-            user: {
-              id: signedIn.id,
-              email: signedIn.email,
-              name: signedIn.displayName ?? signedIn.email,
-            },
-          }
-        : {}),
+      project: { id: project.data.id },
+      ...(signedIn ? { user: { id: signedIn.id } } : {}),
       authorization,
     }
   } catch (error) {

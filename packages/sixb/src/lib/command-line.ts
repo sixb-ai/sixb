@@ -211,11 +211,6 @@ interface CommandNode {
   readonly repeatable?: readonly CliOptionName[]
   readonly minimumPositionals?: number
   readonly maximumPositionals?: number
-  readonly requiredInputs?: readonly {
-    readonly option: CliOptionName
-    readonly positional: number
-  }[]
-  readonly rootHelpLabel?: string
   /** Everything after the first positional is a positional too, passed on untouched. */
   readonly passthrough?: boolean
 }
@@ -242,7 +237,6 @@ const commandTree: readonly CommandNode[] = [
     name: "serve",
     summary: "Run production roles: api, app, orchestrator, rules, worker, worker-group",
     usage: "sixb serve <api|app|orchestrator|rules|worker|worker-group> [options]",
-    rootHelpLabel: "serve <role>",
     children: [
       command("serve:api", "Start the production API, docs, and event stream", {
         path: ["serve", "api"],
@@ -314,7 +308,6 @@ const commandTree: readonly CommandNode[] = [
     usage: "sixb connect [folder...] [--yes] [--no-keep-awake] [--forget <folder>] [--json]",
     options: ["api-url", "profile", "yes", "no-keep-awake", "forget", "json"],
     maximumPositionals: Number.POSITIVE_INFINITY,
-    rootHelpLabel: "connect [folder...]",
   }),
   command("check", "Validate project configuration and health", {
     options: ["entry", "migrate", "lake"],
@@ -325,7 +318,6 @@ const commandTree: readonly CommandNode[] = [
     minimumPositionals: 1,
     maximumPositionals: Number.POSITIVE_INFINITY,
     passthrough: true,
-    rootHelpLabel: "run <script>",
   }),
   command("typegen", "Generate ontology types for typed queries", { options: ["entry"] }),
   command("build", "Build the runtime and the app for production", {
@@ -339,7 +331,6 @@ const commandTree: readonly CommandNode[] = [
       command("desktop:build", "Package the deployed app as a desktop app for this machine", {
         path: ["desktop", "build"],
         options: ["app-public-origin", "api-public-origin"],
-        rootHelpLabel: "desktop build",
       }),
     ],
   },
@@ -354,13 +345,11 @@ const commandTree: readonly CommandNode[] = [
         {
           path: ["db", "prepare"],
           options: ["entry"],
-          rootHelpLabel: "db prepare",
         }
       ),
       command("db:migrate", "Run database migrations ahead of a role", {
         path: ["db", "migrate"],
         options: ["entry", "check"],
-        rootHelpLabel: "db migrate",
       }),
     ],
   },
@@ -372,17 +361,14 @@ const commandTree: readonly CommandNode[] = [
       command("lake:check", "Check lake dataset definitions for drift", {
         path: ["lake", "check"],
         options: ["entry"],
-        rootHelpLabel: "lake check",
       }),
       command("lake:cleanup", "Clean up old lake snapshots and files", {
         path: ["lake", "cleanup"],
         options: ["entry", "dry-run", "keep-versions-for", "delete-files-after"],
-        rootHelpLabel: "lake cleanup",
       }),
       command("lake:rejected", "Show ingested deliveries refused after they were accepted", {
         path: ["lake", "rejected"],
         options: ["entry", "dataset"],
-        rootHelpLabel: "lake rejected",
       }),
     ],
   },
@@ -390,7 +376,6 @@ const commandTree: readonly CommandNode[] = [
     ...command("deploy", "Deploy the project described in sixb.deploy.ts", {
       usage: "sixb deploy [--dry-run] [--ref <ref>] [--json]",
       options: ["dry-run", "ref", "json"],
-      rootHelpLabel: "deploy ...",
     }),
     children: [
       command("deploy:check", "Check what stands between you and a working deploy", {
@@ -420,7 +405,6 @@ const commandTree: readonly CommandNode[] = [
     name: "env",
     summary: "Keep the project's environment variables in one place",
     usage: "sixb env <init|pull|set|status>",
-    rootHelpLabel: "env ...",
     children: [
       command("env:init", "Move a project's values to its source and write sixb.env.ts", {
         path: ["env", "init"],
@@ -485,22 +469,21 @@ export class CliUsageError extends Error {
   }
 }
 
+/** The root help is `@sixb/cli`'s, which lists the project commands too. */
 export const ROOT_HELP: CliHelp = {
   path: [],
   usage: "sixb [command] [options]",
   summary: "Real-time digital twin framework",
-  commands: rootHelpItems(commandTree),
-  // Each command lists its own options; the root names the ones most commands share. Its last
-  // line points to `--help`.
-  options: (["entry", "profile", "json"] as const).map((name) => ({
-    label: CLI_OPTION_DEFINITIONS[name].syntax,
-    value: CLI_OPTION_DEFINITIONS[name].summary,
-  })),
+  commands: [],
+  options: [],
 }
+
+/** This package's own commands, as `@sixb/cli`'s help lists them. */
+export const PROJECT_COMMANDS: readonly string[] = commandTree.map((node) => node.name)
 
 /** Whether `name` is one of this package's own commands, rather than one `@sixb/cli` runs. */
 export function isProjectCommand(name: string): boolean {
-  return commandTree.some((node) => node.name === name)
+  return PROJECT_COMMANDS.includes(name)
 }
 
 export function parseCliArgs(args: readonly string[]): ParsedCli {
@@ -551,11 +534,6 @@ function command(
     readonly repeatable?: readonly CliOptionName[]
     readonly minimumPositionals?: number
     readonly maximumPositionals?: number
-    readonly requiredInputs?: readonly {
-      readonly option: CliOptionName
-      readonly positional: number
-    }[]
-    readonly rootHelpLabel?: string
     readonly passthrough?: boolean
   } = {}
 ): CommandNode {
@@ -569,8 +547,6 @@ function command(
     repeatable: input.repeatable,
     minimumPositionals: input.minimumPositionals,
     maximumPositionals: input.maximumPositionals ?? 0,
-    requiredInputs: input.requiredInputs,
-    rootHelpLabel: input.rootHelpLabel ?? (path.length === 1 ? path[0] : undefined),
     ...(input.passthrough ? { passthrough: true } : {}),
   }
 }
@@ -705,14 +681,6 @@ function parseOptions(
   if (positionals.length < minimum || positionals.length > maximum) {
     throw new CliUsageError(`Invalid arguments for '${path.join(" ")}'.`, helpFor(node, path))
   }
-  for (const required of node.requiredInputs ?? []) {
-    if (!positionals[required.positional] && typeof options[required.option] !== "string") {
-      throw new CliUsageError(
-        `Missing required ${CLI_OPTION_DEFINITIONS[required.option].syntax}.`,
-        helpFor(node, path)
-      )
-    }
-  }
   if (typeof options["api-url"] === "string" && typeof options.profile === "string") {
     throw new CliUsageError("--api-url and --profile cannot be used together.", helpFor(node, path))
   }
@@ -743,13 +711,4 @@ function helpFor(node: CommandNode, path: readonly string[]): CliHelp {
       { label: "--help", value: "Show this help" },
     ],
   }
-}
-
-function rootHelpItems(nodes: readonly CommandNode[]): CliHelpItem[] {
-  const items: CliHelpItem[] = []
-  for (const node of nodes) {
-    if (node.rootHelpLabel) items.push({ label: node.rootHelpLabel, value: node.summary })
-    if (!node.rootHelpLabel && node.children) items.push(...rootHelpItems(node.children))
-  }
-  return items
 }

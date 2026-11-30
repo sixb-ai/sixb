@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 
 import { join } from "node:path"
-import { CliError, reportError, runApiCommand } from "@sixb/cli"
+import type { CliError } from "@sixb/cli"
 import {
   booleanOption,
   type CliOptionName,
@@ -89,29 +89,28 @@ async function readPackageVersion(): Promise<string> {
 
 async function main(): Promise<void> {
   // API, account and help commands run as `@sixb/cli` runs them, with the same output and errors.
-  if (!["--version", "-v", "version"].includes(args[0] ?? "")) {
+  // Loaded only for them: a project command, such as a serving role, never needs it.
+  const first = args[0]
+  if (!isProjectCommand(first ?? "") && !["--version", "-v", "version"].includes(first ?? "")) {
+    const { CliError, reportError, runApiCommand } = await import("@sixb/cli")
     try {
       if (await runApiCommand(args)) return
     } catch (error) {
       process.exitCode = reportError(error)
       return
     }
-  }
 
-  // Neither an API command nor one of ours: said as `@sixb/cli` says it, JSON where a program reads.
-  const first = args[0]
-  const known =
-    !first ||
-    isProjectCommand(first) ||
-    ["help", "version", "--help", "-h", "--version", "-v"].includes(first)
-  if (!known) {
-    process.exitCode = reportError(
-      new CliError({
-        code: "invalid_arguments",
-        message: `Unknown ${first.startsWith("-") ? "option" : "command"} '${first}'. Run 'sixb --help'.`,
-      })
-    )
-    return
+    // Neither an API command nor one of ours: said as `@sixb/cli` says it, JSON where a program
+    // reads.
+    if (first && !["help", "--help", "-h"].includes(first)) {
+      process.exitCode = reportError(
+        new CliError({
+          code: "invalid_arguments",
+          message: `Unknown ${first.startsWith("-") ? "option" : "command"} '${first}'. Run 'sixb --help'.`,
+        })
+      )
+      return
+    }
   }
 
   const parsed = parseCliArgs(args)
@@ -403,7 +402,8 @@ async function main(): Promise<void> {
 }
 
 main().catch(async (error) => {
-  const failure = toCliError(error)
+  const { CliError, reportError } = await import("@sixb/cli")
+  const failure = toCliError(error, CliError)
   if (wantsManagementJson(args)) {
     reportError(failure, { json: true })
   } else {
@@ -418,7 +418,7 @@ main().catch(async (error) => {
 })
 
 /** Any failure as `@sixb/cli`'s error: its code, message, hint and exit code, as `--json` prints. */
-function toCliError(error: unknown): CliError {
+function toCliError(error: unknown, CliError: typeof import("@sixb/cli").CliError): CliError {
   if (error instanceof CliError) return error
   if (error instanceof CliUsageError) {
     return new CliError(

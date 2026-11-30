@@ -12,7 +12,7 @@ import { LocalRunner } from "../src/runner/local-runner"
 // a session for, and how those follow the list of allowed folders.
 
 const API = "http://api.localhost"
-const THIS_PROJECT = { apiUrl: API, project: { id: "p", timeZone: "UTC", locale: "en" } }
+const THIS_PROJECT = { apiUrl: API, project: { id: "p" } }
 
 let home: string
 let previousConfigHome: string | undefined
@@ -59,7 +59,7 @@ function connected(respond: (status: number) => number = () => 200, baseUrl = AP
   const connection: Connection = {
     ...THIS_PROJECT,
     client,
-    user: { id: "usr_ava", email: "ava@example.test", name: "Ava" },
+    user: { id: "usr_ava" },
     authorization: async () => "",
   }
   const events: ComputerEvent[] = []
@@ -402,7 +402,7 @@ describe("a connected computer", () => {
       const connection: Connection = {
         ...THIS_PROJECT,
         client,
-        user: { id: "usr_ava", email: "ava@example.test", name: "Ava" },
+        user: { id: "usr_ava" },
         authorization: async () => "",
       }
       const computer = new ComputerConnection(connection, () => {}, false)

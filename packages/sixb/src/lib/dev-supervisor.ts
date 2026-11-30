@@ -2,33 +2,8 @@ import { spawn } from "node:child_process"
 import { dirname, resolve } from "node:path"
 import type { DevOptions } from "../commands/dev-runner"
 import { DESKTOP_RUNNER_ENTRY, loadDesktop } from "./desktop"
-import type { DevChildMessage } from "./dev-messages"
 import { watchDevSource } from "./dev-watch"
 import { errorMessage } from "./errors"
-
-/**
- * The supervisor's own `[SixbDev]` lines. The dev process prints its screens itself, on the same
- * terminal.
- */
-function devReporter(root: string) {
-  return {
-    message(message: DevChildMessage, pid: number | undefined) {
-      if (message.type === "ready") console.log(`[SixbDev] Ready (pid ${pid}). Watching ${root}`)
-    },
-    restarting(filename: string | undefined) {
-      console.log(`[SixbDev] Source changed${filename ? `: ${filename}` : ""}. Restarting…`)
-    },
-    exited(code: number | null) {
-      console.error(`[SixbDev] Dev process exited (${code}). Waiting for source changes.`)
-    },
-    timedOut() {
-      console.error("[SixbDev] Startup timed out. Edit a source file to retry.")
-    },
-    error(text: string) {
-      console.error(`[SixbDev] ${text}`)
-    },
-  }
-}
 
 /** The parent never imports project modules: every generation gets a fresh module graph. */
 export async function runDevSupervisor(options: DevOptions): Promise<void> {
@@ -50,7 +25,8 @@ export async function runDevSupervisor(options: DevOptions): Promise<void> {
   const finished = new Promise<void>((resolve) => {
     complete = resolve
   })
-  const reporter = devReporter(root)
+  // Its own `[SixbDev]` lines; the dev process prints its screens itself, on the same terminal.
+  const report = (text: string) => console.error(`[SixbDev] ${text}`)
   function terminate(current: NonNullable<typeof child>, signal: NodeJS.Signals) {
     try {
       if (process.platform !== "win32" && current.process.pid) {
@@ -73,7 +49,7 @@ export async function runDevSupervisor(options: DevOptions): Promise<void> {
     // only on the deadline (or after exit) to reap any compiler/sandbox descendants too.
     current.process.kill("SIGTERM")
     const deadline = setTimeout(() => {
-      reporter.error("Shutdown timed out; terminating the dev process.")
+      report("Shutdown timed out; terminating the dev process.")
       terminate(current, "SIGKILL")
     }, 10_000)
     try {
@@ -119,8 +95,8 @@ export async function runDevSupervisor(options: DevOptions): Promise<void> {
         proc.on("message", (message: unknown) => {
           if (child !== current || !message || typeof message !== "object") return
           if (!("type" in message)) return
-          reporter.message(message as DevChildMessage, proc.pid)
           if (message.type === "ready") {
+            console.log(`[SixbDev] Ready (pid ${proc.pid}). Watching ${root}`)
             clearTimeout(startupTimer)
             appWatched = "watchesApp" in message && message.watchesApp === true
             const app = servedApp(message)
@@ -133,7 +109,7 @@ export async function runDevSupervisor(options: DevOptions): Promise<void> {
                   apiOrigin: app.apiOrigin,
                 })
                 .catch((error: unknown) => {
-                  reporter.error(`Could not open the desktop window: ${errorMessage(error)}`)
+                  report(`Could not open the desktop window: ${errorMessage(error)}`)
                   // The next generation to come up tries again.
                   desktopWindow = null
                   return null
@@ -146,7 +122,7 @@ export async function runDevSupervisor(options: DevOptions): Promise<void> {
         child = current
         startupTimer = setTimeout(() => {
           if (child === current) {
-            reporter.timedOut()
+            report("Startup timed out. Edit a source file to retry.")
             terminate(current, "SIGKILL")
           }
         }, 60_000)
@@ -157,7 +133,9 @@ export async function runDevSupervisor(options: DevOptions): Promise<void> {
             clearTimeout(startupTimer)
             child = null
             appWatched = false
-            if (!stopping && !restarting) reporter.exited(code)
+            if (!stopping && !restarting) {
+              report(`Dev process exited (${code}). Waiting for source changes.`)
+            }
           })
           .catch(fail)
       }
@@ -174,7 +152,7 @@ export async function runDevSupervisor(options: DevOptions): Promise<void> {
       pending = true
       clearTimeout(timer)
       timer = setTimeout(() => {
-        reporter.restarting(filename)
+        console.log(`[SixbDev] Source changed${filename ? `: ${filename}` : ""}. Restarting…`)
         void restart().catch(fail)
       }, 150)
     },
@@ -197,10 +175,10 @@ export async function runDevSupervisor(options: DevOptions): Promise<void> {
   }
 
   function fail(error: unknown) {
-    reporter.error(errorMessage(error))
+    report(errorMessage(error))
     process.exitCode = 1
     void shutdown().catch((shutdownError) =>
-      reporter.error(`Shutdown failed: ${errorMessage(shutdownError)}`)
+      report(`Shutdown failed: ${errorMessage(shutdownError)}`)
     )
   }
 

@@ -1,4 +1,3 @@
-import { renderHelp as renderApiHelp } from "@sixb/cli"
 import type { LakeRetentionReport } from "@sixb/core/lake-storage"
 import type { CliHelp, CliHelpItem } from "../lib/command-line"
 import {
@@ -65,9 +64,8 @@ export function versionView(version: string): string {
   return `${version}\n`
 }
 
-/** `sixb --help`: every command, as `@sixb/cli` lists them. A usage error points there instead. */
-export function helpView({ errorMessage }: { errorMessage?: string } = {}): string {
-  if (!errorMessage) return `${renderApiHelp()}\n`
+/** A usage error with no command to explain: it points to `sixb --help`. */
+export function usageErrorView(errorMessage: string): string {
   return screen(
     headline("fail", errorMessage),
     `${tone.muted("Run")} sixb --help ${tone.muted("for every command.")}`

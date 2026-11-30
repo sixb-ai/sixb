@@ -82,11 +82,7 @@ export async function runDeploy(options: DeployOptions = {}): Promise<void> {
     await renderStatic(deployChecksView({ name: config.name, location: location(config), checks }))
     process.exit(1)
   }
-  const progress = createProgress(release, {
-    commit: source.commit,
-    ref: source.ref,
-    dirty: source.dirty,
-  })
+  const progress = createProgress(release, source)
   try {
     await config.target.deploy(release, source, {
       name: config.name,
@@ -95,7 +91,7 @@ export async function runDeploy(options: DeployOptions = {}): Promise<void> {
     })
   } catch (error) {
     const failed = progress.state.labels[progress.state.current ?? -1]
-    await progress.fail(
+    await renderStatic(
       cliErrorView(error, {
         title: failed ? `Deploy failed at "${failed}"` : "Deploy failed",
         details: progress.state.output,
@@ -103,7 +99,7 @@ export async function runDeploy(options: DeployOptions = {}): Promise<void> {
     )
     process.exit(1)
   }
-  await progress.finish(
+  await renderStatic(
     deployCompleteView({
       release,
       seconds: (Date.now() - deployStartedAt) / 1000,
@@ -201,7 +197,7 @@ export async function runDeployControl(options: {
 /** Follows the target's progress: one line per step and output line, so a log reads top to bottom. */
 function createProgress(
   release: DeployRelease,
-  source: { readonly commit: string; readonly ref: string; readonly dirty: boolean }
+  source: { readonly commit: string; readonly dirty: boolean }
 ) {
   const location = `${release.target.kind} ${release.target.location}`
   const state = {
@@ -238,13 +234,6 @@ function createProgress(
         if (event.line.includes(ENV_KEPT_MESSAGE)) state.keptEnv = true
         console.log(`  ${event.line}`)
       }
-    },
-    /** Ends the progress with the screen that explains how it ended. */
-    async fail(report: string) {
-      await renderStatic(report)
-    },
-    async finish(report: string) {
-      await renderStatic(report)
     },
   }
 }

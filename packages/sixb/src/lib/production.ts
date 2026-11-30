@@ -67,7 +67,7 @@ export async function resolveProductionPaths(entry: string): Promise<ProductionP
   return { projectRoot, buildOutdir: defaultBuildOutdir }
 }
 
-export function resolveProjectRoot(entry: string): string {
+function resolveProjectRoot(entry: string): string {
   const resolvedEntry = resolve(entry)
   const distMarker = `${sep}.sixb${sep}dist${sep}`
   const distIndex = resolvedEntry.lastIndexOf(distMarker)

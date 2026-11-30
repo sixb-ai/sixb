@@ -2,7 +2,13 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import { type CliHelp, CliUsageError, parseCliArgs, ROOT_HELP } from "../src/lib/command-line"
+import {
+  type CliHelp,
+  CliUsageError,
+  PROJECT_COMMANDS,
+  parseCliArgs,
+  ROOT_HELP,
+} from "../src/lib/command-line"
 import { builtAppOutdir, hasBuiltApp, resolveProductionPaths } from "../src/lib/production"
 import { renderHelp } from "../src/ui"
 import { FAST_CLI_TIMEOUT_MS, runCliToCompletion } from "./shared/cli-process"
@@ -47,8 +53,8 @@ describe("sixb command line", () => {
     const output = help.output.replace(/\s+/g, " ")
 
     // The root help is @sixb/cli's, so it must name every command this package adds.
-    for (const command of ROOT_HELP.commands) {
-      expect(output).toContain(`sixb ${command.label.split(" ")[0]}`)
+    for (const command of PROJECT_COMMANDS) {
+      expect(output).toContain(`sixb ${command}`)
     }
     for (const command of ["sixb login", "sixb objects", "sixb threads"]) {
       expect(output).toContain(command)

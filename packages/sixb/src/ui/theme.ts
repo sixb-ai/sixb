@@ -7,7 +7,6 @@
  */
 export const palette = {
   blue: "#0a84ff",
-  water: ["#a6cbfb", "#6fb0fc", "#3d95fd", "#0a84ff"],
   green: "#30d158",
   amber: "#ff9f0a",
   red: "#ff453a",
@@ -16,9 +15,8 @@ export const palette = {
 } as const
 
 export const glyph = {
-  /** The brand mark: the logo's slab, as one cell. A tile when it counts progress. */
+  /** The brand mark: the logo's slab, as one cell. */
   mark: "▰",
-  tile: "▱",
   ok: "✓",
   fail: "✕",
   warn: "▲",
@@ -27,7 +25,6 @@ export const glyph = {
   dot: "·",
   arrow: "→",
   prompt: "›",
-  restart: "↻",
   rule: "│",
 } as const
 
@@ -67,7 +64,6 @@ const NAMED: Record<string, number> = {
   [palette.red]: 31,
   [palette.muted]: 90,
   [palette.faint]: 90,
-  ...Object.fromEntries(palette.water.map((hex) => [hex, 34])),
 }
 
 function rgb(hex: string): [number, number, number] {
