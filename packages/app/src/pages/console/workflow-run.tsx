@@ -583,7 +583,8 @@ function StepRow({
   const { itemsHash: _itemsHash, ...shownInput } = node.input
 
   const facts: string[] = [workflowMessages.kinds[nodeKind(node.nodeType)]]
-  if (node.children) {
+  // A node its condition skipped never started a run: the skip alone says so.
+  if (node.children && node.status !== "skipped") {
     facts.push(messages.childrenDone(childrenEnded(node.children), childrenExpected(node)))
   }
   if (node.attempt > 1) {
