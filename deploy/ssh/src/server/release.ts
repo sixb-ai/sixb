@@ -70,6 +70,12 @@ export interface ReleaseHost {
   answers(url: string): Promise<boolean>
   supervise(runDir: string, command: SupervisorCommand, service: string): Promise<void>
   readState(runDir: string): Promise<ProcessState | null>
+  /**
+   * The entry of the project's own `@sixb/project-cli`, which its services and release steps run
+   * on. The supervisor runs it directly: through `sixb`, it would supervise a wrapper, and its
+   * memory limit and final SIGKILL would reach that rather than the role.
+   */
+  projectCli(project: string): string
   sleep(ms: number): Promise<void>
   print(line: string): void
 }
@@ -116,7 +122,7 @@ export async function runRelease(
   }
   const env = { ...release.env, PATH: `${next.bunDir}:${process.env.PATH ?? ""}` }
   const sixb = (args: readonly string[]) =>
-    host.run([next.bun, `${next.project}/node_modules/.bin/sixb`, ...args], {
+    host.run([next.bun, host.projectCli(next.project), ...args], {
       cwd: next.project,
       env,
     })
@@ -191,7 +197,7 @@ export async function runRelease(
       // An adopted service an earlier deploy left draining may hold this slot's ports. Retiring it
       // for good waits for the commit, so a release that fails here leaves it as it was.
       if (live?.kind !== "legacy") await stopDraining(legacyLayout(layout).unit, host)
-      await writeServiceFiles(layout, slot, next, release, holdExclusive)
+      await writeServiceFiles(layout, slot, next, release, holdExclusive, host)
       await host.systemctl("daemon-reload")
       // A supervisor that was killed leaves its state and unanswered requests behind.
       await rm(statePath(slot), { force: true })
@@ -354,12 +360,14 @@ async function writeServiceFiles(
   slot: SlotLayout,
   next: ReleaseLayout,
   release: DeployRelease,
-  holdExclusive: boolean
+  holdExclusive: boolean,
+  host: ReleaseHost
 ): Promise<void> {
   const manifest = renderProcessManifest(releaseForSlot(release, SLOT_PORTS[slot.slot]), {
     layout,
     slot,
     release: next,
+    projectCli: host.projectCli(next.project),
     holdExclusive,
   })
   await mkdir(layout.unitDir, { recursive: true })
@@ -501,6 +509,7 @@ async function makeLive(input: {
     layout,
     slot,
     release: next,
+    projectCli: host.projectCli(next.project),
     holdExclusive: false,
   })
   await writeFileAtomically(slot.manifest, `${JSON.stringify(manifest, null, 2)}\n`)

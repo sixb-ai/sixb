@@ -50,11 +50,12 @@ export function renderProcessManifest(
     readonly layout: DeploymentLayout
     readonly slot: SlotLayout
     readonly release: ReleaseLayout
+    /** The project's `@sixb/project-cli` entry, which runs a `sixb` command's role. */
+    readonly projectCli: string
     readonly holdExclusive: boolean
   }
 ): ProcessManifest {
   const project = input.release.project
-  const sixb = `${project}/node_modules/.bin/sixb`
   return {
     version: 1,
     name: release.name,
@@ -72,7 +73,7 @@ export function renderProcessManifest(
       command: input.release.bun,
       args:
         service.command.program === "sixb"
-          ? [sixb, ...service.command.args]
+          ? [input.projectCli, ...service.command.args]
           : [...service.command.args],
       env: serviceEnvWithDrain(service),
       instances: service.instances,
