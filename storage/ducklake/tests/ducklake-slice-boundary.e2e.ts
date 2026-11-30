@@ -219,13 +219,21 @@ describe("a slice's boundary", () => {
       (await lake.production.forks.openFile(`${copy}`))?.sizeBytes
     )
 
-    expect(await lake.production.forks.releaseFiles({ liveSlices: [[...files]] })).toBe(0)
+    expect(
+      await lake.production.forks.releaseFiles({
+        liveSlices: [{ id: "lakeslice_a", files: [...files] }],
+      })
+    ).toBe(0)
     expect(await lake.production.forks.releaseFiles({ liveSlices: [] })).toBe(0)
 
     // A copy younger than an hour may belong to a cut whose token is not stored yet.
     setSystemTime(new Date(Date.now() + 2 * 60 * 60_000))
     try {
-      expect(await lake.production.forks.releaseFiles({ liveSlices: [[...files]] })).toBe(0)
+      expect(
+        await lake.production.forks.releaseFiles({
+          liveSlices: [{ id: "lakeslice_a", files: [...files] }],
+        })
+      ).toBe(0)
       expect(await lake.production.forks.openFile(`${copy}`)).not.toBeNull()
       expect(await lake.production.forks.releaseFiles({ liveSlices: [] })).toBe(1)
       expect(await lake.production.forks.openFile(`${copy}`)).toBeNull()

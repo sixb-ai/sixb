@@ -31,18 +31,8 @@ export class LakeFiles {
     options: Pick<DuckLakeStorageOptions, "secrets">,
     private readonly dataPath: string
   ) {
-    this.copiesRoot = copiesRootOf(dataPath)
-
-    const scheme = /^([a-z0-9]+):\/\//i.exec(dataPath)?.[1]?.toLowerCase()
-    if (scheme !== undefined && scheme !== "file" && !OBJECT_STORES.has(scheme)) {
-      throw new LakeStorageError(
-        `[SixbDuckLake] A branch reads production's files from a local data path or S3, R2 or GCS; '${dataPath}' is neither.`
-      )
-    }
-    this.s3 =
-      scheme !== undefined && OBJECT_STORES.has(scheme)
-        ? s3Client(options.secrets ?? [], dataPath)
-        : undefined
+    this.copiesRoot = siblingRoot(dataPath, "branch-copies")
+    this.s3 = objectStoreOf(options, dataPath)
   }
 
   /** A file by the path the route serves it under, or null when there is none. */
@@ -216,14 +206,37 @@ export function assertServedPath(path: string): void {
   }
 }
 
-function copiesRootOf(dataPath: string): string {
+/**
+ * A directory beside the data path, never under it, where DuckLake's orphan search would delete
+ * what it holds: for `.../lake/` and `branch-copies`, `.../lake-branch-copies/`.
+ */
+export function siblingRoot(dataPath: string, suffix: string): string {
   const trimmed = dataPath.replace(/\/+$/, "")
   if (/^[a-z0-9]+:\/\/[^/]+$/i.test(trimmed)) {
     throw new LakeStorageError(
-      `[SixbDuckLake] Production's dataPath '${dataPath}' is a bucket's root. Give it a prefix, such as '${trimmed}/lake/', so the copies branches read can sit beside it.`
+      `[SixbDuckLake] Production's dataPath '${dataPath}' is a bucket's root. Give it a prefix, such as '${trimmed}/lake/', so the files branches read and write can sit beside it.`
     )
   }
-  return `${trimmed}-branch-copies/`
+  return `${trimmed}-${suffix}/`
+}
+
+/**
+ * The client of the object store the data path is in, with production's own credentials; none for
+ * a local data path.
+ */
+export function objectStoreOf(
+  options: Pick<DuckLakeStorageOptions, "secrets">,
+  dataPath: string
+): S3Client | undefined {
+  const scheme = /^([a-z0-9]+):\/\//i.exec(dataPath)?.[1]?.toLowerCase()
+  if (scheme !== undefined && scheme !== "file" && !OBJECT_STORES.has(scheme)) {
+    throw new LakeStorageError(
+      `[SixbDuckLake] A branch reads production's files from a local data path or S3, R2 or GCS; '${dataPath}' is neither.`
+    )
+  }
+  return scheme !== undefined && OBJECT_STORES.has(scheme)
+    ? s3Client(options.secrets ?? [], dataPath)
+    : undefined
 }
 
 async function openLocalFile(location: string, root: string): Promise<LakeFile | null> {
@@ -237,18 +250,18 @@ async function openLocalFile(location: string, root: string): Promise<LakeFile |
   return { sizeBytes: file.size, read: (range) => sliced(file, range).stream() }
 }
 
-function sliced<TFile extends { slice(start: number, end: number): TFile }>(
+export function sliced<TFile extends { slice(start: number, end: number): TFile }>(
   file: TFile,
   range: LakeFileRange | undefined
 ): TFile {
   return range === undefined ? file : file.slice(range.start, range.endInclusive + 1)
 }
 
-function localPath(location: string): string {
+export function localPath(location: string): string {
   return location.replace(/^file:\/\//, "")
 }
 
-function objectKey(location: string): string {
+export function objectKey(location: string): string {
   return new URL(location.replace(/^(gs|gcs|r2):/, "s3:")).pathname.replace(/^\//, "")
 }
 
@@ -284,7 +297,7 @@ function s3Client(secrets: readonly DuckDbSecretOptions[], dataPath: string): S3
   return new S3Client(options)
 }
 
-function isMissingObject(error: unknown): boolean {
+export function isMissingObject(error: unknown): boolean {
   return (
     typeof error === "object" &&
     error !== null &&

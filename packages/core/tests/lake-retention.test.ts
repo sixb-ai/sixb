@@ -16,6 +16,7 @@ import { InMemoryLakeSliceStorage } from "../src/storage/lake-slices"
 import type { ActiveOntologySource } from "../src/storage/ontology/sources"
 import { queueTestPipelineRun } from "../src/testing"
 import { queueTestSyncRun } from "../src/testing/sync-execution"
+import { MemoryBranchFiles } from "./helpers/memory-branch-files"
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -221,6 +222,7 @@ describe("lake retention passes", () => {
             released.push(input)
             throw new Error("[SixbDuckLake] A branch reads production's files from its slice.")
           },
+          branchFiles: new MemoryBranchFiles(),
         },
       },
       storage: { lakeSlices: new InMemoryLakeSliceStorage() },

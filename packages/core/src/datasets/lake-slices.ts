@@ -1,5 +1,11 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto"
-import type { LakeFile, LakeForks, LakeSliceVersion } from "../lake-storage/forks"
+import type {
+  LakeBranchFilesPage,
+  LakeFile,
+  LakeForks,
+  LakeSliceVersion,
+  ListLakeBranchFilesInput,
+} from "../lake-storage/forks"
 import type { DatasetVersionRef, LakeStorage } from "../lake-storage/types"
 import type { DefinitionCatalog } from "../runtime/definitions"
 import type { LakeSliceRecord, LakeSliceStorage, Storage } from "../storage"
@@ -16,6 +22,9 @@ import type { DatasetDefinition } from "./types"
 
 /** Path prefix of the production route that serves a slice's files. */
 export const LAKE_SLICE_FILES_ROUTE_PREFIX = "/api/lake/slice-files/"
+
+/** Path prefix of the production route that keeps the files a branch writes to its lake. */
+export const LAKE_BRANCH_FILES_ROUTE_PREFIX = "/api/lake/branch-files/"
 
 /**
  * How long a slice stays live after its last token expired (or after it was cut, with none): as
@@ -73,6 +82,24 @@ export type LakeSliceFileResult =
   /** No file of the slice has this path. */
   | { readonly kind: "not_found" }
   /** This production cannot serve branches: its providers lack what it takes. */
+  | { readonly kind: "unavailable"; readonly message: string }
+
+/**
+ * The files a branch wrote, as its slice token reaches them: under the slice's own prefix, never
+ * another's. Paths are relative to that prefix.
+ */
+export interface SliceBranchFiles {
+  open(path: string): Promise<LakeFile | null>
+  write(path: string, body: ReadableStream<Uint8Array>): Promise<void>
+  delete(path: string): Promise<void>
+  list(input: ListLakeBranchFilesInput): Promise<LakeBranchFilesPage>
+}
+
+export type LakeBranchFilesAccess =
+  | { readonly kind: "files"; readonly files: SliceBranchFiles }
+  /** The token is unknown or expired: the branch asks for a new one. */
+  | { readonly kind: "unauthorized" }
+  /** This production cannot keep a branch's files: its providers lack what it takes. */
   | { readonly kind: "unavailable"; readonly message: string }
 
 /** What production's side of a branch reads. */
@@ -214,19 +241,86 @@ export async function openLakeSliceFile(
   const slices = host.storage.lakeSlices
   if (!forks) return { kind: "unavailable", message: NO_FORKS }
   if (!slices) return { kind: "unavailable", message: NO_SLICES }
-  if (!TOKEN_PATTERN.test(input.token)) return { kind: "unauthorized" }
 
-  const grant = await slices.findGrantByTokenHash({
-    projectId: host.id,
-    tokenHash: hashToken(input.token),
-  })
-  if (!grant || grant.expiresAt.getTime() <= Date.now()) return { kind: "unauthorized" }
+  const sliceId = await grantedSlice(slices, host.id, input.token)
+  if (sliceId === null) return { kind: "unauthorized" }
 
-  const files = await sliceFiles(slices, host.id, grant.sliceId)
+  const files = await sliceFiles(slices, host.id, sliceId)
   if (!files.has(input.path)) return { kind: "not_found" }
 
   const file = await forks.openFile(input.path)
   return file ? { kind: "file", file } : { kind: "not_found" }
+}
+
+/**
+ * The files a token's branch wrote: those under its slice's own prefix, for as long as the token
+ * lasts. Reading, writing and deleting them is all a branch does with production's storage.
+ */
+export async function openLakeBranchFiles(
+  host: LakeSliceHost,
+  input: { readonly token: string }
+): Promise<LakeBranchFilesAccess> {
+  const forks = host.lakeStorage.forks
+  const slices = host.storage.lakeSlices
+  if (!forks || host.lakeStorage.fork) return { kind: "unavailable", message: NO_BRANCH_FILES }
+  if (!slices) return { kind: "unavailable", message: NO_SLICES }
+
+  const sliceId = await grantedSlice(slices, host.id, input.token)
+  if (sliceId === null) return { kind: "unauthorized" }
+
+  const { branchFiles } = forks
+  const checked = (path: string) => assertBranchFilePath(path, "file")
+  return {
+    kind: "files",
+    files: {
+      open: async (path) => branchFiles.open(sliceId, checked(path)),
+      write: async (path, body) => branchFiles.write(sliceId, checked(path), body),
+      delete: async (path) => branchFiles.delete(sliceId, checked(path)),
+      list: async (listing) =>
+        branchFiles.list(sliceId, {
+          ...listing,
+          prefix: assertBranchFilePath(listing.prefix, "prefix"),
+        }),
+    },
+  }
+}
+
+/** A path a branch names that is not one under its slice's prefix. */
+export class LakeBranchFilePathError extends Error {
+  readonly name = "LakeBranchFilePathError"
+}
+
+/**
+ * A file's path under the slice's prefix: segments that are neither empty, `.` nor `..`. A prefix
+ * may also be empty or end with `/`.
+ */
+function assertBranchFilePath(path: string, kind: "file" | "prefix"): string {
+  const segments = (kind === "prefix" && path.endsWith("/") ? path.slice(0, -1) : path).split("/")
+  const empty = kind === "prefix" && path === ""
+  if (
+    !empty &&
+    (path.length > 1024 ||
+      /[\\\0]/.test(path) ||
+      segments.some((segment) => segment === "" || segment === "." || segment === ".."))
+  ) {
+    throw new LakeBranchFilePathError(
+      `[Sixb] '${path}' is not a path under the branch's own files. Name a file of the branch, such as 'main/orders/data.parquet'.`
+    )
+  }
+  return path
+}
+
+/** The slice an unexpired token was issued for, or null. */
+async function grantedSlice(
+  slices: LakeSliceStorage,
+  projectId: string,
+  token: string
+): Promise<string | null> {
+  if (!TOKEN_PATTERN.test(token)) return null
+
+  const grant = await slices.findGrantByTokenHash({ projectId, tokenHash: hashToken(token) })
+  if (!grant || grant.expiresAt.getTime() <= Date.now()) return null
+  return grant.sliceId
 }
 
 /**
@@ -244,14 +338,19 @@ export async function liveLakeSlices(
   )
 }
 
-/** Deletes the files production made for slices no branch may still open. Returns how many. */
+/**
+ * Deletes the files production made for slices no branch may still open, and those such branches
+ * wrote. Returns how many.
+ */
 export async function releaseLakeSliceFiles(host: LakeSliceHost): Promise<number> {
   const forks = host.lakeStorage.forks
   // A branch's lake cuts no slice: it has no file made for one, and production's are not its own.
   if (!forks || host.lakeStorage.fork || !host.storage.lakeSlices) return 0
 
   const live = await liveLakeSlices(host)
-  return forks.releaseFiles({ liveSlices: live.map((slice) => slice.files) })
+  return forks.releaseFiles({
+    liveSlices: live.map((slice) => ({ id: slice.id, files: slice.files })),
+  })
 }
 
 /** One version per declared dataset: a slice holds a single version of each. */
@@ -279,12 +378,26 @@ function pinnedVersions(
 }
 
 /**
- * Deletes a slice and its tokens, such as one whose branch was never made: its versions and files
- * are released by the next retention pass instead of two weeks later. Deleting a missing slice
- * does nothing.
+ * Deletes a slice, its tokens and the files its branch wrote, such as a slice whose branch was
+ * never made or is gone: its versions and copies are released by the next retention pass instead
+ * of two weeks later. Deleting a missing slice does nothing.
+ *
+ * The tokens go first, so no branch writes meanwhile. A branch file that cannot be deleted now is
+ * left to retention, which deletes the files of any slice that is gone.
  */
 export async function dropLakeSlice(host: LakeSliceHost, sliceId: string): Promise<void> {
   await requireSlices(host).delete({ projectId: host.id, id: sliceId })
+
+  const forks = host.lakeStorage.forks
+  if (!forks || host.lakeStorage.fork) return
+
+  try {
+    await forks.branchFiles.drop(sliceId)
+  } catch (error) {
+    console.warn(
+      `[Sixb] The files branch slice '${sliceId}' wrote could not be deleted now; lake retention deletes them later. ${error instanceof Error ? error.message : String(error)}`
+    )
+  }
 }
 
 // A slice's files never change, and every request of a scan asks for them: kept for the last
@@ -317,6 +430,8 @@ function sliceFiles(
 
 const NO_FORKS =
   "[Sixb] This lake provider cannot be read from a branch. Use @sixb/ducklake for production's lake."
+const NO_BRANCH_FILES =
+  "[Sixb] This lake cannot keep a branch's files. Use @sixb/ducklake for production's lake, and keep branches on production."
 const NO_SLICES =
   "[Sixb] A branch reads production's lake through slices kept in storage.lakeSlices, which this storage does not provide. Use @sixb/pg or @sixb/sqlite."
 

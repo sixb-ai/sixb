@@ -1,5 +1,6 @@
 import type { DatasetVersion } from "@sixb/core/lake-storage"
 import {
+  type LakeBranchFiles,
   type LakeFile,
   type LakeForks,
   type LakeSliceVersion,
@@ -14,11 +15,13 @@ import type { DuckDbQueryRuntime } from "./duckdb-runtime"
 import type { DuckLakeConnectionManager } from "./ducklake-connection-manager"
 import { resolveDatasetTableRef } from "./ducklake-dataset-table-ref"
 import type { DuckLakeSnapshotReader } from "./ducklake-snapshot-reader"
+import { LakeBranchFileStore } from "./lake-branch-files"
 import { COPIES_PREFIX, LakeFiles } from "./lake-files"
 import { encodeDatasetSequenceTableName } from "./names"
 import { parseVersionId, toVersionId } from "./versions"
 
-// A copy younger than this may belong to a cut whose token is not stored yet.
+// A copy younger than this may belong to a cut whose token is not stored yet, and a branch's file
+// to a slice recorded after the live slices were read.
 const COPY_GRACE_MS = 60 * 60_000
 
 /**
@@ -29,13 +32,24 @@ const COPY_GRACE_MS = 60 * 60_000
  * may copy files, never holds the attachment lock the lake's reads and writes take.
  */
 export class DuckLakeForks implements LakeForks {
+  readonly branchFiles: LakeBranchFiles
   private files: Promise<LakeFiles> | undefined
+  private branchStore: Promise<LakeBranchFileStore> | undefined
 
   constructor(
     private readonly options: DuckLakeStorageOptions,
     private readonly connections: DuckLakeConnectionManager,
     private readonly snapshots: DuckLakeSnapshotReader
-  ) {}
+  ) {
+    const store = () => this.branchFileStore()
+    this.branchFiles = {
+      open: async (sliceId, path) => (await store()).open(sliceId, path),
+      write: async (sliceId, path, body) => (await store()).write(sliceId, path, body),
+      delete: async (sliceId, path) => (await store()).delete(sliceId, path),
+      list: async (sliceId, input) => (await store()).list(sliceId, input),
+      drop: async (sliceId) => (await store()).drop(sliceId),
+    }
+  }
 
   async currentPoint(): Promise<string> {
     return this.connections.withDedicatedConnection(async (runtime) =>
@@ -83,13 +97,18 @@ export class DuckLakeForks implements LakeForks {
   async releaseFiles(input: ReleaseLakeSliceFilesInput): Promise<number> {
     const files = await this.lakeFiles()
     const kept = new Set<string>()
-    for (const paths of input.liveSlices) {
-      for (const path of paths) {
+    for (const slice of input.liveSlices) {
+      for (const path of slice.files) {
         if (path.startsWith(COPIES_PREFIX)) kept.add(path.slice(COPIES_PREFIX.length))
       }
     }
 
-    let released = 0
+    const live = new Set(input.liveSlices.map((slice) => slice.id))
+    let released = await (await this.branchFileStore()).release(
+      live,
+      new Date(Date.now() - COPY_GRACE_MS)
+    )
+
     const cutoff = Date.now() - COPY_GRACE_MS
     for (const copy of await files.listCopies()) {
       if (kept.has(copy.name) || copy.writtenAt.getTime() > cutoff) continue
@@ -101,6 +120,17 @@ export class DuckLakeForks implements LakeForks {
       released += 1
     }
     return released
+  }
+
+  private branchFileStore(): Promise<LakeBranchFileStore> {
+    this.branchStore ??= this.connections
+      .withDedicatedConnection((runtime) => catalogDataPath(this.options, runtime))
+      .then((dataPath) => new LakeBranchFileStore(this.options, dataPath))
+      .catch((error) => {
+        this.branchStore = undefined
+        throw error
+      })
+    return this.branchStore
   }
 
   private lakeFiles(): Promise<LakeFiles> {

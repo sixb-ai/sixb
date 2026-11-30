@@ -13,6 +13,7 @@ import {
 import { issueLakeSliceToken, writeLakeSlice } from "@sixb/core/internal/lake-slices"
 import type { DatasetVersionRef, LakeForks } from "@sixb/core/lake-storage"
 import { createTestSixb } from "@sixb/core/testing"
+import { MemoryBranchFiles } from "../../core/tests/helpers/memory-branch-files"
 import { createSixbApi, SixbServer } from "../src/server"
 import { createTestBrowserPolicy } from "./helpers"
 
@@ -34,6 +35,7 @@ const filePath = ({ datasetId, versionId }: DatasetVersionRef) =>
 const encoded = (path: string) => path.split("/").map(encodeURIComponent).join("/")
 
 class ForkableLake extends InMemoryLakeStorage {
+  readonly branches = new MemoryBranchFiles()
   readonly forks: LakeForks = {
     currentPoint: async () => "point-1",
     versionsAt: async ({ datasetIds }) =>
@@ -48,6 +50,7 @@ class ForkableLake extends InMemoryLakeStorage {
       return files
     },
     releaseFiles: async () => 0,
+    branchFiles: this.branches,
     openFile: async (path) => ({
       sizeBytes: 10,
       read: (range) =>

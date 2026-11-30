@@ -3,8 +3,9 @@ import type { DatasetProducer, DatasetVersion, DatasetVersionRef } from "./types
 /**
  * A lake a branch can read in place. Production cuts a slice of its catalog that holds only some
  * dataset versions, as of one point in its history, and serves the files those versions read. The
- * branch attaches the slice as its own catalog: it reads production's files, never writes them,
- * and never holds production's catalog or storage credentials.
+ * branch imports the slice as its own catalog: it reads production's files, never writes them,
+ * and never holds production's catalog or storage credentials. What the branch writes, production
+ * keeps for it under the slice's own prefix (`branchFiles`).
  *
  * What the files of a slice hold is the boundary: a branch can read them whole, so they hold no
  * row its versions do not return. A file part of whose rows a version deleted is served as a copy
@@ -46,9 +47,54 @@ export interface LakeForks {
 
   /**
    * Deletes the files slices made for themselves, such as copies, that no file list of
-   * `liveSlices` names. Returns how many it deleted.
+   * `liveSlices` names, and the files of branches whose slice is not among them. Returns how many
+   * it deleted.
    */
   releaseFiles(input: ReleaseLakeSliceFilesInput): Promise<number>
+
+  /** The files branches write, each under its slice's own prefix. */
+  readonly branchFiles: LakeBranchFiles
+}
+
+/**
+ * The files a branch writes to its lake. Production keeps them for it, under its slice's prefix
+ * beside production's own files, so that a branch never holds a storage credential. A path is
+ * relative to that prefix, and none reaches outside it.
+ */
+export interface LakeBranchFiles {
+  /** A file of the slice's branch, or null when there is none. */
+  open(sliceId: string, path: string): Promise<LakeFile | null>
+
+  /** Writes the file whole, replacing any at that path. */
+  write(sliceId: string, path: string, body: ReadableStream<Uint8Array>): Promise<void>
+
+  /** Deletes the file. Deleting a missing file does nothing. */
+  delete(sliceId: string, path: string): Promise<void>
+
+  /** A page of the files whose path starts with `prefix`, in path order. */
+  list(sliceId: string, input: ListLakeBranchFilesInput): Promise<LakeBranchFilesPage>
+
+  /** Deletes every file of the slice's branch. */
+  drop(sliceId: string): Promise<void>
+}
+
+export interface ListLakeBranchFilesInput {
+  readonly prefix: string
+  /** The last path of the previous page. */
+  readonly after?: string
+  readonly limit: number
+}
+
+export interface LakeBranchFilesPage {
+  readonly files: readonly LakeBranchFileEntry[]
+  /** Set when more files follow: the `after` of the next page. */
+  readonly next?: string
+}
+
+export interface LakeBranchFileEntry {
+  readonly path: string
+  readonly sizeBytes: number
+  readonly lastModified: Date
 }
 
 /**
@@ -82,13 +128,21 @@ export interface WriteLakeSliceInput {
 }
 
 export interface ReleaseLakeSliceFilesInput {
-  /** The files of every slice a branch may still read. */
-  readonly liveSlices: readonly (readonly string[])[]
+  /** Every slice a branch may still read. */
+  readonly liveSlices: readonly LiveLakeSlice[]
 }
 
-/** An immutable file of the lake. */
+export interface LiveLakeSlice {
+  readonly id: string
+  /** The files the slice serves. */
+  readonly files: readonly string[]
+}
+
+/** A file of the lake. */
 export interface LakeFile {
   readonly sizeBytes: number
+  /** When it was written, where the storage says so. */
+  readonly lastModified?: Date
   /** Its bytes, or the ones from `start` to `endInclusive`. */
   read(range?: LakeFileRange): ReadableStream<Uint8Array>
 }

@@ -1,10 +1,12 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test"
 import { change, col, defineDataset, defineMarking, SixbHost } from "../src"
 import {
+  dropLakeSlice,
   issueLakeSliceToken,
   LAKE_SLICE_KEEP_MS,
   type LakeSliceCutHost,
   type LakeSliceHost,
+  openLakeBranchFiles,
   openLakeSliceFile,
   releaseLakeSliceFiles,
   type WriteLakeSliceOptions,
@@ -19,6 +21,7 @@ import {
   type WriteLakeSliceInput,
 } from "../src/lake-storage"
 import { createTestSixb } from "../src/testing"
+import { MemoryBranchFiles } from "./helpers/memory-branch-files"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
 const financial = defineMarking("financial")
@@ -40,6 +43,7 @@ class ForkableLake extends InMemoryLakeStorage {
   readonly askedAbout: string[] = []
   readonly slices: WriteLakeSliceInput[] = []
   readonly releases: ReleaseLakeSliceFilesInput[] = []
+  readonly branches = new MemoryBranchFiles()
   readonly forks: LakeForks = {
     currentPoint: async () => "point-1",
     versionsAt: async ({ datasetIds }) => {
@@ -61,6 +65,7 @@ class ForkableLake extends InMemoryLakeStorage {
       this.releases.push(input)
       return 0
     },
+    branchFiles: this.branches,
   }
 }
 
@@ -225,9 +230,91 @@ describe("lake slices", () => {
     await releaseLakeSliceFiles(host)
 
     expect(lakeStorage.releases).toEqual([
-      { liveSlices: [slice.versions.map(filePath)] },
+      { liveSlices: [{ id: slice.id, files: slice.versions.map(filePath) }] },
       { liveSlices: [] },
     ])
+  })
+
+  // Red checks: in openLakeBranchFiles, take the slice from anything but the token's grant, or
+  // drop the expiry check; in assertBranchFilePath, let a `..` segment through.
+  test("a token reaches its branch's own files, under its slice alone, until it expires", async () => {
+    setSystemTime(new Date("2026-11-30T10:00:00.000Z"))
+    const { host, accountant, analyst, lakeStorage } = await seed()
+    const tokenOf = async (reader: typeof analyst, branch: string) => {
+      const slice = await writeLakeSlice(host, reader, { point: "point-1", path: "/tmp/s", branch })
+      return { slice, ...(await issueLakeSliceToken(host, reader, { sliceId: slice.id })) }
+    }
+    const mine = await tokenOf(accountant, "invoice-reminders")
+    const theirs = await tokenOf(analyst, "churn")
+    const filesOf = async (token: string) => {
+      const access = await openLakeBranchFiles(host, { token })
+      if (access.kind !== "files") throw new Error(`No files for this token: ${access.kind}`)
+      return access.files
+    }
+
+    const files = await filesOf(mine.token)
+    await files.write("main/orders/a.parquet", new Response("parquet").body as ReadableStream)
+    expect([...(lakeStorage.branches.files.get(mine.slice.id)?.keys() ?? [])]).toEqual([
+      "main/orders/a.parquet",
+    ])
+    expect((await files.list({ prefix: "main/", limit: 10 })).files).toHaveLength(1)
+
+    const other = await filesOf(theirs.token)
+    expect(await other.open("main/orders/a.parquet")).toBeNull()
+    expect((await other.list({ prefix: "", limit: 10 })).files).toEqual([])
+    await other.delete("main/orders/a.parquet")
+    expect(await files.open("main/orders/a.parquet")).not.toBeNull()
+
+    for (const outside of ["../x", "main/../../x", "", "/etc/passwd", "a\\b"]) {
+      const refused = await files.open(outside).catch((error) => error)
+      expect(refused).toBeInstanceOf(LakeBranchFilePathError)
+    }
+    const prefix = await files.list({ prefix: "../", limit: 1 }).catch((error) => error)
+    expect(prefix).toBeInstanceOf(LakeBranchFilePathError)
+
+    expect(await openLakeBranchFiles(host, { token: "nope" })).toEqual({ kind: "unauthorized" })
+    setSystemTime(mine.expiresAt)
+    expect(await openLakeBranchFiles(host, { token: mine.token })).toEqual({
+      kind: "unauthorized",
+    })
+  })
+
+  // Red check: in dropLakeSlice, drop the `branchFiles.drop` call: the branch's files stay.
+  test("dropping a slice deletes its tokens and the files its branch wrote", async () => {
+    const { host, accountant, lakeStorage } = await seed()
+    const slice = await writeLakeSlice(host, accountant, {
+      point: "point-1",
+      path: "/tmp/s",
+      branch: "invoice-reminders",
+    })
+    const { token } = await issueLakeSliceToken(host, accountant, { sliceId: slice.id })
+    const access = await openLakeBranchFiles(host, { token })
+    if (access.kind !== "files") throw new Error("No files for this token")
+    await access.files.write("main/a.parquet", new Response("parquet").body as ReadableStream)
+
+    await dropLakeSlice(host, slice.id)
+
+    expect(lakeStorage.branches.dropped).toEqual([slice.id])
+    expect(lakeStorage.branches.files.has(slice.id)).toBe(false)
+    expect(await openLakeBranchFiles(host, { token })).toEqual({ kind: "unauthorized" })
+
+    // Files that cannot go now are left to retention; the slice goes all the same.
+    const again = await writeLakeSlice(host, accountant, {
+      point: "point-1",
+      path: "/tmp/t",
+      branch: "b",
+    })
+    lakeStorage.branches.drop = async () => {
+      throw new Error("storage is away")
+    }
+    const warned = spyOn(console, "warn").mockImplementation(() => undefined)
+    try {
+      await dropLakeSlice(host, again.id)
+      expect(String(warned.mock.calls[0]?.[0])).toContain("lake retention deletes them later")
+    } finally {
+      warned.mockRestore()
+    }
+    expect(await host.storage.lakeSlices?.get({ projectId: host.id, id: again.id })).toBeNull()
   })
 
   test("say which providers a branch needs", async () => {
@@ -262,6 +349,18 @@ describe("lake slices", () => {
     expect(
       await openLakeSliceFile(withoutGrants, { token: "x".repeat(43), path: "a" })
     ).toMatchObject({
+      kind: "unavailable",
+    })
+    expect(await openLakeBranchFiles(withoutForks, { token: "x".repeat(43) })).toMatchObject({
+      kind: "unavailable",
+    })
+    // A branch's own lake keeps no other branch's files.
+    const onBranch: LakeSliceHost = {
+      ...host,
+      id: host.id,
+      lakeStorage: { forks: host.lakeStorage.forks, fork: { ownsVersion: () => true } },
+    }
+    expect(await openLakeBranchFiles(onBranch, { token: "x".repeat(43) })).toMatchObject({
       kind: "unavailable",
     })
   })

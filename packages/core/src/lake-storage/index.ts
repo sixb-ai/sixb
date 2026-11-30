@@ -21,12 +21,17 @@ export {
 } from "./definition-updates"
 export { LakeConcurrencyError, LakeStorageError, LakeValueRefusedError } from "./errors"
 export type {
+  LakeBranchFileEntry,
+  LakeBranchFiles,
+  LakeBranchFilesPage,
   LakeFile,
   LakeFileRange,
   LakeFork,
   LakeForks,
   LakeSliceVersion,
   LakeVersionsAtInput,
+  ListLakeBranchFilesInput,
+  LiveLakeSlice,
   ReleaseLakeSliceFilesInput,
   WriteLakeSliceInput,
 } from "./forks"
