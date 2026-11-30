@@ -23,7 +23,8 @@ export interface SnapshotReadContractProvider<TStorage extends Storage> {
 
 /**
  * Reading a snapshot on a storage provider: every view keeps one state while production writes,
- * what one person cannot read stays out of the bytes, and a type read in ranges is read once.
+ * the bytes hold all of production whoever it is taken for, and a type read in ranges is read
+ * once.
  */
 export function runSnapshotReadContractSuite<TStorage extends Storage>(
   name: string,
@@ -78,42 +79,46 @@ export function runSnapshotReadContractSuite<TStorage extends Storage>(
     TIMEOUT_MS
   )
 
-  // Reproduce on any provider: return the unscoped store from objectStorageForAuthority for a
-  // principal, and the paid invoice, its link from Ada and its memo leave production.
+  // Reproduce on any provider: read the export through a principal scope for `takenBy`, with
+  // Bob's groups, in takeSnapshot, and the paid invoice, its links, its memo and Alice stay out.
   test(
-    `${name} keeps in production what the person cannot read`,
+    `${name} holds all of production, whoever it is taken for`,
     async () => {
       await withStorage(async (storage) => {
         const production = await seededHost(storage)
 
         try {
           const { records, text } = await readSnapshot(
-            exportSnapshot(hostSnapshotSource(production), clerkOptions(production))
+            exportSnapshot(hostSnapshotSource(production), clerkOptions())
           )
 
+          const manifest = records[0]
+          expect(manifest?.kind === "manifest" && manifest.takenBy).toEqual({
+            type: "user",
+            id: "usr_bob",
+          })
+
           const ids = records.flatMap((record) => (record.kind === "objects" ? record.ids : []))
-          expect(ids.sort()).toEqual(["c1", "c2", "i1", "i3"])
+          expect(ids.sort()).toEqual(["c1", "c2", "i1", "i2", "i3"])
 
           const links = records.flatMap((record) =>
             record.kind === "links" ? record.rows.map((row) => `${row[0]}>${row[3]}`) : []
           )
-          expect(links.sort()).toEqual(["c1>i1", "i1>c1", "i3>c2"])
-
-          expect(text).not.toContain("i2")
-          expect(text).not.toContain("memo-secret")
+          expect(links.sort()).toEqual(["c1>i1", "c1>i2", "i1>c1", "i2>c1", "i3>c2"])
+          expect(text).toContain("memo-secret-i2")
 
           const members = records.find((record) => record.kind === "members")
-          expect(members?.kind === "members" && members.users.map((user) => user[0])).toEqual([
-            "usr_bob",
-          ])
-          expect(members?.kind === "members" && members.memberships.map((row) => row[1])).toEqual([
-            "clerks",
-          ])
+          expect(
+            members?.kind === "members" && members.users.map((user) => user[0]).sort()
+          ).toEqual(["usr_alice", "usr_bob"])
+          expect(
+            members?.kind === "members" && members.memberships.map((row) => row[1]).sort()
+          ).toEqual(["clerks", "owners"])
 
           const end = records.at(-1)
           expect(end).toEqual({
             kind: "end",
-            counts: { objects: 4, links: 3, points: 2, vectors: 2, users: 1 },
+            counts: { objects: 5, links: 5, points: 3, vectors: 2, users: 2 },
           })
         } finally {
           await production.closeBroker()
@@ -142,7 +147,7 @@ export function runSnapshotReadContractSuite<TStorage extends Storage>(
         try {
           const { records } = await readSnapshot(
             exportSnapshot(hostSnapshotSource(production), {
-              ...ownerOptions(production),
+              ...ownerOptions(),
               concurrency: 4,
               pageSize: 7,
             })

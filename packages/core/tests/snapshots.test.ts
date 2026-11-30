@@ -2,120 +2,70 @@ import { afterEach, describe, expect, jest, test } from "bun:test"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createTestingScope } from "../src/execution/scopes"
-import type { AppliedMarkings } from "../src/security/applied-markings"
-import { NO_APPLIED_MARKINGS } from "../src/security/applied-markings-snapshot"
+import type { UserRef } from "../src/ontology/user-ref"
 import {
   exportSnapshot,
   hostSnapshotSource,
   readSnapshotFile,
   writeSnapshotFile,
 } from "../src/snapshots"
-import { deploy, projectId, readAll } from "./helpers/snapshot-desk"
+import { deploy, readAll } from "./helpers/snapshot-desk"
 
 afterEach(() => {
   jest.useRealTimers()
 })
 
-describe("a snapshot holds what one person reads", () => {
-  // Reproduce: return the unscoped store from objectStorageForAuthority for a principal, and the
-  // hidden ticket and the team's link to it appear in the bytes.
-  test("a view condition keeps the objects it hides, and the links to them, in production", async () => {
+describe("a snapshot holds all of production, whoever it is taken for", () => {
+  // Reproduce: read the export through a principal scope for `takenBy`, with Alice's groups, in
+  // takeSnapshot, and the hidden ticket, the notes, the codes, the invoices and Bob stay out.
+  test("an agent's snapshot holds every object, link, marked value, vector and member", async () => {
     const { host, optionsFor } = await deploy()
-    const { records, text } = await readAll(
-      exportSnapshot(hostSnapshotSource(host), optionsFor(["agents"]))
-    )
+    const { records, text } = await readAll(exportSnapshot(hostSnapshotSource(host), optionsFor()))
+
+    const manifest = records[0]
+    expect(manifest?.kind === "manifest" && manifest.takenBy).toEqual({
+      type: "user",
+      id: "usr_alice",
+    })
+    expect(
+      manifest?.kind === "manifest" && manifest.types.map((type) => type.objectTypeId)
+    ).toEqual(["invoice", "team", "ticket"])
 
     const ids = records.flatMap((record) => (record.kind === "objects" ? record.ids : []))
-    expect(ids.sort()).toEqual(["t-mine", "t-open", "team-1"])
+    expect(ids.sort()).toEqual(["inv-1", "t-hidden", "t-mine", "t-open", "team-1"])
 
     const links = records.flatMap((record) =>
       record.kind === "links" ? record.rows.map((row) => `${record.sourceTypeId}:${row[3]}`) : []
     )
-    expect(links.sort()).toEqual(["team:t-mine", "team:t-open", "ticket:team-1", "ticket:team-1"])
-    expect(text).not.toContain("t-hidden")
-    expect(text).not.toContain("Payroll leak")
-  })
+    expect(links.sort()).toEqual([
+      "team:t-hidden",
+      "team:t-mine",
+      "team:t-open",
+      "ticket:team-1",
+      "ticket:team-1",
+      "ticket:team-1",
+    ])
+    expect(text).toContain("secret-note-t-hidden")
+    expect(text).toContain("secret-code-t-open")
 
-  // Reproduce: drop the redactObjectRow call in readSnapshotPage, and the notes and codes leave;
-  // drop both the `readable` check in exportedVectorProfiles and the source fingerprint check in
-  // readVectors, and so does the vector of the notes.
-  test("a marking keeps its values, and the vectors and unique values made of them, in production", async () => {
-    const { host, optionsFor } = await deploy()
-    const { records, text } = await readAll(
-      exportSnapshot(hostSnapshotSource(host), optionsFor(["agents"]))
-    )
-
-    expect(text).not.toContain("secret-")
-    const manifest = records[0]
-    expect(
-      manifest?.kind === "manifest" && manifest.types.find((t) => t.objectTypeId === "ticket")
-    ).toMatchObject({ hiddenPropertyIds: ["code", "notes"], throughCondition: true })
-
-    // The title vector leaves; the vector computed from the notes does not.
     const profiles = records.flatMap((record) =>
       record.kind === "vectors" ? [record.profile] : []
     )
-    expect(profiles).toEqual(["titles"])
-  })
+    expect(profiles.sort()).toEqual(["notes", "titles"])
 
-  // Reproduce: return true from canViewUsers in readerSnapshotScope, and Bob comes along.
-  test("a person who cannot view the members takes only themselves and their groups", async () => {
-    const { host, optionsFor } = await deploy()
-
-    const agent = await readAll(exportSnapshot(hostSnapshotSource(host), optionsFor(["agents"])))
-    const members = agent.records.find((record) => record.kind === "members")
-    expect(members).toEqual({
-      kind: "members",
-      users: [
-        [
-          "usr_alice",
-          "usr_alice@example.com",
-          null,
-          null,
-          "active",
-          expect.any(Number),
-          expect.any(Number),
-        ],
-      ],
-      memberships: [["usr_alice", "agents", "manual", expect.any(Number)]],
-    })
-
-    const manager = await readAll(
-      exportSnapshot(
-        hostSnapshotSource(host),
-        optionsFor(["managers"], { type: "user", id: "usr_bob" })
-      )
-    )
-    const everyone = manager.records.find((record) => record.kind === "members")
-    expect(everyone?.kind === "members" && everyone.users.map((user) => user[0]).sort()).toEqual([
+    const members = records.find((record) => record.kind === "members")
+    expect(members?.kind === "members" && members.users.map((user) => user[0]).sort()).toEqual([
       "usr_alice",
       "usr_bob",
     ])
   })
 
-  test("a type the person cannot read is left out, and said so", async () => {
-    const { host, optionsFor } = await deploy()
-    const { records, text } = await readAll(
-      exportSnapshot(hostSnapshotSource(host), optionsFor(["agents"]))
-    )
-    expect(text).not.toContain("inv-1")
-
-    const manifest = records[0]
-    expect(manifest?.kind === "manifest" && manifest.unreadableTypeIds).toEqual(["invoice"])
-  })
-
   // The version applied is absent here: no projection ran. A branch reading the dataset in place
   // takes the rest from the version production applied, which the manifest carries when it is.
-  test("a type a projection feeds says so, and whether the person reads its dataset", async () => {
+  test("a type a projection feeds says so", async () => {
     const { host, optionsFor } = await deploy()
-    const manager = await readAll(
-      exportSnapshot(
-        hostSnapshotSource(host),
-        optionsFor(["managers"], { type: "user", id: "usr_bob" })
-      )
-    )
-    const manifest = manager.records[0]
+    const { records } = await readAll(exportSnapshot(hostSnapshotSource(host), optionsFor()))
+    const manifest = records[0]
     const invoice =
       manifest?.kind === "manifest"
         ? manifest.types.find((type) => type.objectTypeId === "invoice")
@@ -123,17 +73,19 @@ describe("a snapshot holds what one person reads", () => {
     expect(invoice?.projection).toEqual({
       projectionId: "snapshot_invoices",
       datasetId: "snapshot_books",
-      datasetView: true,
     })
   })
 
-  test("a snapshot is taken as a user", async () => {
+  // Reproduce: drop the `takenBy` check from takeSnapshot, and a service account takes one.
+  test("a snapshot is taken for a person", async () => {
     const { host } = await deploy()
     const refused = await readAll(
-      exportSnapshot(hostSnapshotSource(host), { scope: createTestingScope({ projectId }) })
+      exportSnapshot(hostSnapshotSource(host), {
+        takenBy: { type: "serviceAccount", id: "svc_reports" } as unknown as UserRef,
+      })
     ).catch((error: unknown) => error)
 
-    expect(String(refused)).toContain("taken as one person")
+    expect(String(refused)).toContain("A snapshot is taken for a person")
   })
 })
 
@@ -147,7 +99,7 @@ describe("a snapshot in a file", () => {
       const path = join(directory, "production.sixbsnap")
       const written = await writeSnapshotFile(
         path,
-        exportSnapshot(hostSnapshotSource(host), optionsFor(["agents"]))
+        exportSnapshot(hostSnapshotSource(host), optionsFor())
       )
       expect(written.bytes).toBeGreaterThan(0)
 
@@ -165,43 +117,13 @@ describe("a snapshot in a file", () => {
 })
 
 describe("production's side of a snapshot", () => {
-  // Reproduce: drop the applied-sources check from takeSnapshot, and the first attempt reads
-  // under a clearance built from versions other than those applied at S.
-  test("a clearance built from other versions than S's is resolved again", async () => {
-    const { host, optionsFor } = await deploy()
-    const source = hostSnapshotSource(host)
-    const manager = optionsFor(["managers"], { type: "user", id: "usr_bob" })
-
-    let reads = 0
-    const moving = (keys: readonly string[]): AppliedMarkings => ({
-      affects: () => false,
-      current: async () => NO_APPLIED_MARKINGS,
-      invalidate: () => {},
-      forEventOrigin: async (snapshot) => snapshot,
-      forEarlierValues: (snapshot) => snapshot,
-      appliedSources: () => keys[Math.min(reads++, keys.length - 1)],
-    })
-
-    // The books' projection applied a version while the first clearance was built: S has none.
-    const taken = await readAll(
-      exportSnapshot({ ...source, appliedMarkings: moving(['[["moved"]]', "[]"]) }, manager)
-    )
-    expect(reads).toBe(2)
-    expect(taken.records.at(-1)?.kind).toBe("end")
-
-    const stuck = await readAll(
-      exportSnapshot({ ...source, appliedMarkings: moving(['[["moved"]]']) }, manager)
-    ).catch((error: unknown) => error)
-    expect(String(stuck)).toContain("kept applying new dataset versions")
-  })
-
-  // Reproduce: remove withinDuration from writeSnapshot, and the stalled export never ends.
+  // Reproduce: remove withinDuration from takeSnapshot, and the stalled export never ends.
   test("a consumer that stops reading ends the snapshot at its duration cap", async () => {
     const { host, optionsFor } = await deploy()
     jest.useFakeTimers()
 
     const snapshot = exportSnapshot(hostSnapshotSource(host), {
-      ...optionsFor(["managers"], { type: "user", id: "usr_bob" }),
+      ...optionsFor({ type: "user", id: "usr_bob" }),
       concurrency: 1,
       pageSize: 1,
       maxDurationMs: 1_000,

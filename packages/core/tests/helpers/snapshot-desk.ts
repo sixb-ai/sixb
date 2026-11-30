@@ -1,5 +1,4 @@
 import {
-  type AuthorizationContext,
   can,
   col,
   currentUser,
@@ -14,11 +13,10 @@ import {
   project,
   prop,
   ref,
-  resolveAuthorizationContext,
   SixbHost,
+  type UserRef,
   userRef,
 } from "../../src"
-import { createTestingScope } from "../../src/execution/scopes"
 import { decodeSnapshot } from "../../src/snapshots/format"
 import { createTestSixb } from "../../src/testing"
 import { createTestRuntimeDeps } from "../test-runtime-deps"
@@ -94,7 +92,7 @@ export const roles = [
   }),
 ]
 
-export const alice: AuthorizationContext["principal"] = { type: "user", id: "usr_alice" }
+export const alice: UserRef = { type: "user", id: "usr_alice" }
 
 export async function deploy() {
   const host = new SixbHost({
@@ -154,16 +152,8 @@ export async function deploy() {
     })
   }
 
-  const optionsFor = (groupIds: readonly string[], principal = alice) => ({
-    scope: createTestingScope({
-      projectId,
-      context: resolveAuthorizationContext({
-        principal,
-        groupIds,
-        roles: host.definitions.security.listResolvedRoles(),
-      }),
-    }),
-  })
+  // A snapshot holds all of production whoever it is taken for: Alice, an agent, by default.
+  const optionsFor = (principal: UserRef = alice) => ({ takenBy: principal })
 
   return { host, trusted, optionsFor }
 }

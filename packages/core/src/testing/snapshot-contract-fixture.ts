@@ -10,12 +10,10 @@ import {
   project,
   prop,
   ref,
-  resolveAuthorizationContext,
   SixbHost,
 } from ".."
 import { InMemoryBlobStorage } from "../blob-storage"
 import { InMemoryBroker } from "../broker"
-import { createTestingScope } from "../execution/scopes"
 import { InMemoryLakeStorage } from "../lake-storage"
 import { InMemoryQueues } from "../queues"
 import { decodeSnapshot, type SnapshotRecord } from "../snapshots/format"
@@ -26,7 +24,7 @@ import { createStoredArtifact } from "./stored-artifacts"
 
 // Two customers and three invoices, linked both ways, with telemetry, vectors and members. Alice
 // owns the project. Bob is a clerk: he reads open invoices only, without their memo, and no
-// member but himself.
+// member but himself. A snapshot taken for him still holds all of it.
 
 export const PROJECT = "snapshot-contract"
 /** A SQL provider creates schemas and builds indexes for each case. */
@@ -103,27 +101,18 @@ export function createHost(storage: Storage): SixbHost {
   })
 }
 
-/** Alice's export: everything. One object per page, so every type spans pages. */
-export function ownerOptions(host: SixbHost) {
-  return optionsFor(host, "usr_alice", "owners")
+/** Alice's export. One object per page, so every type spans pages. */
+export function ownerOptions() {
+  return exportOptions("usr_alice")
 }
 
-/** Bob's export: open invoices without their memo, and himself as the only member. */
-export function clerkOptions(host: SixbHost) {
-  return optionsFor(host, "usr_bob", "clerks")
+/** Bob's export: everything too, though he reads only open invoices without their memo. */
+export function clerkOptions() {
+  return exportOptions("usr_bob")
 }
 
-function optionsFor(host: SixbHost, userId: string, group: string) {
-  const context = resolveAuthorizationContext({
-    principal: { type: "user", id: userId },
-    groupIds: [group],
-    roles: host.definitions.security.listResolvedRoles(),
-  })
-  return {
-    scope: createTestingScope({ projectId: PROJECT, context }),
-    concurrency: 2,
-    pageSize: 1,
-  }
+function exportOptions(userId: string) {
+  return { takenBy: { type: "user" as const, id: userId }, concurrency: 2, pageSize: 1 }
 }
 
 /** Every record of a snapshot, its bytes, and their decoded text: what leaves production. */

@@ -45,12 +45,10 @@ export interface SnapshotManifest {
   readonly projectId: string
   /** S, the moment the consistent read began. */
   readonly takenAt: string
+  /** Whom it was taken for. It holds all of production whatever they read. */
   readonly takenBy: UserRef
-  /** Every member and group, or only the person and their groups. */
-  readonly members: "all" | "self"
+  /** Every object type production defines. */
   readonly types: readonly SnapshotTypeManifest[]
-  /** Object types the person cannot read: nothing of theirs is in the snapshot. */
-  readonly unreadableTypeIds: readonly string[]
   /**
    * The lake catalog's snapshot at S, so the objects and the lake slice a branch reads describe
    * the same moment. Absent until the branch's lake reads production's datasets in place.
@@ -68,9 +66,6 @@ export interface SnapshotTypeManifest {
   readonly uniquePropertyIds: readonly string[]
   /** Fingerprint of each link's definition, by link id. */
   readonly links: Readonly<Record<string, string>>
-  /** Properties the person's clearance hides: their values are not in the snapshot. */
-  readonly hiddenPropertyIds: readonly string[]
-  readonly throughCondition: boolean
   /** The vector profiles whose values the snapshot carries, with production's configuration. */
   readonly vectors: readonly { readonly profile: string; readonly configuration: string }[]
   /** The projection that feeds the type, and the dataset version production applied. */
@@ -80,11 +75,6 @@ export interface SnapshotTypeManifest {
 export interface SnapshotProjection {
   readonly projectionId: string
   readonly datasetId: string
-  /**
-   * Whether the person holds `dataset.view` on the projection's dataset. It is not "reads the
-   * dataset in full": a column's markings may still hide it, which the lake slice decides.
-   */
-  readonly datasetView: boolean
   readonly applied?: {
     readonly datasetVersionId: string
     readonly projectionRevision: string

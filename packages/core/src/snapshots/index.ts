@@ -1,4 +1,4 @@
-/** Snapshots of what one person can read, for branches. See README.md. */
+/** Snapshots of all of production, taken for one person, for branches. See README.md. */
 
 export {
   type ExportSnapshotOptions,

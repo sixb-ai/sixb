@@ -1,28 +1,23 @@
+import { randomUUID } from "node:crypto"
 import {
   createAuthorizedObjectReader,
   objectReadersIn,
-  type ReaderSnapshotScope,
-  readerSnapshotScope,
   readSnapshotPage,
   type SnapshotPage,
 } from "../execution/authorized-object-reader"
-import type { ExecutionScope } from "../execution/types"
+import { createKernelScope } from "../execution/scopes"
 import { vectorConfiguration, vectorSources } from "../objects/vectors/profile"
 import { OntologyRegistry } from "../ontology"
 import type { ObjectType } from "../ontology/types"
 import type { UserRef } from "../ontology/user-ref"
 import type { ProjectionDefinitionCatalog } from "../projections"
 import type { SixbHost } from "../runtime/host"
-import type { AppliedMarkings } from "../security/applied-markings"
-import { appliedSourcesKey } from "../security/applied-markings"
-import { getAppliedMarkings } from "../security/applied-markings-host"
 import type { UserRecord } from "../storage/auth"
 import type { ObjectRow } from "../storage/objects/types"
 import type { ActiveOntologySource } from "../storage/ontology"
 import {
   isSnapshotReadStorage,
   type SnapshotRange,
-  type SnapshotReadStorage,
   type SnapshotReadView,
 } from "../storage/snapshots"
 import type { Storage } from "../storage/types"
@@ -50,13 +45,15 @@ export interface SnapshotSource {
   readonly projectId: string
   readonly storage: Storage
   readonly ontology: OntologyRegistry
-  readonly appliedMarkings?: AppliedMarkings
   readonly projections?: ProjectionDefinitionCatalog
 }
 
 export interface ExportSnapshotOptions {
-  /** The person the snapshot is taken as: what it holds is what this scope's reader reads. */
-  readonly scope: ExecutionScope
+  /**
+   * The person the snapshot is taken for, recorded in it. It holds all of production whatever
+   * they read: whoever exports it checks first that they may take it.
+   */
+  readonly takenBy: UserRef
   /** How many object types are read at once, each on its own connection. Defaults to 4. */
   readonly concurrency?: number
   /** How long production keeps the consistent read open. Defaults to 30 minutes. */
@@ -88,18 +85,17 @@ export function hostSnapshotSource(host: SixbHost): SnapshotSource {
     projectId: host.projectId,
     storage: host.storage,
     ontology,
-    appliedMarkings: getAppliedMarkings(host),
     projections: host.definitions.projections,
   }
 }
 
 /**
- * Production's objects, links, latest telemetry and members as one person reads them, at one
- * moment: the snapshot's bytes, ready for a file or for {@link importSnapshot}.
+ * All of production's objects, links, latest telemetry and members at one moment, taken for one
+ * person: the snapshot's bytes, ready for a file or for {@link importSnapshot}.
  *
- * Nothing the person cannot read is in it. Every type is read through the person's object reader,
- * so its grants, view conditions and clearance apply as they do to any of their reads. History,
- * runs, threads, activity, sessions, tokens and connections are never read.
+ * It reads as production itself, the kernel operation `ontology.exportSnapshot`: no grant, view
+ * condition or marking of the person narrows it. History, runs, threads, activity, sessions,
+ * tokens and connections are never read.
  */
 export async function* exportSnapshot(
   source: SnapshotSource,
@@ -108,7 +104,7 @@ export async function* exportSnapshot(
   const settings = exportSettings(options)
   const frames = new FrameQueue(settings.concurrency * 2)
 
-  const written = writeSnapshot(source, options.scope, settings, frames).then(
+  const written = takeSnapshot(source, options.takenBy, settings, frames).then(
     () => frames.close(),
     (error: unknown) => frames.fail(error)
   )
@@ -156,9 +152,9 @@ function exportSettings(options: ExportSnapshotOptions): ExportSettings {
   }
 }
 
-async function writeSnapshot(
+async function takeSnapshot(
   source: SnapshotSource,
-  executionScope: ExecutionScope,
+  takenBy: UserRef,
   settings: ExportSettings,
   frames: FrameQueue
 ): Promise<void> {
@@ -167,48 +163,26 @@ async function writeSnapshot(
       "[Sixb] This storage provider cannot take a snapshot: it has no consistent read. Use PostgreSQL, SQLite or in-memory storage."
     )
   }
-
-  // Applied markings can lag the versions projections applied by a few seconds. The clearance is
-  // pinned to the versions it was built from, and the read at S checks them: when a projection
-  // applied a version in between, the clearance is resolved again and the read taken again.
-  for (let attempt = 1; ; attempt += 1) {
-    const taken = await takeSnapshot(source, executionScope, settings, frames)
-    if (taken) return
-
-    if (attempt === APPLIED_MARKINGS_ATTEMPTS) {
-      throw new Error(
-        "[Sixb] Projections kept applying new dataset versions while the snapshot started: take it again once they settle."
-      )
-    }
+  if (takenBy.type !== "user" || takenBy.id.trim().length === 0) {
+    throw new Error("[Sixb] A snapshot is taken for a person: name the user it is for.")
   }
-}
 
-/** One attempt; false when the applied markings moved between the clearance and S. */
-async function takeSnapshot(
-  source: SnapshotSource,
-  executionScope: ExecutionScope,
-  settings: ExportSettings,
-  frames: FrameQueue
-): Promise<boolean> {
-  const storage = source.storage as SnapshotReadStorage
-  const applied = source.appliedMarkings
-  applied?.invalidate()
-  await applied?.current()
-  const pinnedSources = applied?.appliedSources?.()
-
-  // Resolving the reader's clearance may read storage, which the snapshot's views must not wait
-  // on: it is pinned here, and every view's reader, the scope's included, keeps it.
+  // Production reads itself whole: every view's reader is unrestricted.
+  const storage = source.storage
+  const snapshotId = `snapshot_${randomUUID()}`
+  const executionScope = createKernelScope({
+    projectId: source.projectId,
+    operation: { type: "ontology.exportSnapshot", snapshotId },
+    source: { type: "http", requestId: snapshotId },
+    correlationId: snapshotId,
+  })
   const readersIn = await objectReadersIn(
     createAuthorizedObjectReader({
       scope: executionScope,
       ontology: source.ontology,
       objectStorage: storage.objects,
-      ...(source.appliedMarkings === undefined ? {} : { appliedMarkings: source.appliedMarkings }),
     })
   )
-  const scope = await readerSnapshotScope(readersIn(storage.objects))
-  const user = scope.user
-  if (!user) throw new Error("[Sixb] A snapshot is taken as a user: sign in as one.")
 
   const counts = { objects: 0, links: 0, points: 0, vectors: 0, users: 0 }
   const encode = (record: SnapshotRecord) =>
@@ -216,7 +190,7 @@ async function takeSnapshot(
   const pushFrame = (frame: Uint8Array) => frames.push(frame)
   const push = async (record: SnapshotRecord) => pushFrame(await encode(record))
 
-  return storage.readSnapshot(
+  await storage.readSnapshot(
     { views: settings.concurrency, maxDurationMs: settings.maxDurationMs },
     (views) =>
       withinDuration(
@@ -230,17 +204,11 @@ async function takeSnapshot(
           const active = await first.storage.ontology.sources.listActive({
             projectId: source.projectId,
           })
-          if (
-            pinnedSources !== undefined &&
-            appliedSourcesKey(active, declaredProjectionIds(source)) !== pinnedSources
-          ) {
-            return false
-          }
 
-          const manifest = snapshotManifest(source, { ...scope, user }, active, settings)
+          const manifest = snapshotManifest(source, takenBy, active, settings)
           await push({ ...manifest, takenAt })
 
-          const members = await readMembers(source.projectId, first, scope)
+          const members = await readMembers(source.projectId, first)
           counts.users = members.users.length
           await push(members)
 
@@ -267,25 +235,14 @@ async function takeSnapshot(
           if (failed) throw failed.reason
 
           await push({ kind: "end", counts })
-          return true
         }
       )
   )
 }
 
-const APPLIED_MARKINGS_ATTEMPTS = 3
-
-function declaredProjectionIds(source: SnapshotSource): readonly string[] {
-  return [
-    ...(source.projections?.listObjects() ?? []),
-    ...(source.projections?.listLinks() ?? []),
-  ].map((projection) => projection.id)
-}
-
 /**
  * The pages to read: each type, a large one split into ranges of primary ids that several views
- * share, those first. A type seen through a condition stays whole: a range ends on an object,
- * which the reader must see.
+ * share, those first.
  */
 async function exportTasks(
   source: SnapshotSource,
@@ -299,7 +256,7 @@ async function exportTasks(
 
   for (const type of types) {
     const ranges =
-      views > 1 && view.readRanges && !type.throughCondition
+      views > 1 && view.readRanges
         ? await view.readRanges({
             projectId: source.projectId,
             objectTypeId: type.objectTypeId,
@@ -348,41 +305,28 @@ async function withinDuration<T>(
 
 function snapshotManifest(
   source: SnapshotSource,
-  scope: ReaderSnapshotScope & { readonly user: UserRef },
+  takenBy: UserRef,
   active: readonly ActiveOntologySource[],
   settings: ExportSettings
 ): Omit<SnapshotManifest, "takenAt"> {
-  const projections = projectionsByType(source, active, scope.canViewDataset)
+  const projections = projectionsByType(source, active)
 
-  const types: SnapshotTypeManifest[] = []
-  const unreadableTypeIds: string[] = []
-
-  for (const objectType of source.ontology.listObjectTypes()) {
-    const access = scope.types.get(objectType.id)
-    if (!access) {
-      unreadableTypeIds.push(objectType.id)
-      continue
-    }
-
+  const types = source.ontology.listObjectTypes().map((objectType): SnapshotTypeManifest => {
     const projection = projections.get(objectType.id)
-    types.push({
+    return {
       objectTypeId: objectType.id,
       ...typeDefinitionManifest(objectType, source.ontology),
-      hiddenPropertyIds: access.hiddenPropertyIds,
-      throughCondition: access.throughCondition,
-      vectors: exportedVectorProfiles(objectType, access.hiddenPropertyIds, settings),
+      vectors: exportedVectorProfiles(objectType, settings),
       ...(projection === undefined ? {} : { projection }),
-    })
-  }
+    }
+  })
 
   return {
     kind: "manifest",
     format: SNAPSHOT_FORMAT,
     projectId: source.projectId,
-    takenBy: scope.user,
-    members: scope.canViewUsers ? "all" : "self",
+    takenBy,
     types: types.sort((left, right) => compare(left.objectTypeId, right.objectTypeId)),
-    unreadableTypeIds: unreadableTypeIds.sort(compare),
   }
 }
 
@@ -393,8 +337,7 @@ function snapshotManifest(
  */
 function projectionsByType(
   source: SnapshotSource,
-  active: readonly ActiveOntologySource[],
-  canViewDataset: (datasetId: string) => boolean
+  active: readonly ActiveOntologySource[]
 ): ReadonlyMap<string, SnapshotProjection> {
   const definitions = source.projections?.listObjects() ?? []
   if (definitions.length === 0) return new Map()
@@ -409,7 +352,6 @@ function projectionsByType(
         {
           projectionId: definition.id,
           datasetId: definition.datasetId,
-          datasetView: canViewDataset(definition.datasetId),
           ...(version
             ? {
                 applied: {
@@ -424,13 +366,9 @@ function projectionsByType(
   )
 }
 
-/**
- * The vector profiles whose values may leave: a vector is computed from its sources, so one that
- * reads a property the person cannot read stays in production.
- */
+/** The vector profiles whose values leave: those of a configuration the target accepts. */
 function exportedVectorProfiles(
   objectType: ObjectType,
-  hiddenPropertyIds: readonly string[],
   settings: ExportSettings
 ): SnapshotTypeManifest["vectors"] {
   const profiles = Object.entries(objectType.search?.vectors ?? {})
@@ -438,36 +376,20 @@ function exportedVectorProfiles(
   return profiles.flatMap(([profile, definition]) => {
     const configuration = vectorConfiguration(definition)
     const accepted = settings.vectorConfigurations?.has(configuration) ?? true
-    const readable = definition.source.every(
-      (propertyId) => !hiddenPropertyIds.includes(propertyId)
-    )
-
-    return accepted && readable ? [{ profile, configuration }] : []
+    return accepted ? [{ profile, configuration }] : []
   })
 }
 
-/**
- * The members the person may see: everyone and every group with `can.view(project.users)`,
- * otherwise only the person and their own groups.
- */
-async function readMembers(
-  projectId: string,
-  view: SnapshotReadView,
-  scope: ReaderSnapshotScope
-): Promise<SnapshotMembers> {
+/** Every member and their groups: the branch's directory is production's. */
+async function readMembers(projectId: string, view: SnapshotReadView): Promise<SnapshotMembers> {
   const auth = view.storage.auth
-  if (!auth || !scope.user) return { kind: "members", users: [], memberships: [] }
+  if (!auth) return { kind: "members", users: [], memberships: [] }
 
   const users: UserRecord[] = []
-  if (scope.canViewUsers) {
-    for (let offset = 0, more = true; more; offset += MEMBER_PAGE_SIZE) {
-      const page = await auth.users.list({ projectId, limit: MEMBER_PAGE_SIZE, offset })
-      users.push(...page.users)
-      more = page.hasMore
-    }
-  } else {
-    const self = await auth.users.getById({ projectId, id: scope.user.id })
-    if (self) users.push(self)
+  for (let offset = 0, more = true; more; offset += MEMBER_PAGE_SIZE) {
+    const page = await auth.users.list({ projectId, limit: MEMBER_PAGE_SIZE, offset })
+    users.push(...page.users)
+    more = page.hasMore
   }
 
   const userIds = new Set(users.map((user) => user.id))
@@ -668,7 +590,7 @@ function halves(read: PageRead): readonly PageRead[] {
   })
 }
 
-/** The latest point of each telemetry property the person reads on these objects. */
+/** The latest point of each telemetry property on these objects. */
 async function readPoints(
   work: TypeExport,
   objects: readonly ObjectRow[]
@@ -678,7 +600,7 @@ async function readPoints(
   const telemetry = objectType.properties.filter((property) => property.mode === "telemetry")
   if (telemetry.length === 0) return undefined
 
-  // A row holds a telemetry value exactly when the person reads it and a point exists.
+  // A row holds a telemetry value exactly when a point exists.
   const visible = new Set(
     objects.flatMap((row) =>
       telemetry

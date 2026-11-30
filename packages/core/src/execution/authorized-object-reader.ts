@@ -48,7 +48,6 @@ import {
   type TelemetryHistoryReadWorkloadInput,
 } from "../objects/telemetry/workload"
 import type { OntologyRegistry } from "../ontology"
-import type { UserRef } from "../ontology/user-ref"
 import type { AppliedMarkings } from "../security/applied-markings"
 import type {
   AuthUserStore,
@@ -196,36 +195,6 @@ class AuthorizedObjectReaderImpl {
         },
       ])
     )
-  }
-
-  /** What a snapshot taken through this reader reads: see {@link readerSnapshotScope}. */
-  static async snapshotScope(reader: AuthorizedObjectReaderImpl): Promise<ReaderSnapshotScope> {
-    const security = reader.#security
-    if (security.authority.type !== "principal") {
-      throw new Error("[Sixb] A snapshot is taken as one person: use a principal's reader.")
-    }
-
-    const clearance = await security.clearance.current()
-    const types = new Map<string, ReaderSnapshotType>()
-
-    for (const objectType of reader.#ontology.registry.listObjectTypes()) {
-      const objectTypeId = objectType.id
-      if (!security.isObjectTypeViewable(objectTypeId, clearance)) continue
-
-      const hidden = clearance?.hiddenProperties(objectTypeId)
-      types.set(objectTypeId, {
-        hiddenPropertyIds: hidden ? [...hidden.ids].sort() : [],
-        throughCondition: security.viewsThroughCondition(objectTypeId),
-      })
-    }
-
-    return {
-      types,
-      canViewUsers: isRuntimeAllowed(security.runtime, { kind: "users.view" }),
-      canViewDataset: (datasetId) =>
-        isRuntimeAllowed(security.runtime, { kind: "dataset.view", datasetId }),
-      ...(security.requestingUser ? { user: security.requestingUser } : {}),
-    }
   }
 
   /** One page of a snapshot: see {@link readSnapshotPage}. */
@@ -1020,25 +989,6 @@ export function readerEventClearance(
 
 const SNAPSHOT_LINK_PAGE_SIZE = 5_000
 
-/** How a snapshot reads one object type through a reader. */
-export interface ReaderSnapshotType {
-  /** The properties the reader's clearance hides: no value of theirs leaves production. */
-  readonly hiddenPropertyIds: readonly string[]
-  /** Whether a condition decides which objects of the type the reader sees. */
-  readonly throughCondition: boolean
-}
-
-/** What a snapshot taken through a reader holds. */
-export interface ReaderSnapshotScope {
-  /** Every object type the reader can read; a type absent here leaves nothing in the snapshot. */
-  readonly types: ReadonlyMap<string, ReaderSnapshotType>
-  /** Whether the reader may view the project's members: `can.view(project.users)`. */
-  readonly canViewUsers: boolean
-  readonly canViewDataset: (datasetId: string) => boolean
-  /** The person the snapshot is taken as, when the reader is a user's. */
-  readonly user?: UserRef
-}
-
 export interface SnapshotPageInput {
   readonly objectTypeId: string
   readonly limit: number
@@ -1051,14 +1001,6 @@ export interface SnapshotPage {
   /** Every link from these objects the reader can read. */
   readonly links: readonly ObjectLinkRow[]
   readonly nextPageToken?: string
-}
-
-/**
- * What a snapshot taken through this reader holds, decided as every other read of it is: the
- * types its grants and clearance let it read, and the properties its clearance hides.
- */
-export function readerSnapshotScope(reader: AuthorizedObjectReader): Promise<ReaderSnapshotScope> {
-  return AuthorizedObjectReaderImpl.snapshotScope(reader)
 }
 
 /**
