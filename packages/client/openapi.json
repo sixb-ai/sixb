@@ -1945,7 +1945,7 @@
     },
     {
       "name": "Branches",
-      "description": "Git branches off production: the copy `sixb dev --from production` takes, and the branches production runs next to itself"
+      "description": "Git branches production runs next to itself, on a copy of what their creator reads"
     },
     {
       "name": "Datasets",
@@ -22006,24 +22006,6 @@
             }
           }
         }
-      }
-    },
-    "/api/branches/copy": {
-      "post": {
-        "summary": "Copy what you read for a branch: the snapshot, then the lake slice of the same moment",
-        "tags": ["Branches"],
-        "operationId": "copyForBranch",
-        "security": [
-          {
-            "sixbCsrf": []
-          },
-          {
-            "sixbAccessToken": []
-          },
-          {
-            "sixbSession": []
-          }
-        ]
       }
     },
     "/api/syncs": {
