@@ -5,7 +5,7 @@ import { hostOptionsOf, SixbHost, type SixbHostView } from "../runtime/host"
 import type { Storage } from "../storage/types"
 import { branchBlobStorage } from "./blobs"
 
-/** What a branch on a laptop knows of production, as `sixb dev --from production` set it up. */
+/** What a branch's runtime knows of production, from the copy production sent it. */
 export interface BranchRuntime {
   /** The person the copy was taken as: every local request runs as them. */
   readonly person: { readonly userId: string }
@@ -20,7 +20,7 @@ export interface BranchRuntime {
 
 const runtimes = new WeakMap<object, BranchRuntime>()
 
-/** The branch runtime a host runs on, or null off a branch from production. */
+/** The branch runtime a host runs on, or null off a branch. */
 export function branchRuntimeOf(host: object): BranchRuntime | null {
   return runtimes.get(host) ?? null
 }

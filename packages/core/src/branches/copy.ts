@@ -15,7 +15,7 @@ import { encodeBranchCopyPart } from "./wire"
 export interface CopyForBranchInput {
   /** The person the copy is taken as: everything they read, nothing more. */
   readonly person: AuthorizationContext
-  /** The git branch the copy is for, as `sixb dev --from production` names it. */
+  /** The git branch the copy is for. */
   readonly branch: string
   readonly requestId: string
   /** Where production writes the lake slice's catalog for the time of the copy. */
@@ -28,7 +28,7 @@ export interface CopyForBranchInput {
 const CATALOG_PART_BYTES = 4 * 1024 * 1024
 
 /**
- * What `sixb dev --from production` takes from production, as one person reads it, at one moment:
+ * What production sends a branch, as one person reads it, at one moment:
  * the snapshot of objects, then, when production's lake can be branched, the slice of its datasets
  * cut inside the same read and the first token that reads it (see `wire.ts`).
  *

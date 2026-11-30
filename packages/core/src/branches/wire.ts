@@ -1,5 +1,5 @@
 /**
- * What production sends `sixb dev --from production`, in one response: the snapshot's bytes as
+ * What production sends a branch, in one stream: the snapshot's bytes as
  * they are made, then the lake slice cut at the same moment, which exists only once the snapshot
  * is written. Each part is a 1-byte kind and a 4-byte little-endian length, then its bytes.
  */
@@ -149,6 +149,6 @@ async function* readParts(
 
 function incomplete(): Error {
   return new Error(
-    "[Sixb] The copy from production ended before it was complete. Run `sixb dev --from production --refresh` again."
+    "[Sixb] The copy from production ended before it was complete. Refresh the branch for a new copy."
   )
 }

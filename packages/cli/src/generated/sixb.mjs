@@ -3900,8 +3900,7 @@ async function signOutSession(options) {
   if (accessToken) {
     const response = await fetch(`${baseUrl}/api/auth/sign-out`, {
       method: "POST",
-      headers: { authorization: `Bearer ${accessToken}` },
-      ...options.signal ? { signal: options.signal } : {}
+      headers: { authorization: `Bearer ${accessToken}` }
     });
     if (!response.ok && response.status !== 401) {
       throw await responseError(response, "sign out");
@@ -4445,7 +4444,6 @@ async function login(args) {
   }
   const profile = options["--profile"]?.trim() || projectId;
   assertProfileName(profile);
-  const replaced = (await readConfig()).profiles[profile];
   await updateConfig((config) => ({
     version: 1,
     currentProfile: profile,
@@ -4459,8 +4457,6 @@ async function login(args) {
       }
     }
   }));
-  if (replaced?.session)
-    await signOutReplaced(replaced);
   const result = { profile, projectId, apiUrl, authenticated: Boolean(token ?? session) };
   renderOutput(result, {
     json: options["--json"],
@@ -4477,27 +4473,6 @@ async function login(args) {
       ]
     })
   });
-}
-async function signOutReplaced(replaced) {
-  let tokens = replaced.session ?? null;
-  try {
-    await signOutSession({
-      baseUrl: replaced.apiUrl,
-      store: {
-        load: () => tokens,
-        save: (renewed) => {
-          tokens = renewed;
-        },
-        clear: () => {
-          tokens = null;
-        }
-      },
-      signal: AbortSignal.timeout(1e4)
-    });
-  } catch (error) {
-    process.stderr.write(`Could not sign out the session this login replaced: ${error instanceof Error ? error.message : String(error)}. Revoke it from your account's sessions in the app.
-`);
-  }
 }
 async function logout(args) {
   if (requestsHelp(args))

@@ -78,7 +78,6 @@ import {
   declaredBodyTooLarge,
   limitRequestBody,
   RequestBodyTooLargeError,
-  setServedRequest,
 } from "./utils/request-body"
 import {
   markRequestAuthorized,
@@ -505,8 +504,8 @@ export function createSixbApi(server: SixbServer) {
         }
       }
 
-      // A branch from production runs every local request as the person who copied it: its data
-      // is theirs to read, and nobody else signs in to it.
+      // A branch's runtime on a developer's machine runs every request as the person whose copy it
+      // runs on: its data is theirs to read, and nobody else signs in to it.
       const branchPerson = await branchPersonContext(host)
       if (branchPerson) {
         // Unauthenticated as it is, a branch answers this machine only: a page elsewhere that
@@ -769,7 +768,6 @@ function startApiServer(
       // Elysia parses a body before the auth guard runs, so cap it here, as it streams. The capped
       // request replaces this one before any state is keyed to it.
       const request = limitRequestBody(incoming)
-      setServedRequest(request, incoming)
       if (socketAddress) {
         const forwardedFor = request.headers.get("x-forwarded-for")
         setRequestClientAddress(request, options.resolveClientAddress(socketAddress, forwardedFor))
@@ -928,8 +926,8 @@ async function stopElysiaHooks(app: SixbApp): Promise<void> {
 }
 
 /**
- * The person a branch from production runs as, with the groups production gave them, which the
- * copy carried. Null off such a branch.
+ * The person a branch's runtime on a developer's machine runs as, with the groups production
+ * gave them, which the copy carried. Null off such a branch.
  */
 async function branchPersonContext(host: SixbHostView) {
   const runtime = branchRuntimeOf(host)

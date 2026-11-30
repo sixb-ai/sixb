@@ -7,7 +7,7 @@ import type { SecurityDefinitionCatalog } from "../security/registry"
 import type { LakeSliceCredentialMinter, LakeSliceRecord, Storage } from "../storage"
 
 /**
- * A branch's credential in production. A laptop's branch holds this, never its developer's own
+ * A branch's credential in production. A branch's runtime holds this, never its developer's own
  * session: it reads production as that person only where the branch needs it, the files of its
  * objects and its lake slice, and lives as long as the slice, or until the session or access token
  * the copy was taken with is signed out or revoked. Any other route refuses it.

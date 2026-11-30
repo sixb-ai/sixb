@@ -15,7 +15,6 @@ import {
   resolveAuthorizationContext,
   SixbHost,
   type SixbHostOptions,
-  SYSTEM_PRINCIPAL,
 } from "@sixb/core"
 import { createAccessTokenCredential, createSessionCredential } from "@sixb/core/internal/auth"
 import {
@@ -325,14 +324,7 @@ describe("a branch's credential in production", () => {
     expect(
       (await asBranch("api/objects/query", { method: "POST", body: JSON.stringify({}) })).status
     ).toBe(403)
-    expect(
-      (
-        await asBranch("api/branches/copy", {
-          method: "POST",
-          body: JSON.stringify({ branch: "feature/y" }),
-        })
-      ).status
-    ).toBe(403)
+    expect((await asBranch("api/datasets")).status).toBe(403)
   })
 
   // Red check: in branches/credential.ts, drop the `source.manage` check: Bob reads t-1's file.
@@ -485,98 +477,6 @@ describe("a branch's credential in production", () => {
       })
     )
     expect(response.status).toBe(403)
-  })
-})
-
-describe("production's copy route", () => {
-  const copy = (userId: string, init: { signal?: AbortSignal } = {}) =>
-    production.app.fetch(
-      new Request("http://api.localhost/api/branches/copy", {
-        method: "POST",
-        headers: { authorization: tokens[userId]!, "content-type": "application/json" },
-        body: JSON.stringify({ branch: "feature/slots" }),
-        ...init,
-      })
-    )
-
-  /** Whether both places are free: two people copy at once, and each reads their copy through. */
-  const bothPlacesFree = async () => {
-    const [alice, dave] = [await copy("usr_alice"), await copy("usr_dave")]
-    await Promise.all([alice.arrayBuffer(), dave.arrayBuffer()])
-    return [alice.status, dave.status]
-  }
-
-  // Red check: in routes/branches.ts, drop the person check of the copy route: the service account
-  // gets a 200 and a copy that breaks off at its first part.
-  test("refuses a service account with a clear status, before any copy starts", async () => {
-    const now = new Date()
-    await production.storage.auth.serviceAccounts.create({
-      id: "sa_reports",
-      projectId: PROJECT,
-      name: "Reports",
-      status: "active",
-      createdByPrincipal: SYSTEM_PRINCIPAL,
-      createdAt: now,
-      updatedAt: now,
-    })
-    await production.storage.auth.serviceAccountGroupMemberships.upsert({
-      projectId: PROJECT,
-      serviceAccountId: "sa_reports",
-      groupId: developers.id,
-      source: "manual",
-    })
-    const token = createAccessTokenCredential("serviceAccount")
-    await production.storage.auth.accessTokens.create({
-      id: token.tokenId,
-      projectId: PROJECT,
-      name: "reports",
-      kind: "serviceAccount",
-      subject: { type: "serviceAccount", id: "sa_reports" },
-      tokenHash: token.tokenHash,
-      createdAt: now,
-      expiresAt: new Date(now.getTime() + 86_400_000),
-    })
-
-    const refused = await production.app.fetch(
-      new Request("http://api.localhost/api/branches/copy", {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${token.tokenValue}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({ branch: "feature/reports" }),
-      })
-    )
-    expect(refused.status).toBe(403)
-    expect(((await refused.json()) as { error: string }).error).toContain(
-      "copies what a person reads"
-    )
-  })
-
-  // Red check: in routes/branches.ts, attach the abort listener without checking
-  // `request.signal.aborted` first: the branch that went away keeps its place for good.
-  test("frees the place of a branch that went away before its copy started", async () => {
-    const gone = new AbortController()
-    gone.abort()
-    // Nobody reads this response: only the route can give its place back.
-    await copy("usr_alice", { signal: gone.signal })
-
-    expect(await bothPlacesFree()).toEqual([200, 200])
-  })
-
-  // Red check: in routes/branches.ts, take the place before `mkdtemp` without releasing it when
-  // `mkdtemp` throws: the failed copy keeps its place for good.
-  test("frees the place of a copy that could not start", async () => {
-    const tmp = process.env.TMPDIR
-    process.env.TMPDIR = "/nonexistent/sixb-branch-copy"
-    try {
-      expect((await copy("usr_alice")).status).toBe(500)
-    } finally {
-      if (tmp === undefined) delete process.env.TMPDIR
-      else process.env.TMPDIR = tmp
-    }
-
-    expect(await bothPlacesFree()).toEqual([200, 200])
   })
 })
 

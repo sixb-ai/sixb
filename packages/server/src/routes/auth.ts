@@ -2364,7 +2364,7 @@ function authSessionBody(
 
 /**
  * No session. Says whether auth is on, so a browser shell knows whether to ask for sign-in. On a
- * branch from production nobody signs in: every request runs as the person who copied it.
+ * branch's runtime on a developer's machine nobody signs in: every request runs as its person.
  */
 function signedOutSessionResponse(host: SixbHostView): Response {
   const authEnabled = host.auth.isEnabled() && branchRuntimeOf(host) === null

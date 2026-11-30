@@ -9,7 +9,6 @@ import {
   profileSessionStore,
   readConfig,
   requireProfile,
-  type SixbProfile,
   updateConfig,
 } from "../profiles"
 import { createInstanceApiClient } from "../run"
@@ -75,7 +74,6 @@ export async function login(args: readonly string[]): Promise<void> {
 
   const profile = options["--profile"]?.trim() || projectId
   assertProfileName(profile)
-  const replaced = (await readConfig()).profiles[profile]
   await updateConfig((config) => ({
     version: 1,
     currentProfile: profile,
@@ -89,10 +87,6 @@ export async function login(args: readonly string[]): Promise<void> {
       },
     },
   }))
-
-  // The session this login replaced would stay live in production, and so would what was taken
-  // with it, such as a branch's copy: it signs out.
-  if (replaced?.session) await signOutReplaced(replaced)
 
   const result = { profile, projectId, apiUrl, authenticated: Boolean(token ?? session) }
   renderOutput(result, {
@@ -111,32 +105,6 @@ export async function login(args: readonly string[]): Promise<void> {
         ],
       }),
   })
-}
-
-/** Best effort: the new login holds whatever happens to the old session. */
-async function signOutReplaced(replaced: SixbProfile): Promise<void> {
-  let tokens = replaced.session ?? null
-
-  try {
-    await signOutSession({
-      baseUrl: replaced.apiUrl,
-      // The profile already holds the new login: the old session lives here only.
-      store: {
-        load: () => tokens,
-        save: (renewed) => {
-          tokens = renewed
-        },
-        clear: () => {
-          tokens = null
-        },
-      },
-      signal: AbortSignal.timeout(10_000),
-    })
-  } catch (error) {
-    process.stderr.write(
-      `Could not sign out the session this login replaced: ${error instanceof Error ? error.message : String(error)}. Revoke it from your account's sessions in the app.\n`
-    )
-  }
 }
 
 export async function logout(args: readonly string[]): Promise<void> {
