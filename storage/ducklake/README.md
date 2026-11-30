@@ -749,7 +749,7 @@ reaches it.
 ```txt
 production                                    branch
 ──────────                                    ──────
-catalog ── slice at S, every dataset ──►       catalog in the branch's PostgreSQL database
+catalog ── slice at S, every dataset ──►       catalog in the branch's PostgreSQL database (sixb_lake)
 files   ◄── slice-files: GET/HEAD, token ──    loopback proxy ── disk cache
 <data>-branch-files/<slice>/ ◄── branch-files: ── loopback S3 endpoint (DuckLake's writes)
                     GET/HEAD/PUT/DELETE, list, token
@@ -820,7 +820,7 @@ A branch opens with `openBranch`, which keeps the project's DuckDB settings:
 
 ```ts
 const branchLake = lakeStorage.openBranch({
-  database: { url: branchDatabaseUrl, schema: "lake" }, // the branch's own PostgreSQL
+  database: { url: branchDatabaseUrl, schema: "sixb_lake" }, // the branch's own PostgreSQL
   slice: () => slicePath, // read only to import it, the first time
   production: {
     sliceFilesUrl: "https://api.example.com/api/lake/slice-files/",

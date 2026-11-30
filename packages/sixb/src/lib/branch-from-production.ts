@@ -1,6 +1,7 @@
 import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {
+  BRANCH_LAKE_SCHEMA,
   type BranchLoadedCopy,
   type BranchRuntime,
   HOSTED_BRANCH_COPY,
@@ -67,6 +68,8 @@ export interface HostedBranchFromProductionInput {
   readonly projectRoot: string
   /** The branch's database production made, as the role limited to it. */
   readonly storage: Storage
+  /** That database, as the role: the branch's lake catalog is kept there too. */
+  readonly database: { readonly url: string; readonly schema: string }
   /** The key production's requests carry. */
   readonly key: string
   /** Told how far a new copy has loaded: a large one takes minutes. */
@@ -132,7 +135,7 @@ export async function hostedBranchFromProduction(
     )
   }
 
-  const { lakeStorage, lake } = branchLake(input.host, directory, name, record)
+  const { lakeStorage, lake } = branchLake(input.host, directory, name, record, input.database)
   const credential = record.credential
   const runtime: BranchRuntime = {
     person: { userId: record.userId },
@@ -199,8 +202,14 @@ export function trackCopyLoad(
   }
 }
 
-/** What the CLI keeps in a branch's directory: its lake's catalog, its own rows, and its cache. */
-const BRANCH_LAKE_FILES = ["lake.ducklake", "lake.ducklake.wal", "lake", "lake-cache"]
+/**
+ * The slice production cut, as the copy carried it: the lake imports it into the branch's database
+ * the first time it opens there.
+ */
+const LAKE_SLICE_FILE = "lake-slice.ducklake"
+
+/** What the CLI keeps in a branch's directory: the slice it imports, and production's files. */
+const BRANCH_LAKE_FILES = [LAKE_SLICE_FILE, "lake-cache"]
 
 async function loadCopy(input: {
   readonly host: LoadedSixbHost
@@ -242,7 +251,7 @@ async function loadCopy(input: {
       await rm(join(branchDirectory, file), { recursive: true, force: true })
     }
     if (rest) {
-      await writeFile(join(branchDirectory, "lake.ducklake"), rest.catalog, { mode: 0o600 })
+      await writeFile(join(branchDirectory, LAKE_SLICE_FILE), rest.catalog, { mode: 0o600 })
     }
 
     input.index[input.name] = {
@@ -275,12 +284,16 @@ async function loadCopy(input: {
   }
 }
 
-/** Production's datasets on the branch, read in place, when the project's lake can be branched. */
+/**
+ * Production's datasets on the branch, read in place, when the project's lake can be branched: its
+ * catalog in the branch's database, production's files and the branch's own through production.
+ */
 function branchLake(
   host: LoadedSixbHost,
   directory: string,
   name: string,
-  record: BranchRecord
+  record: BranchRecord,
+  database: { readonly url: string; readonly schema: string }
 ): { readonly lakeStorage?: LakeStorage; readonly lake: string } {
   const credential = record.credential
   if (!record.lake || !credential) {
@@ -294,22 +307,24 @@ function branchLake(
     }
   }
 
+  if (database.schema === BRANCH_LAKE_SCHEMA) {
+    throw new Error(
+      `[SixbDev] Production's storage schema is named ${BRANCH_LAKE_SCHEMA}, which a branch keeps its lake catalog in. Name production's schema otherwise.`
+    )
+  }
+
   const sliceId = record.lake.sliceId
-  let token: { value: string; expiresAt: number } | undefined
   const lakeStorage = openBranch.call(host.lakeStorage, {
-    catalogPath: join(directory, name, "lake.ducklake"),
-    dataPath: join(directory, name, "lake"),
-    productionFiles: {
-      url: new URL("api/lake/slice-files/", apiBase(record.apiUrl)).toString(),
-      // Production renews the slice's token for its person while they still read every version.
-      token: async () => {
-        if (token && token.expiresAt - Date.now() > 60_000) return token.value
-        const renewed = await renewToken(record.apiUrl, credential, sliceId)
-        token = renewed
-        return renewed.value
-      },
-      cacheDirectory: join(directory, name, "lake-cache"),
+    database: { url: database.url, schema: BRANCH_LAKE_SCHEMA },
+    slice: () => join(directory, name, LAKE_SLICE_FILE),
+    production: {
+      sliceFilesUrl: new URL("api/lake/slice-files/", apiBase(record.apiUrl)).toString(),
+      branchFilesUrl: new URL("api/lake/branch-files/", apiBase(record.apiUrl)).toString(),
+      // Asked for once, then again only when production answers that the last one expired.
+      // Production renews it for its person while they still read every version.
+      token: async () => (await renewToken(record.apiUrl, credential, sliceId)).value,
     },
+    cacheDirectory: join(directory, name, "lake-cache"),
   })
   return { lakeStorage, lake: "in place" }
 }

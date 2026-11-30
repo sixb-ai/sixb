@@ -11,7 +11,7 @@ import {
   type CopyLoadReport,
   hostedBranchFromProduction,
 } from "../lib/branch-from-production"
-import { hostedBranchStorage } from "../lib/branch-providers"
+import { hostedBranchDatabase, hostedBranchStorage } from "../lib/branch-providers"
 import {
   apiDocsUrl,
   apiEventsUrl,
@@ -266,6 +266,7 @@ async function openHostedBranch(
     host,
     projectRoot,
     storage: await hostedBranchStorage(projectRoot, host.branch.name),
+    database: hostedBranchDatabase(),
     key: hosted.key,
     onLoading,
   })

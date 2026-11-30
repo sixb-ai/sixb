@@ -25,13 +25,15 @@ notice), then its key, its port and branch mode's variables (`SIXB_BRANCH`,
 
 | Variable | Read by |
 |---|---|
-| `SIXB_BRANCH_DATABASE_URL`, `SIXB_BRANCH_DATABASE_SCHEMA` | The CLI, which builds the project's own `@sixb/pg` on them: the branch's database, with production's schema name, which it loads its copy into and runs on (`hostOnBranch`) |
+| `SIXB_BRANCH_DATABASE_URL`, `SIXB_BRANCH_DATABASE_SCHEMA` | The CLI, which builds the project's own `@sixb/pg` on them: the branch's database, with production's schema name, which it loads its copy into and runs on (`hostOnBranch`). The lake's catalog is kept beside, in `sixb_lake` |
 | `SIXB_BRANCH_PUBLIC_ORIGIN` | The project's app, which sends its API requests to the front |
 
 Its copy arrives whole: production writes it to `.sixb/branches/hosted.copy`
-(0600, in a 0700 folder), and the runtime's first generation loads it into its database, then reads
-production's lake and object files with the branch credential the copy carries, never with a
-production token. The front says what the runtime loaded (its age, objects and types left out)
+(0600, in a 0700 folder), and the runtime's first generation loads it into its database. The
+lake's slice is imported into the same database the first time the lake opens, and what the
+branch writes to the lake goes to production's storage through production
+(`storage/ducklake/README.md`). It reads production's lake and object files with the branch
+credential the copy carries, never with a production token. The front says what the runtime loaded (its age, objects and types left out)
 in its status, where production reads it.
 
 Nothing of production's environment reaches the sandbox: the worker refuses a sandbox recipe that

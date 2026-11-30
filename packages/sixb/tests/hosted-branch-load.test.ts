@@ -38,6 +38,9 @@ const roles = [
   }),
 ]
 
+/** The branch's database as production hands it over: the in-memory lake never opens it. */
+const BRANCH_DATABASE = { url: "postgres://branch@db.shop.test/branch", schema: "public" }
+
 let root: string
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), "sixb-hosted-branch-"))
@@ -119,6 +122,7 @@ test("loads the copy production delivered into the branch's storage, and runs on
     host: loaded,
     projectRoot: root,
     storage: branchStorage,
+    database: BRANCH_DATABASE,
     key: "k".repeat(43),
   })
 
@@ -149,6 +153,7 @@ test("loads the copy production delivered into the branch's storage, and runs on
     host: loaded,
     projectRoot: root,
     storage: branchStorage,
+    database: BRANCH_DATABASE,
     key: "k".repeat(43),
   })
   expect(again.copied).toBe(false)
@@ -166,6 +171,7 @@ test("refuses to start without a copy production delivered", async () => {
     host: loaded,
     projectRoot: root,
     storage: new InMemoryStorage(),
+    database: BRANCH_DATABASE,
     key: "k".repeat(43),
   }).catch((error: unknown) => error)
 
@@ -198,6 +204,7 @@ test("keeps no copy when a new one fails to load, and says so at the next start"
       host: loaded,
       projectRoot: root,
       storage: new InMemoryStorage(),
+      database: BRANCH_DATABASE,
       key: "k".repeat(43),
     })
   await start()

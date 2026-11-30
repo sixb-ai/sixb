@@ -17,6 +17,11 @@ export async function hostedBranchStorage(projectRoot: string, branch: string): 
   return new pg.PostgresStorage({ connectionString: url, schemaName, branch, max: 4 })
 }
 
+/** The branch's database production made, as its role: its lake catalog is kept there too. */
+export function hostedBranchDatabase(): { readonly url: string; readonly schema: string } {
+  return { url: required(BRANCH_DATABASE_URL_ENV), schema: required(BRANCH_DATABASE_SCHEMA_ENV) }
+}
+
 /** The project's own copy of a package, the one its configuration imports. */
 async function importFromProject(name: string, projectRoot: string): Promise<unknown> {
   try {

@@ -113,6 +113,9 @@ const BRANCH_API_PATHS = ["/api", "/docs", "/health", "/ready"]
 export const BRANCH_DATABASE_URL_ENV = "SIXB_BRANCH_DATABASE_URL"
 export const BRANCH_DATABASE_SCHEMA_ENV = "SIXB_BRANCH_DATABASE_SCHEMA"
 
+/** The schema of the branch's database its lake catalog is kept in, beside its objects'. */
+export const BRANCH_LAKE_SCHEMA = "sixb_lake"
+
 /** Where a branch's runtime finds the copy production delivered, and keeps what it loaded. */
 export const BRANCH_COPIES_DIRECTORY = ".sixb/branches"
 
