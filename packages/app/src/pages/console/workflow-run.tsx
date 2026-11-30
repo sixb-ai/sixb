@@ -690,8 +690,9 @@ function StepRow({
             <AgentTrace run={run} node={node} />
           ) : null}
           {node.children && node.children.total > 0 ? <ChildRuns run={run} node={node} /> : null}
+          {/* Input over output: side by side, a step's row leaves its values too little room. */}
           {node.status === "skipped" || isIntervention ? null : (
-            <div className="grid gap-4 lg:grid-cols-2">
+            <div className="grid gap-4">
               <ValuePanel
                 title={messages.input}
                 value={shownInput}
@@ -709,7 +710,7 @@ function StepRow({
             </div>
           )}
           {isIntervention && node.status !== "waiting" ? (
-            <div className="grid gap-4 lg:grid-cols-2">
+            <div className="grid gap-4">
               <ValuePanel
                 title={messages.input}
                 value={node.input}
