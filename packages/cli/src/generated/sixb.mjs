@@ -4827,8 +4827,8 @@ async function readTokenFromStdin() {
 
 // src/delegate.ts
 import { spawn as spawn2 } from "node:child_process";
-import { accessSync, constants } from "node:fs";
-import { dirname as dirname5, join as join5, resolve } from "node:path";
+import { createRequire } from "node:module";
+import { join as join5, resolve } from "node:path";
 var PROJECT_COMMANDS = new Set([
   "dev",
   "serve",
@@ -4845,37 +4845,23 @@ var PROJECT_COMMANDS = new Set([
   "agent",
   "connect"
 ]);
-function findProjectCli(cwd = process.cwd(), env = process.env) {
-  let dir = resolve(cwd);
-  for (;; ) {
-    const localBin = join5(dir, "node_modules", ".bin", "sixb-project");
-    if (isExecutable(localBin)) {
-      return { command: localBin, prefixArgs: [] };
-    }
-    const workspaceEntry = join5(dir, "packages", "project-cli", "src", "index.tsx");
-    if (isReadable(workspaceEntry)) {
-      return { command: "bun", prefixArgs: [workspaceEntry] };
-    }
-    const parent = dirname5(dir);
-    if (parent === dir)
-      break;
-    dir = parent;
-  }
-  for (const entry of (env.PATH ?? "").split(process.platform === "win32" ? ";" : ":")) {
-    if (!entry)
-      continue;
-    const candidate = join5(entry, "sixb-project");
-    if (isExecutable(candidate)) {
-      return { command: candidate, prefixArgs: [] };
+var PROJECT_CLI_ENTRY = "@sixb/project-cli/command";
+function findProjectCli(cwd = process.cwd(), cliLocation = import.meta.url) {
+  if (!process.versions.bun)
+    return null;
+  for (const from of [join5(resolve(cwd), "package.json"), cliLocation]) {
+    try {
+      return createRequire(from).resolve(PROJECT_CLI_ENTRY);
+    } catch (error) {
+      if (!isNotFound(error))
+        throw error;
     }
   }
   return null;
 }
-async function runProjectCli(target, args) {
+async function runProjectCli(entry, args) {
   return new Promise((resolveExit, reject) => {
-    const child = spawn2(target.command, [...target.prefixArgs, ...args], {
-      stdio: "inherit"
-    });
+    const child = spawn2(process.execPath, [entry, ...args], { stdio: "inherit" });
     const onSigint = () => child.kill("SIGINT");
     const onSigterm = () => child.kill("SIGTERM");
     process.on("SIGINT", onSigint);
@@ -4895,21 +4881,9 @@ async function runProjectCli(target, args) {
     });
   });
 }
-function isExecutable(path) {
-  try {
-    accessSync(path, constants.X_OK);
-    return true;
-  } catch {
-    return false;
-  }
-}
-function isReadable(path) {
-  try {
-    accessSync(path, constants.R_OK);
-    return true;
-  } catch {
-    return false;
-  }
+function isNotFound(error) {
+  const code = error?.code;
+  return code === "MODULE_NOT_FOUND" || code === "ERR_PACKAGE_PATH_NOT_EXPORTED";
 }
 
 // src/main.ts
@@ -4980,6 +4954,9 @@ async function main(args) {
   if (projectCli && PROJECT_COMMANDS.has(command)) {
     process.exitCode = await runProjectCli(projectCli, args);
     return;
+  }
+  if (PROJECT_COMMANDS.has(command) && !process.versions.bun) {
+    fail(`Command '${command}' runs on Bun, and this sixb runs on Node.`, "runtime_unavailable", "Install Bun from https://bun.sh, then run the command again.");
   }
   if (PROJECT_COMMANDS.has(command)) {
     fail(`Command '${command}' requires @sixb/project-cli.`, "runtime_unavailable", "Run inside a Sixb project with @sixb/project-cli installed, or install it globally.");

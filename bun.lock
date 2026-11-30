@@ -930,9 +930,6 @@
     "packages/project-cli": {
       "name": "@sixb/project-cli",
       "version": "0.2.10",
-      "bin": {
-        "sixb-project": "./src/index.tsx",
-      },
       "dependencies": {
         "@opentui/core": "0.6.6",
         "@opentui/react": "0.6.6",

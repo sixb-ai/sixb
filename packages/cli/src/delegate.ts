@@ -1,10 +1,10 @@
 import { spawn } from "node:child_process"
-import { accessSync, constants } from "node:fs"
-import { dirname, join, resolve } from "node:path"
+import { createRequire } from "node:module"
+import { join, resolve } from "node:path"
 
 /**
- * Commands owned by `@sixb/project-cli` (`sixb-project`), pinned to a Sixb project's framework
- * version. `sixb` delegates these in JS rather than maintaining a shell shim allowlist.
+ * Commands owned by `@sixb/project-cli`: they run a Sixb project on the framework it installed,
+ * so they run the project's own copy, at the version it pins.
  */
 export const PROJECT_COMMANDS = new Set([
   "dev",
@@ -23,55 +23,38 @@ export const PROJECT_COMMANDS = new Set([
   "connect",
 ])
 
-export interface ProjectCliTarget {
-  readonly command: string
-  readonly prefixArgs: readonly string[]
-}
+/**
+ * What `@sixb/project-cli` exports for `sixb` to run. It has no command of its own, and exports it
+ * under the `bun` condition alone: it runs from source, on Bun.
+ */
+const PROJECT_CLI_ENTRY = "@sixb/project-cli/command"
 
 /**
- * Locate the nearest project-local `sixb-project` binary by walking up from `cwd`, falling back to
- * `sixb-project` on PATH. Never looks inside `node_modules/.bin/sixb`, so `sixb` never shadows
- * itself.
+ * The entry point of the `@sixb/project-cli` to run: the one the project in `cwd` installed, else
+ * one installed beside this CLI, as a global install of both puts it. Null when there is neither.
+ * Resolves on Bun only, which is where the entry runs.
  */
 export function findProjectCli(
   cwd: string = process.cwd(),
-  env: Readonly<Record<string, string | undefined>> = process.env
-): ProjectCliTarget | null {
-  let dir = resolve(cwd)
-  for (;;) {
-    const localBin = join(dir, "node_modules", ".bin", "sixb-project")
-    if (isExecutable(localBin)) {
-      return { command: localBin, prefixArgs: [] }
-    }
-    // Workspace development inside the sixb monorepo itself.
-    const workspaceEntry = join(dir, "packages", "project-cli", "src", "index.tsx")
-    if (isReadable(workspaceEntry)) {
-      return { command: "bun", prefixArgs: [workspaceEntry] }
-    }
-    const parent = dirname(dir)
-    if (parent === dir) break
-    dir = parent
-  }
+  cliLocation: string = import.meta.url
+): string | null {
+  if (!process.versions.bun) return null
 
-  for (const entry of (env.PATH ?? "").split(process.platform === "win32" ? ";" : ":")) {
-    if (!entry) continue
-    const candidate = join(entry, "sixb-project")
-    if (isExecutable(candidate)) {
-      return { command: candidate, prefixArgs: [] }
+  // `createRequire` resolves as a module beside the file it is given, which need not exist.
+  for (const from of [join(resolve(cwd), "package.json"), cliLocation]) {
+    try {
+      return createRequire(from).resolve(PROJECT_CLI_ENTRY)
+    } catch (error) {
+      if (!isNotFound(error)) throw error
     }
   }
   return null
 }
 
-/** Spawn `sixb-project` with inherited stdio and return its exit code. */
-export async function runProjectCli(
-  target: ProjectCliTarget,
-  args: readonly string[]
-): Promise<number> {
+/** Run `@sixb/project-cli` on this Bun with inherited stdio and return its exit code. */
+export async function runProjectCli(entry: string, args: readonly string[]): Promise<number> {
   return new Promise((resolveExit, reject) => {
-    const child = spawn(target.command, [...target.prefixArgs, ...args], {
-      stdio: "inherit",
-    })
+    const child = spawn(process.execPath, [entry, ...args], { stdio: "inherit" })
     const onSigint = () => child.kill("SIGINT")
     const onSigterm = () => child.kill("SIGTERM")
     process.on("SIGINT", onSigint)
@@ -90,20 +73,7 @@ export async function runProjectCli(
   })
 }
 
-function isExecutable(path: string): boolean {
-  try {
-    accessSync(path, constants.X_OK)
-    return true
-  } catch {
-    return false
-  }
-}
-
-function isReadable(path: string): boolean {
-  try {
-    accessSync(path, constants.R_OK)
-    return true
-  } catch {
-    return false
-  }
+function isNotFound(error: unknown): boolean {
+  const code = (error as { readonly code?: unknown } | null)?.code
+  return code === "MODULE_NOT_FOUND" || code === "ERR_PACKAGE_PATH_NOT_EXPORTED"
 }

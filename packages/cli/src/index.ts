@@ -10,12 +10,6 @@ export { renderInstanceHelp } from "./commands/metadata"
 export type { StatusContext, StatusReport } from "./commands/status"
 export { fetchStatus, status } from "./commands/status"
 export {
-  findProjectCli,
-  PROJECT_COMMANDS,
-  type ProjectCliTarget,
-  runProjectCli,
-} from "./delegate"
-export {
   formatGroups,
   formatShortDate,
   type KeyValueItem,

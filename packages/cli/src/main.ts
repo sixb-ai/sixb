@@ -2,7 +2,7 @@
 
 // The single Sixb CLI: covers the full Sixb API, authentication/profiles, and delegates
 // project-local framework commands (`dev`, `serve`, `check`, `typegen`, `build`, `deploy`, ...)
-// to the repo's `@sixb/project-cli` (`sixb-project`).
+// to the project's own `@sixb/project-cli`.
 import { isHelp, requestsHelp } from "./arguments"
 import { isInstanceCommand } from "./commands"
 import { login, logout, profile } from "./commands/auth"
@@ -85,6 +85,14 @@ async function main(args: readonly string[]): Promise<void> {
   if (projectCli && PROJECT_COMMANDS.has(command)) {
     process.exitCode = await runProjectCli(projectCli, args)
     return
+  }
+
+  if (PROJECT_COMMANDS.has(command) && !process.versions.bun) {
+    fail(
+      `Command '${command}' runs on Bun, and this sixb runs on Node.`,
+      "runtime_unavailable",
+      "Install Bun from https://bun.sh, then run the command again."
+    )
   }
 
   if (PROJECT_COMMANDS.has(command)) {

@@ -18,8 +18,10 @@
   },
   "author": "Sixb contributors",
   "type": "module",
-  "bin": {
-    "sixb-project": "./src/index.tsx"
+  "exports": {
+    "./command": {
+      "bun": "./src/index.tsx"
+    }
   },
   "scripts": {
     "build": "bun ../../scripts/build-package.ts",

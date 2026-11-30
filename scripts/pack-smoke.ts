@@ -108,9 +108,11 @@ function validatePackage(packageInfo: PublishablePackage): void {
     throw new Error(`[SixbPublish] ${name} has no version.`)
   }
 
-  // Command packages can expose supported utility subpaths without exposing an
-  // importable package root. They do not need root main/types entries.
-  const commandOnly = Boolean(packageJson.bin) && !hasRootExport(packageJson.exports)
+  // `main` and `types` describe an importable package root. A command package (a `bin`, or only
+  // subpaths, such as the entry `@sixb/cli` runs from `@sixb/project-cli`) has none to describe.
+  const commandOnly =
+    (Boolean(packageJson.bin) || packageJson.exports !== undefined) &&
+    !hasRootExport(packageJson.exports)
 
   if (!commandOnly && !packageJson.main?.startsWith("./dist/")) {
     throw new Error(`[SixbPublish] ${name} must publish main from ./dist/.`)
