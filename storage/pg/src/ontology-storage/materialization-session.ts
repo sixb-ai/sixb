@@ -40,6 +40,8 @@ export class PgMaterializationSessionState extends ProviderMaterializationSessio
   readonly uniqueWork = { releases: false, claims: false }
   /** What artifact holder items this session staged, likewise. */
   readonly artifactHolderWork = { deletes: false, inserts: false }
+  /** The types of the object upserts and deletes this session staged. */
+  readonly objectTypeIds = new Set<string>()
   workAnalyzed = false
   /** Work staged on the session lives in a temp table; a plan-bound session reads its plan's. */
   readonly workTable: string
@@ -176,6 +178,12 @@ export class PgMaterializationSessions {
       if (record.item.kind === "unique-value-claim") session.uniqueWork.claims = true
       if (record.item.kind === "artifact-holder-delete") session.artifactHolderWork.deletes = true
       if (record.item.kind === "artifact-holder-insert") session.artifactHolderWork.inserts = true
+      if (record.item.kind === "object-upsert") {
+        session.objectTypeIds.add(record.item.value.row.ref.objectTypeId)
+      }
+      if (record.item.kind === "object-delete") {
+        session.objectTypeIds.add(record.item.value.ref.objectTypeId)
+      }
     }
   }
 

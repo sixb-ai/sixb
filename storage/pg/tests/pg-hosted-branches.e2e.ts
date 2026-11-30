@@ -1,5 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { randomUUID } from "node:crypto"
+import {
+  defineObjectType,
+  InMemoryBlobStorage,
+  InMemoryBroker,
+  InMemoryLakeStorage,
+  InMemoryQueues,
+  prop,
+  SixbHost,
+} from "@sixb/core"
+import { createTestSixb } from "@sixb/core/testing"
 import { PostgresStorage } from "../src"
 import { hostedBranchRoleName, SCRAM_ITERATIONS } from "../src/hosted-branches"
 import { quoteIdent } from "../src/migrations"
@@ -846,6 +856,78 @@ describe("a hosted branch's database", () => {
 
     expect(loaded).toBe("loaded")
     expect(closures).toEqual([null, null, null, null, null])
+  }, 60_000)
+
+  // A write reads and writes `objects` naming its own types, so it locks their partitions alone,
+  // whatever the ontology's size: the role's eight connections writing at once stay within the
+  // branch's share. PostgreSQL may switch a prepared statement to a generic plan after five runs,
+  // which prunes no partition before it locks them: here the branch's database plans generically
+  // from the first run, and the role's own setting wins over it.
+  // Guard check: drop the `object_type_id = ANY(...)` of `objectStates` (materialization-state.ts)
+  // or of `ofStagedTypes` (materialization-writer.ts), or the role's `plan_cache_mode` (`create`
+  // in hosted-branches.ts): the write then holds 400 locks or more instead of about 100.
+  test("keeps a write of a 60-type copy within an eighth of its share of the lock table", async () => {
+    const { storage, admin, schemaName, connectionString } = await production()
+    await hosted(storage, "feature-a", { objectTypes: 60 })
+    const role = await storage.hostedBranchRole("feature-a")
+    await admin.unsafe(
+      `ALTER DATABASE ${quoteIdent(role)} SET plan_cache_mode = force_generic_plan`
+    )
+    const branch = await (await runtime(storage, "feature-a", 4)).createBranchNamespace("copy")
+    expect(await loadWaiting(branch, async () => {}, 60)).toBe("loaded")
+
+    const types = Array.from({ length: 60 }, (_, index) =>
+      defineObjectType({
+        id: `Type${index}`,
+        name: `Type ${index}`,
+        properties: [
+          prop("id", "string", { primary: true, required: true }),
+          prop("name", "string"),
+        ],
+      })
+    )
+    const host = new SixbHost({
+      id: "shop",
+      ontology: types,
+      storage: branch,
+      broker: new InMemoryBroker(),
+      queues: new InMemoryQueues(),
+      blobStorage: new InMemoryBlobStorage(),
+      lakeStorage: new InMemoryLakeStorage(),
+      auth: { id: "test", kind: "dev" },
+    })
+    await host.closeBroker()
+    const objects = createTestSixb(host).objects(types[7]!)
+    // Past five runs of each statement, and its type's preparation done.
+    for (let index = 0; index < 6; index += 1) {
+      await objects.upsert({ properties: { id: "Type7-1", name: `Name ${index}` } })
+    }
+
+    // The write waits on its event, its transaction open with every lock it took before.
+    const blocker = await adminOn(connectionString, role).reserve()
+    cleanups.push(async () => blocker.release())
+    await blocker`BEGIN`
+    await blocker.unsafe(
+      `LOCK TABLE ${quoteIdent(`${schemaName}_branch_copy`)}.ontology_outbox IN EXCLUSIVE MODE`
+    )
+    const write = objects.upsert({ properties: { id: "Type7-2", name: "Waiting" } })
+    let held = 0
+    await until(async () => {
+      const [row] = (await admin`
+        SELECT count(*) FILTER (WHERE NOT l.fastpath)::int AS locks
+        FROM pg_stat_activity a JOIN pg_locks l ON l.pid = a.pid
+        WHERE a.usename = ${role} AND a.wait_event_type = 'Lock'
+        GROUP BY a.pid
+      `) as { locks: number }[]
+      held = row?.locks ?? 0
+      return row !== undefined
+    }, 10_000)
+    await blocker`ROLLBACK`
+    await write
+
+    expect(held).toBeGreaterThan(0)
+    // The branch's quarter of the table, shared by its eight connections.
+    expect(held).toBeLessThan((await lockTable(admin)) / 4 / 8)
   }, 60_000)
 })
 

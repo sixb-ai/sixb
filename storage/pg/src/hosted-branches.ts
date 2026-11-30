@@ -376,6 +376,12 @@ export class PgHostedBranches {
         `ALTER ROLE ${ident} SET idle_in_transaction_session_timeout = ${idleInTransaction}`
       )
 
+      // A prepared statement may switch to a generic plan after five runs, which cannot leave
+      // out the partitions of `objects` its parameters rule out: it locks every type's partition
+      // and indexes, a branch's share of the lock table at a few dozen types. Custom plans lock
+      // the types it names. Setting it back only gets the branch closed.
+      await tx.unsafe(`ALTER ROLE ${ident} SET plan_cache_mode = force_custom_plan`)
+
       // A superuser's setting, which the role cannot raise: it caps what one session spills to
       // disk. A production that may not set it leaves it at the server's.
       const [settable] = await tx<{ settable: boolean }[]>`

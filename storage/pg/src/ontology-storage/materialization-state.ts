@@ -168,6 +168,7 @@ export class PgMaterializationStateReader {
         SELECT objects.* FROM objects
         JOIN requested USING (object_type_id, primary_id)
         WHERE objects.project_id = ${this.projectId}
+          AND objects.object_type_id = ANY(${objectTypeIdsOf(refs)}::text[])
       `,
       activeSourceRows(
         this.sql,
@@ -677,6 +678,7 @@ export class PgMaterializationStateReader {
         objects.last_commit_id
       FROM objects JOIN requested USING (object_type_id, primary_id)
       WHERE objects.project_id = ${this.projectId}
+        AND objects.object_type_id = ANY(${objectTypeIdsOf(refs)}::text[])
       ${lockFragment}
     `
     return new Map(
@@ -942,4 +944,14 @@ export function linkSortExpression(alias?: string): string {
 
 function utf8SortExpression(parts: readonly string[]): string {
   return `encode(convert_to(${jsonTupleExpression(parts)}, 'UTF8'), 'hex')`
+}
+
+/**
+ * The types of `refs`, which a read of `objects` names besides joining them: a type taken from
+ * the joined rows prunes no partition, so the statement plans, and locks until its transaction
+ * ends, every partition of `objects` and every index of each. A write held about 13 locks per
+ * type of the ontology that way, in every session writing at once.
+ */
+function objectTypeIdsOf(refs: readonly OntologyObjectRef[]): string[] {
+  return [...new Set(refs.map((ref) => ref.objectTypeId))]
 }

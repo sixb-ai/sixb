@@ -29,6 +29,12 @@ export interface PgStagedPlanTarget {
   readonly uniqueWork?: PgUniqueWork
   /** Whether artifact holder items were staged; probed in the work table when unknown. */
   readonly artifactHolderWork?: PgArtifactHolderWork
+  /**
+   * The types of the staged object upserts and deletes, when known: the updates and deletes of
+   * `objects` name them, so they plan and lock those types' partitions alone (`objectTypeIdsOf`
+   * in `materialization-state.ts`).
+   */
+  readonly objectTypeIds?: readonly string[]
 }
 
 export interface PgUniqueWork {
@@ -503,12 +509,15 @@ export class PgMaterializationWriter {
   }
 
   private async deleteObjects(target: PgStagedPlanTarget): Promise<number> {
+    if (target.objectTypeIds?.length === 0) return 0
+
     const candidates = this.staged(target, "object-delete")
     return this.write(
       this.sql<WriteCounts[]>`
         WITH candidates AS (${candidates}), written AS (
           DELETE FROM objects AS stored USING candidates
-          WHERE stored.project_id = ${target.projectId} AND ${this.matches("object", "value->'ref'")}
+          WHERE stored.project_id = ${target.projectId} ${this.ofStagedTypes(target)}
+            AND ${this.matches("object", "value->'ref'")}
             AND stored.version = (candidates.value->'expected'->>'version')::integer
             AND stored.last_commit_id = candidates.value->'expected'->>'lastCommitId'
           RETURNING 1
@@ -523,6 +532,8 @@ export class PgMaterializationWriter {
   }
 
   private async upsertObjects(target: PgStagedPlanTarget): Promise<number> {
+    if (target.objectTypeIds?.length === 0) return 0
+
     const { projectId } = target
     const subset = (exists: boolean) => this.sql`
       SELECT value FROM (${this.staged(target, "object-upsert")}) AS staged
@@ -568,7 +579,7 @@ export class PgMaterializationWriter {
             version = (candidates.value->'row'->>'version')::integer,
             last_commit_id = candidates.value->'row'->>'lastCommitId'
           FROM candidates
-          WHERE stored.project_id = ${projectId}
+          WHERE stored.project_id = ${projectId} ${this.ofStagedTypes(target)}
             AND ${this.matches("object", "value->'row'->'ref'")}
             AND stored.version = (candidates.value->'expected'->>'version')::integer
             AND stored.last_commit_id = candidates.value->'expected'->>'lastCommitId'
@@ -753,6 +764,15 @@ export class PgMaterializationWriter {
     const written = Number(row?.written ?? 0)
     if (written !== Number(row?.staged ?? 0)) await conflict()
     return written
+  }
+
+  /**
+   * Names the staged object types to `objects`, when the session knows them. With none, the
+   * object statements do not run: an empty list prunes no partition.
+   */
+  private ofStagedTypes(target: PgStagedPlanTarget): Fragment {
+    if (target.objectTypeIds === undefined) return this.sql``
+    return this.sql`AND stored.object_type_id = ANY(${[...target.objectTypeIds]}::text[])`
   }
 
   /** Matches a staged ref, at a static JSON path of `candidates.value`, to `stored`. */
