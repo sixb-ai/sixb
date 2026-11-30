@@ -83,8 +83,8 @@ describe("a slice's boundary", () => {
       expect(ids.has("p-7")).toBe(false)
       expect(ids.has("p-2")).toBe(false)
       expect(served.some((row) => row.id === "p-1" && row.salary === 1_000)).toBe(false)
-      // Every row is served once, in a file or inlined in the slice.
-      expect(served.length).toBeLessThanOrEqual(rows.length)
+      // Every row is served once, in a file: the slice keeps none in its catalog.
+      expect(served.length).toBe(rows.length)
 
       const branch = lake.openBranch(slicePath, await lake.serve(files))
       try {

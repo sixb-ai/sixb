@@ -28,6 +28,8 @@ export interface CopyInput {
   /** The id of its first row; null when the file carries its rows' ids. */
   readonly rowIdStart: bigint | null
   readonly recordCount: bigint
+  /** For rows the catalog keeps rather than a file: their ids, which select them. */
+  readonly rowIds?: readonly bigint[]
   /** The copy's name, which says what it holds. */
   readonly name: string
   /** A condition the copy's rows meet too, such as a source-ordering table's live keys. */
@@ -35,8 +37,8 @@ export interface CopyInput {
 }
 
 /**
- * A copy of one data file without the rows its table's snapshot deleted, beside production's data
- * path. It carries each row's id, as DuckLake's own rewrite of such a file does, and its columns'
+ * A copy of one data file without the rows its table's snapshot deleted, or of the rows the
+ * catalog keeps for it (inlined), beside production's data path. It carries each row's id, as DuckLake's own rewrite of such a file does, and its columns'
  * field ids, so a catalog reads it in place of the file: same rows, same ids, nothing deleted.
  *
  * A copy is named by the file and the snapshot it is read at, so one copy serves every slice of
@@ -58,7 +60,9 @@ export async function writeCopy(
     // The rows of this file the snapshot keeps: by their ids where the file has a range of them,
     // else by the file DuckLake read them from.
     let rows: string
-    if (input.rowIdStart !== null) {
+    if (input.rowIds !== undefined) {
+      rows = `rowid IN (${input.rowIds.length === 0 ? "NULL" : input.rowIds.join(", ")})`
+    } else if (input.rowIdStart !== null) {
       rows = `rowid >= ${input.rowIdStart} AND rowid < ${input.rowIdStart + input.recordCount}`
     } else if (names.some((name) => name.toLowerCase() === "filename")) {
       throw new LakeStorageError(

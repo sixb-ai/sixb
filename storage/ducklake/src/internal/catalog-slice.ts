@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto"
+import { createHash, randomBytes } from "node:crypto"
 import { rm } from "node:fs/promises"
 import type { DatasetProducer } from "@sixb/core/lake-storage"
 import { LakeStorageError } from "@sixb/core/lake-storage"
@@ -124,10 +124,11 @@ const INLINED_TABLE = /^ducklake_inlined_(data_\d+_\d+|data_tables|delete_\d+)$/
  *   them (`slice-copies.ts`): the branch can read a file whole, so it never receives a row its
  *   version does not return. The slice holds no delete file, and no stats of values production
  *   can no longer return.
- * - Inlined rows are decoded through DuckLake: a PostgreSQL catalog stores them encoded, and the
- *   slice stores them as a DuckDB catalog does.
- * - A source-ordering table keeps no tombstone (`withoutTombstones`): a file holding one is served
- *   as a copy without it, and inlined ones are left out.
+ * - Rows production keeps in its catalog (inlined) are served as a copy too, one per table, with
+ *   their ids: the slice keeps no row in its catalog, so a branch imports it into a catalog of
+ *   any kind as it is.
+ * - A source-ordering table keeps no tombstone (`withoutTombstones`): a file or inlined rows
+ *   holding one are served as a copy without it.
  * - Snapshots: those of the versions, with their commit metadata as a slice keeps it, and the
  *   point's own, with no change of its own.
  * - Nothing else: no other table, view, macro, file scheduled for deletion, or commit.
@@ -166,11 +167,15 @@ export async function writeCatalogSlice(
     await copySnapshots(runtime, meta, into, input)
 
     const live = input.tables.length > 0 ? await liveFiles(options, runtime, input.tables) : []
-    served = new Set(live.map((file) => file.path))
+    const inlined = input.tables.length > 0 ? await inlinedRows(meta, runtime, input.tables) : []
+    served = new Set([
+      ...live.map((file) => file.path),
+      ...inlined.map((rows) => `${COPIES_PREFIX}${rows.copy}`),
+    ])
     await input.record(served)
 
     if (input.tables.length > 0) {
-      await copyTables(options, runtime, { meta, into, files, input, live })
+      await copyTables(options, runtime, { meta, into, files, input, live, inlined })
       await assertRowCounts(options, runtime, into, input.tables)
     }
 
@@ -215,6 +220,7 @@ async function copyTables(
     readonly files: LakeFiles
     readonly input: WriteCatalogSliceInput
     readonly live: readonly SliceFile[]
+    readonly inlined: readonly InlinedRows[]
   }
 ): Promise<void> {
   const { meta, into, input } = context
@@ -246,7 +252,7 @@ async function copyTables(
   }
 
   await copyFiles(options, runtime, context)
-  await copyInlinedRows(options, runtime, meta, into, input.tables)
+  await copyInlinedRows(options, runtime, context)
 
   // Table stats as the slice holds them. Production's column stats span values written after the
   // point and values deleted since, so the slice keeps none.
@@ -420,61 +426,120 @@ async function copyFiles(
   )
 }
 
+/** The rows a table keeps in production's catalog at its snapshot, served as one copy. */
+interface InlinedRows {
+  readonly table: SliceTable
+  readonly rowIds: readonly bigint[]
+  readonly copy: string
+}
+
 /**
- * Inlined rows live at each table's snapshot. They are read back through DuckLake by row id,
- * which prunes every file by its row-id range, so decoding them reads no data file. Inlined
- * deletes are not copied: the files they delete from are served as copies without those rows.
- * Tombstones are left out once decoded: a PostgreSQL catalog stores `content` encoded.
+ * The rows each table keeps in production's catalog (inlined), live at its snapshot. The copy is
+ * named by the table's uuid, the snapshot and the rows' ids: a row's id names the same values for
+ * good, while a flush moves the rows to a file, so a copy named that way holds the same rows
+ * whenever a cut reuses it.
+ */
+async function inlinedRows(
+  meta: (table: string) => string,
+  runtime: DuckDbQueryRuntime,
+  tables: readonly SliceTable[]
+): Promise<InlinedRows[]> {
+  const byId = new Map(tables.map((table) => [table.tableId.toString(), table]))
+  const listed = await runtime.query(`
+    SELECT inlined.table_id, inlined.table_name, t.table_uuid
+    FROM ${meta("ducklake_inlined_data_tables")} inlined
+    JOIN ${meta("ducklake_table")} t ON t.table_id = inlined.table_id AND t.end_snapshot IS NULL
+    WHERE inlined.table_id IN (${[...byId.keys()].join(", ")})
+  `)
+
+  const rowIds = new Map<SliceTable, { uuid: string; ids: bigint[] }>()
+  for (const row of listed) {
+    const table = byId.get(getBigIntLike(row, "table_id").toString())
+    if (!table) continue
+
+    const ids = await runtime.query(`
+      SELECT row_id FROM ${meta(getString(row, "table_name"))}
+      WHERE begin_snapshot <= ${table.snapshotId}
+        AND (end_snapshot IS NULL OR end_snapshot > ${table.snapshotId})
+    `)
+    const held = rowIds.get(table) ?? { uuid: getString(row, "table_uuid"), ids: [] }
+    held.ids.push(...ids.map((id) => getBigIntLike(id, "row_id")))
+    rowIds.set(table, held)
+  }
+
+  const inlined: InlinedRows[] = []
+  for (const [table, { uuid, ids }] of rowIds) {
+    if (ids.length === 0) continue
+
+    const sorted = ids.sort((left, right) => (left < right ? -1 : left > right ? 1 : 0))
+    const digest = createHash("sha256").update(sorted.join(",")).digest("hex").slice(0, 16)
+    const copy = `${uuid}-inlined-${table.snapshotId}-${digest}${table.withoutTombstones ? "-live-keys" : ""}.parquet`
+    inlined.push({ table, rowIds: sorted, copy })
+  }
+  return inlined
+}
+
+/**
+ * The rows each table keeps in production's catalog, as one copy per table with their ids, read
+ * back through DuckLake by id: a PostgreSQL catalog stores them encoded, and DuckLake prunes every
+ * file by its row-id range, so this reads no data file. The copies take file ids above the
+ * point's, which the branch's own files then follow. Inlined deletes are not copied: the files
+ * they delete from are served as copies without those rows.
  */
 async function copyInlinedRows(
   options: DuckLakeStorageOptions,
   runtime: DuckDbQueryRuntime,
-  meta: (table: string) => string,
-  into: (table: string) => string,
-  tables: readonly SliceTable[]
-): Promise<void> {
-  const byId = new Map(tables.map((table) => [table.tableId.toString(), table]))
-  const inlined = await runtime.query(`
-    SELECT table_id, table_name, schema_version FROM ${meta("ducklake_inlined_data_tables")}
-    WHERE table_id IN (${[...byId.keys()].join(", ")})
-  `)
-
-  for (const row of inlined) {
-    const table = byId.get(getBigIntLike(row, "table_id").toString())
-    if (!table) continue
-
-    const name = getString(row, "table_name")
-    const columns = (await runtime.query(`DESCRIBE ${meta(name)}`))
-      .map((column) => getString(column, "column_name"))
-      .filter((column) => !["row_id", "begin_snapshot", "end_snapshot"].includes(column))
-    const liveRows = `
-      SELECT row_id, begin_snapshot FROM ${meta(name)}
-      WHERE begin_snapshot <= ${table.snapshotId}
-        AND (end_snapshot IS NULL OR end_snapshot > ${table.snapshotId})
-    `
-    const rowIds = (await runtime.query(liveRows)).map((live) => getBigIntLike(live, "row_id"))
-    const relation = `${qualifiedTableName(options, table.tableName)} AT (VERSION => ${table.snapshotId})`
-    const quoted = columns.map((column) => quoteIdentifier(column))
-    const kept = keptRows(table)
-
-    await runtime.run(`
-      CREATE TABLE ${into(name)} AS
-      SELECT
-        live.row_id::BIGINT AS row_id,
-        live.begin_snapshot::BIGINT AS begin_snapshot,
-        NULL::BIGINT AS end_snapshot,
-        ${quoted.map((column) => `decoded.${column}`).join(", ")}
-      FROM (${liveRows}) live
-      JOIN (
-        SELECT rowid AS sixb_row_id, ${quoted.join(", ")} FROM ${relation}
-        WHERE rowid IN (${rowIds.length === 0 ? "NULL" : rowIds.join(", ")})
-          ${kept === undefined ? "" : `AND ${kept}`}
-      ) decoded ON decoded.sixb_row_id = live.row_id
-    `)
-    await runtime.run(
-      `INSERT INTO ${into("ducklake_inlined_data_tables")} VALUES (${table.tableId}, ${quoteSqlString(name)}, ${getBigIntLike(row, "schema_version")})`
-    )
+  context: {
+    readonly meta: (table: string) => string
+    readonly into: (table: string) => string
+    readonly files: LakeFiles
+    readonly inlined: readonly InlinedRows[]
   }
+): Promise<void> {
+  const { meta, into, files, inlined } = context
+  if (inlined.length === 0) return
+
+  await assertUnencrypted(runtime, meta)
+  await files.prepareCopies()
+
+  const [base] = await runtime.query(
+    `SELECT next_file_id FROM ${into("ducklake_snapshot")} WHERE snapshot_id = ${BRANCH_SNAPSHOT_BASE}`
+  )
+  let nextFileId = getBigIntLike(base ?? {}, "next_file_id")
+
+  for (const { table, rowIds, copy: name } of inlined) {
+    const dataFileId = nextFileId
+    nextFileId += 1n
+
+    const kept = keptRows(table)
+    const copy = await writeCopy(options, runtime, files, {
+      table,
+      // No file: the rows are selected by id.
+      location: name,
+      rowIdStart: null,
+      recordCount: BigInt(rowIds.length),
+      rowIds,
+      dataFileId,
+      name,
+      ...(kept === undefined ? {} : { where: kept }),
+    })
+    await runtime.run(`
+      INSERT INTO ${into("ducklake_data_file")} BY NAME
+      SELECT
+        ${dataFileId}::BIGINT AS data_file_id,
+        ${table.tableId}::BIGINT AS table_id,
+        ${table.snapshotId}::BIGINT AS begin_snapshot,
+        ${quoteSqlString(`${PRODUCTION_FILES_ROOT}${COPIES_PREFIX}${name}`)} AS path,
+        false AS path_is_relative,
+        'parquet' AS file_format,
+        ${copy.rows}::BIGINT AS record_count,
+        ${copy.bytes}::BIGINT AS file_size_bytes
+    `)
+  }
+
+  await runtime.run(
+    `UPDATE ${into("ducklake_snapshot")} SET next_file_id = ${nextFileId} WHERE snapshot_id = ${BRANCH_SNAPSHOT_BASE}`
+  )
 }
 
 /**
