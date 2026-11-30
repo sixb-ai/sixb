@@ -25381,41 +25381,12 @@
                                   "additionalProperties": false
                                 }
                               },
-                              "skippedDatasets": {
-                                "type": "array",
-                                "items": {
-                                  "type": "object",
-                                  "properties": {
-                                    "datasetId": {
-                                      "type": "string"
-                                    },
-                                    "reason": {
-                                      "type": "string",
-                                      "enum": ["missing_clearance"]
-                                    },
-                                    "columns": {
-                                      "type": "array",
-                                      "items": {
-                                        "type": "string"
-                                      }
-                                    }
-                                  },
-                                  "required": ["datasetId", "reason", "columns"],
-                                  "additionalProperties": false
-                                }
-                              },
                               "lakeSliceId": {
                                 "type": "string",
                                 "nullable": true
                               }
                             },
-                            "required": [
-                              "takenAt",
-                              "objects",
-                              "skipped",
-                              "skippedDatasets",
-                              "lakeSliceId"
-                            ],
+                            "required": ["takenAt", "objects", "skipped", "lakeSliceId"],
                             "additionalProperties": false,
                             "nullable": true
                           },
@@ -25690,41 +25661,12 @@
                             "additionalProperties": false
                           }
                         },
-                        "skippedDatasets": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "datasetId": {
-                                "type": "string"
-                              },
-                              "reason": {
-                                "type": "string",
-                                "enum": ["missing_clearance"]
-                              },
-                              "columns": {
-                                "type": "array",
-                                "items": {
-                                  "type": "string"
-                                }
-                              }
-                            },
-                            "required": ["datasetId", "reason", "columns"],
-                            "additionalProperties": false
-                          }
-                        },
                         "lakeSliceId": {
                           "type": "string",
                           "nullable": true
                         }
                       },
-                      "required": [
-                        "takenAt",
-                        "objects",
-                        "skipped",
-                        "skippedDatasets",
-                        "lakeSliceId"
-                      ],
+                      "required": ["takenAt", "objects", "skipped", "lakeSliceId"],
                       "additionalProperties": false,
                       "nullable": true
                     },
@@ -25933,41 +25875,12 @@
                             "additionalProperties": false
                           }
                         },
-                        "skippedDatasets": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "datasetId": {
-                                "type": "string"
-                              },
-                              "reason": {
-                                "type": "string",
-                                "enum": ["missing_clearance"]
-                              },
-                              "columns": {
-                                "type": "array",
-                                "items": {
-                                  "type": "string"
-                                }
-                              }
-                            },
-                            "required": ["datasetId", "reason", "columns"],
-                            "additionalProperties": false
-                          }
-                        },
                         "lakeSliceId": {
                           "type": "string",
                           "nullable": true
                         }
                       },
-                      "required": [
-                        "takenAt",
-                        "objects",
-                        "skipped",
-                        "skippedDatasets",
-                        "lakeSliceId"
-                      ],
+                      "required": ["takenAt", "objects", "skipped", "lakeSliceId"],
                       "additionalProperties": false,
                       "nullable": true
                     },
@@ -26213,41 +26126,12 @@
                             "additionalProperties": false
                           }
                         },
-                        "skippedDatasets": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "datasetId": {
-                                "type": "string"
-                              },
-                              "reason": {
-                                "type": "string",
-                                "enum": ["missing_clearance"]
-                              },
-                              "columns": {
-                                "type": "array",
-                                "items": {
-                                  "type": "string"
-                                }
-                              }
-                            },
-                            "required": ["datasetId", "reason", "columns"],
-                            "additionalProperties": false
-                          }
-                        },
                         "lakeSliceId": {
                           "type": "string",
                           "nullable": true
                         }
                       },
-                      "required": [
-                        "takenAt",
-                        "objects",
-                        "skipped",
-                        "skippedDatasets",
-                        "lakeSliceId"
-                      ],
+                      "required": ["takenAt", "objects", "skipped", "lakeSliceId"],
                       "additionalProperties": false,
                       "nullable": true
                     },
@@ -26493,41 +26377,12 @@
                             "additionalProperties": false
                           }
                         },
-                        "skippedDatasets": {
-                          "type": "array",
-                          "items": {
-                            "type": "object",
-                            "properties": {
-                              "datasetId": {
-                                "type": "string"
-                              },
-                              "reason": {
-                                "type": "string",
-                                "enum": ["missing_clearance"]
-                              },
-                              "columns": {
-                                "type": "array",
-                                "items": {
-                                  "type": "string"
-                                }
-                              }
-                            },
-                            "required": ["datasetId", "reason", "columns"],
-                            "additionalProperties": false
-                          }
-                        },
                         "lakeSliceId": {
                           "type": "string",
                           "nullable": true
                         }
                       },
-                      "required": [
-                        "takenAt",
-                        "objects",
-                        "skipped",
-                        "skippedDatasets",
-                        "lakeSliceId"
-                      ],
+                      "required": ["takenAt", "objects", "skipped", "lakeSliceId"],
                       "additionalProperties": false,
                       "nullable": true
                     },

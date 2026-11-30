@@ -47,7 +47,6 @@ describe("a held branch", () => {
     expect(branch?.data).toMatchObject({
       objects: 1,
       skipped: [],
-      skippedDatasets: [],
       lakeSliceId: null,
     })
     expect(lab.imports).toHaveLength(1)

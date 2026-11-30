@@ -12,7 +12,7 @@ export const en = {
   empty: {
     title: "No branches yet",
     description:
-      "Start a git branch to run its code on a copy of what you see in production. Nothing it does reaches production.",
+      "Start a git branch to run its code on a copy of production's data. Nothing it does changes production's data.",
   },
   setup: {
     title: "Branches aren't set up yet",
@@ -105,30 +105,14 @@ export const en = {
       "Production stopped this branch: it held up production's database, or its code reached a database it may not use. What it wrote is kept: start it to keep going.",
   },
   notCopied: {
-    summary: (types: number, datasets: number) => {
-      const parts = [
-        ...(types > 0 ? [plural("en", types, { one: "1 type", other: `${types} types` })] : []),
-        ...(datasets > 0
-          ? [plural("en", datasets, { one: "1 dataset", other: `${datasets} datasets` })]
-          : []),
-      ]
-      const verb = types + datasets === 1 ? "wasn't" : "weren't"
-      return `${parts.join(" and ")} ${verb} copied`
-    },
-    unreadable: (name: string) => `${name} can't read it in production.`,
+    summary: (types: number) =>
+      plural("en", types, { one: "1 type wasn't copied", other: `${types} types weren't copied` }),
     changed: "Its definition changed on this branch, so production's rows no longer fit.",
-    hiddenColumns: (name: string, columns: string) =>
-      `${name} can't read every column (${columns}), so none of it was copied.`,
-    someone: "The person who started it",
   },
   refresh: {
     title: (name: string) => `Refresh ${name} from production?`,
     description:
-      "It takes a new copy of what you see in production now. Changes made on this branch are discarded.",
-    /** On someone else's branch: the copy is always what its creator sees. */
-    descriptionOf: (name: string) =>
-      `It takes a new copy of what ${name} sees in production now. Changes made on this branch are discarded.`,
-    someone: "the person who started it",
+      "It takes a new copy of production's data now. Changes made on this branch are discarded.",
     confirm: "Refresh",
   },
   remove: {
@@ -140,7 +124,7 @@ export const en = {
   create: {
     title: "New branch",
     description:
-      "Production runs the branch's code on a copy of what you see now. Push the branch first.",
+      "Production runs the branch's code on a copy of its data now. Push the branch first.",
     label: "Git branch",
     placeholder: "feature/route-planner",
     submit: "Start branch",
@@ -164,7 +148,7 @@ export const fr: Translation<BranchesMessages> = {
   empty: {
     title: "Aucune branche pour l’instant",
     description:
-      "Démarrez une branche git pour exécuter son code sur une copie de ce que vous voyez en production. Rien de ce qu’elle fait n’atteint la production.",
+      "Démarrez une branche git pour exécuter son code sur une copie des données de production. Rien de ce qu’elle fait ne modifie les données de production.",
   },
   setup: {
     title: "Les branches ne sont pas encore configurées",
@@ -260,35 +244,18 @@ export const fr: Translation<BranchesMessages> = {
       "La production a arrêté cette branche : elle bloquait la base de production, ou son code a atteint une base qu’il ne peut pas utiliser. Ce qu’elle a écrit est conservé : démarrez-la pour continuer.",
   },
   notCopied: {
-    summary: (types: number, datasets: number) => {
-      const parts = [
-        ...(types > 0 ? [plural("fr", types, { one: "1 type", other: `${types} types` })] : []),
-        ...(datasets > 0
-          ? [
-              plural("fr", datasets, {
-                one: "1 jeu de données",
-                other: `${datasets} jeux de données`,
-              }),
-            ]
-          : []),
-      ]
-      const verb = types + datasets === 1 ? "n’a pas été copié" : "n’ont pas été copiés"
-      return `${parts.join(" et ")} ${verb}`
-    },
-    unreadable: (name: string) => `${name} ne peut pas le lire en production.`,
+    summary: (types: number) =>
+      plural("fr", types, {
+        one: "1 type n’a pas été copié",
+        other: `${types} types n’ont pas été copiés`,
+      }),
     changed:
       "Sa définition a changé sur cette branche : les lignes de production n’y correspondent plus.",
-    hiddenColumns: (name: string, columns: string) =>
-      `${name} ne peut pas lire toutes ses colonnes (${columns}) : rien n’en a été copié.`,
-    someone: "La personne qui l’a démarrée",
   },
   refresh: {
     title: (name: string) => `Actualiser ${name} depuis la production ?`,
     description:
-      "Elle reprend une copie de ce que vous voyez en production maintenant. Les modifications faites sur cette branche sont perdues.",
-    descriptionOf: (name: string) =>
-      `Elle reprend une copie de ce que ${name} voit en production maintenant. Les modifications faites sur cette branche sont perdues.`,
-    someone: "la personne qui l’a démarrée",
+      "Elle reprend une copie des données de production maintenant. Les modifications faites sur cette branche sont perdues.",
     confirm: "Actualiser",
   },
   remove: {
@@ -300,7 +267,7 @@ export const fr: Translation<BranchesMessages> = {
   create: {
     title: "Nouvelle branche",
     description:
-      "La production exécute le code de la branche sur une copie de ce que vous voyez maintenant. Poussez d’abord la branche.",
+      "La production exécute le code de la branche sur une copie de ses données actuelles. Poussez d’abord la branche.",
     label: "Branche git",
     placeholder: "feature/route-planner",
     submit: "Démarrer la branche",

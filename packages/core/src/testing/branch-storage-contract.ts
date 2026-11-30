@@ -52,9 +52,8 @@ export function runBranchStorageContractSuite<TStorage extends BranchStorage>(
           data: {
             takenAt: new Date("2026-11-24T12:01:00.000Z"),
             objects: 50_000,
-            skipped: [{ objectTypeId: "Payroll", reason: "not readable" }],
-            skippedDatasets: [
-              { datasetId: "salaries", reason: "missing_clearance", columns: ["amount"] },
+            skipped: [
+              { objectTypeId: "Payroll", reason: "the branch no longer defines this type" },
             ],
             lakeSliceId: "lakeslice_1",
           },

@@ -8481,11 +8481,6 @@ export type DeleteBranchResponses = {
         objectTypeId: string
         reason: string
       }>
-      skippedDatasets: Array<{
-        datasetId: string
-        reason: "missing_clearance"
-        columns: Array<string>
-      }>
       lakeSliceId: string | null
     } | null
     refreshRequestedAt: string | null
@@ -8559,11 +8554,6 @@ export type ListBranchesResponses = {
         skipped: Array<{
           objectTypeId: string
           reason: string
-        }>
-        skippedDatasets: Array<{
-          datasetId: string
-          reason: "missing_clearance"
-          columns: Array<string>
         }>
         lakeSliceId: string | null
       } | null
@@ -8653,11 +8643,6 @@ export type OpenBranchResponses = {
         objectTypeId: string
         reason: string
       }>
-      skippedDatasets: Array<{
-        datasetId: string
-        reason: "missing_clearance"
-        columns: Array<string>
-      }>
       lakeSliceId: string | null
     } | null
     refreshRequestedAt: string | null
@@ -8733,11 +8718,6 @@ export type RefreshBranchResponses = {
         objectTypeId: string
         reason: string
       }>
-      skippedDatasets: Array<{
-        datasetId: string
-        reason: "missing_clearance"
-        columns: Array<string>
-      }>
       lakeSliceId: string | null
     } | null
     refreshRequestedAt: string | null
@@ -8812,11 +8792,6 @@ export type StopBranchResponses = {
       skipped: Array<{
         objectTypeId: string
         reason: string
-      }>
-      skippedDatasets: Array<{
-        datasetId: string
-        reason: "missing_clearance"
-        columns: Array<string>
       }>
       lakeSliceId: string | null
     } | null

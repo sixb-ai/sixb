@@ -37,15 +37,8 @@ export const BranchSchema = z.object({
     .object({
       takenAt: z.string(),
       objects: z.number(),
+      /** Types left out: they no longer fit the branch's definitions. */
       skipped: z.array(z.object({ objectTypeId: z.string(), reason: z.string() })),
-      /** Datasets left out: their creator may not read every column. */
-      skippedDatasets: z.array(
-        z.object({
-          datasetId: z.string(),
-          reason: z.enum(["missing_clearance"]),
-          columns: z.array(z.string()),
-        })
-      ),
       lakeSliceId: z.string().nullable(),
     })
     .nullable(),

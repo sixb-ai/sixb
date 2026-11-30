@@ -2,7 +2,7 @@ import type { SixbBranch } from "../branch-mode"
 import { putOnBranch } from "../branch-mode"
 import type { LakeStorage } from "../lake-storage/types"
 import { hostOptionsOf, SixbHost, type SixbHostView } from "../runtime/host"
-import type { BranchData, BranchError, BranchState } from "../storage/branches"
+import type { BranchError, BranchState } from "../storage/branches"
 import type { Storage } from "../storage/types"
 import { branchBlobStorage } from "./blobs"
 import { branchHandoverAuth } from "./handover"
@@ -149,10 +149,8 @@ export const BRANCH_STATUS_PATH = "/__sixb/branch"
 export interface BranchLoadedCopy {
   readonly takenAt: string
   readonly objects: number
-  /** Types left out: unreadable in production, or no longer fitting the branch's definitions. */
+  /** Types left out: those no longer fitting the branch's definitions. */
   readonly skipped: readonly { readonly objectTypeId: string; readonly reason: string }[]
-  /** Datasets its lake slice left out: their creator may not read every column. */
-  readonly skippedDatasets: BranchData["skippedDatasets"]
   readonly lakeSliceId: string | null
 }
 
@@ -217,21 +215,12 @@ export function parseLoadedCopy(value: unknown): BranchLoadedCopy | null {
   if (typeof copy.takenAt !== "string" || typeof copy.objects !== "number") return null
 
   const skipped = Array.isArray(copy.skipped) ? copy.skipped : []
-  const skippedDatasets = Array.isArray(copy.skippedDatasets) ? copy.skippedDatasets : []
   return {
     takenAt: copy.takenAt,
     objects: copy.objects,
     skipped: skipped.map((entry) => {
       const skip = (entry ?? {}) as Record<string, unknown>
       return { objectTypeId: String(skip.objectTypeId), reason: String(skip.reason) }
-    }),
-    skippedDatasets: skippedDatasets.map((entry) => {
-      const skip = (entry ?? {}) as Record<string, unknown>
-      return {
-        datasetId: String(skip.datasetId),
-        reason: "missing_clearance" as const,
-        columns: Array.isArray(skip.columns) ? skip.columns.map(String) : [],
-      }
     }),
     lakeSliceId: typeof copy.lakeSliceId === "string" ? copy.lakeSliceId : null,
   }

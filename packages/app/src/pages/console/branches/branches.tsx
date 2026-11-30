@@ -188,13 +188,12 @@ const statusTones: Record<BranchStatus, Tone> = {
 type Confirm = {
   readonly kind: "refresh" | "delete"
   readonly name: string
-  /** Whose view of production a refresh copies: the branch's creator, whoever asks. */
-  readonly createdBy: string
 }
 
 /**
- * Console › Branches: the git branches production runs next to itself, each on a copy of what its
- * creator sees. Open one in a new tab, signed in through production; refresh, stop or delete it.
+ * Console › Branches: the git branches production runs next to itself, each on a copy of
+ * production's data. Open one in a new tab, signed in through production; refresh, stop or
+ * delete it.
  */
 export function ConsoleBranchesPage() {
   const messages = useBranchesMessages()
@@ -224,7 +223,7 @@ export function ConsoleBranchesPage() {
   useEffect(() => {
     if (!wantsRefresh || !highlighted || !branches) return
     const target = branches.find((branch) => branch.name === highlighted)
-    if (target) setConfirm({ kind: "refresh", name: target.name, createdBy: target.createdBy })
+    if (target) setConfirm({ kind: "refresh", name: target.name })
     setSearchParams(
       (params) => {
         params.delete("refresh")
@@ -372,12 +371,8 @@ export function ConsoleBranchesPage() {
               onOpen={() => openInTab(branch.name)}
               onStart={() => openMutation.mutate({ body: { name: branch.name } })}
               onStop={() => stopMutation.mutate({ body: { name: branch.name } })}
-              onRefresh={() =>
-                setConfirm({ kind: "refresh", name: branch.name, createdBy: branch.createdBy })
-              }
-              onDelete={() =>
-                setConfirm({ kind: "delete", name: branch.name, createdBy: branch.createdBy })
-              }
+              onRefresh={() => setConfirm({ kind: "refresh", name: branch.name })}
+              onDelete={() => setConfirm({ kind: "delete", name: branch.name })}
             />
           ))
         )}
@@ -694,19 +689,6 @@ function useStartedBy(userId: string): string {
   return messages.startedBy(person?.displayName || person?.email || userId)
 }
 
-/**
- * Who started the branch, as a refresh names them: null for the reader, their name when the
- * directory says, else the person who started it.
- */
-function useCreatorName(userId: string | null): string | null {
-  const messages = useBranchesMessages()
-  const me = useCurrentUser()
-  const mine = userId === null || me?.id === userId
-  const person = useUser(userId ?? "", { enabled: !mine, retry: false }).data
-  if (mine) return null
-  return person?.displayName || person?.email || messages.refresh.someone
-}
-
 /** The steps a branch takes on its way up, the current one live, the rest done or waiting. */
 function Progress({ step, waiting }: { readonly step: BranchStep; readonly waiting: boolean }) {
   const messages = useBranchesMessages()
@@ -880,23 +862,13 @@ function Callout({
 }
 
 function hasSkips(branch: Branch): boolean {
-  return (branch.data?.skipped.length ?? 0) + (branch.data?.skippedDatasets.length ?? 0) > 0
+  return (branch.data?.skipped.length ?? 0) > 0
 }
 
-/** What the copy left out, folded: each type and dataset with a plain reason. */
+/** What the copy left out, folded: each type the branch's definitions no longer fit. */
 function NotCopied({ branch }: { readonly branch: Branch }) {
   const messages = useBranchesMessages().notCopied
-  const me = useCurrentUser()
-  const creator = useUser(branch.createdBy, {
-    enabled: me?.id !== branch.createdBy,
-    retry: false,
-  }).data
-  const who =
-    me?.id === branch.createdBy
-      ? (me.displayName ?? me.email)
-      : creator?.displayName || creator?.email || messages.someone
   const types = branch.data?.skipped ?? []
-  const datasets = branch.data?.skippedDatasets ?? []
 
   return (
     <Collapsible>
@@ -905,27 +877,16 @@ function NotCopied({ branch }: { readonly branch: Branch }) {
           aria-hidden
           className="size-3.5 transition-transform group-data-[state=open]:rotate-90"
         />
-        {messages.summary(types.length, datasets.length)}
+        {messages.summary(types.length)}
       </CollapsibleTrigger>
       <CollapsibleContent>
         <ul className="mt-2 flex flex-col divide-y divide-border rounded-lg border border-border">
           {types.map((skip) => (
             <SkipRow
-              key={`type:${skip.objectTypeId}`}
+              key={skip.objectTypeId}
               name={skip.objectTypeId}
-              reason={
-                skip.reason.startsWith("the person who took it")
-                  ? messages.unreadable(who)
-                  : messages.changed
-              }
-              detail={skip.reason.startsWith("the person who took it") ? undefined : skip.reason}
-            />
-          ))}
-          {datasets.map((skip) => (
-            <SkipRow
-              key={`dataset:${skip.datasetId}`}
-              name={skip.datasetId}
-              reason={messages.hiddenColumns(who, skip.columns.join(", "))}
+              reason={messages.changed}
+              detail={skip.reason}
             />
           ))}
         </ul>
@@ -968,16 +929,10 @@ function ConfirmDialog({
   useEffect(() => {
     if (confirm) setShown(confirm)
   }, [confirm])
-  const creator = useCreatorName(shown?.createdBy ?? null)
   const name = shown?.name ?? ""
   const text = shown?.kind === "delete" ? messages.remove : messages.refresh
-  // A refresh copies what the branch's creator sees, whoever asks for it.
   const description =
-    shown?.kind === "delete"
-      ? messages.remove.description
-      : creator === null
-        ? messages.refresh.description
-        : messages.refresh.descriptionOf(creator)
+    shown?.kind === "delete" ? messages.remove.description : messages.refresh.description
 
   return (
     <AlertDialog open={confirm !== null} onOpenChange={(open) => (open ? undefined : onClose())}>

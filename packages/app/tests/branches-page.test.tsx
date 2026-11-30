@@ -95,7 +95,6 @@ function branch(overrides: Partial<Branch> = {}): Branch {
       takenAt: ago(2 * 60 * 60_000),
       objects: 48_210,
       skipped: [],
-      skippedDatasets: [],
       lakeSliceId: null,
     },
     refreshRequestedAt: null,
@@ -548,7 +547,7 @@ describe("Console › Branches", () => {
     expect(view.getByText("SyntaxError: Unexpected token '}'")).toBeDefined()
   })
 
-  test("says, folded, which types and datasets weren't copied and why", () => {
+  test("says, folded, which types weren't copied and why", () => {
     const { view } = renderPage({
       branches: [
         branch({
@@ -556,14 +555,11 @@ describe("Console › Branches", () => {
           data: {
             ...branch().data!,
             skipped: [
-              { objectTypeId: "payslip", reason: "the person who took it cannot read this type" },
+              { objectTypeId: "payslip", reason: "the branch no longer defines this type" },
               {
                 objectTypeId: "route",
                 reason: "property 'stops' is required on the branch but not in production",
               },
-            ],
-            skippedDatasets: [
-              { datasetId: "driver_salaries", reason: "missing_clearance", columns: ["amount"] },
             ],
           },
         }),
@@ -577,13 +573,14 @@ describe("Console › Branches", () => {
         "Some connected services may not work here: production can't read your project's development settings. Ask a developer to give production access to them."
       )
     ).toBeDefined()
-    fireEvent.click(view.getByRole("button", { name: "2 types and 1 dataset weren't copied" }))
-    expect(view.getByText("Ada Laurent can't read it in production.")).toBeDefined()
+    fireEvent.click(view.getByRole("button", { name: "2 types weren't copied" }))
     expect(
-      view.getByText("Its definition changed on this branch, so production's rows no longer fit.")
-    ).toBeDefined()
+      view.getAllByText(
+        "Its definition changed on this branch, so production's rows no longer fit."
+      )
+    ).toHaveLength(2)
     expect(
-      view.getByText("Ada Laurent can't read every column (amount), so none of it was copied.")
+      view.getByText("property 'stops' is required on the branch but not in production")
     ).toBeDefined()
   })
 
@@ -605,7 +602,7 @@ describe("Console › Branches", () => {
     )
     expect(
       within(dialog).getByText(
-        "It takes a new copy of what you see in production now. Changes made on this branch are discarded."
+        "It takes a new copy of production's data now. Changes made on this branch are discarded."
       )
     ).toBeDefined()
 
@@ -615,32 +612,6 @@ describe("Console › Branches", () => {
     )
     const refresh = seen.find((request) => request.url.endsWith("/api/branches/refresh"))!
     expect(await refresh.json()).toEqual({ name: "feature/route-planner" })
-  })
-
-  // A refresh copies what the branch's creator sees, whoever asks: Ada refreshing Sam's branch
-  // gets Sam's view, not hers. Red check: show `refresh.description` whoever started the branch.
-  test("says a refresh copies what the branch's creator sees", async () => {
-    answerWith((request) =>
-      request.url.includes("usr_sam")
-        ? Response.json({
-            id: "usr_sam",
-            email: "sam@northline.test",
-            displayName: "Sam Ortiz",
-            status: "active",
-          })
-        : Response.json({ branches: [], unavailable: null, now: NOW })
-    )
-    const { view } = renderPage(
-      { branches: [branch({ createdBy: "usr_sam" })], unavailable: null, now: NOW },
-      "/console/branches?branch=feature%2Froute-planner&refresh=1"
-    )
-
-    const dialog = await view.findByRole("alertdialog")
-    expect(
-      await within(dialog).findByText(
-        "It takes a new copy of what Sam Ortiz sees in production now. Changes made on this branch are discarded."
-      )
-    ).toBeDefined()
   })
 
   // The tab opens on the click, or the browser blocks it, and only then is the person signed in.

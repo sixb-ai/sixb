@@ -175,10 +175,6 @@ function serializeBranch(branch: BranchView) {
       ...branch.data,
       takenAt: branch.data.takenAt.toISOString(),
       skipped: branch.data.skipped.map((skip) => ({ ...skip })),
-      skippedDatasets: branch.data.skippedDatasets.map((skip) => ({
-        ...skip,
-        columns: [...skip.columns],
-      })),
     },
     refreshRequestedAt: branch.refreshRequestedAt?.toISOString() ?? null,
     openedAt: branch.openedAt.toISOString(),

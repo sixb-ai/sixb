@@ -829,7 +829,6 @@ export class HeldBranch {
               takenAt: new Date(status.copy.takenAt),
               objects: status.copy.objects,
               skipped: status.copy.skipped,
-              skippedDatasets: status.copy.skippedDatasets,
               lakeSliceId: status.copy.lakeSliceId,
             },
           }
