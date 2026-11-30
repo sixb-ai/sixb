@@ -117,7 +117,10 @@ describe("Sixb sandbox CLI generated artifact", () => {
         expect(artifact).not.toMatch(/from\s+["']ai(?:\/|["'])/)
         expect(artifact).not.toContain("curl")
         expect(artifact).not.toContain("jq")
-        expect(Buffer.byteLength(artifact)).toBeLessThan(210_000)
+        // One bundle serves people and agents alike, sign-in and terminal tables included, at about
+        // 205 KB. The bound catches a dependency inlined by mistake, which costs tens of KB at
+        // once, rather than the steady growth of commands.
+        expect(Buffer.byteLength(artifact)).toBeLessThan(225_000)
       } finally {
         clearTimeout(killTimer)
       }
