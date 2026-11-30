@@ -113,6 +113,8 @@ export function workflowDefinitionChanged(input: {
         ...(nodeRun
           ? { nodeRunId: nodeRun.id, nodeId: nodeRun.nodeId, nodeIndex: nodeRun.nodeIndex }
           : {}),
+        // Framework-authored, from the shapes alone: the run's page says why, as for any reason.
+        reason: input.reason,
       },
     }
   )
