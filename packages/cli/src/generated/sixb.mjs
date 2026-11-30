@@ -196,24 +196,19 @@ var DEFAULT_OBJECT_ORDER_BY = "updatedAt";
 var DEFAULT_TELEMETRY_ORDER = "desc";
 
 // src/commands/metadata.ts
-var SANDBOX_MAIN_HELP = `Sixb CLI
+var HELP_INTRO = `Sixb CLI
 
 Usage:
   sixb <command> [options]
 
-API commands emit JSON. Help, version, and examples emit text. Downloads write to --output and
-emit a JSON receipt.
-
-Discovery:
+API commands print tables in a terminal and JSON anywhere else, or with --json or SIXB_OUTPUT=json.
+Help, version, and examples print text. Downloads write to --output and emit a JSON receipt.`;
+var DISCOVERY_COMMANDS = `Discovery:
   sixb status                         Check API connection, project, and runtime
   sixb project show                   Show project metadata
   sixb ontology list                  Compact visible type and relationship catalog
-  sixb ontology get <type>            Inspect one object type, properties, links, and actions
-
-When you do not know a type's properties or links, read its file under $SIXB_ONTOLOGY_DIR. Use
-\`sixb ontology get\` for a type that has no file there.
-
-Objects:
+  sixb ontology get <type>            Inspect one object type, properties, links, and actions`;
+var API_COMMANDS = `Objects:
   sixb objects inspect <type> <id>    Inspect an object and its related graph in one command
   sixb objects list [options]         Browse materialized objects
   sixb objects get <type> <id>...     Exact lookup through opaque object references
@@ -274,18 +269,46 @@ Observability and raw API:
   sixb logs list ...
   sixb activity summary|visits|users ...
   sixb connectors accounts <connector-id>
-  sixb api <METHOD> <path> ...        Direct request to any relative /api/ route
-
-A user parameter or property is {"type":"user","id":"<user-id>"}. Find the id with
-\`sixb users search <name>\`.
-
-In a Sixb project checked out here, other commands (\`sixb dev\`, \`sixb env pull\`, \`sixb check\`,
-\`sixb typegen\`) run the project's own sixb, at the version it pins.
-
-Run \`sixb <group> --help\` or \`sixb <group> <command> --help\` for exact arguments.
+  sixb api <METHOD> <path> ...        Direct request to any relative /api/ route`;
+var USER_REFERENCE_NOTE = `A user parameter or property is {"type":"user","id":"<user-id>"}. Find the id with
+\`sixb users search <name>\`.`;
+var HELP_FOOTER = `Run \`sixb <group> --help\` or \`sixb <group> <command> --help\` for exact arguments.
 For query IR, run \`sixb objects query --help\` and \`sixb objects query --example list\`.`;
-function renderInstanceHelp() {
-  return SANDBOX_MAIN_HELP;
+var ACCOUNT_COMMANDS = `Account:
+  sixb login <api-url>                Sign in to a Sixb instance and save it as a profile
+  sixb logout                         Sign out of a saved profile
+  sixb profile list|show|use ...      Saved profiles; --profile picks one for a command`;
+var PROJECT_COMMANDS_HELP = `Project, run on the project's own @sixb/project-cli:
+  sixb init [dir]                     Create a Sixb project in a directory
+  sixb dev                            Run the project locally, restarting as you edit
+  sixb check                          Validate project configuration and health
+  sixb typegen                        Generate ontology types for typed queries
+  sixb build                          Build the runtime and the app for production
+  sixb run <script>                   Run a script against the project, here or in production
+  sixb env init|pull|set|status       Keep the project's environment variables in one place
+  sixb deploy ...                     Deploy the project described in sixb.deploy.ts
+  sixb serve <role>                   Run a production role: api, app, orchestrator, rules,
+                                      worker, worker-group
+  sixb db migrate|prepare             Manage runtime storage
+  sixb lake check|cleanup             Inspect and maintain lake storage
+  sixb desktop build                  Ship the app as a desktop app
+
+Agent on this computer:
+  sixb                                Open the terminal app
+  sixb agent                          Ask the agent; it works in this folder
+  sixb connect                        Run messages from the web in folders on this computer`;
+function renderHelp() {
+  return [
+    HELP_INTRO,
+    ACCOUNT_COMMANDS,
+    DISCOVERY_COMMANDS,
+    API_COMMANDS,
+    USER_REFERENCE_NOTE,
+    PROJECT_COMMANDS_HELP,
+    HELP_FOOTER
+  ].join(`
+
+`);
 }
 var SEARCH_DETAILS = `Without --type, search matches primary-id prefixes and full-text fields across visible types.
 With --type, the server embeds the text with the profile's model and ranks results by score,
@@ -4898,7 +4921,7 @@ async function main(args) {
         return;
       }
     }
-    return writeText(renderInstanceHelp());
+    return writeText(renderHelp());
   }
   if (isHelp(command)) {
     if (rest.length > 0 && isInstanceCommand(rest[0] ?? "")) {
@@ -4912,7 +4935,7 @@ async function main(args) {
         return;
       }
     }
-    return writeText(renderInstanceHelp());
+    return writeText(renderHelp());
   }
   if (command === "--version" || command === "-v" || command === "version") {
     return writeText(`sixb CLI ${INSTANCE_CLI_VERSION}`);

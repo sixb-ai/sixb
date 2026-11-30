@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
 import { createInstanceApiClient, renderInstanceHelp } from "../src"
+import { renderHelp } from "../src/commands/metadata"
 
 let server: ReturnType<typeof Bun.serve> | undefined
 
@@ -14,6 +15,27 @@ describe("instance CLI connections", () => {
     expect(renderInstanceHelp()).toContain("sixb threads")
     expect(renderInstanceHelp()).toContain("sixb memory")
     expect(renderInstanceHelp()).not.toContain("sixb context")
+  })
+
+  // Guard proof: drop ACCOUNT_COMMANDS or PROJECT_COMMANDS_HELP from renderHelp in
+  // src/commands/metadata.ts; signing in or the project commands go missing.
+  test("people's help adds signing in and the project commands to the agent's", () => {
+    const people = renderHelp()
+    for (const line of [
+      "sixb login <api-url>",
+      "sixb profile list|show|use",
+      "sixb serve <role>",
+    ]) {
+      expect(people).toContain(line)
+    }
+    expect(people).toContain("sixb dev                            Run the project locally")
+    expect(people).not.toContain("$SIXB_ONTOLOGY_DIR")
+
+    // The agent cannot sign in or run a project's servers from its sandbox: its prompt says neither.
+    const agent = renderInstanceHelp()
+    expect(agent).not.toContain("sixb login")
+    expect(agent).not.toContain("sixb serve")
+    expect(agent).toContain("$SIXB_ONTOLOGY_DIR")
   })
 
   test("sends the configured bearer token when provided", async () => {

@@ -5,24 +5,24 @@ import {
   DEFAULT_TELEMETRY_ORDER,
 } from "../policies"
 
-const SANDBOX_MAIN_HELP = `Sixb CLI
+const HELP_INTRO = `Sixb CLI
 
 Usage:
   sixb <command> [options]
 
-API commands emit JSON. Help, version, and examples emit text. Downloads write to --output and
-emit a JSON receipt.
+API commands print tables in a terminal and JSON anywhere else, or with --json or SIXB_OUTPUT=json.
+Help, version, and examples print text. Downloads write to --output and emit a JSON receipt.`
 
-Discovery:
+const DISCOVERY_COMMANDS = `Discovery:
   sixb status                         Check API connection, project, and runtime
   sixb project show                   Show project metadata
   sixb ontology list                  Compact visible type and relationship catalog
-  sixb ontology get <type>            Inspect one object type, properties, links, and actions
+  sixb ontology get <type>            Inspect one object type, properties, links, and actions`
 
-When you do not know a type's properties or links, read its file under $SIXB_ONTOLOGY_DIR. Use
-\`sixb ontology get\` for a type that has no file there.
+const ONTOLOGY_DIR_NOTE = `When you do not know a type's properties or links, read its file under $SIXB_ONTOLOGY_DIR. Use
+\`sixb ontology get\` for a type that has no file there.`
 
-Objects:
+const API_COMMANDS = `Objects:
   sixb objects inspect <type> <id>    Inspect an object and its related graph in one command
   sixb objects list [options]         Browse materialized objects
   sixb objects get <type> <id>...     Exact lookup through opaque object references
@@ -83,20 +83,63 @@ Observability and raw API:
   sixb logs list ...
   sixb activity summary|visits|users ...
   sixb connectors accounts <connector-id>
-  sixb api <METHOD> <path> ...        Direct request to any relative /api/ route
+  sixb api <METHOD> <path> ...        Direct request to any relative /api/ route`
 
-A user parameter or property is {"type":"user","id":"<user-id>"}. Find the id with
-\`sixb users search <name>\`.
+const USER_REFERENCE_NOTE = `A user parameter or property is {"type":"user","id":"<user-id>"}. Find the id with
+\`sixb users search <name>\`.`
 
-In a Sixb project checked out here, other commands (\`sixb dev\`, \`sixb env pull\`, \`sixb check\`,
-\`sixb typegen\`) run the project's own sixb, at the version it pins.
-
-Run \`sixb <group> --help\` or \`sixb <group> <command> --help\` for exact arguments.
+const HELP_FOOTER = `Run \`sixb <group> --help\` or \`sixb <group> <command> --help\` for exact arguments.
 For query IR, run \`sixb objects query --help\` and \`sixb objects query --example list\`.`
 
-/** The sandbox CLI's help, which the agent's prompt includes. People's comes from @sixb/cli. */
+const ACCOUNT_COMMANDS = `Account:
+  sixb login <api-url>                Sign in to a Sixb instance and save it as a profile
+  sixb logout                         Sign out of a saved profile
+  sixb profile list|show|use ...      Saved profiles; --profile picks one for a command`
+
+const PROJECT_COMMANDS_HELP = `Project, run on the project's own @sixb/project-cli:
+  sixb init [dir]                     Create a Sixb project in a directory
+  sixb dev                            Run the project locally, restarting as you edit
+  sixb check                          Validate project configuration and health
+  sixb typegen                        Generate ontology types for typed queries
+  sixb build                          Build the runtime and the app for production
+  sixb run <script>                   Run a script against the project, here or in production
+  sixb env init|pull|set|status       Keep the project's environment variables in one place
+  sixb deploy ...                     Deploy the project described in sixb.deploy.ts
+  sixb serve <role>                   Run a production role: api, app, orchestrator, rules,
+                                      worker, worker-group
+  sixb db migrate|prepare             Manage runtime storage
+  sixb lake check|cleanup             Inspect and maintain lake storage
+  sixb desktop build                  Ship the app as a desktop app
+
+Agent on this computer:
+  sixb                                Open the terminal app
+  sixb agent                          Ask the agent; it works in this folder
+  sixb connect                        Run messages from the web in folders on this computer`
+
+/** What the agent reads in its prompt: the API commands, and how to work with them in a sandbox. */
 export function renderInstanceHelp(): string {
-  return SANDBOX_MAIN_HELP
+  return [
+    HELP_INTRO,
+    `${DISCOVERY_COMMANDS}\n\n${ONTOLOGY_DIR_NOTE}`,
+    API_COMMANDS,
+    USER_REFERENCE_NOTE,
+    `In a Sixb project checked out here, project commands (\`sixb dev\`, \`sixb env pull\`,
+\`sixb check\`, \`sixb typegen\`) run the project's own @sixb/project-cli, at the version it pins.`,
+    HELP_FOOTER,
+  ].join("\n\n")
+}
+
+/** What `sixb --help` prints: every command, signing in and running a project included. */
+export function renderHelp(): string {
+  return [
+    HELP_INTRO,
+    ACCOUNT_COMMANDS,
+    DISCOVERY_COMMANDS,
+    API_COMMANDS,
+    USER_REFERENCE_NOTE,
+    PROJECT_COMMANDS_HELP,
+    HELP_FOOTER,
+  ].join("\n\n")
 }
 
 const SEARCH_DETAILS = `Without --type, search matches primary-id prefixes and full-text fields across visible types.

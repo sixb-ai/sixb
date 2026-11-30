@@ -6,7 +6,7 @@
 import { isHelp, requestsHelp } from "./arguments"
 import { isInstanceCommand } from "./commands"
 import { login, logout, profile } from "./commands/auth"
-import { renderInstanceHelp } from "./commands/metadata"
+import { renderHelp } from "./commands/metadata"
 import { status } from "./commands/status"
 import { findProjectCli, PROJECT_COMMANDS, runProjectCli } from "./delegate"
 import { fail, INSTANCE_CLI_VERSION, reportError, writeText } from "./output"
@@ -27,7 +27,7 @@ async function main(args: readonly string[]): Promise<void> {
         return
       }
     }
-    return writeText(renderInstanceHelp())
+    return writeText(renderHelp())
   }
 
   if (isHelp(command)) {
@@ -42,7 +42,7 @@ async function main(args: readonly string[]): Promise<void> {
         return
       }
     }
-    return writeText(renderInstanceHelp())
+    return writeText(renderHelp())
   }
 
   if (command === "--version" || command === "-v" || command === "version") {
