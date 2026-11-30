@@ -445,14 +445,15 @@ describe("a branch's change read across a pinned slice", () => {
       pinned: [{ datasetId: orders.id, versionId: `${applied?.versionId}` }],
     })
     const { token } = await issueLakeSliceToken(host, alice, { sliceId: slice.id })
-    const branch = new DuckLakeStorage({
-      catalog: { type: "duckdb", path: slicePath },
-      dataPath: join(rootDir, "pinned", "data"),
-      productionFiles: {
-        url: new URL("api/lake/slice-files/", route.url).toString(),
+    const branch = production.openBranch({
+      database: { url: `${process.env.DATABASE_URL}`, schema: `${branchSchema}_pinned` },
+      slice: () => slicePath,
+      production: {
+        sliceFilesUrl: new URL("api/lake/slice-files/", route.url).toString(),
+        branchFilesUrl: new URL("api/lake/branch-files/", route.url).toString(),
         token: () => token,
-        cacheDirectory: join(rootDir, "pinned", "cache"),
       },
+      cacheDirectory: join(rootDir, "pinned", "cache"),
     })
     try {
       const merge = await branch.beginMerge({ dataset: orders })
