@@ -183,6 +183,25 @@ describe("sixb connect", () => {
 
   // Guard proof: leave the session open on SIGTERM, dropping stopOnHangUp from runConnect; a stopped
   // computer reads as online for a minute, and messages sent then wait with nobody told.
+  // Reproduce: resolve the instance with resolveProfile in `forget` again; with nothing named it falls
+  // back to a default address, forgets nothing, and says it did.
+  test("with --forget and no instance named, refuses rather than forget nothing", async () => {
+    const { notes, env, root, allowedFile } = await project()
+    const allowed = { [`acme at ${env.SIXB_API_URL}`]: [notes] }
+    await Bun.write(allowedFile, JSON.stringify(allowed))
+
+    const result = await runCliToCompletion({
+      cmd: [process.execPath, CLI, "connect", "--forget", notes],
+      cwd: root,
+      env: { ...env, SIXB_API_URL: undefined, SIXB_API_BASE_URL: undefined },
+      timeoutMs: FAST_CLI_TIMEOUT_MS,
+    })
+
+    expect(result.exitCode).toBe(1)
+    expect(result.stdout + result.stderr).toContain("Name the instance with --api-url or --profile")
+    expect(JSON.parse(await readFile(allowedFile, "utf-8"))).toEqual(allowed)
+  })
+
   // Reproduce: drop the `forget` branch from runConnect; it connects and runs until stopped instead.
   test("with --forget, takes a folder back for this instance alone, without connecting", async () => {
     const { notes, env, root, sessions, allowedFile } = await project()

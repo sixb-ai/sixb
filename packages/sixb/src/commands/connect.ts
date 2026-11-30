@@ -2,7 +2,8 @@ import { realpath, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { resolve } from "node:path"
 import { createInterface } from "node:readline/promises"
-import { CliError, ProfileUnansweredError, resolveProfile } from "@sixb/cli"
+import { CliError, readConfig } from "@sixb/cli"
+import { normalizeApiUrl } from "../lib/api-client"
 import { type Connection, connect } from "../lib/connection"
 import { forgetFolderAt, readAllowedFolders, setFoldersAllowed } from "../runner/allowed-folders"
 import { thisComputer } from "../runner/computer"
@@ -87,13 +88,19 @@ async function forget(
   named: string,
   options: { readonly json: boolean; readonly apiUrl?: string; readonly profile?: string }
 ): Promise<void> {
-  const apiUrl = await resolveProfile(options).then(
-    (resolved) => resolved.apiUrl,
-    (error: unknown) => (error instanceof ProfileUnansweredError ? error.apiUrl : undefined)
-  )
-  if (!apiUrl) {
+  // Named, or the profile's: read from the config file, so a session that has ended still forgets.
+  // Never a default address, which would forget nothing and say it had.
+  const config = await readConfig()
+  const profileName = options.profile ?? process.env.SIXB_PROFILE ?? config.currentProfile
+  const instance =
+    options.apiUrl ??
+    process.env.SIXB_API_URL ??
+    process.env.SIXB_API_BASE_URL ??
+    (profileName ? config.profiles[profileName]?.apiUrl : undefined)
+  if (!instance) {
     throw refusal("[SixbCLI] Name the instance with --api-url or --profile, or sign in first.")
   }
+  const apiUrl = normalizeApiUrl(instance)
   // A folder already deleted is taken back by the path it had.
   const folder = await realFolder(named).catch(() => resolve(named))
   await forgetFolderAt(apiUrl, folder)
