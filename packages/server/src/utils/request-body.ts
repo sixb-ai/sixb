@@ -41,6 +41,8 @@ const LARGER_BODY_ROUTES: readonly { readonly method: string; readonly path: str
   { method: "*", path: "/api/webhooks/:connectorId/:webhookId" },
   // A runner's calls to its run's session.
   { method: "*", path: "/api/agent-runs/:runId/session/*" },
+  // A file a branch writes to its lake, such as a pipeline's output.
+  { method: "PUT", path: "/api/lake/branch-files/*" },
 ]
 
 /**

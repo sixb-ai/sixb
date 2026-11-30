@@ -26,6 +26,7 @@ import { registerEventRoutes } from "./routes/events"
 import { registerFileDownloadRoutes } from "./routes/file-downloads"
 import { registerFileRoutes } from "./routes/files"
 import { registerLakeRoutes } from "./routes/lake"
+import { registerLakeBranchFileRoutes } from "./routes/lake-branch-files"
 import { registerLakeSliceFileRoutes } from "./routes/lake-slice-files"
 import { registerLinkRoutes } from "./routes/links"
 import { registerLogRoutes } from "./routes/logs"
@@ -68,6 +69,7 @@ export function registerHttpRoutes(app: Elysia, host: SixbHostView, options: Htt
   registerDatasetRoutes(app, host)
   registerLakeRoutes(app, host)
   registerLakeSliceFileRoutes(app, host)
+  registerLakeBranchFileRoutes(app, host)
   registerSyncRoutes(app, host)
   registerPipelineRoutes(app, host)
   registerWorkflowRoutes(app, host)

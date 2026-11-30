@@ -126,6 +126,7 @@ describe("declaredBodyTooLarge", () => {
       ["POST", "/api/models/audio/transcriptions"],
       ["PUT", "/api/webhooks/github/events"],
       ["POST", "/api/agent-runs/run_1/session/model/stream"],
+      ["PUT", "/api/lake/branch-files/main/orders/data.parquet"],
     ] as const) {
       expect(declaredBodyTooLarge(declaring(method, path, past)), `${method} ${path}`).toBe(
         undefined
@@ -138,6 +139,7 @@ describe("declaredBodyTooLarge", () => {
       ["POST", "/api/files/uploads"],
       ["PUT", "/api/files/uploads/upl_1/content/more"],
       ["POST", "/api/agent-runs/run_1/session"],
+      ["POST", "/api/lake/branch-files/main/orders/data.parquet"],
     ] as const) {
       expect(
         declaredBodyTooLarge(declaring(method, path, past)),

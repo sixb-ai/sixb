@@ -1,7 +1,10 @@
 import { ARTIFACT_FRAME_ROUTE_PREFIX } from "@sixb/core/internal/artifacts/frames"
 import { isCsrfExemptMethod } from "@sixb/core/internal/auth"
 import { FILE_DOWNLOAD_ROUTE_PREFIX } from "@sixb/core/internal/blob-storage"
-import { LAKE_SLICE_FILES_ROUTE_PREFIX } from "@sixb/core/internal/lake-slices"
+import {
+  LAKE_BRANCH_FILES_ROUTE_PREFIX,
+  LAKE_SLICE_FILES_ROUTE_PREFIX,
+} from "@sixb/core/internal/lake-slices"
 import { isSharedAccessPublicPath } from "./shared-access"
 
 const CONNECTOR_OAUTH_CALLBACK_PATH = "/auth/connectors/callback"
@@ -72,6 +75,16 @@ export function isPublicRoute(pathname: string, method: string): boolean {
   if (
     pathname.startsWith(LAKE_SLICE_FILES_ROUTE_PREFIX) &&
     (normalizedMethod === "GET" || normalizedMethod === "HEAD")
+  ) {
+    return true
+  }
+
+  // The same slice token reads, writes and deletes the files the branch writes, under its slice's
+  // own prefix, which the route checks itself. It is a bearer no browser sends on its own, so a
+  // write here cannot be forged across sites.
+  if (
+    pathname.startsWith(LAKE_BRANCH_FILES_ROUTE_PREFIX) &&
+    ["GET", "HEAD", "PUT", "DELETE"].includes(normalizedMethod)
   ) {
     return true
   }

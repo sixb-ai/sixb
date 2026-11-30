@@ -85,6 +85,13 @@ async function createApp() {
     branch: "invoice-reminders",
   })
   const { token, expiresAt } = await issueLakeSliceToken(host, { sliceId: slice.id })
+  const other = await writeLakeSlice(host, {
+    userId: "usr_staff",
+    point: "point-1",
+    path: "/tmp/unused",
+    branch: "churn",
+  })
+  const otherToken = (await issueLakeSliceToken(host, { sliceId: other.id })).token
 
   const app = createSixbApi(
     new SixbServer({ host, quiet: true, browser: createTestBrowserPolicy() })
@@ -93,6 +100,11 @@ async function createApp() {
   return {
     fetch: (path: string, init: RequestInit = {}) =>
       app.fetch(new Request(url(encoded(path)), init)),
+    branchFetch: (path: string, init: RequestInit = {}) =>
+      app.fetch(new Request(`http://localhost/api/lake/branch-files/${path}`, init)),
+    branches: lakeStorage.branches,
+    sliceId: slice.id,
+    otherToken,
     token,
     expiresAt,
     inside: filePath(slice.versions[0] as DatasetVersionRef),
@@ -147,6 +159,84 @@ describe("lake slice file route", () => {
     expect(await expired.json()).toEqual({
       error: "[SixbServer] This lake slice token is unknown or expired. Ask for a new one.",
     })
+  })
+
+  test("keeps a branch's own files under its slice: written, read by range, listed, deleted", async () => {
+    setSystemTime(new Date("2026-11-30T10:00:00.000Z"))
+    const { branchFetch, branches, sliceId, token } = await createApp()
+    const authorization = `Bearer ${token}`
+    const bytes = new TextEncoder().encode("0123456789")
+    const path = "main/orders/ducklake-01.parquet"
+
+    const written = await branchFetch(path, {
+      method: "PUT",
+      headers: { authorization, "content-length": "10" },
+      body: bytes,
+    })
+    expect(written.status).toBe(204)
+    expect(branches.files.get(sliceId)?.get(path)).toEqual(bytes)
+
+    const part = await branchFetch(path, { headers: { authorization, range: "bytes=2-5" } })
+    const head = await branchFetch(path, { method: "HEAD", headers: { authorization } })
+    expect(part.status).toBe(206)
+    expect(new Uint8Array(await part.arrayBuffer())).toEqual(bytes.subarray(2, 6))
+    expect(head.headers.get("content-length")).toBe("10")
+    expect(head.headers.get("last-modified")).toBe("Mon, 30 Nov 2026 10:00:00 GMT")
+
+    const listed = await branchFetch("?prefix=main%2F&limit=10", { headers: { authorization } })
+    expect(await listed.json()).toEqual({
+      files: [{ path, sizeBytes: 10, lastModified: "2026-11-30T10:00:00.000Z" }],
+      next: null,
+    })
+
+    expect((await branchFetch(path, { method: "DELETE", headers: { authorization } })).status).toBe(
+      204
+    )
+    expect((await branchFetch(path, { headers: { authorization } })).status).toBe(404)
+  })
+
+  // Red checks: in openLakeBranchFiles, scope the files by anything but the token's slice; in
+  // the route, write a body whatever length it declared.
+  test("refuses another slice's token, a path outside the slice, and a body cut short", async () => {
+    const { branchFetch, branches, sliceId, token, otherToken } = await createApp()
+    const path = "main/orders/ducklake-01.parquet"
+    await branchFetch(path, {
+      method: "PUT",
+      headers: { authorization: `Bearer ${token}`, "content-length": "7" },
+      body: "parquet",
+    })
+
+    const other = { authorization: `Bearer ${otherToken}` }
+    expect((await branchFetch(path, { headers: other })).status).toBe(404)
+    expect((await branchFetch(path, { method: "DELETE", headers: other })).status).toBe(204)
+    expect(await (await branchFetch("?prefix=", { headers: other })).json()).toEqual({
+      files: [],
+      next: null,
+    })
+    expect(branches.files.get(sliceId)?.has(path)).toBe(true)
+
+    const authorization = `Bearer ${token}`
+    for (const outside of ["main/..%2F..%2Fx", "%2E%2E%2Fother%2Fx", "main//x"]) {
+      const refused = await branchFetch(outside, { headers: { authorization } })
+      expect(refused.status).toBe(400)
+      expect((await refused.json()).error).toContain("is not a path under the branch's own files")
+    }
+    expect((await branchFetch(path)).status).toBe(401)
+
+    const unsized = await branchFetch("main/b.parquet", {
+      method: "PUT",
+      headers: { authorization },
+      body: new Response("parquet").body,
+    })
+    expect(unsized.status).toBe(411)
+
+    const short = await branchFetch("main/c.parquet", {
+      method: "PUT",
+      headers: { authorization, "content-length": "100" },
+      body: new Response("parquet").body,
+    })
+    expect(short.ok).toBe(false)
+    expect(branches.files.get(sliceId)?.has("main/c.parquet")).toBe(false)
   })
 
   test("answers a production that cannot serve branches with what it lacks", async () => {
