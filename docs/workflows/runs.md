@@ -205,6 +205,7 @@ A retry is refused, with a reason, when:
 
 | Reason | |
 | --- | --- |
+| `not_failed` | The run is not failed: it is queued, running, waiting, succeeded or cancelled. |
 | `workflow_removed` | A deploy removed the workflow. |
 | `workflow_changed` | A node the run ran has moved or changed since. |
 | `agent_step` | It failed at an AI task: request a new run instead. |
