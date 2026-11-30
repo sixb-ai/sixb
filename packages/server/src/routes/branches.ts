@@ -2,7 +2,6 @@ import type { SixbHostView } from "@sixb/core"
 import { authorizeBranchCredential, branchCredentialSlice } from "@sixb/core/internal/branches"
 import { dropLakeSlice, issueLakeSliceToken } from "@sixb/core/internal/lake-slices"
 import type { Elysia } from "elysia"
-import { requireRequestSixb } from "../auth/scope"
 
 interface BranchRouteContext {
   readonly request: Request
@@ -24,7 +23,10 @@ export function registerBranchRoutes(app: Elysia, host: SixbHostView) {
     })
 }
 
-/** The slice of the branch credential a request carries, or null: these routes take no other. */
+/**
+ * The slice of the branch credential a request carries, or null: these routes take no other. Its
+ * person is active and still holds `can.manage(project.source)`, or it reads nothing.
+ */
 async function credentialSlice(host: SixbHostView, request: Request) {
   return (await authorizeBranchCredential(host, bearerOf(request)))?.slice ?? null
 }
@@ -43,13 +45,11 @@ async function lakeTokenResponse(host: SixbHostView, context: BranchRouteContext
   }
 
   try {
-    const { token, expiresAt } = await issueLakeSliceToken(host, requireRequestSixb(context), {
-      sliceId,
-    })
+    const { token, expiresAt } = await issueLakeSliceToken(host, { sliceId })
     return { token, expiresAt: expiresAt.toISOString() }
   } catch (error) {
-    // The person no longer reads a version of the slice in full: they take a new copy.
-    context.set.status = 403
+    // This production's providers cannot serve a branch's lake.
+    context.set.status = 503
     return { error: error instanceof Error ? error.message : String(error) }
   }
 }

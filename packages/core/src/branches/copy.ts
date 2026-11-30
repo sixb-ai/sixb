@@ -5,7 +5,6 @@ import { isAllowed } from "../authorization/decision"
 import { AuthorizationError } from "../authorization/errors"
 import type { AuthorizationContext } from "../authorization/types"
 import { dropLakeSlice } from "../datasets/lake-slices"
-import { createPrincipalRequestScope } from "../execution/scopes"
 import type { AuthorizationRef } from "../execution/types"
 import type { SixbHostView } from "../runtime/host"
 import { exportSnapshot, hostSnapshotSource, type SnapshotLakeSlice } from "../snapshots/export"
@@ -13,11 +12,13 @@ import { newBranchCredential } from "./credential"
 import { encodeBranchCopyPart } from "./wire"
 
 export interface CopyForBranchInput {
-  /** The person the copy is taken as: everything they read, nothing more. */
+  /**
+   * The person who takes the copy: they must hold `can.manage(project.source)`, and the copy is
+   * recorded as theirs. It holds all of production's data, whatever they read.
+   */
   readonly person: AuthorizationContext
   /** The git branch the copy is for. */
   readonly branch: string
-  readonly requestId: string
   /** Where production writes the lake slice's catalog for the time of the copy. */
   readonly directory: string
   /** The credential the person signed in with, as their request's scope records it. */
@@ -28,11 +29,12 @@ export interface CopyForBranchInput {
 const CATALOG_PART_BYTES = 4 * 1024 * 1024
 
 /**
- * What production sends a branch, as one person reads it, at one moment:
- * the snapshot of objects, then, when production's lake can be branched, the slice of its datasets
- * cut inside the same read and the first token that reads it (see `wire.ts`).
+ * What production sends a branch at one moment: all of its objects, links and members, then,
+ * when production's lake can be branched, the slice of all its datasets cut inside the same read
+ * and the first token that reads it (see `wire.ts`).
  *
- * Copying takes `can.manage(project.source)`: branch code can widen what its creator's copy shows.
+ * Copying takes `can.manage(project.source)`, which trusts its holder with all of production's
+ * data: the copy is not narrowed to what they read, so the grant is the boundary.
  */
 export async function* copyForBranch(
   host: SixbHostView,
@@ -40,7 +42,7 @@ export async function* copyForBranch(
 ): AsyncGenerator<Uint8Array> {
   const principal = input.person.principal
   if (principal.type !== "user") {
-    throw new Error("[Sixb] A branch copies what one person reads: sign in as a person.")
+    throw new Error("[Sixb] A person copies production to a branch: sign in as one.")
   }
   if (!isAllowed(input.person, { kind: "source.manage" })) {
     throw new AuthorizationError(
@@ -49,13 +51,6 @@ export async function* copyForBranch(
     )
   }
 
-  const scope = createPrincipalRequestScope({
-    projectId: host.id,
-    requestId: input.requestId,
-    correlationId: input.requestId,
-    context: input.person,
-    ...(input.credential ? { credential: input.credential } : {}),
-  })
   const branchesLake = host.lakeStorage.forks !== undefined && host.storage.lakeSlices !== undefined
   const catalogPath = join(input.directory, `branch-copy-${randomUUID()}.ducklake`)
   const branchCredential = newBranchCredential()
@@ -65,19 +60,20 @@ export async function* copyForBranch(
   // Recorded as it starts, so a copy cut short shows too: in production's log, with the person,
   // the branch and how they signed in. Not in their activity, which counts app visits.
   console.info(
-    `[Sixb] ${principal.id} is copying what they can read to branch ${JSON.stringify(input.branch)}, signed in with ${input.credential?.type === "accessToken" ? "an access token" : "a session"}.`
+    `[Sixb] ${principal.id} is copying production's data to branch ${JSON.stringify(input.branch)}, signed in with ${input.credential?.type === "accessToken" ? "an access token" : "a session"}.`
   )
 
   try {
     for await (const chunk of exportSnapshot(hostSnapshotSource(host), {
-      scope,
+      takenBy: principal,
       ...(branchesLake
         ? {
             lake: {
               path: catalogPath,
               branch: input.branch,
               credentialHash: branchCredential.hash,
-              // An access token may narrow the person's groups: the credential keeps to them.
+              // An access token may narrow the person's groups: the grant the credential re-checks
+              // keeps to them.
               credentialGroupIds: input.person.groupIds,
               // Revoking the token or signing the session out ends the branch's credential too.
               ...(input.credential ? { credentialMintedBy: input.credential } : {}),

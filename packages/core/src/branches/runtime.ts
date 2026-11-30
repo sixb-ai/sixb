@@ -7,9 +7,9 @@ import { branchBlobStorage } from "./blobs"
 
 /** What a branch's runtime knows of production, from the copy production sent it. */
 export interface BranchRuntime {
-  /** The person the copy was taken as: every local request runs as them. */
+  /** The person who took the copy: every local request runs as them. */
   readonly person: { readonly userId: string }
-  /** Production's API, read as that person: its object files, and its lake's slice token. */
+  /** Production's API, read with the branch's credential: its object files and slice token. */
   readonly production: {
     readonly url: string
     authorization(): Promise<string>
@@ -50,7 +50,7 @@ export function hostOnBranch(
       storage: input.storage,
       ...(input.lakeStorage ? { lakeStorage: input.lakeStorage } : {}),
       // The copied objects' files stay in production: whatever reads them on the branch reads
-      // them from there, as the person.
+      // them from there, with the branch's credential.
       blobStorage: branchBlobStorage({
         local: base.blobStorage,
         runtime: input.runtime,

@@ -260,7 +260,7 @@ async function objectFileContentResponse(
   const sixb = requireRequestSixb(context)
 
   // On a branch, the host's blob storage reads the copied objects' files through
-  // production, as the person who copied it.
+  // production, with the branch's credential.
   return createContextualFileContentResponse({
     blobStorage: host.blobStorage,
     query: context.query,

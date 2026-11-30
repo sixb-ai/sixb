@@ -464,8 +464,8 @@ export function createSixbApi(server: SixbServer) {
         }
       }
 
-      // A branch's credential reads production as its person, for the branch alone: the files of
-      // its objects and its lake slice. Any other route refuses it.
+      // A branch's credential reads what the branch's copy holds, all of production's data, for the
+      // branch alone: the files of its objects and its lake slice. Any other route refuses it.
       const branchCredential = bearerOf(request)
       if (branchCredential?.startsWith(BRANCH_CREDENTIAL_PREFIX)) {
         const denied = (response: Response) => ({
@@ -499,7 +499,7 @@ export function createSixbApi(server: SixbServer) {
           sharedSession: null,
           sixb: bindRequestExecution(host, {
             request,
-            authorization: { type: "principal", context: authorized.person },
+            authorization: { type: "principal", context: authorized.reader },
           }),
         }
       }

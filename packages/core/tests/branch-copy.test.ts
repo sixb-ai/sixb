@@ -9,9 +9,12 @@ import {
   col,
   defineDataset,
   defineGroup,
+  defineMarking,
+  defineObjectType,
   defineRole,
   InMemoryLakeStorage,
   project,
+  prop,
   resolveAuthorizationContext,
   SixbHost,
 } from "../src"
@@ -19,19 +22,39 @@ import { copyForBranch } from "../src/branches/copy"
 import { readBranchCopy } from "../src/branches/wire"
 import { liveLakeSlices } from "../src/datasets/lake-slices"
 import type { LakeForks } from "../src/lake-storage"
+import { decodeSnapshot, fromColumns, type SnapshotRecord } from "../src/snapshots/format"
 import { createTestSixb } from "../src/testing"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
+const salary = defineMarking("salary")
 const orders = defineDataset("copy.orders", {
   schema: [col("id", "string"), col("total", "float64")],
   primaryKey: "id",
 })
+const payroll = defineDataset("copy.payroll", {
+  schema: [col("id", "string"), col("amount", "float64", { markings: [salary] })],
+  primaryKey: "id",
+})
+const Employee = defineObjectType({
+  id: "employee",
+  name: "Employee",
+  properties: [
+    prop("id", "string", { required: true, primary: true }),
+    prop("team", "string", { query: { searchable: true, filterable: true } }),
+    prop("salary", "double", { markings: [salary] }),
+  ],
+})
 const developers = defineGroup("developers")
 const viewers = defineGroup("viewers")
+// Developers manage the source, see only their own team's employees, never a salary, and no
+// dataset: what they copy is all of production's data all the same.
 const roles = [
   defineRole("developers", {
     grantedTo: [developers],
-    grants: [can.manage(project.source), can.view(orders)],
+    grants: [
+      can.manage(project.source),
+      can.view(Employee).where((employee) => employee.p.team.eq("platform")),
+    ],
   }),
   defineRole("viewers", { grantedTo: [viewers], grants: [can.view(orders)] }),
 ]
@@ -76,16 +99,26 @@ afterEach(async () => {
 async function production() {
   const host = new SixbHost({
     id: "branch-copy",
-    ontology: [],
-    datasets: [orders],
+    ontology: [Employee],
+    datasets: [orders, payroll],
+    markings: [salary],
     groups: [developers, viewers],
     roles,
     ...createTestRuntimeDeps(),
     lakeStorage: new ForkableLake(),
   })
-  await createTestSixb(host).datasets.ingest(orders, {
-    changes: [change.upsert({ id: "o-1", total: 1 })],
-  })
+  const trusted = createTestSixb(host)
+  await trusted.datasets.ingest(orders, { changes: [change.upsert({ id: "o-1", total: 1 })] })
+  await trusted.datasets.ingest(payroll, { changes: [change.upsert({ id: "e-1", amount: 9 })] })
+  for (const [id, team] of [
+    ["e-1", "platform"],
+    ["e-2", "finance"],
+  ]) {
+    await trusted.objects(Employee).upsert({ properties: { id, team, salary: 100 } })
+  }
+  for (const id of ["usr_alice", "usr_bob"]) {
+    await host.storage.auth?.users.create({ projectId: host.id, id, email: `${id}@x.test` })
+  }
   const person = (groupId: string, sessionId?: string) =>
     resolveAuthorizationContext({
       principal: { type: "user", id: "usr_alice" },
@@ -100,7 +133,6 @@ async function production() {
     copyForBranch(host, {
       person: person(groupId, credential?.type === "session" ? credential.id : undefined),
       branch: "feature/x",
-      requestId: "req_copy",
       directory,
       ...(credential ? { credential } : {}),
     })
@@ -109,7 +141,56 @@ async function production() {
   return { host, copy, live }
 }
 
+/** The snapshot's records and the lake part of a copy, read whole. */
+async function received(parts: AsyncIterable<Uint8Array>) {
+  const chunks: Uint8Array[] = []
+  for await (const part of parts) chunks.push(part)
+
+  const copy = readBranchCopy(
+    (async function* () {
+      yield* chunks
+    })()
+  )
+  const records: SnapshotRecord[] = []
+  for await (const record of decodeSnapshot(copy.snapshot)) records.push(record)
+  return { records, rest: await copy.rest() }
+}
+
 describe("a copy for a branch", () => {
+  // Red checks: in export.ts `takeSnapshot`, read through a principal scope for `takenBy` with
+  // Alice's groups: e-2 and every salary stay out; in `writeLakeSlice`, keep only the datasets a
+  // person may view: the slice holds neither dataset.
+  test("holds all of production's data, whatever its person reads", async () => {
+    const { copy, live } = await production()
+    const { records, rest } = await received(copy())
+
+    const manifest = records[0]
+    expect(manifest?.kind === "manifest" && manifest.takenBy).toEqual({
+      type: "user",
+      id: "usr_alice",
+    })
+    const employees = records.flatMap((record) =>
+      record.kind === "objects" && record.objectTypeId === Employee.id ? [record] : []
+    )
+    expect(employees.flatMap((page) => page.ids).sort()).toEqual(["e-1", "e-2"])
+    expect(employees.flatMap(fromColumns).map((properties) => properties.salary)).toEqual([
+      100, 100,
+    ])
+
+    const members = records.find((record) => record.kind === "members")
+    expect(members?.kind === "members" && members.users.map((user) => user[0]).sort()).toEqual([
+      "usr_alice",
+      "usr_bob",
+    ])
+
+    const [slice] = await live()
+    expect(slice?.versions.map((version) => version.datasetId).sort()).toEqual([
+      orders.id,
+      payroll.id,
+    ])
+    expect(rest?.lake.sliceId).toBe(slice?.id)
+  })
+
   // Red check: in `copyForBranch`, keep the slice of a copy that did not complete.
   test("leaves no slice when the branch goes away before its end", async () => {
     const { copy, live } = await production()
@@ -129,25 +210,14 @@ describe("a copy for a branch", () => {
   // `credentialMintedBy`: revoking the token the copy was taken with no longer ends the credential.
   test("hands the branch a credential its slice records, and only by its hash", async () => {
     const { copy, live } = await production()
-    const chunks: Uint8Array[] = []
-    for await (const part of copy(developers.id, { type: "accessToken", id: "tok_alice" })) {
-      chunks.push(part)
-    }
-
-    const received = readBranchCopy(
-      (async function* () {
-        yield* chunks
-      })()
-    )
-    for await (const _ of received.snapshot) void _
-    const rest = await received.rest()
+    const { rest } = await received(copy(developers.id, { type: "accessToken", id: "tok_alice" }))
     const [slice] = await live()
 
     expect(rest?.lake.credential).toStartWith("sixb_branch_")
     expect(slice?.credentialHash).toBe(
       createHash("sha256").update(`${rest?.lake.credential}`).digest("hex")
     )
-    // With the groups the copy read with, which the credential never reads beyond.
+    // With the groups the copy was taken with, which the grant it re-checks keeps to.
     expect(slice?.credentialGroupIds).toEqual([developers.id])
     // With what the person signed in with, which the credential dies with.
     expect(slice?.credentialMintedBy).toEqual({ type: "accessToken", id: "tok_alice" })

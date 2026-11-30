@@ -11,7 +11,7 @@ import type { ObjectType } from "../ontology/types"
 import type { ObjectStorage } from "../storage"
 import type { BranchRuntime } from "./runtime"
 
-/** Where a copied object holds a file: production serves it from there, as the person. */
+/** Where a copied object holds a file: production serves it from there, to the credential. */
 interface FileHolder {
   readonly objectTypeId: string
   readonly primaryId: string
@@ -27,7 +27,7 @@ const HOLDERS_STALE_MS = 30_000
  * A branch's files, for everything on it that reads them: actions, agent turns, model inputs.
  * What the branch writes is its own, here. The files of the objects it copied stay in production:
  * a read finds the copied object that holds the file and reads it through production's object
- * file route, with the branch's credential, as the person who copied it.
+ * file route, with the branch's credential, which reads every object the copy holds.
  */
 export function branchBlobStorage(input: {
   readonly local: BlobStorage

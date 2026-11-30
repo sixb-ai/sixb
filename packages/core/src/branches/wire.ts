@@ -16,7 +16,7 @@ export interface BranchCopyLake {
   readonly point: string
   readonly token: string
   readonly expiresAt: string
-  /** The branch's credential: it reads production only as its person, only for the branch. */
+  /** The branch's credential: it reads what the copy holds in production, only for the branch. */
   readonly credential: string
 }
 

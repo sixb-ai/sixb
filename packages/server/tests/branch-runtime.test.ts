@@ -12,7 +12,6 @@ import {
   InMemoryStorage,
   project,
   prop,
-  resolveAuthorizationContext,
   SixbHost,
   type SixbHostOptions,
 } from "@sixb/core"
@@ -27,12 +26,12 @@ import { putOnBranch } from "@sixb/core/internal/runtime"
 import { exportSnapshot, hostSnapshotSource, importSnapshot } from "@sixb/core/internal/snapshots"
 import type { LakeSliceRecord } from "@sixb/core/storage"
 import { createTestSixb } from "@sixb/core/testing"
-import { createTestingScope } from "../../core/src/execution/scopes"
 import { createSixbApi, SixbServer } from "../src/server"
 import { createTestBrowserPolicy, getFreePort } from "./helpers"
 
-// A branch on a laptop serves every request as the person who copied production's data, and reads
-// the files of its objects through production, as that person.
+// A branch on a laptop serves every request as the person who copied production's data, under the
+// project's own roles, and reads the files of its objects through production with its credential,
+// which reads what the copy holds: all of production's data.
 
 const PROJECT = "branch-runtime"
 const Ticket = defineObjectType({
@@ -159,16 +158,10 @@ beforeAll(async () => {
     putOnBranch(options(laptop), { name: "feature/x", dataFrom: "production" })
   )
   const namespace = (await laptop.createBranchNamespace("feature-x")) as InMemoryStorage
-  const scope = createTestingScope({
-    projectId: PROJECT,
-    context: resolveAuthorizationContext({
-      principal: { type: "user", id: "usr_alice" },
-      groupIds: [developers.id],
-      roles: host.definitions.security.listResolvedRoles(),
-    }),
-  })
   const report = await importSnapshot({
-    snapshot: exportSnapshot(hostSnapshotSource(host), { scope }),
+    snapshot: exportSnapshot(hostSnapshotSource(host), {
+      takenBy: { type: "user", id: "usr_alice" },
+    }),
     storage: namespace,
     ontology: base.definitions.ontology as never,
   })
@@ -246,7 +239,7 @@ describe("a branch from production", () => {
 
   // Red check: in branches/runtime.ts, drop `branchBlobStorage`: t-1's file is not on the branch,
   // and its content answers 404.
-  test("reads its objects' files through production, as that person", async () => {
+  test("reads its objects' files through production, as that person reads them on the branch", async () => {
     const path = encodeURIComponent("/properties/attachment")
     const own = await get(`/api/objects/ticket/t-1/files/content?path=${path}`)
     expect(own.status).toBe(200)
@@ -254,7 +247,7 @@ describe("a branch from production", () => {
     expect(own.headers.get("content-type")).toContain("text/plain")
     expect(await own.text()).toBe("t-1 file")
 
-    // t-2 is closed: production refuses Alice its file, though Bob may read it there.
+    // t-2 is closed: the copy holds it, but the branch's own roles hide it from Alice.
     const hidden = await get(`/api/objects/ticket/t-2/files/content?path=${path}`)
     expect(hidden.status).toBe(404)
     expect(await hidden.text()).not.toContain("t-2 file")
@@ -270,7 +263,7 @@ describe("a branch's files", () => {
   // Red checks: in branches/runtime.ts, leave the project's blob storage to the branch host (drop
   // `branchBlobStorage`): the branch's code finds no file of the objects it copied. In blobs.ts,
   // drop the `identity` encoding: the size is the compressed body's.
-  test("are read through production by the branch's own code, as the person who copied it", async () => {
+  test("are read through production by the branch's own code, for every object the copy holds", async () => {
     const sixb = createTestSixb(branch.host)
     const attachmentOf = async (id: string) => {
       const row = await branch.storage.objects.getByPrimaryId({
@@ -285,16 +278,18 @@ describe("a branch's files", () => {
     expect(await new Response(await sixb.blobs.open(`${t1}`)).text()).toBe("t-1 file")
     expect((await sixb.blobs.stat(`${t1}`))?.sizeBytes).toBe("t-1 file".length)
 
-    // t-2 is closed: Alice copied no object holding its file, and production would refuse it.
-    const t2 = (
-      await production.storage.objects.getByPrimaryId({
-        projectId: PROJECT,
-        objectTypeId: Ticket.id,
-        primaryId: "t-2",
-      })
-    )?.properties.attachment as { blobId: string }
-    expect(await sixb.blobs.stat(t2.blobId)).toBeNull()
-    expect(String(await sixb.blobs.open(t2.blobId).catch((error) => error))).toContain(
+    // t-2 is closed, which Alice cannot read: the copy holds it all the same, and its file.
+    const t2 = await attachmentOf("t-2")
+    expect(await new Response(await sixb.blobs.open(`${t2}`)).text()).toBe("t-2 file")
+
+    // A file no object of the copy holds is not the branch's to read.
+    const outside = await production.host.blobStorage.put({
+      body: new TextEncoder().encode("outside"),
+      fileName: "outside.txt",
+      mediaType: "text/plain",
+    })
+    expect(await sixb.blobs.stat(outside.blobId)).toBeNull()
+    expect(String(await sixb.blobs.open(outside.blobId).catch((error) => error))).toContain(
       "neither on this branch nor in production"
     )
 
@@ -309,9 +304,10 @@ describe("a branch's files", () => {
 })
 
 describe("a branch's credential in production", () => {
-  // Red check: in server.ts, drop `isBranchCredentialRoute` from the credential's binding: it
-  // reads every object Alice reads, and writes where she may.
-  test("reads its objects' files as its person, and nothing else", async () => {
+  // Red checks: in server.ts, drop `isBranchCredentialRoute` from the credential's binding: it
+  // lists every ticket; in branches/credential.ts, read as the person's own context instead of
+  // `copyReader`: the closed t-2, which the copy holds but Alice cannot read, answers 404.
+  test("reads the files of every object the copy holds, and nothing else", async () => {
     const asBranch = (path: string, init: RequestInit = {}) =>
       fetch(new URL(path, production.url), {
         ...init,
@@ -320,6 +316,8 @@ describe("a branch's credential in production", () => {
 
     const path = encodeURIComponent("/properties/attachment")
     expect((await asBranch(`api/objects/ticket/t-1/files/content?path=${path}`)).status).toBe(200)
+    const closed = await asBranch(`api/objects/ticket/t-2/files/content?path=${path}`)
+    expect(await closed.text()).toBe("t-2 file")
     expect((await asBranch("api/objects?objectTypeId=ticket")).status).toBe(403)
     expect(
       (await asBranch("api/objects/query", { method: "POST", body: JSON.stringify({}) })).status
@@ -327,13 +325,20 @@ describe("a branch's credential in production", () => {
     expect((await asBranch("api/datasets")).status).toBe(403)
   })
 
-  // Red check: in branches/credential.ts, drop the `source.manage` check: Bob reads t-1's file.
-  test("reads nothing once its person may no longer copy to a branch", async () => {
+  // Red check: in branches/credential.ts, drop the `source.manage` check: Bob reads t-1's file,
+  // and production renews his lake token.
+  test("reads nothing, and renews no lake token, once its person may no longer copy", async () => {
     // A slice Bob took when he still could: he reads every ticket, but no longer manages the source.
-    const bobs = await branchSlice("usr_bob", "slice_bob")
+    const bobs = await branchSlice("usr_bob", "slice_bob", new Date(), { receivedAt: new Date() })
     const response = await fileAs(bobs)
     expect(response.status).toBe(401)
     expect(await response.text()).not.toContain("t-1 file")
+    const renewed = await fetch(new URL("api/branches/lake-token", production.url), {
+      method: "POST",
+      headers: { authorization: `Bearer ${bobs}`, "content-type": "application/json" },
+      body: JSON.stringify({ sliceId: "slice_bob" }),
+    })
+    expect(renewed.status).toBe(401)
 
     // Releasing reads nothing: he may still let it go.
     expect((await releaseAs(bobs, "slice_bob")).status).toBe(204)
@@ -358,7 +363,7 @@ describe("a branch's credential in production", () => {
     // Its own reaches the token: this in-memory lake cannot be branched (the hosted branch's
     // DuckLake e2e renews one).
     const renewed = await renew("slice_own")
-    expect(renewed.status).toBe(403)
+    expect(renewed.status).toBe(503)
     expect(await renewed.text()).toContain("cannot be read from a branch")
 
     expect((await releaseAs(own, "slice_other")).status).toBe(404)
@@ -371,16 +376,20 @@ describe("a branch's credential in production", () => {
     expect((await fileAs(own)).status).toBe(401)
   })
 
-  // Red check: in branches/credential.ts, drop the filter by `credentialGroupIds`: Carol's readers
-  // group, which the token that made the copy left out, reads the closed t-2.
-  test("reads with the groups the copy read with, not every group its person holds", async () => {
+  // Red check: in branches/credential.ts, drop the filter by `credentialGroupIds`: Carol's
+  // developers group, which the token that made the copy left out, keeps the credential reading.
+  test("holds the grant only through the groups the copy was taken with", async () => {
     const carols = await branchSlice("usr_carol", "slice_carol", new Date(), {
+      credentialGroupIds: [readers.id],
+      receivedAt: new Date(),
+    })
+    const developersOnly = await branchSlice("usr_carol", "slice_carol_dev", new Date(), {
       credentialGroupIds: [developers.id],
       receivedAt: new Date(),
     })
 
-    expect((await fileAs(carols, "t-1")).status).toBe(200)
-    expect((await fileAs(carols, "t-2")).status).toBe(404)
+    expect((await fileAs(carols)).status).toBe(401)
+    expect((await fileAs(developersOnly, "t-2")).status).toBe(200)
   })
 
   // Red checks: in branches/credential.ts, drop the active-person check: Erin, suspended, still
@@ -467,6 +476,25 @@ describe("a branch's credential in production", () => {
     })
     expect((await fileAs(bySession)).status).toBe(401)
     expect((await fileAs(byToken)).status).toBe(401)
+  })
+
+  // Someone else attached Alice's branch and minted its credential: losing the grant ends their
+  // credential, though Alice keeps hers. Red check: in branches/credential.ts, drop the minter's
+  // `mayCopy`: Bob's credential still reads t-1's file.
+  test("reads nothing once whoever minted it may no longer copy to a branch", async () => {
+    const now = new Date()
+    const { session } = production.host.auth.prepareBearerSession({
+      userId: "usr_bob",
+      clientName: "sixb CLI",
+      now,
+    })
+    await production.storage.auth.sessions.create(session)
+
+    const bobs = await branchSlice("usr_alice", "slice_minted_by_bob", now, {
+      credentialMintedBy: { type: "session", id: session.id },
+      receivedAt: now,
+    })
+    expect((await fileAs(bobs)).status).toBe(401)
   })
 
   // Red check: in server.ts, drop the loopback check of the branch person's binding.
