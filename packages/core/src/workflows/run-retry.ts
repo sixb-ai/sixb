@@ -12,6 +12,7 @@ import {
   type WorkflowRunRecord,
   type WorkflowRunStorage,
 } from "../storage/workflow-runs"
+import { isParentBusy } from "../storage/workflow-runs/provider"
 import { startedNodeChange } from "./definition-change"
 import { WorkflowRunRetryError, type WorkflowRunRetryRefusal } from "./errors"
 import type { WorkflowDefinition } from "./types"
@@ -42,6 +43,8 @@ export interface WorkflowRunRetryState {
   /** For a child: its parent and the parent's node that waits on it. */
   readonly parent?: WorkflowRunRecord | null
   readonly parentNode?: WorkflowNodeRunRecord | null
+  /** For a child: how many of its node's other children are in progress. */
+  readonly siblingsActive?: number
   /** How many runs it started are still active. */
   readonly activeChildren: number
 }
@@ -82,6 +85,13 @@ export function planWorkflowRunRetry(state: WorkflowRunRetryState): WorkflowRunR
         `its parent run '${run.parentRunId}' no longer waits for it; retry the parent instead.`
       )
     }
+
+    if (isParentBusy(state.parentNode, state.siblingsActive ?? 0)) {
+      return refuse(
+        "parent_busy",
+        "its parent's step is starting or ending its runs; try again in a moment."
+      )
+    }
   }
 
   if (state.activeChildren > 0) {
@@ -119,7 +129,7 @@ export async function readWorkflowRunRetryState(
 ): Promise<WorkflowRunRetryState> {
   const { projectId, parentRunId, parentNodeRunId } = run
 
-  const [nodes, active, parent, parentNode] = await Promise.all([
+  const [nodes, active, parent, parentNode, siblings] = await Promise.all([
     storage.nodes.list({ projectId, workflowRunId: run.id, order: "asc" }),
     storage.list({
       projectId,
@@ -131,6 +141,9 @@ export async function readWorkflowRunRetryState(
     parentNodeRunId === undefined
       ? undefined
       : storage.nodes.getById({ projectId, id: parentNodeRunId }),
+    parentNodeRunId === undefined
+      ? undefined
+      : storage.children.count({ projectId, parentNodeRunId }),
   ])
 
   return {
@@ -140,6 +153,9 @@ export async function readWorkflowRunRetryState(
     activeChildren: active.total,
     ...(parent === undefined ? {} : { parent }),
     ...(parentNode === undefined ? {} : { parentNode }),
+    ...(siblings === undefined
+      ? {}
+      : { siblingsActive: siblings.queued + siblings.running + siblings.waiting }),
   }
 }
 

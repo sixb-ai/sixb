@@ -76,3 +76,6 @@ queued run with a current node, so a `started` claim of it goes through `recover
   taken before the node's), and `dispatchWorkflowChildren` queues it again without that child's
   replacement. The child stays the node's, counted once, as its own retry made it.
 - An AI step is refused: its execution row is one per node run, and the agent worker owns it.
+- A child is retried alone while its node waits, or runs with another child in progress
+  (`isParentBusy`, read under the node's lock). A node running with none in progress is between
+  two reads of its children, about to start the next ones or to end on its count, and would miss it.

@@ -620,7 +620,9 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
         const { runs, queueChildren } = retry
         await restartedForEach(retry)
 
-        // The node has read its ended children; a retry of child 0 alone takes it up first.
+        // The node has read its ended children and replaced item 2 in a first batch. A retry of
+        // child 0 alone takes it up before the batch that replaces it.
+        await queueChildren("history", [2], { replaces: true, siblingLimit: 2 })
         const child = await runs.retry({
           projectId,
           id: childId("history", 0),
@@ -630,21 +632,15 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
         expect(child).toMatchObject({ status: "queued", parentNodeRunId: "history:node:1" })
         expect(child.admittedAt).toBeInstanceOf(Date)
 
-        const refused = await queueChildren("history", [0, 2], {
+        const refused = await queueChildren("history", [0], {
           replaces: true,
           siblingLimit: 2,
         }).catch((error: unknown) => error)
         expect(refused).toBeInstanceOf(WorkflowReplacedChildRetriedError)
         expect(refused).toMatchObject({ runIds: [childId("history", 0)] })
-
-        // Nothing of the batch was written: item 2's child is still the node's.
-        await expect(runs.getById({ projectId, id: childId("history", 2) })).resolves.toMatchObject(
-          { parentNodeRunId: "history:node:1" }
-        )
         await expect(runs.getById({ projectId, id: childId("history", 0, 2) })).resolves.toBeNull()
 
-        // Without it, the batch replaces item 2 beside the retried child, which keeps item 0.
-        await queueChildren("history", [2], { replaces: true, siblingLimit: 2 })
+        // The retried child keeps item 0, beside item 2's replacement; both hold a slot.
         await expect(
           runs.children.count({ projectId, parentNodeRunId: "history:node:1" })
         ).resolves.toMatchObject({ total: 3, queued: 2, succeeded: 1, failed: 0 })
@@ -682,28 +678,69 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
       await withRuns(async (retry) => {
         const { runs, queueChildren } = retry
         await restartedForEach(retry)
+        await queueChildren("history", [2], { replaces: true, siblingLimit: 2 })
 
         const [retried, replaced] = await Promise.allSettled([
           runs.retry({ projectId, id: childId("history", 0), nodeIndex: 0, retriedAt }),
-          queueChildren("history", [0, 2], { replaces: true, siblingLimit: 2 }),
+          queueChildren("history", [0], { replaces: true, siblingLimit: 2 }),
         ])
 
         const counts = await runs.children.count({
           projectId,
           parentNodeRunId: "history:node:1",
         })
-        expect(counts).toMatchObject({ total: 3, succeeded: 1 })
+        expect(counts).toMatchObject({ total: 3, queued: 2, succeeded: 1, failed: 0 })
 
         if (retried.status === "fulfilled") {
           expect(replaced.status === "rejected" ? replaced.reason : null).toBeInstanceOf(
             WorkflowReplacedChildRetriedError
           )
-          expect(counts).toMatchObject({ queued: 1, failed: 1 })
         } else {
           expect(replaced.status).toBe("fulfilled")
           expect(retried.reason).toBeInstanceOf(WorkflowRunError)
-          expect(counts).toMatchObject({ queued: 2, failed: 0 })
         }
+      })
+    })
+
+    // Removal proof: drop `isParentBusy` from `assertMayRetryRun`; the retry while the node runs
+    // with every child ended is taken, and the node ends on the count it read before it.
+    test("a child is retried while its node waits, never while it runs with no child in progress", async () => {
+      await withRuns(async (retry) => {
+        const { runs, queueChildren } = retry
+        await startParent(retry)
+        await queueChildren("history", [0, 1])
+        for (const item of [0, 1]) {
+          await claimChild(retry, childId("history", item))
+          await runs.finish({
+            projectId,
+            id: childId("history", item),
+            executionToken: childId("history", item),
+            ...(item === 1
+              ? { status: "succeeded" as const, output: {} }
+              : { status: "failed" as const, error: failure }),
+          })
+        }
+
+        // The node runs, about to end on what it counted: the retry would come after its count.
+        const busy = await runs
+          .retry({ projectId, id: childId("history", 0), nodeIndex: 0, retriedAt })
+          .catch((error: unknown) => error)
+        expect(busy).toBeInstanceOf(WorkflowRunError)
+        await expect(
+          runs.children.count({ projectId, parentNodeRunId: "history:node:1" })
+        ).resolves.toMatchObject({ queued: 0, failed: 1 })
+
+        // Parked, it counts its children again when it resumes: the retry is taken.
+        await runs.park({
+          projectId,
+          id: "history",
+          nodeRunId: "history:node:1",
+          reason: "children",
+          executionToken: "history",
+        })
+        await expect(
+          runs.retry({ projectId, id: childId("history", 0), nodeIndex: 0, retriedAt })
+        ).resolves.toMatchObject({ status: "queued", parentNodeRunId: "history:node:1" })
       })
     })
 

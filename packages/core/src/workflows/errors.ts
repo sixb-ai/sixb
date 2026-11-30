@@ -26,6 +26,11 @@ export type WorkflowRunRetryRefusal =
   | "replaced"
   /** A child whose parent no longer waits for it: the parent is the one to retry. */
   | "parent_ended"
+  /**
+   * A child whose parent's node is between two of its reads of its children, starting or ending
+   * them: a retry then would be missed by the node. It is a moment.
+   */
+  | "parent_busy"
   /** The runs it started are still being stopped. */
   | "children_active"
 

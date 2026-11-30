@@ -138,6 +138,8 @@ export function assertMayRetryRun(input: {
   readonly run: WorkflowRunRecord
   readonly parent?: Pick<WorkflowRunRecord, "status"> | null
   readonly parentNode?: Pick<WorkflowNodeRunRecord, "status"> | null
+  /** For a child: its node's other children still active, read under the node's lock. */
+  readonly siblingsActive?: number
   readonly activeChildren: number
 }): void {
   const { run } = input
@@ -154,6 +156,22 @@ export function assertMayRetryRun(input: {
   const parentWaits = input.parent?.status === "running" || input.parent?.status === "waiting"
   const nodeWaits = input.parentNode?.status === "running" || input.parentNode?.status === "waiting"
   if (!parentWaits || !nodeWaits) refuse("its parent no longer waits for it; retry the parent.")
+
+  if (isParentBusy(input.parentNode, input.siblingsActive ?? 0)) {
+    refuse("its parent's step is starting or ending its runs; try again in a moment.")
+  }
+}
+
+/**
+ * Whether a child's node is running with none of its children in progress: between two of its
+ * reads of them, about to start the next ones or to end on what it counted. A child retried then
+ * would be missed, so it waits for the node to park, which it does while one is in progress.
+ */
+export function isParentBusy(
+  parentNode: Pick<WorkflowNodeRunRecord, "status"> | null | undefined,
+  siblingsActive: number
+): boolean {
+  return parentNode?.status === "running" && siblingsActive === 0
 }
 
 /**

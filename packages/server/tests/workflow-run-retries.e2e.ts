@@ -24,8 +24,9 @@ import { createTestBrowserPolicy } from "./helpers"
 //   again and fails, and "a nightly pass" times out.
 // - the attempt in `workflowActionRunId`: the restarted action node gets the failed action run
 //   back, and "a filing" fails again.
-// - the retry of a batch without the children retried alone (`queueBatch`, child-dispatch.ts):
-//   "retrying a pass, then one of its failed children" fails the pass again.
+// - `isParentBusy` in `assertMayRetryRun` with the retry of a batch without the children retried
+//   alone (`queueBatch`, child-dispatch.ts): "retrying a pass, then one of its failed children"
+//   fails the pass again.
 
 const projectId = "mailroom"
 const thread = { objectTypeId: "EmailThread", primaryId: "thread-417" }
@@ -253,12 +254,15 @@ describe("retrying a failed run on PostgreSQL", () => {
 
     expect((await post(baseUrl, "api/workflow-runs/backfill/retry")).status).toBe(202)
     await lookup.reached.promise
+    // The node is between its read of the children and its first batch: the child waits for it.
     const child = await post(baseUrl, "api/workflow-runs/backfill:workflow:1:1/retry")
     release.resolve()
-    expect(child.status).toBe(202)
+    expect(child.status).toBe(409)
+    expect(await child.json()).toMatchObject({ reason: "parent_busy" })
 
-    // Guard proof: rethrow `WorkflowReplacedChildRetriedError` in `queueBatch` (child-dispatch.ts);
-    // the pass fails again, and its end cancels the child retried alone.
+    // Guard proof: drop `isParentBusy` from `assertMayRetryRun` and rethrow
+    // `WorkflowReplacedChildRetriedError` in `queueBatch` (child-dispatch.ts); the pass fails
+    // again, and its end cancels the child retried alone.
     const run = await waitForRun(
       storage,
       "backfill",
@@ -269,7 +273,7 @@ describe("retrying a failed run on PostgreSQL", () => {
     )
     expect(run).toMatchObject({ status: "succeeded", output: { line: "4 classified, 0 failed" } })
 
-    // The child retried alone keeps item 1; item 3 runs again under the node's new attempt.
+    // The pass started items 1 and 3 again, under the node's new attempt.
     const current = await storage.workflowRuns.list({
       projectId,
       parentNodeRunId: "backfill:node:1",
@@ -277,8 +281,8 @@ describe("retrying a failed run on PostgreSQL", () => {
     })
     expect(current.runs.map((run) => `${run.id}:${run.status}`).sort()).toEqual([
       "backfill:workflow:1:0:succeeded",
-      "backfill:workflow:1:1:succeeded",
       "backfill:workflow:1:2:succeeded",
+      "backfill:workflow:1:attempt:2:1:succeeded",
       "backfill:workflow:1:attempt:2:3:succeeded",
     ])
   }, 90_000)

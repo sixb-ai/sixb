@@ -209,5 +209,6 @@ A retry is refused, with a reason, when:
 | `workflow_changed` | A node the run ran has moved or changed since. |
 | `agent_step` | It failed at an AI task: request a new run instead. |
 | `parent_ended` | It is a child run whose parent no longer waits for it: retry the parent. |
+| `parent_busy` | Its parent's step is starting or ending its runs: try again in a moment. |
 | `replaced` | A retry of its parent already started another run in its place. |
 | `children_active` | The runs it started are still stopping: try again in a moment. |

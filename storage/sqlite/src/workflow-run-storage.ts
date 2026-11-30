@@ -1020,8 +1020,20 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
            WHERE project_id = ? AND parent_run_id = ? AND status IN ('queued', 'running', 'waiting')`
         )
         .get(input.projectId, input.id) as { count: number }
+      const siblings = this.db
+        .query(
+          `SELECT count(*) AS count FROM workflow_runs
+           WHERE project_id = ? AND parent_node_run_id = ? AND status IN ('queued', 'running', 'waiting')`
+        )
+        .get(input.projectId, parentNodeRunId ?? null) as { count: number }
 
-      assertMayRetryRun({ run: existing, parent, parentNode, activeChildren: active.count })
+      assertMayRetryRun({
+        run: existing,
+        parent,
+        parentNode,
+        siblingsActive: siblings.count,
+        activeChildren: active.count,
+      })
 
       const retriedAt = (input.retriedAt ?? new Date()).toISOString()
       this.db

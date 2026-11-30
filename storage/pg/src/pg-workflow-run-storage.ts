@@ -614,10 +614,10 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
         const [parentNode] =
           nodeRunId === null
             ? [undefined]
-            : await tx<{ status: WorkflowNodeRunRecord["status"] }[]>`
+            : await tx<{ status: WorkflowNodeRunRecord["status"]; children_active: number }[]>`
               UPDATE workflow_node_runs SET children_active = children_active + 1
               WHERE project_id = ${input.projectId} AND id = ${nodeRunId}
-              RETURNING status
+              RETURNING status, children_active
             `
         const parent =
           existing.parent_run_id === null
@@ -637,6 +637,8 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
           run: rowToWorkflowRunRecord(existing),
           parent,
           parentNode: nodeRunId === null ? undefined : (parentNode ?? null),
+          // Its node's counter, under the node's lock, less the one this retry just added.
+          siblingsActive: parentNode ? Number(parentNode.children_active) - 1 : 0,
           activeChildren: Number(active?.count ?? 0),
         })
 

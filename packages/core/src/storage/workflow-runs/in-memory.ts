@@ -641,6 +641,11 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
         parentNodeRunId === undefined
           ? undefined
           : await this.nodes.getById({ projectId: input.projectId, id: parentNodeRunId }),
+      siblingsActive:
+        parentNodeRunId === undefined
+          ? 0
+          : this.childrenOf({ projectId: input.projectId, parentNodeRunId }).filter(isActiveRun)
+              .length,
       activeChildren: [...this.runs.values()].filter(
         (run) =>
           run.projectId === input.projectId && run.parentRunId === input.id && isActiveRun(run)

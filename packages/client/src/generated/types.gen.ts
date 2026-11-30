@@ -10588,6 +10588,7 @@ export type GetWorkflowRunResponses = {
               | "agent_step"
               | "replaced"
               | "parent_ended"
+              | "parent_busy"
               | "children_active"
             message: string
           }
@@ -11388,6 +11389,7 @@ export type CancelWorkflowRunResponses = {
               | "agent_step"
               | "replaced"
               | "parent_ended"
+              | "parent_busy"
               | "children_active"
             message: string
           }
@@ -11603,6 +11605,7 @@ export type RetryWorkflowRunErrors = {
       | "agent_step"
       | "replaced"
       | "parent_ended"
+      | "parent_busy"
       | "children_active"
   }
   /**
@@ -11709,6 +11712,7 @@ export type RetryWorkflowRunResponses = {
               | "agent_step"
               | "replaced"
               | "parent_ended"
+              | "parent_busy"
               | "children_active"
             message: string
           }

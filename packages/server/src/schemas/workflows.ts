@@ -201,6 +201,7 @@ export const WorkflowRunRetryRefusalSchema = z.enum([
   "agent_step",
   "replaced",
   "parent_ended",
+  "parent_busy",
   "children_active",
 ])
 

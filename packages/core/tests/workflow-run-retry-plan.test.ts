@@ -115,6 +115,13 @@ describe("planWorkflowRunRetry", () => {
         parent: { ...failed, id: "history", status: "failed" },
         parentNode: null,
       }),
+      planWorkflowRunRetry({
+        ...base,
+        run: { ...failed, parentRunId: "history", parentNodeRunId: "history:node:1" },
+        parent: { ...failed, id: "history", status: "running" },
+        parentNode: { ...classifyFailed, id: "history:node:1", status: "running" },
+        siblingsActive: 0,
+      }),
     ].map((plan) => (plan.retryable ? "retryable" : plan.reason))
 
     expect(reasons).toEqual([
@@ -125,6 +132,7 @@ describe("planWorkflowRunRetry", () => {
       "children_active",
       "replaced",
       "parent_ended",
+      "parent_busy",
     ])
   })
 
