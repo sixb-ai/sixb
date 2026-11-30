@@ -8,7 +8,7 @@ import { isInstanceCommand } from "./commands"
 import { login, logout, profile } from "./commands/auth"
 import { renderHelp } from "./commands/metadata"
 import { status } from "./commands/status"
-import { findProjectCli, PROJECT_COMMANDS, runProjectCli } from "./delegate"
+import { findProjectCli, PROJECT_COMMANDS, projectCliUnavailable, runProjectCli } from "./delegate"
 import { fail, INSTANCE_CLI_VERSION, reportError, writeText } from "./output"
 import { resolveProfile } from "./profiles"
 import { createInstanceApiClient, runInstanceCli } from "./run"
@@ -87,20 +87,9 @@ async function main(args: readonly string[]): Promise<void> {
     return
   }
 
-  if (PROJECT_COMMANDS.has(command) && !process.versions.bun) {
-    fail(
-      `Command '${command}' runs on Bun, and this sixb runs on Node.`,
-      "runtime_unavailable",
-      "Install Bun from https://bun.sh, then run the command again."
-    )
-  }
-
   if (PROJECT_COMMANDS.has(command)) {
-    fail(
-      `Command '${command}' requires @sixb/project-cli.`,
-      "runtime_unavailable",
-      "Run inside a Sixb project with @sixb/project-cli installed, or install it globally."
-    )
+    const { message, hint } = projectCliUnavailable(command)
+    fail(message, "runtime_unavailable", hint)
   }
 
   fail(`Unknown command '${command}'. Run 'sixb --help'.`)

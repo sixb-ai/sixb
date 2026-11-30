@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process"
+import { existsSync, readFileSync } from "node:fs"
 import { createRequire } from "node:module"
-import { join, resolve } from "node:path"
+import { dirname, join, resolve } from "node:path"
 
 /**
  * Commands owned by `@sixb/project-cli`: they run a Sixb project on the framework it installed,
@@ -71,6 +72,74 @@ export async function runProjectCli(entry: string, args: readonly string[]): Pro
       else resolveExit(code ?? 1)
     })
   })
+}
+
+/** Project commands that need no project: a global install of `@sixb/project-cli` runs them. */
+const COMMANDS_OUTSIDE_A_PROJECT = new Set(["agent", "connect"])
+
+/** Why a project command has no `@sixb/project-cli` to run on, and what to do about it. */
+export function projectCliUnavailable(
+  command: string,
+  cwd: string = process.cwd()
+): { readonly message: string; readonly hint: string } {
+  if (!process.versions.bun) {
+    return {
+      message: `'sixb ${command}' runs on Bun, and this sixb runs on Node.`,
+      hint: "Install Bun from https://bun.sh, then run the command again.",
+    }
+  }
+
+  const project = findProjectRoot(cwd)
+  if (project) {
+    return {
+      message: `This project has no @sixb/project-cli installed, which runs 'sixb ${command}'.`,
+      hint: dependsOnProjectCli(project)
+        ? `Run 'bun install' in ${project}.`
+        : `Run 'bun add @sixb/project-cli' in ${project}.`,
+    }
+  }
+
+  if (command === "init") {
+    return {
+      message: "'sixb init' runs on @sixb/project-cli, which is not installed here.",
+      hint: "Run 'bun create sixb <dir>' to create a project.",
+    }
+  }
+
+  if (COMMANDS_OUTSIDE_A_PROJECT.has(command)) {
+    return {
+      message: `'sixb ${command}' runs on @sixb/project-cli, which is not installed beside sixb.`,
+      hint: "Run 'bun add --global @sixb/project-cli'.",
+    }
+  }
+
+  return {
+    message: `'sixb ${command}' runs a Sixb project, and there is none here.`,
+    hint: "Run it in a project folder: one with a sixb.config.ts.",
+  }
+}
+
+/** The nearest folder from `cwd` up that holds a `sixb.config.ts`. */
+function findProjectRoot(cwd: string): string | null {
+  for (let dir = resolve(cwd); ; dir = dirname(dir)) {
+    if (existsSync(join(dir, "sixb.config.ts"))) return dir
+    if (dirname(dir) === dir) return null
+  }
+}
+
+/** Whether the project lists `@sixb/project-cli`, so that installing its dependencies adds it. */
+function dependsOnProjectCli(project: string): boolean {
+  try {
+    const manifest = JSON.parse(readFileSync(join(project, "package.json"), "utf8")) as Record<
+      string,
+      Record<string, unknown> | undefined
+    >
+    return ["dependencies", "devDependencies"].some(
+      (field) => manifest[field]?.["@sixb/project-cli"] !== undefined
+    )
+  } catch {
+    return false
+  }
 }
 
 function isNotFound(error: unknown): boolean {
