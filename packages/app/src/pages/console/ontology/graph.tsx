@@ -29,6 +29,7 @@ import {
 import { Maximize2, Network, Search, X } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
+import { useCanvasColorMode } from "../../canvas-mode"
 import { objectsOfTypeHref, objectTypeHref } from "../../routes"
 import { SectionWorkspace, WorkspaceHeader } from "../../section-page"
 import { PanelEmpty, useLoadFailure } from "../../section-ui"
@@ -199,6 +200,7 @@ function OntologyGraph({
   selectedTypeId: string | null
   onSelectType: (typeId: string | null) => void
 }) {
+  const colorMode = useCanvasColorMode()
   const topology = useMemo(
     () => buildOntologyTopology(objectTypes, objectTypeCounts, selectedTypeId),
     [objectTypeCounts, objectTypes, selectedTypeId]
@@ -317,6 +319,7 @@ function OntologyGraph({
     >
       <ReactFlow
         className="sixb-canvas"
+        colorMode={colorMode}
         nodes={nodes}
         edges={edges}
         onNodesChange={onNodesChange}

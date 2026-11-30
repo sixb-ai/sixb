@@ -1,20 +1,32 @@
-import { listWorkflowsOptions } from "@sixb/client/hooks"
+import { listWorkflowRunsOptions, listWorkflowsOptions } from "@sixb/client/hooks"
 import { useQuery } from "@tanstack/react-query"
 import { Search, Workflow } from "lucide-react"
 import { useMemo } from "react"
 import { useSearchParams } from "react-router-dom"
 import { FolderContents, noItems, useFolderBrowser } from "../../folders"
+import { workflowRunHref } from "../../routes"
 import { SectionPage } from "../../section-page"
-import { PanelEmpty, useLoadFailure } from "../../section-ui"
+import {
+  PageSection,
+  Panel,
+  PanelEmpty,
+  PanelRow,
+  RunStatusPill,
+  useLoadFailure,
+} from "../../section-ui"
 import { CardSkeleton, CountSkeleton } from "../skeletons"
 import { CollectionToolbar } from "./components/collection-toolbar"
 import { useWorkflowLiveUpdates } from "./hooks/workflow-live-updates"
 import { humanizeIdentifier } from "./lib/labels"
+import { runTitle } from "./workflows/labels"
+import { useWorkflowMessages } from "./workflows/messages"
+import { useRunTime } from "./workflows/run-time"
 import type { WorkflowSummary } from "./workflows/utils"
 import { WorkflowCard } from "./workflows/workflow-card"
 
 /** Console › Workflows: every workflow with its latest run; each opens its canvas. */
 export function ConsoleWorkflowsPage() {
+  const messages = useWorkflowMessages().list
   useWorkflowLiveUpdates()
   const workflowsQuery = useQuery({ ...listWorkflowsOptions(), retry: false })
   const [searchParams, setSearchParams] = useSearchParams()
@@ -28,11 +40,12 @@ export function ConsoleWorkflowsPage() {
   }, [normalizedQuery, workflows])
   const browser = useFolderBrowser({
     items: filteredWorkflows,
-    title: "Workflows",
+    title: messages.title,
+    description: messages.description,
     meta: workflowsQuery.isPending ? (
       <CountSkeleton />
     ) : count === undefined ? undefined : (
-      <span>{`${count} workflow${count === 1 ? "" : "s"}`}</span>
+      <span>{messages.count(count)}</span>
     ),
     narrowed: normalizedQuery.length > 0,
   })
@@ -54,13 +67,13 @@ export function ConsoleWorkflowsPage() {
       search={{
         value: query,
         onChange: updateQuery,
-        placeholder: "Search workflows, folders, nodes, triggers, or inputs…",
+        placeholder: messages.search,
       }}
       // The header counts every workflow; while searching, this counts the matches.
       actions={
         normalizedQuery && !workflowsQuery.isPending ? (
           <p className="px-1 text-xs tabular-nums text-muted-foreground">
-            {`${filteredWorkflows.length} of ${workflows.length} workflows`}
+            {messages.matches(filteredWorkflows.length, workflows.length)}
           </p>
         ) : undefined
       }
@@ -72,7 +85,7 @@ export function ConsoleWorkflowsPage() {
       {workflowsQuery.isPending ? (
         <section className="-mt-4 space-y-4">
           {toolbar}
-          <div className="grid gap-3 lg:grid-cols-2">
+          <div className="grid grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-2">
             {Array.from({ length: 4 }, (_, index) => (
               <CardSkeleton key={index} />
             ))}
@@ -83,8 +96,8 @@ export function ConsoleWorkflowsPage() {
       ) : workflows.length === 0 ? (
         <PanelEmpty
           icon={Workflow}
-          title="No workflows registered"
-          description="Create a workflow definition to see it appear here."
+          title={messages.noneTitle}
+          description={messages.noneDescription}
         />
       ) : (
         <section className="-mt-4 space-y-4">
@@ -92,13 +105,13 @@ export function ConsoleWorkflowsPage() {
           {filteredWorkflows.length === 0 ? (
             <PanelEmpty
               icon={Search}
-              title="No matching workflows"
-              description="Try another workflow name, folder, node, trigger, or input."
+              title={messages.noMatchTitle}
+              description={messages.noMatchDescription}
             />
           ) : (
-            <FolderContents browser={browser} rootLabel="Workflows">
+            <FolderContents browser={browser} rootLabel={messages.title}>
               {(shown) => (
-                <div className="grid gap-3 lg:grid-cols-2">
+                <div className="grid grid-cols-[minmax(0,1fr)] gap-3 lg:grid-cols-2">
                   {shown.map((workflow) => (
                     <WorkflowCard key={workflow.id} workflow={workflow} />
                   ))}
@@ -106,9 +119,43 @@ export function ConsoleWorkflowsPage() {
               )}
             </FolderContents>
           )}
+          <RemovedWorkflowRuns />
         </section>
       )}
     </SectionPage>
+  )
+}
+
+/**
+ * Runs still in progress of workflows a deploy removed: each opens its page, where it can be
+ * cancelled. The server finds them, however many runs came since.
+ */
+function RemovedWorkflowRuns() {
+  const messages = useWorkflowMessages().list
+  const runTime = useRunTime()
+  const runsQuery = useQuery({
+    ...listWorkflowRunsOptions({
+      query: { removedWorkflows: "true", limit: "100", order: "desc" },
+    }),
+    retry: false,
+  })
+  const orphaned = runsQuery.data?.runs ?? []
+  if (orphaned.length === 0) return null
+
+  return (
+    <PageSection title={messages.removedTitle} description={messages.removedDescription}>
+      <Panel>
+        {orphaned.map((run) => (
+          <PanelRow
+            key={run.id}
+            href={workflowRunHref(run.id)}
+            title={runTitle(run)}
+            meta={<span className="first-letter:uppercase">{runTime(run)}</span>}
+            trailing={<RunStatusPill status={run.status} />}
+          />
+        ))}
+      </Panel>
+    </PageSection>
   )
 }
 

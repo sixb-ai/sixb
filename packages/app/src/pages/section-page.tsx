@@ -1,5 +1,6 @@
+import { isSixbApiError } from "@sixb/client"
 import { getProjectInfoOptions } from "@sixb/client/hooks"
-import { Toaster, toast } from "@sixb/ui/components"
+import { Button, Toaster, toast } from "@sixb/ui/components"
 import { cn } from "@sixb/ui/lib/utils"
 import { useQuery } from "@tanstack/react-query"
 import { ChevronLeft } from "lucide-react"
@@ -22,6 +23,7 @@ import {
   PanelSkeleton,
   ProductionOnlyPanel,
   useLoadFailure,
+  useSectionUiMessages,
 } from "./section-ui"
 
 // Section pages draw their own toasts so they never double up with a toaster of the project's.
@@ -319,6 +321,9 @@ export function DetailFallback({
   error,
   loading,
   workspace,
+  notFound,
+  denied,
+  onRetry,
 }: {
   readonly section: AppSectionId
   readonly page: string
@@ -335,8 +340,19 @@ export function DetailFallback({
   }
   /** The loading view of a `SectionWorkspace` page, drawn in the workspace's frame. */
   readonly workspace?: ReactNode
+  /** What a 404 says, in place of the generic sentence, and what a 403 says the reader lacks. */
+  readonly notFound?: string
+  readonly denied?: string
+  /** For an error that may pass, such as a 500: a button that loads again. */
+  readonly onRetry?: () => void
 }) {
-  const failure = useLoadFailure(error, { id })
+  const failure = useLoadFailure(error, {
+    id,
+    ...(notFound === undefined ? {} : { notFound }),
+    ...(denied === undefined ? {} : { denied }),
+  })
+  const retryLabel = useSectionUiMessages().retry
+  const passing = !isSixbApiError(error) || (error.status !== 404 && error.status !== 403)
 
   if (error) {
     return (
@@ -347,6 +363,15 @@ export function DetailFallback({
             icon={icon}
             title={failure.title}
             description={failure.description}
+            {...(onRetry && passing
+              ? {
+                  action: (
+                    <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+                      {retryLabel}
+                    </Button>
+                  ),
+                }
+              : {})}
           />
         </Panel>
       </SectionPage>

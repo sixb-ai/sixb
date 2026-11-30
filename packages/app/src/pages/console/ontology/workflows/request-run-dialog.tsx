@@ -24,6 +24,7 @@ import { AlertCircle, Loader2, Play } from "lucide-react"
 import { type SubmitEvent, useCallback, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { workflowCanvasHref } from "../../../routes"
+import { useWorkflowMessages } from "./messages"
 import {
   buildWorkflowInput,
   createInitialWorkflowInputFormValues,
@@ -35,6 +36,7 @@ import {
 import type { WorkflowDetail } from "./utils"
 
 export function RequestWorkflowRunDialog({ workflow }: { workflow: WorkflowDetail }) {
+  const messages = useWorkflowMessages().request
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
@@ -119,25 +121,23 @@ export function RequestWorkflowRunDialog({ workflow }: { workflow: WorkflowDetai
       <DialogTrigger asChild>
         <Button type="button" className="shrink-0">
           <Play className="h-4 w-4" />
-          Run workflow
+          {messages.open}
         </Button>
       </DialogTrigger>
       <DialogContent className="min-w-0 max-h-[min(46rem,calc(100vh-2rem))] overflow-visible sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Run workflow</DialogTitle>
-          <DialogDescription>
-            Request a manual run for <span className="font-mono">{workflow.id}</span>.
-          </DialogDescription>
+          <DialogTitle>{messages.title}</DialogTitle>
+          <DialogDescription>{messages.description(workflow.id)}</DialogDescription>
         </DialogHeader>
 
         <form className="min-w-0 space-y-5" onSubmit={handleSubmit}>
           <section className="min-w-0 max-h-[min(32rem,calc(100vh-16rem))] space-y-3 overflow-y-auto pr-1">
             <div className="flex min-w-0 items-center justify-between gap-3">
               <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                Run input
+                {messages.input}
               </p>
               <span className="text-xs tabular-nums text-muted-foreground">
-                {inputFieldCount} {inputFieldCount === 1 ? "field" : "fields"}
+                {messages.fields(inputFieldCount)}
               </span>
             </div>
 
@@ -153,7 +153,7 @@ export function RequestWorkflowRunDialog({ workflow }: { workflow: WorkflowDetai
           {apiErrorMessage ? (
             <Alert variant="destructive">
               <AlertCircle className="h-4 w-4" />
-              <AlertTitle>Run request failed</AlertTitle>
+              <AlertTitle>{messages.failed}</AlertTitle>
               <AlertDescription>{apiErrorMessage}</AlertDescription>
             </Alert>
           ) : null}
@@ -165,17 +165,17 @@ export function RequestWorkflowRunDialog({ workflow }: { workflow: WorkflowDetai
               onClick={() => handleOpenChange(false)}
               disabled={requestRun.isPending || hasPendingFileUploads}
             >
-              Cancel
+              {messages.cancel}
             </Button>
             <Button type="submit" disabled={requestRun.isPending || hasPendingFileUploads}>
               {requestRun.isPending || hasPendingFileUploads ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : null}
               {hasPendingFileUploads
-                ? "Uploading..."
+                ? messages.uploading
                 : requestRun.isPending
-                  ? "Requesting..."
-                  : "Run workflow"}
+                  ? messages.requesting
+                  : messages.submit}
             </Button>
           </DialogFooter>
         </form>

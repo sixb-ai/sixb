@@ -9537,6 +9537,120 @@ export type ListWorkflowsResponses = {
             }
       }
     >
+    flow: {
+      nodes: Array<{
+        type: string
+        id: string
+        key: string
+        condition?:
+          | {
+              kind: "all"
+              predicates: Array<
+                | {
+                    kind: "all"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "any"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "not"
+                    predicate?: unknown
+                  }
+                | {
+                    kind: "property"
+                    propertyId: string
+                    op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
+                    value?: string | number | boolean | null
+                  }
+                | {
+                    kind: "link"
+                    linkId: string
+                    op: "exists" | "isMissing"
+                  }
+              >
+            }
+          | {
+              kind: "any"
+              predicates: Array<
+                | {
+                    kind: "all"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "any"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "not"
+                    predicate?: unknown
+                  }
+                | {
+                    kind: "property"
+                    propertyId: string
+                    op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
+                    value?: string | number | boolean | null
+                  }
+                | {
+                    kind: "link"
+                    linkId: string
+                    op: "exists" | "isMissing"
+                  }
+              >
+            }
+          | {
+              kind: "not"
+              predicate:
+                | {
+                    kind: "all"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "any"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "not"
+                    predicate?: unknown
+                  }
+                | {
+                    kind: "property"
+                    propertyId: string
+                    op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
+                    value?: string | number | boolean | null
+                  }
+                | {
+                    kind: "link"
+                    linkId: string
+                    op: "exists" | "isMissing"
+                  }
+            }
+          | {
+              kind: "property"
+              propertyId: string
+              op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
+              value?: string | number | boolean | null
+            }
+          | {
+              kind: "link"
+              linkId: string
+              op: "exists" | "isMissing"
+            }
+        attempts?: number
+        timeoutMs?: number
+        workflowId?: string
+        concurrency?: number
+        allowFailures?: boolean
+        durationMs?: number
+        actionId?: string
+      }>
+      concurrency?: {
+        limit: number
+        join: boolean
+        keyed: boolean
+      }
+    }
     latestRun: {
       id: string
       projectId: string
@@ -9577,6 +9691,10 @@ export type ListWorkflowsResponses = {
       requestedBy: {
         type: "user" | "serviceAccount" | "system"
         id: string
+      }
+      subject?: {
+        objectTypeId: string
+        primaryId: string
       }
       parentRunId?: string
       wait?: {
@@ -9871,6 +9989,120 @@ export type GetWorkflowResponses = {
             }
       }
     >
+    flow: {
+      nodes: Array<{
+        type: string
+        id: string
+        key: string
+        condition?:
+          | {
+              kind: "all"
+              predicates: Array<
+                | {
+                    kind: "all"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "any"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "not"
+                    predicate?: unknown
+                  }
+                | {
+                    kind: "property"
+                    propertyId: string
+                    op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
+                    value?: string | number | boolean | null
+                  }
+                | {
+                    kind: "link"
+                    linkId: string
+                    op: "exists" | "isMissing"
+                  }
+              >
+            }
+          | {
+              kind: "any"
+              predicates: Array<
+                | {
+                    kind: "all"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "any"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "not"
+                    predicate?: unknown
+                  }
+                | {
+                    kind: "property"
+                    propertyId: string
+                    op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
+                    value?: string | number | boolean | null
+                  }
+                | {
+                    kind: "link"
+                    linkId: string
+                    op: "exists" | "isMissing"
+                  }
+              >
+            }
+          | {
+              kind: "not"
+              predicate:
+                | {
+                    kind: "all"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "any"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "not"
+                    predicate?: unknown
+                  }
+                | {
+                    kind: "property"
+                    propertyId: string
+                    op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
+                    value?: string | number | boolean | null
+                  }
+                | {
+                    kind: "link"
+                    linkId: string
+                    op: "exists" | "isMissing"
+                  }
+            }
+          | {
+              kind: "property"
+              propertyId: string
+              op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
+              value?: string | number | boolean | null
+            }
+          | {
+              kind: "link"
+              linkId: string
+              op: "exists" | "isMissing"
+            }
+        attempts?: number
+        timeoutMs?: number
+        workflowId?: string
+        concurrency?: number
+        allowFailures?: boolean
+        durationMs?: number
+        actionId?: string
+      }>
+      concurrency?: {
+        limit: number
+        join: boolean
+        keyed: boolean
+      }
+    }
     latestRun: {
       id: string
       projectId: string
@@ -9911,6 +10143,10 @@ export type GetWorkflowResponses = {
       requestedBy: {
         type: "user" | "serviceAccount" | "system"
         id: string
+      }
+      subject?: {
+        objectTypeId: string
+        primaryId: string
       }
       parentRunId?: string
       wait?: {
@@ -10375,6 +10611,7 @@ export type ListWorkflowRunsData = {
     workflowId?: string
     parentRunId?: string
     parentNodeRunId?: string
+    removedWorkflows?: "true" | "false"
     status?: "queued" | "running" | "waiting" | "succeeded" | "failed" | "cancelled"
     startedAfter?: string
     startedBefore?: string
@@ -10447,6 +10684,10 @@ export type ListWorkflowRunsResponses = {
       requestedBy: {
         type: "user" | "serviceAccount" | "system"
         id: string
+      }
+      subject?: {
+        objectTypeId: string
+        primaryId: string
       }
       parentRunId?: string
       wait?: {
@@ -10539,6 +10780,10 @@ export type GetWorkflowRunResponses = {
       requestedBy: {
         type: "user" | "serviceAccount" | "system"
         id: string
+      }
+      subject?: {
+        objectTypeId: string
+        primaryId: string
       }
       parentRunId?: string
       wait?: {
@@ -10757,6 +11002,123 @@ export type GetWorkflowRunResponses = {
         cancelled: number
       }
     }>
+    flow?: {
+      nodes: Array<{
+        type: string
+        id: string
+        key: string
+        condition?:
+          | {
+              kind: "all"
+              predicates: Array<
+                | {
+                    kind: "all"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "any"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "not"
+                    predicate?: unknown
+                  }
+                | {
+                    kind: "property"
+                    propertyId: string
+                    op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
+                    value?: string | number | boolean | null
+                  }
+                | {
+                    kind: "link"
+                    linkId: string
+                    op: "exists" | "isMissing"
+                  }
+              >
+            }
+          | {
+              kind: "any"
+              predicates: Array<
+                | {
+                    kind: "all"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "any"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "not"
+                    predicate?: unknown
+                  }
+                | {
+                    kind: "property"
+                    propertyId: string
+                    op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
+                    value?: string | number | boolean | null
+                  }
+                | {
+                    kind: "link"
+                    linkId: string
+                    op: "exists" | "isMissing"
+                  }
+              >
+            }
+          | {
+              kind: "not"
+              predicate:
+                | {
+                    kind: "all"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "any"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "not"
+                    predicate?: unknown
+                  }
+                | {
+                    kind: "property"
+                    propertyId: string
+                    op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
+                    value?: string | number | boolean | null
+                  }
+                | {
+                    kind: "link"
+                    linkId: string
+                    op: "exists" | "isMissing"
+                  }
+            }
+          | {
+              kind: "property"
+              propertyId: string
+              op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
+              value?: string | number | boolean | null
+            }
+          | {
+              kind: "link"
+              linkId: string
+              op: "exists" | "isMissing"
+            }
+        attempts?: number
+        timeoutMs?: number
+        workflowId?: string
+        concurrency?: number
+        allowFailures?: boolean
+        durationMs?: number
+        actionId?: string
+      }>
+      concurrency?: {
+        limit: number
+        join: boolean
+        keyed: boolean
+      }
+      changed: boolean
+      removed: boolean
+      recorded: boolean
+    }
   }
 }
 
@@ -11341,6 +11703,10 @@ export type CancelWorkflowRunResponses = {
         type: "user" | "serviceAccount" | "system"
         id: string
       }
+      subject?: {
+        objectTypeId: string
+        primaryId: string
+      }
       parentRunId?: string
       wait?: {
         reason: "intervention" | "agent" | "sleep" | "retry" | "children"
@@ -11558,6 +11924,123 @@ export type CancelWorkflowRunResponses = {
         cancelled: number
       }
     }>
+    flow?: {
+      nodes: Array<{
+        type: string
+        id: string
+        key: string
+        condition?:
+          | {
+              kind: "all"
+              predicates: Array<
+                | {
+                    kind: "all"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "any"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "not"
+                    predicate?: unknown
+                  }
+                | {
+                    kind: "property"
+                    propertyId: string
+                    op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
+                    value?: string | number | boolean | null
+                  }
+                | {
+                    kind: "link"
+                    linkId: string
+                    op: "exists" | "isMissing"
+                  }
+              >
+            }
+          | {
+              kind: "any"
+              predicates: Array<
+                | {
+                    kind: "all"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "any"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "not"
+                    predicate?: unknown
+                  }
+                | {
+                    kind: "property"
+                    propertyId: string
+                    op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
+                    value?: string | number | boolean | null
+                  }
+                | {
+                    kind: "link"
+                    linkId: string
+                    op: "exists" | "isMissing"
+                  }
+              >
+            }
+          | {
+              kind: "not"
+              predicate:
+                | {
+                    kind: "all"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "any"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "not"
+                    predicate?: unknown
+                  }
+                | {
+                    kind: "property"
+                    propertyId: string
+                    op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
+                    value?: string | number | boolean | null
+                  }
+                | {
+                    kind: "link"
+                    linkId: string
+                    op: "exists" | "isMissing"
+                  }
+            }
+          | {
+              kind: "property"
+              propertyId: string
+              op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
+              value?: string | number | boolean | null
+            }
+          | {
+              kind: "link"
+              linkId: string
+              op: "exists" | "isMissing"
+            }
+        attempts?: number
+        timeoutMs?: number
+        workflowId?: string
+        concurrency?: number
+        allowFailures?: boolean
+        durationMs?: number
+        actionId?: string
+      }>
+      concurrency?: {
+        limit: number
+        join: boolean
+        keyed: boolean
+      }
+      changed: boolean
+      removed: boolean
+      recorded: boolean
+    }
   }
 }
 
@@ -11663,6 +12146,10 @@ export type RetryWorkflowRunResponses = {
       requestedBy: {
         type: "user" | "serviceAccount" | "system"
         id: string
+      }
+      subject?: {
+        objectTypeId: string
+        primaryId: string
       }
       parentRunId?: string
       wait?: {
