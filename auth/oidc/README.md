@@ -194,7 +194,7 @@ What to expect:
   than two), suspends no one and reports the failure to `onError`. The next check tries again.
 - Reactivating someone in **Settings › Members** while Entra still reports them gone lasts only
   until the next check, which suspends them again.
-- Checks run in the orchestrator: `sixb dev` runs one, and so does `sixb orchestrator` in production.
+- Checks run in the orchestrator: `sixb dev` runs one, and so does `sixb serve orchestrator` in production.
 
 Another provider's directory is an object with a `check` that answers for each person who signed in,
 keyed by subject:

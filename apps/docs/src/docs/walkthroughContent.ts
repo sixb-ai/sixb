@@ -307,7 +307,7 @@ bun sixb dev
 bun sixb build
 
 # Start the production API
-bun sixb api`,
+bun sixb serve api`,
       },
       {
         label: "HTTP",

@@ -8,6 +8,15 @@ Inside a project, use `bun sixb`. To use `sixb` directly from anywhere, install 
 bun add --global @sixb/cli
 ```
 
+That covers signing in and every command that works with a running API. Project commands, such
+as `sixb dev` and `sixb build`, run on the project's own `@sixb/project-cli`, at the version it
+pins; a new project lists it. To open the agent outside a project, with `sixb` alone,
+`sixb agent` or `sixb connect`, install it beside the CLI:
+
+```bash
+bun add --global @sixb/cli @sixb/project-cli
+```
+
 Use `sixb <command> --help` for command-specific arguments and options.
 
 ## Work with the agent
@@ -158,12 +167,12 @@ Each command runs one service. See [Deployment](../deployment/overview.md) for t
 
 | Command | Purpose |
 | --- | --- |
-| `sixb api` | HTTP API, WebSockets, and OpenAPI docs. |
-| `sixb app` | The app. |
-| `sixb orchestrator` | Run cron schedules, dispatch event-triggered work, and keep the project healthy. |
-| `sixb rules` | Evaluate rules. |
-| `sixb worker <type>` | Execute one kind of background job. |
-| `sixb worker-group [types...]` | Run several worker types in one process. |
+| `sixb serve api` | HTTP API, WebSockets, and OpenAPI docs. |
+| `sixb serve app` | The app. |
+| `sixb serve orchestrator` | Run cron schedules, dispatch event-triggered work, and keep the project healthy. |
+| `sixb serve rules` | Evaluate rules. |
+| `sixb serve worker <type>` | Execute one kind of background job. |
+| `sixb serve worker-group [types...]` | Run several worker types in one process. |
 
 Worker types are `agent`, `sync`, `pipeline`, `projection`, `workflow`, `lake`, and `render`, which pictures canvas boards, [prints designed documents to PDF](../artifacts/overview.md#print-a-document-to-pdf), and [derives posters, proxies and transcripts of videos and sounds](../artifacts/overview.md#videos-and-sounds) in the project's sandboxes. Actions have no worker: they run in the process that requests them. With no types, `worker-group` selects the project's registered work, `render` among it when the project has a sandbox provider.
 
@@ -175,7 +184,7 @@ Public-origin flags have matching environment variables:
 | `--app-public-origin` | `SIXB_APP_PUBLIC_ORIGIN` |
 | `--trusted-proxies` | `SIXB_TRUSTED_PROXIES` |
 
-`sixb api` accepts `--trusted-proxies` to choose which proxies identify the client address; see [Run behind a proxy](../deployment/overview.md#run-behind-a-proxy).
+`sixb serve api` accepts `--trusted-proxies` to choose which proxies identify the client address; see [Run behind a proxy](../deployment/overview.md#run-behind-a-proxy).
 
 The API requires the API and app origins. The app server, agent workers, render workers, and workers that create [download URLs](../server/overview.md#share-a-file-with-an-external-service) need the API origin. Flags override environment variables.
 
@@ -186,8 +195,8 @@ Schema-using services migrate storage and prepare declared query structures at s
 Set concurrency for one worker or per worker type in a group:
 
 ```bash
-sixb worker sync --concurrency 2
-sixb worker-group sync agent --concurrency sync=2 --concurrency agent=8
+sixb serve worker sync --concurrency 2
+sixb serve worker-group sync agent --concurrency sync=2 --concurrency agent=8
 ```
 
 Agent workers default to 8 concurrent jobs, lake workers to 4, render workers to 2, and other types to 1. The same per-type options work with `sixb dev`.
@@ -261,20 +270,23 @@ sixb objects get-by Customer email ada@example.com
 | `models` | List the project's models with their prices, and call them: text, images, speech, transcription. |
 | `datasets` | Read datasets, their versions and rows, for example `sixb datasets rows orders --limit 10`. Columns your clearances don't cover are left out. |
 | `syncs`, `sync-runs`, `pipelines`, `pipeline-runs` | See the syncs and pipelines you may run and their run history. Starting a run still happens in the app. |
+| `api` | Send a request to any `/api/` route as the selected profile: `sixb api GET /api/project`. |
 
-These commands return JSON. Use scoped help for the operation you need, such as `sixb objects --help`.
+In a terminal these commands print tables and summaries; piped, or with `--json` or
+`SIXB_OUTPUT=json`, they print JSON. Use scoped help for the operation you need, such as
+`sixb objects --help`.
 
 ## Tokens and service accounts
 
 Create and revoke credentials from a profile signed in with `sixb login`:
 
 ```bash
-sixb token create --name "Local script" --expires-in 30d
-sixb token list
-sixb token revoke token-id
+sixb tokens create "Local script" --expires-in 30d
+sixb tokens list
+sixb tokens revoke token-id
 
-sixb service-account create --id finance-integration --name "Finance integration" --group finance-team
-sixb service-account token create finance-integration --name "Production" --expires-in 30d
+sixb service-accounts create "Finance integration" --id finance-integration --group finance-team
+sixb service-accounts tokens create finance-integration "Production" --expires-in 30d
 ```
 
 Use `--group` to select permitted groups and `--expires-in` or `--expires-at` to set expiration. Tokens are shown only when created. Service-account commands need a [membership policy](../auth/members.md#manage-members) with the `serviceAccounts` operation.

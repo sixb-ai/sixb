@@ -2728,7 +2728,7 @@ async function runSandboxCli(
   env: Readonly<Record<string, string>> = {}
 ): Promise<{ readonly exitCode: number; readonly stdout: string; readonly stderr: string }> {
   // This path-level dependency is intentional: it verifies the exact artifact copied into agent
-  // sandboxes without making @sixb/cli-core a runtime dependency of @sixb/server.
+  // sandboxes without making @sixb/cli a runtime dependency of @sixb/server.
   const {
     SIXB_API_URL: _apiUrl,
     SIXB_API_BASE_URL: _apiBaseUrl,

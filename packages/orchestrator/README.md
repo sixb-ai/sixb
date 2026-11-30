@@ -186,9 +186,9 @@ is needed.
 
 ## Standalone deployment
 
-In production the orchestrator runs as its own process via `sixb orchestrator`, pointed at shared
-durable providers. In local development it is co-hosted within `sixb dev` alongside the workers, so
-no manual wiring is needed there.
+In production the orchestrator runs as its own process via `sixb serve orchestrator`, pointed at
+shared durable providers. In local development it is co-hosted within `sixb dev` alongside the
+workers, so no manual wiring is needed there.
 
 ## Limitations (V1)
 
