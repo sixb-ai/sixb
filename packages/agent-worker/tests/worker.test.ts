@@ -6843,7 +6843,7 @@ describe("AgentWorker", () => {
               type: "tool-call",
               toolCallId: "history",
               toolName: "bash",
-              input: JSON.stringify({ command: "sixb history" }),
+              input: JSON.stringify({ command: "sixb threads messages" }),
             },
             finish("tool-calls"),
           ])
@@ -18111,7 +18111,7 @@ describe("context of a child and of a workflow step", () => {
   // Reproduce: leave `idle` out of preflightSubagentContext; the continuation then replays the
   // whole earlier run, about 225,000 tokens its cache no longer holds, and writes no checkpoint.
   // Write its summary as a conversation's (historyReadable in compactAgentConversation), and the
-  // child is told to run `sixb history`, which does not answer a child.
+  // child is told to run `sixb threads messages`, which does not answer a child.
   test.each([
     {
       summary: "longer than its room",

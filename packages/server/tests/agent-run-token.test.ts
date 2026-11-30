@@ -1310,7 +1310,7 @@ describe("run tokens", () => {
         createdAt: NOW,
       })
 
-      // Its files too, as `sixb history` hints at them.
+      // Its files too, as `sixb threads messages` hints at them.
       const fileRef = await sixb.blobStorage.put({
         body: new TextEncoder().encode("earlier attachment"),
         fileName: "earlier.txt",

@@ -15,7 +15,7 @@ export interface LoadedAgentThreadModelContext {
 
 /**
  * The retained tail with its checkpoint, projected for the model. A child's run reads its thread
- * without `historyReadable`: `sixb history` prints only a conversation's.
+ * without `historyReadable`: `sixb threads messages` prints only a conversation's.
  */
 export function agentThreadModelContext(
   history: AgentTurnHistory,

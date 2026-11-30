@@ -8,7 +8,7 @@ export const CLI_LIMITS = {
   linkPage: { default: 100, maximum: 1_000 },
   /** The server lists at most 200 members per page. */
   users: { default: 20, maximum: 200 },
-  /** A page of a conversation's messages, as `sixb history` prints them. */
+  /** A page of a conversation's messages, as `sixb threads messages` prints them. */
   history: { default: 20, maximum: 100 },
   /** The server answers 10 conversations by default, 25 at most. */
   historySearch: { default: 10, maximum: 25 },
