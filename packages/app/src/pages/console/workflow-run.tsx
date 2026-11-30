@@ -25,7 +25,7 @@ import {
   UserCheck,
   Workflow,
 } from "lucide-react"
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { Link, useParams } from "react-router-dom"
 import { AgentExecutionTrace } from "../../agent/agent-execution-trace"
 import { useAppMessages } from "../../locale"
@@ -569,6 +569,12 @@ function StepRow({
   const [open, setOpen] = useState(
     node.status === "failed" || (waiting && node.nodeType !== "intervention")
   )
+
+  // One that fails while the page is open, as a review answered after a deploy, opens then.
+  const failed = node.status === "failed"
+  useEffect(() => {
+    if (failed) setOpen(true)
+  }, [failed])
   const matches = definition?.id === node.nodeId && definition.type === node.nodeType
   const io = definition && matches ? workflowNodeIoSchemas(definition) : null
   const files = (root: "input" | "output") => workflowStepFileLinks(run.id, node.nodeKey, root)
