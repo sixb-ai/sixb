@@ -228,26 +228,18 @@ describe("a branch writes its lake through production", () => {
     const branchFilesUrl = new URL("api/lake/branch-files/", api.url).toString()
 
     try {
-      const [alice, bob] = ["usr_alice", "usr_bob"].map((user) =>
-        createTestSixb(host, {
-          authorization: resolveAuthorizationContext({
-            principal: { type: "user", id: user },
-            groupIds: [staff.id],
-            roles: host.definitions.security.listResolvedRoles(),
-          }),
-        })
-      )
       const point = await production.forks.currentPoint()
-      const cut = async (reader: typeof alice, name: string) => {
-        const slice = await writeLakeSlice(host, reader, {
+      const cut = async (userId: string, name: string) => {
+        const slice = await writeLakeSlice(host, {
+          userId,
           point,
           path: join(rootDir, `${name}.ducklake`),
           branch: name,
         })
-        return { slice, ...(await issueLakeSliceToken(host, reader, { sliceId: slice.id })) }
+        return { slice, ...(await issueLakeSliceToken(host, { sliceId: slice.id })) }
       }
-      const mine = await cut(alice, "writes-alice")
-      const theirs = await cut(bob, "writes-bob")
+      const mine = await cut("usr_alice", "writes-alice")
+      const theirs = await cut("usr_bob", "writes-bob")
       const stored = await listFiles(join(rootDir, "production"))
 
       const open = (cache: string) =>

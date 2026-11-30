@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, setSystemTime, test } from "bun:test"
+import { afterEach, describe, expect, setSystemTime, spyOn, test } from "bun:test"
 import { change, col, defineDataset, defineMarking, SixbHost } from "../src"
 import {
   dropLakeSlice,
   issueLakeSliceToken,
   LAKE_SLICE_KEEP_MS,
+  LakeBranchFilePathError,
   type LakeSliceCutHost,
   type LakeSliceHost,
   openLakeBranchFiles,
@@ -165,18 +166,6 @@ describe("lake slices", () => {
     })
   })
 
-  test("a slice is cut for a person, and a token issued for a slice that exists", async () => {
-    const { host, cut } = await seed()
-
-    const nobody = await cut({ userId: " " }).catch((error) => error)
-    const issued = await issueLakeSliceToken(host, { sliceId: "lakeslice_x" }).catch(
-      (error) => error
-    )
-
-    expect(String(nobody)).toContain("A lake slice is cut for a person")
-    expect(String(issued)).toContain("There is no lake slice 'lakeslice_x'")
-  })
-
   test("hold a pinned version instead of the latest, such as the one a projection applied", async () => {
     const { lakeStorage, trusted, cut } = await seed()
     const applied = await lakeStorage.getLatestVersion(orders.id)
@@ -214,8 +203,20 @@ describe("lake slices", () => {
     expect(String(twice)).toContain(`pins '${orders.id}' at both`)
     expect(String(gone)).toContain("which no longer exists")
     expect(
-      await host.storage.lakeSlices.listLive({ projectId: host.id, liveAfter: new Date(0) })
+      await host.storage.lakeSlices?.listLive({ projectId: host.id, liveAfter: new Date(0) })
     ).toEqual([])
+  })
+
+  test("a slice is cut for a person, and a token issued for a slice that exists", async () => {
+    const { host, cut } = await seed()
+
+    const nobody = await cut({ userId: " " }).catch((error) => error)
+    const issued = await issueLakeSliceToken(host, { sliceId: "lakeslice_x" }).catch(
+      (error) => error
+    )
+
+    expect(String(nobody)).toContain("A lake slice is cut for a person")
+    expect(String(issued)).toContain("There is no lake slice 'lakeslice_x'")
   })
 
   test("keep the files of slices a branch may still read", async () => {
@@ -239,13 +240,13 @@ describe("lake slices", () => {
   // drop the expiry check; in assertBranchFilePath, let a `..` segment through.
   test("a token reaches its branch's own files, under its slice alone, until it expires", async () => {
     setSystemTime(new Date("2026-11-30T10:00:00.000Z"))
-    const { host, accountant, analyst, lakeStorage } = await seed()
-    const tokenOf = async (reader: typeof analyst, branch: string) => {
-      const slice = await writeLakeSlice(host, reader, { point: "point-1", path: "/tmp/s", branch })
-      return { slice, ...(await issueLakeSliceToken(host, reader, { sliceId: slice.id })) }
+    const { host, lakeStorage, cut } = await seed()
+    const tokenOf = async (userId: string, branch: string) => {
+      const slice = await cut({ userId, branch })
+      return { slice, ...(await issueLakeSliceToken(host, { sliceId: slice.id })) }
     }
-    const mine = await tokenOf(accountant, "invoice-reminders")
-    const theirs = await tokenOf(analyst, "churn")
+    const mine = await tokenOf("usr_accountant", "invoice-reminders")
+    const theirs = await tokenOf("usr_analyst", "churn")
     const filesOf = async (token: string) => {
       const access = await openLakeBranchFiles(host, { token })
       if (access.kind !== "files") throw new Error(`No files for this token: ${access.kind}`)
@@ -281,13 +282,9 @@ describe("lake slices", () => {
 
   // Red check: in dropLakeSlice, drop the `branchFiles.drop` call: the branch's files stay.
   test("dropping a slice deletes its tokens and the files its branch wrote", async () => {
-    const { host, accountant, lakeStorage } = await seed()
-    const slice = await writeLakeSlice(host, accountant, {
-      point: "point-1",
-      path: "/tmp/s",
-      branch: "invoice-reminders",
-    })
-    const { token } = await issueLakeSliceToken(host, accountant, { sliceId: slice.id })
+    const { host, lakeStorage, cut } = await seed()
+    const slice = await cut()
+    const { token } = await issueLakeSliceToken(host, { sliceId: slice.id })
     const access = await openLakeBranchFiles(host, { token })
     if (access.kind !== "files") throw new Error("No files for this token")
     await access.files.write("main/a.parquet", new Response("parquet").body as ReadableStream)
@@ -299,11 +296,7 @@ describe("lake slices", () => {
     expect(await openLakeBranchFiles(host, { token })).toEqual({ kind: "unauthorized" })
 
     // Files that cannot go now are left to retention; the slice goes all the same.
-    const again = await writeLakeSlice(host, accountant, {
-      point: "point-1",
-      path: "/tmp/t",
-      branch: "b",
-    })
+    const again = await cut({ path: "/tmp/t", branch: "b" })
     lakeStorage.branches.drop = async () => {
       throw new Error("storage is away")
     }
