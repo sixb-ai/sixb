@@ -327,8 +327,20 @@ describe("Sixb CLI project delegation", () => {
       })
       const killTimer = setTimeout(() => child.kill("SIGKILL"), LAUNCH_TIMEOUT_MS)
       try {
-        const { value } = await child.stdout.getReader().read()
-        expect(new TextDecoder().decode(value)).toContain("ready")
+        // Read on until it says so: a pipe may hand over an empty chunk first.
+        const reader = child.stdout.getReader()
+        const decoder = new TextDecoder()
+        let output = ""
+        while (!output.includes("ready")) {
+          const { value, done } = await reader.read()
+          if (done) break
+          output += decoder.decode(value, { stream: true })
+        }
+        if (!output.includes("ready")) {
+          throw new Error(
+            `The project's sixb never started: ${await new Response(child.stderr).text()}`
+          )
+        }
 
         // A ctrl+c, or an agent stopping the command, signals the whole group: both processes.
         child.kill("SIGINT")
