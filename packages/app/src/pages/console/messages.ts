@@ -5,10 +5,6 @@ export const en = {
   run: {
     started: "Started",
     took: "Took",
-    queued: "Queued",
-    finished: "Finished",
-    running: "Running",
-    failed: "The run failed",
     input: "Input",
     output: "Output",
     noInput: "No input",
@@ -17,24 +13,8 @@ export const en = {
     noResponse: "No response",
     steps: "Steps",
     stepsDescription:
-      "Each step the run reached, in order. Open one to see what it read and wrote.",
+      "Every step of the version it ran, in order. Open one to see what it read and wrote.",
     noSteps: "No step has started yet.",
-    /** A queued run held by its workflow's concurrency limit. */
-    waitingBehind: (count: number) =>
-      plural("en", count, {
-        one: "Waiting behind 1 run with the same key.",
-        other: `Waiting behind ${count} runs with the same key.`,
-      }),
-    nodeKinds: {
-      step: "Step",
-      action: "Action",
-      intervention: "Intervention",
-      agent: "Agent",
-      sleep: "Sleep",
-      end: "End",
-      workflow: "Workflow",
-      forEach: "For each",
-    },
     /** A node that runs workflows: "37 of 120 runs done". */
     childrenDone: (done: number, total: number) =>
       plural("en", total, {
@@ -45,16 +25,8 @@ export const en = {
     childrenPage: (from: number, to: number, total: number) => `${from}–${to} of ${total}`,
     previous: "Previous",
     next: "Next",
-    /** Why a node was skipped: "kind = invoice was false". */
-    conditionFalse: (condition: string) => `${condition} was false`,
-    waiting: "Waiting for someone to respond.",
-    /** Why a run waits on the node, with when it is due: "Retrying in 8s". */
-    retryingIn: (wait: string) => `Retrying in ${wait}`,
-    retryingNow: "Retrying now",
     sleepingUntil: (time: string) => `Sleeping until ${time}`,
     attempt: (attempt: number) => `Attempt ${attempt}`,
-    earlierAttempts: "Earlier attempts",
-    answer: "Answer it on the workflow's page",
     agentTrace: "What the agent did",
     agentLoading: "Loading what the agent did…",
     agentUnavailable: "What the agent did could not be loaded.",
@@ -99,8 +71,7 @@ export const en = {
     title: "Logs",
     description: "What runs wrote while they worked, as it happens.",
     runDescription: "What this run wrote, oldest first.",
-    runEmptyTitle: "No logs",
-    runEmpty: "This run wrote nothing, or its lines have aged out.",
+    runEmpty: "No logs: this run wrote nothing, or its lines have aged out.",
     kinds: {
       all: "All kinds",
       sync: "Syncs",
@@ -158,10 +129,6 @@ export const fr: Translation<ConsoleMessages> = {
   run: {
     started: "Début",
     took: "Durée",
-    queued: "Mise en file",
-    finished: "Fin",
-    running: "En cours",
-    failed: "L’exécution a échoué",
     input: "Entrée",
     output: "Sortie",
     noInput: "Aucune entrée",
@@ -170,23 +137,8 @@ export const fr: Translation<ConsoleMessages> = {
     noResponse: "Aucune réponse",
     steps: "Étapes",
     stepsDescription:
-      "Chaque étape atteinte par l’exécution, dans l’ordre. Ouvrez-en une pour voir ce qu’elle a lu et écrit.",
+      "Chaque étape de la version suivie, dans l’ordre. Ouvrez-en une pour voir ce qu’elle a lu et écrit.",
     noSteps: "Aucune étape n’a encore commencé.",
-    waitingBehind: (count: number) =>
-      plural("fr", count, {
-        one: "En attente derrière 1 exécution de même clé.",
-        other: `En attente derrière ${count} exécutions de même clé.`,
-      }),
-    nodeKinds: {
-      step: "Étape",
-      action: "Action",
-      intervention: "Intervention",
-      agent: "Agent",
-      sleep: "Pause",
-      end: "Fin",
-      workflow: "Workflow",
-      forEach: "Pour chaque",
-    },
     childrenDone: (done: number, total: number) =>
       plural("fr", total, {
         one: `${done} exécution sur 1 terminée`,
@@ -196,14 +148,8 @@ export const fr: Translation<ConsoleMessages> = {
     childrenPage: (from: number, to: number, total: number) => `${from}–${to} sur ${total}`,
     previous: "Précédentes",
     next: "Suivantes",
-    conditionFalse: (condition: string) => `${condition} : faux`,
-    waiting: "En attente d’une réponse.",
-    retryingIn: (wait: string) => `Nouvelle tentative dans ${wait}`,
-    retryingNow: "Nouvelle tentative imminente",
     sleepingUntil: (time: string) => `En pause jusqu’à ${time}`,
     attempt: (attempt: number) => `Tentative ${attempt}`,
-    earlierAttempts: "Tentatives précédentes",
-    answer: "Répondre sur la page du workflow",
     agentTrace: "Ce qu’a fait l’agent",
     agentLoading: "Chargement de ce qu’a fait l’agent…",
     agentUnavailable: "Impossible de charger ce qu’a fait l’agent.",
@@ -245,8 +191,7 @@ export const fr: Translation<ConsoleMessages> = {
     title: "Journaux",
     description: "Ce que les exécutions écrivent pendant leur travail, en direct.",
     runDescription: "Ce que cette exécution a écrit, du plus ancien au plus récent.",
-    runEmptyTitle: "Aucun journal",
-    runEmpty: "Cette exécution n’a rien écrit, ou ses lignes ont expiré.",
+    runEmpty: "Aucun journal : cette exécution n’a rien écrit, ou ses lignes ont expiré.",
     kinds: {
       all: "Tous les types",
       sync: "Synchronisations",
