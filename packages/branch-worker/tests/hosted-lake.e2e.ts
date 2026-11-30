@@ -380,7 +380,11 @@ describe("a hosted branch's lake", () => {
           projectRoot: sandbox.workingDirectory,
           storage: branchStorage,
           database,
-          hosted: { key: "k".repeat(43), origin: "https://feature-lake.preview.lakeshop.test" },
+          hosted: {
+            key: "k".repeat(43),
+            origin: "https://feature-lake.preview.lakeshop.test",
+            productionOrigin: null,
+          },
         })
         branchLake = branchLakeOf(started.host as SixbHost)
         return { started, branchLake, close }
@@ -487,7 +491,11 @@ describe("a hosted branch's lake", () => {
         projectRoot: read,
         storage: new InMemoryStorage(),
         database: { url: "postgres://branch@db.lakeshop.test/branch", schema: "public" },
-        hosted: { key: "k".repeat(43), origin: "https://feature-lake.preview.lakeshop.test" },
+        hosted: {
+          key: "k".repeat(43),
+          origin: "https://feature-lake.preview.lakeshop.test",
+          productionOrigin: null,
+        },
       }).catch((error: unknown) => error)
 
       // It failed making the branch's lake folder, after it read the lake part.
@@ -510,7 +518,11 @@ describe("a hosted branch's lake", () => {
         projectRoot: unread,
         storage: full,
         database: { url: "postgres://branch@db.lakeshop.test/branch", schema: "public" },
-        hosted: { key: "k".repeat(43), origin: "https://feature-lake.preview.lakeshop.test" },
+        hosted: {
+          key: "k".repeat(43),
+          origin: "https://feature-lake.preview.lakeshop.test",
+          productionOrigin: null,
+        },
       }).catch((error: unknown) => error)
 
       expect(String(beforeLake)).toContain("The branch's database is full.")
