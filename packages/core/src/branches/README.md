@@ -2,7 +2,7 @@
 
 A git branch of the project, run next to production. Production makes the branch a database of
 its own on production's PostgreSQL instance, owned by a role limited to it; the branch's own
-`sixb dev` loads its copy of what its creator reads there, as `sixb dev --from production` does
+`sixb dev` loads its copy of all of production's data there, as `sixb dev --from production` does
 on a laptop (`copy.ts`, `wire.ts`, `runtime.ts`).
 
 | Where | What |
