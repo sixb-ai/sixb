@@ -2,7 +2,16 @@
 
 set -eu
 
-script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# A global install links this file from a bin folder: the artifact is beside the file itself.
+self=$0
+while [ -L "$self" ]; do
+  target=$(readlink -- "$self")
+  case $target in
+    /*) self=$target ;;
+    *) self=$(dirname -- "$self")/$target ;;
+  esac
+done
+script_dir=$(CDPATH= cd -- "$(dirname -- "$self")" && pwd)
 
 artifact="$script_dir/../lib/sixb.mjs"
 if [ ! -f "$artifact" ]; then

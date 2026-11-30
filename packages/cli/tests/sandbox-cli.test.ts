@@ -1,7 +1,17 @@
 import { describe, expect, spyOn, test } from "bun:test"
-import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
+import {
+  chmod,
+  copyFile,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { dirname, join, resolve } from "node:path"
+import { dirname, join, relative, resolve } from "node:path"
 import {
   type CliResult,
   runSandboxCliContractSuite,
@@ -128,17 +138,43 @@ describe("Sixb sandbox CLI generated artifact", () => {
     GENERATOR_CHECK_TIMEOUT_MS + 5_000
   )
 
+  // Reproduce: read `$0`'s folder in src/bin/sixb again, not the linked file's; a global install,
+  // which links the launcher from a bin folder, then finds no artifact.
+  test("launcher runs from a symlink, as a global install links it", async () => {
+    // Its real path: a relative link resolves from there, and macOS's temp folder is itself a link.
+    const tempDir = await realpath(await mkdtemp(join(tmpdir(), "sixb-sandbox-cli-linked-")))
+    try {
+      // Relative, as Bun and npm link global bins.
+      await mkdir(join(tempDir, "bin"))
+      await symlink(relative(join(tempDir, "bin"), launcherPath), join(tempDir, "bin", "sixb"))
+      const linked = Bun.spawn({
+        cmd: [join(tempDir, "bin", "sixb"), "--version"],
+        env: { PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ""}` },
+        stdout: "pipe",
+        stderr: "pipe",
+      })
+      expect(await linked.exited).toBe(0)
+      expect(await new Response(linked.stdout).text()).toBe("sixb CLI 1\n")
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
+  })
+
   test("launcher falls back to Node and reports a stable error when neither runtime exists", async () => {
     const nodePath = Bun.which("node")
     const shPath = Bun.which("sh")
     const dirnamePath = Bun.which("dirname")
-    if (!nodePath || !shPath || !dirnamePath) throw new Error("Expected host runtime tools.")
+    const readlinkPath = Bun.which("readlink")
+    if (!nodePath || !shPath || !dirnamePath || !readlinkPath) {
+      throw new Error("Expected host runtime tools.")
+    }
     const tempDir = await mkdtemp(join(tmpdir(), "sixb-sandbox-cli-launcher-"))
     try {
       await Promise.all([
         symlink(nodePath, join(tempDir, "node")),
         symlink(shPath, join(tempDir, "sh")),
         symlink(dirnamePath, join(tempDir, "dirname")),
+        symlink(readlinkPath, join(tempDir, "readlink")),
       ])
       const nodeFallback = Bun.spawn({
         cmd: [launcherPath, "--version"],
@@ -166,7 +202,9 @@ describe("Sixb sandbox CLI generated artifact", () => {
         },
       })
 
-      await symlink(launcherPath, join(tempDir, "sixb"))
+      // A launcher with no artifact beside it.
+      await copyFile(launcherPath, join(tempDir, "sixb"))
+      await chmod(join(tempDir, "sixb"), 0o755)
       const missingArtifact = Bun.spawn({
         cmd: [join(tempDir, "sixb"), "--version"],
         env: { PATH: tempDir },
