@@ -275,7 +275,7 @@ The terminal run state is stored on the run record:
 
 - `apiBaseUrl`: required for agent execution; the Sixb server origin the run's commands call. The
   run's token is one of the sandbox's request credentials, so commands get the sandbox's
-  credentialed address as `SIXB_API_BASE_URL`, never the token; the worker refuses to start on
+  credentialed address as `SIXB_API_URL`, never the token; the worker refuses to start on
   sandboxes that cannot add credentials. A child in its parent's workspace calls with the parent's
   token and names its own run (`x-sixb-run`), which the server acts as. The worker installs the self-documenting `sixb` CLI on `PATH`, writes the run's project skills into
   `SIXB_SKILLS_DIR` and ontology docs into `SIXB_ONTOLOGY_DIR`, and creates the sandbox with a

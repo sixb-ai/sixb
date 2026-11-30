@@ -95,7 +95,6 @@ async function forget(
   const instance =
     options.apiUrl ??
     process.env.SIXB_API_URL ??
-    process.env.SIXB_API_BASE_URL ??
     (profileName ? config.profiles[profileName]?.apiUrl : undefined)
   if (!instance) {
     throw refusal("[SixbCLI] Name the instance with --api-url or --profile, or sign in first.")

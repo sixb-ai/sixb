@@ -1614,7 +1614,7 @@ function startTestApi(
 }
 
 function apiEnv(api: TestApi): Readonly<Record<string, string>> {
-  return { SIXB_API_BASE_URL: api.baseUrl }
+  return { SIXB_API_URL: api.baseUrl }
 }
 
 async function waitForTemporaryDownload(directory: string, prefix: string): Promise<string> {

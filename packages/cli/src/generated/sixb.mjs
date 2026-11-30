@@ -3449,7 +3449,7 @@ function renderOutputFile(part, message, index, conversation) {
   if (typeof file?.path !== "string" || typeof fileRef?.sizeBytes !== "number")
     return [];
   const size = `${fileRef.sizeBytes.toLocaleString("en-US")} bytes`;
-  const apiBaseUrl = process.env.SIXB_API_URL || process.env.SIXB_API_BASE_URL;
+  const apiBaseUrl = process.env.SIXB_API_URL;
   const download = apiBaseUrl && message.id ? `sixb files download url ${apiBaseUrl.replace(/\/$/, "")}/api/agent-threads/${idSegment(conversation.id)}/messages/${idSegment(message.id)}/files/content?path=${encodeURIComponent(`/parts/${index}/outputFile/fileRef`)} --output <file>` : undefined;
   if (!conversation.own)
     return [`  [whole output, ${size}${download ? `: ${download}` : ""}]`];
@@ -4125,7 +4125,7 @@ async function resolveProfile(input = {}) {
       ...withRunId
     };
   }
-  const environmentApiUrl = nonblank2(env.SIXB_API_URL) ?? nonblank2(env.SIXB_API_BASE_URL) ?? nonblank2(env.SIXB_API_PUBLIC_ORIGIN);
+  const environmentApiUrl = nonblank2(env.SIXB_API_URL);
   if (environmentApiUrl) {
     const environmentToken = resolveEnvironmentToken(env);
     return {
@@ -4214,10 +4214,7 @@ function profileSessionStore(profile, options = {}) {
 }
 function resolveEnvironmentToken(env) {
   const apiToken = nonblank2(env.SIXB_API_TOKEN);
-  if (apiToken)
-    return { token: apiToken, tokenSource: "SIXB_API_TOKEN" };
-  const legacyToken = nonblank2(env.SIXB_TOKEN);
-  return legacyToken ? { token: legacyToken, tokenSource: "SIXB_TOKEN" } : {};
+  return apiToken ? { token: apiToken, tokenSource: "SIXB_API_TOKEN" } : {};
 }
 function emptyConfig() {
   return { version: 1, profiles: {} };

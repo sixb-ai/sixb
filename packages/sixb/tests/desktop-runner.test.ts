@@ -113,7 +113,6 @@ function start(apiUrl: string, root: string) {
       SIXB_API_URL: undefined,
       SIXB_API_TOKEN: undefined,
       SIXB_API_PUBLIC_ORIGIN: undefined,
-      SIXB_TOKEN: undefined,
       SIXB_PROFILE: undefined,
     },
     stdin: "pipe",

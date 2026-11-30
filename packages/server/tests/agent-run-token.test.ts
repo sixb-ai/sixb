@@ -2729,18 +2729,10 @@ async function runSandboxCli(
 ): Promise<{ readonly exitCode: number; readonly stdout: string; readonly stderr: string }> {
   // This path-level dependency is intentional: it verifies the exact artifact copied into agent
   // sandboxes without making @sixb/cli a runtime dependency of @sixb/server.
-  const {
-    SIXB_API_URL: _apiUrl,
-    SIXB_API_BASE_URL: _apiBaseUrl,
-    SIXB_API_TOKEN: _apiToken,
-    SIXB_TOKEN: _token,
-    SIXB_RUN_ID: _runId,
-    SIXB_THREAD_ID: _threadId,
-    SIXB_MEMORY_DIR: _memoryDir,
-    SIXB_CONTEXT_DIR: _contextDir,
-    SIXB_RUN_CONTEXT: _runContext,
-    ...cleanEnv
-  } = Bun.env
+  // None of the test process's own `SIXB_*` reaches the CLI: only what each test hands it.
+  const cleanEnv = Object.fromEntries(
+    Object.entries(Bun.env).filter(([name]) => !name.startsWith("SIXB_"))
+  )
   const child = Bun.spawn([process.execPath, SANDBOX_CLI_ARTIFACT, ...args], {
     env: { ...cleanEnv, ...env, SIXB_API_URL: baseUrl },
     stdout: "pipe",

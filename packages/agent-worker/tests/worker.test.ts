@@ -1497,7 +1497,7 @@ class RecordingSandbox implements Sandbox {
       return {
         exitCode: 0,
         stdout: [
-          `base=${env.SIXB_API_BASE_URL ?? ""}`,
+          `base=${env.SIXB_API_URL ?? ""}`,
           `project=${env.SIXB_PROJECT_ID ?? ""}`,
           `agent=${env.SIXB_ACTOR_ID ?? ""}`,
           `thread=${env.SIXB_THREAD_ID ?? ""}`,
@@ -1505,7 +1505,6 @@ class RecordingSandbox implements Sandbox {
           `skills=${env.SIXB_SKILLS_DIR ?? ""}`,
           `bin=${env.SIXB_BIN_DIR ?? ""}`,
           `bashEnv=${env.BASH_ENV ?? ""}`,
-          `context=${env.SIXB_RUN_CONTEXT ?? ""}`,
           `attachments=${env.SIXB_ATTACHMENTS ?? ""}`,
           `attachmentDir=${env.SIXB_ATTACHMENT_DIR ?? ""}`,
           `artifacts=${env.SIXB_ARTIFACTS ?? ""}`,
@@ -5481,11 +5480,11 @@ describe("AgentWorker", () => {
       expect(childEnv).toContain(`base=${base}\\n`)
       expect(childEnv).toContain(`run=${childRunId}\\n`)
       expect(childEnv).toContain(
-        `context=${workspace?.workingDirectory}/.sixb/agent/threads/${childThreadId}/context/run.json`
+        `bashEnv=${workspace?.workingDirectory}/.sixb/agent/threads/${childThreadId}/context/bash-env`
       )
       const parentEnv = toolResultText(parentCalls[6], "parent_env")
       expect(parentEnv).toContain(`run=${requested.run.id}\\n`)
-      expect(parentEnv).toContain(`context=${workspace?.workingDirectory}/.sixb/agent/context/`)
+      expect(parentEnv).toContain(`bashEnv=${workspace?.workingDirectory}/.sixb/agent/context/`)
       expect(workspace?.credentials).toEqual([])
 
       // It hands back nothing: what it changed is in the workspace.
@@ -9210,8 +9209,8 @@ describe("AgentWorker", () => {
       expect(stdoutValue(firstBash.stdout, "skills")).not.toBe(
         stdoutValue(secondBash.stdout, "skills")
       )
-      expect(stdoutValue(firstBash.stdout, "context")).not.toBe(
-        stdoutValue(secondBash.stdout, "context")
+      expect(stdoutValue(firstBash.stdout, "bashEnv")).not.toBe(
+        stdoutValue(secondBash.stdout, "bashEnv")
       )
       const systemPrompt = firstEnvironment.turnContext.systemPrompt
       expect(systemPrompt).toContain("<sixb_mode_rules>")
@@ -10830,8 +10829,8 @@ describe("AgentWorker", () => {
     ["a missing file", "reports/missing.csv", "'reports/missing.csv': it does not exist"],
     [
       "the run's own context through a link",
-      "ctx/run.json",
-      "'ctx/run.json': it is part of the run context Sixb installs under .sixb/agent.",
+      "ctx/attachments.json",
+      "'ctx/attachments.json': it is part of the run context Sixb installs under .sixb/agent.",
     ],
     [
       "a path outside the sandbox",
@@ -10840,8 +10839,8 @@ describe("AgentWorker", () => {
     ],
     [
       "the run's own context",
-      ".sixb/agent/context/run.json",
-      "'.sixb/agent/context/run.json': it is part of the run context Sixb installs under .sixb/agent.",
+      ".sixb/agent/context/attachments.json",
+      "'.sixb/agent/context/attachments.json': it is part of the run context Sixb installs under .sixb/agent.",
     ],
     ["too many files", "reports/daily", "51 files; a child receives at most 50."],
     [
@@ -13065,8 +13064,8 @@ describe("AgentWorker", () => {
       )
       expect(command?.options.env?.SIXB_SCRIPT).toBe("echo 'Hello, world!' | grep Hello")
       expect(command?.options.cwd).toBeUndefined()
-      expect(command?.options.env?.SIXB_API_BASE_URL).toBe("http://localhost:3002")
-      expect(command?.options.env).not.toHaveProperty("SIXB_TOKEN")
+      expect(command?.options.env?.SIXB_API_URL).toBe("http://localhost:3002")
+      expect(command?.options.env).not.toHaveProperty("SIXB_API_TOKEN")
       expect(runTokenRunId(createOptions)).toBe(run.id)
       expect(command?.options.env?.SIXB_SKILLS_DIR).toContain("/.sixb/agent/skills")
       expect(command?.options.timeout).toBe(1234)
@@ -14097,8 +14096,8 @@ describe("AgentWorker", () => {
       expect(command?.command).toBe("bash")
       expect(command?.args).toEqual(loginShell("print-sixb-env").args)
       const env = command?.options.env
-      expect(env?.SIXB_API_BASE_URL).toBe("http://localhost:3002")
-      expect(env).not.toHaveProperty("SIXB_TOKEN")
+      expect(env?.SIXB_API_URL).toBe("http://localhost:3002")
+      expect(env).not.toHaveProperty("SIXB_API_TOKEN")
       expect(runTokenRunId(createOptions)).toBe(runId)
       expect(env?.SIXB_PROJECT_ID).toBe(PROJECT_ID)
       expect(env?.SIXB_ACTOR_ID).toBeUndefined()
@@ -14112,7 +14111,6 @@ describe("AgentWorker", () => {
       expect(env?.SIXB_AGENT_RUNTIME_PROFILE).toBe(AGENT_RUNTIME_PROFILE)
       expect(env?.SIXB_RUNTIME_PROBE_FILE).toContain("/.sixb/agent/runtime/read-probe.txt")
       expect(env?.BASH_ENV).toContain("/.sixb/agent/context/bash-env")
-      expect(env?.SIXB_RUN_CONTEXT).toContain("/.sixb/agent/context/run.json")
       expect(env?.SIXB_ATTACHMENTS).toContain("/.sixb/agent/context/attachments.json")
       expect(env?.SIXB_ATTACHMENT_DIR).toContain("/.sixb/agent/attachments")
       expect(env?.SIXB_ARTIFACTS).toContain("/.sixb/agent/context/artifacts.json")
@@ -14121,11 +14119,11 @@ describe("AgentWorker", () => {
       expect(env?.SIXB_API_GUIDE).toBeUndefined()
       expect(env?.SIXB_ACCESS_TOKEN).toBeUndefined()
 
-      if (!env?.SIXB_SKILLS_DIR || !env.SIXB_BIN_DIR || !env.BASH_ENV || !env.SIXB_RUN_CONTEXT) {
+      if (!env?.SIXB_SKILLS_DIR || !env.SIXB_BIN_DIR || !env.BASH_ENV) {
         throw new Error("Expected sandbox API env.")
       }
 
-      // Skills + run context are materialized through sandbox.writeFiles (not the host fs), so read
+      // Skills and the CLI are materialized through sandbox.writeFiles (not the host fs), so read
       // them back from the sandbox's captured records the way a guest command would.
       const sandbox = sandboxes.sandboxes[0]
       if (!sandbox) {
@@ -14148,15 +14146,6 @@ describe("AgentWorker", () => {
       expect(sixbCli).toContain("command -v node")
       expect(sixbCli).not.toContain("SIXB_ACCESS_TOKEN")
 
-      const runContext = JSON.parse(sandbox.readFileContents(env.SIXB_RUN_CONTEXT)) as unknown
-      expect(runContext).toMatchObject({
-        projectId: PROJECT_ID,
-        threadId,
-        runId,
-        apiBaseUrl: env.SIXB_API_BASE_URL,
-        artifactsManifestPath: env.SIXB_ARTIFACTS,
-        artifactsDir: env.SIXB_ARTIFACTS_DIR,
-      })
       if (!env.SIXB_ARTIFACTS) throw new Error("Expected the artifacts manifest env.")
       expect(JSON.parse(sandbox.readFileContents(env.SIXB_ARTIFACTS))).toEqual({ artifacts: [] })
 
@@ -14175,9 +14164,8 @@ describe("AgentWorker", () => {
         stdoutTruncated: false,
         stderrTruncated: false,
       })
-      expect(stdout).toContain(`base=${env.SIXB_API_BASE_URL}`)
+      expect(stdout).toContain(`base=${env.SIXB_API_URL}`)
       expect(stdout).toContain(`skills=${env.SIXB_SKILLS_DIR}`)
-      expect(stdout).toContain(`context=${env.SIXB_RUN_CONTEXT}`)
       expect(stdout).toContain(`artifacts=${env.SIXB_ARTIFACTS}`)
       expect(stdout).toContain(`artifactsDir=${env.SIXB_ARTIFACTS_DIR}`)
       expect(stdout).toContain("token=")

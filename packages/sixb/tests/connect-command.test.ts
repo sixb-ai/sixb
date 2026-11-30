@@ -54,7 +54,6 @@ async function project() {
       SIXB_API_URL: `http://127.0.0.1:${server.port}`,
       SIXB_API_TOKEN: "sixb_pat_test.secret",
       SIXB_API_PUBLIC_ORIGIN: undefined,
-      SIXB_TOKEN: undefined,
       SIXB_PROFILE: undefined,
     },
   }
@@ -98,10 +97,8 @@ describe("sixb connect", () => {
       env: {
         XDG_CONFIG_HOME: root,
         SIXB_API_URL: undefined,
-        SIXB_API_BASE_URL: undefined,
         SIXB_API_TOKEN: undefined,
         SIXB_API_PUBLIC_ORIGIN: undefined,
-        SIXB_TOKEN: undefined,
         SIXB_PROFILE: undefined,
         SIXB_RUN_ID: undefined,
       },
@@ -193,7 +190,7 @@ describe("sixb connect", () => {
     const result = await runCliToCompletion({
       cmd: [process.execPath, CLI, "connect", "--forget", notes],
       cwd: root,
-      env: { ...env, SIXB_API_URL: undefined, SIXB_API_BASE_URL: undefined },
+      env: { ...env, SIXB_API_URL: undefined },
       timeoutMs: FAST_CLI_TIMEOUT_MS,
     })
 

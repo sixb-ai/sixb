@@ -12,7 +12,7 @@ import { prepareAgentSandboxApiContext } from "../../agent/src/sandbox-api-conte
 
 const PROJECT_ID = "runtime-test"
 const ENV = {
-  SIXB_API_BASE_URL: "https://capability.invalid/run-secret/",
+  SIXB_API_URL: "https://capability.invalid/run-secret/",
   SIXB_PROJECT_ID: PROJECT_ID,
 }
 
@@ -97,7 +97,7 @@ describe("sixb-agent-runtime/v1 preflight", () => {
     expect(probe).toContain("SIXB_BASH_ENV_READY")
     expect(probe).toContain("PIPESTATUS")
     expect(probe).toContain("command -v bun")
-    expect(probe).not.toContain(ENV.SIXB_API_BASE_URL)
+    expect(probe).not.toContain(ENV.SIXB_API_URL)
     expect(sandbox.commands[1]).toMatchObject({
       command: "bash",
       args: ["-lc", LOGIN_SHELL_SCRIPT, "bash"],
@@ -139,7 +139,7 @@ describe("sixb-agent-runtime/v1 preflight", () => {
           {
             exitCode: 137,
             stdout: "",
-            stderr: `timed out while using ${ENV.SIXB_API_BASE_URL}`,
+            stderr: `timed out while using ${ENV.SIXB_API_URL}`,
             durationMs: 15_000,
             timedOut: true,
           },
@@ -165,7 +165,7 @@ describe("sixb-agent-runtime/v1 preflight", () => {
         throw new Error(`Expected ${reason} to fail.`)
       } catch (error) {
         expect(error).toMatchObject({ check, reason, exitCode: undefined })
-        expect(String(error)).not.toContain(ENV.SIXB_API_BASE_URL)
+        expect(String(error)).not.toContain(ENV.SIXB_API_URL)
       }
     }
   })
@@ -354,7 +354,7 @@ describe("sixb-agent-runtime/v1 preflight", () => {
       {
         exitCode: 3,
         stdout: "",
-        stderr: `failed to fetch ${ENV.SIXB_API_BASE_URL}`,
+        stderr: `failed to fetch ${ENV.SIXB_API_URL}`,
         durationMs: 1,
       },
     ])
@@ -364,7 +364,7 @@ describe("sixb-agent-runtime/v1 preflight", () => {
       throw new Error("Expected gateway preflight failure.")
     } catch (error) {
       expect(error).toBeInstanceOf(AgentRuntimeProfileError)
-      expect(String(error)).not.toContain(ENV.SIXB_API_BASE_URL)
+      expect(String(error)).not.toContain(ENV.SIXB_API_URL)
       expect(String(error)).not.toContain("failed to fetch")
       expect(error).toMatchObject({
         provider: "test-provider",
@@ -424,7 +424,7 @@ describe("agent runtime conformance", () => {
           projectId: PROJECT_ID,
         })
       ).resolves.toBeUndefined()
-      expect(context.env.SIXB_API_BASE_URL).toStartWith("unix:")
+      expect(context.env.SIXB_API_URL).toStartWith("unix:")
       expect(JSON.stringify(context.env)).not.toContain(runToken)
       expect(authorizations).toContain(`Bearer ${runToken}`)
     } finally {

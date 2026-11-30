@@ -145,14 +145,14 @@ describe("SmolvmSandbox functional (faithful guest emulation)", () => {
 
   test("propagates factory env and the API URL, with per-call overrides", async () => {
     const sandbox = await factory({
-      SIXB_API_BASE_URL: "http://127.0.0.1:3002",
+      SIXB_API_URL: "http://127.0.0.1:3002",
       SIXB_RUN_ID: "run-1",
       TOKEN: "base",
     }).create({ workingDirectory: guest })
     try {
       const result = await sandbox.runCommand(
         "bash",
-        ["-lc", 'echo "$SIXB_RUN_ID@$SIXB_API_BASE_URL $TOKEN"'],
+        ["-lc", 'echo "$SIXB_RUN_ID@$SIXB_API_URL $TOKEN"'],
         { env: { TOKEN: "override" } }
       )
       expect(result.stdout.trim()).toBe("run-1@http://127.0.0.1:3002 override")

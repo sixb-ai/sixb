@@ -104,7 +104,7 @@ describe("buildExecArgv", () => {
       cwd: "/work",
       command: "bash",
       args: ["-lc", "env"],
-      env: { SIXB_API_BASE_URL: "http://host/x", GREETING: "hello world" },
+      env: { SIXB_API_URL: "http://host/x", GREETING: "hello world" },
     })
     const dashDash = argv.indexOf("--")
     expect(argv.slice(0, dashDash)).toEqual([
@@ -116,7 +116,7 @@ describe("buildExecArgv", () => {
       "--workdir",
       "/work",
       "--env",
-      "SIXB_API_BASE_URL=http://host/x",
+      "SIXB_API_URL=http://host/x",
       "--env",
       "GREETING=hello world",
     ])

@@ -55,7 +55,7 @@ export interface ResolvedProfile {
     | "profile-environment"
     | "current-profile"
     | "default"
-  readonly tokenSource?: "--token" | "SIXB_API_TOKEN" | "SIXB_TOKEN" | "profile" | "session"
+  readonly tokenSource?: "--token" | "SIXB_API_TOKEN" | "profile" | "session"
 }
 
 export function resolveConfigPath(options: ProfileStoreOptions = {}): string {
@@ -117,7 +117,8 @@ export async function updateConfig(
 /**
  * Single connection resolution chain used by every `sixb` command:
  * 1. Explicit `--api-url` / `--profile` / `--token` flags
- * 2. Environment (`SIXB_API_URL`, `SIXB_API_BASE_URL`, `SIXB_API_PUBLIC_ORIGIN`, `SIXB_API_TOKEN`, `SIXB_RUN_ID`)
+ * 2. Environment (`SIXB_API_URL`, `SIXB_API_TOKEN`, `SIXB_RUN_ID`). Not `SIXB_API_PUBLIC_ORIGIN`, a
+ *    server setting a project's `.env` holds, which Bun loads into every command run there.
  * 3. `SIXB_PROFILE` or saved `currentProfile` in `~/.config/sixb/config.json`
  * 4. Optional fallback (`defaultApiUrl`)
  */
@@ -152,10 +153,7 @@ export async function resolveProfile(input: ResolveProfileInput = {}): Promise<R
     }
   }
 
-  const environmentApiUrl =
-    nonblank(env.SIXB_API_URL) ??
-    nonblank(env.SIXB_API_BASE_URL) ??
-    nonblank(env.SIXB_API_PUBLIC_ORIGIN)
+  const environmentApiUrl = nonblank(env.SIXB_API_URL)
   if (environmentApiUrl) {
     const environmentToken = resolveEnvironmentToken(env)
     return {
@@ -284,9 +282,7 @@ function resolveEnvironmentToken(
   env: Readonly<Record<string, string | undefined>>
 ): Pick<ResolvedProfile, "token" | "tokenSource"> {
   const apiToken = nonblank(env.SIXB_API_TOKEN)
-  if (apiToken) return { token: apiToken, tokenSource: "SIXB_API_TOKEN" }
-  const legacyToken = nonblank(env.SIXB_TOKEN)
-  return legacyToken ? { token: legacyToken, tokenSource: "SIXB_TOKEN" } : {}
+  return apiToken ? { token: apiToken, tokenSource: "SIXB_API_TOKEN" } : {}
 }
 
 function emptyConfig(): SixbConfigFile {

@@ -314,7 +314,7 @@ bun sixb serve api`,
         path: "Read a quote",
         language: "bash",
         code: `curl "$SIXB_API_URL/api/objects/Quote/Q-1042" \\
-  -H "Authorization: Bearer $SIXB_TOKEN"`,
+  -H "Authorization: Bearer $SIXB_API_TOKEN"`,
       },
       {
         label: "WebSocket",

@@ -391,7 +391,7 @@ async function installSandboxCli(apiBaseUrl: string): Promise<Record<string, str
   for (const directory of [bin, lib]) mkdirSync(directory, { recursive: true })
   writeFileSync(join(bin, "sixb"), cli.launcher, { mode: 0o755 })
   writeFileSync(join(lib, "sixb.mjs"), cli.artifact)
-  return { SIXB_BIN_DIR: bin, SIXB_API_BASE_URL: apiBaseUrl, SIXB_RUN_CONTEXT: "" }
+  return { SIXB_BIN_DIR: bin, SIXB_API_URL: apiBaseUrl }
 }
 
 /**

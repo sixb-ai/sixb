@@ -43,10 +43,8 @@ async function tempConfigEnvironment(): Promise<Record<string, string | undefine
   return {
     XDG_CONFIG_HOME: configRoot,
     SIXB_API_URL: undefined,
-    SIXB_API_BASE_URL: undefined,
     SIXB_API_PUBLIC_ORIGIN: undefined,
     SIXB_API_TOKEN: undefined,
-    SIXB_TOKEN: undefined,
     SIXB_PROFILE: undefined,
     SIXB_RUN_ID: undefined,
   }

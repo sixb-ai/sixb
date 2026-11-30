@@ -215,7 +215,7 @@ function renderOutputFile(
   if (typeof file?.path !== "string" || typeof fileRef?.sizeBytes !== "number") return []
 
   const size = `${fileRef.sizeBytes.toLocaleString("en-US")} bytes`
-  const apiBaseUrl = process.env.SIXB_API_URL || process.env.SIXB_API_BASE_URL
+  const apiBaseUrl = process.env.SIXB_API_URL
   const download =
     apiBaseUrl && message.id
       ? `sixb files download url ${apiBaseUrl.replace(/\/$/, "")}/api/agent-threads/${idSegment(conversation.id)}/messages/${idSegment(message.id)}/files/content?path=${encodeURIComponent(`/parts/${index}/outputFile/fileRef`)} --output <file>`

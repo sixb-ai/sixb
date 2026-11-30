@@ -67,7 +67,6 @@ export async function prepareAgentSandboxApiContext(
   const ontologyDir = join(contextDir, "ontology")
   const binDir = join(contextDir, "bin")
   const libDir = join(contextDir, "lib")
-  const runContextPath = join(contextDir, "context", "run.json")
   const bashEnvPath = join(contextDir, "context", "bash-env")
   const runtimeProbePath = join(contextDir, "runtime", "read-probe.txt")
   const attachmentsManifestPath = join(contextDir, "context", "attachments.json")
@@ -85,25 +84,9 @@ export async function prepareAgentSandboxApiContext(
       `[SixbAgent] Sandbox provider "${input.sandbox.provider}" advertises request credentials but its sandbox has no credentialedUrl.`
     )
   }
-  const apiBaseUrl = input.sandbox.credentialedUrl(input.apiBaseUrl)
-
   // apiBaseUrl arrives already normalized (see worker.ts), so it is used verbatim. No file or env
   // var of the run holds the token: the sandbox adds it to requests to apiBaseUrl.
-  const runContext = JSON.stringify(
-    {
-      projectId: input.projectId,
-      ...(input.actorId === undefined ? {} : { actorId: input.actorId }),
-      ...(input.threadId ? { threadId: input.threadId } : {}),
-      runId: input.runId,
-      runtimeProfile: AGENT_RUNTIME_PROFILE,
-      apiBaseUrl,
-      attachmentsManifestPath,
-      attachmentsDir,
-      ...(input.artifacts ? { artifactsManifestPath, artifactsDir } : {}),
-    },
-    null,
-    2
-  )
+  const apiBaseUrl = input.sandbox.credentialedUrl(input.apiBaseUrl)
 
   // A persistent workspace keeps what earlier runs installed: each artifact's copy must hold exactly
   // the revision installed now, never a file only an older one had.
@@ -123,7 +106,7 @@ export async function prepareAgentSandboxApiContext(
     }
   }
 
-  // Materialize skills, ontology docs + run context through the sandbox capability rather than the host
+  // Materialize skills, ontology docs and the CLI through the sandbox capability rather than the host
   // filesystem, so any provider (including non-host-path ones like smolvm) places the bytes in the
   // guest. Awaited before sandbox tools run, so the agent never sees an un-provisioned sandbox.
   await input.sandbox.writeFiles([
@@ -133,7 +116,6 @@ export async function prepareAgentSandboxApiContext(
     { path: join(libDir, "sixb.mjs"), contents: cli.artifact, mode: 0o644 },
     // What `glob` and `grep` run.
     { path: join(libDir, "search.mjs"), contents: SEARCH_SCRIPT_SOURCE, mode: 0o644 },
-    { path: runContextPath, contents: runContext },
     { path: runtimeProbePath, contents: "first\nsixb-runtime-probe\nthird\n", mode: 0o644 },
     // Bash reads this file in every non-interactive shell, nested ones included. Adding the CLI only
     // when PATH lacks it leaves a nested shell's PATH as its parent ordered it: `bun run <script>`
@@ -178,7 +160,6 @@ export async function prepareAgentSandboxApiContext(
   return {
     env: {
       SIXB_API_URL: apiBaseUrl,
-      SIXB_API_BASE_URL: apiBaseUrl,
       SIXB_CONTEXT_DIR: contextDir,
       SIXB_SKILLS_DIR: skillsDir,
       SIXB_ONTOLOGY_DIR: ontologyDir,
@@ -186,7 +167,6 @@ export async function prepareAgentSandboxApiContext(
       SIXB_AGENT_RUNTIME_PROFILE: AGENT_RUNTIME_PROFILE,
       SIXB_RUNTIME_PROBE_FILE: runtimeProbePath,
       BASH_ENV: bashEnvPath,
-      SIXB_RUN_CONTEXT: runContextPath,
       SIXB_ATTACHMENTS: attachmentsManifestPath,
       SIXB_ATTACHMENT_DIR: attachmentsDir,
       SIXB_TOOL_OUTPUTS_DIR: toolOutputsDir,

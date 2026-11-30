@@ -157,8 +157,8 @@ describe("classifyCommand", () => {
     ],
     [
       "falls back to generic for legacy curl commands",
-      `curl -sS "$SIXB_API_BASE_URL/api/object-types"`,
-      { kind: "generic", command: `curl -sS "$SIXB_API_BASE_URL/api/object-types"` },
+      `curl -sS "$SIXB_API_URL/api/object-types"`,
+      { kind: "generic", command: `curl -sS "$SIXB_API_URL/api/object-types"` },
     ],
     [
       "keeps the meaningful intent when commands are combined",
