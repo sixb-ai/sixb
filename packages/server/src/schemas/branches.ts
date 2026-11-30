@@ -11,7 +11,7 @@ export const BranchSchema = z.object({
   name: z.string(),
   wanted: z.enum(["running", "stopped", "deleted"]),
   state: z.enum(["stopped", "copying", "starting", "ready", "failed"]),
-  /** Who opened it: its copy holds what they read in production. */
+  /** Who opened it: its copy, all of production's data, is recorded as theirs. */
   createdBy: z.string(),
   generation: z.number().nullable(),
   commit: z.string().nullable(),

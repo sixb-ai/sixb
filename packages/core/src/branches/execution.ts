@@ -281,8 +281,8 @@ function isRefusedRedirect(error: unknown): boolean {
 
 /**
  * Who may open, view, refresh, stop, delete and sign into branches: whoever manages the project's
- * code. A branch's code can widen what it does with its creator's data, so the people who see a
- * branch stay a trusted set.
+ * code. A branch holds all of production's data, so the people who reach one are those trusted
+ * with all of it.
  */
 export function assertMayManageBranches(runtime: SixbRuntimeContext): void {
   assertAuthorized(runtime, { kind: "source.manage" })
