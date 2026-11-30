@@ -31,7 +31,6 @@ import {
   envSetView,
   envStatusView,
 } from "../ui/env-screens"
-import { canRunLive } from "../ui/live/can-run-live"
 
 const ENV_NAMES: readonly EnvName[] = ["dev", "prod"]
 const DOPPLER_PACKAGE = "@sixb/env-doppler"
@@ -181,7 +180,8 @@ export async function assertDevEnv(cwd: string): Promise<void> {
 
   const missing = missingEnvVars(config, process.env, "dev")
   if (missing.length === 0) return
-  if (!config.source || !canRunLive()) throw missingEnvError(config, missing)
+  const interactive = process.stdin.isTTY && process.stderr.isTTY && !process.env.CI
+  if (!config.source || !interactive) throw missingEnvError(config, missing)
 
   process.stderr.write(`\n${missingEnvSentence(missing)}\n`)
   const prompt = createInterface({ input: process.stdin, output: process.stderr })

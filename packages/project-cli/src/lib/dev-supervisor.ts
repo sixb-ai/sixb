@@ -1,62 +1,32 @@
 import { spawn } from "node:child_process"
 import { dirname, resolve } from "node:path"
 import type { DevOptions } from "../commands/dev-runner"
-import { canRunLive } from "../ui/live/can-run-live"
 import { DESKTOP_RUNNER_ENTRY, loadDesktop } from "./desktop"
-import { DEV_UI_ENV, type DevChildMessage } from "./dev-messages"
+import type { DevChildMessage } from "./dev-messages"
 import { watchDevSource } from "./dev-watch"
 import { errorMessage } from "./errors"
 
 /**
- * Where the supervisor's news goes. A terminal gets the live footer (`ui/live/dev.tsx`), which
- * draws the dev process's output itself; anything else gets the `[SixbDev]` lines, and the dev
- * process prints its own screens.
+ * The supervisor's own `[SixbDev]` lines. The dev process prints its screens itself, on the same
+ * terminal.
  */
-export interface DevReporter {
-  /** `pipe` when the reporter writes the dev process's output; `inherit` lets it print. */
-  readonly output: "inherit" | "pipe"
-  /** A line the dev process wrote, when `output` is `pipe`. */
-  line(text: string): void
-  message(message: DevChildMessage, pid: number | undefined): void
-  restarting(filename: string | undefined): void
-  exited(code: number | null): void
-  timedOut(): void
-  error(text: string): void
-  stopping(): void
-  stop(): Promise<void>
-}
-
-export interface DevControls {
-  /** Restarts the dev process now, as a source change would. */
-  restart(): void
-  /** Stops `sixb dev`, as ctrl+c would. */
-  quit(): void
-}
-
-/** The lines `sixb dev` prints where no live footer can be drawn. */
-export function plainDevReporter(root: string): DevReporter {
+function devReporter(root: string) {
   return {
-    output: "inherit",
-    line(text) {
-      console.log(text)
-    },
-    message(message, pid) {
+    message(message: DevChildMessage, pid: number | undefined) {
       if (message.type === "ready") console.log(`[SixbDev] Ready (pid ${pid}). Watching ${root}`)
     },
-    restarting(filename) {
+    restarting(filename: string | undefined) {
       console.log(`[SixbDev] Source changed${filename ? `: ${filename}` : ""}. Restarting…`)
     },
-    exited(code) {
+    exited(code: number | null) {
       console.error(`[SixbDev] Dev process exited (${code}). Waiting for source changes.`)
     },
     timedOut() {
       console.error("[SixbDev] Startup timed out. Edit a source file to retry.")
     },
-    error(text) {
+    error(text: string) {
       console.error(`[SixbDev] ${text}`)
     },
-    stopping() {},
-    async stop() {},
   }
 }
 
@@ -80,21 +50,7 @@ export async function runDevSupervisor(options: DevOptions): Promise<void> {
   const finished = new Promise<void>((resolve) => {
     complete = resolve
   })
-  const controls: DevControls = {
-    restart() {
-      if (stopping) return
-      reporter.restarting(undefined)
-      pending = true
-      clearTimeout(timer)
-      void restart().catch(fail)
-    },
-    quit() {
-      requestShutdown()
-    },
-  }
-  const reporter: DevReporter = canRunLive()
-    ? await (await import("../ui/live/dev")).startDevFooter({ root, controls })
-    : plainDevReporter(root)
+  const reporter = devReporter(root)
   function terminate(current: NonNullable<typeof child>, signal: NodeJS.Signals) {
     try {
       if (process.platform !== "win32" && current.process.pid) {
@@ -149,15 +105,10 @@ export async function runDevSupervisor(options: DevOptions): Promise<void> {
             SIXB_DEV_CHILD: "1",
             SIXB_DEV_GENERATION: crypto.randomUUID(),
             SIXB_DEV_READY: "",
-            [DEV_UI_ENV]: reporter.output === "pipe" ? "footer" : "",
           },
           detached: process.platform !== "win32",
-          stdio: ["ignore", reporter.output, reporter.output, "ipc"],
+          stdio: ["ignore", "inherit", "inherit", "ipc"],
         })
-        if (reporter.output === "pipe") {
-          forwardLines(proc.stdout, reporter)
-          forwardLines(proc.stderr, reporter)
-        }
         const current = {
           process: proc,
           exited: new Promise<number | null>((resolve, reject) => {
@@ -234,7 +185,6 @@ export async function runDevSupervisor(options: DevOptions): Promise<void> {
     if (stopping) return
     stopping = true
     clearTimeout(timer)
-    reporter.stopping()
     try {
       // First, or the window says the app is unreachable as the server stops. Not awaited: a window
       // still being set up closes once it opens, and does not hold up the rest of the shutdown.
@@ -267,28 +217,9 @@ export async function runDevSupervisor(options: DevOptions): Promise<void> {
     process.off("SIGINT", requestShutdown)
     process.off("SIGTERM", requestShutdown)
     await shutdown()
-    await reporter.stop()
   }
 }
 
-/** Hands the reporter each whole line a stream writes. */
-function forwardLines(stream: NodeJS.ReadableStream | null, reporter: DevReporter): void {
-  if (!stream) return
-  let buffered = ""
-  stream.setEncoding("utf8")
-  stream.on("data", (chunk: string) => {
-    buffered += chunk
-    const lines = buffered.split("\n")
-    buffered = lines.pop() ?? ""
-    for (const line of lines) reporter.line(line.replace(/\r$/, ""))
-  })
-  stream.on("end", () => {
-    if (buffered) reporter.line(buffered)
-    buffered = ""
-  })
-}
-
-/** Where the dev process serves the app, from its ready message; `null` when it serves none. */
 function servedApp(message: object): { readonly url: string; readonly apiOrigin: string } | null {
   if (!("app" in message) || typeof message.app !== "object" || message.app === null) return null
   const { url, apiOrigin } = message.app as { readonly url?: unknown; readonly apiOrigin?: unknown }

@@ -1,11 +1,6 @@
 import { access, cp, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { basename, join, relative, resolve } from "node:path"
 
-export interface ScaffoldProjectOptions {
-  /** Preserve `sixb init` semantics for explicitly initialized existing directories. */
-  allowExisting?: boolean
-}
-
 export interface ScaffoldProjectResult {
   name: string
   targetDir: string
@@ -14,12 +9,9 @@ export interface ScaffoldProjectResult {
 
 let templateDirPromise: Promise<string> | null = null
 
-export async function scaffoldProject(
-  directory: string,
-  options: ScaffoldProjectOptions = {}
-): Promise<ScaffoldProjectResult> {
+export async function scaffoldProject(directory: string): Promise<ScaffoldProjectResult> {
   const targetDir = resolve(directory)
-  await prepareTargetDirectory(targetDir, options.allowExisting ?? false)
+  await prepareTargetDirectory(targetDir)
   await copyTemplateContents(targetDir)
   await installGitignore(targetDir)
   await installProjectTsconfig(targetDir)
@@ -50,7 +42,7 @@ async function copyTemplateContents(targetDir: string): Promise<void> {
   }
 }
 
-async function prepareTargetDirectory(targetDir: string, allowExisting: boolean): Promise<void> {
+async function prepareTargetDirectory(targetDir: string): Promise<void> {
   let entries: string[]
   try {
     entries = await readdir(targetDir)
@@ -62,7 +54,7 @@ async function prepareTargetDirectory(targetDir: string, allowExisting: boolean)
     throw error
   }
 
-  if (!allowExisting && entries.length > 0) {
+  if (entries.length > 0) {
     throw new Error(`Target directory is not empty: ${targetDir}`)
   }
 }

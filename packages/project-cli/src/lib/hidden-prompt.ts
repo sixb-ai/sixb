@@ -8,6 +8,14 @@ const ESCAPE_SEQUENCE = /^\u001b\[[0-9;]*[A-Za-z~]/
 /** A long value still shows that something arrived, without filling the screen. */
 const MOST_DOTS = 40
 
+/** Backing out of a prompt with Ctrl-C: an answer, not a failure to explain. */
+export class PromptCancelledError extends Error {
+  constructor() {
+    super("[SixbCLI] Cancelled.")
+    this.name = "PromptCancelledError"
+  }
+}
+
 export interface HiddenInput {
   readonly value: string
   /** The start of a paste that hasn't finished arriving. */
@@ -83,9 +91,7 @@ export function promptHidden(label: string): Promise<string> {
       else if (input.outcome === "refused") {
         reject(new Error("[SixbEnv] A value with several lines has to come from standard input."))
       } else {
-        void import("../ui/live/prompt").then(({ PromptCancelledError }) =>
-          reject(new PromptCancelledError())
-        )
+        reject(new PromptCancelledError())
       }
     }
 

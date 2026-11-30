@@ -42,13 +42,8 @@ describe("projectCliUnavailable", () => {
       message: "'sixb dev' runs a Sixb project, and there is none here.",
       hint: "Run it in a project folder: one with a sixb.config.ts.",
     })
-    expect(projectCliUnavailable("init", root).hint).toBe(
-      "Run 'bun create sixb <dir>' to create a project."
+    expect(projectCliUnavailable("connect", root).hint).toBe(
+      "Run 'bun add --global @sixb/project-cli'."
     )
-    for (const command of ["agent", "connect"]) {
-      expect(projectCliUnavailable(command, root).hint).toBe(
-        "Run 'bun add --global @sixb/project-cli'."
-      )
-    }
   })
 })

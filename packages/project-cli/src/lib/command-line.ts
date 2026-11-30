@@ -73,54 +73,16 @@ export const CLI_OPTION_DEFINITIONS = {
     summary: "Use an API without a saved profile",
     kind: "string",
   },
-  token: {
-    syntax: "--token <token>",
-    summary: "Bearer token for an explicit API URL",
-    kind: "string",
-  },
-  "token-stdin": {
-    syntax: "--token-stdin",
-    summary: "Import a login token from standard input",
-    kind: "boolean",
-  },
-  id: { syntax: "--id <id>", summary: "Token or service-account id", kind: "string" },
-  name: { syntax: "--name <name>", summary: "Token or service-account name", kind: "string" },
-  description: {
-    syntax: "--description <text>",
-    summary: "Service-account description",
-    kind: "string",
-  },
-  "expires-in": {
-    syntax: "--expires-in <duration>",
-    summary: "Token lifetime, e.g. 30d or 1y",
-    kind: "string",
-  },
-  "expires-at": {
-    syntax: "--expires-at <iso>",
-    summary: "Token expiration timestamp",
-    kind: "string",
-  },
-  group: { syntax: "--group <id>", summary: "Assignable token group; may repeat", kind: "string" },
   json: { syntax: "--json", summary: "Print JSON instead of formatted output", kind: "boolean" },
-  thread: {
-    syntax: "--thread <id>",
-    summary: "Continue this conversation instead of starting one",
-    kind: "string",
-  },
-  cloud: {
-    syntax: "--cloud",
-    summary: "Run a new conversation in the cloud, not on this computer",
+  "no-keep-awake": {
+    syntax: "--no-keep-awake",
+    summary: "Let the computer sleep while a turn runs",
     kind: "boolean",
   },
-  "approval-mode": {
-    syntax: "--approval-mode <manual|accept-edits|auto>",
-    summary: "What this turn may do without asking (default: your mode in the conversation)",
+  forget: {
+    syntax: "--forget <folder>",
+    summary: "Stop running messages from the web in this folder",
     kind: "string",
-  },
-  detach: {
-    syntax: "--detach",
-    summary: "Send the message and exit, without following the turn",
-    kind: "boolean",
   },
   yes: {
     syntax: "--yes",
@@ -209,7 +171,6 @@ export const CLI_OPTION_DEFINITIONS = {
 
 export type CliOptionName = keyof typeof CLI_OPTION_DEFINITIONS
 export type LocalCommandId =
-  | "agent"
   | "connect"
   | "dev"
   | "serve:api"
@@ -239,7 +200,6 @@ export type LocalCommandId =
   | "env:pull"
   | "env:set"
   | "env:status"
-  | "init"
 
 interface CommandNode {
   readonly name: string
@@ -350,19 +310,9 @@ const commandTree: readonly CommandNode[] = [
       }),
     ],
   },
-  command("agent", "Ask the agent; it works in this folder", {
-    usage:
-      'sixb agent "<message>" [--thread <id>] [--cloud] [--approval-mode <mode>] [--detach] [--json]',
-    // No --token: a command the agent runs could read it from this one's arguments. A token comes
-    // from a profile or SIXB_API_TOKEN.
-    options: ["api-url", "profile", "thread", "cloud", "approval-mode", "detach", "json"],
-    // The message, quoted or not; standard input when there is none.
-    maximumPositionals: Number.POSITIVE_INFINITY,
-    rootHelpLabel: 'agent "<message>"',
-  }),
   command("connect", "Run messages from the web in folders on this computer", {
-    usage: "sixb connect [folder...] [--yes] [--json]",
-    options: ["api-url", "profile", "yes", "json"],
+    usage: "sixb connect [folder...] [--yes] [--no-keep-awake] [--forget <folder>] [--json]",
+    options: ["api-url", "profile", "yes", "no-keep-awake", "forget", "json"],
     maximumPositionals: Number.POSITIVE_INFINITY,
     rootHelpLabel: "connect [folder...]",
   }),
@@ -494,11 +444,6 @@ const commandTree: readonly CommandNode[] = [
       }),
     ],
   },
-  command("init", "Create a Sixb project in a directory", {
-    usage: "sixb init [dir]",
-    maximumPositionals: 1,
-    rootHelpLabel: "init [dir]",
-  }),
 ]
 
 export interface CliHelpItem {
@@ -560,8 +505,8 @@ const ROOT_HELP_GROUP_COMMANDS: readonly {
   /** Listed by name only: each has its own help. */
   readonly compact?: boolean
 }[] = [
-  { title: "Agent", names: ["agent", "connect"] },
-  { title: "Develop", names: ["init", "dev", "env", "check", "run", "typegen", "build"] },
+  { title: "Agent", names: ["connect"] },
+  { title: "Develop", names: ["dev", "env", "check", "run", "typegen", "build"] },
   { title: "Deploy", names: ["deploy", "desktop", "serve"] },
   { title: "Storage", names: ["db", "lake"] },
 ]
@@ -576,15 +521,9 @@ export const ROOT_HELP_GROUPS: readonly {
   const groups = ROOT_HELP_GROUP_COMMANDS.map((group) => ({
     title: group.title,
     ...(group.compact ? { compact: true } : {}),
-    items: [
-      // `sixb` alone is no command, but it is how most people meet the agent.
-      ...(group.title === "Agent"
-        ? [{ label: "(no command)", value: "Open Sixb here: talk to the agent in this folder" }]
-        : []),
-      ...rootHelpItems(
-        group.names.flatMap((name) => commandTree.filter((node) => node.name === name))
-      ),
-    ],
+    items: rootHelpItems(
+      group.names.flatMap((name) => commandTree.filter((node) => node.name === name))
+    ),
   }))
   // A command added without a group still shows up.
   return ungrouped.length > 0
@@ -592,12 +531,7 @@ export const ROOT_HELP_GROUPS: readonly {
     : groups
 })()
 
-export const CLI_EXAMPLES = [
-  "sixb init my-project",
-  "sixb dev",
-  "sixb login https://api.example.com",
-  "sixb deploy",
-] as const
+export const CLI_EXAMPLES = ["sixb dev", "sixb check", "sixb deploy"] as const
 
 export function parseCliArgs(args: readonly string[]): ParsedCli {
   const first = args[0]
@@ -634,7 +568,7 @@ export function repeatedOption(options: ParsedCliOptions, name: CliOptionName): 
 
 export function wantsManagementJson(args: readonly string[]): boolean {
   return (
-    ["deploy", "agent", "connect"].includes(args[0] ?? "") &&
+    ["deploy", "connect"].includes(args[0] ?? "") &&
     args.some((argument) => argument === "--json" || argument.startsWith("--json="))
   )
 }

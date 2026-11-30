@@ -114,11 +114,6 @@ export async function projectPathOf(projectDir: string): Promise<string> {
   return prefix.replace(/\/$/, "") || "."
 }
 
-/** The root of the git repository the project is in. */
-export function repoRootOf(projectDir: string): Promise<string> {
-  return git(projectDir, ["rev-parse", "--show-toplevel"])
-}
-
 /** The commit checked out where the project is, or null outside a git repository. */
 export function headCommit(projectDir: string): Promise<string | null> {
   return git(projectDir, ["rev-parse", "HEAD"]).catch(() => null)

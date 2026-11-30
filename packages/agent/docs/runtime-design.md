@@ -166,8 +166,8 @@ it: a call that carries another model's, after a switch or a fallback, measures 
 
 - **It aims at 60 % of the limit**: the system prompt and tools, the summary at its longest, and
   the recent turns that fit the rest stay; the next turns grow into the room left. A context that
-  does not fit even compacted fails the turn as `agent.context_limit_exceeded`, which the app and
-  the TUI show without a retry.
+  does not fit even compacted fails the turn as `agent.context_limit_exceeded`, which the app
+  shows without a retry.
 - **An idle thread compacts below the limit** when its last model call is older than the cache its
   calls ask for (`modelCacheLifetimeMs`: an hour for a conversation) and it weighs at least
   `AGENT_IDLE_COMPACTION_TOKENS`, when compacting brings it under that size
@@ -521,7 +521,7 @@ id, names the child, so it stays right across a continuation (`src/subagent-tool
 The conversational Agent asks the user with the same `ask`. The tool returns at once
 (`{ status: "asked" }`), and the turn ends after the step that asked (`stepAskedUser` in
 `runAgentTurn`'s `pauseAfterStep`), finishing `stop`: nothing waits for a decision, so no record
-holds it. The app and the TUI show the questions of a thread's last turn with their choices; the
+holds it. The app shows the questions of a thread's last turn with their choices; the
 user's answer is their next message, which the next turn reads right after the call. A call refused
 for its input asks nothing and the turn goes on. A held call in the same step still pauses the turn
 `awaiting_approval`.

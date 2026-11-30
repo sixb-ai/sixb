@@ -12,7 +12,6 @@ import { runCliToCompletion, startRoleUntilReadyThenStop } from "./shared/cli-pr
 const repoRoot = resolve(import.meta.dir, "..", "..", "..")
 const cliEntry = resolve(import.meta.dir, "..", "src", "index.tsx")
 const fixtureEntry = resolve(import.meta.dir, "fixtures", "prod-roles", "sixb.config.ts")
-const reportUiLibraries = resolve(dirname(fixtureEntry), "report-ui-libraries.ts")
 
 const ROLE_TIMEOUT_MS = 30_000
 
@@ -120,7 +119,6 @@ async function startRole(
   args: readonly string[],
   options: {
     readonly entry?: string
-    readonly preload?: string
     readonly whileReady?: () => Promise<void>
   } = {}
 ) {
@@ -129,15 +127,7 @@ async function startRole(
   tempDirs.push(tempDir)
 
   return startRoleUntilReadyThenStop({
-    cmd: [
-      "bun",
-      ...(options.preload ? ["--preload", options.preload] : []),
-      cliEntry,
-      "serve",
-      ...args,
-      "--entry",
-      options.entry ?? fixtureEntry,
-    ],
+    cmd: ["bun", cliEntry, "serve", ...args, "--entry", options.entry ?? fixtureEntry],
     cwd: repoRoot,
     logPath,
     whileReady: options.whileReady,
@@ -325,38 +315,11 @@ describe("role startup connection budget", () => {
   )
 
   test(
-    "sixb serve app serves outside a terminal without loading React or a renderer",
-    async () => {
-      await writePrebuiltAssets(PREBUILT_APP)
-      const [port, apiPort] = await getFreePorts(2)
-      // A renderer keeps tens of MB resident for the life of the process. To see this fail,
-      // import `ui/live/session` from `ui/index.ts`, or put JSX back in the CLI entrypoint.
-      const { ready, logEntries } = await startRole(
-        [
-          "app",
-          "--port",
-          String(port),
-          "--host",
-          "127.0.0.1",
-          "--api-public-origin",
-          `http://localhost:${apiPort}`,
-        ],
-        { preload: reportUiLibraries }
-      )
-
-      expect(ready).toBe(true)
-      expect(logEntries).toContainEqual({ type: "ui:libraries", loaded: [] })
-    },
-    ROLE_TIMEOUT_MS
-  )
-
-  test(
     "sixb serve app logs why it could not start when its output is not a terminal",
     async () => {
       await writePrebuiltAssets(PREBUILT_APP)
       const [port] = await getFreePorts(1)
-      // Outside a terminal the role prints the failure as plain lines. To see this fail, render it
-      // with a live renderer there: no terminal answers it, and the role exits 1 with no reason.
+      // Outside a terminal the role prints the failure as plain lines, with the reason.
       const result = await runCliToCompletion({
         cmd: ["bun", cliEntry, "serve", "app", "--entry", fixtureEntry, "--port", String(port)],
         cwd: repoRoot,

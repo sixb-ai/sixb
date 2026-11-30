@@ -8,7 +8,6 @@ import {
   startSignInBeside,
 } from "../lib/connection"
 import { errorMessage } from "../lib/errors"
-import { loadSettings } from "../tui/settings"
 import { forgetFolderAt, setFoldersAllowed } from "./allowed-folders"
 import { thisComputer } from "./computer"
 import { ComputerConnection, type ComputerEvent, EXIT_SIGNED_OUT } from "./computer-connection"
@@ -64,7 +63,6 @@ export async function runDesktopRunner(options: {
   const { id, name } = await thisComputer()
   emit({ type: "computer", id, name })
 
-  const { keepAwake } = await loadSettings()
   let connection: Connection | null = null
   let computer: ComputerConnection | null = null
   let signingIn = false
@@ -126,7 +124,8 @@ export async function runDesktopRunner(options: {
         if (event.type === "signed-out") void stop().finally(() => finish(EXIT_SIGNED_OUT))
         emit(event)
       },
-      keepAwake,
+      // A turn keeps the computer awake while it runs: one asleep for long ends interrupted.
+      true,
       windowData ? [windowData] : []
     )
     await computer.start()

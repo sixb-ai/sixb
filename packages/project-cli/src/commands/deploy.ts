@@ -30,7 +30,6 @@ import {
   withTask,
 } from "../ui"
 import { ENV_KEPT_MESSAGE } from "../ui/env-screens"
-import { canRunLive } from "../ui/live/can-run-live"
 
 export interface DeployOptions {
   readonly dryRun?: boolean
@@ -83,7 +82,7 @@ export async function runDeploy(options: DeployOptions = {}): Promise<void> {
     await renderStatic(deployChecksView({ name: config.name, location: location(config), checks }))
     process.exit(1)
   }
-  const progress = await createProgress(release, {
+  const progress = createProgress(release, {
     commit: source.commit,
     ref: source.ref,
     dirty: source.dirty,
@@ -199,11 +198,8 @@ export async function runDeployControl(options: {
   )
 }
 
-/**
- * Follows the target's progress: a live view in a terminal, one line per step and output line
- * elsewhere, so CI logs read top to bottom.
- */
-async function createProgress(
+/** Follows the target's progress: one line per step and output line, so a log reads top to bottom. */
+function createProgress(
   release: DeployRelease,
   source: { readonly commit: string; readonly ref: string; readonly dirty: boolean }
 ) {
@@ -213,66 +209,42 @@ async function createProgress(
     current: null as number | null,
     /** The latest output lines of the step running now, kept when it fails. */
     output: [] as string[],
-    /** The pull left `.env` as it was. A live view clears step output, so the result has to say. */
+    /** The pull left `.env` as it was. */
     keptEnv: false,
   }
-  const live = canRunLive()
-    ? await (await import("../ui/live/deploy")).startLiveDeploy({
-        name: release.name,
-        location,
-        ...source,
-      })
-    : null
   const started = new Map<number, number>()
   const seconds = (index: number) =>
     ((Date.now() - (started.get(index) ?? Date.now())) / 1000).toFixed(1)
 
-  if (!live) {
-    console.log(`Deploying ${release.name} ${source.commit.slice(0, 12)} to ${location}`)
-    if (source.dirty) console.log("Uncommitted changes are not deployed.")
-  }
+  console.log(`Deploying ${release.name} ${source.commit.slice(0, 12)} to ${location}`)
+  if (source.dirty) console.log("Uncommitted changes are not deployed.")
 
   return {
     state,
     report(event: DeployEvent) {
-      if (event.type === "steps") {
-        state.labels = [...event.labels]
-        live?.steps(state.labels)
-      }
+      if (event.type === "steps") state.labels = [...event.labels]
       if (event.type === "step" && event.status === "running") {
         // A step's output is what explains its failure; earlier steps' would bury it.
         state.output = []
         state.current = event.index
         started.set(event.index, Date.now())
-        if (live) live.running(event.index)
-        else console.log(`▸ ${state.labels[event.index]}`)
+        console.log(`▸ ${state.labels[event.index]}`)
       }
       if (event.type === "step" && event.status === "done") {
-        if (live) live.done(event.index, seconds(event.index))
-        else console.log(deployStepLine(state.labels[event.index] ?? "", seconds(event.index)))
+        console.log(deployStepLine(state.labels[event.index] ?? "", seconds(event.index)))
       }
       if (event.type === "output") {
         state.output = [...state.output, event.line].slice(-12)
         if (event.line.includes(ENV_KEPT_MESSAGE)) state.keptEnv = true
-        if (live) live.output(event.line)
-        else console.log(`  ${event.line}`)
+        console.log(`  ${event.line}`)
       }
     },
     /** Ends the progress with the screen that explains how it ended. */
     async fail(report: string) {
-      if (live) {
-        await live.failed(
-          state.current,
-          state.current === null ? null : seconds(state.current),
-          report
-        )
-      } else {
-        await renderStatic(report)
-      }
+      await renderStatic(report)
     },
     async finish(report: string) {
-      if (live) await live.finished(report)
-      else await renderStatic(report)
+      await renderStatic(report)
     },
   }
 }

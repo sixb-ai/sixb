@@ -2,9 +2,9 @@ import { realpath, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { resolve } from "node:path"
 import { createInterface } from "node:readline/promises"
-import { CliError } from "@sixb/cli"
+import { CliError, ProfileUnansweredError, resolveProfile } from "@sixb/cli"
 import { type Connection, connect } from "../lib/connection"
-import { readAllowedFolders, setFoldersAllowed } from "../runner/allowed-folders"
+import { forgetFolderAt, readAllowedFolders, setFoldersAllowed } from "../runner/allowed-folders"
 import { thisComputer } from "../runner/computer"
 import {
   ComputerConnection,
@@ -12,8 +12,6 @@ import {
   EXIT_SIGNED_OUT,
 } from "../runner/computer-connection"
 import { stopInTime, stopOnHangUp } from "../runner/local-runner"
-import { shortPath } from "../tui/format"
-import { loadSettings } from "../tui/settings"
 import { glyph, tone } from "../ui/theme"
 
 /**
@@ -25,9 +23,15 @@ export async function runConnect(options: {
   readonly folders: readonly string[]
   readonly yes: boolean
   readonly json: boolean
+  /** Keep the computer awake while a turn runs; on unless `--no-keep-awake`. */
+  readonly keepAwake: boolean
+  /** Forget this folder instead of connecting, for every project at the API. */
+  readonly forget?: string
   readonly apiUrl?: string
   readonly profile?: string
 }): Promise<void> {
+  if (options.forget !== undefined) return forget(options.forget, options)
+
   const connection = await connect(options)
   if ("reason" in connection) {
     throw connection.reason === "unreachable"
@@ -40,7 +44,6 @@ export async function runConnect(options: {
 
   await allowFolders(connection, options)
 
-  const settings = await loadSettings()
   const report = options.json ? printJson : printLine
   let finish: (code: number) => void = () => {}
   const finished = new Promise<number>((resolve) => {
@@ -52,7 +55,7 @@ export async function runConnect(options: {
       if (event.type === "signed-out") finish(EXIT_SIGNED_OUT)
       report(event)
     },
-    settings.keepAwake
+    options.keepAwake
   )
 
   const unhook = stopOnHangUp(
@@ -77,6 +80,24 @@ export async function runConnect(options: {
   unhook()
   if (code === EXIT_SIGNED_OUT) await stopInTime(computer)
   process.exit(code)
+}
+
+/** Takes a folder back for every project at this instance. A list on this computer: no sign-in. */
+async function forget(
+  named: string,
+  options: { readonly json: boolean; readonly apiUrl?: string; readonly profile?: string }
+): Promise<void> {
+  const apiUrl = await resolveProfile(options).then(
+    (resolved) => resolved.apiUrl,
+    (error: unknown) => (error instanceof ProfileUnansweredError ? error.apiUrl : undefined)
+  )
+  if (!apiUrl) {
+    throw refusal("[SixbCLI] Name the instance with --api-url or --profile, or sign in first.")
+  }
+  // A folder already deleted is taken back by the path it had.
+  const folder = await realFolder(named).catch(() => resolve(named))
+  await forgetFolderAt(apiUrl, folder)
+  if (!options.json) say(`Messages from the web no longer run in ${shown(folder)}.`)
 }
 
 /**
@@ -153,8 +174,14 @@ function refusal(message: string, exitCode = 1): CliError {
   return new CliError({ code: "connect", message }, exitCode)
 }
 
+/** A folder as a line can show it: under `~`, its middle elided past 72 characters. */
 function shown(folder: string): string {
-  return shortPath(folder, homedir(), 72) || folder
+  const home = homedir()
+  const path = folder.startsWith(home) ? `~${folder.slice(home.length)}` : folder
+  if (path.length <= 72) return path
+  const parts = path.split("/")
+  const elided = `${parts.slice(0, 2).join("/")}/…/${parts.at(-1) ?? ""}`
+  return elided.length <= 72 ? elided : `…/${parts.at(-1) ?? ""}`
 }
 
 function say(line: string): void {

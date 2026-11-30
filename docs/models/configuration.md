@@ -232,8 +232,7 @@ the free space and the room kept for the answer, which add up to the model's win
 | Messages, Tool results, Files and images | the conversation itself |
 
 The total is the provider's count of the latest call plus an estimate of what came after it; the
-split by part is an estimate by size. `sixb agent` shows the total at the end of its status line,
-as `ctx 38k/184k · 92% cached`, and the parts with `/context`.
+split by part is an estimate by size.
 
 A custom chat reads it from `GET /api/agent-threads/:threadId/context`, against the model the next
 message goes to with `?provider=…&modelId=…`, else the latest turn's. A tool result saved as a file

@@ -202,7 +202,7 @@ describe("expanded API coverage", () => {
 })
 
 describe("plain-text TTY formatters", () => {
-  test("renders aligned tables and key-value summaries without React or OpenTUI", () => {
+  test("renders aligned tables and key-value summaries", () => {
     const table = renderTable({
       subtitle: "1 visible",
       headers: ["Name", "ID"],

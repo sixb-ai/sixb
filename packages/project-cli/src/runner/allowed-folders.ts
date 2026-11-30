@@ -46,14 +46,6 @@ export async function readAllowedFolders(project: AllowedFor): Promise<readonly 
   return (await readStored())[keyOf(project)] ?? []
 }
 
-/** Whether `folder` was chosen here for `project`. A list that can't be read allows nothing. */
-export async function isFolderAllowed(project: AllowedFor, folder: string): Promise<boolean> {
-  return readAllowedFolders(project).then(
-    (folders) => folders.includes(folder),
-    () => false
-  )
-}
-
 let lastChange: Promise<unknown> = Promise.resolve()
 
 /** One at a time here, so that a quick off and on can't undo each other. */

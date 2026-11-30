@@ -57,10 +57,9 @@ describe("sixb command line", () => {
     expect(output).not.toContain("--concurrency <value>")
     // A command added without a group would land in "More".
     expect(ROOT_HELP_GROUPS.map((group) => group.title)).not.toContain("More")
-    // Every command, and `sixb` alone, which opens the app.
+    // Every command, once.
     const items = ROOT_HELP_GROUPS.flatMap((group) => group.items)
-    expect(items).toHaveLength(ROOT_HELP.commands.length + 1)
-    expect(items[0]).toMatchObject({ label: "(no command)" })
+    expect(items).toHaveLength(ROOT_HELP.commands.length)
 
     const worker = await runInProcess(() => renderHelp(helpFor(["serve", "worker"])))
     const workerOutput = worker.output.replace(/\s+/g, " ")
@@ -103,7 +102,7 @@ describe("sixb command line", () => {
     [["start"], "Unknown command 'start'"],
     [["auth", "status"], "Unknown command 'auth'"],
     [["create", "my-project"], "Unknown command 'create'"],
-    [["init", "--unknown-option"], "Unknown option '--unknown-option'"],
+    [["check", "--unknown-option"], "Unknown option '--unknown-option'"],
     [["serve", "worker"], "Invalid arguments for 'serve worker'"],
     [["serve", "worker", "--type", "pipeline"], "Unknown option '--type'"],
     [["serve", "worker", "sync", "--concurrency"], "--concurrency requires a value"],
@@ -145,11 +144,11 @@ describe("sixb command line", () => {
 
   // Reproduce: render the help without `error.message` in src/index.tsx's catch.
   test.concurrent("prints a usage error above the command's help", async () => {
-    const result = await runCli(["init", "--unknown-option"])
+    const result = await runCli(["check", "--unknown-option"])
 
     expect(result.exitCode).toBe(2)
-    expect(result.stdout).toContain("Unknown option '--unknown-option' for 'init'.")
-    expect(result.stdout).toContain("sixb init")
+    expect(result.stdout).toContain("Unknown option '--unknown-option' for 'check'.")
+    expect(result.stdout).toContain("sixb check")
     expect(result.stderr).toBe("")
   })
 

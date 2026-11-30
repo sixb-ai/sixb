@@ -56,9 +56,9 @@ and a `hint:` line in one.
 
 ## Project commands
 
-`dev`, `serve <role>`, `build`, `check`, `typegen`, `run`, `env`, `deploy`, `db`, `lake`,
-`desktop` and `init` run a project, and `sixb` alone, `agent` and `connect` run the agent on this
-computer. These live in [`@sixb/project-cli`](../project-cli/README.md), which `sixb` runs on Bun:
+`dev`, `serve <role>`, `build`, `check`, `typegen`, `run`, `env`, `deploy`, `db`, `lake` and
+`desktop` run a project, and `connect` runs the agent on this computer. These live in
+[`@sixb/project-cli`](../project-cli/README.md), which `sixb` runs on Bun:
 
 1. the copy the project in the current folder installed, at the version it pins;
 2. else one installed beside `sixb`: `bun add --global @sixb/cli @sixb/project-cli`.

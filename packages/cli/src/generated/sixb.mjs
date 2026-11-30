@@ -279,7 +279,6 @@ var ACCOUNT_COMMANDS = `Account:
   sixb logout                         Sign out of a saved profile
   sixb profile list|show|use ...      Saved profiles; --profile picks one for a command`;
 var PROJECT_COMMANDS_HELP = `Project, run on the project's own @sixb/project-cli:
-  sixb init [dir]                     Create a Sixb project in a directory
   sixb dev                            Run the project locally, restarting as you edit
   sixb check                          Validate project configuration and health
   sixb typegen                        Generate ontology types for typed queries
@@ -294,8 +293,6 @@ var PROJECT_COMMANDS_HELP = `Project, run on the project's own @sixb/project-cli
   sixb desktop build                  Ship the app as a desktop app
 
 Agent on this computer:
-  sixb                                Open the terminal app
-  sixb agent                          Ask the agent; it works in this folder
   sixb connect                        Run messages from the web in folders on this computer`;
 function renderHelp() {
   return [
@@ -4797,8 +4794,6 @@ var PROJECT_COMMANDS = new Set([
   "desktop",
   "db",
   "lake",
-  "init",
-  "agent",
   "connect"
 ]);
 var PROJECT_CLI_ENTRY = "@sixb/project-cli/command";
@@ -4837,7 +4832,7 @@ async function runProjectCli(entry, args) {
     });
   });
 }
-var COMMANDS_OUTSIDE_A_PROJECT = new Set(["agent", "connect"]);
+var COMMANDS_OUTSIDE_A_PROJECT = new Set(["connect"]);
 function projectCliUnavailable(command, cwd = process.cwd()) {
   if (!process.versions.bun) {
     return {
@@ -4850,12 +4845,6 @@ function projectCliUnavailable(command, cwd = process.cwd()) {
     return {
       message: `This project has no @sixb/project-cli installed, which runs 'sixb ${command}'.`,
       hint: dependsOnProjectCli(project) ? `Run 'bun install' in ${project}.` : `Run 'bun add @sixb/project-cli' in ${project}.`
-    };
-  }
-  if (command === "init") {
-    return {
-      message: "'sixb init' runs on @sixb/project-cli, which is not installed here.",
-      hint: "Run 'bun create sixb <dir>' to create a project."
     };
   }
   if (COMMANDS_OUTSIDE_A_PROJECT.has(command)) {
@@ -4894,16 +4883,8 @@ function isNotFound(error) {
 var CONNECTION_FLAGS = new Set(["api-url", "profile", "token"]);
 async function main(args) {
   const [command, ...rest] = args;
-  if (!command) {
-    if (process.stdin.isTTY && process.stdout.isTTY) {
-      const projectCli = findProjectCli();
-      if (projectCli) {
-        process.exitCode = await runProjectCli(projectCli, []);
-        return;
-      }
-    }
+  if (!command)
     return writeText(renderHelp());
-  }
   if (isHelp(command)) {
     if (rest.length > 0 && isInstanceCommand(rest[0] ?? "")) {
       await runInstanceCli({ args: [...rest, "--help"], connection: { baseUrl: "" } });

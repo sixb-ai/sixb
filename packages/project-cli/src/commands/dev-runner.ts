@@ -13,13 +13,7 @@ import {
   resolveBrowserTopology,
   servedUrl,
 } from "../lib/browser-topology"
-import {
-  DEV_UI_ENV,
-  type DevChildMessage,
-  type DevReadyView,
-  type DevStartupStep,
-} from "../lib/dev-messages"
-import { errorMessage, errorRemediation } from "../lib/errors"
+import type { DevChildMessage, DevReadyView } from "../lib/dev-messages"
 import { type LoadedSixbHost, loadSixbFromEntry } from "../lib/loadSixb"
 import { stopQuietly } from "../lib/role-lifecycle"
 import { startSixbRuntime, stopSixbProviders } from "../lib/runtime"
@@ -58,14 +52,8 @@ export async function runDevRuntime(options: DevOptions = {}) {
   })
   const entry = resolve(options.entry ?? "sixb.config.ts")
 
-  // Under a supervisor that draws the live footer, this process reports and prints nothing.
-  const reportOnly = process.env[DEV_UI_ENV] === "footer"
   const send = (message: DevChildMessage) => process.send?.(message)
-  const task = reportOnly ? null : startTask("dev", "Generating types")
-  const step = (name: DevStartupStep) => {
-    if (reportOnly) send({ type: "status", step: name })
-    else task?.step(name)
-  }
+  const task = startTask("dev", "Generating types")
 
   let customAppServer: CustomAppDevServer | null = null
   let sixb: LoadedSixbHost | null = null
@@ -80,10 +68,10 @@ export async function runDevRuntime(options: DevOptions = {}) {
   process.on("SIGTERM", requestShutdown)
 
   try {
-    step("Generating types")
+    task.step("Generating types")
     await generateProjectTypes({ entry })
     abort.signal.throwIfAborted()
-    step("Loading project")
+    task.step("Loading project")
     const host: LoadedSixbHost = await loadSixbFromEntry(entry)
     sixb = host
     abort.signal.throwIfAborted()
@@ -131,7 +119,7 @@ export async function runDevRuntime(options: DevOptions = {}) {
       cohostWorkers: true,
       api: {
         start: () => {
-          step("Starting server")
+          task.step("Starting server")
           return server.start()
         },
         stop: () => server.stop({ timeoutMs: 0 }),
@@ -143,7 +131,7 @@ export async function runDevRuntime(options: DevOptions = {}) {
     })
     abort.signal.throwIfAborted()
 
-    step("Starting app")
+    task.step("Starting app")
     const devApp = await startDevApp(customApp, { host: topology.host, port: topology.appPort })
     customAppServer = devApp.server
     abort.signal.throwIfAborted()
@@ -165,8 +153,8 @@ export async function runDevRuntime(options: DevOptions = {}) {
       ].flatMap(({ type, worker }) => (worker ? [{ type, concurrency: worker.concurrency }] : [])),
       warnings: devApp.warning ? [devApp.warning, ...runtime.warnings] : runtime.warnings,
     }
-    task?.stop()
-    if (!reportOnly) await renderStatic(devView(view))
+    task.stop()
+    await renderStatic(devView(view))
 
     process.env.SIXB_DEV_READY = "1"
     send({
@@ -175,24 +163,19 @@ export async function runDevRuntime(options: DevOptions = {}) {
       app: customAppServer
         ? { url: servedUrl(topology), apiOrigin: topology.apiPublicOrigin }
         : null,
-      view,
     })
 
     await Promise.race([stopped, runtime.waitForWorkerFailure()])
   } catch (error) {
     if (!abort.signal.aborted) {
-      const remediation = errorRemediation(error)
-      send({
-        type: "startup-error",
-        error: { message: errorMessage(error), ...(remediation ? { remediation } : {}) },
-      })
-      task?.stop()
-      if (!reportOnly) await renderCliError(error)
+      send({ type: "startup-error" })
+      task.stop()
+      await renderCliError(error)
       process.exitCode = 1
     }
   } finally {
     process.env.SIXB_DEV_READY = ""
-    task?.stop()
+    task.stop()
     await stopQuietly(() => customAppServer?.stop() ?? Promise.resolve())
     await stopQuietly(() => runtime?.stop() ?? Promise.resolve())
     if (sixb && !runtimeOwnsProviders) await stopSixbProviders(sixb)

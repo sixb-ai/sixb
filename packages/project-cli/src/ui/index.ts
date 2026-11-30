@@ -6,10 +6,7 @@ import { glyph, SPINNER_FRAMES, tone } from "./theme"
 export * from "./deploy-screens"
 export * from "./screens"
 
-/**
- * Writes a finished screen. Screens are plain strings, so nothing here loads a renderer: the
- * live screens (`sixb dev`, a deploy in progress, prompts) live in `./live` and load on demand.
- */
+/** Writes a finished screen. Screens are plain strings. */
 export async function renderStatic(view: string): Promise<void> {
   process.stdout.write(view)
 }

@@ -23,7 +23,6 @@ import {
   screen,
   section,
   stack,
-  table,
   visibleWidth,
   warnings as warningLines,
   wrap,
@@ -171,50 +170,6 @@ export function keyValueResultView({
     message ? paragraph(message, tone.muted) : null
   )
 }
-
-/** A list. The header names the command, which already says what the list is. */
-export function tableResultView({
-  subtitle,
-  headers,
-  rows: cells,
-  emptyMessage,
-}: {
-  subtitle?: string
-  headers: readonly string[]
-  rows: readonly (readonly string[])[]
-  emptyMessage: string
-}): string {
-  return screen(
-    header(undefined, subtitle),
-    cells.length > 0 ? table(headers, cells) : tone.muted(emptyMessage)
-  )
-}
-
-export function secretResultView({
-  title,
-  subtitle,
-  items,
-  secretLabel = "Token",
-  secret,
-  message = "Store this token now. Sixb will not show it again.",
-}: {
-  title: string
-  subtitle?: string
-  items: readonly KeyValueItem[]
-  secretLabel?: string
-  secret: string
-  message?: string
-}): string {
-  return screen(
-    header(undefined, subtitle),
-    rows(items),
-    headline("ok", title),
-    stack(tone.muted(secretLabel), paint(secret, { color: palette.blue, bold: true })),
-    message ? marked(tone.warn(glyph.warn), message, tone.warn) : null
-  )
-}
-
-// ─── Roles ───────────────────────────────────────────────────────────────────
 
 const RUNNING = `${tone.blue(glyph.live)} ${tone.strong("running")}`
 
@@ -491,22 +446,6 @@ export function lakeCleanupView({
   )
 }
 
-export function initView({
-  name,
-  files,
-  commands: next,
-}: {
-  name: string
-  files: readonly string[]
-  commands: readonly string[]
-}): string {
-  return screen(
-    headline("ok", "Sixb initialized", `${name} · ${plural(files.length, "file")}`),
-    section("Next steps", commands(next))
-  )
-}
-
-/** A path under the working directory reads shorter relative to it. */
 function relativePath(path: string): string {
   const cwd = process.cwd()
   if (path === cwd) return "."

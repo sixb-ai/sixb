@@ -1,5 +1,5 @@
 /**
- * The CLI's look, shared by the printed screens and the live ones.
+ * The CLI's look, shared by every screen.
  *
  * Sixb's colors: ink and paper, one blue for a live signal, and the "water" blues the mosaic fills
  * with, palest first. Body text keeps the terminal's own foreground, so every screen reads on a

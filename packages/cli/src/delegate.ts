@@ -19,8 +19,6 @@ export const PROJECT_COMMANDS = new Set([
   "desktop",
   "db",
   "lake",
-  "init",
-  "agent",
   "connect",
 ])
 
@@ -75,7 +73,7 @@ export async function runProjectCli(entry: string, args: readonly string[]): Pro
 }
 
 /** Project commands that need no project: a global install of `@sixb/project-cli` runs them. */
-const COMMANDS_OUTSIDE_A_PROJECT = new Set(["agent", "connect"])
+const COMMANDS_OUTSIDE_A_PROJECT = new Set(["connect"])
 
 /** Why a project command has no `@sixb/project-cli` to run on, and what to do about it. */
 export function projectCliUnavailable(
@@ -96,13 +94,6 @@ export function projectCliUnavailable(
       hint: dependsOnProjectCli(project)
         ? `Run 'bun install' in ${project}.`
         : `Run 'bun add @sixb/project-cli' in ${project}.`,
-    }
-  }
-
-  if (command === "init") {
-    return {
-      message: "'sixb init' runs on @sixb/project-cli, which is not installed here.",
-      hint: "Run 'bun create sixb <dir>' to create a project.",
     }
   }
 

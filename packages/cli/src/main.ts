@@ -18,17 +18,7 @@ const CONNECTION_FLAGS = new Set(["api-url", "profile", "token"])
 async function main(args: readonly string[]): Promise<void> {
   const [command, ...rest] = args
 
-  // `sixb` alone in an interactive terminal launches the TUI when `@sixb/project-cli` is available.
-  if (!command) {
-    if (process.stdin.isTTY && process.stdout.isTTY) {
-      const projectCli = findProjectCli()
-      if (projectCli) {
-        process.exitCode = await runProjectCli(projectCli, [])
-        return
-      }
-    }
-    return writeText(renderHelp())
-  }
+  if (!command) return writeText(renderHelp())
 
   if (isHelp(command)) {
     if (rest.length > 0 && isInstanceCommand(rest[0] ?? "")) {

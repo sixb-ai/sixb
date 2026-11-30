@@ -95,7 +95,7 @@ export function deployReleaseView({
   )
 }
 
-/** The plain line a finished step prints where there is no live view, and in CI logs. */
+/** The line a finished deploy step prints. */
 export function deployStepLine(label: string, seconds: string): string {
   return `${tone.ok(glyph.ok)} ${label} ${tone.faint(`(${seconds}s)`)}`
 }

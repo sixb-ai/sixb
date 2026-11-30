@@ -11,7 +11,7 @@ import {
   stringOption,
   wantsManagementJson,
 } from "./lib/command-line"
-import { errorMessage, SixbApiError } from "./lib/errors"
+import { errorMessage } from "./lib/errors"
 
 const args = process.argv.slice(2)
 
@@ -87,17 +87,6 @@ async function readPackageVersion(): Promise<string> {
 }
 
 async function main(): Promise<void> {
-  // `sixb` alone, in a terminal: the full-screen app. Anywhere else it prints its help.
-  if (args.length === 0) {
-    const { canRunLive } = await import("./ui/live/can-run-live")
-    if (canRunLive()) {
-      const { runTui } = await import("./tui")
-      await runTui({ version: VERSION })
-      // Its turns ended and its session closed, or their wait ran out: nothing is left to wait for,
-      // and whatever the app leaves running would keep the terminal from its prompt.
-      process.exit()
-    }
-  }
   const parsed = parseCliArgs(args)
   if (parsed.kind === "version") {
     const { renderVersion } = await import("./ui")
@@ -196,27 +185,14 @@ async function main(): Promise<void> {
       break
     }
 
-    case "agent": {
-      const { runAgent } = await import("./commands/agent")
-      await runAgent({
-        text: positionals,
-        thread: getFlag("thread"),
-        cloud: hasFlag("cloud"),
-        approvalMode: getFlag("approval-mode"),
-        json: hasFlag("json"),
-        detach: hasFlag("detach"),
-        apiUrl: getFlag("api-url"),
-        profile: getFlag("profile"),
-      })
-      break
-    }
-
     case "connect": {
       const { runConnect } = await import("./commands/connect")
       await runConnect({
         folders: positionals,
         yes: hasFlag("yes"),
         json: hasFlag("json"),
+        keepAwake: !hasFlag("no-keep-awake"),
+        forget: getFlag("forget"),
         apiUrl: getFlag("api-url"),
         profile: getFlag("profile"),
       })
@@ -394,12 +370,6 @@ async function main(): Promise<void> {
       break
     }
 
-    case "init": {
-      const { runInit } = await import("./commands/init")
-      await runInit(positionals[0])
-      break
-    }
-
     default:
       assertNever(parsed.id)
   }
@@ -453,13 +423,12 @@ function cliErrorBody(error: unknown): {
 }
 
 /**
- * The CLI's own API error, or the one `@sixb/client` throws on `throwOnError`: another class, known
- * by its shape. The client is not imported here, so a command that never calls the API never loads it.
+ * The error `@sixb/client` throws on `throwOnError`, known by its shape. The client is not imported
+ * here, so a command that never calls the API never loads it.
  */
 function isApiError(
   error: unknown
 ): error is { readonly status?: number; readonly message: string } {
-  if (error instanceof SixbApiError) return true
   return (
     error instanceof Error &&
     error.name === "SixbApiError" &&

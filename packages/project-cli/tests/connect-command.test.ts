@@ -183,6 +183,32 @@ describe("sixb connect", () => {
 
   // Guard proof: leave the session open on SIGTERM, dropping stopOnHangUp from runConnect; a stopped
   // computer reads as online for a minute, and messages sent then wait with nobody told.
+  // Reproduce: drop the `forget` branch from runConnect; it connects and runs until stopped instead.
+  test("with --forget, takes a folder back for this instance alone, without connecting", async () => {
+    const { notes, env, root, sessions, allowedFile } = await project()
+    await Bun.write(
+      allowedFile,
+      JSON.stringify({
+        [`acme at ${env.SIXB_API_URL}`]: [notes],
+        "acme at https://another.test": [notes],
+      })
+    )
+
+    const result = await runCliToCompletion({
+      cmd: [process.execPath, CLI, "connect", "--forget", notes],
+      cwd: root,
+      env,
+      timeoutMs: FAST_CLI_TIMEOUT_MS,
+    })
+
+    expect(result.exitCode, result.stderr).toBe(0)
+    expect(JSON.parse(await readFile(allowedFile, "utf-8"))).toEqual({
+      [`acme at ${env.SIXB_API_URL}`]: [],
+      "acme at https://another.test": [notes],
+    })
+    expect(sessions).toEqual([])
+  })
+
   test("with --yes, allows the folder, reports it as JSON, and closes its session when stopped", async () => {
     const { notes, env, root, sessions, allowedFile } = await project()
     const child = Bun.spawn([process.execPath, CLI, "connect", notes, "--yes", "--json"], {

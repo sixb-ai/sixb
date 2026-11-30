@@ -27,7 +27,6 @@
       "@sixb/client/logs": ["./packages/client/src/logs.ts"],
       "@sixb/client/models": ["./packages/client/src/models.ts"],
       "@sixb/client/query": ["./packages/client/src/query.ts"],
-      "create-sixb/scaffold": ["./packages/create-sixb/src/scaffold.ts"],
       "@sixb/connector-ace-iot": ["./connectors/ace-iot/src/index.ts"],
       "@sixb/connector-companycam": ["./connectors/companycam/src/index.ts"],
       "@sixb/connector-ctm": ["./connectors/ctm/src/index.ts"],

@@ -97,7 +97,6 @@ const ACCOUNT_COMMANDS = `Account:
   sixb profile list|show|use ...      Saved profiles; --profile picks one for a command`
 
 const PROJECT_COMMANDS_HELP = `Project, run on the project's own @sixb/project-cli:
-  sixb init [dir]                     Create a Sixb project in a directory
   sixb dev                            Run the project locally, restarting as you edit
   sixb check                          Validate project configuration and health
   sixb typegen                        Generate ontology types for typed queries
@@ -112,8 +111,6 @@ const PROJECT_COMMANDS_HELP = `Project, run on the project's own @sixb/project-c
   sixb desktop build                  Ship the app as a desktop app
 
 Agent on this computer:
-  sixb                                Open the terminal app
-  sixb agent                          Ask the agent; it works in this folder
   sixb connect                        Run messages from the web in folders on this computer`
 
 /** What the agent reads in its prompt: the API commands, and how to work with them in a sandbox. */

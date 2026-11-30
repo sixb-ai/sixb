@@ -1,20 +1,7 @@
 /**
- * What the dev process tells the supervisor over IPC. The supervisor outlives every restart, so
- * when it draws the terminal's live footer the dev process reports instead of printing.
+ * What the dev process tells the supervisor over IPC. The supervisor outlives every restart: it
+ * opens the desktop window once the app is served, and knows whether the app reloads itself.
  */
-
-/** Set on the dev process when the supervisor draws the screen; the process then only reports. */
-export const DEV_UI_ENV = "SIXB_DEV_UI"
-
-/** The steps a dev process goes through before it serves, in order. */
-export const DEV_STARTUP_STEPS = [
-  "Generating types",
-  "Loading project",
-  "Starting server",
-  "Starting app",
-] as const
-
-export type DevStartupStep = (typeof DEV_STARTUP_STEPS)[number]
 
 /** What a dev process serves once it is ready. */
 export interface DevReadyView {
@@ -28,17 +15,10 @@ export interface DevReadyView {
   readonly warnings: readonly string[]
 }
 
-export interface DevStartupFailure {
-  readonly message: string
-  readonly remediation?: string
-}
-
 export type DevChildMessage =
-  | { readonly type: "status"; readonly step: DevStartupStep }
   | {
       readonly type: "ready"
       readonly watchesApp: boolean
       readonly app: { readonly url: string; readonly apiOrigin: string } | null
-      readonly view?: DevReadyView
     }
-  | { readonly type: "startup-error"; readonly error?: DevStartupFailure }
+  | { readonly type: "startup-error" }
