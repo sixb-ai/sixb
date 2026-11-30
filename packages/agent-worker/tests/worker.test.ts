@@ -14092,7 +14092,7 @@ describe("AgentWorker", () => {
       expect(env?.SIXB_CONTEXT_DIR).toContain("/.sixb/agent")
       expect(env?.SIXB_SKILLS_DIR).toContain("/.sixb/agent/skills")
       expect(env?.SIXB_BIN_DIR).toContain("/.sixb/agent/bin")
-      expect(env?.SIXB_"sixb-agent-runtime/v1").toBe("sixb-agent-runtime/v1")
+      expect(env?.SIXB_AGENT_RUNTIME_PROFILE).toBe("sixb-agent-runtime/v1")
       expect(env?.SIXB_RUNTIME_PROBE_FILE).toContain("/.sixb/agent/runtime/read-probe.txt")
       expect(env?.BASH_ENV).toContain("/.sixb/agent/context/bash-env")
       expect(env?.SIXB_ATTACHMENTS).toContain("/.sixb/agent/context/attachments.json")
