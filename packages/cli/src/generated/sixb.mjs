@@ -4892,17 +4892,6 @@ function isNotFound(error) {
 
 // src/main.ts
 var CONNECTION_FLAGS = new Set(["api-url", "profile", "token"]);
-var MOVED_COMMANDS = {
-  api: "sixb serve api",
-  app: "sixb serve app",
-  orchestrator: "sixb serve orchestrator",
-  rules: "sixb serve rules",
-  worker: "sixb serve worker",
-  "worker-group": "sixb serve worker-group",
-  token: "sixb tokens",
-  "service-account": "sixb service-accounts",
-  history: "sixb threads messages"
-};
 async function main(args) {
   const [command, ...rest] = args;
   if (!command) {
@@ -4973,10 +4962,6 @@ async function main(args) {
   if (PROJECT_COMMANDS.has(command)) {
     const { message, hint } = projectCliUnavailable(command);
     fail(message, "runtime_unavailable", hint);
-  }
-  const moved = MOVED_COMMANDS[command];
-  if (moved) {
-    fail(`'sixb ${command}' is now '${moved}'.`, "invalid_arguments", `Run '${moved} --help'.`);
   }
   fail(`Unknown command '${command}'. Run 'sixb --help'.`);
 }

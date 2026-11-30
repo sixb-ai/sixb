@@ -1207,26 +1207,6 @@ export function runSandboxCliContractSuite(implementation: SandboxCliContractImp
       }
     })
 
-    // Guard proof: drop MOVED_COMMANDS from src/main.ts; these read "Unknown command".
-    test("names the new command for one that moved, before any request", async () => {
-      const api = startGraphApi()
-      try {
-        for (const [args, message] of [
-          [["api", "--port", "3001"], "'sixb api' is now 'sixb serve api'."],
-          [["worker-group", "sync"], "'sixb worker-group' is now 'sixb serve worker-group'."],
-          [["token", "list"], "'sixb token' is now 'sixb tokens'."],
-          [["history", "3"], "'sixb history' is now 'sixb threads messages'."],
-        ] as const) {
-          const result = await runCli(implementation, args, apiEnv(api))
-          expect(result.exitCode).toBe(2)
-          expect(JSON.parse(result.stderr).error.message).toBe(message)
-        }
-        expect(api.requests).toHaveLength(0)
-      } finally {
-        api.close()
-      }
-    })
-
     test("refuses origin and header overrides before any request", async () => {
       const api = startGraphApi()
       try {
