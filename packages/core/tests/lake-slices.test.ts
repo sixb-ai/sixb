@@ -1,22 +1,13 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test"
-import {
-  can,
-  change,
-  col,
-  defineDataset,
-  defineGroup,
-  defineMarking,
-  defineRole,
-  resolveAuthorizationContext,
-  SixbHost,
-} from "../src"
+import { change, col, defineDataset, defineMarking, SixbHost } from "../src"
 import {
   issueLakeSliceToken,
   LAKE_SLICE_KEEP_MS,
+  type LakeSliceCutHost,
   type LakeSliceHost,
   openLakeSliceFile,
   releaseLakeSliceFiles,
-  renewLakeSliceToken,
+  type WriteLakeSliceOptions,
   writeLakeSlice,
 } from "../src/datasets/lake-slices"
 import {
@@ -43,19 +34,6 @@ const payroll = defineDataset("hr.payroll", {
   schema: [col("id", "string"), col("salary", "float64")],
   primaryKey: "id",
 })
-
-const analysts = defineGroup("analysts")
-const finance = defineGroup("finance")
-const hr = defineGroup("hr")
-const readers = defineRole("readers", {
-  grantedTo: [analysts, finance],
-  grants: [can.view(invoices), can.view(orders)],
-})
-const financeClearance = defineRole("finance-clearance", {
-  grantedTo: [finance],
-  clearances: [financial],
-})
-const hrReaders = defineRole("hr-readers", { grantedTo: [hr], grants: [can.view(payroll)] })
 
 /** A lake whose slices and files the tests record and serve from memory. */
 class ForkableLake extends InMemoryLakeStorage {
@@ -100,8 +78,6 @@ async function seed() {
     ontology: [],
     datasets: [invoices, orders, payroll],
     markings: [financial],
-    groups: [analysts, finance, hr],
-    roles: [readers, financeClearance, hrReaders],
     ...createTestRuntimeDeps(),
     lakeStorage,
   })
@@ -112,23 +88,17 @@ async function seed() {
   await trusted.datasets.ingest(orders, { changes: [change.upsert({ id: "ord-1", total: 3 })] })
   await trusted.datasets.ingest(payroll, { changes: [change.upsert({ id: "emp-1", salary: 9 })] })
 
-  const person = (id: string, groupIds: readonly string[]) =>
-    createTestSixb(host, {
-      authorization: resolveAuthorizationContext({
-        principal: { type: "user", id },
-        groupIds,
-        roles: host.definitions.security.listResolvedRoles(),
-      }),
+  // Nobody holds a grant or a clearance here: a slice holds every dataset all the same.
+  const cut = (input: Partial<WriteLakeSliceOptions> = {}) =>
+    writeLakeSlice(host, {
+      userId: "usr_analyst",
+      point: "point-1",
+      path: "/tmp/slice",
+      branch: "invoice-reminders",
+      ...input,
     })
 
-  return {
-    host,
-    lakeStorage,
-    trusted,
-    person,
-    analyst: person("usr_analyst", [analysts.id]),
-    accountant: person("usr_accountant", [finance.id]),
-  }
+  return { host, lakeStorage, trusted, cut }
 }
 
 afterEach(() => {
@@ -136,25 +106,25 @@ afterEach(() => {
 })
 
 describe("lake slices", () => {
-  // Red check: in writeLakeSlice, hold every dataset that has a version, whatever it hides.
-  test("hold what their person reads in full, skip what they read in part, and never name the rest", async () => {
-    const { host, lakeStorage, analyst } = await seed()
+  // Red check: in writeLakeSlice, keep only the datasets a person may view, or those without a
+  // marked column, and payroll or the invoices are missing.
+  test("hold every dataset production declares, marked columns and all", async () => {
+    const { host, lakeStorage, cut } = await seed()
 
-    const slice = await writeLakeSlice(host, analyst, {
-      point: "point-1",
-      path: "/tmp/slice",
-      branch: "invoice-reminders",
+    const slice = await cut()
+
+    const latest = async (datasetId: string) => ({
+      datasetId,
+      versionId: `${(await lakeStorage.getLatestVersion(datasetId))?.versionId}`,
     })
-
-    const ordersVersion = await lakeStorage.getLatestVersion(orders.id)
     expect(slice.versions).toEqual([
-      { datasetId: orders.id, versionId: `${ordersVersion?.versionId}` },
+      await latest(invoices.id),
+      await latest(orders.id),
+      await latest(payroll.id),
     ])
-    expect(slice.skipped).toEqual([
-      { datasetId: invoices.id, reason: "missing_clearance", columns: ["amount"] },
-    ])
-    expect(lakeStorage.askedAbout.sort()).toEqual([invoices.id, orders.id])
-    // The producer is recorded as the reader sees it: an ingestion, without its execution.
+    expect(slice).not.toHaveProperty("skipped")
+    expect(lakeStorage.askedAbout.sort()).toEqual([invoices.id, orders.id, payroll.id])
+    // The producer is recorded as production keeps it.
     expect(lakeStorage.slices).toMatchObject([
       {
         point: "point-1",
@@ -162,30 +132,21 @@ describe("lake slices", () => {
         path: "/tmp/slice",
       },
     ])
-    // The slice is recorded with its exact files.
-    expect(
-      (await host.storage.lakeSlices?.get({ projectId: host.id, id: slice.id }))?.files
-    ).toEqual(slice.versions.map(filePath))
+    // The slice is recorded with its person and its exact files.
+    const record = await host.storage.lakeSlices?.get({ projectId: host.id, id: slice.id })
+    expect(record?.userId).toBe("usr_analyst")
+    expect(record?.files).toEqual(slice.versions.map(filePath))
   })
 
   // Red checks: in openLakeSliceFile, drop the `files.has` check, or the expiry check.
   test("a token reads only its slice's files, and only until it expires", async () => {
     setSystemTime(new Date("2026-11-24T10:00:00.000Z"))
-    const { host, accountant, lakeStorage } = await seed()
-    const slice = await writeLakeSlice(host, accountant, {
-      point: "point-1",
-      path: "/tmp/slice",
-      branch: "invoice-reminders",
-    })
-    const { token, expiresAt } = await issueLakeSliceToken(host, accountant, { sliceId: slice.id })
-    const payrollVersion = await lakeStorage.getLatestVersion(payroll.id)
-    const outside = filePath({ datasetId: payroll.id, versionId: `${payrollVersion?.versionId}` })
+    const { host, cut } = await seed()
+    const slice = await cut()
+    const { token, expiresAt } = await issueLakeSliceToken(host, { sliceId: slice.id })
+    const outside = filePath({ datasetId: payroll.id, versionId: "memory:999" })
     const [inside] = slice.versions.map(filePath)
 
-    expect(slice.versions.map((version) => version.datasetId).sort()).toEqual([
-      invoices.id,
-      orders.id,
-    ])
     expect(expiresAt).toEqual(new Date("2026-11-24T10:15:00.000Z"))
     expect((await openLakeSliceFile(host, { token, path: `${inside}` })).kind).toBe("file")
     expect(await openLakeSliceFile(host, { token, path: outside })).toEqual({ kind: "not_found" })
@@ -199,103 +160,23 @@ describe("lake slices", () => {
     })
   })
 
-  // Red check: in issueLakeSliceToken, drop the loop that checks each version again.
-  test("a token is issued only while its person still reads every version in full", async () => {
-    const { host, accountant, analyst, person } = await seed()
-    const slice = await writeLakeSlice(host, accountant, {
-      point: "point-1",
-      path: "/tmp/slice",
-      branch: "invoice-reminders",
-    })
-    // The same person, since moved out of finance.
-    const demoted = person("usr_accountant", [analysts.id])
+  test("a slice is cut for a person, and a token issued for a slice that exists", async () => {
+    const { host, cut } = await seed()
 
-    expect(
-      String(await issueLakeSliceToken(host, analyst, { sliceId: slice.id }).catch((e) => e))
-    ).toContain("has no lake slice")
-    const refused = await issueLakeSliceToken(host, demoted, { sliceId: slice.id }).catch(
+    const nobody = await cut({ userId: " " }).catch((error) => error)
+    const issued = await issueLakeSliceToken(host, { sliceId: "lakeslice_x" }).catch(
       (error) => error
     )
 
-    expect(refused).toBeInstanceOf(Error)
-    expect(String(refused)).toContain(`can no longer read version`)
-    expect(String(refused)).toContain(invoices.id)
-  })
-
-  test("only a person's own request cuts a slice or reads with it", async () => {
-    const { host, trusted } = await seed()
-
-    const cut = await writeLakeSlice(host, trusted, {
-      point: "point-1",
-      path: "/tmp/s",
-      branch: "invoice-reminders",
-    }).catch((error) => error)
-    const issued = await issueLakeSliceToken(host, trusted, { sliceId: "lakeslice_x" }).catch(
-      (error) => error
-    )
-
-    expect(String(cut)).toContain("Only a person's own request can cut a lake slice")
-    expect(String(issued)).toContain("Only a person's own request")
-  })
-
-  // Red check: in renewLakeSliceToken's reader, resolve the person's groups as they were, not now.
-  test("are renewed for a person outside their requests, as they read production now", async () => {
-    const { host, accountant } = await seed()
-    const slice = await writeLakeSlice(host, accountant, {
-      point: "point-1",
-      path: "/tmp/slice",
-      branch: "invoice-reminders",
-    })
-    const auth = host.storage.auth
-    if (!auth) throw new Error("The test storage keeps members")
-    await auth.users.create({
-      projectId: host.id,
-      id: "usr_accountant",
-      email: "accountant@acme.com",
-    })
-    await auth.groupMemberships.upsert({
-      projectId: host.id,
-      userId: "usr_accountant",
-      groupId: finance.id,
-      source: "manual",
-    })
-    const renew = () => renewLakeSliceToken(host, { sliceId: slice.id }).catch((error) => error)
-
-    const renewed = await renew()
-    expect(renewed.token).toHaveLength(43)
-    expect(
-      (
-        await openLakeSliceFile(host, {
-          token: renewed.token,
-          path: `${slice.versions.map(filePath)[0]}`,
-        })
-      ).kind
-    ).toBe("file")
-
-    await auth.groupMemberships.remove({
-      projectId: host.id,
-      userId: "usr_accountant",
-      groupId: finance.id,
-    })
-    expect(String(await renew())).toContain("can no longer read version")
-
-    await auth.users.updateStatus({
-      projectId: host.id,
-      id: "usr_accountant",
-      status: "suspended",
-    })
-    expect(String(await renew())).toContain("no longer an active member")
+    expect(String(nobody)).toContain("A lake slice is cut for a person")
+    expect(String(issued)).toContain("There is no lake slice 'lakeslice_x'")
   })
 
   test("keep the files of slices a branch may still read", async () => {
     setSystemTime(new Date("2026-11-24T10:00:00.000Z"))
-    const { host, accountant, lakeStorage } = await seed()
-    const slice = await writeLakeSlice(host, accountant, {
-      point: "point-1",
-      path: "/tmp/slice",
-      branch: "invoice-reminders",
-    })
-    await issueLakeSliceToken(host, accountant, { sliceId: slice.id })
+    const { host, lakeStorage, cut } = await seed()
+    const slice = await cut()
+    await issueLakeSliceToken(host, { sliceId: slice.id })
 
     setSystemTime(new Date(Date.now() + LAKE_SLICE_KEEP_MS))
     await releaseLakeSliceFiles(host)
@@ -309,18 +190,20 @@ describe("lake slices", () => {
   })
 
   test("say which providers a branch needs", async () => {
-    const { host, accountant } = await seed()
+    const { host } = await seed()
     const withoutGrants: LakeSliceHost = { ...host, id: host.id, storage: {} }
-    const withoutForks: LakeSliceHost = {
+    const withoutForks: LakeSliceCutHost = {
       id: host.id,
       storage: host.storage,
       lakeStorage: {},
+      definitions: host.definitions,
     }
 
-    const noGrants = await issueLakeSliceToken(withoutGrants, accountant, {
-      sliceId: "lakeslice_x",
-    }).catch((error) => error)
-    const noForks = await writeLakeSlice(withoutForks, accountant, {
+    const noGrants = await issueLakeSliceToken(withoutGrants, { sliceId: "lakeslice_x" }).catch(
+      (error) => error
+    )
+    const noForks = await writeLakeSlice(withoutForks, {
+      userId: "usr_analyst",
       point: "point-1",
       path: "/tmp/s",
       branch: "b",

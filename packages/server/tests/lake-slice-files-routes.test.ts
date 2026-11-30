@@ -1,17 +1,13 @@
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test"
 import {
-  can,
   change,
   col,
   defineDataset,
-  defineGroup,
-  defineRole,
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
   InMemoryQueues,
   InMemoryStorage,
-  resolveAuthorizationContext,
   SixbHost,
 } from "@sixb/core"
 import { issueLakeSliceToken, writeLakeSlice } from "@sixb/core/internal/lake-slices"
@@ -29,8 +25,6 @@ const payroll = defineDataset("hr.payroll", {
   schema: [col("id", "string"), col("salary", "float64")],
   primaryKey: "id",
 })
-const staff = defineGroup("staff")
-const reader = defineRole("reader", { grantedTo: [staff], grants: [can.view(invoices)] })
 
 // Ten known bytes per file, so ranges are easy to check.
 const content = (path: string) => new TextEncoder().encode(`${path.length}`.padStart(10, "0"))
@@ -75,28 +69,19 @@ async function createApp() {
     lakeStorage,
     blobStorage: new InMemoryBlobStorage(),
     queues: new InMemoryQueues(),
-    groups: [staff],
-    roles: [reader],
     auth: { id: "test", kind: "dev" },
   })
   const trusted = createTestSixb(host)
   await trusted.datasets.ingest(invoices, { changes: [change.upsert({ id: "inv-1", total: 1 })] })
   await trusted.datasets.ingest(payroll, { changes: [change.upsert({ id: "emp-1", salary: 2 })] })
 
-  const person = createTestSixb(host, {
-    authorization: resolveAuthorizationContext({
-      principal: { type: "user", id: "usr_staff" },
-      groupIds: [staff.id],
-      roles: host.definitions.security.listResolvedRoles(),
-    }),
-  })
-  const slice = await writeLakeSlice(host, person, {
+  const slice = await writeLakeSlice(host, {
+    userId: "usr_staff",
     point: "point-1",
     path: "/tmp/unused",
     branch: "invoice-reminders",
   })
-  const { token, expiresAt } = await issueLakeSliceToken(host, person, { sliceId: slice.id })
-  const payrollVersion = await lakeStorage.getLatestVersion(payroll.id)
+  const { token, expiresAt } = await issueLakeSliceToken(host, { sliceId: slice.id })
 
   const app = createSixbApi(
     new SixbServer({ host, quiet: true, browser: createTestBrowserPolicy() })
@@ -108,7 +93,8 @@ async function createApp() {
     token,
     expiresAt,
     inside: filePath(slice.versions[0] as DatasetVersionRef),
-    outside: filePath({ datasetId: payroll.id, versionId: `${payrollVersion?.versionId}` }),
+    // A version the slice does not hold.
+    outside: filePath({ datasetId: payroll.id, versionId: "memory:999" }),
   }
 }
 

@@ -30,8 +30,8 @@ export interface LakeForks {
    * Writes a catalog that holds exactly these versions, one per dataset, cut at the point, to a
    * local file, from one consistent state of the lake. Metadata only, besides the rows the lake
    * keeps in its catalog and the copies of files whose rows the versions do not all return.
-   * Nothing about any other dataset is written, and a version's commit says no more than the
-   * slice's reader may see. Never blocks the lake's other reads and writes while it runs.
+   * Nothing about any other dataset is written. Never blocks the lake's other reads and writes
+   * while it runs.
    *
    * It calls `record` with the exact files the slice serves before it writes any of them, and
    * returns them: the caller records the slice first, so nothing the cut writes is unrecorded.
@@ -56,7 +56,7 @@ export interface LakeVersionsAtInput {
   readonly datasetIds: readonly string[]
 }
 
-/** A version a slice holds, with the producer its reader may see. */
+/** A version a slice holds, with its producer. */
 export interface LakeSliceVersion extends DatasetVersionRef {
   /** Recorded as given; absent, the slice records no producer. */
   readonly producer?: DatasetProducer

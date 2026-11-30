@@ -1,11 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto"
-import { resolveAuthorizationContext } from "../authorization/resolve"
-import { createPrincipalRequestScope } from "../execution/scopes"
-import type { ExecutionScope } from "../execution/types"
 import type { LakeFile, LakeForks, LakeSliceVersion } from "../lake-storage/forks"
 import type { DatasetVersionRef, LakeStorage } from "../lake-storage/types"
-import { isBoundSixb, type Sixb } from "../runtime/sixb"
-import type { SecurityDefinitionCatalog } from "../security/registry"
+import type { DefinitionCatalog } from "../runtime/definitions"
 import type { LakeSliceRecord, LakeSliceStorage, Storage } from "../storage"
 import type { DatasetDefinition } from "./types"
 
@@ -13,11 +9,9 @@ import type { DatasetDefinition } from "./types"
  * A branch reads production's datasets in place: production cuts a slice of its lake's catalog
  * for the person who opens the branch, and serves the files of that slice to a short-lived token.
  *
- * The slice holds a dataset only when that person reads it in full: the `dataset.view` grant, and
- * clearance for every column of the version, as `sixb.datasets.readRows` decides it. A dataset
- * they may view but not read in full is skipped and reported; one they may not view is not
- * mentioned at all. Taking the slice and every token re-check that, so a person who loses access
- * stops reading at the latest when their token expires.
+ * The slice holds every dataset production declares, at its version as of the point, whatever
+ * that person reads: opening a branch takes a grant that trusts them with all of production's
+ * data, and whoever cuts a slice or issues its tokens checks it.
  */
 
 /** Path prefix of the production route that serves a slice's files. */
@@ -34,23 +28,14 @@ const LONGEST_TOKEN_EXPIRY_MS = 24 * 60 * 60_000
 /** 32 random bytes in base64url. */
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/
 
-/** What a branch's lake holds of production's, for the person who opened it. */
+/** What a branch's lake holds of production's. */
 export interface LakeSlice {
   /** The slice's record, which its tokens are issued for. */
   readonly id: string
   /** The point in the lake's history the slice was cut at. */
   readonly point: string
-  /** Each dataset its person reads in full, at its version as of the point. */
+  /** Each dataset that has a version at the point, at that version. */
   readonly versions: readonly DatasetVersionRef[]
-  /** Datasets its person may view but not read in full: the branch holds none of their rows. */
-  readonly skipped: readonly LakeSliceSkip[]
-}
-
-export interface LakeSliceSkip {
-  readonly datasetId: string
-  readonly reason: "missing_clearance"
-  /** The columns its person has no clearance for. */
-  readonly columns: readonly string[]
 }
 
 export interface LakeSliceToken {
@@ -59,6 +44,8 @@ export interface LakeSliceToken {
 }
 
 export interface WriteLakeSliceOptions {
+  /** The person the slice is cut for: its record names them. */
+  readonly userId: string
   readonly point: string
   /** A local file the slice's catalog is written to. */
   readonly path: string
@@ -89,15 +76,10 @@ export interface LakeSliceHost {
   readonly storage: Pick<Storage, "lakeSlices">
 }
 
-/** What production needs to act for a person outside their own request. */
-export interface LakeSliceRenewalHost extends LakeSliceHost {
-  readonly storage: Pick<Storage, "lakeSlices" | "auth">
-  readonly definitions: { readonly security: Pick<SecurityDefinitionCatalog, "listResolvedRoles"> }
-  withScope(scope: ExecutionScope): object
+/** What production cuts a slice from: its lake and the datasets it declares. */
+export interface LakeSliceCutHost extends LakeSliceHost {
+  readonly definitions: { readonly datasets: Pick<DefinitionCatalog<DatasetDefinition>, "list"> }
 }
-
-/** The person a slice is cut for, as their own request sees production. */
-export type LakeSliceReader = Pick<Sixb, "datasets" | "execution">
 
 /**
  * The lake's position now. Take it right after the snapshot of the objects began: every dataset
@@ -108,49 +90,39 @@ export async function currentLakePoint(host: LakeSliceHost): Promise<string> {
 }
 
 /**
- * Cuts the slice of what `reader` reads in full at `point`, writes its catalog to the local file
- * `path`, and records it. The record, with the exact files the slice serves, is written before
- * the cut writes any of them: production's retention holds those files, and keeps the copies,
- * from that moment. A cut that fails leaves no record.
+ * Cuts the slice of every dataset at `point`, writes its catalog to the local file `path`, and
+ * records it. The record, with the exact files the slice serves, is written before the cut writes
+ * any of them: production's retention holds those files, and keeps the copies, from that moment.
+ * A cut that fails leaves no record.
  */
 export async function writeLakeSlice(
-  host: LakeSliceHost,
-  reader: LakeSliceReader,
+  host: LakeSliceCutHost,
   input: WriteLakeSliceOptions
 ): Promise<LakeSlice> {
   const forks = requireForks(host)
   const slices = requireSlices(host)
-  const userId = requirePerson(reader, "cut a lake slice")
+  if (input.userId.trim().length === 0) {
+    throw new Error("[Sixb] A lake slice is cut for a person: name the user it is for.")
+  }
   if (input.branch.trim().length === 0) {
     throw new Error("[Sixb] A lake slice needs the name of the branch it is for.")
   }
 
-  // Only what the person may view: the provider never resolves anything else.
-  const datasets = reader.datasets.list()
+  const datasets = host.definitions.datasets.list()
   const versions = await forks.versionsAt({
     point: input.point,
     datasetIds: datasets.map((dataset) => dataset.id),
   })
 
   const held: LakeSliceVersion[] = []
-  const skipped: LakeSliceSkip[] = []
   for (const dataset of datasets) {
     const version = versions.get(dataset.id)
     if (!version) continue
 
-    const hidden = await hiddenColumns(reader, dataset, version.versionId)
-    if (hidden === null) continue
-
-    if (hidden.length > 0) {
-      skipped.push({ datasetId: dataset.id, reason: "missing_clearance", columns: hidden })
-      continue
-    }
-
-    const visible = await reader.datasets.getVersion(dataset, version.versionId)
     held.push({
       datasetId: dataset.id,
       versionId: version.versionId,
-      ...(visible?.producer === undefined ? {} : { producer: visible.producer }),
+      ...(version.producer === undefined ? {} : { producer: version.producer }),
     })
   }
 
@@ -166,7 +138,7 @@ export async function writeLakeSlice(
         await slices.create({
           id,
           projectId: host.id,
-          userId,
+          userId: input.userId,
           branch: input.branch,
           point: input.point,
           versions: refs,
@@ -181,40 +153,27 @@ export async function writeLakeSlice(
     throw error
   }
 
-  return { id, point: input.point, versions: refs, skipped }
+  return { id, point: input.point, versions: refs }
 }
 
 /**
- * Issues a token that reads the files of a slice `reader` cut. Each call checks again that they
- * read every version of it in full, so a branch keeps reading only while its person could.
+ * Issues a token that reads the files of a slice. It checks nothing of the slice's person: its
+ * caller does.
  */
 export async function issueLakeSliceToken(
   host: LakeSliceHost,
-  reader: LakeSliceReader,
   input: IssueLakeSliceTokenInput
 ): Promise<LakeSliceToken> {
   requireForks(host)
   const slices = requireSlices(host)
-  const userId = requirePerson(reader, "read production's lake from a branch")
 
   const slice = await slices.get({ projectId: host.id, id: input.sliceId })
-  if (!slice || slice.userId !== userId) {
-    throw new Error(`[Sixb] '${userId}' has no lake slice '${input.sliceId}'. Take a new slice.`)
+  if (!slice) {
+    throw new Error(`[Sixb] There is no lake slice '${input.sliceId}'. Take a new slice.`)
   }
 
   const createdAt = new Date()
   const expiresAt = new Date(createdAt.getTime() + tokenExpiry(input.expiresInMs))
-
-  for (const { datasetId, versionId } of slice.versions) {
-    const dataset = reader.datasets.getById(datasetId)
-    const hidden = dataset ? await hiddenColumns(reader, dataset, versionId) : null
-    if (hidden === null || hidden.length > 0) {
-      throw new Error(
-        `[Sixb] '${userId}' can no longer read version '${versionId}' of dataset '${datasetId}' in full. Take a new slice for the branch.`
-      )
-    }
-  }
-
   const token = randomBytes(32).toString("base64url")
   await slices.createGrant({
     id: `lakeslicegrant_${randomUUID()}`,
@@ -226,20 +185,6 @@ export async function issueLakeSliceToken(
   })
 
   return { token, expiresAt }
-}
-
-/**
- * Issues a new token for a slice whose person is not making a request, such as production
- * renewing the token of a branch it hosts. It reads production as that person does now, from
- * their membership and the project's roles, and checks their access as `issueLakeSliceToken` does.
- */
-export async function renewLakeSliceToken(
-  host: LakeSliceRenewalHost,
-  input: IssueLakeSliceTokenInput
-): Promise<LakeSliceToken> {
-  const slice = await requireSlices(host).get({ projectId: host.id, id: input.sliceId })
-  if (!slice) throw new Error(`[Sixb] There is no lake slice '${input.sliceId}'. Take a new slice.`)
-  return issueLakeSliceToken(host, await readerFor(host, slice.userId), input)
 }
 
 /** The file a token may read at `path`, if any: one its slice recorded serving. */
@@ -290,53 +235,6 @@ export async function releaseLakeSliceFiles(host: LakeSliceHost): Promise<number
   return forks.releaseFiles({ liveSlices: live.map((slice) => slice.files) })
 }
 
-/**
- * The columns of a version its reader cannot read, or null when the version does not exist.
- * This is the reader's own `readRows`, so a slice never decides access otherwise than a read; it
- * reads no row, since its rows are never iterated.
- */
-async function hiddenColumns(
-  reader: LakeSliceReader,
-  dataset: DatasetDefinition,
-  versionId: string
-): Promise<readonly string[] | null> {
-  const read = await reader.datasets.readRows(dataset, { versionId, limit: 0 })
-  return read ? Object.keys(read.redactions ?? {}) : null
-}
-
-/** Production as a person reads it now, outside any request of theirs. */
-async function readerFor(host: LakeSliceRenewalHost, userId: string): Promise<LakeSliceReader> {
-  const auth = host.storage.auth
-  if (!auth) {
-    throw new Error(
-      "[Sixb] Renewing a branch's lake token reads production's members from storage.auth."
-    )
-  }
-
-  const user = await auth.users.getById({ projectId: host.id, id: userId })
-  if (!user || user.status !== "active") {
-    throw new Error(
-      `[Sixb] '${userId}' is no longer an active member: the branch reads nothing more.`
-    )
-  }
-
-  const memberships = await auth.groupMemberships.listForUser({ projectId: host.id, userId })
-  const scope = createPrincipalRequestScope({
-    projectId: host.id,
-    requestId: `lake_slice_renewal_${randomUUID()}`,
-    correlationId: `lake_slice_renewal_${randomUUID()}`,
-    context: resolveAuthorizationContext({
-      principal: { type: "user", id: userId },
-      groupIds: memberships.map((membership) => membership.groupId),
-      roles: host.definitions.security.listResolvedRoles(),
-    }),
-  })
-
-  const sixb = host.withScope(scope)
-  if (!isBoundSixb(sixb)) throw new Error("[Sixb] The host did not return an execution-bound Sixb.")
-  return sixb
-}
-
 // A slice's files never change, and every request of a scan asks for them: kept for the last
 // slices asked about.
 const LISTED_SLICES_KEPT = 64
@@ -378,14 +276,6 @@ function requireForks(host: LakeSliceHost): LakeForks {
 function requireSlices(host: Pick<LakeSliceHost, "storage">): LakeSliceStorage {
   if (!host.storage.lakeSlices) throw new Error(NO_SLICES)
   return host.storage.lakeSlices
-}
-
-function requirePerson(reader: LakeSliceReader, purpose: string): string {
-  const { executor, requestedBy } = reader.execution
-  if (executor.type !== "request" || requestedBy?.type !== "user") {
-    throw new Error(`[Sixb] Only a person's own request can ${purpose}.`)
-  }
-  return requestedBy.id
 }
 
 function tokenExpiry(expiresInMs: number | undefined): number {
