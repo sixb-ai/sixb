@@ -1,53 +1,20 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdtemp, readFile, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
+import { readFile } from "node:fs/promises"
+import { join } from "node:path"
+import { isolatedConfig, runCli } from "./cli-process"
 
-const repoRoot = resolve(import.meta.dir, "..", "..", "..")
-const cliEntry = resolve(import.meta.dir, "..", "src", "main.ts")
 const servers: Bun.Server<undefined>[] = []
-const tempDirectories: string[] = []
+const cleanups: (() => Promise<void>)[] = []
 
 afterAll(async () => {
   while (servers.length > 0) servers.pop()?.stop(true)
-  await Promise.all(tempDirectories.splice(0).map((path) => rm(path, { recursive: true })))
+  await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()))
 })
 
-async function runCli(
-  args: readonly string[],
-  env: Readonly<Record<string, string | undefined>>,
-  stdin?: string
-): Promise<{ readonly exitCode: number; readonly stdout: string; readonly stderr: string }> {
-  const merged: Record<string, string> = {}
-  for (const [k, v] of Object.entries({ ...process.env, ...env })) {
-    if (v !== undefined) merged[k] = v
-  }
-  const child = Bun.spawn(["bun", cliEntry, ...args], {
-    cwd: repoRoot,
-    env: merged,
-    stdin: stdin === undefined ? "ignore" : new Response(stdin),
-    stdout: "pipe",
-    stderr: "pipe",
-  })
-  const [exitCode, stdout, stderr] = await Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ])
-  return { exitCode, stdout, stderr }
-}
-
 async function tempConfigEnvironment(): Promise<Record<string, string | undefined>> {
-  const configRoot = await mkdtemp(join(tmpdir(), "sixb-cli-profile-"))
-  tempDirectories.push(configRoot)
-  return {
-    XDG_CONFIG_HOME: configRoot,
-    SIXB_API_URL: undefined,
-    SIXB_API_PUBLIC_ORIGIN: undefined,
-    SIXB_API_TOKEN: undefined,
-    SIXB_PROFILE: undefined,
-    SIXB_RUN_ID: undefined,
-  }
+  const config = await isolatedConfig()
+  cleanups.push(config.cleanup)
+  return { ...config.env }
 }
 
 function startProjectServer(

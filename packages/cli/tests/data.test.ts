@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
-import { createInstanceApiClient } from "../src"
 import { dispatch } from "../src/commands"
 import { CliError } from "../src/output"
+import { createInstanceApiClient } from "../src/run"
 
 let server: ReturnType<typeof Bun.serve> | undefined
 

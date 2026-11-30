@@ -3,7 +3,7 @@ import { isHelp, parseCommandArgs, requestsHelp } from "../arguments"
 import { formatShortDate, renderKeyValues, renderOutput, renderTable } from "../format"
 import { fail, writeText } from "../output"
 import { GROUP_HELP } from "./metadata"
-import { asRecord, idSegment, readJson } from "./shared"
+import { asRecord, asRecords, idSegment, readJson } from "./shared"
 
 export async function shares(api: ApiClient, args: readonly string[]): Promise<void> {
   const [sub, ...rest] = args
@@ -21,7 +21,7 @@ export async function shares(api: ApiClient, args: readonly string[]): Promise<v
         ...(options["--primary-id"] ? { primaryId: options["--primary-id"] } : {}),
       })
     )
-    const grants = Array.isArray(result.grants) ? result.grants.map(asRecord) : []
+    const grants = asRecords(result.grants)
     return renderOutput(result, {
       json: options["--json"],
       renderText: () =>

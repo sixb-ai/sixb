@@ -29,7 +29,6 @@ export interface SixbDeviceLogin {
 }
 
 const REFRESH_MARGIN_MS = 60_000
-const refreshing = new WeakMap<SixbSessionStore, Promise<SixbSessionTokens>>()
 
 export function normalizeApiUrl(value: string): string {
   const trimmed = value.trim()
@@ -161,30 +160,18 @@ async function renewSession(
   options: { readonly baseUrl: string; readonly store: SixbSessionStore },
   current: SixbSessionTokens
 ): Promise<SixbSessionTokens> {
-  const active = refreshing.get(options.store)
-  if (active) return active
-
-  const promise = (async () => {
-    const baseUrl = normalizeApiUrl(options.baseUrl)
-    const response = await postJson(baseUrl, "/api/auth/refresh", {
-      refreshToken: current.refreshToken,
-    })
-    if (response.status === 401) {
-      await options.store.clear()
-      throw new SixbSessionEndedError("[SixbCLI] The session has ended. Sign in again.")
-    }
-    if (!response.ok) throw await responseError(response, "refresh the session")
-    const next = parseSessionTokens(asRecord(await response.json()))
-    await options.store.save(next)
-    return next
-  })()
-
-  refreshing.set(options.store, promise)
-  try {
-    return await promise
-  } finally {
-    refreshing.delete(options.store)
+  const baseUrl = normalizeApiUrl(options.baseUrl)
+  const response = await postJson(baseUrl, "/api/auth/refresh", {
+    refreshToken: current.refreshToken,
+  })
+  if (response.status === 401) {
+    await options.store.clear()
+    throw new SixbSessionEndedError("[SixbCLI] The session has ended. Sign in again.")
   }
+  if (!response.ok) throw await responseError(response, "refresh the session")
+  const next = parseSessionTokens(asRecord(await response.json()))
+  await options.store.save(next)
+  return next
 }
 
 async function postJson(

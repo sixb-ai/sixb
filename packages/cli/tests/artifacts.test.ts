@@ -2,9 +2,9 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createInstanceApiClient } from "../src"
 import { artifacts } from "../src/commands/artifacts"
 import { CliError } from "../src/output"
+import { createInstanceApiClient } from "../src/run"
 
 let server: ReturnType<typeof Bun.serve> | undefined
 

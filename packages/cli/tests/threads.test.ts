@@ -2,10 +2,10 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { createInstanceApiClient } from "../src"
 import { memory } from "../src/commands/memory"
 import { threads } from "../src/commands/threads"
 import { CliError } from "../src/output"
+import { createInstanceApiClient } from "../src/run"
 
 let server: ReturnType<typeof Bun.serve> | undefined
 const threadId = process.env.SIXB_THREAD_ID

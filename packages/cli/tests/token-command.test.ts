@@ -1,11 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { resolve } from "node:path"
-import { updateConfig } from "../src/profiles"
+import { runCli, signedInProfile } from "./cli-process"
 
-const repoRoot = resolve(import.meta.dir, "..", "..", "..")
-const cliEntry = resolve(import.meta.dir, "..", "src", "main.ts")
 const servers: Bun.Server<undefined>[] = []
 const cleanups: (() => Promise<void>)[] = []
 
@@ -15,61 +10,6 @@ afterAll(async () => {
   }
   await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()))
 })
-
-async function signedInProfile(apiUrl: string, accessToken: string) {
-  const root = await mkdtemp(resolve(tmpdir(), "sixb-cli-signed-in-"))
-  await updateConfig(
-    () => ({
-      version: 1,
-      currentProfile: "acme",
-      profiles: {
-        acme: {
-          apiUrl,
-          projectId: "acme",
-          session: {
-            accessToken,
-            refreshToken: "sixb_rt_ses_cli.secret",
-            accessExpiresAt: "2099-01-01T00:00:00.000Z",
-          },
-        },
-      },
-    }),
-    { env: { XDG_CONFIG_HOME: root } }
-  )
-  return {
-    env: {
-      XDG_CONFIG_HOME: root,
-      SIXB_API_URL: undefined,
-      SIXB_API_PUBLIC_ORIGIN: undefined,
-      SIXB_API_TOKEN: undefined,
-      SIXB_PROFILE: undefined,
-      SIXB_RUN_ID: undefined,
-    },
-    cleanup: () => rm(root, { recursive: true, force: true }),
-  }
-}
-
-async function runCli(
-  args: readonly string[],
-  env: Readonly<Record<string, string | undefined>>
-): Promise<{ readonly exitCode: number; readonly stdout: string; readonly stderr: string }> {
-  const merged: Record<string, string> = {}
-  for (const [k, v] of Object.entries({ ...process.env, ...env })) {
-    if (v !== undefined) merged[k] = v
-  }
-  const child = Bun.spawn(["bun", cliEntry, ...args], {
-    cwd: repoRoot,
-    env: merged,
-    stdout: "pipe",
-    stderr: "pipe",
-  })
-  const [exitCode, stdout, stderr] = await Promise.all([
-    child.exited,
-    new Response(child.stdout).text(),
-    new Response(child.stderr).text(),
-  ])
-  return { exitCode, stdout, stderr }
-}
 
 describe("sixb tokens command", () => {
   test.concurrent("creates a token from the profile's sign-in", async () => {

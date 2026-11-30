@@ -26,16 +26,13 @@ export interface StatusReport {
 }
 
 export interface StatusContext {
-  readonly apiUrl?: string
-  readonly authenticated?: boolean
+  /** True when the connection carries a token; left out when it carries none. */
+  readonly authenticated?: true
   readonly profile?: string
   readonly source?: string
 }
 
-export async function fetchStatus(
-  api: ApiClient,
-  context: StatusContext = {}
-): Promise<StatusReport> {
+async function fetchStatus(api: ApiClient, context: StatusContext = {}): Promise<StatusReport> {
   const project = asRecord(await api.get("/api/project"))
   if (typeof project.id !== "string" || project.id.length === 0) {
     throw new CliError(
@@ -46,7 +43,7 @@ export async function fetchStatus(
   return {
     ok: true,
     connected: true,
-    apiUrl: context.apiUrl ?? api.baseUrl,
+    apiUrl: api.baseUrl,
     cli: { version: INSTANCE_CLI_VERSION },
     runtime: javascriptRuntime(),
     project: {
@@ -78,14 +75,7 @@ export async function status(
           ...(report.profile ? [{ label: "Profile", value: report.profile }] : []),
           { label: "Project", value: report.project.id },
           { label: "API", value: report.apiUrl },
-          ...(report.authenticated === undefined
-            ? []
-            : [
-                {
-                  label: "Authentication",
-                  value: report.authenticated ? "token" : "not required",
-                },
-              ]),
+          ...(report.authenticated ? [{ label: "Authentication", value: "token" }] : []),
           { label: "Runtime", value: `${report.runtime.name} ${report.runtime.version}` },
         ],
       }),

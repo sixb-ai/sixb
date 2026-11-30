@@ -24,25 +24,13 @@ export async function runApiCommand(args: readonly string[]): Promise<boolean> {
     return true
   }
 
-  if (!command) {
+  if (!command || (isHelp(command) && (rest.length === 0 || isHelp(rest[0])))) {
     writeText(renderHelp())
     return true
   }
 
-  if (isHelp(command)) {
-    if (rest.length === 0) {
-      writeText(renderHelp())
-      return true
-    }
-    const [subject = ""] = rest
-    if (subject === "login") await login(["--help"])
-    else if (subject === "logout") await logout(["--help"])
-    else if (subject === "profile") await profile(["--help"])
-    else if (isInstanceCommand(subject)) {
-      await runInstanceCli({ args: [...rest, "--help"], connection: { baseUrl: "" } })
-    } else return false
-    return true
-  }
+  // `sixb help objects` is `sixb objects --help`.
+  if (isHelp(command)) return runApiCommand([...rest, "--help"])
 
   if (command === "login") await login(rest)
   else if (command === "logout") await logout(rest)

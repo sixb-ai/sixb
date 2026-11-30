@@ -9,8 +9,15 @@ import {
 } from "../format"
 import { fail, writeText } from "../output"
 import { GROUP_HELP } from "./metadata"
-import { asRecord, idSegment } from "./shared"
-import { assertNotAccessToken, normalizeGroupIds, resolveExpiration } from "./tokens"
+import { asRecord, asRecords, idSegment } from "./shared"
+import {
+  assertNotAccessToken,
+  createdTokenView,
+  normalizeGroupIds,
+  resolveExpiration,
+  revokedTokenView,
+  tokenTable,
+} from "./tokens"
 
 export async function serviceAccounts(api: ApiClient, args: readonly string[]): Promise<void> {
   const [sub, ...rest] = args
@@ -19,7 +26,7 @@ export async function serviceAccounts(api: ApiClient, args: readonly string[]): 
   if (sub === "list") {
     const { options } = parseCommandArgs(rest, { "--json": "boolean" }, "service-accounts list")
     const result = asRecord(await api.get("/api/auth/service-accounts"))
-    const items = Array.isArray(result.serviceAccounts) ? result.serviceAccounts.map(asRecord) : []
+    const items = asRecords(result.serviceAccounts)
     return renderOutput(result, {
       json: options["--json"],
       renderText: () =>
@@ -43,7 +50,6 @@ export async function serviceAccounts(api: ApiClient, args: readonly string[]): 
       rest,
       {
         "--id": "string",
-        "--name": "string",
         "--description": "string",
         "--group": "strings",
         "--json": "boolean",
@@ -51,7 +57,7 @@ export async function serviceAccounts(api: ApiClient, args: readonly string[]): 
       "service-accounts create",
       [0, 1]
     )
-    const name = options["--name"]?.trim() || positionals[0]?.trim()
+    const name = positionals[0]?.trim()
     if (!name) fail("Usage: sixb service-accounts create <name> [--id <id>] [--group <id>]")
     const groupIds = normalizeGroupIds(options["--group"])
     const result = asRecord(
@@ -84,11 +90,11 @@ export async function serviceAccounts(api: ApiClient, args: readonly string[]): 
   if (sub === "disable") {
     const { positionals, options } = parseCommandArgs(
       rest,
-      { "--id": "string", "--json": "boolean" },
+      { "--json": "boolean" },
       "service-accounts disable",
       [0, 1]
     )
-    const id = options["--id"]?.trim() || positionals[0]?.trim()
+    const id = positionals[0]?.trim()
     if (!id) fail("Usage: sixb service-accounts disable <service-account-id>")
     const result = asRecord(
       await api.post(`/api/auth/service-accounts/${idSegment(id)}/disable`, {})
@@ -108,7 +114,7 @@ export async function serviceAccounts(api: ApiClient, args: readonly string[]): 
     })
   }
 
-  if (sub === "tokens" || sub === "token") {
+  if (sub === "tokens") {
     return serviceAccountTokens(api, rest)
   }
 
@@ -132,23 +138,10 @@ async function serviceAccountTokens(api: ApiClient, args: readonly string[]): Pr
     const result = asRecord(
       await api.get(`/api/auth/service-accounts/${idSegment(saId)}/access-tokens`)
     )
-    const items = Array.isArray(result.accessTokens) ? result.accessTokens.map(asRecord) : []
+    const items = asRecords(result.accessTokens)
     return renderOutput(result, {
       json: options["--json"],
-      renderText: () =>
-        renderTable({
-          subtitle: saId,
-          headers: ["Name", "ID", "Status", "Groups", "Last used", "Expires"],
-          rows: items.map((token) => [
-            String(token.name ?? ""),
-            String(token.id ?? ""),
-            String(token.status ?? ""),
-            formatGroups(token.groupIds),
-            formatShortDate(token.lastUsedAt),
-            formatShortDate(token.expiresAt),
-          ]),
-          emptyMessage: "No service-account tokens.",
-        }),
+      renderText: () => tokenTable(items, saId, "No service-account tokens."),
     })
   }
 
@@ -156,7 +149,6 @@ async function serviceAccountTokens(api: ApiClient, args: readonly string[]): Pr
     const { positionals, options } = parseCommandArgs(
       rest,
       {
-        "--name": "string",
         "--expires-at": "string",
         "--expires-in": "string",
         "--group": "strings",
@@ -166,7 +158,7 @@ async function serviceAccountTokens(api: ApiClient, args: readonly string[]): Pr
       [1, 2]
     )
     const saId = positionals[0]?.trim() ?? ""
-    const name = options["--name"]?.trim() || positionals[1]?.trim()
+    const name = positionals[1]?.trim()
     if (!name) {
       fail("Usage: sixb service-accounts tokens create <service-account-id> <name> [options]")
     }
@@ -181,36 +173,21 @@ async function serviceAccountTokens(api: ApiClient, args: readonly string[]): Pr
         ...(groupIds.length > 0 ? { groupIds } : {}),
       })
     )
-    const token = asRecord(result.accessToken)
-    const secret = typeof result.tokenValue === "string" ? result.tokenValue : ""
     return renderOutput(result, {
       json: options["--json"],
-      renderText: () =>
-        renderKeyValues({
-          title: "Created service-account token",
-          titleTone: "green",
-          subtitle: saId,
-          items: [
-            { label: "Name", value: String(token.name ?? "") },
-            { label: "ID", value: String(token.id ?? "") },
-            { label: "Expires", value: formatShortDate(token.expiresAt) },
-            { label: "Groups", value: formatGroups(token.groupIds) },
-            { label: "Token", value: secret },
-          ],
-          note: "Copy this token now; it will not be shown again.",
-        }),
+      renderText: () => createdTokenView(result, "Created service-account token", saId),
     })
   }
 
   if (action === "revoke") {
     const { positionals, options } = parseCommandArgs(
       rest,
-      { "--id": "string", "--json": "boolean" },
+      { "--json": "boolean" },
       "service-accounts tokens revoke",
       [1, 2]
     )
     const saId = positionals[0]?.trim() ?? ""
-    const tokenId = options["--id"]?.trim() || positionals[1]?.trim()
+    const tokenId = positionals[1]?.trim()
     if (!tokenId) {
       fail("Usage: sixb service-accounts tokens revoke <service-account-id> <token-id>")
     }
@@ -220,19 +197,9 @@ async function serviceAccountTokens(api: ApiClient, args: readonly string[]): Pr
         {}
       )
     )
-    const token = asRecord(result.accessToken)
     return renderOutput(result, {
       json: options["--json"],
-      renderText: () =>
-        renderKeyValues({
-          title: "Revoked service-account token",
-          subtitle: saId,
-          items: [
-            { label: "Name", value: String(token.name ?? "") },
-            { label: "ID", value: String(token.id ?? "") },
-            { label: "Status", value: String(token.status ?? "") },
-          ],
-        }),
+      renderText: () => revokedTokenView(result, "Revoked service-account token", saId),
     })
   }
 

@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
-import { createInstanceApiClient, reportError } from "../src"
+import { reportError } from "../src"
 import { actions } from "../src/commands/actions"
 import { workflows } from "../src/commands/workflows"
 import { CliError } from "../src/output"
+import { createInstanceApiClient } from "../src/run"
 
 let server: ReturnType<typeof Bun.serve> | undefined
 let releaseResponse: (() => void) | undefined

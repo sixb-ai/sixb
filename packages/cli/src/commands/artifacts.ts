@@ -24,9 +24,8 @@ interface Comment {
 
 export async function artifacts(api: ApiClient, args: readonly string[]): Promise<void> {
   const [group, sub, ...rest] = args
-  if (!group || isHelp(group)) return writeText(GROUP_HELP.artifacts)
+  if (!group || requestsHelp(args)) return writeText(GROUP_HELP.artifacts)
   if (group === "list") {
-    if (requestsHelp(args.slice(1))) return writeText(GROUP_HELP.artifacts)
     const { options } = parseCommandArgs(
       args.slice(1),
       { "--limit": "string", "--offset": "string" },
@@ -40,12 +39,10 @@ export async function artifacts(api: ApiClient, args: readonly string[]): Promis
     )
   }
   if (group === "get") {
-    if (requestsHelp(args.slice(1))) return writeText(GROUP_HELP.artifacts)
     const { positionals } = parseCommandArgs(args.slice(1), {}, "artifacts get", 1)
     return writeJson(await api.get(`/api/artifacts/${idSegment(positionals[0]?.trim())}`))
   }
   if (group === "version") {
-    if (requestsHelp(args.slice(1))) return writeText(GROUP_HELP.artifacts)
     const { positionals } = parseCommandArgs(args.slice(1), {}, "artifacts version", 2)
     const [artifactId, version] = positionals
     return writeJson(
@@ -55,14 +52,12 @@ export async function artifacts(api: ApiClient, args: readonly string[]): Promis
     )
   }
   if (group === "freeze") {
-    if (requestsHelp(args.slice(1))) return writeText(GROUP_HELP.artifacts)
     const { positionals } = parseCommandArgs(args.slice(1), {}, "artifacts freeze", 1)
     return writeJson(
       await api.post(`/api/artifacts/${idSegment(positionals[0]?.trim())}/freeze`, {})
     )
   }
   if (group === "delete") {
-    if (requestsHelp(args.slice(1))) return writeText(GROUP_HELP.artifacts)
     const { positionals } = parseCommandArgs(args.slice(1), {}, "artifacts delete", 1)
     return writeJson(await api.delete(`/api/artifacts/${idSegment(positionals[0]?.trim())}`))
   }

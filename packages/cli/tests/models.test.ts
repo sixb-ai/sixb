@@ -3,9 +3,9 @@ import { mkdtemp, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Readable } from "node:stream"
-import { createInstanceApiClient } from "../src"
 import { describeCost, describePrice, findModel, models } from "../src/commands/models"
 import type { CliError } from "../src/output"
+import { createInstanceApiClient } from "../src/run"
 
 let server: ReturnType<typeof Bun.serve> | undefined
 /** What the stub API received, and the routes a test adds beside the catalog. */

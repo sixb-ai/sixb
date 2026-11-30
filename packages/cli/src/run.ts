@@ -21,7 +21,7 @@ export async function runInstanceCli(input: RunInstanceCliInput): Promise<void> 
 export function createInstanceApiClient(connection: ApiConnection): ApiClient {
   return new ApiClient({
     baseUrl: connection.baseUrl,
-    ...(connection.token ? { authorization: `Bearer ${connection.token}` } : {}),
+    ...(connection.token ? { token: connection.token } : {}),
     ...(connection.runId ? { runId: connection.runId } : {}),
   })
 }

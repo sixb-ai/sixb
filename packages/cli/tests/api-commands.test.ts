@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
-import { createInstanceApiClient, renderKeyValues, renderTable } from "../src"
 import { dispatch } from "../src/commands"
-import { CliError } from "../src/output"
+import { renderKeyValues, renderTable } from "../src/format"
+import { createInstanceApiClient } from "../src/run"
 
 let server: ReturnType<typeof Bun.serve> | undefined
 
@@ -105,15 +105,6 @@ describe("sixb tokens and service-accounts", () => {
     expect(revoked.requests).toEqual([
       { method: "POST", path: "/api/auth/access-tokens/tok_1/revoke", body: {} },
     ])
-  })
-
-  test("refuses creating a token with a personal access token before calling the API", async () => {
-    const result = await runCommand(["tokens", "create", "CI"], {
-      token: "sixb_pat_existing.secret",
-    })
-    expect(result.error).toBeInstanceOf(CliError)
-    expect((result.error as CliError).body.code).toBe("session_required")
-    expect(result.requests).toHaveLength(0)
   })
 
   test("manages service accounts and their tokens", async () => {

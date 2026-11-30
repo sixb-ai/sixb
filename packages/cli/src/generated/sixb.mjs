@@ -840,11 +840,9 @@ var STATUSES = ["open", "resolved", "all"];
 var MAX_BODY_LENGTH = 4000;
 async function artifacts(api, args) {
   const [group, sub, ...rest] = args;
-  if (!group || isHelp(group))
+  if (!group || requestsHelp(args))
     return writeText(GROUP_HELP.artifacts);
   if (group === "list") {
-    if (requestsHelp(args.slice(1)))
-      return writeText(GROUP_HELP.artifacts);
     const { options } = parseCommandArgs(args.slice(1), { "--limit": "string", "--offset": "string" }, "artifacts list");
     return writeJson(await api.get("/api/artifacts", {
       ...options["--limit"] ? { limit: options["--limit"] } : {},
@@ -852,27 +850,19 @@ async function artifacts(api, args) {
     }));
   }
   if (group === "get") {
-    if (requestsHelp(args.slice(1)))
-      return writeText(GROUP_HELP.artifacts);
     const { positionals } = parseCommandArgs(args.slice(1), {}, "artifacts get", 1);
     return writeJson(await api.get(`/api/artifacts/${idSegment(positionals[0]?.trim())}`));
   }
   if (group === "version") {
-    if (requestsHelp(args.slice(1)))
-      return writeText(GROUP_HELP.artifacts);
     const { positionals } = parseCommandArgs(args.slice(1), {}, "artifacts version", 2);
     const [artifactId, version] = positionals;
     return writeJson(await api.get(`/api/artifacts/${idSegment(artifactId?.trim())}/versions/${idSegment(version?.trim())}`));
   }
   if (group === "freeze") {
-    if (requestsHelp(args.slice(1)))
-      return writeText(GROUP_HELP.artifacts);
     const { positionals } = parseCommandArgs(args.slice(1), {}, "artifacts freeze", 1);
     return writeJson(await api.post(`/api/artifacts/${idSegment(positionals[0]?.trim())}/freeze`, {}));
   }
   if (group === "delete") {
-    if (requestsHelp(args.slice(1)))
-      return writeText(GROUP_HELP.artifacts);
     const { positionals } = parseCommandArgs(args.slice(1), {}, "artifacts delete", 1);
     return writeJson(await api.delete(`/api/artifacts/${idSegment(positionals[0]?.trim())}`));
   }
@@ -1096,14 +1086,12 @@ async function uploadFile(api, source, options = {}) {
   }
   const progress = (stage, loadedBytes) => options.onProgress?.({ stage, loadedBytes, totalBytes: sizeBytes });
   const digest = await fileDigest(source, (hashedBytes) => progress("hash", hashedBytes));
-  const forceServer = options.strategy === "server" || process.env.SIXB_UPLOAD_STRATEGY === "server";
   const upload = stagedUpload(await api.post("/api/files/uploads", {
     fileName: basename(source),
     ...options.mediaType ? { mediaType: options.mediaType } : {},
     sizeBytes,
     digest,
-    ...options.logicalPath ? { logicalPath: options.logicalPath } : {},
-    ...forceServer ? { strategy: "server" } : {}
+    ...options.logicalPath ? { logicalPath: options.logicalPath } : {}
   }));
   try {
     progress("upload", 0);
@@ -2869,33 +2857,20 @@ async function tokens(api, args) {
   if (sub === "list") {
     const { options } = parseCommandArgs(rest, { "--json": "boolean" }, "tokens list");
     const result = asRecord(await api.get("/api/auth/access-tokens"));
-    const items = Array.isArray(result.accessTokens) ? result.accessTokens.map(asRecord) : [];
+    const items = asRecords(result.accessTokens);
     return renderOutput(result, {
       json: options["--json"],
-      renderText: () => renderTable({
-        subtitle: `${items.length} visible`,
-        headers: ["Name", "ID", "Status", "Groups", "Last used", "Expires"],
-        rows: items.map((token) => [
-          String(token.name ?? ""),
-          String(token.id ?? ""),
-          String(token.status ?? ""),
-          formatGroups(token.groupIds),
-          formatShortDate(token.lastUsedAt),
-          formatShortDate(token.expiresAt)
-        ]),
-        emptyMessage: "No personal access tokens."
-      })
+      renderText: () => tokenTable(items, `${items.length} visible`, "No personal access tokens.")
     });
   }
   if (sub === "create") {
     const { positionals, options } = parseCommandArgs(rest, {
-      "--name": "string",
       "--expires-at": "string",
       "--expires-in": "string",
       "--group": "strings",
       "--json": "boolean"
     }, "tokens create", [0, 1]);
-    const name = options["--name"]?.trim() || positionals[0]?.trim();
+    const name = positionals[0]?.trim();
     if (!name)
       fail("Usage: sixb tokens create <name> [--expires-in 90d] [--group <id>]");
     assertNotAccessToken(api);
@@ -2906,47 +2881,69 @@ async function tokens(api, args) {
       ...expiresAt ? { expiresAt } : {},
       ...groupIds.length > 0 ? { groupIds } : {}
     }));
-    const token = asRecord(result.accessToken);
-    const secret = typeof result.tokenValue === "string" ? result.tokenValue : "";
     return renderOutput(result, {
       json: options["--json"],
-      renderText: () => renderKeyValues({
-        title: "Created personal access token",
-        titleTone: "green",
-        items: [
-          { label: "Name", value: String(token.name ?? "") },
-          { label: "ID", value: String(token.id ?? "") },
-          { label: "Expires", value: formatShortDate(token.expiresAt) },
-          { label: "Groups", value: formatGroups(token.groupIds) },
-          { label: "Token", value: secret }
-        ],
-        note: "Copy this token now; it will not be shown again."
-      })
+      renderText: () => createdTokenView(result, "Created personal access token")
     });
   }
   if (sub === "revoke") {
-    const { positionals, options } = parseCommandArgs(rest, { "--id": "string", "--json": "boolean" }, "tokens revoke", [0, 1]);
-    const tokenId = options["--id"]?.trim() || positionals[0]?.trim();
+    const { positionals, options } = parseCommandArgs(rest, { "--json": "boolean" }, "tokens revoke", [0, 1]);
+    const tokenId = positionals[0]?.trim();
     if (!tokenId)
       fail("Usage: sixb tokens revoke <token-id>");
     const result = asRecord(await api.post(`/api/auth/access-tokens/${idSegment(tokenId)}/revoke`, {}));
-    const token = asRecord(result.accessToken);
     return renderOutput(result, {
       json: options["--json"],
-      renderText: () => renderKeyValues({
-        title: "Revoked personal access token",
-        items: [
-          { label: "Name", value: String(token.name ?? "") },
-          { label: "ID", value: String(token.id ?? "") },
-          { label: "Status", value: String(token.status ?? "") }
-        ]
-      })
+      renderText: () => revokedTokenView(result, "Revoked personal access token")
     });
   }
   fail(`Unknown tokens command '${sub}'. Run 'sixb tokens --help'.`);
 }
+function tokenTable(items, subtitle, emptyMessage) {
+  return renderTable({
+    subtitle,
+    headers: ["Name", "ID", "Status", "Groups", "Last used", "Expires"],
+    rows: items.map((token) => [
+      String(token.name ?? ""),
+      String(token.id ?? ""),
+      String(token.status ?? ""),
+      formatGroups(token.groupIds),
+      formatShortDate(token.lastUsedAt),
+      formatShortDate(token.expiresAt)
+    ]),
+    emptyMessage
+  });
+}
+function createdTokenView(result, title, subtitle) {
+  const token = asRecord(result.accessToken);
+  return renderKeyValues({
+    title,
+    titleTone: "green",
+    ...subtitle ? { subtitle } : {},
+    items: [
+      { label: "Name", value: String(token.name ?? "") },
+      { label: "ID", value: String(token.id ?? "") },
+      { label: "Expires", value: formatShortDate(token.expiresAt) },
+      { label: "Groups", value: formatGroups(token.groupIds) },
+      { label: "Token", value: typeof result.tokenValue === "string" ? result.tokenValue : "" }
+    ],
+    note: "Copy this token now; it will not be shown again."
+  });
+}
+function revokedTokenView(result, title, subtitle) {
+  const token = asRecord(result.accessToken);
+  return renderKeyValues({
+    title,
+    ...subtitle ? { subtitle } : {},
+    items: [
+      { label: "Name", value: String(token.name ?? "") },
+      { label: "ID", value: String(token.id ?? "") },
+      { label: "Status", value: String(token.status ?? "") }
+    ]
+  });
+}
 function assertNotAccessToken(api) {
-  const token = api.bearerToken;
+  const { token } = api;
   if (token && (token.startsWith("sixb_pat_") || token.startsWith("sixb_sat_"))) {
     throw new CliError({
       code: "session_required",
@@ -2990,7 +2987,7 @@ async function serviceAccounts(api, args) {
   if (sub === "list") {
     const { options } = parseCommandArgs(rest, { "--json": "boolean" }, "service-accounts list");
     const result = asRecord(await api.get("/api/auth/service-accounts"));
-    const items = Array.isArray(result.serviceAccounts) ? result.serviceAccounts.map(asRecord) : [];
+    const items = asRecords(result.serviceAccounts);
     return renderOutput(result, {
       json: options["--json"],
       renderText: () => renderTable({
@@ -3010,12 +3007,11 @@ async function serviceAccounts(api, args) {
   if (sub === "create") {
     const { positionals, options } = parseCommandArgs(rest, {
       "--id": "string",
-      "--name": "string",
       "--description": "string",
       "--group": "strings",
       "--json": "boolean"
     }, "service-accounts create", [0, 1]);
-    const name = options["--name"]?.trim() || positionals[0]?.trim();
+    const name = positionals[0]?.trim();
     if (!name)
       fail("Usage: sixb service-accounts create <name> [--id <id>] [--group <id>]");
     const groupIds = normalizeGroupIds(options["--group"]);
@@ -3041,8 +3037,8 @@ async function serviceAccounts(api, args) {
     });
   }
   if (sub === "disable") {
-    const { positionals, options } = parseCommandArgs(rest, { "--id": "string", "--json": "boolean" }, "service-accounts disable", [0, 1]);
-    const id = options["--id"]?.trim() || positionals[0]?.trim();
+    const { positionals, options } = parseCommandArgs(rest, { "--json": "boolean" }, "service-accounts disable", [0, 1]);
+    const id = positionals[0]?.trim();
     if (!id)
       fail("Usage: sixb service-accounts disable <service-account-id>");
     const result = asRecord(await api.post(`/api/auth/service-accounts/${idSegment(id)}/disable`, {}));
@@ -3059,7 +3055,7 @@ async function serviceAccounts(api, args) {
       })
     });
   }
-  if (sub === "tokens" || sub === "token") {
+  if (sub === "tokens") {
     return serviceAccountTokens(api, rest);
   }
   fail(`Unknown service-accounts command '${sub}'. Run 'sixb service-accounts --help'.`);
@@ -3073,34 +3069,21 @@ async function serviceAccountTokens(api, args) {
     const { positionals, options } = parseCommandArgs(rest, { "--json": "boolean" }, "service-accounts tokens list", 1);
     const saId = positionals[0]?.trim() ?? "";
     const result = asRecord(await api.get(`/api/auth/service-accounts/${idSegment(saId)}/access-tokens`));
-    const items = Array.isArray(result.accessTokens) ? result.accessTokens.map(asRecord) : [];
+    const items = asRecords(result.accessTokens);
     return renderOutput(result, {
       json: options["--json"],
-      renderText: () => renderTable({
-        subtitle: saId,
-        headers: ["Name", "ID", "Status", "Groups", "Last used", "Expires"],
-        rows: items.map((token) => [
-          String(token.name ?? ""),
-          String(token.id ?? ""),
-          String(token.status ?? ""),
-          formatGroups(token.groupIds),
-          formatShortDate(token.lastUsedAt),
-          formatShortDate(token.expiresAt)
-        ]),
-        emptyMessage: "No service-account tokens."
-      })
+      renderText: () => tokenTable(items, saId, "No service-account tokens.")
     });
   }
   if (action === "create") {
     const { positionals, options } = parseCommandArgs(rest, {
-      "--name": "string",
       "--expires-at": "string",
       "--expires-in": "string",
       "--group": "strings",
       "--json": "boolean"
     }, "service-accounts tokens create", [1, 2]);
     const saId = positionals[0]?.trim() ?? "";
-    const name = options["--name"]?.trim() || positionals[1]?.trim();
+    const name = positionals[1]?.trim();
     if (!name) {
       fail("Usage: sixb service-accounts tokens create <service-account-id> <name> [options]");
     }
@@ -3112,45 +3095,22 @@ async function serviceAccountTokens(api, args) {
       ...expiresAt ? { expiresAt } : {},
       ...groupIds.length > 0 ? { groupIds } : {}
     }));
-    const token = asRecord(result.accessToken);
-    const secret = typeof result.tokenValue === "string" ? result.tokenValue : "";
     return renderOutput(result, {
       json: options["--json"],
-      renderText: () => renderKeyValues({
-        title: "Created service-account token",
-        titleTone: "green",
-        subtitle: saId,
-        items: [
-          { label: "Name", value: String(token.name ?? "") },
-          { label: "ID", value: String(token.id ?? "") },
-          { label: "Expires", value: formatShortDate(token.expiresAt) },
-          { label: "Groups", value: formatGroups(token.groupIds) },
-          { label: "Token", value: secret }
-        ],
-        note: "Copy this token now; it will not be shown again."
-      })
+      renderText: () => createdTokenView(result, "Created service-account token", saId)
     });
   }
   if (action === "revoke") {
-    const { positionals, options } = parseCommandArgs(rest, { "--id": "string", "--json": "boolean" }, "service-accounts tokens revoke", [1, 2]);
+    const { positionals, options } = parseCommandArgs(rest, { "--json": "boolean" }, "service-accounts tokens revoke", [1, 2]);
     const saId = positionals[0]?.trim() ?? "";
-    const tokenId = options["--id"]?.trim() || positionals[1]?.trim();
+    const tokenId = positionals[1]?.trim();
     if (!tokenId) {
       fail("Usage: sixb service-accounts tokens revoke <service-account-id> <token-id>");
     }
     const result = asRecord(await api.post(`/api/auth/service-accounts/${idSegment(saId)}/access-tokens/${idSegment(tokenId)}/revoke`, {}));
-    const token = asRecord(result.accessToken);
     return renderOutput(result, {
       json: options["--json"],
-      renderText: () => renderKeyValues({
-        title: "Revoked service-account token",
-        subtitle: saId,
-        items: [
-          { label: "Name", value: String(token.name ?? "") },
-          { label: "ID", value: String(token.id ?? "") },
-          { label: "Status", value: String(token.status ?? "") }
-        ]
-      })
+      renderText: () => revokedTokenView(result, "Revoked service-account token", saId)
     });
   }
   fail(`Unknown service-accounts tokens command '${action}'. Run 'sixb service-accounts --help'.`);
@@ -3167,7 +3127,7 @@ async function shares(api, args) {
       ...options["--definition"] ? { definitionId: options["--definition"] } : {},
       ...options["--primary-id"] ? { primaryId: options["--primary-id"] } : {}
     }));
-    const grants = Array.isArray(result.grants) ? result.grants.map(asRecord) : [];
+    const grants = asRecords(result.grants);
     return renderOutput(result, {
       json: options["--json"],
       renderText: () => renderTable({
@@ -3230,7 +3190,7 @@ async function fetchStatus(api, context = {}) {
   return {
     ok: true,
     connected: true,
-    apiUrl: context.apiUrl ?? api.baseUrl,
+    apiUrl: api.baseUrl,
     cli: { version: INSTANCE_CLI_VERSION },
     runtime: javascriptRuntime(),
     project: {
@@ -3258,12 +3218,7 @@ async function status(api, args, context = {}) {
         ...report.profile ? [{ label: "Profile", value: report.profile }] : [],
         { label: "Project", value: report.project.id },
         { label: "API", value: report.apiUrl },
-        ...report.authenticated === undefined ? [] : [
-          {
-            label: "Authentication",
-            value: report.authenticated ? "token" : "not required"
-          }
-        ],
+        ...report.authenticated ? [{ label: "Authentication", value: "token" }] : [],
         { label: "Runtime", value: `${report.runtime.name} ${report.runtime.version}` }
       ]
     })
@@ -3704,153 +3659,42 @@ async function workflows(api, args) {
 }
 
 // src/commands/index.ts
-var COMMAND_REGISTRY = [
-  {
-    name: "status",
-    category: "Discovery",
-    summary: "Check API connection, project, and runtime",
-    run: status
-  },
-  { name: "project", category: "Discovery", summary: "Show project metadata", run: project },
-  {
-    name: "ontology",
-    category: "Discovery",
-    summary: "Inspect the visible ontology",
-    run: ontology
-  },
-  {
-    name: "objects",
-    category: "Objects",
-    summary: "Inspect, list, search, and query objects",
-    run: objects
-  },
-  {
-    name: "telemetry",
-    category: "Telemetry",
-    summary: "Read current and historical telemetry",
-    run: telemetry
-  },
-  {
-    name: "actions",
-    category: "Actions and workflows",
-    summary: "Discover and request actions",
-    run: actions
-  },
-  {
-    name: "action-runs",
-    category: "Actions and workflows",
-    summary: "Inspect action execution history",
-    run: (api, args) => runs(api, "action", args)
-  },
-  {
-    name: "workflows",
-    category: "Actions and workflows",
-    summary: "Discover and start workflows",
-    run: workflows
-  },
-  {
-    name: "workflow-runs",
-    category: "Actions and workflows",
-    summary: "Inspect and cancel workflow runs",
-    run: (api, args) => runs(api, "workflow", args)
-  },
-  {
-    name: "datasets",
-    category: "Data",
-    summary: "Read datasets, versions, and rows",
-    run: datasets
-  },
-  {
-    name: "syncs",
-    category: "Data",
-    summary: "List, inspect, and run syncs",
-    run: (api, args) => runnables(api, "syncs", args)
-  },
-  {
-    name: "sync-runs",
-    category: "Data",
-    summary: "Inspect sync run history",
-    run: (api, args) => runs(api, "sync", args)
-  },
-  {
-    name: "pipelines",
-    category: "Data",
-    summary: "List, inspect, and run pipelines",
-    run: (api, args) => runnables(api, "pipelines", args)
-  },
-  {
-    name: "pipeline-runs",
-    category: "Data",
-    summary: "Inspect pipeline runs and their steps",
-    run: (api, args) => runs(api, "pipeline", args)
-  },
-  { name: "files", category: "Files", summary: "Upload and download files", run: files },
-  {
-    name: "users",
-    category: "Members and access",
-    summary: "List and search project members",
-    run: users
-  },
-  {
-    name: "tokens",
-    category: "Members and access",
-    summary: "Manage personal access tokens",
-    run: tokens
-  },
-  {
-    name: "service-accounts",
-    category: "Members and access",
-    summary: "Manage service accounts and their tokens",
-    run: serviceAccounts
-  },
-  {
-    name: "shares",
-    category: "Members and access",
-    summary: "List, create, and revoke shared-access grants",
-    run: shares
-  },
-  {
-    name: "threads",
-    category: "Threads and memory",
-    summary: "List threads, messages, runs, and approvals",
-    run: threads
-  },
-  {
-    name: "memory",
-    category: "Threads and memory",
-    summary: "Read, pull, and save memory repos",
-    run: memory
-  },
-  {
-    name: "artifacts",
-    category: "Artifacts and models",
-    summary: "Manage artifacts, comments, media, and video exports",
-    run: artifacts
-  },
-  {
-    name: "models",
-    category: "Artifacts and models",
-    summary: "List and call the project's AI models",
-    run: models
-  },
-  { name: "logs", category: "Observability", summary: "Read project logs", run: logs },
-  { name: "activity", category: "Observability", summary: "Read activity metrics", run: activity },
-  {
-    name: "connectors",
-    category: "Observability",
-    summary: "Inspect connector accounts",
-    run: connectors
-  }
-];
-var COMMAND_BY_NAME = new Map(COMMAND_REGISTRY.map((entry) => [entry.name, entry]));
+var COMMANDS = {
+  status,
+  project,
+  ontology,
+  objects,
+  telemetry,
+  actions,
+  "action-runs": (api, args) => runs(api, "action", args),
+  workflows,
+  "workflow-runs": (api, args) => runs(api, "workflow", args),
+  datasets,
+  syncs: (api, args) => runnables(api, "syncs", args),
+  "sync-runs": (api, args) => runs(api, "sync", args),
+  pipelines: (api, args) => runnables(api, "pipelines", args),
+  "pipeline-runs": (api, args) => runs(api, "pipeline", args),
+  files,
+  users,
+  tokens,
+  "service-accounts": serviceAccounts,
+  shares,
+  threads,
+  memory,
+  artifacts,
+  models,
+  logs,
+  activity,
+  connectors
+};
 function isInstanceCommand(command) {
-  return COMMAND_BY_NAME.has(command);
+  return Object.hasOwn(COMMANDS, command);
 }
 async function dispatch(api, command, args) {
-  const entry = COMMAND_BY_NAME.get(command);
-  if (!entry)
+  const run = Object.hasOwn(COMMANDS, command) ? COMMANDS[command] : undefined;
+  if (!run)
     fail(`Unknown command '${command}'. Run 'sixb --help'.`);
-  return entry.run(api, args);
+  return run(api, args);
 }
 
 // src/commands/auth.ts
@@ -3869,7 +3713,6 @@ class SixbSessionEndedError extends Error {
   name = "SixbSessionEndedError";
 }
 var REFRESH_MARGIN_MS = 60000;
-var refreshing = new WeakMap;
 function normalizeApiUrl(value) {
   const trimmed = value.trim();
   if (trimmed.startsWith("unix:")) {
@@ -3975,30 +3818,19 @@ async function signOutSession(options) {
   await options.store.clear();
 }
 async function renewSession(options, current) {
-  const active = refreshing.get(options.store);
-  if (active)
-    return active;
-  const promise = (async () => {
-    const baseUrl = normalizeApiUrl(options.baseUrl);
-    const response = await postJson(baseUrl, "/api/auth/refresh", {
-      refreshToken: current.refreshToken
-    });
-    if (response.status === 401) {
-      await options.store.clear();
-      throw new SixbSessionEndedError("[SixbCLI] The session has ended. Sign in again.");
-    }
-    if (!response.ok)
-      throw await responseError(response, "refresh the session");
-    const next = parseSessionTokens(asRecord2(await response.json()));
-    await options.store.save(next);
-    return next;
-  })();
-  refreshing.set(options.store, promise);
-  try {
-    return await promise;
-  } finally {
-    refreshing.delete(options.store);
+  const baseUrl = normalizeApiUrl(options.baseUrl);
+  const response = await postJson(baseUrl, "/api/auth/refresh", {
+    refreshToken: current.refreshToken
+  });
+  if (response.status === 401) {
+    await options.store.clear();
+    throw new SixbSessionEndedError("[SixbCLI] The session has ended. Sign in again.");
   }
+  if (!response.ok)
+    throw await responseError(response, "refresh the session");
+  const next = parseSessionTokens(asRecord2(await response.json()));
+  await options.store.save(next);
+  return next;
 }
 async function postJson(baseUrl, path, body, signal) {
   return fetch(`${baseUrl}${path}`, {
@@ -4295,34 +4127,18 @@ var RUN_HEADER = "x-sixb-run";
 
 class ApiClient {
   baseUrl;
+  token;
   socketPath;
-  authorization;
   runId;
-  missingBaseUrlMessage;
-  unavailableMessage;
-  unavailableHint;
   constructor(options) {
     const baseUrl = options.baseUrl.replace(/\/+$/, "");
     this.socketPath = baseUrl.startsWith(UNIX_BASE_URL_PREFIX) ? baseUrl.slice(UNIX_BASE_URL_PREFIX.length) : undefined;
     this.baseUrl = this.socketPath === undefined ? baseUrl : "http://localhost";
-    this.authorization = options.authorization;
+    this.token = options.token || undefined;
     this.runId = options.runId || undefined;
-    this.missingBaseUrlMessage = options.missingBaseUrlMessage ?? "No Sixb API URL is configured. Run 'sixb login <api-url>' or set SIXB_API_URL.";
-    this.unavailableMessage = options.unavailableMessage ?? "The Sixb API could not be reached.";
-    this.unavailableHint = options.unavailableHint ?? "Run 'sixb status' to check the connection.";
-  }
-  get bearerToken() {
-    return this.authorization?.match(/^Bearer\s+(\S+)$/i)?.[1];
   }
   async request(method, path, options = {}) {
     const url = this.url(path, options.query);
-    if (method === "HEAD") {
-      const response = await this.fetch(url, {
-        method,
-        ...options.signal ? { signal: options.signal } : {}
-      });
-      return { status: response.status, ok: response.ok };
-    }
     const init = {
       method,
       ...options.signal ? { signal: options.signal } : {}
@@ -4341,9 +4157,6 @@ class ApiClient {
   }
   async post(path, body, options = {}) {
     return this.request("POST", path, { body, signal: options.signal });
-  }
-  async patch(path, body, options = {}) {
-    return this.request("PATCH", path, { body, signal: options.signal });
   }
   async put(path, body, sizeBytes) {
     return this.json(this.url(path), {
@@ -4377,8 +4190,9 @@ class ApiClient {
     }
   }
   url(path, query) {
-    if (!this.baseUrl)
-      fail(this.missingBaseUrlMessage, "runtime_unavailable");
+    if (!this.baseUrl) {
+      fail("No Sixb API URL is configured. Run 'sixb login <api-url>' or set SIXB_API_URL.", "runtime_unavailable");
+    }
     validateApiPath(path);
     const url = new URL(`${this.baseUrl}${path}`);
     for (const [key, value] of Object.entries(query ?? {})) {
@@ -4402,8 +4216,8 @@ class ApiClient {
     let response;
     try {
       const headers = new Headers(init.headers);
-      if (this.authorization)
-        headers.set("authorization", this.authorization);
+      if (this.token)
+        headers.set("authorization", `Bearer ${this.token}`);
       if (this.runId)
         headers.set(RUN_HEADER, this.runId);
       response = await send(url, { ...init, headers }, this.socketPath);
@@ -4412,8 +4226,8 @@ class ApiClient {
         throw error;
       throw new CliError({
         code: "api_unreachable",
-        message: this.unavailableMessage,
-        hint: this.unavailableHint
+        message: "The Sixb API could not be reached.",
+        hint: "Run 'sixb status' to check the connection."
       }, EXIT_API);
     }
     if (response.ok)
@@ -4492,7 +4306,7 @@ async function sendOverNodeSocket(url, init, socketPath) {
         }
       }
       const status = response.statusCode ?? 502;
-      const empty = status === 204 || status === 304 || outgoing.method === "HEAD";
+      const empty = status === 204 || status === 304;
       resolve(new Response(empty ? null : nodeBody(response), {
         status,
         statusText: response.statusMessage ?? "",
@@ -4518,7 +4332,7 @@ async function runInstanceCli(input) {
 function createInstanceApiClient(connection) {
   return new ApiClient({
     baseUrl: connection.baseUrl,
-    ...connection.token ? { authorization: `Bearer ${connection.token}` } : {},
+    ...connection.token ? { token: connection.token } : {},
     ...connection.runId ? { runId: connection.runId } : {}
   });
 }
@@ -4784,28 +4598,12 @@ async function runApiCommand(args) {
     await runInstanceCommand(args);
     return true;
   }
-  if (!command) {
+  if (!command || isHelp(command) && (rest.length === 0 || isHelp(rest[0]))) {
     writeText(renderHelp());
     return true;
   }
-  if (isHelp(command)) {
-    if (rest.length === 0) {
-      writeText(renderHelp());
-      return true;
-    }
-    const [subject = ""] = rest;
-    if (subject === "login")
-      await login(["--help"]);
-    else if (subject === "logout")
-      await logout(["--help"]);
-    else if (subject === "profile")
-      await profile(["--help"]);
-    else if (isInstanceCommand(subject)) {
-      await runInstanceCli({ args: [...rest, "--help"], connection: { baseUrl: "" } });
-    } else
-      return false;
-    return true;
-  }
+  if (isHelp(command))
+    return runApiCommand([...rest, "--help"]);
   if (command === "login")
     await login(rest);
   else if (command === "logout")

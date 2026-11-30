@@ -21,16 +21,12 @@ const UNIX_BASE_URL_PREFIX = "unix:"
  */
 const RUN_HEADER = "x-sixb-run"
 
-export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD"
-
 export class ApiClient {
   readonly baseUrl: string
+  /** The token requests carry as a Bearer credential, if any. */
+  readonly token: string | undefined
   private readonly socketPath: string | undefined
-  private readonly authorization: string | undefined
   private readonly runId: string | undefined
-  private readonly missingBaseUrlMessage: string
-  private readonly unavailableMessage: string
-  private readonly unavailableHint: string
 
   constructor(options: ApiClientOptions) {
     const baseUrl = options.baseUrl.replace(/\/+$/, "")
@@ -38,22 +34,12 @@ export class ApiClient {
       ? baseUrl.slice(UNIX_BASE_URL_PREFIX.length)
       : undefined
     this.baseUrl = this.socketPath === undefined ? baseUrl : "http://localhost"
-    this.authorization = options.authorization
+    this.token = options.token || undefined
     this.runId = options.runId || undefined
-    this.missingBaseUrlMessage =
-      options.missingBaseUrlMessage ??
-      "No Sixb API URL is configured. Run 'sixb login <api-url>' or set SIXB_API_URL."
-    this.unavailableMessage = options.unavailableMessage ?? "The Sixb API could not be reached."
-    this.unavailableHint = options.unavailableHint ?? "Run 'sixb status' to check the connection."
   }
 
-  /** The raw Bearer token configured on this client, if any. */
-  get bearerToken(): string | undefined {
-    return this.authorization?.match(/^Bearer\s+(\S+)$/i)?.[1]
-  }
-
-  async request(
-    method: HttpMethod,
+  private async request(
+    method: "GET" | "POST" | "DELETE",
     path: string,
     options: {
       readonly query?: Readonly<Record<string, string | undefined>>
@@ -62,13 +48,6 @@ export class ApiClient {
     } = {}
   ): Promise<unknown> {
     const url = this.url(path, options.query)
-    if (method === "HEAD") {
-      const response = await this.fetch(url, {
-        method,
-        ...(options.signal ? { signal: options.signal } : {}),
-      })
-      return { status: response.status, ok: response.ok }
-    }
     const init: RequestInit = {
       method,
       ...(options.signal ? { signal: options.signal } : {}),
@@ -98,14 +77,6 @@ export class ApiClient {
     options: { readonly signal?: AbortSignal } = {}
   ): Promise<unknown> {
     return this.request("POST", path, { body, signal: options.signal })
-  }
-
-  async patch(
-    path: string,
-    body: unknown,
-    options: { readonly signal?: AbortSignal } = {}
-  ): Promise<unknown> {
-    return this.request("PATCH", path, { body, signal: options.signal })
   }
 
   /**
@@ -162,7 +133,12 @@ export class ApiClient {
   }
 
   private url(path: string, query?: Readonly<Record<string, string | undefined>>): URL {
-    if (!this.baseUrl) fail(this.missingBaseUrlMessage, "runtime_unavailable")
+    if (!this.baseUrl) {
+      fail(
+        "No Sixb API URL is configured. Run 'sixb login <api-url>' or set SIXB_API_URL.",
+        "runtime_unavailable"
+      )
+    }
     validateApiPath(path)
     const url = new URL(`${this.baseUrl}${path}`)
     for (const [key, value] of Object.entries(query ?? {})) {
@@ -189,7 +165,7 @@ export class ApiClient {
     let response: Response
     try {
       const headers = new Headers(init.headers)
-      if (this.authorization) headers.set("authorization", this.authorization)
+      if (this.token) headers.set("authorization", `Bearer ${this.token}`)
       if (this.runId) headers.set(RUN_HEADER, this.runId)
       response = await send(url, { ...init, headers }, this.socketPath)
     } catch (error) {
@@ -197,8 +173,8 @@ export class ApiClient {
       throw new CliError(
         {
           code: "api_unreachable",
-          message: this.unavailableMessage,
-          hint: this.unavailableHint,
+          message: "The Sixb API could not be reached.",
+          hint: "Run 'sixb status' to check the connection.",
         },
         EXIT_API
       )
@@ -243,12 +219,9 @@ export class ApiClient {
 
 export interface ApiClientOptions {
   readonly baseUrl: string
-  readonly authorization?: string
+  readonly token?: string
   /** Names the acting run when a child speaks through its parent's credential: `SIXB_RUN_ID`. */
   readonly runId?: string
-  readonly missingBaseUrlMessage?: string
-  readonly unavailableMessage?: string
-  readonly unavailableHint?: string
 }
 
 function validateApiPath(path: string): void {
@@ -318,7 +291,7 @@ async function sendOverNodeSocket(
           }
         }
         const status = response.statusCode ?? 502
-        const empty = status === 204 || status === 304 || outgoing.method === "HEAD"
+        const empty = status === 204 || status === 304
         resolve(
           new Response(empty ? null : nodeBody(response), {
             status,

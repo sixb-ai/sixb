@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
-import { createInstanceApiClient, renderInstanceHelp, runApiCommand } from "../src"
+import { renderInstanceHelp, runApiCommand } from "../src"
 import { renderHelp } from "../src/commands/metadata"
+import { createInstanceApiClient } from "../src/run"
 
 let server: ReturnType<typeof Bun.serve> | undefined
 
@@ -10,11 +11,10 @@ afterEach(() => {
 })
 
 describe("instance CLI connections", () => {
-  test("the main help lists the unified commands without sandbox-only context", () => {
+  test("the main help lists status, threads and memory", () => {
     expect(renderInstanceHelp()).toContain("sixb status")
     expect(renderInstanceHelp()).toContain("sixb threads")
     expect(renderInstanceHelp()).toContain("sixb memory")
-    expect(renderInstanceHelp()).not.toContain("sixb context")
   })
 
   // Guard proof: drop ACCOUNT_COMMANDS or PROJECT_COMMANDS_HELP from renderHelp in

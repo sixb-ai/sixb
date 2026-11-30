@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { createInstanceApiClient } from "../src"
 import { objects } from "../src/commands/objects"
+import { createInstanceApiClient } from "../src/run"
 
 let server: ReturnType<typeof Bun.serve> | undefined
 

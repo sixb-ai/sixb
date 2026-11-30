@@ -9,7 +9,7 @@ import {
 } from "../format"
 import { CliError, EXIT_USAGE, fail, writeText } from "../output"
 import { GROUP_HELP } from "./metadata"
-import { asRecord, idSegment } from "./shared"
+import { asRecord, asRecords, idSegment } from "./shared"
 
 const DURATION_PATTERN = /^(\d+)([smhdwy])$/i
 const DURATION_MS: Readonly<Record<string, number>> = {
@@ -28,23 +28,10 @@ export async function tokens(api: ApiClient, args: readonly string[]): Promise<v
   if (sub === "list") {
     const { options } = parseCommandArgs(rest, { "--json": "boolean" }, "tokens list")
     const result = asRecord(await api.get("/api/auth/access-tokens"))
-    const items = Array.isArray(result.accessTokens) ? result.accessTokens.map(asRecord) : []
+    const items = asRecords(result.accessTokens)
     return renderOutput(result, {
       json: options["--json"],
-      renderText: () =>
-        renderTable({
-          subtitle: `${items.length} visible`,
-          headers: ["Name", "ID", "Status", "Groups", "Last used", "Expires"],
-          rows: items.map((token) => [
-            String(token.name ?? ""),
-            String(token.id ?? ""),
-            String(token.status ?? ""),
-            formatGroups(token.groupIds),
-            formatShortDate(token.lastUsedAt),
-            formatShortDate(token.expiresAt),
-          ]),
-          emptyMessage: "No personal access tokens.",
-        }),
+      renderText: () => tokenTable(items, `${items.length} visible`, "No personal access tokens."),
     })
   }
 
@@ -52,7 +39,6 @@ export async function tokens(api: ApiClient, args: readonly string[]): Promise<v
     const { positionals, options } = parseCommandArgs(
       rest,
       {
-        "--name": "string",
         "--expires-at": "string",
         "--expires-in": "string",
         "--group": "strings",
@@ -61,7 +47,7 @@ export async function tokens(api: ApiClient, args: readonly string[]): Promise<v
       "tokens create",
       [0, 1]
     )
-    const name = options["--name"]?.trim() || positionals[0]?.trim()
+    const name = positionals[0]?.trim()
     if (!name) fail("Usage: sixb tokens create <name> [--expires-in 90d] [--group <id>]")
     assertNotAccessToken(api)
     const expiresAt = resolveExpiration(options["--expires-at"], options["--expires-in"])
@@ -74,58 +60,95 @@ export async function tokens(api: ApiClient, args: readonly string[]): Promise<v
         ...(groupIds.length > 0 ? { groupIds } : {}),
       })
     )
-    const token = asRecord(result.accessToken)
-    const secret = typeof result.tokenValue === "string" ? result.tokenValue : ""
     return renderOutput(result, {
       json: options["--json"],
-      renderText: () =>
-        renderKeyValues({
-          title: "Created personal access token",
-          titleTone: "green",
-          items: [
-            { label: "Name", value: String(token.name ?? "") },
-            { label: "ID", value: String(token.id ?? "") },
-            { label: "Expires", value: formatShortDate(token.expiresAt) },
-            { label: "Groups", value: formatGroups(token.groupIds) },
-            { label: "Token", value: secret },
-          ],
-          note: "Copy this token now; it will not be shown again.",
-        }),
+      renderText: () => createdTokenView(result, "Created personal access token"),
     })
   }
 
   if (sub === "revoke") {
     const { positionals, options } = parseCommandArgs(
       rest,
-      { "--id": "string", "--json": "boolean" },
+      { "--json": "boolean" },
       "tokens revoke",
       [0, 1]
     )
-    const tokenId = options["--id"]?.trim() || positionals[0]?.trim()
+    const tokenId = positionals[0]?.trim()
     if (!tokenId) fail("Usage: sixb tokens revoke <token-id>")
     const result = asRecord(
       await api.post(`/api/auth/access-tokens/${idSegment(tokenId)}/revoke`, {})
     )
-    const token = asRecord(result.accessToken)
     return renderOutput(result, {
       json: options["--json"],
-      renderText: () =>
-        renderKeyValues({
-          title: "Revoked personal access token",
-          items: [
-            { label: "Name", value: String(token.name ?? "") },
-            { label: "ID", value: String(token.id ?? "") },
-            { label: "Status", value: String(token.status ?? "") },
-          ],
-        }),
+      renderText: () => revokedTokenView(result, "Revoked personal access token"),
     })
   }
 
   fail(`Unknown tokens command '${sub}'. Run 'sixb tokens --help'.`)
 }
 
+/** Access tokens, a person's or a service account's, as a table. */
+export function tokenTable(
+  items: readonly Record<string, unknown>[],
+  subtitle: string,
+  emptyMessage: string
+): string {
+  return renderTable({
+    subtitle,
+    headers: ["Name", "ID", "Status", "Groups", "Last used", "Expires"],
+    rows: items.map((token) => [
+      String(token.name ?? ""),
+      String(token.id ?? ""),
+      String(token.status ?? ""),
+      formatGroups(token.groupIds),
+      formatShortDate(token.lastUsedAt),
+      formatShortDate(token.expiresAt),
+    ]),
+    emptyMessage,
+  })
+}
+
+/** A token just created: its secret, shown this once. */
+export function createdTokenView(
+  result: Record<string, unknown>,
+  title: string,
+  subtitle?: string
+) {
+  const token = asRecord(result.accessToken)
+  return renderKeyValues({
+    title,
+    titleTone: "green",
+    ...(subtitle ? { subtitle } : {}),
+    items: [
+      { label: "Name", value: String(token.name ?? "") },
+      { label: "ID", value: String(token.id ?? "") },
+      { label: "Expires", value: formatShortDate(token.expiresAt) },
+      { label: "Groups", value: formatGroups(token.groupIds) },
+      { label: "Token", value: typeof result.tokenValue === "string" ? result.tokenValue : "" },
+    ],
+    note: "Copy this token now; it will not be shown again.",
+  })
+}
+
+export function revokedTokenView(
+  result: Record<string, unknown>,
+  title: string,
+  subtitle?: string
+) {
+  const token = asRecord(result.accessToken)
+  return renderKeyValues({
+    title,
+    ...(subtitle ? { subtitle } : {}),
+    items: [
+      { label: "Name", value: String(token.name ?? "") },
+      { label: "ID", value: String(token.id ?? "") },
+      { label: "Status", value: String(token.status ?? "") },
+    ],
+  })
+}
+
 export function assertNotAccessToken(api: ApiClient): void {
-  const token = api.bearerToken
+  const { token } = api
   if (token && (token.startsWith("sixb_pat_") || token.startsWith("sixb_sat_"))) {
     throw new CliError(
       {
