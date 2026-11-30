@@ -50,5 +50,5 @@ definitions as `{ kind, id }`, no code. It is the one serializer: Review reads t
   by an older version and not resumed since: only its node runs say what shape it ran on.
 
 Nodes run one after another, in order. A node whose condition is false is `skipped`, and an
-`.endIf()` ends the run early; a workflow node starts a run of another workflow and waits for it.
-How they do it: `src/nodes/README.md`.
+`.endIf()` ends the run early; a workflow node starts a run of another workflow, or one per item,
+and waits for them. How they do it: `src/nodes/README.md`.
