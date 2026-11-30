@@ -67,7 +67,9 @@ export async function runWorker(options: WorkerOptions = {}) {
       agentRuntimeRequired(sixb.definitions)
     )
     if (unmet) {
-      throw new SixbCliError(`[SixbCLI] \`sixb worker ${workerType}\` cannot start: it ${unmet}.`)
+      throw new SixbCliError(
+        `[SixbCLI] \`sixb serve worker ${workerType}\` cannot start: it ${unmet}.`
+      )
     }
 
     const migration = await migrateStorageForRole(sixb, {

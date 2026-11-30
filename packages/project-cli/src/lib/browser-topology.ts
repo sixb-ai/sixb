@@ -79,9 +79,9 @@ function resolveBrowserHosts(options: BrowserTopologyOptions): BrowserHosts {
 }
 
 /**
- * `--port` is the port the role binds. `sixb dev` binds the app and the API, so there it moves
- * both and the API keeps its offset from the app. Every other role binds exactly one, and `--port`
- * moves only that one — which is why `sixb api --port 4000` listens on 4000 and not one past it.
+ * `--port` is the port the role binds. `sixb dev` binds the app and the API, so there it moves both
+ * and the API keeps its offset from the app. Every other role binds exactly one, and `--port` moves
+ * only that one — which is why `sixb serve api --port 4000` listens on 4000 and not one past it.
  * The port a role does not bind keeps its default and is read by nobody.
  */
 function resolveBrowserPorts(options: BrowserTopologyOptions): BrowserPorts {

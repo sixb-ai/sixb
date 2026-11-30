@@ -56,9 +56,9 @@ export function assertShareableProviders(sixb: LoadedSixbHost, role: ProductionR
 
   for (const offender of findProcessLocalProviders(sixb)) {
     throw new SixbCliError(
-      `[SixbCLI] \`sixb ${role}\` requires a ${offender.slot} provider that can be shared across ` +
-        `processes, but this project configures ${offender.configured}, which only works inside ` +
-        `one process. Jobs and events published here would be invisible to every other role.`,
+      `[SixbCLI] \`sixb serve ${role}\` requires a ${offender.slot} provider that can be shared ` +
+        `across processes, but this project configures ${offender.configured}, which only works ` +
+        `inside one process. Jobs and events published here would be invisible to every other role.`,
       {
         remediation: `Use ${offender.replacements}, or keep the in-memory provider for \`sixb dev\` only.`,
       }

@@ -31,7 +31,7 @@ export async function runApp(options: AppOptions = {}) {
     const appOutdir = builtAppOutdir(buildOutdir)
     if (!(await hasBuiltApp(appOutdir))) {
       throw new Error(
-        `[SixbCustomApp] No built app found in ${appOutdir}. Run \`sixb build\` before \`sixb app\`.`
+        `[SixbCustomApp] No built app found in ${appOutdir}. Run \`sixb build\` before \`sixb serve app\`.`
       )
     }
 

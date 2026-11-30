@@ -72,7 +72,7 @@ function claimedWorkerTypes(logEntries: Array<Record<string, unknown>>): Set<str
 }
 
 // Each test runs its own process with its own log, so they run together.
-describe("sixb worker-group (e2e)", () => {
+describe("sixb serve worker-group (e2e)", () => {
   test.concurrent(
     "starts all registered worker types by default",
     async () => {

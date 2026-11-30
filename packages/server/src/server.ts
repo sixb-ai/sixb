@@ -281,7 +281,7 @@ export class SixbServer {
     const timeoutMs = resolveStopTimeoutMs(options.timeoutMs, ACTION_RUN_DRAIN_TIMEOUT_MS)
 
     // A stop that arrives while another one drains joins it, and can only bring its deadline
-    // closer: `sixb api` passes `timeoutMs: 0` when SIGINT follows SIGTERM.
+    // closer: `sixb serve api` passes `timeoutMs: 0` when SIGINT follows SIGTERM.
     if (this.inProgressStop) {
       this.inProgressStop.deadline.bringForward(timeoutMs)
       return this.inProgressStop.done

@@ -126,7 +126,7 @@ describe("browser topology", () => {
   })
 
   test("keeps the API origin required on the role that only serves the app", () => {
-    // `sixb app` ships a bundle that calls the API. Guessing that address serves a UI
+    // `sixb serve app` ships a bundle that calls the API. Guessing that address serves a UI
     // that cannot talk to anything, which is worse than not starting.
     expect(() => resolveBrowserTopology({ role: "app" })).toThrow("SIXB_API_PUBLIC_ORIGIN")
   })
@@ -170,7 +170,7 @@ describe("browser topology", () => {
 
   test("names the flag the operator typed when a port is invalid", () => {
     // The error said `--app-port`, a flag no command accepts, to anyone who mistyped
-    // `sixb app --port`.
+    // `sixb serve app --port`.
     expect(() => resolveBrowserTopology({ role: "app", port: "abc" })).toThrow(
       "--port must be a valid TCP port"
     )

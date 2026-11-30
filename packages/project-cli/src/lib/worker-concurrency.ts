@@ -11,7 +11,7 @@ const ENVIRONMENT_VARIABLES = {
   render: "SIXB_RENDER_WORKER_CONCURRENCY",
 } as const satisfies Record<WorkerType, string>
 
-/** Resolve the scalar concurrency accepted by `sixb worker <type>`. */
+/** Resolve the scalar concurrency accepted by `sixb serve worker <type>`. */
 export function resolveSingleWorkerConcurrency(
   workerType: WorkerType,
   value: string | undefined

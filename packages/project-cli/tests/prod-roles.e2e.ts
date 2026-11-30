@@ -205,7 +205,7 @@ describe("role startup connection budget", () => {
   }
 
   test(
-    "sixb api migrates storage before probing the schema, without touching lake storage",
+    "sixb serve api migrates storage before probing the schema, without touching lake storage",
     async () => {
       const [appPort, apiPort] = await getFreePorts(2)
       const { ready, logEntries } = await startRole([
@@ -251,7 +251,7 @@ describe("role startup connection budget", () => {
   )
 
   test(
-    "sixb app serves the built app without touching storage or the lake",
+    "sixb serve app serves the built app without touching storage or the lake",
     async () => {
       await writePrebuiltAssets(PREBUILT_APP)
       const [appPort, apiPort] = await getFreePorts(2)
@@ -294,7 +294,7 @@ describe("role startup connection budget", () => {
   )
 
   test(
-    "sixb app serves a project that cannot load in its environment",
+    "sixb serve app serves a project that cannot load in its environment",
     async () => {
       // A UI container has neither the database URL nor the secrets the project reads at
       // load time. The role must serve its bundle anyway.
@@ -325,7 +325,7 @@ describe("role startup connection budget", () => {
   )
 
   test(
-    "sixb app serves outside a terminal without loading React or a renderer",
+    "sixb serve app serves outside a terminal without loading React or a renderer",
     async () => {
       await writePrebuiltAssets(PREBUILT_APP)
       const [port, apiPort] = await getFreePorts(2)
@@ -351,7 +351,7 @@ describe("role startup connection budget", () => {
   )
 
   test(
-    "sixb app logs why it could not start when its output is not a terminal",
+    "sixb serve app logs why it could not start when its output is not a terminal",
     async () => {
       await writePrebuiltAssets(PREBUILT_APP)
       const [port] = await getFreePorts(1)
@@ -373,7 +373,7 @@ describe("role startup connection budget", () => {
   )
 
   test(
-    "sixb rules --no-migrate starts without migrating storage",
+    "sixb serve rules --no-migrate starts without migrating storage",
     async () => {
       const { ready, logEntries } = await startRole(["rules", "--no-migrate"])
 

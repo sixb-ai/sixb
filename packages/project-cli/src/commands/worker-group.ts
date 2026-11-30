@@ -46,7 +46,7 @@ export async function runWorkerGroup(options: WorkerGroupOptions = {}) {
   process.env.NODE_ENV = "production"
 
   // Validate explicit worker types before loading the runtime so an unknown type
-  // fails fast, just like `sixb worker`.
+  // fails fast, just like `sixb serve worker`.
   const requestedTypes = (options.workerTypes ?? []).map(resolveWorkerTypeToStart)
   const workerConcurrency = resolveWorkerConcurrency(options.concurrency)
   const vectorConcurrency = resolveVectorConcurrency(options.vectorConcurrency)

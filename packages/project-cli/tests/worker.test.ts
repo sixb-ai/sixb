@@ -23,7 +23,7 @@ async function tempLogPath(): Promise<string> {
   return join(tempDir, "operations.log")
 }
 
-describe("sixb worker", () => {
+describe("sixb serve worker", () => {
   // Rejected before the runtime loads: valid-project uses InMemoryQueues, so validating after
   // loading would end in that refusal and `process.exit(1)` instead of this error.
   test.each([

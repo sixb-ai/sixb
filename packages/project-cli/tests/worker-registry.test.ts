@@ -61,7 +61,7 @@ describe("assertWorkerInputs", () => {
   })
 
   test("refuses an origin the browser roles would refuse, at the same moment they would", () => {
-    // `sixb api` has always rejected a bare host. The agent worker used to accept it and
+    // `sixb serve api` has always rejected a bare host. The agent worker used to accept it and
     // fail at its first request instead, so one `SIXB_API_PUBLIC_ORIGIN` could stop one
     // role at startup and start another. Both now read the same definition.
     process.env.SIXB_API_PUBLIC_ORIGIN = "api.example.com"
@@ -104,7 +104,7 @@ describe("assertWorkerInputs", () => {
     expect(failure.message).toContain("No worker started, including the 2 that were ready")
     expect(failure.message).toContain("(sync, pipeline)")
     // The way forward is a remediation, so the terminal can give it its own place.
-    expect(failure.remediation).toContain("`sixb worker-group sync pipeline`")
+    expect(failure.remediation).toContain("`sixb serve worker-group sync pipeline`")
   })
 
   test("offers no escape hatch when the operator named the workers", () => {
@@ -118,7 +118,7 @@ describe("assertWorkerInputs", () => {
     )
 
     expect(failure.message).toContain("agent requires --api-public-origin")
-    // Someone who typed `sixb worker-group sync agent` asked for the agent worker.
+    // Someone who typed `sixb serve worker-group sync agent` asked for the agent worker.
     // Suggesting they drop it would be answering a question they did not ask.
     expect(failure.remediation).toBeUndefined()
   })
@@ -370,7 +370,7 @@ describe("renders", () => {
       )
 
       expect(failure.message).toContain("render requires --api-public-origin")
-      expect(failure.remediation).toContain("`sixb worker-group sync`")
+      expect(failure.remediation).toContain("`sixb serve worker-group sync`")
       expect(() =>
         assertWorkerInputs({
           agentApiRequired: false,

@@ -145,7 +145,7 @@ function concurrentMigrationError(error: unknown, role: StorageSchemaRole): Erro
   const detail = error instanceof Error ? error.message : String(error)
 
   return new SixbCliError(
-    `[SixbCLI] \`sixb ${role}\` could not migrate storage because the database was locked ` +
+    `[SixbCLI] \`sixb serve ${role}\` could not migrate storage because the database was locked ` +
       `by another process: ${detail}. SQLite has no cross-process migration lock, so roles ` +
       `starting together on the same file collide.`,
     {

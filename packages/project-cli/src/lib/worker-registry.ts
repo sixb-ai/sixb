@@ -120,7 +120,9 @@ export function createWorkerForType(
 
 export function resolveWorkerTypeToStart(requestedWorker?: string): WorkerType {
   if (!requestedWorker) {
-    throw new Error(`[SixbWorker] Usage: sixb worker <${knownWorkers().replaceAll(", ", "|")}>`)
+    throw new Error(
+      `[SixbWorker] Usage: sixb serve worker <${knownWorkers().replaceAll(", ", "|")}>`
+    )
   }
 
   if (requestedWorker === "action") throw removedActionWorker()
@@ -143,7 +145,7 @@ function removedActionWorker(): Error {
 
 /**
  * Why this worker cannot be constructed with these options, or `null` when it can. Exported
- * for `sixb worker`, which has to answer this before it migrates storage.
+ * for `sixb serve worker`, which has to answer this before it migrates storage.
  */
 export function unmetWorkerRequirement(
   workerType: string,
@@ -195,12 +197,15 @@ export function assertWorkerInputs(input: WorkerGroupInputs): void {
   const remediation =
     input.autoSelected && ready.length > 0
       ? `These were selected automatically from what the project registers. Fix the above, or ` +
-        `name the workers you want: \`sixb worker-group ${ready.join(" ")}\`.`
+        `name the workers you want: \`sixb serve worker-group ${ready.join(" ")}\`.`
       : undefined
 
-  throw new SixbCliError(`[SixbCLI] \`sixb worker-group\` cannot start: ${blocked}.${readyNote}`, {
-    remediation,
-  })
+  throw new SixbCliError(
+    `[SixbCLI] \`sixb serve worker-group\` cannot start: ${blocked}.${readyNote}`,
+    {
+      remediation,
+    }
+  )
 }
 
 export function resolveRegisteredWorkerTypes(sixb: LoadedSixbHost): readonly WorkerType[] {
@@ -276,17 +281,17 @@ export function omittedWorkerWarnings(
   return [
     ...(omitted("lake") && getLakeRetentionRuntime(sixb).automatic
       ? [
-          "Lake cleanup needs a lake worker and this group has none: run `sixb worker lake`, or the lake keeps growing.",
+          "Lake cleanup needs a lake worker and this group has none: run `sixb serve worker lake`, or the lake keeps growing.",
         ]
       : []),
     ...(omitted("lake") && getDatasetIngestRuntime(sixb).enabled
       ? [
-          "Ingested changes need a lake worker and this group has none: run `sixb worker lake`, or they wait and never reach their dataset.",
+          "Ingested changes need a lake worker and this group has none: run `sixb serve worker lake`, or they wait and never reach their dataset.",
         ]
       : []),
     ...(omitted("render") && renderWorkerRequired(sixb)
       ? [
-          "Documents print to PDF and videos render to MP4 in a render worker, and this group has none: run `sixb worker render`, or a PDF or an MP4 someone asks for never comes.",
+          "Documents print to PDF and videos render to MP4 in a render worker, and this group has none: run `sixb serve worker render`, or a PDF or an MP4 someone asks for never comes.",
         ]
       : []),
   ]

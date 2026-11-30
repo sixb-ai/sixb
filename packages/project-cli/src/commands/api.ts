@@ -65,7 +65,7 @@ export async function runApi(options: ApiOptions = {}) {
       port: topology.apiPort,
       hostname: topology.apiHost,
       quiet: true,
-      // `sixb orchestrator` owns it.
+      // `sixb serve orchestrator` owns it.
       ontologyMaintenance: false,
       // A lake worker owns it. Without one, changes wait where `sixb check` and the Console show.
       ingestFlush: false,
@@ -91,7 +91,7 @@ export async function runApi(options: ApiOptions = {}) {
         ],
         storage: migration.summary,
         warnings: [
-          "This process runs no upkeep. Keep `sixb orchestrator` running, even with no schedules: it delivers events left undelivered, purges expired records, and runs cron.",
+          "This process runs no upkeep. Keep `sixb serve orchestrator` running, even with no schedules: it delivers events left undelivered, purges expired records, and runs cron.",
         ],
       })
     )

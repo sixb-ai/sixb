@@ -62,8 +62,9 @@ describe("sixb check", () => {
     )
   })
 
-  // No process can tell what the others run, so storage is what notices separate `sixb worker`
-  // processes without `lake`. Reproduce: drop `lakeWorkerWarnings` from commands/check.ts.
+  // No process can tell what the others run, so storage is what notices separate
+  // `sixb serve worker` processes without `lake`. Reproduce: drop `lakeWorkerWarnings` from
+  // commands/check.ts.
   test("warns when requests for lake cleanup go unanswered", async () => {
     lakeFixture.unansweredRequest = true
 
@@ -73,7 +74,7 @@ describe("sixb check", () => {
     expect(result.exitCode).toBe(0)
   })
 
-  // A project on `sixb api` with no lake worker. Reproduce: drop `stalledIngestDatasets` from
+  // A project on `sixb serve api` with no lake worker. Reproduce: drop `stalledIngestDatasets` from
   // commands/check.ts.
   test("names the datasets whose ingested changes nothing writes", async () => {
     lakeFixture.stalledIngest = true

@@ -24,7 +24,7 @@ async function tempLogPath(): Promise<string> {
 }
 
 // The long-running "starts workers" cases live in worker-group.e2e.ts.
-describe("sixb worker-group", () => {
+describe("sixb serve worker-group", () => {
   // Rejected before the runtime loads: valid-project uses InMemoryQueues, so validating after
   // loading would end in that refusal and `process.exit(1)` instead of this error.
   test.each([
@@ -46,7 +46,7 @@ describe("sixb worker-group", () => {
     expect(String(result.error)).toContain(message)
   })
 
-  test("rejects InMemoryQueues like sixb worker", async () => {
+  test("rejects InMemoryQueues like sixb serve worker", async () => {
     const result = await runInProcess(() => runWorkerGroup({ entry: validProject }))
 
     expect(result.exitCode).toBe(1)
@@ -77,7 +77,7 @@ describe("sixb worker-group", () => {
     // a remediation in its own section of the panel.
     expect(output).toContain("3 that were ready (sync, pipeline, projection)")
     expect(output).toContain("Try this")
-    expect(output).toContain("sixb worker-group sync pipeline projection")
+    expect(output).toContain("sixb serve worker-group sync pipeline projection")
     const logEntries = await readLogEntries(logPath)
     expect(logEntries.some((entry) => entry.type === "storage:migrate")).toBe(false)
   })
