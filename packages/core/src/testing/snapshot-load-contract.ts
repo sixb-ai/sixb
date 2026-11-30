@@ -465,18 +465,14 @@ async function* devicesSnapshot(host: SixbHost): AsyncGenerator<Uint8Array> {
       projectId: PROJECT,
       takenAt: DEVICE_EDIT.updatedAt,
       takenBy: { type: "user", id: "usr_alice" },
-      members: "self",
       types: [
         {
           objectTypeId: Device.id,
           ...typeDefinitionManifest(Device, host.definitions.ontology),
-          hiddenPropertyIds: [],
-          throughCondition: false,
           vectors: [],
           projection: {
             projectionId: fromDevices.id,
             datasetId: devices.id,
-            datasetView: true,
             source: {
               datasetVersion: {
                 datasetId: devices.id,
@@ -490,7 +486,6 @@ async function* devicesSnapshot(host: SixbHost): AsyncGenerator<Uint8Array> {
           },
         },
       ],
-      unreadableTypeIds: [],
       lake: { catalogVersion: "point" },
     },
     { kind: "members", users: [], memberships: [] },

@@ -92,8 +92,8 @@ export interface SnapshotProjection {
   }
   /**
    * Set when the type travels as its projection's source roots and the edits over them, so the
-   * projection continues on the branch from the version production applied. The person reads the
-   * dataset in full at that version, and the lake slice holds it.
+   * projection continues on the branch from the version production applied, which the lake slice
+   * holds.
    */
   readonly source?: SnapshotSourceVersion
   /** Why the type travels as created objects instead, which its projection cannot update. */

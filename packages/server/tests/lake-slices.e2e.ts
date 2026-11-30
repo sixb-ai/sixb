@@ -426,25 +426,19 @@ describe("a branch's change read across a pinned slice", () => {
       new SixbServer({ host, quiet: true, browser: createTestBrowserPolicy() })
     )
     const route = Bun.serve({ port: 0, fetch: (request) => app.fetch(request) })
-    const alice = createTestSixb(host, {
-      authorization: resolveAuthorizationContext({
-        principal: { type: "user", id: "usr_alice" },
-        groupIds: [staff.id],
-        roles: host.definitions.security.listResolvedRoles(),
-      }),
-    })
 
     // A projection applied this version; production wrote another since.
     const applied = await production.getLatestVersion(orders.id)
     await commitAfterPoint(host)
     const slicePath = join(rootDir, "pinned.ducklake")
-    const slice = await writeLakeSlice(host, alice, {
+    const slice = await writeLakeSlice(host, {
+      userId: "usr_alice",
       point: await production.forks.currentPoint(),
       path: slicePath,
       branch: "pinned",
       pinned: [{ datasetId: orders.id, versionId: `${applied?.versionId}` }],
     })
-    const { token } = await issueLakeSliceToken(host, alice, { sliceId: slice.id })
+    const { token } = await issueLakeSliceToken(host, { sliceId: slice.id })
     const branch = production.openBranch({
       database: { url: `${process.env.DATABASE_URL}`, schema: `${branchSchema}_pinned` },
       slice: () => slicePath,

@@ -19,7 +19,6 @@ import {
   link,
   type OntologyRegistry,
   prop,
-  resolveAuthorizationContext,
   SixbHost,
 } from "@sixb/core"
 import { bindDurablePrimitiveExecution } from "@sixb/core/internal/primitive-execution"
@@ -44,7 +43,6 @@ import type {
   ReadDatasetRowsInput,
 } from "@sixb/core/lake-storage"
 import { createTestSixb, queueTestProjectionRun } from "@sixb/core/testing"
-import { createTestingScope } from "../../core/src/execution/scopes"
 import { runProjectionJob } from "../src/run-projection-job"
 
 // A branch takes a projection-fed type over as its projection's source: the projection then
@@ -85,9 +83,8 @@ const peers = defineProjection("branch_device_peers", Device.l.peers)
   .sourceField("from")
   .targetField("to")
 const fleet = defineGroup("fleet")
-const viewers = defineGroup("viewers")
-const oneDevice = defineGroup("one-device")
-// The fleet reads open sites only: an edit linking a device to a closed one stays in production.
+// Alice, who takes the copy, is in the fleet, which reads open sites only: the copy holds every
+// site all the same.
 const roles = [
   defineRole("fleet", {
     grantedTo: [fleet],
@@ -96,12 +93,6 @@ const roles = [
       can.view(devices),
       can.view(Site).where((site) => site.p.status.eq("open")),
     ],
-  }),
-  defineRole("viewers", { grantedTo: [viewers], grants: [can.view(Device)] }),
-  // Reads the dataset in full, but one device only.
-  defineRole("one-device", {
-    grantedTo: [oneDevice],
-    grants: [can.view(Device).where((device) => device.p.id.eq("d-1")), can.view(devices)],
   }),
 ]
 
@@ -160,7 +151,7 @@ function hostOn(storage: InMemoryStorage, lake: Lake, withPeers = false) {
     ontology: [Site, Device],
     datasets: withPeers ? [devices, peerPairs] : [devices],
     projections: withPeers ? [projection, peers] : [projection],
-    groups: [fleet, viewers, oneDevice],
+    groups: [fleet],
     roles,
     broker: new InMemoryBroker(),
     queues: new InMemoryQueues(),
@@ -238,7 +229,7 @@ async function production(withPeers = false) {
   await project(host, storage, lake, applied.versionId)
 
   // People's edits over what the projection made: a name, a cleared parent, and two sites, one of
-  // which the fleet cannot read.
+  // which the fleet cannot read, yet the copy holds.
   const trusted = createTestSixb(host)
   await trusted.objects(Site).upsert({ properties: { id: "site-open", status: "open" } })
   await trusted.objects(Site).upsert({ properties: { id: "site-closed", status: "closed" } })
@@ -269,21 +260,10 @@ async function linked(storage: InMemoryStorage, primaryId: string, linkId: strin
   return links.map((row) => row.targetId)
 }
 
-async function branchOf(
-  prod: Awaited<ReturnType<typeof production>>,
-  scopeGroups: readonly string[] = [fleet.id]
-) {
-  const scope = createTestingScope({
-    projectId: prod.host.id,
-    context: resolveAuthorizationContext({
-      principal: { type: "user", id: "usr_alice" },
-      groupIds: scopeGroups,
-      roles: prod.host.definitions.security.listResolvedRoles(),
-    }),
-  })
+async function branchOf(prod: Awaited<ReturnType<typeof production>>) {
   const frames: Uint8Array[] = []
   for await (const frame of exportSnapshot(hostSnapshotSource(prod.host), {
-    scope,
+    takenBy: { type: "user", id: "usr_alice" },
     compress: false,
     lake: { path: join(rootDir, "slice.ducklake"), branch: "fleet", onSlice: () => undefined },
   })) {
@@ -305,8 +285,8 @@ async function branchOf(
 
 // Red checks: in snapshots/export.ts `travellingSources`, send every type as objects (return an
 // empty map): the type loads as created objects, the branch's projection reads the dataset in
-// full, and d-9's parent comes back. In `exportLinkEdits`, keep only edits whose target type is
-// read without a condition, as before: d-1's site edit is lost.
+// full, and d-9's parent comes back. In `exportLinkEdits`, keep only edits whose target the copy's
+// creator reads: d-2's edit to a closed site, which the fleet cannot read, is lost.
 test("a branch's projection updates only what a new version changed", async () => {
   const prod = await production()
   const branch = await branchOf(prod)
@@ -318,20 +298,20 @@ test("a branch's projection updates only what a new version changed", async () =
       projectionId: projection.id,
       reprojectable: true,
     }),
-    expect.objectContaining({ objectTypeId: Site.id, objects: 1 }),
+    expect.objectContaining({ objectTypeId: Site.id, objects: 2 }),
   ])
-  // The edit to a closed site leaves nothing of it; the others travel.
-  expect(branch.text.includes("site-closed")).toBe(false)
+  // Every edit travels, the one to a closed site the fleet cannot read included.
   expect(await linked(branch.storage, "d-1", "site")).toEqual(["site-open"])
-  expect(await linked(branch.storage, "d-2", "site")).toEqual([])
+  expect(await linked(branch.storage, "d-2", "site")).toEqual(["site-closed"])
   expect(await linked(branch.storage, "d-9", "parent")).toEqual([])
-  // The edits themselves travel: the site d-1 was linked to by hand, and d-9's cleared parent.
+  // The edits themselves travel: the sites d-1 and d-2 were linked to by hand, and d-9's cleared
+  // parent.
   const edits = await branch.storage.readSnapshot({ views: 1, maxDurationMs: 60_000 }, ([view]) =>
     view!.readLinkEdits({ projectId: branch.host.id, sourceTypeId: Device.id, limit: 10 })
   )
   expect(
     edits.map((edit) => (edit.kind === "edge" ? edit.ref.target.primaryId : edit.linkId))
-  ).toEqual(["site-open", "parent"])
+  ).toEqual(["site-open", "site-closed", "parent"])
 
   // A pipeline on the branch renames d-1, d-3, d-7 and d-9, deletes d-5, moves d-11 and orphans
   // d-12. Renaming d-1 and d-9 touches the objects whose links people edited.
@@ -389,36 +369,15 @@ test("a type a link projection also feeds travels as created objects", async () 
   )
 })
 
-// Red check: in snapshots/export.ts `travellingSources`, drop the full-read check: a person who
-// cannot read the dataset gets its source rows.
-test("a type whose dataset the person cannot read in full travels as created objects", async () => {
+// A copy holds all of production's data, whoever takes it: the devices travel as their source
+// with every edit over them, the edit of d-7 included. Red check: in snapshots/export.ts
+// `travellingSources`, send a type as created objects when its creator reads it only in part.
+test("a type travels as its source whatever its creator reads", async () => {
   const prod = await production()
-  const branch = await branchOf(prod, [viewers.id])
+  const branch = await branchOf(prod)
 
   expect(branch.report.types).toContainEqual(
-    expect.objectContaining({
-      objectTypeId: Device.id,
-      objects: 100,
-      reprojectable: false,
-      notReprojectable: "the person does not read its dataset in full",
-    })
+    expect.objectContaining({ objectTypeId: Device.id, objects: 100, reprojectable: true })
   )
-})
-
-// Red check: in snapshots/export.ts `travellingSources`, drop the condition and hidden properties
-// check: the devices travel as their source, and the edit of d-7, which the person does not see,
-// leaves production with it.
-test("a type the person reads through a condition travels as created objects", async () => {
-  const prod = await production()
-  const branch = await branchOf(prod, [oneDevice.id])
-
-  expect(branch.report.types).toContainEqual(
-    expect.objectContaining({
-      objectTypeId: Device.id,
-      objects: 1,
-      reprojectable: false,
-      notReprojectable: "the person does not read every object and property of the type",
-    })
-  )
-  expect(branch.text).not.toContain("renamed by hand")
+  expect(branch.text).toContain("renamed by hand")
 })
