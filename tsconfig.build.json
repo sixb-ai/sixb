@@ -131,7 +131,7 @@
       "path": "packages/desktop/tsconfig.build.json"
     },
     {
-      "path": "packages/project-cli/tsconfig.build.json"
+      "path": "packages/sixb/tsconfig.build.json"
     },
     {
       "path": "packages/client/tsconfig.build.json"

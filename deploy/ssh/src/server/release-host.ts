@@ -1,6 +1,6 @@
 import { readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
-import { resolveProjectCli } from "./project-cli"
+import { resolveProjectSixb } from "./project-sixb"
 import type { ReleaseHost } from "./release"
 import { isMissing, readProcessState, writeFileAtomically } from "./state"
 import { sendSupervisorCommand } from "./supervisor"
@@ -76,7 +76,7 @@ export function createReleaseHost(): ReleaseHost {
       await sendSupervisorCommand({ runDir }, command, { service })
     },
     readState: (runDir) => readProcessState(join(runDir, "state.json")),
-    projectCli: resolveProjectCli,
+    projectSixb: resolveProjectSixb,
     sleep: (ms) => Bun.sleep(ms),
     print: (line) => console.log(line),
   }

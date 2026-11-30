@@ -278,7 +278,7 @@ var ACCOUNT_COMMANDS = `Account:
   sixb login <api-url>                Sign in to a Sixb instance and save it as a profile
   sixb logout                         Sign out of a saved profile
   sixb profile list|show|use ...      Saved profiles; --profile picks one for a command`;
-var PROJECT_COMMANDS_HELP = `Project, run on the project's own @sixb/project-cli:
+var PROJECT_COMMANDS_HELP = `Project commands, in a Sixb project:
   sixb dev                            Run the project locally, restarting as you edit
   sixb check                          Validate project configuration and health
   sixb typegen                        Generate ontology types for typed queries
@@ -4777,6 +4777,102 @@ async function readTokenFromStdin() {
   return token;
 }
 
+// src/cli.ts
+var CONNECTION_FLAGS = new Set(["api-url", "profile", "token"]);
+async function runApiCommand(args) {
+  const [command, ...rest] = args;
+  if (!command) {
+    writeText(renderHelp());
+    return true;
+  }
+  if (isHelp(command)) {
+    if (rest.length === 0) {
+      writeText(renderHelp());
+      return true;
+    }
+    if (!isInstanceCommand(rest[0] ?? ""))
+      return false;
+    await runInstanceCli({ args: [...rest, "--help"], connection: { baseUrl: "" } });
+    return true;
+  }
+  if (command === "login")
+    await login(rest);
+  else if (command === "logout")
+    await logout(rest);
+  else if (command === "profile")
+    await profile(rest);
+  else if (isInstanceCommand(command))
+    await runInstanceCommand(args);
+  else
+    return false;
+  return true;
+}
+async function runInstanceCommand(args) {
+  const { commandArgs, apiUrl, profile: profileName, token } = extractConnectionOptions(args);
+  if (requestsHelp(commandArgs)) {
+    await runInstanceCli({ args: commandArgs, connection: { baseUrl: "" } });
+    return;
+  }
+  const resolved = await resolveProfile({
+    ...apiUrl ? { apiUrl } : {},
+    ...profileName ? { profile: profileName } : {},
+    ...token ? { token } : {},
+    defaultApiUrl: ""
+  });
+  const connection = {
+    baseUrl: resolved.apiUrl,
+    ...resolved.token ? { token: resolved.token } : {},
+    ...resolved.runId ? { runId: resolved.runId } : {}
+  };
+  if (commandArgs[0] === "status") {
+    return status(createInstanceApiClient(connection), commandArgs.slice(1), {
+      ...resolved.token ? { authenticated: true } : {},
+      ...resolved.profile ? { profile: resolved.profile } : {},
+      ...resolved.source === "default" ? {} : { source: resolved.source }
+    });
+  }
+  await runInstanceCli({ args: commandArgs, connection });
+}
+function extractConnectionOptions(args) {
+  const commandArgs = [];
+  const values = {};
+  for (let index = 0;index < args.length; index++) {
+    const argument = args[index];
+    if (argument === "--") {
+      commandArgs.push(...args.slice(index));
+      break;
+    }
+    if (!argument?.startsWith("--")) {
+      if (argument !== undefined)
+        commandArgs.push(argument);
+      continue;
+    }
+    const equalsIndex = argument.indexOf("=");
+    const name = argument.slice(2, equalsIndex < 0 ? undefined : equalsIndex);
+    if (!CONNECTION_FLAGS.has(name)) {
+      commandArgs.push(argument);
+      continue;
+    }
+    if (values[name] !== undefined) {
+      fail(`--${name} may only be provided once.`);
+    }
+    const value = equalsIndex < 0 ? args[++index] : argument.slice(equalsIndex + 1);
+    if (!value || value.startsWith("--")) {
+      fail(`--${name} requires a value.`);
+    }
+    values[name] = value;
+  }
+  if (values["api-url"] && values.profile) {
+    fail("--api-url and --profile cannot be used together.");
+  }
+  return {
+    commandArgs,
+    ...values["api-url"] ? { apiUrl: values["api-url"] } : {},
+    ...values.profile ? { profile: values.profile } : {},
+    ...values.token ? { token: values.token } : {}
+  };
+}
+
 // src/delegate.ts
 import { spawn as spawn2 } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -4796,7 +4892,7 @@ var PROJECT_COMMANDS = new Set([
   "lake",
   "connect"
 ]);
-var PROJECT_CLI_ENTRY = "@sixb/project-cli/command";
+var PROJECT_CLI_ENTRY = "sixb/command";
 function findProjectCli(cwd = process.cwd(), cliLocation = import.meta.url) {
   if (!process.versions.bun)
     return null;
@@ -4843,14 +4939,14 @@ function projectCliUnavailable(command, cwd = process.cwd()) {
   const project = findProjectRoot(cwd);
   if (project) {
     return {
-      message: `This project has no @sixb/project-cli installed, which runs 'sixb ${command}'.`,
-      hint: dependsOnProjectCli(project) ? `Run 'bun install' in ${project}.` : `Run 'bun add @sixb/project-cli' in ${project}.`
+      message: `This project has no sixb installed, which runs 'sixb ${command}'.`,
+      hint: dependsOnProjectCli(project) ? `Run 'bun install' in ${project}.` : `Run 'bun add sixb' in ${project}.`
     };
   }
   if (COMMANDS_OUTSIDE_A_PROJECT.has(command)) {
     return {
-      message: `'sixb ${command}' runs on @sixb/project-cli, which is not installed beside sixb.`,
-      hint: "Run 'bun add --global @sixb/project-cli'."
+      message: `'sixb ${command}' runs on the sixb package, which is not installed beside this sixb.`,
+      hint: "Run 'bun add --global sixb'."
     };
   }
   return {
@@ -4869,7 +4965,7 @@ function findProjectRoot(cwd) {
 function dependsOnProjectCli(project) {
   try {
     const manifest = JSON.parse(readFileSync(join5(project, "package.json"), "utf8"));
-    return ["dependencies", "devDependencies"].some((field) => manifest[field]?.["@sixb/project-cli"] !== undefined);
+    return ["dependencies", "devDependencies"].some((field) => manifest[field]?.["sixb"] !== undefined);
   } catch {
     return false;
   }
@@ -4880,110 +4976,32 @@ function isNotFound(error) {
 }
 
 // src/main.ts
-var CONNECTION_FLAGS = new Set(["api-url", "profile", "token"]);
 async function main(args) {
   const [command, ...rest] = args;
-  if (!command)
-    return writeText(renderHelp());
-  if (isHelp(command)) {
-    if (rest.length > 0 && isInstanceCommand(rest[0] ?? "")) {
-      await runInstanceCli({ args: [...rest, "--help"], connection: { baseUrl: "" } });
-      return;
-    }
-    if (rest.length > 0 && PROJECT_COMMANDS.has(rest[0] ?? "")) {
-      const projectCli = findProjectCli();
-      if (projectCli) {
-        process.exitCode = await runProjectCli(projectCli, ["help", ...rest]);
-        return;
-      }
-    }
-    return writeText(renderHelp());
-  }
   if (command === "--version" || command === "-v" || command === "version") {
     return writeText(`sixb CLI ${INSTANCE_CLI_VERSION}`);
   }
-  if (command === "login")
-    return login(rest);
-  if (command === "logout")
-    return logout(rest);
-  if (command === "profile")
-    return profile(rest);
-  if (isInstanceCommand(command)) {
-    const { commandArgs, apiUrl, profile: profileName, token } = extractConnectionOptions(args);
-    if (requestsHelp(commandArgs)) {
-      await runInstanceCli({ args: commandArgs, connection: { baseUrl: "" } });
+  if (command && isHelp(command) && PROJECT_COMMANDS.has(rest[0] ?? "")) {
+    const projectCli = findProjectCli();
+    if (projectCli) {
+      process.exitCode = await runProjectCli(projectCli, ["help", ...rest]);
       return;
     }
-    const resolved = await resolveProfile({
-      ...apiUrl ? { apiUrl } : {},
-      ...profileName ? { profile: profileName } : {},
-      ...token ? { token } : {},
-      defaultApiUrl: ""
-    });
-    const connection = {
-      baseUrl: resolved.apiUrl,
-      ...resolved.token ? { token: resolved.token } : {},
-      ...resolved.runId ? { runId: resolved.runId } : {}
-    };
-    if (command === "status") {
-      return status(createInstanceApiClient(connection), commandArgs.slice(1), {
-        ...resolved.token ? { authenticated: true } : {},
-        ...resolved.profile ? { profile: resolved.profile } : {},
-        ...resolved.source === "default" ? {} : { source: resolved.source }
-      });
-    }
-    await runInstanceCli({ args: commandArgs, connection });
-    return;
   }
+  if (await runApiCommand(args))
+    return;
+  if (command && isHelp(command))
+    return writeText(renderHelp());
   const projectCli = findProjectCli();
-  if (projectCli && PROJECT_COMMANDS.has(command)) {
+  if (command && projectCli && PROJECT_COMMANDS.has(command)) {
     process.exitCode = await runProjectCli(projectCli, args);
     return;
   }
-  if (PROJECT_COMMANDS.has(command)) {
+  if (command && PROJECT_COMMANDS.has(command)) {
     const { message, hint } = projectCliUnavailable(command);
     fail(message, "runtime_unavailable", hint);
   }
   fail(`Unknown command '${command}'. Run 'sixb --help'.`);
-}
-function extractConnectionOptions(args) {
-  const commandArgs = [];
-  const values = {};
-  for (let index = 0;index < args.length; index++) {
-    const argument = args[index];
-    if (argument === "--") {
-      commandArgs.push(...args.slice(index));
-      break;
-    }
-    if (!argument?.startsWith("--")) {
-      if (argument !== undefined)
-        commandArgs.push(argument);
-      continue;
-    }
-    const equalsIndex = argument.indexOf("=");
-    const name = argument.slice(2, equalsIndex < 0 ? undefined : equalsIndex);
-    if (!CONNECTION_FLAGS.has(name)) {
-      commandArgs.push(argument);
-      continue;
-    }
-    if (values[name] !== undefined) {
-      fail(`--${name} may only be provided once.`);
-    }
-    const value = equalsIndex < 0 ? args[++index] : argument.slice(equalsIndex + 1);
-    if (!value || value.startsWith("--")) {
-      fail(`--${name} requires a value.`);
-    }
-    values[name] = value;
-  }
-  if (values["api-url"] && values.profile) {
-    fail("--api-url and --profile cannot be used together.");
-  }
-  return {
-    commandArgs,
-    ...values["api-url"] ? { apiUrl: values["api-url"] } : {},
-    ...values.profile ? { profile: values.profile } : {},
-    ...values.token ? { token: values.token } : {}
-  };
 }
 try {
   await main(process.argv.slice(2));

@@ -24,17 +24,15 @@ async function project(name: string, dependencies: Record<string, string>): Prom
 
 describe("projectCliUnavailable", () => {
   // Guard proof: drop the findProjectRoot branch; a project folder then reads as "there is none".
-  test("in a project, names the install that adds @sixb/project-cli", async () => {
-    const listed = await project("listed", { "@sixb/project-cli": "^0.2.10" })
+  test("in a project, names the install that adds sixb", async () => {
+    const listed = await project("listed", { sixb: "^0.2.10" })
     expect(projectCliUnavailable("dev", join(listed, "app"))).toEqual({
-      message: "This project has no @sixb/project-cli installed, which runs 'sixb dev'.",
+      message: "This project has no sixb installed, which runs 'sixb dev'.",
       hint: `Run 'bun install' in ${listed}.`,
     })
 
     const unlisted = await project("unlisted", { "@sixb/core": "^0.2.7" })
-    expect(projectCliUnavailable("check", unlisted).hint).toBe(
-      `Run 'bun add @sixb/project-cli' in ${unlisted}.`
-    )
+    expect(projectCliUnavailable("check", unlisted).hint).toBe(`Run 'bun add sixb' in ${unlisted}.`)
   })
 
   test("outside a project, says what each command needs instead", async () => {
@@ -42,8 +40,6 @@ describe("projectCliUnavailable", () => {
       message: "'sixb dev' runs a Sixb project, and there is none here.",
       hint: "Run it in a project folder: one with a sixb.config.ts.",
     })
-    expect(projectCliUnavailable("connect", root).hint).toBe(
-      "Run 'bun add --global @sixb/project-cli'."
-    )
+    expect(projectCliUnavailable("connect", root).hint).toBe("Run 'bun add --global sixb'.")
   })
 })

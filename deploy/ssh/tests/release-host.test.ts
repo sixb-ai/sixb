@@ -16,29 +16,26 @@ afterEach(async () => {
 })
 
 describe("the release host's project CLI", () => {
-  // Reproduce: return `${project}/node_modules/.bin/sixb` here, as the supervisor once ran it. That
-  // is `@sixb/cli`'s shell launcher, which Bun refuses to run, so no service would start.
-  test("resolves the project's @sixb/project-cli entry from source, as Bun runs it", async () => {
-    const installed = join(project, "node_modules", "@sixb", "project-cli")
+  // Reproduce: resolve a path other than the `sixb/command` export in resolveProjectSixb.
+  test("resolves the project's sixb entry from source, as Bun runs it", async () => {
+    const installed = join(project, "node_modules", "sixb")
     await mkdir(join(installed, "src"), { recursive: true })
     await writeFile(
       join(installed, "package.json"),
       JSON.stringify({
-        name: "@sixb/project-cli",
-        exports: { "./command": { bun: "./src/index.tsx" } },
+        name: "sixb",
+        exports: { "./command": { bun: "./src/index.ts" } },
       })
     )
-    await writeFile(join(installed, "src", "index.tsx"), "")
+    await writeFile(join(installed, "src", "index.ts"), "")
 
-    expect(createReleaseHost().projectCli(project)).toEndWith(
-      "/node_modules/@sixb/project-cli/src/index.tsx"
-    )
+    expect(createReleaseHost().projectSixb(project)).toEndWith("/node_modules/sixb/src/index.ts")
   })
 
   test("says what to add when the project has none", () => {
-    expect(() => createReleaseHost().projectCli(project)).toThrow(
-      `[SshTarget] ${project} has no @sixb/project-cli installed, which runs its services. ` +
-        "Add it to the project's dependencies."
+    expect(() => createReleaseHost().projectSixb(project)).toThrow(
+      `[SshTarget] ${project} has no sixb installed, which runs its services. ` +
+        "Add `sixb` to the project's dependencies."
     )
   })
 })

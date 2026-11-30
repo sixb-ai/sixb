@@ -187,8 +187,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: project-cli
-            package: "@sixb/project-cli"
+          - name: sixb
+            package: "sixb"
           - name: app
             package: "@sixb/app"
           - name: server

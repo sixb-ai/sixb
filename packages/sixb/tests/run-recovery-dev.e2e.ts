@@ -11,7 +11,7 @@ import { join, resolve } from "node:path"
 // To see what this proves, drop `runs` from `startOrchestratorRuntime`: each run stays as it was
 // until `RECOVERY_BOUND_MS`.
 
-const CLI = resolve(import.meta.dir, "..", "src", "index.tsx")
+const CLI = resolve(import.meta.dir, "..", "src", "index.ts")
 const CONFIG = join(import.meta.dir, "fixtures/run-recovery/sixb.config.ts")
 const PROCESS = join(import.meta.dir, "fixtures/run-recovery/process.ts")
 

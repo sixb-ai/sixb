@@ -112,7 +112,7 @@ describe("sixb check", () => {
     const result = await runCliToCompletion({
       cmd: [
         "bun",
-        resolve(import.meta.dir, "..", "src", "index.tsx"),
+        resolve(import.meta.dir, "..", "src", "index.ts"),
         "check",
         "--entry",
         fixtureEntry("retrying-handle-project"),

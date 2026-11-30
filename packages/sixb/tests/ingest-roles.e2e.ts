@@ -13,7 +13,7 @@ import { startRoleUntilReadyThenStop } from "./shared/cli-process"
 // so it runs beside the packages' suites.
 
 const repoRoot = resolve(import.meta.dir, "..", "..", "..")
-const cliEntry = resolve(import.meta.dir, "..", "src", "index.tsx")
+const cliEntry = resolve(import.meta.dir, "..", "src", "index.ts")
 const fixtureEntry = resolve(import.meta.dir, "fixtures", "ingest-roles", "sixb.config.ts")
 
 const DATASET_ID = "raw.people"

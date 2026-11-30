@@ -10,7 +10,7 @@ import {
   pipelineSource,
 } from "./shared/dev-fixture"
 
-const cli = resolve(import.meta.dir, "../src/index.tsx")
+const cli = resolve(import.meta.dir, "../src/index.ts")
 
 function request(input: string, options: RequestInit = {}) {
   return fetch(input, { ...options, signal: AbortSignal.timeout(3000) })

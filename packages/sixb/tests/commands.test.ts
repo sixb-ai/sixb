@@ -2,13 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import {
-  type CliHelp,
-  CliUsageError,
-  parseCliArgs,
-  ROOT_HELP,
-  ROOT_HELP_GROUPS,
-} from "../src/lib/command-line"
+import { type CliHelp, CliUsageError, parseCliArgs, ROOT_HELP } from "../src/lib/command-line"
 import { builtAppOutdir, hasBuiltApp, resolveProductionPaths } from "../src/lib/production"
 import { renderHelp } from "../src/ui"
 import { FAST_CLI_TIMEOUT_MS, runCliToCompletion } from "./shared/cli-process"
@@ -23,7 +17,7 @@ afterEach(async () => {
 /** Runs `sixb` in its own process, from the repository root. */
 function runCli(args: readonly string[]) {
   return runCliToCompletion({
-    cmd: ["bun", resolve(import.meta.dir, "..", "src", "index.tsx"), ...args],
+    cmd: ["bun", resolve(import.meta.dir, "..", "src", "index.ts"), ...args],
     cwd: resolve(import.meta.dir, "..", "..", ".."),
     timeoutMs: FAST_CLI_TIMEOUT_MS,
   })
@@ -46,20 +40,20 @@ function usageError(args: readonly string[]): CliUsageError {
 }
 
 describe("sixb command line", () => {
-  test("lists every command in root help, grouped, and leaves options to each command", async () => {
+  // Reproduce: leave a project command out of PROJECT_COMMANDS_HELP in @sixb/cli's metadata.ts.
+  test("lists every project and API command in root help, and leaves options to each command", async () => {
     const help = await runInProcess(() => renderHelp(ROOT_HELP))
     // One line: the help pads each label to a column and wraps long summaries.
     const output = help.output.replace(/\s+/g, " ")
 
-    for (const command of ["serve <role>", "dev", "build", "check", "deploy"]) {
+    // The root help is @sixb/cli's, so it must name every command this package adds.
+    for (const command of ROOT_HELP.commands) {
+      expect(output).toContain(`sixb ${command.label.split(" ")[0]}`)
+    }
+    for (const command of ["sixb login", "sixb objects", "sixb threads"]) {
       expect(output).toContain(command)
     }
     expect(output).not.toContain("--concurrency <value>")
-    // A command added without a group would land in "More".
-    expect(ROOT_HELP_GROUPS.map((group) => group.title)).not.toContain("More")
-    // Every command, once.
-    const items = ROOT_HELP_GROUPS.flatMap((group) => group.items)
-    expect(items).toHaveLength(ROOT_HELP.commands.length)
 
     const worker = await runInProcess(() => renderHelp(helpFor(["serve", "worker"])))
     const workerOutput = worker.output.replace(/\s+/g, " ")
@@ -84,7 +78,7 @@ describe("sixb command line", () => {
     }
   })
 
-  // Reproduce: render the root help whatever the path in `renderHelp` (src/ui/index.tsx).
+  // Reproduce: render the root help whatever the path in `renderHelp` (src/ui/index.ts).
   test("renders a command's own help, not the root help", async () => {
     const serveHelp = parseCliArgs(["serve"])
     if (serveHelp.kind !== "help") throw new Error("Expected help.")
@@ -142,7 +136,7 @@ describe("sixb command line", () => {
     })
   })
 
-  // Reproduce: render the help without `error.message` in src/index.tsx's catch.
+  // Reproduce: render the help without `error.message` in src/index.ts's catch.
   test.concurrent("prints a usage error above the command's help", async () => {
     const result = await runCli(["check", "--unknown-option"])
 
@@ -152,7 +146,7 @@ describe("sixb command line", () => {
     expect(result.stderr).toBe("")
   })
 
-  // Reproduce: pass `concurrency: undefined` to runWorker in src/index.tsx, or skip
+  // Reproduce: pass `concurrency: undefined` to runWorker in src/index.ts, or skip
   // `renderCliError` in its catch.
   test.concurrent("hands a command its flags, and prints the failure it throws", async () => {
     const entry = resolve(import.meta.dir, "fixtures", "valid-project", "sixb.config.ts")

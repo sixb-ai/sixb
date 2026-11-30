@@ -191,18 +191,18 @@ describe("Sixb CLI project delegation", () => {
   const LAUNCH_TIMEOUT_MS = 5_000
 
   // Guard proof: drop `findProjectCli` delegation from src/main.ts; `dev`, `env`, and `check`
-  // stop reaching the project's `@sixb/project-cli`.
-  test("runs project commands on the project's @sixb/project-cli and keeps API commands in sixb", async () => {
+  // stop reaching the project's `sixb`.
+  test("runs project commands on the project's sixb and keeps API commands in sixb", async () => {
     const tempDir = await mkdtemp(join(tmpdir(), "sixb-cli-project-"))
     try {
       // Installed as a project installs it: a package whose `./command` export is its entry.
-      const projectCli = join(tempDir, "project", "node_modules", "@sixb", "project-cli")
+      const projectCli = join(tempDir, "project", "node_modules", "sixb")
       await mkdir(projectCli, { recursive: true })
       await mkdir(join(tempDir, "project", "app"), { recursive: true })
       await mkdir(join(tempDir, "elsewhere"), { recursive: true })
       await writeFile(
         join(projectCli, "package.json"),
-        JSON.stringify({ name: "@sixb/project-cli", exports: { "./command": "./command.js" } })
+        JSON.stringify({ name: "sixb", exports: { "./command": "./command.js" } })
       )
       await writeFile(
         join(projectCli, "command.js"),
@@ -210,7 +210,7 @@ describe("Sixb CLI project delegation", () => {
       )
 
       // Installed outside this repo, as a user installs it: inside it, Bun would resolve the
-      // workspace's @sixb/project-cli through the root tsconfig paths map from anywhere.
+      // workspace's sixb through the root tsconfig paths map from anywhere.
       const installed = join(tempDir, "cli", "bin", "sixb")
       await mkdir(join(tempDir, "cli", "bin"), { recursive: true })
       await mkdir(join(tempDir, "cli", "lib"), { recursive: true })
@@ -261,11 +261,11 @@ describe("Sixb CLI project delegation", () => {
 
       // A global install of both puts them side by side: outside a project, sixb runs that one,
       // and inside one, the project's own still wins.
-      const globalCli = join(tempDir, "cli", "node_modules", "@sixb", "project-cli")
+      const globalCli = join(tempDir, "cli", "node_modules", "sixb")
       await mkdir(globalCli, { recursive: true })
       await writeFile(
         join(globalCli, "package.json"),
-        JSON.stringify({ name: "@sixb/project-cli", exports: { "./command": "./command.js" } })
+        JSON.stringify({ name: "sixb", exports: { "./command": "./command.js" } })
       )
       await writeFile(
         join(globalCli, "command.js"),

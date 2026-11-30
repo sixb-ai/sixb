@@ -18,7 +18,7 @@ import { FAST_CLI_TIMEOUT_MS, runCliToCompletion } from "./shared/cli-process"
 import { runInProcess } from "./shared/in-process"
 
 const CORE_PACKAGE = resolve(import.meta.dir, "../../core")
-const CLI_ENTRY = resolve(import.meta.dir, "../src/index.tsx")
+const CLI_ENTRY = resolve(import.meta.dir, "../src/index.ts")
 
 const projects: string[] = []
 

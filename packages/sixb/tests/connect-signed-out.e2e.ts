@@ -5,7 +5,7 @@ import { join, resolve } from "node:path"
 
 // In its own file because it waits out `sixb connect`'s real limit on stopping, in another process.
 
-const CLI = resolve(import.meta.dir, "..", "src", "index.tsx")
+const CLI = resolve(import.meta.dir, "..", "src", "index.ts")
 const cleanups: (() => Promise<unknown> | unknown)[] = []
 
 afterEach(async () => {

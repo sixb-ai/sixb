@@ -50,8 +50,8 @@ export function renderProcessManifest(
     readonly layout: DeploymentLayout
     readonly slot: SlotLayout
     readonly release: ReleaseLayout
-    /** The project's `@sixb/project-cli` entry, which runs a `sixb` command's role. */
-    readonly projectCli: string
+    /** The project's `sixb` entry, which runs a `sixb` command's role. */
+    readonly projectSixb: string
     readonly holdExclusive: boolean
   }
 ): ProcessManifest {
@@ -73,7 +73,7 @@ export function renderProcessManifest(
       command: input.release.bun,
       args:
         service.command.program === "sixb"
-          ? [input.projectCli, ...service.command.args]
+          ? [input.projectSixb, ...service.command.args]
           : [...service.command.args],
       env: serviceEnvWithDrain(service),
       instances: service.instances,

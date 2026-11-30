@@ -3,10 +3,10 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "bun ../../packages/cli/src/main.ts dev",
-    "build": "bun ../../packages/cli/src/main.ts build",
-    "check": "bun ../../packages/cli/src/main.ts check",
-    "typecheck": "bun ../../packages/cli/src/main.ts typegen && tsc --noEmit --paths null"
+    "dev": "bun ../../packages/sixb/src/index.ts dev",
+    "build": "bun ../../packages/sixb/src/index.ts build",
+    "check": "bun ../../packages/sixb/src/index.ts check",
+    "typecheck": "bun ../../packages/sixb/src/index.ts typegen && tsc --noEmit --paths null"
   },
   "dependencies": {
     "@sixb/app": "workspace:*",

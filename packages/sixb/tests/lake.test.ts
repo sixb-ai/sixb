@@ -211,12 +211,12 @@ describe("sixb lake cleanup", () => {
   })
 
   // The flags as `sixb` hands them over. The fixture reports the dry run it was asked for.
-  // Reproduce: pass `dryRun: false` to runLakeCleanup in src/index.tsx.
+  // Reproduce: pass `dryRun: false` to runLakeCleanup in src/index.ts.
   test("reaches cleanup with the command line's dry run and retention", async () => {
     const result = await runCliToCompletion({
       cmd: [
         "bun",
-        resolve(import.meta.dir, "..", "src", "index.tsx"),
+        resolve(import.meta.dir, "..", "src", "index.ts"),
         "lake",
         "cleanup",
         "--entry",

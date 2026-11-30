@@ -106,7 +106,7 @@ describe("sixb db", () => {
     const logPath = join(projectRoot, "operations.log")
 
     const result = await runCliToCompletion({
-      cmd: ["bun", resolve(import.meta.dir, "..", "src", "index.tsx"), "db", "migrate"],
+      cmd: ["bun", resolve(import.meta.dir, "..", "src", "index.ts"), "db", "migrate"],
       cwd: projectRoot,
       env: { SIXB_CLI_TEST_LOG: logPath },
       timeoutMs: FAST_CLI_TIMEOUT_MS,

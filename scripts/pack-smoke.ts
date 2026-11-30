@@ -109,7 +109,7 @@ function validatePackage(packageInfo: PublishablePackage): void {
   }
 
   // `main` and `types` describe an importable package root. A command package (a `bin`, or only
-  // subpaths, such as the entry `@sixb/cli` runs from `@sixb/project-cli`) has none to describe.
+  // subpaths, such as the entry `@sixb/cli` runs from `sixb`) has none to describe.
   const commandOnly =
     (Boolean(packageJson.bin) || packageJson.exports !== undefined) &&
     !hasRootExport(packageJson.exports)

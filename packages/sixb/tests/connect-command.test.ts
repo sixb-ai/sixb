@@ -6,7 +6,7 @@ import { FAST_CLI_TIMEOUT_MS, runCliToCompletion } from "./shared/cli-process"
 
 // `sixb connect` against a fake API: what a supervisor reads of it is its exit code and JSON lines.
 
-const CLI = resolve(import.meta.dir, "..", "src", "index.tsx")
+const CLI = resolve(import.meta.dir, "..", "src", "index.ts")
 const cleanups: (() => Promise<unknown> | unknown)[] = []
 
 afterEach(async () => {

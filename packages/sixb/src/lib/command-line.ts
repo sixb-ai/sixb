@@ -498,41 +498,6 @@ export const ROOT_HELP: CliHelp = {
   })),
 }
 
-/** The root help's commands, grouped by what they are for. Order is the reading order. */
-const ROOT_HELP_GROUP_COMMANDS: readonly {
-  readonly title: string
-  readonly names: readonly string[]
-  /** Listed by name only: each has its own help. */
-  readonly compact?: boolean
-}[] = [
-  { title: "Agent", names: ["connect"] },
-  { title: "Develop", names: ["dev", "env", "check", "run", "typegen", "build"] },
-  { title: "Deploy", names: ["deploy", "desktop", "serve"] },
-  { title: "Storage", names: ["db", "lake"] },
-]
-
-export const ROOT_HELP_GROUPS: readonly {
-  readonly title: string
-  readonly items: readonly CliHelpItem[]
-  readonly compact?: boolean
-}[] = (() => {
-  const grouped = new Set(ROOT_HELP_GROUP_COMMANDS.flatMap((group) => group.names))
-  const ungrouped = commandTree.filter((node) => !grouped.has(node.name))
-  const groups = ROOT_HELP_GROUP_COMMANDS.map((group) => ({
-    title: group.title,
-    ...(group.compact ? { compact: true } : {}),
-    items: rootHelpItems(
-      group.names.flatMap((name) => commandTree.filter((node) => node.name === name))
-    ),
-  }))
-  // A command added without a group still shows up.
-  return ungrouped.length > 0
-    ? [...groups, { title: "More", items: rootHelpItems(ungrouped) }]
-    : groups
-})()
-
-export const CLI_EXAMPLES = ["sixb dev", "sixb check", "sixb deploy"] as const
-
 export function parseCliArgs(args: readonly string[]): ParsedCli {
   const first = args[0]
   if (!first) return { kind: "help", help: ROOT_HELP }

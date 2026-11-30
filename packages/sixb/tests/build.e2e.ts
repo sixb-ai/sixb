@@ -29,7 +29,7 @@ async function linkAppPackages(projectRoot: string): Promise<void> {
 
 async function runBuildEntry(entry: string, outdir: string) {
   const repoRoot = resolve(import.meta.dir, "..", "..", "..")
-  const cliEntry = resolve(import.meta.dir, "..", "src", "index.tsx")
+  const cliEntry = resolve(import.meta.dir, "..", "src", "index.ts")
 
   return await runCliToCompletion({
     cmd: ["bun", cliEntry, "build", "--entry", entry, "--outdir", outdir],

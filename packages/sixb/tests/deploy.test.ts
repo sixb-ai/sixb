@@ -649,13 +649,13 @@ export default {
   })
 
   // The flags as `sixb` hands them over. Reproduce: pass `dryRun: false` to runDeploy in
-  // src/index.tsx, and the target is checked and deployed to.
+  // src/index.ts, and the target is checked and deployed to.
   test("plans without deploying when the command line asks for a dry run", async () => {
     const { root, recordPath } = await readOnlyProject()
     const result = await runCliToCompletion({
       cmd: [
         "bun",
-        resolve(import.meta.dir, "..", "src", "index.tsx"),
+        resolve(import.meta.dir, "..", "src", "index.ts"),
         "deploy",
         "--dry-run",
         "--json",

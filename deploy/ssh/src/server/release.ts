@@ -70,12 +70,8 @@ export interface ReleaseHost {
   answers(url: string): Promise<boolean>
   supervise(runDir: string, command: SupervisorCommand, service: string): Promise<void>
   readState(runDir: string): Promise<ProcessState | null>
-  /**
-   * The entry of the project's own `@sixb/project-cli`, which its services and release steps run
-   * on. The supervisor runs it directly: through `sixb`, it would supervise a wrapper, and its
-   * memory limit and final SIGKILL would reach that rather than the role.
-   */
-  projectCli(project: string): string
+  /** The entry of the project's own `sixb` package, which its services and release steps run on. */
+  projectSixb(project: string): string
   sleep(ms: number): Promise<void>
   print(line: string): void
 }
@@ -122,7 +118,7 @@ export async function runRelease(
   }
   const env = { ...release.env, PATH: `${next.bunDir}:${process.env.PATH ?? ""}` }
   const sixb = (args: readonly string[]) =>
-    host.run([next.bun, host.projectCli(next.project), ...args], {
+    host.run([next.bun, host.projectSixb(next.project), ...args], {
       cwd: next.project,
       env,
     })
@@ -367,7 +363,7 @@ async function writeServiceFiles(
     layout,
     slot,
     release: next,
-    projectCli: host.projectCli(next.project),
+    projectSixb: host.projectSixb(next.project),
     holdExclusive,
   })
   await mkdir(layout.unitDir, { recursive: true })
@@ -509,7 +505,7 @@ async function makeLive(input: {
     layout,
     slot,
     release: next,
-    projectCli: host.projectCli(next.project),
+    projectSixb: host.projectSixb(next.project),
     holdExclusive: false,
   })
   await writeFileAtomically(slot.manifest, `${JSON.stringify(manifest, null, 2)}\n`)

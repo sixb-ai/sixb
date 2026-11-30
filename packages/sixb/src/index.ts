@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 
 import { join } from "node:path"
-import { CliError } from "@sixb/cli"
+import { CliError, reportError, runApiCommand } from "@sixb/cli"
 import {
   booleanOption,
   type CliOptionName,
@@ -87,6 +87,16 @@ async function readPackageVersion(): Promise<string> {
 }
 
 async function main(): Promise<void> {
+  // API, account and help commands run as `@sixb/cli` runs them, with the same output and errors.
+  if (!["--version", "-v", "version"].includes(args[0] ?? "")) {
+    try {
+      if (await runApiCommand(args)) return
+    } catch (error) {
+      process.exitCode = reportError(error)
+      return
+    }
+  }
+
   const parsed = parseCliArgs(args)
   if (parsed.kind === "version") {
     const { renderVersion } = await import("./ui")

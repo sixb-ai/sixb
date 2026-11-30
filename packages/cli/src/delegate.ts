@@ -4,7 +4,7 @@ import { createRequire } from "node:module"
 import { dirname, join, resolve } from "node:path"
 
 /**
- * Commands owned by `@sixb/project-cli`: they run a Sixb project on the framework it installed,
+ * Commands owned by the project's `sixb` package: they run a Sixb project on the framework it installed,
  * so they run the project's own copy, at the version it pins.
  */
 export const PROJECT_COMMANDS = new Set([
@@ -22,14 +22,11 @@ export const PROJECT_COMMANDS = new Set([
   "connect",
 ])
 
-/**
- * What `@sixb/project-cli` exports for `sixb` to run. It has no command of its own, and exports it
- * under the `bun` condition alone: it runs from source, on Bun.
- */
-const PROJECT_CLI_ENTRY = "@sixb/project-cli/command"
+/** What the `sixb` package exports for `@sixb/cli` to run, under the `bun` condition alone. */
+const PROJECT_CLI_ENTRY = "sixb/command"
 
 /**
- * The entry point of the `@sixb/project-cli` to run: the one the project in `cwd` installed, else
+ * The entry point of the `sixb` package to run: the one the project in `cwd` installed, else
  * one installed beside this CLI, as a global install of both puts it. Null when there is neither.
  * Resolves on Bun only, which is where the entry runs.
  */
@@ -50,7 +47,7 @@ export function findProjectCli(
   return null
 }
 
-/** Run `@sixb/project-cli` on this Bun with inherited stdio and return its exit code. */
+/** Run the project's `sixb` package on this Bun with inherited stdio and return its exit code. */
 export async function runProjectCli(entry: string, args: readonly string[]): Promise<number> {
   return new Promise((resolveExit, reject) => {
     const child = spawn(process.execPath, [entry, ...args], { stdio: "inherit" })
@@ -72,10 +69,10 @@ export async function runProjectCli(entry: string, args: readonly string[]): Pro
   })
 }
 
-/** Project commands that need no project: a global install of `@sixb/project-cli` runs them. */
+/** Project commands that need no project: a global install of `sixb` runs them. */
 const COMMANDS_OUTSIDE_A_PROJECT = new Set(["connect"])
 
-/** Why a project command has no `@sixb/project-cli` to run on, and what to do about it. */
+/** Why a project command has no `sixb` package to run on, and what to do about it. */
 export function projectCliUnavailable(
   command: string,
   cwd: string = process.cwd()
@@ -90,17 +87,17 @@ export function projectCliUnavailable(
   const project = findProjectRoot(cwd)
   if (project) {
     return {
-      message: `This project has no @sixb/project-cli installed, which runs 'sixb ${command}'.`,
+      message: `This project has no sixb installed, which runs 'sixb ${command}'.`,
       hint: dependsOnProjectCli(project)
         ? `Run 'bun install' in ${project}.`
-        : `Run 'bun add @sixb/project-cli' in ${project}.`,
+        : `Run 'bun add sixb' in ${project}.`,
     }
   }
 
   if (COMMANDS_OUTSIDE_A_PROJECT.has(command)) {
     return {
-      message: `'sixb ${command}' runs on @sixb/project-cli, which is not installed beside sixb.`,
-      hint: "Run 'bun add --global @sixb/project-cli'.",
+      message: `'sixb ${command}' runs on the sixb package, which is not installed beside this sixb.`,
+      hint: "Run 'bun add --global sixb'.",
     }
   }
 
@@ -118,7 +115,7 @@ function findProjectRoot(cwd: string): string | null {
   }
 }
 
-/** Whether the project lists `@sixb/project-cli`, so that installing its dependencies adds it. */
+/** Whether the project lists `sixb`, so that installing its dependencies adds it. */
 function dependsOnProjectCli(project: string): boolean {
   try {
     const manifest = JSON.parse(readFileSync(join(project, "package.json"), "utf8")) as Record<
@@ -126,7 +123,7 @@ function dependsOnProjectCli(project: string): boolean {
       Record<string, unknown> | undefined
     >
     return ["dependencies", "devDependencies"].some(
-      (field) => manifest[field]?.["@sixb/project-cli"] !== undefined
+      (field) => manifest[field]?.["sixb"] !== undefined
     )
   } catch {
     return false

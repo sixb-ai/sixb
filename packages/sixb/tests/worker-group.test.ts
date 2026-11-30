@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import { runWorker } from "../src/commands/worker"
+import { runWorkerGroup } from "../src/commands/worker-group"
 import { FAST_CLI_TIMEOUT_MS, readLogEntries, runCliToCompletion } from "./shared/cli-process"
 import { runInProcess } from "./shared/in-process"
 
@@ -18,42 +18,36 @@ function fixtureEntry(name: string): string {
 }
 
 async function tempLogPath(): Promise<string> {
-  const tempDir = await mkdtemp(join(tmpdir(), "sixb-cli-worker-"))
+  const tempDir = await mkdtemp(join(tmpdir(), "sixb-cli-wg-"))
   tempDirs.push(tempDir)
   return join(tempDir, "operations.log")
 }
 
-describe("sixb serve worker", () => {
+// The long-running "starts workers" cases live in worker-group.e2e.ts.
+describe("sixb serve worker-group", () => {
   // Rejected before the runtime loads: valid-project uses InMemoryQueues, so validating after
   // loading would end in that refusal and `process.exit(1)` instead of this error.
   test.each([
+    ["an unknown worker type", { workerTypes: ["missing"] }, "Unknown worker 'missing'"],
     [
-      "an unknown worker type",
-      { workerType: "missing" },
-      "Unknown worker 'missing'. Available: sync, agent, pipeline, projection, workflow, lake",
+      "a group that still names the action worker",
+      { workerTypes: ["sync", "action"] },
+      "'action' is no longer a worker type",
     ],
     [
-      "the action worker",
-      { workerType: "action" },
-      "[SixbWorker] 'action' is no longer a worker type: Actions run in the process that " +
-        "requests them (API, workflows, syncs). Remove it from the command.",
-    ],
-    [
-      "an invalid concurrency",
-      { workerType: "sync", concurrency: "0" },
+      "an invalid typed concurrency",
+      { workerTypes: ["sync"], concurrency: ["sync=0"] },
       "Invalid worker concurrency '0'",
     ],
   ])("rejects %s before loading the runtime", async (_case, options, message) => {
-    const result = await runInProcess(() => runWorker({ entry: validProject, ...options }))
+    const result = await runInProcess(() => runWorkerGroup({ entry: validProject, ...options }))
 
     expect(result.exitCode).toBeUndefined()
     expect(String(result.error)).toContain(message)
   })
 
-  test("refuses InMemoryQueues for a known worker type", async () => {
-    const result = await runInProcess(() =>
-      runWorker({ entry: validProject, workerType: "workflow" })
-    )
+  test("rejects InMemoryQueues like sixb serve worker", async () => {
+    const result = await runInProcess(() => runWorkerGroup({ entry: validProject }))
 
     expect(result.exitCode).toBe(1)
     expect(result.output).toContain("requires a queues provider")
@@ -61,32 +55,43 @@ describe("sixb serve worker", () => {
   })
 
   test("refuses without migrating, so a bad command leaves no schema behind", async () => {
-    // A project with agent work requires an API origin before migrating. Accounting-only
-    // workers can start without one.
+    // The fixture registers agents and sandboxes, so auto-selection picks the `agent` and `render`
+    // workers, which both need an API origin. The refusal is right; running a schema change first
+    // was not.
     const logPath = await tempLogPath()
 
     const result = await runInProcess(() => {
       process.env.SIXB_CLI_TEST_LOG = logPath
       delete process.env.SIXB_API_PUBLIC_ORIGIN
-      return runWorker({ entry: fixtureEntry("worker-group"), workerType: "agent" })
+      return runWorkerGroup({ entry: fixtureEntry("worker-group") })
     })
 
     expect(result.exitCode).toBe(1)
-    expect(result.output).toContain("requires --api-public-origin")
+    // One line: the panel wraps at the terminal width and draws a border.
+    const output = result.output.replace(/[\u2500-\u257f\s]+/g, " ")
+    expect(output).toContain("agent requires --api-public-origin")
+    expect(output).toContain("render requires --api-public-origin")
+    // Agent construction used to throw from inside the `map()` that builds every worker, so the
+    // operator saw one line about agents and never learned sync, pipeline and projection were
+    // never attempted. The three facts: what blocked, what it cost, and the way out — the last as
+    // a remediation in its own section of the panel.
+    expect(output).toContain("3 that were ready (sync, pipeline, projection)")
+    expect(output).toContain("Try this")
+    expect(output).toContain("sixb serve worker-group sync pipeline projection")
     const logEntries = await readLogEntries(logPath)
     expect(logEntries.some((entry) => entry.type === "storage:migrate")).toBe(false)
   })
 
-  // The process boundary: a startup failure has to end the process with a non-zero code after
-  // closing what it opened, not leave it running.
-  test("exits 1 and closes runtime providers when startup fails after loading the runtime", async () => {
+  // The process boundary: the prod-roles fixture has no projection definitions, so the projection
+  // worker throws on start; the group must still close providers and end the process non-zero.
+  test("exits 1 and stops workers and providers when a worker fails to start", async () => {
     const logPath = await tempLogPath()
     const result = await runCliToCompletion({
       cmd: [
         "bun",
-        resolve(import.meta.dir, "..", "src", "index.tsx"),
+        resolve(import.meta.dir, "..", "src", "index.ts"),
         "serve",
-        "worker",
+        "worker-group",
         "projection",
         "--entry",
         fixtureEntry("prod-roles"),
@@ -98,7 +103,6 @@ describe("sixb serve worker", () => {
 
     expect(result.exitCode).toBe(1)
     expect(result.stdout).toContain("No projection definitions are registered")
-    expect(result.stderr).toBe("")
     const logEntries = await readLogEntries(logPath)
     expect(logEntries).toContainEqual({ type: "queues:close" })
     expect(logEntries).toContainEqual({ type: "lake-storage:close" })

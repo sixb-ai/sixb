@@ -1,7 +1,7 @@
 {
-  "name": "@sixb/project-cli",
+  "name": "sixb",
   "version": "0.2.10",
-  "description": "Project runtime, dev server, and deployment for Sixb projects",
+  "description": "The sixb command: run, build and deploy a Sixb project, and work with its API",
   "keywords": [
     "sixb",
     "bun",
@@ -14,13 +14,16 @@
   "repository": {
     "type": "git",
     "url": "git+https://github.com/sixb-ai/sixb.git",
-    "directory": "packages/project-cli"
+    "directory": "packages/sixb"
   },
   "author": "Sixb contributors",
   "type": "module",
+  "bin": {
+    "sixb": "./src/index.ts"
+  },
   "exports": {
     "./command": {
-      "bun": "./src/index.tsx"
+      "bun": "./src/index.ts"
     }
   },
   "scripts": {

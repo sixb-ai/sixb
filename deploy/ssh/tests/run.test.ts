@@ -29,7 +29,7 @@ afterEach(async () => {
 
 /**
  * A deployment as `sixb deploy` leaves one, in a temporary home: its `ctl`, its manifest, and a
- * project whose `@sixb/project-cli` records how it was run instead of running anything.
+ * project whose `sixb` records how it was run instead of running anything.
  */
 async function deployment(options: { readonly env?: boolean } = {}) {
   const home = await mkdtemp(join(tmpdir(), "sixb-deploy-run-"))
@@ -38,21 +38,21 @@ async function deployment(options: { readonly env?: boolean } = {}) {
   const project = join(root, "code")
   const deployDir = join(root, "deploy")
   const log = join(home, "runs.jsonl")
-  // Installed as a project installs it. Reproduce: run `node_modules/.bin/sixb` in runSixb again;
-  // a real project has `@sixb/cli`'s shell launcher there, which Bun refuses to run.
-  const projectCli = join(project, "node_modules", "@sixb", "project-cli")
-  await mkdir(join(projectCli, "src"), { recursive: true })
+  // Installed as a project installs it, with no bin link. Reproduce: run `node_modules/.bin/sixb` in
+  // runSixb instead of the package's `sixb/command` entry.
+  const projectSixb = join(project, "node_modules", "sixb")
+  await mkdir(join(projectSixb, "src"), { recursive: true })
   await mkdir(deployDir, { recursive: true })
   await writeFile(
-    join(projectCli, "package.json"),
+    join(projectSixb, "package.json"),
     JSON.stringify({
-      name: "@sixb/project-cli",
-      exports: { "./command": { bun: "./src/index.tsx" } },
+      name: "sixb",
+      exports: { "./command": { bun: "./src/index.ts" } },
     })
   )
 
   await writeFile(
-    join(projectCli, "src", "index.tsx"),
+    join(projectSixb, "src", "index.ts"),
     `import { appendFileSync, readFileSync } from "node:fs"
 const [, , command, path, ...args] = process.argv
 appendFileSync(process.env.RUN_LOG, JSON.stringify({

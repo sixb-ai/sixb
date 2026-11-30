@@ -1,5 +1,5 @@
 {
-  "name": "sixb",
+  "name": "sixb-monorepo",
   "private": true,
   "packageManager": "bun@1.4.4",
   "workspaces": [
@@ -37,7 +37,7 @@
     "typecheck:template": "bun check --no-script -p packages/create-sixb/tsconfig.json",
     "typecheck:consumers": "bun sixb typegen --entry packages/client/tests/type-programs/ontology-registry/sixb.config.ts && tsc -p packages/client/tests/type-programs/ontology-registry && bun --filter '@sixb/example-*' typecheck",
     "link-cli": "ln -sf \"$(pwd)/packages/cli/src/bin/sixb\" ~/.bun/bin/sixb && echo 'Linked sixb CLI to ~/.bun/bin/sixb'",
-    "sixb": "bun packages/cli/src/main.ts",
+    "sixb": "bun packages/sixb/src/index.ts",
     "create-sixb": "bun packages/create-sixb/src/index.ts",
     "check": "biome check .",
     "check:fix": "biome check --write .",

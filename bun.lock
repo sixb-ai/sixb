@@ -579,15 +579,14 @@
         "zod": "^3.24.0",
       },
       "devDependencies": {
-        "@sixb/cli": "workspace:*",
         "@sixb/deploy-ssh": "workspace:*",
         "@sixb/desktop": "workspace:*",
-        "@sixb/project-cli": "workspace:*",
         "@sixb/server": "workspace:*",
         "@types/bun": "latest",
         "@types/node": "^22.15.30",
         "@types/react": "^19.0.0",
         "@types/react-dom": "^19.0.0",
+        "sixb": "workspace:*",
       },
     },
     "examples/panasonic-ac": {
@@ -927,38 +926,6 @@
         "@sixb/core": "workspace:*",
       },
     },
-    "packages/project-cli": {
-      "name": "@sixb/project-cli",
-      "version": "0.2.10",
-      "dependencies": {
-        "@sixb/agent": "workspace:*",
-        "@sixb/agent-worker": "workspace:*",
-        "@sixb/app": "workspace:^",
-        "@sixb/cli": "workspace:^",
-        "@sixb/client": "workspace:^",
-        "@sixb/core": "workspace:*",
-        "@sixb/lake-worker": "workspace:*",
-        "@sixb/orchestrator": "workspace:*",
-        "@sixb/pipeline-worker": "workspace:*",
-        "@sixb/projection-worker": "workspace:*",
-        "@sixb/render-worker": "workspace:*",
-        "@sixb/rules-worker": "workspace:*",
-        "@sixb/sandboxes-local": "workspace:^",
-        "@sixb/server": "workspace:*",
-        "@sixb/sync-worker": "workspace:*",
-        "@sixb/workflow-worker": "workspace:*",
-      },
-      "devDependencies": {
-        "@sixb/deploy-ssh": "workspace:*",
-        "@sixb/desktop": "workspace:*",
-        "@sixb/ducklake": "workspace:*",
-        "@sixb/pg": "workspace:*",
-        "@sixb/queues-bullmq": "workspace:*",
-        "@sixb/sqlite": "workspace:*",
-        "@types/bun": "latest",
-        "typescript": "^5.7.0",
-      },
-    },
     "packages/projection-worker": {
       "name": "@sixb/projection-worker",
       "version": "0.2.10",
@@ -1021,6 +988,41 @@
       "peerDependencies": {
         "@sixb/core": "workspace:*",
         "yjs": "^13.6.33",
+      },
+    },
+    "packages/sixb": {
+      "name": "sixb",
+      "version": "0.2.10",
+      "bin": {
+        "sixb": "./src/index.ts",
+      },
+      "dependencies": {
+        "@sixb/agent": "workspace:*",
+        "@sixb/agent-worker": "workspace:*",
+        "@sixb/app": "workspace:^",
+        "@sixb/cli": "workspace:^",
+        "@sixb/client": "workspace:^",
+        "@sixb/core": "workspace:*",
+        "@sixb/lake-worker": "workspace:*",
+        "@sixb/orchestrator": "workspace:*",
+        "@sixb/pipeline-worker": "workspace:*",
+        "@sixb/projection-worker": "workspace:*",
+        "@sixb/render-worker": "workspace:*",
+        "@sixb/rules-worker": "workspace:*",
+        "@sixb/sandboxes-local": "workspace:^",
+        "@sixb/server": "workspace:*",
+        "@sixb/sync-worker": "workspace:*",
+        "@sixb/workflow-worker": "workspace:*",
+      },
+      "devDependencies": {
+        "@sixb/deploy-ssh": "workspace:*",
+        "@sixb/desktop": "workspace:*",
+        "@sixb/ducklake": "workspace:*",
+        "@sixb/pg": "workspace:*",
+        "@sixb/queues-bullmq": "workspace:*",
+        "@sixb/sqlite": "workspace:*",
+        "@types/bun": "latest",
+        "typescript": "^5.7.0",
       },
     },
     "packages/sync-worker": {
@@ -1989,8 +1991,6 @@
     "@sixb/pg": ["@sixb/pg@workspace:storage/pg"],
 
     "@sixb/pipeline-worker": ["@sixb/pipeline-worker@workspace:packages/pipeline-worker"],
-
-    "@sixb/project-cli": ["@sixb/project-cli@workspace:packages/project-cli"],
 
     "@sixb/projection-worker": ["@sixb/projection-worker@workspace:packages/projection-worker"],
 
@@ -3053,6 +3053,8 @@
     "shebang-regex": ["shebang-regex@3.0.0", "", {}, "sha512-7++dFhtcx3353uBaq8DDR4NuxBetBzC7ZQOhmTQInHEd6bSrXdiEyzCvG07Z44UYdLShWUyXt5M/yhz8ekcb1A=="],
 
     "shiki": ["shiki@4.4.3", "", { "dependencies": { "@shikijs/core": "4.4.3", "@shikijs/engine-javascript": "4.4.3", "@shikijs/engine-oniguruma": "4.4.3", "@shikijs/langs": "4.4.3", "@shikijs/themes": "4.4.3", "@shikijs/types": "4.4.3", "@shikijs/vscode-textmate": "^10.0.2", "@types/hast": "^3.0.5" } }, "sha512-Mb/GvXPHBAXdgGIcnfU5L3ldpn1XcxrGkPHwqgRx17/I2XRfqlFKk2vGkHWINn1kdXvzJZeuO3is6I9KLPFm0g=="],
+
+    "sixb": ["sixb@workspace:packages/sixb"],
 
     "smart-buffer": ["smart-buffer@4.2.0", "", {}, "sha512-94hK0Hh8rPqQl2xXc3HsaBoOXKV20MToPkcXvwbISWLEs+64sBq5kFgn2kJDHb1Pry9yrP0dxrCI9RRci7RXKg=="],
 

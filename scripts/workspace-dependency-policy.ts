@@ -44,7 +44,7 @@ export const coreInternalCompanions: ReadonlySet<string> = new Set([
 
 export const coreInternalConsumers: ReadonlySet<string> = new Set([
   ...coreInternalCompanions,
-  "@sixb/project-cli",
+  "sixb",
 ])
 
 const extensionRoots = new Set([
@@ -81,7 +81,7 @@ export function expectedWorkspaceDependency(
     return { field: "dependencies", protocol: exactWorkspaceProtocol }
   }
 
-  if (name === "@sixb/project-cli") {
+  if (name === "sixb") {
     return {
       field: "dependencies",
       protocol:

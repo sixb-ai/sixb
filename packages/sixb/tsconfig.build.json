@@ -13,9 +13,6 @@
   "include": ["src/**/*"],
   "references": [
     {
-      "path": "../create-sixb/tsconfig.build.json"
-    },
-    {
       "path": "../agent-worker/tsconfig.build.json"
     },
     {

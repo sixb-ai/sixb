@@ -96,7 +96,7 @@ const ACCOUNT_COMMANDS = `Account:
   sixb logout                         Sign out of a saved profile
   sixb profile list|show|use ...      Saved profiles; --profile picks one for a command`
 
-const PROJECT_COMMANDS_HELP = `Project, run on the project's own @sixb/project-cli:
+const PROJECT_COMMANDS_HELP = `Project commands, in a Sixb project:
   sixb dev                            Run the project locally, restarting as you edit
   sixb check                          Validate project configuration and health
   sixb typegen                        Generate ontology types for typed queries
@@ -121,7 +121,7 @@ export function renderInstanceHelp(): string {
     API_COMMANDS,
     USER_REFERENCE_NOTE,
     `In a Sixb project checked out here, project commands (\`sixb dev\`, \`sixb env pull\`,
-\`sixb check\`, \`sixb typegen\`) run the project's own @sixb/project-cli, at the version it pins.`,
+\`sixb check\`, \`sixb typegen\`) run on the project's own \`sixb\`, at the version it pins.`,
     HELP_FOOTER,
   ].join("\n\n")
 }

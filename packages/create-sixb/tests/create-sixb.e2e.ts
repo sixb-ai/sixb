@@ -258,8 +258,10 @@ async function assertScaffold(projectDir: string, name: string): Promise<void> {
     await readFile(join(createPackageDir, "template", "package.json"), "utf8")
   ) as { dependencies: Record<string, string> }
 
-  expect(packageJson.dependencies?.["@sixb/cli"]).toStartWith("^")
-  expect(packageJson.dependencies?.["@sixb/cli"]).toBe(template.dependencies["@sixb/cli"])
+  // One package gives a project every `sixb` command.
+  expect(packageJson.dependencies?.sixb).toStartWith("^")
+  expect(packageJson.dependencies?.sixb).toBe(template.dependencies.sixb)
+  expect(packageJson.dependencies?.["@sixb/cli"]).toBeUndefined()
   expect(packageJson.dependencies?.["@sixb/ducklake"]).toBe(template.dependencies["@sixb/ducklake"])
   expect(packageJson.dependencies?.cobe).toBe("^2.0.1")
   expect(packageJson.dependencies?.["satellite.js"]).toBe("^7.1.0")

@@ -17,7 +17,7 @@ const sqliteFixtureSixb = pathToFileURL(
   resolve(import.meta.dir, "fixtures", "shared", "createSqliteFixtureSixb.ts")
 ).href
 
-const CLI = resolve(import.meta.dir, "..", "src", "index.tsx")
+const CLI = resolve(import.meta.dir, "..", "src", "index.ts")
 
 const tempDirs: string[] = []
 

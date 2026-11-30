@@ -10,7 +10,7 @@ import { runCliToCompletion, startRoleUntilReadyThenStop } from "./shared/cli-pr
 // out of the heavily parallel unit run where subprocess cold-starts get starved.
 
 const repoRoot = resolve(import.meta.dir, "..", "..", "..")
-const cliEntry = resolve(import.meta.dir, "..", "src", "index.tsx")
+const cliEntry = resolve(import.meta.dir, "..", "src", "index.ts")
 const fixtureEntry = resolve(import.meta.dir, "fixtures", "prod-roles", "sixb.config.ts")
 
 const ROLE_TIMEOUT_MS = 30_000

@@ -9,7 +9,7 @@ import { readLogEntries, startRoleUntilReadyThenStop } from "./shared/cli-proces
 // unit run where subprocess cold-starts get starved.
 
 const repoRoot = resolve(import.meta.dir, "..", "..", "..")
-const cliEntry = resolve(import.meta.dir, "..", "src", "index.tsx")
+const cliEntry = resolve(import.meta.dir, "..", "src", "index.ts")
 
 function fixtureEntry(name: string): string {
   return resolve(import.meta.dir, "fixtures", name, "sixb.config.ts")

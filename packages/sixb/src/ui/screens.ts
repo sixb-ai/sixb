@@ -1,13 +1,7 @@
+import { renderHelp as renderApiHelp } from "@sixb/cli"
 import type { LakeRetentionReport } from "@sixb/core/lake-storage"
+import type { CliHelp, CliHelpItem } from "../lib/command-line"
 import {
-  CLI_EXAMPLES,
-  type CliHelp,
-  type CliHelpItem,
-  ROOT_HELP,
-  ROOT_HELP_GROUPS,
-} from "../lib/command-line"
-import {
-  commands,
   contentWidth,
   header,
   headline,
@@ -30,8 +24,6 @@ import {
 import { colorLevel, glyph, paint, palette, tone } from "./theme"
 
 export type KeyValueItem = { label: string; value: string }
-
-const DOCS_URL = "https://docs.sixb.ai"
 
 // Every screen reads top to bottom the same way: the `▰ sixb <command>` header, the details, then
 // the outcome. A command that has one thing to say says it on one line instead.
@@ -73,29 +65,12 @@ export function versionView(version: string): string {
   return `${version}\n`
 }
 
+/** `sixb --help`: every command, as `@sixb/cli` lists them. A usage error points there instead. */
 export function helpView({ errorMessage }: { errorMessage?: string } = {}): string {
-  const column =
-    Math.max(
-      ...ROOT_HELP_GROUPS.filter((group) => !group.compact).flatMap((group) =>
-        group.items.map((item) => visibleWidth(item.label))
-      )
-    ) + 2
+  if (!errorMessage) return `${renderApiHelp()}\n`
   return screen(
-    header("", ROOT_HELP.summary),
-    errorMessage ? headline("fail", errorMessage) : null,
-    section("Usage", `${tone.faint("$")} ${ROOT_HELP.usage}`),
-    ...ROOT_HELP_GROUPS.map((group) =>
-      section(
-        group.title,
-        group.compact
-          ? // A family of commands that each have their own help: their names are enough here.
-            paragraph(group.items.map((item) => item.label.split(" ")[0]).join("  "))
-          : helpRows(group.items, column)
-      )
-    ),
-    section("Options", helpRows(ROOT_HELP.options, column)),
-    section("Examples", commands(CLI_EXAMPLES)),
-    `${tone.muted("Run")} sixb <command> --help ${tone.muted("for its options.")}  ${tone.muted("Docs")} ${tone.url(DOCS_URL)}`
+    headline("fail", errorMessage),
+    `${tone.muted("Run")} sixb --help ${tone.muted("for every command.")}`
   )
 }
 

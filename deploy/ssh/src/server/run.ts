@@ -3,7 +3,7 @@ import { mkdir, readdir, readFile, realpath, rm, rmdir, stat, writeFile } from "
 import { constants } from "node:os"
 import { dirname, join, relative, resolve } from "node:path"
 import type { ProcessManifest } from "./manifest"
-import { resolveProjectCli } from "./project-cli"
+import { resolveProjectSixb } from "./project-sixb"
 import { isPidRunning } from "./state"
 
 /**
@@ -205,7 +205,7 @@ async function removeCreated(target: string, created: Created): Promise<void> {
 }
 
 /**
- * The project's own `sixb run` (its `@sixb/project-cli`), on this Bun, with the environment the release's services start
+ * The project's own `sixb run` (its `sixb`), on this Bun, with the environment the release's services start
  * from; the project's `.env` fills in the rest, as it does for them. It shares the terminal, so
  * Ctrl-C reaches it from there. A dropped connection hangs up only the session leader, which is
  * this process, so the hangup is passed on, as is a SIGTERM sent here.
@@ -216,7 +216,7 @@ async function runSixb(
   args: readonly string[],
   env: Readonly<Record<string, string>>
 ): Promise<number> {
-  const child = Bun.spawn([process.execPath, resolveProjectCli(project), "run", path, ...args], {
+  const child = Bun.spawn([process.execPath, resolveProjectSixb(project), "run", path, ...args], {
     cwd: project,
     stdio: ["inherit", "inherit", "inherit"],
     env: {
