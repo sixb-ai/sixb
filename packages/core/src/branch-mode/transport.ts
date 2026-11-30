@@ -39,6 +39,7 @@ export function namespaceQueues(queues: Queues, projectId: string, transportId: 
     projections: lane(queues.projections),
     workflows: lane(queues.workflows),
     agents: lane(queues.agents),
+    turnIndexing: lane(queues.turnIndexing),
     scope: queues.scope,
     health: () => queues.health(),
     ...(queues.close === undefined ? {} : { close: () => queues.close?.() }),
