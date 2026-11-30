@@ -201,8 +201,9 @@ var HELP_INTRO = `Sixb CLI
 Usage:
   sixb <command> [options]
 
-API commands print tables in a terminal and JSON anywhere else, or with --json or SIXB_OUTPUT=json.
-Help, version, and examples print text. Downloads write to --output and emit a JSON receipt.`;
+API commands print JSON. In a terminal, login, profile, status, tokens, service-accounts, and
+shares print summaries and tables instead; --json or SIXB_OUTPUT=json keeps JSON. Help, version,
+and examples print text. Downloads write to --output and emit a JSON receipt.`;
 var DISCOVERY_COMMANDS = `Discovery:
   sixb status                         Check API connection, project, and runtime
   sixb project show                   Show project metadata

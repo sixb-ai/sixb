@@ -272,8 +272,7 @@ sixb objects get-by Customer email ada@example.com
 | `syncs`, `sync-runs`, `pipelines`, `pipeline-runs` | See the syncs and pipelines you may run and their run history. Starting a run still happens in the app. |
 | `api` | Send a request to any `/api/` route as the selected profile: `sixb api GET /api/project`. |
 
-In a terminal these commands print tables and summaries; piped, or with `--json` or
-`SIXB_OUTPUT=json`, they print JSON. Use scoped help for the operation you need, such as
+These commands return JSON. Use scoped help for the operation you need, such as
 `sixb objects --help`.
 
 ## Tokens and service accounts
