@@ -40,7 +40,7 @@ CREATE TABLE executions_v2 (
     authority_kernel_operation IS NULL
       OR authority_kernel_operation IN (
         'ontology.recover', 'ontology.indexVectors', 'artifacts.transcribeMedia',
-        'ontology.loadSnapshot'
+        'agents.indexTurns', 'ontology.loadSnapshot'
       )
   ),
   authority_delegation_kind TEXT CHECK (

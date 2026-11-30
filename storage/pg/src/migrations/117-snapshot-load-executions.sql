@@ -7,6 +7,6 @@ ALTER TABLE executions ADD CONSTRAINT executions_authority_kernel_operation_chec
     authority_kernel_operation IS NULL
       OR authority_kernel_operation IN (
         'ontology.recover', 'ontology.indexVectors', 'artifacts.transcribeMedia',
-        'ontology.loadSnapshot'
+        'agents.indexTurns', 'ontology.loadSnapshot'
       )
   ) NOT VALID;
