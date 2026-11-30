@@ -275,7 +275,7 @@ describe("a branch production runs", () => {
       SELECT rolname, rolconnlimit, rolconfig FROM pg_roles WHERE rolname LIKE 'sixb_branch_%'
     `
     expect(roles).toHaveLength(1)
-    expect(roles[0]).toMatchObject({ rolconnlimit: 5 })
+    expect(roles[0]).toMatchObject({ rolconnlimit: 8 })
     expect(roles[0]?.rolconfig).toContain("statement_timeout=900000")
     expect(roles[0]?.rolconfig).toContain("idle_in_transaction_session_timeout=60000")
 
