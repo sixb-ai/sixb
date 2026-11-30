@@ -105,8 +105,8 @@ jobs:
       - name: Generate client
         run: bun run generate:client
 
-      - name: Generate sandbox CLI
-        run: bun run generate:sandbox-cli
+      - name: Generate CLI
+        run: bun run generate:cli
 
       - name: Generate search script
         run: bun run generate:search-script
@@ -187,8 +187,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: cli
-            package: "@sixb/cli"
+          - name: project-cli
+            package: "@sixb/project-cli"
           - name: app
             package: "@sixb/app"
           - name: server
