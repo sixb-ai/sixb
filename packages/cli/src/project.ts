@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process"
 import { existsSync } from "node:fs"
 import { createRequire } from "node:module"
+import { constants } from "node:os"
 import { dirname, join, resolve } from "node:path"
 
 /**
@@ -40,24 +41,30 @@ export function findProjectSixb(cwd: string = process.cwd()): string | null {
   }
 }
 
-/** Runs a command on the project's `sixb`, on this Bun, with inherited stdio; resolves its exit code. */
+/**
+ * Runs a command on the project's `sixb`, on this Bun, with inherited stdio; resolves its exit code.
+ *
+ * The child shares this process's group, so it can read the terminal for a prompt, and what stops
+ * the command reaches it there: a terminal's ctrl+c, or an agent stopping the command's group.
+ * Passing a signal on as well would be a second one, which `connect` and a serving role read as
+ * "stop now". So this process only outlives the child, and exits as it did.
+ */
 export async function runProjectSixb(entry: string, args: readonly string[]): Promise<number> {
   return new Promise((resolveExit, reject) => {
     const child = spawn(process.execPath, [entry, ...args], { stdio: "inherit" })
-    const onSigint = () => child.kill("SIGINT")
-    const onSigterm = () => child.kill("SIGTERM")
-    process.on("SIGINT", onSigint)
-    process.on("SIGTERM", onSigterm)
+    const wait = () => {}
+    const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const
+    for (const signal of signals) process.on(signal, wait)
+    const unhook = () => {
+      for (const signal of signals) process.off(signal, wait)
+    }
     child.on("error", (error) => {
-      process.off("SIGINT", onSigint)
-      process.off("SIGTERM", onSigterm)
+      unhook()
       reject(error)
     })
     child.on("close", (code, signal) => {
-      process.off("SIGINT", onSigint)
-      process.off("SIGTERM", onSigterm)
-      if (signal) resolveExit(128)
-      else resolveExit(code ?? 1)
+      unhook()
+      resolveExit(signal ? 128 + (constants.signals[signal] ?? 0) : (code ?? 1))
     })
   })
 }

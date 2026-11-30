@@ -1,4 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test"
+import { spawn as spawnProcess } from "node:child_process"
 import { chmod, copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
@@ -273,6 +274,63 @@ describe("Sixb CLI project delegation", () => {
       expect(JSON.parse(uninstalled.stderr).error.message).toBe(
         "This project has no sixb installed, which runs 'sixb dev'."
       )
+    } finally {
+      await rm(tempDir, { recursive: true, force: true })
+    }
+  })
+
+  // Reproduce: pass SIGINT on in runProjectSixb (src/project.ts), as it once did; the project's sixb
+  // then logs two, the second of which `connect` and a serving role read as "stop now".
+  test("lets a ctrl+c to the process group reach the project's sixb once", async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), "sixb-cli-signal-"))
+    try {
+      const projectSixb = join(tempDir, "project", "node_modules", "sixb")
+      await mkdir(projectSixb, { recursive: true })
+      await writeFile(
+        join(projectSixb, "package.json"),
+        JSON.stringify({ name: "sixb", exports: { "./command": "./command.js" } })
+      )
+      // Counts the SIGINTs it gets, then exits on its own once they stop coming.
+      await writeFile(
+        join(projectSixb, "command.js"),
+        [
+          'const { appendFileSync } = require("node:fs")',
+          'process.on("SIGINT", () => {',
+          '  appendFileSync(process.env.SIGNAL_LOG, "SIGINT\\n")',
+          "  setTimeout(() => process.exit(130), 300)",
+          "})",
+          'console.log("ready")',
+          "setInterval(() => {}, 1000)",
+        ].join("\n")
+      )
+
+      const installed = join(tempDir, "cli", "bin", "sixb")
+      await mkdir(join(tempDir, "cli", "bin"), { recursive: true })
+      await mkdir(join(tempDir, "cli", "lib"), { recursive: true })
+      await copyFile(launcherPath, installed)
+      await chmod(installed, 0o755)
+      await copyFile(artifactPath, join(tempDir, "cli", "lib", "sixb.mjs"))
+
+      // Its own process group, as a terminal or an agent's command gives it, so the test can signal
+      // the whole group the way they do without signalling itself.
+      const signalLog = join(tempDir, "signals.log")
+      const child = spawnProcess(installed, ["dev"], {
+        cwd: join(tempDir, "project"),
+        env: { PATH: `${dirname(process.execPath)}:/usr/bin:/bin`, SIGNAL_LOG: signalLog },
+        stdio: ["ignore", "pipe", "pipe"],
+        detached: true,
+      })
+      const exited = new Promise<number | null>((resolve) => child.once("exit", resolve))
+      const killTimer = setTimeout(() => child.kill("SIGKILL"), LAUNCH_TIMEOUT_MS)
+      try {
+        await new Promise<void>((resolve) => child.stdout?.once("data", () => resolve()))
+
+        process.kill(-(child.pid ?? 0), "SIGINT")
+        expect(await exited).toBe(130)
+        expect(await readFile(signalLog, "utf8")).toBe("SIGINT\n")
+      } finally {
+        clearTimeout(killTimer)
+      }
     } finally {
       await rm(tempDir, { recursive: true, force: true })
     }
