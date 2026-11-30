@@ -24,7 +24,12 @@ interface Run {
  */
 async function runBootstrap(
   setup: (home: string, incoming: string) => Promise<void> = async () => {},
-  options: { readonly runnerExit?: number; readonly withoutDeployBin?: boolean } = {}
+  options: {
+    readonly runnerExit?: number
+    readonly withoutDeployBin?: boolean
+    /** Install `@sixb/cli`'s `.bin/sixb` alone, as a project from before `sixb` has it. */
+    readonly cliInsteadOfSixb?: boolean
+  } = {}
 ): Promise<Run> {
   const home = await mkdtemp(join(tmpdir(), "sixb-bootstrap-"))
   cleanups.push(home)
@@ -43,7 +48,7 @@ async function runBootstrap(
       "#!/bin/sh",
       'case "$1" in',
       "  --version) echo 1.4.2 ;;",
-      `  install) mkdir -p node_modules/.bin node_modules/@sixb/deploy-ssh/src/server && touch node_modules/@sixb/deploy-ssh/src/server/release.ts node_modules/.bin/sixb${options.withoutDeployBin ? "" : " node_modules/.bin/sixb-deploy-ssh"} ;;`,
+      `  install) mkdir -p node_modules/.bin node_modules/sixb node_modules/@sixb/deploy-ssh/src/server && touch node_modules/@sixb/deploy-ssh/src/server/release.ts node_modules/.bin/sixb${options.cliInsteadOfSixb ? "" : " node_modules/sixb/package.json"}${options.withoutDeployBin ? "" : " node_modules/.bin/sixb-deploy-ssh"} ;;`,
       `  *) echo "runner $*"; exit ${options.runnerExit ?? 0} ;;`,
       "esac",
     ].join("\n"),
@@ -104,6 +109,15 @@ describe("the bootstrap", () => {
 
     expect(run.exitCode).toBe(3)
     expect(parseEvent(run.lines.at(-1) ?? "")).toEqual({ exit: 3 })
+  })
+
+  // Reproduce: check `node_modules/.bin/sixb` in bootstrap.sh again; @sixb/cli links one too, so
+  // the bootstrap passes and the release fails at its first step.
+  test("names a project that has @sixb/cli's sixb but not the sixb package", async () => {
+    const run = await runBootstrap(withDeployDir, { cliInsteadOfSixb: true })
+
+    expect(run.exitCode).toBe(1)
+    expect(run.lines).toContain("sixb is not installed. Add it to the project's dependencies.")
   })
 
   test("names a project that doesn't depend on @sixb/deploy-ssh", async () => {

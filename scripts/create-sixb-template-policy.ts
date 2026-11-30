@@ -16,11 +16,12 @@ export function createSixbTemplateDependencyErrors(
   const errors: string[] = []
 
   for (const [dependency, range] of Object.entries(template.dependencies ?? {})) {
-    if (!dependency.startsWith("@sixb/")) continue
-
+    // `sixb` is ours too, though unscoped: any workspace package's range is checked.
     const packageInfo = byName.get(dependency)
     if (!packageInfo) {
-      errors.push(`create-sixb declares unknown workspace package ${dependency}.`)
+      if (dependency.startsWith("@sixb/")) {
+        errors.push(`create-sixb declares unknown workspace package ${dependency}.`)
+      }
       continue
     }
 

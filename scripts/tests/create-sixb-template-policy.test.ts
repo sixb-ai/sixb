@@ -30,6 +30,18 @@ describe("create-sixb template dependency policy", () => {
     ])
   })
 
+  // Reproduce: skip dependencies outside `@sixb/` again; a stale `sixb` range passes.
+  test("checks the unscoped sixb package's range too", () => {
+    const errors = createSixbTemplateDependencyErrors({ dependencies: { sixb: "^0.2.0" } }, [
+      stub("sixb", "0.3.0"),
+    ])
+
+    expect(errors).toEqual([
+      "create-sixb requires sixb ^0.2.0, which does not accept the workspace version 0.3.0. " +
+        "Update only that template range.",
+    ])
+  })
+
   test("rejects workspace packages that are not publishable", () => {
     const errors = createSixbTemplateDependencyErrors(
       { dependencies: { "@sixb/missing": "^0.1.0" } },
