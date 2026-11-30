@@ -4873,9 +4873,9 @@ function extractConnectionOptions(args) {
   };
 }
 
-// src/delegate.ts
+// src/project.ts
 import { spawn as spawn2 } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname as dirname5, join as join5, resolve } from "node:path";
 var PROJECT_COMMANDS = new Set([
@@ -4892,21 +4892,18 @@ var PROJECT_COMMANDS = new Set([
   "lake",
   "connect"
 ]);
-var PROJECT_CLI_ENTRY = "sixb/command";
-function findProjectCli(cwd = process.cwd(), cliLocation = import.meta.url) {
+function findProjectSixb(cwd = process.cwd()) {
   if (!process.versions.bun)
     return null;
-  for (const from of [join5(resolve(cwd), "package.json"), cliLocation]) {
-    try {
-      return createRequire(from).resolve(PROJECT_CLI_ENTRY);
-    } catch (error) {
-      if (!isNotFound(error))
-        throw error;
-    }
+  try {
+    return createRequire(join5(resolve(cwd), "package.json")).resolve("sixb/command");
+  } catch (error) {
+    if (isNotFound(error))
+      return null;
+    throw error;
   }
-  return null;
 }
-async function runProjectCli(entry, args) {
+async function runProjectSixb(entry, args) {
   return new Promise((resolveExit, reject) => {
     const child = spawn2(process.execPath, [entry, ...args], { stdio: "inherit" });
     const onSigint = () => child.kill("SIGINT");
@@ -4928,46 +4925,12 @@ async function runProjectCli(entry, args) {
     });
   });
 }
-var COMMANDS_OUTSIDE_A_PROJECT = new Set(["connect"]);
-function projectCliUnavailable(command, cwd = process.cwd()) {
-  if (!process.versions.bun) {
-    return {
-      message: `'sixb ${command}' runs on Bun, and this sixb runs on Node.`,
-      hint: "Install Bun from https://bun.sh, then run the command again."
-    };
-  }
-  const project = findProjectRoot(cwd);
-  if (project) {
-    return {
-      message: `This project has no sixb installed, which runs 'sixb ${command}'.`,
-      hint: dependsOnProjectCli(project) ? `Run 'bun install' in ${project}.` : `Run 'bun add sixb' in ${project}.`
-    };
-  }
-  if (COMMANDS_OUTSIDE_A_PROJECT.has(command)) {
-    return {
-      message: `'sixb ${command}' runs on the sixb package, which is not installed beside this sixb.`,
-      hint: "Run 'bun add --global sixb'."
-    };
-  }
-  return {
-    message: `'sixb ${command}' runs a Sixb project, and there is none here.`,
-    hint: "Run it in a project folder: one with a sixb.config.ts."
-  };
-}
-function findProjectRoot(cwd) {
+function findProjectRoot(cwd = process.cwd()) {
   for (let dir = resolve(cwd);; dir = dirname5(dir)) {
     if (existsSync(join5(dir, "sixb.config.ts")))
       return dir;
     if (dirname5(dir) === dir)
       return null;
-  }
-}
-function dependsOnProjectCli(project) {
-  try {
-    const manifest = JSON.parse(readFileSync(join5(project, "package.json"), "utf8"));
-    return ["dependencies", "devDependencies"].some((field) => manifest[field]?.["sixb"] !== undefined);
-  } catch {
-    return false;
   }
 }
 function isNotFound(error) {
@@ -4977,29 +4940,28 @@ function isNotFound(error) {
 
 // src/main.ts
 async function main(args) {
-  const [command, ...rest] = args;
+  const [command] = args;
   if (command === "--version" || command === "-v" || command === "version") {
     return writeText(`sixb CLI ${INSTANCE_CLI_VERSION}`);
   }
-  if (command && isHelp(command) && PROJECT_COMMANDS.has(rest[0] ?? "")) {
-    const projectCli = findProjectCli();
-    if (projectCli) {
-      process.exitCode = await runProjectCli(projectCli, ["help", ...rest]);
-      return;
-    }
-  }
   if (await runApiCommand(args))
     return;
-  if (command && isHelp(command))
-    return writeText(renderHelp());
-  const projectCli = findProjectCli();
-  if (command && projectCli && PROJECT_COMMANDS.has(command)) {
-    process.exitCode = await runProjectCli(projectCli, args);
+  const project = findProjectSixb();
+  if (project) {
+    process.exitCode = await runProjectSixb(project, args);
     return;
   }
+  if (command && isHelp(command))
+    return writeText(renderHelp());
   if (command && PROJECT_COMMANDS.has(command)) {
-    const { message, hint } = projectCliUnavailable(command);
-    fail(message, "runtime_unavailable", hint);
+    if (!process.versions.bun) {
+      fail(`'sixb ${command}' runs on Bun, and this sixb runs on Node.`, "runtime_unavailable", "Install Bun from https://bun.sh, then run the command again.");
+    }
+    const root = findProjectRoot();
+    if (root) {
+      fail(`This project has no sixb installed, which runs 'sixb ${command}'.`, "runtime_unavailable", `Run 'bun install' in ${root}, or 'bun add sixb' if the project doesn't list it.`);
+    }
+    fail(`'sixb ${command}' runs in a Sixb project, and there is none here.`, "runtime_unavailable", "Run it in a project folder, or create one: bun create sixb <dir>.");
   }
   fail(`Unknown command '${command}'. Run 'sixb --help'.`);
 }

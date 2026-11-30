@@ -56,14 +56,11 @@ and a `hint:` line in one.
 
 ## Project commands
 
-`dev`, `serve <role>`, `build`, `check`, `typegen`, `run`, `env`, `deploy`, `db`, `lake` and
-`desktop` run a project, and `connect` runs the agent on this computer. These live in
-[`@sixb/project-cli`](../project-cli/README.md), which `sixb` runs on Bun:
-
-1. the copy the project in the current folder installed, at the version it pins;
-2. else one installed beside `sixb`: `bun add --global @sixb/cli @sixb/project-cli`.
-
-When there is neither, the error says which install adds it.
+`dev`, `serve <role>`, `build`, `check`, `typegen`, `run`, `env`, `deploy`, `db`, `lake`,
+`desktop` and `connect` live in the [`sixb`](../sixb/README.md) package, which each project
+installs; run them there as `bun sixb <command>`. This package runs API, account and help commands
+itself, and hands anything else to the project's `sixb`, on Bun, at the version the project pins.
+Outside a project, the error says where the command runs.
 
 ## In an agent sandbox
 

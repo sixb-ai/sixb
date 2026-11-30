@@ -1,40 +1,51 @@
 #!/usr/bin/env node
 
-// `sixb` outside a project: API, account and help commands. Project commands (`dev`, `serve`,
-// `build`, `deploy`, ...) run on the project's own `sixb` package.
+// `@sixb/cli`'s `sixb`: it runs API, account and help commands itself, wherever it is. Anything else
+// is a project command, which the project's own `sixb` runs, at the version the project pins.
 import { isHelp } from "./arguments"
 import { runApiCommand } from "./cli"
 import { renderHelp } from "./commands/metadata"
-import { findProjectCli, PROJECT_COMMANDS, projectCliUnavailable, runProjectCli } from "./delegate"
 import { fail, INSTANCE_CLI_VERSION, reportError, writeText } from "./output"
+import { findProjectRoot, findProjectSixb, PROJECT_COMMANDS, runProjectSixb } from "./project"
 
 async function main(args: readonly string[]): Promise<void> {
-  const [command, ...rest] = args
+  const [command] = args
 
   if (command === "--version" || command === "-v" || command === "version") {
     return writeText(`sixb CLI ${INSTANCE_CLI_VERSION}`)
   }
-
-  if (command && isHelp(command) && PROJECT_COMMANDS.has(rest[0] ?? "")) {
-    const projectCli = findProjectCli()
-    if (projectCli) {
-      process.exitCode = await runProjectCli(projectCli, ["help", ...rest])
-      return
-    }
-  }
-
   if (await runApiCommand(args)) return
-  if (command && isHelp(command)) return writeText(renderHelp())
 
-  const projectCli = findProjectCli()
-  if (command && projectCli && PROJECT_COMMANDS.has(command)) {
-    process.exitCode = await runProjectCli(projectCli, args)
+  const project = findProjectSixb()
+  if (project) {
+    process.exitCode = await runProjectSixb(project, args)
     return
   }
 
+  // `sixb help dev` outside a project: there is no help to hand it to.
+  if (command && isHelp(command)) return writeText(renderHelp())
+
   if (command && PROJECT_COMMANDS.has(command)) {
-    const { message, hint } = projectCliUnavailable(command)
-    fail(message, "runtime_unavailable", hint)
+    if (!process.versions.bun) {
+      fail(
+        `'sixb ${command}' runs on Bun, and this sixb runs on Node.`,
+        "runtime_unavailable",
+        "Install Bun from https://bun.sh, then run the command again."
+      )
+    }
+    const root = findProjectRoot()
+    if (root) {
+      fail(
+        `This project has no sixb installed, which runs 'sixb ${command}'.`,
+        "runtime_unavailable",
+        `Run 'bun install' in ${root}, or 'bun add sixb' if the project doesn't list it.`
+      )
+    }
+    fail(
+      `'sixb ${command}' runs in a Sixb project, and there is none here.`,
+      "runtime_unavailable",
+      "Run it in a project folder, or create one: bun create sixb <dir>."
+    )
   }
 
   fail(`Unknown command '${command}'. Run 'sixb --help'.`)

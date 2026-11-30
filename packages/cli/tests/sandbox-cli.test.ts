@@ -190,22 +190,24 @@ describe("Sixb sandbox CLI generated artifact", () => {
 describe("Sixb CLI project delegation", () => {
   const LAUNCH_TIMEOUT_MS = 5_000
 
-  // Guard proof: drop `findProjectCli` delegation from src/main.ts; `dev`, `env`, and `check`
-  // stop reaching the project's `sixb`.
-  test("runs project commands on the project's sixb and keeps API commands in sixb", async () => {
+  // Guard proof: drop the `findProjectSixb` handoff from src/main.ts; `dev`, `env`, `check` and
+  // `help dev` stop reaching the project's `sixb`.
+  test("hands project commands to the project's sixb and runs API commands itself", async () => {
     const tempDir = await mkdtemp(join(tmpdir(), "sixb-cli-project-"))
     try {
       // Installed as a project installs it: a package whose `./command` export is its entry.
-      const projectCli = join(tempDir, "project", "node_modules", "sixb")
-      await mkdir(projectCli, { recursive: true })
+      const projectSixb = join(tempDir, "project", "node_modules", "sixb")
+      await mkdir(projectSixb, { recursive: true })
       await mkdir(join(tempDir, "project", "app"), { recursive: true })
       await mkdir(join(tempDir, "elsewhere"), { recursive: true })
+      await mkdir(join(tempDir, "uninstalled"), { recursive: true })
+      await writeFile(join(tempDir, "uninstalled", "sixb.config.ts"), "export const sixb = {}\n")
       await writeFile(
-        join(projectCli, "package.json"),
+        join(projectSixb, "package.json"),
         JSON.stringify({ name: "sixb", exports: { "./command": "./command.js" } })
       )
       await writeFile(
-        join(projectCli, "command.js"),
+        join(projectSixb, "command.js"),
         'console.log(["project", ...process.argv.slice(2)].join("\\n"))\n'
       )
 
@@ -251,34 +253,26 @@ describe("Sixb CLI project delegation", () => {
         "project",
         "check",
       ])
-
-      // Outside a project, with none installed beside sixb, project commands report a clear error.
-      const missing = await launch(installed, join(tempDir, "elsewhere"), ["dev"], {
-        PATH: "/usr/bin:/bin",
-      })
-      expect(missing.exitCode).toBe(2)
-      expect(JSON.parse(missing.stderr).error.code).toBe("runtime_unavailable")
-
-      // A global install of both puts them side by side: outside a project, sixb runs that one,
-      // and inside one, the project's own still wins.
-      const globalCli = join(tempDir, "cli", "node_modules", "sixb")
-      await mkdir(globalCli, { recursive: true })
-      await writeFile(
-        join(globalCli, "package.json"),
-        JSON.stringify({ name: "sixb", exports: { "./command": "./command.js" } })
-      )
-      await writeFile(
-        join(globalCli, "command.js"),
-        'console.log(["global", ...process.argv.slice(2)].join("\\n"))\n'
-      )
-      expect((await run("elsewhere", ["dev"])).stdout.trimEnd().split("\n")).toEqual([
-        "global",
-        "dev",
-      ])
-      expect((await run("project", ["dev"])).stdout.trimEnd().split("\n")).toEqual([
+      // A project command's help is the project's to give.
+      expect((await run("project", ["help", "dev"])).stdout.trimEnd().split("\n")).toEqual([
         "project",
+        "help",
         "dev",
       ])
+
+      // Outside a project, a project command says where it runs.
+      const outside = await run("elsewhere", ["dev"])
+      expect(outside.exitCode).toBe(2)
+      expect(JSON.parse(outside.stderr).error.message).toBe(
+        "'sixb dev' runs in a Sixb project, and there is none here."
+      )
+
+      // In a project that hasn't installed sixb, it says how to.
+      const uninstalled = await run("uninstalled", ["dev"])
+      expect(uninstalled.exitCode).toBe(2)
+      expect(JSON.parse(uninstalled.stderr).error.message).toBe(
+        "This project has no sixb installed, which runs 'sixb dev'."
+      )
     } finally {
       await rm(tempDir, { recursive: true, force: true })
     }
