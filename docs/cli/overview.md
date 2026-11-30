@@ -1,21 +1,24 @@
 # CLI
 
-The Sixb CLI creates, runs, and builds projects. It can also connect to a running API to query data and run operations.
+`sixb` runs, builds and deploys a Sixb project, and works with a running API: query data and run
+operations.
 
-Inside a project, use `bun sixb`. To use `sixb` directly from anywhere, install the CLI:
+A project installs it as the `sixb` package, which a new project already lists. Run it with
+`bun sixb`, or through the project's scripts such as `bun dev`:
+
+```bash
+bun sixb dev
+bun sixb objects list --type Customer
+```
+
+Outside a project, for CI or a deployed instance, install the CLI alone; it has no dependencies:
 
 ```bash
 bun add --global @sixb/cli
 ```
 
-That covers signing in and every command that works with a running API. Project commands, such
-as `sixb dev` and `sixb build`, run on the project's own `@sixb/project-cli`, at the version it
-pins; a new project lists it. To run `sixb connect` outside a project, install it beside the
-CLI:
-
-```bash
-bun add --global @sixb/cli @sixb/project-cli
-```
+It runs API, account and help commands itself. In a project, it hands every other command to the
+project's `sixb`, at the version the project pins.
 
 Use `sixb <command> --help` for command-specific arguments and options.
 
@@ -46,7 +49,7 @@ signed in as you can send it messages, and the agent's commands run there withou
 To keep a computer available without the desktop app, such as a machine that stays on, run:
 
 ```bash
-sixb connect ~/projects/notes
+bunx sixb connect ~/projects/notes
 ```
 
 It asks once before allowing each folder for the project you're connected to, runs turns sent to

@@ -1,10 +1,27 @@
-# `@sixb/project-cli`
+# `sixb`
 
-Local project runtime, dev server, deployment, and storage for Sixb projects.
+The `sixb` command for a Sixb project: run it locally, build it, deploy it, and work with its API.
+A project installs this package; a new project already lists it.
 
-It has no command of its own. `sixb` (`@sixb/cli`) runs the project's copy, at the version the project pins, for these commands:
+```bash
+bun sixb dev                    # the API, app and workers, restarting as you edit
+bun sixb check                  # configuration and provider health
+bun sixb build                  # the runtime and the app, into .sixb/dist
+bun sixb deploy                 # to the server sixb.deploy.ts describes
+bun sixb serve <role>           # a production role: api, app, orchestrator, rules, worker, worker-group
+bun sixb objects list           # any API command, as @sixb/cli runs it
+```
 
-- `sixb dev`, `sixb check`, `sixb typegen`, `sixb build`, `sixb run`
-- `sixb serve <api|app|orchestrator|rules|worker|worker-group>`
-- `sixb deploy`, `sixb env`, `sixb db`, `sixb lake`, `sixb desktop`
-- `sixb connect`
+| Commands | What they do |
+|---|---|
+| `dev`, `check`, `typegen`, `build`, `run` | Run and build the project here |
+| `env`, `deploy`, `desktop`, `serve <role>` | Configure, ship and serve it |
+| `db`, `lake` | Maintain its storage |
+| `connect` | Run the agent's turns on this computer, in folders you allow |
+| API, account and help commands | Run in-process through [`@sixb/cli`](../cli/README.md), with the same output |
+
+Every command prints plain screens (`src/ui/README.md`), so a person, a CI log and an agent read
+the same thing. `sixb` runs on Bun.
+
+Production servers run each role as `sixb serve <role>`; `@sixb/deploy-ssh` resolves this
+package's `sixb/command` export in the project and runs it directly.

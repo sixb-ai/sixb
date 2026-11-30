@@ -44,7 +44,9 @@ async function main(args: readonly string[]): Promise<void> {
     fail(
       `'sixb ${command}' runs in a Sixb project, and there is none here.`,
       "runtime_unavailable",
-      "Run it in a project folder, or create one: bun create sixb <dir>."
+      command === "connect"
+        ? "Run it with 'bunx sixb connect', which needs no project."
+        : "Run it in a project folder, or create one: bun create sixb <dir>."
     )
   }
 

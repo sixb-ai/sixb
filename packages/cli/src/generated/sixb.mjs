@@ -4961,7 +4961,7 @@ async function main(args) {
     if (root) {
       fail(`This project has no sixb installed, which runs 'sixb ${command}'.`, "runtime_unavailable", `Run 'bun install' in ${root}, or 'bun add sixb' if the project doesn't list it.`);
     }
-    fail(`'sixb ${command}' runs in a Sixb project, and there is none here.`, "runtime_unavailable", "Run it in a project folder, or create one: bun create sixb <dir>.");
+    fail(`'sixb ${command}' runs in a Sixb project, and there is none here.`, "runtime_unavailable", command === "connect" ? "Run it with 'bunx sixb connect', which needs no project." : "Run it in a project folder, or create one: bun create sixb <dir>.");
   }
   fail(`Unknown command '${command}'. Run 'sixb --help'.`);
 }

@@ -7,6 +7,9 @@ sandbox.
 
 ## Install
 
+A project gets `sixb` from its [`sixb`](../sixb/README.md) package, which uses this one. Outside a
+project, for CI or a deployed instance, install this package alone:
+
 ```bash
 bun add --global @sixb/cli
 ```
