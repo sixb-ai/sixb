@@ -124,6 +124,63 @@ describe(".forEach(childWorkflow, items)", () => {
     expect((await ended(host, "history")).output).toEqual({ line: "5 classified, 1 failed" })
   })
 
+  // Reproduce: count only `counts.failed` in the node's finish (for-each-node-executor.ts); the
+  // node succeeds with `failed: 0`, and allowFailures reads "6 classified, 0 failed".
+  test("a cancelled child fails the node as a failed one does, and counts with allowFailures", async () => {
+    for (const allowFailures of [false, true]) {
+      let open = () => {}
+      gates.set(
+        "t3",
+        new Promise<void>((resolve) => {
+          open = resolve
+        })
+      )
+      opens.push(() => open())
+
+      const workflow = classifyHistory({ allowFailures })
+      const host = createHost([workflow, classifyThread])
+      await createTestSixb(host).workflows.requestById({
+        workflowId: workflow.id,
+        runId: "history",
+        input: { count: 6 },
+      })
+      await start(host)
+
+      // Someone cancels item 3's run while it runs.
+      const child = "history:workflow:1:3"
+      await waitFor(
+        async () =>
+          (await runs(host).getById({ projectId: host.id, id: child }))?.status === "running"
+      )
+      const cancelledAt = new Date()
+      const error = {
+        code: "runtime.cancelled" as const,
+        message: "Cancelled.",
+        retryable: false,
+        at: cancelledAt.toISOString(),
+      }
+      const { run } = await cancelWorkflowRunWithWaits(host.storage, {
+        projectId: host.id,
+        runId: child,
+        cancelledAt,
+        error,
+        agentError: () => error,
+      })
+      await wakeAfterWorkflowRunEnded(host.queues.workflows, runs(host), run)
+      open()
+
+      const parent = await ended(host, "history")
+      if (allowFailures) {
+        expect(parent.output).toEqual({ line: "5 classified, 1 failed" })
+      } else {
+        expect(parent).toMatchObject({
+          status: "failed",
+          error: { code: "workflow.child_failed", details: { childRunId: child } },
+        })
+      }
+    }
+  })
+
   test("results lists the outputs in item order, null for a failure", async () => {
     failing.add("t2")
     const collect = defineWorkflow("collect")
