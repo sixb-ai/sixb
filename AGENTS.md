@@ -14,7 +14,7 @@ Repo-wide agent instructions for `sixb`.
 - `packages/ui`: shared React component library; knows nothing about Sixb, so the docs site uses it
 - `packages/client`: generated typed client artifacts
 - `packages/sixb`: `sixb`, the package a project installs: every command, running the project (`dev`, `serve` roles, `build`, deploy, storage, `connect`) and its API
-- `packages/cli`: `@sixb/cli`, the dependency-free API commands `sixb` imports and the agent's sandbox runs; outside a project, a global install of it hands off to the project's `sixb`
+- `packages/cli`: `@sixb/cli`, the dependency-free API commands `sixb` imports and the agent's sandbox runs; installed globally, it runs them anywhere and hands project commands to the project's `sixb`
 - `packages/create-sixb`: zero-dependency project scaffolder and template
 - `packages/app`: the project app: shell, built-in pages (Home, the agent, object pages, and the
   Console and Settings sections in `src/pages/`), dev server and build

@@ -346,7 +346,7 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
 
-/** `@sixb/cli` ships a bin with a shebang, which the transpiler refuses to parse. */
+/** A bin entry such as `sixb`'s starts with a shebang, which the transpiler refuses to parse. */
 function stripShebang(contents: string): string {
   if (!contents.startsWith("#!")) return contents
   const newline = contents.indexOf("\n")

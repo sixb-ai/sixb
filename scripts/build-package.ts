@@ -227,7 +227,7 @@ async function resolveEntrypoints(
   }
 
   if (!exportsMap) {
-    // Bin-only packages (e.g. @sixb/cli) have no exports and nothing to bundle; their build still
+    // Bin-only packages (e.g. create-sixb) have no exports and nothing to bundle; their build still
     // runs for copyAssets. Declaring `sixbBuild.entrypoints` replaces this fallback — reaching the
     // `Object.values` branch with no exports at all used to be a TypeError waiting for the first
     // package that declared entrypoints without exports.

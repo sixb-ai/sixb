@@ -321,6 +321,10 @@ describe("describeBash", () => {
     expect(described("sixb threads messages --offset 20").title).toBe(
       "Read the earlier conversation"
     )
+    // Listing threads or their runs reads no conversation: a plain command row.
+    for (const command of ["list", "get thr_1", "runs thr_1", "approvals thr_1"]) {
+      expect(described(`sixb threads ${command}`).icon).toBe("terminal")
+    }
   })
 
   // Guard proof: return null from pagedHistoryCommand; the piped search becomes a compound step,

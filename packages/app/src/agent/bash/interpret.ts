@@ -32,7 +32,7 @@ const CLI_COMMANDS = {
   models: ["list", "get", "text", "image", "speech", "transcribe", "calls"],
   api: ["get", "post"],
   memory: ["get", "save", "pull"],
-  threads: ["list", "get", "messages", "runs", "approvals", "search"],
+  threads: ["messages", "search"],
 } as const
 
 type CliGroup = keyof typeof CLI_COMMANDS
@@ -624,16 +624,19 @@ function describeSixb(
       return icon("terminal", m.doctor)
     case "context":
       return icon("project", m.runContext)
-    case "history": {
-      const seq = positionals(intent.args)[0]
-      // Another of the user's conversations, which a search found, never this one's history.
-      if (intent.args.some((arg) => arg === "--thread" || arg.startsWith("--thread="))) {
-        return seq
-          ? icon("transcript", m.earlierMessage, seq)
-          : icon("transcript", m.earlierConversation)
-      }
-      return seq ? icon("transcript", m.historyMessage, seq) : icon("transcript", m.history)
-    }
+    // `history` is the command older conversations ran; `threads messages` the one they run now.
+    case "history":
+      return conversationRead(
+        m,
+        positionals(intent.args)[0],
+        intent.args.some((arg) => arg === "--thread" || arg.startsWith("--thread="))
+      )
+    case "threads.messages":
+      return conversationRead(
+        m,
+        optionValue(intent.args, "--seq"),
+        positionals(intent.args).length > 0
+      )
     case "history.search":
     case "threads.search": {
       const query = positionals(intent.args).join(" ").trim()
@@ -821,21 +824,6 @@ function describeSixb(
     case "memory.get":
     case "memory.pull":
       return icon("memory", m.memoryPull)
-    case "threads.messages": {
-      const seq = optionValue(intent.args, "--seq")
-      // Another of the user's conversations, which a search found, never this one's history.
-      if (positionals(intent.args).length > 0) {
-        return seq
-          ? icon("transcript", m.earlierMessage, seq)
-          : icon("transcript", m.earlierConversation)
-      }
-      return seq ? icon("transcript", m.historyMessage, seq) : icon("transcript", m.history)
-    }
-    case "threads.list":
-    case "threads.get":
-    case "threads.runs":
-    case "threads.approvals":
-      return icon("transcript", m.history)
     default:
       return withDetail(icon("terminal", m.sixbCommand), truncateMiddle(intent.args.join(" "), 64))
   }
@@ -912,6 +900,23 @@ function referenceTitle(reference: string): string {
 // --- Small helpers ---------------------------------------------------------
 
 /** Resolve a catalog headline, passing `args` to its functions. */
+/**
+ * Reading a conversation: this one's history, or `earlier`, another of the user's conversations that
+ * a search found.
+ */
+function conversationRead(
+  m: AgentMessages["bash"],
+  seq: string | undefined,
+  earlier: boolean
+): BashDescription {
+  if (earlier) {
+    return seq
+      ? icon("transcript", m.earlierMessage, seq)
+      : icon("transcript", m.earlierConversation)
+  }
+  return seq ? icon("transcript", m.historyMessage, seq) : icon("transcript", m.history)
+}
+
 function icon<TArgs extends unknown[]>(
   iconName: BashIcon,
   headline: Headline<TArgs>,

@@ -12,6 +12,7 @@ import {
 import {
   discoverPublishablePackages,
   type ExportTarget,
+  isSixbPackageName,
   type PackageJson,
   type PublishablePackage,
   packageName,
@@ -108,11 +109,9 @@ function validatePackage(packageInfo: PublishablePackage): void {
     throw new Error(`[SixbPublish] ${name} has no version.`)
   }
 
-  // `main` and `types` describe an importable package root. A command package (a `bin`, or only
-  // subpaths, such as the entry `@sixb/cli` runs from `sixb`) has none to describe.
-  const commandOnly =
-    (Boolean(packageJson.bin) || packageJson.exports !== undefined) &&
-    !hasRootExport(packageJson.exports)
+  // Command packages can expose supported utility subpaths without exposing an
+  // importable package root. They do not need root main/types entries.
+  const commandOnly = Boolean(packageJson.bin) && !hasRootExport(packageJson.exports)
 
   if (!commandOnly && !packageJson.main?.startsWith("./dist/")) {
     throw new Error(`[SixbPublish] ${name} must publish main from ./dist/.`)
@@ -162,8 +161,7 @@ function validatePackage(packageInfo: PublishablePackage): void {
   // Sixb edges are checked against the repo's exact/ranged/peer policy above.
   for (const field of ["dependencies", "peerDependencies", "optionalDependencies"] as const) {
     for (const [dependency, range] of Object.entries(packageJson[field] ?? {})) {
-      const isSixbWorkspace = dependency.startsWith("@sixb/") || dependency === "create-sixb"
-      if (range.startsWith("workspace:") && !isSixbWorkspace) {
+      if (range.startsWith("workspace:") && !isSixbPackageName(dependency)) {
         throw new Error(
           `[SixbPublish] ${name} has non-Sixb workspace dependency ${dependency} in ${field}.`
         )
