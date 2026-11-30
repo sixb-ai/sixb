@@ -41,13 +41,23 @@ export async function ensureBranchCatalog(
   await runtime.run(
     `ATTACH ${quoteSqlString(postgresConnectionString(catalog))} AS ${DATABASE} (TYPE postgres)`
   )
+  let imported: unknown
   try {
-    if (await holdsCatalog(runtime, schema)) return
+    if (await holdsCatalog(runtime, schema)) {
+      // What an import that stopped midway left, now that one went through.
+      await execute(runtime, dropStagingSchemas(schema))
+      return
+    }
 
     const slice = await branch.slice()
     await importSlice(runtime, catalog, schema, slice)
+  } catch (error) {
+    imported = error
+    throw error
   } finally {
-    await runtime.run(`DETACH ${DATABASE}`)
+    // A failed import's error is the one worth reporting, not a detach's after it.
+    const detached = runtime.run(`DETACH ${DATABASE}`)
+    await (imported === undefined ? detached : detached.catch(() => undefined))
   }
 }
 
@@ -230,11 +240,13 @@ async function holdsCatalog(runtime: DuckDbExclusiveRuntime, schema: string): Pr
 
 /**
  * Drops the branch's staging schemas: this import's, emptied by its move, and those of imports
- * that stopped midway or are still filling theirs, which then find the catalog imported.
+ * that stopped midway or are still filling theirs, which then find the catalog imported. Only
+ * names of the exact form an import gives them.
  */
 function dropStagingSchemas(schema: string): string {
-  const pattern = `${schema}_import_`.replaceAll("_", "\\_")
-  return `DO $$ DECLARE staging text; BEGIN FOR staging IN SELECT nspname FROM pg_namespace WHERE nspname LIKE ${quoteSqlString(`${pattern}%`)} LOOP EXECUTE format('DROP SCHEMA %I CASCADE', staging); END LOOP; END $$`
+  // The schema's name is letters, digits and underscores: nothing a pattern reads otherwise.
+  const staging = `^${schema}_import_[0-9a-f]{12}$`
+  return `DO $$ DECLARE staging text; BEGIN FOR staging IN SELECT nspname FROM pg_namespace WHERE nspname ~ ${quoteSqlString(staging)} LOOP EXECUTE format('DROP SCHEMA %I CASCADE', staging); END LOOP; END $$`
 }
 
 function execute(runtime: DuckDbExclusiveRuntime, sql: string): Promise<void> {

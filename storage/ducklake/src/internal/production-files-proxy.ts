@@ -4,7 +4,7 @@ import { mkdir, rename, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { LakeStorageError } from "@sixb/core/lake-storage"
 import { PRODUCTION_FILES_ROOT } from "./catalog-slice"
-import { encodeRoutePath, type ProductionRoute } from "./production-route"
+import { encodeRoutePath, isRoutePath, type ProductionRoute } from "./production-route"
 import { quoteSqlString } from "./sql"
 
 /**
@@ -72,6 +72,7 @@ export class ProductionFilesProxy {
     } catch {
       return failure(400, `'${url.pathname}' is not a path a slice names.`)
     }
+    if (!isRoutePath(path)) return failure(400, `'${path}' is not a path a slice names.`)
 
     try {
       const size = await this.size(path)

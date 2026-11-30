@@ -191,8 +191,11 @@ export class DuckLakeStorage implements LakeStorageWithSql<"duckdb"> {
    * LakeStorage interface.
    */
   async close(): Promise<void> {
-    await this.compaction.close()
-    await this.connections.close()
-    await this.branch?.close()
+    try {
+      await this.compaction.close()
+      await this.connections.close()
+    } finally {
+      await this.branch?.close()
+    }
   }
 }

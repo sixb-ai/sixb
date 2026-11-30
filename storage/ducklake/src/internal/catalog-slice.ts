@@ -448,7 +448,9 @@ async function inlinedRows(
   const listed = await runtime.query(`
     SELECT inlined.table_id, inlined.table_name, t.table_uuid
     FROM ${meta("ducklake_inlined_data_tables")} inlined
-    JOIN ${meta("ducklake_table")} t ON t.table_id = inlined.table_id AND t.end_snapshot IS NULL
+    -- A table's uuid stays through renames, and any of its rows names it, even a closed one.
+    JOIN (SELECT DISTINCT table_id, table_uuid FROM ${meta("ducklake_table")}) t
+      ON t.table_id = inlined.table_id
     WHERE inlined.table_id IN (${[...byId.keys()].join(", ")})
   `)
 

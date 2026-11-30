@@ -360,7 +360,10 @@ export function runLakeForksContractSuite<TStorage extends ForkableLakeStorage>(
       })
     })
 
-    // Red check (@sixb/ducklake): in LakeBranchFileStore.location, skip `assertServedPath`.
+    // Red checks (@sixb/ducklake): in LakeBranchFileStore.location, skip `assertServedPath`, or
+    // have `delete` build its location without it: production's file goes; in
+    // LakeBranchFileStore.key, build the key from a URL (`objectKey(location)`): on S3, `%2e%2e`
+    // reads as `..`, and a file lands outside the slice.
     test("keeps each branch's files under its own slice, and no path outside it", async () => {
       await withLakes(async ({ production }) => {
         const files = production.forks.branchFiles
@@ -401,11 +404,52 @@ export function runLakeForksContractSuite<TStorage extends ForkableLakeStorage>(
             .write(SLICE, outside, new Response(bytes).body as ReadableStream)
             .catch((error) => error)
           expect(written).toBeInstanceOf(Error)
+          expect(await files.delete(SLICE, outside).catch((error) => error)).toBeInstanceOf(Error)
         }
+
+        // Nor does a delete reach production's own files, which `..` names from the slice's prefix.
+        await seedHistory(production)
+        const own = `${SLICE}/main/orders/a.parquet`
+        const names = await options.listStorage(production)
+        const branchRoot = names.find((name) => name.endsWith(own))?.slice(0, -own.length) ?? ""
+        const productionFile = names.find(
+          (name) => !name.startsWith(branchRoot) && name.endsWith(".parquet")
+        )
+        if (!productionFile) throw new Error("Production's lake holds no data file to aim at.")
+
+        const up = "../".repeat(`${branchRoot}${SLICE}`.split("/").length)
+        const deleted = await files.delete(SLICE, `${up}${productionFile}`).catch((error) => error)
+        expect(deleted).toBeInstanceOf(Error)
+        expect(await options.listStorage(production)).toContain(productionFile)
+
         for (const slice of ["..", "../lakeslice_contract", "a/b", ""]) {
           const opened = await files.open(slice, "main/orders/a.parquet").catch((error) => error)
           expect(opened).toBeInstanceOf(Error)
         }
+
+        // Names a URL would read otherwise stay names of the slice's own files.
+        const stored = new Set(await options.listStorage(production))
+        const odd = [
+          `%2e%2e/${OTHER_SLICE}/x.parquet`,
+          "%2e%2e/%2e%2e/x.parquet",
+          "main/a#b.parquet",
+          "main/a?b.parquet",
+          "main/a b%20c.parquet",
+        ]
+        for (const name of odd) {
+          await files.write(SLICE, name, new Response(name).body as ReadableStream)
+        }
+        for (const name of odd) {
+          const read = await files.open(SLICE, name)
+          expect(await new Response(read?.read()).text()).toBe(name)
+        }
+        expect(await listAll(production, OTHER_SLICE)).toEqual([])
+        expect(
+          (await listAll(production, SLICE)).filter((path) => odd.includes(path)).sort()
+        ).toEqual([...odd].sort())
+        const added = (await options.listStorage(production)).filter((name) => !stored.has(name))
+        expect(added).toHaveLength(odd.length)
+        for (const name of added) expect(name).toContain(SLICE)
 
         await files.delete(SLICE, "main/orders/a.parquet")
         await files.delete(SLICE, "main/orders/missing.parquet")

@@ -38,8 +38,9 @@ export interface CopyInput {
 
 /**
  * A copy of one data file without the rows its table's snapshot deleted, or of the rows the
- * catalog keeps for it (inlined), beside production's data path. It carries each row's id, as DuckLake's own rewrite of such a file does, and its columns'
- * field ids, so a catalog reads it in place of the file: same rows, same ids, nothing deleted.
+ * catalog keeps for it (inlined), beside production's data path. It carries each row's id, as
+ * DuckLake's own rewrite of such a file does, and its columns' field ids, so a catalog reads it in
+ * place of the file: same rows, same ids, nothing deleted.
  *
  * A copy is named by the file and the snapshot it is read at, so one copy serves every slice of
  * that version, whatever their points. One that exists is reused as written, and marked used.

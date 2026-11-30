@@ -14,9 +14,9 @@ import { ProductionRoute, SliceToken } from "./production-route"
 /**
  * DuckDB's PostgreSQL connections for a branch's catalog, per process: 3 at most, and a query that
  * finds them all taken waits for one rather than opening a fourth. A branch's role allows about 8
- * connections, shared with the objects' pool of 4; one is left for the import's own attachment,
- * which closes before the catalog opens, and for an operator. Below 4, reads are paged rather
- * than streamed (README, "Read and Write Concurrency").
+ * connections, shared with the objects' pool of 4, which leaves one for an operator; the import's
+ * own attachments close before the catalog opens. Below 4, reads are paged rather than streamed
+ * (README, "Read and Write Concurrency").
  */
 export const BRANCH_POSTGRES_POOL: DuckLakePostgresPoolOptions = {
   maxConnections: 3,
@@ -45,6 +45,10 @@ export function branchLakeOptions(
 
   return {
     ...settings,
+    // The branch's DuckDB is its own, in memory, and writes; its catalog exists once imported.
+    duckdb: { ...settings.duckdb, path: ":memory:" },
+    readOnly: false,
+    createIfNotExists: false,
     catalog: branchCatalogOptions(input.database),
     postgresPool: BRANCH_POSTGRES_POOL,
     branch: {
@@ -55,6 +59,21 @@ export function branchLakeOptions(
       cacheDirectory: input.cacheDirectory,
     },
   }
+}
+
+type SslMode = NonNullable<PostgresDuckLakeCatalogOptions["sslMode"]>
+
+const SSL_MODES: ReadonlySet<string> = new Set<SslMode>([
+  "disable",
+  "allow",
+  "prefer",
+  "require",
+  "verify-ca",
+  "verify-full",
+])
+
+function isSslMode(value: string): value is SslMode {
+  return SSL_MODES.has(value)
 }
 
 /** The branch's database URL, as the catalog options DuckLake attaches. */
@@ -79,6 +98,12 @@ function branchCatalogOptions(
     [...url.searchParams].filter(([name]) => name !== "sslmode")
   )
   const sslMode = url.searchParams.get("sslmode")
+  if (sslMode !== null && !isSslMode(sslMode)) {
+    throw new LakeStorageError(
+      `[SixbDuckLake] The branch's database URL has sslmode '${sslMode}'; use one of ${[...SSL_MODES].join(", ")}.`
+    )
+  }
+
   return {
     type: "postgres",
     host: decodeURIComponent(url.hostname),
@@ -86,7 +111,7 @@ function branchCatalogOptions(
     ...(url.port ? { port: Number(url.port) } : {}),
     ...(url.username ? { user: decodeURIComponent(url.username) } : {}),
     ...(url.password ? { password: decodeURIComponent(url.password) } : {}),
-    ...(sslMode ? { sslMode: sslMode as PostgresDuckLakeCatalogOptions["sslMode"] } : {}),
+    ...(sslMode ? { sslMode } : {}),
     applicationName: "sixb-branch-lake",
     connectTimeoutSeconds: 10,
     metadataSchema: database.schema,
@@ -121,8 +146,12 @@ export class BranchLake {
   }
 
   async close(): Promise<void> {
-    await this.productionFiles.close()
-    await this.branchFiles.close()
+    const closed = await Promise.allSettled([
+      this.productionFiles.close(),
+      this.branchFiles.close(),
+    ])
+    const failed = closed.find((outcome) => outcome.status === "rejected")
+    if (failed) throw failed.reason
   }
 }
 

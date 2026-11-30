@@ -141,10 +141,37 @@ describe("a branch's lake catalog in its own database", () => {
     expect(await lake.schemas()).toEqual([lake.schema])
   })
 
+  // Red check: in BranchFilesEndpoint.send, send the parts as `new Blob(parts.map(Bun.file))`:
+  // Bun reads such a body as empty, and production keeps an empty file.
+  lakeTest("writes a file DuckDB uploads in parts to production whole", async (lake) => {
+    const { slicePath } = await lake.cut()
+    const branch = lake.open(slicePath)
+    try {
+      const write = await branch.beginWrite({ dataset: orders, mode: "append" })
+      await write.writeRows(
+        Array.from({ length: 250_000 }, (_, index) => ({
+          ...row(`large-${index}`, index),
+          customer: `${Bun.hash(`a${index}`).toString(36)}${Bun.hash(`b${index}`).toString(36)}`,
+        }))
+      )
+      await write.commit()
+
+      const files = await lake.production.forks.branchFiles.list(SLICE, { prefix: "", limit: 10 })
+      expect(Math.max(...files.files.map((file) => file.sizeBytes))).toBeGreaterThan(5 * 2 ** 20)
+      expect(
+        (await collectRows(branch.readRows({ datasetId: orders.id }))).filter((value) =>
+          String(value.id).startsWith("large-")
+        )
+      ).toHaveLength(250_000)
+    } finally {
+      await branch.close()
+    }
+  })
+
   // Red check: drop `acquireMode` from BRANCH_POSTGRES_POOL: DuckDB's default, "force", opens a
   // connection past the pool whenever every one is taken.
   lakeTest(
-    "holds its PostgreSQL connections to a pool that waits when all are taken",
+    "opens its PostgreSQL connections from a pool of 3 that waits when all are taken",
     async (lake) => {
       const { slicePath } = await lake.cut()
       const branch = lake.open(slicePath)
@@ -268,6 +295,8 @@ async function productionLake() {
       metadataSchema: `catalog_production_${id}`,
     },
     dataPath: join(rootDir, "data"),
+    // A branch's DuckDB uploads a file of more than 5 MB in parts, as it does past 80 MB.
+    setupSql: ["SET s3_uploader_max_filesize = '50MB'", "SET s3_uploader_max_parts_per_file = 10"],
   }
   const production = new DuckLakeStorage(options)
   const branches = new BranchSchemas()

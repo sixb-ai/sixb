@@ -195,8 +195,8 @@ describe("lake slice file route", () => {
     expect((await branchFetch(path, { headers: { authorization } })).status).toBe(404)
   })
 
-  // Red checks: in openLakeBranchFiles, scope the files by anything but the token's slice; in
-  // the route, write a body whatever length it declared.
+  // Red checks: in openLakeBranchFiles, scope the files by anything but the token's slice, or
+  // write or delete a path unchecked; in the route, write a body whatever length it declared.
   test("refuses another slice's token, a path outside the slice, and a body cut short", async () => {
     const { branchFetch, branches, sliceId, token, otherToken } = await createApp()
     const path = "main/orders/ducklake-01.parquet"
@@ -216,10 +216,17 @@ describe("lake slice file route", () => {
     expect(branches.files.get(sliceId)?.has(path)).toBe(true)
 
     const authorization = `Bearer ${token}`
+    const outsideRequests: RequestInit[] = [
+      { headers: { authorization } },
+      { method: "PUT", headers: { authorization, "content-length": "7" }, body: "parquet" },
+      { method: "DELETE", headers: { authorization } },
+    ]
     for (const outside of ["main/..%2F..%2Fx", "%2E%2E%2Fother%2Fx", "main//x"]) {
-      const refused = await branchFetch(outside, { headers: { authorization } })
-      expect(refused.status).toBe(400)
-      expect((await refused.json()).error).toContain("is not a path under the branch's own files")
+      for (const init of outsideRequests) {
+        const refused = await branchFetch(outside, init)
+        expect(refused.status).toBe(400)
+        expect((await refused.json()).error).toContain("is not a path under the branch's own files")
+      }
     }
     expect((await branchFetch(path)).status).toBe(401)
 

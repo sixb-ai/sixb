@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto"
 import { rmSync } from "node:fs"
 import { mkdir, readdir, rm, stat } from "node:fs/promises"
 import { join } from "node:path"
-import { encodeRoutePath, type ProductionRoute } from "./production-route"
+import { encodeRoutePath, isRoutePath, type ProductionRoute } from "./production-route"
 import { quoteSqlString } from "./sql"
 
 /** The bucket DuckDB writes a branch's files to: this endpoint's only one. */
@@ -36,7 +36,8 @@ const LIST_LIMIT = 1_000
  */
 export class BranchFilesEndpoint {
   private server: ReturnType<typeof Bun.serve> | undefined
-  // The key id is the password: DuckDB sends it with every request, and nothing else knows it.
+  // The key id is the password: DuckDB sends it with every request. Only this process's DuckDB
+  // holds it, whose own SQL could read it back, and which holds the slice token anyway.
   private readonly keyId = randomBytes(20).toString("hex")
   private readonly uploads = new Map<string, { readonly key: string; readonly directory: string }>()
 
@@ -72,8 +73,9 @@ export class BranchFilesEndpoint {
   async close(): Promise<void> {
     await this.server?.stop(true)
     this.server = undefined
-    for (const { directory } of this.uploads.values())
+    for (const { directory } of this.uploads.values()) {
       await rm(directory, { recursive: true, force: true })
+    }
     this.uploads.clear()
   }
 
@@ -94,6 +96,9 @@ export class BranchFilesEndpoint {
     } catch {
       return s3Error(400, "InvalidURI", `'${url.pathname}' does not decode.`)
     }
+    if (key !== "" && !isRoutePath(key)) {
+      return s3Error(400, "InvalidURI", `'${key}' has an empty, '.' or '..' segment.`)
+    }
 
     try {
       return await this.dispatch(request, key, url.searchParams)
@@ -108,23 +113,29 @@ export class BranchFilesEndpoint {
     const method = request.method
     if (request.headers.has("x-amz-copy-source")) return notImplemented("A copy")
 
+    // The bucket: a listing, or a batch delete.
     if (key === "") {
       if (method === "GET" && query.get("list-type") === "2") return this.list(query)
       if (method === "POST" && query.has("delete")) return this.deleteMany(request)
       return notImplemented(`${method} on the bucket`)
     }
 
-    const uploadId = query.get("uploadId")
+    // A multipart upload of the file.
     if (method === "POST" && query.has("uploads")) return this.createUpload(key)
+
+    const uploadId = query.get("uploadId")
     if (uploadId !== null) {
       const upload = this.uploads.get(uploadId)
       if (!upload || upload.key !== key) {
         return s3Error(404, "NoSuchUpload", `There is no upload '${uploadId}' of '${key}'.`)
       }
+
       if (method === "PUT") return this.uploadPart(request, upload, query.get("partNumber"))
       if (method === "POST") return this.completeUpload(request, uploadId, upload)
       if (method === "DELETE") return this.abortUpload(uploadId, upload)
     }
+
+    // The file itself.
     if ([...query.keys()].length > 0) return notImplemented(`${method} with '${query}'`)
 
     if (method === "GET" || method === "HEAD") return this.read(request, key)
@@ -214,12 +225,10 @@ export class BranchFilesEndpoint {
       return s3Error(400, "InvalidPart", "The completion lists a part that was not uploaded.")
     }
 
-    try {
-      await this.send(upload.key, parts)
-    } finally {
-      this.uploads.delete(uploadId)
-      await rm(upload.directory, { recursive: true, force: true })
-    }
+    // A completion that fails keeps its parts: DuckDB retries it.
+    await this.send(upload.key, parts)
+    this.uploads.delete(uploadId)
+    await rm(upload.directory, { recursive: true, force: true })
 
     return xml(
       `<CompleteMultipartUploadResult><Bucket>${BRANCH_FILES_BUCKET}</Bucket><Key>${escapeXml(upload.key)}</Key><ETag>"${uploadId}"</ETag></CompleteMultipartUploadResult>`
@@ -243,7 +252,7 @@ export class BranchFilesEndpoint {
     const response = await this.route.request(encodeRoutePath(key), {
       method: "PUT",
       headers: { "content-length": String(size), "content-type": "application/octet-stream" },
-      body: () => new Blob(parts.map((part) => Bun.file(part))),
+      body: () => concatenated(parts),
     })
     if (!response.ok) throw await upstreamError(response, key)
     await response.body?.cancel()
@@ -303,7 +312,7 @@ export class BranchFilesEndpoint {
       readonly files: readonly { path: string; sizeBytes: number; lastModified: string }[]
       readonly next: string | null
     }
-    const encode = query.get("encoding-type") === "url" ? encodeRoutePath : (key: string) => key
+    const encode = query.get("encoding-type") === "url" ? urlEncodedKey : (key: string) => key
     const contents = page.files.map(
       (file) =>
         `<Contents><Key>${escapeXml(encode(file.path))}</Key><LastModified>${file.lastModified}</LastModified><ETag>"${file.sizeBytes}"</ETag><Size>${file.sizeBytes}</Size><StorageClass>STANDARD</StorageClass></Contents>`
@@ -345,6 +354,34 @@ export class BranchFilesEndpoint {
   }
 }
 
+/**
+ * The files one after the other, streamed. (A Blob of several Bun files reads as empty in a
+ * request body.)
+ */
+function concatenated(paths: readonly string[]): ReadableStream<Uint8Array> {
+  const pending = [...paths]
+  let reader: ReadableStreamDefaultReader<Uint8Array> | undefined
+
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      for (;;) {
+        if (!reader) {
+          const next = pending.shift()
+          if (next === undefined) return controller.close()
+          reader = Bun.file(next).stream().getReader()
+        }
+
+        const { done, value } = await reader.read()
+        if (!done) return controller.enqueue(value)
+        reader = undefined
+      }
+    },
+    async cancel() {
+      await reader?.cancel()
+    },
+  })
+}
+
 /** What a process that stopped mid-upload left behind. */
 function rmUploads(directory: string): void {
   rmSync(directory, { recursive: true, force: true })
@@ -384,6 +421,11 @@ async function upstreamFailure(response: Response, key: string): Promise<Respons
   const error = await upstreamError(response, key)
   console.error(error.message)
   return s3Error(response.status >= 500 ? 502 : response.status, "InternalError", error.message)
+}
+
+/** A key or prefix as `encoding-type=url` returns it: each segment percent-encoded. */
+function urlEncodedKey(key: string): string {
+  return key.split("/").map(encodeURIComponent).join("/")
 }
 
 function escapeXml(value: string): string {

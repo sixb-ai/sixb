@@ -300,7 +300,7 @@ function assertBranchFilePath(path: string, kind: "file" | "prefix"): string {
   if (
     !empty &&
     (path.length > 1024 ||
-      /[\\\0]/.test(path) ||
+      /[\\\u0000-\u001f\u007f]/.test(path) ||
       segments.some((segment) => segment === "" || segment === "." || segment === ".."))
   ) {
     throw new LakeBranchFilePathError(
@@ -382,8 +382,9 @@ function pinnedVersions(
  * never made or is gone: its versions and copies are released by the next retention pass instead
  * of two weeks later. Deleting a missing slice does nothing.
  *
- * The tokens go first, so no branch writes meanwhile. A branch file that cannot be deleted now is
- * left to retention, which deletes the files of any slice that is gone.
+ * The tokens go first, so no new request of the branch is accepted. A write accepted before may
+ * still land after the files went, and a file that cannot be deleted now stays: retention deletes
+ * the files of a slice that is gone once they are an hour old.
  */
 export async function dropLakeSlice(host: LakeSliceHost, sliceId: string): Promise<void> {
   await requireSlices(host).delete({ projectId: host.id, id: sliceId })

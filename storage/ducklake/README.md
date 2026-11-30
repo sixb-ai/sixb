@@ -842,9 +842,10 @@ The branch's role needs `CREATE` on its database for the staging schema.
 **Connections.** The branch's DuckDB uses at most 3 PostgreSQL connections per process
 (`pg_pool_max_connections`), and a query that finds them all taken waits for one
 (`pg_pool_acquire_mode = 'wait'`, 30 s) rather than opening another: a branch's role allows about
-8, shared with the objects' pool of 4, and one is left for the import's own attachment, closed
-before the catalog opens, and for an operator. Measured under reads, appends that compact, merges
-and retention at once, it used 2. Below 4, reads are paged, never streamed.
+8, shared with the objects' pool of 4, which leaves one for an operator. The import's own
+attachments, a plain PostgreSQL one and DuckLake's staging one, close before the catalog opens.
+Measured under reads, appends that compact, merges and retention at once, the branch used 2.
+Below 4, reads are paged, never streamed.
 
 The provider then runs two loopback servers, each behind a secret only this process knows:
 
@@ -856,19 +857,23 @@ The provider then runs two loopback servers, each behind a secret only this proc
   of a stopped write go when the proxy starts.
 - **The branch's own files**, through an S3-compatible endpoint, since DuckDB writes only to S3:
   the catalog's data path is `s3://sixb-branch-lake/`, and an S3 secret scoped to it carries a
-  key id only this process knows. It answers exactly what DuckDB 1.5 sends for a DuckLake data
+  key id only this process's DuckDB holds. It answers exactly what DuckDB 1.5 sends for a DuckLake data
   path and forwards each to production's branch file route with the slice token: GET (ranges)
   and HEAD, PUT and multipart uploads (assembled on disk, then sent once), DELETE and batch
   deletes, and ListObjectsV2 without a delimiter (the orphan search). Anything else, a copy or
-  another bucket, is refused (`NotImplemented`). Its reads are not cached on disk yet.
+  another bucket, is refused (`NotImplemented`), and so is a key with an empty, `.` or `..`
+  segment. A completion that fails keeps its parts, so DuckDB's retry finds them. Its reads are
+  not cached on disk yet.
 
-Both ask for a new token once on a 401, with one token between them.
+Both share one token, and ask for a new one on a 401, once however many requests it failed. Every
+request is appended to its route, never resolved against it, so none leaves it.
 
 **Production keeps the branch's files** beside its data path (`<dataPath>-branch-files/<slice
 id>/<path>`, never under it, where DuckLake's orphan search would delete them), on disk or in the
 same bucket with its own credentials, as the copies. `lakeStorage.forks.branchFiles` implements
 core's `LakeBranchFiles`; a path is relative to the slice's prefix, and none with an empty, `.` or
-`..` segment is accepted. The route reaches only the prefix of the slice the token was issued for,
+`..` segment, a backslash or a control character is accepted. An object's key is the prefix and
+the path put end to end, never parsed as a URL, where `%2e%2e` would read as `..`. The route reaches only the prefix of the slice the token was issued for,
 and takes a file of up to 2 GiB. A slice's files go when the slice does: `dropLakeSlice` deletes
 them at once, and retention (`releaseFiles`) deletes those of a slice no longer live once they
 are an hour old, as long as a slice recorded after it read the live ones may be writing.
