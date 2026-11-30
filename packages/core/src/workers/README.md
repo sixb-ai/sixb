@@ -124,6 +124,30 @@ once a minute in case that word gets lost, and the `runs` pass brings a job to a
 lapsed. Only a sibling with an execution counts: an older version's run never promised this rule, so
 it holds nothing back, as on that version.
 
+### Joining a run that has not started
+
+A sync or pipeline trigger, or a request for one connection of a sync, joins the oldest run of its
+key that has not started (`dispatchQueuedRun`): the sync and connection, or the pipeline. The join is
+recorded in the same transaction, under the request's own run id (`sync_run_joins`,
+`pipeline_run_joins`), with who asked and through what. That id answers with the joined run from
+then on, however long ago it ended: the orchestrator reads retained events again on every start, and
+a trigger that joined would otherwise find nothing under its id and queue a run on every deploy.
+
+A request that may join holds two advisory locks on PostgreSQL, in this order: its run id, so a
+trigger delivered twice at once is answered once, then its key, so two triggers cannot each find
+nothing and queue two runs. It runs at READ COMMITTED, asked for explicitly: after a lock, each read
+must see what the request before it committed. Nothing is aborted, so nothing is retried. A request
+that never joins takes no lock: the run's primary key decides between two of them. SQLite and the
+in-memory store run one write transaction at a time and hold nothing.
+
+Limitation: a caller that reuses a trigger's deterministic run id without joining can create a run
+under an id a join already names; the later trigger is refused on provenance.
+
+A run queued again after its publication failed keeps its id, and the jobs it was published under
+may be settled already: its own, or a join's. The queue ignores a new job under a settled id, so
+the requeue publishes under one that names that queuing (`queuedJobId`), and so does the `runs` pass
+for a queued run it brings back.
+
 ### Runs of an older version
 
 A running run with no lease was started by a version that recorded none. A worker of that version may

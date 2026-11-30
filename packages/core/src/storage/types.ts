@@ -357,7 +357,12 @@ export type {
 export { WORKFLOW_RUN_FAILURE_CODES, WorkflowRunError } from "./workflow-runs"
 
 export interface StorageTransactionOptions {
-  readonly isolation?: "default" | "serializable"
+  /**
+   * `readCommitted` asks for it explicitly, for a transaction whose correctness rests on a lock it
+   * takes rather than on a snapshot: under `default`, the database's own level applies. Providers
+   * that run one write transaction at a time ignore it.
+   */
+  readonly isolation?: "default" | "readCommitted" | "serializable"
 }
 
 export interface Storage {

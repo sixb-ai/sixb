@@ -9,6 +9,7 @@ import type {
   RunClaim,
   RunExecution,
 } from "../run-claim"
+import type { RequestedRun, RunJoinStorage } from "../run-joins"
 
 export type SyncRunMode = DatasetWriteMode | "merge"
 
@@ -159,6 +160,9 @@ export interface ListLatestSyncConnectionRunsInput {
 }
 
 export interface SyncRunStorage {
+  /** The requests that joined a run instead of queueing their own, by the run id each asked for. */
+  readonly joins: RunJoinStorage
+
   queue(input: QueueSyncRunInput): Promise<SyncRunRecord>
   /**
    * Takes the run for one execution, or says why this delivery cannot. One run of a Sync runs at a
@@ -181,4 +185,26 @@ export interface SyncRunStorage {
   listLatestByConnection(
     input: ListLatestSyncConnectionRunsInput
   ): Promise<ListLatestSyncRunsResult>
+
+  /**
+   * The oldest run of this Sync and connection that has not started. In a transaction, it also
+   * holds the pair until the transaction ends: requests that join a run are admitted one at a time
+   * per pair, so two cannot each find none and queue two. A store that runs one write transaction
+   * at a time has nothing to hold.
+   */
+  oldestQueued(input: OldestQueuedSyncRunInput): Promise<SyncRunRecord | null>
+  /**
+   * In a transaction, holds a run id until the transaction ends: requests for one run id are
+   * admitted one at a time, so a repeat finds the run or the join the first one recorded.
+   */
+  lockRunId(params: { projectId: string; id: string }): Promise<void>
+  /** What a run id names: its run, or the join a request recorded under it. */
+  getRequested(params: { projectId: string; id: string }): Promise<RequestedRun<SyncRunRecord>>
+}
+
+export interface OldestQueuedSyncRunInput {
+  readonly projectId: string
+  readonly syncId: string
+  /** The connection the run reads. Omitted, a run that reads no single connection. */
+  readonly connectionId?: string
 }

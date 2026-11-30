@@ -5,7 +5,7 @@ import type { RunDispatcher } from "../execution/dispatch"
 import { createPrimitiveExecutionRecord } from "../execution/durable"
 import type { Queues } from "../queues"
 import type { SixbDefinitions } from "../runtime/definitions"
-import type { CreateExecutionInput, Storage, SyncRunRecord } from "../storage"
+import type { CreateExecutionInput, RunJoinRecord, Storage, SyncRunRecord } from "../storage"
 import { SYNC_RUN_FAILURE_CODES, SyncRunError } from "../storage"
 import {
   dispatchQueuedRun,
@@ -63,6 +63,7 @@ interface DispatchSyncRunInput extends SyncRunRequestOptions {
   readonly metadata?: Readonly<Record<string, string>>
   readonly createExecution: (executionId: string, runId: string) => Promise<CreateExecutionInput>
   readonly validateExistingRun?: (run: SyncRunRecord, storage: Storage) => Promise<void>
+  readonly validateExistingJoin?: (join: RunJoinRecord) => void
   /** A trigger, not a caller (see `dispatchQueuedRun`). */
   readonly automatic?: boolean
   /** Return a matching run of this Sync that has not started yet instead of queueing another one. */
@@ -122,6 +123,7 @@ export class SyncRunDispatcher implements SyncRunDispatchPort {
       automatic: true,
       validateExistingRun: (run, storage) =>
         assertAutomaticExecutionIdentity(storage, this.dependencies.id, input, run),
+      validateExistingJoin: (join) => assertAutomaticJoinIdentity(input, join),
       joinQueuedRun: true,
       createExecution: async (executionId, queuedRunId) =>
         createPrimitiveExecutionRecord({
@@ -148,6 +150,7 @@ export async function dispatchSyncRun(input: DispatchSyncRunInput): Promise<Sync
     metadata: input.metadata,
     createExecution: input.createExecution,
     validateExistingRun: input.validateExistingRun,
+    validateExistingJoin: input.validateExistingJoin,
     automatic: input.automatic,
     joinQueuedRun: input.joinQueuedRun,
   })
@@ -212,19 +215,16 @@ function syncRunStore(
 
   return {
     getById: (params) => runs.getById(params),
+    getRequested: (params) => runs.getRequested(params),
+    lockRunId: (params) => runs.lockRunId(params),
+    joins: runs.joins,
 
-    async oldestQueued() {
-      const { runs: queued } = await runs.list({
+    oldestQueued: () =>
+      runs.oldestQueued({
         projectId,
         syncId: sync.id,
-        connectionId: input.connectionId ?? null,
-        statuses: ["queued"],
-        order: "asc",
-        limit: 1,
-      })
-
-      return queued[0]
-    },
+        ...(input.connectionId === undefined ? {} : { connectionId: input.connectionId }),
+      }),
 
     queue: (run) =>
       runs.queue({
@@ -324,6 +324,18 @@ async function assertAutomaticExecutionIdentity(
   if (!hasAutomaticRunProvenance(execution, input)) {
     throw new SyncValidationError(
       `[Sixb] Sync run '${run.id}' already exists with different automatic provenance.`
+    )
+  }
+}
+
+/** A join an earlier delivery of this trigger recorded carries the trigger's own provenance. */
+function assertAutomaticJoinIdentity(
+  input: AutomaticSyncRunDispatchInput,
+  join: RunJoinRecord
+): void {
+  if (!hasAutomaticRunProvenance(join, input)) {
+    throw new SyncValidationError(
+      `[Sixb] Sync run '${join.runId}' already exists with different automatic provenance.`
     )
   }
 }
