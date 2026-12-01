@@ -802,7 +802,7 @@ describe("session management auth routes", () => {
       strategyId: "magic-link",
       tokenHash: "hash-app-extra",
       createdAt: new Date("2026-06-01T00:00:00.000Z"),
-      expiresAt: new Date("2026-12-01T00:00:00.000Z"),
+      expiresAt: new Date("2099-12-01T00:00:00.000Z"),
       userAgent: "Mozilla/5.0 (iPhone)",
       ipAddress: "203.0.113.7",
     })
@@ -840,7 +840,7 @@ describe("session management auth routes", () => {
       strategyId: "magic-link",
       tokenHash: "hash-phone",
       createdAt: new Date("2026-06-01T00:00:00.000Z"),
-      expiresAt: new Date("2026-12-01T00:00:00.000Z"),
+      expiresAt: new Date("2099-12-01T00:00:00.000Z"),
     })
 
     const response = await app.fetch(
@@ -882,7 +882,7 @@ describe("session management auth routes", () => {
       strategyId: "magic-link",
       tokenHash: "hash-victim",
       createdAt: new Date("2026-06-01T00:00:00.000Z"),
-      expiresAt: new Date("2026-12-01T00:00:00.000Z"),
+      expiresAt: new Date("2099-12-01T00:00:00.000Z"),
     })
 
     const response = await app.fetch(
@@ -911,7 +911,7 @@ describe("session management auth routes", () => {
       strategyId: "magic-link",
       tokenHash: "hash-app-extra",
       createdAt: new Date("2026-06-01T00:00:00.000Z"),
-      expiresAt: new Date("2026-12-01T00:00:00.000Z"),
+      expiresAt: new Date("2099-12-01T00:00:00.000Z"),
     })
 
     const response = await app.fetch(
