@@ -77,7 +77,7 @@ export function renderProcessManifest(
         service.command.program === "sixb"
           ? [input.projectSixb, ...service.command.args]
           : [...service.command.args],
-      env: { ...hostEnv, ...serviceEnvWithDrain(service) },
+      env: { ...hostEnv, ...serviceEnv(service, input.layout) },
       instances: service.instances,
       killTimeoutMs: service.process.killTimeoutMs,
       restartDelayMs: service.process.restartDelayMs,
@@ -93,8 +93,17 @@ function countSixbProcesses(release: DeployRelease): number {
     .reduce((total, service) => total + service.instances, 0)
 }
 
+/** What a service adds to the release's environment, with what the server sets for it. */
+function serviceEnv(
+  service: DeployReleaseService,
+  layout: DeploymentLayout
+): Record<string, string> {
+  const env = serviceEnvWithDrain(service)
+  return service.name === "web" ? { ...env, SIXB_DESKTOP_DIR: layout.desktopDir } : env
+}
+
 /**
- * A retiring `api` or `workers` drains until the supervisor's SIGINT, so it finishes its work on
+ * A retiring `web` or `workers` drains until the supervisor's SIGINT, so it finishes its work on
  * its own rather than being cut short. The window follows the service's own kill timeout.
  */
 function serviceEnvWithDrain(service: DeployReleaseService): Record<string, string> {

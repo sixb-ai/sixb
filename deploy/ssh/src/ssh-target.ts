@@ -4,6 +4,7 @@ import type {
   DeployCheckContext,
   DeployContext,
   DeployControlAction,
+  DeployDesktopRelease,
   DeployHttpServiceName,
   DeployListenAddress,
   DeployLogsOptions,
@@ -19,6 +20,7 @@ import { SLOT_PORTS } from "./layout"
 import {
   controlServices,
   deployRelease,
+  publishDesktopRelease,
   readStatus,
   runDeployScript,
   streamLogs,
@@ -102,6 +104,10 @@ export class SshTarget implements DeployTarget {
 
   run(script: DeployScript, context: DeployOperationContext): Promise<number> {
     return this.#connected((shell) => runDeployScript(shell, context.name, script))
+  }
+
+  publishDesktop(release: DeployDesktopRelease, context: DeployOperationContext): Promise<void> {
+    return this.#connected((shell) => publishDesktopRelease(shell, context.name, release))
   }
 
   async check(release: DeployRelease, context: DeployCheckContext): Promise<DeployCheck[]> {
