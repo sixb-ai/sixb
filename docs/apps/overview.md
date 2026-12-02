@@ -194,6 +194,9 @@ Add your own items to the user menu with `UserMenu.Item`; they appear below the 
 </UserMenu>
 ```
 
+To offer the desktop app outside the user menu, use
+[`useDesktopDownload()`](desktop.md#your-own-download-button).
+
 ## Know who is signed in
 
 `useCurrentUser()` returns the signed-in user, or `null` when nobody is signed in or authentication
