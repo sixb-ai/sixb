@@ -17,3 +17,18 @@ export function findBlockTypes<
     .sort((left, right) => left.rank - right.rank)
     .map(({ type }) => type)
 }
+
+/**
+ * The item the `/` menu highlights once its kinds are found again: the one it had when the same
+ * kinds are found, as after a change elsewhere, someone else's typing; otherwise the first.
+ */
+export function keptIndex(
+  before: { readonly items: readonly { readonly id: string }[]; readonly index: number } | null,
+  items: readonly { readonly id: string }[]
+): number {
+  const same =
+    !!before &&
+    before.items.length === items.length &&
+    before.items.every((item, index) => item.id === items[index]?.id)
+  return same && before ? before.index : 0
+}
