@@ -1,13 +1,11 @@
-import { spawn } from "node:child_process"
 import { existsSync } from "node:fs"
 import { createRequire } from "node:module"
-import { constants } from "node:os"
 import { dirname, join, resolve } from "node:path"
+import { pathToFileURL } from "node:url"
 
 /**
- * What a project's `sixb` adds to these commands. `@sixb/cli` does not route by it: whatever it does
- * not run itself goes to the project's `sixb`. It only lets one run outside a project say where it
- * runs.
+ * The project commands, so one run outside a project can say where it runs. Routing does not read
+ * this: whatever `@sixb/cli` does not run itself goes to the project's `sixb`.
  */
 export const PROJECT_COMMANDS: ReadonlySet<string> = new Set([
   "dev",
@@ -42,31 +40,15 @@ export function findProjectSixb(cwd: string = process.cwd()): string | null {
 }
 
 /**
- * Runs a command on the project's `sixb`, on this Bun, with inherited stdio; resolves its exit code.
- *
- * The child shares this process's group, so it can read the terminal for a prompt, and what stops
- * the command reaches it there: a terminal's ctrl+c, or an agent stopping the command's group.
- * Passing a signal on as well would be a second one, which `connect` and a serving role read as
- * "stop now". So this process only outlives the child, and exits as it did.
+ * Runs this command line on the project's `sixb`, in this process, which its entry runs on import.
+ * A child process would need each signal passed on exactly once, and a signal reaches either this
+ * process alone (`kill`, `docker stop`) or the child too (a terminal's ctrl+c, a service manager
+ * stopping the group), which nothing here can tell apart.
  */
-export async function runProjectSixb(entry: string, args: readonly string[]): Promise<number> {
-  return new Promise((resolveExit, reject) => {
-    const child = spawn(process.execPath, [entry, ...args], { stdio: "inherit" })
-    const wait = () => {}
-    const signals = ["SIGINT", "SIGTERM", "SIGHUP"] as const
-    for (const signal of signals) process.on(signal, wait)
-    const unhook = () => {
-      for (const signal of signals) process.off(signal, wait)
-    }
-    child.on("error", (error) => {
-      unhook()
-      reject(error)
-    })
-    child.on("close", (code, signal) => {
-      unhook()
-      resolveExit(signal ? 128 + (constants.signals[signal] ?? 0) : (code ?? 1))
-    })
-  })
+export async function runProjectSixb(entry: string): Promise<void> {
+  // What the entry restarts itself by, as `dev` does, and where it reads its arguments after.
+  process.argv[1] = entry
+  await import(pathToFileURL(entry).href)
 }
 
 /** The nearest folder from `cwd` up that holds a `sixb.config.ts`. */

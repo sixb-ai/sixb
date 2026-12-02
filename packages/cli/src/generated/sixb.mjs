@@ -4683,11 +4683,10 @@ function extractConnectionOptions(args) {
 }
 
 // src/project.ts
-import { spawn as spawn2 } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
-import { constants } from "node:os";
 import { dirname as dirname5, join as join5, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 var PROJECT_COMMANDS = new Set([
   "dev",
   "serve",
@@ -4713,26 +4712,9 @@ function findProjectSixb(cwd = process.cwd()) {
     throw error;
   }
 }
-async function runProjectSixb(entry, args) {
-  return new Promise((resolveExit, reject) => {
-    const child = spawn2(process.execPath, [entry, ...args], { stdio: "inherit" });
-    const wait = () => {};
-    const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
-    for (const signal of signals)
-      process.on(signal, wait);
-    const unhook = () => {
-      for (const signal of signals)
-        process.off(signal, wait);
-    };
-    child.on("error", (error) => {
-      unhook();
-      reject(error);
-    });
-    child.on("close", (code, signal) => {
-      unhook();
-      resolveExit(signal ? 128 + (constants.signals[signal] ?? 0) : code ?? 1);
-    });
-  });
+async function runProjectSixb(entry) {
+  process.argv[1] = entry;
+  await import(pathToFileURL(entry).href);
 }
 function findProjectRoot(cwd = process.cwd()) {
   for (let dir = resolve(cwd);; dir = dirname5(dir)) {
@@ -4756,10 +4738,8 @@ async function main(args) {
   if (await runApiCommand(args))
     return;
   const project = findProjectSixb();
-  if (project) {
-    process.exitCode = await runProjectSixb(project, args);
-    return;
-  }
+  if (project)
+    return runProjectSixb(project);
   if (command && isHelp(command))
     return writeText(renderHelp());
   if (command && PROJECT_COMMANDS.has(command)) {

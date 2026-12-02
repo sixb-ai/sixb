@@ -17,10 +17,7 @@ async function main(args: readonly string[]): Promise<void> {
   if (await runApiCommand(args)) return
 
   const project = findProjectSixb()
-  if (project) {
-    process.exitCode = await runProjectSixb(project, args)
-    return
-  }
+  if (project) return runProjectSixb(project)
 
   // `sixb help dev` outside a project: there is no help to hand it to.
   if (command && isHelp(command)) return writeText(renderHelp())

@@ -22,6 +22,7 @@ const launcherPath = resolve(import.meta.dir, "..", "src", "bin", "sixb")
 const artifactPath = resolve(import.meta.dir, "..", "src", "generated", "sixb.mjs")
 const GENERATOR_CHECK_TIMEOUT_MS = 10_000
 const VERSION = "sixb CLI 1"
+const LAUNCH_TIMEOUT_MS = 5_000
 
 runSandboxCliContractSuite({
   name: "generated artifact",
@@ -147,14 +148,8 @@ describe("Sixb sandbox CLI generated artifact", () => {
       // Relative, as Bun and npm link global bins.
       await mkdir(join(tempDir, "bin"))
       await symlink(relative(join(tempDir, "bin"), launcherPath), join(tempDir, "bin", "sixb"))
-      const linked = Bun.spawn({
-        cmd: [join(tempDir, "bin", "sixb"), "--version"],
-        env: { PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ""}` },
-        stdout: "pipe",
-        stderr: "pipe",
-      })
-      expect(await linked.exited).toBe(0)
-      expect(await new Response(linked.stdout).text()).toBe("sixb CLI 1\n")
+      const linked = await launch(join(tempDir, "bin", "sixb"), tempDir, ["--version"])
+      expect(linked).toEqual({ exitCode: 0, stdout: `${VERSION}\n`, stderr: "" })
     } finally {
       await rm(tempDir, { recursive: true, force: true })
     }
@@ -176,26 +171,16 @@ describe("Sixb sandbox CLI generated artifact", () => {
         symlink(dirnamePath, join(tempDir, "dirname")),
         symlink(readlinkPath, join(tempDir, "readlink")),
       ])
-      const nodeFallback = Bun.spawn({
-        cmd: [launcherPath, "--version"],
-        env: { PATH: tempDir },
-        stdout: "pipe",
-        stderr: "pipe",
-      })
-      expect(await nodeFallback.exited).toBe(0)
-      expect(await new Response(nodeFallback.stdout).text()).toBe("sixb CLI 1\n")
-      expect(await new Response(nodeFallback.stderr).text()).toBe("")
+      const nodeFallback = await launch(launcherPath, tempDir, ["--version"], tempDir)
+      expect(nodeFallback.exitCode).toBe(0)
+      expect(nodeFallback.stdout).toBe(`${VERSION}\n`)
+      expect(nodeFallback.stderr).toBe("")
 
       await rm(join(tempDir, "node"))
-      const unavailable = Bun.spawn({
-        cmd: [launcherPath, "--version"],
-        env: { PATH: tempDir },
-        stdout: "pipe",
-        stderr: "pipe",
-      })
-      expect(await unavailable.exited).toBe(2)
-      expect(await new Response(unavailable.stdout).text()).toBe("")
-      expect(JSON.parse(await new Response(unavailable.stderr).text())).toEqual({
+      const unavailable = await launch(launcherPath, tempDir, ["--version"], tempDir)
+      expect(unavailable.exitCode).toBe(2)
+      expect(unavailable.stdout).toBe("")
+      expect(JSON.parse(unavailable.stderr)).toEqual({
         error: {
           code: "runtime_unavailable",
           message: "The Sixb CLI requires Bun or Node.js.",
@@ -205,15 +190,10 @@ describe("Sixb sandbox CLI generated artifact", () => {
       // A launcher with no artifact beside it.
       await copyFile(launcherPath, join(tempDir, "sixb"))
       await chmod(join(tempDir, "sixb"), 0o755)
-      const missingArtifact = Bun.spawn({
-        cmd: [join(tempDir, "sixb"), "--version"],
-        env: { PATH: tempDir },
-        stdout: "pipe",
-        stderr: "pipe",
-      })
-      expect(await missingArtifact.exited).toBe(2)
-      expect(await new Response(missingArtifact.stdout).text()).toBe("")
-      expect(JSON.parse(await new Response(missingArtifact.stderr).text())).toEqual({
+      const missingArtifact = await launch(join(tempDir, "sixb"), tempDir, ["--version"], tempDir)
+      expect(missingArtifact.exitCode).toBe(2)
+      expect(missingArtifact.stdout).toBe("")
+      expect(JSON.parse(missingArtifact.stderr)).toEqual({
         error: {
           code: "runtime_unavailable",
           message: "The Sixb CLI artifact is missing.",
@@ -226,37 +206,20 @@ describe("Sixb sandbox CLI generated artifact", () => {
 })
 
 describe("Sixb CLI project delegation", () => {
-  const LAUNCH_TIMEOUT_MS = 5_000
-
   // Guard proof: drop the `findProjectSixb` handoff from src/main.ts; `dev`, `env`, `check` and
   // `help dev` stop reaching the project's `sixb`.
   test("hands project commands to the project's sixb and runs API commands itself", async () => {
     const tempDir = await mkdtemp(join(tmpdir(), "sixb-cli-project-"))
     try {
-      // Installed as a project installs it: a package whose `./command` export is its entry.
-      const projectSixb = join(tempDir, "project", "node_modules", "sixb")
-      await mkdir(projectSixb, { recursive: true })
+      await installProjectSixb(
+        join(tempDir, "project"),
+        'console.log(["project", ...process.argv.slice(2)].join("\\n"))\n'
+      )
       await mkdir(join(tempDir, "project", "app"), { recursive: true })
       await mkdir(join(tempDir, "elsewhere"), { recursive: true })
       await mkdir(join(tempDir, "uninstalled"), { recursive: true })
       await writeFile(join(tempDir, "uninstalled", "sixb.config.ts"), "export const sixb = {}\n")
-      await writeFile(
-        join(projectSixb, "package.json"),
-        JSON.stringify({ name: "sixb", exports: { "./command": "./command.js" } })
-      )
-      await writeFile(
-        join(projectSixb, "command.js"),
-        'console.log(["project", ...process.argv.slice(2)].join("\\n"))\n'
-      )
-
-      // Installed outside this repo, as a user installs it: inside it, Bun would resolve the
-      // workspace's sixb through the root tsconfig paths map from anywhere.
-      const installed = join(tempDir, "cli", "bin", "sixb")
-      await mkdir(join(tempDir, "cli", "bin"), { recursive: true })
-      await mkdir(join(tempDir, "cli", "lib"), { recursive: true })
-      await copyFile(launcherPath, installed)
-      await chmod(installed, 0o755)
-      await copyFile(artifactPath, join(tempDir, "cli", "lib", "sixb.mjs"))
+      const installed = await installCli(tempDir)
 
       const run = (cwd: string, args: readonly string[]) =>
         launch(installed, join(tempDir, cwd), args)
@@ -316,50 +279,23 @@ describe("Sixb CLI project delegation", () => {
     }
   })
 
-  // Reproduce: pass SIGINT on in runProjectSixb (src/project.ts), as it once did; the project's sixb
-  // then logs two, the second of which `connect` and a serving role read as "stop now".
-  test("lets a ctrl+c to the process group reach the project's sixb once", async () => {
+  // Reproduce: spawn the entry in runProjectSixb (src/project.ts) instead of importing it; its pid
+  // is then another, and the SIGTERM ends the CLI while the project's sixb runs on.
+  test("runs the project's sixb in its own process: one signal reaches it, and its exit code stands", async () => {
     const tempDir = await mkdtemp(join(tmpdir(), "sixb-cli-signal-"))
     try {
-      const projectSixb = join(tempDir, "project", "node_modules", "sixb")
-      await mkdir(projectSixb, { recursive: true })
-      await writeFile(
-        join(projectSixb, "package.json"),
-        JSON.stringify({ name: "sixb", exports: { "./command": "./command.js" } })
-      )
-      // Counts the SIGINTs it gets, then exits on its own once they stop coming.
-      await writeFile(
-        join(projectSixb, "command.js"),
+      await installProjectSixb(
+        join(tempDir, "project"),
         [
-          'const { appendFileSync, writeFileSync } = require("node:fs")',
-          'process.on("SIGINT", () => {',
-          '  appendFileSync(process.env.SIGNAL_LOG, "SIGINT\\n")',
-          "  setTimeout(() => process.exit(130), 300)",
-          "})",
-          "writeFileSync(process.env.PID_FILE, String(process.pid))",
-          'console.log("ready")',
+          'process.on("SIGTERM", () => process.exit(7))',
+          'console.log(["ready", process.pid, process.argv[1] === import.meta.path].join(" "))',
           "setInterval(() => {}, 1000)",
         ].join("\n")
       )
-
-      const installed = join(tempDir, "cli", "bin", "sixb")
-      await mkdir(join(tempDir, "cli", "bin"), { recursive: true })
-      await mkdir(join(tempDir, "cli", "lib"), { recursive: true })
-      await copyFile(launcherPath, installed)
-      await chmod(installed, 0o755)
-      await copyFile(artifactPath, join(tempDir, "cli", "lib", "sixb.mjs"))
-
-      const signalLog = join(tempDir, "signals.log")
-      const pidFile = join(tempDir, "child.pid")
       const child = Bun.spawn({
-        cmd: [installed, "dev"],
+        cmd: [await installCli(tempDir), "dev"],
         cwd: join(tempDir, "project"),
-        env: {
-          // As `launch` does: the launcher looks `bun` up on PATH.
-          PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ""}`,
-          SIGNAL_LOG: signalLog,
-          PID_FILE: pidFile,
-        },
+        env: { PATH: `${dirname(process.execPath)}:${process.env.PATH ?? ""}` },
         stdin: "ignore",
         stdout: "pipe",
         stderr: "pipe",
@@ -370,7 +306,7 @@ describe("Sixb CLI project delegation", () => {
         const reader = child.stdout.getReader()
         const decoder = new TextDecoder()
         let output = ""
-        while (!output.includes("ready")) {
+        while (!output.includes("\n")) {
           const { value, done } = await reader.read()
           if (done) break
           output += decoder.decode(value, { stream: true })
@@ -380,13 +316,11 @@ describe("Sixb CLI project delegation", () => {
             `The project's sixb never started: ${await new Response(child.stderr).text()}`
           )
         }
+        // Its own path, too: `dev` restarts itself by it.
+        expect(output).toBe(`ready ${child.pid} true\n`)
 
-        // A ctrl+c, or an agent stopping the command, signals the whole group: both processes.
-        child.kill("SIGINT")
-        process.kill(Number(await readFile(pidFile, "utf8")), "SIGINT")
-
-        expect(await child.exited).toBe(130)
-        expect(await readFile(signalLog, "utf8")).toBe("SIGINT\n")
+        child.kill("SIGTERM")
+        expect(await child.exited).toBe(7)
       } finally {
         clearTimeout(killTimer)
       }
@@ -395,31 +329,52 @@ describe("Sixb CLI project delegation", () => {
     }
   })
 
-  async function launch(
-    launcher: string,
-    cwd: string,
-    args: readonly string[],
-    envOverride?: Readonly<Record<string, string>>
-  ): Promise<{ readonly exitCode: number; readonly stdout: string; readonly stderr: string }> {
-    const bunDir = dirname(process.execPath)
-    const basePath = envOverride?.PATH ? `${bunDir}:${envOverride.PATH}` : (process.env.PATH ?? "")
-    const child = Bun.spawn({
-      cmd: [launcher, ...args],
-      cwd,
-      env: { PATH: basePath },
-      stdout: "pipe",
-      stderr: "pipe",
-    })
-    const killTimer = setTimeout(() => child.kill("SIGKILL"), LAUNCH_TIMEOUT_MS)
-    try {
-      const [exitCode, stdout, stderr] = await Promise.all([
-        child.exited,
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text(),
-      ])
-      return { exitCode, stdout, stderr }
-    } finally {
-      clearTimeout(killTimer)
-    }
+  /** The CLI outside this repo, as a user installs it: inside, Bun resolves the workspace's sixb. */
+  async function installCli(tempDir: string): Promise<string> {
+    const installed = join(tempDir, "cli", "bin", "sixb")
+    await mkdir(join(tempDir, "cli", "bin"), { recursive: true })
+    await mkdir(join(tempDir, "cli", "lib"), { recursive: true })
+    await copyFile(launcherPath, installed)
+    await chmod(installed, 0o755)
+    await copyFile(artifactPath, join(tempDir, "cli", "lib", "sixb.mjs"))
+    return installed
+  }
+
+  /** A `sixb` in a project's node_modules, whose entry is TypeScript under `bun`, as published. */
+  async function installProjectSixb(project: string, entry: string): Promise<void> {
+    const projectSixb = join(project, "node_modules", "sixb")
+    await mkdir(join(projectSixb, "src"), { recursive: true })
+    await writeFile(
+      join(projectSixb, "package.json"),
+      JSON.stringify({ name: "sixb", exports: { "./command": { bun: "./src/index.ts" } } })
+    )
+    await writeFile(join(projectSixb, "src", "index.ts"), entry)
   }
 })
+
+/** Runs the launcher, killed should it hang. */
+async function launch(
+  launcher: string,
+  cwd: string,
+  args: readonly string[],
+  path = process.env.PATH ?? ""
+): Promise<{ readonly exitCode: number; readonly stdout: string; readonly stderr: string }> {
+  const child = Bun.spawn({
+    cmd: [launcher, ...args],
+    cwd,
+    env: { PATH: path },
+    stdout: "pipe",
+    stderr: "pipe",
+  })
+  const killTimer = setTimeout(() => child.kill("SIGKILL"), LAUNCH_TIMEOUT_MS)
+  try {
+    const [exitCode, stdout, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ])
+    return { exitCode, stdout, stderr }
+  } finally {
+    clearTimeout(killTimer)
+  }
+}
