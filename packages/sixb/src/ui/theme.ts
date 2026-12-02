@@ -1,9 +1,8 @@
 /**
  * The CLI's look, shared by every screen.
  *
- * Sixb's colors: ink and paper, one blue for a live signal, and the "water" blues the mosaic fills
- * with, palest first. Body text keeps the terminal's own foreground, so every screen reads on a
- * dark or a light terminal; color marks status, never content.
+ * One blue for a live signal, and a color per status. Body text keeps the terminal's own foreground,
+ * so every screen reads on a dark or a light terminal; color marks status, never content.
  */
 export const palette = {
   blue: "#0a84ff",

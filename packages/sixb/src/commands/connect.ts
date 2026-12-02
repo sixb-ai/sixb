@@ -2,7 +2,7 @@ import { realpath, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { resolve } from "node:path"
 import { createInterface } from "node:readline/promises"
-import { CliError, normalizeApiUrl, readConfig } from "@sixb/cli"
+import { CliError, selectInstance, writeJson } from "@sixb/cli"
 import { type Connection, connect } from "../lib/connection"
 import { forgetFolderAt, readAllowedFolders, setFoldersAllowed } from "../runner/allowed-folders"
 import { thisComputer } from "../runner/computer"
@@ -85,27 +85,27 @@ export async function runConnect(options: {
 /** Takes a folder back for every project at this instance. A list on this computer: no sign-in. */
 async function forget(
   named: string,
-  options: { readonly json: boolean; readonly apiUrl?: string; readonly profile?: string }
+  options: {
+    readonly folders: readonly string[]
+    readonly json: boolean
+    readonly apiUrl?: string
+    readonly profile?: string
+  }
 ): Promise<void> {
-  // In the order every command resolves its instance, but read from the config file, so a session
-  // that has ended still forgets. Never a default address, which would forget nothing and say it
-  // had.
-  const config = await readConfig()
-  const profileUrl = (name: string | undefined) =>
-    name ? config.profiles[name]?.apiUrl : undefined
-  const instance =
-    options.apiUrl ??
-    (options.profile
-      ? profileUrl(options.profile)
-      : (process.env.SIXB_API_URL ?? profileUrl(process.env.SIXB_PROFILE ?? config.currentProfile)))
+  if (options.folders.length > 0) {
+    throw refusal("[SixbCLI] --forget takes one folder and connects none: name no others.")
+  }
+  // Without its credential, so a session that has ended still forgets. Never a default address, which
+  // would forget nothing and say it had.
+  const instance = await selectInstance(options)
   if (!instance) {
     throw refusal("[SixbCLI] Name the instance with --api-url or --profile, or sign in first.")
   }
-  const apiUrl = normalizeApiUrl(instance)
   // A folder already deleted is taken back by the path it had.
   const folder = await realFolder(named).catch(() => resolve(named))
-  await forgetFolderAt(apiUrl, folder)
-  if (!options.json) say(`Messages from the web no longer run in ${shown(folder)}.`)
+  await forgetFolderAt(instance.apiUrl, folder)
+  if (options.json) return writeJson({ type: "forgotten", folder, apiUrl: instance.apiUrl })
+  say(`Messages from the web no longer run in ${shown(folder)}.`)
 }
 
 /**

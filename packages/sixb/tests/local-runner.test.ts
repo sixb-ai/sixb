@@ -35,6 +35,8 @@ afterEach(async () => {
   await rm(configHome, { recursive: true, force: true })
 })
 
+type Conversation = Parameters<LocalRunner["offer"]>[0]
+
 /**
  * Ava's sixb, open in FOLDER, against an API that answers her thread, its turn and her session:
  * the thread runs where `computer` says, by default on this computer in FOLDER.
@@ -114,7 +116,14 @@ async function avasRunner(
     heard()
     return true
   }
-  return { runner, claimed, claimedOne, sessions, renewals }
+  return {
+    runner,
+    claimed,
+    claimedOne,
+    sessions,
+    renewals,
+    thread: thread as unknown as Conversation,
+  }
 }
 
 /** The background commands of Ava's runner, as its ComputerRunner would report and stop them. */
@@ -132,29 +141,29 @@ function backgroundOf(runner: LocalRunner, commands: readonly ComputerBackground
 }
 
 describe("sixb open in a conversation's folder", () => {
-  // Guard proof: drop the `queued` check from LocalRunner.claimIfHere; the running turn is claimed
+  // Guard proof: drop the `queued` check from LocalRunner.offer; the running turn is claimed
   // again, and its commands would run a second time.
   test("claims its queued turn, and leaves a running one to end where it runs", async () => {
     const turn = { status: "running" }
-    const { runner, claimed } = await avasRunner(turn)
+    const { runner, claimed, thread } = await avasRunner(turn)
     runner.openSession()
     try {
-      await runner.claimIfHere("thr_1")
+      await runner.offer(thread)
       expect(claimed).not.toContain("run_1")
 
       turn.status = "queued"
-      await runner.claimIfHere("thr_1")
+      await runner.offer(thread)
       expect(claimed).toContain("run_1")
     } finally {
       await runner.closeSession()
     }
   })
 
-  // Guard proof: drop the session check from LocalRunner.claimIfHere; with messages from the web
+  // Guard proof: drop the session check from LocalRunner.offer; with messages from the web
   // turned off, this sixb still runs the turn sent from there.
   test("leaves a turn sent from elsewhere alone while its session is closed", async () => {
-    const { runner, claimed } = await avasRunner({ status: "queued" })
-    await runner.claimIfHere("thr_1")
+    const { runner, claimed, thread } = await avasRunner({ status: "queued" })
+    await runner.offer(thread)
     expect(claimed).toEqual([])
   })
 })
@@ -164,10 +173,10 @@ describe("a conversation that runs somewhere else", () => {
   // a turn of a conversation that works in another folder, or on Ava's desktop.
   test("is left to the folder and computer it runs in", async () => {
     for (const elsewhere of [{ folder: "/work/other" }, { id: "cmp_desktop" }]) {
-      const { runner, claimed } = await avasRunner({ status: "queued" }, elsewhere)
+      const { runner, claimed, thread } = await avasRunner({ status: "queued" }, elsewhere)
       runner.openSession()
       try {
-        await runner.claimIfHere("thr_1")
+        await runner.offer(thread)
         expect(claimed).not.toContain("run_1")
       } finally {
         await runner.closeSession()
@@ -241,9 +250,11 @@ describe("a background command", () => {
     runner.openSession()
     try {
       while (sessions.length === 0) await Bun.sleep(0)
-      runner.renewSession()
-      runner.renewSession()
-      runner.renewSession()
+      // What a command starting or ending calls: `onBackgroundChange`.
+      const { session } = runner as unknown as { session: { renew(): void } }
+      session.renew()
+      session.renew()
+      session.renew()
       for (let turn = 0; turn < 5; turn += 1) await Bun.sleep(0)
       expect(sessions).toHaveLength(1)
 
@@ -258,8 +269,7 @@ describe("a background command", () => {
 })
 
 describe("a session closing while its renewal is on its way", () => {
-  // Guard proof: drop the session check from claimFirst; the turn runs here after the person turned
-  // Messages from the web off, or quit. Drop `this.renewal` from closeSession's
+  // Guard proof: drop the session check from claimFirst; the turn runs here after it stopped. Drop `this.renewal` from closeSession's
   // release; the DELETE overtakes the PUT, which opens the session again.
   test("claims nothing the renewal lists, and releases the session after it", async () => {
     let answer = () => {}
@@ -280,16 +290,16 @@ describe("a session closing while its renewal is on its way", () => {
     expect(claimed).toEqual([])
   })
 
-  // Guard proof: drop `&& this.session` from claimIfHere; a turn it was reading about when the
+  // Guard proof: drop `&& this.session` from offer; a turn it was reading about when the
   // session closed runs here anyway.
   test("claims no turn it was still reading about", async () => {
-    const { runner, claimed } = await avasRunner({ status: "queued" })
+    const { runner, claimed, thread } = await avasRunner({ status: "queued" })
     runner.openSession()
     await runner.closeSession()
     claimed.length = 0
     runner.openSession()
 
-    const reading = runner.claimIfHere("thr_1", "run_1")
+    const reading = runner.offer(thread, "run_1")
     const closing = runner.closeSession()
     await Promise.all([reading, closing])
     expect(claimed).toEqual([])
@@ -568,7 +578,7 @@ describe("turns sent from elsewhere", () => {
   // seconds for no reason. Renew after a turn that didn't run as well; this test never ends, and a
   // refused claim hammers the project.
   test("run one at a time, the next as soon as the first ends", async () => {
-    const { runner, sessions } = await avasRunner({ status: "queued" })
+    const { runner, sessions, thread } = await avasRunner({ status: "queued" })
     runner.claim = LocalRunner.prototype.claim
     const started: string[] = []
     let finishFirst = () => {}
@@ -586,7 +596,7 @@ describe("turns sent from elsewhere", () => {
 
     runner.openSession()
     while (started.length === 0) await Bun.sleep(0)
-    await runner.claimIfHere("thr_1", "run_1")
+    await runner.offer(thread, "run_1")
     expect(started).toEqual(["run_9"])
 
     const renewals = sessions.filter((session) => session.method === "PUT").length

@@ -441,12 +441,11 @@ export default {
   }
 
   /**
-   * Runs a deploy command in this process, the way CI sees it: one line per step rather than a
-   * live view. `env` reaches the recording target and the fake `gh`.
+   * Runs a deploy command in this process. `env` reaches the recording target and the fake `gh`.
    */
   function deploy(env: Record<string, string>, command: () => Promise<unknown>) {
     return runInProcess(() => {
-      Object.assign(process.env, { CI: "1", ...env })
+      Object.assign(process.env, env)
       return command()
     })
   }
@@ -457,8 +456,16 @@ export default {
 
     expect(result.error).toBeUndefined()
     expect(result.exitCode).toBeUndefined()
-    expect(result.output).toContain("✓ Upload source")
-    expect(result.output).toContain("northline deployed")
+    // One line per step, in order, so a log reads top to bottom.
+    const steps = [
+      "Deploying northline ",
+      "▸ Upload source",
+      "✓ Upload source",
+      "northline deployed",
+    ]
+    const positions = steps.map((step) => result.output.indexOf(step))
+    expect(positions).not.toContain(-1)
+    expect(positions).toEqual([...positions].sort((a, b) => a - b))
     const [checked, deployed] = await records(recordPath)
     expect(checked).toEqual({ check: "northline", projectPath: "." })
     expect(deployed).toMatchObject({
@@ -502,8 +509,8 @@ export default {
       })
     })
 
-    // Reproduce: remove `keptEnv` from the completed view. In a terminal, step output is cleared when
-    // the next step starts, so a deploy on stale values then ends with a plain "deployed".
+    // Reproduce: remove `keptEnv` from the completed view. A deploy on stale values
+    // then ends with a plain "deployed", far below the line that said so.
     test("a deploy that kept the server's .env says so when it ends", async () => {
       const { root, recordPath } = await projectWithSource()
 

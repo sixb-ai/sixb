@@ -20,12 +20,12 @@ import {
 import { ENV_CONFIG_FILE, loadEnvConfig } from "../lib/env-config"
 import { SixbCliError } from "../lib/errors"
 import {
-  cliErrorView,
   deployChecksView,
   deployCompleteView,
   deployReleaseView,
   deployStatusView,
   deployStepLine,
+  renderCliError,
   renderStatic,
   withTask,
 } from "../ui"
@@ -91,12 +91,9 @@ export async function runDeploy(options: DeployOptions = {}): Promise<void> {
     })
   } catch (error) {
     const failed = progress.state.labels[progress.state.current ?? -1]
-    await renderStatic(
-      cliErrorView(error, {
-        title: failed ? `Deploy failed at "${failed}"` : "Deploy failed",
-        details: progress.state.output,
-      })
-    )
+    await renderCliError(error, {
+      title: failed ? `Deploy failed at "${failed}"` : "Deploy failed",
+    })
     process.exit(1)
   }
   await renderStatic(
@@ -203,8 +200,6 @@ function createProgress(
   const state = {
     labels: [] as string[],
     current: null as number | null,
-    /** The latest output lines of the step running now, kept when it fails. */
-    output: [] as string[],
     /** The pull left `.env` as it was. */
     keptEnv: false,
   }
@@ -220,8 +215,6 @@ function createProgress(
     report(event: DeployEvent) {
       if (event.type === "steps") state.labels = [...event.labels]
       if (event.type === "step" && event.status === "running") {
-        // A step's output is what explains its failure; earlier steps' would bury it.
-        state.output = []
         state.current = event.index
         started.set(event.index, Date.now())
         console.log(`▸ ${state.labels[event.index]}`)
@@ -230,7 +223,6 @@ function createProgress(
         console.log(deployStepLine(state.labels[event.index] ?? "", seconds(event.index)))
       }
       if (event.type === "output") {
-        state.output = [...state.output, event.line].slice(-12)
         if (event.line.includes(ENV_KEPT_MESSAGE)) state.keptEnv = true
         console.log(`  ${event.line}`)
       }

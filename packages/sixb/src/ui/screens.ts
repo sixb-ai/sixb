@@ -60,18 +60,6 @@ function helpRows(items: readonly CliHelpItem[], column?: number): string {
     .join("\n")
 }
 
-export function versionView(version: string): string {
-  return `${version}\n`
-}
-
-/** A usage error with no command to explain: it points to `sixb --help`. */
-export function usageErrorView(errorMessage: string): string {
-  return screen(
-    headline("fail", errorMessage),
-    `${tone.muted("Run")} sixb --help ${tone.muted("for every command.")}`
-  )
-}
-
 export function commandHelpView({
   help,
   errorMessage,

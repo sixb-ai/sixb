@@ -26,8 +26,6 @@ const MINIMUM_BUN_VERSION = "1.4.2"
 assertSupportedBunVersion()
 assertBunCheckRanTheChecker()
 
-const VERSION = `sixb v${await readPackageVersion()}`
-
 function assertSupportedBunVersion(): void {
   const current = typeof Bun === "undefined" ? undefined : Bun.version
   if (!current) {
@@ -74,49 +72,24 @@ function compareVersions(left: string, right: string): number {
   return 0
 }
 
-async function readPackageVersion(): Promise<string> {
-  const fallbackVersion = "0.1.0"
-
-  try {
-    const packageJson = (await Bun.file(join(import.meta.dir, "..", "package.json")).json()) as {
-      version?: unknown
-    }
-    return typeof packageJson.version === "string" ? packageJson.version : fallbackVersion
-  } catch {
-    return fallbackVersion
-  }
-}
-
 async function main(): Promise<void> {
   // API, account and help commands run as `@sixb/cli` runs them, with the same output and errors.
   // Loaded only for them: a project command, such as a serving role, never needs it.
   const first = args[0]
   if (!isProjectCommand(first ?? "") && !["--version", "-v", "version"].includes(first ?? "")) {
-    const { CliError, reportError, runApiCommand } = await import("@sixb/cli")
+    const { reportError, runApiCommand } = await import("@sixb/cli")
     try {
       if (await runApiCommand(args)) return
     } catch (error) {
-      process.exitCode = reportError(error)
-      return
-    }
-
-    // Neither an API command nor one of ours: said as `@sixb/cli` says it, JSON where a program
-    // reads.
-    if (first && !["help", "--help", "-h"].includes(first)) {
-      process.exitCode = reportError(
-        new CliError({
-          code: "invalid_arguments",
-          message: `Unknown ${first.startsWith("-") ? "option" : "command"} '${first}'. Run 'sixb --help'.`,
-        })
-      )
+      process.exitCode = reportError(error, { json: args.includes("--json") })
       return
     }
   }
 
   const parsed = parseCliArgs(args)
   if (parsed.kind === "version") {
-    const { renderVersion } = await import("./ui")
-    await renderVersion(VERSION)
+    const { version } = await Bun.file(join(import.meta.dir, "..", "package.json")).json()
+    console.log(`sixb v${version}`)
     return
   }
   if (parsed.kind === "help") {
@@ -404,12 +377,14 @@ async function main(): Promise<void> {
 main().catch(async (error) => {
   const { CliError, reportError } = await import("@sixb/cli")
   const failure = toCliError(error, CliError)
-  if (wantsManagementJson(args)) {
-    reportError(failure, { json: true })
+  // With no command to explain, said as `@sixb/cli` says it: JSON where a program reads.
+  const unknownCommand = error instanceof CliUsageError && !error.help
+  if (unknownCommand || wantsManagementJson(args)) {
+    reportError(failure, { json: wantsManagementJson(args) || args.includes("--json") })
   } else {
     // Loaded on demand: a command that succeeds never needs it.
     const { renderCliError, renderHelp } = await import("./ui")
-    if (error instanceof CliUsageError) await renderHelp(error.help, error.message)
+    if (error instanceof CliUsageError && error.help) await renderHelp(error.help, error.message)
     // Backing out of a prompt is an answer, not a failure to explain.
     else if (error instanceof Error && error.name === "PromptCancelledError") process.exit(130)
     else await renderCliError(error)
@@ -422,7 +397,11 @@ function toCliError(error: unknown, CliError: typeof import("@sixb/cli").CliErro
   if (error instanceof CliError) return error
   if (error instanceof CliUsageError) {
     return new CliError(
-      { code: "invalid_arguments", message: error.message, hint: error.help.usage },
+      {
+        code: "invalid_arguments",
+        message: error.message,
+        ...(error.help ? { hint: error.help.usage } : {}),
+      },
       error.exitCode
     )
   }

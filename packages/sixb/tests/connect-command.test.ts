@@ -178,9 +178,7 @@ describe("sixb connect", () => {
     expect(result.stdout).toContain("isn't a folder")
   })
 
-  // Guard proof: leave the session open on SIGTERM, dropping stopOnHangUp from runConnect; a stopped
-  // computer reads as online for a minute, and messages sent then wait with nobody told.
-  // Reproduce: resolve the instance with resolveProfile in `forget` again; with nothing named it falls
+  // Reproduce: resolve the instance with resolveProfile in `forget`; with nothing named it falls
   // back to a default address, forgets nothing, and says it did.
   test("with --forget and no instance named, refuses rather than forget nothing", async () => {
     const { notes, env, root, allowedFile } = await project()
@@ -225,6 +223,55 @@ describe("sixb connect", () => {
     expect(sessions).toEqual([])
   })
 
+  // Reproduce: read the instance from the config without `selectInstance` in `forget`: a blank
+  // SIXB_PROFILE hides the current profile, and a name that isn't saved reads as none given.
+  test("with --forget, chooses its instance as every command does", async () => {
+    const { notes, env, root, allowedFile } = await project()
+    const apiUrl = env.SIXB_API_URL
+    await Bun.write(allowedFile, JSON.stringify({ [`acme at ${apiUrl}`]: [notes] }))
+    await Bun.write(
+      join(root, "sixb", "config.json"),
+      JSON.stringify({
+        version: 1,
+        currentProfile: "acme",
+        profiles: { acme: { apiUrl, projectId: "acme" } },
+      })
+    )
+    const forget = (args: readonly string[]) =>
+      runCliToCompletion({
+        cmd: [process.execPath, CLI, "connect", "--forget", notes, "--json", ...args],
+        cwd: root,
+        env: { ...env, SIXB_API_URL: undefined, SIXB_PROFILE: "" },
+        timeoutMs: FAST_CLI_TIMEOUT_MS,
+      })
+
+    const typo = await forget(["--profile", "typo"])
+    expect(JSON.parse(typo.stderr).error).toMatchObject({ code: "profile_not_found" })
+    const another = await forget([root])
+    expect(JSON.parse(another.stderr).error.message).toContain("name no others")
+
+    const forgotten = await forget([])
+    expect(forgotten.exitCode, forgotten.stderr).toBe(0)
+    expect(JSON.parse(forgotten.stdout)).toEqual({ type: "forgotten", folder: notes, apiUrl })
+    expect(JSON.parse(await readFile(allowedFile, "utf-8"))).toEqual({ [`acme at ${apiUrl}`]: [] })
+  })
+
+  // Reproduce: answer "session-ended" for whatever resolveProfile throws, in `connect`
+  // (src/lib/connection.ts); it says to sign in, and the desktop app reads exit 3 as signed out.
+  test("says a profile doesn't exist, rather than that its sign-in ended", async () => {
+    const { env, root } = await project()
+    const result = await runCliToCompletion({
+      cmd: [process.execPath, CLI, "connect", "--profile", "typo", "--json"],
+      cwd: root,
+      env,
+      timeoutMs: FAST_CLI_TIMEOUT_MS,
+    })
+    expect(result.exitCode).toBe(2)
+    expect(JSON.parse(result.stderr).error.code).toBe("profile_not_found")
+  })
+
+  // Guard proof: leave the session open on SIGTERM, dropping stopOnHangUp from runConnect; a stopped
+  // computer reads as online for a minute, and messages sent then wait with nobody told.
   test("with --yes, allows the folder, reports it as JSON, and closes its session when stopped", async () => {
     const { notes, env, root, sessions, allowedFile } = await project()
     const child = Bun.spawn([process.execPath, CLI, "connect", notes, "--yes", "--json"], {
@@ -234,7 +281,11 @@ describe("sixb connect", () => {
       stdout: "pipe",
       stderr: "pipe",
     })
-    cleanups.push(() => child.kill("SIGKILL"))
+    const killTimer = setTimeout(() => child.kill("SIGKILL"), FAST_CLI_TIMEOUT_MS)
+    cleanups.push(() => {
+      clearTimeout(killTimer)
+      child.kill("SIGKILL")
+    })
 
     const reader = child.stdout.getReader()
     const { value } = await reader.read()

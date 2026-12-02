@@ -1,6 +1,6 @@
 import type { CliHelp } from "../lib/command-line"
 import { errorMessage, errorRemediation } from "../lib/errors"
-import { commandHelpView, errorView, usageErrorView, versionView } from "./screens"
+import { commandHelpView, errorView } from "./screens"
 import { glyph, SPINNER_FRAMES, tone } from "./theme"
 
 export * from "./deploy-screens"
@@ -17,38 +17,21 @@ export async function renderStatic(view: string): Promise<void> {
  */
 export async function renderCliError(
   error: unknown,
-  options: { readonly title?: string; readonly details?: readonly string[] } = {}
+  options: { readonly title?: string } = {}
 ): Promise<void> {
-  await renderStatic(cliErrorView(error, options))
-}
-
-/** The screen `renderCliError` prints, for a live view that ends with it. */
-export function cliErrorView(
-  error: unknown,
-  options: { readonly title?: string; readonly details?: readonly string[] } = {}
-): string {
   const remediation = errorRemediation(error)
-  return errorView({
-    ...(options.title ? { title: options.title } : {}),
-    message: errorMessage(error),
-    ...(remediation ? { remediation } : {}),
-    ...(options.details ? { details: options.details } : {}),
-  })
+  await renderStatic(
+    errorView({
+      ...(options.title ? { title: options.title } : {}),
+      message: errorMessage(error),
+      ...(remediation ? { remediation } : {}),
+    })
+  )
 }
 
-export async function renderVersion(version: string): Promise<void> {
-  await renderStatic(versionView(version))
-}
-
-/** Root or command help, after the usage error that led to it when there is one. */
+/** A command's help, after the usage error that led to it when there is one. */
 export async function renderHelp(help: CliHelp, usageError?: string): Promise<void> {
-  if (help.path.length > 0) {
-    return renderStatic(commandHelpView({ help, errorMessage: usageError }))
-  }
-  if (usageError) return renderStatic(usageErrorView(usageError))
-  // Every command, as `@sixb/cli` lists them.
-  const { renderHelp: renderRootHelp } = await import("@sixb/cli")
-  await renderStatic(`${renderRootHelp()}\n`)
+  await renderStatic(commandHelpView({ help, errorMessage: usageError }))
 }
 
 // ─── Tasks ───────────────────────────────────────────────────────────────────

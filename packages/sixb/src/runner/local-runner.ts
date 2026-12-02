@@ -6,7 +6,6 @@ import { resolveConfigPath } from "@sixb/cli"
 import {
   type GetAgentThreadResponses,
   getAgentRun,
-  getAgentThread,
   holdAgentComputerSession,
   isSixbApiError,
   releaseAgentComputerSession,
@@ -26,7 +25,7 @@ const SESSION_RENEW_MS = 20_000
  * What the agent's commands never read on this computer, whatever the folder: the CLI's own
  * sign-in, and the credentials SSH and AWS keep.
  */
-export function deniedPaths(): readonly string[] {
+function deniedPaths(): readonly string[] {
   return [dirname(resolveConfigPath()), join(homedir(), ".ssh"), join(homedir(), ".aws")]
 }
 
@@ -64,14 +63,14 @@ export class LocalRunner {
   } | null = null
   /** Why the session last failed, null while it renews. A change in why is news: see noteSession. */
   private sessionFailure: string | null = null
-  /** Whether a running turn keeps the computer awake: the person's setting. */
+  /** Whether a running turn keeps the computer awake: `--no-keep-awake` turns it off. */
   keepsAwake = true
   /** The session's last call: its release follows a renewal, which would open it again. */
   private lastCall: Promise<void> = Promise.resolve()
 
   constructor(
     private readonly connection: Connection,
-    /** The folder `sixb` was opened in: its real path, as the project keeps it. */
+    /** The allowed folder it runs turns in: its real path, as the project keeps it. */
     readonly folder: string,
     private readonly onFailure: (error: unknown) => void,
     private readonly options: LocalRunnerOptions = {}
@@ -105,11 +104,6 @@ export class LocalRunner {
   ): () => void {
     this.elsewhereListeners.add(listener)
     return () => this.elsewhereListeners.delete(listener)
-  }
-
-  /** Whether this computer runs `runId` now. */
-  runs(runId: string): boolean {
-    return this.running.has(runId)
   }
 
   /**
@@ -191,14 +185,6 @@ export class LocalRunner {
   }
 
   /**
-   * Renew the session now rather than at its next renewal, when the project says something
-   * changed for this folder: a stop asked for from the web is in the answer.
-   */
-  renewSession(): void {
-    this.session?.renew()
-  }
-
-  /**
    * Stop a background command, and everything it started, as the agent's `stop` does. False
    * when it ended already, or is not this `sixb`'s.
    */
@@ -218,7 +204,7 @@ export class LocalRunner {
       this.session = null
       this.sessionFailure = null
       clearInterval(session.timer)
-      // Whoever closes it next waits for this one, as quitting does after the screen let go.
+      // Whoever closes it next waits for this one.
       this.lastCall = this.lastCall
         .then(() =>
           releaseAgentComputerSession({
@@ -240,14 +226,6 @@ export class LocalRunner {
    * another sixb's, or one whose sixb closed, which the API ends interrupted: claiming it again
    * would run its commands twice.
    */
-  async claimIfHere(threadId: string, runId?: string): Promise<void> {
-    if (!this.session || (runId && this.running.has(runId))) return
-    const { client } = this.connection
-    const { data: thread } = await getAgentThread({ client, path: { threadId } })
-    if (thread) await this.offer(thread, runId)
-  }
-
-  /** As `claimIfHere`, for a caller that has read the thread already. */
   async offer(thread: GetAgentThreadResponses[200], runId?: string): Promise<void> {
     if (!this.session || !this.runsHere(thread, await thisComputerId())) return
 
@@ -299,7 +277,7 @@ export class LocalRunner {
 
   /**
    * The first that can be claimed, so one that keeps failing can't hold up those behind it. Until
-   * `sessionId` closes, with the setting or by quitting: what waits keeps waiting. Trying one can
+   * `sessionId` closes: what waits keeps waiting. Trying one can
    * take as long as a turn, so that's asked before each.
    */
   private async claimFirst(sessionId: string, runIds: readonly string[]): Promise<void> {
@@ -329,7 +307,7 @@ function failureReason(failure: unknown): string {
 }
 
 /** Whether the person signed in owns `thread`: with sign-in off, the system owns what it starts. */
-export function owns(
+function owns(
   connection: Pick<Connection, "user">,
   thread: Pick<GetAgentThreadResponses[200], "ownerPrincipal">
 ): boolean {

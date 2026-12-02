@@ -25,8 +25,16 @@ export async function runDevSupervisor(options: DevOptions): Promise<void> {
   const finished = new Promise<void>((resolve) => {
     complete = resolve
   })
-  // Its own `[SixbDev]` lines; the dev process prints its screens itself, on the same terminal.
-  const report = (text: string) => console.error(`[SixbDev] ${text}`)
+  // Its own `[SixbDev]` lines. The dev process prints its screens itself, on the same terminal, and
+  // a spinner until it starts: cleared first, so a line doesn't end up on it.
+  let spinning = false
+  const clearSpinner = () => {
+    if (spinning && process.stdout.isTTY) process.stdout.write("\r\x1b[2K")
+  }
+  const report = (text: string) => {
+    clearSpinner()
+    console.error(`[SixbDev] ${text}`)
+  }
   function terminate(current: NonNullable<typeof child>, signal: NodeJS.Signals) {
     try {
       if (process.platform !== "win32" && current.process.pid) {
@@ -95,6 +103,7 @@ export async function runDevSupervisor(options: DevOptions): Promise<void> {
         proc.on("message", (message: unknown) => {
           if (child !== current || !message || typeof message !== "object") return
           if (!("type" in message)) return
+          if (message.type === "ready" || message.type === "startup-error") spinning = false
           if (message.type === "ready") {
             console.log(`[SixbDev] Ready (pid ${proc.pid}). Watching ${root}`)
             clearTimeout(startupTimer)
@@ -120,6 +129,7 @@ export async function runDevSupervisor(options: DevOptions): Promise<void> {
           }
         })
         child = current
+        spinning = true
         startupTimer = setTimeout(() => {
           if (child === current) {
             report("Startup timed out. Edit a source file to retry.")
@@ -129,6 +139,12 @@ export async function runDevSupervisor(options: DevOptions): Promise<void> {
         void current.exited
           .then((code) => {
             terminate(current, "SIGKILL")
+            if (spinning && process.stdout.isTTY) {
+              // Killed, it never put back the cursor its spinner hid.
+              clearSpinner()
+              process.stdout.write("\x1b[?25h")
+            }
+            spinning = false
             if (child !== current) return
             clearTimeout(startupTimer)
             child = null
@@ -152,6 +168,7 @@ export async function runDevSupervisor(options: DevOptions): Promise<void> {
       pending = true
       clearTimeout(timer)
       timer = setTimeout(() => {
+        clearSpinner()
         console.log(`[SixbDev] Source changed${filename ? `: ${filename}` : ""}. Restarting…`)
         void restart().catch(fail)
       }, 150)

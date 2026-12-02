@@ -206,7 +206,8 @@ export async function startRoleUntilReadyThenStop(options: {
     await options.whileReady?.()
   } finally {
     proc.kill("SIGTERM")
-    await proc.exited
+    const killTimer = setTimeout(() => proc.kill("SIGKILL"), timeoutMs)
+    await proc.exited.finally(() => clearTimeout(killTimer))
   }
 
   return { ready, logEntries: await readLogEntries(options.logPath) }

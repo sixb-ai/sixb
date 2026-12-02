@@ -459,23 +459,15 @@ export type ParsedCli =
     }
 
 export class CliUsageError extends Error {
-  readonly help: CliHelp
+  /** The command's help; null when no command was recognized. */
+  readonly help: CliHelp | null
   readonly exitCode = 2
 
-  constructor(message: string, help: CliHelp) {
+  constructor(message: string, help: CliHelp | null) {
     super(message)
     this.name = "CliUsageError"
     this.help = help
   }
-}
-
-/** The root help is `@sixb/cli`'s, which lists the project commands too. */
-export const ROOT_HELP: CliHelp = {
-  path: [],
-  usage: "sixb [command] [options]",
-  summary: "Real-time digital twin framework",
-  commands: [],
-  options: [],
 }
 
 /** This package's own commands, as `@sixb/cli`'s help lists them. */
@@ -487,19 +479,16 @@ export function isProjectCommand(name: string): boolean {
 }
 
 export function parseCliArgs(args: readonly string[]): ParsedCli {
-  const first = args[0]
-  if (!first) return { kind: "help", help: ROOT_HELP }
-  // `sixb --help dev` reads as `sixb help dev`.
-  if (first === "--help" || first === "-h") return parseHelpArgs(args.slice(1))
+  const [first, ...rest] = args
   if (first === "--version" || first === "-v" || first === "version") {
-    if (args.length !== 1) throw new CliUsageError(`${first} accepts no arguments.`, ROOT_HELP)
+    if (rest.length > 0) throw new CliUsageError(`${first} accepts no arguments.`, null)
     return { kind: "version" }
   }
-  if (first === "help") return parseHelpArgs(args.slice(1))
-  if (first.startsWith("-")) throw new CliUsageError(`Unknown option '${first}'.`, ROOT_HELP)
+  // `sixb --help dev` reads as `sixb help dev`.
+  if (first === "help" || first === "--help" || first === "-h") return parseHelpArgs(rest)
 
   const root = commandTree.find((node) => node.name === first)
-  if (!root) throw new CliUsageError(`Unknown command '${first}'.`, ROOT_HELP)
+  if (!root) throw unknownCommand(first)
   return parseLocalCommand(root, args)
 }
 
@@ -551,10 +540,15 @@ function command(
   }
 }
 
+/** The root help and every API command are `@sixb/cli`'s, so what reaches here is neither. */
+function unknownCommand(name = ""): CliUsageError {
+  const kind = name.startsWith("-") ? "option" : "command"
+  return new CliUsageError(`Unknown ${kind} '${name}'. Run 'sixb --help'.`, null)
+}
+
 function parseHelpArgs(path: readonly string[]): ParsedCli {
-  if (path.length === 0) return { kind: "help", help: ROOT_HELP }
   const root = commandTree.find((node) => node.name === path[0])
-  if (!root) throw new CliUsageError(`Unknown command '${path[0]}'.`, ROOT_HELP)
+  if (!root) throw unknownCommand(path[0])
 
   let node = root
   for (const name of path.slice(1)) {

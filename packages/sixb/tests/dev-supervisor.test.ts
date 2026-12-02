@@ -53,3 +53,55 @@ if (process.env.SIXB_DEV_CHILD === "1") {
     await rm(root, { recursive: true, force: true })
   }
 }, 10_000)
+
+// Guard check: drop the cursor's return from the child's exit in dev-supervisor.ts; the output never
+// shows it again, and the kill timer ends the test.
+test.skipIf(process.platform === "win32")(
+  "shows the cursor again when the dev process is killed behind its spinner",
+  async () => {
+    const root = await mkdtemp(join(tmpdir(), "sixb-dev-supervisor-"))
+    let output = ""
+    let shown = () => {}
+    const cursorShown = new Promise<void>((resolve) => {
+      shown = resolve
+    })
+    try {
+      await writeFile(join(root, "sixb.config.ts"), "export default null\n")
+      await writeFile(
+        join(root, "entry.ts"),
+        `
+import { runDevSupervisor } from ${JSON.stringify(supervisor)}
+if (process.env.SIXB_DEV_CHILD === "1") {
+  process.stdout.write("\\x1b[?25l")
+  process.kill(process.pid, "SIGKILL")
+} else {
+  await runDevSupervisor({ entry: "./sixb.config.ts" })
+}
+`
+      )
+      const proc = Bun.spawn([process.execPath, join(root, "entry.ts"), "dev"], {
+        cwd: root,
+        env: { ...process.env, SIXB_DEV_CHILD: "" },
+        terminal: {
+          data(_terminal, data) {
+            output += new TextDecoder().decode(data)
+            if (output.includes("\x1b[?25h")) shown()
+          },
+        },
+      })
+      const killTimer = setTimeout(() => proc.kill("SIGKILL"), 5000)
+      try {
+        await Promise.race([cursorShown, proc.exited])
+        expect(output).toContain("\x1b[?25h")
+        proc.kill("SIGTERM")
+        expect(await proc.exited).toBe(0)
+      } finally {
+        clearTimeout(killTimer)
+        proc.terminal?.close()
+      }
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  10_000
+)

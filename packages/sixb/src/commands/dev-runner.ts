@@ -13,7 +13,7 @@ import {
   resolveBrowserTopology,
   servedUrl,
 } from "../lib/browser-topology"
-import type { DevChildMessage, DevReadyView } from "../lib/dev-messages"
+import type { DevChildMessage } from "../lib/dev-messages"
 import { type LoadedSixbHost, loadSixbFromEntry } from "../lib/loadSixb"
 import { stopQuietly } from "../lib/role-lifecycle"
 import { startSixbRuntime, stopSixbProviders } from "../lib/runtime"
@@ -136,7 +136,7 @@ export async function runDevRuntime(options: DevOptions = {}) {
     customAppServer = devApp.server
     abort.signal.throwIfAborted()
 
-    const view: DevReadyView = {
+    const view = {
       name: sixb.id,
       apiUrl: apiUrl(topology),
       apiDocsUrl: apiDocsUrl(topology),

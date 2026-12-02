@@ -2,12 +2,13 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
+import { runApiCommand } from "@sixb/cli"
+import { PROJECT_COMMANDS as CLI_PROJECT_COMMANDS } from "../../cli/src/project"
 import {
   type CliHelp,
   CliUsageError,
   PROJECT_COMMANDS,
   parseCliArgs,
-  ROOT_HELP,
 } from "../src/lib/command-line"
 import { builtAppOutdir, hasBuiltApp, resolveProductionPaths } from "../src/lib/production"
 import { renderHelp } from "../src/ui"
@@ -48,7 +49,7 @@ function usageError(args: readonly string[]): CliUsageError {
 describe("sixb command line", () => {
   // Reproduce: leave a project command out of PROJECT_COMMANDS_HELP in @sixb/cli's metadata.ts.
   test("lists every project and API command in root help, and leaves options to each command", async () => {
-    const help = await runInProcess(() => renderHelp(ROOT_HELP))
+    const help = await runInProcess(() => runApiCommand([]))
     // One line: the help pads each label to a column and wraps long summaries.
     const output = help.output.replace(/\s+/g, " ")
 
@@ -69,6 +70,11 @@ describe("sixb command line", () => {
     expect(workerOutput).not.toContain("--worker <type>")
   })
 
+  // `@sixb/cli` can't import this package, so it keeps its own list to word an error by.
+  test("has the project commands @sixb/cli names outside a project", () => {
+    expect([...CLI_PROJECT_COMMANDS].sort()).toEqual([...PROJECT_COMMANDS].sort())
+  })
+
   test("serves a command's own help without running it", () => {
     for (const group of ["serve", "db", "lake"]) {
       expect(parseCliArgs([group])).toMatchObject({ kind: "help", help: { path: [group] } })
@@ -84,7 +90,6 @@ describe("sixb command line", () => {
     }
   })
 
-  // Reproduce: render the root help whatever the path in `renderHelp` (src/ui/index.ts).
   test("renders a command's own help, not the root help", async () => {
     const serveHelp = parseCliArgs(["serve"])
     if (serveHelp.kind !== "help") throw new Error("Expected help.")
@@ -115,7 +120,7 @@ describe("sixb command line", () => {
   })
 
   test("shows the worker types when the type is missing", () => {
-    expect(usageError(["serve", "worker"]).help.usage).toContain(
+    expect(usageError(["serve", "worker"]).help?.usage).toContain(
       "<sync|agent|pipeline|projection|workflow>"
     )
   })
@@ -142,21 +147,22 @@ describe("sixb command line", () => {
     })
   })
 
-  // Reproduce: render the help without `error.message` in src/index.ts's catch.
-  // Reproduce: drop the unknown-command check from main in src/index.ts; the parser's usage screen
-  // prints instead, which a program reading stderr can't parse.
-  test.concurrent("reports an unknown command as @sixb/cli does, JSON where a program reads", async () => {
-    const result = await runCli(["bogus"])
+  // Reproduce: give `unknownCommand` (src/lib/command-line.ts) a help; its usage screen prints
+  // instead, which a program reading stderr can't parse.
+  test.concurrent.each([
+    [["bogus"], "Unknown command 'bogus'. Run 'sixb --help'."],
+    [["help", "bogus"], "Unknown command 'bogus'. Run 'sixb --help'."],
+    [["--bogus"], "Unknown option '--bogus'. Run 'sixb --help'."],
+    [["version", "extra"], "version accepts no arguments."],
+  ])("reports %j as @sixb/cli does, JSON where a program reads", async (args, message) => {
+    const result = await runCli(args)
 
-    expect(result.exitCode).toBe(2)
-    expect(JSON.parse(result.stderr)).toEqual({
-      error: { code: "invalid_arguments", message: "Unknown command 'bogus'. Run 'sixb --help'." },
-    })
+    expect(result).toMatchObject({ exitCode: 2, stdout: "" })
+    expect(JSON.parse(result.stderr)).toEqual({ error: { code: "invalid_arguments", message } })
   })
 
-  // Reproduce: drop the `--help` branch's parseHelpArgs in parseCliArgs, or `-` from the unknown check
-  // in src/index.ts; `--help dev` fails and `--bogus` prints a screen a program can't parse.
-  test.concurrent("reads --help dev as help dev, and reports an unknown option as JSON", async () => {
+  // Reproduce: drop `--help` from the help branch of parseCliArgs; `--help dev` fails.
+  test.concurrent("reads --help dev as help dev", async () => {
     const help = await runCli(["--help", "dev"])
     expect(help.exitCode).toBe(0)
     expect(help.stdout).toContain("sixb dev")
@@ -164,12 +170,6 @@ describe("sixb command line", () => {
     const login = await runCli(["help", "login"])
     expect(login.exitCode).toBe(0)
     expect(login.stdout).toContain("sixb login <api-url>")
-
-    const option = await runCli(["--bogus"])
-    expect(option.exitCode).toBe(2)
-    expect(JSON.parse(option.stderr).error.message).toBe(
-      "Unknown option '--bogus'. Run 'sixb --help'."
-    )
   })
 
   // Reproduce: drop `version` from parseCliArgs; `sixb version` reads as an unknown command.

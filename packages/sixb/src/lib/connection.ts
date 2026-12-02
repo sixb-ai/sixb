@@ -1,4 +1,5 @@
 import {
+  CliError,
   normalizeApiUrl,
   ProfileUnansweredError,
   profileSessionStore,
@@ -51,7 +52,9 @@ export async function connect(input: {
     if (error instanceof ProfileUnansweredError) {
       return { apiUrl: error.apiUrl, reason: "unreachable", message: error.message }
     }
-    return { apiUrl: input.apiUrl ?? "", reason: "session-ended", message: errorMessage(error) }
+    // A profile that doesn't exist, or a config nobody can read, is not a sign-in that ended.
+    if (!(error instanceof CliError) || error.body.code !== "signed_out") throw error
+    return { apiUrl: input.apiUrl ?? "", reason: "session-ended", message: error.message }
   }
   const profile = resolved.profile
   const viaSession = resolved.tokenSource === "session" && profile !== undefined
