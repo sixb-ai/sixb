@@ -9,6 +9,7 @@ import {
   isProjectCommand,
   parseCliArgs,
   repeatedOption,
+  showsUsageHelp,
   stringOption,
   wantsManagementJson,
 } from "./lib/command-line"
@@ -378,15 +379,10 @@ main().catch(async (error) => {
   const { CliError, reportError } = await import("@sixb/cli")
   const failure = toCliError(error, CliError)
   const json = wantsManagementJson(args) || args.includes("--json")
-  // Wrong input is said as `@sixb/cli` says it: JSON where a program reads. Only a person at a
-  // terminal gets the command's help with it.
-  const helpForPerson =
+  const usageForProgram =
     error instanceof CliUsageError &&
-    error.help !== null &&
-    !json &&
-    process.env.SIXB_OUTPUT !== "json" &&
-    process.stderr.isTTY === true
-  if (wantsManagementJson(args) || (error instanceof CliUsageError && !helpForPerson)) {
+    !showsUsageHelp(error, args, { isTTY: process.stderr.isTTY === true, env: process.env })
+  if (wantsManagementJson(args) || usageForProgram) {
     reportError(failure, { json })
   } else {
     // Loaded on demand: a command that succeeds never needs it.

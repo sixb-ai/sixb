@@ -9,6 +9,7 @@ import {
   CliUsageError,
   PROJECT_COMMANDS,
   parseCliArgs,
+  showsUsageHelp,
 } from "../src/lib/command-line"
 import { builtAppOutdir, hasBuiltApp, resolveProductionPaths } from "../src/lib/production"
 import { renderHelp } from "../src/ui"
@@ -163,8 +164,8 @@ describe("sixb command line", () => {
     })
   })
 
-  // Reproduce: give `unknownCommand` (src/lib/command-line.ts) a help; its usage screen prints
-  // instead, which a program reading stderr can't parse.
+  // Reproduce: give `unknownCommand` (src/lib/command-line.ts) a help; the error then carries a
+  // usage `hint`, and the JSON no longer matches.
   test.concurrent.each([
     [["bogus"], "Unknown command 'bogus'. Run 'sixb --help'."],
     [["help", "bogus"], "Unknown command 'bogus'. Run 'sixb --help'."],
@@ -211,7 +212,22 @@ describe("sixb command line", () => {
     }
   })
 
-  // What a person at a terminal sees for the same mistake.
+  // Reproduce: return true from showsUsageHelp (src/lib/command-line.ts) whenever the error has a
+  // help; a program then reads a usage screen instead of JSON.
+  test("shows wrong input as help only to a person at a terminal", () => {
+    const error = usageError(["dev", "--bogus"])
+    const terminal = { isTTY: true, env: {} }
+
+    expect(showsUsageHelp(error, ["dev", "--bogus"], terminal)).toBe(true)
+    expect(showsUsageHelp(error, ["dev", "--bogus"], { ...terminal, isTTY: false })).toBe(false)
+    expect(showsUsageHelp(error, ["dev", "--bogus", "--json"], terminal)).toBe(false)
+    expect(
+      showsUsageHelp(error, ["dev", "--bogus"], { ...terminal, env: { SIXB_OUTPUT: "json" } })
+    ).toBe(false)
+    expect(showsUsageHelp(usageError(["bogus"]), ["bogus"], terminal)).toBe(false)
+  })
+
+  // What that person sees.
   test("prints a usage error above the command's help", async () => {
     const { help, message } = usageError(["check", "--unknown-option"])
     if (!help) throw new Error("Expected the help of 'sixb check'.")

@@ -506,6 +506,24 @@ export function repeatedOption(options: ParsedCliOptions, name: CliOptionName): 
   return Array.isArray(value) ? value : typeof value === "string" ? [value] : []
 }
 
+/**
+ * Whether wrong input goes to a person at a terminal, as the command's help. Anywhere else it is
+ * JSON on stderr, as `@sixb/cli` writes it, where a program reads it.
+ */
+export function showsUsageHelp(
+  error: CliUsageError,
+  args: readonly string[],
+  output: { readonly isTTY: boolean; readonly env: Readonly<Record<string, string | undefined>> }
+): boolean {
+  return (
+    error.help !== null &&
+    output.isTTY &&
+    output.env.SIXB_OUTPUT !== "json" &&
+    !wantsManagementJson(args) &&
+    !args.includes("--json")
+  )
+}
+
 export function wantsManagementJson(args: readonly string[]): boolean {
   return (
     ["deploy", "connect"].includes(args[0] ?? "") &&

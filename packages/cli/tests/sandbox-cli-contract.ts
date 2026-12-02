@@ -1452,9 +1452,10 @@ export function runSandboxCliProcessSmoke(runtime: SandboxCliProcess): void {
         await writeFile(uploadPath, contents)
         const digest = `sha256:${new Bun.CryptoHasher("sha256").update(contents).digest("hex")}`
 
-        const result = await runCommand([...runtime.command, "files", "upload", uploadPath], {
-          ...apiEnv(api),
-        })
+        const result = await runCommand(
+          [...runtime.command, "files", "upload", uploadPath],
+          withoutLocalConnection(join(tempDir, "config"), apiEnv(api))
+        )
 
         expect(result).toMatchObject({ exitCode: 0, stderr: "" })
         expect(JSON.parse(result.stdout)).toEqual(fileRef)
