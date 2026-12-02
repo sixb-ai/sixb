@@ -6,6 +6,10 @@ Sixb packages are versioned independently. Each release entry names the packages
 
 ### Highlights
 
+- Release the desktop app to your deployment with `sixb desktop release`: a universal macOS app,
+  signed and notarized, in a disk image. Your app's user menu offers **Download for Mac**, and
+  installed apps update themselves. `sixb desktop status` shows what the deployment serves, so a
+  workflow can start a Mac only when the version goes up.
 - PostgreSQL tells idle workers of queued work, so a run starts at once instead of at the next look,
   and a run whose worker died is taken over as soon as its lease ends.
 - `sixb serve` runs several pipelines and syncs at once when the lake has a PostgreSQL catalog: 2 of
