@@ -187,7 +187,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: sixb
+          # The ruleset for `main` requires this check by its name, `E2E (cli)`.
+          - name: cli
             package: "sixb"
           - name: app
             package: "@sixb/app"
