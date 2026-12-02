@@ -4,6 +4,7 @@ import type {
   DeployCheckContext,
   DeployContext,
   DeployControlAction,
+  DeployDesktopRelease,
   DeployHttpServiceName,
   DeployListenAddress,
   DeployLogsOptions,
@@ -22,6 +23,7 @@ import {
   controlServices,
   deployRelease,
   destroyPreview,
+  publishDesktopRelease,
   readPreviews,
   readStatus,
   runDeployScript,
@@ -114,6 +116,10 @@ export class SshTarget implements DeployTarget {
 
   previews(context: Pick<DeployOperationContext, "name">): Promise<readonly DeployPreviewStatus[]> {
     return this.#connected((shell) => readPreviews(shell, context.name))
+  }
+
+  publishDesktop(release: DeployDesktopRelease, context: DeployOperationContext): Promise<void> {
+    return this.#connected((shell) => publishDesktopRelease(shell, context.name, release))
   }
 
   async check(release: DeployRelease, context: DeployCheckContext): Promise<DeployCheck[]> {

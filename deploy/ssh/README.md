@@ -34,6 +34,7 @@ the host requirements (`src/check/`) and ships releases.
 ~/<name>/env-token       the token a deploy pulls `.env` with, for a project with one
 ~/<name>/deploy/         lock, uploads and run logs, release record, live slot, slot files, ctl
 ~/<name>/run/<slot>/     each slot's supervisor state, control requests and logs
+~/<name>/desktop/        the desktop app's release for each system, which the app serves
 ~/.sixb/bun/<version>    Bun, shared by releases on the same version
 ```
 

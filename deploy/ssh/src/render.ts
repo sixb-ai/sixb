@@ -82,13 +82,22 @@ export function renderProcessManifest(
         service.command.program === "sixb"
           ? [input.projectSixb, ...service.command.args]
           : [...service.command.args],
-      env: serviceEnvWithDrain(service),
+      env: serviceEnv(service, input.layout),
       instances: service.instances,
       killTimeoutMs: service.process.killTimeoutMs,
       restartDelayMs: service.process.restartDelayMs,
       ...(service.process.maxMemory ? { maxMemory: service.process.maxMemory } : {}),
     })),
   }
+}
+
+/** What a service adds to the release's environment, with what the server sets for it. */
+function serviceEnv(
+  service: DeployReleaseService,
+  layout: DeploymentLayout
+): Record<string, string> {
+  const env = serviceEnvWithDrain(service)
+  return service.name === "web" ? { ...env, SIXB_DESKTOP_DIR: layout.desktopDir } : env
 }
 
 /**

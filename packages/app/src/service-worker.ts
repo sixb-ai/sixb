@@ -23,6 +23,9 @@ export const RESERVED_PATH_PREFIXES = [
 export const IMMUTABLE_ASSET_PATTERN =
   /^(?:(?:app|shared|chunk)-[a-z0-9]+|(?:chunk|asset)-.+-[a-z0-9]+)\.[a-z0-9]+(?:\.map)?$/
 
+/** Where the app serves its desktop app's releases: a download, or the feed installed apps read. */
+export const DESKTOP_RELEASES_PATH = "/__sixb/desktop"
+
 /** How long a page waits for the network before opening from the device instead. */
 const NAVIGATION_TIMEOUT_MS = 3000
 
@@ -46,6 +49,7 @@ export interface ServiceWorkerOptions {
  * - Other origins, such as a separately served API, and the reserved paths go to the network as
  *   the browser sends them. A page under a reserved path other than `/api` gets the response
  *   navigation preload has already asked for, so the server sees it once.
+ * - The desktop app's download stays the browser's, for the same reason as one under `/api`.
  *
  * Installing saves the shell and the files it opens with; a new version takes over at once. The last
  * version's files stay one more round, for a page still running it, and older ones go. The page's
@@ -62,6 +66,7 @@ const SHELL = "/"
 const ENTRY = ${JSON.stringify(options.entry)}
 const PRECACHE = ${JSON.stringify(options.precache)}
 const RESERVED = ${JSON.stringify(RESERVED_PATH_PREFIXES)}
+const DESKTOP_RELEASES = ${JSON.stringify(DESKTOP_RELEASES_PATH)}
 const IMMUTABLE = ${IMMUTABLE_ASSET_PATTERN.toString()}
 const NAVIGATION_TIMEOUT_MS = ${NAVIGATION_TIMEOUT_MS}
 
@@ -105,6 +110,9 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET" || request.headers.has("range")) return
   const url = new URL(request.url)
   if (url.origin !== self.location.origin) return
+  // Firefox sends a download here as a page. The worker would cut a long one, as below, and answer
+  // a slow one with the saved shell.
+  if (isUnder(url.pathname, DESKTOP_RELEASES)) return
 
   if (RESERVED.some((prefix) => isUnder(url.pathname, prefix))) {
     // Navigation preload has already asked the network for this page: a page left to the browser
