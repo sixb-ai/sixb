@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto"
 import { existsSync, watch } from "node:fs"
-import { access, cp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { access, cp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, isAbsolute, join, normalize, relative, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import {
@@ -117,6 +117,10 @@ const internalAppShellRoute = "/__sixb/generated/app-shell"
 const frameworkAssetsRoute = "/__sixb/assets"
 const frameworkAssetsDir = join(packageRoot, "assets")
 const internalSharedAppShellRoute = "/__sixb/generated/shared-app-shell"
+// The desktop app's releases, from the folder `SIXB_DESKTOP_DIR` names: what people download, and
+// what installed apps update themselves from. `sixb desktop release` publishes them there.
+const desktopReleasesRoute = "/__sixb/desktop"
+const DESKTOP_FEED_PATTERN = /^\/__sixb\/desktop\/[a-z0-9]+\/releases\.json$/
 
 export async function createCustomApp(options: CreateCustomAppOptions): Promise<CustomAppInstance> {
   const rootDir = resolve(options.rootDir)
@@ -369,6 +373,7 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
     async dev(devOptions: CustomAppDevOptions = {}) {
       const publicEnv = collectPublicEnv()
       const frameOrigins = readAppFrameOrigins(process.env)
+      const desktopDir = readDesktopDir(process.env)
       const withRuntime = (html: string) =>
         injectRuntimeConfig(html, { apiBaseUrl, authEnabled, publicEnv })
       const host = devOptions.host ?? "0.0.0.0"
@@ -402,6 +407,9 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
             "/__sixb/dev-reload.js": getHeadRoute(devReloadResponse),
             [`${frameworkAssetsRoute}/*`]: getHeadRoute((request) =>
               frameworkAssetResponse(request, new URL(request.url).pathname)
+            ),
+            [`${desktopReleasesRoute}/*`]: getHeadRoute((request) =>
+              desktopReleaseResponse(request, new URL(request.url).pathname, desktopDir)
             ),
             [customAppManifestRoute]: manifestRoute(manifestPath),
             [privateAppShellRoute]: htmlBundleRoute(bundle),
@@ -596,6 +604,7 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
     async start(startOptions: CustomAppStartOptions = {}) {
       const publicEnv = collectPublicEnv()
       const frameOrigins = readAppFrameOrigins(process.env)
+      const desktopDir = readDesktopDir(process.env)
       const host = startOptions.host ?? "0.0.0.0"
       const port = startOptions.port ?? 3000
       const outdir = resolve(rootDir, startOptions.outdir ?? join(".sixb", "dist", "app"))
@@ -642,6 +651,10 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
 
           if (url.pathname.startsWith(`${frameworkAssetsRoute}/`)) {
             return frameworkAssetResponse(req, url.pathname)
+          }
+
+          if (url.pathname.startsWith(`${desktopReleasesRoute}/`)) {
+            return desktopReleaseResponse(req, url.pathname, desktopDir)
           }
 
           if (isSharedAppRoute(url.pathname)) {
@@ -882,6 +895,41 @@ async function frameworkAssetResponse(request: Request, pathname: string): Promi
   if (!resolvedPath || !(await Bun.file(resolvedPath).exists())) return notFoundResponse()
   // A release replaces the package, and with it every asset, so a day of caching is safe.
   return staticFileResponse(request, resolvedPath, { "cache-control": "public, max-age=86400" })
+}
+
+/** The folder of desktop releases this app serves, if it serves any. */
+function readDesktopDir(env: NodeJS.ProcessEnv): string | undefined {
+  const dir = env.SIXB_DESKTOP_DIR?.trim()
+  return dir ? resolve(dir) : undefined
+}
+
+async function desktopReleaseResponse(
+  request: Request,
+  pathname: string,
+  desktopDir: string | undefined
+): Promise<Response> {
+  if (!desktopDir) return notFoundResponse()
+  const resolvedPath = resolveStaticPath(desktopDir, pathname.slice(desktopReleasesRoute.length))
+  const file = resolvedPath ? await stat(resolvedPath).catch(() => null) : null
+  if (!resolvedPath || !file?.isFile()) {
+    // Not a 404, which an app that serves no releases at all answers: this one has none yet.
+    return DESKTOP_FEED_PATTERN.test(pathname)
+      ? new Response(null, { status: 204, headers: { "cache-control": "no-cache" } })
+      : notFoundResponse()
+  }
+
+  // Each release reuses the names of the last, so this tells them apart: a cached copy is checked
+  // again before use, and a download cut off before a new release starts over instead of joining
+  // the two.
+  const etag = `"${file.size.toString(16)}-${Math.trunc(file.mtimeMs).toString(16)}"`
+  const known = request.headers.get("if-none-match")?.split(",") ?? []
+  if (known.some((tag) => tag.trim().replace(/^W\//, "") === etag)) {
+    return new Response(null, { status: 304, headers: { "cache-control": "no-cache", etag } })
+  }
+  return staticFileResponse(request, resolvedPath, {
+    "cache-control": "no-cache",
+    etag,
+  })
 }
 
 async function createPublicRoutes(publicDir: string): Promise<BunServeRoutes> {

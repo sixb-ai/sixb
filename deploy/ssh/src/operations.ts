@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto"
 import type {
   DeployContext,
   DeployControlAction,
+  DeployDesktopRelease,
   DeployLogsOptions,
   DeployRelease,
   DeployScript,
@@ -55,10 +56,7 @@ export async function deployRelease(
   context.report({ type: "step", index: 0, status: "running" })
   for (const archive of source.archives) {
     const directory = archive.path === "." ? incoming : `${incoming}/${archive.path}`
-    await shell.run(
-      `mkdir -p ${shellQuote(directory)} && tar -x -f - -C ${shellQuote(directory)}`,
-      { stdin: archive.open() }
-    )
+    await unpack(shell, directory, archive.open())
   }
   const runs = `${home}/${release.name}/deploy/runs`
   const plan: ReleasePlan = {
@@ -132,6 +130,86 @@ async function follow(
   if (exit === 0) return
   // The step's output already reached `report`; the error repeats only its conclusion.
   throw new Error(failure ?? `[SshTarget] The deploy ended with code ${exit ?? "unknown"}.`)
+}
+
+/**
+ * Uploads one system's desktop release beside the one served, then serves it instead. It holds no
+ * deploy lock: a deploy leaves `desktop/` alone, and the app reads it on every request.
+ */
+export async function publishDesktopRelease(
+  shell: RemoteShell,
+  name: string,
+  release: DeployDesktopRelease
+): Promise<void> {
+  const { platform } = release
+  const desktop = `desktop="$HOME"/${shellQuote(`${name}/desktop`)}`
+  const [incoming] = await capture(
+    shell,
+    [
+      desktop,
+      'mkdir -p "$desktop"',
+      `incoming="$(mktemp -d "$desktop/.${platform}.XXXXXX")"`,
+      "printf '%s\\n' \"$incoming\"",
+    ].join("\n")
+  )
+  if (!incoming) throw new Error("[SshTarget] The server did not report where to upload to.")
+
+  // macOS's tar otherwise adds a `._` file of metadata beside each file it archives.
+  const tar = Bun.spawn(["tar", "--no-xattrs", "-c", "-f", "-", "-C", release.dir, "."], {
+    stdout: "pipe",
+    stderr: "pipe",
+    env: { ...process.env, COPYFILE_DISABLE: "1" },
+  })
+  const [, exitCode, errors] = await Promise.all([
+    unpack(shell, incoming, tar.stdout).catch((error) => {
+      // Nothing reads what it writes any more.
+      tar.kill()
+      throw error
+    }),
+    tar.exited,
+    new Response(tar.stderr).text(),
+  ])
+  if (exitCode !== 0) {
+    throw new Error(`[SshTarget] Could not archive ${release.dir}: ${errors.trim()}`)
+  }
+
+  // Between the two renames nothing is served for that system, for an instant; a download already
+  // under way keeps reading the file it opened. The release served goes back if the new one can't
+  // take its place.
+  await shell.run(
+    [
+      "set -e",
+      // A dropped connection must not end it between the two renames.
+      "trap '' HUP INT TERM",
+      desktop,
+      `incoming=${shellQuote(incoming)}`,
+      `served="$desktop"/${shellQuote(platform)}`,
+      `previous="$desktop"/${shellQuote(`.${platform}.previous`)}`,
+      // Left by a publish that ended there, such as with the server's power: the last good release.
+      'if [ ! -e "$served" ] && [ -e "$previous" ]; then mv "$previous" "$served"; fi',
+      'rm -rf "$previous"',
+      'chmod 755 "$incoming"',
+      'if [ -e "$served" ]; then mv "$served" "$previous"; fi',
+      'if ! mv "$incoming" "$served"; then',
+      '  if [ -e "$previous" ]; then mv "$previous" "$served"; fi',
+      "  exit 1",
+      "fi",
+      'rm -rf "$previous"',
+      // Uploads that never finished, such as one cut off by a lost connection.
+      `find "$desktop" -mindepth 1 -maxdepth 1 -name ${shellQuote(`.${platform}.*`)} -mmin +60 -exec rm -rf {} + 2> /dev/null || true`,
+    ].join("\n")
+  )
+}
+
+/** Unpacks a tar archive into a directory on the server, made if it doesn't exist. */
+async function unpack(
+  shell: RemoteShell,
+  directory: string,
+  archive: ReadableStream<Uint8Array>
+): Promise<void> {
+  await shell.run(`mkdir -p ${shellQuote(directory)} && tar -x -f - -C ${shellQuote(directory)}`, {
+    stdin: archive,
+  })
 }
 
 async function upload(shell: RemoteShell, path: string, content: string): Promise<void> {
