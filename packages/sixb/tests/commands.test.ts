@@ -47,15 +47,31 @@ function usageError(args: readonly string[]): CliUsageError {
 }
 
 describe("sixb command line", () => {
-  // Reproduce: leave a project command out of PROJECT_COMMANDS_HELP in @sixb/cli's metadata.ts.
+  // Reproduce: leave a project command, or `rejected` from `sixb lake`, out of
+  // PROJECT_COMMANDS_HELP in @sixb/cli's metadata.ts.
   test("lists every project and API command in root help, and leaves options to each command", async () => {
     const help = await runInProcess(() => runApiCommand([]))
     // One line: the help pads each label to a column and wraps long summaries.
     const output = help.output.replace(/\s+/g, " ")
 
-    // The root help is @sixb/cli's, so it must name every command this package adds.
+    // The root help is @sixb/cli's, so it must name every command this package adds, and each of
+    // their subcommands: a production role by name, any other as `sixb <command> <subcommand>`.
+    const listed = new Set(
+      help.output.split("\n").flatMap((line) => {
+        const [, command, subcommands] =
+          /^\s*sixb ([a-z][\w-]*)(?: ([a-z][\w|-]*))?/.exec(line) ?? []
+        if (!command) return []
+        return [command, ...(subcommands?.split("|") ?? []).map((sub) => `${command} ${sub}`)]
+      })
+    )
     for (const command of PROJECT_COMMANDS) {
-      expect(output).toContain(`sixb ${command}`)
+      expect(listed).toContain(command)
+      const subcommands = helpFor([command]).commands.map(({ label }) => label.split(" ")[0])
+      if (command === "serve") {
+        expect(output).toContain(`Run a production role: ${subcommands.join(", ")}`)
+        continue
+      }
+      for (const subcommand of subcommands) expect(listed).toContain(`${command} ${subcommand}`)
     }
     for (const command of ["sixb login", "sixb objects", "sixb threads"]) {
       expect(output).toContain(command)

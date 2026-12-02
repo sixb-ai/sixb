@@ -237,13 +237,13 @@ Actions and workflows:
   sixb actions list|get|request ...
   sixb action-runs list|get ...
   sixb workflows list|get|start ...
-  sixb workflow-runs list|get ...
+  sixb workflow-runs list|get|cancel ...
 
 Data:
   sixb datasets list|get|versions|rows ...
-  sixb syncs list|get ...             Syncs you may run, each with its latest run
+  sixb syncs list|get|run ...         Syncs you may run, each with its latest run
   sixb sync-runs list ...
-  sixb pipelines list|get ...         Pipelines you may run, each with its latest run
+  sixb pipelines list|get|run ...     Pipelines you may run, each with its latest run
   sixb pipeline-runs list|get ...
 
 Files:
@@ -257,7 +257,7 @@ Members and access:
   sixb shares list|create|revoke ...
 
 Threads and memory:
-  sixb threads list|get|messages|runs|approvals ...
+  sixb threads list|get|messages|runs|approvals|search ...
   sixb memory get|pull|save ...
 
 Artifacts:
@@ -278,6 +278,11 @@ var USER_REFERENCE_NOTE = `A user parameter or property is {"type":"user","id":"
 \`sixb users search <name>\`.`;
 var HELP_FOOTER = `Run \`sixb <group> --help\` or \`sixb <group> <command> --help\` for exact arguments.
 For query IR, run \`sixb objects query --help\` and \`sixb objects query --example list\`.`;
+var MODEL_COMMANDS = `Models:
+  sixb models list|get ...            The project's models and their prices
+  sixb models text|image|video|speech|transcribe ...
+                                      Make text, an image, a clip, speech or a transcript
+  sixb models calls files <call-id>   Download what an earlier call made`;
 var ACCOUNT_COMMANDS = `Account:
   sixb login <api-url>                Sign in to a Sixb instance and save it as a profile
   sixb logout                         Sign out of a saved profile
@@ -289,11 +294,13 @@ var PROJECT_COMMANDS_HELP = `Project commands, in a Sixb project:
   sixb build                          Build the runtime and the app for production
   sixb run <script>                   Run a script against the project, here or in production
   sixb env init|pull|set|status       Keep the project's environment variables in one place
-  sixb deploy ...                     Deploy the project described in sixb.deploy.ts
+  sixb deploy                         Deploy the project described in sixb.deploy.ts
+  sixb deploy check|status|logs ...   Check, inspect and follow a deployment
+  sixb deploy restart|start|stop ...  Control its services
   sixb serve <role>                   Run a production role: api, app, orchestrator, rules,
                                       worker, worker-group
   sixb db migrate|prepare             Manage runtime storage
-  sixb lake check|cleanup             Inspect and maintain lake storage
+  sixb lake check|cleanup|rejected    Inspect and maintain lake storage
   sixb desktop build                  Ship the app as a desktop app
 
 Agent on this computer:
@@ -304,6 +311,7 @@ function renderHelp() {
     ACCOUNT_COMMANDS,
     DISCOVERY_COMMANDS,
     API_COMMANDS,
+    MODEL_COMMANDS,
     USER_REFERENCE_NOTE,
     PROJECT_COMMANDS_HELP,
     HELP_FOOTER

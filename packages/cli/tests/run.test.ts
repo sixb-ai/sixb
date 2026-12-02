@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import { renderInstanceHelp, runApiCommand } from "../src"
-import { renderHelp } from "../src/commands/metadata"
+import { GROUP_HELP, renderHelp } from "../src/commands/metadata"
 import { createInstanceApiClient } from "../src/run"
 
 let server: ReturnType<typeof Bun.serve> | undefined
@@ -15,6 +15,17 @@ describe("instance CLI connections", () => {
     expect(renderInstanceHelp()).toContain("sixb status")
     expect(renderInstanceHelp()).toContain("sixb threads")
     expect(renderInstanceHelp()).toContain("sixb memory")
+  })
+
+  // Reproduce: drop `|search` from the threads line in API_COMMANDS (src/commands/metadata.ts);
+  // `sixb --help` then hides the command that replaced `sixb history search`.
+  test("people's help lists every command each group's help describes", () => {
+    const listed = listedCommands(renderHelp())
+    const described = Object.entries(GROUP_HELP).flatMap(([group, help]) =>
+      [...listedCommands(help)].filter((command) => command.split(" ")[0] === group)
+    )
+
+    expect(described.filter((command) => !listed.has(command))).toEqual([])
   })
 
   // Guard proof: drop ACCOUNT_COMMANDS or PROJECT_COMMANDS_HELP from renderHelp in
@@ -112,3 +123,15 @@ describe("instance CLI connections", () => {
     expect(authorizations).toEqual([null])
   })
 })
+
+/** `sixb threads list|get ...` lists `threads`, `threads list` and `threads get`. */
+function listedCommands(help: string): Set<string> {
+  const listed = new Set<string>()
+  for (const line of help.split("\n")) {
+    const [, group, subcommands] = /^\s*sixb ([a-z][\w-]*)(?: ([a-z][\w|-]*))?/.exec(line) ?? []
+    if (!group) continue
+    listed.add(group)
+    for (const subcommand of subcommands?.split("|") ?? []) listed.add(`${group} ${subcommand}`)
+  }
+  return listed
+}
