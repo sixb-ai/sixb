@@ -227,6 +227,29 @@ describe("sixb profile commands", () => {
     })
   }, 20_000)
 
+  // Reproduce: in `logout` (src/commands/auth.ts), make the first remaining profile current when
+  // the current one is removed; the next command then reaches production, which nobody chose.
+  test.concurrent("logging out of the current profile leaves none current", async () => {
+    const env = await tempConfigEnvironment()
+    const { server } = startProjectServer()
+    const apiUrl = `http://127.0.0.1:${server.port}`
+    const configPath = join(env.XDG_CONFIG_HOME!, "sixb", "config.json")
+
+    for (const profile of ["production", "staging"]) {
+      const login = await runCli(["login", apiUrl, "--profile", profile, "--json"], env)
+      expect(login.exitCode, login.stderr).toBe(0)
+    }
+    expect(JSON.parse(await readFile(configPath, "utf8")).currentProfile).toBe("staging")
+
+    const logout = await runCli(["logout", "--json"], env)
+    expect(logout.exitCode, logout.stderr).toBe(0)
+    expect(JSON.parse(logout.stdout)).toEqual({ removed: "staging" })
+
+    const config = JSON.parse(await readFile(configPath, "utf8"))
+    expect(config.currentProfile).toBeUndefined()
+    expect(Object.keys(config.profiles)).toEqual(["production"])
+  }, 20_000)
+
   test.concurrent("reports an API auth error cleanly when a saved token is rejected", async () => {
     const env = await tempConfigEnvironment()
     let requiredToken = "initial-token"

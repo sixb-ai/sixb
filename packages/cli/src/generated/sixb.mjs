@@ -4401,8 +4401,7 @@ async function logout(args) {
   }
   const next = await updateConfig((current) => {
     const remaining = Object.fromEntries(Object.entries(current.profiles).filter(([entry]) => entry !== name));
-    const remainingNames = Object.keys(remaining).sort();
-    const currentProfile = current.currentProfile === name ? remainingNames[0] : current.currentProfile;
+    const currentProfile = current.currentProfile === name ? undefined : current.currentProfile;
     return {
       version: 1,
       ...currentProfile ? { currentProfile } : {},
