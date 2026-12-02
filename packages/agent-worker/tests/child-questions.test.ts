@@ -31,6 +31,7 @@ import { SubagentInbox } from "../../agent/src/subagent-inbox"
 import { commandScript } from "../../agent/tests/command-script"
 import { testStream, WorkerTestModel } from "../../agent/tests/worker-model-fixture"
 import { AgentWorker } from "../src"
+import { settleUnderFakeTime, underFakeTime } from "./fake-time"
 import { STATUS_SCRIPT, sandboxStatus } from "./sandbox-status"
 
 // A child asks its parent with ask: the parent's wait returns the question at once,
@@ -298,48 +299,6 @@ async function signedIn(host: SixbHost) {
   })
 }
 
-/** One turn of the event loop that fake timers do not hold. */
-function realLoopTurn(): Promise<void> {
-  const { port1, port2 } = new MessageChannel()
-  return new Promise((resolve) => {
-    port1.onmessage = () => {
-      port1.close()
-      port2.close()
-      resolve()
-    }
-    port2.postMessage(null)
-  })
-}
-
-/** Drive fake time, `wait`'s polling included, until `check` holds. */
-async function underFakeTime<T>(
-  check: () => T | null | undefined | false | Promise<T | null | undefined | false>,
-  label: string
-): Promise<T> {
-  for (let step = 0; step < 2_000; step += 1) {
-    await realLoopTurn()
-    const value = await check()
-    if (value !== null && value !== undefined && value !== false) return value
-    jest.advanceTimersByTime(50)
-  }
-  throw new Error(`[test] ${label} did not settle under fake time.`)
-}
-
-async function settle<T>(promise: Promise<T>, label: string): Promise<T> {
-  let outcome: { readonly value: T } | { readonly error: unknown } | undefined
-  promise.then(
-    (value) => {
-      outcome = { value }
-    },
-    (error: unknown) => {
-      outcome = { error }
-    }
-  )
-  const settled = await underFakeTime(() => outcome, label)
-  if ("error" in settled) throw settled.error
-  return settled.value
-}
-
 async function terminal(agents: AgentStorage, runId: string): Promise<AgentRunRecord> {
   return underFakeTime(async () => {
     const run = await agents.runs.getById({ projectId, id: runId })
@@ -407,7 +366,7 @@ async function requestTurn(
   approvalMode?: "manual"
 ) {
   const alicesSixb = await signedIn(harness.host)
-  const { run } = await settle(
+  const { run } = await settleUnderFakeTime(
     alicesSixb.agent.runs.request({
       text,
       ...(threadId === undefined ? {} : { threadId }),
@@ -479,7 +438,7 @@ describe("a child's question", () => {
       // Answered in its turn: its thread has one run, never a continuation.
       expect((await harness.agents.runs.list({ projectId, threadId: west.threadId })).total).toBe(1)
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -524,7 +483,7 @@ describe("a child's question", () => {
       expect(toolOutput(harness.westRequests[1], "ask")).toEqual({ answer: "2026, west only" })
       expect(west).toMatchObject({ status: "succeeded" })
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -570,7 +529,7 @@ describe("a child's question", () => {
       expect(toolOutput(harness.westRequests[1], "ask")).toEqual({ answer: ANSWER })
       expect(toolOutput(harness.westRequests[1], "ask-too")).toEqual({ answer: "Euros." })
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 })
@@ -688,7 +647,7 @@ describe("a question its parent's turn ends on", () => {
       expect(modelText(resumed)).not.toContain("<sixb_parent_message id=")
       expect(harness.westRequests).toHaveLength(3)
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -725,7 +684,7 @@ describe("a question its parent's turn ends on", () => {
         },
       ])
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -758,7 +717,7 @@ describe("a question its parent's turn ends on", () => {
       expect(west).toMatchObject({ status: "cancelled" })
       expect(JSON.stringify(await transcriptOf(harness, west.id))).toContain(QUESTION)
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 })
@@ -784,7 +743,7 @@ describe("a turn that ends while a child waits on its question", () => {
       expect(finished).toMatchObject({ status: "succeeded", finishReason: "awaiting_approval" })
       expect(west).toMatchObject({ status: "succeeded", finishReason: "awaiting_answer" })
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -811,7 +770,7 @@ describe("a turn that ends while a child waits on its question", () => {
       const endedAfterWest = Number(finished.completedAt) - Number(west.completedAt)
       expect(endedAfterWest).toBeLessThan(1_000)
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -841,7 +800,7 @@ describe("a turn that ends while a child waits on its question", () => {
       expect(modelText(harness.parentRequests[2])).toContain(`- west asks: ${QUESTION}`)
       expect(west).toMatchObject({ finishReason: "awaiting_answer" })
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -881,7 +840,7 @@ describe("a turn that ends while a child waits on its question", () => {
       expect(toolOutput(harness.westRequests[1], "ask")).toEqual({ answer: ANSWER })
       expect(modelText(harness.westRequests[1])).toContain(STEER)
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -918,7 +877,7 @@ describe("a turn that ends while a child waits on its question", () => {
 
       expect(deliveries.sort()).toEqual(["answer", "next-step"])
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -961,7 +920,7 @@ describe("a turn that ends while a child waits on its question", () => {
       const [held] = (await first.alicesSixb.agent.approvals.list({ threadId: first.run.threadId }))
         .approvals
       if (!held) throw new Error("Expected West's held call.")
-      const decided = await settle(
+      const decided = await settleUnderFakeTime(
         first.alicesSixb.agent.approvals.decide(held.id, { decision: "approve" }),
         "decide"
       )
@@ -971,7 +930,7 @@ describe("a turn that ends while a child waits on its question", () => {
       expect(modelText(harness.westRequests[1])).toContain("without an answer. Ask again")
       expect(modelText(harness.westRequests[1])).not.toContain("You continue with its answer")
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 })
@@ -1020,7 +979,7 @@ describe("a child paused on its question, in a later turn", () => {
         await child(harness.agents, createSubagentRunId(third.run.id, WEST.key))
       ).toMatchObject({ status: "succeeded", result: { text: RESULT } })
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -1063,7 +1022,7 @@ describe("a child paused on its question, in a later turn", () => {
         continues: createSubagentRunId(first.run.id, WEST.key),
       })
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -1103,7 +1062,7 @@ describe("a child paused on its question, in a later turn", () => {
         expect.objectContaining({ delivery: expect.stringMatching(/^(first|next)-step$/) }),
       ])
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 })
@@ -1132,7 +1091,7 @@ describe("the Agent's question to the user", () => {
       expect(last?.role).toBe("user")
       expect(JSON.stringify(last?.content)).toContain("2026")
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 })

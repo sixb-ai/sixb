@@ -318,11 +318,12 @@ describe("background commands", () => {
         command: `sh -c 'trap "" TERM; echo $$ > child.pid; while true; do sleep 0.05; done' & wait`,
       })
       await waitFor(() => existsSync(join(root, "child.pid")))
-      const child = Number(readFileSync(join(root, "child.pid"), "utf8"))
+      const group = groupOf(started)
 
       try {
         expect(await graced.stop(started.id)).toMatchObject({ status: "stopped" })
-        await waitFor(() => gone(child), { label: "the process that ignores SIGTERM exits" })
+        // The whole group, as above.
+        await waitFor(() => !groupRunning(group), { label: "every process of its group exits" })
       } finally {
         await graced.stopAll()
         await bare.destroy()

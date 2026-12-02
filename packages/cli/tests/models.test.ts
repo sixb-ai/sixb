@@ -377,11 +377,10 @@ describe("models generation", () => {
       "--first-frame",
       frame,
     ])
-    // Each check waits on a timer; the API answers through real sockets in between.
+    // Each check waits on a timer; the API answers through real sockets in between, however many
+    // turns that takes on a busy machine. The test's own timeout bounds it.
     for (const _ of [1, 2]) {
-      for (let turn = 0; turn < 1_000 && jest.getTimerCount() === 0; turn++) {
-        await new Promise((resolve) => setImmediate(resolve))
-      }
+      while (jest.getTimerCount() === 0) await new Promise((resolve) => setImmediate(resolve))
       jest.advanceTimersByTime(5_000)
     }
     const result = await running

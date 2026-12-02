@@ -39,6 +39,7 @@ import { CHILD_WAIT_RECHECK_MS, OTHER_TURN_RECHECK_MS } from "../../agent/src/su
 import { commandScript } from "../../agent/tests/command-script"
 import { testStream, WorkerTestModel } from "../../agent/tests/worker-model-fixture"
 import { AgentWorker } from "../src"
+import { settleUnderFakeTime, underFakeTime } from "./fake-time"
 import { STATUS_SCRIPT, sandboxStatus } from "./sandbox-status"
 
 // A child's held call pauses the child durably; once its requester decides, the turn that resumes
@@ -493,48 +494,6 @@ async function seedInvoice(host: SixbHost) {
   await createTestSixb(host).objects.upsert("invoice", { id: "INV-2041", status: "open" })
 }
 
-/** One turn of the event loop that fake timers do not hold. */
-function realLoopTurn(): Promise<void> {
-  const { port1, port2 } = new MessageChannel()
-  return new Promise((resolve) => {
-    port1.onmessage = () => {
-      port1.close()
-      port2.close()
-      resolve()
-    }
-    port2.postMessage(null)
-  })
-}
-
-/** Drive fake time, `wait`'s polling included, until `check` holds. */
-async function underFakeTime<T>(
-  check: () => T | null | undefined | false | Promise<T | null | undefined | false>,
-  label: string
-): Promise<T> {
-  for (let step = 0; step < 2_000; step += 1) {
-    await realLoopTurn()
-    const value = await check()
-    if (value !== null && value !== undefined && value !== false) return value
-    jest.advanceTimersByTime(50)
-  }
-  throw new Error(`[test] ${label} did not settle under fake time.`)
-}
-
-async function settle<T>(promise: Promise<T>, label: string): Promise<T> {
-  let outcome: { readonly value: T } | { readonly error: unknown } | undefined
-  promise.then(
-    (value) => {
-      outcome = { value }
-    },
-    (error: unknown) => {
-      outcome = { error }
-    }
-  )
-  const settled = await underFakeTime(() => outcome, label)
-  if ("error" in settled) throw settled.error
-  return settled.value
-}
-
 /**
  * Where a run stands after `ms` of fake time, or once it ended if it ended first: whether a turn
  * that could end now waits instead.
@@ -633,9 +592,9 @@ async function requestTurn(
 ) {
   const alicesSixb = await signedIn(harness.host)
   const thread = options.workspace
-    ? await settle(alicesSixb.agent.threads.create({ sandbox: {} }), "thread")
+    ? await settleUnderFakeTime(alicesSixb.agent.threads.create({ sandbox: {} }), "thread")
     : undefined
-  const { run } = await settle(
+  const { run } = await settleUnderFakeTime(
     alicesSixb.agent.runs.request({
       text,
       approvalMode: "manual",
@@ -654,7 +613,10 @@ async function decide(
 ) {
   const [held] = (await alicesSixb.agent.approvals.list({ threadId })).approvals
   if (!held) throw new Error("Expected the held call.")
-  const decided = await settle(alicesSixb.agent.approvals.decide(held.id, { decision }), "decide")
+  const decided = await settleUnderFakeTime(
+    alicesSixb.agent.approvals.decide(held.id, { decision }),
+    "decide"
+  )
   if (!decided.run) throw new Error("Expected the turn to resume.")
   return { held, resumed: await terminal(harness.agents, decided.run.id) }
 }
@@ -707,7 +669,7 @@ describe("a child whose call waits for approval", () => {
         ],
       })
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -765,7 +727,7 @@ describe("a child whose call waits for approval", () => {
       })
     } finally {
       releaseCollect()
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 })
@@ -799,7 +761,7 @@ describe("a turn that ends holding a call", () => {
     await harness.worker.start()
     try {
       const alicesSixb = await signedIn(harness.host)
-      const { run } = await settle(
+      const { run } = await settleUnderFakeTime(
         alicesSixb.agent.runs.request({ text: "Pay INV-2041.", approvalMode: "manual" }),
         "request"
       )
@@ -819,7 +781,7 @@ describe("a turn that ends holding a call", () => {
       ])
     } finally {
       releasePay()
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -847,7 +809,7 @@ describe("a turn that ends holding a call", () => {
     await harness.worker.start()
     try {
       const alicesSixb = await signedIn(harness.host)
-      const { run } = await settle(
+      const { run } = await settleUnderFakeTime(
         alicesSixb.agent.runs.request({ text: "Pay INV-2041.", approvalMode: "manual" }),
         "request"
       )
@@ -865,7 +827,7 @@ describe("a turn that ends holding a call", () => {
       expect(collect).toMatchObject({ status: "succeeded" })
     } finally {
       releaseCollect()
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 })
@@ -974,7 +936,7 @@ describe("a paused child, once its requester decides", () => {
       expect(editsRun).toBe(1)
       expect((await harness.host.storage.actionRuns?.list({ projectId }))?.total).toBe(1)
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -1009,7 +971,7 @@ describe("a paused child, once its requester decides", () => {
       })
       expect(editsRun).toBe(0)
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -1051,7 +1013,7 @@ describe("a paused child, once its requester decides", () => {
       // Only the parent keeps them.
       expect(tools(harness.parentRequests[0])).toContain("edit")
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -1085,7 +1047,10 @@ describe("a paused child, once its requester decides", () => {
       expect(failed).toBe(true)
       expect(resumed).toMatchObject({ status: "failed" })
 
-      const { run: retried } = await settle(alicesSixb.agent.runs.retry(resumed.id), "retry")
+      const { run: retried } = await settleUnderFakeTime(
+        alicesSixb.agent.runs.retry(resumed.id),
+        "retry"
+      )
       await terminal(harness.agents, retried.id)
       const pay = await child(harness.agents, createSubagentRunId(run.id, PAY.key))
       const first = await child(harness.agents, createSubagentRunId(resumed.id, PAY.key))
@@ -1111,7 +1076,7 @@ describe("a paused child, once its requester decides", () => {
         results: [{ runId: pay.id, status: "succeeded", text: "I marked INV-2041 paid." }],
       })
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -1130,7 +1095,7 @@ describe("a paused child, once its requester decides", () => {
     await harness.worker.start()
     try {
       const { run, alicesSixb } = await requestTurn(harness)
-      const { run: next } = await settle(
+      const { run: next } = await settleUnderFakeTime(
         alicesSixb.agent.runs.request({ threadId: run.threadId, text: "Never mind." }),
         "new message"
       )
@@ -1145,7 +1110,7 @@ describe("a paused child, once its requester decides", () => {
       expect(children.total).toBe(0)
       expect(modelText(harness.parentRequests[2])).toContain("It does not continue")
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -1204,7 +1169,7 @@ describe("a paused child, once its requester decides", () => {
       })
       expect(editsRun).toBe(1)
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -1247,7 +1212,7 @@ describe("a paused child, once its requester decides", () => {
       // The paused child's sandbox held it there, and the continuation's holds it there again.
       expect(harness.sandboxes.filter((sandbox) => sandbox.has(sandboxPath))).toHaveLength(2)
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -1297,7 +1262,7 @@ describe("a paused child, once its requester decides", () => {
         results: [{ status: "succeeded", files: [{ path: "summary.md" }] }],
       })
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 })
@@ -1385,7 +1350,7 @@ describe("a paused child, on a provider that keeps sandboxes", () => {
       expect(JSON.stringify(first?.messages.at(-1))).not.toContain("Your sandbox restarted")
       expect(modelText(first)).not.toContain("Your sandbox was reset")
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -1449,7 +1414,7 @@ describe("a paused child, on a provider that keeps sandboxes", () => {
         expect(JSON.stringify(toolOutput(second, "read"))).toContain(NOTES.trim())
         expect(JSON.stringify(first?.messages.at(-1))).not.toContain("no longer work")
       } finally {
-        await settle(harness.worker.stop(), "worker stop")
+        await settleUnderFakeTime(harness.worker.stop(), "worker stop")
       }
     })
 
@@ -1481,7 +1446,7 @@ describe("a paused child, on a provider that keeps sandboxes", () => {
         expect(contextDirOf(second)).toContain(`.sixb/agent/threads/${pay.threadId}`)
         expect(persisted(harness)).toHaveLength(2)
       } finally {
-        await settle(harness.worker.stop(), "worker stop")
+        await settleUnderFakeTime(harness.worker.stop(), "worker stop")
       }
     })
 
@@ -1520,7 +1485,7 @@ describe("a paused child, on a provider that keeps sandboxes", () => {
         expect(continued.spec.inParentWorkspace).toBe(true)
         expect(contextDirOf(second)).toContain(`.sixb/agent/threads/${pay.threadId}`)
       } finally {
-        await settle(harness.worker.stop(), "worker stop")
+        await settleUnderFakeTime(harness.worker.stop(), "worker stop")
       }
     })
   })
@@ -1572,7 +1537,7 @@ describe("a paused child, on a provider that keeps sandboxes", () => {
         expect(workspace?.destroyed).toBe(true)
       }
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -1613,7 +1578,10 @@ describe("a paused child, on a provider that keeps sandboxes", () => {
         expect(first.status).toBe(attempt === "answers" ? "succeeded" : "failed")
         expect(kept?.destroyed).toBe(true)
 
-        const { run: retried } = await settle(alicesSixb.agent.runs.retry(resumed.id), "retry")
+        const { run: retried } = await settleUnderFakeTime(
+          alicesSixb.agent.runs.retry(resumed.id),
+          "retry"
+        )
         await terminal(harness.agents, retried.id)
         const again = await child(harness.agents, createSubagentRunId(retried.id, PAY.key))
         const thread = await harness.agents.threads.getById({ projectId, id: pay.threadId })
@@ -1634,7 +1602,7 @@ describe("a paused child, on a provider that keeps sandboxes", () => {
           "Your sandbox was reset at"
         )
       } finally {
-        await settle(harness.worker.stop(), "worker stop")
+        await settleUnderFakeTime(harness.worker.stop(), "worker stop")
       }
     })
   }
@@ -1674,7 +1642,7 @@ describe("a paused child, on a provider that keeps sandboxes", () => {
       expect(replacement?.has("out/summary.md")).toBe(true)
       expect(modelText(harness.childRequests("pay'")[0])).toContain("Your sandbox was reset at")
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -1701,7 +1669,10 @@ describe("a paused child, on a provider that keeps sandboxes", () => {
     await harness.worker.start()
     try {
       const alicesSixb = await signedIn(harness.host)
-      const { run } = await settle(alicesSixb.agent.runs.request({ text: "List them." }), "request")
+      const { run } = await settleUnderFakeTime(
+        alicesSixb.agent.runs.request({ text: "List them." }),
+        "request"
+      )
       await underFakeTime(() => harness.childRequests("collect").length > 0, "child's first call")
       expect(persisted(harness)).toHaveLength(0)
 
@@ -1712,7 +1683,7 @@ describe("a paused child, on a provider that keeps sandboxes", () => {
       expect(persisted(harness)[0]?.destroyed).toBe(true)
     } finally {
       create()
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -1756,7 +1727,7 @@ describe("a paused child, on a provider that keeps sandboxes", () => {
       expect(JSON.stringify(first?.messages.at(-1))).not.toContain("Your sandbox restarted")
       expect(modelText(first)).toContain("Your sandbox was reset at")
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 })
@@ -1846,7 +1817,7 @@ async function waitOnCollect(wait: ChildWait, options: { readonly unheard?: bool
   await harness.worker.start()
   try {
     const alicesSixb = await signedIn(harness.host)
-    const { run } = await settle(
+    const { run } = await settleUnderFakeTime(
       alicesSixb.agent.runs.request({ text: "List the open invoices.", approvalMode: "manual" }),
       "request"
     )
@@ -1864,7 +1835,7 @@ async function waitOnCollect(wait: ChildWait, options: { readonly unheard?: bool
     return { readsInAMinute, waitedAfterFinish }
   } finally {
     releaseCollect()
-    await settle(harness.worker.stop(), "worker stop")
+    await settleUnderFakeTime(harness.worker.stop(), "worker stop")
   }
 }
 
@@ -1938,7 +1909,10 @@ describe("a retried resume whose earlier attempt's continuation is still stoppin
       expect(resumed).toMatchObject({ status: "failed" })
       expect(dead.status).toBe("running")
 
-      const { run: retried } = await settle(alicesSixb.agent.runs.retry(resumed.id), "retry")
+      const { run: retried } = await settleUnderFakeTime(
+        alicesSixb.agent.runs.retry(resumed.id),
+        "retry"
+      )
       const again = createSubagentRunId(retried.id, PAY.key)
       // The retry waits for the stopping run before it continues the child.
       await underFakeTime(() => Date.now() - dead.createdAt.getTime() > 10_000, "the retry waits")
@@ -1953,7 +1927,7 @@ describe("a retried resume whose earlier attempt's continuation is still stoppin
       expect(await terminal(harness.agents, retried.id)).toMatchObject({ status: "succeeded" })
     } finally {
       release()
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 })
@@ -2000,7 +1974,7 @@ describe("a wait for a child of an earlier turn still stopping", () => {
       const pay = await child(harness.agents, createSubagentRunId(run.id, PAY.key))
       expect(pay.status).toBe("running")
 
-      const { run: next } = await settle(
+      const { run: next } = await settleUnderFakeTime(
         alicesSixb.agent.runs.request({ text: "Is it paid?", threadId: run.threadId }),
         "next request"
       )
@@ -2018,7 +1992,7 @@ describe("a wait for a child of an earlier turn still stopping", () => {
       expect(await terminal(harness.agents, next.id)).toMatchObject({ status: "succeeded" })
     } finally {
       release()
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 })
