@@ -76,12 +76,12 @@ test("refuses already staged runtime files without removing them", async () => {
   // Regression proof: drop the reserved exit status from the tracked-file check in
   // workspaceRunFilesScript; the generic command failure replaces the actionable error.
   const sandbox = await repository()
-  await sandbox.writeFiles([{ path: ".sixb/agent/context/run.json", contents: "preserve" }])
+  await sandbox.writeFiles([{ path: ".sixb/agent/context/attachments.json", contents: "preserve" }])
   expect((await sandbox.runCommand("git", ["add", "."])).exitCode).toBe(0)
   await expect(prepareWorkspaceRunFiles(sandbox, true)).rejects.toThrow(
     new WorkspaceRunFilesConflictError()
   )
-  expect((await sandbox.runCommand("cat", [".sixb/agent/context/run.json"])).stdout).toBe(
+  expect((await sandbox.runCommand("cat", [".sixb/agent/context/attachments.json"])).stdout).toBe(
     "preserve"
   )
 })

@@ -344,7 +344,7 @@ describe("an observed conversation", () => {
     state.runs = [run({ id: "run_2", triggerMessageId: "msg_3" })]
     await pollThread(queryClient)
     expect(await view.findByText("Two more are due on Friday.")).toBeDefined()
-    await waitFor(() => expect(view.queryByText(/The agent is answering/)).toBeNull())
+    await waitFor(() => expect(view.queryByText(/The agent is answering/) === null).toBe(true))
     view.unmount()
     queryClient.clear()
   })

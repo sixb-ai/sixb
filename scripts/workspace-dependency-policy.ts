@@ -1,6 +1,6 @@
 import { join } from "node:path"
 import type { PackageJson, PublishablePackage } from "./publishable-packages"
-import { packageName } from "./publishable-packages"
+import { isSixbPackageName, packageName } from "./publishable-packages"
 
 export const exactWorkspaceProtocol = "workspace:*" as const
 export const compatibleWorkspaceProtocol = "workspace:^" as const
@@ -44,7 +44,7 @@ export const coreInternalCompanions: ReadonlySet<string> = new Set([
 
 export const coreInternalConsumers: ReadonlySet<string> = new Set([
   ...coreInternalCompanions,
-  "@sixb/cli",
+  "sixb",
 ])
 
 const extensionRoots = new Set([
@@ -59,7 +59,7 @@ const extensionRoots = new Set([
   "storage",
 ])
 
-/** The internal companions the CLI constructs around its own exact core runtime. */
+/** The internal companions the `sixb` package constructs around its own exact core runtime. */
 const cliRuntimeCompanions = new Set(
   [...coreInternalCompanions].filter((name) => name !== "@sixb/pg" && name !== "@sixb/sqlite")
 )
@@ -68,7 +68,7 @@ const cliRuntimeCompanions = new Set(
  * One policy for every shipped workspace edge.
  *
  * Public APIs use caret ranges. Extensions peer on the host core. Consumers of core internals use
- * exact peers, while the CLI owns core and pins the internal companions it constructs.
+ * exact peers, while the `sixb` package owns core and pins the internal companions it constructs.
  */
 export function expectedWorkspaceDependency(
   packageInfo: PublishablePackage,
@@ -81,7 +81,7 @@ export function expectedWorkspaceDependency(
     return { field: "dependencies", protocol: exactWorkspaceProtocol }
   }
 
-  if (name === "@sixb/cli") {
+  if (name === "sixb") {
     return {
       field: "dependencies",
       protocol:
@@ -115,7 +115,7 @@ export function workspaceDependencyEntries(packageJson: PackageJson): WorkspaceD
 
   for (const field of ["dependencies", "peerDependencies", "optionalDependencies"] as const) {
     for (const [dependency, range] of Object.entries(packageJson[field] ?? {})) {
-      if (dependency.startsWith("@sixb/") || dependency === "create-sixb") {
+      if (isSixbPackageName(dependency)) {
         entries.push({ dependency, field, range })
       }
     }

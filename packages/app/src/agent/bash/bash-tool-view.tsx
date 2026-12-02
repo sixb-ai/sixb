@@ -313,6 +313,7 @@ function BashResult({
     case "objects.facets":
       return <FacetsView parsed={parsed} />
     case "history.search":
+    case "threads.search":
       return <EarlierConversationsView parsed={parsed} />
     case "telemetry.history":
       return <TelemetryHistoryView parsed={parsed} />

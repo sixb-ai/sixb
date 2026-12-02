@@ -307,14 +307,14 @@ bun sixb dev
 bun sixb build
 
 # Start the production API
-bun sixb api`,
+bun sixb serve api`,
       },
       {
         label: "HTTP",
         path: "Read a quote",
         language: "bash",
         code: `curl "$SIXB_API_URL/api/objects/Quote/Q-1042" \\
-  -H "Authorization: Bearer $SIXB_TOKEN"`,
+  -H "Authorization: Bearer $SIXB_API_TOKEN"`,
       },
       {
         label: "WebSocket",

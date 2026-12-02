@@ -105,8 +105,8 @@ jobs:
       - name: Generate client
         run: bun run generate:client
 
-      - name: Generate sandbox CLI
-        run: bun run generate:sandbox-cli
+      - name: Generate CLI
+        run: bun run generate:cli
 
       - name: Generate search script
         run: bun run generate:search-script
@@ -187,8 +187,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The ruleset for `main` requires this check by its name, `E2E (cli)`.
           - name: cli
-            package: "@sixb/cli"
+            package: "sixb"
           - name: app
             package: "@sixb/app"
           - name: server

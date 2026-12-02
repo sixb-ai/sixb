@@ -108,12 +108,18 @@ describe("SmolvmSandbox functional (faithful guest emulation)", () => {
   test("writes relative and absolute files into workingDirectory and runs commands there", async () => {
     const sandbox = await factory().create({ workingDirectory: guest })
     try {
-      // Mirror what the agent worker's sandbox-api-context does: materialize the run context
-      // through the sandbox capability rather than writing to the host filesystem directly.
-      const runContextPath = join(sandbox.workingDirectory, ".sixb", "agent", "context", "run.json")
+      // Mirror what the agent worker does: write its context files through the sandbox
+      // capability rather than to the host filesystem directly.
+      const contextPath = join(
+        sandbox.workingDirectory,
+        ".sixb",
+        "agent",
+        "context",
+        "attachments.json"
+      )
       await sandbox.writeFiles([
         { path: "nested/relative.txt", contents: "in-workspace" },
-        { path: runContextPath, contents: '{"runId":"run-1"}' },
+        { path: contextPath, contents: '{"runId":"run-1"}' },
       ])
 
       const pwd = await sandbox.runCommand("bash", ["-lc", "pwd"])
@@ -123,7 +129,10 @@ describe("SmolvmSandbox functional (faithful guest emulation)", () => {
       expect(relative.exitCode).toBe(0)
       expect(relative.stdout).toBe("in-workspace")
 
-      const cat = await sandbox.runCommand("bash", ["-lc", "cat .sixb/agent/context/run.json"])
+      const cat = await sandbox.runCommand("bash", [
+        "-lc",
+        "cat .sixb/agent/context/attachments.json",
+      ])
       expect(cat.exitCode).toBe(0)
       expect(cat.stdout).toContain('"runId":"run-1"')
     } finally {
@@ -145,14 +154,14 @@ describe("SmolvmSandbox functional (faithful guest emulation)", () => {
 
   test("propagates factory env and the API URL, with per-call overrides", async () => {
     const sandbox = await factory({
-      SIXB_API_BASE_URL: "http://127.0.0.1:3002",
+      SIXB_API_URL: "http://127.0.0.1:3002",
       SIXB_RUN_ID: "run-1",
       TOKEN: "base",
     }).create({ workingDirectory: guest })
     try {
       const result = await sandbox.runCommand(
         "bash",
-        ["-lc", 'echo "$SIXB_RUN_ID@$SIXB_API_BASE_URL $TOKEN"'],
+        ["-lc", 'echo "$SIXB_RUN_ID@$SIXB_API_URL $TOKEN"'],
         { env: { TOKEN: "override" } }
       )
       expect(result.stdout.trim()).toBe("run-1@http://127.0.0.1:3002 override")

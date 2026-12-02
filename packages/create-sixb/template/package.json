@@ -12,7 +12,6 @@
   "dependencies": {
     "@sixb/app": "^0.2.0",
     "@sixb/blob-local": "^0.2.0",
-    "@sixb/cli": "^0.2.7",
     "@sixb/client": "^0.2.7",
     "@sixb/core": "^0.2.7",
     "@sixb/ducklake": "^0.2.0",
@@ -26,6 +25,7 @@
     "react-dom": "^19.0.0",
     "react-router-dom": "^7.13.0",
     "satellite.js": "^7.1.0",
+    "sixb": "^0.2.10",
     "tailwindcss": "^4.1.18"
   },
   "devDependencies": {

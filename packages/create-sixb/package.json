@@ -22,14 +22,6 @@
   "bin": {
     "create-sixb": "./dist/index.js"
   },
-  "exports": {
-    "./scaffold": {
-      "types": "./dist/scaffold.d.ts",
-      "bun": "./dist/scaffold.js",
-      "import": "./dist/scaffold.js",
-      "default": "./dist/scaffold.js"
-    }
-  },
   "scripts": {
     "build": "tsc -b tsconfig.build.json --force && bun ../../scripts/build-package.ts",
     "typecheck": "tsc --noEmit",
@@ -61,8 +53,7 @@
   ],
   "sixbBuild": {
     "entrypoints": [
-      "./src/index.ts",
-      "./src/scaffold.ts"
+      "./src/index.ts"
     ],
     "assets": [
       {

@@ -1,56 +1,28 @@
-import { access, cp, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises"
-import { basename, join, relative, resolve } from "node:path"
-
-export interface ScaffoldProjectOptions {
-  /** Preserve `sixb init` semantics for explicitly initialized existing directories. */
-  allowExisting?: boolean
-}
+import { access, cp, mkdir, readdir, readFile, rename, writeFile } from "node:fs/promises"
+import { basename, join, resolve } from "node:path"
 
 export interface ScaffoldProjectResult {
   name: string
   targetDir: string
-  files: string[]
 }
 
-let templateDirPromise: Promise<string> | null = null
-
-export async function scaffoldProject(
-  directory: string,
-  options: ScaffoldProjectOptions = {}
-): Promise<ScaffoldProjectResult> {
+/** Copies the template into `directory`, which must be empty or missing, named after it. */
+export async function scaffoldProject(directory: string): Promise<ScaffoldProjectResult> {
   const targetDir = resolve(directory)
-  await prepareTargetDirectory(targetDir, options.allowExisting ?? false)
-  await copyTemplateContents(targetDir)
-  await installGitignore(targetDir)
-  await installProjectTsconfig(targetDir)
+  await prepareTargetDirectory(targetDir)
+  await cp(await findTemplateDir(), targetDir, { recursive: true })
+  // Kept under other names in the package: npm drops `.gitignore`, and a `tsconfig.json` would
+  // replace the repository's own config for the template's files.
+  await rename(join(targetDir, "gitignore"), join(targetDir, ".gitignore"))
+  await rename(join(targetDir, "tsconfig.scaffold.json"), join(targetDir, "tsconfig.json"))
 
   const name = basename(targetDir)
   await rewritePackageJson(targetDir, name)
   await rewriteProjectId(targetDir, name)
-
-  return {
-    name,
-    targetDir,
-    files: await collectRelativeFiles(targetDir),
-  }
+  return { name, targetDir }
 }
 
-async function copyTemplateContents(targetDir: string): Promise<void> {
-  const templateDir = await resolveTemplateDir()
-
-  // Bun 1.4 matches Node's fs.cp behavior when the destination directory already exists:
-  // errorOnExist applies to the directory itself. Copy each entry so collisions are still rejected
-  // without treating the prepared target directory as a collision.
-  for (const entry of await readdir(templateDir)) {
-    await cp(join(templateDir, entry), join(targetDir, entry), {
-      recursive: true,
-      force: false,
-      errorOnExist: true,
-    })
-  }
-}
-
-async function prepareTargetDirectory(targetDir: string, allowExisting: boolean): Promise<void> {
+async function prepareTargetDirectory(targetDir: string): Promise<void> {
   let entries: string[]
   try {
     entries = await readdir(targetDir)
@@ -62,14 +34,9 @@ async function prepareTargetDirectory(targetDir: string, allowExisting: boolean)
     throw error
   }
 
-  if (!allowExisting && entries.length > 0) {
+  if (entries.length > 0) {
     throw new Error(`Target directory is not empty: ${targetDir}`)
   }
-}
-
-async function resolveTemplateDir(): Promise<string> {
-  templateDirPromise ??= findTemplateDir()
-  return await templateDirPromise
 }
 
 async function findTemplateDir(): Promise<string> {
@@ -83,35 +50,6 @@ async function findTemplateDir(): Promise<string> {
   }
 
   throw new Error("Could not find the create-sixb template files.")
-}
-
-async function installGitignore(targetDir: string): Promise<void> {
-  const source = join(targetDir, "gitignore")
-  const target = join(targetDir, ".gitignore")
-
-  try {
-    const [existing, template] = await Promise.all([
-      readFile(target, "utf8"),
-      readFile(source, "utf8"),
-    ])
-    const existingLines = new Set(existing.split(/\r?\n/))
-    const additions = template.split(/\r?\n/).filter((line) => line && !existingLines.has(line))
-    const separator = existing.length > 0 && !existing.endsWith("\n") ? "\n" : ""
-    const suffix = additions.length > 0 ? `${separator}${additions.join("\n")}\n` : ""
-    await writeFile(target, `${existing}${suffix}`)
-    await rm(source)
-  } catch (error) {
-    if (!isMissingPathError(error)) throw error
-    await rename(source, target)
-  }
-}
-
-async function installProjectTsconfig(targetDir: string): Promise<void> {
-  const source = join(targetDir, "tsconfig.scaffold.json")
-  const target = join(targetDir, "tsconfig.json")
-
-  await cp(source, target, { force: false, errorOnExist: true })
-  await rm(source)
 }
 
 async function rewritePackageJson(targetDir: string, projectName: string): Promise<void> {
@@ -137,29 +75,6 @@ async function rewriteProjectId(targetDir: string, projectName: string): Promise
     throw new Error("Could not set the project id in sixb.config.ts.")
   }
   await writeFile(configPath, updatedConfig)
-}
-
-async function collectRelativeFiles(targetDir: string): Promise<string[]> {
-  const files = await collectFiles(targetDir)
-  return files
-    .map((filePath) => relative(targetDir, filePath))
-    .filter((filePath) => filePath.length > 0)
-    .sort((a, b) => a.localeCompare(b))
-}
-
-async function collectFiles(directory: string): Promise<string[]> {
-  const entries = await readdir(directory, { withFileTypes: true })
-  const files: string[] = []
-
-  for (const entry of entries) {
-    const path = join(directory, entry.name)
-    if (entry.isDirectory()) {
-      files.push(...(await collectFiles(path)))
-    } else {
-      files.push(path)
-    }
-  }
-  return files
 }
 
 function isMissingPathError(error: unknown): error is NodeJS.ErrnoException {

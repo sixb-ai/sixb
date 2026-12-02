@@ -4,18 +4,18 @@
   "type": "module",
   "scripts": {
     "dev": "bun scripts/dev.ts",
-    "dev:runtime": "bun ../../packages/cli/src/index.tsx dev",
+    "dev:runtime": "bun ../../packages/sixb/src/index.ts dev",
     "desktop": "bun scripts/dev.ts --desktop",
-    "desktop:build": "bun ../../packages/cli/src/index.tsx desktop build",
-    "build": "bun ../../packages/cli/src/index.tsx build",
-    "check": "bun ../../packages/cli/src/index.tsx check",
-    "deploy": "bun ../../packages/cli/src/index.tsx deploy",
+    "desktop:build": "bun ../../packages/sixb/src/index.ts desktop build",
+    "build": "bun ../../packages/sixb/src/index.ts build",
+    "check": "bun ../../packages/sixb/src/index.ts check",
+    "deploy": "bun ../../packages/sixb/src/index.ts deploy",
     "demo:reset": "bun scripts/reset-demo.ts",
     "demo:sync": "bun scripts/sync-demo.ts",
     "demo:alarm": "bun scripts/send-alarm.ts",
     "demo:approve-quote": "bun scripts/approve-quote.ts",
     "demo:artifacts": "bun scripts/demo-artifacts.ts",
-    "typecheck": "bun ../../packages/cli/src/index.tsx typegen && tsc --noEmit --paths null"
+    "typecheck": "bun ../../packages/sixb/src/index.ts typegen && tsc --noEmit --paths null"
   },
   "dependencies": {
     "@sixb/app": "workspace:*",
@@ -42,13 +42,13 @@
     "zod": "^3.24.0"
   },
   "devDependencies": {
-    "@sixb/cli": "workspace:*",
     "@sixb/deploy-ssh": "workspace:*",
     "@sixb/desktop": "workspace:*",
     "@sixb/server": "workspace:*",
     "@types/bun": "latest",
     "@types/node": "^22.15.30",
     "@types/react": "^19.0.0",
-    "@types/react-dom": "^19.0.0"
+    "@types/react-dom": "^19.0.0",
+    "sixb": "workspace:*"
   }
 }

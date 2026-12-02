@@ -962,7 +962,9 @@ describe("the thread list", () => {
     })
 
     await waitFor(() =>
-      expect(view.queryByRole("button", { name: /^Approve Halvorsen, Working,/ })).toBeNull()
+      expect(view.queryByRole("button", { name: /^Approve Halvorsen, Working,/ }) === null).toBe(
+        true
+      )
     )
     expect(view.getByRole("button", { name: /^Approve Halvorsen,/ })).toBeDefined()
   })

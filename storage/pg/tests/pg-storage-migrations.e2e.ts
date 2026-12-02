@@ -2167,7 +2167,7 @@ describe("Postgres storage migrations", () => {
   })
 
   // The teeth of C1.6. `plan()` calls ensure() first, so probing the schema with it runs
-  // CREATE SCHEMA / CREATE TABLE. An unauthenticated GET /ready and every `sixb api`
+  // CREATE SCHEMA / CREATE TABLE. An unauthenticated GET /ready and every `sixb serve api`
   // boot reach this path, and a least-privilege role has no DDL grant to spend on a
   // health check. (status() also skips the advisory lock plan() takes, which is why N
   // replicas no longer serialize on their first probe — not asserted here because the

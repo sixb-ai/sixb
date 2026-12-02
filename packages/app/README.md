@@ -22,8 +22,8 @@ import { publicEnv } from "@sixb/app"
 const key = publicEnv.SIXB_PUBLIC_GOOGLE_MAPS_API_KEY // string | undefined
 ```
 
-Values are strings; missing keys return `undefined`. Only prefixed variables are available.
-Outside the browser, `publicEnv` is empty. With `sixb dev` and `sixb app`, restart the app server
+Values are strings; missing keys return `undefined`. Only prefixed variables are available. Outside
+the browser, `publicEnv` is empty. With `sixb dev` and `sixb serve app`, restart the app server
 after changing values; no rebuild is required.
 
 Public values are visible to every user. Never use `SIXB_PUBLIC_` for backend secrets.

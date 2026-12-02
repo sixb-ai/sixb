@@ -196,10 +196,10 @@ the `project` repo, which every conversation builds up, through `sixb.agent.memo
 requester's own access decides what is installed, and installs their latest files under
 `$SIXB_MEMORY_DIR/<repo>/`, with a starter `MEMORY.md` while a repo has none.
 `context/memory.json` records the revision and each file's SHA-256 as installed; `sixb memory
-save` (`@sixb/cli-core`'s `src/commands/memory.ts`) sends the files that differ from it with the
-run token, which records the run's thread as the save's source. `@sixb/cli-core`'s
-`src/memory.ts` holds that layout for both sides. A requester with no repo of its own, such as a service account, gets the
-project's alone.
+save` (`@sixb/cli`'s `src/commands/memory.ts`) sends the files that differ from it with the run
+token, which records the run's thread as the save's source. `@sixb/cli`'s `src/memory.ts` holds
+that layout for both sides. A requester with no repo of its own, such as a service account, gets
+the project's alone.
 
 The `<sixb_memory>` section closes the system prompt with when and how to save, then each repo's
 `MEMORY.md` as it was at the thread's start, or at its latest checkpoint once compacted, so a save
@@ -275,7 +275,7 @@ The terminal run state is stored on the run record:
 
 - `apiBaseUrl`: required for agent execution; the Sixb server origin the run's commands call. The
   run's token is one of the sandbox's request credentials, so commands get the sandbox's
-  credentialed address as `SIXB_API_BASE_URL`, never the token; the worker refuses to start on
+  credentialed address as `SIXB_API_URL`, never the token; the worker refuses to start on
   sandboxes that cannot add credentials. A child in its parent's workspace calls with the parent's
   token and names its own run (`x-sixb-run`), which the server acts as. The worker installs the self-documenting `sixb` CLI on `PATH`, writes the run's project skills into
   `SIXB_SKILLS_DIR` and ontology docs into `SIXB_ONTOLOGY_DIR`, and creates the sandbox with a

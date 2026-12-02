@@ -845,7 +845,7 @@ describe("a sub-agent in the Agent's reply", () => {
     await act(async () => fireEvent.click(back))
 
     await act(async () => fireEvent.click(view.getByRole("button", { name: "Close" })))
-    await waitFor(() => expect(document.activeElement).toBe(line))
+    await waitFor(() => expect(document.activeElement === line).toBe(true))
   })
 
   // Removal proof: render the thread inline on a phone too, and no dialog opens.

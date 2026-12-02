@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, spyOn, test } from "bun:test"
+import { afterEach, beforeEach, expect, onTestFinished, spyOn, test } from "bun:test"
 import {
   defineObjectType,
   InMemoryBlobStorage,
@@ -71,19 +71,32 @@ test("a signed-in request is told where its time went, and storage counts apart 
 })
 
 test("overlapping storage calls count once, and an inner call is part of its outer one", async () => {
+  // A clock the test moves: real waits overrun on a busy machine.
+  let clock = 0
+  const now = spyOn(performance, "now").mockImplementation(() => clock)
+  onTestFinished(() => now.mockRestore())
+  const first = Promise.withResolvers<void>()
+  const second = Promise.withResolvers<void>()
+
   const timer = new StorageTimer()
-  await runWithStorageTimer(timer, () =>
+  const done = runWithStorageTimer(timer, () =>
     Promise.all([
-      scope.run(() => wait(30)),
+      scope.run(() => first.promise),
       scope.run(async () => {
-        await scope.run(() => wait(5))
-        await wait(25)
+        await scope.run(async () => {})
+        await second.promise
       }),
     ])
   )
+  clock = 25
+  first.resolve()
+  await first.promise
+  clock = 30
+  second.resolve()
+  await done
+
   expect(timer.calls).toBe(2)
-  expect(timer.busyMillis).toBeGreaterThanOrEqual(25)
-  expect(timer.busyMillis).toBeLessThan(55)
+  expect(timer.busyMillis).toBe(30)
 })
 
 test("nobody receives timings unless the server sends them and the caller signed in", async () => {

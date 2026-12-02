@@ -12,6 +12,7 @@ import {
 import {
   discoverPublishablePackages,
   type ExportTarget,
+  isSixbPackageName,
   type PackageJson,
   type PublishablePackage,
   packageName,
@@ -160,8 +161,7 @@ function validatePackage(packageInfo: PublishablePackage): void {
   // Sixb edges are checked against the repo's exact/ranged/peer policy above.
   for (const field of ["dependencies", "peerDependencies", "optionalDependencies"] as const) {
     for (const [dependency, range] of Object.entries(packageJson[field] ?? {})) {
-      const isSixbWorkspace = dependency.startsWith("@sixb/") || dependency === "create-sixb"
-      if (range.startsWith("workspace:") && !isSixbWorkspace) {
+      if (range.startsWith("workspace:") && !isSixbPackageName(dependency)) {
         throw new Error(
           `[SixbPublish] ${name} has non-Sixb workspace dependency ${dependency} in ${field}.`
         )

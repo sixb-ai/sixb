@@ -13,5 +13,5 @@ The generated starter locates Sentinel-6B from one keyless orbital snapshot, dem
 connector, sync, dataset, projection, typed object query, and custom app without startup network
 access.
 
-The package owns the template and scaffolding implementation without pulling the full Sixb CLI
-dependency tree. The generated project installs the CLI and uses its local `sixb` command.
+This package holds only the template and what copies it, with no dependencies. The generated
+project installs the `sixb` package, and runs its `sixb` command.

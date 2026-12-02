@@ -348,7 +348,7 @@ describe("a property's source", () => {
     expect(view.queryByRole("dialog")).toBeNull()
     // Radix gives focus back on the next task, after the dialog has unmounted.
     const status = view.getByRole("button", { name: /^Status/ })
-    await waitFor(() => expect(document.activeElement).toBe(status))
+    await waitFor(() => expect(document.activeElement === status).toBe(true))
   })
 
   // Removal proof: drop the effect that closes the panel in PropertiesPanel and it opens again

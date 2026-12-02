@@ -1,302 +1,137 @@
-import { afterEach, describe, expect, test } from "bun:test"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
-import { join, resolve } from "node:path"
-import { pathToFileURL } from "node:url"
-import type { DeployConfig, DeployScript, DeployStatus, DeployTarget } from "@sixb/core/deploy"
-import { migrateSqliteStorage } from "@sixb/sqlite"
-import { runScriptCommand } from "../src/commands/run"
-import { parseCliArgs } from "../src/lib/command-line"
-import { runInProcess } from "./shared/in-process"
+import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import { renderInstanceHelp, runApiCommand } from "../src"
+import { GROUP_HELP, renderHelp } from "../src/commands/metadata"
+import { createInstanceApiClient } from "../src/run"
 
-const fixtureSixb = pathToFileURL(
-  resolve(import.meta.dir, "fixtures", "shared", "createFixtureSixb.ts")
-).href
+let server: ReturnType<typeof Bun.serve> | undefined
 
-const sqliteFixtureSixb = pathToFileURL(
-  resolve(import.meta.dir, "fixtures", "shared", "createSqliteFixtureSixb.ts")
-).href
-
-const CLI = resolve(import.meta.dir, "..", "src", "index.tsx")
-
-const tempDirs: string[] = []
-
-afterEach(async () => {
-  await Promise.all(tempDirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
-  delete (globalThis as { __sixbRunDeploy?: unknown }).__sixbRunDeploy
+afterEach(() => {
+  server?.stop(true)
+  server = undefined
 })
 
-/** A project in a temporary directory: an in-memory host, and the files given. */
-async function project(files: Record<string, string>, config?: string): Promise<string> {
-  const dir = await mkdtemp(join(tmpdir(), "sixb-cli-run-"))
-  tempDirs.push(dir)
-  await writeFile(
-    join(dir, "sixb.config.ts"),
-    config ??
-      `import { createFixtureSixb } from ${JSON.stringify(fixtureSixb)}
-export const sixb = () => createFixtureSixb({ projectId: "cli-run" })
-`
-  )
-  for (const [path, content] of Object.entries(files)) {
-    await mkdir(join(dir, path, ".."), { recursive: true })
-    await writeFile(join(dir, path), content)
-  }
-  return dir
-}
-
-async function run(cwd: string, options: Partial<Parameters<typeof runScriptCommand>[0]> = {}) {
-  let exitCode: number | undefined
-  const result = await runInProcess(async () => {
-    exitCode = await runScriptCommand({ cwd, script: "scripts/fix.ts", args: [], ...options })
-  })
-  return { ...result, exitCode }
-}
-
-const REPORT = `export default async ({ sixb, args, signal }) => {
-  console.log(JSON.stringify({ args, executor: sixb.execution.executor.type, source: sixb.execution.source, aborted: signal.aborted }))
-}
-`
-
-describe("sixb run", () => {
-  test("passes everything after the script to it, sixb's own flags included", () => {
-    expect(
-      parseCliArgs(["run", "--entry", "app.ts", "scripts/fix.ts", "--yes", "--help", "--", "x"])
-    ).toMatchObject({
-      kind: "command",
-      id: "run",
-      options: { entry: "app.ts" },
-      positionals: ["scripts/fix.ts", "--yes", "--help", "--", "x"],
-    })
-    expect(parseCliArgs(["run", "--help"])).toMatchObject({ kind: "help" })
-    expect(() => parseCliArgs(["run"])).toThrow("Invalid arguments for 'run'")
+describe("instance CLI connections", () => {
+  test("the main help lists status, threads and memory", () => {
+    expect(renderInstanceHelp()).toContain("sixb status")
+    expect(renderInstanceHelp()).toContain("sixb threads")
+    expect(renderInstanceHelp()).toContain("sixb memory")
   })
 
-  test("calls the default export with its arguments, as a script execution", async () => {
-    const cwd = await project({ "scripts/fix.ts": REPORT })
-
-    const result = await run(cwd, { args: ["--dry-run", "2026-01-01"] })
-
-    expect(result.error).toBeUndefined()
-    expect(result.exitCode).toBe(0)
-    expect(JSON.parse(result.output.trim())).toEqual({
-      args: ["--dry-run", "2026-01-01"],
-      executor: "script",
-      source: { type: "script", path: "scripts/fix.ts" },
-      aborted: false,
-    })
-    expect(result.stderr).toContain("scripts/fix.ts finished in")
-  })
-
-  test("exits 1 when the script throws", async () => {
-    const cwd = await project({
-      "scripts/fix.ts": 'export default async () => { throw new Error("boom") }\n',
-    })
-
-    const result = await run(cwd)
-
-    expect(result.exitCode).toBe(1)
-    expect(result.stderr).toContain("scripts/fix.ts failed after")
-  })
-
-  test("refuses a module without a default export to run", async () => {
-    const cwd = await project({ "scripts/fix.ts": "export const fix = () => {}\n" })
-
-    const result = await run(cwd)
-
-    expect(String(result.error)).toContain("scripts/fix.ts has no default export to run")
-  })
-
-  test("refuses a script outside the project, and one that is not there", async () => {
-    const cwd = await project({})
-    const outside = await project({ "fix.ts": REPORT })
-
-    expect(String((await run(cwd, { script: join(outside, "fix.ts") })).error)).toContain(
-      "is outside the project"
+  // Reproduce: drop `|search` from the threads line in API_COMMANDS (src/commands/metadata.ts);
+  // `sixb --help` then hides the command that replaced `sixb history search`.
+  test("people's help lists every command each group's help describes", () => {
+    const listed = listedCommands(renderHelp())
+    const described = Object.entries(GROUP_HELP).flatMap(([group, help]) =>
+      [...listedCommands(help)].filter((command) => command.split(" ")[0] === group)
     )
-    expect(String((await run(cwd, { script: "scripts/missing.ts" })).error)).toContain(
-      "No script at scripts/missing.ts"
-    )
+
+    expect(described.filter((command) => !listed.has(command))).toEqual([])
   })
 
-  // Guard proof: drop the `listProjectModules` check in `projectScript`, and the action file runs
-  // as a script; deployed, it would also be left where the next restart loads it as a definition.
-  test("refuses a script in a folder Sixb loads definitions from", async () => {
-    const cwd = await project({ "actions/fix.ts": REPORT })
-
-    const result = await run(cwd, { script: "actions/fix.ts" })
-
-    expect(String(result.error)).toContain("actions/fix.ts is in a folder Sixb loads definitions")
-    expect(result.output).toBe("")
-  })
-
-  // Guard proof: return 1 from the catch in `runHere` whatever the signal, as it first did, and
-  // a script stopped by Ctrl-C reports a failure.
-  test("exits 130 when Ctrl-C stops a script that throws on its aborted signal", async () => {
-    const cwd = await project({
-      "scripts/fix.ts": `export default async ({ signal }) => {
-  process.emit("SIGINT", "SIGINT")
-  signal.throwIfAborted()
-}
-`,
-    })
-
-    const result = await run(cwd)
-
-    expect(result.exitCode).toBe(130)
-    expect(result.stderr).toContain("scripts/fix.ts stopped after")
-    expect(result.stderr).not.toContain("failed")
-  })
-
-  // Guard proof: let a hangup only abort the signal, as Ctrl-C does, and this script, which never
-  // looks at it, keeps running until the bound kills it.
-  test("exits at once when its connection hangs up, whatever the script does", async () => {
-    const cwd = await project({
-      "scripts/fix.ts": "export default () => new Promise(() => setInterval(() => {}, 1000))\n",
-    })
-    const child = Bun.spawn([process.execPath, CLI, "run", "scripts/fix.ts"], {
-      cwd,
-      stdout: "ignore",
-      stderr: "pipe",
-    })
-    const bound = setTimeout(() => child.kill("SIGKILL"), 8_000)
-    try {
-      const reader = child.stderr.getReader()
-      let stderr = ""
-      while (!stderr.includes("scripts/fix.ts")) {
-        const chunk = await reader.read()
-        if (chunk.done) break
-        stderr += new TextDecoder().decode(chunk.value)
-      }
-      child.kill("SIGHUP")
-
-      expect(await child.exited).toBe(129)
-    } finally {
-      clearTimeout(bound)
+  // Guard proof: drop ACCOUNT_COMMANDS or PROJECT_COMMANDS_HELP from renderHelp in
+  // src/commands/metadata.ts; signing in or the project commands go missing.
+  test("people's help adds signing in and the project commands to the agent's", () => {
+    const people = renderHelp()
+    for (const line of [
+      "sixb login <api-url>",
+      "sixb profile list|show|use",
+      "sixb serve <role>",
+    ]) {
+      expect(people).toContain(line)
     }
-  }, 10_000)
+    expect(people).toContain("sixb dev                            Run the project locally")
+    expect(people).not.toContain("$SIXB_ONTOLOGY_DIR")
 
-  /** A project on SQLite storage in its `.sixb/`, which `sixb db migrate` has run on or not. */
-  async function sqliteProject(migrated: boolean): Promise<string> {
-    const cwd = await project(
-      { "scripts/fix.ts": 'export default async () => console.log("ran")\n' },
-      `import { join } from "node:path"
-import { createSqliteFixtureSixb } from ${JSON.stringify(sqliteFixtureSixb)}
-export const sixb = () =>
-  createSqliteFixtureSixb({ projectId: "cli-run", path: join(import.meta.dir, ".sixb") })
-`
-    )
-
-    if (migrated) await migrateSqliteStorage(join(cwd, ".sixb"))
-    return cwd
-  }
-
-  // Storage with migrators, as every real project has: the fixture above has none, so its schema
-  // is valid without a check. Guard proof: go back to `host.checkReadiness()` in `runHere`, whose
-  // first answer is "validation is in progress", and this run is refused.
-  test("runs once storage is migrated", async () => {
-    const cwd = await sqliteProject(true)
-
-    const result = await run(cwd)
-
-    expect(result.error).toBeUndefined()
-    expect(result.exitCode).toBe(0)
-    expect(result.output).toContain("ran")
+    // The agent cannot sign in or run a project's servers from its sandbox: its prompt says neither.
+    const agent = renderInstanceHelp()
+    expect(agent).not.toContain("sixb login")
+    expect(agent).not.toContain("sixb serve")
+    expect(agent).toContain("$SIXB_ONTOLOGY_DIR")
   })
 
-  // Guard proof: drop the schema check in `runHere`, and the script runs against storage that was
-  // never migrated.
-  test("runs nothing until storage is migrated", async () => {
-    const cwd = await sqliteProject(false)
-
-    const result = await run(cwd)
-
-    expect(String(result.error)).toContain("cli-run's storage is not usable")
-    expect(String(result.error)).toContain("Run `sixb db migrate`")
-    expect(result.output).not.toContain("ran")
-  })
-})
-
-describe("sixb run --deployed", () => {
-  /** A project whose sixb.deploy.ts names a target that records the runs it is asked for. */
-  async function deployedProject(status: DeployStatus) {
-    const runs: DeployScript[] = []
-    const target: DeployTarget = {
-      kind: "test",
-      location: "sixb@test-server",
-      listenAddress: (service) => ({ host: "127.0.0.1", port: service === "app" ? 3001 : 3002 }),
-      deploy: async () => {},
-      status: async () => status,
-      logs: async () => {},
-      control: async () => {},
-      check: async () => [],
-      run: async (script) => {
-        runs.push(script)
-        return 7
+  // Reproduce: drop the leading-connection-flag branch from runApiCommand (src/cli.ts); the command
+  // reads as unknown, and a project's sixb is handed `--api-url` as its command.
+  test("runs an API command named after the connection flags, and helps with account commands", async () => {
+    const paths: string[] = []
+    server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request) {
+        paths.push(new URL(request.url).pathname)
+        return Response.json({ id: "flagged-project" })
       },
-    }
-    const config: DeployConfig = { name: "northline", domain: "example.com", target }
-    ;(globalThis as { __sixbRunDeploy?: unknown }).__sixbRunDeploy = config
-    const cwd = await project({
-      "scripts/fix.ts": REPORT,
-      "sixb.deploy.ts": "export default globalThis.__sixbRunDeploy\n",
     })
-    return { cwd, runs }
-  }
-
-  const deployed: DeployStatus = {
-    release: {
-      commit: "3f2a91c4e0b1d2c3",
-      ref: "main",
-      deployedAt: "2026-11-11T00:00:00.000Z",
-      deployedBy: "someone",
-    },
-    running: true,
-    processes: [],
-  }
-
-  test("sends the file and its arguments to the deployment", async () => {
-    const { cwd, runs } = await deployedProject(deployed)
-
-    const result = await run(cwd, { deployed: true, yes: true, args: ["--dry-run"] })
-
-    expect(result.error).toBeUndefined()
-    expect(result.exitCode).toBe(7)
-    expect(runs).toHaveLength(1)
-    expect(runs[0]).toMatchObject({ path: "scripts/fix.ts", args: ["--dry-run"] })
-    expect(new TextDecoder().decode(runs[0]?.source)).toBe(REPORT)
-  })
-
-  // Guard proof: return true from `confirm` without a terminal, and the run goes through.
-  test("asks first, so without a terminal it needs --yes", async () => {
-    const { cwd, runs } = await deployedProject(deployed)
-
-    const isTTY = process.stdin.isTTY
-    process.stdin.isTTY = false
+    const output: string[] = []
+    const stdout = spyOn(process.stdout, "write").mockImplementation((chunk) => {
+      output.push(String(chunk))
+      return true
+    })
     try {
-      const result = await run(cwd, { deployed: true })
-
-      expect(String(result.error)).toContain("Running on the deployment needs a yes")
-      expect(runs).toEqual([])
+      const apiUrl = `http://127.0.0.1:${server.port}`
+      expect(await runApiCommand(["--api-url", apiUrl, "project", "show"])).toBe(true)
+      expect(await runApiCommand([`--api-url=${apiUrl}`, "project", "show"])).toBe(true)
+      // A connection flag before a project command is the project's to refuse.
+      expect(await runApiCommand(["--api-url", apiUrl, "dev"])).toBe(false)
+      for (const command of ["login", "logout", "profile"]) {
+        expect(await runApiCommand(["help", command])).toBe(true)
+      }
     } finally {
-      process.stdin.isTTY = isTTY
+      stdout.mockRestore()
     }
+
+    expect(paths).toEqual(["/api/project", "/api/project"])
+    expect(output.join("")).toContain("sixb login <api-url>")
+    expect(output.join("")).toContain("sixb profile list")
   })
 
-  test("refuses --entry, since the deployment runs with its own configuration", async () => {
-    const { cwd, runs } = await deployedProject(deployed)
+  test("sends the configured bearer token when provided", async () => {
+    const authorizations: Array<string | null> = []
+    server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request) {
+        authorizations.push(request.headers.get("authorization"))
+        return Response.json({ id: "local-project" })
+      },
+    })
 
-    const result = await run(cwd, { deployed: true, yes: true, entry: "other.config.ts" })
+    const client = createInstanceApiClient({
+      baseUrl: `http://127.0.0.1:${server.port}`,
+      token: "sixb_pat_test.secret",
+    })
 
-    expect(String(result.error)).toContain("--entry applies to a run here")
-    expect(runs).toEqual([])
+    expect(await client.get("/api/project")).toEqual({ id: "local-project" })
+    expect(authorizations).toEqual(["Bearer sixb_pat_test.secret"])
   })
 
-  test("refuses when nothing is deployed", async () => {
-    const { cwd, runs } = await deployedProject({ release: null, running: false, processes: [] })
+  test("omits authorization when no token is configured", async () => {
+    const authorizations: Array<string | null> = []
+    server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch(request) {
+        authorizations.push(request.headers.get("authorization"))
+        return Response.json({ id: "sandbox-project" })
+      },
+    })
 
-    const result = await run(cwd, { deployed: true, yes: true })
+    const client = createInstanceApiClient({
+      baseUrl: `http://127.0.0.1:${server.port}`,
+    })
 
-    expect(String(result.error)).toContain("Nothing named northline is deployed")
-    expect(runs).toEqual([])
+    expect(await client.get("/api/project")).toEqual({ id: "sandbox-project" })
+    expect(authorizations).toEqual([null])
   })
 })
+
+/** `sixb threads list|get ...` lists `threads`, `threads list` and `threads get`. */
+function listedCommands(help: string): Set<string> {
+  const listed = new Set<string>()
+  for (const line of help.split("\n")) {
+    const [, group, subcommands] = /^\s*sixb ([a-z][\w-]*)(?: ([a-z][\w|-]*))?/.exec(line) ?? []
+    if (!group) continue
+    listed.add(group)
+    for (const subcommand of subcommands?.split("|") ?? []) listed.add(`${group} ${subcommand}`)
+  }
+  return listed
+}

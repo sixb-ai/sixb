@@ -1,14 +1,9 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { resolve } from "node:path"
-import { assertCliSucceeded, runCliToCompletion } from "./shared/cli-process"
-import { signedInProfile } from "./shared/signed-in-profile"
+import { runCli, signedInProfile } from "./cli-process"
 
-const repoRoot = resolve(import.meta.dir, "..", "..", "..")
-const cliEntry = resolve(import.meta.dir, "..", "src", "index.tsx")
 const servers: Bun.Server<undefined>[] = []
 const cleanups: (() => Promise<void>)[] = []
 
-// The tests run at once, each against its own server: clean up after all of them.
 afterAll(async () => {
   while (servers.length > 0) {
     servers.pop()?.stop(true)
@@ -16,7 +11,7 @@ afterAll(async () => {
   await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()))
 })
 
-describe("sixb service-account command", () => {
+describe("sixb service-accounts command", () => {
   test.concurrent("creates service accounts with SIXB_API_URL and SIXB_API_TOKEN", async () => {
     let authorizationHeader = null as string | null
     let requestedPath = ""
@@ -47,28 +42,25 @@ describe("sixb service-account command", () => {
     })
     servers.push(server)
 
-    const result = await runCliToCompletion({
-      cmd: [
-        "bun",
-        cliEntry,
-        "service-account",
+    const result = await runCli(
+      [
+        "service-accounts",
         "create",
+        "Agents",
         "--id",
         "svc_agents",
-        "--name",
-        "Agents",
         "--description",
         "Sandbox agents",
         "--group",
         "agents",
       ],
-      cwd: repoRoot,
-      env: {
+      {
         SIXB_API_URL: `http://127.0.0.1:${server.port}/api`,
         SIXB_API_TOKEN: "sixb_pat_tok_cli.secret",
-      },
-    })
-    assertCliSucceeded(result)
+        SIXB_RUN_ID: undefined,
+      }
+    )
+    expect(result.exitCode, result.stderr).toBe(0)
 
     expect(requestedPath).toBe("/api/auth/service-accounts")
     expect(authorizationHeader).toBe("Bearer sixb_pat_tok_cli.secret")
@@ -78,8 +70,7 @@ describe("sixb service-account command", () => {
       description: "Sandbox agents",
       groupIds: ["agents"],
     })
-    expect(result.stdout).toContain("Created service account")
-    expect(result.stdout).toContain("svc_agents")
+    expect(JSON.parse(result.stdout).serviceAccount.id).toBe("svc_agents")
     expect(result.stderr).toBe("")
   }, 15_000)
 
@@ -120,25 +111,21 @@ describe("sixb service-account command", () => {
     )
     cleanups.push(profile.cleanup)
 
-    const result = await runCliToCompletion({
-      cmd: [
-        "bun",
-        cliEntry,
-        "service-account",
-        "token",
+    const result = await runCli(
+      [
+        "service-accounts",
+        "tokens",
         "create",
         "svc_agents",
-        "--name",
         "Sandbox token",
         "--expires-at",
         "2099-01-01T00:00:00.000Z",
         "--group",
         "agents",
       ],
-      cwd: repoRoot,
-      env: profile.env,
-    })
-    assertCliSucceeded(result)
+      profile.env
+    )
+    expect(result.exitCode, result.stderr).toBe(0)
 
     expect(requestedPath).toBe("/api/auth/service-accounts/svc_agents/access-tokens")
     expect(authorizationHeader).toBe("Bearer sixb_at_ses_cli.secret")
@@ -147,13 +134,10 @@ describe("sixb service-account command", () => {
       expiresAt: "2099-01-01T00:00:00.000Z",
       groupIds: ["agents"],
     })
-    expect(result.stdout).toContain("Created service-account token")
-    expect(result.stdout).toContain("sixb_sat_tok_cli.secret")
+    expect(JSON.parse(result.stdout).tokenValue).toBe("sixb_sat_tok_cli.secret")
     expect(result.stderr).toBe("")
   }, 15_000)
 
-  // Reproduce: drop `assertSignedIn` from createServiceAccountToken; the CLI then sends the
-  // request with the access token, and this permissive server mints it.
   test.concurrent("refuses to create a service-account token with an access token", async () => {
     let requests = 0
     const server = Bun.serve({
@@ -166,16 +150,16 @@ describe("sixb service-account command", () => {
     })
     servers.push(server)
 
-    const result = await runCliToCompletion({
-      cmd: ["bun", cliEntry, "service-account", "token", "create", "svc_agents", "CI", "--json"],
-      cwd: repoRoot,
-      env: {
+    const result = await runCli(
+      ["service-accounts", "tokens", "create", "svc_agents", "CI", "--json"],
+      {
         SIXB_API_URL: `http://127.0.0.1:${server.port}`,
         SIXB_API_TOKEN: "sixb_pat_tok_cli.secret",
-      },
-    })
+        SIXB_RUN_ID: undefined,
+      }
+    )
 
-    expect(result.exitCode).toBe(1)
+    expect(result.exitCode).toBe(2)
     expect(JSON.parse(result.stderr).error.message).toContain(
       "an access token cannot create another token"
     )

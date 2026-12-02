@@ -1,5 +1,4 @@
 import { afterEach, describe, expect, jest, test } from "bun:test"
-import { AGENT_RUNTIME_PROFILE } from "@sixb/cli-core"
 import {
   type AgentApprovalCall,
   type AgentMessage,
@@ -31,6 +30,8 @@ import { createTestSixb } from "@sixb/core/testing"
 import { commandScript } from "../../agent/tests/command-script"
 import { testStream, WorkerTestModel } from "../../agent/tests/worker-model-fixture"
 import { AgentWorker } from "../src"
+import { settleUnderFakeTime, underFakeTime } from "./fake-time"
+import { STATUS_SCRIPT, sandboxStatus } from "./sandbox-status"
 
 // The parent steers a child at work with message_agent: the child reads the message before its
 // next step, or in one more step when it arrives as the child answers, and both keep it.
@@ -118,17 +119,7 @@ class TestSandbox implements Sandbox {
     if (command !== "bash") return ok("")
 
     if (script.includes("SIXB_BASH_ENV_READY")) return ok("node\t22.0.0\tsixb CLI 1\n")
-    if (script === "sixb status") {
-      return ok(
-        JSON.stringify({
-          ok: true,
-          profile: AGENT_RUNTIME_PROFILE,
-          cli: { version: "1" },
-          javascript: { name: "node", version: "22.0.0" },
-          project: { id: projectId },
-        })
-      )
-    }
+    if (script === STATUS_SCRIPT) return ok(sandboxStatus(projectId))
     if (script.includes(STOPPING_COMMAND)) {
       throw new SandboxNotRunningError(`[Sandbox] sandbox ${this.id} stopped.`)
     }
@@ -318,48 +309,6 @@ async function signedIn(host: SixbHost) {
   })
 }
 
-/** One turn of the event loop that fake timers do not hold. */
-function realLoopTurn(): Promise<void> {
-  const { port1, port2 } = new MessageChannel()
-  return new Promise((resolve) => {
-    port1.onmessage = () => {
-      port1.close()
-      port2.close()
-      resolve()
-    }
-    port2.postMessage(null)
-  })
-}
-
-/** Drive fake time, `wait`'s polling included, until `check` holds. */
-async function underFakeTime<T>(
-  check: () => T | null | undefined | false | Promise<T | null | undefined | false>,
-  label: string
-): Promise<T> {
-  for (let step = 0; step < 2_000; step += 1) {
-    await realLoopTurn()
-    const value = await check()
-    if (value !== null && value !== undefined && value !== false) return value
-    jest.advanceTimersByTime(50)
-  }
-  throw new Error(`[test] ${label} did not settle under fake time.`)
-}
-
-async function settle<T>(promise: Promise<T>, label: string): Promise<T> {
-  let outcome: { readonly value: T } | { readonly error: unknown } | undefined
-  promise.then(
-    (value) => {
-      outcome = { value }
-    },
-    (error: unknown) => {
-      outcome = { error }
-    }
-  )
-  const settled = await underFakeTime(() => outcome, label)
-  if ("error" in settled) throw settled.error
-  return settled.value
-}
-
 async function terminal(agents: AgentStorage, runId: string): Promise<AgentRunRecord> {
   return underFakeTime(async () => {
     const run = await agents.runs.getById({ projectId, id: runId })
@@ -418,7 +367,7 @@ function spawnedRunId(request: LanguageModelRequest): string {
 /** Request a turn as Alice, in a new thread or after the last one, and run it until it ends. */
 async function requestTurn(harness: ReturnType<typeof setup>, threadId?: string) {
   const alicesSixb = await signedIn(harness.host)
-  const { run } = await settle(
+  const { run } = await settleUnderFakeTime(
     alicesSixb.agent.runs.request({
       text: threadId ? "And the payment terms?" : "Compare our suppliers and pay INV-2041.",
       approvalMode: "manual",
@@ -538,7 +487,7 @@ describe("a message to a child at work", () => {
         results: [{ status: "succeeded", text: "Compared payment terms, without Globex." }],
       })
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -567,7 +516,7 @@ describe("a message to a child at work", () => {
         ],
       })
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -588,7 +537,7 @@ describe("a message to a child at work", () => {
         results: [{ text: "Noted: the budget changes nothing.", earlierAnswer: full }],
       })
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -614,7 +563,7 @@ describe("a message to a child at work", () => {
         ],
       })
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -668,7 +617,7 @@ describe("a message to a child at work", () => {
         },
       ])
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -712,7 +661,7 @@ describe("a message to a child at work", () => {
       expect(readsMessage(second, run.id)).toBe(true)
       expect(readsMessage(second, run.id, "Also Initech.")).toBe(true)
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 })
@@ -749,7 +698,7 @@ describe("message_agent", () => {
         "[SixbAgent] 'compare-supplier' is not a child agent of this turn. Use the key you passed to spawn_agent."
       )
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -822,7 +771,7 @@ describe("message_agent", () => {
       )
     } finally {
       collectReleased.reached()
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -865,7 +814,7 @@ describe("message_agent", () => {
       )
     } finally {
       refused.reached()
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 
@@ -896,7 +845,7 @@ describe("message_agent", () => {
         "[SixbAgent] 'compare-suppliers' is a child agent of an earlier turn, which ended with it. Spawn it again in this turn, with the same key if you like, and message it then."
       )
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 })
@@ -948,7 +897,7 @@ describe("a message a child paused before reading", () => {
       })
 
       const [held] = (await alicesSixb.agent.approvals.list({ threadId: run.threadId })).approvals
-      const decided = await settle(
+      const decided = await settleUnderFakeTime(
         alicesSixb.agent.approvals.decide(held?.id ?? "", { decision: "approve" }),
         "decide"
       )
@@ -967,7 +916,7 @@ describe("a message a child paused before reading", () => {
         results: [{ status: "succeeded", text: "Compared payment terms, without Globex." }],
       })
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 })
@@ -1009,7 +958,7 @@ describe("stopping a child", () => {
         results: [{ runId: COMPARE.key, status: "cancelled" }],
       })
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 })
@@ -1038,7 +987,7 @@ describe("waiting in the step that spawns", () => {
         results: [{ runId: COMPARE.key, status: "succeeded", text: "Compared payment terms." }],
       })
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 })
@@ -1065,7 +1014,7 @@ describe("waiting by key for a child of an earlier turn", () => {
         results: [{ runId: COMPARE.key, status: "succeeded", text: "Compared payment terms." }],
       })
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 })
@@ -1114,7 +1063,7 @@ describe("a child whose sandbox stopped", () => {
         ],
       })
     } finally {
-      await settle(harness.worker.stop(), "worker stop")
+      await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })
 })

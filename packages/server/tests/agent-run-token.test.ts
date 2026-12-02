@@ -31,6 +31,13 @@ import {
   SYSTEM_PRINCIPAL,
   userRef,
 } from "@sixb/core"
+import {
+  type BlobStorage,
+  type BlobUploadSession,
+  type CreateBlobUploadInput,
+  computeBlobDigest,
+  type DirectUploadBlobStorage,
+} from "@sixb/core/blob-storage/server"
 import { createInheritedAgentExecutionRecord } from "@sixb/core/internal/agent-execution"
 import {
   agentTurnVectorConfiguration,
@@ -60,7 +67,7 @@ import { createTestBrowserPolicy } from "./helpers"
 
 const PROJECT_ID = "agent-run-token-tests"
 const NOW = new Date("2026-06-28T12:00:00.000Z")
-const SANDBOX_CLI_ARTIFACT = resolve(import.meta.dir, "../../cli-core/src/generated/sixb.mjs")
+const SANDBOX_CLI_ARTIFACT = resolve(import.meta.dir, "../../cli/src/generated/sixb.mjs")
 
 function fileRefJson(fileRef: FileRef): Record<string, string | number> {
   return Object.fromEntries(
@@ -329,6 +336,50 @@ describe("run tokens", () => {
     await expect(workflow.json()).resolves.toEqual({
       error: "Child agents cannot start a workflow run.",
     })
+  })
+
+  // Guard proof: drop `authState.agentExecution !== undefined` in `packages/server/src/routes/files.ts`;
+  // the run-token request then gets `strategy: "direct-put"` instead of `"server"`.
+  test("defaults staged file uploads to server strategy for run tokens", async () => {
+    class DirectOnlyTestBlobStorage extends InMemoryBlobStorage implements DirectUploadBlobStorage {
+      readonly supportsDirectUpload = true as const
+
+      async createUpload(input: CreateBlobUploadInput): Promise<BlobUploadSession> {
+        return {
+          strategy: "direct-put",
+          uploadId: input.uploadId,
+          stagingKey: `staging/${input.uploadId}`,
+          method: "PUT",
+          url: "https://storage.invalid/put",
+          headers: {},
+          expiresAt: input.expiresAt,
+        }
+      }
+
+      async signUploadPart(): Promise<never> {
+        throw new Error("not used")
+      }
+
+      async completeUpload(): Promise<FileRef> {
+        throw new Error("not used")
+      }
+
+      async abortUpload() {}
+    }
+
+    const { app, apiBaseUrl } = await createRunTokenRuntime({
+      blobStorage: new DirectOnlyTestBlobStorage(),
+    })
+    const digest = computeBlobDigest(new TextEncoder().encode("abc"))
+    const created = await app.fetch(
+      new Request(`${apiBaseUrl}/api/files/uploads`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ fileName: "large.bin", sizeBytes: 3, digest }),
+      })
+    )
+    expect(created.status).toBe(201)
+    await expect(created.json()).resolves.toMatchObject({ strategy: "server" })
   })
 
   test("exposes files, links, action history, and authorized workflow runs", async () => {
@@ -1259,7 +1310,7 @@ describe("run tokens", () => {
         createdAt: NOW,
       })
 
-      // Its files too, as `sixb history` hints at them.
+      // Its files too, as `sixb threads messages` hints at them.
       const fileRef = await sixb.blobStorage.put({
         body: new TextEncoder().encode("earlier attachment"),
         fileName: "earlier.txt",
@@ -2677,9 +2728,13 @@ async function runSandboxCli(
   env: Readonly<Record<string, string>> = {}
 ): Promise<{ readonly exitCode: number; readonly stdout: string; readonly stderr: string }> {
   // This path-level dependency is intentional: it verifies the exact artifact copied into agent
-  // sandboxes without making @sixb/cli-core a runtime dependency of @sixb/server.
+  // sandboxes without making @sixb/cli a runtime dependency of @sixb/server.
+  // None of the test process's own `SIXB_*` reaches the CLI: only what each test hands it.
+  const cleanEnv = Object.fromEntries(
+    Object.entries(Bun.env).filter(([name]) => !name.startsWith("SIXB_"))
+  )
   const child = Bun.spawn([process.execPath, SANDBOX_CLI_ARTIFACT, ...args], {
-    env: { ...Bun.env, ...env, SIXB_API_BASE_URL: baseUrl },
+    env: { ...cleanEnv, ...env, SIXB_API_URL: baseUrl },
     stdout: "pipe",
     stderr: "pipe",
   })
@@ -2713,6 +2768,7 @@ async function createRunTokenRuntime(
     readonly conversationOwner?: string
     /** Its requester holds can.run(agent), and reads their conversations through the Agent. */
     readonly agentUser?: boolean
+    readonly blobStorage?: BlobStorage
   } = {}
 ): Promise<{
   /** The API as the run's commands call it: with the run token, unless a request names its own. */
@@ -2753,7 +2809,7 @@ async function createRunTokenRuntime(
     broker: new InMemoryBroker(),
     storage,
     lakeStorage: new InMemoryLakeStorage(),
-    blobStorage: new InMemoryBlobStorage(),
+    blobStorage: options.blobStorage ?? new InMemoryBlobStorage(),
     queues: new InMemoryQueues(),
     auth: options.auth === false ? undefined : { id: "test", kind: "dev" as const },
   })

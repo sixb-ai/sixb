@@ -246,7 +246,7 @@ test("a question set aside reads in the reply, and the composer comes back", asy
   fireEvent.keyDown(question, { key: "Escape" })
 
   await waitFor(() =>
-    expect(view.queryByRole("region", { name: "The agent's question" })).toBeNull()
+    expect(view.queryByRole("region", { name: "The agent's question" }) === null).toBe(true)
   )
   expect(view.getByText("Which year?")).toBeDefined()
   expect(view.getByRole("textbox", { name: "Message" }).closest("[hidden]")).toBeNull()

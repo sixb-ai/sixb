@@ -306,7 +306,7 @@ export function ActionRunView({ parsed }: CommandViewProps) {
 }
 
 /**
- * `sixb history search` — the earlier conversations found, the closest first: what each is called,
+ * `sixb threads search` — the earlier conversations found, the closest first: what each is called,
  * when it was last written in, and what was asked in it. Each opens as the chat around it
  * navigates; outside a chat, it is only named.
  */

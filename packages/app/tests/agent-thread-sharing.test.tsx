@@ -1055,7 +1055,7 @@ describe("a conversation on its owner's computer", () => {
     // No turn ran on the computer: back where its last turn ran, it marks no move.
     await waitFor(() => expect(requests).toContain("DELETE /api/agent-threads/thr_1/computer"))
     await waitFor(() =>
-      expect(view.queryByRole("button", { name: "Continue in the cloud" })).toBeNull()
+      expect(view.queryByRole("button", { name: "Continue in the cloud" }) === null).toBe(true)
     )
     expect(view.queryByText("Alice's MacBook Pro")).toBeNull()
     expect(view.queryByText("Waiting for q3 on Alice's MacBook Pro…")).toBeNull()

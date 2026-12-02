@@ -99,7 +99,7 @@ export function createAskParentTool(inbox: SubagentInbox): ModelTool<AskInput> {
 
 /**
  * The Agent's questions to the user. The turn ends after the step that asks (see
- * {@link stepAskedUser}); the app and the TUI show the questions with their choices, and the
+ * {@link stepAskedUser}); the app shows the questions with their choices, and the
  * user's answer is their next message, which the next turn reads after this call.
  */
 export function createAskUserTool(): ModelTool<AskInput> {

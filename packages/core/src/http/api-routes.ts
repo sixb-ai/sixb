@@ -488,9 +488,9 @@ export const SIXB_API_ROUTES: readonly SixbApiRoute[] = [
     agentApi: true,
     agentEffect: "read",
   },
-  // The Agent reads its own conversation with `sixb history`, the turns compaction summarized
-  // included, and the earlier conversations its search finds: never the one a sub-agent works for,
-  // and from a shared conversation none of its requester's private ones.
+  // The Agent reads its own conversation with `sixb threads messages`, the turns compaction
+  // summarized included, and the earlier conversations its search finds: never the one a sub-agent
+  // works for, and from a shared conversation none of its requester's private ones.
   {
     operationId: "listAgentThreadMessages",
     method: "GET",

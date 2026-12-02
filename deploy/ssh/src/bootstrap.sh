@@ -78,12 +78,15 @@ event "Install Bun $bun_version" "done"
 event "Install dependencies" "running"
 cd "$project"
 PATH="$bun_dir:$PATH" "$bun" install --frozen-lockfile --backend=hardlink
-for package in @sixb/cli:sixb @sixb/deploy-ssh:sixb-deploy-ssh; do
-  if [ ! -e "node_modules/.bin/${package#*:}" ]; then
-    echo "${package%%:*} is not installed. Add it to the project's dependencies." >&2
-    exit 1
-  fi
-done
+# The release runs the project's `sixb` package, not whatever links `.bin/sixb`: `@sixb/cli` does too.
+if [ ! -e node_modules/sixb/package.json ]; then
+  echo "sixb is not installed. Add it to the project's dependencies." >&2
+  exit 1
+fi
+if [ ! -e node_modules/.bin/sixb-deploy-ssh ]; then
+  echo "@sixb/deploy-ssh is not installed. Add it to the project's dependencies." >&2
+  exit 1
+fi
 if [ ! -e node_modules/@sixb/deploy-ssh/src/server/release.ts ]; then
   echo "This commit's @sixb/deploy-ssh is older than this sixb, which needs its release runner. Upgrade it, or deploy the commit with its own sixb." >&2
   exit 1

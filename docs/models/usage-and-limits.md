@@ -35,7 +35,7 @@ billed it. Under a limit, that unknown
 usage blocks the calls after it, as any call that fails mid-stream does.
 
 Keep the [workers](../deployment/overview.md#start-services) running so accounting can recover
-from temporary storage failures. `sixb dev` and automatic `sixb worker-group` selection
+from temporary storage failures. `sixb dev` and automatic `sixb serve worker-group` selection
 include the required worker. If you select worker types explicitly, include `agent`, even
 for projects that only use decision, embedding, or audio models. Accounting recovery does not require a sandbox.
 

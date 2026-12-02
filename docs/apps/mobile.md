@@ -127,4 +127,4 @@ is the height to lay a full-screen view out in.
 Desktop browsers cannot reproduce the iOS keyboard, safe areas or the installed app. Use an iPhone,
 or the iOS Simulator with the app added to the Home Screen. The simulator's synthetic touches never
 trigger iOS's back swipe, so check that on a device. The launch image, offline opening and the
-service worker need a production build: `sixb build`, then `sixb app`.
+service worker need a production build: `sixb build`, then `sixb serve app`.

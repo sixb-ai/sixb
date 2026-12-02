@@ -116,7 +116,6 @@ describe("the run's context directory", () => {
       SIXB_ONTOLOGY_DIR: join(contextDirectory, "ontology"),
       SIXB_BIN_DIR: join(contextDirectory, "bin"),
       BASH_ENV: join(contextDirectory, "context/bash-env"),
-      SIXB_RUN_CONTEXT: join(contextDirectory, "context/run.json"),
       SIXB_ATTACHMENTS: join(contextDirectory, "context/attachments.json"),
       SIXB_ATTACHMENT_DIR: join(contextDirectory, "attachments"),
       SIXB_ARTIFACTS: join(contextDirectory, "context/artifacts.json"),
@@ -129,7 +128,6 @@ describe("the run's context directory", () => {
       "bin/sixb",
       "lib/sixb.mjs",
       "lib/search.mjs",
-      "context/run.json",
       "context/attachments.json",
       "context/artifacts.json",
       "attachments/message-1/0-terms.md",
@@ -142,8 +140,8 @@ describe("the run's context directory", () => {
 })
 
 describe("the run's API access", () => {
-  // Guard proof: give commands `input.apiBaseUrl` in place of the credentialed address; both
-  // assertions on it fail.
+  // Guard proof: give commands `input.apiBaseUrl` in place of the credentialed address; the
+  // assertion fails.
   test("commands reach the API at the sandbox's credentialed address", async () => {
     root = realpathSync(mkdtempSync(join(tmpdir(), "sixb-api-access-")))
     const sandbox = Object.assign(new LocalBashSandbox(root), {
@@ -160,12 +158,7 @@ describe("the run's API access", () => {
       ontologyFiles: [],
     })
 
-    expect(env.SIXB_API_BASE_URL).toBe("unix:/tmp/forwarder.sock#http://api.example.test")
-    const runContext = readFileSync(
-      join(root, SANDBOX_CONTEXT_DIRECTORY, "context/run.json"),
-      "utf8"
-    )
-    expect(JSON.parse(runContext).apiBaseUrl).toBe(env.SIXB_API_BASE_URL)
+    expect(env.SIXB_API_URL).toBe("unix:/tmp/forwarder.sock#http://api.example.test")
   })
 
   test("refuses a sandbox that cannot add the run token", async () => {

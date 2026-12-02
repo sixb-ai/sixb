@@ -31,7 +31,8 @@ const CLI_COMMANDS = {
   "pipeline-runs": ["list", "get"],
   models: ["list", "get", "text", "image", "speech", "transcribe", "calls"],
   api: ["get", "post"],
-  memory: ["save", "pull"],
+  memory: ["get", "save", "pull"],
+  threads: ["messages", "search"],
 } as const
 
 type CliGroup = keyof typeof CLI_COMMANDS
@@ -149,13 +150,21 @@ export function classifyCommand(command: string): BashIntent {
 }
 
 /**
- * `sixb history …` piped only into `head` or `tail`, as models often run it: the same command, its
- * text output cut short. Its view reads that text line by line, so it shows as the command itself.
+ * `sixb threads messages|search …` (or `sixb history …` in older threads) piped only into `head` or
+ * `tail`, as models often run it: the same command, its text output cut short. Its view reads that
+ * text line by line, so it shows as the command itself.
  */
+const PAGED_TEXT_COMMANDS: ReadonlySet<SixbCommandName> = new Set([
+  "history",
+  "history.search",
+  "threads.messages",
+  "threads.search",
+])
+
 function pagedHistoryCommand(segments: readonly ShellSegment[]): AtomicBashIntent | null {
   const [first, ...pagers] = segments
   const intent = classifyAtomicCommand(first)
-  if (intent.kind !== "sixb" || !intent.command.startsWith("history")) return null
+  if (intent.kind !== "sixb" || !PAGED_TEXT_COMMANDS.has(intent.command)) return null
 
   const onlyPaged = pagers.every(
     (segment) =>
@@ -351,7 +360,7 @@ function classifySkillRead(
 
 // --- Earlier conversations --------------------------------------------------
 
-/** A conversation `sixb history search` found, as the chat lists it. */
+/** A conversation `sixb threads search` found, as the chat lists it. */
 export interface FoundConversation {
   readonly id: string
   readonly title?: string
@@ -615,17 +624,21 @@ function describeSixb(
       return icon("terminal", m.doctor)
     case "context":
       return icon("project", m.runContext)
-    case "history": {
-      const seq = positionals(intent.args)[0]
-      // Another of the user's conversations, which a search found, never this one's history.
-      if (intent.args.some((arg) => arg === "--thread" || arg.startsWith("--thread="))) {
-        return seq
-          ? icon("transcript", m.earlierMessage, seq)
-          : icon("transcript", m.earlierConversation)
-      }
-      return seq ? icon("transcript", m.historyMessage, seq) : icon("transcript", m.history)
-    }
-    case "history.search": {
+    // `history` is the command older conversations ran; `threads messages` the one they run now.
+    case "history":
+      return conversationRead(
+        m,
+        positionals(intent.args)[0],
+        intent.args.some((arg) => arg === "--thread" || arg.startsWith("--thread="))
+      )
+    case "threads.messages":
+      return conversationRead(
+        m,
+        optionValue(intent.args, "--seq"),
+        positionals(intent.args).length > 0
+      )
+    case "history.search":
+    case "threads.search": {
       const query = positionals(intent.args).join(" ").trim()
       return withDetail(
         icon("conversations", m.historySearch),
@@ -808,6 +821,7 @@ function describeSixb(
         memorySaveMessage(intent.args)
       )
     }
+    case "memory.get":
     case "memory.pull":
       return icon("memory", m.memoryPull)
     default:
@@ -884,6 +898,23 @@ function referenceTitle(reference: string): string {
 }
 
 // --- Small helpers ---------------------------------------------------------
+
+/**
+ * Reading a conversation: this one's history, or `earlier`, another of the user's conversations that
+ * a search found.
+ */
+function conversationRead(
+  m: AgentMessages["bash"],
+  seq: string | undefined,
+  earlier: boolean
+): BashDescription {
+  if (earlier) {
+    return seq
+      ? icon("transcript", m.earlierMessage, seq)
+      : icon("transcript", m.earlierConversation)
+  }
+  return seq ? icon("transcript", m.historyMessage, seq) : icon("transcript", m.history)
+}
 
 /** Resolve a catalog headline, passing `args` to its functions. */
 function icon<TArgs extends unknown[]>(

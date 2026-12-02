@@ -46,10 +46,10 @@ guard("SmolvmSandbox (real bare VM)", () => {
   }, 180_000)
 
   test("guest reads files materialized in-guest via writeFiles", async () => {
-    const runContextPath = join(sandbox.workingDirectory, ".sixb", "agent", "context", "run.json")
-    await sandbox.writeFiles([{ path: runContextPath, contents: '{"ok":true}' }])
+    const contextPath = join(sandbox.workingDirectory, ".sixb", "agent", "context", "context.json")
+    await sandbox.writeFiles([{ path: contextPath, contents: '{"ok":true}' }])
 
-    const result = await sandbox.runCommand("sh", ["-lc", "cat .sixb/agent/context/run.json"])
+    const result = await sandbox.runCommand("sh", ["-lc", "cat .sixb/agent/context/context.json"])
     expect(result.exitCode).toBe(0)
     expect(result.stdout).toContain('"ok":true')
   }, 180_000)

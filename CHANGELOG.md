@@ -4,6 +4,32 @@ Sixb packages are versioned independently. Each release entry names the packages
 
 ## Unreleased
 
+### Breaking changes
+
+- A project installs the `sixb` package instead of `@sixb/cli`, and gets every command from it. In
+  each project: `bun remove @sixb/cli && bun add sixb`. Commands in `package.json` scripts stay as
+  they are, `sixb dev` included. A deploy stops early when `sixb` is missing.
+- `@sixb/cli` is now a small package with no dependencies, for use outside a project: sign-in and the
+  API commands. Inside a project, it hands every other command to the project's `sixb`.
+- Production roles moved under `sixb serve`. Update Dockerfiles, systemd units and process managers
+  that start them; `sixb deploy` already does.
+
+  | Before | Now |
+  | --- | --- |
+  | `sixb api`, `app`, `orchestrator`, `rules`, `worker`, `worker-group` | `sixb serve <role>` |
+  | `sixb token …` | `sixb tokens …` |
+  | `sixb token create --name <name>`, `revoke --id <id>` | `sixb tokens create <name>`, `revoke <id>` |
+  | `sixb service-account …` | `sixb service-accounts …`, with names and ids as arguments |
+  | `sixb history [seq]`, `sixb history search <text>` | `sixb threads messages [--seq <n>]`, `sixb threads search <text>` |
+  | `sixb init` | `bun create sixb` |
+  | `sixb` alone, `sixb agent` | the desktop app, or `sixb connect` |
+  | `@sixb/cli-core` | `@sixb/cli` |
+
+- The CLI reads its instance from `SIXB_API_URL` and `SIXB_API_TOKEN`. It no longer reads
+  `SIXB_API_BASE_URL`, `SIXB_TOKEN` or `SIXB_API_PUBLIC_ORIGIN`.
+- A wrong argument, profile or API address exits `2`; an unexpected failure exits `1`. Both used to
+  exit `3`, which now means the API failed or your sign-in ended.
+
 ### Highlights
 
 - Conversations on models that replay encrypted reasoning, such as OpenAI's GPT and Google's

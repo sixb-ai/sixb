@@ -144,7 +144,7 @@ describe("dataset triggers on DuckLake", () => {
     })
   }
 
-  /** The passes `sixb orchestrator` would run: fresh ones start as a restart does. */
+  /** The passes `sixb serve orchestrator` would run: fresh ones start as a restart does. */
   function maintenancePasses() {
     const { routes } = compileRoutesWithDiagnostics({
       schedules: [ordersUpdated],

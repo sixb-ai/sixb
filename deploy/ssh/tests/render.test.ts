@@ -24,6 +24,7 @@ function manifestFor(candidate: DeployRelease, holdExclusive = false) {
     layout,
     slot: green,
     release: next,
+    projectSixb: `${next.project}/node_modules/sixb/src/index.ts`,
     holdExclusive,
   })
 }
@@ -56,7 +57,8 @@ describe("deployment files", () => {
       processName: "northline-api",
       command: next.bun,
       args: [
-        `${next.project}/node_modules/.bin/sixb`,
+        `${next.project}/node_modules/sixb/src/index.ts`,
+        "serve",
         "api",
         "--host",
         "127.0.0.1",

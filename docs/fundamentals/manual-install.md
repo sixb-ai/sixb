@@ -5,11 +5,11 @@ Add Sixb to an existing Bun and TypeScript project. For a new project, use the
 
 ## Install Sixb
 
-Use Bun **1.4.2 or later** and install the runtime, the CLI, and the app with the React packages
+Use Bun **1.4.2 or later** and install the runtime, the `sixb` command, and the app with the React packages
 it is built from:
 
 ```bash
-bun add @sixb/core @sixb/cli @sixb/app react react-dom react-router-dom @tanstack/react-query
+bun add @sixb/core sixb @sixb/app react react-dom react-router-dom @tanstack/react-query
 ```
 
 ## Define your first object

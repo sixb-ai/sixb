@@ -146,8 +146,8 @@ Service accounts are managed by members whose membership policy includes `servic
 For example, after signing in with the CLI, create a service account in a group your policy covers, then issue its token:
 
 ```bash
-sixb service-account create --id finance-integration --name "Finance integration" --group finance-team
-sixb service-account token create finance-integration --name "Production" --expires-in 30d
+sixb service-accounts create "Finance integration" --id finance-integration --group finance-team
+sixb service-accounts tokens create finance-integration "Production" --expires-in 30d
 ```
 
 The group's roles determine what the token can do. Service-account tokens cannot create more credentials or administer service accounts.

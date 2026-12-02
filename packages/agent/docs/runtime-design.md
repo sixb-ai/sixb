@@ -166,8 +166,8 @@ it: a call that carries another model's, after a switch or a fallback, measures 
 
 - **It aims at 60 % of the limit**: the system prompt and tools, the summary at its longest, and
   the recent turns that fit the rest stay; the next turns grow into the room left. A context that
-  does not fit even compacted fails the turn as `agent.context_limit_exceeded`, which the app and
-  the TUI show without a retry.
+  does not fit even compacted fails the turn as `agent.context_limit_exceeded`, which the app
+  shows without a retry.
 - **An idle thread compacts below the limit** when its last model call is older than the cache its
   calls ask for (`modelCacheLifetimeMs`: an hour for a conversation) and it weighs at least
   `AGENT_IDLE_COMPACTION_TOKENS`, when compacting brings it under that size
@@ -185,13 +185,13 @@ it: a call that carries another model's, after a switch or a fallback, measures 
   summary writes fails the thread.
 - **A history too long to read at once** is summarized in steps, oldest first, each from the summary
   so far; a turn too large alone is read with its longest texts and results cut.
-- The whole conversation stays stored: `sixb history` reads it in the sandbox, through the run's
-  own thread. A run token also reads the earlier conversations its search finds
+- The whole conversation stays stored: `sixb threads messages` reads it in the sandbox, through the
+  run's own thread. A run token also reads the earlier conversations its search finds
   (`POST /api/agent-threads/search`): its requester's, never the one it works for, and from a shared
   conversation none of their private ones. A sub-agent reads as its conversation does; a workflow's
-  agent node reads no other thread. `sixb history search` finds them and `sixb history --thread`
-  reads one. The prompt names them only when the plan's `conversationSearch` is true: the project
-  has an embedding model, on storage that searches vectors.
+  agent node reads no other thread. `sixb threads search` finds them and
+  `sixb threads messages <id>` reads one. The prompt names them only when the plan's
+  `conversationSearch` is true: the project has an embedding model, on storage that searches vectors.
 
 ## How agents use a sandbox
 
@@ -521,7 +521,7 @@ id, names the child, so it stays right across a continuation (`src/subagent-tool
 The conversational Agent asks the user with the same `ask`. The tool returns at once
 (`{ status: "asked" }`), and the turn ends after the step that asked (`stepAskedUser` in
 `runAgentTurn`'s `pauseAfterStep`), finishing `stop`: nothing waits for a decision, so no record
-holds it. The app and the TUI show the questions of a thread's last turn with their choices; the
+holds it. The app shows the questions of a thread's last turn with their choices; the
 user's answer is their next message, which the next turn reads right after the call. A call refused
 for its input asks nothing and the turn goes on. A held call in the same step still pauses the turn
 `awaiting_approval`.

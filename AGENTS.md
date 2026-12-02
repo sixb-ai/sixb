@@ -13,7 +13,8 @@ Repo-wide agent instructions for `sixb`.
 - `packages/server`: Elysia HTTP/WebSocket API and OpenAPI generation
 - `packages/ui`: shared React component library; knows nothing about Sixb, so the docs site uses it
 - `packages/client`: generated typed client artifacts
-- `packages/cli`: CLI entrypoint for `sixb`
+- `packages/sixb`: `sixb`, the package a project installs: every command, running the project (`dev`, `serve` roles, `build`, deploy, storage, `connect`) and its API
+- `packages/cli`: `@sixb/cli`, the dependency-free API commands `sixb` imports and the agent's sandbox runs; installed globally, it runs them anywhere and hands project commands to the project's `sixb`
 - `packages/create-sixb`: zero-dependency project scaffolder and template
 - `packages/app`: the project app: shell, built-in pages (Home, the agent, object pages, and the
   Console and Settings sections in `src/pages/`), dev server and build
@@ -172,6 +173,9 @@ source.
 - Await a rejection that might never settle as `await promise.catch((error) => error)`, not
   `expect(promise).rejects`: on Bun 1.4.4 the latter hangs the whole file past the per-test
   timeout, so a regression shows up as a guard stall instead of a named failure.
+- Compare DOM nodes inside `waitFor` as booleans: `expect(node === null).toBe(true)`, not
+  `expect(node).toBeNull()`. A failed try prints the whole document, seconds of work on a slow
+  runner, and a retried check is expected to fail at first.
 - A negative check must be able to fail. Asserting that a spy was not called before the async work
   that would call it could run, or that nothing arrived during a quiet window, passes either way.
   Assert on the durable record, or publish what should be filtered out first so the first thing

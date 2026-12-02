@@ -13,7 +13,7 @@ import {
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { type ChildRunner, ComputerRunner, runApiCredential } from "@sixb/agent"
-import { AGENT_RUNTIME_PROFILE, agentMemoryFileHash } from "@sixb/cli-core"
+import { agentMemoryFileHash } from "@sixb/cli"
 import {
   AgentDefinitionError,
   type AgentMessagePart,
@@ -207,7 +207,9 @@ import type {
 import { workflowStepTools } from "../src/workflow-node-execution"
 import * as workspaceFiles from "../src/workspace-files"
 import { WorkspaceRunFilesConflictError } from "../src/workspace-files"
+import { realLoopTurn, settleUnderFakeTime, underFakeTime } from "./fake-time"
 import { expectReplayedPrefix, withJsonbKeyOrder } from "./replay-bytes"
+import { STATUS_SCRIPT, sandboxStatus } from "./sandbox-status"
 
 const PROJECT_ID = "agent-worker-tests"
 const TEST_AGENT_API_BASE_URL = "http://localhost:3002/api/"
@@ -296,57 +298,6 @@ function observeQueueSettlement<TFailure>(queue: {
       retried.mockRestore()
     },
   }
-}
-
-/**
- * One real event-loop turn, so pending I/O settles while timers are fake. A message is used because
- * a `setImmediate` callback was seen to wait up to a second for an unrelated wake-up in this mode.
- */
-function realLoopTurn(): Promise<void> {
-  const { port1, port2 } = new MessageChannel()
-  return new Promise((resolve) => {
-    port1.onmessage = () => {
-      port1.close()
-      port2.close()
-      resolve()
-    }
-    port2.postMessage(null)
-  })
-}
-
-/**
- * Drive fake timers until `check` holds. Each step takes one real event-loop turn, then moves fake
- * time forward by `stepMs`. A step of 0 never moves the clock, to wait for a phase without letting
- * a deadline pass (Bun's `advanceTimersByTime(0)` moves it 1ms, so it is not called).
- */
-async function underFakeTime<T>(
-  check: () => T | null | undefined | false | Promise<T | null | undefined | false>,
-  label: string,
-  stepMs = 50
-): Promise<T> {
-  for (let step = 0; step < 2_000; step += 1) {
-    await realLoopTurn()
-    const value = await check()
-    if (value !== null && value !== undefined && value !== false) return value
-    if (stepMs > 0) jest.advanceTimersByTime(stepMs)
-  }
-  throw new Error(`[test] ${label} did not settle under fake time.`)
-}
-
-/** Settle a promise whose work waits on fake timers, with its value or its error. */
-async function settleUnderFakeTime<T>(promise: Promise<T>, label: string): Promise<T> {
-  let outcome: { readonly value: T } | { readonly error: unknown } | undefined
-  promise.then(
-    (value) => {
-      outcome = { value }
-    },
-    (error: unknown) => {
-      outcome = { error }
-    }
-  )
-  const settled = await underFakeTime(() => outcome, label)
-  if ("error" in settled) throw settled.error
-  return settled.value
 }
 
 /** Stop a worker started under fake timers: its shutdown may still wait on a backoff. */
@@ -1354,19 +1305,8 @@ class RecordingSandbox implements Sandbox {
         durationMs: 1,
       }
     }
-    if (command === "bash" && script === "sixb status") {
-      return {
-        exitCode: 0,
-        stdout: JSON.stringify({
-          ok: true,
-          profile: AGENT_RUNTIME_PROFILE,
-          cli: { version: "1" },
-          javascript: { name: "node", version: "22.0.0" },
-          project: { id: PROJECT_ID },
-        }),
-        stderr: "",
-        durationMs: 1,
-      }
+    if (command === "bash" && script === STATUS_SCRIPT) {
+      return { exitCode: 0, stdout: sandboxStatus(PROJECT_ID), stderr: "", durationMs: 1 }
     }
     if (command === "bash" && script === "create-view-image") {
       this.files.set(join(this.workingDirectory, "scratch", "bash-image.png"), TEST_PNG_BYTES)
@@ -1491,7 +1431,7 @@ class RecordingSandbox implements Sandbox {
       return {
         exitCode: 0,
         stdout: [
-          `base=${env.SIXB_API_BASE_URL ?? ""}`,
+          `base=${env.SIXB_API_URL ?? ""}`,
           `project=${env.SIXB_PROJECT_ID ?? ""}`,
           `agent=${env.SIXB_ACTOR_ID ?? ""}`,
           `thread=${env.SIXB_THREAD_ID ?? ""}`,
@@ -1499,7 +1439,6 @@ class RecordingSandbox implements Sandbox {
           `skills=${env.SIXB_SKILLS_DIR ?? ""}`,
           `bin=${env.SIXB_BIN_DIR ?? ""}`,
           `bashEnv=${env.BASH_ENV ?? ""}`,
-          `context=${env.SIXB_RUN_CONTEXT ?? ""}`,
           `attachments=${env.SIXB_ATTACHMENTS ?? ""}`,
           `attachmentDir=${env.SIXB_ATTACHMENT_DIR ?? ""}`,
           `artifacts=${env.SIXB_ARTIFACTS ?? ""}`,
@@ -5475,11 +5414,11 @@ describe("AgentWorker", () => {
       expect(childEnv).toContain(`base=${base}\\n`)
       expect(childEnv).toContain(`run=${childRunId}\\n`)
       expect(childEnv).toContain(
-        `context=${workspace?.workingDirectory}/.sixb/agent/threads/${childThreadId}/context/run.json`
+        `bashEnv=${workspace?.workingDirectory}/.sixb/agent/threads/${childThreadId}/context/bash-env`
       )
       const parentEnv = toolResultText(parentCalls[6], "parent_env")
       expect(parentEnv).toContain(`run=${requested.run.id}\\n`)
-      expect(parentEnv).toContain(`context=${workspace?.workingDirectory}/.sixb/agent/context/`)
+      expect(parentEnv).toContain(`bashEnv=${workspace?.workingDirectory}/.sixb/agent/context/`)
       expect(workspace?.credentials).toEqual([])
 
       // It hands back nothing: what it changed is in the workspace.
@@ -6837,7 +6776,7 @@ describe("AgentWorker", () => {
               type: "tool-call",
               toolCallId: "history",
               toolName: "bash",
-              input: JSON.stringify({ command: "sixb history" }),
+              input: JSON.stringify({ command: "sixb threads messages" }),
             },
             finish("tool-calls"),
           ])
@@ -7107,7 +7046,7 @@ describe("AgentWorker", () => {
       // Its unfinished last line goes, and the summary says where the rest is.
       const checkpoint = await storage.checkpoints.getLatest({ projectId: PROJECT_ID, threadId })
       expect(checkpoint?.summary).toBe(
-        "## Goal\n\n[The summary was cut short here. `sixb history` prints the earlier conversation.]"
+        "## Goal\n\n[The summary was cut short here. `sixb threads messages` prints the earlier conversation.]"
       )
     } finally {
       await worker.stop()
@@ -9204,8 +9143,8 @@ describe("AgentWorker", () => {
       expect(stdoutValue(firstBash.stdout, "skills")).not.toBe(
         stdoutValue(secondBash.stdout, "skills")
       )
-      expect(stdoutValue(firstBash.stdout, "context")).not.toBe(
-        stdoutValue(secondBash.stdout, "context")
+      expect(stdoutValue(firstBash.stdout, "bashEnv")).not.toBe(
+        stdoutValue(secondBash.stdout, "bashEnv")
       )
       const systemPrompt = firstEnvironment.turnContext.systemPrompt
       expect(systemPrompt).toContain("<sixb_mode_rules>")
@@ -10824,8 +10763,8 @@ describe("AgentWorker", () => {
     ["a missing file", "reports/missing.csv", "'reports/missing.csv': it does not exist"],
     [
       "the run's own context through a link",
-      "ctx/run.json",
-      "'ctx/run.json': it is part of the run context Sixb installs under .sixb/agent.",
+      "ctx/attachments.json",
+      "'ctx/attachments.json': it is part of the run context Sixb installs under .sixb/agent.",
     ],
     [
       "a path outside the sandbox",
@@ -10834,8 +10773,8 @@ describe("AgentWorker", () => {
     ],
     [
       "the run's own context",
-      ".sixb/agent/context/run.json",
-      "'.sixb/agent/context/run.json': it is part of the run context Sixb installs under .sixb/agent.",
+      ".sixb/agent/context/attachments.json",
+      "'.sixb/agent/context/attachments.json': it is part of the run context Sixb installs under .sixb/agent.",
     ],
     ["too many files", "reports/daily", "51 files; a child receives at most 50."],
     [
@@ -13059,8 +12998,8 @@ describe("AgentWorker", () => {
       )
       expect(command?.options.env?.SIXB_SCRIPT).toBe("echo 'Hello, world!' | grep Hello")
       expect(command?.options.cwd).toBeUndefined()
-      expect(command?.options.env?.SIXB_API_BASE_URL).toBe("http://localhost:3002")
-      expect(command?.options.env).not.toHaveProperty("SIXB_TOKEN")
+      expect(command?.options.env?.SIXB_API_URL).toBe("http://localhost:3002")
+      expect(command?.options.env).not.toHaveProperty("SIXB_API_TOKEN")
       expect(runTokenRunId(createOptions)).toBe(run.id)
       expect(command?.options.env?.SIXB_SKILLS_DIR).toContain("/.sixb/agent/skills")
       expect(command?.options.timeout).toBe(1234)
@@ -14091,8 +14030,8 @@ describe("AgentWorker", () => {
       expect(command?.command).toBe("bash")
       expect(command?.args).toEqual(loginShell("print-sixb-env").args)
       const env = command?.options.env
-      expect(env?.SIXB_API_BASE_URL).toBe("http://localhost:3002")
-      expect(env).not.toHaveProperty("SIXB_TOKEN")
+      expect(env?.SIXB_API_URL).toBe("http://localhost:3002")
+      expect(env).not.toHaveProperty("SIXB_API_TOKEN")
       expect(runTokenRunId(createOptions)).toBe(runId)
       expect(env?.SIXB_PROJECT_ID).toBe(PROJECT_ID)
       expect(env?.SIXB_ACTOR_ID).toBeUndefined()
@@ -14103,10 +14042,9 @@ describe("AgentWorker", () => {
       expect(env?.SIXB_CONTEXT_DIR).toContain("/.sixb/agent")
       expect(env?.SIXB_SKILLS_DIR).toContain("/.sixb/agent/skills")
       expect(env?.SIXB_BIN_DIR).toContain("/.sixb/agent/bin")
-      expect(env?.SIXB_AGENT_RUNTIME_PROFILE).toBe(AGENT_RUNTIME_PROFILE)
+      expect(env?.SIXB_AGENT_RUNTIME_PROFILE).toBe("sixb-agent-runtime/v1")
       expect(env?.SIXB_RUNTIME_PROBE_FILE).toContain("/.sixb/agent/runtime/read-probe.txt")
       expect(env?.BASH_ENV).toContain("/.sixb/agent/context/bash-env")
-      expect(env?.SIXB_RUN_CONTEXT).toContain("/.sixb/agent/context/run.json")
       expect(env?.SIXB_ATTACHMENTS).toContain("/.sixb/agent/context/attachments.json")
       expect(env?.SIXB_ATTACHMENT_DIR).toContain("/.sixb/agent/attachments")
       expect(env?.SIXB_ARTIFACTS).toContain("/.sixb/agent/context/artifacts.json")
@@ -14115,11 +14053,11 @@ describe("AgentWorker", () => {
       expect(env?.SIXB_API_GUIDE).toBeUndefined()
       expect(env?.SIXB_ACCESS_TOKEN).toBeUndefined()
 
-      if (!env?.SIXB_SKILLS_DIR || !env.SIXB_BIN_DIR || !env.BASH_ENV || !env.SIXB_RUN_CONTEXT) {
+      if (!env?.SIXB_SKILLS_DIR || !env.SIXB_BIN_DIR || !env.BASH_ENV) {
         throw new Error("Expected sandbox API env.")
       }
 
-      // Skills + run context are materialized through sandbox.writeFiles (not the host fs), so read
+      // Skills and the CLI are materialized through sandbox.writeFiles (not the host fs), so read
       // them back from the sandbox's captured records the way a guest command would.
       const sandbox = sandboxes.sandboxes[0]
       if (!sandbox) {
@@ -14142,15 +14080,6 @@ describe("AgentWorker", () => {
       expect(sixbCli).toContain("command -v node")
       expect(sixbCli).not.toContain("SIXB_ACCESS_TOKEN")
 
-      const runContext = JSON.parse(sandbox.readFileContents(env.SIXB_RUN_CONTEXT)) as unknown
-      expect(runContext).toMatchObject({
-        projectId: PROJECT_ID,
-        threadId,
-        runId,
-        apiBaseUrl: env.SIXB_API_BASE_URL,
-        artifactsManifestPath: env.SIXB_ARTIFACTS,
-        artifactsDir: env.SIXB_ARTIFACTS_DIR,
-      })
       if (!env.SIXB_ARTIFACTS) throw new Error("Expected the artifacts manifest env.")
       expect(JSON.parse(sandbox.readFileContents(env.SIXB_ARTIFACTS))).toEqual({ artifacts: [] })
 
@@ -14169,9 +14098,8 @@ describe("AgentWorker", () => {
         stdoutTruncated: false,
         stderrTruncated: false,
       })
-      expect(stdout).toContain(`base=${env.SIXB_API_BASE_URL}`)
+      expect(stdout).toContain(`base=${env.SIXB_API_URL}`)
       expect(stdout).toContain(`skills=${env.SIXB_SKILLS_DIR}`)
-      expect(stdout).toContain(`context=${env.SIXB_RUN_CONTEXT}`)
       expect(stdout).toContain(`artifacts=${env.SIXB_ARTIFACTS}`)
       expect(stdout).toContain(`artifactsDir=${env.SIXB_ARTIFACTS_DIR}`)
       expect(stdout).toContain("token=")
@@ -18035,9 +17963,9 @@ describe("context of a child and of a workflow step", () => {
       const [replayed] = childRequests.splice(0)
       expect(replayed && isSummaryRequest(replayed)).toBe(false)
       expectReplayedPrefix(secondRun.at(-1), replayed, CHILD.provider)
-      // Its summary sends it to no `sixb history`, which does not answer a child.
+      // Its summary sends it to no `sixb threads messages`, which does not answer a child.
       // Reproduce: read the child's thread as a conversation's in subagentThreadContext.
-      expect(JSON.stringify(replayed?.messages)).not.toContain("sixb history")
+      expect(JSON.stringify(replayed?.messages)).not.toContain("sixb threads messages")
     } finally {
       await stopUnderFakeTime(worker)
       setSystemTime()
@@ -18105,7 +18033,7 @@ describe("context of a child and of a workflow step", () => {
   // Reproduce: leave `idle` out of preflightSubagentContext; the continuation then replays the
   // whole earlier run, about 225,000 tokens its cache no longer holds, and writes no checkpoint.
   // Write its summary as a conversation's (historyReadable in compactAgentConversation), and the
-  // child is told to run `sixb history`, which does not answer a child.
+  // child is told to run `sixb threads messages`, which does not answer a child.
   test.each([
     {
       summary: "longer than its room",
@@ -18178,7 +18106,7 @@ describe("context of a child and of a workflow step", () => {
       // It goes on from what its summary kept, which sends it nowhere it cannot read.
       const resumed = JSON.stringify(childRequests[1]?.messages)
       expect(resumed).toContain(input.kept)
-      expect(resumed).not.toContain("sixb history")
+      expect(resumed).not.toContain("sixb threads messages")
     } finally {
       await stopUnderFakeTime(worker)
       setSystemTime()

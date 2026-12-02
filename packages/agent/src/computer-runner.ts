@@ -218,11 +218,6 @@ export class ComputerRunner {
     this.renewals.get(runId)?.()
   }
 
-  /** Whether a background command a turn started runs now. */
-  get runsBackgroundCommands(): boolean {
-    return [...this.background.values()].some((commands) => commands.running)
-  }
-
   /**
    * Stop every background command a turn left running, as `sixb` closes: the sandboxes kept for
    * them are torn down then, which {@link drain} waits for.

@@ -2,12 +2,9 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import { scaffoldProject } from "../src/scaffold"
 
 const repoRoot = resolve(import.meta.dir, "..", "..", "..")
 const createPackageDir = join(repoRoot, "packages", "create-sixb")
-const cliPackageDir = join(repoRoot, "packages", "cli")
-const cliCorePackageDir = join(repoRoot, "packages", "cli-core")
 
 // Packing invokes prepack builds. On Bun 1.3.14, letting the default 5s hook timeout
 // interrupt those builds can leave a parallel test worker spinning at 100% CPU.
@@ -16,7 +13,7 @@ const cliCorePackageDir = join(repoRoot, "packages", "cli-core")
 //   ./packages/orchestrator/tests/compile-routes.test.ts (as one command, behind ci-guard).
 // Bound each build in a separate process group so cleanup finishes before the hook expires.
 const PACK_BUDGET_SECONDS = 30
-const SETUP_BUDGET_MS = (3 * PACK_BUDGET_SECONDS + 10) * 1000
+const SETUP_BUDGET_MS = (PACK_BUDGET_SECONDS + 10) * 1000
 // Each packed command is a cold `bun` start; the bound only stops a wedged one.
 const COMMAND_TIMEOUT_MS = 20_000
 const COMMAND_TEST_TIMEOUT_MS = COMMAND_TIMEOUT_MS + 5_000
@@ -24,7 +21,6 @@ const COMMAND_TEST_TIMEOUT_MS = COMMAND_TIMEOUT_MS + 5_000
 let layoutRoot: string
 let runRoot: string
 let createEntry: string
-let cliEntry: string
 
 beforeAll(async () => {
   layoutRoot = await mkdtemp(join(tmpdir(), "create-sixb-packed-"))
@@ -32,24 +28,15 @@ beforeAll(async () => {
   const nodeModulesDir = join(layoutRoot, "node_modules")
   runRoot = join(layoutRoot, "run")
   await mkdir(artifactsDir, { recursive: true })
-  await mkdir(join(nodeModulesDir, "@sixb", "cli"), { recursive: true })
-  await mkdir(join(nodeModulesDir, "@sixb", "cli-core"), { recursive: true })
   await mkdir(join(nodeModulesDir, "create-sixb"), { recursive: true })
   await mkdir(runRoot, { recursive: true })
 
   const createTarball = await packPackage(createPackageDir, artifactsDir)
-  const cliTarball = await packPackage(cliPackageDir, artifactsDir)
-  const cliCoreTarball = await packPackage(cliCorePackageDir, artifactsDir)
   await extractPackage(createTarball, join(nodeModulesDir, "create-sixb"))
-  await extractPackage(cliTarball, join(nodeModulesDir, "@sixb", "cli"))
-  await extractPackage(cliCoreTarball, join(nodeModulesDir, "@sixb", "cli-core"))
 
-  // Nothing else is linked: every Sixb package stays isolated from workspace symlinks, and the
-  // commands run here print plain screens, which load no third-party package. The live screens'
-  // renderer loads only in a terminal.
+  // Nothing else is linked: every Sixb package stays isolated from workspace symlinks.
 
   createEntry = join(nodeModulesDir, "create-sixb", "dist", "index.js")
-  cliEntry = join(nodeModulesDir, "@sixb", "cli", "src", "index.tsx")
 }, SETUP_BUDGET_MS)
 
 afterAll(async () => {
@@ -57,21 +44,12 @@ afterAll(async () => {
 })
 
 describe("create-sixb packed artifacts", () => {
-  test("publishes the dependency in the correct direction", async () => {
+  test("publishes the scaffolder with no dependencies", async () => {
     const createManifest = await readPackageManifest(
       join(layoutRoot, "node_modules", "create-sixb")
     )
-    const cliManifest = await readPackageManifest(join(layoutRoot, "node_modules", "@sixb", "cli"))
-    const [createSourceManifest, cliCoreSourceManifest] = await Promise.all([
-      readPackageManifest(createPackageDir),
-      readPackageManifest(cliCorePackageDir),
-    ])
 
     expect(createManifest.dependencies).toBeUndefined()
-    // Keep checking workspace:^ packing across releases. To reproduce the old failure,
-    // restore the hard-coded ^0.1.5 cli-core expectation and run this E2E with cli-core 0.1.6.
-    expect(cliManifest.dependencies?.["create-sixb"]).toBe(`^${createSourceManifest.version}`)
-    expect(cliManifest.dependencies?.["@sixb/cli-core"]).toBe(`^${cliCoreSourceManifest.version}`)
   })
 
   test.concurrent(
@@ -103,25 +81,6 @@ describe("create-sixb packed artifacts", () => {
       expect(result.stdout).not.toContain("\u001b[")
       expect(result.stderr).toBe("")
       await assertScaffold(join(cwd, "starter"), "starter")
-    },
-    COMMAND_TEST_TIMEOUT_MS
-  )
-
-  test.concurrent(
-    "initializes a project through the packed sixb CLI",
-    async () => {
-      const cwd = await createRunDirectory("cli")
-      const result = await runPacked([cliEntry, "init", "starter-cli"], cwd)
-
-      expect(result.exitCode).toBe(0)
-      expect(result.stdout).toContain("Sixb initialized")
-      expect(result.stdout).toContain("starter-cli")
-      expect(result.stdout).toContain(
-        "Next steps\n  $ cd starter-cli\n  $ bun install\n  $ bun run dev"
-      )
-      expect(result.stdout).toMatch(/starter-cli · \d+ files/)
-      expect(result.stderr).toBe("")
-      await assertScaffold(join(cwd, "starter-cli"), "starter-cli")
     },
     COMMAND_TEST_TIMEOUT_MS
   )
@@ -163,16 +122,6 @@ describe("create-sixb packed artifacts", () => {
     },
     COMMAND_TEST_TIMEOUT_MS
   )
-
-  test("never overwrites an existing project tsconfig during init", async () => {
-    const target = await createRunDirectory("existing-tsconfig")
-    const tsconfigPath = join(target, "tsconfig.json")
-    const existing = '{"compilerOptions":{"strict":false}}\n'
-    await writeFile(tsconfigPath, existing)
-
-    await expect(scaffoldProject(target, { allowExisting: true })).rejects.toThrow()
-    expect(await readFile(tsconfigPath, "utf8")).toBe(existing)
-  })
 })
 
 async function readPackageManifest(packageDir: string): Promise<{
@@ -303,8 +252,10 @@ async function assertScaffold(projectDir: string, name: string): Promise<void> {
     await readFile(join(createPackageDir, "template", "package.json"), "utf8")
   ) as { dependencies: Record<string, string> }
 
-  expect(packageJson.dependencies?.["@sixb/cli"]).toStartWith("^")
-  expect(packageJson.dependencies?.["@sixb/cli"]).toBe(template.dependencies["@sixb/cli"])
+  // One package gives a project every `sixb` command.
+  expect(packageJson.dependencies?.sixb).toStartWith("^")
+  expect(packageJson.dependencies?.sixb).toBe(template.dependencies.sixb)
+  expect(packageJson.dependencies?.["@sixb/cli"]).toBeUndefined()
   expect(packageJson.dependencies?.["@sixb/ducklake"]).toBe(template.dependencies["@sixb/ducklake"])
   expect(packageJson.dependencies?.cobe).toBe("^2.0.1")
   expect(packageJson.dependencies?.["satellite.js"]).toBe("^7.1.0")

@@ -382,7 +382,7 @@ describe("an opened board, edited in place", () => {
     // `replaced`; the new picture keeps "Hero", or the reader is not asked for its description.
     expect(source()).toMatch(/<img src="images\/[^"]+" alt="">/)
     const description = view.getByRole("textbox", { name: "Description" })
-    await waitFor(() => expect(document.activeElement).toBe(description))
+    await waitFor(() => expect(document.activeElement === description).toBe(true))
     await closePopovers(view)
 
     canvas.undo()

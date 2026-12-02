@@ -92,6 +92,11 @@ export function packageName(packageInfo: PublishablePackage): string {
   return packageInfo.packageJson.name ?? packageInfo.dir
 }
 
+/** Whether a dependency names one of this repo's packages: `@sixb/*`, `sixb` or `create-sixb`. */
+export function isSixbPackageName(name: string): boolean {
+  return name.startsWith("@sixb/") || name === "sixb" || name === "create-sixb"
+}
+
 /**
  * Names of the sibling workspace packages this one depends on. Defaults to the fields that ship,
  * which is what publishing has to order. Pass `fields` to ask a different question: what a package
@@ -105,7 +110,7 @@ export function internalDependencies(
 
   for (const field of fields) {
     for (const dependency of Object.keys(packageJson[field] ?? {})) {
-      if (dependency.startsWith("@sixb/") || dependency === "create-sixb") names.add(dependency)
+      if (isSixbPackageName(dependency)) names.add(dependency)
     }
   }
 

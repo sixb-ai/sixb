@@ -178,7 +178,7 @@ function plural(count: number, unit: string): string {
 
 /**
  * What a command's message part keeps of an output saved to a file: each stream within
- * 20,000 characters, as the app, the TUI and `sixb history` show it.
+ * 20,000 characters, as the app and `sixb threads messages` show it.
  */
 export function keptCommandOutput(output: CommandResult): BashToolOutput {
   return truncateCommandResult(output)

@@ -10,7 +10,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { loadSandboxCliAssets } from "@sixb/cli-core"
+import { cliAssets } from "@sixb/cli/assets"
 import {
   AgentToolPublicError,
   AuthorizationError,
@@ -385,13 +385,12 @@ function documentFile(markdown: string) {
 
 /** The run's `sixb`, installed in the sandbox as a run installs it, reaching `apiBaseUrl`. */
 async function installSandboxCli(apiBaseUrl: string): Promise<Record<string, string>> {
-  const cli = await loadSandboxCliAssets()
   const bin = join(root, SANDBOX_CONTEXT_DIRECTORY, "bin")
   const lib = join(root, SANDBOX_CONTEXT_DIRECTORY, "lib")
   for (const directory of [bin, lib]) mkdirSync(directory, { recursive: true })
-  writeFileSync(join(bin, "sixb"), cli.launcher, { mode: 0o755 })
-  writeFileSync(join(lib, "sixb.mjs"), cli.artifact)
-  return { SIXB_BIN_DIR: bin, SIXB_API_BASE_URL: apiBaseUrl, SIXB_RUN_CONTEXT: "" }
+  writeFileSync(join(bin, "sixb"), cliAssets.launcher, { mode: 0o755 })
+  writeFileSync(join(lib, "sixb.mjs"), cliAssets.artifact)
+  return { SIXB_BIN_DIR: bin, SIXB_API_URL: apiBaseUrl }
 }
 
 /**

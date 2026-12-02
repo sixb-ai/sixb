@@ -136,7 +136,7 @@ The header reveals how the server spends its time, so it's off by default in pro
 
 Most projects start the API through the [CLI](../cli/overview.md#production-services). If you need to embed it in your own process, use `createSixbServer` from `@sixb/server`; the [package README](https://github.com/sixb-ai/sixb/tree/main/packages/server#readme) documents its options.
 
-An embedded server delivers the events a commit left undelivered and purges expired records, every minute. Pass `ontologyMaintenance: false` when the project also runs `sixb orchestrator`, which does that work.
+An embedded server delivers the events a commit left undelivered and purges expired records, every minute. Pass `ontologyMaintenance: false` when the project also runs `sixb serve orchestrator`, which does that work.
 
 It also writes what `sixb.datasets.ingest` stores before the call returns, since no lake worker would. A write that fails rejects the call, the changes stay stored, and the next `ingest` of that dataset writes them. Pass `ingestFlush: false` when a lake worker runs for the project. Cron schedules, lake cleanup and the report of changes that wait need an orchestrator.
 
