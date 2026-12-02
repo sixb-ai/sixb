@@ -377,10 +377,17 @@ async function main(): Promise<void> {
 main().catch(async (error) => {
   const { CliError, reportError } = await import("@sixb/cli")
   const failure = toCliError(error, CliError)
-  // With no command to explain, said as `@sixb/cli` says it: JSON where a program reads.
-  const unknownCommand = error instanceof CliUsageError && !error.help
-  if (unknownCommand || wantsManagementJson(args)) {
-    reportError(failure, { json: wantsManagementJson(args) || args.includes("--json") })
+  const json = wantsManagementJson(args) || args.includes("--json")
+  // Wrong input is said as `@sixb/cli` says it: JSON where a program reads. Only a person at a
+  // terminal gets the command's help with it.
+  const helpForPerson =
+    error instanceof CliUsageError &&
+    error.help !== null &&
+    !json &&
+    process.env.SIXB_OUTPUT !== "json" &&
+    process.stderr.isTTY === true
+  if (wantsManagementJson(args) || (error instanceof CliUsageError && !helpForPerson)) {
+    reportError(failure, { json })
   } else {
     // Loaded on demand: a command that succeeds never needs it.
     const { renderCliError, renderHelp } = await import("./ui")

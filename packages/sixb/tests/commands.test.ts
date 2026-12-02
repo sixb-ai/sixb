@@ -161,6 +161,20 @@ describe("sixb command line", () => {
     expect(JSON.parse(result.stderr)).toEqual({ error: { code: "invalid_arguments", message } })
   })
 
+  // Reproduce: in index.ts's catch, render the help for every CliUsageError that has one; a
+  // program reading stderr then gets the usage screen on stdout and nothing to parse.
+  test.concurrent.each([
+    [["dev", "--bogus"], "Unknown option '--bogus' for 'dev'.", "sixb dev"],
+    [["build", "--watch", "--json"], "Unknown option '--watch' for 'build'.", "sixb build"],
+  ])("reports wrong input to %j as JSON, with the command's usage", async (args, message, hint) => {
+    const result = await runCli(args)
+
+    expect(result).toMatchObject({ exitCode: 2, stdout: "" })
+    expect(JSON.parse(result.stderr)).toEqual({
+      error: { code: "invalid_arguments", message, hint },
+    })
+  })
+
   // Reproduce: drop `--help` from the help branch of parseCliArgs; `--help dev` fails.
   test.concurrent("reads --help dev as help dev", async () => {
     const help = await runCli(["--help", "dev"])
@@ -181,13 +195,14 @@ describe("sixb command line", () => {
     }
   })
 
-  test.concurrent("prints a usage error above the command's help", async () => {
-    const result = await runCli(["check", "--unknown-option"])
+  // What a person at a terminal sees for the same mistake.
+  test("prints a usage error above the command's help", async () => {
+    const { help, message } = usageError(["check", "--unknown-option"])
+    if (!help) throw new Error("Expected the help of 'sixb check'.")
+    const { output } = await runInProcess(() => renderHelp(help, message))
 
-    expect(result.exitCode).toBe(2)
-    expect(result.stdout).toContain("Unknown option '--unknown-option' for 'check'.")
-    expect(result.stdout).toContain("sixb check")
-    expect(result.stderr).toBe("")
+    expect(output).toContain("Unknown option '--unknown-option' for 'check'.")
+    expect(output).toContain("sixb check")
   })
 
   // Reproduce: pass `concurrency: undefined` to runWorker in src/index.ts, or skip
