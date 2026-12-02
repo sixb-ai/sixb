@@ -21,7 +21,7 @@ import {
 import { NodeSelection, Selection, TextSelection } from "../editor/core/state"
 import type { Mappable } from "../editor/core/transform"
 import type { Decoration, EditorView, NodeView } from "../editor/core/view"
-import { findBlockTypes } from "../editor/find-blocks"
+import { findBlockTypes, keptIndex } from "../editor/find-blocks"
 import {
   blockAt,
   blockKind,
@@ -182,9 +182,10 @@ export function startFrameEditor({
 
   // ── The `/` menu ──────────────────────────────────────────────────────
 
-  // Each key typed filters the kinds again and picks the first.
+  // Each key typed filters the kinds again, and a change elsewhere keeps the one picked.
   const openMenu = (range: { from: number; to: number }, query: string) => {
-    slash = { items: findBlockTypes(blocks, query), index: 0, range }
+    const items = findBlockTypes(blocks, query)
+    slash = { items, index: keptIndex(slash, items), range }
     schedule()
   }
 

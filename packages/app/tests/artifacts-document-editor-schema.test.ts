@@ -102,3 +102,48 @@ describe("a Markdown table in the editor", () => {
     }
   })
 })
+
+describe("what the editor does not know", () => {
+  // Reproduce by reconciling every child in YBinding.update, not only the known ones: the newer
+  // editor's block is deleted for everyone by the first edit beside it. Reproduce its move by
+  // inserting a replaced block before the next known one: it lands after the newer block. Reproduce
+  // the formatting by clearing every format key updateText finds: the comment is lost.
+  test("stays in the live document, where it was, through the edits around it", () => {
+    const fragment = built("First\n\nSecond\n\nThird\n")
+    const future = new Y.XmlElement("futureBlock")
+    future.setAttribute("id", "f1")
+    fragment.insert(1, [future])
+    const second = (fragment.get(2) as Y.XmlElement).get(0) as Y.XmlText
+    second.format(0, 6, { futureComment: { id: "c1" } })
+
+    const binding = new YBinding(fragment, schema)
+    const paragraph = (text: string) =>
+      schema.nodeType("paragraph").create(null, schema.textNode(text))
+    const edited = schema.topNodeType.create(null, [
+      schema.nodeType("heading").create({ level: 1 }, schema.textNode("First")),
+      paragraph("Second, changed"),
+      paragraph("Fourth"),
+    ])
+    binding.write(binding.document(), edited, null)
+
+    expect(fragment.toArray().map((child) => (child as Y.XmlElement).nodeName)).toEqual([
+      "heading",
+      "futureBlock",
+      "paragraph",
+      "paragraph",
+    ])
+    expect(second.toDelta()[0]).toMatchObject({ attributes: { futureComment: { id: "c1" } } })
+    expect(read(fragment).textContent).toBe("FirstSecond, changedFourth")
+  })
+})
+
+describe("a heading", () => {
+  // Reproduce by drawing `h${level}` as the live document holds it: a level of 9 throws while
+  // drawing, and the whole document fails to open.
+  test("is drawn at a level from 1 to 6, whatever the live document holds", () => {
+    const heading = schema.nodes.heading as NonNullable<typeof schema.nodes.heading>
+    const drawn = (level: unknown) =>
+      (heading.spec.toDOM?.(heading.create({ level })) as readonly unknown[])[0]
+    expect([drawn(2), drawn(9), drawn(0), drawn("x")]).toEqual(["h2", "h6", "h1", "h1"])
+  })
+})

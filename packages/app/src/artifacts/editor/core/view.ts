@@ -529,13 +529,22 @@ export class EditorView {
   private readonly listeners: [string, EventListener][] = []
   /** Whether an input method is composing text in the editor. */
   composing = false
-  private compositionBlock: NodeDesc | null = null
+  /**
+   * The textblock an input method composes in, and its text as the DOM shows it. Others' changes
+   * to that block are not drawn until the composition ends, so the browser's text is never
+   * redrawn under it; what it composes is read against what it shows, then mapped over them.
+   */
+  private composition: { readonly block: NodeDesc; shown: string } | null = null
+  /** The delete key the last keydown pressed: a `beforeinput` deleting without one had no key. */
+  private deleteKey: string | null = null
   private pickedDesc: NodeDesc | null = null
   private mouseDown: {
-    x: number
-    y: number
-    target: EventTarget | null
-    picked: number | null
+    readonly x: number
+    readonly y: number
+    readonly target: EventTarget | null
+    readonly picked: number | null
+    /** What waits for the button to come up. */
+    readonly up: (event: Event) => void
   } | null = null
   /** Set while the view writes the DOM selection, so its own change is not read back. */
   private settingSelection = false
@@ -916,11 +925,13 @@ export class EditorView {
     const content = desc.contentDOM as HTMLElement
     const pieces = this.piecesOf(node, decorations, start)
     const previous = (desc as NodeDesc & { pieces?: Piece[] }).pieces
-    if (previous && this.updateText(desc, previous, pieces)) {
+    const composedIn = this.composition?.block === desc
+    if (previous && this.updateText(desc, previous, pieces, !composedIn)) {
       ;(desc as NodeDesc & { pieces?: Piece[] }).pieces = pieces
       return
     }
-    if (this.composing && desc === this.compositionBlock) return
+    // The block composed in keeps what the browser drew until the composition ends.
+    if (composedIn) return
     for (const child of desc.children) child.destroy()
     desc.children = []
     content.replaceChildren()
@@ -1000,11 +1011,15 @@ export class EditorView {
     ;(desc as NodeDesc & { pieces?: Piece[] }).pieces = pieces
   }
 
-  /** Updates a textblock's text in place when it draws the same pieces with other words. */
+  /**
+   * Updates a textblock's text in place when it draws the same pieces with other words. Without
+   * `rewrite`, it only follows words the DOM already shows, as the browser typed them.
+   */
   private updateText(
     desc: NodeDesc,
     previous: readonly Piece[],
-    pieces: readonly Piece[]
+    pieces: readonly Piece[],
+    rewrite: boolean
   ): boolean {
     if (previous.length !== pieces.length) return false
     for (let index = 0; index < pieces.length; index += 1) {
@@ -1025,6 +1040,8 @@ export class EditorView {
     desc.children.forEach(collect)
     const texts = pieces.filter((piece) => piece.kind === "text")
     if (leaves.length !== texts.length) return false
+    if (!rewrite && texts.some((piece, index) => leaves[index]?.textDOM.data !== piece.text))
+      return false
     texts.forEach((piece, index) => {
       const leaf = leaves[index] as TextDesc
       if (leaf.textDOM.data !== piece.text) leaf.textDOM.data = piece.text ?? ""
@@ -1291,7 +1308,7 @@ export class EditorView {
     const selection = this.state.selection
     this.syncPicked(selection)
     if (!(this.editableNow ? this.hasFocus() : this.ownsSelection()) && !force) return
-    if (this.composing) return
+    if (this.composition) return
     const domSelection = this.document.getSelection()
     if (!domSelection) return
     const anchor = this.domFromPos(selection.anchor, selection.anchor ? -1 : 1)
@@ -1469,7 +1486,7 @@ export class EditorView {
     this.on(this.dom, "beforeinput", (event) => this.onBeforeInput(event as InputEvent))
     this.on(this.dom, "input", (event) => this.onInput(event as InputEvent))
     this.on(this.dom, "compositionstart", () => this.onCompositionStart())
-    this.on(this.dom, "compositionend", (event) => this.onCompositionEnd(event as CompositionEvent))
+    this.on(this.dom, "compositionend", () => this.onCompositionEnd())
     this.on(this.dom, "mousedown", (event) => this.onMouseDown(event as MouseEvent))
     this.on(this.dom, "copy", (event) => this.onCopy(event as ClipboardEvent, false))
     this.on(this.dom, "cut", (event) => this.onCopy(event as ClipboardEvent, true))
@@ -1492,15 +1509,17 @@ export class EditorView {
     })
     const onSelectionChange = () => {
       if (this.mouseDown) return
-      if (this.hasFocus()) this.readSelection()
+      // A reader's selection is read too, so others' changes redraw it where the reader left it.
+      if (this.editableNow ? this.hasFocus() : this.ownsSelection()) this.readSelection()
     }
     this.document.addEventListener("selectionchange", onSelectionChange)
     this.listeners.push(["doc:selectionchange", onSelectionChange as EventListener])
   }
 
   private onKeyDown(event: KeyboardEvent): void {
-    if (!this.editableNow || this.stopped(event)) return
-    if (event.isComposing || event.keyCode === 229) return
+    const composing = event.isComposing || event.keyCode === 229
+    this.deleteKey = !composing && ["Backspace", "Delete"].includes(event.key) ? event.key : null
+    if (!this.editableNow || this.stopped(event) || composing) return
     // A pending DOM selection the browser made (a click, a shift-arrow) is the editor's first.
     this.readSelection()
     if (this.props.handleKeyDown?.(this, event) || this.captureKey(event)) {
@@ -1631,8 +1650,12 @@ export class EditorView {
   private onBeforeInput(event: InputEvent): void {
     if (!this.editableNow || this.stopped(event)) return
     const type = event.inputType
-    if (type === "insertCompositionText" || type === "deleteCompositionText" || this.composing)
+    if (type === "insertCompositionText" || type === "deleteCompositionText" || this.composing) {
+      // A composition begun where no text goes, a gap between blocks, takes the block a plugin
+      // made for it just now, read before the browser draws the first letter into it.
+      if (this.composing) this.composition ??= this.compositionHere()
       return
+    }
     event.preventDefault()
     this.readSelection()
     const selection = this.state.selection
@@ -1659,21 +1682,27 @@ export class EditorView {
       }
       case "insertParagraph":
       case "insertLineBreak":
-        this.simulateKey(type === "insertParagraph" ? "Enter" : "Enter", type === "insertLineBreak")
+        this.pressKey("Enter", { shift: type === "insertLineBreak" })
         return
       case "historyUndo":
       case "historyRedo":
-        this.simulateKey("z", type === "historyRedo", true)
+        this.pressKey("z", { shift: type === "historyRedo", mod: true })
         return
       case "formatBold":
       case "formatItalic":
       case "formatUnderline":
-        this.simulateKey(
-          type === "formatBold" ? "b" : type === "formatItalic" ? "i" : "u",
-          false,
-          true
-        )
+        this.pressKey(type === "formatBold" ? "b" : type === "formatItalic" ? "i" : "u", {
+          mod: true,
+        })
         return
+    }
+    // A keyboard that sends no key for a delete, as Android's do, has the key's bindings run
+    // here: they lift a list item, leave a code block, take back an input rule.
+    if (type === "deleteContentBackward" || type === "deleteContentForward") {
+      const key = type === "deleteContentBackward" ? "Backspace" : "Delete"
+      const pressed = this.deleteKey === key
+      this.deleteKey = null
+      if (!pressed && selection.empty && this.pressKey(key)) return
     }
     if (type.startsWith("delete")) {
       if (
@@ -1706,18 +1735,17 @@ export class EditorView {
     this.dispatch(this.state.tr.insertText(text, from, to).scrollIntoView())
   }
 
-  private simulateKey(key: string, shift: boolean, mod = false): void {
+  /** Runs the bindings of a key an input event stands for, as if it were pressed. */
+  private pressKey(key: string, { shift = false, mod = false } = {}): boolean {
     const event = new this.window.KeyboardEvent("keydown", {
       key,
       shiftKey: shift,
-      metaKey: mod,
-      ctrlKey: false,
+      metaKey: mod && isMac,
+      ctrlKey: mod && !isMac,
       bubbles: true,
       cancelable: true,
     })
-    if (!(this.props.handleKeyDown?.(this, event) || this.captureKey(event)) && key === "Enter") {
-      this.dispatch(this.state.tr.insertText("\n").scrollIntoView())
-    }
+    return !!this.props.handleKeyDown?.(this, event)
   }
 
   /** The document range an input event acts on, as the browser computed it. */
@@ -1741,22 +1769,20 @@ export class EditorView {
     // Typing over a selection replaces it before the composition starts.
     if (!this.state.selection.empty) this.dispatch(this.state.tr.deleteSelection())
     this.composing = true
-    const { $from } = this.state.selection
-    this.compositionBlock = $from.parent.inlineContent
-      ? (this.docDesc.nodeDescAt($from.before()) ?? null)
-      : null
+    this.composition = this.compositionHere()
   }
 
-  private onCompositionEnd(event: CompositionEvent): void {
+  private onCompositionEnd(): void {
     if (!this.composing) return
     this.readComposition()
     this.composing = false
-    const block = this.compositionBlock
-    this.compositionBlock = null
-    if (block) {
-      // What the browser drew is read; draw it again as the editor draws it.
+    const composition = this.composition
+    this.composition = null
+    if (composition && this.isDrawn(composition.block)) {
+      // What the browser drew, and others' changes held back meanwhile, drawn as the editor draws.
+      const { block } = composition
       ;(block as NodeDesc & { pieces?: Piece[] }).pieces = undefined
-      const pos = block.parent ? block.posBefore : 0
+      const pos = block.posBefore
       this.renderInline(
         block,
         block.current,
@@ -1765,40 +1791,64 @@ export class EditorView {
       )
     }
     this.selectionToDOM(true)
-    void event
   }
 
-  /** Reads the text of the textblock being composed in back from the DOM. */
+  /** A composition in the textblock the selection is in, from its text as drawn now. */
+  private compositionHere(): { readonly block: NodeDesc; shown: string } | null {
+    const { $from } = this.state.selection
+    if (!$from.parent.inlineContent) return null
+    const block = this.docDesc.nodeDescAt($from.before())
+    if (!block?.contentDOM) return null
+    return { block, shown: readTextblock(block.contentDOM, null).text }
+  }
+
+  /** Whether a description still draws part of the editor, not replaced since. */
+  private isDrawn(desc: Desc): boolean {
+    return descOf.get(desc.dom) === desc && this.dom.contains(desc.dom)
+  }
+
+  /**
+   * Reads what the input method composed since the last read into the document, with the caret
+   * where the browser has it. The change is found against the text the DOM showed, then mapped
+   * over what others changed in the block since, which the DOM does not show yet.
+   */
   private readComposition(): void {
-    const block = this.compositionBlock
-    if (!block?.contentDOM || !block.parent) return
-    const pos = block.posBefore
-    const node = block.current
-    const text = readText(block.contentDOM)
-    const current = node.textBetween(0, node.content.size, undefined, "\ufffc")
-    if (text === current) return
-    let start = 0
-    while (start < text.length && start < current.length && text[start] === current[start])
-      start += 1
-    let end = 0
-    while (
-      end < text.length - start &&
-      end < current.length - start &&
-      text[text.length - 1 - end] === current[current.length - 1 - end]
-    )
-      end += 1
-    const from = pos + 1 + start
-    const to = pos + 1 + current.length - end
-    const inserted = text.slice(start, text.length - end)
-    const tr = this.state.tr
-    if (inserted) tr.insertText(inserted, from, to)
-    else tr.delete(from, to)
-    // The caret is where the browser has it.
+    const composition = this.composition
+    const content = composition?.block.contentDOM
+    if (!composition || !content || !this.isDrawn(composition.block)) return
+    const { block } = composition
     const domSelection = this.document.getSelection()
-    if (domSelection?.focusNode) {
-      const head = this.posFromDOM(domSelection.focusNode, domSelection.focusOffset, 1)
-      if (head >= 0 && head <= tr.doc.content.size)
-        tr.setSelection(TextSelection.create(tr.doc, head))
+    const focus = domSelection?.focusNode
+      ? { node: domSelection.focusNode, offset: domSelection.focusOffset }
+      : null
+    const read = readTextblock(content, focus)
+    const composed = textChange(composition.shown, read.text)
+    if (!composed) return
+    const others = textChanges(composition.shown, textblockText(block.current))
+    composition.shown = read.text
+
+    const start = block.posBefore + 1
+    const from = start + mapOffset(others, composed.from)
+    const to = Math.max(from, start + mapOffset(others, composed.to))
+    const tr = this.state.tr
+    if (composed.inserted) tr.insertText(composed.inserted, from, to)
+    else tr.delete(from, to)
+
+    if (read.caret !== null) {
+      const intoInserted = read.caret - composed.from
+      const head =
+        intoInserted >= 0 && intoInserted <= composed.inserted.length
+          ? from + intoInserted
+          : read.caret < composed.from
+            ? start + mapOffset(others, read.caret)
+            : tr.mapping.map(
+                start +
+                  mapOffset(
+                    others,
+                    read.caret - composed.inserted.length + composed.to - composed.from
+                  )
+              )
+      if (head <= tr.doc.content.size) tr.setSelection(TextSelection.create(tr.doc, head))
     }
     tr.setMeta("composition", true)
     this.dispatch(tr)
@@ -1822,7 +1872,6 @@ export class EditorView {
     }
     // A press on an uneditable node picks it, once the button comes up where it went down.
     const picked = this.pickTarget(target, found)
-    this.mouseDown = { x: event.clientX, y: event.clientY, target, picked }
     if (picked !== null && !event.shiftKey) {
       const node = this.state.doc.nodeAt(picked)
       if (node && !(node.isInline && !node.type.spec.draggable)) {
@@ -1831,9 +1880,8 @@ export class EditorView {
       }
     }
     const up = (upEvent: Event) => {
-      this.document.removeEventListener("mouseup", up, true)
       const down = this.mouseDown
-      this.mouseDown = null
+      this.endPress()
       if (!down) return
       const mouse = upEvent as MouseEvent
       const moved = Math.abs(mouse.clientX - down.x) + Math.abs(mouse.clientY - down.y) > 4
@@ -1856,7 +1904,16 @@ export class EditorView {
       setTimeout(() => this.readSelection("pointer"), 0)
       this.readSelection("pointer")
     }
+    this.endPress()
+    this.mouseDown = { x: event.clientX, y: event.clientY, target, picked, up }
     this.document.addEventListener("mouseup", up, true)
+  }
+
+  /** Forgets a press, and stops waiting for its button to come up. */
+  private endPress(): void {
+    const press = this.mouseDown
+    this.mouseDown = null
+    if (press) this.document.removeEventListener("mouseup", press.up, true)
   }
 
   /** The node a press picks: an uneditable leaf under the pointer. */
@@ -1914,15 +1971,7 @@ export class EditorView {
     if (!this.editableNow || this.stopped(event)) return
     const data = event.clipboardData
     if (!data) return
-    const html = data.getData("text/html")
-    const text = data.getData("text/plain")
-    const slice = parseSlice(
-      this,
-      html ? (this.props.transformPastedHTML?.(html) ?? html) : null,
-      text,
-      false,
-      this.state.selection.$from
-    )
+    const slice = this.readTransfer(data, this.state.selection.$from)
     if (this.props.handlePaste?.(this, event, slice ?? Slice.empty)) {
       event.preventDefault()
       return
@@ -1930,6 +1979,18 @@ export class EditorView {
     event.preventDefault()
     if (!slice) return
     this.pasteSlice(this.props.transformPasted?.(slice) ?? slice)
+  }
+
+  /** What a paste or a drop from elsewhere brings, read at `$context` as the editor reads HTML. */
+  private readTransfer(data: DataTransfer, $context: ResolvedPos): Slice | null {
+    const html = data.getData("text/html")
+    return parseSlice(
+      this,
+      html ? (this.props.transformPastedHTML?.(html) ?? html) : null,
+      data.getData("text/plain"),
+      false,
+      $context
+    )
   }
 
   /** Pastes a slice over the selection: a single node as it is, anything else fitted in. */
@@ -1942,6 +2003,8 @@ export class EditorView {
   }
 
   private onDragStart(event: DragEvent): void {
+    // A drag ends the press: the browser sends no mouseup after it.
+    this.endPress()
     if (this.stopped(event) || !event.dataTransfer) return
     const selection = this.state.selection
     const found = this.posAtCoords({ left: event.clientX, top: event.clientY })
@@ -1976,22 +2039,16 @@ export class EditorView {
     const coords = this.posAtCoords({ left: event.clientX, top: event.clientY })
     if (!coords || !event.dataTransfer) return
     const $mouse = this.state.doc.resolve(coords.pos)
-    const slice =
-      dragging?.slice ??
-      parseSlice(
-        this,
-        event.dataTransfer.getData("text/html") || null,
-        event.dataTransfer.getData("text/plain"),
-        false,
-        $mouse
-      )
+    const dropped = dragging?.slice ?? this.readTransfer(event.dataTransfer, $mouse)
     const moved = !!dragging?.move
-    if (this.props.handleDrop?.(this, event, slice ?? Slice.empty, moved)) {
+    if (this.props.handleDrop?.(this, event, dropped ?? Slice.empty, moved)) {
       event.preventDefault()
       return
     }
-    if (!slice) return
+    if (!dropped) return
     event.preventDefault()
+    // What is dropped is pasted, so it goes through what pasting does to it.
+    const slice = this.props.transformPasted?.(dropped) ?? dropped
     let insertPos = dropPoint(this.state.doc, $mouse.pos, slice) ?? $mouse.pos
     const tr = this.state.tr
     if (moved && dragging) {
@@ -2026,6 +2083,7 @@ export class EditorView {
   destroy(): void {
     if (this.destroyed) return
     this.destroyed = true
+    this.endPress()
     for (const [type, listener] of this.listeners) {
       if (type.startsWith("doc:")) this.document.removeEventListener(type.slice(4), listener)
       else this.dom.removeEventListener(type, listener)
@@ -2090,25 +2148,145 @@ function applyInlineAttrs(element: HTMLElement, attrs: DecorationAttrs): void {
   }
 }
 
-/** The text of a textblock's DOM as the browser left it, an uneditable node as one character. */
-function readText(content: HTMLElement): string {
+// ── A composition's text ───────────────────────────────────────────────
+//
+// A textblock's text, a leaf node standing as one character, has an offset for each position in
+// the block, so a change found between two texts is a change of the document there.
+
+const LEAF = "\ufffc"
+
+/** A textblock's text, each leaf node in it one character. */
+function textblockText(node: Node): string {
+  return node.textBetween(0, node.content.size, undefined, LEAF)
+}
+
+/**
+ * The text of a textblock's DOM as the browser left it, each uneditable node one character, and
+ * where in it `focus` stands, when it stands in it.
+ */
+function readTextblock(
+  content: HTMLElement,
+  focus: { readonly node: globalThis.Node; readonly offset: number } | null
+): { text: string; caret: number | null } {
   let text = ""
+  let caret: number | null = null
   const walk = (node: globalThis.Node) => {
     if (isText(node)) {
+      if (node === focus?.node) caret = text.length + Math.min(focus.offset, node.data.length)
       text += node.data
       return
     }
     if (!isElement(node)) return
     const desc = descOf.get(node)
     if (desc instanceof HackDesc || desc instanceof WidgetDesc) return
-    if (desc instanceof NodeDesc && desc.current.isLeaf) {
-      text += "\ufffc"
+    if (desc instanceof NodeDesc && desc !== descOf.get(content) && desc.current.isLeaf) {
+      text += LEAF
       return
     }
-    for (const child of Array.from(node.childNodes)) walk(child)
+    const children = Array.from(node.childNodes)
+    children.forEach((child, index) => {
+      if (node === focus?.node && index === focus.offset) caret = text.length
+      walk(child)
+    })
+    if (node === focus?.node && focus.offset >= children.length) caret = text.length
   }
-  for (const child of Array.from(content.childNodes)) walk(child)
-  return text
+  walk(content)
+  return { text, caret }
+}
+
+/** A change between two texts: `from`–`to` of the first replaced by `inserted`. */
+interface TextChange {
+  readonly from: number
+  readonly to: number
+  readonly inserted: string
+}
+
+/** The change from `before` to `after`: what lies between what they share at either end. */
+function textChange(before: string, after: string): TextChange | null {
+  if (before === after) return null
+  const shortest = Math.min(before.length, after.length)
+  let start = 0
+  while (start < shortest && before[start] === after[start]) start += 1
+  let end = 0
+  while (
+    end < shortest - start &&
+    before[before.length - 1 - end] === after[after.length - 1 - end]
+  )
+    end += 1
+  return { from: start, to: before.length - end, inserted: after.slice(start, after.length - end) }
+}
+
+/**
+ * The changes from `before` to `after`, in order: as few as Myers' diff finds, or the one span
+ * between what they share at either end when they differ in too many places to look further.
+ */
+function textChanges(before: string, after: string): TextChange[] {
+  const whole = textChange(before, after)
+  if (!whole) return []
+  const a = before.slice(whole.from, whole.to)
+  const b = whole.inserted
+  const max = Math.min(a.length + b.length, 1000)
+  // `trace[d]` is how far each diagonal reached with `d` edits: Myers' "O(ND)" diff.
+  const trace: Map<number, number>[] = []
+  let reached: Map<number, number> = new Map([[1, 0]])
+  let edits = -1
+  for (let d = 0; d <= max && edits < 0; d += 1) {
+    const next = new Map<number, number>()
+    for (let k = -d; k <= d; k += 2) {
+      const down = k === -d || (k !== d && (reached.get(k - 1) ?? -1) < (reached.get(k + 1) ?? -1))
+      let x = down ? (reached.get(k + 1) ?? 0) : (reached.get(k - 1) ?? 0) + 1
+      let y = x - k
+      while (x < a.length && y < b.length && a[x] === b[y]) {
+        x += 1
+        y += 1
+      }
+      next.set(k, x)
+      if (x >= a.length && y >= b.length) edits = d
+    }
+    trace.push(next)
+    reached = next
+  }
+  if (edits < 0) return [whole]
+  // Back from the end: each edit deletes a character of `a` or inserts one of `b`; edits that
+  // touch join into one change.
+  const changes: TextChange[] = []
+  let x = a.length
+  let y = b.length
+  for (let d = edits; d > 0; d -= 1) {
+    const previous = trace[d - 1] as Map<number, number>
+    const k = x - y
+    const down = k === -d || (k !== d && (previous.get(k - 1) ?? -1) < (previous.get(k + 1) ?? -1))
+    const fromK = down ? k + 1 : k - 1
+    x = previous.get(fromK) ?? 0
+    y = x - fromK
+    const change: TextChange = down
+      ? { from: x, to: x, inserted: b[y] as string }
+      : { from: x, to: x + 1, inserted: "" }
+    const next = changes[0]
+    if (next && next.from === change.to)
+      changes[0] = { from: change.from, to: next.to, inserted: change.inserted + next.inserted }
+    else changes.unshift(change)
+  }
+  return changes.map((change) => ({
+    from: change.from + whole.from,
+    to: change.to + whole.from,
+    inserted: change.inserted,
+  }))
+}
+
+/**
+ * Where an offset in the text before `changes` stands in the text after them. One inside what a
+ * change replaced, or where it inserted, stands before what it put there, so nothing mapped over
+ * it covers another's words.
+ */
+function mapOffset(changes: readonly TextChange[], offset: number): number {
+  let shift = 0
+  for (const change of changes) {
+    if (offset <= change.from) break
+    if (offset < change.to) return change.from + shift
+    shift += change.inserted.length - (change.to - change.from)
+  }
+  return offset + shift
 }
 
 function isOnEdge(node: globalThis.Node, offset: number, parent: globalThis.Node): boolean {

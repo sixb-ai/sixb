@@ -2,6 +2,7 @@ import {
   type Command,
   clearNodes,
   exitCode,
+  exitMark,
   findCutAfter,
   findCutBefore,
   findParentNode,
@@ -10,6 +11,7 @@ import {
   insertContentAt,
   isNodeActive,
   joinBackward,
+  keepMarks,
   lift,
   liftListItem,
   run,
@@ -22,14 +24,29 @@ import {
   toggleNode,
   toggleWrap,
 } from "./core/commands"
+import { dropCursorPlugin } from "./core/dropcursor"
 import type { EditorPlugin } from "./core/editor"
 import { gapCursorPlugin } from "./core/gapcursor"
-import { Fragment, type MarkType, type Node, type NodeType, Slice } from "./core/model"
+import {
+  Fragment,
+  type MarkType,
+  type Node,
+  type NodeType,
+  type ResolvedPos,
+  Slice,
+} from "./core/model"
 import { markPasteRule, type PasteFound, pasteRules } from "./core/pasterules"
 import { type InputRule, InputRules } from "./core/plugins"
 import { NodeSelection, Selection, TextSelection, type Transaction } from "./core/state"
-import { keepCellsOnContextMenu, tableDeleteKeys, tableEditing } from "./core/tables"
-import { canJoin, findWrapping, joinPoint, ReplaceStep, replaceStep } from "./core/transform"
+import { keepCellsOnContextMenu, TableMap, tableDeleteKeys, tableEditing } from "./core/tables"
+import {
+  canJoin,
+  findWrapping,
+  joinPoint,
+  ReplaceAroundStep,
+  ReplaceStep,
+  replaceStep,
+} from "./core/transform"
 import type { EditorView, InlineDecoration } from "./core/view"
 import { findLinks, wordLink } from "./links"
 import { isAllowedUri, documentSchema as schema } from "./schema"
@@ -221,30 +238,7 @@ function joinTextblockBackward(tr: Transaction): boolean {
   const $cursor = selection instanceof TextSelection ? selection.$cursor : null
   if (!$cursor || $cursor.parentOffset > 0) return false
   const $cut = findCutBefore($cursor)
-  if (!$cut) return false
-  let before = $cut.nodeBefore as Node
-  let beforePos = $cut.pos - 1
-  for (; !before.isTextblock; beforePos -= 1) {
-    if (before.type.spec.isolating || !before.lastChild) return false
-    before = before.lastChild
-  }
-  let after = $cut.nodeAfter as Node
-  let afterPos = $cut.pos + 1
-  for (; !after.isTextblock; afterPos += 1) {
-    if (after.type.spec.isolating || !after.firstChild) return false
-    after = after.firstChild
-  }
-  const step = replaceStep(tr.doc, beforePos, afterPos, Slice.empty)
-  if (
-    !step ||
-    !(step instanceof ReplaceStep) ||
-    step.from !== beforePos ||
-    step.slice.size >= afterPos - beforePos
-  )
-    return false
-  tr.step(step)
-  tr.setSelection(TextSelection.create(tr.doc, beforePos))
-  return true
+  return !!$cut && joinTextblocksAround(tr, $cut)
 }
 
 /** The depth of the list item at `pos`, or false where there is none. */
@@ -308,7 +302,15 @@ function joinTextblockForward(tr: Transaction): boolean {
   const $cursor = selection instanceof TextSelection ? selection.$cursor : null
   if (!$cursor || $cursor.parentOffset < $cursor.parent.content.size) return false
   const $cut = findCutAfter($cursor)
-  if (!$cut) return false
+  return !!$cut && joinTextblocksAround(tr, $cut)
+}
+
+/**
+ * Joins the textblocks on either side of `$cut`, however deep each sits: the words after the cut
+ * move onto the block before it, as ProseMirror's `joinTextblocksAround` does. A step that wraps
+ * what it moves (a shallower list item joined onto a nested one) joins them too.
+ */
+function joinTextblocksAround(tr: Transaction, $cut: ResolvedPos): boolean {
   let before = $cut.nodeBefore as Node
   let beforePos = $cut.pos - 1
   for (; !before.isTextblock; beforePos -= 1) {
@@ -322,13 +324,9 @@ function joinTextblockForward(tr: Transaction): boolean {
     after = after.firstChild
   }
   const step = replaceStep(tr.doc, beforePos, afterPos, Slice.empty)
-  if (
-    !step ||
-    !(step instanceof ReplaceStep) ||
-    step.from !== beforePos ||
-    step.slice.size >= afterPos - beforePos
-  )
-    return false
+  if (!(step instanceof ReplaceStep || step instanceof ReplaceAroundStep)) return false
+  if (step.from !== beforePos) return false
+  if (step instanceof ReplaceStep && step.slice.size >= afterPos - beforePos) return false
   tr.step(step)
   tr.setSelection(TextSelection.create(tr.doc, beforePos))
   return true
@@ -465,17 +463,44 @@ function goToCell(dir: 1 | -1): Command {
   }
 }
 
-/** A row after the caret's, its cells each the kind of the cell above it, as tables add rows. */
+/**
+ * A row after the caret's, as prosemirror-tables' `addRow` (MIT) adds one. A cell spanning down
+ * across the new row is stretched over it; the others take the kind of the cell above, except
+ * under a header row: there, the kind of the row below, or body cells at the table's end.
+ */
 const addRowAfter: Command = (tr) => {
   const cell = cellAround(tr)
   if (!cell) return false
-  const rowPos = tr.selection.$head.before(cell.depth - 1)
-  const row = tr.doc.nodeAt(rowPos) as Node
+  const tablePos = tr.selection.$head.before(cell.depth - 2)
+  const table = tr.doc.nodeAt(tablePos) as Node
+  const tableStart = tablePos + 1
+  const map = TableMap.get(table)
+  const row = map.findCell(cell.pos - tableStart).bottom
+  let rowPos = tableStart
+  for (let index = 0; index < row; index += 1) rowPos += table.child(index).nodeSize
+  const isHeader = (at: number) =>
+    Array.from({ length: map.width }, (_, col) => col).every(
+      (col) => table.nodeAt(map.map[col + at * map.width] as number)?.type === nodes.tableHeader
+    )
+  const kindFrom = !isHeader(row - 1) ? -1 : row === map.height ? null : 0
   const cells: Node[] = []
-  row.forEach((each) => {
-    cells.push(each.type.createAndFill() as Node)
-  })
-  tr.insert(rowPos + row.nodeSize, (nodes.tableRow as NodeType).create(null, cells))
+  for (let col = 0, index = map.width * row; col < map.width; col += 1, index += 1) {
+    const pos = map.map[index] as number
+    if (row < map.height && pos === map.map[index - map.width]) {
+      const attrs = (table.nodeAt(pos) as Node).attrs
+      tr.setNodeMarkup(tableStart + pos, null, { ...attrs, rowspan: Number(attrs.rowspan) + 1 })
+      col += Number(attrs.colspan) - 1
+      index += Number(attrs.colspan) - 1
+      continue
+    }
+    const type =
+      kindFrom === null
+        ? nodes.tableCell
+        : table.nodeAt(map.map[index + kindFrom * map.width] as number)?.type
+    const made = type?.createAndFill()
+    if (made) cells.push(made)
+  }
+  tr.insert(rowPos, (nodes.tableRow as NodeType).create(null, cells))
   return true
 }
 
@@ -727,6 +752,7 @@ export function documentPlugins(options: DocumentPluginsOptions): EditorPlugin[]
     ]),
     options.history,
     { keys: { "Mod-Alt-0": key(setNode(paragraph)) } },
+    { keys: { ArrowRight: key(exitMark(marks.link as MarkType)) } },
     autolink,
     linkOnPaste,
     ...options.before,
@@ -844,6 +870,7 @@ export function documentPlugins(options: DocumentPluginsOptions): EditorPlugin[]
     ),
     { keys: { "Mod-Enter": key(setHardBreak), "Shift-Enter": key(setHardBreak) } },
     gapCursorPlugin(),
+    dropCursorPlugin({ className: "sixb-dropcursor" }),
     { keys: { "Mod-e": key(toggleMark(marks.code as MarkType)) } },
     rules([{ find: codeMatch, handler: markRule(/$^/, marks.code as MarkType).handler }]),
     {
@@ -879,12 +906,11 @@ export function documentPlugins(options: DocumentPluginsOptions): EditorPlugin[]
 const setHardBreak: Command = first(exitCode, (tr) => {
   const { selection, storedMarks } = tr
   if (selection.$from.parent.type.spec.isolating) return false
-  const marksBefore = storedMarks ?? (selection.$to.parentOffset ? selection.$from.marks() : null)
   insertContentAt(
     { from: selection.from, to: selection.to },
     (nodes.hardBreak as NodeType).create()
   )(tr)
-  if (marksBefore) tr.ensureMarks(marksBefore)
+  keepMarks(tr, storedMarks, selection)
   return true
 })
 

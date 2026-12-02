@@ -58,10 +58,22 @@ function cellDOM(tag: "td" | "th"): (node: Node) => DOMSpec {
 
 const CELL_ATTRS = { colspan: 1, rowspan: 1, colwidth: null, align: null }
 
-/** Where a link may point: not a script. */
+/**
+ * Where a link may point: the web, mail and the like, or an address without a scheme. Any other
+ * scheme, a script, a file or an app's, is refused, as Tiptap's link refuses it (MIT).
+ */
 export function isAllowedUri(uri: string): boolean {
   const address = uri.replace(/[\u0000-\u0020\u00a0\u1680\u180e\u2000-\u2029\u205f\u3000]/g, "")
-  return !/^(?:javascript|vbscript|data):/i.test(address) || /^data:image\//i.test(address)
+  return LINK_ADDRESS.test(address)
+}
+
+const LINK_ADDRESS =
+  /^(?:(?:https?|ftps?|mailto|tel|callto|sms|cid|xmpp):|[^a-z]|[a-z0-9+.-]+(?:[^a-z+.\-:]|$))/i
+
+/** A heading's level as drawn, whatever the live document holds. */
+function headingLevel(level: unknown): number {
+  const number = Number(level)
+  return Number.isInteger(number) ? Math.min(6, Math.max(1, number)) : 1
 }
 
 /** The document's schema: `codeBlock` keeps its info string's meta, a heading its level, a list its start. */
@@ -113,7 +125,7 @@ export const documentSchema = new Schema({
           tag: `h${level}`,
           getAttrs: () => ({ level }),
         })),
-        toDOM: (node) => [`h${node.attrs.level}`, 0],
+        toDOM: (node) => [`h${headingLevel(node.attrs.level)}`, 0],
       },
     ],
     ["horizontalRule", { group: "block", parseDOM: [{ tag: "hr" }], toDOM: () => ["hr"] }],
@@ -359,6 +371,7 @@ export const documentSchema = new Schema({
       "link",
       {
         inclusive: true,
+        keepOnSplit: false,
         attrs: { href: null, target: null, rel: null, class: null, title: null },
         parseDOM: [
           {

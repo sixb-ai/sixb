@@ -33,7 +33,7 @@ import type { MarkType, NodeType } from "./core/model"
 import { type EditorState, NodeSelection, TextSelection } from "./core/state"
 import { type FloatingRect, floatingPosition } from "./floating"
 import type { EditorMessages } from "./messages"
-import { documentSchema } from "./schema"
+import { documentSchema, isAllowedUri } from "./schema"
 
 // The toolbar over selected words: what block they are in, the marks they carry, and a link. It
 // shows for a range of text, never for a block picked whole or for code, where marks do not
@@ -250,6 +250,11 @@ export function SelectionToolbar({
           }}
           onTurnInto={(id) => types.find((type) => type.id === id)?.make(editor)}
           onLink={(href) => {
+            // An address that may not be a link, a script's or an app's, links nothing.
+            if (href && !isAllowedUri(href)) {
+              editor.focus()
+              return
+            }
             editor.run((tr) => {
               extendMarkRange(marks.link as MarkType)(tr)
               if (href) setMark(marks.link as MarkType, { href })(tr)
@@ -529,16 +534,18 @@ function LinkField({
       />
       {href ? (
         <>
-          <a
-            href={href}
-            target="_blank"
-            rel="noreferrer"
-            aria-label={messages.open}
-            title={messages.open}
-            className="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            <ExternalLink className="size-4" />
-          </a>
+          {isAllowedUri(href) && (
+            <a
+              href={href}
+              target="_blank"
+              rel="noreferrer"
+              aria-label={messages.open}
+              title={messages.open}
+              className="flex size-8 items-center justify-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+            >
+              <ExternalLink className="size-4" />
+            </a>
+          )}
           <button
             type="button"
             aria-label={messages.remove}

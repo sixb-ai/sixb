@@ -69,6 +69,8 @@ export interface MarkSpec {
   /** The marks it cannot stand beside: `_` all of them. Defaults to its own kind. */
   readonly excludes?: string
   readonly code?: boolean
+  /** Whether Enter or a line break carries it on to what is typed next. Defaults to true. */
+  readonly keepOnSplit?: boolean
   /** How the mark is drawn around what it marks. */
   readonly toDOM?: (mark: Mark) => DOMSpec
   /** How pasted HTML is read as this mark. */
@@ -799,7 +801,8 @@ export class Node {
     )
   }
 
-  copy(content: Fragment = this.content): Node {
+  /** This node's markup around `content`, or around nothing, as ProseMirror's `copy` makes it. */
+  copy(content: Fragment = Fragment.empty): Node {
     return content === this.content ? this : new Node(this.type, this.attrs, content, this.marks)
   }
   mark(marks: readonly Mark[]): Node {

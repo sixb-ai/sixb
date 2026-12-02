@@ -4,7 +4,7 @@ import { createPortal } from "react-dom"
 import type { BlockChoice, BlockType, Range } from "./blocks"
 import type { Editor, EditorPlugin } from "./core/editor"
 import { Suggestion } from "./core/plugins"
-import { findBlockTypes } from "./find-blocks"
+import { findBlockTypes, keptIndex } from "./find-blocks"
 import type { EditorMessages } from "./messages"
 
 // The `/` menu: typed anywhere but in code, it lists the blocks that match what follows it, and
@@ -65,16 +65,20 @@ export function slashCommand(
   types: () => readonly BlockType[],
   editor: () => Editor | null
 ): EditorPlugin {
-  // Each key typed filters the kinds again and picks the first; the menu sits under the `/` and
-  // what is typed after it, which are drawn before it opens. Its list is drawn empty and filled a
-  // microtask later, before anything is painted, which is how its words have always been
-  // rasterized: Chrome draws a list built in one go a fraction of a pixel differently.
+  // Each key typed filters the kinds again, and a change elsewhere keeps the one picked. The menu
+  // sits under the `/` and what is typed after it, which are drawn before it opens. Its list is
+  // drawn empty and filled a microtask later, before anything is painted, which is how its words
+  // have always been rasterized: Chrome draws a list built in one go a fraction of a pixel
+  // differently.
   const open = (range: Range, query: string, rect: () => DOMRect | null) => {
-    store.set({ open: true, items: [], index: 0, rect: rect(), range, editor: editor() })
+    const items = findBlockTypes(types(), query)
+    const before = store.get()
+    const index = keptIndex(before.open ? before : null, items)
+    store.set({ open: true, items: [], index, rect: rect(), range, editor: editor() })
     const emptied = store.get()
     // Unless the menu closed or moved on meanwhile.
     queueMicrotask(() => {
-      if (store.get() === emptied) store.set({ items: findBlockTypes(types(), query) })
+      if (store.get() === emptied) store.set({ items })
     })
   }
   const suggestion = new Suggestion("/", {

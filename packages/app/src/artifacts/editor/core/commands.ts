@@ -452,14 +452,35 @@ export const splitBlock: Command = (tr) => {
   return can
 }
 
-/** The marks typing would take before a split, kept for the text typed after it. */
-function keepMarks(
+/**
+ * The marks typing would take before a split, kept for the text typed after it: all but those that
+ * end at a split, such as a link.
+ */
+export function keepMarks(
   tr: Transaction,
   storedMarks: readonly Mark[] | null,
   selection: Selection
 ): void {
   const marks = storedMarks ?? (selection.$to.parentOffset ? selection.$from.marks() : null)
-  if (marks) tr.ensureMarks(marks)
+  if (marks) tr.ensureMarks(marks.filter((mark) => mark.type.spec.keepOnSplit !== false))
+}
+
+/**
+ * ArrowRight at the very end of a textblock that ends in `type`: steps out of it with a space
+ * typed after it, so what comes next is not part of it. Tiptap's `Mark.handleExit` (MIT).
+ */
+export function exitMark(type: MarkType): Command {
+  return (tr) => {
+    const { selection } = tr
+    if (!selection.empty) return false
+    const { $from } = selection
+    if ($from.pos !== $from.end()) return false
+    const mark = $from.marks().find((each) => each.type === type)
+    if (!mark) return false
+    tr.removeStoredMark(mark)
+    tr.insertText(" ", $from.pos)
+    return true
+  }
 }
 
 export const selectAll: Command = (tr) => {
@@ -657,8 +678,7 @@ export function splitListItem(type: NodeType): Command {
       : [{ type, attrs: trailing }]
     tr.split($from.pos, 2, types).scrollIntoView()
     if (splitsAtStart) tr.setNodeMarkup(itemStart, undefined, itemAttrs)
-    const marks = storedMarks ?? (selection.$to.parentOffset ? selection.$from.marks() : null)
-    if (marks) tr.ensureMarks(marks)
+    keepMarks(tr, storedMarks, selection)
     return true
   }
 }
@@ -884,20 +904,24 @@ export function toggleList(
         joinListForwards(tr, listType)
         return true
       }
-      // Another kind of list with other items: each item becomes one of ours.
-      const items: Node[] = []
-      parentList.node.forEach((item) => {
-        items.push(itemType.create(null, item.content))
-      })
-      const content = Fragment.from(items)
-      if (!listType.validContent(content)) return false
+      // Another kind of list with other items: each item becomes one of ours, and so does each
+      // list nested in them, as Tiptap's toggle turns them.
+      const convert = (list: Node): Node => {
+        const items: Node[] = []
+        list.forEach((item) => {
+          const children: Node[] = []
+          item.forEach((child) => {
+            children.push(isList(child.type) ? convert(child) : child)
+          })
+          items.push(itemType.create(null, children))
+        })
+        return listType.create(null, items)
+      }
+      const converted = convert(parentList.node)
+      if (!listType.validContent(converted.content)) return false
       const { $anchor, $head } = tr.selection
       const offsets = { anchor: $anchor.pos - parentList.pos, head: $head.pos - parentList.pos }
-      tr.replaceWith(
-        parentList.pos,
-        parentList.pos + parentList.node.nodeSize,
-        listType.create(null, content)
-      )
+      tr.replaceWith(parentList.pos, parentList.pos + parentList.node.nodeSize, converted)
       const size = tr.doc.content.size
       tr.setSelection(
         TextSelection.create(

@@ -13,7 +13,15 @@
 
 import { simpleDiff } from "lib0/diff"
 import * as Y from "yjs"
-import { type Attrs, Fragment, type Mark, type Node, type Schema } from "./model"
+import {
+  type Attrs,
+  Fragment,
+  type Mark,
+  type MarkType,
+  type Node,
+  type NodeType,
+  type Schema,
+} from "./model"
 
 type YChild = Y.XmlElement | Y.XmlText
 type YParent = Y.XmlFragment | Y.XmlElement
@@ -82,8 +90,8 @@ export class YBinding {
   private element(element: Y.XmlElement): Node | null {
     const cached = this.mapping.get(element)
     if (cached && !Array.isArray(cached)) return cached as Node
-    const type = this.schema.nodes[element.nodeName]
-    if (!type || type.isText) return null
+    const type = nodeTypeOf(this.schema, element)
+    if (!type) return null
     const node = type.create(element.getAttributes() as Attrs, this.children(element))
     this.mapping.set(element, node)
     return node
@@ -106,8 +114,7 @@ export class YBinding {
   private marksOf(attributes: Record<string, unknown> | undefined): Mark[] {
     const marks: Mark[] = []
     for (const [name, value] of Object.entries(attributes ?? {})) {
-      // A second mark of a type that allows several is named `type--hash`.
-      const type = this.schema.marks[name.split("--")[0] as string]
+      const type = markTypeOf(this.schema, name)
       if (type) marks.push(type.create((value && typeof value === "object" ? value : {}) as Attrs))
     }
     return marks
@@ -131,8 +138,9 @@ export class YBinding {
     this.mapping.set(target, node)
     if (target instanceof Y.XmlElement) updateAttributes(target, node.attrs)
     const contents = contentOf(node)
-    const types = target.toArray() as YChild[]
-    if (this.reconcileAnchored(target, contents, types)) return
+    const children = new KnownChildren(target, this.schema)
+    const types = children.toArray()
+    if (this.reconcileAnchored(children, contents, types)) return
 
     // Alike at either end passed over, leaving one on the left for what is left to change.
     const shortest = Math.min(contents.length, types.length)
@@ -185,9 +193,9 @@ export class YBinding {
         right += 1
         continue
       }
-      this.mapping.delete(target.get(left))
-      target.delete(left, 1)
-      target.insert(left, [this.create(leftContent)])
+      this.mapping.delete(children.get(left))
+      children.delete(left, 1)
+      children.insert(left, [this.create(leftContent)])
       left += 1
     }
 
@@ -198,14 +206,13 @@ export class YBinding {
       this.mapping.delete(only)
       only.delete(0, only.length)
     } else if (removed > 0) {
-      for (const type of target.slice(left, left + removed)) this.mapping.delete(type)
-      target.delete(left, removed)
+      this.remove(children, left, removed)
     }
     if (left + right < contents.length) {
       const made: YChild[] = []
       for (let index = left; index < contents.length - right; index += 1)
         made.push(this.create(contents[index] as Content))
-      target.insert(left, made)
+      children.insert(left, made)
     }
   }
 
@@ -214,7 +221,7 @@ export class YBinding {
    * them: y-prosemirror's `reconcileMappedChildren`, for when the anchors have moved.
    */
   private reconcileAnchored(
-    target: YParent,
+    target: KnownChildren,
     contents: readonly Content[],
     types: readonly YChild[]
   ): boolean {
@@ -293,7 +300,7 @@ export class YBinding {
 
   /** Children between two anchors, paired off in order; past the shorter side, deleted or created. */
   private reconcileBetween(
-    target: YParent,
+    target: KnownChildren,
     contents: readonly Content[],
     types: readonly YChild[],
     typeStart: number,
@@ -330,7 +337,7 @@ export class YBinding {
     return false
   }
 
-  private remove(target: YParent, index: number, length: number): void {
+  private remove(target: KnownChildren, index: number, length: number): void {
     if (length <= 0) return
     for (const type of target.slice(index, index + length)) this.mapping.delete(type)
     target.delete(index, length)
@@ -370,7 +377,8 @@ export class YBinding {
     ) {
       if (item.deleted) continue
       if (item.countable && item.content instanceof Y.ContentString) current += item.content.str
-      else if (item.content instanceof Y.ContentFormat) unset[item.content.key] = null
+      else if (item.content instanceof Y.ContentFormat && markTypeOf(this.schema, item.content.key))
+        unset[item.content.key] = null
     }
     const runs = nodes.map((node) => ({
       insert: node.text ?? "",
@@ -513,6 +521,89 @@ export class YBinding {
   }
 }
 
+/**
+ * The children of a parent this editor reads, numbered among themselves. An element of a node it
+ * does not know, which a newer editor wrote, is never written over: it stays where it is, for
+ * everyone. Only an inline one may move, to after its paragraph's text, since that text reads as
+ * one run around it.
+ */
+class KnownChildren {
+  /** Whether every child is known, as almost always: then indexes are the parent's own. */
+  private readonly all: boolean
+  /** Where the last children deleted stood, so what replaces them goes there. */
+  private hole: { index: number; place: number } | null = null
+
+  constructor(
+    private readonly parent: YParent,
+    private readonly schema: Schema
+  ) {
+    this.all = (parent.toArray() as YChild[]).every((child) => this.known(child))
+  }
+
+  toArray(): YChild[] {
+    const children = this.parent.toArray() as YChild[]
+    return this.all ? children : children.filter((child) => this.known(child))
+  }
+
+  get(index: number): YChild {
+    return this.toArray()[index] as YChild
+  }
+
+  slice(start: number, end: number): YChild[] {
+    return this.toArray().slice(start, end)
+  }
+
+  delete(index: number, length: number): void {
+    if (this.all) {
+      this.parent.delete(index, length)
+      return
+    }
+    // From the last, so the ones before keep their places.
+    let place = this.place(index)
+    for (let at = index + length - 1; at >= index; at -= 1) {
+      place = this.place(at)
+      this.parent.delete(place, 1)
+    }
+    this.hole = { index, place }
+  }
+
+  /**
+   * Where the children deleted last stood, when they are replaced; otherwise before the child at
+   * `index`, or past the last, at the parent's end.
+   */
+  insert(index: number, types: YChild[]): void {
+    if (this.all) {
+      this.parent.insert(index, types)
+      return
+    }
+    const place = this.hole?.index === index ? this.hole.place : this.place(index)
+    this.parent.insert(place, types)
+    this.hole = { index: index + types.length, place: place + types.length }
+  }
+
+  private place(index: number): number {
+    const children = this.parent.toArray() as YChild[]
+    const child = this.toArray()[index]
+    return child ? children.indexOf(child) : children.length
+  }
+
+  private known(child: YChild): boolean {
+    return child instanceof Y.XmlText || !!nodeTypeOf(this.schema, child)
+  }
+}
+
+/** The node type an element is of, or null for one this editor does not know. */
+function nodeTypeOf(schema: Schema, element: Y.XmlElement): NodeType | null {
+  const type = schema.nodes[element.nodeName]
+  return type && !type.isText ? type : null
+}
+
+/** The mark type a text's formatting key names, or null for one this editor does not know. */
+function markTypeOf(schema: Schema, key: string): MarkType | null {
+  // A second mark of a type that allows several is named `type--hash`.
+  return schema.marks[key.split("--")[0] as string] ?? null
+}
+
 /** What a node holds as Yjs sees it: each inline or block node, and each run of text nodes. */
 type Content = Node | readonly Node[]
 
@@ -578,10 +669,11 @@ function equalText(text: Y.XmlText, nodes: readonly Node[]): boolean {
     delta.length === nodes.length &&
     delta.every((op, index) => {
       const node = nodes[index] as Node
-      const attributes = op.attributes ?? {}
-      if (op.insert !== node.text || Object.keys(attributes).length !== node.marks.length)
-        return false
-      return Object.entries(attributes).every(([name, value]) => {
+      const attributes = Object.entries(op.attributes ?? {}).filter(([name]) =>
+        markTypeOf(node.type.schema, name)
+      )
+      if (op.insert !== node.text || attributes.length !== node.marks.length) return false
+      return attributes.every(([name, value]) => {
         const mark = node.marks.find((each) => each.type.name === name)
         return !!mark && equalAttrs(value as Record<string, unknown>, mark.attrs)
       })

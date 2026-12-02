@@ -8,6 +8,7 @@ export type KeyHandler = (view: EditorView, event: KeyboardEvent) => boolean
 export type Keymap = Readonly<Record<string, KeyHandler>>
 
 const mac = typeof navigator !== "undefined" && /Mac|iP(hone|[oa]d)/.test(navigator.platform)
+const windows = typeof navigator !== "undefined" && /Win/.test(navigator.platform)
 
 /** Key names by key code, for when a modifier changes what `event.key` says. */
 const BASE: Record<number, string> = {
@@ -104,7 +105,9 @@ export function keydownHandler(keymaps: readonly Keymap[]): KeyHandler {
           if (noShift?.(view, event)) return true
         }
         const base = BASE[event.keyCode]
-        if ((event.altKey || event.metaKey || event.ctrlKey) && base && base !== bare) {
+        // Windows reports AltGr as Ctrl-Alt: the character it types is not a shortcut.
+        const altGr = windows && event.ctrlKey && event.altKey
+        if ((event.altKey || event.metaKey || event.ctrlKey) && !altGr && base && base !== bare) {
           const fromCode = map.get(modifiers(base, event))
           if (fromCode?.(view, event)) return true
         }

@@ -844,6 +844,11 @@
   display: block;
 }
 
+/* Where something dragged over the document would land. */
+.sixb-dropcursor {
+  background: currentColor;
+}
+
 /* A block picked whole shows no text selection of its own. */
 .sixb-editor.sixb-hide-selection *::selection {
   background: transparent;
