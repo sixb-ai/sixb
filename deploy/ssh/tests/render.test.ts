@@ -58,6 +58,7 @@ describe("deployment files", () => {
       command: next.bun,
       args: [
         `${next.project}/node_modules/sixb/src/index.ts`,
+        "serve",
         "api",
         "--host",
         "127.0.0.1",

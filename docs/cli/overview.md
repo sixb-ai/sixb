@@ -67,8 +67,9 @@ folder: each runs its own turns one at a time, not each other's.
 {"type":"session.back","folder":"/Users/you/projects/notes"}
 ```
 
-If your sign-in ends it exits with code `3`. `sixb connect --forget <folder>` takes a folder back;
-forgetting one that `sixb connect` holds also ends a turn running there.
+If your sign-in ends it exits with code `3`. `sixb connect --forget <folder>` takes a folder back, and
+connects nothing; with `--json` it prints `{"type":"forgotten", …}`. Forgetting one that
+`sixb connect` holds also ends a turn running there.
 
 While a turn runs on your computer, it keeps a Mac awake, on battery too. Closing the lid still
 puts it to sleep, and a turn asleep for more than a minute ends interrupted.

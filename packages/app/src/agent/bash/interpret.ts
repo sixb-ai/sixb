@@ -899,7 +899,6 @@ function referenceTitle(reference: string): string {
 
 // --- Small helpers ---------------------------------------------------------
 
-/** Resolve a catalog headline, passing `args` to its functions. */
 /**
  * Reading a conversation: this one's history, or `earlier`, another of the user's conversations that
  * a search found.
@@ -917,6 +916,7 @@ function conversationRead(
   return seq ? icon("transcript", m.historyMessage, seq) : icon("transcript", m.history)
 }
 
+/** Resolve a catalog headline, passing `args` to its functions. */
 function icon<TArgs extends unknown[]>(
   iconName: BashIcon,
   headline: Headline<TArgs>,

@@ -205,8 +205,7 @@ function importedDeclarationSpecifiers(contents: string): string[] {
  * separately-configured copy in the same bundle, or an outright failure when `dist` is not built
  * yet. A `@sixb/client` subpath already went missing once and took a browser bundle with it.
  *
- * Subpaths whose `bun` target is not source are left out rather than special-cased: `create-sixb`
- * publishes only `dist` and points every condition there, so it has no source to mirror.
+ * Subpaths whose `bun` target is not source are left out: they have no source to mirror.
  */
 export function findAliasDrift(
   packages: readonly PublishablePackage[],

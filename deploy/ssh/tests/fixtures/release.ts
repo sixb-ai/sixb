@@ -14,7 +14,7 @@ export const release: DeployRelease = {
     {
       name: "api",
       kind: "http",
-      command: { program: "sixb", args: ["api", "--host", "127.0.0.1", "--port", "3002"] },
+      command: { program: "sixb", args: ["serve", "api", "--host", "127.0.0.1", "--port", "3002"] },
       env: { NODE_ENV: "production", POSTGRES_POOL_MAX: "6" },
       instances: 1,
       http: {
@@ -29,7 +29,7 @@ export const release: DeployRelease = {
     {
       name: "app",
       kind: "http",
-      command: { program: "sixb", args: ["app", "--host", "127.0.0.1", "--port", "3001"] },
+      command: { program: "sixb", args: ["serve", "app", "--host", "127.0.0.1", "--port", "3001"] },
       env: { NODE_ENV: "production" },
       instances: 1,
       http: {
@@ -43,7 +43,7 @@ export const release: DeployRelease = {
     {
       name: "orchestrator",
       kind: "singleton",
-      command: { program: "sixb", args: ["orchestrator", "--no-migrate"] },
+      command: { program: "sixb", args: ["serve", "orchestrator", "--no-migrate"] },
       env: { NODE_ENV: "production" },
       instances: 1,
       process: { killTimeoutMs: 10_000, restartDelayMs: 1_000 },

@@ -5,7 +5,6 @@ import { join, resolve } from "node:path"
 
 const repoRoot = resolve(import.meta.dir, "..", "..", "..")
 const createPackageDir = join(repoRoot, "packages", "create-sixb")
-const cliPackageDir = join(repoRoot, "packages", "cli")
 
 // Packing invokes prepack builds. On Bun 1.3.14, letting the default 5s hook timeout
 // interrupt those builds can leave a parallel test worker spinning at 100% CPU.
@@ -14,7 +13,7 @@ const cliPackageDir = join(repoRoot, "packages", "cli")
 //   ./packages/orchestrator/tests/compile-routes.test.ts (as one command, behind ci-guard).
 // Bound each build in a separate process group so cleanup finishes before the hook expires.
 const PACK_BUDGET_SECONDS = 30
-const SETUP_BUDGET_MS = (2 * PACK_BUDGET_SECONDS + 10) * 1000
+const SETUP_BUDGET_MS = (PACK_BUDGET_SECONDS + 10) * 1000
 // Each packed command is a cold `bun` start; the bound only stops a wedged one.
 const COMMAND_TIMEOUT_MS = 20_000
 const COMMAND_TEST_TIMEOUT_MS = COMMAND_TIMEOUT_MS + 5_000
@@ -29,14 +28,11 @@ beforeAll(async () => {
   const nodeModulesDir = join(layoutRoot, "node_modules")
   runRoot = join(layoutRoot, "run")
   await mkdir(artifactsDir, { recursive: true })
-  await mkdir(join(nodeModulesDir, "@sixb", "cli"), { recursive: true })
   await mkdir(join(nodeModulesDir, "create-sixb"), { recursive: true })
   await mkdir(runRoot, { recursive: true })
 
   const createTarball = await packPackage(createPackageDir, artifactsDir)
-  const cliTarball = await packPackage(cliPackageDir, artifactsDir)
   await extractPackage(createTarball, join(nodeModulesDir, "create-sixb"))
-  await extractPackage(cliTarball, join(nodeModulesDir, "@sixb", "cli"))
 
   // Nothing else is linked: every Sixb package stays isolated from workspace symlinks.
 
@@ -48,14 +44,12 @@ afterAll(async () => {
 })
 
 describe("create-sixb packed artifacts", () => {
-  test("publishes the scaffolder and the CLI with no dependencies", async () => {
+  test("publishes the scaffolder with no dependencies", async () => {
     const createManifest = await readPackageManifest(
       join(layoutRoot, "node_modules", "create-sixb")
     )
-    const cliManifest = await readPackageManifest(join(layoutRoot, "node_modules", "@sixb", "cli"))
 
     expect(createManifest.dependencies).toBeUndefined()
-    expect(cliManifest.dependencies).toBeUndefined()
   })
 
   test.concurrent(
