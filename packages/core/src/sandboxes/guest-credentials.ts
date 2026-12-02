@@ -256,7 +256,8 @@ export async function guestForwarder(paths: GuestCredentialPaths): Promise<void>
     }
   }
   process.on("SIGHUP", open)
-  open()
-  // Root-only, like the rest of the state: the install step signals this process to reload.
+  // Root-only, like the rest of the state: the install step signals this process to reload. Before
+  // the sockets, which say it is ready: an install right after finds it, and starts no second one.
   writeFileSync(`${paths.state}/forwarder.pid`, String(process.pid), { mode: 0o600 })
+  open()
 }
