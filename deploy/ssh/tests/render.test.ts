@@ -66,6 +66,9 @@ describe("deployment files", () => {
       env: { NODE_ENV: "production", POSTGRES_POOL_MAX: "6", SIXB_DRAIN_TIMEOUT_MS: "290000" },
     })
     expect(manifest.services[1]?.args).toContain("3011")
+    // The same folder for both slots, outside the releases a deploy replaces.
+    expect(manifest.services[1]?.env.SIXB_DESKTOP_DIR).toBe(`${layout.root}/desktop`)
+    expect(manifest.services[0]?.env.SIXB_DESKTOP_DIR).toBeUndefined()
     expect(manifest.services.at(-1)).toMatchObject({
       kind: "script",
       command: next.bun,

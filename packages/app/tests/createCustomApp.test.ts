@@ -32,11 +32,13 @@ const ambientFrameOrigins = process.env.SIXB_APP_FRAME_ORIGINS
 
 beforeEach(() => {
   delete process.env.SIXB_APP_FRAME_ORIGINS
+  delete process.env.SIXB_DESKTOP_DIR
 })
 
 afterEach(() => {
   if (ambientFrameOrigins === undefined) delete process.env.SIXB_APP_FRAME_ORIGINS
   else process.env.SIXB_APP_FRAME_ORIGINS = ambientFrameOrigins
+  delete process.env.SIXB_DESKTOP_DIR
 })
 
 async function mtimes(paths: readonly string[]): Promise<readonly number[]> {
@@ -291,6 +293,92 @@ describe("createCustomApp.start", () => {
       ]) {
         expect((await fetch(`http://127.0.0.1:${port}${path}`)).status).toBe(404)
       }
+    } finally {
+      await server.stop()
+    }
+  })
+
+  // Reproduce: drop the `/__sixb/desktop/` branch from start(), and the download is answered with
+  // the app's page.
+  test("serves the desktop app's releases from SIXB_DESKTOP_DIR, and nothing without it", async () => {
+    const desktop = join(tempRoot, "desktop")
+    await mkdir(join(desktop, "darwin"), { recursive: true })
+    await writeFile(join(desktop, "darwin", "install.dmg"), "0123456789")
+    await writeFile(join(tempRoot, "secret.txt"), "not served")
+
+    const unset = await (await createCustomApp({ rootDir: tempRoot })).start({ port: 0 })
+    try {
+      for (const file of ["install.dmg", "releases.json"]) {
+        const response = await fetch(`http://127.0.0.1:${unset.port}/__sixb/desktop/darwin/${file}`)
+        expect(response.status, file).toBe(404)
+      }
+    } finally {
+      await unset.stop()
+    }
+
+    process.env.SIXB_DESKTOP_DIR = desktop
+    const server = await (await createCustomApp({ rootDir: tempRoot })).start({ port: 0 })
+    const url = (path: string) => `http://127.0.0.1:${server.port}/__sixb/desktop${path}`
+    try {
+      const head = await fetch(url("/darwin/install.dmg"), { method: "HEAD" })
+      expect(head.status).toBe(200)
+      expect(head.headers.get("cache-control")).toBe("no-cache")
+      expect(head.headers.get("content-disposition")).toBe("attachment")
+
+      // A download that was cut off picks up where it stopped.
+      const rest = await fetch(url("/darwin/install.dmg"), { headers: { range: "bytes=4-" } })
+      expect(rest.status).toBe(206)
+      expect(await rest.text()).toBe("456789")
+
+      // Guard check: drop the `etag` header, and a download cut off before this release would be
+      // joined with the rest of it.
+      const etag = head.headers.get("etag") ?? ""
+      expect(etag).not.toBe("")
+      const get = (headers: Record<string, string>) =>
+        fetch(url("/darwin/install.dmg"), { headers })
+      expect((await get({ "if-none-match": etag })).status).toBe(304)
+      await writeFile(join(desktop, "darwin", "install.dmg"), "abcdefghijk")
+      expect((await get({ "if-none-match": etag })).status).toBe(200)
+      const restarted = await get({ range: "bytes=4-", "if-range": etag })
+      expect(restarted.status).toBe(200)
+      expect(await restarted.text()).toBe("abcdefghijk")
+
+      // No release yet, which the CLI tells from an app that serves none.
+      expect((await fetch(url("/darwin/releases.json"))).status).toBe(204)
+      await writeFile(join(desktop, "darwin", "releases.json"), '{"currentRelease":"1.2.0"}')
+      expect(await (await fetch(url("/darwin/releases.json"))).json()).toEqual({
+        currentRelease: "1.2.0",
+      })
+
+      for (const path of [
+        "/win32/install.exe",
+        "/darwin",
+        "/..%2Fsecret.txt",
+        "/darwin/..%2F..%2Fsecret.txt",
+      ]) {
+        expect((await fetch(url(path))).status, path).toBe(404)
+      }
+    } finally {
+      await server.stop()
+    }
+  })
+
+  // Guard check: inject the platforms once at startup, and the release published later is missed.
+  test("writes into each page whether a desktop release is published", async () => {
+    const desktop = join(tempRoot, "desktop")
+    process.env.SIXB_DESKTOP_DIR = desktop
+    const server = await (await createCustomApp({ rootDir: tempRoot })).start({ port: 0 })
+    const platforms = async (path: string) => {
+      const html = await (await fetch(`http://127.0.0.1:${server.port}${path}`)).text()
+      const runtime = html.match(/window\.__SIXB_RUNTIME__ = (.*);<\/script>/)?.[1]
+      return (JSON.parse(runtime ?? "{}") as { desktop?: { platforms: string[] } }).desktop
+    }
+    try {
+      expect(await platforms("/")).toBeUndefined()
+      await mkdir(join(desktop, "darwin"), { recursive: true })
+      await writeFile(join(desktop, "darwin", "install.dmg"), "dmg")
+      expect(await platforms("/")).toEqual({ platforms: ["darwin"] })
+      expect(await platforms("/some/page")).toEqual({ platforms: ["darwin"] })
     } finally {
       await server.stop()
     }

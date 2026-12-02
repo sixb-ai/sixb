@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto"
 import { existsSync, watch } from "node:fs"
-import { access, cp, mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { access, cp, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { dirname, isAbsolute, join, normalize, relative, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import {
@@ -21,7 +21,7 @@ import {
 } from "./codegen"
 import { devReloadResponse } from "./dev-reload"
 import { readAppFrameOrigins } from "./frame-origins"
-import { collectPublicEnv, renderCustomAppRuntimeScript } from "./runtime"
+import { collectPublicEnv, type DesktopPlatform, renderCustomAppRuntimeScript } from "./runtime"
 import { type PageRoute, routePatternKey, scanAppRoutes } from "./scanner"
 import { sectionCatalog } from "./sections/catalog"
 import { IMMUTABLE_ASSET_PATTERN, SERVICE_WORKER_PATH } from "./service-worker"
@@ -117,6 +117,10 @@ const internalAppShellRoute = "/__sixb/generated/app-shell"
 const frameworkAssetsRoute = "/__sixb/assets"
 const frameworkAssetsDir = join(packageRoot, "assets")
 const internalSharedAppShellRoute = "/__sixb/generated/shared-app-shell"
+// The desktop app's releases, from the folder `SIXB_DESKTOP_DIR` names: what people download, and
+// what installed apps update themselves from. `sixb desktop release` publishes them there.
+const desktopReleasesRoute = "/__sixb/desktop"
+const DESKTOP_FEED_PATTERN = /^\/__sixb\/desktop\/[a-z0-9]+\/releases\.json$/
 
 export async function createCustomApp(options: CreateCustomAppOptions): Promise<CustomAppInstance> {
   const rootDir = resolve(options.rootDir)
@@ -369,8 +373,14 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
     async dev(devOptions: CustomAppDevOptions = {}) {
       const publicEnv = collectPublicEnv()
       const frameOrigins = readAppFrameOrigins(process.env)
+      const desktopDir = readDesktopDir(process.env)
       const withRuntime = (html: string) =>
-        injectRuntimeConfig(html, { apiBaseUrl, authEnabled, publicEnv })
+        injectRuntimeConfig(html, {
+          apiBaseUrl,
+          authEnabled,
+          publicEnv,
+          desktopPlatforms: desktopReleasePlatforms(desktopDir),
+        })
       const host = devOptions.host ?? "0.0.0.0"
       const port = devOptions.port ?? 3000
       const { htmlPath, manifestPath, sharedHtmlPath, sharedMainPath } = await prepareGeneratedApp()
@@ -402,6 +412,9 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
             "/__sixb/dev-reload.js": getHeadRoute(devReloadResponse),
             [`${frameworkAssetsRoute}/*`]: getHeadRoute((request) =>
               frameworkAssetResponse(request, new URL(request.url).pathname)
+            ),
+            [`${desktopReleasesRoute}/*`]: getHeadRoute((request) =>
+              desktopReleaseResponse(request, new URL(request.url).pathname, desktopDir)
             ),
             [customAppManifestRoute]: manifestRoute(manifestPath),
             [privateAppShellRoute]: htmlBundleRoute(bundle),
@@ -596,6 +609,7 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
     async start(startOptions: CustomAppStartOptions = {}) {
       const publicEnv = collectPublicEnv()
       const frameOrigins = readAppFrameOrigins(process.env)
+      const desktopDir = readDesktopDir(process.env)
       const host = startOptions.host ?? "0.0.0.0"
       const port = startOptions.port ?? 3000
       const outdir = resolve(rootDir, startOptions.outdir ?? join(".sixb", "dist", "app"))
@@ -611,11 +625,24 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
         )
       }
 
-      const indexHtml = injectRuntimeConfig(await Bun.file(indexPath).text(), {
-        apiBaseUrl: startOptions.apiBaseUrl ?? apiBaseUrl,
-        authEnabled: startOptions.authEnabled ?? authEnabled,
-        publicEnv,
-      })
+      const builtIndexHtml = await Bun.file(indexPath).text()
+      const renderIndexHtml = (desktopPlatforms: readonly DesktopPlatform[]) =>
+        injectRuntimeConfig(builtIndexHtml, {
+          apiBaseUrl: startOptions.apiBaseUrl ?? apiBaseUrl,
+          authEnabled: startOptions.authEnabled ?? authEnabled,
+          publicEnv,
+          desktopPlatforms,
+        })
+      const indexHtml = renderIndexHtml([])
+      const indexHtmlWithDesktop = renderIndexHtml(["darwin"])
+      // Asked for each page, so a release shows up the moment it's published.
+      const indexResponse = (request: Request) =>
+        htmlResponse(
+          request,
+          desktopReleasePlatforms(desktopDir).length > 0 ? indexHtmlWithDesktop : indexHtml,
+          runtimeApiBaseUrl,
+          frameOrigins
+        )
       const sharedIndexHtml = injectRuntimeConfig(await Bun.file(sharedIndexPath).text(), {
         apiBaseUrl: startOptions.apiBaseUrl ?? apiBaseUrl,
         authEnabled: false,
@@ -644,6 +671,10 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
             return frameworkAssetResponse(req, url.pathname)
           }
 
+          if (url.pathname.startsWith(`${desktopReleasesRoute}/`)) {
+            return desktopReleaseResponse(req, url.pathname, desktopDir)
+          }
+
           if (isSharedAppRoute(url.pathname)) {
             if (isAssetRequest(url.pathname)) {
               return notFoundResponse()
@@ -656,7 +687,7 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
           }
 
           if (url.pathname === "/" || url.pathname === "") {
-            return htmlResponse(req, indexHtml, runtimeApiBaseUrl, frameOrigins)
+            return indexResponse(req)
           }
 
           const resolvedPath = resolveStaticPath(outdir, url.pathname)
@@ -667,7 +698,7 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
           const directFile = Bun.file(resolvedPath)
           if (await directFile.exists()) {
             if (resolvedPath === indexPath) {
-              return htmlResponse(req, indexHtml, runtimeApiBaseUrl, frameOrigins)
+              return indexResponse(req)
             }
             return staticFileResponse(req, resolvedPath, staticAssetHeaders(url.pathname))
           }
@@ -679,7 +710,7 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
           const htmlFile = Bun.file(`${resolvedPath}.html`)
           if (await htmlFile.exists()) {
             if (`${resolvedPath}.html` === indexPath) {
-              return htmlResponse(req, indexHtml, runtimeApiBaseUrl, frameOrigins)
+              return indexResponse(req)
             }
             return fileResponse(req, htmlFile)
           }
@@ -689,7 +720,7 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
             return fileResponse(req, nestedIndexFile)
           }
 
-          return htmlResponse(req, indexHtml, runtimeApiBaseUrl, frameOrigins)
+          return indexResponse(req)
         },
       })
 
@@ -882,6 +913,49 @@ async function frameworkAssetResponse(request: Request, pathname: string): Promi
   if (!resolvedPath || !(await Bun.file(resolvedPath).exists())) return notFoundResponse()
   // A release replaces the package, and with it every asset, so a day of caching is safe.
   return staticFileResponse(request, resolvedPath, { "cache-control": "public, max-age=86400" })
+}
+
+/** The folder of desktop releases this app serves, if it serves any. */
+function readDesktopDir(env: NodeJS.ProcessEnv): string | undefined {
+  const dir = env.SIXB_DESKTOP_DIR?.trim()
+  return dir ? resolve(dir) : undefined
+}
+
+/** The systems the folder holds a release for, which the page offers without asking. */
+function desktopReleasePlatforms(desktopDir: string | undefined): readonly DesktopPlatform[] {
+  return desktopDir && existsSync(join(desktopDir, "darwin", "install.dmg")) ? ["darwin"] : []
+}
+
+async function desktopReleaseResponse(
+  request: Request,
+  pathname: string,
+  desktopDir: string | undefined
+): Promise<Response> {
+  if (!desktopDir) return notFoundResponse()
+  const resolvedPath = resolveStaticPath(desktopDir, pathname.slice(desktopReleasesRoute.length))
+  const file = resolvedPath ? await stat(resolvedPath).catch(() => null) : null
+  if (!resolvedPath || !file?.isFile()) {
+    // Not a 404, which an app that serves no releases at all answers: this one has none yet.
+    return DESKTOP_FEED_PATTERN.test(pathname)
+      ? new Response(null, { status: 204, headers: { "cache-control": "no-cache" } })
+      : notFoundResponse()
+  }
+
+  // Each release reuses the names of the last, so this tells them apart: a cached copy is checked
+  // again before use, and a download cut off before a new release starts over instead of joining
+  // the two.
+  const etag = `"${file.size.toString(16)}-${Math.trunc(file.mtimeMs).toString(16)}"`
+  const known = request.headers.get("if-none-match")?.split(",") ?? []
+  if (known.some((tag) => tag.trim().replace(/^W\//, "") === etag)) {
+    return new Response(null, { status: 304, headers: { "cache-control": "no-cache", etag } })
+  }
+  return staticFileResponse(request, resolvedPath, {
+    "cache-control": "no-cache",
+    etag,
+    // Without a file name, which Bun would otherwise add and browsers would prefer: the web app's
+    // link names the download after the app.
+    "content-disposition": "attachment",
+  })
 }
 
 async function createPublicRoutes(publicDir: string): Promise<BunServeRoutes> {
@@ -1101,6 +1175,7 @@ function injectRuntimeConfig(
     readonly apiBaseUrl?: string
     readonly authEnabled: boolean
     readonly publicEnv: Record<string, string>
+    readonly desktopPlatforms?: readonly DesktopPlatform[]
   }
 ): string {
   const existingRuntimeScript = /<script>window\.__SIXB_RUNTIME__ = (.*?);<\/script>/
@@ -1115,6 +1190,7 @@ function injectRuntimeConfig(
         }
       : {}),
     publicEnv: config.publicEnv,
+    ...(config.desktopPlatforms?.length ? { desktop: { platforms: config.desktopPlatforms } } : {}),
   })
   if (existingRuntimeScript.test(html)) {
     return html.replace(existingRuntimeScript, () => script)

@@ -6,6 +6,10 @@ Sixb packages are versioned independently. Each release entry names the packages
 
 ### Highlights
 
+- Release the desktop app to your deployment with `sixb desktop release`: a universal macOS app,
+  signed and notarized, in a disk image. Your app's user menu offers **Download for Mac**, and
+  installed apps update themselves. `sixb desktop status` shows what the deployment serves, so a
+  workflow can start a Mac only when the version goes up.
 - Conversations on models that replay encrypted reasoning, such as OpenAI's GPT and Google's
   Gemini, no longer compact long before their limit. The context estimate counted that reasoning
   as text, up to 15 bytes a token, and put such threads at two to four times what their calls
