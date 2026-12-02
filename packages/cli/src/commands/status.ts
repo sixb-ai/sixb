@@ -32,7 +32,7 @@ export interface StatusContext {
   readonly source?: string
 }
 
-async function fetchStatus(api: ApiClient, context: StatusContext = {}): Promise<StatusReport> {
+async function fetchStatus(api: ApiClient, context: StatusContext): Promise<StatusReport> {
   const project = asRecord(await api.get("/api/project"))
   if (typeof project.id !== "string" || project.id.length === 0) {
     throw new CliError(
@@ -60,7 +60,7 @@ async function fetchStatus(api: ApiClient, context: StatusContext = {}): Promise
 export async function status(
   api: ApiClient,
   args: readonly string[],
-  context: StatusContext = {}
+  context: StatusContext
 ): Promise<void> {
   if (isHelp(args[0])) return writeText(GROUP_HELP.status)
   if (args.some((arg) => arg !== "--json")) fail("status accepts no arguments but --json.")

@@ -1,6 +1,6 @@
 export { runApiCommand } from "./cli"
 export { renderHelp, renderInstanceHelp } from "./commands/metadata"
-export type { AgentMemoryManifest, AgentMemoryRepo } from "./memory"
+export type { AgentMemoryManifest, AgentMemoryManifestRepo, AgentMemoryRepo } from "./memory"
 export {
   AGENT_MEMORY_ENTRY,
   AGENT_MEMORY_MANIFEST,
@@ -19,8 +19,7 @@ export {
   resolveProfile,
   type SixbConfigFile,
   type SixbProfile,
+  selectInstance,
   updateConfig,
 } from "./profiles"
-export type { ApiConnection, RunInstanceCliInput } from "./run"
-export { runInstanceCli } from "./run"
 export { normalizeApiUrl, type SixbSessionStore, type SixbSessionTokens } from "./session"

@@ -4,7 +4,7 @@ import { writeJson, writeText } from "./output"
  * Emit structured JSON when stdout is not a TTY (pipes, CI, sandboxes), when `--json` is passed,
  * or when `SIXB_OUTPUT=json`. Otherwise render compact human-readable plain text.
  */
-export function wantsJson(explicitJson?: boolean): boolean {
+function wantsJson(explicitJson?: boolean): boolean {
   if (explicitJson === true) return true
   if (process.env.SIXB_OUTPUT === "json") return true
   return process.stdout.isTTY !== true

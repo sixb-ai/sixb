@@ -3,6 +3,8 @@
  * Speaks directly to `/api/auth/*` over `fetch`, so it runs identically on Bun and Node.
  */
 
+import { CliError, EXIT_API, fail } from "./output"
+
 export interface SixbSessionTokens {
   readonly accessToken: string
   readonly refreshToken: string
@@ -22,10 +24,8 @@ export class SixbSessionEndedError extends Error {
 
 export interface SixbDeviceLogin {
   readonly userCode: string
-  readonly verificationUri: string
   readonly verificationUriComplete: string
-  readonly expiresAt: string
-  complete(options?: { readonly signal?: AbortSignal }): Promise<SixbSessionTokens>
+  complete(): Promise<SixbSessionTokens>
 }
 
 const REFRESH_MARGIN_MS = 60_000
@@ -35,20 +35,18 @@ export function normalizeApiUrl(value: string): string {
   if (trimmed.startsWith("unix:")) {
     const socketPath = trimmed.slice("unix:".length)
     if (!socketPath) {
-      throw new Error(
-        `[SixbCLI] Invalid API URL '${value}'. Use a full http(s) URL or unix:<path>.`
-      )
+      fail(`Invalid API URL '${value}'. Use a full http(s) URL or unix:<path>.`)
     }
     return trimmed
   }
   if (!/^https?:\/\//i.test(trimmed)) {
-    throw new Error(`[SixbCLI] Invalid API URL '${value}'. Use a full http(s) URL.`)
+    fail(`Invalid API URL '${value}'. Use a full http(s) URL.`)
   }
   let url: URL
   try {
     url = new URL(trimmed)
   } catch {
-    throw new Error(`[SixbCLI] Invalid API URL '${value}'. Use a full http(s) URL.`)
+    fail(`Invalid API URL '${value}'. Use a full http(s) URL.`)
   }
   const pathname = url.pathname.replace(/\/+$/, "").replace(/\/api$/, "")
   return `${url.origin}${pathname}`
@@ -67,52 +65,50 @@ export async function startDeviceLogin(options: {
   const body = asRecord(await response.json())
   const deviceCode = nonblank(body.deviceCode)
   const userCode = nonblank(body.userCode)
-  const verificationUri = nonblank(body.verificationUri)
   const verificationUriComplete = nonblank(body.verificationUriComplete)
   const expiresAt = nonblank(body.expiresAt)
   const interval = body.interval
   if (
     !deviceCode ||
     !userCode ||
-    !verificationUri ||
     !verificationUriComplete ||
     !expiresAt ||
     !Number.isFinite(Date.parse(expiresAt)) ||
     typeof interval !== "number" ||
     !Number.isFinite(interval)
   ) {
-    throw new Error("[SixbCLI] The Sixb API returned an invalid device login response.")
+    throw apiFailure(
+      "The Sixb API returned an invalid device login response.",
+      "invalid_api_response"
+    )
   }
   if (new URL(verificationUriComplete).origin !== new URL(baseUrl).origin) {
-    throw new Error("[SixbCLI] The device login page is not on the Sixb API origin.")
+    throw apiFailure("The device login page is not on the Sixb API origin.", "invalid_api_response")
   }
 
   const intervalMs = Math.max(1, Math.min(10, interval)) * 1000
   return {
     userCode,
-    verificationUri,
     verificationUriComplete,
-    expiresAt,
-    async complete({ signal } = {}) {
+    async complete() {
       while (Date.now() < Date.parse(expiresAt)) {
-        signal?.throwIfAborted()
-        const poll = await postJson(
-          baseUrl,
-          "/api/auth/device-authorizations/token",
-          { deviceCode },
-          signal
-        )
+        const poll = await postJson(baseUrl, "/api/auth/device-authorizations/token", {
+          deviceCode,
+        })
         if (!poll.ok) throw await responseError(poll, "complete device login")
         const result = asRecord(await poll.json())
         if (result.status === "approved") return parseSessionTokens(result)
-        if (result.status === "denied") throw new Error("[SixbCLI] Device login was denied.")
+        if (result.status === "denied") throw apiFailure("Device login was denied.", "login_failed")
         if (result.status === "expired") break
         if (result.status !== "pending") {
-          throw new Error("[SixbCLI] The Sixb API returned an unknown device login status.")
+          throw apiFailure(
+            "The Sixb API returned an unknown device login status.",
+            "invalid_api_response"
+          )
         }
-        await sleep(intervalMs, signal)
+        await new Promise((resolve) => setTimeout(resolve, intervalMs))
       }
-      throw new Error("[SixbCLI] Device login expired. Start it again.")
+      throw apiFailure("Device login expired. Start it again.", "login_failed")
     },
   }
 }
@@ -166,7 +162,7 @@ async function renewSession(
   })
   if (response.status === 401) {
     await options.store.clear()
-    throw new SixbSessionEndedError("[SixbCLI] The session has ended. Sign in again.")
+    throw new SixbSessionEndedError("The session has ended. Sign in again.")
   }
   if (!response.ok) throw await responseError(response, "refresh the session")
   const next = parseSessionTokens(asRecord(await response.json()))
@@ -174,17 +170,11 @@ async function renewSession(
   return next
 }
 
-async function postJson(
-  baseUrl: string,
-  path: string,
-  body: unknown,
-  signal?: AbortSignal
-): Promise<Response> {
+async function postJson(baseUrl: string, path: string, body: unknown): Promise<Response> {
   return fetch(`${baseUrl}${path}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
-    ...(signal ? { signal } : {}),
   })
 }
 
@@ -200,34 +190,24 @@ function parseSessionTokens(record: Readonly<Record<string, unknown>>): SixbSess
         ? new Date(Date.now() + expiresIn * 1000).toISOString()
         : undefined
   if (!accessToken || !refreshToken || !accessExpiresAt) {
-    throw new Error("[SixbCLI] The Sixb API returned invalid session tokens.")
+    throw apiFailure("The Sixb API returned invalid session tokens.", "invalid_api_response")
   }
   return { accessToken, refreshToken, accessExpiresAt }
 }
 
-async function responseError(response: Response, action: string): Promise<Error> {
+function apiFailure(message: string, code: string, status?: number): CliError {
+  return new CliError({ code, ...(status === undefined ? {} : { status }), message }, EXIT_API)
+}
+
+async function responseError(response: Response, action: string): Promise<CliError> {
   const text = await response.text().catch(() => "")
   try {
     const parsed = asRecord(JSON.parse(text))
     if (typeof parsed.error === "string" && parsed.error) {
-      return new Error(`[SixbCLI] Failed to ${action}: ${parsed.error}`)
+      return apiFailure(`Failed to ${action}: ${parsed.error}`, "api_error", response.status)
     }
   } catch {}
-  return new Error(`[SixbCLI] Failed to ${action} (HTTP ${response.status}).`)
-}
-
-function sleep(ms: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort)
-      resolve()
-    }, ms)
-    const onAbort = () => {
-      clearTimeout(timer)
-      reject(signal?.reason ?? new Error("Aborted"))
-    }
-    signal?.addEventListener("abort", onAbort, { once: true })
-  })
+  return apiFailure(`Failed to ${action} (HTTP ${response.status}).`, "api_error", response.status)
 }
 
 function nonblank(value: unknown): string | undefined {

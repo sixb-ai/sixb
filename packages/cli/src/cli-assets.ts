@@ -8,11 +8,4 @@ export interface CliAssets {
   readonly artifact: string
 }
 
-const assets: CliAssets = {
-  launcher: launcherText,
-  artifact: artifactText,
-}
-
-export async function loadCliAssets(): Promise<CliAssets> {
-  return assets
-}
+export const cliAssets: CliAssets = { launcher: launcherText, artifact: artifactText }

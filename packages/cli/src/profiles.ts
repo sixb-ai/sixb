@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, isAbsolute, join } from "node:path"
+import { CliError, EXIT_API, fail } from "./output"
 import {
   getSessionAccessToken,
   normalizeApiUrl,
@@ -47,7 +48,6 @@ export interface ResolvedProfile {
   readonly token?: string
   readonly runId?: string
   readonly profile?: string
-  readonly projectId?: string
   readonly source:
     | "api-url-flag"
     | "profile-flag"
@@ -62,7 +62,7 @@ export function resolveConfigPath(options: ProfileStoreOptions = {}): string {
   const env = options.env ?? process.env
   const configuredRoot = nonblank(env.XDG_CONFIG_HOME)
   if (configuredRoot && !isAbsolute(configuredRoot)) {
-    throw new Error("[SixbCLI] XDG_CONFIG_HOME must be an absolute path.")
+    fail("XDG_CONFIG_HOME must be an absolute path.", "invalid_config")
   }
   const root = configuredRoot ?? join(options.homeDirectory ?? homedir(), ".config")
   return join(root, "sixb", "config.json")
@@ -82,7 +82,7 @@ export async function readConfig(options: ProfileStoreOptions = {}): Promise<Six
   try {
     value = JSON.parse(text)
   } catch {
-    throw new Error(`[SixbCLI] Profile config '${path}' is not valid JSON.`)
+    fail(`Profile config '${path}' is not valid JSON.`, "invalid_config")
   }
   return parseConfig(value, path)
 }
@@ -114,108 +114,82 @@ export async function updateConfig(
   return config
 }
 
+/** The instance a command talks to, before any credential is read. */
+export interface SelectedInstance {
+  readonly apiUrl: string
+  readonly source: Exclude<ResolvedProfile["source"], "default">
+  readonly profile?: { readonly name: string; readonly stored: SixbProfile }
+}
+
 /**
- * Single connection resolution chain used by every `sixb` command:
- * 1. Explicit `--api-url` / `--profile` / `--token` flags
- * 2. Environment (`SIXB_API_URL`, `SIXB_API_TOKEN`, `SIXB_RUN_ID`). Not `SIXB_API_PUBLIC_ORIGIN`, a
- *    server setting a project's `.env` holds, which Bun loads into every command run there.
- * 3. `SIXB_PROFILE` or saved `currentProfile` in `~/.config/sixb/config.json`
- * 4. Optional fallback (`defaultApiUrl`)
+ * The one order every `sixb` command picks its instance in. Null when nothing names one.
+ * 1. Explicit `--api-url` or `--profile`
+ * 2. `SIXB_API_URL`. Not `SIXB_API_PUBLIC_ORIGIN`, a server setting a project's `.env` holds, which
+ *    Bun loads into every command run there.
+ * 3. `SIXB_PROFILE`, or the saved `currentProfile` in `~/.config/sixb/config.json`
+ */
+export async function selectInstance(
+  input: ProfileStoreOptions & { readonly apiUrl?: string; readonly profile?: string } = {}
+): Promise<SelectedInstance | null> {
+  const env = input.env ?? process.env
+  const saved = async (name: string, source: SelectedInstance["source"]) => {
+    const stored = requireProfile(await readConfig(input), name)
+    return { apiUrl: stored.apiUrl, source, profile: { name, stored } }
+  }
+
+  const apiUrlFlag = nonblank(input.apiUrl)
+  if (apiUrlFlag) return { apiUrl: normalizeApiUrl(apiUrlFlag), source: "api-url-flag" }
+  const profileFlag = nonblank(input.profile)
+  if (profileFlag) return saved(profileFlag, "profile-flag")
+
+  const envApiUrl = nonblank(env.SIXB_API_URL)
+  if (envApiUrl) return { apiUrl: normalizeApiUrl(envApiUrl), source: "environment" }
+  const envProfile = nonblank(env.SIXB_PROFILE)
+  if (envProfile) return saved(envProfile, "profile-environment")
+
+  const { currentProfile } = await readConfig(input)
+  return currentProfile ? saved(currentProfile, "current-profile") : null
+}
+
+/**
+ * The instance, and the credential for it: `--token`, else the profile's own, else `SIXB_API_TOKEN`
+ * beside `SIXB_API_URL`. `SIXB_RUN_ID` names the acting run. With no instance, `defaultApiUrl`.
  */
 export async function resolveProfile(input: ResolveProfileInput = {}): Promise<ResolvedProfile> {
   const env = input.env ?? process.env
   const runId = nonblank(env.SIXB_RUN_ID)
-  const withRunId = runId ? { runId } : {}
+  const selected = await selectInstance(input)
+  const base = {
+    apiUrl: selected?.apiUrl ?? input.defaultApiUrl ?? "http://localhost:3001",
+    source: selected?.source ?? ("default" as const),
+    ...(selected?.profile ? { profile: selected.profile.name } : {}),
+    ...(runId ? { runId } : {}),
+  }
+
   const explicitToken = nonblank(input.token)
-  const explicitApiUrl = nonblank(input.apiUrl)
-  if (explicitApiUrl) {
-    return {
-      apiUrl: normalizeApiUrl(explicitApiUrl),
-      ...(explicitToken ? { token: explicitToken, tokenSource: "--token" as const } : {}),
-      ...withRunId,
-      source: "api-url-flag",
-    }
+  if (explicitToken) return { ...base, token: explicitToken, tokenSource: "--token" }
+  if (selected?.profile) {
+    return { ...base, ...(await profileToken(selected.profile, input)) }
   }
-
-  const explicitProfile = nonblank(input.profile)
-  if (explicitProfile) {
-    const config = await readConfig(input)
-    const stored = requireProfile(config, explicitProfile)
-    return {
-      ...(await resolvedStoredProfile(
-        stored,
-        explicitProfile,
-        "profile-flag",
-        explicitToken,
-        input
-      )),
-      ...withRunId,
-    }
+  const envToken = nonblank(env.SIXB_API_TOKEN)
+  if (selected?.source === "environment" && envToken) {
+    return { ...base, token: envToken, tokenSource: "SIXB_API_TOKEN" }
   }
-
-  const environmentApiUrl = nonblank(env.SIXB_API_URL)
-  if (environmentApiUrl) {
-    const environmentToken = resolveEnvironmentToken(env)
-    return {
-      apiUrl: normalizeApiUrl(environmentApiUrl),
-      ...(explicitToken
-        ? { token: explicitToken, tokenSource: "--token" as const }
-        : environmentToken),
-      ...withRunId,
-      source: "environment",
-    }
-  }
-
-  const config = await readConfig(input)
-  const environmentProfile = nonblank(env.SIXB_PROFILE)
-  if (environmentProfile) {
-    const stored = requireProfile(config, environmentProfile)
-    return {
-      ...(await resolvedStoredProfile(
-        stored,
-        environmentProfile,
-        "profile-environment",
-        explicitToken,
-        input
-      )),
-      ...withRunId,
-    }
-  }
-
-  if (config.currentProfile) {
-    const stored = requireProfile(config, config.currentProfile)
-    return {
-      ...(await resolvedStoredProfile(
-        stored,
-        config.currentProfile,
-        "current-profile",
-        explicitToken,
-        input
-      )),
-      ...withRunId,
-    }
-  }
-
-  return {
-    apiUrl: input.defaultApiUrl ?? "http://localhost:3001",
-    ...(explicitToken ? { token: explicitToken, tokenSource: "--token" as const } : {}),
-    ...withRunId,
-    source: "default",
-  }
+  return base
 }
 
 export function requireProfile(config: SixbConfigFile, name: string): SixbProfile {
   assertProfileName(name)
   const profile = config.profiles[name]
-  if (!profile) throw new Error(`[SixbCLI] Profile '${name}' does not exist.`)
+  if (!profile) {
+    fail(`Profile '${name}' does not exist.`, "profile_not_found", "sixb profile list")
+  }
   return profile
 }
 
 export function assertProfileName(name: string): void {
   if (!PROFILE_NAME_PATTERN.test(name)) {
-    throw new Error(
-      "[SixbCLI] Profile names must be 1-64 characters using letters, numbers, '.', '_', or '-'."
-    )
+    fail("Profile names must be 1-64 characters using letters, numbers, '.', '_', or '-'.")
   }
 }
 
@@ -229,34 +203,33 @@ export class ProfileUnansweredError extends Error {
   }
 }
 
-async function resolvedStoredProfile(
-  stored: SixbProfile,
-  profile: string,
-  source: "profile-flag" | "profile-environment" | "current-profile",
-  explicitToken: string | undefined,
+async function profileToken(
+  { name, stored }: { readonly name: string; readonly stored: SixbProfile },
   options: ProfileStoreOptions
-): Promise<ResolvedProfile> {
-  const { session, ...rest } = stored
-  const base = { ...rest, profile, source }
-  if (explicitToken) return { ...base, token: explicitToken, tokenSource: "--token" }
-  if (session) {
-    const token = await getSessionAccessToken({
-      baseUrl: stored.apiUrl,
-      store: profileSessionStore(profile, options),
-    }).catch((error: unknown) => {
-      if (!(error instanceof SixbSessionEndedError)) {
-        throw new ProfileUnansweredError(stored.apiUrl, error)
-      }
-      return null
-    })
-    if (!token) {
-      throw new Error(
-        `[SixbCLI] The sign-in for profile '${profile}' has ended. Run \`sixb login ${stored.apiUrl} --profile ${profile}\` again.`
-      )
-    }
-    return { ...base, token, tokenSource: "session" }
+): Promise<Pick<ResolvedProfile, "token" | "tokenSource">> {
+  if (!stored.session) {
+    return stored.token ? { token: stored.token, tokenSource: "profile" } : {}
   }
-  return stored.token ? { ...base, tokenSource: "profile" } : base
+  const token = await getSessionAccessToken({
+    baseUrl: stored.apiUrl,
+    store: profileSessionStore(name, options),
+  }).catch((error: unknown) => {
+    if (!(error instanceof SixbSessionEndedError)) {
+      throw new ProfileUnansweredError(stored.apiUrl, error)
+    }
+    return null
+  })
+  if (!token) {
+    throw new CliError(
+      {
+        code: "signed_out",
+        message: `The sign-in for profile '${name}' has ended.`,
+        hint: `sixb login ${stored.apiUrl} --profile ${name}`,
+      },
+      EXIT_API
+    )
+  }
+  return { token, tokenSource: "session" }
 }
 
 export function profileSessionStore(
@@ -278,13 +251,6 @@ export function profileSessionStore(
   }
 }
 
-function resolveEnvironmentToken(
-  env: Readonly<Record<string, string | undefined>>
-): Pick<ResolvedProfile, "token" | "tokenSource"> {
-  const apiToken = nonblank(env.SIXB_API_TOKEN)
-  return apiToken ? { token: apiToken, tokenSource: "SIXB_API_TOKEN" } : {}
-}
-
 function emptyConfig(): SixbConfigFile {
   return { version: 1, profiles: {} }
 }
@@ -292,7 +258,7 @@ function emptyConfig(): SixbConfigFile {
 function parseConfig(value: unknown, path: string): SixbConfigFile {
   const record = asRecord(value)
   if (record.version !== 1 || !isRecord(record.profiles)) {
-    throw invalidConfig(path)
+    failInvalidConfig(path)
   }
 
   const profiles: Record<string, SixbProfile> = {}
@@ -310,7 +276,7 @@ function parseConfig(value: unknown, path: string): SixbConfigFile {
       (profile.session !== undefined && !session) ||
       (token && session)
     ) {
-      throw invalidConfig(path)
+      failInvalidConfig(path)
     }
     profiles[name] = {
       apiUrl: normalizeApiUrl(apiUrl),
@@ -326,7 +292,7 @@ function parseConfig(value: unknown, path: string): SixbConfigFile {
     (record.currentProfile !== undefined && !currentProfile) ||
     (currentProfile && !profiles[currentProfile])
   ) {
-    throw invalidConfig(path)
+    failInvalidConfig(path)
   }
 
   return {
@@ -352,8 +318,8 @@ function parseStoredSession(value: unknown): SixbSessionTokens | undefined {
   return { accessToken, refreshToken, accessExpiresAt }
 }
 
-function invalidConfig(path: string): Error {
-  return new Error(`[SixbCLI] Profile config '${path}' has an invalid shape.`)
+function failInvalidConfig(path: string): never {
+  fail(`Profile config '${path}' has an invalid shape.`, "invalid_config")
 }
 
 function nonblank(value: string | undefined): string | undefined {

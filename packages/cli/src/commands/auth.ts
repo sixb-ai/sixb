@@ -3,7 +3,7 @@ import { hostname } from "node:os"
 import { createInterface } from "node:readline/promises"
 import { isHelp, parseCommandArgs, requestsHelp } from "../arguments"
 import { renderKeyValues, renderOutput, renderTable, style } from "../format"
-import { CliError, fail, writeText } from "../output"
+import { CliError, EXIT_API, fail, writeText } from "../output"
 import {
   assertProfileName,
   profileSessionStore,
@@ -305,7 +305,10 @@ async function fetchProjectId(apiUrl: string, token?: string): Promise<string> {
     typeof result.id !== "string" ||
     !result.id.trim()
   ) {
-    throw new Error("[SixbCLI] The Sixb API returned project metadata without a project id.")
+    throw new CliError(
+      { code: "invalid_api_response", message: "The Sixb API returned an invalid project." },
+      EXIT_API
+    )
   }
   return result.id.trim()
 }

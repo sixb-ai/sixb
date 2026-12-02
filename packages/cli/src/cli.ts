@@ -1,11 +1,10 @@
 import { isHelp, requestsHelp } from "./arguments"
-import { isInstanceCommand } from "./commands"
+import { dispatch, isInstanceCommand } from "./commands"
 import { login, logout, profile } from "./commands/auth"
 import { renderHelp } from "./commands/metadata"
-import { status } from "./commands/status"
 import { fail, writeText } from "./output"
 import { resolveProfile } from "./profiles"
-import { createInstanceApiClient, runInstanceCli } from "./run"
+import { createInstanceApiClient } from "./run"
 
 const CONNECTION_FLAGS = new Set(["api-url", "profile", "token"])
 
@@ -17,11 +16,12 @@ const CONNECTION_FLAGS = new Set(["api-url", "profile", "token"])
 export async function runApiCommand(args: readonly string[]): Promise<boolean> {
   const [command, ...rest] = args
 
-  // `sixb --profile prod objects list`: the connection, then the command.
-  if (command && CONNECTION_FLAGS.has(command.slice(2).split("=")[0] ?? "")) {
-    if (!isInstanceCommand(extractConnectionOptions(args).commandArgs[0] ?? "")) return false
-    await runInstanceCommand(args)
-    return true
+  // `sixb --profile prod objects list` is `sixb objects --profile prod list`.
+  const flags = leadingConnectionFlags(args)
+  if (flags.length > 0) {
+    const [named, ...following] = args.slice(flags.length)
+    if (!named) fail("Connection flags go with a command: sixb status --profile <name>.")
+    return runApiCommand(isHelp(named) ? [named, ...following] : [named, ...flags, ...following])
   }
 
   if (!command || (isHelp(command) && (rest.length === 0 || isHelp(rest[0])))) {
@@ -41,30 +41,37 @@ export async function runApiCommand(args: readonly string[]): Promise<boolean> {
 }
 
 async function runInstanceCommand(args: readonly string[]): Promise<void> {
-  const { commandArgs, apiUrl, profile: profileName, token } = extractConnectionOptions(args)
-  if (requestsHelp(commandArgs)) {
-    await runInstanceCli({ args: commandArgs, connection: { baseUrl: "" } })
-    return
-  }
-  const resolved = await resolveProfile({
-    ...(apiUrl ? { apiUrl } : {}),
-    ...(profileName ? { profile: profileName } : {}),
-    ...(token ? { token } : {}),
-    defaultApiUrl: "",
-  })
-  const connection = {
+  const { commandArgs, ...flags } = extractConnectionOptions(args)
+  const [command = "", ...rest] = commandArgs
+  // Help needs no connection.
+  if (requestsHelp(rest)) return dispatch(createInstanceApiClient({ baseUrl: "" }), command, rest)
+
+  const resolved = await resolveProfile({ ...flags, defaultApiUrl: "" })
+  const api = createInstanceApiClient({
     baseUrl: resolved.apiUrl,
     ...(resolved.token ? { token: resolved.token } : {}),
     ...(resolved.runId ? { runId: resolved.runId } : {}),
+  })
+  await dispatch(api, command, rest, {
+    ...(resolved.token ? { authenticated: true } : {}),
+    ...(resolved.profile ? { profile: resolved.profile } : {}),
+    ...(resolved.source === "default" ? {} : { source: resolved.source }),
+  })
+}
+
+/** The connection flags before the command, with their values. */
+function leadingConnectionFlags(args: readonly string[]): readonly string[] {
+  let end = 0
+  while (isConnectionFlag(args[end])) {
+    const separate = !args[end]?.includes("=") && !args[end + 1]?.startsWith("--")
+    end += separate ? 2 : 1
   }
-  if (commandArgs[0] === "status") {
-    return status(createInstanceApiClient(connection), commandArgs.slice(1), {
-      ...(resolved.token ? { authenticated: true } : {}),
-      ...(resolved.profile ? { profile: resolved.profile } : {}),
-      ...(resolved.source === "default" ? {} : { source: resolved.source }),
-    })
-  }
-  await runInstanceCli({ args: commandArgs, connection })
+  return args.slice(0, end)
+}
+
+function isConnectionFlag(argument: string | undefined): boolean {
+  if (!argument?.startsWith("--")) return false
+  return CONNECTION_FLAGS.has(argument.slice(2).split("=")[0] ?? "")
 }
 
 function extractConnectionOptions(args: readonly string[]): {

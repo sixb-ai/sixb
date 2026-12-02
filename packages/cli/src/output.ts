@@ -1,5 +1,6 @@
 /** Version of the stable JSON and command contract. */
 export const INSTANCE_CLI_VERSION = "1"
+export const EXIT_FAILURE = 1
 export const EXIT_USAGE = 2
 export const EXIT_API = 3
 /** The request waits for its user's approval: it did not run. */
@@ -65,7 +66,7 @@ export function reportError(error: unknown, options: { readonly json?: boolean }
             code: "internal_error",
             message: error instanceof Error ? error.message : "The Sixb CLI failed unexpectedly.",
           },
-          EXIT_API
+          EXIT_FAILURE
         )
 
   const asJson =

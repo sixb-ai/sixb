@@ -12,6 +12,7 @@ import {
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, relative, resolve } from "node:path"
+import manifest from "../package.json"
 import {
   type CliResult,
   runSandboxCliContractSuite,
@@ -21,7 +22,9 @@ import {
 const launcherPath = resolve(import.meta.dir, "..", "src", "bin", "sixb")
 const artifactPath = resolve(import.meta.dir, "..", "src", "generated", "sixb.mjs")
 const GENERATOR_CHECK_TIMEOUT_MS = 10_000
-const VERSION = "sixb CLI 1"
+/** In the installed package, beside its manifest; the bundle alone prints its contract's version. */
+const VERSION = `sixb v${manifest.version}`
+const BUNDLE_VERSION = "sixb CLI 1"
 const LAUNCH_TIMEOUT_MS = 5_000
 
 runSandboxCliContractSuite({
@@ -221,6 +224,10 @@ describe("Sixb CLI project delegation", () => {
       await writeFile(join(tempDir, "uninstalled", "sixb.config.ts"), "export const sixb = {}\n")
       const installed = await installCli(tempDir)
 
+      // What the agent's preflight reads in a sandbox.
+      const version = await launch(installed, join(tempDir, "elsewhere"), ["--version"])
+      expect(version.stdout).toBe(`${BUNDLE_VERSION}\n`)
+
       const run = (cwd: string, args: readonly string[]) =>
         launch(installed, join(tempDir, cwd), args)
 
@@ -260,6 +267,9 @@ describe("Sixb CLI project delegation", () => {
         "help",
         "dev",
       ])
+      expect(
+        (await run("project", ["--profile", "p", "dev"])).stdout.trimEnd().split("\n")
+      ).toEqual(["project", "--profile", "p", "dev"])
 
       // Outside a project, a project command says where it runs.
       const outside = await run("elsewhere", ["dev"])

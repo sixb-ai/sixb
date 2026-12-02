@@ -81,22 +81,7 @@ describe("Sixb profiles", () => {
   })
 
   test("resolves profile and environment precedence", async () => {
-    const root = await tempConfigRoot()
-    await updateConfig(
-      () => ({
-        version: 1,
-        currentProfile: "current",
-        profiles: {
-          current: { apiUrl: "https://current.example.com", projectId: "current" },
-          selected: {
-            apiUrl: "https://selected.example.com",
-            projectId: "selected",
-            token: "profile-token",
-          },
-        },
-      }),
-      { env: { XDG_CONFIG_HOME: root } }
-    )
+    const root = await twoProfiles()
 
     expect(
       await resolveProfile({
@@ -138,4 +123,81 @@ describe("Sixb profiles", () => {
       source: "environment",
     })
   })
+
+  test("SIXB_PROFILE chooses a saved profile, after SIXB_API_URL", async () => {
+    const root = await twoProfiles()
+    expect(
+      await resolveProfile({ env: { XDG_CONFIG_HOME: root, SIXB_PROFILE: "selected" } })
+    ).toMatchObject({ profile: "selected", source: "profile-environment" })
+    expect(
+      await resolveProfile({
+        env: {
+          XDG_CONFIG_HOME: root,
+          SIXB_PROFILE: "selected",
+          SIXB_API_URL: "https://env.example.com",
+        },
+      })
+    ).toEqual({ apiUrl: "https://env.example.com", source: "environment" })
+  })
+
+  test("reads a blank variable as unset", async () => {
+    const root = await twoProfiles()
+    expect(
+      await resolveProfile({ env: { XDG_CONFIG_HOME: root, SIXB_PROFILE: "", SIXB_API_URL: " " } })
+    ).toMatchObject({ profile: "current", source: "current-profile" })
+  })
+
+  test("--token overrides the profile's and the environment's", async () => {
+    const root = await twoProfiles()
+    const env = { XDG_CONFIG_HOME: root }
+    for (const input of [
+      { profile: "selected", env },
+      { env: { ...env, SIXB_API_URL: "https://env.example.com", SIXB_API_TOKEN: "environment" } },
+    ]) {
+      expect(await resolveProfile({ ...input, token: "flag" })).toMatchObject({
+        token: "flag",
+        tokenSource: "--token",
+      })
+    }
+  })
+
+  test("SIXB_API_TOKEN goes with SIXB_API_URL alone", async () => {
+    const env = { XDG_CONFIG_HOME: await twoProfiles(), SIXB_API_TOKEN: "environment" }
+    expect(await resolveProfile({ env })).not.toHaveProperty("token")
+    expect(
+      await resolveProfile({
+        env: { XDG_CONFIG_HOME: await tempConfigRoot(), SIXB_API_TOKEN: "t" },
+      })
+    ).toEqual({ apiUrl: "http://localhost:3001", source: "default" })
+  })
+
+  test("a wrong name or address is the person's to correct, not an API failure", async () => {
+    const env = { XDG_CONFIG_HOME: await twoProfiles() }
+    expect(
+      await resolveProfile({ profile: "typo", env }).catch((error: unknown) => error)
+    ).toMatchObject({ exitCode: 2, body: { code: "profile_not_found" } })
+    expect(
+      await resolveProfile({ apiUrl: "foo", env }).catch((error: unknown) => error)
+    ).toMatchObject({ exitCode: 2, body: { code: "invalid_arguments" } })
+  })
 })
+
+async function twoProfiles(): Promise<string> {
+  const root = await tempConfigRoot()
+  await updateConfig(
+    () => ({
+      version: 1,
+      currentProfile: "current",
+      profiles: {
+        current: { apiUrl: "https://current.example.com", projectId: "current" },
+        selected: {
+          apiUrl: "https://selected.example.com",
+          projectId: "selected",
+          token: "profile-token",
+        },
+      },
+    }),
+    { env: { XDG_CONFIG_HOME: root } }
+  )
+  return root
+}

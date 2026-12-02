@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { INSTANCE_CLI_VERSION } from "../src/output"
 
 export interface SandboxCliContractImplementation {
   readonly name: string
@@ -254,7 +255,8 @@ export function runSandboxCliContractSuite(implementation: SandboxCliContractImp
           connected: true,
           apiUrl: api.baseUrl.startsWith("unix:") ? "http://localhost" : api.baseUrl,
           source: "environment",
-          cli: { version: implementation.version.split(" ").at(-1) },
+          // The contract's version, not the package's.
+          cli: { version: INSTANCE_CLI_VERSION },
           runtime: {
             name: implementation.runtime,
             version: expect.stringMatching(/^\d+\.\d+(?:\.\d+)?/),

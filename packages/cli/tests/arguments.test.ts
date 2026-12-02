@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test"
-import { CliError, runInstanceCli } from "../src"
+import { CliError, runApiCommand } from "../src"
+
+const CONNECTION = ["--api-url", "http://unused.test"]
 
 let fetchSpy: ReturnType<typeof spyOn<typeof globalThis, "fetch">>
 let stdoutSpy: ReturnType<typeof spyOn<typeof process.stdout, "write">>
@@ -36,7 +38,7 @@ describe("instance command argument admission", () => {
     stdoutSpy.mockImplementation(() => true)
     let caught: unknown
     try {
-      await runInstanceCli({ args, connection: { baseUrl: "http://unused.test" } })
+      await runApiCommand([...CONNECTION, ...args])
     } catch (error) {
       caught = error
     }
@@ -49,10 +51,10 @@ describe("instance command argument admission", () => {
     fetchSpy.mockResolvedValue(Response.json({ ok: true }))
     stdoutSpy.mockImplementation(() => true)
     await expect(
-      runInstanceCli({
-        args: ["objects", "query", "--file", "missing.json", "--file", "also-missing.json"],
-        connection: { baseUrl: "http://unused.test" },
-      })
+      runApiCommand([
+        ...CONNECTION,
+        ...["objects", "query", "--file", "missing.json", "--file", "also-missing.json"],
+      ])
     ).rejects.toMatchObject({
       body: { code: "invalid_arguments", message: "--file may only be provided once." },
       exitCode: 2,
@@ -74,7 +76,7 @@ describe("instance command argument admission", () => {
   )("prints trailing help without effects: %j", async ({ args }) => {
     fetchSpy.mockResolvedValue(Response.json({ ok: true }))
     stdoutSpy.mockImplementation(() => true)
-    await runInstanceCli({ args, connection: { baseUrl: "" } })
+    await runApiCommand(args)
     expect(fetchSpy).not.toHaveBeenCalled()
     expect(stdoutSpy).toHaveBeenCalled()
     expect(stdoutSpy.mock.calls[0]?.[0]).toContain("Usage:")
@@ -83,10 +85,10 @@ describe("instance command argument admission", () => {
   test("keeps option-looking ids after the separator literal", async () => {
     fetchSpy.mockResolvedValue(Response.json({ objects: [] }))
     stdoutSpy.mockImplementation(() => true)
-    await runInstanceCli({
-      args: ["objects", "get", "Customer", "--", "--help", "--profile"],
-      connection: { baseUrl: "http://unused.test" },
-    })
+    await runApiCommand([
+      ...CONNECTION,
+      ...["objects", "get", "Customer", "--", "--help", "--profile"],
+    ])
     expect(fetchSpy).toHaveBeenCalledTimes(1)
     const body = fetchSpy.mock.calls[0]?.[1]?.body
     expect(typeof body).toBe("string")
@@ -94,5 +96,42 @@ describe("instance command argument admission", () => {
       { objectTypeId: "Customer", primaryId: "--help" },
       { objectTypeId: "Customer", primaryId: "--profile" },
     ])
+  })
+
+  test.each([
+    [["objects", "list", "--token", "a", "--token", "b"], "--token may only be provided once."],
+    [["objects", "list", "--profile"], "--profile requires a value."],
+    [["objects", "list", "--profile", "--json"], "--profile requires a value."],
+    [
+      ["--profile", "prod", "objects", "list", "--api-url", "http://unused.test"],
+      "--api-url and --profile cannot be used together.",
+    ],
+    [["--profile", "prod"], "Connection flags go with a command: sixb status --profile <name>."],
+  ])("refuses connection flags %j", async (args, message) => {
+    const error = await runApiCommand(args).catch((error: unknown) => error)
+    expect(error).toMatchObject({ body: { code: "invalid_arguments", message }, exitCode: 2 })
+    expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  test.each([
+    [["--token", "t", "--api-url", "http://unused.test", "project", "show"]],
+    [["--api-url=http://unused.test", "project", "--token=t", "show"]],
+    [["project", "show", "--token", "t", "--api-url", "http://unused.test"]],
+  ])("takes connection flags anywhere: %j", async (args) => {
+    fetchSpy.mockResolvedValue(Response.json({ id: "p" }))
+    stdoutSpy.mockImplementation(() => true)
+    expect(await runApiCommand(args)).toBe(true)
+    const [url, init] = fetchSpy.mock.calls[0] ?? []
+    expect(String(url)).toBe("http://unused.test/api/project")
+    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer t")
+  })
+
+  test("takes a connection flag before help and account commands", async () => {
+    const output: string[] = []
+    stdoutSpy.mockImplementation((chunk) => output.push(String(chunk)) > 0)
+    expect(await runApiCommand(["--profile", "prod", "--help"])).toBe(true)
+    expect(await runApiCommand(["--profile", "prod", "logout", "--help"])).toBe(true)
+    expect(output[0]).toContain("sixb login <api-url>")
+    expect(output[1]).toContain("sixb logout [--profile <name>]")
   })
 })

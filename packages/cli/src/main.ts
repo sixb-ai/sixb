@@ -2,6 +2,7 @@
 
 // `@sixb/cli`'s `sixb`: it runs API, account and help commands itself, wherever it is. Anything else
 // is a project command, which the project's own `sixb` runs, at the version the project pins.
+import { readFile } from "node:fs/promises"
 import { isHelp } from "./arguments"
 import { runApiCommand } from "./cli"
 import { renderHelp } from "./commands/metadata"
@@ -12,7 +13,7 @@ async function main(args: readonly string[]): Promise<void> {
   const [command] = args
 
   if (command === "--version" || command === "-v" || command === "version") {
-    return writeText(`sixb CLI ${INSTANCE_CLI_VERSION}`)
+    return writeText(await versionLine())
   }
   if (await runApiCommand(args)) return
 
@@ -52,8 +53,22 @@ async function main(args: readonly string[]): Promise<void> {
   )
 }
 
+/**
+ * The installed package's version. An agent's sandbox holds the bundle alone, and its preflight
+ * reads the version of the contract instead.
+ */
+async function versionLine(): Promise<string> {
+  const manifest = await readFile(new URL("../../package.json", import.meta.url), "utf8")
+    .then((text) => JSON.parse(text) as { readonly name?: unknown; readonly version?: unknown })
+    .catch(() => null)
+  return manifest?.name === "@sixb/cli"
+    ? `sixb v${manifest.version}`
+    : `sixb CLI ${INSTANCE_CLI_VERSION}`
+}
+
+const args = process.argv.slice(2)
 try {
-  await main(process.argv.slice(2))
+  await main(args)
 } catch (error) {
-  process.exitCode = reportError(error)
+  process.exitCode = reportError(error, { json: args.includes("--json") })
 }

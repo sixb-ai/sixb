@@ -1,7 +1,11 @@
 #!/usr/bin/env node
 
+// src/main.ts
+import { readFile as readFile5 } from "node:fs/promises";
+
 // src/output.ts
 var INSTANCE_CLI_VERSION = "1";
+var EXIT_FAILURE = 1;
 var EXIT_USAGE = 2;
 var EXIT_API = 3;
 var EXIT_AWAITING_APPROVAL = 4;
@@ -49,7 +53,7 @@ function reportError(error, options = {}) {
   const cliError = error instanceof CliError ? error : new CliError({
     code: "internal_error",
     message: error instanceof Error ? error.message : "The Sixb CLI failed unexpectedly."
-  }, EXIT_API);
+  }, EXIT_FAILURE);
   const asJson = options.json === true || process.env.SIXB_OUTPUT === "json" || process.stderr.isTTY !== true;
   if (asJson) {
     process.stderr.write(`${JSON.stringify({ error: cliError.body })}
@@ -3182,7 +3186,7 @@ async function shares(api, args) {
 }
 
 // src/commands/status.ts
-async function fetchStatus(api, context = {}) {
+async function fetchStatus(api, context) {
   const project = asRecord(await api.get("/api/project"));
   if (typeof project.id !== "string" || project.id.length === 0) {
     throw new CliError({ code: "invalid_api_response", message: "The Sixb API returned an invalid project." }, EXIT_API);
@@ -3203,7 +3207,7 @@ async function fetchStatus(api, context = {}) {
     ...context.source === undefined ? {} : { source: context.source }
   };
 }
-async function status(api, args, context = {}) {
+async function status(api, args, context) {
   if (isHelp(args[0]))
     return writeText(GROUP_HELP.status);
   if (args.some((arg) => arg !== "--json"))
@@ -3665,7 +3669,7 @@ var COMMANDS = {
   ontology,
   objects,
   telemetry,
-  actions,
+  actions: (api, args) => actions(api, args),
   "action-runs": (api, args) => runs(api, "action", args),
   workflows,
   "workflow-runs": (api, args) => runs(api, "workflow", args),
@@ -3690,11 +3694,11 @@ var COMMANDS = {
 function isInstanceCommand(command) {
   return Object.hasOwn(COMMANDS, command);
 }
-async function dispatch(api, command, args) {
+async function dispatch(api, command, args, context = {}) {
   const run = Object.hasOwn(COMMANDS, command) ? COMMANDS[command] : undefined;
   if (!run)
     fail(`Unknown command '${command}'. Run 'sixb --help'.`);
-  return run(api, args);
+  return run(api, args, context);
 }
 
 // src/commands/auth.ts
@@ -3718,18 +3722,18 @@ function normalizeApiUrl(value) {
   if (trimmed.startsWith("unix:")) {
     const socketPath = trimmed.slice("unix:".length);
     if (!socketPath) {
-      throw new Error(`[SixbCLI] Invalid API URL '${value}'. Use a full http(s) URL or unix:<path>.`);
+      fail(`Invalid API URL '${value}'. Use a full http(s) URL or unix:<path>.`);
     }
     return trimmed;
   }
   if (!/^https?:\/\//i.test(trimmed)) {
-    throw new Error(`[SixbCLI] Invalid API URL '${value}'. Use a full http(s) URL.`);
+    fail(`Invalid API URL '${value}'. Use a full http(s) URL.`);
   }
   let url;
   try {
     url = new URL(trimmed);
   } catch {
-    throw new Error(`[SixbCLI] Invalid API URL '${value}'. Use a full http(s) URL.`);
+    fail(`Invalid API URL '${value}'. Use a full http(s) URL.`);
   }
   const pathname = url.pathname.replace(/\/+$/, "").replace(/\/api$/, "");
   return `${url.origin}${pathname}`;
@@ -3744,41 +3748,39 @@ async function startDeviceLogin(options) {
   const body = asRecord2(await response.json());
   const deviceCode = nonblank(body.deviceCode);
   const userCode = nonblank(body.userCode);
-  const verificationUri = nonblank(body.verificationUri);
   const verificationUriComplete = nonblank(body.verificationUriComplete);
   const expiresAt = nonblank(body.expiresAt);
   const interval = body.interval;
-  if (!deviceCode || !userCode || !verificationUri || !verificationUriComplete || !expiresAt || !Number.isFinite(Date.parse(expiresAt)) || typeof interval !== "number" || !Number.isFinite(interval)) {
-    throw new Error("[SixbCLI] The Sixb API returned an invalid device login response.");
+  if (!deviceCode || !userCode || !verificationUriComplete || !expiresAt || !Number.isFinite(Date.parse(expiresAt)) || typeof interval !== "number" || !Number.isFinite(interval)) {
+    throw apiFailure("The Sixb API returned an invalid device login response.", "invalid_api_response");
   }
   if (new URL(verificationUriComplete).origin !== new URL(baseUrl).origin) {
-    throw new Error("[SixbCLI] The device login page is not on the Sixb API origin.");
+    throw apiFailure("The device login page is not on the Sixb API origin.", "invalid_api_response");
   }
   const intervalMs = Math.max(1, Math.min(10, interval)) * 1000;
   return {
     userCode,
-    verificationUri,
     verificationUriComplete,
-    expiresAt,
-    async complete({ signal } = {}) {
+    async complete() {
       while (Date.now() < Date.parse(expiresAt)) {
-        signal?.throwIfAborted();
-        const poll = await postJson(baseUrl, "/api/auth/device-authorizations/token", { deviceCode }, signal);
+        const poll = await postJson(baseUrl, "/api/auth/device-authorizations/token", {
+          deviceCode
+        });
         if (!poll.ok)
           throw await responseError(poll, "complete device login");
         const result = asRecord2(await poll.json());
         if (result.status === "approved")
           return parseSessionTokens(result);
         if (result.status === "denied")
-          throw new Error("[SixbCLI] Device login was denied.");
+          throw apiFailure("Device login was denied.", "login_failed");
         if (result.status === "expired")
           break;
         if (result.status !== "pending") {
-          throw new Error("[SixbCLI] The Sixb API returned an unknown device login status.");
+          throw apiFailure("The Sixb API returned an unknown device login status.", "invalid_api_response");
         }
-        await sleep(intervalMs, signal);
+        await new Promise((resolve) => setTimeout(resolve, intervalMs));
       }
-      throw new Error("[SixbCLI] Device login expired. Start it again.");
+      throw apiFailure("Device login expired. Start it again.", "login_failed");
     }
   };
 }
@@ -3824,7 +3826,7 @@ async function renewSession(options, current) {
   });
   if (response.status === 401) {
     await options.store.clear();
-    throw new SixbSessionEndedError("[SixbCLI] The session has ended. Sign in again.");
+    throw new SixbSessionEndedError("The session has ended. Sign in again.");
   }
   if (!response.ok)
     throw await responseError(response, "refresh the session");
@@ -3832,12 +3834,11 @@ async function renewSession(options, current) {
   await options.store.save(next);
   return next;
 }
-async function postJson(baseUrl, path, body, signal) {
+async function postJson(baseUrl, path, body) {
   return fetch(`${baseUrl}${path}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-    ...signal ? { signal } : {}
+    body: JSON.stringify(body)
   });
 }
 function parseSessionTokens(record) {
@@ -3847,32 +3848,22 @@ function parseSessionTokens(record) {
   const expiresIn = record.expiresIn;
   const accessExpiresAt = rawExpiresAt && !Number.isNaN(Date.parse(rawExpiresAt)) ? rawExpiresAt : typeof expiresIn === "number" && Number.isFinite(expiresIn) && expiresIn > 0 ? new Date(Date.now() + expiresIn * 1000).toISOString() : undefined;
   if (!accessToken || !refreshToken || !accessExpiresAt) {
-    throw new Error("[SixbCLI] The Sixb API returned invalid session tokens.");
+    throw apiFailure("The Sixb API returned invalid session tokens.", "invalid_api_response");
   }
   return { accessToken, refreshToken, accessExpiresAt };
+}
+function apiFailure(message, code, status) {
+  return new CliError({ code, ...status === undefined ? {} : { status }, message }, EXIT_API);
 }
 async function responseError(response, action) {
   const text = await response.text().catch(() => "");
   try {
     const parsed = asRecord2(JSON.parse(text));
     if (typeof parsed.error === "string" && parsed.error) {
-      return new Error(`[SixbCLI] Failed to ${action}: ${parsed.error}`);
+      return apiFailure(`Failed to ${action}: ${parsed.error}`, "api_error", response.status);
     }
   } catch {}
-  return new Error(`[SixbCLI] Failed to ${action} (HTTP ${response.status}).`);
-}
-function sleep(ms, signal) {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      signal?.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(signal?.reason ?? new Error("Aborted"));
-    };
-    signal?.addEventListener("abort", onAbort, { once: true });
-  });
+  return apiFailure(`Failed to ${action} (HTTP ${response.status}).`, "api_error", response.status);
 }
 function nonblank(value) {
   return typeof value === "string" && value.trim() ? value.trim() : undefined;
@@ -3889,7 +3880,7 @@ function resolveConfigPath(options = {}) {
   const env = options.env ?? process.env;
   const configuredRoot = nonblank2(env.XDG_CONFIG_HOME);
   if (configuredRoot && !isAbsolute(configuredRoot)) {
-    throw new Error("[SixbCLI] XDG_CONFIG_HOME must be an absolute path.");
+    fail("XDG_CONFIG_HOME must be an absolute path.", "invalid_config");
   }
   const root = configuredRoot ?? join3(options.homeDirectory ?? homedir(), ".config");
   return join3(root, "sixb", "config.json");
@@ -3908,7 +3899,7 @@ async function readConfig(options = {}) {
   try {
     value = JSON.parse(text);
   } catch {
-    throw new Error(`[SixbCLI] Profile config '${path}' is not valid JSON.`);
+    fail(`Profile config '${path}' is not valid JSON.`, "invalid_config");
   }
   return parseConfig(value, path);
 }
@@ -3934,72 +3925,60 @@ async function updateConfig(update, options = {}) {
   }
   return config;
 }
+async function selectInstance(input = {}) {
+  const env = input.env ?? process.env;
+  const saved = async (name, source) => {
+    const stored = requireProfile(await readConfig(input), name);
+    return { apiUrl: stored.apiUrl, source, profile: { name, stored } };
+  };
+  const apiUrlFlag = nonblank2(input.apiUrl);
+  if (apiUrlFlag)
+    return { apiUrl: normalizeApiUrl(apiUrlFlag), source: "api-url-flag" };
+  const profileFlag = nonblank2(input.profile);
+  if (profileFlag)
+    return saved(profileFlag, "profile-flag");
+  const envApiUrl = nonblank2(env.SIXB_API_URL);
+  if (envApiUrl)
+    return { apiUrl: normalizeApiUrl(envApiUrl), source: "environment" };
+  const envProfile = nonblank2(env.SIXB_PROFILE);
+  if (envProfile)
+    return saved(envProfile, "profile-environment");
+  const { currentProfile } = await readConfig(input);
+  return currentProfile ? saved(currentProfile, "current-profile") : null;
+}
 async function resolveProfile(input = {}) {
   const env = input.env ?? process.env;
   const runId = nonblank2(env.SIXB_RUN_ID);
-  const withRunId = runId ? { runId } : {};
-  const explicitToken = nonblank2(input.token);
-  const explicitApiUrl = nonblank2(input.apiUrl);
-  if (explicitApiUrl) {
-    return {
-      apiUrl: normalizeApiUrl(explicitApiUrl),
-      ...explicitToken ? { token: explicitToken, tokenSource: "--token" } : {},
-      ...withRunId,
-      source: "api-url-flag"
-    };
-  }
-  const explicitProfile = nonblank2(input.profile);
-  if (explicitProfile) {
-    const config = await readConfig(input);
-    const stored = requireProfile(config, explicitProfile);
-    return {
-      ...await resolvedStoredProfile(stored, explicitProfile, "profile-flag", explicitToken, input),
-      ...withRunId
-    };
-  }
-  const environmentApiUrl = nonblank2(env.SIXB_API_URL);
-  if (environmentApiUrl) {
-    const environmentToken = resolveEnvironmentToken(env);
-    return {
-      apiUrl: normalizeApiUrl(environmentApiUrl),
-      ...explicitToken ? { token: explicitToken, tokenSource: "--token" } : environmentToken,
-      ...withRunId,
-      source: "environment"
-    };
-  }
-  const config = await readConfig(input);
-  const environmentProfile = nonblank2(env.SIXB_PROFILE);
-  if (environmentProfile) {
-    const stored = requireProfile(config, environmentProfile);
-    return {
-      ...await resolvedStoredProfile(stored, environmentProfile, "profile-environment", explicitToken, input),
-      ...withRunId
-    };
-  }
-  if (config.currentProfile) {
-    const stored = requireProfile(config, config.currentProfile);
-    return {
-      ...await resolvedStoredProfile(stored, config.currentProfile, "current-profile", explicitToken, input),
-      ...withRunId
-    };
-  }
-  return {
-    apiUrl: input.defaultApiUrl ?? "http://localhost:3001",
-    ...explicitToken ? { token: explicitToken, tokenSource: "--token" } : {},
-    ...withRunId,
-    source: "default"
+  const selected = await selectInstance(input);
+  const base = {
+    apiUrl: selected?.apiUrl ?? input.defaultApiUrl ?? "http://localhost:3001",
+    source: selected?.source ?? "default",
+    ...selected?.profile ? { profile: selected.profile.name } : {},
+    ...runId ? { runId } : {}
   };
+  const explicitToken = nonblank2(input.token);
+  if (explicitToken)
+    return { ...base, token: explicitToken, tokenSource: "--token" };
+  if (selected?.profile) {
+    return { ...base, ...await profileToken(selected.profile, input) };
+  }
+  const envToken = nonblank2(env.SIXB_API_TOKEN);
+  if (selected?.source === "environment" && envToken) {
+    return { ...base, token: envToken, tokenSource: "SIXB_API_TOKEN" };
+  }
+  return base;
 }
 function requireProfile(config, name) {
   assertProfileName(name);
   const profile = config.profiles[name];
-  if (!profile)
-    throw new Error(`[SixbCLI] Profile '${name}' does not exist.`);
+  if (!profile) {
+    fail(`Profile '${name}' does not exist.`, "profile_not_found", "sixb profile list");
+  }
   return profile;
 }
 function assertProfileName(name) {
   if (!PROFILE_NAME_PATTERN.test(name)) {
-    throw new Error("[SixbCLI] Profile names must be 1-64 characters using letters, numbers, '.', '_', or '-'.");
+    fail("Profile names must be 1-64 characters using letters, numbers, '.', '_', or '-'.");
   }
 }
 
@@ -4011,27 +3990,27 @@ class ProfileUnansweredError extends Error {
     this.name = "ProfileUnansweredError";
   }
 }
-async function resolvedStoredProfile(stored, profile, source, explicitToken, options) {
-  const { session, ...rest } = stored;
-  const base = { ...rest, profile, source };
-  if (explicitToken)
-    return { ...base, token: explicitToken, tokenSource: "--token" };
-  if (session) {
-    const token = await getSessionAccessToken({
-      baseUrl: stored.apiUrl,
-      store: profileSessionStore(profile, options)
-    }).catch((error) => {
-      if (!(error instanceof SixbSessionEndedError)) {
-        throw new ProfileUnansweredError(stored.apiUrl, error);
-      }
-      return null;
-    });
-    if (!token) {
-      throw new Error(`[SixbCLI] The sign-in for profile '${profile}' has ended. Run \`sixb login ${stored.apiUrl} --profile ${profile}\` again.`);
-    }
-    return { ...base, token, tokenSource: "session" };
+async function profileToken({ name, stored }, options) {
+  if (!stored.session) {
+    return stored.token ? { token: stored.token, tokenSource: "profile" } : {};
   }
-  return stored.token ? { ...base, tokenSource: "profile" } : base;
+  const token = await getSessionAccessToken({
+    baseUrl: stored.apiUrl,
+    store: profileSessionStore(name, options)
+  }).catch((error) => {
+    if (!(error instanceof SixbSessionEndedError)) {
+      throw new ProfileUnansweredError(stored.apiUrl, error);
+    }
+    return null;
+  });
+  if (!token) {
+    throw new CliError({
+      code: "signed_out",
+      message: `The sign-in for profile '${name}' has ended.`,
+      hint: `sixb login ${stored.apiUrl} --profile ${name}`
+    }, EXIT_API);
+  }
+  return { token, tokenSource: "session" };
 }
 function profileSessionStore(profile, options = {}) {
   const update = (change) => updateConfig((config) => ({
@@ -4044,17 +4023,13 @@ function profileSessionStore(profile, options = {}) {
     clear: async () => void await update(({ session: _ended, ...stored }) => stored)
   };
 }
-function resolveEnvironmentToken(env) {
-  const apiToken = nonblank2(env.SIXB_API_TOKEN);
-  return apiToken ? { token: apiToken, tokenSource: "SIXB_API_TOKEN" } : {};
-}
 function emptyConfig() {
   return { version: 1, profiles: {} };
 }
 function parseConfig(value, path) {
   const record = asRecord3(value);
   if (record.version !== 1 || !isRecord2(record.profiles)) {
-    throw invalidConfig(path);
+    failInvalidConfig(path);
   }
   const profiles = {};
   for (const [name, rawProfile] of Object.entries(record.profiles)) {
@@ -4065,7 +4040,7 @@ function parseConfig(value, path) {
     const token = profile.token === undefined ? undefined : nonblankString(profile.token);
     const session = profile.session === undefined ? undefined : parseStoredSession(profile.session);
     if (!apiUrl || !projectId || profile.token !== undefined && !token || profile.session !== undefined && !session || token && session) {
-      throw invalidConfig(path);
+      failInvalidConfig(path);
     }
     profiles[name] = {
       apiUrl: normalizeApiUrl(apiUrl),
@@ -4076,7 +4051,7 @@ function parseConfig(value, path) {
   }
   const currentProfile = record.currentProfile === undefined ? undefined : nonblankString(record.currentProfile);
   if (record.currentProfile !== undefined && !currentProfile || currentProfile && !profiles[currentProfile]) {
-    throw invalidConfig(path);
+    failInvalidConfig(path);
   }
   return {
     version: 1,
@@ -4094,8 +4069,8 @@ function parseStoredSession(value) {
   }
   return { accessToken, refreshToken, accessExpiresAt };
 }
-function invalidConfig(path) {
-  return new Error(`[SixbCLI] Profile config '${path}' has an invalid shape.`);
+function failInvalidConfig(path) {
+  fail(`Profile config '${path}' has an invalid shape.`, "invalid_config");
 }
 function nonblank2(value) {
   const trimmed = value?.trim();
@@ -4325,10 +4300,6 @@ function nodeBody(response) {
 }
 
 // src/run.ts
-async function runInstanceCli(input) {
-  const [command, ...args] = input.args;
-  await dispatch(createInstanceApiClient(input.connection), command ?? "", args);
-}
 function createInstanceApiClient(connection) {
   return new ApiClient({
     baseUrl: connection.baseUrl,
@@ -4565,7 +4536,7 @@ async function fetchProjectId(apiUrl, token) {
   });
   const result = await api.get("/api/project");
   if (typeof result !== "object" || result === null || !("id" in result) || typeof result.id !== "string" || !result.id.trim()) {
-    throw new Error("[SixbCLI] The Sixb API returned project metadata without a project id.");
+    throw new CliError({ code: "invalid_api_response", message: "The Sixb API returned an invalid project." }, EXIT_API);
   }
   return result.id.trim();
 }
@@ -4592,11 +4563,12 @@ async function readTokenFromStdin() {
 var CONNECTION_FLAGS = new Set(["api-url", "profile", "token"]);
 async function runApiCommand(args) {
   const [command, ...rest] = args;
-  if (command && CONNECTION_FLAGS.has(command.slice(2).split("=")[0] ?? "")) {
-    if (!isInstanceCommand(extractConnectionOptions(args).commandArgs[0] ?? ""))
-      return false;
-    await runInstanceCommand(args);
-    return true;
+  const flags = leadingConnectionFlags(args);
+  if (flags.length > 0) {
+    const [named, ...following] = args.slice(flags.length);
+    if (!named)
+      fail("Connection flags go with a command: sixb status --profile <name>.");
+    return runApiCommand(isHelp(named) ? [named, ...following] : [named, ...flags, ...following]);
   }
   if (!command || isHelp(command) && (rest.length === 0 || isHelp(rest[0]))) {
     writeText(renderHelp());
@@ -4617,30 +4589,34 @@ async function runApiCommand(args) {
   return true;
 }
 async function runInstanceCommand(args) {
-  const { commandArgs, apiUrl, profile: profileName, token } = extractConnectionOptions(args);
-  if (requestsHelp(commandArgs)) {
-    await runInstanceCli({ args: commandArgs, connection: { baseUrl: "" } });
-    return;
-  }
-  const resolved = await resolveProfile({
-    ...apiUrl ? { apiUrl } : {},
-    ...profileName ? { profile: profileName } : {},
-    ...token ? { token } : {},
-    defaultApiUrl: ""
-  });
-  const connection = {
+  const { commandArgs, ...flags } = extractConnectionOptions(args);
+  const [command = "", ...rest] = commandArgs;
+  if (requestsHelp(rest))
+    return dispatch(createInstanceApiClient({ baseUrl: "" }), command, rest);
+  const resolved = await resolveProfile({ ...flags, defaultApiUrl: "" });
+  const api = createInstanceApiClient({
     baseUrl: resolved.apiUrl,
     ...resolved.token ? { token: resolved.token } : {},
     ...resolved.runId ? { runId: resolved.runId } : {}
-  };
-  if (commandArgs[0] === "status") {
-    return status(createInstanceApiClient(connection), commandArgs.slice(1), {
-      ...resolved.token ? { authenticated: true } : {},
-      ...resolved.profile ? { profile: resolved.profile } : {},
-      ...resolved.source === "default" ? {} : { source: resolved.source }
-    });
+  });
+  await dispatch(api, command, rest, {
+    ...resolved.token ? { authenticated: true } : {},
+    ...resolved.profile ? { profile: resolved.profile } : {},
+    ...resolved.source === "default" ? {} : { source: resolved.source }
+  });
+}
+function leadingConnectionFlags(args) {
+  let end = 0;
+  while (isConnectionFlag(args[end])) {
+    const separate = !args[end]?.includes("=") && !args[end + 1]?.startsWith("--");
+    end += separate ? 2 : 1;
   }
-  await runInstanceCli({ args: commandArgs, connection });
+  return args.slice(0, end);
+}
+function isConnectionFlag(argument) {
+  if (!argument?.startsWith("--"))
+    return false;
+  return CONNECTION_FLAGS.has(argument.slice(2).split("=")[0] ?? "");
 }
 function extractConnectionOptions(args) {
   const commandArgs = [];
@@ -4733,7 +4709,7 @@ function isNotFound(error) {
 async function main(args) {
   const [command] = args;
   if (command === "--version" || command === "-v" || command === "version") {
-    return writeText(`sixb CLI ${INSTANCE_CLI_VERSION}`);
+    return writeText(await versionLine());
   }
   if (await runApiCommand(args))
     return;
@@ -4754,8 +4730,13 @@ async function main(args) {
   }
   fail(`Unknown ${command?.startsWith("-") ? "option" : "command"} '${command}'. Run 'sixb --help'.`);
 }
+async function versionLine() {
+  const manifest = await readFile5(new URL("../../package.json", import.meta.url), "utf8").then((text) => JSON.parse(text)).catch(() => null);
+  return manifest?.name === "@sixb/cli" ? `sixb v${manifest.version}` : `sixb CLI ${INSTANCE_CLI_VERSION}`;
+}
+var args = process.argv.slice(2);
 try {
-  await main(process.argv.slice(2));
+  await main(args);
 } catch (error) {
-  process.exitCode = reportError(error);
+  process.exitCode = reportError(error, { json: args.includes("--json") });
 }

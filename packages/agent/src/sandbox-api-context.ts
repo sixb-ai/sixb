@@ -6,7 +6,7 @@ import {
   type AgentMemoryManifest,
   agentMemoryFileHash,
 } from "@sixb/cli"
-import { loadCliAssets } from "@sixb/cli/assets"
+import { cliAssets } from "@sixb/cli/assets"
 import type {
   AgentMemoryRepoView,
   AgentProjectFile,
@@ -75,7 +75,6 @@ export async function prepareAgentSandboxApiContext(
   const artifactsManifestPath = join(contextDir, AGENT_ARTIFACTS_MANIFEST)
   const memoryDir = join(contextDir, "memory")
   const toolOutputsDir = join(contextDir, TOOL_OUTPUTS_DIRECTORY)
-  const cli = await loadCliAssets()
   // The run's commands reach the API through the sandbox's credentialed address, which adds the
   // run token on the way out: no command holds it.
   if (!input.sandbox.credentialedUrl) {
@@ -112,8 +111,8 @@ export async function prepareAgentSandboxApiContext(
   await input.sandbox.writeFiles([
     ...input.skills.flatMap((skill) => installFiles(join(skillsDir, skill.name), skill.files)),
     ...installFiles(ontologyDir, input.ontologyFiles),
-    { path: join(binDir, "sixb"), contents: cli.launcher, mode: 0o755 },
-    { path: join(libDir, "sixb.mjs"), contents: cli.artifact, mode: 0o644 },
+    { path: join(binDir, "sixb"), contents: cliAssets.launcher, mode: 0o755 },
+    { path: join(libDir, "sixb.mjs"), contents: cliAssets.artifact, mode: 0o644 },
     // What `glob` and `grep` run.
     { path: join(libDir, "search.mjs"), contents: SEARCH_SCRIPT_SOURCE, mode: 0o644 },
     { path: runtimeProbePath, contents: "first\nsixb-runtime-probe\nthird\n", mode: 0o644 },

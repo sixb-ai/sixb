@@ -13,14 +13,19 @@ import { project } from "./project"
 import { runs } from "./runs"
 import { serviceAccounts } from "./service-accounts"
 import { shares } from "./shares"
-import { status } from "./status"
+import { type StatusContext, status } from "./status"
 import { telemetry } from "./telemetry"
 import { threads } from "./threads"
 import { tokens } from "./tokens"
 import { users } from "./users"
 import { workflows } from "./workflows"
 
-type Command = (api: ApiClient, args: readonly string[]) => Promise<void>
+type Command = (
+  api: ApiClient,
+  args: readonly string[],
+  /** How the connection was chosen, which `status` reports. */
+  context: StatusContext
+) => Promise<void>
 
 /** Every API command, by the name `sixb` takes. `sixb --help` describes them (`metadata.ts`). */
 const COMMANDS: Readonly<Record<string, Command>> = {
@@ -29,7 +34,7 @@ const COMMANDS: Readonly<Record<string, Command>> = {
   ontology,
   objects,
   telemetry,
-  actions,
+  actions: (api, args) => actions(api, args),
   "action-runs": (api, args) => runs(api, "action", args),
   workflows,
   "workflow-runs": (api, args) => runs(api, "workflow", args),
@@ -59,9 +64,10 @@ export function isInstanceCommand(command: string): boolean {
 export async function dispatch(
   api: ApiClient,
   command: string,
-  args: readonly string[]
+  args: readonly string[],
+  context: StatusContext = {}
 ): Promise<void> {
   const run = Object.hasOwn(COMMANDS, command) ? COMMANDS[command] : undefined
   if (!run) fail(`Unknown command '${command}'. Run 'sixb --help'.`)
-  return run(api, args)
+  return run(api, args, context)
 }
