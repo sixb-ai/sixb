@@ -389,7 +389,7 @@ describe("an artifact shared in a conversation", () => {
         fireEvent.click(ui.getByRole("button", { name: "Save" }))
       })
 
-      await waitFor(() => expect(ui.queryByRole("button", { name: "Save" })).toBeNull())
+      await waitFor(() => expect(ui.queryByRole("button", { name: "Save" }) === null).toBe(true))
       const status = ui.queryByText("Saved — everyone in this conversation sees it.")
       expect(status !== null).toBe(says)
       ui.unmount()
@@ -677,7 +677,7 @@ describe("the version menu", () => {
     }
 
     const ui = await restore()
-    await waitFor(() => expect(ui.queryByRole("alertdialog")).toBeNull())
+    await waitFor(() => expect(ui.queryByRole("alertdialog") === null).toBe(true))
     expect(requests).toContainEqual({
       call: `POST /api/artifacts/${ARTIFACT_ID}/restore-points/2/restore`,
       body: { baseRevision: 3 },

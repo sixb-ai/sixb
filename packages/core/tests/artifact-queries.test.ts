@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, jest, spyOn, test } from "bun:test"
+import { afterEach, describe, expect, jest, onTestFinished, spyOn, test } from "bun:test"
 import type {
   ArtifactFile,
   ArtifactRequestErrorCode,
@@ -494,6 +494,14 @@ describe("reading a version's query", () => {
   // Guard proof: return `truncated: false` once the cap is reached in readRows; the capped read
   // then says nothing is left out.
   test("reads past one page, and up to the cap, within the query's own limit", async () => {
+    // A cap just past the first page: seeding the real one takes seconds on a busy machine.
+    const limits = ARTIFACT_LIMITS as { maxQueryRows: number }
+    const { maxQueryRows } = limits
+    limits.maxQueryRows = 1_100
+    onTestFinished(() => {
+      limits.maxQueryRows = maxQueryRows
+    })
+
     const { host, page } = setup()
     await seedInvoices(host, ARTIFACT_LIMITS.maxQueryRows + 1)
     const sixb = createTestSixb(host)

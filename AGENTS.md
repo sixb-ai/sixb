@@ -173,6 +173,9 @@ source.
 - Await a rejection that might never settle as `await promise.catch((error) => error)`, not
   `expect(promise).rejects`: on Bun 1.4.4 the latter hangs the whole file past the per-test
   timeout, so a regression shows up as a guard stall instead of a named failure.
+- Compare DOM nodes inside `waitFor` as booleans: `expect(node === null).toBe(true)`, not
+  `expect(node).toBeNull()`. A failed try prints the whole document, seconds of work on a slow
+  runner, and a retried check is expected to fail at first.
 - A negative check must be able to fail. Asserting that a spy was not called before the async work
   that would call it could run, or that nothing arrived during a quiet window, passes either way.
   Assert on the durable record, or publish what should be filtered out first so the first thing

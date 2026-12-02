@@ -418,7 +418,9 @@ describe("moving an existing conversation between cloud and local computer", () 
     fireEvent.click(pill)
     const menu = within(await view.findByRole("dialog", { name: "Where this conversation runs" }))
     await waitFor(() => expect(computerReads()).toBe(1))
-    await waitFor(() => expect(menu.queryByText("Checking connected computers…")).toBeNull())
+    await waitFor(() =>
+      expect(menu.queryByText("Checking connected computers…") === null).toBe(true)
+    )
 
     expect(menu.getByText("· Offline")).toBeDefined()
 

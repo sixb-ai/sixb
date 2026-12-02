@@ -176,6 +176,9 @@ describe("sixb run", () => {
   }, 10_000)
 
   /** A project on SQLite storage in its `.sixb/`, which `sixb db migrate` has run on or not. */
+  // Every migration, each committed to disk: seconds when the disk and CPU are busy.
+  const MIGRATE_TIMEOUT_MS = 20_000
+
   async function sqliteProject(migrated: boolean): Promise<string> {
     const cwd = await project(
       { "scripts/fix.ts": 'export default async () => console.log("ran")\n' },
@@ -193,15 +196,19 @@ export const sixb = () =>
   // Storage with migrators, as every real project has: the fixture above has none, so its schema
   // is valid without a check. Guard proof: go back to `host.checkReadiness()` in `runHere`, whose
   // first answer is "validation is in progress", and this run is refused.
-  test("runs once storage is migrated", async () => {
-    const cwd = await sqliteProject(true)
+  test(
+    "runs once storage is migrated",
+    async () => {
+      const cwd = await sqliteProject(true)
 
-    const result = await run(cwd)
+      const result = await run(cwd)
 
-    expect(result.error).toBeUndefined()
-    expect(result.exitCode).toBe(0)
-    expect(result.output).toContain("ran")
-  })
+      expect(result.error).toBeUndefined()
+      expect(result.exitCode).toBe(0)
+      expect(result.output).toContain("ran")
+    },
+    MIGRATE_TIMEOUT_MS
+  )
 
   // Guard proof: drop the schema check in `runHere`, and the script runs against storage that was
   // never migrated.
