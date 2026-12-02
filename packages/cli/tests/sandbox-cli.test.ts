@@ -339,6 +339,32 @@ describe("Sixb CLI project delegation", () => {
     }
   })
 
+  // Reproduce: resolve `sixb/command` from `cwd` in findProjectSixb (src/project.ts) without first
+  // finding a `node_modules/sixb`; Bun then asks the registry for `sixb`, and would run it.
+  test("outside a project, asks no registry for sixb", async () => {
+    const tempDir = await mkdtemp(join(tmpdir(), "sixb-cli-no-install-"))
+    const requested: string[] = []
+    const registry = Bun.serve({
+      port: 0,
+      fetch(request) {
+        requested.push(new URL(request.url).pathname)
+        return new Response("{}", { status: 404 })
+      },
+    })
+    try {
+      const outside = await launch(await installCli(tempDir), tempDir, ["dev"], undefined, {
+        BUN_CONFIG_REGISTRY: registry.url.href,
+      })
+
+      expect(outside.exitCode).toBe(2)
+      expect(JSON.parse(outside.stderr).error.code).toBe("runtime_unavailable")
+      expect(requested).toEqual([])
+    } finally {
+      registry.stop(true)
+      await rm(tempDir, { recursive: true, force: true })
+    }
+  })
+
   /** The CLI outside this repo, as a user installs it: inside, Bun resolves the workspace's sixb. */
   async function installCli(tempDir: string): Promise<string> {
     const installed = join(tempDir, "cli", "bin", "sixb")
@@ -367,12 +393,13 @@ async function launch(
   launcher: string,
   cwd: string,
   args: readonly string[],
-  path = process.env.PATH ?? ""
+  path = process.env.PATH ?? "",
+  env: Readonly<Record<string, string>> = {}
 ): Promise<{ readonly exitCode: number; readonly stdout: string; readonly stderr: string }> {
   const child = Bun.spawn({
     cmd: [launcher, ...args],
     cwd,
-    env: { PATH: path },
+    env: { ...env, PATH: path },
     stdout: "pipe",
     stderr: "pipe",
   })

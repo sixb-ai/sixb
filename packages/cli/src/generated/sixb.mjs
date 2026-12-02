@@ -4680,12 +4680,23 @@ var PROJECT_COMMANDS = new Set([
 function findProjectSixb(cwd = process.cwd()) {
   if (!process.versions.bun)
     return null;
+  const installedIn = findInstalledSixb(cwd);
+  if (!installedIn)
+    return null;
   try {
-    return createRequire(join5(resolve(cwd), "package.json")).resolve("sixb/command");
+    return createRequire(join5(installedIn, "package.json")).resolve("sixb/command");
   } catch (error) {
     if (isNotFound(error))
       return null;
     throw error;
+  }
+}
+function findInstalledSixb(cwd) {
+  for (let dir = resolve(cwd);; dir = dirname5(dir)) {
+    if (existsSync(join5(dir, "node_modules", "sixb", "package.json")))
+      return dir;
+    if (dirname5(dir) === dir)
+      return null;
   }
 }
 async function runProjectSixb(entry) {
