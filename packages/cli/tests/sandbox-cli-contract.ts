@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { afterAll, describe, expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -154,7 +154,14 @@ const links = [
   edge("WorkOrder", "wo-1040", "case", "ServiceCase", "case-1"),
 ] as const
 
-export function runSandboxCliContractSuite(implementation: SandboxCliContractImplementation): void {
+export function runSandboxCliContractSuite(given: SandboxCliContractImplementation): void {
+  const configHome = mkdtempSync(join(tmpdir(), "sixb-sandbox-cli-config-"))
+  afterAll(() => rmSync(configHome, { recursive: true, force: true }))
+  const implementation: SandboxCliContractImplementation = {
+    ...given,
+    run: (args, env) => given.run(args, withoutLocalConnection(configHome, env)),
+  }
+
   describe.serial(`Sixb sandbox CLI contract (${implementation.name})`, () => {
     test("exposes the frozen command hierarchy and help without an API runtime", async () => {
       const commands = [
@@ -1290,7 +1297,8 @@ export function runSandboxCliProcessSmoke(runtime: SandboxCliProcess): void {
           ),
           writeFile(dataPath, '{"value":"sent"}'),
         ])
-        const run = (...args: string[]) => runCommand([...runtime.command, ...args], apiEnv(api))
+        const env = withoutLocalConnection(join(tempDir, "config"), apiEnv(api))
+        const run = (...args: string[]) => runCommand([...runtime.command, ...args], env)
 
         const [
           version,
@@ -1612,6 +1620,28 @@ function startTestApi(
     baseUrl: `http://127.0.0.1:${server.port}`,
     requests,
     close: () => server.stop(true),
+  }
+}
+
+/**
+ * The environment a run gets, with no connection from the machine running the tests: its saved
+ * profiles and `SIXB_*` variables would pick the instance, and a profile whose sign-in has expired
+ * renews it over the network before the command reads its arguments.
+ *
+ * Reproduce: return `env` alone, and run the suites with `XDG_CONFIG_HOME` naming a config whose
+ * current profile has an expired sign-in at an address nothing answers; two contract tests fail.
+ */
+function withoutLocalConnection(
+  configHome: string,
+  env: Readonly<Record<string, string>>
+): Readonly<Record<string, string>> {
+  return {
+    XDG_CONFIG_HOME: configHome,
+    SIXB_API_URL: "",
+    SIXB_API_TOKEN: "",
+    SIXB_PROFILE: "",
+    SIXB_RUN_ID: "",
+    ...env,
   }
 }
 
