@@ -19,6 +19,9 @@ const files: Record<string, string> = {
     name: "@x/suite",
     dependencies: { "@x/lib": "workspace:*" },
     scripts: { "test:e2e": "bun test ./tests/run.e2e.ts" },
+    // An unscoped package name is also a word: these name no package.
+    keywords: ["plain"],
+    bin: { plain: "./src/bin.ts" },
   }),
   "packages/suite/tests/run.e2e.ts": [
     `import { fixture } from "../../helper/tests/fixture"`,
@@ -28,7 +31,9 @@ const files: Record<string, string> = {
     // A name in test code is not an edge: here it is excluded, not used.
     `for (const entry of entries) if (entry === "@x/excluded") continue`,
   ].join("\n"),
-  "packages/suite/template/package.json": json({ dependencies: { "@x/templated": "^1.0.0" } }),
+  "packages/suite/template/package.json": json({
+    dependencies: { "@x/templated": "^1.0.0", "plain-dep": "^1.0.0" },
+  }),
   "packages/suite/src/bin.ts": `#!/usr/bin/env bun\nimport "@x/shebang-dep"\n`,
   // An angle-bracket assertion only parses as TypeScript, not TSX.
   "packages/suite/src/cast.ts": `import { value } from "@x/cast-dep"\nexport const s = <string>value\n`,
@@ -39,6 +44,9 @@ const files: Record<string, string> = {
   "packages/lib/tests/helpers.ts": `import "@x/lib-test-only"`,
   "packages/helper/package.json": json({ name: "@x/helper" }),
   "packages/helper/tests/fixture.ts": `export { fixture } from "@x/helper-dep"`,
+  "packages/plain/package.json": json({ name: "plain" }),
+  "packages/suite/spec.json": json({ client: "plain" }),
+  "packages/plain-dep/package.json": json({ name: "plain-dep" }),
   ...Object.fromEntries(
     [
       "base",
@@ -85,6 +93,7 @@ describe("decideSuite", () => {
     ["a helper imported from another workspace's tests", "helper"],
     ["what that helper imports", "helper-dep"],
     ["a package a template's manifest names", "templated"],
+    ["an unscoped package a template's manifest names", "plain-dep"],
     // Both parse once the loader suits the file; were they rejected, the package names they spell
     // would still count.
     ["an import in a file that starts with #!", "shebang-dep"],
@@ -119,12 +128,17 @@ describe("decideSuite", () => {
   test("skips when only unrelated workspaces and documentation changed", () => {
     expect(decide(["packages/unrelated/src/index.ts", "docs/guide.md", "README.md"])).toEqual({
       run: false,
-      reason: "none of the 12 workspaces @x/suite reaches changed",
+      reason: "none of the 13 workspaces @x/suite reaches changed",
     })
   })
 
   test("skips what only a unit test imports", () => {
     expect(decide(["packages/unrelated/src/index.ts"])).toMatchObject({ run: false })
+  })
+
+  // Reproduce: let `namingPatterns` match unscoped names; the keyword then reaches `plain`.
+  test("skips an unscoped package whose name a data file spells as a word", () => {
+    expect(decide(["packages/plain/src/index.ts"])).toMatchObject({ run: false })
   })
 
   test("skips a package test code only names in a string", () => {

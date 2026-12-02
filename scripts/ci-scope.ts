@@ -22,7 +22,8 @@
  * - in tests and in data files (JSON, YAML, TOML), a workspace named from the repo root:
  *   `"packages/core"`, `join(repoRoot, "packages", "cli")`. That is how E2E tests pack, spawn and
  *   build siblings without importing them;
- * - in data files, a package name, as in a template's `package.json` or a fixture's.
+ * - in data files, a scoped package name, and the dependencies of a `package.json`, such as a
+ *   template's. An unscoped name, such as `sixb`, is also a word: elsewhere it names no package.
  *
  * Every edge is followed transitively. Telling test-only edges apart would skip a few more suites
  * and miss more ways a test reaches a sibling; over-approximating is the intent, since an extra
@@ -33,7 +34,7 @@
  */
 
 import { appendFile, readFile } from "node:fs/promises"
-import { dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path"
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve, sep } from "node:path"
 import { Glob } from "bun"
 
 const LOG_PREFIX = "[CiScope]"
@@ -159,10 +160,8 @@ export async function readWorkspaceGraph(root: string): Promise<WorkspaceGraph> 
       const name = manifest.name as string
       const reached = new Set<string>()
 
-      for (const field of DEPENDENCY_FIELDS) {
-        for (const dependency of Object.keys(manifest[field] ?? {})) {
-          if (byName.has(dependency)) reached.add(dependency)
-        }
+      for (const dependency of dependencyNames(manifest)) {
+        if (byName.has(dependency)) reached.add(dependency)
       }
 
       for await (const file of SOURCE_GLOB.scan({ cwd: join(root, directory), dot: true })) {
@@ -194,7 +193,7 @@ interface NamingPatterns {
   readonly path: RegExp
   /** `"packages", "cli"` — the same as two path segments. */
   readonly segments: RegExp
-  /** `"@sixb/cli"`, `"@sixb/core/storage"` — a workspace by package name, in a string. */
+  /** `"@sixb/cli"`, `"@sixb/core/storage"` — a workspace by scoped package name, in a string. */
   readonly name: RegExp
 }
 
@@ -204,7 +203,10 @@ function namingPatterns(
   workspaces: readonly Workspace[]
 ): NamingPatterns {
   const areas = globs.map((glob) => escapeRegExp(glob.replace(/\/\*$/, ""))).join("|")
-  const names = workspaces.map((workspace) => escapeRegExp(workspace.name)).join("|")
+  const names = workspaces
+    .filter((workspace) => workspace.name.startsWith("@"))
+    .map((workspace) => escapeRegExp(workspace.name))
+    .join("|")
   return {
     path: new RegExp(`["'\`](?:\\./)?((?:${areas})/[\\w.-]+)`, "g"),
     segments: new RegExp(`["'](${areas})["']\\s*,\\s*["']([\\w.-]+)["']`, "g"),
@@ -252,11 +254,18 @@ function referencedTargets(
   }
   // A package name in test code is as often an exclusion (`entry.name === "create-sixb"`) as a
   // use; in a data file it is a template's or a fixture's dependency.
+  if (basename(file) === "package.json") {
+    found.push(...dependencyNames(JSON.parse(text) as Manifest))
+  }
   if (!SCRIPT_FILE.test(file)) {
     for (const match of text.matchAll(patterns.name)) found.push(match[1] as string)
   }
 
   return found
+}
+
+function dependencyNames(manifest: Manifest): string[] {
+  return DEPENDENCY_FIELDS.flatMap((field) => Object.keys(manifest[field] ?? {}))
 }
 
 function escapeRegExp(text: string): string {
