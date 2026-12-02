@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { readConfig, resolveConfigPath, resolveProfile, updateConfig } from "../src/profiles"
@@ -167,8 +167,27 @@ describe("Sixb profiles", () => {
     expect(
       await resolveProfile({
         env: { XDG_CONFIG_HOME: await tempConfigRoot(), SIXB_API_TOKEN: "t" },
+        cwd: await tempConfigRoot(),
       })
-    ).toEqual({ apiUrl: "http://localhost:3001", source: "default" })
+    ).toEqual({ apiUrl: "", source: "default" })
+  })
+
+  // Reproduce: drop the project's default in resolveProfile (src/profiles.ts); `bun sixb objects
+  // list` beside `bun sixb dev` then answers that no API is configured.
+  test("with nothing naming an instance, a project's commands talk to its sixb dev", async () => {
+    const env = { XDG_CONFIG_HOME: await tempConfigRoot() }
+    const project = await tempConfigRoot()
+    await mkdir(join(project, "app"))
+    await writeFile(join(project, "sixb.config.ts"), "export default {}\n")
+
+    expect(await resolveProfile({ env, cwd: join(project, "app") })).toEqual({
+      apiUrl: "http://localhost:3001",
+      source: "default",
+    })
+    expect(await resolveProfile({ env, cwd: await tempConfigRoot() })).toEqual({
+      apiUrl: "",
+      source: "default",
+    })
   })
 
   test("a wrong name or address is the person's to correct, not an API failure", async () => {

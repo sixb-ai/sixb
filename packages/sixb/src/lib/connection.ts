@@ -56,6 +56,9 @@ export async function connect(input: {
     if (!(error instanceof CliError) || error.body.code !== "signed_out") throw error
     return { apiUrl: input.apiUrl ?? "", reason: "session-ended", message: error.message }
   }
+  // Outside a project, with no instance named: there is nowhere to connect before signing in.
+  if (!resolved.apiUrl) return { apiUrl: "", reason: "signed-out" }
+
   const profile = resolved.profile
   const viaSession = resolved.tokenSource === "session" && profile !== undefined
   const client = createSixbClient({

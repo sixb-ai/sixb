@@ -27,6 +27,7 @@ Each command finds its API and credential in this order:
 2. `SIXB_API_URL` (`http(s)://…` or `unix:<path>`) and `SIXB_API_TOKEN`
 3. `SIXB_PROFILE`, else the current profile in `~/.config/sixb/config.json`
    (`$XDG_CONFIG_HOME/sixb/config.json` when set)
+4. In a Sixb project, its `sixb dev`, at `http://localhost:3001`
 
 A sign-in renews itself while in use. `sixb logout` signs it out and removes the profile.
 

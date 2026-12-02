@@ -46,7 +46,7 @@ async function runInstanceCommand(args: readonly string[]): Promise<void> {
   // Help needs no connection.
   if (requestsHelp(rest)) return dispatch(createInstanceApiClient({ baseUrl: "" }), command, rest)
 
-  const resolved = await resolveProfile({ ...flags, defaultApiUrl: "" })
+  const resolved = await resolveProfile(flags)
   const api = createInstanceApiClient({
     baseUrl: resolved.apiUrl,
     ...(resolved.token ? { token: resolved.token } : {}),

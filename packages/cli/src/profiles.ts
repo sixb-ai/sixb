@@ -3,6 +3,7 @@ import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { homedir } from "node:os"
 import { dirname, isAbsolute, join } from "node:path"
 import { CliError, EXIT_API, fail } from "./output"
+import { findProjectRoot } from "./project"
 import {
   getSessionAccessToken,
   normalizeApiUrl,
@@ -14,6 +15,8 @@ import {
 const CONFIG_DIRECTORY_MODE = 0o700
 const CONFIG_FILE_MODE = 0o600
 const PROFILE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
+/** Where `sixb dev` serves the project's API unless told otherwise. */
+const LOCAL_DEV_API_URL = "http://localhost:3001"
 
 export interface SixbProfile {
   readonly apiUrl: string
@@ -39,8 +42,8 @@ export interface ResolveProfileInput extends ProfileStoreOptions {
   readonly apiUrl?: string
   readonly token?: string
   readonly profile?: string
-  /** Optional fallback API URL when neither flags, env, nor profiles are configured. */
-  readonly defaultApiUrl?: string
+  /** The folder the command runs in, which decides the instance when nothing names one. */
+  readonly cwd?: string
 }
 
 export interface ResolvedProfile {
@@ -153,14 +156,17 @@ export async function selectInstance(
 
 /**
  * The instance, and the credential for it: `--token`, else the profile's own, else `SIXB_API_TOKEN`
- * beside `SIXB_API_URL`. `SIXB_RUN_ID` names the acting run. With no instance, `defaultApiUrl`.
+ * beside `SIXB_API_URL`. `SIXB_RUN_ID` names the acting run.
+ *
+ * With nothing naming an instance, a command in a Sixb project talks to that project's `sixb dev`.
+ * Elsewhere it has none, and a command that needs one says how to name it.
  */
 export async function resolveProfile(input: ResolveProfileInput = {}): Promise<ResolvedProfile> {
   const env = input.env ?? process.env
   const runId = nonblank(env.SIXB_RUN_ID)
   const selected = await selectInstance(input)
   const base = {
-    apiUrl: selected?.apiUrl ?? input.defaultApiUrl ?? "http://localhost:3001",
+    apiUrl: selected?.apiUrl ?? (findProjectRoot(input.cwd) ? LOCAL_DEV_API_URL : ""),
     source: selected?.source ?? ("default" as const),
     ...(selected?.profile ? { profile: selected.profile.name } : {}),
     ...(runId ? { runId } : {}),

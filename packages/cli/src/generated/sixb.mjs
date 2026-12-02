@@ -3710,7 +3710,65 @@ import { createInterface } from "node:readline/promises";
 import { randomUUID as randomUUID3 } from "node:crypto";
 import { chmod, mkdir as mkdir3, readFile as readFile3, rename, rm as rm2, writeFile as writeFile2 } from "node:fs/promises";
 import { homedir } from "node:os";
-import { dirname as dirname3, isAbsolute, join as join3 } from "node:path";
+import { dirname as dirname4, isAbsolute, join as join4 } from "node:path";
+
+// src/project.ts
+import { existsSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname as dirname3, join as join3, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+var PROJECT_COMMANDS = new Set([
+  "dev",
+  "serve",
+  "check",
+  "typegen",
+  "build",
+  "run",
+  "env",
+  "deploy",
+  "desktop",
+  "db",
+  "lake",
+  "connect"
+]);
+function findProjectSixb(cwd = process.cwd()) {
+  if (!process.versions.bun)
+    return null;
+  const installedIn = findInstalledSixb(cwd);
+  if (!installedIn)
+    return null;
+  try {
+    return createRequire(join3(installedIn, "package.json")).resolve("sixb/command");
+  } catch (error) {
+    if (isNotFound(error))
+      return null;
+    throw error;
+  }
+}
+function findInstalledSixb(cwd) {
+  for (let dir = resolve(cwd);; dir = dirname3(dir)) {
+    if (existsSync(join3(dir, "node_modules", "sixb", "package.json")))
+      return dir;
+    if (dirname3(dir) === dir)
+      return null;
+  }
+}
+async function runProjectSixb(entry) {
+  process.argv[1] = entry;
+  await import(pathToFileURL(entry).href);
+}
+function findProjectRoot(cwd = process.cwd()) {
+  for (let dir = resolve(cwd);; dir = dirname3(dir)) {
+    if (existsSync(join3(dir, "sixb.config.ts")))
+      return dir;
+    if (dirname3(dir) === dir)
+      return null;
+  }
+}
+function isNotFound(error) {
+  const code = error?.code;
+  return code === "MODULE_NOT_FOUND" || code === "ERR_PACKAGE_PATH_NOT_EXPORTED";
+}
 
 // src/session.ts
 class SixbSessionEndedError extends Error {
@@ -3876,14 +3934,15 @@ function asRecord2(value) {
 var CONFIG_DIRECTORY_MODE = 448;
 var CONFIG_FILE_MODE = 384;
 var PROFILE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+var LOCAL_DEV_API_URL = "http://localhost:3001";
 function resolveConfigPath(options = {}) {
   const env = options.env ?? process.env;
   const configuredRoot = nonblank2(env.XDG_CONFIG_HOME);
   if (configuredRoot && !isAbsolute(configuredRoot)) {
     fail("XDG_CONFIG_HOME must be an absolute path.", "invalid_config");
   }
-  const root = configuredRoot ?? join3(options.homeDirectory ?? homedir(), ".config");
-  return join3(root, "sixb", "config.json");
+  const root = configuredRoot ?? join4(options.homeDirectory ?? homedir(), ".config");
+  return join4(root, "sixb", "config.json");
 }
 async function readConfig(options = {}) {
   const path = resolveConfigPath(options);
@@ -3905,9 +3964,9 @@ async function readConfig(options = {}) {
 }
 async function updateConfig(update, options = {}) {
   const path = resolveConfigPath(options);
-  const directory = dirname3(path);
+  const directory = dirname4(path);
   const config = parseConfig(update(await readConfig(options)), path);
-  const temporary = join3(directory, `.config-${process.pid}-${randomUUID3()}.tmp`);
+  const temporary = join4(directory, `.config-${process.pid}-${randomUUID3()}.tmp`);
   await mkdir3(directory, { recursive: true, mode: CONFIG_DIRECTORY_MODE });
   await chmod(directory, CONFIG_DIRECTORY_MODE);
   try {
@@ -3951,7 +4010,7 @@ async function resolveProfile(input = {}) {
   const runId = nonblank2(env.SIXB_RUN_ID);
   const selected = await selectInstance(input);
   const base = {
-    apiUrl: selected?.apiUrl ?? input.defaultApiUrl ?? "http://localhost:3001",
+    apiUrl: selected?.apiUrl ?? (findProjectRoot(input.cwd) ? LOCAL_DEV_API_URL : ""),
     source: selected?.source ?? "default",
     ...selected?.profile ? { profile: selected.profile.name } : {},
     ...runId ? { runId } : {}
@@ -4094,7 +4153,7 @@ import { randomUUID as randomUUID4 } from "node:crypto";
 import { createWriteStream } from "node:fs";
 import { readFile as readFile4, rename as rename2, rm as rm3 } from "node:fs/promises";
 import { request as httpRequest } from "node:http";
-import { basename as basename3, dirname as dirname4, join as join4 } from "node:path";
+import { basename as basename3, dirname as dirname5, join as join5 } from "node:path";
 import { Readable as Readable2 } from "node:stream";
 import { pipeline } from "node:stream/promises";
 var UNIX_BASE_URL_PREFIX = "unix:";
@@ -4154,7 +4213,7 @@ class ApiClient {
   }
   async download(path, output, query) {
     const response = await this.fetch(this.url(path, query), { method: "GET" });
-    const temporary = join4(dirname4(output), `.${basename3(output)}.sixb-${randomUUID4()}.tmp`);
+    const temporary = join5(dirname5(output), `.${basename3(output)}.sixb-${randomUUID4()}.tmp`);
     try {
       const body = response.body ? Readable2.fromWeb(response.body) : Readable2.from([]);
       await pipeline(body, createWriteStream(temporary, { flags: "wx" }));
@@ -4592,7 +4651,7 @@ async function runInstanceCommand(args) {
   const [command = "", ...rest] = commandArgs;
   if (requestsHelp(rest))
     return dispatch(createInstanceApiClient({ baseUrl: "" }), command, rest);
-  const resolved = await resolveProfile({ ...flags, defaultApiUrl: "" });
+  const resolved = await resolveProfile(flags);
   const api = createInstanceApiClient({
     baseUrl: resolved.apiUrl,
     ...resolved.token ? { token: resolved.token } : {},
@@ -4655,64 +4714,6 @@ function extractConnectionOptions(args) {
     ...values.profile ? { profile: values.profile } : {},
     ...values.token ? { token: values.token } : {}
   };
-}
-
-// src/project.ts
-import { existsSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname as dirname5, join as join5, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
-var PROJECT_COMMANDS = new Set([
-  "dev",
-  "serve",
-  "check",
-  "typegen",
-  "build",
-  "run",
-  "env",
-  "deploy",
-  "desktop",
-  "db",
-  "lake",
-  "connect"
-]);
-function findProjectSixb(cwd = process.cwd()) {
-  if (!process.versions.bun)
-    return null;
-  const installedIn = findInstalledSixb(cwd);
-  if (!installedIn)
-    return null;
-  try {
-    return createRequire(join5(installedIn, "package.json")).resolve("sixb/command");
-  } catch (error) {
-    if (isNotFound(error))
-      return null;
-    throw error;
-  }
-}
-function findInstalledSixb(cwd) {
-  for (let dir = resolve(cwd);; dir = dirname5(dir)) {
-    if (existsSync(join5(dir, "node_modules", "sixb", "package.json")))
-      return dir;
-    if (dirname5(dir) === dir)
-      return null;
-  }
-}
-async function runProjectSixb(entry) {
-  process.argv[1] = entry;
-  await import(pathToFileURL(entry).href);
-}
-function findProjectRoot(cwd = process.cwd()) {
-  for (let dir = resolve(cwd);; dir = dirname5(dir)) {
-    if (existsSync(join5(dir, "sixb.config.ts")))
-      return dir;
-    if (dirname5(dir) === dir)
-      return null;
-  }
-}
-function isNotFound(error) {
-  const code = error?.code;
-  return code === "MODULE_NOT_FOUND" || code === "ERR_PACKAGE_PATH_NOT_EXPORTED";
 }
 
 // src/main.ts
