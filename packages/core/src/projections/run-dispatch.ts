@@ -83,6 +83,22 @@ export class ProjectionRunDispatcher implements ProjectionRunDispatchPort {
       datasetVersion: structuredClone(input.datasetVersion),
     }
     const runId = createProjectionRunId(this.dependencies.id, identity)
+
+    // The objects already hold what this run would apply. A branch's storage is a copy of
+    // production's, its applied sources included, and the run that applied them may not be.
+    const applied = await this.dependencies.storage.ontology.sources.getActive({
+      projectId: this.dependencies.id,
+      source: { projectionId: input.projectionId },
+    })
+    if (applied?.projectionRunId === runId) {
+      return {
+        projectionId: input.projectionId,
+        runId,
+        queuedAt: applied.createdAt,
+        created: false,
+      }
+    }
+
     const projectionRuns = requireProjectionRunStorage(this.dependencies.storage)
     // Most dispatches repeat an admitted one: the live commit event and the reconciler both
     // dispatch each version. Only admitProjectionRun creates a run, once the lake confirms its
