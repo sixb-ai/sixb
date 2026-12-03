@@ -1,0 +1,32 @@
+# Production's PostgreSQL for `dev-on-branch.e2e.ts`, serving TLS with a certificate made when the
+# container starts, as a hosted database does. Host ports are left to Docker, and the test names its
+# own project.
+services:
+  postgres:
+    image: pgvector/pgvector:0.8.1-pg17
+    environment:
+      POSTGRES_PASSWORD: test
+      POSTGRES_DB: postgres
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        mkdir -p /certs && cd /certs
+        openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=Sixb test CA" \
+          -keyout ca.key -out ca.crt 2>/dev/null
+        openssl req -newkey rsa:2048 -nodes -subj "/CN=localhost" \
+          -addext "subjectAltName=DNS:localhost" \
+          -keyout server.key -out server.csr 2>/dev/null
+        openssl x509 -req -in server.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 2 \
+          -copy_extensions copy -out server.crt 2>/dev/null
+        chown postgres server.key server.crt && chmod 600 server.key
+        exec docker-entrypoint.sh postgres -c ssl=on \
+          -c ssl_cert_file=/certs/server.crt -c ssl_key_file=/certs/server.key \
+          -c fsync=off -c full_page_writes=off
+    ports:
+      - "127.0.0.1::5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d postgres"]
+      interval: 1s
+      timeout: 5s
+      retries: 30

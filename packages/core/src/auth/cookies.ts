@@ -112,9 +112,11 @@ export function shouldUseSecureCookies(
     return options.secure
   }
 
+  // This machine's own address is never Secure unless it is https: a branch runs `sixb dev` on a
+  // developer's loopback with production's values, `NODE_ENV=production` included.
   const url = new URL(request.url)
-  if (isLocalhost(url.hostname)) {
-    return false
+  if (isLoopbackHostname(url.hostname)) {
+    return url.protocol === "https:"
   }
 
   return url.protocol === "https:" || process.env.NODE_ENV === "production"
@@ -202,8 +204,16 @@ export function clearCsrfCookieHeader(params: {
   })
 }
 
-function isLocalhost(hostname: string): boolean {
-  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "::1"
+/** `localhost` and its subdomains, 127.0.0.1 and [::1], as a URL's `hostname` gives them. */
+export function isLoopbackHostname(hostname: string): boolean {
+  const name = hostname.toLowerCase()
+  return (
+    name === "localhost" ||
+    name.endsWith(".localhost") ||
+    name === "127.0.0.1" ||
+    name === "[::1]" ||
+    name === "::1"
+  )
 }
 
 function assertValidCookieOptions(options: ResolvedAuthCookieOptions): void {

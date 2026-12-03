@@ -810,6 +810,11 @@ export type GetAuthSessionResponses = {
     | {
         authenticated: false
         authEnabled: boolean
+        branch?: {
+          name: string
+          onThisComputer: boolean
+          productionUrl: string | null
+        }
       }
     | {
         authenticated: true
@@ -5122,6 +5127,7 @@ export type GetProjectInfoResponses = {
       name: string
       dataTakenAt: string | null
       productionUrl: string | null
+      onThisComputer: boolean
     }
   }
 }

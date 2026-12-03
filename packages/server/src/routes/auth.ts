@@ -25,6 +25,7 @@ import {
   verifyDoubleSubmitCsrf,
 } from "@sixb/core/internal/auth"
 import { isAllowed } from "@sixb/core/internal/authorization"
+import { branchRuntimeOf } from "@sixb/core/internal/branches"
 import {
   type AccessTokenRecord,
   type AuthStorage,
@@ -2369,8 +2370,18 @@ function authSessionBody(
  * branch there is no sign-in to ask for: people come in through the handover's one-time link.
  */
 function signedOutSessionResponse(host: SixbHostView): Response {
-  const authEnabled = host.auth.isEnabled() && host.branch === null
-  return jsonResponse({ authenticated: false as const, authEnabled }, 200)
+  if (!host.branch) {
+    return jsonResponse({ authenticated: false as const, authEnabled: host.auth.isEnabled() }, 200)
+  }
+
+  // Nobody signs in here but through whoever started the branch: the page says how to get back in.
+  const runtime = branchRuntimeOf(host)
+  const branch = {
+    name: host.branch.name,
+    onThisComputer: !runtime?.origin,
+    productionUrl: runtime?.productionOrigin ?? null,
+  }
+  return jsonResponse({ authenticated: false as const, authEnabled: false, branch }, 200)
 }
 
 function authSessionJsonResponse(

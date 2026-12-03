@@ -5,6 +5,7 @@ import {
   generateCsrfToken,
   getCookie,
   isCsrfExemptMethod,
+  isLoopbackHostname,
   verifyDoubleSubmitCsrf,
 } from "@sixb/core/internal/auth"
 import { matchesPathPattern, normalizeRoutePath, SIXB_API_ROUTES } from "@sixb/core/internal/http"
@@ -498,9 +499,7 @@ function cookieMaxAge(expiresAt: Date): number {
 
 function shouldUseSecureSharedCookie(request: Request): boolean {
   const url = new URL(request.url)
-  if (url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname === "::1") {
-    return false
-  }
+  if (isLoopbackHostname(url.hostname)) return url.protocol === "https:"
   return url.protocol === "https:" || process.env.NODE_ENV === "production"
 }
 

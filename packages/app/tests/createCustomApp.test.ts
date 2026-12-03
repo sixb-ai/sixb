@@ -705,6 +705,22 @@ describe("createCustomApp.dev", () => {
     expect(runtime).toContain("messages.apiUnavailable.title")
   })
 
+  // A branch's app signed out opened its pages, every one refused. Red check: drop the
+  // `authSession.branch` case from the generated main.
+  test("says how to get back into a branch instead of opening its pages signed out", async () => {
+    const { mainPath, runtimePath } = await generateAppEntry(
+      tempRoot,
+      join(tempRoot, ".sixb", "generated")
+    )
+    const main = await readFile(mainPath, "utf-8")
+    const runtime = await readFile(runtimePath, "utf-8")
+
+    const signedOut = main.indexOf("renderBranchSignedOut(authSession.branch)")
+    expect(signedOut).toBeGreaterThan(-1)
+    expect(signedOut).toBeLessThan(main.indexOf("startApp({ session"))
+    expect(runtime).toContain("<BranchSignedOut branch={branch} />")
+  })
+
   test("wraps routes in an error boundary that special-cases 404s", async () => {
     const { runtimePath } = await generateAppEntry(tempRoot, join(tempRoot, ".sixb", "generated"))
     const runtime = await readFile(runtimePath, "utf-8")

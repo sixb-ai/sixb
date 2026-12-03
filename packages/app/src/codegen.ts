@@ -562,6 +562,7 @@ import {
 import { LocaleProvider, useAppMessages } from "@sixb/app/locale"
 import {
   BranchBanner,
+  BranchSignedOut,
   keepSharedSession,
   PhoneFoundations,
   refreshOnReturn,
@@ -1073,6 +1074,18 @@ export function startApp(options: StartAppOptions = {}) {
   getRoot().render(<App basename={options.basename} />)
 }
 
+// A browser signed out of a branch, where nobody signs in but through whoever started it: it says
+// how to get back in, in the browser's language, rather than open pages that refuse.
+export function renderBranchSignedOut(
+  branch: React.ComponentProps<typeof BranchSignedOut>["branch"]
+) {
+  getRoot().render(
+    <LocaleProvider>
+      <BranchSignedOut branch={branch} />
+    </LocaleProvider>
+  )
+}
+
 // Without a session the project's locale is unknown: this speaks the browser's language.
 export function renderApiUnavailable(apiBaseUrl: string) {
   getRoot().render(
@@ -1154,7 +1167,7 @@ function ApiUnavailableView({ apiBaseUrl }: { readonly apiBaseUrl: string }) {
   requireSixbBrowserAuthSession,
   startSixbActivityCapture,
 } from "@sixb/client/browser"
-import { renderApiUnavailable, startApp } from "./app-runtime"
+import { renderApiUnavailable, renderBranchSignedOut, startApp } from "./app-runtime"
 
 const runtimeConfig = readSixbBrowserRuntimeConfig()
 const browserClient = configureSixbBrowserClient(runtimeConfig)
@@ -1207,6 +1220,8 @@ const authSession = runtimeConfig.auth.enabled
 
 if (authSession === "unavailable") {
   renderApiUnavailable(runtimeConfig.api.baseUrl)
+} else if (authSession?.authenticated === false && authSession.branch) {
+  renderBranchSignedOut(authSession.branch)
 } else if (
   !runtimeConfig.auth.enabled ||
   (authSession?.authenticated === false && authSession.authEnabled === false) ||

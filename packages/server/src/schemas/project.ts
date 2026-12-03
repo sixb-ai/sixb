@@ -14,6 +14,8 @@ export const ProjectInfoResponseSchema = z.object({
       dataTakenAt: z.string().nullable(),
       /** Production's app, on a branch production runs that knows it: the banner links back. */
       productionUrl: z.string().nullable(),
+      /** A branch `sixb dev --branch` runs on a developer's computer, rather than production. */
+      onThisComputer: z.boolean(),
     })
     .optional(),
 })

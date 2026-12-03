@@ -5,11 +5,12 @@ import {
   getProjectInfoQueryKey,
   listBranchesQueryKey,
 } from "@sixb/client/hooks"
+import { LocaleProvider } from "@sixb/ui/lib/i18n"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, fireEvent, render, waitFor, within } from "@testing-library/react"
 import { useLayoutEffect } from "react"
 import { MemoryRouter, Route, Routes } from "react-router-dom"
-import { BranchBanner, ConsoleBranchesPage, SectionsProvider } from "../src/pages"
+import { BranchBanner, BranchSignedOut, ConsoleBranchesPage, SectionsProvider } from "../src/pages"
 import {
   BRANCH_UNUSED_MS,
   BRANCHES_POLL_MS,
@@ -1024,6 +1025,7 @@ describe("the branch bar", () => {
         name: "feature/route-planner",
         dataTakenAt: ago(2 * 60 * 60_000),
         productionUrl: "https://app.northline.test",
+        onThisComputer: false,
       },
     })
 
@@ -1055,6 +1057,7 @@ describe("the branch bar", () => {
           name: "feature/route-planner",
           dataTakenAt: ago(2 * 60 * 60_000),
           productionUrl: "https://app.northline.test",
+          onThisComputer: false,
         },
       },
       { branches: false }
@@ -1062,6 +1065,54 @@ describe("the branch bar", () => {
 
     expect(view.queryByRole("link", { name: /Refresh/ })).toBeNull()
     expect(view.getByRole("link", { name: "Back to production" })).toBeDefined()
+  })
+
+  // A branch on a computer knows no production app: it says where it runs, and hands over the
+  // command that refreshes it. Red check: drop the `onThisComputer` cases from `BranchBar`.
+  test("on a computer, says so, and how to refresh it from the project", async () => {
+    const view = renderBanner({
+      id: "northline",
+      locale: "en",
+      timeZone: "UTC",
+      branch: {
+        name: "feature/route-planner",
+        dataTakenAt: null,
+        productionUrl: null,
+        onThisComputer: true,
+      },
+    })
+
+    const bar = view.getByRole("complementary", { name: "Branch feature/route-planner" })
+    expect(within(bar).getByText("On this computer")).toBeDefined()
+    expect(view.queryAllByRole("link")).toEqual([])
+
+    await act(async () => {
+      fireEvent.click(
+        within(bar).getByRole("button", { name: "Refresh feature/route-planner from production" })
+      )
+    })
+    expect(await view.findByText("sixb branches refresh feature/route-planner")).toBeDefined()
+  })
+
+  // A hosted branch whose deployment doesn't say where production is: no way there, and no
+  // command, which the person on it has no project to run in.
+  test("on a branch production runs without its address, offers no way to production", () => {
+    const view = renderBanner({
+      id: "northline",
+      locale: "en",
+      timeZone: "UTC",
+      branch: {
+        name: "feature/route-planner",
+        dataTakenAt: null,
+        productionUrl: null,
+        onThisComputer: false,
+      },
+    })
+
+    expect(view.getAllByText("feature/route-planner").length).toBeGreaterThan(0)
+    expect(view.queryByText("On this computer")).toBeNull()
+    expect(view.queryAllByRole("link")).toEqual([])
+    expect(view.queryByRole("button", { name: /Refresh/ })).toBeNull()
   })
 
   // Folded, a wide screen's tab sits at the end of the document: over the agent's and artifacts'
@@ -1077,6 +1128,7 @@ describe("the branch bar", () => {
         name: "feature/route-planner",
         dataTakenAt: null,
         productionUrl: null,
+        onThisComputer: false,
       },
     })
     fireEvent.click(view.getByRole("button", { name: "Hide the branch bar" }))
@@ -1100,6 +1152,7 @@ describe("the branch bar", () => {
         name: "feature/route-planner",
         dataTakenAt: null,
         productionUrl: null,
+        onThisComputer: false,
       },
     }
     const view = renderBanner(project)
@@ -1113,6 +1166,67 @@ describe("the branch bar", () => {
     })
     fireEvent.click(show!)
     expect(again.getByRole("complementary")).toBeDefined()
+  })
+})
+
+describe("a branch's app signed out", () => {
+  const signedOut = (branch: Parameters<typeof BranchSignedOut>[0]["branch"], locale = "en") =>
+    render(
+      <LocaleProvider locale={locale}>
+        <BranchSignedOut branch={branch} />
+      </LocaleProvider>
+    )
+
+  // Its supervisor's link signed one browser in, once: `sixb preview` hands another.
+  test("tells the developer on a computer's branch to run sixb preview", () => {
+    const view = signedOut({
+      name: "feature/route-planner",
+      onThisComputer: true,
+      productionUrl: null,
+    })
+
+    expect(view.getByRole("heading").textContent).toBe("You're signed out of feature/route-planner")
+    expect(view.getByText(/You need a new sign-in link/)).toBeDefined()
+    expect(view.getByText("sixb preview feature/route-planner")).toBeDefined()
+    expect(view.getByRole("button", { name: "Copy" })).toBeDefined()
+    expect(view.queryByRole("link")).toBeNull()
+  })
+
+  // It renders before the app's shell: without its own theme it was light on a dark app. Red
+  // check: drop the `ThemeProvider` from `BranchSignedOut`.
+  test("follows the theme the app keeps", () => {
+    browser.localStorage.setItem("sixb-theme", "dark")
+    try {
+      signedOut({ name: "feature/route-planner", onThisComputer: true, productionUrl: null })
+      expect(browser.document.documentElement.classList.contains("dark")).toBe(true)
+    } finally {
+      browser.localStorage.removeItem("sixb-theme")
+      browser.document.documentElement.classList.remove("dark", "light")
+    }
+  })
+
+  test("sends a hosted branch's visitor to production's Console", () => {
+    const view = signedOut({
+      name: "feature/route-planner",
+      onThisComputer: false,
+      productionUrl: "https://app.northline.test",
+    })
+
+    expect(view.queryByText(/sixb preview/)).toBeNull()
+    expect(view.getByRole("link", { name: "Open production's Console" }).getAttribute("href")).toBe(
+      "https://app.northline.test/console/branches?branch=feature%2Froute-planner"
+    )
+  })
+
+  test("speaks French", () => {
+    const view = signedOut(
+      { name: "feature/route-planner", onThisComputer: true, productionUrl: null },
+      "fr"
+    )
+
+    expect(view.getByRole("heading").textContent).toBe(
+      "Votre session sur feature/route-planner a pris fin"
+    )
   })
 })
 

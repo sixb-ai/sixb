@@ -45,6 +45,8 @@ sixb serve worker branches      reads the remote's heads (git ls-remote, every 1
 | `storage/branches` | Each branch's row: what is wanted of it, and what its worker found |
 | Each provider | What its `branches` does with what it holds: its own README (`@sixb/pg`, `@sixb/ducklake`, the blob storages) |
 | CLI `dev-branch.ts` | The runtime's front |
+| CLI `branch-runtime.ts` | A dev process of a branch: what it needs before it serves, and what it says of a connection it could not make |
+| CLI `dev-on-branch.ts`, `branch-attachment.ts` | `sixb dev --branch`: the attach, the lease its supervisor holds, and production's values it hands its dev processes |
 
 ## What a copy holds
 
@@ -189,6 +191,35 @@ worker      sees the lease: stops the sandbox's runtime, keeps the sandbox and i
 | One runtime, by agreement | Nothing cuts a runtime off: it runs with production's values. The worker stops the sandbox's runtime at its next tick once a lease is live, a machine whose renewal is refused stops its dev process, and a revoked lease keeps the branch's data untouched until it expires or is released, so a machine still running never meets a new copy |
 | Use | Each renewal counts as use: a lease that lapses after the idle time hands the branch back, never stops it |
 | The secret | `sixb_attach_…`, given once; production keeps its SHA-256 and compares in constant time |
+
+`sixb dev --branch` is that machine. Its supervisor, signed in as the developer, reads production's
+values from the project's env source (`source.read("prod")`, with the developer's own sign-in to
+it), then attaches, renews and releases (on exit, or the lease lapses within its minute), so a
+reload of the code keeps the lease. It hands each dev process, in memory, production's values,
+`SIXB_BRANCH`, `NODE_ENV=production` and when the data was branched, never the lease's secret, with
+production's sign-in variables blanked (the developer's profile stays in their `sixb` config, which
+code running as them can read).
+
+The developer signs in as on a hosted branch: the supervisor plays production's part in the
+handover ("Signing in" below). It mints the branch's key, hands it to the dev process, asks the
+branch's API to prepare a code for the developer (`POST /api/branch-handover`), and opens the
+one-time link. There is no other way in.
+
+A dev process connects to production's database and storage itself: a connection it cannot make
+names the host, and says reaching it is the developer's to set up (`unreachable`, CLI
+`branch-runtime.ts`). A lake or files on production's local disk cannot be reached from a laptop.
+A renewal refused stops the dev process and says why, naming who took the branch over.
+
+The end is quiet. The dev process's output goes through the supervisor (`branch-output.ts`): an
+error line asks production with a renewal sent after it (`confirm`, one a second at most), and what
+the dev process wrote waits for the answer, 3 s at most. Ended, it is dropped with everything after
+it, and only the supervisor's sentence is shown.
+
+A push while the machine holds the branch reaches the sandbox's checkout only. Each renewal
+answers where the remote stands (`remoteCommit`) and whether the sandbox runs the branch
+(`sandboxRuns`): while it does, the supervisor says each new commit once, "Pushed abc1234 · the
+preview runs it when you stop", and shows the paused preview. A branch no sandbox runs gets no
+word of its sandbox at all.
 
 While attached the row reads `state: "stopped"`; the Console says on whose computer.
 

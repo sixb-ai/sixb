@@ -7,7 +7,8 @@ import type { SixbHostView } from "../runtime/host"
  * How a person signs into a branch production runs: production checks the grant, and asks the
  * branch, with the branch's key, to let that person in. The branch answers with a code that the
  * person's browser trades on the branch's own origin for a session of the branch's: a native
- * session, so CSRF, guards and attribution work as they do anywhere. A code is good once, for one
+ * session, so CSRF, guards and attribution work as they do anywhere; a program trades it for a
+ * branch CLI token instead, a bearer session of the same length. A code is good once, for one
  * person, for a minute, and only on the branch that issued it. The branch signs nobody in any
  * other way.
  */
@@ -20,6 +21,9 @@ export const BRANCH_HANDOVER_PREPARE_PATH = "/api/branch-handover"
 
 /** Where a browser trades a code for the branch's session. */
 export const BRANCH_HANDOVER_SIGN_IN_PATH = "/auth/branch-handover"
+
+/** Where a program, `sixb use`, trades a code for a branch CLI token. */
+export const BRANCH_HANDOVER_TOKEN_PATH = "/api/branch-handover/token"
 
 /** The strategy a branch production runs signs in with: none but the handover. */
 export const BRANCH_HANDOVER_STRATEGY_ID = "branch-handover"
@@ -103,6 +107,24 @@ export class BranchHandover {
     if (!userId) return null
 
     return this.host.auth.startSession({ userId, now: new Date(), ...device })
+  }
+
+  /**
+   * A branch CLI token for a code's person, once: a bearer token that lasts as long as the
+   * branch's session may, with nothing to refresh it. Null for a code used, expired or unknown.
+   */
+  async exchangeForToken(
+    code: string,
+    device: {
+      readonly clientName: string
+      readonly userAgent?: string
+      readonly ipAddress?: string
+    }
+  ): Promise<{ readonly token: string; readonly expiresAt: Date } | null> {
+    const userId = this.take(code)
+    if (!userId) return null
+
+    return this.host.auth.startBranchBearerSession({ userId, now: new Date(), ...device })
   }
 
   /** The person a live code was made for, and the code gone: a code is good once. */

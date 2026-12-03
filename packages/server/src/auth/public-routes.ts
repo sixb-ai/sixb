@@ -4,6 +4,7 @@ import { FILE_DOWNLOAD_ROUTE_PREFIX } from "@sixb/core/internal/blob-storage"
 import {
   BRANCH_HANDOVER_PREPARE_PATH,
   BRANCH_HANDOVER_SIGN_IN_PATH,
+  BRANCH_HANDOVER_TOKEN_PATH,
 } from "@sixb/core/internal/branches"
 import { isSharedAccessPublicPath } from "./shared-access"
 
@@ -89,8 +90,8 @@ export function isPublicRoute(pathname: string, method: string): boolean {
 
   // A branch production runs: production prepares a session with the branch's key, which the
   // route checks itself; a browser trades the code it was given for that session (GET renders the
-  // page that posts it, POST spends it). The one-time code is the credential, and no CSRF cookie
-  // exists yet.
+  // page that posts it, POST spends it), and a program for a branch CLI token. The one-time code
+  // is the credential, and no CSRF cookie exists yet.
   if (pathname === BRANCH_HANDOVER_PREPARE_PATH && normalizedMethod === "POST") {
     return true
   }
@@ -98,6 +99,9 @@ export function isPublicRoute(pathname: string, method: string): boolean {
     pathname === BRANCH_HANDOVER_SIGN_IN_PATH &&
     (normalizedMethod === "GET" || normalizedMethod === "POST")
   ) {
+    return true
+  }
+  if (pathname === BRANCH_HANDOVER_TOKEN_PATH && normalizedMethod === "POST") {
     return true
   }
 

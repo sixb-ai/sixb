@@ -1,4 +1,4 @@
-import { getCookie } from "@sixb/core/internal/auth"
+import { getCookie, isLoopbackHostname } from "@sixb/core/internal/auth"
 import { createSixbError } from "@sixb/core/internal/errors"
 
 const CALLBACK_PATH = "/auth/connectors/callback"
@@ -81,7 +81,9 @@ function serializeConnectorCallbackCookie(input: {
 }
 
 function shouldUseSecureCookie(request: Request): boolean {
-  return new URL(request.url).protocol === "https:" || process.env.NODE_ENV === "production"
+  const url = new URL(request.url)
+  if (isLoopbackHostname(url.hostname)) return url.protocol === "https:"
+  return url.protocol === "https:" || process.env.NODE_ENV === "production"
 }
 
 function validDate(value: Date): Date {

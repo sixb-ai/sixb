@@ -499,6 +499,58 @@ export class AuthRuntime {
   }
 
   /**
+   * A branch CLI token for `userId`, stored now: a native client's session as one bearer token,
+   * good for as long as a branch's session may last, with no refresh token. Production checks the
+   * grant each time it hands one over, so a program comes back to production for the next. Only a
+   * branch makes these.
+   */
+  async startBranchBearerSession(input: {
+    readonly userId: string
+    readonly clientName: string
+    readonly now: Date
+    readonly userAgent?: string
+    readonly ipAddress?: string
+  }): Promise<{ readonly token: string; readonly expiresAt: Date }> {
+    if (this.strategy?.id !== BRANCH_HANDOVER_STRATEGY_ID) {
+      throw new AuthRuntimeError(
+        "authorization_denied",
+        "[Sixb] Only a branch makes branch CLI tokens."
+      )
+    }
+
+    const sessionId = `ses_${randomUUID()}`
+    // Its refresh token's secret is never kept, nor handed out: the hash stored matches nothing.
+    const tokens = createBearerSessionTokens(sessionId)
+    const deadlines = this.createSessionDeadlines(input.now)
+    // Never renewed: it lasts as long as the session could, idle or not.
+    const expiresAt = new Date(
+      Math.min(
+        deadlines.expiresAt.getTime(),
+        deadlines.absoluteExpiresAt?.getTime() ?? Number.POSITIVE_INFINITY
+      )
+    )
+
+    await this.requireAuthStorage().sessions.create({
+      id: sessionId,
+      projectId: this.projectId,
+      userId: input.userId,
+      strategyId: this.strategy.id,
+      tokenHash: tokens.tokenHash,
+      createdAt: input.now,
+      ...deadlines,
+      ...(input.userAgent ? { userAgent: input.userAgent } : {}),
+      ...(input.ipAddress ? { ipAddress: input.ipAddress } : {}),
+      bearer: {
+        clientName: input.clientName,
+        accessExpiresAt: expiresAt,
+        refreshTokenHash: tokens.refreshTokenHash,
+      },
+    })
+
+    return { token: tokens.accessToken, expiresAt }
+  }
+
+  /**
    * Trade a native client's refresh token for new tokens. Returns null when the token is not
    * accepted; a replaced token presented after the grace window also revokes its session.
    */

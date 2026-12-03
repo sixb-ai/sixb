@@ -4,8 +4,10 @@ import { getRequestClientAddress } from "@sixb/core/internal/auth"
 import {
   BRANCH_HANDOVER_PREPARE_PATH,
   BRANCH_HANDOVER_SIGN_IN_PATH,
+  BRANCH_HANDOVER_TOKEN_PATH,
   BRANCH_KEY_HEADER,
   BranchHandover,
+  branchRuntimeOf,
 } from "@sixb/core/internal/branches"
 import type { Elysia } from "elysia"
 import { z } from "zod"
@@ -15,6 +17,12 @@ import {
   sessionCallbackCompletionResponse,
 } from "./auth"
 
+const TokenRequestSchema = z.object({
+  code: z.string().min(1),
+  /** How the person's sessions list names it: "sixb use on ada-mbp". */
+  clientName: z.string().trim().min(1).max(200),
+})
+
 const PersonSchema = z.object({
   id: z.string().min(1),
   email: z.string().min(3),
@@ -23,11 +31,14 @@ const PersonSchema = z.object({
 })
 
 /**
- * A branch: how a person gets in. Production, with the branch's key, asks for a code for a person
- * it lets in; that person's browser trades the code, on the branch's own origin, for a session of
- * the branch's. The browser's link opens a page that posts the code: a GET spends nothing. Nothing
- * else signs anyone in here: the project's strategy is replaced by one that signs nobody in
- * (`branchHandoverAuth`). `packages/core/src/branches/handover.ts` holds the codes.
+ * A branch: how a person gets in. Whoever started it, with the branch's key, asks for a code for a
+ * person it lets in (production for a branch it runs, `sixb dev --branch` for the developer
+ * running it on their computer); that person's browser trades the code, on the
+ * branch's own origin, for a session of the branch's, or their CLI for a branch CLI token, a
+ * bearer session of the same length. The browser's link opens a page that posts the code: a GET
+ * spends nothing. Nothing else signs anyone in here: the project's strategy is replaced by one
+ * that signs nobody in (`branchHandoverAuth`). `packages/core/src/branches/handover.ts` holds the
+ * codes.
  */
 export function registerBranchHandoverRoutes(
   app: Elysia,
@@ -40,9 +51,13 @@ export function registerBranchHandoverRoutes(
   }
 ) {
   const handover = new BranchHandover(host)
+  // A branch `sixb dev --branch` runs answers no origin of its own: its supervisor signs people in.
+  const anotherLink = branchRuntimeOf(host)?.origin
+    ? "Open the branch again from production."
+    : "Run `sixb preview` in the project for another."
   const usedLink = () =>
     htmlMessageResponse(
-      "This link was used already, or it expired. Open the branch again from production.",
+      `This link was used already, or it expired. ${anotherLink}`,
       400,
       "You can't sign in"
     )
@@ -111,5 +126,29 @@ export function registerBranchHandoverRoutes(
         parse: "urlencoded",
         detail: { hide: true },
       }
+    )
+    .post(
+      BRANCH_HANDOVER_TOKEN_PATH,
+      async ({ request, body, set }) => {
+        const input = TokenRequestSchema.safeParse(body)
+        if (!input.success) {
+          set.status = 400
+          return { error: "A token request names its code and its clientName." }
+        }
+
+        const token = await handover.exchangeForToken(input.data.code, {
+          clientName: input.data.clientName,
+          userAgent: request.headers.get("user-agent")?.trim() || undefined,
+          ipAddress: getRequestClientAddress(request),
+        })
+        if (!token) {
+          set.status = 400
+          return { error: "This code was used already, or it expired. Ask production for another." }
+        }
+
+        set.headers["cache-control"] = "no-store"
+        return { token: token.token, expiresAt: token.expiresAt.toISOString() }
+      },
+      { detail: { hide: true } }
     )
 }
