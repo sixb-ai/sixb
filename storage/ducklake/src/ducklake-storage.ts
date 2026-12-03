@@ -13,6 +13,7 @@ import type {
   ReadDatasetChangesInput,
   ReadDatasetRowsInput,
 } from "@sixb/core/lake-storage"
+import { branchDataPathOf, canBranch, DuckLakeBranches } from "./internal/ducklake-branches"
 import { DuckLakeChangeReader } from "./internal/ducklake-change-reader"
 import { DuckLakeCompaction } from "./internal/ducklake-compaction"
 import { DuckLakeConnectionManager } from "./internal/ducklake-connection-manager"
@@ -37,6 +38,11 @@ export class DuckLakeStorage implements LakeStorageWithSql<"duckdb"> {
   readonly recordsLineage = true
   readonly sql: DuckLakeSqlExecutor
   readonly maintenance: LakeMaintenance
+  /**
+   * Branches of this lake: each a copy of its catalog that reads its files and writes its own
+   * (README, "Branches"). Set on a PostgreSQL or DuckDB-file catalog; a branch has none.
+   */
+  readonly branches: DuckLakeBranches<DuckLakeStorage> | undefined
 
   private readonly connections: DuckLakeConnectionManager
   private readonly datasets: DuckLakeDatasetCatalog
@@ -64,6 +70,18 @@ export class DuckLakeStorage implements LakeStorageWithSql<"duckdb"> {
       this.connections,
       this.datasets
     )
+
+    const branchDataPath = branchDataPathOf(options)
+    this.branches =
+      branchDataPath === undefined && canBranch(options.catalog)
+        ? new DuckLakeBranches(
+            options,
+            normalizedOptions,
+            this.connections,
+            (branch) => new DuckLakeStorage(branch)
+          )
+        : undefined
+
     this.maintenance = new DuckLakeMaintenance(
       normalizedOptions,
       this.connections,

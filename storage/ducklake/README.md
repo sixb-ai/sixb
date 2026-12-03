@@ -738,6 +738,45 @@ const lakeStorage = new DuckLakeStorage({
 `ATTACH`, so callers can install extra extensions, set DuckDB options, or create
 secrets manually when the typed options are not enough.
 
+## Branches
+
+`lakeStorage.branches` implements core's `Branches<LakeStorage>`: a branch is the lake as it was at
+`create`, in main's own catalog database, reading main's files and writing its own.
+
+```ts
+await lake.branches.create("feature/churn")
+const branch = await lake.branches.open("feature/churn") // a normal DuckLakeStorage
+await lake.branches.list() // ["feature/churn"]
+await lake.branches.drop("feature/churn") // its catalog and its files
+```
+
+| Catalog    | A branch's catalog                                       | Its own files                         |
+| ---------- | -------------------------------------------------------- | ------------------------------------- |
+| PostgreSQL | schema `<metadataSchema>_branch_<slug>_<hash>`, same DB   | `<dataPath>-branches/<slug>_<hash>/`  |
+| DuckDB     | file `<catalog>.branch-<slug>_<hash>.ducklake` beside it | `<dataPath>-branches/<slug>_<hash>/`  |
+
+SQLite and in-memory catalogs have no `branches`. `<slug>_<hash>` keeps names that slug alike
+(`feature/a`, `feature-a`) apart, and fits PostgreSQL's 63-byte identifiers; the name itself is
+stored in the branch's `ducklake_metadata` (`sixb_branch`).
+
+**Create** copies every `ducklake_*` table, inlined rows included, as of one moment: on PostgreSQL
+one REPEATABLE READ transaction of `INSERT … SELECT` beside main's (main's reads and writes go on),
+on DuckDB one `COPY FROM DATABASE` into a staging file linked to the branch's name. In the copy:
+
+- Data and delete file paths become absolute, so they still name main's files. Schemas and tables
+  stay relative, so what the branch writes lands under its own data path.
+- Main's deletion schedule is emptied: none of it is the branch's.
+- A catalog table with a `path` column this provider does not know is refused, so that a newer
+  DuckLake build cannot hand a branch main's files to delete. A failure keeps nothing.
+
+**Open** attaches the branch's catalog with main's options and secrets, its stored data path and
+an in-memory DuckDB. Snapshot ids, so version ids, continue main's: a version main wrote reads
+`ducklake:<n>` on both sides, and a branch's projections see that they already hold it.
+
+**Drop** removes the catalog first, so nothing opens the branch again, then every file under the
+branch's data path (local, or S3, R2 and GCS with the lake's secrets). Run again, it finishes a drop
+that stopped midway.
+
 ## Blob Storage
 
 DuckLake stores `fileRef` values as dataset row metadata only. Blob payload
@@ -759,7 +798,8 @@ Local DuckLake e2e tests:
 bun --filter @sixb/ducklake test:e2e:local
 ```
 
-Docker-backed PostgreSQL and SeaweedFS (S3-compatible) e2e tests:
+Docker-backed PostgreSQL and SeaweedFS (S3-compatible) e2e tests, branches of a PostgreSQL catalog
+included:
 
 ```bash
 bun --filter @sixb/ducklake test:e2e:remote

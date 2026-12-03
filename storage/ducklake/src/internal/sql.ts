@@ -23,7 +23,7 @@ export function duckLakeAlias(options: Pick<DuckLakeStorageOptions, "alias">): s
  * DuckLake exposes catalog metadata through an attached DuckDB database whose
  * name is derived from the user-facing DuckLake alias.
  */
-function duckLakeMetadataCatalog(options: Pick<DuckLakeStorageOptions, "alias">): string {
+export function duckLakeMetadataCatalog(options: Pick<DuckLakeStorageOptions, "alias">): string {
   return `__ducklake_metadata_${duckLakeAlias(options)}`
 }
 
@@ -122,7 +122,7 @@ export function buildDatasetLockSql(
   return `CALL postgres_execute(${quoteSqlString(duckLakeMetadataCatalog(options))}, ${quoteSqlString(sql)})`
 }
 
-function duckLakeMetadataSchema(options: Pick<DuckLakeStorageOptions, "catalog">): string {
+export function duckLakeMetadataSchema(options: Pick<DuckLakeStorageOptions, "catalog">): string {
   if (options.catalog.type !== "postgres") return "main"
   // Without a metadata schema DuckLake writes to PostgreSQL's default schema.
   return options.catalog.metadataSchema ?? "public"
