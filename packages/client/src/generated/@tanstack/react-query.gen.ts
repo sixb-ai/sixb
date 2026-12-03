@@ -14,6 +14,7 @@ import {
   addAgentThreadParticipants,
   addArtifactComment,
   addConnectorConnection,
+  attachBranch,
   cancelAgentRun,
   cancelAgentRunById,
   cancelWorkflowIntervention,
@@ -202,7 +203,9 @@ import {
   refreshAuthSession,
   refreshBranch,
   releaseAgentComputerSession,
+  releaseBranchAttachment,
   removeAgentThreadParticipant,
+  renewBranchAttachment,
   requestAction,
   requestPipelineRun,
   requestSyncRun,
@@ -261,6 +264,9 @@ import type {
   AddConnectorConnectionData,
   AddConnectorConnectionError,
   AddConnectorConnectionResponse,
+  AttachBranchData,
+  AttachBranchError,
+  AttachBranchResponse,
   CancelAgentRunByIdData,
   CancelAgentRunByIdError,
   CancelAgentRunByIdResponse,
@@ -806,8 +812,14 @@ import type {
   RefreshBranchResponse,
   ReleaseAgentComputerSessionData,
   ReleaseAgentComputerSessionError,
+  ReleaseBranchAttachmentData,
+  ReleaseBranchAttachmentError,
+  ReleaseBranchAttachmentResponse,
   RemoveAgentThreadParticipantData,
   RemoveAgentThreadParticipantError,
+  RenewBranchAttachmentData,
+  RenewBranchAttachmentError,
+  RenewBranchAttachmentResponse,
   RequestActionData,
   RequestActionError,
   RequestActionResponse,
@@ -3376,7 +3388,7 @@ export const listBranchesOptions = (options?: Options<ListBranchesData>) =>
 /**
  * Create a branch of production's data for a git branch
  *
- * Production branches its data, as it is now, in its own providers: the branch reads `copying` until it is done. A branch that exists stays as it is, except one whose copy failed, which is copied again. Nothing runs it yet: start it to run it in its sandbox.
+ * Production branches its data, as it is now, in its own providers: the branch reads `copying` until it is done. A branch that exists stays as it is, except one whose copy failed, which is copied again. Nothing runs it yet: start it, or run it on a computer with `sixb dev --branch`.
  */
 export const createBranchMutation = (
   options?: Partial<Options<CreateBranchData>>
@@ -3426,7 +3438,7 @@ export const startBranchMutation = (
 /**
  * Branch a branch's data again from production, discarding what it wrote
  *
- * A sandbox running the branch starts again on the new copy.
+ * A computer running the branch stops at its next renewal, and the copy waits for it. A sandbox running it starts again on the new copy.
  */
 export const refreshBranchMutation = (
   options?: Partial<Options<RefreshBranchData>>
@@ -3449,7 +3461,7 @@ export const refreshBranchMutation = (
 }
 
 /**
- * Stop a branch's sandbox; its data stays
+ * Stop a branch's sandbox; its data stays, and a computer running it goes on
  */
 export const stopBranchMutation = (
   options?: Partial<Options<StopBranchData>>
@@ -3484,6 +3496,87 @@ export const signIntoBranchMutation = (
   > = {
     mutationFn: async (fnOptions) => {
       const { data } = await signIntoBranch({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
+/**
+ * Run a branch on your machine: a lease on it
+ *
+ * The branch must exist: create it first. While production copies its data, answers 202 with the branch: ask again after `retryAfterMs`, and stop once its data reads `failed`. Then takes a lease for this machine, which stops the branch's sandbox runtime while it lasts; renew it every `renewEveryMs`. The machine runs the branch with production's values, which it reads itself. Another machine's lease is refused with `branch.attached`, unless `takeOver`.
+ */
+export const attachBranchMutation = (
+  options?: Partial<Options<AttachBranchData>>
+): UseMutationOptions<AttachBranchResponse, AttachBranchError, Options<AttachBranchData>> => {
+  const mutationOptions: UseMutationOptions<
+    AttachBranchResponse,
+    AttachBranchError,
+    Options<AttachBranchData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await attachBranch({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
+/**
+ * Keep a machine's lease on a branch another minute
+ *
+ * Answers where the branch's remote stands too, and whether its sandbox runs it once the machine lets go: a push while the machine holds the branch reaches that sandbox's checkout, not the machine. Refused with `branch.attachment_ended` once the lease lapsed, was taken over, or the branch was refreshed or deleted, and with 403 once you may manage branches no more.
+ */
+export const renewBranchAttachmentMutation = (
+  options?: Partial<Options<RenewBranchAttachmentData>>
+): UseMutationOptions<
+  RenewBranchAttachmentResponse,
+  RenewBranchAttachmentError,
+  Options<RenewBranchAttachmentData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    RenewBranchAttachmentResponse,
+    RenewBranchAttachmentError,
+    Options<RenewBranchAttachmentData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await renewBranchAttachment({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
+/**
+ * End a machine's lease on a branch: its sandbox, when started, runs its last push
+ */
+export const releaseBranchAttachmentMutation = (
+  options?: Partial<Options<ReleaseBranchAttachmentData>>
+): UseMutationOptions<
+  ReleaseBranchAttachmentResponse,
+  ReleaseBranchAttachmentError,
+  Options<ReleaseBranchAttachmentData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    ReleaseBranchAttachmentResponse,
+    ReleaseBranchAttachmentError,
+    Options<ReleaseBranchAttachmentData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await releaseBranchAttachment({
         ...options,
         ...fnOptions,
         throwOnError: true,

@@ -8457,6 +8457,18 @@ export type DeleteBranchResponses = {
       message: string
     }>
     remoteCommit: string | null
+    attachment: {
+      userId: string
+      machine: string
+      attachedAt: string
+      expiresAt: string
+    } | null
+    revokedAttachment: {
+      userId: string
+      machine: string
+      attachedAt: string
+      expiresAt: string
+    } | null
     previewUrl: string | null
     data:
       | {
@@ -8530,6 +8542,18 @@ export type ListBranchesResponses = {
         message: string
       }>
       remoteCommit: string | null
+      attachment: {
+        userId: string
+        machine: string
+        attachedAt: string
+        expiresAt: string
+      } | null
+      revokedAttachment: {
+        userId: string
+        machine: string
+        attachedAt: string
+        expiresAt: string
+      } | null
       previewUrl: string | null
       data:
         | {
@@ -8632,6 +8656,18 @@ export type CreateBranchResponses = {
       message: string
     }>
     remoteCommit: string | null
+    attachment: {
+      userId: string
+      machine: string
+      attachedAt: string
+      expiresAt: string
+    } | null
+    revokedAttachment: {
+      userId: string
+      machine: string
+      attachedAt: string
+      expiresAt: string
+    } | null
     previewUrl: string | null
     data:
       | {
@@ -8706,6 +8742,18 @@ export type StartBranchResponses = {
       message: string
     }>
     remoteCommit: string | null
+    attachment: {
+      userId: string
+      machine: string
+      attachedAt: string
+      expiresAt: string
+    } | null
+    revokedAttachment: {
+      userId: string
+      machine: string
+      attachedAt: string
+      expiresAt: string
+    } | null
     previewUrl: string | null
     data:
       | {
@@ -8780,6 +8828,18 @@ export type RefreshBranchResponses = {
       message: string
     }>
     remoteCommit: string | null
+    attachment: {
+      userId: string
+      machine: string
+      attachedAt: string
+      expiresAt: string
+    } | null
+    revokedAttachment: {
+      userId: string
+      machine: string
+      attachedAt: string
+      expiresAt: string
+    } | null
     previewUrl: string | null
     data:
       | {
@@ -8854,6 +8914,18 @@ export type StopBranchResponses = {
       message: string
     }>
     remoteCommit: string | null
+    attachment: {
+      userId: string
+      machine: string
+      attachedAt: string
+      expiresAt: string
+    } | null
+    revokedAttachment: {
+      userId: string
+      machine: string
+      attachedAt: string
+      expiresAt: string
+    } | null
     previewUrl: string | null
     data:
       | {
@@ -8902,6 +8974,10 @@ export type SignIntoBranchErrors = {
    */
   409: {
     error: string
+    /**
+     * Stable machine-readable failure code for programmatic handling.
+     */
+    code: "branch.attached" | "branch.attachment_ended" | "branch.refused"
   }
 }
 
@@ -8917,6 +8993,225 @@ export type SignIntoBranchResponses = {
 }
 
 export type SignIntoBranchResponse = SignIntoBranchResponses[keyof SignIntoBranchResponses]
+
+export type AttachBranchData = {
+  body: {
+    name: string
+    machine: string
+    takeOver?: boolean
+  }
+  path?: never
+  query?: never
+  url: "/api/branches/attach"
+}
+
+export type AttachBranchErrors = {
+  /**
+   * Response for status 400
+   */
+  400: {
+    error: string
+  }
+  /**
+   * Response for status 403
+   */
+  403: {
+    error: string
+  }
+  /**
+   * Response for status 409
+   */
+  409: {
+    error: string
+    /**
+     * Stable machine-readable failure code for programmatic handling.
+     */
+    code: "branch.attached" | "branch.attachment_ended" | "branch.refused"
+  }
+}
+
+export type AttachBranchError = AttachBranchErrors[keyof AttachBranchErrors]
+
+export type AttachBranchResponses = {
+  /**
+   * Response for status 200
+   */
+  200: {
+    status: "attached"
+    attachment: {
+      id: string
+      secret: string
+      branch: string
+      userId: string
+      person: {
+        id: string
+        email: string
+        displayName: string | null
+        groupIds: Array<string>
+      }
+      expiresAt: string
+      renewEveryMs: number
+      copy: {
+        takenAt: string
+      }
+    }
+  }
+  /**
+   * Response for status 202
+   */
+  202: {
+    status: "waiting"
+    branch: {
+      name: string
+      wanted: "running" | "stopped" | "deleted"
+      state: "stopped" | "starting" | "ready" | "failed"
+      createdBy: string
+      generation: number | null
+      commit: string | null
+      error: {
+        message: string
+        file?: string
+      } | null
+      remoteError: string | null
+      notices: Array<{
+        code: "machine-ended"
+        message: string
+      }>
+      remoteCommit: string | null
+      attachment: {
+        userId: string
+        machine: string
+        attachedAt: string
+        expiresAt: string
+      } | null
+      revokedAttachment: {
+        userId: string
+        machine: string
+        attachedAt: string
+        expiresAt: string
+      } | null
+      previewUrl: string | null
+      data:
+        | {
+            state: "copying"
+          }
+        | {
+            state: "ready"
+            takenAt: string
+          }
+        | {
+            state: "failed"
+            error: string
+          }
+      claimed: boolean
+      openedAt: string
+      lastSeenAt: string
+    }
+    retryAfterMs: number
+  }
+}
+
+export type AttachBranchResponse = AttachBranchResponses[keyof AttachBranchResponses]
+
+export type RenewBranchAttachmentData = {
+  body: {
+    name: string
+    id: string
+    secret: string
+  }
+  path?: never
+  query?: never
+  url: "/api/branches/attachments/renew"
+}
+
+export type RenewBranchAttachmentErrors = {
+  /**
+   * Response for status 400
+   */
+  400: {
+    error: string
+  }
+  /**
+   * Response for status 403
+   */
+  403: {
+    error: string
+  }
+  /**
+   * Response for status 409
+   */
+  409: {
+    error: string
+    /**
+     * Stable machine-readable failure code for programmatic handling.
+     */
+    code: "branch.attached" | "branch.attachment_ended" | "branch.refused"
+  }
+}
+
+export type RenewBranchAttachmentError =
+  RenewBranchAttachmentErrors[keyof RenewBranchAttachmentErrors]
+
+export type RenewBranchAttachmentResponses = {
+  /**
+   * Response for status 200
+   */
+  200: {
+    expiresAt: string
+    remoteCommit: string | null
+    sandboxRuns: boolean
+  }
+}
+
+export type RenewBranchAttachmentResponse =
+  RenewBranchAttachmentResponses[keyof RenewBranchAttachmentResponses]
+
+export type ReleaseBranchAttachmentData = {
+  body: {
+    name: string
+    id: string
+    secret: string
+  }
+  path?: never
+  query?: never
+  url: "/api/branches/attachments/release"
+}
+
+export type ReleaseBranchAttachmentErrors = {
+  /**
+   * Response for status 400
+   */
+  400: {
+    error: string
+  }
+  /**
+   * Response for status 403
+   */
+  403: {
+    error: string
+  }
+  /**
+   * Response for status 409
+   */
+  409: {
+    error: string
+  }
+}
+
+export type ReleaseBranchAttachmentError =
+  ReleaseBranchAttachmentErrors[keyof ReleaseBranchAttachmentErrors]
+
+export type ReleaseBranchAttachmentResponses = {
+  /**
+   * Response for status 200
+   */
+  200: {
+    released: true
+  }
+}
+
+export type ReleaseBranchAttachmentResponse =
+  ReleaseBranchAttachmentResponses[keyof ReleaseBranchAttachmentResponses]
 
 export type ListWorkflowsData = {
   body?: never
@@ -10194,6 +10489,8 @@ export type GetWorkflowAgentNodeExecutionResponses = {
                     | "agent.step_limit_reached"
                     | "ai.usage_limit_exceeded"
                     | "ai.usage_limit_unavailable"
+                    | "branch.attached"
+                    | "branch.attachment_ended"
                     | "branch.refused"
                     | "connector.adapter_invalid"
                     | "connector.authorization_invalid"
@@ -12970,6 +13267,8 @@ export type RequestActionErrors = {
       | "agent.step_limit_reached"
       | "ai.usage_limit_exceeded"
       | "ai.usage_limit_unavailable"
+      | "branch.attached"
+      | "branch.attachment_ended"
       | "branch.refused"
       | "connector.adapter_invalid"
       | "connector.authorization_invalid"
@@ -15317,6 +15616,8 @@ export type ListAgentThreadMessagesResponses = {
                       | "agent.step_limit_reached"
                       | "ai.usage_limit_exceeded"
                       | "ai.usage_limit_unavailable"
+                      | "branch.attached"
+                      | "branch.attachment_ended"
                       | "branch.refused"
                       | "connector.adapter_invalid"
                       | "connector.authorization_invalid"
@@ -16012,6 +16313,8 @@ export type PostAgentThreadMessageResponses = {
                       | "agent.step_limit_reached"
                       | "ai.usage_limit_exceeded"
                       | "ai.usage_limit_unavailable"
+                      | "branch.attached"
+                      | "branch.attachment_ended"
                       | "branch.refused"
                       | "connector.adapter_invalid"
                       | "connector.authorization_invalid"
@@ -16553,6 +16856,8 @@ export type ListAgentThreadInboxResponses = {
                       | "agent.step_limit_reached"
                       | "ai.usage_limit_exceeded"
                       | "ai.usage_limit_unavailable"
+                      | "branch.attached"
+                      | "branch.attachment_ended"
                       | "branch.refused"
                       | "connector.adapter_invalid"
                       | "connector.authorization_invalid"
@@ -17084,6 +17389,8 @@ export type UpdateAgentThreadInboxItemResponses = {
                       | "agent.step_limit_reached"
                       | "ai.usage_limit_exceeded"
                       | "ai.usage_limit_unavailable"
+                      | "branch.attached"
+                      | "branch.attachment_ended"
                       | "branch.refused"
                       | "connector.adapter_invalid"
                       | "connector.authorization_invalid"
@@ -17766,6 +18073,8 @@ export type EditAgentThreadMessageResponses = {
                       | "agent.step_limit_reached"
                       | "ai.usage_limit_exceeded"
                       | "ai.usage_limit_unavailable"
+                      | "branch.attached"
+                      | "branch.attachment_ended"
                       | "branch.refused"
                       | "connector.adapter_invalid"
                       | "connector.authorization_invalid"
@@ -20251,6 +20560,8 @@ export type ListAgentThreadApprovalsResponses = {
                 | "agent.step_limit_reached"
                 | "ai.usage_limit_exceeded"
                 | "ai.usage_limit_unavailable"
+                | "branch.attached"
+                | "branch.attachment_ended"
                 | "branch.refused"
                 | "connector.adapter_invalid"
                 | "connector.authorization_invalid"
@@ -20490,6 +20801,8 @@ export type DecideAgentApprovalResponses = {
                 | "agent.step_limit_reached"
                 | "ai.usage_limit_exceeded"
                 | "ai.usage_limit_unavailable"
+                | "branch.attached"
+                | "branch.attachment_ended"
                 | "branch.refused"
                 | "connector.adapter_invalid"
                 | "connector.authorization_invalid"
@@ -20842,6 +21155,8 @@ export type ListAgentApprovalsResponses = {
                 | "agent.step_limit_reached"
                 | "ai.usage_limit_exceeded"
                 | "ai.usage_limit_unavailable"
+                | "branch.attached"
+                | "branch.attachment_ended"
                 | "branch.refused"
                 | "connector.adapter_invalid"
                 | "connector.authorization_invalid"
@@ -21220,6 +21535,8 @@ export type ListObservedAgentThreadMessagesResponses = {
                       | "agent.step_limit_reached"
                       | "ai.usage_limit_exceeded"
                       | "ai.usage_limit_unavailable"
+                      | "branch.attached"
+                      | "branch.attachment_ended"
                       | "branch.refused"
                       | "connector.adapter_invalid"
                       | "connector.authorization_invalid"

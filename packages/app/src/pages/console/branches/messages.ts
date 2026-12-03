@@ -12,7 +12,7 @@ export const en = {
   empty: {
     title: "No branches yet",
     description:
-      "Create one for a git branch: production's data as it is now, kept apart from production. Start its preview here to open it. Sixb never changes production's data on a branch.",
+      "Create one for a git branch: production's data as it is now, kept apart from production. Run it on your computer with sixb dev --branch, or start its preview here. Sixb never changes production's data on a branch.",
   },
   setup: {
     title: "Branches aren't set up yet",
@@ -36,7 +36,7 @@ export const en = {
   },
   sandboxSetup: {
     title: "Previews aren't set up",
-    meanwhile: "Meanwhile, branches still get a copy of production's data.",
+    meanwhile: "Meanwhile, run a branch on your computer with sixb dev --branch.",
   },
   status: {
     ready: "Ready",
@@ -47,6 +47,30 @@ export const en = {
     stopped: "Not running",
     attention: "Needs attention",
     deleting: "Deleting",
+    attached: "On a computer",
+    releasing: "Refresh pending",
+  },
+  attached: {
+    pill: (name: string) => `On ${name}'s computer`,
+    pillYours: "On your computer",
+    note: (name: string) => `${name} is running this branch on their computer.`,
+    noteYours: (machine: string) => `You're running this branch on your computer (${machine}).`,
+    back: "Its preview comes back when they stop.",
+    backYours: "Its preview comes back when you stop.",
+    ends: (name: string) => `It stops running on ${name}'s computer.`,
+    endsYours: "It stops running on your computer.",
+    /** Where nobody's name is known: the machine's. */
+    pillOn: (machine: string) => `On ${machine}`,
+    noteOn: (machine: string) => `This branch is running on ${machine}.`,
+    endsOn: (machine: string) => `It stops running on ${machine}.`,
+    waitsOn: (machine: string) =>
+      `The refresh waits for ${machine} to stop running this branch, within a minute.`,
+    waits: (name: string) =>
+      `The refresh waits for ${name}'s computer to stop running this branch, within a minute.`,
+    waitsYours: (machine: string) =>
+      `The refresh waits for your computer (${machine}) to stop running this branch, within a minute.`,
+    /** How to reach it: `sixb preview` signs you in where `sixb dev --branch` serves it. */
+    openYours: "To open it, run this in the project on your computer:",
   },
   steps: {
     label: "Progress",
@@ -128,7 +152,7 @@ export const en = {
   create: {
     title: "New branch",
     description:
-      "Production copies its data as it is now, kept apart. Start its preview here once the git branch is pushed.",
+      "Production copies its data as it is now, kept apart. Run it on your computer with sixb dev --branch, or start its preview here.",
     label: "Git branch",
     placeholder: "feature/route-planner",
     start: "Start its preview",
@@ -154,7 +178,7 @@ export const fr: Translation<BranchesMessages> = {
   empty: {
     title: "Aucune branche pour l’instant",
     description:
-      "Créez-en une pour une branche git : les données de production telles qu’elles sont maintenant, à l’écart de la production. Démarrez son aperçu ici pour l’ouvrir. Sur une branche, Sixb ne modifie jamais les données de production.",
+      "Créez-en une pour une branche git : les données de production telles qu’elles sont maintenant, à l’écart de la production. Faites-la tourner sur votre ordinateur avec sixb dev --branch, ou démarrez son aperçu ici. Sur une branche, Sixb ne modifie jamais les données de production.",
   },
   setup: {
     title: "Les branches ne sont pas encore configurées",
@@ -180,7 +204,7 @@ export const fr: Translation<BranchesMessages> = {
   sandboxSetup: {
     title: "Les aperçus ne sont pas configurés",
     meanwhile:
-      "En attendant, les branches reçoivent quand même une copie des données de production.",
+      "En attendant, faites tourner une branche sur votre ordinateur avec sixb dev --branch.",
   },
   status: {
     ready: "Prête",
@@ -191,6 +215,29 @@ export const fr: Translation<BranchesMessages> = {
     stopped: "À l’arrêt",
     attention: "À vérifier",
     deleting: "Suppression",
+    attached: "Sur un ordinateur",
+    releasing: "Actualisation en attente",
+  },
+  attached: {
+    pill: (name: string) => `Sur l’ordinateur de ${name}`,
+    pillYours: "Sur votre ordinateur",
+    note: (name: string) => `${name} fait tourner cette branche sur son ordinateur.`,
+    noteYours: (machine: string) =>
+      `Vous faites tourner cette branche sur votre ordinateur (${machine}).`,
+    back: "Son aperçu revient dès qu’elle s’y arrête.",
+    backYours: "Son aperçu revient dès que vous l’arrêtez.",
+    ends: (name: string) => `Elle ne tournera plus sur l’ordinateur de ${name}.`,
+    endsYours: "Elle ne tournera plus sur votre ordinateur.",
+    pillOn: (machine: string) => `Sur ${machine}`,
+    noteOn: (machine: string) => `Cette branche tourne sur ${machine}.`,
+    endsOn: (machine: string) => `Elle ne tournera plus sur ${machine}.`,
+    waitsOn: (machine: string) =>
+      `L’actualisation attend que la branche s’arrête sur ${machine}, d’ici une minute.`,
+    waits: (name: string) =>
+      `L’actualisation attend que la branche s’arrête sur l’ordinateur de ${name}, d’ici une minute.`,
+    waitsYours: (machine: string) =>
+      `L’actualisation attend que la branche s’arrête sur votre ordinateur (${machine}), d’ici une minute.`,
+    openYours: "Pour l’ouvrir, lancez ceci dans le projet sur votre ordinateur :",
   },
   steps: {
     label: "Progression",
@@ -273,7 +320,7 @@ export const fr: Translation<BranchesMessages> = {
   create: {
     title: "Nouvelle branche",
     description:
-      "La production copie ses données telles qu’elles sont maintenant, à l’écart. Démarrez son aperçu ici une fois la branche git poussée.",
+      "La production copie ses données telles qu’elles sont maintenant, à l’écart. Faites-la tourner sur votre ordinateur avec sixb dev --branch, ou démarrez son aperçu ici.",
     label: "Branche git",
     placeholder: "feature/route-planner",
     start: "Démarrer son aperçu",

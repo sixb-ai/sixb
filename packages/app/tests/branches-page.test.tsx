@@ -94,6 +94,8 @@ function branch(overrides: Partial<Branch> = {}): Branch {
     error: null,
     remoteError: null,
     remoteCommit: "a".repeat(40),
+    attachment: null,
+    revokedAttachment: null,
     previewUrl: null,
     notices: [],
     data: { state: "ready", takenAt: ago(2 * 60 * 60_000) },
@@ -102,6 +104,15 @@ function branch(overrides: Partial<Branch> = {}): Branch {
     openedAt: ago(3 * 60 * 60_000),
     lastSeenAt: ago(5 * 60_000),
     ...overrides,
+  }
+}
+
+function attachment(userId = ada.id): NonNullable<Branch["attachment"]> {
+  return {
+    userId,
+    machine: "ada-macbook",
+    attachedAt: ago(20 * 60_000),
+    expiresAt: ago(-45_000),
   }
 }
 
@@ -224,6 +235,29 @@ describe("a branch's status", () => {
     expect(branchStatus(branch({ state: "stopped", data: COPY_FAILED }))).toBe("attention")
   })
 
+  // `sixb dev --branch` holds a branch whose sandbox doesn't run: it once read Not running, with
+  // Start, while a computer ran it. Red check: ask for `wanted === "running"` again in the
+  // `attachment` case of `branchStatus`.
+  test("is on a computer while a machine holds it, whether its sandbox runs or not", () => {
+    const held = { state: "stopped", attachment: attachment() } as const
+
+    expect(branchStatus(branch({ ...held }))).toBe("attached")
+    expect(branchStatus(branch({ ...held, wanted: "stopped" }))).toBe("attached")
+    expect(branchStatus(branch({ ...held, wanted: "stopped", data: COPYING }))).toBe("attached")
+  })
+
+  // A refresh revoked the lease of the computer that runs the branch: it runs it until its next
+  // renewal, and the new copy waits for it. A stop no longer revokes one, so a revoked lease is a
+  // refresh's, sandbox running or not. Red check: answer "stopping" for a revoked lease on a
+  // branch not wanted running in `branchStatus`, as before.
+  test("waits for the computer a refresh took the branch from", () => {
+    const revoked = { state: "stopped", data: COPYING, revokedAttachment: attachment() } as const
+
+    expect(branchStatus(branch({ ...revoked, openedAt: ago(10_000) }))).toBe("releasing")
+    expect(branchStatus(branch({ ...revoked, wanted: "stopped" }))).toBe("releasing")
+    expect(branchStatus(branch({ ...revoked, wanted: "deleted" }))).toBe("deleting")
+  })
+
   // A branch whose sandbox doesn't run has its data, and no worker to wait for. Red check: drop
   // the `wanted === "stopped"` case from `branchStatus`, and one nothing holds reads waiting.
   test("is not running when its sandbox is stopped and its data ready", () => {
@@ -270,6 +304,9 @@ describe("a branch's status", () => {
       BRANCHES_POLL_MS.moving
     )
     expect(branchesPollInterval([branch(), branch({ state: "failed" })])).toBe(
+      BRANCHES_POLL_MS.settled
+    )
+    expect(branchesPollInterval([branch({ state: "stopped", attachment: attachment() })])).toBe(
       BRANCHES_POLL_MS.settled
     )
     expect(branchesPollInterval([branch({ wanted: "stopped", state: "stopped" })])).toBe(
@@ -412,6 +449,141 @@ describe("Console › Branches", () => {
     expect(stopped.getByText("Production data from 2 hours ago")).toBeDefined()
     expect(stopped.queryByText(/Last opened/)).toBeNull()
     expect(stopped.getByRole("button", { name: "Start" })).toBeDefined()
+  })
+
+  // `sixb dev --branch` runs it on someone's computer: nothing to open here meanwhile.
+  // Red check: drop the `attached` case from `branchStatus`.
+  test("says whose computer runs a branch, and offers nothing to open meanwhile", async () => {
+    answerWith((request) =>
+      request.url.includes("usr_sam")
+        ? Response.json({
+            id: "usr_sam",
+            email: "sam@northline.test",
+            displayName: "Sam Ortiz",
+            status: "active",
+          })
+        : Response.json(listOf([]))
+    )
+    const { view } = renderPage(
+      listOf([
+        branch({ state: "stopped", attachment: attachment("usr_sam") }),
+        branch({ name: "fix/driver-hours", state: "stopped", attachment: attachment() }),
+      ])
+    )
+
+    const sams = within(rowOf(view, "feature/route-planner"))
+    expect(await sams.findAllByText("On Sam Ortiz's computer")).toHaveLength(2)
+    expect(
+      sams.getByText(
+        "Sam Ortiz is running this branch on their computer. Its preview comes back when they stop."
+      )
+    ).toBeDefined()
+    expect(sams.queryByRole("button", { name: "Open" })).toBeNull()
+    expect(sams.queryByRole("button", { name: "Start" })).toBeNull()
+
+    const mine = within(rowOf(view, "fix/driver-hours"))
+    expect(mine.getAllByText("On your computer")).toHaveLength(2)
+    expect(
+      mine.getByText(
+        "You're running this branch on your computer (ada-macbook). Its preview comes back when you stop."
+      )
+    ).toBeDefined()
+
+    // The Console can't reach a computer: `sixb preview` signs its owner in there. Nobody else
+    // can reach it, so only the owner is told. Red check: drop `holder.mine` from the condition
+    // in `BranchRow`, and Sam's row offers Ada a command that opens nothing.
+    expect(mine.getByText("To open it, run this in the project on your computer:")).toBeDefined()
+    expect(mine.getByText("sixb preview fix/driver-hours")).toBeDefined()
+    expect(sams.queryByText(/sixb preview/)).toBeNull()
+  })
+
+  // Managing branches doesn't take the member directory: someone who can't read Sam's name read
+  // their user id instead. Red check: fall back to `userId` in `useAttachedBy`.
+  test("names the machine where the directory gives no name for its person", async () => {
+    answerWith((request) =>
+      request.url.includes("usr_sam")
+        ? Response.json({ error: "Forbidden" }, { status: 403 })
+        : Response.json(listOf([]))
+    )
+    const { view } = renderPage(
+      listOf([
+        branch({ state: "stopped", attachment: { ...attachment("usr_sam"), machine: "sam-mbp" } }),
+      ])
+    )
+
+    const sams = within(rowOf(view, "feature/route-planner"))
+    expect(await sams.findAllByText("On sam-mbp")).toHaveLength(2)
+    expect(
+      sams.getByText("This branch is running on sam-mbp. Its preview comes back when they stop.")
+    ).toBeDefined()
+    expect(sams.queryByText(/usr_sam/)).toBeNull()
+  })
+
+  // Right after Refresh, the pill still named the computer: the click seemed to do nothing. Red
+  // check: read `holder.pill` for "releasing" too in `BranchRow`'s `label`. Or read
+  // `branch.attachment` alone for `lease`: the row names no one's computer.
+  test("says a refresh is pending, and whose computer it waits for", async () => {
+    answerWith((request) =>
+      request.url.includes("usr_sam")
+        ? Response.json({
+            id: "usr_sam",
+            email: "sam@northline.test",
+            displayName: "Sam Ortiz",
+            status: "active",
+          })
+        : Response.json(listOf([]))
+    )
+    const refreshed = { state: "stopped", data: COPYING, openedAt: ago(5_000) } as const
+    const { view } = renderPage(
+      listOf([
+        branch({ ...refreshed, revokedAttachment: attachment("usr_sam") }),
+        branch({ ...refreshed, name: "fix/driver-hours", revokedAttachment: attachment() }),
+      ])
+    )
+
+    const sams = within(rowOf(view, "feature/route-planner"))
+    expect(
+      await sams.findByText(
+        "The refresh waits for Sam Ortiz's computer to stop running this branch, within a minute."
+      )
+    ).toBeDefined()
+    expect(sams.getAllByText("Refresh pending")).toHaveLength(2)
+    expect(sams.queryByText("On Sam Ortiz's computer")).toBeNull()
+    expect(sams.queryByText("Not running")).toBeNull()
+    expect(sams.queryByRole("button", { name: "Start" })).toBeNull()
+    expect(sams.queryByRole("button", { name: "Open" })).toBeNull()
+
+    const mine = within(rowOf(view, "fix/driver-hours"))
+    expect(mine.getAllByText("Refresh pending")).toHaveLength(2)
+    expect(
+      mine.getByText(
+        "The refresh waits for your computer (ada-macbook) to stop running this branch, within a minute."
+      )
+    ).toBeDefined()
+  })
+
+  // A stop asks the sandbox to stop, and leaves a computer that runs the branch alone: nothing is
+  // lost, so nothing asks first. Red check: open a dialog in `onStop` while `branch.attachment` is
+  // set, as before, and the stop never goes out.
+  test("stops a branch at once, even while a computer runs it", async () => {
+    const seen = answerWith((request) =>
+      request.method === "POST"
+        ? Response.json(branch({ wanted: "stopped", attachment: attachment() }), { status: 202 })
+        : Response.json(listOf([]))
+    )
+    const { view } = renderPage(listOf([branch({ state: "stopped", attachment: attachment() })]))
+
+    fireEvent.pointerDown(view.getByRole("button", { name: "More for feature/route-planner" }), {
+      button: 0,
+      ctrlKey: false,
+    })
+    fireEvent.click(await view.findByRole("menuitem", { name: "Stop" }))
+
+    await waitFor(() => expect(asked(seen)).toEqual(["/api/branches/stop"]))
+    expect(await seen.find((request) => request.method === "POST")!.json()).toEqual({
+      name: "feature/route-planner",
+    })
+    expect(view.queryByRole("alertdialog")).toBeNull()
   })
 
   test("shows the steps of a branch starting, the current one marked", () => {
@@ -721,8 +893,8 @@ describe("Console › Branches", () => {
     expect(asked(seen)).toEqual(["/api/branches"])
   })
 
-  // Without a sandbox a branch gets its data only: there is no preview to start, and asking for
-  // one would be refused. The page says so before its first branch too. Red checks: pass
+  // Without a sandbox a branch runs on a computer only: there is no preview to start, and asking
+  // for one would be refused. The page says so before its first branch too. Red checks: pass
   // `canStart` as true to `NewBranchDialog`; show `SandboxNeeded` above a list with branches only.
   test("only creates a branch where production can't run its preview", async () => {
     const seen = answerWith(created)
@@ -735,8 +907,8 @@ describe("Console › Branches", () => {
     expect(asked(seen)).toEqual(["/api/branches"])
   })
 
-  // A branch still gets its data when production has no sandbox for it: the page says so, once
-  // above the list, and offers no Start production would refuse. Red checks: drop
+  // A branch still runs on a computer when production has no sandbox for it: the page says how,
+  // once above the list, and offers no Start production would refuse. Red checks: drop
   // `SandboxNeeded` from `ConsoleBranchesPage`; pass `canStart` as true to `BranchRow`.
   test("says previews aren't set up, above the list, and offers no Start", () => {
     const { view } = renderPage(
@@ -759,7 +931,7 @@ describe("Console › Branches", () => {
     ).toBeDefined()
     expect(view.getByText("sandboxes: new VercelSandboxFactory({ credentials }),")).toBeDefined()
     expect(
-      view.getByText("Meanwhile, branches still get a copy of production's data.")
+      view.getByText("Meanwhile, run a branch on your computer with sixb dev --branch.")
     ).toBeDefined()
 
     expect(view.getAllByText("Not running")).toHaveLength(4)

@@ -307,6 +307,52 @@ describe("sixb.branches", () => {
     })
   })
 
+  // A stop was just asked for: its sandbox still serves until its worker stops it, and nobody is
+  // signed into a runtime on its way out, whoever's computer runs the branch meanwhile; once
+  // started, the computer holding it is what stands in the way. Guard checks: drop the `wanted`
+  // refusal from `handOver` (`branches/execution.ts`): production asks the stopped branch for a
+  // code; check the lease before it, as `handOver` once did: the stopped branch a computer holds
+  // reads as theirs to give back, not as one to start.
+  test("signs nobody into a branch whose sandbox is not started", async () => {
+    const host = await deploy()
+    const branches = as(host, ["staff"]).branches
+    await branches.create(BRANCH.name)
+    await workerWrites(host, { state: "ready", url: "http://127.0.0.1:1" })
+    const signIns = [branches.signIn]
+
+    for (const signIn of signIns) {
+      expect(String(await signIn(BRANCH.name).catch((error: unknown) => error))).toContain(
+        `Branch '${BRANCH.name}' does not run in its sandbox: start it first.`
+      )
+    }
+
+    // Bo's computer runs it.
+    const at = new Date()
+    await workerWrites(host, {
+      attachment: {
+        id: "att_1",
+        secretHash: "s".repeat(64),
+        userId: "usr_bo",
+        machine: "bo-laptop",
+        attachedAt: at,
+        expiresAt: new Date(at.getTime() + 60_000),
+        revokedAt: null,
+      },
+    })
+    for (const signIn of signIns) {
+      expect(String(await signIn(BRANCH.name).catch((error: unknown) => error))).toContain(
+        "start it first."
+      )
+    }
+
+    await branches.start(BRANCH.name)
+    for (const signIn of signIns) {
+      expect(await signIn(BRANCH.name).catch((error: unknown) => error)).toMatchObject({
+        code: "branch.attached",
+      })
+    }
+  })
+
   // A stop read the row, then wrote over it after a delete landed: the branch came back stopped,
   // with its schema dropped under it.
   // Guard check: drop `revision` from the update in `want` (`branches/execution.ts`).

@@ -1,12 +1,14 @@
 # @sixb/branch-worker
 
-Runs a project's git branches next to production: each in a sandbox of its own, on production's
-data branched inside production's own storage. Production only records what is wanted of a branch
-(`sixb.branches.start`, `refresh`, `stop`, `delete`); this worker does the work.
+Looks after a project's git branches next to production: branches production's data for each,
+inside production's own storage, and runs a branch in a sandbox of its own once started.
+Production only records what is wanted of a branch (`sixb.branches.create`, `start`, `refresh`,
+`stop`, `delete`, `attach`); this worker does the work.
 
 You normally do not import it. `sixb serve worker branches` constructs it, from the project
 production runs. It is never started on its own: production names it. The public guide is
-`docs/deployment/branches.md`; the lifecycle is in `packages/core/src/branches/README.md`.
+`docs/deployment/branches.md`; the lifecycle, the attach protocol and the sign-in are in
+`packages/core/src/branches/README.md`.
 
 ## What it does
 
@@ -15,7 +17,7 @@ Each tick (3 s), for every branch it holds, up to 4 at once (`concurrency`):
 | Step | What happens |
 |---|---|
 | Read the remote | One `git ls-remote` for every branch (`mirror.ts`, every 10 s): a new head reaches the row's `remoteCommit`, and the holder pulls it |
-| Claim | Takes a branch nobody holds that has work, as a lease on its row: a copy wanted, a sandbox wanted once the remote has the branch, or a delete |
+| Claim | Takes a branch nobody holds that has work, as a lease on its row: a copy wanted with no machine on its data, a sandbox wanted once the remote has the branch, or a delete |
 | Branch the data | `createBranchData` as the branch's creator, who must still hold `can.manage(project.source)` (`copy.ts`): storage, lake, then blob storage each `branches.create(name)`. Two at a time per process, one per person. A failure is written to `copyError`, and the branch waits for someone to ask again |
 | Let go | Nothing more wanted, its data copied: the worker hands the branch back |
 | Sandbox | Once wanted running: resumes it, or makes it anew under the branch's name: Bun if missing, clone, install, each a command bounded at 10 min. A failure fails the runtime, never the data |
@@ -25,7 +27,7 @@ Each tick (3 s), for every branch it holds, up to 4 at once (`concurrency`):
 
 A worker needs production's providers to branch their data. A sandbox needs more, the
 repository and a sandbox provider that can run a branch (`branchSandboxUnavailable`): without
-them, branches are still created, and only a start is refused.
+them, branches are still created and run on a computer, and only a start is refused.
 
 ## The lease
 
@@ -33,6 +35,10 @@ A worker holds a branch for 60 s and renews it every 20 s, apart from its work, 
 branching never lets another worker take it. A worker that cannot renew lets the branch go, and
 checks the lease still holds for 15 s before any step that drops data or a sandbox. Its writes
 compare the row's revision: a retry never writes its own `wanted` over a newer request.
+
+A computer can hold the branch instead (`sixb dev --branch`): the worker sees the live lease, stops
+the sandbox's runtime and keeps the sandbox and its pulls; once the lease ends, it starts the
+runtime on the last push.
 
 ## The handover
 

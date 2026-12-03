@@ -1,6 +1,6 @@
 import { tmpdir } from "node:os"
 import type { SandboxRequestCredential, SixbHostView } from "@sixb/core"
-import { sourceGitUrl } from "@sixb/core/internal/branches"
+import { revoked, sourceGitUrl } from "@sixb/core/internal/branches"
 import type { SandboxSourceCredentials } from "@sixb/core/sandboxes"
 import type {
   HostedBranchChanges,
@@ -20,8 +20,8 @@ const CREDENTIALS_MARGIN_MS = 5 * 60_000
  * What the project's remote holds, read for every branch at once, so no sandbox polls its own
  * remote. A new commit reaches the row's `remoteCommit`, and the worker holding the branch pulls
  * it. A branch whose remote branch is gone ends, running or not, once the remote had it. A branch
- * the remote never had stays as it is, its data included; only its sandbox needs the push, so one
- * started before it fails, saying so. A merge ends nothing by itself: the
+ * the remote never had stays as it is, its data and a machine's run included; only its sandbox
+ * needs the push, so one started before it fails, saying so. A merge ends nothing by itself: the
  * branch ends when its remote branch is deleted, as a merged one usually is, or after 14 days
  * unused.
  *
@@ -66,7 +66,7 @@ export class BranchMirror {
 
     for (let attempt = 0; row && attempt < WRITE_ATTEMPTS; attempt += 1) {
       if (row.wanted === "deleted") return
-      const found = verdict(row, remote, this.url())
+      const found = verdict(row, remote, this.url(), new Date())
       const changes = row.remoteError === null ? found : { ...found, remoteError: null }
       if (!changes) return
 
@@ -172,13 +172,17 @@ function readerOf(rows: readonly HostedBranchRecord[]): string {
 function verdict(
   row: HostedBranchRecord,
   heads: ReadonlyMap<string, string>,
-  url: string
+  url: string,
+  now: Date
 ): HostedBranchChanges | null {
   const head = heads.get(row.name)
   if (head) return row.remoteCommit === head ? null : { remoteCommit: head }
 
-  // Gone from the remote: so is the branch, and everything it has.
-  if (row.remoteCommit !== null) return { wanted: "deleted" }
+  // Gone from the remote: so is the branch, and everything it has. A machine running on its data
+  // learns at its next renewal, and the worker drops nothing before it is done, as for a delete.
+  if (row.remoteCommit !== null) {
+    return { wanted: "deleted", attachment: revoked(row.attachment, now) }
+  }
 
   // Not pushed yet: only a sandbox clones it.
   if (row.wanted !== "running") return null

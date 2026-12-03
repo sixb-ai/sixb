@@ -1,6 +1,7 @@
 import { describe, expect, jest, test } from "bun:test"
 import { InMemoryStorage, type SixbHostView } from "@sixb/core"
 import { branchesUnavailable, branchSandboxUnavailable } from "@sixb/core/internal/branches"
+import type { HostedBranchAttachmentRecord } from "@sixb/core/storage"
 import { BRANCH_TICK_MS } from "../src/held-branch"
 import { BRANCH_UNUSED_MS, BranchWorker } from "../src/worker"
 import {
@@ -51,22 +52,42 @@ describe("the branch worker", () => {
     expect(await host.storage.branches?.list()).toEqual([])
   })
 
-  // A branch someone used within 14 days stays. Guard check: compare `lastSeenAt` to a shorter
-  // bound in `settleStopped` (`worker.ts`).
-  test("keeps a branch used 13 days ago", async () => {
+  // A machine on the branch's data uses it, whatever the row says of its last use: its lease, or
+  // one a refresh revoked that it runs on until its next renewal. Guard check: drop
+  // `!onItsData(branch, now)` from `settleStopped` (`worker.ts`); for the 13 days, compare
+  // `lastSeenAt` to a shorter bound.
+  test.each([
+    ["used 13 days ago", BRANCH_UNUSED_MS - DAY_MS, null],
+    ["unused for 14 days while a machine holds its lease", BRANCH_UNUSED_MS, "live"],
+    ["unused for 14 days while a machine runs on a revoked lease", BRANCH_UNUSED_MS, "revoked"],
+  ] as const)("keeps a branch %s", async (_, unusedMs, lease) => {
     const { host, bo, storage } = await setup()
     const held = await hold(host)
     await ready(host)
     await bo.branches.stop(NAME)
     await settled(held.life)
 
-    jest.setSystemTime(Date.now() + BRANCH_UNUSED_MS - DAY_MS + 60_000)
+    jest.setSystemTime(Date.now() + unusedMs + 60_000)
     const now = new Date()
+    const attachment: HostedBranchAttachmentRecord = {
+      id: "att_bo",
+      secretHash: "0".repeat(64),
+      userId: "usr_bo",
+      machine: "bo-laptop",
+      attachedAt: now,
+      expiresAt: new Date(now.getTime() + 60_000),
+      revokedAt: lease === "revoked" ? now : null,
+    }
     // Left saying it runs by a worker that died holding it: the word the worker writes on its row
     // shows it looked at the branch.
     await storage.hostedBranches.update(
       { projectId, name: NAME, at: now },
-      { state: "ready", owner: "branch-worker-gone", leaseExpiresAt: new Date(now.getTime() - 1) }
+      {
+        state: "ready",
+        owner: "branch-worker-gone",
+        leaseExpiresAt: new Date(now.getTime() - 1),
+        ...(lease ? { attachment } : {}),
+      }
     )
 
     const worker = new BranchWorker(host, options)

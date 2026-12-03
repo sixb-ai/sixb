@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto"
 import type { SixbHostView } from "@sixb/core"
-import { branchesUnavailable, copyWanted } from "@sixb/core/internal/branches"
+import {
+  branchesUnavailable,
+  copyWanted,
+  liveAttachment,
+  revokedAttachment,
+} from "@sixb/core/internal/branches"
 import { Worker, waitUnlessAborted } from "@sixb/core/internal/workers"
 import type { HostedBranchRecord, HostedBranchStorage } from "@sixb/core/storage"
 import {
@@ -23,7 +28,10 @@ export const BRANCH_MIRROR_MS = 10_000
 const DEFAULT_CONCURRENCY = 4
 
 export interface BranchWorkerOptions {
-  /** Branches this worker runs at once. Defaults to 4. */
+  /**
+   * Branches this worker holds at once, to copy their data or run their sandbox. Defaults to 4. A
+   * branch a computer runs is held beyond it: its sandbox runs nothing meanwhile.
+   */
   readonly concurrency?: number
   /** Production's app origin, which a branch's banner links back to. Without it, it links nowhere. */
   readonly appPublicOrigin?: string
@@ -134,19 +142,24 @@ export class BranchWorker extends Worker {
     const now = new Date()
     let waiting = false
 
+    // A computer running a branch runs it on the computer, not in its sandbox: it is taken first,
+    // and even when this worker is full, so its sandbox runs it again once the computer is done.
     const rows = await this.branches.list({ projectId: this.host.id })
+    const attached = (branch: HostedBranchRecord) =>
+      branch.wanted === "running" && liveAttachment(branch, now.getTime()) !== null
+    const ordered = [...rows.filter(attached), ...rows.filter((branch) => !attached(branch))]
 
-    for (const branch of rows) {
+    for (const branch of ordered) {
       // A worker that began stopping claims nothing more: what it let go is the next worker's.
       if (signal.aborted || this.drainSignal.aborted) return waiting
       if (this.held.has(branch.name)) continue
-      if (this.held.size >= this.concurrency) continue
+      if (this.held.size >= this.concurrency && !attached(branch)) continue
 
       const lapsed =
         branch.owner === null || (branch.leaseExpiresAt?.getTime() ?? 0) < now.getTime()
       if (!lapsed) continue
 
-      const work = workOf(branch)
+      const work = workOf(branch, now)
       if (work === "settle") {
         await this.settleStopped(branch, now)
         continue
@@ -173,15 +186,15 @@ export class BranchWorker extends Worker {
   /**
    * A branch nobody holds with nothing to copy and nothing to run: stopped, or its copy failed.
    * Once nobody used it for 14 days it is deleted, through its revision, so a branch someone just
-   * used stays: the next claim drops its sandbox and its data. Otherwise the row says it stopped,
-   * once per revision: a worker that died holding it left it saying it runs. A failed one keeps
-   * saying why.
+   * used stays: the next claim drops its sandbox and its data. Otherwise the row says it stopped, once per revision: a worker that
+   * died holding it left it saying it runs. A failed one keeps saying why.
    */
   private async settleStopped(branch: HostedBranchRecord, now: Date): Promise<void> {
     const ref = { projectId: this.host.id, name: branch.name, revision: branch.revision, at: now }
     const unused = now.getTime() - branch.lastSeenAt.getTime() > BRANCH_UNUSED_MS
 
-    if (unused) {
+    // A machine still running on its data uses it.
+    if (unused && !onItsData(branch, now)) {
       await this.branches.update(ref, { wanted: "deleted" })
       return
     }
@@ -205,11 +218,18 @@ export class BranchWorker extends Worker {
  * What a branch nobody holds needs of a worker: a hold (to delete it, copy its data, or run its
  * sandbox), the remote's word before its sandbox can clone it, or only a word on its row.
  */
-function workOf(branch: HostedBranchRecord): "hold" | "remote" | "settle" {
+function workOf(branch: HostedBranchRecord, now: Date): "hold" | "remote" | "settle" {
   if (branch.wanted === "deleted") return "hold"
-  if (copyWanted(branch)) return "hold"
+  // A machine on its data holds a new copy back: it is taken once the machine is done.
+  if (copyWanted(branch) && !onItsData(branch, now)) return "hold"
 
   // A copy that failed leaves its sandbox nothing to run until someone asks for another.
   if (branch.wanted !== "running" || branch.copyError !== null) return "settle"
   return branch.remoteCommit === null ? "remote" : "hold"
+}
+
+/** Whether a machine runs on the branch's data: its lease, or one revoked it hasn't learned of. */
+function onItsData(branch: HostedBranchRecord, now: Date): boolean {
+  const at = now.getTime()
+  return liveAttachment(branch, at) !== null || revokedAttachment(branch, at) !== null
 }
