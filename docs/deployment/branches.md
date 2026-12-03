@@ -32,6 +32,7 @@ these refuses with a message that says why:
 | Action writebacks and effects, emails | They reach a system outside the project |
 | Inbound webhooks | Providers call production |
 | Cron schedules | They run only when you run one: `sixb schedules run <id>` |
+| Access tokens and share links | A branch lets people in only through production's sign-in |
 
 ## Set it up
 
@@ -62,7 +63,7 @@ sixb serve worker branches
 |---|---|
 | `@sixb/pg`, PostgreSQL 16+, with a login that may `CREATEROLE` | Production creates and drops each branch's role. Managed admin users such as `doadmin` may |
 | `@sixb/ducklake` for datasets, and a blob storage that supports branches | They branch what they hold |
-| `@sixb/sandboxes-vercel` or `@sixb/sandboxes-smolvm` | A branch serves from it. Production refuses `@sixb/sandboxes-local`, which would run branches on its own host |
+| `@sixb/sandboxes-vercel` or `@sixb/sandboxes-smolvm` | A branch serves from it. smolvm also needs a [preview domain](#use-a-branch-in-the-browser). Production refuses `@sixb/sandboxes-local`, which would run branches on its own host |
 | The sandbox factory's `auth` for a private repository | `githubApp(...)`, or `githubOAuth(...)`, which clones as the branch's creator. smolvm cannot clone with it, so production refuses that pair |
 | Production's values on the worker | A branch gets the project's `.env` (`sixb env pull --env prod` writes one) and every variable `sixb.env.ts` declares that the worker's environment sets |
 | A sandbox recipe without `env` | A branch runs with production's values only |
@@ -77,14 +78,33 @@ await sixb.branches.start("feature/invoices")   // branch production's data, the
 await sixb.branches.refresh("feature/invoices") // branch it again: what the branch wrote goes
 await sixb.branches.stop("feature/invoices")    // its data stays
 await sixb.branches.delete("feature/invoices")  // its sandbox and its data go
+const { url } = await sixb.branches.signIn("feature/invoices") // open within a minute, signed in
 ```
 
 The API has the same: `GET /api/branches`, `POST /api/branches` with `{ name }`,
-`POST /api/branches/refresh`, `POST /api/branches/stop` and `DELETE /api/branches?name=…`. Each
-takes `can.manage(project.source)`.
+`POST /api/branches/refresh`, `POST /api/branches/stop`, `DELETE /api/branches?name=…` and
+`POST /api/branches/sign-in`. Each takes `can.manage(project.source)`.
 
 - Push the branch first: a name the remote never had is refused.
 - A production process branches two at a time, one per person: the next one waits.
+
+## Use a branch in the browser
+
+You sign in from production only: the one-time link works once, for you, within a minute, and lets
+you in as production has you now. A branch's session lasts 4 hours at most.
+
+A branch has an origin of its own: `<branch>.<previewDomain>` when the project names one, else its
+sandbox's URL (Vercel's own domain). smolvm needs a preview domain.
+
+```ts
+source: { repository: "acme/shop", previewDomain: "shop-preview.dev" },
+```
+
+- Register a domain apart from production's: `shop-preview.dev` beside `shop.dev`, never
+  `preview.shop.dev`. Production refuses a preview domain on its own site, which would hand its
+  cookies to a branch's pages.
+- Point a wildcard record, `*.shop-preview.dev`, at production's API server, with a wildcard
+  certificate. Production forwards each host to its branch, WebSockets included.
 
 ## Limits
 
@@ -97,5 +117,6 @@ takes `can.manage(project.source)`.
 | Its git branch is deleted | Is deleted. A merge alone deletes nothing |
 | Its checkout fails | Fails with the step and its output (clone, install: 10 minutes each) |
 | Vercel ends its session at your plan's limit | Stops, and says so |
+| A request runs long | It has 30 s to start answering and 5 min to finish; a WebSocket lasts an hour |
 
 Not on a branch yet: syncs and connectors, PostgreSQL connection pooling.

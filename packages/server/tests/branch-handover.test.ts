@@ -1,0 +1,470 @@
+import { afterEach, describe, expect, jest, test } from "bun:test"
+import { InMemoryStorage, SixbHost, type SixbHostOptions } from "@sixb/core"
+import {
+  BRANCH_KEY_HEADER,
+  branchHandoverAuth,
+  branchNamespaceName,
+  siteOf,
+} from "@sixb/core/internal/branches"
+import type { HostedBranchRecord } from "@sixb/core/storage"
+import {
+  BRANCH_PREVIEW_HEADERS_TIMEOUT_MS,
+  BRANCH_PREVIEW_MAX_IN_FLIGHT,
+} from "../src/routes/branch-preview"
+import { createSixbApi, SixbServer } from "../src/server"
+import { ada, cookiesOf, KEY, options, projectId, readyBranch, signIn } from "./branch-shop"
+import { createTestBrowserPolicy } from "./helpers"
+
+// Production lets Ada into a branch it runs: it asks the branch, with the branch's key, for a
+// one-time code, and Ada's browser trades the code on the branch's origin for a session there.
+// Production's side is here; the branch's own runs in a process on the branch, in
+// `tests/on-branch/handover.branch.ts`, and as `fixtures/branch-server.ts` where production
+// reaches it over HTTP.
+
+const stops: (() => Promise<unknown>)[] = []
+afterEach(async () => {
+  jest.useRealTimers()
+  for (const stop of stops.splice(0)) await stop()
+})
+
+/**
+ * A branch production runs, served by a process on the branch: its URL, and the URL that answers
+ * Ada's groups there. Stopped after the test.
+ */
+async function branchServer(): Promise<{ url: string; groups: string }> {
+  const child = Bun.spawn([process.execPath, `${import.meta.dir}/fixtures/branch-server.ts`], {
+    env: { ...process.env, SIXB_BRANCH: "feature/invoices" },
+    stdin: "pipe",
+    stdout: "pipe",
+    stderr: "pipe",
+  })
+  const kill = setTimeout(() => child.kill("SIGKILL"), 30_000)
+  stops.push(async () => {
+    clearTimeout(kill)
+    child.kill()
+    await child.exited
+  })
+
+  const reader = child.stdout.getReader()
+  let printed = ""
+  while (!printed.includes("\n")) {
+    const { done, value } = await reader.read()
+    if (done) {
+      throw new Error(
+        `The branch's server did not start: ${await new Response(child.stderr).text()}`
+      )
+    }
+    printed += new TextDecoder().decode(value)
+  }
+  reader.releaseLock()
+  return JSON.parse(printed.slice(0, printed.indexOf("\n"))) as { url: string; groups: string }
+}
+
+describe("signing into a branch from production", () => {
+  // Production's half and the branch's, end to end over HTTP: the person production names is the
+  // one the branch signs in.
+  test("returns a one-time URL on the branch's origin, for the person who asked", async () => {
+    const branch = await branchServer()
+    const branchUrl = branch.url
+
+    const storage = new InMemoryStorage()
+    const production = new SixbHost(options(storage, { source: { repository: "acme/shop" } }))
+    const app = createSixbApi(
+      new SixbServer({ host: production, quiet: true, browser: createTestBrowserPolicy() })
+    )
+    const headers = await signIn(storage)
+    await storage.hostedBranches.create(readyBranch(branchUrl))
+
+    const answer = await app.fetch(
+      new Request("http://localhost/api/branches/sign-in", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ name: "feature/invoices" }),
+      })
+    )
+    const { url } = (await answer.json()) as { url: string }
+    expect(new URL(url).origin).toBe(branchUrl)
+
+    const signedIn = await fetch(url, { redirect: "manual" })
+    const session = await fetch(`${branchUrl}/api/auth/session`, {
+      headers: { cookie: cookiesOf(signedIn) },
+    })
+    expect(await session.json()).toMatchObject({
+      user: { id: ada.id },
+    })
+  })
+
+  // The branch's refusal is about the person: production says it rather than a status code.
+  test("says why the branch did not let the person in", async () => {
+    const branch = await branchServer()
+
+    const storage = new InMemoryStorage()
+    const production = new SixbHost(options(storage, { source: { repository: "acme/shop" } }))
+    const app = createSixbApi(
+      new SixbServer({ host: production, quiet: true, browser: createTestBrowserPolicy() })
+    )
+    const headers = await signIn(storage)
+    await storage.hostedBranches.create({
+      ...readyBranch(branch.url),
+      key: "x".repeat(43),
+    })
+
+    const answer = await app.fetch(
+      new Request("http://localhost/api/branches/sign-in", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ name: "feature/invoices" }),
+      })
+    )
+    expect(await answer.json()).toMatchObject({
+      error: expect.stringContaining("Only production prepares a session here."),
+    })
+  })
+
+  // The branch's code answers production's request, from production's network: a redirect it
+  // gives must reach nothing there. Red check: drop `redirect: "error"` from `signIn`
+  // (`branches/execution.ts`): production posts the key and Ada to the internal server.
+  test("follows no redirect the branch answers with", async () => {
+    const reached: Request[] = []
+    const internal = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (request) => {
+        reached.push(request)
+        return Response.json({ code: "from-inside" })
+      },
+    })
+    stops.push(async () => internal.stop(true))
+    const branch = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () =>
+        new Response(null, {
+          status: 307,
+          headers: { location: `http://127.0.0.1:${internal.port}/admin` },
+        }),
+    })
+    stops.push(async () => branch.stop(true))
+
+    const storage = new InMemoryStorage()
+    const production = new SixbHost(options(storage, { source: { repository: "acme/shop" } }))
+    const app = createSixbApi(
+      new SixbServer({ host: production, quiet: true, browser: createTestBrowserPolicy() })
+    )
+    const headers = await signIn(storage)
+    await storage.hostedBranches.create(readyBranch(`http://127.0.0.1:${branch.port}`))
+
+    const answer = await app.fetch(
+      new Request("http://localhost/api/branches/sign-in", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ name: "feature/invoices" }),
+      })
+    )
+
+    expect(reached).toHaveLength(0)
+    expect(answer.ok).toBe(false)
+    expect(await answer.json()).toMatchObject({
+      error: expect.stringContaining("answered with a redirect, which production never follows"),
+    })
+  })
+})
+
+describe("a branch's server", () => {
+  // Its API sees plain http from the front: the public origin says https.
+  // Guard check: drop `secure` from `branchHandoverAuth`.
+  test("sends its cookies Secure when people reach it over https", () => {
+    const auth = branchHandoverAuth(
+      { id: "test", kind: "dev" },
+      "https://feature-x.shop-preview.dev"
+    )
+    expect("cookies" in auth ? auth.cookies : undefined).toMatchObject({
+      secure: true,
+      cookieDomain: undefined,
+    })
+    const local = branchHandoverAuth({ id: "test", kind: "dev" }, "http://127.0.0.1:20000")
+    // Production's NODE_ENV runs the branch: over plain http, a Secure cookie never comes back.
+    expect("cookies" in local ? local.cookies?.secure : undefined).toBe(false)
+  })
+})
+
+describe("a branch's preview host", () => {
+  /**
+   * Production with `preview.shop.test` as its preview domain, and a branch answering through
+   * `fetch`. `call` asks production for a host under the preview domain.
+   */
+  async function previewLab(
+    fetchBranch: (
+      request: Request,
+      server: Bun.Server<undefined>
+    ) => Response | Promise<Response> | undefined,
+    branch: Partial<Pick<HostedBranchRecord, "state" | "attachment">> = {},
+    websocket?: Bun.WebSocketHandler<undefined>
+  ) {
+    const fake = Bun.serve<undefined>({
+      port: 0,
+      fetch: fetchBranch,
+      ...(websocket ? { websocket } : {}),
+    } as never)
+    stops.push(async () => fake.stop(true))
+
+    const storage = new InMemoryStorage()
+    const production = new SixbHost(
+      options(storage, { source: { repository: "acme/shop", previewDomain: "preview.shop.test" } })
+    )
+    const server = new SixbServer({
+      host: production,
+      quiet: true,
+      port: 0,
+      hostname: "127.0.0.1",
+      browser: createTestBrowserPolicy(),
+    })
+    await server.start()
+    stops.push(() => server.stop({ timeoutMs: 0 }))
+    await storage.hostedBranches.create({
+      ...readyBranch(`http://127.0.0.1:${fake.port}`),
+      ...branch,
+    })
+    await storage.auth.users.create({
+      projectId,
+      id: ada.id,
+      email: ada.email,
+      displayName: ada.displayName,
+    })
+
+    const namespace = branchNamespaceName("feature/invoices")
+    const origin = `http://127.0.0.1:${server.getPort()}`
+    const call = (host: string, path = "/", init: RequestInit = {}) =>
+      fetch(`${origin}${path}`, {
+        ...init,
+        headers: { ...(init.headers as Record<string, string>), host },
+      })
+    return { call, namespace, origin, branchHost: `${namespace}.preview.shop.test` }
+  }
+
+  // Guard check: return null from `BranchPreview.fetch` (`routes/branch-preview.ts`).
+  test("forwards a branch's host to the branch, without production's key", async () => {
+    const seen: { readonly path: string; readonly key: string | null }[] = []
+    const { call, branchHost } = await previewLab((request) => {
+      const url = new URL(request.url)
+      seen.push({ path: url.pathname + url.search, key: request.headers.get(BRANCH_KEY_HEADER) })
+      return new Response("from the branch")
+    })
+
+    const answer = await call(branchHost, "/invoices?page=2", {
+      headers: { [BRANCH_KEY_HEADER]: "forged" },
+    })
+
+    expect(await answer.text()).toBe("from the branch")
+    expect(seen).toEqual([{ path: "/invoices?page=2", key: null }])
+  })
+
+  // Nothing under the preview domain is production's, whatever its shape. Guard check: return
+  // null for "other" in `BranchPreview.fetch`.
+  test("answers 404 for any other host under the preview domain, never production", async () => {
+    const { call, namespace } = await previewLab(() => new Response("from the branch"))
+
+    for (const host of [
+      "preview.shop.test",
+      `a.${namespace}.preview.shop.test`,
+      "unknown.preview.shop.test",
+    ]) {
+      const answer = await call(host, "/api/project")
+      expect({ host, status: answer.status }).toEqual({ host, status: 404 })
+    }
+    expect(await (await call(`${namespace}.preview.shop.test.`)).text()).toBe("from the branch")
+  })
+
+  test("says a branch that is starting is starting", async () => {
+    const { call, branchHost } = await previewLab(() => new Response("from the branch"), {
+      state: "starting",
+    })
+
+    const answer = await call(branchHost)
+    expect(answer.status).toBe(503)
+    expect(await answer.text()).toContain("starting")
+  })
+
+  // Branch code answers these, so branches share a bounded number of production's connections.
+  // Guard check: return a slot from `acquire` whatever `inFlight` is.
+  test("holds at most 64 requests for branches at once", async () => {
+    const held: (() => void)[] = []
+    let full!: () => void
+    const allHeld = new Promise<void>((resolve) => {
+      full = resolve
+    })
+    let holding = true
+    const { call, branchHost } = await previewLab((): Response | Promise<Response> => {
+      if (!holding) return new Response("now")
+      return new Promise<Response>((resolve) => {
+        held.push(() => resolve(new Response("late")))
+        if (held.length === BRANCH_PREVIEW_MAX_IN_FLIGHT) full()
+      })
+    })
+
+    const waiting = Array.from({ length: BRANCH_PREVIEW_MAX_IN_FLIGHT }, () => call(branchHost))
+    await allHeld
+
+    expect((await call(branchHost)).status).toBe(503)
+    holding = false
+    for (const release of held) release()
+    await Promise.all(waiting.map(async (answer) => (await answer).text()))
+    expect((await call(branchHost)).status).toBe(200)
+  })
+
+  // Guard check: drop the headers timer from `BranchPreview.forward`.
+  test("gives a branch 30 s to start answering", async () => {
+    let asked!: () => void
+    const reached = new Promise<void>((resolve) => {
+      asked = resolve
+    })
+    const { call, branchHost } = await previewLab(() => {
+      asked()
+      return new Promise<Response>(() => {})
+    })
+    jest.useFakeTimers()
+
+    const answer = call(branchHost)
+    await reached
+    jest.advanceTimersByTime(BRANCH_PREVIEW_HEADERS_TIMEOUT_MS)
+
+    expect((await answer).status).toBe(504)
+  })
+
+  // Agent streaming, live artifacts and logs reach the branch through its socket. Guard check:
+  // drop the upgrade from `BranchPreview.forward`.
+  test("forwards a branch page's WebSocket to the branch", async () => {
+    const { origin, branchHost } = await previewLab(
+      (request, server) =>
+        server.upgrade(request) ? undefined : new Response("no", { status: 400 }),
+      {},
+      {
+        message: (ws, message) => {
+          ws.send(`branch: ${message}`)
+        },
+      }
+    )
+
+    const socket = new WebSocket(`${origin.replace("http", "ws")}/ws/agents`, {
+      headers: { host: branchHost },
+    } as never)
+    const reply = new Promise<string>((resolve, reject) => {
+      socket.addEventListener("message", (event) => resolve(String(event.data)))
+      socket.addEventListener("error", () => reject(new Error("socket failed")))
+    })
+    socket.addEventListener("open", () => socket.send("hello"))
+
+    expect(await reply).toBe("branch: hello")
+    socket.close()
+  })
+
+  // A branch's sockets authenticate as its pages do, by their session cookie, and its API checks
+  // their origin. Guard check: open the upstream socket without `socket.handshake`
+  // (`routes/branch-preview.ts`): the branch sees no cookie, and answers 401.
+  test("passes a page's cookie, origin and subprotocol on to the branch, never the key", async () => {
+    const seen: Record<string, string | null>[] = []
+    const { origin, branchHost } = await previewLab(
+      (request, server) => {
+        seen.push({
+          cookie: request.headers.get("cookie"),
+          origin: request.headers.get("origin"),
+          key: request.headers.get(BRANCH_KEY_HEADER),
+          protocol: request.headers.get("sec-websocket-protocol"),
+        })
+        return server.upgrade(request, {
+          headers: { "sec-websocket-protocol": "sixb.v1" },
+          data: undefined,
+        })
+          ? undefined
+          : new Response("no", { status: 400 })
+      },
+      {},
+      {
+        open: (ws) => {
+          ws.send("open")
+        },
+        message: () => undefined,
+      }
+    )
+
+    const socket = new WebSocket(`${origin.replace("http", "ws")}/ws/events`, {
+      headers: {
+        host: branchHost,
+        cookie: "sixb_session_app=ada",
+        origin: `https://${branchHost}`,
+        [BRANCH_KEY_HEADER]: KEY,
+      },
+      protocols: ["sixb.v1"],
+    } as never)
+    await new Promise<void>((resolve, reject) => {
+      socket.addEventListener("message", () => resolve())
+      socket.addEventListener("error", () => reject(new Error("socket failed")))
+    })
+    socket.close()
+
+    expect(seen).toEqual([
+      {
+        cookie: "sixb_session_app=ada",
+        origin: `https://${branchHost}`,
+        key: null,
+        protocol: "sixb.v1",
+      },
+    ])
+  })
+})
+
+describe("a preview domain", () => {
+  // A branch's pages on production's site would get its SameSite cookies, and could set its CSRF
+  // cookie. Guard check: return early from `assertPreviewSiteApart` (`branches/preview.ts`).
+  test("is refused on production's site: its cookies' domain, its API's or its app's", () => {
+    const storage = new InMemoryStorage()
+    const withPreview = (previewDomain: string, auth?: SixbHostOptions["auth"]) =>
+      new SixbHost(
+        options(storage, {
+          source: { repository: "acme/shop", previewDomain },
+          ...(auth ? { auth } : {}),
+        })
+      )
+
+    expect(() =>
+      withPreview("preview.shop.test", {
+        strategy: { id: "test", kind: "dev" },
+        cookies: { cookieDomain: "app.shop.test" },
+      })
+    ).toThrow("same site as production's cookieDomain")
+
+    const production = withPreview("preview.shop.test")
+    expect(
+      () =>
+        new SixbServer({
+          host: production,
+          quiet: true,
+          browser: createTestBrowserPolicy({
+            apiOrigin: "https://api.elsewhere.test",
+            appOrigin: "https://app.shop.test",
+          }),
+        })
+    ).toThrow("same site as production's app ('app.shop.test')")
+
+    const apart = withPreview("shop-preview.test")
+    expect(
+      () =>
+        new SixbServer({
+          host: apart,
+          quiet: true,
+          browser: createTestBrowserPolicy({
+            apiOrigin: "https://api.shop.test",
+            appOrigin: "https://app.shop.test",
+          }),
+        })
+    ).not.toThrow()
+  })
+
+  // Each subdomain of a suffix on the Public Suffix List is a site of its own.
+  test("names the site of a host as browsers do", () => {
+    expect(siteOf("app.shop.dev")).toBe("shop.dev")
+    expect(siteOf("feature-x.shop-preview.dev")).toBe("shop-preview.dev")
+    expect(siteOf("feature-x.vercel.app")).toBe("feature-x.vercel.app")
+    expect(siteOf("app.shop.co.uk")).toBe("shop.co.uk")
+  })
+})

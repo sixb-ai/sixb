@@ -187,11 +187,17 @@ describe("branch routes", () => {
       source: "manual",
     })
     const service = await tokenHeaders(storage, { type: "serviceAccount", id: "sa_ci" })
+    // Ready, so that signing in gets as far as asking who signs in.
+    await storage.hostedBranches.update(
+      { projectId, name, at: new Date() },
+      { state: "ready", url: "http://127.0.0.1:1" }
+    )
     const refused = [
       await call(app, "/api/branches", "GET", service),
       await call(app, "/api/branches", "POST", service, { name: "feature/other" }),
       await call(app, "/api/branches/refresh", "POST", service, { name }),
       await call(app, "/api/branches/stop", "POST", service, { name }),
+      await call(app, "/api/branches/sign-in", "POST", service, { name }),
       await call(app, `/api/branches?name=${encodeURIComponent(name)}`, "DELETE", service),
     ]
     for (const answer of refused) {
@@ -246,9 +252,10 @@ describe("branch routes", () => {
         await call(app, "/api/branches", "POST", headers, { name: "feature/other" }),
         await call(app, "/api/branches/refresh", "POST", headers, { name }),
         await call(app, "/api/branches/stop", "POST", headers, { name }),
+        await call(app, "/api/branches/sign-in", "POST", headers, { name }),
         await call(app, `/api/branches?name=${encodeURIComponent(name)}`, "DELETE", headers),
       ]
-      expect(answers.map((answer) => answer.status)).toEqual([403, 403, 403, 403, 403])
+      expect(answers.map((answer) => answer.status)).toEqual([403, 403, 403, 403, 403, 403])
     }
 
     expect((await storage.hostedBranches.list({ projectId })).map((row) => row.wanted)).toEqual([

@@ -29,13 +29,21 @@ branching never lets another worker take it. A worker that cannot renew lets the
 checks the lease still holds for 15 s before any step that drops data or a sandbox. Its writes
 compare the row's revision: a retry never writes its own `wanted` over a newer request.
 
+## The handover
+
+Production signs people into a branch; the branch has no sign-in of its own. Each branch has a key
+that only production and the branch's front hold. Production's `sixb.branches.signIn` sends the
+key with the person and their groups to the branch (`POST /api/branch-handover`), gets a one-time
+code back, and hands the browser a link that trades it for a session on the branch's origin.
+The front's status and the handover's prepare refuse any request without the key.
+
 ## The sandbox's environment
 
 | Gets | From |
 |---|---|
 | Production's values | `productionEnv`: the project's `.env` and every variable `sixb.env.ts` declares that the worker's environment sets, read again at each start. A sandbox recipe's own `env` is refused |
 | `SIXB_BRANCH`, `NODE_ENV=production` | Branch mode: `createSixb()` opens every provider on the branch |
-| `SIXB_BRANCH_KEY`, `SIXB_BRANCH_PORT` | The front: its key and where it listens |
+| `SIXB_BRANCH_KEY`, `SIXB_BRANCH_PORT` | The front: the handover's key and where it listens |
 | `SIXB_BRANCH_PUBLIC_ORIGIN`, `SIXB_BRANCH_PRODUCTION_ORIGIN` | The branch's own origin, and production's app (`SIXB_APP_PUBLIC_ORIGIN` on the worker) for the bar on every page |
 | `SIXB_BRANCH_COPIED_AT` | When the branch's data was branched |
 

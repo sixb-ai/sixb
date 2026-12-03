@@ -1211,6 +1211,13 @@ export const SIXB_API_ROUTES: readonly SixbApiRoute[] = [
     accessToken: true,
     agentApi: false,
   },
+  {
+    operationId: "signIntoBranch",
+    method: "POST",
+    path: "/api/branches/sign-in",
+    accessToken: true,
+    agentApi: false,
+  },
 ]
 
 /**

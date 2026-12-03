@@ -112,6 +112,7 @@ try {
       missing,
       unbranchable,
       branch: host.branch,
+      strategy: host.auth.getStrategy()?.id ?? null,
       runtime: branchRuntimeOf(host),
       onBranch: await count(onBranch),
       production: await count(production),

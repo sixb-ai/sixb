@@ -1,0 +1,303 @@
+import { afterEach, describe, expect, jest, test } from "bun:test"
+import { can, defineRole, defineShare, project } from "@sixb/core"
+import type { OidcAuthStrategy } from "@sixb/core/auth/strategy"
+import { BRANCH_HANDOVER_CODE_TTL_MS, BRANCH_SESSION_MAX_MS } from "@sixb/core/internal/branches"
+import { createTestSixb } from "@sixb/core/testing"
+import {
+  ada,
+  branchApp,
+  cookiesOf,
+  developers,
+  exchange,
+  Order,
+  prepare,
+  projectId,
+  sessionOf,
+} from "../branch-shop"
+
+// A branch's side of the handover, in a process on the branch as production starts one:
+// `tests/on-branch.test.ts` runs this file. Production's side is in `tests/branch-handover.test.ts`.
+
+afterEach(() => {
+  jest.useRealTimers()
+})
+
+describe("a branch's handover", () => {
+  // Guard check: return true from `fromProduction` (`routes/branch-handover.ts`).
+  test("prepares a session only for production, which holds the branch's key", async () => {
+    const { app, storage } = await branchApp()
+
+    expect((await prepare(app, "x".repeat(43))).status).toBe(401)
+    expect(await storage.auth.users.getById({ projectId, id: ada.id })).toBeNull()
+
+    const prepared = await prepare(app)
+    expect(prepared.status).toBe(200)
+    expect(await prepared.json()).toMatchObject({ code: expect.any(String) })
+    // Ada joined production after the copy: the branch makes her a member, in her groups.
+    expect(await storage.auth.users.getById({ projectId, id: ada.id })).toMatchObject({
+      email: ada.email,
+    })
+    const groups = await storage.auth.groupMemberships.listForUser({ projectId, userId: ada.id })
+    expect(groups.map((membership) => membership.groupId)).toEqual(["developers"])
+  })
+
+  // Production let Ada in as an active member of "developers" alone: the copy, older, may hold her
+  // suspended and in another group. Guard check: drop the `updateStatus` call, or the `remove`
+  // loop, from `ensureMember` (`branches/handover.ts`).
+  test("lets the person in as production has them now, whatever the copy says", async () => {
+    const { app, storage } = await branchApp()
+    await storage.auth.users.create({ projectId, id: ada.id, email: ada.email })
+    await storage.auth.users.updateStatus({ projectId, id: ada.id, status: "suspended" })
+    await storage.auth.groupMemberships.upsert({
+      projectId,
+      userId: ada.id,
+      groupId: "admins",
+      source: "manual",
+    })
+
+    const { code } = (await (await prepare(app)).json()) as { code: string }
+    expect(await sessionOf(app, cookiesOf(await exchange(app, code)))).toMatchObject({
+      authenticated: true,
+      user: { id: ada.id },
+    })
+    expect((await storage.auth.users.getById({ projectId, id: ada.id }))?.status).toBe("active")
+    const groups = await storage.auth.groupMemberships.listForUser({ projectId, userId: ada.id })
+    expect(groups.map((membership) => membership.groupId)).toEqual(["developers"])
+  })
+
+  // Production checks the grant only at the handover: losing it reaches the branch within hours.
+  // Guard check: keep the project's `absoluteTimeoutMs` in `branchHandoverAuth`.
+  test("ends the branch's session within four hours, however active", async () => {
+    const { app, storage } = await branchApp()
+    const { code } = (await (await prepare(app)).json()) as { code: string }
+    await exchange(app, code)
+
+    const [session] = await storage.auth.sessions.listActiveByUserId({
+      projectId,
+      userId: ada.id,
+      now: new Date(),
+    })
+    const lifetime =
+      (session?.absoluteExpiresAt?.getTime() ?? Number.POSITIVE_INFINITY) -
+      (session?.createdAt.getTime() ?? 0)
+    expect(lifetime).toBe(BRANCH_SESSION_MAX_MS)
+  })
+
+  // Guard check: leave the code in `codes` after `exchange` (`branches/handover.ts`).
+  test("trades a code once, for a session of the person it was made for", async () => {
+    const { app } = await branchApp()
+    const { code } = (await (await prepare(app)).json()) as { code: string }
+
+    const first = await exchange(app, code)
+    expect(first.headers.getSetCookie().length).toBeGreaterThanOrEqual(2)
+    expect(await sessionOf(app, cookiesOf(first))).toMatchObject({
+      authenticated: true,
+      user: { id: ada.id },
+    })
+
+    const again = await exchange(app, code)
+    expect(again.status).toBe(400)
+    expect(again.headers.getSetCookie()).toEqual([])
+    expect(await again.text()).toContain("Open the branch again from production.")
+  })
+
+  // Guard check: drop the `expiresAt` check from `exchange` (`branches/handover.ts`).
+  test("refuses a code past its minute", async () => {
+    jest.useFakeTimers({ now: new Date("2026-11-25T12:00:00.000Z") })
+    const { app } = await branchApp()
+    const { code } = (await (await prepare(app)).json()) as { code: string }
+
+    jest.advanceTimersByTime(BRANCH_HANDOVER_CODE_TTL_MS + 1)
+
+    expect((await exchange(app, code)).status).toBe(400)
+  })
+
+  test("refuses a code another branch made", async () => {
+    const first = await branchApp()
+    const second = await branchApp()
+    const { code } = (await (await prepare(first.app)).json()) as { code: string }
+
+    expect((await exchange(second.app, code)).status).toBe(400)
+    expect((await exchange(first.app, code)).headers.getSetCookie().length).toBeGreaterThan(0)
+  })
+
+  // The branch is signed into by the handover alone: its project's own strategy signs nobody in.
+  // The project signs people in through its identity provider; on the branch, nobody is sent
+  // there. Keeping the project's strategy on a hosted branch (`runtime/host.ts`) turns this red.
+  test("signs nobody in any other way", async () => {
+    const started: unknown[] = []
+    const strategy: OidcAuthStrategy = {
+      id: "entra",
+      kind: "oidc",
+      async startOidcSignIn(input) {
+        started.push(input)
+        return { redirectTo: "https://idp.test/authorize", state: "state", expiresAt: new Date() }
+      },
+      async completeOidcSignIn(): Promise<never> {
+        throw new Error("unused")
+      },
+      async deliverInvitation() {
+        return { status: "sent" }
+      },
+      providerProfileFields: () => [],
+    }
+    const { app } = await branchApp("http://branch.localhost", { auth: strategy })
+
+    const tried = await app.fetch(
+      new Request("http://branch.localhost/auth/sign-in?returnTo=http://branch.localhost/")
+    )
+
+    expect(tried.status).toBeGreaterThanOrEqual(400)
+    expect(started).toEqual([])
+
+    // Nor does a request run as the branch's creator, as on a laptop: it takes a session here.
+    // Guard check: drop `runtime.hosted` from `branchPersonContext` (`server.ts`).
+    const anonymous = await app.fetch(
+      new Request("http://branch.localhost/api/objects?objectTypeId=order")
+    )
+    expect(anonymous.status).toBe(401)
+  })
+
+  // A session from the handover is a session like any other: its writes need its CSRF token.
+  test("holds the branch's own session to CSRF, on the branch's origin", async () => {
+    const { app } = await branchApp()
+    const { code } = (await (await prepare(app)).json()) as { code: string }
+    const cookie = cookiesOf(await exchange(app, code))
+    const csrf = /sixb_csrf_app=([^;]+)/.exec(cookie)?.[1] ?? ""
+    const query = (headers: Record<string, string>) =>
+      app.fetch(
+        new Request("http://branch.localhost/api/objects/query", {
+          method: "POST",
+          headers: {
+            cookie,
+            origin: "http://branch.localhost",
+            "content-type": "application/json",
+            ...headers,
+          },
+          body: JSON.stringify({ objectTypeId: Order.id }),
+        })
+      )
+
+    expect((await query({})).status).toBe(403)
+    // Past the CSRF check, the query itself answers.
+    expect((await query({ "x-sixb-csrf": csrf })).status).not.toBe(403)
+  })
+})
+
+describe("a branch's credentials", () => {
+  // Red check: drop `assertMakesAccessTokens` from `createPersonalAccessToken` (`auth/runtime.ts`):
+  // the token is made, and outlives the session's 4 hours and the grant.
+  test("makes no access token: nothing outlives a session production let in", async () => {
+    const { app } = await branchApp()
+    const { code } = (await (await prepare(app)).json()) as { code: string }
+    const cookie = cookiesOf(await exchange(app, code))
+    const csrf = /sixb_csrf_app=([^;]+)/.exec(cookie)?.[1] ?? ""
+
+    const minted = await app.fetch(
+      new Request("http://branch.localhost/api/auth/access-tokens", {
+        method: "POST",
+        headers: {
+          cookie,
+          origin: "http://branch.localhost",
+          "content-type": "application/json",
+          "x-sixb-csrf": csrf,
+        },
+        body: JSON.stringify({
+          name: "laptop",
+          expiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+        }),
+      })
+    )
+
+    expect(minted.status).toBe(403)
+    expect(await minted.text()).toContain("makes no access tokens")
+  })
+
+  // A link is anonymous and lasts as long as its issuer says: it would let people into the copy
+  // past the session's 4 hours, the grant, and production's handover.
+  // Red check: drop the `signsInThroughProduction` refusal from `issueByDefinition`
+  // (`shares/execution.ts`): the link is issued, 201.
+  test("issues no share link", async () => {
+    const OrderLink = defineShare("order-link", {
+      target: Order,
+      grants: ({ target }) => [can.view(target)],
+    })
+    const { app, host } = await branchApp("http://branch.localhost", {
+      shares: [OrderLink],
+      roles: [
+        defineRole("developers", {
+          grantedTo: [developers],
+          grants: [can.view(Order), can.share(OrderLink), can.manage(project.source)],
+        }),
+      ],
+    })
+    await createTestSixb(host)
+      .objects(Order)
+      .upsert({ properties: { id: "o1" } })
+    const { code } = (await (await prepare(app)).json()) as { code: string }
+    const cookie = cookiesOf(await exchange(app, code))
+    const csrf = /sixb_csrf_app=([^;]+)/.exec(cookie)?.[1] ?? ""
+
+    const issued = await app.fetch(
+      new Request("http://branch.localhost/api/share-grants", {
+        method: "POST",
+        headers: {
+          cookie,
+          origin: "http://branch.localhost",
+          "content-type": "application/json",
+          "x-sixb-csrf": csrf,
+        },
+        body: JSON.stringify({
+          definitionId: "order-link",
+          target: { objectTypeId: "order", primaryId: "o1" },
+          destinationPath: "/orders/o1",
+          expiresAt: "2098-01-01T00:00:00.000Z",
+        }),
+      })
+    )
+
+    expect(issued.status).toBe(409)
+    expect(await issued.json()).toMatchObject({
+      error: expect.stringContaining("no share link is issued on a branch:"),
+    })
+  })
+
+  // The project lets its sessions last 30 days; a branch's still end at 4 hours.
+  // Red check: return the project's `session` as it is from `branchHandoverAuth`.
+  test("ends a session at 4 hours, whatever the project's session length", async () => {
+    const now = new Date("2026-11-25T08:00:00.000Z")
+    jest.useFakeTimers({ now })
+    const { app } = await branchApp("http://branch.localhost", {
+      auth: {
+        strategy: { id: "test", kind: "dev" },
+        session: { absoluteTimeoutMs: 30 * 86_400_000, idleTimeoutMs: 14 * 86_400_000 },
+      },
+    })
+    const { code } = (await (await prepare(app)).json()) as { code: string }
+    const cookie = cookiesOf(await exchange(app, code))
+    expect((await sessionOf(app, cookie)).authenticated).toBe(true)
+
+    jest.setSystemTime(new Date(now.getTime() + BRANCH_SESSION_MAX_MS + 60_000))
+    expect((await sessionOf(app, cookie)).authenticated).not.toBe(true)
+  })
+})
+
+describe("a branch's origin", () => {
+  // Guard check: return `policy` whatever the host, in `ownOriginOnBranch` (`server.ts`).
+  test("answers browsers on its own origin only, sockets included", async () => {
+    const preview = "https://feature-invoices.preview.shop.test"
+    const production = "https://app.shop.test"
+    // Given production's origin too, the branch admits only its own.
+    const { app } = await branchApp(preview, {}, [preview, production])
+    const from = (origin: string, path = "/api/auth/session", headers = {}) =>
+      app.fetch(new Request(`${preview}${path}`, { headers: { origin, ...headers } }))
+    const upgrade = { connection: "upgrade", upgrade: "websocket" }
+
+    expect((await from(preview)).status).toBe(200)
+    expect((await from(production)).status).toBe(403)
+    expect((await from("https://elsewhere.example")).status).toBe(403)
+
+    expect((await from(production, "/ws/events", upgrade)).status).toBe(403)
+    expect((await from(preview, "/ws/events", upgrade)).status).not.toBe(403)
+  })
+})

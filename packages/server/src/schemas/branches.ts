@@ -24,6 +24,8 @@ export const BranchSchema = z.object({
   remoteBranch: z.string().nullable(),
   /** The commit `remoteBranch` was at when production last read the remote: a push moves it. */
   remoteCommit: z.string().nullable(),
+  /** Where people open it: its own origin, or null until it has one. */
+  previewUrl: z.string().nullable(),
   /** The copy it runs on: when production took it. */
   data: z.object({ takenAt: z.string() }).nullable(),
   refreshRequestedAt: z.string().nullable(),
@@ -44,6 +46,7 @@ export const BranchListResponseSchema = z.object({
         "sandboxes",
         "sandbox-provider",
         "sandbox-shares-host",
+        "preview-domain",
         "sandbox-env",
       ]),
       message: z.string(),
@@ -51,4 +54,9 @@ export const BranchListResponseSchema = z.object({
     .nullable(),
   /** Production's time as it answered: how long a branch has waited, whatever the reader's clock. */
   now: z.string(),
+})
+
+export const BranchSignInResponseSchema = z.object({
+  /** On the branch's own origin: open it within a minute, once. */
+  url: z.string(),
 })

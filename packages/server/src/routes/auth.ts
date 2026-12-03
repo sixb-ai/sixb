@@ -2185,7 +2185,7 @@ function resolveSessionDevice(request: Request): {
   }
 }
 
-function sessionCallbackCompletionResponse(input: {
+export function sessionCallbackCompletionResponse(input: {
   readonly host: SixbHostView
   readonly request: Request
   readonly apiOrigin: string
@@ -2361,9 +2361,13 @@ function authSessionBody(
   }
 }
 
-/** No session. Says whether auth is on, so a browser shell knows whether to ask for sign-in. */
+/**
+ * No session. Says whether auth is on, so a browser shell knows whether to ask for sign-in. On a
+ * branch there is no sign-in to ask for: people come in through the handover's one-time link.
+ */
 function signedOutSessionResponse(host: SixbHostView): Response {
-  return jsonResponse({ authenticated: false as const, authEnabled: host.auth.isEnabled() }, 200)
+  const authEnabled = host.auth.isEnabled() && host.branch === null
+  return jsonResponse({ authenticated: false as const, authEnabled }, 200)
 }
 
 function authSessionJsonResponse(
@@ -2976,7 +2980,7 @@ function resolveNavigateToSources(returnTo: string): string {
   }
 }
 
-function htmlMessageResponse(message: string, status = 200, heading?: string): Response {
+export function htmlMessageResponse(message: string, status = 200, heading?: string): Response {
   return authPageResponse(
     [heading ? `<h1>${escapeHtml(heading)}</h1>` : "", `<p>${escapeHtml(message)}</p>`].join(""),
     status
