@@ -85,6 +85,10 @@ export {
   runBlobStorageContractSuite,
 } from "./blob-storage-contract"
 export {
+  type BranchStorageContractSuiteOptions,
+  runHostedBranchStorageContractSuite,
+} from "./branch-storage-contract"
+export {
   type BrokerContractSuiteOptions,
   runBrokerContractSuite,
 } from "./broker-contract"
