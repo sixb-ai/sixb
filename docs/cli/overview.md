@@ -84,6 +84,10 @@ Run these from your project root:
 | --- | --- |
 | `bun create sixb my-app` | Create a new project. |
 | `sixb dev` | Start the local API, app, and workers. |
+| `sixb dev --branch [name]` | Run your local code on a [branch of production's data](../deployment/branches.md#work-on-a-branch) (default: the current git branch), with production's values read from the project's env source. Your computer must reach production's database and storage. `--take-over` takes it from another computer. |
+| `sixb branches` | List the branches next to production: their data age, where each runs, and its preview. `create [name]` branches production's data, `start [name]` runs the branch in its sandbox from what you pushed, `stop [name]` stops it there. `refresh [name]` gets production's data again, `delete [name]` deletes one; both ask first unless `--yes`. |
+| `sixb preview [name]` | Open a branch's preview in your browser, signed in, creating and starting the branch when needed. |
+| `sixb use <branch>` | Send the [instance commands](#query-and-operate) to a branch instead of production, until `sixb use production`; `sixb use` alone says where they go. [More](../deployment/branches.md#query-a-branch-from-the-cli). |
 | `sixb build` | Build the runtime and browser assets into `.sixb/dist`. |
 | `sixb desktop build` | Package the deployed app as a [desktop app](../apps/desktop.md) for this machine. |
 | `sixb typegen` | Generate ontology types for typed queries. |
@@ -196,6 +200,8 @@ sixb profile use production
 For an authenticated API, login opens the browser for approval and signs the CLI in as you. The sign-in renews itself while you use it and ends after the API's idle timeout (30 days by default) without use. It appears in your sessions on **Settings › Personal** in the app, and `sixb logout` signs it out. Use `--token-stdin` to supply an existing token without browser approval. A local API with authentication disabled needs no token.
 
 Use `--profile <name>` on a remote command to select another saved instance. For automation, set `SIXB_API_URL` and `SIXB_API_TOKEN`. Use `sixb logout` to remove the selected profile. In a project, with none of these, commands talk to the project's `bun sixb dev` at `http://localhost:3001`.
+
+A profile's instance commands go to production unless [`sixb use <branch>`](../deployment/branches.md#query-a-branch-from-the-cli) sends them to a branch. Each command then names it on stderr, `→ feature/churn`, never in `--json` output.
 
 ## Query and operate
 

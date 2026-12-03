@@ -23,9 +23,11 @@ const RUN_HEADER = "x-sixb-run"
 
 export class ApiClient {
   readonly baseUrl: string
-  /** The token requests carry as a Bearer credential, if any. */
-  readonly token: string | undefined
   private readonly socketPath: string | undefined
+  private currentToken: string | undefined
+  private readonly renewToken: (() => Promise<string>) | undefined
+  /** The renewal under way: requests refused together wait for one new token. */
+  private renewing: Promise<string> | undefined
   private readonly runId: string | undefined
 
   constructor(options: ApiClientOptions) {
@@ -34,8 +36,14 @@ export class ApiClient {
       ? baseUrl.slice(UNIX_BASE_URL_PREFIX.length)
       : undefined
     this.baseUrl = this.socketPath === undefined ? baseUrl : "http://localhost"
-    this.token = options.token || undefined
+    this.currentToken = options.token || undefined
+    this.renewToken = options.renewToken
     this.runId = options.runId || undefined
+  }
+
+  /** The token requests carry as a Bearer credential, if any: a renewed one once renewed. */
+  get token(): string | undefined {
+    return this.currentToken
   }
 
   private async request(
@@ -162,22 +170,14 @@ export class ApiClient {
   }
 
   private async fetch(url: URL, init: RequestInit): Promise<Response> {
-    let response: Response
-    try {
-      const headers = new Headers(init.headers)
-      if (this.token) headers.set("authorization", `Bearer ${this.token}`)
-      if (this.runId) headers.set(RUN_HEADER, this.runId)
-      response = await send(url, { ...init, headers }, this.socketPath)
-    } catch (error) {
-      if (init.signal?.aborted) throw error
-      throw new CliError(
-        {
-          code: "api_unreachable",
-          message: "The Sixb API could not be reached.",
-          hint: "Run 'sixb status' to check the connection.",
-        },
-        EXIT_API
-      )
+    const sentWith = this.currentToken
+    let response = await this.send(url, init)
+
+    // Refused for its token: renewed once, when the body can be sent again.
+    if (response.status === 401 && this.renewToken && !(init.body instanceof ReadableStream)) {
+      await response.body?.cancel()
+      if (this.currentToken === sentWith) this.currentToken = await this.renewed()
+      response = await this.send(url, init)
     }
     if (response.ok) return response
 
@@ -197,7 +197,8 @@ export class ApiClient {
       stringField(nested, "message") ??
       (typeof error === "string"
         ? error
-        : `The Sixb API request failed with HTTP ${response.status}.`)
+        : (plainText(response, body) ??
+          `The Sixb API request failed with HTTP ${response.status}.`))
     const hint = stringField(record, "hint") ?? stringField(nested, "hint")
     const issues = Array.isArray(record.issues)
       ? record.issues
@@ -215,11 +216,46 @@ export class ApiClient {
       EXIT_API
     )
   }
+
+  /** A new token, asked for once however many requests were refused meanwhile. */
+  private renewed(): Promise<string> {
+    const renew = this.renewToken
+    if (!renew) return Promise.reject(new Error("Nothing renews this token."))
+
+    this.renewing ??= renew().finally(() => {
+      this.renewing = undefined
+    })
+    return this.renewing
+  }
+
+  private async send(url: URL, init: RequestInit): Promise<Response> {
+    try {
+      const headers = new Headers(init.headers)
+      if (this.token) headers.set("authorization", `Bearer ${this.token}`)
+      if (this.runId) headers.set(RUN_HEADER, this.runId)
+      return await send(url, { ...init, headers }, this.socketPath)
+    } catch (error) {
+      if (init.signal?.aborted) throw error
+      throw new CliError(
+        {
+          code: "api_unreachable",
+          message: "The Sixb API could not be reached.",
+          hint: "Run 'sixb status' to check the connection.",
+        },
+        EXIT_API
+      )
+    }
+  }
 }
 
 export interface ApiClientOptions {
   readonly baseUrl: string
   readonly token?: string
+  /**
+   * A new token once the API refused `token` (401), such as a short-lived token minted again: the
+   * request is sent once more with it.
+   */
+  readonly renewToken?: () => Promise<string>
   /** Names the acting run when a child speaks through its parent's credential: `SIXB_RUN_ID`. */
   readonly runId?: string
 }
@@ -240,6 +276,13 @@ function validateApiPath(path: string): void {
   ) {
     invalid()
   }
+}
+
+/** A short plain-text answer, such as a proxy's in front of the API, as the error's message. */
+function plainText(response: Response, body: string): string | undefined {
+  const text = body.trim()
+  const plain = response.headers.get("content-type")?.startsWith("text/plain") ?? false
+  return plain && text && text.length <= 300 && !text.includes("\n") ? text : undefined
 }
 
 function asRecord(value: unknown): Record<string, unknown> {

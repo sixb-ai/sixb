@@ -104,6 +104,161 @@ describe("instance CLI connections", () => {
     expect(authorizations).toEqual(["Bearer sixb_pat_test.secret"])
   })
 
+  // A branch CLI token expires or dies with a refresh of the branch: `sixb use` mints another.
+  // Guard check: drop the 401 branch from `ApiClient.fetch` (`api-client.ts`).
+  test("sends a refused request once more, with the token it renewed", async () => {
+    const seen: Array<{ authorization: string | null; body: string }> = []
+    server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(request) {
+        const authorization = request.headers.get("authorization")
+        seen.push({ authorization, body: await request.text() })
+        if (authorization !== "Bearer sixb_at_new") {
+          return Response.json({ error: "Unauthorized" }, { status: 401 })
+        }
+        return Response.json({ ok: true })
+      },
+    })
+    let renewals = 0
+
+    const client = createInstanceApiClient({
+      baseUrl: `http://127.0.0.1:${server.port}`,
+      token: "sixb_at_old",
+      renewToken: async () => {
+        renewals += 1
+        return "sixb_at_new"
+      },
+    })
+
+    expect(await client.post("/api/objects/query", { objectTypeId: "order" })).toEqual({
+      ok: true,
+    })
+    expect(seen).toEqual([
+      { authorization: "Bearer sixb_at_old", body: '{"objectTypeId":"order"}' },
+      { authorization: "Bearer sixb_at_new", body: '{"objectTypeId":"order"}' },
+    ])
+    // The next request keeps the new token: one renewal.
+    await client.get("/api/project")
+    expect(renewals).toBe(1)
+  })
+
+  // `objects inspect --full` sends its requests at once: one renewal serves them all.
+  // Guard check: call `renewToken` directly in `ApiClient.fetch` (`api-client.ts`).
+  test("renews once for requests refused together", async () => {
+    // The renewal ends only once every request was refused: none of them may start another.
+    let refused = 0
+    let allRefused!: () => void
+    const together = new Promise<void>((resolve) => {
+      allRefused = resolve
+    })
+    server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: (request) => {
+        if (request.headers.get("authorization") === "Bearer sixb_at_new") {
+          return Response.json({ ok: true })
+        }
+        refused += 1
+        if (refused === 3) allRefused()
+        return Response.json({ error: "Unauthorized" }, { status: 401 })
+      },
+    })
+    let renewals = 0
+
+    const client = createInstanceApiClient({
+      baseUrl: `http://127.0.0.1:${server.port}`,
+      token: "sixb_at_old",
+      renewToken: async () => {
+        renewals += 1
+        await together
+        return "sixb_at_new"
+      },
+    })
+
+    const project = () => client.get("/api/project")
+    expect(await Promise.all([project(), project(), project()])).toEqual([
+      { ok: true },
+      { ok: true },
+      { ok: true },
+    ])
+    expect(renewals).toBe(1)
+  })
+
+  // A large upload streams its body: nothing to send again.
+  test("sends no streamed body twice", async () => {
+    server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => Response.json({ error: "Unauthorized" }, { status: 401 }),
+    })
+    let renewals = 0
+
+    const client = createInstanceApiClient({
+      baseUrl: `http://127.0.0.1:${server.port}`,
+      token: "sixb_at_old",
+      renewToken: async () => {
+        renewals += 1
+        return "sixb_at_new"
+      },
+    })
+
+    const body = new Blob(["bytes"]).stream()
+    expect(
+      await client.put("/api/files/x", body, 5).catch((error: unknown) => error)
+    ).toMatchObject({ body: { status: 401 } })
+    expect(renewals).toBe(0)
+  })
+
+  test("renews a refused token once, then says the API refused it", async () => {
+    server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => Response.json({ error: "Unauthorized" }, { status: 401 }),
+    })
+    let renewals = 0
+
+    const client = createInstanceApiClient({
+      baseUrl: `http://127.0.0.1:${server.port}`,
+      token: "sixb_at_old",
+      renewToken: async () => {
+        renewals += 1
+        return `sixb_at_${renewals}`
+      },
+    })
+
+    expect(await client.get("/api/project").catch((error: unknown) => error)).toMatchObject({
+      body: { status: 401, message: "Unauthorized" },
+    })
+    expect(renewals).toBe(1)
+  })
+
+  // A proxy in front of the API, a branch's preview say, answers in words, not JSON.
+  test("says a short plain-text answer as the error's message", async () => {
+    server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () =>
+        new Response(
+          "This branch is running on Ada's computer. It comes back here when they stop.",
+          {
+            status: 503,
+            headers: { "content-type": "text/plain;charset=utf-8" },
+          }
+        ),
+    })
+
+    const client = createInstanceApiClient({ baseUrl: `http://127.0.0.1:${server.port}` })
+
+    expect(await client.get("/api/project").catch((error: unknown) => error)).toMatchObject({
+      body: {
+        code: "http_error",
+        status: 503,
+        message: "This branch is running on Ada's computer. It comes back here when they stop.",
+      },
+    })
+  })
+
   test("omits authorization when no token is configured", async () => {
     const authorizations: Array<string | null> = []
     server = Bun.serve({

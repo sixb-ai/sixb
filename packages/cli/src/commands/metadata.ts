@@ -10,9 +10,9 @@ const HELP_INTRO = `Sixb CLI
 Usage:
   sixb <command> [options]
 
-API commands print JSON. In a terminal, login, profile, status, tokens, service-accounts, and
-shares print summaries and tables instead; --json or SIXB_OUTPUT=json keeps JSON. Help, version,
-and examples print text. Downloads write to --output and emit a JSON receipt.`
+API commands print JSON. In a terminal, login, profile, status, tokens, service-accounts, shares,
+branches, and preview print summaries and tables instead; --json or SIXB_OUTPUT=json keeps JSON.
+Help, version, and examples print text. Downloads write to --output and emit a JSON receipt.`
 
 const DISCOVERY_COMMANDS = `Discovery:
   sixb status                         Check API connection, project, and runtime
@@ -99,6 +99,14 @@ const MODEL_COMMANDS = `Models:
                                       Make text, an image, a clip, speech or a transcript
   sixb models calls files <call-id>   Download what an earlier call made`
 
+const BRANCH_COMMANDS = `Branches, next to production:
+  sixb branches                       The branches next to production, and how each stands
+  sixb branches create [name]         Copy production's data for a git branch
+  sixb branches start|stop [name]     Start a branch's preview, or stop it
+  sixb branches refresh|delete [name] Copy production's data again, or delete a branch
+  sixb preview [name]                 Open a branch's preview, signed in
+  sixb use <branch>|production        Send instance commands to a branch, or back to production`
+
 const ACCOUNT_COMMANDS = `Account:
   sixb login <api-url>                Sign in to a Sixb instance and save it as a profile
   sixb logout                         Sign out of a saved profile
@@ -106,6 +114,7 @@ const ACCOUNT_COMMANDS = `Account:
 
 const PROJECT_COMMANDS_HELP = `Project commands, in a Sixb project:
   sixb dev                            Run the project locally, restarting as you edit
+  sixb dev --branch [name]            Run it on a branch of production's data
   sixb check                          Validate project configuration and health
   sixb typegen                        Generate ontology types for typed queries
   sixb build                          Build the runtime and the app for production
@@ -144,6 +153,7 @@ export function renderHelp(): string {
     DISCOVERY_COMMANDS,
     API_COMMANDS,
     MODEL_COMMANDS,
+    BRANCH_COMMANDS,
     USER_REFERENCE_NOTE,
     PROJECT_COMMANDS_HELP,
     HELP_FOOTER,
@@ -526,6 +536,36 @@ Manage personal access tokens. Creating a token requires a signed-in session (\`
   sixb service-accounts tokens revoke <service-account-id> <token-id> [--json]
 
 Manage service accounts and their access tokens.`,
+  branches: `Usage:
+  sixb branches [--json]
+  sixb branches create [name] [--json]
+  sixb branches start [name] [--json]
+  sixb branches stop [name] [--json]
+  sixb branches refresh [name] [--yes] [--json]
+  sixb branches delete [name] [--yes] [--json]
+
+The branches next to production, as you see them: how old each one's data is, where it runs, and
+where people open it. A name defaults to the current git branch.
+
+\`create\` copies production's data for the git branch; nothing runs it yet. \`start\` starts
+its preview, which runs the git branch you pushed; \`stop\` stops it, and its data stays.
+\`sixb dev --branch\` runs it on your computer instead. \`refresh\` gets production's data again and
+discards what the branch wrote; \`delete\` drops it, its data and its preview. Both ask first;
+--yes answers for you. A branch nobody uses for 14 days is deleted.`,
+  preview: `Usage:
+  sixb preview [name] [--json]
+
+Signs you into a branch's preview through production, and opens it in your browser. A branch that
+has no preview running yet is created if needed, then started from its last push. While \`sixb dev --branch\` runs the
+branch on this computer, it signs you in there instead. The link lets one browser in, once, within
+a minute: where no browser opens, it is printed instead. A name defaults to the current git branch.`,
+  use: `Usage:
+  sixb use [<branch>|production] [--profile <name>] [--json]
+
+Sends the profile's instance commands (\`sixb objects\`, \`sixb actions\`…) to a branch that runs
+next to production, as you, until \`sixb use production\`. Alone, it says where they go now. The
+choice is the profile's, never git's. While \`sixb dev --branch\` runs the branch on this
+computer, they go to it there.`,
   shares: `Usage:
   sixb shares list [--definition <id>] [--primary-id <id>] [--json]
   sixb shares create --file <path|-> [--json]

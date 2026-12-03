@@ -25,6 +25,20 @@ export interface SixbProfile {
   readonly token?: string
   /** The browser-approved session saved by `sixb login`. */
   readonly session?: SixbSessionTokens
+  /** The branch `sixb use` sends instance commands to, instead of production. */
+  readonly branch?: ProfileBranch
+}
+
+/** A branch of the profile's production, in use, and the branch CLI token it holds there. */
+export interface ProfileBranch {
+  readonly name: string
+  /** Absent until production hands one over: a computer running the branch itself needs none. */
+  readonly token?: {
+    readonly value: string
+    /** The branch's own origin, which the token is for. */
+    readonly origin: string
+    readonly expiresAt: string
+  }
 }
 
 export interface SixbConfigFile {
@@ -275,11 +289,13 @@ function parseConfig(value: unknown, path: string): SixbConfigFile {
     const projectId = nonblankString(profile.projectId)
     const token = profile.token === undefined ? undefined : nonblankString(profile.token)
     const session = profile.session === undefined ? undefined : parseStoredSession(profile.session)
+    const branch = profile.branch === undefined ? undefined : parseProfileBranch(profile.branch)
     if (
       !apiUrl ||
       !projectId ||
       (profile.token !== undefined && !token) ||
       (profile.session !== undefined && !session) ||
+      (profile.branch !== undefined && !branch) ||
       (token && session)
     ) {
       failInvalidConfig(path)
@@ -289,6 +305,7 @@ function parseConfig(value: unknown, path: string): SixbConfigFile {
       projectId,
       ...(token ? { token } : {}),
       ...(session ? { session } : {}),
+      ...(branch ? { branch } : {}),
     }
   }
 
@@ -322,6 +339,22 @@ function parseStoredSession(value: unknown): SixbSessionTokens | undefined {
     return undefined
   }
   return { accessToken, refreshToken, accessExpiresAt }
+}
+
+function parseProfileBranch(value: unknown): ProfileBranch | undefined {
+  const record = asRecord(value)
+  const name = nonblankString(record.name)
+  if (!name) return undefined
+  if (record.token === undefined) return { name }
+
+  const token = asRecord(record.token)
+  const tokenValue = nonblankString(token.value)
+  const origin = nonblankString(token.origin)
+  const expiresAt = nonblankString(token.expiresAt)
+  if (!tokenValue || !origin || !URL.canParse(origin) || !expiresAt) return undefined
+  if (Number.isNaN(Date.parse(expiresAt))) return undefined
+
+  return { name, token: { value: tokenValue, origin, expiresAt } }
 }
 
 function failInvalidConfig(path: string): never {

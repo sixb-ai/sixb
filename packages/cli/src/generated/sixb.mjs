@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 // src/main.ts
-import { readFile as readFile5 } from "node:fs/promises";
+import { readFile as readFile6 } from "node:fs/promises";
 
 // src/output.ts
 var INSTANCE_CLI_VERSION = "1";
@@ -173,8 +173,1161 @@ function formatAlternatives(values) {
   return `${values.slice(0, -1).join(", ")}, or ${values.at(-1)}`;
 }
 
-// src/commands/actions.ts
+// src/branch-here.ts
+import { createHash } from "node:crypto";
+import { chmod as chmod2, mkdir as mkdir2, readFile as readFile2, rm as rm2, writeFile as writeFile2 } from "node:fs/promises";
+import { dirname as dirname3, join as join3 } from "node:path";
+
+// src/profiles.ts
 import { randomUUID } from "node:crypto";
+import { chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import { dirname as dirname2, isAbsolute, join as join2 } from "node:path";
+
+// src/project.ts
+import { existsSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+var PROJECT_COMMANDS = new Set([
+  "dev",
+  "serve",
+  "check",
+  "typegen",
+  "build",
+  "run",
+  "env",
+  "deploy",
+  "desktop",
+  "db",
+  "lake",
+  "connect"
+]);
+function findProjectSixb(cwd = process.cwd()) {
+  if (!process.versions.bun)
+    return null;
+  const installedIn = findInstalledSixb(cwd);
+  if (!installedIn)
+    return null;
+  try {
+    return createRequire(join(installedIn, "package.json")).resolve("sixb/command");
+  } catch (error) {
+    if (isNotFound(error))
+      return null;
+    throw error;
+  }
+}
+function findInstalledSixb(cwd) {
+  for (let dir = resolve(cwd);; dir = dirname(dir)) {
+    if (existsSync(join(dir, "node_modules", "sixb", "package.json")))
+      return dir;
+    if (dirname(dir) === dir)
+      return null;
+  }
+}
+async function runProjectSixb(entry) {
+  process.argv[1] = entry;
+  await import(pathToFileURL(entry).href);
+}
+function findProjectRoot(cwd = process.cwd()) {
+  for (let dir = resolve(cwd);; dir = dirname(dir)) {
+    if (existsSync(join(dir, "sixb.config.ts")))
+      return dir;
+    if (dirname(dir) === dir)
+      return null;
+  }
+}
+function isNotFound(error) {
+  const code = error?.code;
+  return code === "MODULE_NOT_FOUND" || code === "ERR_PACKAGE_PATH_NOT_EXPORTED";
+}
+
+// src/session.ts
+class SixbSessionEndedError extends Error {
+  name = "SixbSessionEndedError";
+}
+var REFRESH_MARGIN_MS = 60000;
+function normalizeApiUrl(value) {
+  const trimmed = value.trim();
+  if (trimmed.startsWith("unix:")) {
+    const socketPath = trimmed.slice("unix:".length);
+    if (!socketPath) {
+      fail(`Invalid API URL '${value}'. Use a full http(s) URL or unix:<path>.`);
+    }
+    return trimmed;
+  }
+  if (!/^https?:\/\//i.test(trimmed)) {
+    fail(`Invalid API URL '${value}'. Use a full http(s) URL.`);
+  }
+  let url;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    fail(`Invalid API URL '${value}'. Use a full http(s) URL.`);
+  }
+  const pathname = url.pathname.replace(/\/+$/, "").replace(/\/api$/, "");
+  return `${url.origin}${pathname}`;
+}
+async function startDeviceLogin(options) {
+  const baseUrl = normalizeApiUrl(options.baseUrl);
+  const response = await postJson(baseUrl, "/api/auth/device-authorizations", {
+    clientName: options.clientName
+  });
+  if (!response.ok)
+    throw await responseError(response, "start device login");
+  const body = asRecord(await response.json());
+  const deviceCode = nonblank(body.deviceCode);
+  const userCode = nonblank(body.userCode);
+  const verificationUriComplete = nonblank(body.verificationUriComplete);
+  const expiresAt = nonblank(body.expiresAt);
+  const interval = body.interval;
+  if (!deviceCode || !userCode || !verificationUriComplete || !expiresAt || !Number.isFinite(Date.parse(expiresAt)) || typeof interval !== "number" || !Number.isFinite(interval)) {
+    throw apiFailure("The Sixb API returned an invalid device login response.", "invalid_api_response");
+  }
+  if (new URL(verificationUriComplete).origin !== new URL(baseUrl).origin) {
+    throw apiFailure("The device login page is not on the Sixb API origin.", "invalid_api_response");
+  }
+  const intervalMs = Math.max(1, Math.min(10, interval)) * 1000;
+  return {
+    userCode,
+    verificationUriComplete,
+    async complete() {
+      while (Date.now() < Date.parse(expiresAt)) {
+        const poll = await postJson(baseUrl, "/api/auth/device-authorizations/token", {
+          deviceCode
+        });
+        if (!poll.ok)
+          throw await responseError(poll, "complete device login");
+        const result = asRecord(await poll.json());
+        if (result.status === "approved")
+          return parseSessionTokens(result);
+        if (result.status === "denied")
+          throw apiFailure("Device login was denied.", "login_failed");
+        if (result.status === "expired")
+          break;
+        if (result.status !== "pending") {
+          throw apiFailure("The Sixb API returned an unknown device login status.", "invalid_api_response");
+        }
+        await new Promise((resolve) => setTimeout(resolve, intervalMs));
+      }
+      throw apiFailure("Device login expired. Start it again.", "login_failed");
+    }
+  };
+}
+async function getSessionAccessToken(options) {
+  const tokens = await options.store.load();
+  if (!tokens)
+    return null;
+  const remainingMs = Date.parse(tokens.accessExpiresAt) - Date.now();
+  if (remainingMs > REFRESH_MARGIN_MS)
+    return tokens.accessToken;
+  try {
+    return (await renewSession(options, tokens)).accessToken;
+  } catch (error) {
+    if (!(error instanceof SixbSessionEndedError) && remainingMs > 0)
+      return tokens.accessToken;
+    throw error;
+  }
+}
+async function signOutSession(options) {
+  let accessToken = null;
+  try {
+    accessToken = await getSessionAccessToken(options);
+  } catch (error) {
+    if (error instanceof SixbSessionEndedError)
+      return;
+  }
+  const baseUrl = normalizeApiUrl(options.baseUrl);
+  if (accessToken) {
+    const response = await fetch(`${baseUrl}/api/auth/sign-out`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${accessToken}` }
+    });
+    if (!response.ok && response.status !== 401) {
+      throw await responseError(response, "sign out");
+    }
+  }
+  await options.store.clear();
+}
+async function renewSession(options, current) {
+  const baseUrl = normalizeApiUrl(options.baseUrl);
+  const response = await postJson(baseUrl, "/api/auth/refresh", {
+    refreshToken: current.refreshToken
+  });
+  if (response.status === 401) {
+    await options.store.clear();
+    throw new SixbSessionEndedError("The session has ended. Sign in again.");
+  }
+  if (!response.ok)
+    throw await responseError(response, "refresh the session");
+  const next = parseSessionTokens(asRecord(await response.json()));
+  await options.store.save(next);
+  return next;
+}
+async function postJson(baseUrl, path, body) {
+  return fetch(`${baseUrl}${path}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body)
+  });
+}
+function parseSessionTokens(record) {
+  const accessToken = nonblank(record.accessToken);
+  const refreshToken = nonblank(record.refreshToken);
+  const rawExpiresAt = nonblank(record.accessExpiresAt);
+  const expiresIn = record.expiresIn;
+  const accessExpiresAt = rawExpiresAt && !Number.isNaN(Date.parse(rawExpiresAt)) ? rawExpiresAt : typeof expiresIn === "number" && Number.isFinite(expiresIn) && expiresIn > 0 ? new Date(Date.now() + expiresIn * 1000).toISOString() : undefined;
+  if (!accessToken || !refreshToken || !accessExpiresAt) {
+    throw apiFailure("The Sixb API returned invalid session tokens.", "invalid_api_response");
+  }
+  return { accessToken, refreshToken, accessExpiresAt };
+}
+function apiFailure(message, code, status) {
+  return new CliError({ code, ...status === undefined ? {} : { status }, message }, EXIT_API);
+}
+async function responseError(response, action) {
+  const text = await response.text().catch(() => "");
+  try {
+    const parsed = asRecord(JSON.parse(text));
+    if (typeof parsed.error === "string" && parsed.error) {
+      return apiFailure(`Failed to ${action}: ${parsed.error}`, "api_error", response.status);
+    }
+  } catch {}
+  return apiFailure(`Failed to ${action} (HTTP ${response.status}).`, "api_error", response.status);
+}
+function nonblank(value) {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+function asRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
+}
+
+// src/profiles.ts
+var CONFIG_DIRECTORY_MODE = 448;
+var CONFIG_FILE_MODE = 384;
+var PROFILE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+var LOCAL_DEV_API_URL = "http://localhost:3001";
+function resolveConfigPath(options = {}) {
+  const env = options.env ?? process.env;
+  const configuredRoot = nonblank2(env.XDG_CONFIG_HOME);
+  if (configuredRoot && !isAbsolute(configuredRoot)) {
+    fail("XDG_CONFIG_HOME must be an absolute path.", "invalid_config");
+  }
+  const root = configuredRoot ?? join2(options.homeDirectory ?? homedir(), ".config");
+  return join2(root, "sixb", "config.json");
+}
+async function readConfig(options = {}) {
+  const path = resolveConfigPath(options);
+  let text;
+  try {
+    text = await readFile(path, "utf8");
+  } catch (error) {
+    if (isFileError(error, "ENOENT"))
+      return emptyConfig();
+    throw error;
+  }
+  let value;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    fail(`Profile config '${path}' is not valid JSON.`, "invalid_config");
+  }
+  return parseConfig(value, path);
+}
+async function updateConfig(update, options = {}) {
+  const path = resolveConfigPath(options);
+  const directory = dirname2(path);
+  const config = parseConfig(update(await readConfig(options)), path);
+  const temporary = join2(directory, `.config-${process.pid}-${randomUUID()}.tmp`);
+  await mkdir(directory, { recursive: true, mode: CONFIG_DIRECTORY_MODE });
+  await chmod(directory, CONFIG_DIRECTORY_MODE);
+  try {
+    await writeFile(temporary, `${JSON.stringify(config, null, 2)}
+`, {
+      encoding: "utf8",
+      flag: "wx",
+      mode: CONFIG_FILE_MODE
+    });
+    await rename(temporary, path);
+    await chmod(path, CONFIG_FILE_MODE);
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => {});
+    throw error;
+  }
+  return config;
+}
+async function selectInstance(input = {}) {
+  const env = input.env ?? process.env;
+  const saved = async (name, source) => {
+    const stored = requireProfile(await readConfig(input), name);
+    return { apiUrl: stored.apiUrl, source, profile: { name, stored } };
+  };
+  const apiUrlFlag = nonblank2(input.apiUrl);
+  if (apiUrlFlag)
+    return { apiUrl: normalizeApiUrl(apiUrlFlag), source: "api-url-flag" };
+  const profileFlag = nonblank2(input.profile);
+  if (profileFlag)
+    return saved(profileFlag, "profile-flag");
+  const envApiUrl = nonblank2(env.SIXB_API_URL);
+  if (envApiUrl)
+    return { apiUrl: normalizeApiUrl(envApiUrl), source: "environment" };
+  const envProfile = nonblank2(env.SIXB_PROFILE);
+  if (envProfile)
+    return saved(envProfile, "profile-environment");
+  const { currentProfile } = await readConfig(input);
+  return currentProfile ? saved(currentProfile, "current-profile") : null;
+}
+async function resolveProfile(input = {}) {
+  const env = input.env ?? process.env;
+  const runId = nonblank2(env.SIXB_RUN_ID);
+  const selected = await selectInstance(input);
+  const base = {
+    apiUrl: selected?.apiUrl ?? (findProjectRoot(input.cwd) ? LOCAL_DEV_API_URL : ""),
+    source: selected?.source ?? "default",
+    ...selected?.profile ? { profile: selected.profile.name } : {},
+    ...runId ? { runId } : {}
+  };
+  const explicitToken = nonblank2(input.token);
+  if (explicitToken)
+    return { ...base, token: explicitToken, tokenSource: "--token" };
+  if (selected?.profile) {
+    return { ...base, ...await profileToken(selected.profile, input) };
+  }
+  const envToken = nonblank2(env.SIXB_API_TOKEN);
+  if (selected?.source === "environment" && envToken) {
+    return { ...base, token: envToken, tokenSource: "SIXB_API_TOKEN" };
+  }
+  return base;
+}
+function requireProfile(config, name) {
+  assertProfileName(name);
+  const profile = config.profiles[name];
+  if (!profile) {
+    fail(`Profile '${name}' does not exist.`, "profile_not_found", "sixb profile list");
+  }
+  return profile;
+}
+function assertProfileName(name) {
+  if (!PROFILE_NAME_PATTERN.test(name)) {
+    fail("Profile names must be 1-64 characters using letters, numbers, '.', '_', or '-'.");
+  }
+}
+
+class ProfileUnansweredError extends Error {
+  apiUrl;
+  constructor(apiUrl, cause) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.apiUrl = apiUrl;
+    this.name = "ProfileUnansweredError";
+  }
+}
+async function profileToken({ name, stored }, options) {
+  if (!stored.session) {
+    return stored.token ? { token: stored.token, tokenSource: "profile" } : {};
+  }
+  const token = await getSessionAccessToken({
+    baseUrl: stored.apiUrl,
+    store: profileSessionStore(name, options)
+  }).catch((error) => {
+    if (!(error instanceof SixbSessionEndedError)) {
+      throw new ProfileUnansweredError(stored.apiUrl, error);
+    }
+    return null;
+  });
+  if (!token) {
+    throw new CliError({
+      code: "signed_out",
+      message: `The sign-in for profile '${name}' has ended.`,
+      hint: `sixb login ${stored.apiUrl} --profile ${name}`
+    }, EXIT_API);
+  }
+  return { token, tokenSource: "session" };
+}
+function profileSessionStore(profile, options = {}) {
+  const update = (change) => updateConfig((config) => ({
+    ...config,
+    profiles: { ...config.profiles, [profile]: change(requireProfile(config, profile)) }
+  }), options);
+  return {
+    load: async () => requireProfile(await readConfig(options), profile).session ?? null,
+    save: async (session) => void await update((stored) => ({ ...stored, session })),
+    clear: async () => void await update(({ session: _ended, ...stored }) => stored)
+  };
+}
+function emptyConfig() {
+  return { version: 1, profiles: {} };
+}
+function parseConfig(value, path) {
+  const record = asRecord2(value);
+  if (record.version !== 1 || !isRecord(record.profiles)) {
+    failInvalidConfig(path);
+  }
+  const profiles = {};
+  for (const [name, rawProfile] of Object.entries(record.profiles)) {
+    assertProfileName(name);
+    const profile = asRecord2(rawProfile);
+    const apiUrl = nonblankString(profile.apiUrl);
+    const projectId = nonblankString(profile.projectId);
+    const token = profile.token === undefined ? undefined : nonblankString(profile.token);
+    const session = profile.session === undefined ? undefined : parseStoredSession(profile.session);
+    const branch = profile.branch === undefined ? undefined : parseProfileBranch(profile.branch);
+    if (!apiUrl || !projectId || profile.token !== undefined && !token || profile.session !== undefined && !session || profile.branch !== undefined && !branch || token && session) {
+      failInvalidConfig(path);
+    }
+    profiles[name] = {
+      apiUrl: normalizeApiUrl(apiUrl),
+      projectId,
+      ...token ? { token } : {},
+      ...session ? { session } : {},
+      ...branch ? { branch } : {}
+    };
+  }
+  const currentProfile = record.currentProfile === undefined ? undefined : nonblankString(record.currentProfile);
+  if (record.currentProfile !== undefined && !currentProfile || currentProfile && !profiles[currentProfile]) {
+    failInvalidConfig(path);
+  }
+  return {
+    version: 1,
+    ...currentProfile ? { currentProfile } : {},
+    profiles
+  };
+}
+function parseStoredSession(value) {
+  const record = asRecord2(value);
+  const accessToken = nonblankString(record.accessToken);
+  const refreshToken = nonblankString(record.refreshToken);
+  const accessExpiresAt = nonblankString(record.accessExpiresAt);
+  if (!accessToken || !refreshToken || !accessExpiresAt || Number.isNaN(Date.parse(accessExpiresAt))) {
+    return;
+  }
+  return { accessToken, refreshToken, accessExpiresAt };
+}
+function parseProfileBranch(value) {
+  const record = asRecord2(value);
+  const name = nonblankString(record.name);
+  if (!name)
+    return;
+  if (record.token === undefined)
+    return { name };
+  const token = asRecord2(record.token);
+  const tokenValue = nonblankString(token.value);
+  const origin = nonblankString(token.origin);
+  const expiresAt = nonblankString(token.expiresAt);
+  if (!tokenValue || !origin || !URL.canParse(origin) || !expiresAt)
+    return;
+  if (Number.isNaN(Date.parse(expiresAt)))
+    return;
+  return { name, token: { value: tokenValue, origin, expiresAt } };
+}
+function failInvalidConfig(path) {
+  fail(`Profile config '${path}' has an invalid shape.`, "invalid_config");
+}
+function nonblank2(value) {
+  const trimmed = value?.trim();
+  return trimmed ? trimmed : undefined;
+}
+function nonblankString(value) {
+  return typeof value === "string" ? nonblank2(value) : undefined;
+}
+function asRecord2(value) {
+  return isRecord(value) ? value : {};
+}
+function isRecord(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function isFileError(error, code) {
+  return error instanceof Error && "code" in error && error.code === code;
+}
+
+// src/branch-here.ts
+var PROBE_TIMEOUT_MS = 2000;
+var HERE_SIGN_IN_SECRET_HEADER = "x-sixb-here-secret";
+var SIGN_IN_TIMEOUT_MS = 15000;
+async function branchRunningHere(productionApiUrl, branch, options = {}) {
+  const here = await readHere(hereFile(productionApiUrl, branch, options));
+  if (!here || here.branch !== branch)
+    return null;
+  if (here.productionApiUrl !== normalizeApiUrl(productionApiUrl))
+    return null;
+  if (!isRunning(here.pid))
+    return null;
+  const serving = await servedBranch(here);
+  return serving === undefined || serving === branch ? here : null;
+}
+async function servedBranch(here) {
+  const response = await fetch(new URL("/api/project", here.apiOrigin), {
+    ...here.token ? { headers: { authorization: `Bearer ${here.token.value}` } } : {},
+    redirect: "error",
+    signal: AbortSignal.timeout(PROBE_TIMEOUT_MS)
+  }).catch(() => null);
+  if (!response || response.status === 401)
+    return;
+  const project = await response.json().catch(() => null);
+  const name = project?.branch?.name;
+  return typeof name === "string" ? name : null;
+}
+async function signInHere(here) {
+  if (!here.signIn) {
+    throw new CliError({
+      code: "branch.here",
+      message: `The 'sixb dev --branch' running ${here.branch} here hands out no sign-in link.`,
+      hint: "Stop it and run 'sixb dev --branch' again: it opens the branch signed in."
+    }, EXIT_API);
+  }
+  const response = await fetch(here.signIn.url, {
+    method: "POST",
+    headers: { [HERE_SIGN_IN_SECRET_HEADER]: here.signIn.secret },
+    redirect: "error",
+    signal: AbortSignal.timeout(SIGN_IN_TIMEOUT_MS)
+  }).catch(() => null);
+  const answer = await response?.json().catch(() => null);
+  if (response?.ok && typeof answer?.url === "string")
+    return answer.url;
+  throw new CliError({
+    code: "branch.here",
+    message: `The 'sixb dev --branch' running ${here.branch} here did not sign you in${typeof answer?.error === "string" ? `: ${answer.error}` : "."}`,
+    hint: "Run 'sixb preview' again once the branch serves."
+  }, EXIT_API);
+}
+function hereFile(productionApiUrl, branch, options) {
+  const key = createHash("sha256").update(`${normalizeApiUrl(productionApiUrl)}
+${branch}`).digest("hex").slice(0, 32);
+  return join3(dirname3(resolveConfigPath(options)), "branches-here", `${key}.json`);
+}
+async function readHere(path) {
+  const text = await readFile2(path, "utf8").catch(() => null);
+  if (text === null)
+    return null;
+  try {
+    const value = JSON.parse(text);
+    const valid = typeof value.branch === "string" && typeof value.productionApiUrl === "string" && typeof value.apiOrigin === "string" && URL.canParse(value.apiOrigin) && Number.isInteger(value.pid) && (value.token === undefined || typeof value.token?.value === "string" && typeof value.token?.expiresAt === "string") && (value.signIn === undefined || typeof value.signIn?.url === "string" && URL.canParse(value.signIn.url) && typeof value.signIn?.secret === "string");
+    return valid ? value : null;
+  } catch {
+    return null;
+  }
+}
+function isRunning(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// src/branches.ts
+import { hostname } from "node:os";
+async function productionBranches(api) {
+  const session = asRecord3(await answer(api.get("/api/auth/session"), "read your sign-in"));
+  const user = asRecord3(session.user);
+  const userId = session.authenticated === true && typeof user.id === "string" ? user.id : null;
+  return {
+    userId,
+    async list() {
+      return await answer(api.get("/api/branches"), "list the branches");
+    },
+    async create(name) {
+      return await answer(api.post("/api/branches", { name }), "create the branch");
+    },
+    async start(name) {
+      return await answer(api.post("/api/branches/start", { name }), "start the branch");
+    },
+    async stop(name) {
+      return await answer(api.post("/api/branches/stop", { name }), "stop the branch");
+    },
+    async refresh(name) {
+      return await answer(api.post("/api/branches/refresh", { name }), "refresh the branch");
+    },
+    async delete(name) {
+      return await answer(api.delete("/api/branches", { name }), "delete the branch");
+    },
+    async signIn(name) {
+      return await answer(api.post("/api/branches/sign-in", { name }), "sign you into the branch");
+    },
+    async signInCli(name) {
+      return await answer(api.post("/api/branches/cli-sign-in", { name }, { signal: AbortSignal.timeout(15000) }), USE, name);
+    },
+    async personName(id) {
+      if (id === userId && typeof user.displayName === "string")
+        return user.displayName;
+      const person = asRecord3(await api.get(`/api/users/${encodeURIComponent(id)}`).catch(() => null));
+      const name = person.displayName || person.email;
+      return typeof name === "string" && name ? name : null;
+    }
+  };
+}
+function machineName() {
+  const name = hostname().replace(/\.local$/, "").trim();
+  return (name || "this computer").slice(0, 200);
+}
+function age(at, now = Date.now()) {
+  const minutes = Math.max(0, Math.floor((now - at) / 60000));
+  if (minutes < 1)
+    return "just now";
+  if (minutes < 60)
+    return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48)
+    return `${hours} h ago`;
+  return `${Math.floor(hours / 24)} days ago`;
+}
+var USE = "let this computer's commands into the branch";
+async function answer(request, doing, name) {
+  try {
+    return await request;
+  } catch (error) {
+    if (!(error instanceof CliError) || error.body.code === "api_unreachable")
+      throw error;
+    throw refusal(doing, error, name);
+  }
+}
+function refusal(doing, error, name = "the branch") {
+  const { status, code } = error.body;
+  if (status === 401) {
+    return new CliError({
+      code,
+      status,
+      message: "Production no longer knows your sign-in.",
+      hint: "Run 'sixb login <production api url>' again."
+    }, EXIT_API);
+  }
+  const reason = error.body.message;
+  if (status === 403 && reason.startsWith("[Sixb] ") && !reason.startsWith("[Sixb] Principal ")) {
+    return new CliError({ code, status, message: plain(reason) }, EXIT_API);
+  }
+  if (status === 403) {
+    return new CliError({
+      code,
+      status,
+      message: `You may not manage branches in production, so it would not ${doing}.`,
+      hint: "Ask someone who manages the project's code to grant you that."
+    }, EXIT_API);
+  }
+  if (code === "branch.attached") {
+    return new CliError({
+      code,
+      status,
+      message: held(error.body.message),
+      hint: doing === USE ? `Commands reach ${name} again once they stop. Run 'sixb use production' to work on production meanwhile.` : "Its preview comes back once that computer stops running it."
+    }, EXIT_API);
+  }
+  return new CliError({ code, status, message: `Production would not ${doing}: ${plain(error.body.message)}` }, EXIT_API);
+}
+function held(message) {
+  return plain(message).replace(/ since (\d{4}-\d{2}-\d{2}T[\d:.]+Z)/, (_, at) => `, attached ${age(Date.parse(at))}`).replace(/\s*Wait until they stop, or take it over to end theirs\.$/, "");
+}
+function plain(message) {
+  return message.replace(/^\[Sixb[A-Za-z]*\]\s*/, "");
+}
+function asRecord3(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
+}
+
+// src/api-client.ts
+import { randomUUID as randomUUID2 } from "node:crypto";
+import { createWriteStream } from "node:fs";
+import { readFile as readFile3, rename as rename2, rm as rm3 } from "node:fs/promises";
+import { request as httpRequest } from "node:http";
+import { basename, dirname as dirname4, join as join4 } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
+var UNIX_BASE_URL_PREFIX = "unix:";
+var RUN_HEADER = "x-sixb-run";
+
+class ApiClient {
+  baseUrl;
+  socketPath;
+  currentToken;
+  renewToken;
+  renewing;
+  runId;
+  constructor(options) {
+    const baseUrl = options.baseUrl.replace(/\/+$/, "");
+    this.socketPath = baseUrl.startsWith(UNIX_BASE_URL_PREFIX) ? baseUrl.slice(UNIX_BASE_URL_PREFIX.length) : undefined;
+    this.baseUrl = this.socketPath === undefined ? baseUrl : "http://localhost";
+    this.currentToken = options.token || undefined;
+    this.renewToken = options.renewToken;
+    this.runId = options.runId || undefined;
+  }
+  get token() {
+    return this.currentToken;
+  }
+  async request(method, path, options = {}) {
+    const url = this.url(path, options.query);
+    const init = {
+      method,
+      ...options.signal ? { signal: options.signal } : {}
+    };
+    if (options.body !== undefined) {
+      init.headers = { "content-type": "application/json" };
+      init.body = JSON.stringify(options.body);
+    }
+    return this.json(url, init);
+  }
+  async get(path, query) {
+    return this.request("GET", path, { query });
+  }
+  async delete(path, query) {
+    return this.request("DELETE", path, { query });
+  }
+  async post(path, body, options = {}) {
+    return this.request("POST", path, { body, signal: options.signal });
+  }
+  async put(path, body, sizeBytes) {
+    return this.json(this.url(path), {
+      method: "PUT",
+      headers: {
+        "content-type": "application/octet-stream",
+        "content-length": String(sizeBytes)
+      },
+      body,
+      duplex: "half"
+    });
+  }
+  async upload(path, source, logicalPath, mediaType) {
+    const form = new FormData;
+    const bytes = new Uint8Array(await readFile3(source));
+    form.append("file", new Blob([bytes], mediaType ? { type: mediaType } : undefined), basename(source));
+    if (logicalPath)
+      form.append("logicalPath", logicalPath);
+    return this.json(this.url(path), { method: "POST", body: form });
+  }
+  async download(path, output, query) {
+    const response = await this.fetch(this.url(path, query), { method: "GET" });
+    const temporary = join4(dirname4(output), `.${basename(output)}.sixb-${randomUUID2()}.tmp`);
+    try {
+      const body = response.body ? Readable.fromWeb(response.body) : Readable.from([]);
+      await pipeline(body, createWriteStream(temporary, { flags: "wx" }));
+      await rename2(temporary, output);
+    } catch (error) {
+      await rm3(temporary, { force: true }).catch(() => {});
+      throw error;
+    }
+  }
+  url(path, query) {
+    if (!this.baseUrl) {
+      fail("No Sixb API URL is configured. Run 'sixb login <api-url>' or set SIXB_API_URL.", "runtime_unavailable");
+    }
+    validateApiPath(path);
+    const url = new URL(`${this.baseUrl}${path}`);
+    for (const [key, value] of Object.entries(query ?? {})) {
+      if (value !== undefined)
+        url.searchParams.set(key, value);
+    }
+    return url;
+  }
+  async json(url, init) {
+    const response = await this.fetch(url, init);
+    const text = await response.text();
+    if (!text)
+      return null;
+    try {
+      return JSON.parse(text);
+    } catch {
+      throw new CliError({ code: "invalid_api_response", message: "The Sixb API returned invalid JSON." }, EXIT_API);
+    }
+  }
+  async fetch(url, init) {
+    const sentWith = this.currentToken;
+    let response = await this.send(url, init);
+    if (response.status === 401 && this.renewToken && !(init.body instanceof ReadableStream)) {
+      await response.body?.cancel();
+      if (this.currentToken === sentWith)
+        this.currentToken = await this.renewed();
+      response = await this.send(url, init);
+    }
+    if (response.ok)
+      return response;
+    const body = await response.text();
+    let parsed;
+    try {
+      parsed = JSON.parse(body);
+    } catch {
+      parsed = undefined;
+    }
+    const record = asRecord4(parsed);
+    const error = record.error;
+    const nested = asRecord4(error);
+    const code = stringField(record, "code") ?? stringField(nested, "code") ?? "http_error";
+    const message = stringField(record, "message") ?? stringField(nested, "message") ?? (typeof error === "string" ? error : plainText(response, body) ?? `The Sixb API request failed with HTTP ${response.status}.`);
+    const hint = stringField(record, "hint") ?? stringField(nested, "hint");
+    const issues = Array.isArray(record.issues) ? record.issues : Array.isArray(nested.issues) ? nested.issues : undefined;
+    throw new CliError({
+      code,
+      status: response.status,
+      message,
+      ...hint ? { hint } : {},
+      ...issues ? { issues } : {}
+    }, EXIT_API);
+  }
+  renewed() {
+    const renew = this.renewToken;
+    if (!renew)
+      return Promise.reject(new Error("Nothing renews this token."));
+    this.renewing ??= renew().finally(() => {
+      this.renewing = undefined;
+    });
+    return this.renewing;
+  }
+  async send(url, init) {
+    try {
+      const headers = new Headers(init.headers);
+      if (this.token)
+        headers.set("authorization", `Bearer ${this.token}`);
+      if (this.runId)
+        headers.set(RUN_HEADER, this.runId);
+      return await send(url, { ...init, headers }, this.socketPath);
+    } catch (error) {
+      if (init.signal?.aborted)
+        throw error;
+      throw new CliError({
+        code: "api_unreachable",
+        message: "The Sixb API could not be reached.",
+        hint: "Run 'sixb status' to check the connection."
+      }, EXIT_API);
+    }
+  }
+}
+function validateApiPath(path) {
+  const invalid = () => fail("API paths must be relative and start with /api/.");
+  if (path.includes("\\") || path.includes("#"))
+    invalid();
+  const normalized = (() => {
+    try {
+      return new URL(path, "http://sixb.invalid");
+    } catch {
+      return invalid();
+    }
+  })();
+  if (normalized.origin !== "http://sixb.invalid" || normalized.pathname !== "/api" && !normalized.pathname.startsWith("/api/")) {
+    invalid();
+  }
+}
+function plainText(response, body) {
+  const text = body.trim();
+  const plain = response.headers.get("content-type")?.startsWith("text/plain") ?? false;
+  return plain && text && text.length <= 300 && !text.includes(`
+`) ? text : undefined;
+}
+function asRecord4(value) {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
+}
+function stringField(record, key) {
+  const value = record[key];
+  return typeof value === "string" ? value : undefined;
+}
+function send(url, init, socketPath) {
+  if (socketPath === undefined)
+    return fetch(url, init);
+  if (typeof Bun !== "undefined")
+    return fetch(url, { ...init, unix: socketPath });
+  return sendOverNodeSocket(url, init, socketPath);
+}
+async function sendOverNodeSocket(url, init, socketPath) {
+  const outgoing = new Request(url, init);
+  const headers = Object.fromEntries(outgoing.headers);
+  const streamed = init.body instanceof ReadableStream;
+  const body = outgoing.body && !streamed ? Buffer.from(await outgoing.arrayBuffer()) : undefined;
+  if (body)
+    headers["content-length"] = String(body.byteLength);
+  return new Promise((resolve, reject) => {
+    const request = httpRequest({
+      socketPath,
+      method: outgoing.method,
+      path: `${url.pathname}${url.search}`,
+      headers: { ...headers, host: "localhost" },
+      ...init.signal ? { signal: init.signal } : {}
+    }, (response) => {
+      const responseHeaders = new Headers;
+      for (const [name, value] of Object.entries(response.headers)) {
+        for (const each of Array.isArray(value) ? value : value === undefined ? [] : [value]) {
+          responseHeaders.append(name, each);
+        }
+      }
+      const status = response.statusCode ?? 502;
+      const empty = status === 204 || status === 304;
+      resolve(new Response(empty ? null : nodeBody(response), {
+        status,
+        statusText: response.statusMessage ?? "",
+        headers: responseHeaders
+      }));
+    });
+    request.on("error", reject);
+    if (streamed && outgoing.body) {
+      Readable.fromWeb(outgoing.body).on("error", (error) => request.destroy(error)).pipe(request);
+    } else
+      request.end(body);
+  });
+}
+function nodeBody(response) {
+  return Readable.toWeb(response);
+}
+
+// src/run.ts
+function createInstanceApiClient(connection) {
+  return new ApiClient({
+    baseUrl: connection.baseUrl,
+    ...connection.token ? { token: connection.token } : {},
+    ...connection.renewToken ? { renewToken: connection.renewToken } : {},
+    ...connection.runId ? { runId: connection.runId } : {}
+  });
+}
+
+// src/branch-use.ts
+var RENEW_BEFORE_MS = 60000;
+var TOKEN_TIMEOUT_MS = 15000;
+var TOKEN_PATH = "/api/branch-handover/token";
+async function instanceTarget(resolved, dependencies = {}) {
+  const branch = resolved.branch;
+  const profile = resolved.profile;
+  if (!branch || !profile) {
+    return {
+      kind: "production",
+      baseUrl: resolved.apiUrl,
+      ...resolved.token ? { token: resolved.token } : {}
+    };
+  }
+  const here = await branchRunningHere(resolved.apiUrl, branch.name, dependencies.store);
+  if (here) {
+    return {
+      kind: "here",
+      branch: branch.name,
+      baseUrl: here.apiOrigin,
+      ...here.token ? { token: here.token.value } : {}
+    };
+  }
+  const renewToken = async () => {
+    const token = await mintBranchToken(profile, branch.name, dependencies);
+    return token.value;
+  };
+  const fresh = branch.token && Date.parse(branch.token.expiresAt) - Date.now() > RENEW_BEFORE_MS ? branch.token : await mintBranchToken(profile, branch.name, dependencies);
+  return {
+    kind: "branch",
+    branch: branch.name,
+    baseUrl: fresh.origin,
+    token: fresh.value,
+    renewToken
+  };
+}
+function branchFailure(error, target) {
+  if (target.kind === "production" || !(error instanceof CliError))
+    return error;
+  const { body } = error;
+  const back = "Run 'sixb use production' to work on production meanwhile.";
+  if (target.kind === "here" && body.code === "api_unreachable") {
+    return new CliError({
+      code: "branch_unavailable",
+      message: `${target.branch} runs on this computer, but its 'sixb dev --branch' doesn't answer at ${target.baseUrl}.`,
+      hint: "Wait until it says it is ready, or stop it: commands then reach the branch's preview."
+    }, EXIT_API);
+  }
+  if (target.kind === "here" && !target.token && body.status === 401) {
+    return new CliError({
+      code: "branch_unavailable",
+      message: `${target.branch} is still starting on this computer.`,
+      hint: "Wait until its 'sixb dev --branch' says it is ready."
+    }, EXIT_API);
+  }
+  if (target.kind !== "branch" || body.code !== "http_error")
+    return error;
+  const again = "Try again in a moment: 'sixb branches' says how it stands.";
+  const said = (message, hint) => new CliError({
+    code: "branch_unavailable",
+    ...body.status ? { status: body.status } : {},
+    message,
+    hint
+  }, EXIT_API);
+  if (body.status === 404 && body.message === "No branch runs here.") {
+    return said(`${target.branch} is no longer next to production.`, `Run 'sixb branches create ${target.branch}' to create it again. ${back}`);
+  }
+  if (body.status === 503 && body.message.startsWith("This branch isn't running")) {
+    return said(`${target.branch} isn't running in its sandbox.`, `Run 'sixb branches start ${target.branch}' to start it. ${back}`);
+  }
+  if (body.status === 503 && body.message.includes("is running on")) {
+    return said(body.message, back);
+  }
+  if (body.status === 503 && body.message.startsWith("The branch is starting")) {
+    return said(`${target.branch} is starting in production.`, again);
+  }
+  if (body.status === 502 || body.status === 504) {
+    return said(`${target.branch} did not answer.`, again);
+  }
+  return error;
+}
+async function selectBranch(input, dependencies = {}) {
+  const resolved = await profileOf(input.profile, dependencies.store);
+  const profile = resolved.profile;
+  const previous = resolved.branch;
+  const here = await branchRunningHere(resolved.apiUrl, input.name, dependencies.store);
+  if (here) {
+    await saveBranch(profile, { name: input.name }, dependencies.store);
+    if (previous)
+      await signOutOfBranch(previous);
+    return {
+      using: "branch",
+      profile,
+      branch: input.name,
+      reached: "here",
+      url: here.apiOrigin,
+      tokenExpiresAt: null
+    };
+  }
+  const token = await mintBranchToken(profile, input.name, dependencies, { save: false });
+  await saveBranch(profile, { name: input.name, token }, dependencies.store);
+  if (previous && previous.token?.value !== token.value)
+    await signOutOfBranch(previous);
+  return {
+    using: "branch",
+    profile,
+    branch: input.name,
+    reached: "origin",
+    url: token.origin,
+    tokenExpiresAt: token.expiresAt
+  };
+}
+async function selectProduction(input, dependencies = {}) {
+  const resolved = await profileOf(input.profile, dependencies.store);
+  await updateConfig((config) => {
+    const { branch: _left, ...stored } = requireProfile(config, resolved.profile);
+    return { ...config, profiles: { ...config.profiles, [resolved.profile]: stored } };
+  }, dependencies.store);
+  if (resolved.branch)
+    await signOutOfBranch(resolved.branch);
+  return { using: "production", profile: resolved.profile };
+}
+async function branchInUse(input, dependencies = {}) {
+  const resolved = await profileOf(input.profile, dependencies.store);
+  const branch = resolved.branch;
+  if (!branch)
+    return { using: "production", profile: resolved.profile };
+  const here = await branchRunningHere(resolved.apiUrl, branch.name, dependencies.store);
+  if (here) {
+    return {
+      using: "branch",
+      profile: resolved.profile,
+      branch: branch.name,
+      reached: "here",
+      url: here.apiOrigin,
+      tokenExpiresAt: null
+    };
+  }
+  const token = branch.token && Date.parse(branch.token.expiresAt) > Date.now() ? branch.token : null;
+  return {
+    using: "branch",
+    profile: resolved.profile,
+    branch: branch.name,
+    reached: "origin",
+    url: token?.origin ?? null,
+    tokenExpiresAt: token?.expiresAt ?? null
+  };
+}
+async function profileOf(profile, store) {
+  const selected = await selectInstance({ ...store, ...profile ? { profile } : {} });
+  if (selected?.profile) {
+    const { name, stored } = selected.profile;
+    return {
+      profile: name,
+      apiUrl: stored.apiUrl,
+      ...stored.branch ? { branch: stored.branch } : {}
+    };
+  }
+  const fromEnvironment = selected?.source === "environment";
+  const where = fromEnvironment ? "SIXB_API_URL chooses where commands go here" : "no profile is signed in";
+  fail(`'sixb use' keeps its choice on a profile, and ${where}.`, "profile_required", fromEnvironment ? "Unset SIXB_API_URL, or pass --profile <name>." : "Run 'sixb login <production api url>' first.");
+}
+async function mintBranchToken(profile, branch, dependencies, options = {}) {
+  const production = await (dependencies.production ?? ((name) => signedInProduction(name, dependencies.store)))(profile);
+  const { origin, code } = await production.signInCli(branch);
+  const token = await (dependencies.exchange ?? exchangeCode)({ origin, code, branch });
+  if (options.save === false)
+    return token;
+  let kept = false;
+  await updateConfig((config) => {
+    const stored = requireProfile(config, profile);
+    kept = stored.branch?.name === branch;
+    if (!kept)
+      return config;
+    return {
+      ...config,
+      profiles: { ...config.profiles, [profile]: { ...stored, branch: { name: branch, token } } }
+    };
+  }, dependencies.store);
+  if (!kept) {
+    await signOutOfBranch({ name: branch, token });
+    throw new CliError({
+      code: "branch_unavailable",
+      message: `'sixb use' left ${branch} as this command ran.`,
+      hint: "Run the command again: it goes where 'sixb use' now says."
+    }, EXIT_API);
+  }
+  return token;
+}
+async function signedInProduction(profile, store) {
+  const resolved = await resolveProfile({ ...store, profile });
+  return productionBranches(createInstanceApiClient({
+    baseUrl: resolved.apiUrl,
+    ...resolved.token ? { token: resolved.token } : {}
+  }));
+}
+async function exchangeCode(input) {
+  const response = await fetch(new URL(TOKEN_PATH, input.origin), {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code: input.code, clientName: `sixb use on ${machineName()}` }),
+    redirect: "error",
+    signal: AbortSignal.timeout(TOKEN_TIMEOUT_MS)
+  }).catch((error) => {
+    throw new CliError({
+      code: "branch_unavailable",
+      message: `${input.branch} did not answer at ${input.origin}: ${errorText(error)}`,
+      hint: "Check that this computer reaches the branch's preview, then try again."
+    }, EXIT_API);
+  });
+  const text = await response.text();
+  const answer = parseJson(text);
+  if (!response.ok || typeof answer.token !== "string" || typeof answer.expiresAt !== "string") {
+    const words = response.ok ? "" : text.trim().slice(0, 300);
+    const reason = typeof answer.error === "string" ? answer.error : words;
+    throw new CliError({
+      code: "branch_unavailable",
+      status: response.status,
+      message: `${input.branch} did not let this computer's commands in: ${reason || `HTTP ${response.status}`}`,
+      hint: `Run 'sixb use ${input.branch}' again in a moment.`
+    }, EXIT_API);
+  }
+  return { value: answer.token, origin: input.origin, expiresAt: answer.expiresAt };
+}
+async function signOutOfBranch(branch) {
+  const token = branch.token;
+  if (!token || Date.parse(token.expiresAt) <= Date.now())
+    return;
+  await fetch(new URL("/api/auth/sign-out", token.origin), {
+    method: "POST",
+    headers: { authorization: `Bearer ${token.value}` },
+    redirect: "error",
+    signal: AbortSignal.timeout(5000)
+  }).then((response) => response.body?.cancel()).catch(() => {});
+}
+async function saveBranch(profile, branch, store) {
+  await updateConfig((config) => {
+    const stored = requireProfile(config, profile);
+    return { ...config, profiles: { ...config.profiles, [profile]: { ...stored, branch } } };
+  }, store);
+}
+function parseJson(text) {
+  try {
+    const value = JSON.parse(text);
+    return typeof value === "object" && value !== null ? value : {};
+  } catch {
+    return {};
+  }
+}
+function errorText(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+// src/commands/actions.ts
+import { randomUUID as randomUUID3 } from "node:crypto";
 
 // src/policies.ts
 var CLI_LIMITS = {
@@ -205,9 +1358,9 @@ var HELP_INTRO = `Sixb CLI
 Usage:
   sixb <command> [options]
 
-API commands print JSON. In a terminal, login, profile, status, tokens, service-accounts, and
-shares print summaries and tables instead; --json or SIXB_OUTPUT=json keeps JSON. Help, version,
-and examples print text. Downloads write to --output and emit a JSON receipt.`;
+API commands print JSON. In a terminal, login, profile, status, tokens, service-accounts, shares,
+branches, and preview print summaries and tables instead; --json or SIXB_OUTPUT=json keeps JSON.
+Help, version, and examples print text. Downloads write to --output and emit a JSON receipt.`;
 var DISCOVERY_COMMANDS = `Discovery:
   sixb status                         Check API connection, project, and runtime
   sixb project show                   Show project metadata
@@ -284,12 +1437,20 @@ var MODEL_COMMANDS = `Models:
   sixb models text|image|video|speech|transcribe ...
                                       Make text, an image, a clip, speech or a transcript
   sixb models calls files <call-id>   Download what an earlier call made`;
+var BRANCH_COMMANDS = `Branches, next to production:
+  sixb branches                       The branches next to production, and how each stands
+  sixb branches create [name]         Copy production's data for a git branch
+  sixb branches start|stop [name]     Start a branch's preview, or stop it
+  sixb branches refresh|delete [name] Copy production's data again, or delete a branch
+  sixb preview [name]                 Open a branch's preview, signed in
+  sixb use <branch>|production        Send instance commands to a branch, or back to production`;
 var ACCOUNT_COMMANDS = `Account:
   sixb login <api-url>                Sign in to a Sixb instance and save it as a profile
   sixb logout                         Sign out of a saved profile
   sixb profile list|show|use ...      Saved profiles; --profile picks one for a command`;
 var PROJECT_COMMANDS_HELP = `Project commands, in a Sixb project:
   sixb dev                            Run the project locally, restarting as you edit
+  sixb dev --branch [name]            Run it on a branch of production's data
   sixb check                          Validate project configuration and health
   sixb typegen                        Generate ontology types for typed queries
   sixb build                          Build the runtime and the app for production
@@ -313,6 +1474,7 @@ function renderHelp() {
     DISCOVERY_COMMANDS,
     API_COMMANDS,
     MODEL_COMMANDS,
+    BRANCH_COMMANDS,
     USER_REFERENCE_NOTE,
     PROJECT_COMMANDS_HELP,
     HELP_FOOTER
@@ -691,6 +1853,36 @@ Manage personal access tokens. Creating a token requires a signed-in session (\`
   sixb service-accounts tokens revoke <service-account-id> <token-id> [--json]
 
 Manage service accounts and their access tokens.`,
+  branches: `Usage:
+  sixb branches [--json]
+  sixb branches create [name] [--json]
+  sixb branches start [name] [--json]
+  sixb branches stop [name] [--json]
+  sixb branches refresh [name] [--yes] [--json]
+  sixb branches delete [name] [--yes] [--json]
+
+The branches next to production, as you see them: how old each one's data is, where it runs, and
+where people open it. A name defaults to the current git branch.
+
+\`create\` copies production's data for the git branch; nothing runs it yet. \`start\` starts
+its preview, which runs the git branch you pushed; \`stop\` stops it, and its data stays.
+\`sixb dev --branch\` runs it on your computer instead. \`refresh\` gets production's data again and
+discards what the branch wrote; \`delete\` drops it, its data and its preview. Both ask first;
+--yes answers for you. A branch nobody uses for 14 days is deleted.`,
+  preview: `Usage:
+  sixb preview [name] [--json]
+
+Signs you into a branch's preview through production, and opens it in your browser. A branch that
+has no preview running yet is created if needed, then started from its last push. While \`sixb dev --branch\` runs the
+branch on this computer, it signs you in there instead. The link lets one browser in, once, within
+a minute: where no browser opens, it is printed instead. A name defaults to the current git branch.`,
+  use: `Usage:
+  sixb use [<branch>|production] [--profile <name>] [--json]
+
+Sends the profile's instance commands (\`sixb objects\`, \`sixb actions\`…) to a branch that runs
+next to production, as you, until \`sixb use production\`. Alone, it says where they go now. The
+choice is the profile's, never git's. While \`sixb dev --branch\` runs the branch on this
+computer, they go to it there.`,
   shares: `Usage:
   sixb shares list [--definition <id>] [--primary-id <id>] [--json]
   sixb shares create --file <path|-> [--json]
@@ -725,7 +1917,7 @@ var QUERY_EXAMPLES = {
 var FACETS_EXAMPLE = '{"query":{"kind":"start","objectTypeId":"WorkOrder"},"facets":[{"propertyId":"status","limit":10}]}';
 
 // src/commands/shared.ts
-import { readFile } from "node:fs/promises";
+import { readFile as readFile4 } from "node:fs/promises";
 function idSegment(value) {
   if (!value || value === "." || value === "..")
     fail(`'${value ?? ""}' is not an id.`);
@@ -769,23 +1961,23 @@ async function readJson(source) {
 }
 async function readText(source, noun) {
   try {
-    return source === "-" ? await readStdin() : await readFile(source, "utf8");
+    return source === "-" ? await readStdin() : await readFile4(source, "utf8");
   } catch (error) {
-    if (isFileError(error, "ENOENT"))
+    if (isFileError2(error, "ENOENT"))
       fail(`${noun} '${source}' does not exist.`);
     throw error;
   }
 }
-function asRecord(value) {
+function asRecord5(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
 }
 function asRecords(value) {
-  return Array.isArray(value) ? value.map(asRecord) : [];
+  return Array.isArray(value) ? value.map(asRecord5) : [];
 }
 function vectorProfileNames(objectType) {
-  return Object.keys(asRecord(asRecord(objectType.search).vectors));
+  return Object.keys(asRecord5(asRecord5(objectType.search).vectors));
 }
-function isFileError(error, code) {
+function isFileError2(error, code) {
   return error instanceof Error && "code" in error && error.code === code;
 }
 async function readStdin() {
@@ -813,7 +2005,7 @@ async function actions(api, args, requestWaitMs = ACTION_REQUEST_WAIT_MS) {
       return writeJson(response);
     if (!Array.isArray(response))
       fail("The actions API returned an invalid response.");
-    return writeJson(response.filter((value) => asRecord(value).objectTypeId === options.objectTypeId));
+    return writeJson(response.filter((value) => asRecord5(value).objectTypeId === options.objectTypeId));
   }
   if (sub === "request") {
     const { positionals, options } = parseCommandArgs(rest, {
@@ -834,7 +2026,7 @@ async function actions(api, args, requestWaitMs = ACTION_REQUEST_WAIT_MS) {
     if (Array.isArray(params) || typeof params !== "object" || params === null) {
       fail("Action params must be a JSON object.");
     }
-    const requestedRunId = runId ?? `act_${randomUUID()}`;
+    const requestedRunId = runId ?? `act_${randomUUID3()}`;
     const waiting = AbortSignal.timeout(requestWaitMs);
     try {
       return writeRequestResult(await api.post(`/api/actions/${idSegment(actionId)}`, {
@@ -1027,6 +2219,441 @@ function threadsOf(comments, status) {
   }));
 }
 
+// src/commands/branches.ts
+import { spawn } from "node:child_process";
+import { createInterface } from "node:readline/promises";
+
+// src/format.ts
+function wantsJson(explicitJson) {
+  if (explicitJson === true)
+    return true;
+  if (process.env.SIXB_OUTPUT === "json")
+    return true;
+  return process.stdout.isTTY !== true;
+}
+function renderOutput(data, options) {
+  if (wantsJson(options.json)) {
+    writeJson(data);
+    return;
+  }
+  writeText(options.renderText());
+}
+var useColor = () => process.stdout.isTTY === true && !process.env.NO_COLOR;
+var style = {
+  bold: (text) => useColor() ? `\x1B[1m${text}\x1B[0m` : text,
+  dim: (text) => useColor() ? `\x1B[2m${text}\x1B[0m` : text,
+  blue: (text) => useColor() ? `\x1B[34m${text}\x1B[0m` : text,
+  green: (text) => useColor() ? `\x1B[32m${text}\x1B[0m` : text,
+  red: (text) => useColor() ? `\x1B[31m${text}\x1B[0m` : text
+};
+function renderTable(options) {
+  const lines = [];
+  if (options.title || options.subtitle) {
+    const heading = [
+      options.title ? style.bold(options.title) : "",
+      options.subtitle ? style.dim(options.subtitle) : ""
+    ].filter(Boolean).join("  ");
+    lines.push(heading);
+  }
+  if (options.rows.length === 0) {
+    lines.push(style.dim(options.emptyMessage ?? "No results."));
+    return lines.join(`
+`);
+  }
+  const widths = options.headers.map((header, column) => Math.max(header.length, ...options.rows.map((row) => (row[column] ?? "").length)));
+  const formatRow = (cells) => cells.map((cell, index) => cell.padEnd(widths[index] ?? 0)).join("  ");
+  lines.push(style.dim(formatRow(options.headers)));
+  for (const row of options.rows) {
+    lines.push(formatRow(options.headers.map((_, index) => row[index] ?? "")));
+  }
+  return lines.join(`
+`);
+}
+function renderKeyValues(options) {
+  const lines = [];
+  if (options.title) {
+    const painted = options.titleTone === "green" ? style.green(style.bold(options.title)) : options.titleTone === "red" ? style.red(style.bold(options.title)) : style.bold(options.title);
+    lines.push(options.subtitle ? `${painted}  ${style.dim(options.subtitle)}` : painted);
+  }
+  const width = Math.max(0, ...options.items.map((item) => item.label.length));
+  for (const item of options.items) {
+    lines.push(`${style.dim(`${item.label.padEnd(width)}:`)} ${item.value}`);
+  }
+  if (options.note)
+    lines.push("", options.note);
+  return lines.join(`
+`);
+}
+function formatShortDate(value) {
+  if (typeof value !== "string" || !value)
+    return "—";
+  const parsed = Date.parse(value);
+  if (Number.isNaN(parsed))
+    return value;
+  return new Date(parsed).toISOString().slice(0, 10);
+}
+function formatGroups(value) {
+  if (!Array.isArray(value) || value.length === 0)
+    return "all";
+  return value.map(String).join(", ");
+}
+
+// src/git-branch.ts
+import { execFile } from "node:child_process";
+var GIT_TIMEOUT_MS = 1e4;
+function currentGitBranch(cwd) {
+  return new Promise((resolve, reject) => {
+    execFile("git", ["symbolic-ref", "--quiet", "--short", "HEAD"], { cwd, timeout: GIT_TIMEOUT_MS }, (error, stdout, stderr) => {
+      const name = stdout.trim();
+      if (!error && name)
+        return resolve(name);
+      const code = error && typeof error.code === "number" ? error.code : null;
+      if (code === 1 && !stderr.trim()) {
+        return reject(new CliError({
+          code: "no_git_branch",
+          message: "This checkout is on no branch (a detached HEAD).",
+          hint: "Check a branch out, or name the branch."
+        }));
+      }
+      reject(new CliError({
+        code: "no_git_branch",
+        message: `Couldn't read the current git branch here: ${stderr.trim() || error?.message || "git named none"}`,
+        hint: "Run this in the project's git checkout, or name the branch."
+      }));
+    });
+  });
+}
+
+// src/commands/branches.ts
+async function branches(api, args) {
+  const [sub, ...rest] = args;
+  if (isHelp(sub) || requestsHelp(rest))
+    return writeText(GROUP_HELP.branches);
+  if (sub === undefined || sub === "list" || sub.startsWith("-")) {
+    const { options } = parseCommandArgs(sub === undefined || sub === "list" ? rest : args, { "--json": "boolean" }, "branches list");
+    return runBranches({
+      action: "list",
+      json: options["--json"],
+      api: () => productionBranches(api)
+    });
+  }
+  if (sub === "create" || sub === "start" || sub === "stop") {
+    const { positionals, options } = parseCommandArgs(rest, { "--json": "boolean" }, `branches ${sub}`, [0, 1]);
+    return runBranches({
+      action: sub,
+      ...positionals[0] ? { name: positionals[0] } : {},
+      json: options["--json"],
+      api: () => productionBranches(api)
+    });
+  }
+  if (sub === "refresh" || sub === "delete") {
+    const { positionals, options } = parseCommandArgs(rest, { "--yes": "boolean", "--json": "boolean" }, `branches ${sub}`, [0, 1]);
+    return runBranches({
+      action: sub,
+      ...positionals[0] ? { name: positionals[0] } : {},
+      yes: options["--yes"],
+      json: options["--json"],
+      api: () => productionBranches(api)
+    });
+  }
+  fail(`Unknown branches command '${sub}'.`);
+}
+async function preview(api, args) {
+  if (requestsHelp(args))
+    return writeText(GROUP_HELP.preview);
+  const { positionals, options } = parseCommandArgs(args, { "--json": "boolean" }, "preview", [0, 1]);
+  return runPreview({
+    ...positionals[0] ? { name: positionals[0] } : {},
+    json: options["--json"],
+    api: () => productionBranches(api),
+    here: (name) => branchRunningHere(api.baseUrl, name)
+  });
+}
+async function runBranches(options) {
+  const api = await options.api();
+  if (options.action === "list")
+    return listBranches(api, options);
+  const name = options.name ?? await currentGitBranch(options.cwd ?? process.cwd());
+  if (options.action === "create")
+    return createBranch(api, name, options);
+  const branch = await findBranch(api, name);
+  if (options.action === "start")
+    return startBranch(api, branch, options);
+  if (options.action === "stop")
+    return stopBranch(api, branch, options);
+  if (options.action === "refresh")
+    return refreshBranch(api, branch, options);
+  return deleteBranch(api, branch, options);
+}
+async function listBranches(api, options) {
+  const listing = await api.list();
+  const now = Date.parse(listing.now) || Date.now();
+  const rows = await Promise.all(listing.branches.map(async (branch) => [
+    branch.name,
+    dataWords(branch, now),
+    await stateWords(api, branch),
+    branch.previewUrl ?? "—"
+  ]));
+  const sandbox = !listing.unavailable && listing.sandboxUnavailable ? style.dim(`
+Production can't run a branch in a sandbox: it needs ${listing.sandboxUnavailable.message}. 'sixb dev --branch' runs one on your computer.`) : "";
+  renderOutput(listing, {
+    ...options.json ? { json: true } : {},
+    renderText: () => renderTable({
+      headers: ["Branch", "Production's data", "Runs", "Preview"],
+      rows,
+      emptyMessage: listing.unavailable ? `Production can't branch its data: it needs ${listing.unavailable.message}.` : "No branch next to production yet. Run 'sixb branches create' or 'sixb dev --branch' in a git branch to create one."
+    }) + sandbox
+  });
+}
+async function createBranch(api, name, options) {
+  const branch = await api.create(name);
+  renderOutput(branch, {
+    ...options.json ? { json: true } : {},
+    renderText: () => renderKeyValues({
+      title: branch.data.state === "ready" ? `${name} is next to production` : `${name} gets a copy of production's data`,
+      items: [{ label: "Production's data", value: dataWords(branch) }],
+      note: "Run 'sixb dev --branch' to run it on this computer, or 'sixb branches start' to start its preview from the git branch you pushed."
+    })
+  });
+}
+async function startBranch(api, branch, options) {
+  const started = await api.start(branch.name);
+  renderOutput(started, {
+    ...options.json ? { json: true } : {},
+    renderText: () => renderKeyValues({
+      title: `${branch.name}'s preview starts`,
+      items: [{ label: "Preview", value: started.previewUrl ?? "once it has started" }],
+      note: started.data.state === "failed" ? `Production's data couldn't be copied: ${started.data.error.replace(/\.?$/, ".")} It starts once a copy lands: 'sixb branches create ${branch.name}' asks for one.` : "It runs your pushed git branch, once its data is copied: 'sixb branches' follows it, 'sixb preview' opens it."
+    })
+  });
+}
+async function stopBranch(api, branch, options) {
+  const stopped = await api.stop(branch.name);
+  renderOutput(stopped, {
+    ...options.json ? { json: true } : {},
+    renderText: () => renderKeyValues({
+      title: `${branch.name}'s preview stops`,
+      items: [{ label: "Production's data", value: dataWords(stopped) }],
+      note: "Its data stays: 'sixb branches start' runs it again, 'sixb dev --branch' on your computer."
+    })
+  });
+}
+async function refreshBranch(api, branch, options) {
+  const since = branch.data.state === "ready" ? ` since it was branched (${age(Date.parse(branch.data.takenAt))})` : "";
+  const holder = await holderWords(api, branch);
+  const confirmed = await confirm({
+    question: `Refresh ${style.bold(branch.name)} from production?`,
+    lost: [
+      `What the branch wrote${since} is discarded: its objects, its datasets and its schema in production's database.`,
+      "It gets production's data again, as it is now.",
+      ...holder ? [`${holder}'s 'sixb dev --branch' stops; started again, it runs on the new data.`] : []
+    ],
+    verb: "Refresh",
+    yes: options.yes === true
+  });
+  if (!confirmed)
+    return;
+  const refreshed = await api.refresh(branch.name);
+  renderOutput(refreshed, {
+    ...options.json ? { json: true } : {},
+    renderText: () => renderKeyValues({
+      title: `${branch.name} gets production's data again`,
+      items: [{ label: "Production's data", value: dataWords(refreshed) }],
+      note: refreshed.wanted === "running" ? "Its preview restarts on the new data within minutes: 'sixb branches' follows it." : "Production copies it within minutes: 'sixb branches' follows it."
+    })
+  });
+}
+async function deleteBranch(api, branch, options) {
+  const holder = await holderWords(api, branch);
+  const confirmed = await confirm({
+    question: `Delete ${style.bold(branch.name)} next to production?`,
+    lost: [
+      "Everything the branch holds is deleted: its data and what it wrote since (its schema in production's database, its datasets, its files) and its preview.",
+      ...holder ? [`${holder} stops.`] : [],
+      "Your git branch and its commits stay: 'sixb branches create' or 'sixb dev --branch' creates it again, on production's data as it is then."
+    ],
+    verb: "Delete",
+    yes: options.yes === true
+  });
+  if (!confirmed)
+    return;
+  const deleted = await api.delete(branch.name);
+  renderOutput(deleted, {
+    ...options.json ? { json: true } : {},
+    renderText: () => renderKeyValues({
+      title: `${branch.name} is being deleted`,
+      items: [{ label: "Branch", value: branch.name }],
+      note: "Production drops its sandbox, its schema in production's database and its role within a minute."
+    })
+  });
+}
+async function runPreview(options) {
+  const name = options.name ?? await currentGitBranch(options.cwd ?? process.cwd());
+  const here = await options.here?.(name);
+  if (here)
+    return openSignedIn(name, await signInHere(here), options);
+  const api = await options.api();
+  const listing = await api.list();
+  const listed = listing.branches.find((candidate) => candidate.name === name);
+  if (listed)
+    await refuseAttached(api, listed);
+  const serving = listed?.wanted === "running" && listed.state === "ready";
+  if (!serving && listing.sandboxUnavailable) {
+    throw new CliError({
+      code: "branch.unavailable",
+      message: `Production can't run a branch's preview: it needs ${listing.sandboxUnavailable.message}.`,
+      hint: "Run 'sixb dev --branch' to run it on this computer."
+    }, EXIT_API);
+  }
+  const branch = serving && listed ? listed : await started(api, name, options.json === true);
+  const { url } = await api.signIn(branch.name);
+  return openSignedIn(branch.name, url, options);
+}
+async function openSignedIn(name, url, options) {
+  const signedIn = { name, url };
+  const person = options.json !== true && process.stdout.isTTY === true && process.env.SIXB_OUTPUT !== "json";
+  const opened = person && process.env.SIXB_CLI_NO_BROWSER !== "1" && await (options.open ?? openUrl)(url);
+  renderOutput(signedIn, {
+    ...options.json ? { json: true } : {},
+    renderText: () => renderKeyValues({
+      title: opened ? `Opened ${name} in your browser, signed in` : `Open this link to sign into ${name}`,
+      items: [{ label: "Preview", value: opened ? new URL(url).origin : url }],
+      ...opened ? {} : {
+        note: "It signs one browser in, once, within a minute: run 'sixb preview' again for another."
+      }
+    })
+  });
+}
+async function refuseAttached(api, branch) {
+  const holder = branch.attachment;
+  if (!holder)
+    return;
+  const yours = holder.userId === api.userId;
+  const whose = yours ? `your computer (${holder.machine})` : `${await api.personName(holder.userId) ?? "someone"}'s computer (${holder.machine})`;
+  throw new CliError({
+    code: "branch.attached",
+    message: `${branch.name} runs on ${whose}: its preview is paused meanwhile.`,
+    hint: yours ? "Open the app 'sixb dev --branch' serves there, or stop it and run this again." : "Run this again once they stop."
+  }, EXIT_API);
+}
+var PREVIEW_POLL_MS = 3000;
+var PREVIEW_START_MS = 15 * 60000;
+async function started(api, name, json) {
+  await api.create(name);
+  let branch = await api.start(name);
+  if (!json) {
+    const copying = branch.data.state !== "ready";
+    process.stderr.write(`${style.dim(`Starting ${name}: ${copying ? "production copies its data, then runs" : "production runs"} your pushed code…`)}
+`);
+  }
+  const deadline = Date.now() + PREVIEW_START_MS;
+  for (;; ) {
+    if (!branch || branch.wanted === "deleted") {
+      throw new CliError({ code: "not_found", message: `${name} was deleted as it started.` }, EXIT_API);
+    }
+    await refuseAttached(api, branch);
+    if (branch.wanted === "running" && branch.state === "ready")
+      return branch;
+    if (branch.data.state === "failed") {
+      throw new CliError({
+        code: "branch.failed",
+        message: `Production could not branch ${name}'s data: ${branch.data.error}`,
+        hint: "Run 'sixb preview' again to try once more."
+      }, EXIT_API);
+    }
+    if (branch.state === "failed" || branch.wanted === "stopped") {
+      throw new CliError({
+        code: "branch.failed",
+        message: `${name} could not start${branch.error ? `: ${branch.error.message}` : "."}`,
+        hint: "Run 'sixb branches' to see how it stands, then 'sixb preview' again."
+      }, EXIT_API);
+    }
+    if (Date.now() >= deadline) {
+      throw new CliError({
+        code: "timeout",
+        message: `${name} is still starting: production is ${branch.data.state === "copying" ? "branching its data" : "starting its code"}.`,
+        hint: "Run 'sixb preview' again in a few minutes."
+      }, EXIT_API);
+    }
+    await new Promise((resolve) => setTimeout(resolve, PREVIEW_POLL_MS));
+    branch = (await api.list()).branches.find((candidate) => candidate.name === name);
+  }
+}
+async function findBranch(api, name) {
+  const branch = (await api.list()).branches.find((candidate) => candidate.name === name);
+  if (branch)
+    return branch;
+  throw new CliError({
+    code: "not_found",
+    message: `There is no branch '${name}' next to production.`,
+    hint: `Run 'sixb branches create ${name}' to create it, or 'sixb branches' to list them.`
+  }, EXIT_API);
+}
+function dataWords(branch, now = Date.now()) {
+  switch (branch.data.state) {
+    case "ready":
+      return `from ${age(Date.parse(branch.data.takenAt), now)}`;
+    case "copying":
+      return "Copying";
+    default:
+      return "Copy failed";
+  }
+}
+async function stateWords(api, branch) {
+  const holder = branch.attachment;
+  if (holder) {
+    if (holder.userId === api.userId)
+      return "On your computer";
+    const person = await api.personName(holder.userId);
+    return person ? `On ${person}'s computer` : `On ${holder.machine}`;
+  }
+  if (branch.wanted === "deleted")
+    return "Deleting";
+  if (branch.state === "failed")
+    return "Needs attention";
+  if (branch.wanted === "stopped")
+    return "Not running";
+  if (branch.state === "ready")
+    return "Running";
+  if (branch.data.state === "copying")
+    return "Waiting for its data";
+  return branch.data.state === "failed" ? "Needs attention" : "Starting";
+}
+async function holderWords(api, branch) {
+  const holder = branch.attachment;
+  if (!holder)
+    return null;
+  if (holder.userId === api.userId)
+    return `Your run on ${holder.machine}`;
+  return `${await api.personName(holder.userId) ?? "Someone"}'s run on ${holder.machine}`;
+}
+async function confirm(input) {
+  if (input.yes)
+    return true;
+  if (!process.stdin.isTTY) {
+    fail(`${input.verb} needs a yes, and nobody is here to say it.`, "confirmation_required", "Pass --yes to go ahead without being asked.");
+  }
+  const say = (line) => process.stderr.write(`${line}
+`);
+  say(input.question);
+  for (const line of input.lost)
+    say(style.dim(`  ${line}`));
+  const prompt = createInterface({ input: process.stdin, output: process.stderr });
+  const answer = await prompt.question(`${input.verb}? [y/N] `).finally(() => prompt.close());
+  const confirmed = /^y(es)?$/i.test(answer.trim());
+  if (!confirmed)
+    say(style.dim("Nothing changed."));
+  return confirmed;
+}
+function openUrl(url) {
+  const [command, args] = process.platform === "darwin" ? ["open", [url]] : process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : ["xdg-open", [url]];
+  return new Promise((resolve) => {
+    const child = spawn(command, args, { stdio: "ignore" });
+    child.once("error", () => resolve(false));
+    child.once("exit", (code) => resolve(code === 0));
+  });
+}
+
 // src/commands/data.ts
 async function datasets(api, args) {
   const [sub, ...rest] = args;
@@ -1087,14 +2714,14 @@ function columnList(value) {
 }
 
 // src/commands/files.ts
-import { basename as basename2 } from "node:path";
+import { basename as basename3 } from "node:path";
 
 // src/upload.ts
-import { createHash } from "node:crypto";
+import { createHash as createHash2 } from "node:crypto";
 import { createReadStream, openAsBlob } from "node:fs";
 import { stat } from "node:fs/promises";
-import { basename } from "node:path";
-import { Readable } from "node:stream";
+import { basename as basename2 } from "node:path";
+import { Readable as Readable2 } from "node:stream";
 var SIMPLE_UPLOAD_MAX_BYTES = 25 * 1024 * 1024;
 var READ_CHUNK_BYTES = 1024 * 1024;
 async function uploadFile(api, source, options = {}) {
@@ -1107,7 +2734,7 @@ async function uploadFile(api, source, options = {}) {
   const progress = (stage, loadedBytes) => options.onProgress?.({ stage, loadedBytes, totalBytes: sizeBytes });
   const digest = await fileDigest(source, (hashedBytes) => progress("hash", hashedBytes));
   const upload = stagedUpload(await api.post("/api/files/uploads", {
-    fileName: basename(source),
+    fileName: basename2(source),
     ...options.mediaType ? { mediaType: options.mediaType } : {},
     sizeBytes,
     digest,
@@ -1172,7 +2799,7 @@ async function regularFileSize(source) {
   return info.size;
 }
 async function fileDigest(source, onBytes) {
-  const hash = createHash("sha256");
+  const hash = createHash2("sha256");
   let hashedBytes = 0;
   for await (const chunk of createReadStream(source, { highWaterMark: READ_CHUNK_BYTES })) {
     hash.update(chunk);
@@ -1182,7 +2809,7 @@ async function fileDigest(source, onBytes) {
   return `sha256:${hash.digest("hex")}`;
 }
 function fileStream(source, options) {
-  const stream = Readable.toWeb(createReadStream(source, { highWaterMark: READ_CHUNK_BYTES }));
+  const stream = Readable2.toWeb(createReadStream(source, { highWaterMark: READ_CHUNK_BYTES }));
   let readBytes = 0;
   return stream.pipeThrough(new TransformStream({
     transform(chunk, controller) {
@@ -1249,7 +2876,7 @@ async function files(api, args) {
     const source = positionals[0] ?? "";
     const logicalPath = options["--logical-path"];
     const mediaType = options["--media-type"];
-    const progress = process.stderr.isTTY ? progressLine(basename2(source)) : undefined;
+    const progress = process.stderr.isTTY ? progressLine(basename3(source)) : undefined;
     try {
       const fileRef = await uploadFile(api, source, {
         ...logicalPath ? { logicalPath } : {},
@@ -1339,18 +2966,18 @@ function parseContentUrl(value) {
 }
 
 // src/commands/memory.ts
-import { lstat, mkdir, readdir, readFile as readFile2, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { lstat, mkdir as mkdir3, readdir, readFile as readFile5, rm as rm4, writeFile as writeFile3 } from "node:fs/promises";
+import { dirname as dirname5, join as join5 } from "node:path";
 
 // src/memory.ts
-import { createHash as createHash2 } from "node:crypto";
+import { createHash as createHash3 } from "node:crypto";
 var AGENT_MEMORY_MANIFEST = "context/memory.json";
 var AGENT_MEMORY_ENTRY = "MEMORY.md";
 var AGENT_MEMORY_STARTER = `# Memory
 
 `;
 function agentMemoryFileHash(contents) {
-  return createHash2("sha256").update(contents).digest("hex");
+  return createHash3("sha256").update(contents).digest("hex");
 }
 
 // src/commands/memory.ts
@@ -1406,7 +3033,7 @@ async function save(api, args) {
   }
   let saved;
   try {
-    saved = asRecord(await api.post(`/api/agent-memory/${repo}/revisions`, {
+    saved = asRecord5(await api.post(`/api/agent-memory/${repo}/revisions`, {
       baseRevision: loaded.revision,
       message,
       changes
@@ -1502,8 +3129,8 @@ async function update(local, repo, manifest, remote) {
   return { manifest: next, revision: remote.revision, updated, conflicts };
 }
 async function fetchRepo(api, repo) {
-  const body = asRecord(await api.get(`/api/agent-memory/${repo}`));
-  const files = Array.isArray(body.files) ? body.files.map(asRecord) : null;
+  const body = asRecord5(await api.get(`/api/agent-memory/${repo}`));
+  const files = Array.isArray(body.files) ? body.files.map(asRecord5) : null;
   if (typeof body.revision !== "number" || !files?.every((file) => typeof file.path === "string" && typeof file.contents === "string")) {
     throw new CliError({ code: "invalid_api_response", message: "The Sixb API returned an invalid memory repo." }, EXIT_API);
   }
@@ -1518,15 +3145,15 @@ function localMemory(explicitDir) {
   if (!root) {
     fail("Specify --dir <path> or set SIXB_MEMORY_DIR.", "invalid_arguments", "Run 'sixb memory get user' to read memory without a local directory.");
   }
-  const manifestPath = contextDir ? join(contextDir, ...AGENT_MEMORY_MANIFEST.split("/")) : join(root, LOCAL_MANIFEST_NAME);
-  const fileOf = (repo, path) => join(root, repo, ...path.split("/"));
+  const manifestPath = contextDir ? join5(contextDir, ...AGENT_MEMORY_MANIFEST.split("/")) : join5(root, LOCAL_MANIFEST_NAME);
+  const fileOf = (repo, path) => join5(root, repo, ...path.split("/"));
   return {
     async readManifest() {
       let text;
       try {
-        text = await readFile2(manifestPath, "utf8");
+        text = await readFile5(manifestPath, "utf8");
       } catch (error) {
-        if (isFileError(error, "ENOENT"))
+        if (isFileError2(error, "ENOENT"))
           return { repos: {} };
         throw error;
       }
@@ -1537,8 +3164,8 @@ function localMemory(explicitDir) {
       }
     },
     async writeManifest(manifest) {
-      await mkdir(dirname(manifestPath), { recursive: true });
-      await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}
+      await mkdir3(dirname5(manifestPath), { recursive: true });
+      await writeFile3(manifestPath, `${JSON.stringify(manifest, null, 2)}
 `);
     },
     async readRepo(repo) {
@@ -1548,32 +3175,32 @@ function localMemory(explicitDir) {
         try {
           entries = await readdir(directory);
         } catch (error) {
-          if (isFileError(error, "ENOENT"))
+          if (isFileError2(error, "ENOENT"))
             return;
           throw error;
         }
         for (const name of entries) {
           const path = prefix ? `${prefix}/${name}` : name;
-          const stats = await lstat(join(directory, name));
+          const stats = await lstat(join5(directory, name));
           if (stats.isDirectory())
-            await walk(join(directory, name), path);
+            await walk(join5(directory, name), path);
           else if (stats.isFile())
-            files.set(path, await readFile2(join(directory, name), "utf8"));
+            files.set(path, await readFile5(join5(directory, name), "utf8"));
           else
             fail(`Memory file '${repo}/${path}' is not a regular file.`);
         }
       };
-      await walk(join(root, repo), "");
+      await walk(join5(root, repo), "");
       return files;
     },
     async write(repo, path, contents) {
       const file = fileOf(repo, path);
       if (contents === undefined) {
-        await rm(file, { force: true });
+        await rm4(file, { force: true });
         return;
       }
-      await mkdir(dirname(file), { recursive: true });
-      await writeFile(file, contents);
+      await mkdir3(dirname5(file), { recursive: true });
+      await writeFile3(file, contents);
     }
   };
 }
@@ -1623,13 +3250,13 @@ function installedRepos(manifest) {
   return ["user", "project"].filter((repo) => manifest.repos[repo] !== undefined);
 }
 function parseManifest(value) {
-  const repos = asRecord(asRecord(value).repos);
+  const repos = asRecord5(asRecord5(value).repos);
   const parsed = {};
   for (const repo of ["user", "project"]) {
     if (repos[repo] === undefined)
       continue;
-    const entry = asRecord(repos[repo]);
-    const files = asRecord(entry.files);
+    const entry = asRecord5(repos[repo]);
+    const files = asRecord5(entry.files);
     if (typeof entry.revision !== "number" || !Object.values(files).every((digest) => typeof digest === "string")) {
       throw new Error("invalid memory manifest");
     }
@@ -1642,8 +3269,8 @@ function parseManifest(value) {
 }
 
 // src/commands/models.ts
-import { access, mkdir as mkdir2, stat as stat2 } from "node:fs/promises";
-import { dirname as dirname2, extname, join as join2, parse } from "node:path";
+import { access, mkdir as mkdir4, stat as stat2 } from "node:fs/promises";
+import { dirname as dirname6, extname, join as join6, parse } from "node:path";
 var MODEL_KINDS = ["language", "image", "video", "speech", "transcription"];
 async function models(api, args) {
   const [sub, ...rest] = args;
@@ -1998,12 +3625,12 @@ async function saveFiles(api, callId, files, output) {
     const number = files.length > 1 ? `-${index + 1}` : "";
     const extension = (file.mediaType && EXTENSIONS[file.mediaType]) ?? "";
     if (directory)
-      return join2(output, `${callId}${number}${extension || ".bin"}`);
+      return join6(output, `${callId}${number}${extension || ".bin"}`);
     const { dir, name, ext } = parse(output);
-    return join2(dir, `${name}${number}${extension || ext}`);
+    return join6(dir, `${name}${number}${extension || ext}`);
   });
   for (const [index, path] of paths.entries()) {
-    await mkdir2(dirname2(path), { recursive: true });
+    await mkdir4(dirname6(path), { recursive: true });
     await api.download(`/api/ai/model-calls/${idSegment(callId)}/files/content`, path, {
       path: `/files/${index}`
     });
@@ -2485,7 +4112,7 @@ async function objectsSearch(api, args) {
   if (!text.trim() || text.length > CLI_LIMITS.vectorSearchText.maximum) {
     fail(`Semantic search text must be nonempty and at most ${CLI_LIMITS.vectorSearchText.maximum} characters.`);
   }
-  const objectType = asRecord(await api.get(`/api/object-types/${encodeURIComponent(objectTypeId)}`));
+  const objectType = asRecord5(await api.get(`/api/object-types/${encodeURIComponent(objectTypeId)}`));
   const profile = selectVectorProfile(objectTypeId, objectType, options["--vector-profile"]);
   writeJson(await api.post("/api/objects/query", {
     query: {
@@ -2541,7 +4168,7 @@ async function objectsQuery(api, args) {
   if (!source)
     fail("objects query requires --file <path|->.");
   const input = await readJson(source);
-  const record = asRecord(input);
+  const record = asRecord5(input);
   const body = Object.hasOwn(record, "query") ? { ...record, ...Object.hasOwn(record, "includeTotal") ? {} : { includeTotal } } : { query: input, includeTotal };
   writeJson(await api.post("/api/objects/query", body));
 }
@@ -2550,7 +4177,7 @@ async function objectsScalar(api, operation, args) {
     return writeText(`Usage: sixb objects ${operation} --file <path|->`);
   const source = singleFileOption(args, `objects ${operation}`);
   const input = await readJson(source);
-  const record = asRecord(input);
+  const record = asRecord5(input);
   writeJson(await api.post(`/api/objects/query/${operation}`, {
     query: Object.hasOwn(record, "query") ? record.query : input
   }));
@@ -2569,7 +4196,7 @@ async function objectsFacets(api, args) {
   if (!options["--file"])
     fail("objects facets requires --file <path|->.");
   const body = await readJson(options["--file"]);
-  const record = asRecord(body);
+  const record = asRecord5(body);
   if (!Object.hasOwn(record, "query") || !Object.hasOwn(record, "facets")) {
     fail("objects facets input must contain query and facets.");
   }
@@ -2674,7 +4301,7 @@ async function ontology(api, args) {
     if (!Array.isArray(value))
       fail("The ontology API returned an invalid response.");
     return writeJson(value.map((entry) => {
-      const type = asRecord(entry);
+      const type = asRecord5(entry);
       const properties = asRecords(type.properties);
       const vectorProfiles = vectorProfileNames(type);
       return {
@@ -2799,81 +4426,6 @@ async function schedules(api, args) {
   fail(`Unknown schedules command '${sub}'.`);
 }
 
-// src/format.ts
-function wantsJson(explicitJson) {
-  if (explicitJson === true)
-    return true;
-  if (process.env.SIXB_OUTPUT === "json")
-    return true;
-  return process.stdout.isTTY !== true;
-}
-function renderOutput(data, options) {
-  if (wantsJson(options.json)) {
-    writeJson(data);
-    return;
-  }
-  writeText(options.renderText());
-}
-var useColor = () => process.stdout.isTTY === true && !process.env.NO_COLOR;
-var style = {
-  bold: (text) => useColor() ? `\x1B[1m${text}\x1B[0m` : text,
-  dim: (text) => useColor() ? `\x1B[2m${text}\x1B[0m` : text,
-  blue: (text) => useColor() ? `\x1B[34m${text}\x1B[0m` : text,
-  green: (text) => useColor() ? `\x1B[32m${text}\x1B[0m` : text,
-  red: (text) => useColor() ? `\x1B[31m${text}\x1B[0m` : text
-};
-function renderTable(options) {
-  const lines = [];
-  if (options.title || options.subtitle) {
-    const heading = [
-      options.title ? style.bold(options.title) : "",
-      options.subtitle ? style.dim(options.subtitle) : ""
-    ].filter(Boolean).join("  ");
-    lines.push(heading);
-  }
-  if (options.rows.length === 0) {
-    lines.push(style.dim(options.emptyMessage ?? "No results."));
-    return lines.join(`
-`);
-  }
-  const widths = options.headers.map((header, column) => Math.max(header.length, ...options.rows.map((row) => (row[column] ?? "").length)));
-  const formatRow = (cells) => cells.map((cell, index) => cell.padEnd(widths[index] ?? 0)).join("  ");
-  lines.push(style.dim(formatRow(options.headers)));
-  for (const row of options.rows) {
-    lines.push(formatRow(options.headers.map((_, index) => row[index] ?? "")));
-  }
-  return lines.join(`
-`);
-}
-function renderKeyValues(options) {
-  const lines = [];
-  if (options.title) {
-    const painted = options.titleTone === "green" ? style.green(style.bold(options.title)) : options.titleTone === "red" ? style.red(style.bold(options.title)) : style.bold(options.title);
-    lines.push(options.subtitle ? `${painted}  ${style.dim(options.subtitle)}` : painted);
-  }
-  const width = Math.max(0, ...options.items.map((item) => item.label.length));
-  for (const item of options.items) {
-    lines.push(`${style.dim(`${item.label.padEnd(width)}:`)} ${item.value}`);
-  }
-  if (options.note)
-    lines.push("", options.note);
-  return lines.join(`
-`);
-}
-function formatShortDate(value) {
-  if (typeof value !== "string" || !value)
-    return "—";
-  const parsed = Date.parse(value);
-  if (Number.isNaN(parsed))
-    return value;
-  return new Date(parsed).toISOString().slice(0, 10);
-}
-function formatGroups(value) {
-  if (!Array.isArray(value) || value.length === 0)
-    return "all";
-  return value.map(String).join(", ");
-}
-
 // src/commands/tokens.ts
 var DURATION_PATTERN = /^(\d+)([smhdwy])$/i;
 var DURATION_MS = {
@@ -2890,7 +4442,7 @@ async function tokens(api, args) {
     return writeText(GROUP_HELP.tokens);
   if (sub === "list") {
     const { options } = parseCommandArgs(rest, { "--json": "boolean" }, "tokens list");
-    const result = asRecord(await api.get("/api/auth/access-tokens"));
+    const result = asRecord5(await api.get("/api/auth/access-tokens"));
     const items = asRecords(result.accessTokens);
     return renderOutput(result, {
       json: options["--json"],
@@ -2910,7 +4462,7 @@ async function tokens(api, args) {
     assertNotAccessToken(api);
     const expiresAt = resolveExpiration(options["--expires-at"], options["--expires-in"]);
     const groupIds = normalizeGroupIds(options["--group"]);
-    const result = asRecord(await api.post("/api/auth/access-tokens", {
+    const result = asRecord5(await api.post("/api/auth/access-tokens", {
       name,
       ...expiresAt ? { expiresAt } : {},
       ...groupIds.length > 0 ? { groupIds } : {}
@@ -2925,7 +4477,7 @@ async function tokens(api, args) {
     const tokenId = positionals[0]?.trim();
     if (!tokenId)
       fail("Usage: sixb tokens revoke <token-id>");
-    const result = asRecord(await api.post(`/api/auth/access-tokens/${idSegment(tokenId)}/revoke`, {}));
+    const result = asRecord5(await api.post(`/api/auth/access-tokens/${idSegment(tokenId)}/revoke`, {}));
     return renderOutput(result, {
       json: options["--json"],
       renderText: () => revokedTokenView(result, "Revoked personal access token")
@@ -2949,7 +4501,7 @@ function tokenTable(items, subtitle, emptyMessage) {
   });
 }
 function createdTokenView(result, title, subtitle) {
-  const token = asRecord(result.accessToken);
+  const token = asRecord5(result.accessToken);
   return renderKeyValues({
     title,
     titleTone: "green",
@@ -2965,7 +4517,7 @@ function createdTokenView(result, title, subtitle) {
   });
 }
 function revokedTokenView(result, title, subtitle) {
-  const token = asRecord(result.accessToken);
+  const token = asRecord5(result.accessToken);
   return renderKeyValues({
     title,
     ...subtitle ? { subtitle } : {},
@@ -3020,7 +4572,7 @@ async function serviceAccounts(api, args) {
     return writeText(GROUP_HELP["service-accounts"]);
   if (sub === "list") {
     const { options } = parseCommandArgs(rest, { "--json": "boolean" }, "service-accounts list");
-    const result = asRecord(await api.get("/api/auth/service-accounts"));
+    const result = asRecord5(await api.get("/api/auth/service-accounts"));
     const items = asRecords(result.serviceAccounts);
     return renderOutput(result, {
       json: options["--json"],
@@ -3049,13 +4601,13 @@ async function serviceAccounts(api, args) {
     if (!name)
       fail("Usage: sixb service-accounts create <name> [--id <id>] [--group <id>]");
     const groupIds = normalizeGroupIds(options["--group"]);
-    const result = asRecord(await api.post("/api/auth/service-accounts", {
+    const result = asRecord5(await api.post("/api/auth/service-accounts", {
       ...options["--id"]?.trim() ? { id: options["--id"].trim() } : {},
       name,
       ...options["--description"]?.trim() ? { description: options["--description"].trim() } : {},
       ...groupIds.length > 0 ? { groupIds } : {}
     }));
-    const sa = asRecord(result.serviceAccount);
+    const sa = asRecord5(result.serviceAccount);
     return renderOutput(result, {
       json: options["--json"],
       renderText: () => renderKeyValues({
@@ -3075,8 +4627,8 @@ async function serviceAccounts(api, args) {
     const id = positionals[0]?.trim();
     if (!id)
       fail("Usage: sixb service-accounts disable <service-account-id>");
-    const result = asRecord(await api.post(`/api/auth/service-accounts/${idSegment(id)}/disable`, {}));
-    const sa = asRecord(result.serviceAccount);
+    const result = asRecord5(await api.post(`/api/auth/service-accounts/${idSegment(id)}/disable`, {}));
+    const sa = asRecord5(result.serviceAccount);
     return renderOutput(result, {
       json: options["--json"],
       renderText: () => renderKeyValues({
@@ -3102,7 +4654,7 @@ async function serviceAccountTokens(api, args) {
   if (action === "list") {
     const { positionals, options } = parseCommandArgs(rest, { "--json": "boolean" }, "service-accounts tokens list", 1);
     const saId = positionals[0]?.trim() ?? "";
-    const result = asRecord(await api.get(`/api/auth/service-accounts/${idSegment(saId)}/access-tokens`));
+    const result = asRecord5(await api.get(`/api/auth/service-accounts/${idSegment(saId)}/access-tokens`));
     const items = asRecords(result.accessTokens);
     return renderOutput(result, {
       json: options["--json"],
@@ -3124,7 +4676,7 @@ async function serviceAccountTokens(api, args) {
     assertNotAccessToken(api);
     const expiresAt = resolveExpiration(options["--expires-at"], options["--expires-in"]);
     const groupIds = normalizeGroupIds(options["--group"]);
-    const result = asRecord(await api.post(`/api/auth/service-accounts/${idSegment(saId)}/access-tokens`, {
+    const result = asRecord5(await api.post(`/api/auth/service-accounts/${idSegment(saId)}/access-tokens`, {
       name,
       ...expiresAt ? { expiresAt } : {},
       ...groupIds.length > 0 ? { groupIds } : {}
@@ -3141,7 +4693,7 @@ async function serviceAccountTokens(api, args) {
     if (!tokenId) {
       fail("Usage: sixb service-accounts tokens revoke <service-account-id> <token-id>");
     }
-    const result = asRecord(await api.post(`/api/auth/service-accounts/${idSegment(saId)}/access-tokens/${idSegment(tokenId)}/revoke`, {}));
+    const result = asRecord5(await api.post(`/api/auth/service-accounts/${idSegment(saId)}/access-tokens/${idSegment(tokenId)}/revoke`, {}));
     return renderOutput(result, {
       json: options["--json"],
       renderText: () => revokedTokenView(result, "Revoked service-account token", saId)
@@ -3157,7 +4709,7 @@ async function shares(api, args) {
     return writeText(GROUP_HELP.shares);
   if (sub === "list") {
     const { options } = parseCommandArgs(rest, { "--definition": "string", "--primary-id": "string", "--json": "boolean" }, "shares list");
-    const result = asRecord(await api.get("/api/share-grants", {
+    const result = asRecord5(await api.get("/api/share-grants", {
       ...options["--definition"] ? { definitionId: options["--definition"] } : {},
       ...options["--primary-id"] ? { primaryId: options["--primary-id"] } : {}
     }));
@@ -3184,8 +4736,8 @@ async function shares(api, args) {
       fail("shares create requires --file <path|-> with the share grant payload.");
     }
     const payload = await readJson(options["--file"]);
-    const result = asRecord(await api.post("/api/share-grants", payload));
-    const grant = asRecord(result.grant);
+    const result = asRecord5(await api.post("/api/share-grants", payload));
+    const grant = asRecord5(result.grant);
     return renderOutput(result, {
       json: options["--json"],
       renderText: () => renderKeyValues({
@@ -3203,7 +4755,7 @@ async function shares(api, args) {
   if (sub === "revoke") {
     const { positionals, options } = parseCommandArgs(rest, { "--json": "boolean" }, "shares revoke", 1);
     const grantId = positionals[0]?.trim() ?? "";
-    const result = asRecord(await api.delete(`/api/share-grants/${idSegment(grantId)}`));
+    const result = asRecord5(await api.delete(`/api/share-grants/${idSegment(grantId)}`));
     return renderOutput(result, {
       json: options["--json"],
       renderText: () => renderKeyValues({
@@ -3217,7 +4769,7 @@ async function shares(api, args) {
 
 // src/commands/status.ts
 async function fetchStatus(api, context) {
-  const project = asRecord(await api.get("/api/project"));
+  const project = asRecord5(await api.get("/api/project"));
   if (typeof project.id !== "string" || project.id.length === 0) {
     throw new CliError({ code: "invalid_api_response", message: "The Sixb API returned an invalid project." }, EXIT_API);
   }
@@ -3627,7 +5179,7 @@ async function users(api, args) {
       return writeJson(await api.get(`/api/users/${idSegment(user)}`));
     }
     const page = await api.get("/api/users", { email: user });
-    const [member] = isRecord(page) && Array.isArray(page.users) ? page.users : [];
+    const [member] = isRecord2(page) && Array.isArray(page.users) ? page.users : [];
     if (member === undefined) {
       throw new CliError({ code: "not_found", message: `No member has the email '${user}'.` }, EXIT_API);
     }
@@ -3654,12 +5206,12 @@ function listQuery(options) {
     ...options["--offset"] === undefined ? {} : { offset: String(nonNegativeInteger("--offset", options["--offset"])) }
   };
 }
-function isRecord(value) {
+function isRecord2(value) {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 // src/commands/workflows.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
+import { randomUUID as randomUUID4 } from "node:crypto";
 async function workflows(api, args) {
   const [sub, ...rest] = args;
   if (!sub || isHelp(sub) || requestsHelp(rest))
@@ -3683,7 +5235,7 @@ async function workflows(api, args) {
     if (Array.isArray(input) || typeof input !== "object" || input === null) {
       fail("Workflow input must be a JSON object.");
     }
-    const runId = options["--run-id"] ?? `run_${randomUUID2()}`;
+    const runId = options["--run-id"] ?? `run_${randomUUID4()}`;
     return writeRequestResult(await api.post(`/api/workflows/${idSegment(workflowId)}/runs`, {
       input,
       runId
@@ -3720,7 +5272,9 @@ var COMMANDS = {
   models,
   logs,
   activity,
-  connectors
+  connectors,
+  branches: (api, args) => branches(api, args),
+  preview: (api, args) => preview(api, args)
 };
 function isInstanceCommand(command) {
   return Object.hasOwn(COMMANDS, command);
@@ -3733,672 +5287,9 @@ async function dispatch(api, command, args, context = {}) {
 }
 
 // src/commands/auth.ts
-import { spawn } from "node:child_process";
-import { hostname } from "node:os";
-import { createInterface } from "node:readline/promises";
-
-// src/profiles.ts
-import { randomUUID as randomUUID3 } from "node:crypto";
-import { chmod, mkdir as mkdir3, readFile as readFile3, rename, rm as rm2, writeFile as writeFile2 } from "node:fs/promises";
-import { homedir } from "node:os";
-import { dirname as dirname4, isAbsolute, join as join4 } from "node:path";
-
-// src/project.ts
-import { existsSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname as dirname3, join as join3, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
-var PROJECT_COMMANDS = new Set([
-  "dev",
-  "serve",
-  "check",
-  "typegen",
-  "build",
-  "run",
-  "env",
-  "deploy",
-  "desktop",
-  "db",
-  "lake",
-  "connect"
-]);
-function findProjectSixb(cwd = process.cwd()) {
-  if (!process.versions.bun)
-    return null;
-  const installedIn = findInstalledSixb(cwd);
-  if (!installedIn)
-    return null;
-  try {
-    return createRequire(join3(installedIn, "package.json")).resolve("sixb/command");
-  } catch (error) {
-    if (isNotFound(error))
-      return null;
-    throw error;
-  }
-}
-function findInstalledSixb(cwd) {
-  for (let dir = resolve(cwd);; dir = dirname3(dir)) {
-    if (existsSync(join3(dir, "node_modules", "sixb", "package.json")))
-      return dir;
-    if (dirname3(dir) === dir)
-      return null;
-  }
-}
-async function runProjectSixb(entry) {
-  process.argv[1] = entry;
-  await import(pathToFileURL(entry).href);
-}
-function findProjectRoot(cwd = process.cwd()) {
-  for (let dir = resolve(cwd);; dir = dirname3(dir)) {
-    if (existsSync(join3(dir, "sixb.config.ts")))
-      return dir;
-    if (dirname3(dir) === dir)
-      return null;
-  }
-}
-function isNotFound(error) {
-  const code = error?.code;
-  return code === "MODULE_NOT_FOUND" || code === "ERR_PACKAGE_PATH_NOT_EXPORTED";
-}
-
-// src/session.ts
-class SixbSessionEndedError extends Error {
-  name = "SixbSessionEndedError";
-}
-var REFRESH_MARGIN_MS = 60000;
-function normalizeApiUrl(value) {
-  const trimmed = value.trim();
-  if (trimmed.startsWith("unix:")) {
-    const socketPath = trimmed.slice("unix:".length);
-    if (!socketPath) {
-      fail(`Invalid API URL '${value}'. Use a full http(s) URL or unix:<path>.`);
-    }
-    return trimmed;
-  }
-  if (!/^https?:\/\//i.test(trimmed)) {
-    fail(`Invalid API URL '${value}'. Use a full http(s) URL.`);
-  }
-  let url;
-  try {
-    url = new URL(trimmed);
-  } catch {
-    fail(`Invalid API URL '${value}'. Use a full http(s) URL.`);
-  }
-  const pathname = url.pathname.replace(/\/+$/, "").replace(/\/api$/, "");
-  return `${url.origin}${pathname}`;
-}
-async function startDeviceLogin(options) {
-  const baseUrl = normalizeApiUrl(options.baseUrl);
-  const response = await postJson(baseUrl, "/api/auth/device-authorizations", {
-    clientName: options.clientName
-  });
-  if (!response.ok)
-    throw await responseError(response, "start device login");
-  const body = asRecord2(await response.json());
-  const deviceCode = nonblank(body.deviceCode);
-  const userCode = nonblank(body.userCode);
-  const verificationUriComplete = nonblank(body.verificationUriComplete);
-  const expiresAt = nonblank(body.expiresAt);
-  const interval = body.interval;
-  if (!deviceCode || !userCode || !verificationUriComplete || !expiresAt || !Number.isFinite(Date.parse(expiresAt)) || typeof interval !== "number" || !Number.isFinite(interval)) {
-    throw apiFailure("The Sixb API returned an invalid device login response.", "invalid_api_response");
-  }
-  if (new URL(verificationUriComplete).origin !== new URL(baseUrl).origin) {
-    throw apiFailure("The device login page is not on the Sixb API origin.", "invalid_api_response");
-  }
-  const intervalMs = Math.max(1, Math.min(10, interval)) * 1000;
-  return {
-    userCode,
-    verificationUriComplete,
-    async complete() {
-      while (Date.now() < Date.parse(expiresAt)) {
-        const poll = await postJson(baseUrl, "/api/auth/device-authorizations/token", {
-          deviceCode
-        });
-        if (!poll.ok)
-          throw await responseError(poll, "complete device login");
-        const result = asRecord2(await poll.json());
-        if (result.status === "approved")
-          return parseSessionTokens(result);
-        if (result.status === "denied")
-          throw apiFailure("Device login was denied.", "login_failed");
-        if (result.status === "expired")
-          break;
-        if (result.status !== "pending") {
-          throw apiFailure("The Sixb API returned an unknown device login status.", "invalid_api_response");
-        }
-        await new Promise((resolve) => setTimeout(resolve, intervalMs));
-      }
-      throw apiFailure("Device login expired. Start it again.", "login_failed");
-    }
-  };
-}
-async function getSessionAccessToken(options) {
-  const tokens = await options.store.load();
-  if (!tokens)
-    return null;
-  const remainingMs = Date.parse(tokens.accessExpiresAt) - Date.now();
-  if (remainingMs > REFRESH_MARGIN_MS)
-    return tokens.accessToken;
-  try {
-    return (await renewSession(options, tokens)).accessToken;
-  } catch (error) {
-    if (!(error instanceof SixbSessionEndedError) && remainingMs > 0)
-      return tokens.accessToken;
-    throw error;
-  }
-}
-async function signOutSession(options) {
-  let accessToken = null;
-  try {
-    accessToken = await getSessionAccessToken(options);
-  } catch (error) {
-    if (error instanceof SixbSessionEndedError)
-      return;
-  }
-  const baseUrl = normalizeApiUrl(options.baseUrl);
-  if (accessToken) {
-    const response = await fetch(`${baseUrl}/api/auth/sign-out`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${accessToken}` }
-    });
-    if (!response.ok && response.status !== 401) {
-      throw await responseError(response, "sign out");
-    }
-  }
-  await options.store.clear();
-}
-async function renewSession(options, current) {
-  const baseUrl = normalizeApiUrl(options.baseUrl);
-  const response = await postJson(baseUrl, "/api/auth/refresh", {
-    refreshToken: current.refreshToken
-  });
-  if (response.status === 401) {
-    await options.store.clear();
-    throw new SixbSessionEndedError("The session has ended. Sign in again.");
-  }
-  if (!response.ok)
-    throw await responseError(response, "refresh the session");
-  const next = parseSessionTokens(asRecord2(await response.json()));
-  await options.store.save(next);
-  return next;
-}
-async function postJson(baseUrl, path, body) {
-  return fetch(`${baseUrl}${path}`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body)
-  });
-}
-function parseSessionTokens(record) {
-  const accessToken = nonblank(record.accessToken);
-  const refreshToken = nonblank(record.refreshToken);
-  const rawExpiresAt = nonblank(record.accessExpiresAt);
-  const expiresIn = record.expiresIn;
-  const accessExpiresAt = rawExpiresAt && !Number.isNaN(Date.parse(rawExpiresAt)) ? rawExpiresAt : typeof expiresIn === "number" && Number.isFinite(expiresIn) && expiresIn > 0 ? new Date(Date.now() + expiresIn * 1000).toISOString() : undefined;
-  if (!accessToken || !refreshToken || !accessExpiresAt) {
-    throw apiFailure("The Sixb API returned invalid session tokens.", "invalid_api_response");
-  }
-  return { accessToken, refreshToken, accessExpiresAt };
-}
-function apiFailure(message, code, status) {
-  return new CliError({ code, ...status === undefined ? {} : { status }, message }, EXIT_API);
-}
-async function responseError(response, action) {
-  const text = await response.text().catch(() => "");
-  try {
-    const parsed = asRecord2(JSON.parse(text));
-    if (typeof parsed.error === "string" && parsed.error) {
-      return apiFailure(`Failed to ${action}: ${parsed.error}`, "api_error", response.status);
-    }
-  } catch {}
-  return apiFailure(`Failed to ${action} (HTTP ${response.status}).`, "api_error", response.status);
-}
-function nonblank(value) {
-  return typeof value === "string" && value.trim() ? value.trim() : undefined;
-}
-function asRecord2(value) {
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
-}
-
-// src/profiles.ts
-var CONFIG_DIRECTORY_MODE = 448;
-var CONFIG_FILE_MODE = 384;
-var PROFILE_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-var LOCAL_DEV_API_URL = "http://localhost:3001";
-function resolveConfigPath(options = {}) {
-  const env = options.env ?? process.env;
-  const configuredRoot = nonblank2(env.XDG_CONFIG_HOME);
-  if (configuredRoot && !isAbsolute(configuredRoot)) {
-    fail("XDG_CONFIG_HOME must be an absolute path.", "invalid_config");
-  }
-  const root = configuredRoot ?? join4(options.homeDirectory ?? homedir(), ".config");
-  return join4(root, "sixb", "config.json");
-}
-async function readConfig(options = {}) {
-  const path = resolveConfigPath(options);
-  let text;
-  try {
-    text = await readFile3(path, "utf8");
-  } catch (error) {
-    if (isFileError2(error, "ENOENT"))
-      return emptyConfig();
-    throw error;
-  }
-  let value;
-  try {
-    value = JSON.parse(text);
-  } catch {
-    fail(`Profile config '${path}' is not valid JSON.`, "invalid_config");
-  }
-  return parseConfig(value, path);
-}
-async function updateConfig(update, options = {}) {
-  const path = resolveConfigPath(options);
-  const directory = dirname4(path);
-  const config = parseConfig(update(await readConfig(options)), path);
-  const temporary = join4(directory, `.config-${process.pid}-${randomUUID3()}.tmp`);
-  await mkdir3(directory, { recursive: true, mode: CONFIG_DIRECTORY_MODE });
-  await chmod(directory, CONFIG_DIRECTORY_MODE);
-  try {
-    await writeFile2(temporary, `${JSON.stringify(config, null, 2)}
-`, {
-      encoding: "utf8",
-      flag: "wx",
-      mode: CONFIG_FILE_MODE
-    });
-    await rename(temporary, path);
-    await chmod(path, CONFIG_FILE_MODE);
-  } catch (error) {
-    await rm2(temporary, { force: true }).catch(() => {});
-    throw error;
-  }
-  return config;
-}
-async function selectInstance(input = {}) {
-  const env = input.env ?? process.env;
-  const saved = async (name, source) => {
-    const stored = requireProfile(await readConfig(input), name);
-    return { apiUrl: stored.apiUrl, source, profile: { name, stored } };
-  };
-  const apiUrlFlag = nonblank2(input.apiUrl);
-  if (apiUrlFlag)
-    return { apiUrl: normalizeApiUrl(apiUrlFlag), source: "api-url-flag" };
-  const profileFlag = nonblank2(input.profile);
-  if (profileFlag)
-    return saved(profileFlag, "profile-flag");
-  const envApiUrl = nonblank2(env.SIXB_API_URL);
-  if (envApiUrl)
-    return { apiUrl: normalizeApiUrl(envApiUrl), source: "environment" };
-  const envProfile = nonblank2(env.SIXB_PROFILE);
-  if (envProfile)
-    return saved(envProfile, "profile-environment");
-  const { currentProfile } = await readConfig(input);
-  return currentProfile ? saved(currentProfile, "current-profile") : null;
-}
-async function resolveProfile(input = {}) {
-  const env = input.env ?? process.env;
-  const runId = nonblank2(env.SIXB_RUN_ID);
-  const selected = await selectInstance(input);
-  const base = {
-    apiUrl: selected?.apiUrl ?? (findProjectRoot(input.cwd) ? LOCAL_DEV_API_URL : ""),
-    source: selected?.source ?? "default",
-    ...selected?.profile ? { profile: selected.profile.name } : {},
-    ...runId ? { runId } : {}
-  };
-  const explicitToken = nonblank2(input.token);
-  if (explicitToken)
-    return { ...base, token: explicitToken, tokenSource: "--token" };
-  if (selected?.profile) {
-    return { ...base, ...await profileToken(selected.profile, input) };
-  }
-  const envToken = nonblank2(env.SIXB_API_TOKEN);
-  if (selected?.source === "environment" && envToken) {
-    return { ...base, token: envToken, tokenSource: "SIXB_API_TOKEN" };
-  }
-  return base;
-}
-function requireProfile(config, name) {
-  assertProfileName(name);
-  const profile = config.profiles[name];
-  if (!profile) {
-    fail(`Profile '${name}' does not exist.`, "profile_not_found", "sixb profile list");
-  }
-  return profile;
-}
-function assertProfileName(name) {
-  if (!PROFILE_NAME_PATTERN.test(name)) {
-    fail("Profile names must be 1-64 characters using letters, numbers, '.', '_', or '-'.");
-  }
-}
-
-class ProfileUnansweredError extends Error {
-  apiUrl;
-  constructor(apiUrl, cause) {
-    super(cause instanceof Error ? cause.message : String(cause), { cause });
-    this.apiUrl = apiUrl;
-    this.name = "ProfileUnansweredError";
-  }
-}
-async function profileToken({ name, stored }, options) {
-  if (!stored.session) {
-    return stored.token ? { token: stored.token, tokenSource: "profile" } : {};
-  }
-  const token = await getSessionAccessToken({
-    baseUrl: stored.apiUrl,
-    store: profileSessionStore(name, options)
-  }).catch((error) => {
-    if (!(error instanceof SixbSessionEndedError)) {
-      throw new ProfileUnansweredError(stored.apiUrl, error);
-    }
-    return null;
-  });
-  if (!token) {
-    throw new CliError({
-      code: "signed_out",
-      message: `The sign-in for profile '${name}' has ended.`,
-      hint: `sixb login ${stored.apiUrl} --profile ${name}`
-    }, EXIT_API);
-  }
-  return { token, tokenSource: "session" };
-}
-function profileSessionStore(profile, options = {}) {
-  const update = (change) => updateConfig((config) => ({
-    ...config,
-    profiles: { ...config.profiles, [profile]: change(requireProfile(config, profile)) }
-  }), options);
-  return {
-    load: async () => requireProfile(await readConfig(options), profile).session ?? null,
-    save: async (session) => void await update((stored) => ({ ...stored, session })),
-    clear: async () => void await update(({ session: _ended, ...stored }) => stored)
-  };
-}
-function emptyConfig() {
-  return { version: 1, profiles: {} };
-}
-function parseConfig(value, path) {
-  const record = asRecord3(value);
-  if (record.version !== 1 || !isRecord2(record.profiles)) {
-    failInvalidConfig(path);
-  }
-  const profiles = {};
-  for (const [name, rawProfile] of Object.entries(record.profiles)) {
-    assertProfileName(name);
-    const profile = asRecord3(rawProfile);
-    const apiUrl = nonblankString(profile.apiUrl);
-    const projectId = nonblankString(profile.projectId);
-    const token = profile.token === undefined ? undefined : nonblankString(profile.token);
-    const session = profile.session === undefined ? undefined : parseStoredSession(profile.session);
-    if (!apiUrl || !projectId || profile.token !== undefined && !token || profile.session !== undefined && !session || token && session) {
-      failInvalidConfig(path);
-    }
-    profiles[name] = {
-      apiUrl: normalizeApiUrl(apiUrl),
-      projectId,
-      ...token ? { token } : {},
-      ...session ? { session } : {}
-    };
-  }
-  const currentProfile = record.currentProfile === undefined ? undefined : nonblankString(record.currentProfile);
-  if (record.currentProfile !== undefined && !currentProfile || currentProfile && !profiles[currentProfile]) {
-    failInvalidConfig(path);
-  }
-  return {
-    version: 1,
-    ...currentProfile ? { currentProfile } : {},
-    profiles
-  };
-}
-function parseStoredSession(value) {
-  const record = asRecord3(value);
-  const accessToken = nonblankString(record.accessToken);
-  const refreshToken = nonblankString(record.refreshToken);
-  const accessExpiresAt = nonblankString(record.accessExpiresAt);
-  if (!accessToken || !refreshToken || !accessExpiresAt || Number.isNaN(Date.parse(accessExpiresAt))) {
-    return;
-  }
-  return { accessToken, refreshToken, accessExpiresAt };
-}
-function failInvalidConfig(path) {
-  fail(`Profile config '${path}' has an invalid shape.`, "invalid_config");
-}
-function nonblank2(value) {
-  const trimmed = value?.trim();
-  return trimmed ? trimmed : undefined;
-}
-function nonblankString(value) {
-  return typeof value === "string" ? nonblank2(value) : undefined;
-}
-function asRecord3(value) {
-  return isRecord2(value) ? value : {};
-}
-function isRecord2(value) {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-function isFileError2(error, code) {
-  return error instanceof Error && "code" in error && error.code === code;
-}
-
-// src/api-client.ts
-import { randomUUID as randomUUID4 } from "node:crypto";
-import { createWriteStream } from "node:fs";
-import { readFile as readFile4, rename as rename2, rm as rm3 } from "node:fs/promises";
-import { request as httpRequest } from "node:http";
-import { basename as basename3, dirname as dirname5, join as join5 } from "node:path";
-import { Readable as Readable2 } from "node:stream";
-import { pipeline } from "node:stream/promises";
-var UNIX_BASE_URL_PREFIX = "unix:";
-var RUN_HEADER = "x-sixb-run";
-
-class ApiClient {
-  baseUrl;
-  token;
-  socketPath;
-  runId;
-  constructor(options) {
-    const baseUrl = options.baseUrl.replace(/\/+$/, "");
-    this.socketPath = baseUrl.startsWith(UNIX_BASE_URL_PREFIX) ? baseUrl.slice(UNIX_BASE_URL_PREFIX.length) : undefined;
-    this.baseUrl = this.socketPath === undefined ? baseUrl : "http://localhost";
-    this.token = options.token || undefined;
-    this.runId = options.runId || undefined;
-  }
-  async request(method, path, options = {}) {
-    const url = this.url(path, options.query);
-    const init = {
-      method,
-      ...options.signal ? { signal: options.signal } : {}
-    };
-    if (options.body !== undefined) {
-      init.headers = { "content-type": "application/json" };
-      init.body = JSON.stringify(options.body);
-    }
-    return this.json(url, init);
-  }
-  async get(path, query) {
-    return this.request("GET", path, { query });
-  }
-  async delete(path, query) {
-    return this.request("DELETE", path, { query });
-  }
-  async post(path, body, options = {}) {
-    return this.request("POST", path, { body, signal: options.signal });
-  }
-  async put(path, body, sizeBytes) {
-    return this.json(this.url(path), {
-      method: "PUT",
-      headers: {
-        "content-type": "application/octet-stream",
-        "content-length": String(sizeBytes)
-      },
-      body,
-      duplex: "half"
-    });
-  }
-  async upload(path, source, logicalPath, mediaType) {
-    const form = new FormData;
-    const bytes = new Uint8Array(await readFile4(source));
-    form.append("file", new Blob([bytes], mediaType ? { type: mediaType } : undefined), basename3(source));
-    if (logicalPath)
-      form.append("logicalPath", logicalPath);
-    return this.json(this.url(path), { method: "POST", body: form });
-  }
-  async download(path, output, query) {
-    const response = await this.fetch(this.url(path, query), { method: "GET" });
-    const temporary = join5(dirname5(output), `.${basename3(output)}.sixb-${randomUUID4()}.tmp`);
-    try {
-      const body = response.body ? Readable2.fromWeb(response.body) : Readable2.from([]);
-      await pipeline(body, createWriteStream(temporary, { flags: "wx" }));
-      await rename2(temporary, output);
-    } catch (error) {
-      await rm3(temporary, { force: true }).catch(() => {});
-      throw error;
-    }
-  }
-  url(path, query) {
-    if (!this.baseUrl) {
-      fail("No Sixb API URL is configured. Run 'sixb login <api-url>' or set SIXB_API_URL.", "runtime_unavailable");
-    }
-    validateApiPath(path);
-    const url = new URL(`${this.baseUrl}${path}`);
-    for (const [key, value] of Object.entries(query ?? {})) {
-      if (value !== undefined)
-        url.searchParams.set(key, value);
-    }
-    return url;
-  }
-  async json(url, init) {
-    const response = await this.fetch(url, init);
-    const text = await response.text();
-    if (!text)
-      return null;
-    try {
-      return JSON.parse(text);
-    } catch {
-      throw new CliError({ code: "invalid_api_response", message: "The Sixb API returned invalid JSON." }, EXIT_API);
-    }
-  }
-  async fetch(url, init) {
-    let response;
-    try {
-      const headers = new Headers(init.headers);
-      if (this.token)
-        headers.set("authorization", `Bearer ${this.token}`);
-      if (this.runId)
-        headers.set(RUN_HEADER, this.runId);
-      response = await send(url, { ...init, headers }, this.socketPath);
-    } catch (error) {
-      if (init.signal?.aborted)
-        throw error;
-      throw new CliError({
-        code: "api_unreachable",
-        message: "The Sixb API could not be reached.",
-        hint: "Run 'sixb status' to check the connection."
-      }, EXIT_API);
-    }
-    if (response.ok)
-      return response;
-    const body = await response.text();
-    let parsed;
-    try {
-      parsed = JSON.parse(body);
-    } catch {
-      parsed = undefined;
-    }
-    const record = asRecord4(parsed);
-    const error = record.error;
-    const nested = asRecord4(error);
-    const code = stringField(record, "code") ?? stringField(nested, "code") ?? "http_error";
-    const message = stringField(record, "message") ?? stringField(nested, "message") ?? (typeof error === "string" ? error : `The Sixb API request failed with HTTP ${response.status}.`);
-    const hint = stringField(record, "hint") ?? stringField(nested, "hint");
-    const issues = Array.isArray(record.issues) ? record.issues : Array.isArray(nested.issues) ? nested.issues : undefined;
-    throw new CliError({
-      code,
-      status: response.status,
-      message,
-      ...hint ? { hint } : {},
-      ...issues ? { issues } : {}
-    }, EXIT_API);
-  }
-}
-function validateApiPath(path) {
-  const invalid = () => fail("API paths must be relative and start with /api/.");
-  if (path.includes("\\") || path.includes("#"))
-    invalid();
-  const normalized = (() => {
-    try {
-      return new URL(path, "http://sixb.invalid");
-    } catch {
-      return invalid();
-    }
-  })();
-  if (normalized.origin !== "http://sixb.invalid" || normalized.pathname !== "/api" && !normalized.pathname.startsWith("/api/")) {
-    invalid();
-  }
-}
-function asRecord4(value) {
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? value : {};
-}
-function stringField(record, key) {
-  const value = record[key];
-  return typeof value === "string" ? value : undefined;
-}
-function send(url, init, socketPath) {
-  if (socketPath === undefined)
-    return fetch(url, init);
-  if (typeof Bun !== "undefined")
-    return fetch(url, { ...init, unix: socketPath });
-  return sendOverNodeSocket(url, init, socketPath);
-}
-async function sendOverNodeSocket(url, init, socketPath) {
-  const outgoing = new Request(url, init);
-  const headers = Object.fromEntries(outgoing.headers);
-  const streamed = init.body instanceof ReadableStream;
-  const body = outgoing.body && !streamed ? Buffer.from(await outgoing.arrayBuffer()) : undefined;
-  if (body)
-    headers["content-length"] = String(body.byteLength);
-  return new Promise((resolve, reject) => {
-    const request = httpRequest({
-      socketPath,
-      method: outgoing.method,
-      path: `${url.pathname}${url.search}`,
-      headers: { ...headers, host: "localhost" },
-      ...init.signal ? { signal: init.signal } : {}
-    }, (response) => {
-      const responseHeaders = new Headers;
-      for (const [name, value] of Object.entries(response.headers)) {
-        for (const each of Array.isArray(value) ? value : value === undefined ? [] : [value]) {
-          responseHeaders.append(name, each);
-        }
-      }
-      const status = response.statusCode ?? 502;
-      const empty = status === 204 || status === 304;
-      resolve(new Response(empty ? null : nodeBody(response), {
-        status,
-        statusText: response.statusMessage ?? "",
-        headers: responseHeaders
-      }));
-    });
-    request.on("error", reject);
-    if (streamed && outgoing.body) {
-      Readable2.fromWeb(outgoing.body).on("error", (error) => request.destroy(error)).pipe(request);
-    } else
-      request.end(body);
-  });
-}
-function nodeBody(response) {
-  return Readable2.toWeb(response);
-}
-
-// src/run.ts
-function createInstanceApiClient(connection) {
-  return new ApiClient({
-    baseUrl: connection.baseUrl,
-    ...connection.token ? { token: connection.token } : {},
-    ...connection.runId ? { runId: connection.runId } : {}
-  });
-}
-
-// src/commands/auth.ts
+import { spawn as spawn2 } from "node:child_process";
+import { hostname as hostname2 } from "node:os";
+import { createInterface as createInterface2 } from "node:readline/promises";
 var LOGIN_HELP = `Usage:
   sixb login <api-url> [--profile <name>] [--token-stdin] [--json]
 
@@ -4489,6 +5380,8 @@ async function logout(args) {
       store: profileSessionStore(name)
     }).catch(() => {});
   }
+  if (stored.branch)
+    await signOutOfBranch(stored.branch);
   const next = await updateConfig((current) => {
     const remaining = Object.fromEntries(Object.entries(current.profiles).filter(([entry]) => entry !== name));
     const currentProfile = current.currentProfile === name ? undefined : current.currentProfile;
@@ -4587,7 +5480,7 @@ async function profile(args) {
   fail(`Unknown profile command '${sub}'. Run 'sixb profile --help'.`);
 }
 async function promptForApiUrl() {
-  const rl = createInterface({ input: process.stdin, output: process.stderr });
+  const rl = createInterface2({ input: process.stdin, output: process.stderr });
   try {
     const answer = (await rl.question("API URL (default http://localhost:3001): ")).trim();
     return answer || "http://localhost:3001";
@@ -4598,7 +5491,7 @@ async function promptForApiUrl() {
 async function authorizeDevice(apiUrl) {
   const device = await startDeviceLogin({
     baseUrl: apiUrl,
-    clientName: `sixb CLI on ${hostname()}`
+    clientName: `sixb CLI on ${hostname2()}`
   });
   process.stderr.write(`
   ${style.blue("→")} Opening ${device.verificationUriComplete}
@@ -4614,7 +5507,7 @@ async function authorizeDevice(apiUrl) {
 }
 function openBrowser(url) {
   const [command, args] = process.platform === "darwin" ? ["open", [url]] : process.platform === "win32" ? ["cmd", ["/c", "start", "", url]] : ["xdg-open", [url]];
-  const child = spawn(command, args, { detached: true, stdio: "ignore" });
+  const child = spawn2(command, args, { detached: true, stdio: "ignore" });
   child.on("error", () => {});
   child.unref();
 }
@@ -4648,8 +5541,62 @@ async function readTokenFromStdin() {
   return token;
 }
 
+// src/commands/use.ts
+async function use(args) {
+  if (requestsHelp(args))
+    return writeText(GROUP_HELP.use);
+  const { positionals, options } = parseCommandArgs(args, { "--profile": "string", "--json": "boolean" }, "use", [0, 1]);
+  return runUse({
+    ...positionals[0] ? { name: positionals[0] } : {},
+    ...options["--profile"] ? { profile: options["--profile"] } : {},
+    json: options["--json"]
+  });
+}
+async function runUse(options) {
+  const { name, dependencies } = options;
+  const input = options.profile ? { profile: options.profile } : {};
+  const result = name === undefined ? await branchInUse(input, dependencies) : name === "production" ? await selectProduction(input, dependencies) : await selectBranch({ ...input, name }, dependencies);
+  renderOutput(result, {
+    ...options.json ? { json: true } : {},
+    renderText: () => whereView(result, name !== undefined)
+  });
+}
+function whereView(result, changed) {
+  if (result.using === "production") {
+    return renderKeyValues({
+      title: `Commands go to ${result.profile}${changed ? " again" : ""}`,
+      items: [{ label: "Profile", value: result.profile }],
+      ...changed ? {} : { note: "Run 'sixb use <branch>' to send them to a branch." }
+    });
+  }
+  const here = result.reached === "here";
+  return renderKeyValues({
+    title: `${changed ? "Commands now go to" : "Commands go to"} ${result.branch}`,
+    items: [
+      { label: "Profile", value: result.profile },
+      {
+        label: "Reached at",
+        value: here ? `${result.url}, this computer's sixb dev --branch` : result.url ?? "its preview, signed in at the next command"
+      },
+      ...result.tokenExpiresAt ? [
+        {
+          label: "Signed in",
+          value: `until ${clock(result.tokenExpiresAt)}, then again on its own`
+        }
+      ] : []
+    ],
+    note: "'sixb objects', 'sixb actions' and the other instance commands act on the branch, as you. Back to production: 'sixb use production'."
+  });
+}
+function clock(iso) {
+  const at = new Date(iso);
+  const today = at.toDateString() === new Date().toDateString();
+  return today ? at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : at.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
+
 // src/cli.ts
 var CONNECTION_FLAGS = new Set(["api-url", "profile", "token"]);
+var PRODUCTION_COMMANDS = new Set(["branches", "preview"]);
 async function runApiCommand(args) {
   const [command, ...rest] = args;
   const flags = leadingConnectionFlags(args);
@@ -4671,6 +5618,8 @@ async function runApiCommand(args) {
     await logout(rest);
   else if (command === "profile")
     await profile(rest);
+  else if (command === "use")
+    await use(rest);
   else if (isInstanceCommand(command))
     await runInstanceCommand(args);
   else
@@ -4682,16 +5631,30 @@ async function runInstanceCommand(args) {
   const [command = "", ...rest] = commandArgs;
   if (requestsHelp(rest))
     return dispatch(createInstanceApiClient({ baseUrl: "" }), command, rest);
-  const resolved = await resolveProfile(flags);
+  const selected = await selectInstance(flags);
+  const used = selected?.profile;
+  const branch = flags.token === undefined && !PRODUCTION_COMMANDS.has(command) ? used?.stored.branch : undefined;
+  const resolved = branch && used ? { apiUrl: used.stored.apiUrl, profile: used.name, branch, source: selected.source } : await resolveProfile(flags);
+  if (PRODUCTION_COMMANDS.has(command) && resolved.source === "default") {
+    fail("Branches run next to production, as you: no profile is signed in to it.", "profile_required", "Run 'sixb login <production api url>' first.");
+  }
+  const target = await instanceTarget(resolved);
+  if (target.kind !== "production") {
+    process.stderr.write(`→ ${target.branch}${target.kind === "here" ? " · this computer" : ""}
+`);
+  }
   const api = createInstanceApiClient({
-    baseUrl: resolved.apiUrl,
-    ...resolved.token ? { token: resolved.token } : {},
+    baseUrl: target.baseUrl,
+    ...target.token ? { token: target.token } : {},
+    ...target.kind === "branch" ? { renewToken: () => target.renewToken() } : {},
     ...resolved.runId ? { runId: resolved.runId } : {}
   });
   await dispatch(api, command, rest, {
-    ...resolved.token ? { authenticated: true } : {},
+    ...target.kind !== "production" || target.token ? { authenticated: true } : {},
     ...resolved.profile ? { profile: resolved.profile } : {},
     ...resolved.source === "default" ? {} : { source: resolved.source }
+  }).catch((error) => {
+    throw branchFailure(error, target);
   });
 }
 function leadingConnectionFlags(args) {
@@ -4773,7 +5736,7 @@ async function main(args) {
   fail(`Unknown ${command?.startsWith("-") ? "option" : "command"} '${command}'. Run 'sixb --help'.`);
 }
 async function versionLine() {
-  const manifest = await readFile5(new URL("../../package.json", import.meta.url), "utf8").then((text) => JSON.parse(text)).catch(() => null);
+  const manifest = await readFile6(new URL("../../package.json", import.meta.url), "utf8").then((text) => JSON.parse(text)).catch(() => null);
   return manifest?.name === "@sixb/cli" ? `sixb v${manifest.version}` : `sixb CLI ${INSTANCE_CLI_VERSION}`;
 }
 var args = process.argv.slice(2);

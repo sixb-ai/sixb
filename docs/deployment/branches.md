@@ -1,9 +1,10 @@
 # Branches next to production
 
 Give a git branch of your project a copy of production's data, as it is when the branch is
-created, and run the branch's code on it in a sandbox next to production: its API and its app.
-Production's data is never changed by the framework on a branch: the branch's data lives inside
-production's own storage, apart from production's, and what the branch writes stays there.
+created, and run the branch's code on it: on your computer with `sixb dev --branch`, or in a
+sandbox next to production, with a preview people open. Production's data is never changed by the
+framework on a branch: the branch's data lives inside production's own storage, apart from
+production's, and what the branch writes stays there.
 
 ## What a branch holds
 
@@ -41,7 +42,7 @@ nothing production's values don't already grant.
 
 ## Set it up
 
-Branches need production's providers to branch their data. Running one also needs the project's
+Branches need production's providers to branch their data. Previews also need the project's
 repository and a sandbox provider that keeps a branch's code away from production's host:
 
 ```ts
@@ -75,6 +76,22 @@ sixb serve worker branches
 | Production's database and storage reachable from the sandbox | On Vercel, from Vercel's addresses. Use a direct connection: a pooler bound to one user (DigitalOcean's pools) refuses the branch's role |
 | Bun 1.4.2+ in the sandbox | Boot it from the [Sixb agent image](https://github.com/sixb-ai/sixb/tree/main/sandboxes/agent-image#use-with-a-sandbox-provider); otherwise the branch installs Bun first |
 | `SIXB_APP_PUBLIC_ORIGIN` on the worker (optional) | Production's app, which every page of a branch links back to |
+
+## Work on a branch
+
+Signed in to production (`sixb login <production api url>`), from your project's checkout:
+
+| I want to… | I type |
+|---|---|
+| Code on my local dev data | `sixb dev`, unchanged |
+| Code on production's data, on a branch | `sixb dev --branch` (the current git branch), or `sixb dev --branch <name>`: creates the branch first when there is none |
+| A branch's data, nothing running | `sixb branches create [name]` |
+| Run it in its sandbox, from what I pushed | `sixb branches start [name]`; `sixb branches stop [name]` stops it there, its data stays |
+| See what I pushed | `git push`: a started preview reloads |
+| Open the preview, signed in | `sixb preview [name]`: creates and starts the branch when needed |
+| Query the branch from the CLI | `sixb use <branch>`, then `sixb objects list`…; back: `sixb use production` |
+| Fresh data | `sixb branches refresh [name]`: what the branch wrote goes |
+| List, delete | `sixb branches`, `sixb branches delete [name]` |
 
 ## Run your code on a branch's data
 
@@ -122,6 +139,32 @@ will run once you stop:
 - Plain `sixb dev` stays on your local dev data, and says once when the git branch is also a
   branch next to production.
 
+## Query a branch from the CLI
+
+`sixb use` sends the instance commands (`sixb objects`, `sixb actions`, `sixb datasets`…) to a
+branch instead of production, as you, until you go back. It is the profile's choice, never git's.
+
+```txt
+$ sixb use feature/churn
+Commands now go to feature/churn
+Profile   : shop
+Reached at: https://feature-churn-a3e71090.shop-preview.dev
+Signed in : until 18:40, then again on its own
+$ sixb objects list --type order
+→ feature/churn
+{"objects":[{"primaryId":"ord-1","properties":{"status":"shipped"}}, …]}
+$ sixb use production
+Commands go to shop again
+```
+
+- Every command says where it goes on stderr while it isn't production; `--json` output stays the
+  command's alone.
+- While `sixb dev --branch` runs the branch on this computer, commands go to it there. While
+  someone else's computer runs it, they say so and fail.
+- Production signs the CLI in for you; your production sign-in never reaches the branch. A
+  personal access token limited to some of your groups is refused.
+- `--api-url`, `SIXB_API_URL` and `--token` always reach production.
+
 ## From code
 
 ```ts
@@ -138,9 +181,9 @@ The API has the same: `GET /api/branches`, `POST /api/branches` with `{ name }`,
 `POST /api/branches/sign-in`. Each takes `can.manage(project.source)`.
 
 - A branch's data is ready within minutes: `data.state` reads `copying`, then `ready`, or
-  `failed` with why, until it is created or refreshed again. A started branch runs once its data
-  is ready.
-- Push the branch before you start it: a name the remote never had fails its sandbox, and says so.
+  `failed` with why, until it is created or refreshed again. A started branch's preview runs once
+  its data is ready.
+- Push the branch before you start it: a name the remote never had fails its preview, and says so.
 - A production process branches two at a time, one per person: the next one waits.
 
 ## Use a branch in the browser
@@ -152,8 +195,9 @@ deletes it.
 Every page of a branch's app opens under a thin bar: the branch, how old its data is, and **Back to
 production**.
 
-You sign in from production only (**Open**): the one-time link works once, for you, within a minute,
-and lets you in as production has you now. A branch's session lasts 4 hours at most.
+You sign in from production only (**Open**, `sixb preview`, `sixb use`): the one-time link works
+once, for you, within a minute, and lets you in as production has you now. A branch's session
+lasts 4 hours at most.
 
 A branch has an origin of its own: `<branch>.<previewDomain>` when the project names one, else its
 sandbox's URL (Vercel's own domain). smolvm needs a preview domain.
@@ -172,13 +216,13 @@ source: { repository: "acme/shop", previewDomain: "shop-preview.dev" },
 
 | When | The branch |
 |---|---|
-| You push | A started branch reloads its code within about 10 seconds, and installs again when `package.json` or a lockfile changed. Its data stays |
-| Nobody uses it for 20 minutes | Its sandbox stops. Its data stays |
-| A deploy drains its worker | Its sandbox stops, and starts again on the next worker |
+| You push | Its started preview reloads the code within about 10 seconds, and installs again when `package.json` or a lockfile changed. Its data stays |
+| Nobody uses it for 20 minutes | Its preview stops. Its data stays |
+| A deploy drains its worker | Its preview stops, and starts again on the next worker |
 | Nobody uses it for 14 days | Is deleted, data and all |
 | Its git branch is deleted | Is deleted. A merge alone deletes nothing |
-| Its sandbox's checkout fails | The sandbox fails with the step and its output (clone, install: 10 minutes each). Its data stays |
-| Vercel ends its session at your plan's limit | Its sandbox stops, and says so |
+| Its preview's checkout fails | The preview fails with the step and its output (clone, install: 10 minutes each). Its data stays |
+| Vercel ends its session at your plan's limit | Its preview stops, and says so |
 | A request runs long | It has 30 s to start answering and 5 min to finish; a WebSocket lasts an hour |
 
 Not on a branch yet: syncs and connectors, PostgreSQL connection pooling.

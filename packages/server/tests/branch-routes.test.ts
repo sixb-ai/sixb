@@ -318,9 +318,12 @@ describe("branch routes", () => {
         await call(app, "/api/branches/refresh", "POST", headers, { name }),
         await call(app, "/api/branches/stop", "POST", headers, { name }),
         await call(app, "/api/branches/sign-in", "POST", headers, { name }),
+        await call(app, "/api/branches/cli-sign-in", "POST", headers, { name }),
         await call(app, `/api/branches?name=${encodeURIComponent(name)}`, "DELETE", headers),
       ]
-      expect(answers.map((answer) => answer.status)).toEqual([403, 403, 403, 403, 403, 403, 403])
+      expect(answers.map((answer) => answer.status)).toEqual([
+        403, 403, 403, 403, 403, 403, 403, 403,
+      ])
     }
 
     expect((await storage.hostedBranches.list({ projectId })).map((row) => row.wanted)).toEqual([

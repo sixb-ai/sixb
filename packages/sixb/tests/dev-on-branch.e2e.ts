@@ -40,6 +40,15 @@ import { SixbServer } from "@sixb/server"
 // - the `hint` given to the supervisor (`commands/dev.ts`), or asking it at every restart
 //   (`dev-supervisor.ts`): the third test fails. That a signed-out `sixb dev` asks production
 //   nothing is the unit test's (`dev-on-branch.test.ts`): production would refuse it anyway.
+// - `markBranchHere` in `openDevBranch` (`dev-on-branch.ts`): `sixb use` sends its commands to the
+//   preview, paused while this computer runs the branch, and the third test fails.
+// - the 401 renewal in `ApiClient.fetch` (`cli/src/api-client.ts`): the token a refresh
+//   ended is sent as it is, and the third test fails after the refresh.
+//
+// `sixb use` reaches the branch on its preview origin, `https://<namespace>.shop-preview.test`,
+// which resolves nowhere: the CLI goes through a proxy here, as a wildcard DNS record would send it,
+// to a TLS front with a certificate for the preview domain, which hands each request to
+// production's API with its host, as production's own server for `*.shop-preview.test` does.
 
 const COMPOSE_FILE = join(import.meta.dir, "fixtures/branch-postgres/docker-compose.yml")
 const COMPOSE_PROJECT = `sixb-dev-on-branch-${process.pid}`
@@ -618,6 +627,146 @@ const orders = async (dev: DevProcess) =>
     .map((object) => `${object.primaryId}:${object.properties.status ?? "-"}`)
     .sort()
 
+// ─── The preview domain ──────────────────────────────────────────────────────
+
+/**
+ * `*.shop-preview.test` as a deployment serves it: a wildcard certificate in front of production's
+ * API, which reads the host. What the CLI needs to reach it: a proxy and the certificate's CA.
+ */
+async function previewDomain(): Promise<Record<string, string>> {
+  const certificates = join(directory, "preview-tls")
+  await mkdir(certificates, { recursive: true })
+  const key =
+    "-newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -pkeyopt ec_param_enc:named_curve -nodes"
+  await run(
+    [
+      "openssl",
+      ...`req -x509 ${key} -keyout ca.key -out ca.pem -days 2 -subj /CN=preview-ca`.split(" "),
+    ],
+    certificates
+  )
+  await run(
+    ["openssl", ...`req ${key} -keyout leaf.key -out leaf.csr -subj /CN=preview`.split(" ")],
+    certificates
+  )
+  await writeFile(join(certificates, "leaf.ext"), `subjectAltName=DNS:*.${PREVIEW_DOMAIN}\n`)
+  await run(
+    [
+      "openssl",
+      ..."x509 -req -in leaf.csr -CA ca.pem -CAkey ca.key -set_serial 1 -days 2 -extfile leaf.ext -out leaf.pem".split(
+        " "
+      ),
+    ],
+    certificates
+  )
+
+  // The TLS end of the wildcard record: production's API, host and all.
+  const front = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    tls: {
+      cert: Bun.file(join(certificates, "leaf.pem")),
+      key: Bun.file(join(certificates, "leaf.key")),
+    },
+    fetch(request) {
+      const url = new URL(request.url)
+      return fetch(`${apiUrl}${url.pathname}${url.search}`, {
+        method: request.method,
+        headers: request.headers,
+        body: request.body,
+        redirect: "manual",
+      })
+    },
+  })
+  cleanups.push(() => front.stop(true))
+
+  // The record itself: whatever name the CLI asks for, its connection goes to the front.
+  const proxy = Bun.listen<{ upstream?: Promise<Bun.Socket<undefined>> }>({
+    hostname: "127.0.0.1",
+    port: 0,
+    socket: {
+      open(socket) {
+        socket.data = {}
+      },
+      async data(socket, chunk) {
+        if (socket.data.upstream) {
+          ;(await socket.data.upstream).write(chunk)
+          return
+        }
+        if (!new TextDecoder().decode(chunk).startsWith("CONNECT ")) return void socket.end()
+
+        socket.data.upstream = Bun.connect({
+          hostname: "127.0.0.1",
+          port: front.port as number,
+          socket: {
+            data: (_upstream, bytes) => void socket.write(bytes),
+            close: () => void socket.end(),
+            error: () => void socket.end(),
+          },
+        })
+        await socket.data.upstream
+        socket.write("HTTP/1.1 200 Connection Established\r\n\r\n")
+      },
+      close(socket) {
+        void socket.data.upstream?.then((upstream) => upstream.end())
+      },
+    },
+  })
+  cleanups.push(() => proxy.stop(true))
+
+  return {
+    HTTPS_PROXY: `http://127.0.0.1:${proxy.port}`,
+    NO_PROXY: "127.0.0.1,localhost",
+    NODE_EXTRA_CA_CERTS: join(certificates, "ca.pem"),
+  }
+}
+
+/** A `sixb` command in Ada's checkout, signed in to production with her profile. */
+async function sixb(args: readonly string[], env: Record<string, string>) {
+  const proc = Bun.spawn(["bun", cliEntry, ...args], {
+    cwd: work,
+    env: {
+      ...process.env,
+      CI: "1",
+      NO_COLOR: "1",
+      XDG_CONFIG_HOME: configHome,
+      SIXB_API_URL: "",
+      ...env,
+    },
+    stdout: "pipe",
+    stderr: "pipe",
+  })
+  const killTimer = setTimeout(() => proc.kill("SIGKILL"), STEP_MS)
+  try {
+    const [stdout, stderr, code] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ])
+    return { code, stdout, stderr }
+  } finally {
+    clearTimeout(killTimer)
+  }
+}
+
+/** `sixb objects list --type order`, as `id:status`, and where it said it went. */
+async function listedOrders(env: Record<string, string>) {
+  const listed = await sixb(["objects", "list", "--type", "order"], env)
+  if (listed.code !== 0) {
+    return { orders: null, went: listed.stderr.trim(), stderr: listed.stderr }
+  }
+  const { objects } = JSON.parse(listed.stdout) as {
+    objects: { primaryId: string; properties: { status?: string } }[]
+  }
+  return {
+    orders: objects
+      .map((object) => `${object.primaryId}:${object.properties.status ?? "-"}`)
+      .sort(),
+    went: listed.stderr.trim(),
+    stderr: listed.stderr,
+  }
+}
+
 // ─── The tests ───────────────────────────────────────────────────────────────
 
 describe("sixb dev --branch", () => {
@@ -688,13 +837,7 @@ describe("sixb dev --branch", () => {
 
       // Ada starts its sandbox, paused while her computer holds the branch. She pushes: the
       // sandbox's checkout takes it, and her terminal says so, once.
-      await createTestSixb(production, {
-        authorization: resolveAuthorizationContext({
-          principal: { type: "user", id: "usr_ada" },
-          groupIds: ["staff"],
-          roles: production.definitions.security.listResolvedRoles(),
-        }),
-      }).branches.start(BRANCH)
+      expect((await sixb(["branches", "start", BRANCH, "--json"], {})).code).toBe(0)
       await writeFile(join(work, "notes.ts"), "export const notes = []\n")
       await git(work, "add", "notes.ts")
       await git(work, "commit", "--quiet", "-m", "notes")
@@ -820,5 +963,109 @@ describe("sixb dev --branch", () => {
       expect(dev.output()).not.toContain("is next to production too")
     },
     2 * STEP_MS
+  )
+
+  test(
+    "sends sixb objects to the branch's preview, or to this computer while it runs the branch, until sixb use production",
+    async () => {
+      // Bo let the branch go: its preview runs the last push again.
+      await until(row, (current) => current?.state === "ready" && !current.attachment, ATTACHED_MS)
+      const { namespace } = (await row())!
+      const env = await previewDomain()
+      const onBranch = ["ord-1:shipped", "ord-2:-"]
+      const onProduction = ["ord-1:-", "ord-2:-"]
+
+      // On production until told otherwise.
+      expect(await listedOrders(env)).toMatchObject({ orders: onProduction, went: "" })
+
+      const chose = await sixb(["use", BRANCH, "--json"], env)
+      expect(JSON.parse(chose.stdout)).toMatchObject({
+        using: "branch",
+        branch: BRANCH,
+        reached: "origin",
+        url: `https://${namespace}.${PREVIEW_DOMAIN}`,
+      })
+      // The branch's token, kept on Ada's profile, in her file alone.
+      const config = await readFile(join(configHome, "sixb", "config.json"), "utf8")
+      expect((await stat(join(configHome, "sixb", "config.json"))).mode & 0o777).toBe(0o600)
+      const kept = JSON.parse(config).profiles.shop.branch
+      expect(kept.token.value).toStartWith("sixb_at_")
+
+      // What the branch wrote, through its preview: the marker on stderr, the JSON untouched.
+      expect(await listedOrders(env)).toMatchObject({ orders: onBranch, went: `→ ${BRANCH}` })
+
+      // Bo runs it on his computer: its preview is paused, and the command says so.
+      const bo = createTestSixb(production, {
+        authorization: resolveAuthorizationContext({
+          principal: { type: "user", id: "usr_bo" },
+          groupIds: ["staff"],
+          roles: production.definitions.security.listResolvedRoles(),
+        }),
+      }).branches
+      const taken = await bo.attach(BRANCH, { machine: "bo-mbp" })
+      if (taken.status !== "attached") throw new Error("Bo did not attach.")
+      // Production reads the branch's row anew within 2 s: until then it still forwards.
+      await until(
+        () => listedOrders(env),
+        (listed) => listed.stderr.includes("running on Bo's computer")
+      ).then((listed) =>
+        expect(JSON.parse(listed.stderr.split("\n")[1] ?? "{}")).toEqual({
+          error: {
+            code: "branch_unavailable",
+            status: 503,
+            message: "This branch is running on Bo's computer. It comes back here when they stop.",
+            hint: "Run 'sixb use production' to work on production meanwhile.",
+          },
+        })
+      )
+      await bo.releaseAttachment(BRANCH, {
+        id: taken.attachment.id,
+        secret: taken.attachment.secret,
+      })
+      await until(row, (current) => current?.state === "ready" && !current.attachment, ATTACHED_MS)
+
+      // Ada runs it here: the same command reaches her own runtime, its preview paused. Ready
+      // comes once `sixb use` is signed in here, so a command right after it gets in. Guard check:
+      // log Ready before `session.serving` settles (`dev-supervisor.ts`): this command gets a 401.
+      const dev = await devOnBranch()
+      cleanups.push(() => dev.stop("SIGINT"))
+      await dev.line(/\[SixbDev\] Ready/, ATTACHED_MS)
+      expect(JSON.parse((await sixb(["use", "--json"], env)).stdout)).toMatchObject({
+        branch: BRANCH,
+        reached: "here",
+        url: dev.apiUrl,
+      })
+      expect(await listedOrders(env)).toMatchObject({
+        orders: onBranch,
+        went: `→ ${BRANCH} · this computer`,
+      })
+      expect(await dev.stop("SIGINT")).toBe(0)
+      await until(row, (current) => current?.state === "ready" && !current.attachment, ATTACHED_MS)
+
+      // A refresh: a new copy, the old token with it. The command signs in again on its own,
+      // and reads the new copy.
+      const before = (await row())?.data?.takenAt.getTime() ?? 0
+      expect((await sixb(["branches", "refresh", BRANCH, "--yes", "--json"], env)).code).toBe(0)
+      await until(
+        row,
+        (current) => current?.state === "ready" && (current.data?.takenAt.getTime() ?? 0) > before,
+        ATTACHED_MS
+      )
+      const refreshed = await listedOrders(env)
+      expect(refreshed).toMatchObject({ orders: onProduction, went: `→ ${BRANCH}` })
+      const renewed = JSON.parse(await readFile(join(configHome, "sixb", "config.json"), "utf8"))
+        .profiles.shop.branch
+      expect(renewed.token.value).not.toBe(kept.token.value)
+
+      // Back to production, which took an order since.
+      await productionOrders().upsert({ properties: { id: "ord-3" } })
+      const back = await sixb(["use", "production", "--json"], env)
+      expect(JSON.parse(back.stdout)).toEqual({ using: "production", profile: "shop" })
+      expect(await listedOrders(env)).toMatchObject({
+        orders: [...onProduction, "ord-3:-"],
+        went: "",
+      })
+    },
+    SETUP_MS + ATTACHED_MS * 5
   )
 })

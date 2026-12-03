@@ -1045,6 +1045,8 @@ export type {
   BranchAttachmentView,
   BranchAttachOptions,
   BranchAttachResult,
+  BranchCliSignIn,
+  BranchDataView,
   BranchesRuntime,
   BranchView,
   BranchViewNotice,
