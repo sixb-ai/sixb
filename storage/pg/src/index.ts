@@ -27,6 +27,7 @@ import {
   type AiCostStorage,
   type AiLimitStorage,
   type AiUsageStorage,
+  type Branches,
   type ObjectQueryPreparationPlan,
   type ObjectQueryPreparationResult,
   type ObjectStorage,
@@ -35,6 +36,7 @@ import {
 } from "@sixb/core/storage"
 import { PgAgentStorage } from "./agents"
 import { PgAuthStorage } from "./auth-storage"
+import { PG_BRANCH_TIMEOUTS, type PgBranchSession, PgStorageBranches } from "./branches"
 import { PgConnectorConnectionStorage } from "./connector-connection-storage"
 import { createPostgresStorageMigrators, dropSchema } from "./migrations"
 import { PgObjectStorage, PgSortIndexCatalog } from "./objects"
@@ -196,54 +198,110 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
   readonly migrators: readonly StorageMigrator[]
 
   private readonly sql: SQL
+  private readonly options: PostgresStorageOptions
   private readonly schemaName: string
   private readonly shutdownTimeoutSeconds: number
   private readonly transactionScope = new AsyncLocalStorage<boolean>()
   private readonly sortIndexes = new PgSortIndexCatalog()
 
+  /**
+   * Production's data at one moment, each branch a schema of its own; see `./branches`. A branch's
+   * storage has none: branches are created from production only.
+   */
+  get branches(): Branches<PostgresStorage> | undefined {
+    return this.#productionBranches
+  }
+
+  readonly #productionBranches: PgStorageBranches<PostgresStorage> | undefined
+
+  /** Set only while `#openBranch` constructs a branch's storage. */
+  static #opening: PgBranchSession | undefined
+
   constructor(options: PostgresStorageOptions) {
+    const branch = PostgresStorage.#opening
+    PostgresStorage.#opening = undefined
+
     if (
       options.maxConcurrentAggregates !== undefined &&
       (!Number.isSafeInteger(options.maxConcurrentAggregates) ||
         options.maxConcurrentAggregates < 1)
     )
       throw new Error("[SixbPg] maxConcurrentAggregates must be a positive integer")
+    this.options = options
     this.schemaName = options.schemaName ?? "sixb"
     this.shutdownTimeoutSeconds = Math.max(
       1,
       Math.round((options.shutdownTimeoutMillis ?? 5000) / 1000)
     )
 
+    const statementTimeoutMillis = resolveTimeoutMillis(
+      options.statementTimeoutMillis,
+      "statementTimeoutMillis"
+    )
+    const idleInTransactionSessionTimeoutMillis = resolveTimeoutMillis(
+      options.idleInTransactionSessionTimeoutMillis,
+      "idleInTransactionSessionTimeoutMillis"
+    )
+    resolveTimeoutMillis(options.connectTimeoutMillis, "connectTimeoutMillis")
+
     this.sql = createPgClient({
-      ...(options.connectionString !== undefined
-        ? { connectionString: options.connectionString }
-        : {}),
-      ...(options.host !== undefined ? { host: options.host } : {}),
-      ...(options.port !== undefined ? { port: options.port } : {}),
-      ...(options.database !== undefined ? { database: options.database } : {}),
-      ...(options.user !== undefined ? { user: options.user } : {}),
-      ...(options.password !== undefined ? { password: options.password } : {}),
+      ...this.connectionOptions(),
       max: options.max ?? 10,
       schemaName: this.schemaName,
       ...(options.idleTimeoutMillis !== undefined
         ? { idleTimeoutMillis: options.idleTimeoutMillis }
         : {}),
-      ...(resolveTimeoutMillis(options.statementTimeoutMillis, "statementTimeoutMillis") !==
-      undefined
-        ? { statementTimeoutMillis: options.statementTimeoutMillis }
-        : {}),
-      ...(resolveTimeoutMillis(
-        options.idleInTransactionSessionTimeoutMillis,
-        "idleInTransactionSessionTimeoutMillis"
-      ) !== undefined
-        ? { idleInTransactionSessionTimeoutMillis: options.idleInTransactionSessionTimeoutMillis }
-        : {}),
-      ...(resolveTimeoutMillis(options.connectTimeoutMillis, "connectTimeoutMillis") !== undefined
-        ? { connectTimeoutMillis: options.connectTimeoutMillis }
-        : {}),
+      ...(branch
+        ? {
+            // A branch's sessions never hold back production's vacuum for long, whatever
+            // production allows its own.
+            statementTimeoutMillis: Math.min(
+              statementTimeoutMillis ?? Number.POSITIVE_INFINITY,
+              PG_BRANCH_TIMEOUTS.statementMillis
+            ),
+            idleInTransactionSessionTimeoutMillis: Math.min(
+              idleInTransactionSessionTimeoutMillis ?? Number.POSITIVE_INFINITY,
+              PG_BRANCH_TIMEOUTS.idleInTransactionMillis
+            ),
+            branch: {
+              role: branch.role,
+              lockScope: branch.schema,
+              ...(branch.transactionTimeout
+                ? { transactionTimeoutMillis: PG_BRANCH_TIMEOUTS.transactionMillis }
+                : {}),
+            },
+          }
+        : {
+            ...(statementTimeoutMillis !== undefined ? { statementTimeoutMillis } : {}),
+            ...(idleInTransactionSessionTimeoutMillis !== undefined
+              ? { idleInTransactionSessionTimeoutMillis }
+              : {}),
+          }),
       ...(options.prepare !== undefined ? { prepare: options.prepare } : {}),
-      ...(options.ssl !== undefined ? { ssl: options.ssl } : {}),
     })
+
+    this.#productionBranches = branch
+      ? undefined
+      : new PgStorageBranches<PostgresStorage>({
+          schemaName: this.schemaName,
+          sql: this.sql,
+          connect: (input) =>
+            createPgClient({
+              ...this.connectionOptions(),
+              max: input.max,
+              schemaName: input.schemaName,
+              ...(input.branch
+                ? { branch: { role: input.branch.role, lockScope: input.branch.schema } }
+                : {}),
+            }),
+          executionsOn: (sql) =>
+            createPostgresStores(sql, {
+              sortIndexes: new PgSortIndexCatalog(),
+              runOntologyOperation: (run) => runPgTransaction(sql, run),
+              transactionContext: null,
+            }).executions,
+          open: (session) => PostgresStorage.#openBranch(this.options, session),
+        })
 
     this.migrators = createPostgresStorageMigrators(this.sql, this.schemaName)
     const stores = createPostgresStores(this.sql, {
@@ -286,9 +344,37 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
     this.activity = createOperationScopedFacade(stores.activity, scope)
     this.maintenanceHeartbeats = createOperationScopedFacade(stores.maintenanceHeartbeats, scope)
     this.lakeRetentionRuns = createOperationScopedFacade(stores.lakeRetentionRuns, scope)
-    registerPostgresStorageTestingAdapter(this, (durationMs) =>
-      stores.connectorConnections.advanceTimeForTesting(durationMs)
+
+    registerPostgresStorageTestingAdapter(
+      this,
+      (durationMs) => stores.connectorConnections.advanceTimeForTesting(durationMs),
+      this.sql
     )
+  }
+
+  /** How this storage reaches its database: every pool it opens, a branch's included, shares it. */
+  private connectionOptions() {
+    const { connectionString, host, port, database, user, password, connectTimeoutMillis, ssl } =
+      this.options
+    return {
+      ...(connectionString !== undefined ? { connectionString } : {}),
+      ...(host !== undefined ? { host } : {}),
+      ...(port !== undefined ? { port } : {}),
+      ...(database !== undefined ? { database } : {}),
+      ...(user !== undefined ? { user } : {}),
+      ...(password !== undefined ? { password } : {}),
+      ...(connectTimeoutMillis !== undefined ? { connectTimeoutMillis } : {}),
+      ...(ssl !== undefined ? { ssl } : {}),
+    }
+  }
+
+  static #openBranch(options: PostgresStorageOptions, session: PgBranchSession): PostgresStorage {
+    PostgresStorage.#opening = session
+    try {
+      return new PostgresStorage({ ...options, schemaName: session.schema })
+    } finally {
+      PostgresStorage.#opening = undefined
+    }
   }
 
   async ping(): Promise<void> {
@@ -388,6 +474,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
    * queries to finish before destroying connections.
    */
   async close(): Promise<void> {
+    await this.#productionBranches?.close()
     await this.sql.end({ timeout: this.shutdownTimeoutSeconds })
   }
 

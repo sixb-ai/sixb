@@ -73,7 +73,7 @@ import type {
 } from "@sixb/core/storage"
 import { readerConversations } from "./agents/readers"
 import type { SQLClient, SqlParameter } from "./pg-client"
-import { type PgStoreClient, runPgTransaction } from "./transactions"
+import { PG_LOCK_SCOPE_MASK_64, type PgStoreClient, runPgTransaction } from "./transactions"
 
 interface PgRow {
   readonly [column: string]: unknown
@@ -677,7 +677,7 @@ export class PgArtifactStorage implements ArtifactStorage {
           input.artifactId,
           input.principal.type,
           input.principal.id,
-        ])}, 0))
+        ])}, 0) # ${tx.unsafe(PG_LOCK_SCOPE_MASK_64)})
       `
       const [others] = await tx<PgRow[]>`
         SELECT count(*) AS keys, coalesce(sum(size_bytes), 0) AS bytes FROM artifact_state
