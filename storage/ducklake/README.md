@@ -773,9 +773,20 @@ on DuckDB one `COPY FROM DATABASE` into a staging file linked to the branch's na
 an in-memory DuckDB. Snapshot ids, so version ids, continue main's: a version main wrote reads
 `ducklake:<n>` on both sides, and a branch's projections see that they already hold it.
 
-**Drop** removes the catalog first, so nothing opens the branch again, then every file under the
-branch's data path (local, or S3, R2 and GCS with the lake's secrets). Run again, it finishes a drop
-that stopped midway.
+**Neither side deletes the other's files**:
+
+- A branch deletes only files under its own data path. Before each deletion, its maintenance takes
+  every other path out of its schedule; main deletes those once it no longer needs them. Compaction
+  and orphan deletion run as on main: orphan search lists only the branch's data path.
+- Main keeps every file a branch catalog still lists. Before each deletion its maintenance restarts
+  the schedule of those files, so no pass reaches them while a branch lists them. A branch created
+  meanwhile lists only files main still read when it was copied, which main deletes an hour after
+  scheduling them at the earliest. Main's orphan search never reaches a branch's directory, beside
+  its data path, nor a held file, which its schedule still names.
+
+**Drop** removes the catalog first, so main stops keeping the files only the branch read, then
+every file under the branch's data path (local, or S3, R2 and GCS with the lake's secrets). Run
+again, it finishes a drop that stopped midway.
 
 ## Blob Storage
 

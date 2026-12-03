@@ -72,6 +72,14 @@ interface RetentionStepResult<T> {
   readonly readsBusy?: boolean
 }
 
+/** Whose files a lake's maintenance deletes, besides those only it reads. */
+export interface DuckLakeFileOwnership {
+  /** Set on a branch's lake: its own files are under this path, and it deletes no other. */
+  readonly branchDataPath?: string
+  /** Set on main: keeps every file of main that a branch still reads (`DuckLakeBranches`). */
+  readonly branches?: { holdFiles(now: Date): Promise<void> }
+}
+
 /**
  * Retention and storage description for DuckLake.
  *
@@ -94,7 +102,8 @@ export class DuckLakeMaintenance implements LakeMaintenance {
     private readonly options: DuckLakeStorageOptions,
     private readonly connections: DuckLakeConnectionManager,
     private readonly datasets: DuckLakeDatasetCatalog,
-    private readonly snapshots: DuckLakeSnapshotReader
+    private readonly snapshots: DuckLakeSnapshotReader,
+    private readonly ownership: DuckLakeFileOwnership
   ) {}
 
   async applyRetention(options: LakeRetentionOptions = {}): Promise<LakeRetentionReport> {
@@ -176,7 +185,7 @@ export class DuckLakeMaintenance implements LakeMaintenance {
     )
   }
 
-  describeStorage(datasetIds: readonly string[]): Promise<readonly DatasetStorageHealth[]> {
+  async describeStorage(datasetIds: readonly string[]): Promise<readonly DatasetStorageHealth[]> {
     this.connections.assertOpen()
 
     return describeDatasetStorage(
@@ -251,6 +260,8 @@ export class DuckLakeMaintenance implements LakeMaintenance {
   ): Promise<{ readonly deleted: number; readonly hasMore: boolean }> {
     const dueBefore = new Date(Date.now() - retention.deleteFilesAfterMs)
 
+    if (!retention.dryRun) await this.keepFilesItDoesNotOwn()
+
     const due = await this.connections.withAttachedRuntime((runtime) =>
       this.scheduledFileTimes(runtime, dueBefore, 1)
     )
@@ -284,6 +295,31 @@ export class DuckLakeMaintenance implements LakeMaintenance {
 
       return { deleted: deleted.length, hasMore: overLimit !== undefined }
     })
+  }
+
+  /**
+   * Takes out of the deletion schedule what this lake must not delete, before DuckLake reads it.
+   *
+   * - A branch deletes only its own files: those of main it read, which its expiry, compaction or
+   *   cleanup scheduled, leave its schedule, and main deletes them when main no longer needs them.
+   * - Main keeps every file a branch still lists: its schedule starts again now (this process's
+   *   clock, as the pass's own cutoff), so no pass deletes it until the branch stops listing it.
+   *
+   * A branch created meanwhile lists only files main still read when it was copied, which main
+   * deletes an hour after scheduling them at the earliest (`MIN_DELETE_FILES_AFTER_MS`).
+   */
+  private async keepFilesItDoesNotOwn(): Promise<void> {
+    const { branchDataPath, branches } = this.ownership
+
+    if (branchDataPath !== undefined) {
+      await this.connections.withAttachedRuntime((runtime) =>
+        runtime.run(
+          `DELETE FROM ${duckLakeMetadataTableName(this.options, "ducklake_files_scheduled_for_deletion")} WHERE NOT path_is_relative AND NOT starts_with(path, ${quoteSqlString(branchDataPath)})`
+        )
+      )
+    }
+
+    await branches?.holdFiles(new Date())
   }
 
   /**

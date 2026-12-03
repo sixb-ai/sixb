@@ -11,6 +11,7 @@ import { catalogDataPath, deleteFilesUnder, siblingRoot, withTrailingSlash } fro
 import {
   duckLakeMetadataCatalog,
   duckLakeMetadataSchema,
+  duckLakeMetadataTableName,
   quoteIdentifier,
   quoteSqlString,
 } from "./sql"
@@ -76,6 +77,11 @@ interface BranchCatalogs {
   list(): Promise<readonly string[]>
   /** Drops the branch's catalog. Dropping one that is not there does nothing. */
   drop(name: string): Promise<void>
+  /**
+   * Restarts the deletion schedule of every file of main that a branch catalog lists, so that no
+   * pass deletes it while it stays listed. Runs on main's attached runtime.
+   */
+  hold(runtime: DuckDbQueryRuntime, mainDataPath: string, now: Date): Promise<void>
 }
 
 interface CopyInput {
@@ -166,6 +172,14 @@ export class DuckLakeBranches<TLake> implements Branches<TLake> {
       catalogDataPath(this.options, runtime)
     )
     await deleteFilesUnder(this.options, branchDataPath(mainDataPath, name))
+  }
+
+  /** See `BranchCatalogs.hold`. Main's maintenance calls it before deleting any file. */
+  async holdFiles(now: Date): Promise<void> {
+    await this.connections.withAttachedRuntime(async (runtime) => {
+      const mainDataPath = await catalogDataPath(this.options, runtime)
+      await this.catalogs.hold(runtime, mainDataPath, now)
+    })
   }
 
   private assertWritable(): void {
@@ -280,6 +294,21 @@ class PostgresBranchCatalogs implements BranchCatalogs {
 
       await this.execute(runtime, [`DROP SCHEMA IF EXISTS ${quoteIdentifier(schema)} CASCADE`])
     })
+  }
+
+  async hold(runtime: DuckDbQueryRuntime, mainDataPath: string, now: Date): Promise<void> {
+    const branches = await this.branchSchemas(runtime)
+    if (branches.length === 0) return
+
+    const listed = branches.flatMap(({ schema }) =>
+      ["ducklake_data_file", "ducklake_delete_file"].map(
+        (table) =>
+          `SELECT path FROM ${quoteIdentifier(schema)}.${quoteIdentifier(table)} WHERE NOT path_is_relative`
+      )
+    )
+    await this.execute(runtime, [
+      `UPDATE ${this.mainTable("ducklake_files_scheduled_for_deletion")} SET schedule_start = ${quoteSqlString(now.toISOString())}::timestamptz WHERE ${resolvedScheduledPath(mainDataPath)} IN (${listed.join(" UNION ALL ")})`,
+    ])
   }
 
   /** The branch catalogs beside main's, with the name each one holds. */
@@ -484,6 +513,25 @@ class DuckDbBranchCatalogs implements BranchCatalogs {
     await rm(file, { force: true })
   }
 
+  async hold(runtime: DuckDbQueryRuntime, mainDataPath: string, now: Date): Promise<void> {
+    const scheduled = duckLakeMetadataTableName(
+      this.options,
+      "ducklake_files_scheduled_for_deletion"
+    )
+
+    for (const file of await this.branchFiles()) {
+      await this.withBranchFile(runtime, file, async (alias) => {
+        const listed = ["ducklake_data_file", "ducklake_delete_file"].map(
+          (table) =>
+            `SELECT path FROM ${alias}.main.${quoteIdentifier(table)} WHERE NOT path_is_relative`
+        )
+        await runtime.run(
+          `UPDATE ${scheduled} SET schedule_start = CAST(${quoteSqlString(now.toISOString())} AS TIMESTAMPTZ) WHERE ${resolvedScheduledPath(mainDataPath)} IN (${listed.join(" UNION ALL ")})`
+        )
+      })
+    }
+  }
+
   /** The branch name and data path a branch file holds. */
   private async fileHolding(
     file: string
@@ -636,6 +684,11 @@ function assertRewritten(rows: readonly Record<string, unknown>[]): void {
       "[SixbDuckLake] A schema or table of this lake keeps its files at a path of its own, outside the data path: a branch would write its files there. Branches need every schema and table under the data path."
     )
   }
+}
+
+/** A scheduled file of main's, as the absolute path a branch's catalog names it by. */
+function resolvedScheduledPath(mainDataPath: string): string {
+  return `(CASE WHEN path_is_relative THEN ${quoteSqlString(mainDataPath)} || path ELSE path END)`
 }
 
 /**

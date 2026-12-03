@@ -2,13 +2,15 @@ import { test as bunTest, describe, expect } from "bun:test"
 import { col, defineDataset } from "../datasets"
 import { change } from "../datasets/changes"
 import type { DatasetDefinition } from "../datasets/types"
+import type { LakeMaintenance } from "../lake-storage/maintenance"
 import type { LakeMergeSession } from "../lake-storage/merge"
 import type { DatasetRow, LakeStorage } from "../lake-storage/types"
 import type { Branches } from "../provider-branches"
 
-/** A lake that branches. */
+/** A lake that branches, with the maintenance whose guarantees the suite checks. */
 export type BranchingLakeStorage = LakeStorage & {
   readonly branches: Branches<LakeStorage>
+  readonly maintenance: LakeMaintenance
 }
 
 export interface LakeBranchesContractSuiteOptions<TLake extends BranchingLakeStorage> {
@@ -19,6 +21,11 @@ export interface LakeBranchesContractSuiteOptions<TLake extends BranchingLakeSto
   readonly listMainFiles: (lake: TLake) => Promise<readonly string[]>
   /** Every file a branch keeps, under its own data path, by a name of the runner's. */
   readonly listBranchFiles: (lake: TLake, name: string) => Promise<readonly string[]>
+  /**
+   * Makes everything a lake recorded look `ms` older: its commits, and when it scheduled files
+   * for deletion. Called on main and on its branches, so retention runs without a wait.
+   */
+  readonly age: (lake: LakeStorage, ms: number) => Promise<void>
 }
 
 const invoices = defineDataset("contract.branches.invoices", {
@@ -35,6 +42,10 @@ const payments = defineDataset("contract.branches.payments", {
 const drafts = defineDataset("contract.branches.drafts", { schema: [col("id", "string")] })
 const later = defineDataset("contract.branches.later", { schema: [col("id", "string")] })
 
+const HOUR_MS = 60 * 60 * 1000
+/** The shortest retention a lake accepts. */
+const RETENTION = { keepVersionsForMs: HOUR_MS, deleteFilesAfterMs: HOUR_MS }
+
 const BRANCH = "feature/churn"
 
 /**
@@ -50,6 +61,8 @@ const test = (name: string, run: () => Promise<void>) => bunTest(name, run, 60_0
 /**
  * What a lake's branches promise (`Branches`): a branch reads every dataset as main held it at
  * `create`, keeps what it writes to itself and under its own data path, and `drop` deletes it all.
+ * Maintenance never takes a file from the other side: a branch deletes only its own files, and
+ * main keeps every file a branch still reads.
  */
 export function runLakeBranchesContractSuite<TLake extends BranchingLakeStorage>(
   label: string,
@@ -61,6 +74,14 @@ export function runLakeBranchesContractSuite<TLake extends BranchingLakeStorage>
       await run(main)
     } finally {
       await options.teardown?.(main)
+    }
+  }
+
+  /** Runs retention until it has nothing left, aging the lake first so that everything is due. */
+  const cleanUp = async (lake: LakeStorage & { readonly maintenance?: LakeMaintenance }) => {
+    for (let pass = 0; pass < 4; pass++) {
+      await options.age(lake, 3 * HOUR_MS)
+      await lake.maintenance?.applyRetention(RETENTION)
     }
   }
 
@@ -209,6 +230,100 @@ export function runLakeBranchesContractSuite<TLake extends BranchingLakeStorage>
         } finally {
           await other.close?.()
         }
+      })
+    })
+
+    // Red check (@sixb/ducklake): in DuckLakeMaintenance.keepFilesItDoesNotOwn, skip the branch's
+    // DELETE from its deletion schedule: its retention then deletes main's files.
+    test("a branch's maintenance deletes its own files, never main's", async () => {
+      await withLake(async (main) => {
+        await seed(main)
+        const mainVersions = await readEveryVersion(main)
+        const mainFiles = await options.listMainFiles(main)
+        await main.branches.create(BRANCH)
+
+        // The branch replaces what main's files hold, twice, so both main's files and its own
+        // first ones end up read by no version it keeps. A merge deleting most rows of a file
+        // gives compaction a file to rewrite.
+        const writer = await main.branches.open(BRANCH)
+        try {
+          await mergeChanges(
+            writer,
+            invoices,
+            Array.from({ length: INVOICES - 10 }, (_, index) =>
+              change.delete({ id: `inv-${index}` })
+            )
+          )
+          await snapshot(writer, invoices, invoiceRows(INVOICES, 7))
+          await snapshot(writer, payments, paymentRows(PAYMENTS, "first"))
+          await snapshot(writer, invoices, invoiceRows(INVOICES, 8))
+          await snapshot(writer, payments, paymentRows(PAYMENTS, "second"))
+        } finally {
+          // Closing waits for compaction the writes started.
+          await writer.close?.()
+        }
+        const branchFiles = await options.listBranchFiles(main, BRANCH)
+
+        const branch = await main.branches.open(BRANCH)
+        try {
+          await cleanUp(branch)
+
+          // It deleted files of its own: the check below is not vacuous.
+          const kept = new Set(await options.listBranchFiles(main, BRANCH))
+          expect(branchFiles.some((file) => !kept.has(file))).toBe(true)
+
+          expect(await rowsOf(branch.readRows({ datasetId: invoices.id }))).toHaveLength(INVOICES)
+        } finally {
+          await branch.close?.()
+        }
+
+        const left = new Set(await options.listMainFiles(main))
+        expect(mainFiles.filter((file) => !left.has(file))).toEqual([])
+        expect(await readEveryVersion(main)).toEqual(mainVersions)
+      })
+    })
+
+    // Red check (@sixb/ducklake): in DuckLakeMaintenance.keepFilesItDoesNotOwn, skip
+    // `branches.holdFiles`: main's retention then deletes the files the branch reads.
+    test("main keeps every file a branch still reads, until the branch is dropped", async () => {
+      await withLake(async (main) => {
+        await seed(main)
+        const mainFiles = await options.listMainFiles(main)
+        await main.branches.create(BRANCH)
+
+        const branch = await main.branches.open(BRANCH)
+        try {
+          const branchRead = await readEveryVersion(branch)
+
+          // Main replaces everything the branch reads, so that no version it keeps reads those
+          // files any more (a lake may keep a version of another dataset that was current when they
+          // were), and lets retention run.
+          await mergeChanges(
+            main,
+            invoices,
+            Array.from({ length: INVOICES - 10 }, (_, index) =>
+              change.delete({ id: `inv-${index}` })
+            )
+          )
+          await snapshot(main, payments, paymentRows(PAYMENTS, "replaced"))
+          await snapshot(main, payments, paymentRows(PAYMENTS, "replaced again"))
+          await snapshot(main, invoices, invoiceRows(INVOICES, 4))
+          await cleanUp(main)
+
+          const left = new Set(await options.listMainFiles(main))
+          expect(mainFiles.filter((file) => !left.has(file))).toEqual([])
+          expect(await readEveryVersion(branch)).toEqual(branchRead)
+        } finally {
+          await branch.close?.()
+        }
+
+        // Once the branch is gone, main's retention deletes what only it read.
+        await main.branches.drop(BRANCH)
+        await cleanUp(main)
+
+        const left = new Set(await options.listMainFiles(main))
+        expect(mainFiles.filter((file) => !left.has(file)).length).toBeGreaterThan(0)
+        expect(await rowsOf(main.readRows({ datasetId: invoices.id }))).toHaveLength(INVOICES)
       })
     })
   })
