@@ -124,6 +124,41 @@ export class DuckLakeConnectionManager {
     }
   }
 
+  /**
+   * Runs `run` on a connection of its own, which holds the attachment and a read, as an open
+   * reader does, but not the attachment lock: the lake's other work goes on beside it, and file
+   * deletion waits for it. For long catalog work of several statements, such as copying a branch.
+   */
+  async withDedicatedConnection<T>(
+    run: (runtime: DuckDbExclusiveRuntime) => Promise<T>,
+    signal?: AbortSignal
+  ): Promise<T> {
+    const read = await this.acquireRead(signal)
+    let runtime: DuckDbRuntime
+    try {
+      const lease = await this.acquireAttachedRuntime()
+      runtime = lease.runtime
+      this.pinnedReaders++
+      await lease.release()
+    } catch (error) {
+      read.release()
+      throw error
+    }
+
+    try {
+      return await runtime.withConnection(run)
+    } finally {
+      this.pinnedReaders--
+      read.release()
+      if (!this.closed) {
+        await this.withAttachmentLock(async () => {
+          if (this.pinnedReaders === 0 && this.refreshRequested) await this.resetRuntimeUnlocked()
+          await this.detachDuckDbCatalogAfterLease()
+        })
+      }
+    }
+  }
+
   /** Throws `DuckLakeReadsBusy` when reads stay open past the gate's wait. */
   async withMaintenanceRuntime<T>(
     signal: AbortSignal | undefined,
