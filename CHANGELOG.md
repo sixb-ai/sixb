@@ -2,6 +2,39 @@
 
 Sixb packages are versioned independently. Each release entry names the packages that shipped.
 
+## Unreleased
+
+### Breaking changes
+
+- `@sixb/ducklake` runs on DuckDB 2.0.1, from 1.5.6. DuckDB 2.0 reads some SQL differently, in
+  pipelines and in `setupSql`:
+
+  | SQL | Before | Now |
+  | --- | --- | --- |
+  | `list_transform(xs, x -> x + 1)` | worked | fails to bind: write `lambda x: x + 1` |
+  | `1 // 0`, `1 % 0` | `NULL` | an error |
+  | `'abc' ~ 'b'` | `false`, the whole text had to match | `true`, a part is enough |
+
+- A `timestamp` your code hands to the lake as text, from a sync or a pipeline step written in code,
+  must be a date, an optional time, and an optional `Z`, `UTC` or numeric offset, the rule `ingest`
+  applies. Anything else fails the run: DuckDB 2.0 would store `10:00 EST` as 10:00 UTC. SQL steps
+  are unaffected.
+
+### Highlights
+
+- On a PostgreSQL catalog, compaction no longer gives up when another process commits during a
+  flush. DuckLake builds before `08089b16dc` lost deletes there.
+- On a SQLite catalog, lake cleanup deletes a file as soon as it is due, and follows `limit`. It used
+  to wait up to a day.
+
+### Upgrade notes
+
+- A host installs the DuckDB 2.0.1 extensions the first time it opens the lake, over the network.
+- Existing lakes keep DuckLake's 1.0 format, so you can roll a release back on a PostgreSQL or
+  SQLite catalog. A new lake gets the 1.1 format, which earlier releases cannot open. A DuckDB-file
+  catalog changes its storage as soon as this release opens it: copy the file first if you may roll
+  back.
+
 ## 2026-12-03 — Sixb 0.2.11
 
 0.2.11 ships every command in one `sixb` package that the project installs, lets the Agent find

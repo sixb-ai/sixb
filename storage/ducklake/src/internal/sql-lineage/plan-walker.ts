@@ -1,10 +1,16 @@
-import { expressionDependencies, nestedOrderExpressions, orderExpressions } from "./expressions"
+import {
+  columnBinding,
+  expressionDependencies,
+  nestedOrderExpressions,
+  orderExpressions,
+} from "./expressions"
 import {
   asIndexList,
   asList,
   asObject,
   booleanField,
   field,
+  functionName,
   indexField,
   indexListField,
   type JsonObject,
@@ -41,8 +47,6 @@ interface WalkContext {
   readonly tables: PlanSourceTables
   /** CTE definitions by table index, set where the CTE is declared. */
   readonly ctes: Map<number, PlanRelation>
-  /** Duplicate-eliminated columns of the enclosing DELIM_JOINs, innermost last. */
-  readonly delimColumns: (readonly PlanColumn[])[]
 }
 
 /** Recursive CTE lineage grows monotonically; real queries settle within a few rounds. */
@@ -58,7 +62,7 @@ const MAX_RECURSIVE_CTE_ROUNDS = 64
  * the order of its output columns.
  */
 export function planLineage(plan: unknown, tables: PlanSourceTables): PlanLineage {
-  const root = evaluate(asObject(plan, "plan"), { tables, ctes: new Map(), delimColumns: [] })
+  const root = evaluate(asObject(plan, "plan"), { tables, ctes: new Map() })
   const rows = sortedIds(root.rows)
   const columns = root.columns.map((column) => sortedIds(column.dependencies))
 
@@ -77,6 +81,8 @@ function evaluate(node: JsonObject, context: WalkContext): PlanRelation {
       return evaluateGet(node, context)
     case "LOGICAL_DUMMY_SCAN":
       return evaluateDummyScan(node)
+    case "LOGICAL_EMPTY_RESULT":
+      return evaluateEmptyResult(node)
     case "LOGICAL_EXPRESSION_GET":
       return evaluateExpressionGet(node, context)
     case "LOGICAL_PROJECTION":
@@ -104,12 +110,8 @@ function evaluate(node: JsonObject, context: WalkContext): PlanRelation {
     case "LOGICAL_COMPARISON_JOIN":
     case "LOGICAL_ASOF_JOIN":
       return evaluateComparisonJoin(node, context)
-    case "LOGICAL_DELIM_JOIN":
-      return evaluateDelimJoin(node, context)
     case "LOGICAL_ANY_JOIN":
       return evaluateAnyJoin(node, context)
-    case "LOGICAL_DELIM_GET":
-      return evaluateDelimGet(node, context)
     case "LOGICAL_UNION":
     case "LOGICAL_EXCEPT":
     case "LOGICAL_INTERSECT":
@@ -136,7 +138,8 @@ interface ScanSource {
  * input columns an in-out table function passes through (projected_input).
  */
 function evaluateGet(node: JsonObject, context: WalkContext): PlanRelation {
-  if (objectListField(objectField(node, "table_filters"), "filters").length > 0) {
+  const filters = objectField(node, "table_filters")
+  if (["filters", "multi_column_filters"].some((key) => listField(filters, key).length > 0)) {
     rejectPlanFormat("an unoptimized scan has pushed-down filters")
   }
 
@@ -146,11 +149,9 @@ function evaluateGet(node: JsonObject, context: WalkContext): PlanRelation {
   }
 
   const input = inputs[0] === undefined ? undefined : evaluate(inputs[0], context)
-  const functionName = stringField(node, "name")
+  const name = functionName(node)
   const source =
-    functionName === "seq_scan"
-      ? tableScanSource(node, context, input)
-      : tableFunctionSource(functionName, input)
+    name === "seq_scan" ? tableScanSource(node, context, input) : tableFunctionSource(name, input)
 
   const scanned = objectListField(node, "column_indexes").map((entry) =>
     source.column(indexField(entry, "index"))
@@ -233,6 +234,18 @@ function evaluateDummyScan(node: JsonObject): PlanRelation {
   assertLeaf(node)
   return {
     columns: [{ dependencies: new Set(), binding: bindingKey(indexField(node, "table_index"), 0) }],
+    rows: new Set(),
+  }
+}
+
+/** No row, whatever the data. A correlated aggregate reads one for the groups with no input. */
+function evaluateEmptyResult(node: JsonObject): PlanRelation {
+  assertLeaf(node)
+  return {
+    columns: objectListField(node, "bindings").map((binding) => ({
+      dependencies: new Set(),
+      binding: columnBinding(binding),
+    })),
     rows: new Set(),
   }
 }
@@ -433,53 +446,25 @@ function evaluateCrossProduct(node: JsonObject, context: WalkContext): PlanRelat
   return { columns: [...left.columns, ...right.columns], rows: unionOf(left.rows, right.rows) }
 }
 
+/**
+ * Each side of a comparison reads its own input. A condition that is not a comparison is one
+ * expression, in `left`, which reads left ++ right.
+ */
 function evaluateComparisonJoin(node: JsonObject, context: WalkContext): PlanRelation {
   const [left, right] = evaluateTwoChildren(node, context)
-  return comparisonJoinOutput(node, left, right)
-}
+  const conditions = objectListField(node, "conditions").map((condition) => {
+    const first = field(condition, "left")
+    const second = field(condition, "right")
 
-/**
- * A correlated subquery, flattened. The duplicate-eliminated columns are computed over one side
- * (the left, unless delim_flipped), and every DELIM_GET on the other side reads them.
- */
-function evaluateDelimJoin(node: JsonObject, context: WalkContext): PlanRelation {
-  const [first, second] = twoChildren(node)
-  const flipped = booleanField(node, "delim_flipped")
-  const outer = evaluate(flipped ? second : first, context)
+    return second === null
+      ? expressionDependencies(first, [...left.columns, ...right.columns])
+      : unionOf(
+          expressionDependencies(first, left.columns),
+          expressionDependencies(second, right.columns)
+        )
+  })
 
-  context.delimColumns.push(
-    listField(node, "duplicate_eliminated_columns").map((expression) => ({
-      dependencies: expressionDependencies(expression, outer.columns),
-    }))
-  )
-
-  const inner = evaluate(flipped ? first : second, context)
-  context.delimColumns.pop()
-
-  return flipped
-    ? comparisonJoinOutput(node, inner, outer)
-    : comparisonJoinOutput(node, outer, inner)
-}
-
-/** Each side of a condition reads its own input; the residual predicate reads left ++ right. */
-function comparisonJoinOutput(
-  node: JsonObject,
-  left: PlanRelation,
-  right: PlanRelation
-): PlanRelation {
-  const condition = new Set<number>()
-
-  for (const comparison of objectListField(node, "conditions")) {
-    addAll(condition, expressionDependencies(field(comparison, "left"), left.columns))
-    addAll(condition, expressionDependencies(field(comparison, "right"), right.columns))
-  }
-
-  const predicate = field(node, "predicate")
-  if (predicate !== null) {
-    addAll(condition, expressionDependencies(predicate, [...left.columns, ...right.columns]))
-  }
-
-  return joinOutput(node, left, right, condition)
+  return joinOutput(node, left, right, unionOf(...conditions))
 }
 
 /** A join on an arbitrary condition, which reads left ++ right. */
@@ -530,20 +515,6 @@ function joinOutput(
     default:
       reject(`join type '${joinType}' is not supported`)
   }
-}
-
-function evaluateDelimGet(node: JsonObject, context: WalkContext): PlanRelation {
-  assertLeaf(node)
-  const delimColumns = context.delimColumns.at(-1)
-  if (delimColumns === undefined) {
-    rejectPlanFormat("a DELIM_GET is outside any DELIM_JOIN")
-  }
-
-  if (listField(node, "chunk_types").length !== delimColumns.length) {
-    rejectPlanFormat("a DELIM_GET does not match its DELIM_JOIN")
-  }
-
-  return { columns: rebind(delimColumns, indexField(node, "table_index")), rows: new Set() }
 }
 
 /** UNION ALL chains are flattened: a set operation may have more than two inputs. */
@@ -601,7 +572,8 @@ function evaluateRecursiveCte(node: JsonObject, context: WalkContext): PlanRelat
   const [anchorNode, stepNode] = twoChildren(node)
   const tableIndex = indexField(node, "table_index")
   const unionAll = booleanField(node, "union_all")
-  const keyTargets = listField(node, "key_targets")
+  // USING KEY: its keys say which rows replace another, its aggregates what the other columns hold.
+  const keyed = [...listField(node, "key_targets"), ...listField(node, "payload_aggregates")]
   let current = evaluate(anchorNode, context)
 
   for (let round = 0; round < MAX_RECURSIVE_CTE_ROUNDS; round += 1) {
@@ -619,7 +591,7 @@ function evaluateRecursiveCte(node: JsonObject, context: WalkContext): PlanRelat
       binding: bindingKey(tableIndex, index),
     }))
 
-    const rows = unionOf(current.rows, step.rows, dependenciesOf(keyTargets, columns))
+    const rows = unionOf(current.rows, step.rows, dependenciesOf(keyed, columns))
 
     // Without ALL, deduplication compares every column.
     if (!unionAll) {

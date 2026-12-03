@@ -17,7 +17,6 @@ export class NodeDuckDbReader implements DuckDbReader {
   private resultPromise: Promise<DuckDBResult> | undefined
   private pending: Promise<unknown> | undefined
   private closePromise: Promise<void> | undefined
-  private finished = false
   private consumed = false
   private readonly onAbort = () => {
     // Keep the rejected cleanup observable through close()/rows(), including when the consumer
@@ -69,10 +68,7 @@ export class NodeDuckDbReader implements DuckDbReader {
         this.assertOpen()
         const batch = await this.track(batches.next())
         this.assertOpen()
-        if (batch.done) {
-          this.finished = true
-          return
-        }
+        if (batch.done) return
         for (const row of batch.value) {
           this.assertOpen()
           yield row as Record<string, unknown>
@@ -95,11 +91,10 @@ export class NodeDuckDbReader implements DuckDbReader {
   private async finish(): Promise<void> {
     try {
       await this.pending?.catch(() => {})
-      if (!this.finished) {
-        // node-api 1.5.2 exposes no result.close(). Disconnect alone leaves a paused query's
-        // transaction alive until GC. A new statement ends it without draining the whole result.
-        await this.connection.run("SELECT 1")
-      }
+      // Disconnecting leaves a paused query's transaction alive until GC: closing its result ends
+      // it without draining the rows.
+      const result = await this.resultPromise?.catch(() => undefined)
+      result?.closeSync()
     } finally {
       this.resultPromise = undefined
       try {

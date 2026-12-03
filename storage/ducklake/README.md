@@ -118,8 +118,8 @@ alone.
 
 ### Pinned DuckDB and DuckLake builds
 
-`@duckdb/node-api` is pinned to an exact version (DuckDB 1.5.6), and the provider is tested against
-DuckLake extension build `ac7595b0`. DuckDB's extension repository serves one build per DuckDB
+`@duckdb/node-api` is pinned to an exact version (DuckDB 2.0.1), and the provider is tested against
+DuckLake extension build `08089b16dc`. DuckDB's extension repository serves one build per DuckDB
 version and can replace it, so a new host, over HTTPS or plain HTTP, may get another build than
 the existing ones. The lake still opens: the provider logs a warning naming both builds, once per
 process. An extension already in the extension directory is never downloaded again, so keeping the
@@ -178,10 +178,6 @@ files in the data path before it commits, where no catalog row knows them yet: d
 younger than that left a committed version unreadable. Reads in other processes are not waited
 for either.
 
-On a SQLite catalog, DuckLake `ac7595b0` compares schedule times as text, which tells only whole
-dates apart. Files there go by the date they are stored under, with no `limit`, once every file of
-that date is due: on an active lake, up to a day after `deleteFilesAfterMs`.
-
 ### Automatic Compaction
 
 Small writes leave small storage behind: a write of up to 10 rows is inlined in the catalog, a
@@ -209,8 +205,9 @@ is configured.
   yields; the next check tries again. `close()` lets the current pass finish and starts no other.
 
 On a PostgreSQL catalog, processes also keep writes and compaction apart. DuckLake keeps a small
-write's deletes in the catalog, and would commit them on top of another process's compaction of
-their file, which loses them (duckdb/ducklake#1484). So each write takes a shared advisory lock on
+write's deletes in the catalog, and builds before `08089b16dc`, which a process of an earlier
+release still runs during a deploy, commit them on top of another process's compaction of their
+file, which loses them (duckdb/ducklake#1484). So each write takes a shared advisory lock on
 its dataset, about a millisecond, and holds it for its transaction; each maintenance commit takes
 an exclusive one. A write waits for a compaction's commit, and a compaction waits up to 500 ms for
 the writes in flight, then yields until the next check. DuckDB-file and SQLite catalogs serve one

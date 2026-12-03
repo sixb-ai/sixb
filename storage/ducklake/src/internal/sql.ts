@@ -114,10 +114,12 @@ export function buildDatasetLockSql(
   const name = `sixb:${duckLakeMetadataSchema(options)}:${tableName}`
   const key = `hashtextextended(${quoteSqlString(name)}, 0)`
 
+  // `postgres_execute` takes one statement, and PostgreSQL sets the timeout before the lock: it
+  // evaluates a SELECT list in order.
   const sql =
     lock.mode === "shared"
       ? `SELECT pg_advisory_xact_lock_shared(${key})`
-      : `SET LOCAL lock_timeout = ${quoteSqlString(lock.timeout)}; SELECT pg_advisory_xact_lock(${key})`
+      : `SELECT set_config('lock_timeout', ${quoteSqlString(lock.timeout)}, true), pg_advisory_xact_lock(${key})`
 
   return `CALL postgres_execute(${quoteSqlString(duckLakeMetadataCatalog(options))}, ${quoteSqlString(sql)})`
 }

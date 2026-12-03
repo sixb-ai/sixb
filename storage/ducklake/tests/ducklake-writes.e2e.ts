@@ -522,7 +522,12 @@ describe("DuckLakeStorage writes and latest reads", () => {
       { id: "e1", createdAt: "2017-01-02T09:51:02-08:00" },
       { id: "e2", createdAt: "2017-01-02T17:51:02Z" },
       { id: "e3", createdAt: new Date("2017-01-02T17:51:02.000Z") },
+      { id: "e4", createdAt: "2017-01-02 17:51:02 UTC" },
     ])
+    const refused = await write
+      .writeRows([{ id: "e5", createdAt: "2017-01-02 12:51:02 EST" }])
+      .catch((error: unknown) => error)
+    expect(String(refused)).toContain("is not a timestamp DuckDB reads")
     await write.commit()
 
     const rows = await collectRows(storage.readRows({ datasetId: eventsDataset.id }))
@@ -530,6 +535,7 @@ describe("DuckLakeStorage writes and latest reads", () => {
       { id: "e1", createdAt: "2017-01-02T17:51:02.000Z" },
       { id: "e2", createdAt: "2017-01-02T17:51:02.000Z" },
       { id: "e3", createdAt: "2017-01-02T17:51:02.000Z" },
+      { id: "e4", createdAt: "2017-01-02T17:51:02.000Z" },
     ])
   })
 

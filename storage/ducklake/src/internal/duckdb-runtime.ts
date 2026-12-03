@@ -90,7 +90,7 @@ interface SetupDuckLakeOptions {
  * it. DuckDB's extension repository serves one build per DuckDB version and may replace it, so a
  * new host may load another one. Upgrade it together with `@duckdb/node-api`.
  */
-const DUCKLAKE_EXTENSION_VERSION = "ac7595b0"
+const DUCKLAKE_EXTENSION_VERSION = "08089b16dc"
 
 /** Builds this process has warned about. */
 const warnedDuckLakeBuilds = new Set<string>()
