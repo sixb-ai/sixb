@@ -21,6 +21,7 @@ import {
   BRANCH_RUNTIME_COMMAND,
   BRANCH_STATUS_PATH,
   branchCheckout,
+  branchPreviewOrigin,
   branchSandboxUnavailable,
   copyWanted,
   dropBranchData,
@@ -882,9 +883,14 @@ export class HeldBranch {
     )
   }
 
-  /** Where people open the branch: at its sandbox's URL. */
+  /** Where people open the branch: under the preview domain, or at its sandbox's URL. */
   private publicOrigin(): string | null {
-    return this.url ? new URL(this.url).origin : null
+    return this.url
+      ? branchPreviewOrigin(
+          { namespace: this.branch.namespace, url: this.url },
+          this.host.source?.previewDomain ?? null
+        )
+      : null
   }
 
   private requireSandbox(): Sandbox {

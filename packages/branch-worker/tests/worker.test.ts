@@ -525,4 +525,23 @@ describe("a branch's sandbox", () => {
     )
     expect(branchSandboxUnavailable(local, "development")).toBeNull()
   })
+
+  // smolvm serves a branch at http://127.0.0.1:<port>: Open would send people to their own
+  // machine. Guard check: drop the `servesOnLoopback` check from `branchSandboxUnavailable`.
+  test("refuses in production a sandbox on this host's loopback without a preview domain", async () => {
+    const { host } = await setup()
+    const loopback = hostWith(host, {
+      sandboxes: { ...host.sandboxes!, servesOnLoopback: true },
+    })
+
+    expect(branchSandboxUnavailable(loopback, "production")?.message).toContain(
+      "a preview domain with this sandbox provider"
+    )
+    expect(branchSandboxUnavailable(loopback, "development")).toBeNull()
+
+    const previewed = hostWith(loopback, {
+      source: { ...host.source!, previewDomain: "shop-preview.dev" },
+    })
+    expect(branchSandboxUnavailable(previewed, "production")).toBeNull()
+  })
 })

@@ -2185,7 +2185,7 @@ function resolveSessionDevice(request: Request): {
   }
 }
 
-function sessionCallbackCompletionResponse(input: {
+export function sessionCallbackCompletionResponse(input: {
   readonly host: SixbHostView
   readonly request: Request
   readonly apiOrigin: string
@@ -2361,9 +2361,13 @@ function authSessionBody(
   }
 }
 
-/** No session. Says whether auth is on, so a browser shell knows whether to ask for sign-in. */
+/**
+ * No session. Says whether auth is on, so a browser shell knows whether to ask for sign-in. On a
+ * branch there is no sign-in to ask for: people come in through the handover's one-time link.
+ */
 function signedOutSessionResponse(host: SixbHostView): Response {
-  return jsonResponse({ authenticated: false as const, authEnabled: host.auth.isEnabled() }, 200)
+  const authEnabled = host.auth.isEnabled() && host.branch === null
+  return jsonResponse({ authenticated: false as const, authEnabled }, 200)
 }
 
 function authSessionJsonResponse(
@@ -2928,25 +2932,72 @@ async function magicLinkConfirmResponse(
     if (custom) return custom
   }
 
+  return confirmPageResponse({
+    action: "/auth/callback",
+    lead: input.email
+      ? `<p>You're signing in as <strong>${escapeHtml(input.email)}</strong>.</p>`
+      : "<p>Click continue to finish signing in.</p>",
+    fields: { magicLinkId: input.magicLinkId, token: input.token },
+    // The server drops a name it refuses here without a word, so the field stops at the limit.
+    // Settings › Personal shows the server's error instead, so its field has no cap.
+    ...(input.firstSignIn
+      ? {
+          input:
+            '<input name="displayName" type="text" autocomplete="name" maxlength="100" placeholder="Your name (optional)" aria-label="Your name (optional)" autofocus>',
+        }
+      : {}),
+  })
+}
+
+/**
+ * A branch's sign-in page: the magic link's own confirm page, for the one-time code production
+ * handed over, posted as the page loads. Only the POST spends the code, so a browser that loads the
+ * link twice, as one does when a service worker's navigation preload goes unused, still signs in
+ * once. Production opens the link in the person's own tab, never in an email a link scanner reads,
+ * so nobody has to press Continue.
+ */
+export function branchSignInPageResponse(input: {
+  readonly action: string
+  readonly code: string
+}): Response {
+  return confirmPageResponse({
+    action: input.action,
+    lead: "<p>Signing you in to this branch.</p>",
+    fields: { code: input.code },
+    autoSubmit: true,
+  })
+}
+
+/**
+ * Sign-in's confirm page: a form that posts one-time `fields` to `action`, its button turned into
+ * a spinner once pressed. `autoSubmit` presses it as the page loads, after taking the fields out of
+ * the address, so going back to the page never posts a spent one.
+ */
+function confirmPageResponse(input: {
+  readonly action: string
+  /** What the page says above the button, as HTML. */
+  readonly lead: string
+  readonly fields: Readonly<Record<string, string>>
+  /** A field the person fills in, as HTML. */
+  readonly input?: string
+  readonly autoSubmit?: boolean
+}): Response {
   const response = authPageResponse(
     [
       "<h1>Sign in</h1>",
-      input.email
-        ? `<p>You're signing in as <strong>${escapeHtml(input.email)}</strong>.</p>`
-        : "<p>Click continue to finish signing in.</p>",
-      '<form method="post" action="/auth/callback" id="confirm">',
-      `<input type="hidden" name="magicLinkId" value="${escapeHtml(input.magicLinkId)}">`,
-      `<input type="hidden" name="token" value="${escapeHtml(input.token)}">`,
-      // The server drops a name it refuses here without a word, so the field stops at the limit.
-      // Settings › Personal shows the server's error instead, so its field has no cap.
-      input.firstSignIn
-        ? '<input name="displayName" type="text" autocomplete="name" maxlength="100" placeholder="Your name (optional)" aria-label="Your name (optional)" autofocus>'
-        : "",
+      input.lead,
+      `<form method="post" action="${escapeHtml(input.action)}" id="confirm">`,
+      ...Object.entries(input.fields).map(
+        ([name, value]) =>
+          `<input type="hidden" name="${escapeHtml(name)}" value="${escapeHtml(value)}">`
+      ),
+      input.input ?? "",
       '<button type="submit" id="confirm-button">Continue</button>',
       "</form>",
       "<script>",
-      '(function () {var button = document.getElementById("confirm-button");',
-      'document.getElementById("confirm").addEventListener("submit", function () {',
+      '(function () {var form = document.getElementById("confirm");',
+      'var button = document.getElementById("confirm-button");',
+      'form.addEventListener("submit", function () {',
       "button.disabled = true;",
       'button.setAttribute("aria-busy", "true");',
       'button.innerHTML = \'<span class="spinner" aria-hidden="true"></span>\';',
@@ -2956,7 +3007,11 @@ async function magicLinkConfirmResponse(
       "button.disabled = false;",
       'button.removeAttribute("aria-busy");',
       'button.textContent = "Continue";',
-      "});})();",
+      "});",
+      input.autoSubmit
+        ? 'history.replaceState(null, "", location.pathname);form.requestSubmit();'
+        : "",
+      "})();",
       "</script>",
     ].join("")
   )
@@ -2976,7 +3031,7 @@ function resolveNavigateToSources(returnTo: string): string {
   }
 }
 
-function htmlMessageResponse(message: string, status = 200, heading?: string): Response {
+export function htmlMessageResponse(message: string, status = 200, heading?: string): Response {
   return authPageResponse(
     [heading ? `<h1>${escapeHtml(heading)}</h1>` : "", `<p>${escapeHtml(message)}</p>`].join(""),
     status

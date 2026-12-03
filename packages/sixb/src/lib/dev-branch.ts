@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto"
 import {
+  BRANCH_HANDOVER_PREPARE_PATH,
   BRANCH_KEY_HEADER,
   BRANCH_STATUS_PATH,
   type BranchRuntimeStatus,
@@ -80,7 +81,8 @@ export function startBranchFront(input: {
       const url = new URL(request.url)
       // Production's own paths take the key; people reach the rest, which the branch's own
       // sessions guard: production signs them in through the handover.
-      const production = url.pathname === BRANCH_STATUS_PATH
+      const production =
+        url.pathname === BRANCH_STATUS_PATH || url.pathname === BRANCH_HANDOVER_PREPARE_PATH
       if (production && !authorized(request)) return new Response("Unauthorized", { status: 401 })
       if (url.pathname === BRANCH_STATUS_PATH) return statusResponse()
 

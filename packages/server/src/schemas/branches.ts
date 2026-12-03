@@ -25,6 +25,8 @@ export const BranchSchema = z.object({
   notices: z.array(z.object({ code: z.enum(["machine-ended"]), message: z.string() })),
   /** The git branch's head when production last read the remote, or null before: a push moves it. */
   remoteCommit: z.string().nullable(),
+  /** Where people open it: its own origin, or null until it has one. */
+  previewUrl: z.string().nullable(),
   /** Its copy of production's data: on its way, there since `takenAt`, or failed. */
   data: z.discriminatedUnion("state", [
     z.object({ state: z.literal("copying") }),
@@ -48,6 +50,7 @@ const UnavailableSchema = z.object({
     "sandboxes",
     "sandbox-provider",
     "sandbox-shares-host",
+    "preview-domain",
     "sandbox-env",
   ]),
   message: z.string(),
@@ -61,4 +64,9 @@ export const BranchListResponseSchema = z.object({
   sandboxUnavailable: UnavailableSchema.nullable(),
   /** Production's time as it answered: how long a branch has waited, whatever the reader's clock. */
   now: z.string(),
+})
+
+export const BranchSignInResponseSchema = z.object({
+  /** On the branch's own origin: open it within a minute, once. */
+  url: z.string(),
 })

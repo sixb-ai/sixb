@@ -102,6 +102,8 @@ export interface SixbDependencies {
   readonly branchesUnavailable: () => BranchesUnavailable | null
   /** What production lacks to run a branch in a sandbox, or null when it can. */
   readonly branchSandboxUnavailable: () => BranchesUnavailable | null
+  /** A branch production runs: people sign in through production's handover, and no other way. */
+  readonly signsInThroughProduction: boolean
   readonly members: MemberStatusRuntime
   readonly blobStorage: BlobStorage
   readonly apiPublicOrigin: () => string | undefined
@@ -230,7 +232,9 @@ function createExecutionFacades<TParams extends Record<string, unknown>>(
     logs: createLogsRuntime(runtime, dependencies.logging),
     activity: createActivityRuntime(runtime, dependencies.activity),
     schedules: createSchedulesRuntime(runtime, dependencies.definitions),
-    shares: createSharesRuntime(runtime, execution, dependencies.definitions.shares),
+    shares: createSharesRuntime(runtime, execution, dependencies.definitions.shares, {
+      signsInThroughProduction: dependencies.signsInThroughProduction,
+    }),
     users: createUsersRuntime(runtime, dependencies.members),
     branches: createBranchesRuntime(runtime, execution, {
       source: dependencies.source,
