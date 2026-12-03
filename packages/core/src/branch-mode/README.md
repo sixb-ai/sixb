@@ -1,0 +1,99 @@
+# Branch mode
+
+A branch runs a git branch's code on a copy of all of production's data, taken by someone holding
+`can.manage(project.source)`. It may hold anything production holds, and it reaches nothing
+outside it through Sixb: connectors, writebacks, effects, syncs, webhooks, emails and directory
+checks are refused here, in core, and cron runs only by hand; the project's configuration cannot
+turn that off. What the project's code reaches on its own is out of core's sight (see the last
+section).
+
+## Entering it
+
+The host says so, as it says `NODE_ENV`: `SIXB_BRANCH=<git branch>` is the only variable that makes
+a runtime a branch. Whatever starts a branch sets it (production does, for each branch it runs;
+`sixb dev --branch` does, for each dev process); a project never does. `NODE_ENV` stays what the
+project runs with: a branch runs with production's values, `NODE_ENV=production` included.
+
+`mode.ts` captures the variable once, when core is first evaluated. Core is imported before the
+body of `sixb.config.ts` runs, so a project that deletes or changes it afterwards changes nothing.
+`SixbHost` resolves it first thing in its constructor (`resolveHostBranch`), before any provider is
+wrapped or any report is made. Code reads the result as `host.branch` or `sixb.branch`: `{ name }`,
+or `null` in production and plain `sixb dev`. Startup fails with a `[Sixb]` error when the name is
+not a git branch name.
+
+The CLI checks the other way round: every command loads the project through `loadSixbFromEntry`,
+which reads `SIXB_BRANCH` before the project's code runs and refuses to start a host that does not
+run as that branch, such as one the project wrapped or built around the variable.
+
+An environment variable, not a `createSixb` option: the project's `sixb.config.ts` calls
+`createSixb`, and a project must not be able to turn the gates off. Every process of a branch
+(the API, the orchestrator, each worker) builds its own host from the same environment, so they all
+agree without passing anything.
+
+## Opened on the branch
+
+The project's own providers hold production's data. On a branch, `createSixb()` opens each of
+them on the branch first thing, through the provider itself (`branches.open(name)`, `openOnBranch`
+in `opened.ts`), and builds the host on what they return: the host, and everything that runs on
+it, never holds production's. A provider without `branches`, or that does not hold the branch, is
+refused, naming it.
+
+`SixbHost` checks it again (`resolveHostBranch`): in a process on a branch, a host built on a
+provider that can still be branched (one with `branches`), such as one a project builds itself with
+`new SixbHost` on its own providers, is refused before it uses any. It relies on the providers'
+contract: what `branches.open` returns has no `branches` of its own. Only the variable makes a host
+a branch, so this repo's tests of a branch host run in a process started with it, as production
+starts one (`tests/on-branch/` in each package).
+
+## The gates
+
+Every gate answers with a `branch.refused` error, `[Sixb] Branch "<name>": …`, saying what and what
+to do instead (`refusals.ts`). Nothing turned off is a silent no-op. The HTTP API answers it with
+409.
+
+| On a branch | Where | Why |
+|---|---|---|
+| Every connector client refused: static clients, OAuth connection clients, their tokens and token refreshes | `ConnectorService` (`connectors/service.ts`) | Every client is made there, whoever asks: an action's writeback or effects, a sync, a workflow step, a webhook handler, an agent tool, a sandbox's source token from a connection. One place refuses them all. A source auth that calls its provider itself makes no client here (below) |
+| Connecting, reauthorizing, disconnecting and revoking OAuth connections refused; listing stays | `refuseConnectionChanges` in `connectors/service.ts` | Connections belong to production |
+| An action with a writeback fails before its writeback runs, recorded as a failed writeback | `runWritebackPhase` (`actions/run/writeback.ts`) | The writeback writes outside Sixb, and the edits depend on its reply |
+| Action effects skipped, recorded as `skipped` on the run | `runActionEffects` (`actions/run/effects.ts`) | Effects notify people; a branch sends nothing |
+| Cron schedules off, with a startup notice; `sixb schedules run <id>` (`POST /api/schedules/:scheduleId/runs`, `sixb.schedules.run`) runs one now, and refuses one that starts a sync | `SixbHost.startMaintenance`, `SchedulesRuntime.run` | Nothing starts on its own clock. A sync's dispatch would refuse it only after the run was accepted, out of the caller's sight |
+| Event schedules on | Orchestrator routes, untouched | Rule → workflow chains stay testable, inside the branch |
+| Syncs off: a trigger's dispatch and a requested run are refused | `SyncRunDispatcher.dispatch`, `requestSyncRun` | Production's data reaches the branch through the copy. The orchestrator reports a refused trigger to `onError` once and drops it |
+| Inbound webhooks refused before a run is admitted | `registerWebhookRoutes` (server) | Providers call production |
+| Directory checks off, and refused when called | `SixbHost.directoryPasses`, `AuthRuntime.checkDirectory` | They suspend people |
+| No invitation and no sign-in link emailed | `withoutEmails` in `auth/runtime.ts` | A branch's members are production's people |
+| Agent turns and agent steps on | Nothing to gate | A model call writes nothing to production. Their actions and connectors hit the gates above; their sandbox's source access and their web tools do not (below) |
+
+## Keeping to itself
+
+- `onError` contexts carry `branch`, the branch's name (`SixbErrorReporter`).
+- The broker and the queues get a transport id, `<project>--branch-<slug>-<hash>`, instead of the
+  project id (`transport.ts`), so on infrastructure shared with production, plain `sixb dev` or
+  another branch, no consumer reads what the branch publishes or enqueues. Storage and events keep
+  the project id: the branch's providers hold its data apart already.
+- Projection run ids are production's (`createProjectionRunId`): the copy holds production's applied
+  sources, so a branch dispatching a version production applied finds the run done
+  (`ProjectionRunDispatcher.dispatch`) and projects nothing again.
+
+## What core cannot see
+
+- Code that reaches outside without a connector, such as `fetch` or an SDK built from an
+  environment variable, is invisible to core. A branch runs with production's values, so such code
+  reaches what production's does.
+- The Agent's `web_search` and `web_fetch` reach the web ungated on a branch. They read, through
+  the AI Gateway, but a fetched URL can still carry what the Agent puts in it.
+
+## A sandbox's source access
+
+A sandbox factory's `auth` grants its source on a branch as in production, except what comes from
+a connection. That is on purpose: an agent on a branch pushes its work like any other. Keeping a
+push off the default branch is the project's job, with GitHub's branch protection or rulesets, as
+it is in production.
+
+| Source auth | What a branch's sandbox gets |
+|---|---|
+| `githubOAuth`, from a person's or the project's connection | Nothing: the connection's token comes from `ConnectorService`, which refuses it, so the run fails before the sandbox has source access |
+| `githubOAuth`'s `fallback`, on a run no person requested | What the fallback grants, such as `githubApp` below |
+| `githubApp` | A token for that one repository, from the App key the branch's environment holds, with the source's `access`. `"write"` can push to any branch, and merge or delete branches through the API |
+| A project's own `SandboxSourceAuth` | Whatever it grants. Only a token it asks for through `connectionToken` is refused |

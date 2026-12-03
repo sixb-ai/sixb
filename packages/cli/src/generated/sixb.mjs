@@ -245,6 +245,7 @@ Data:
   sixb sync-runs list ...
   sixb pipelines list|get|run ...     Pipelines you may run, each with its latest run
   sixb pipeline-runs list|get ...
+  sixb schedules run <schedule-id>    Run a cron schedule now
 
 Files:
   sixb files upload|download ...
@@ -655,6 +656,13 @@ List options:
 
 Lists, inspects, or triggers pipelines you may run. \`sixb pipeline-runs\` shows the history and
 each run's steps.`,
+  schedules: `Usage:
+  sixb schedules run <schedule-id>
+
+Runs a cron schedule now, as its next occurrence would: the syncs, pipelines and workflows it starts
+run as on any occurrence, not as you. It takes managing the project's source and the right to run
+each of them. On a branch, where no cron schedule runs on its own clock, this is how one runs; one
+that starts a sync is refused there.`,
   "pipeline-runs": `Usage:
   sixb pipeline-runs list [options]
   sixb pipeline-runs get <run-id>
@@ -2777,6 +2785,20 @@ async function runs(api, kind, args) {
   fail(`Unknown ${group} command '${sub}'.`);
 }
 
+// src/commands/schedules.ts
+async function schedules(api, args) {
+  const [sub, ...rest] = args;
+  if (!sub || isHelp(sub) || requestsHelp(rest))
+    return writeText(GROUP_HELP.schedules);
+  if (sub === "run") {
+    const {
+      positionals: [scheduleId]
+    } = parseCommandArgs(rest, {}, "schedules run", 1);
+    return writeJson(await api.post(`/api/schedules/${idSegment(scheduleId)}/runs`, {}));
+  }
+  fail(`Unknown schedules command '${sub}'.`);
+}
+
 // src/format.ts
 function wantsJson(explicitJson) {
   if (explicitJson === true)
@@ -3686,6 +3708,7 @@ var COMMANDS = {
   "sync-runs": (api, args) => runs(api, "sync", args),
   pipelines: (api, args) => runnables(api, "pipelines", args),
   "pipeline-runs": (api, args) => runs(api, "pipeline", args),
+  schedules: (api, args) => schedules(api, args),
   files,
   users,
   tokens,
