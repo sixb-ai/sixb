@@ -76,6 +76,18 @@ export const SIXB_ERROR_DEFINITIONS = {
     publicMessage: "AI usage limit could not be evaluated.",
     retryable: true,
   },
+  // Another machine holds the branch: its message names who, and how to take it over.
+  "branch.attached": {
+    publicMessage: "Another machine runs this branch.",
+    retryable: false,
+    explanationIsMessage: true,
+  },
+  // A machine's lease on a branch is over: it stops, or attaches again. The message says why.
+  "branch.attachment_ended": {
+    publicMessage: "This machine no longer runs the branch.",
+    retryable: false,
+    explanationIsMessage: true,
+  },
   // A branch refuses what would reach outside it or act on production. The message says what, and
   // what to do instead: see `branch-mode/README.md`.
   "branch.refused": {

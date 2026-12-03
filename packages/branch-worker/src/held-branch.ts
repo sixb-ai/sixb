@@ -25,7 +25,9 @@ import {
   branchSandboxUnavailable,
   copyWanted,
   dropBranchData,
+  liveAttachment,
   parseBranchRuntimeStatus,
+  revokedAttachment,
 } from "@sixb/core/internal/branches"
 import { reportBranchFailure } from "@sixb/core/internal/error-reporting"
 import { captureSixbFailure } from "@sixb/core/internal/errors"
@@ -141,6 +143,11 @@ export class HeldBranch {
   private restarts = 0
   private restartAt = 0
   private keptAliveAt = 0
+  /**
+   * The lease of the machine running the branch, while one does (`sixb dev --branch`): the
+   * sandbox's runtime stays stopped until it ends.
+   */
+  private attachedTo: string | null = null
   private renewing: Promise<void> | undefined
 
   constructor(
@@ -322,20 +329,28 @@ export class HeldBranch {
       return true
     }
 
+    // A machine running the branch on its data: its lease, or one production revoked that the
+    // machine may still run on until it learns, at its next renewal.
+    const attachment = liveAttachment(branch, now) ?? revokedAttachment(branch, now)
+    if (attachment) await this.attach(attachment.id)
+    else if (this.attachedTo) await this.handBack()
+
     // The data first, which the sandbox's runtime runs on: a new copy replaces the old one whole,
-    // so the runtime stops meanwhile, and what the branch wrote goes with it.
-    if (copyWanted(branch)) {
+    // so the runtime stops meanwhile, and what the branch wrote goes with it. A machine on the
+    // data holds the copy back until it is done.
+    if (!this.attachedTo && copyWanted(branch)) {
       await this.stopRuntime()
       if (!(await this.copy())) return false
     }
 
     if (this.branch.wanted !== "running") {
-      // Nothing runs in its sandbox.
+      // Nothing runs in its sandbox. A copy waiting for a machine is the next claim's.
       await this.close(this.branch.state === "failed" ? { state: "failed" } : {})
       return true
     }
 
-    if (now - this.branch.lastSeenAt.getTime() > BRANCH_IDLE_MS) {
+    // A machine running the branch uses it: it never stops idle meanwhile.
+    if (!attachment && now - this.branch.lastSeenAt.getTime() > BRANCH_IDLE_MS) {
       await this.close({ wanted: "stopped" })
       return true
     }
@@ -356,7 +371,9 @@ export class HeldBranch {
     if (this.url === undefined) return false
     const sandbox = this.requireSandbox()
 
-    if (sandbox.status !== "running") {
+    // A machine running the branch needs no sandbox: one that ended stops the branch only once
+    // its lease ends, when the sandbox would run it again.
+    if (!attachment && sandbox.status !== "running") {
       throw new SandboxNotRunningError(`[SixbBranchWorker] The sandbox of '${branch.name}' ended.`)
     }
 
@@ -371,6 +388,7 @@ export class HeldBranch {
     // A push reaches the checkout either way: the sandbox's runtime starts on it at its next start.
     const remoteCommit = this.branch.remoteCommit
     if (remoteCommit !== this.checkedOut) await this.pull(remoteCommit)
+    if (this.attachedTo) return false
 
     if (!this.runtime) {
       if (this.branch.state !== "starting") await this.write({ state: "starting", error: null })
@@ -382,8 +400,46 @@ export class HeldBranch {
   }
 
   /**
+   * A machine holds the branch: the sandbox's runtime stops, its sandbox stays. The machine runs
+   * on the branch's same data, so the branch holds one runtime: its own, from here.
+   */
+  private async attach(id: string): Promise<void> {
+    const first = this.attachedTo === null
+    this.attachedTo = id
+    if (!first) return
+
+    await this.stopRuntime()
+    this.restartAt = 0
+    await this.write({ state: "stopped", generation: null, error: null })
+  }
+
+  /**
+   * The machine's lease ended, released or lapsed: the sandbox's runtime, when it is wanted, starts
+   * again on the last push. A lapsed lease is written away first, over the revision read, so a
+   * renewal that comes late is refused rather than run the branch twice. A lease taken meanwhile
+   * stands, and the next tick sees it.
+   */
+  private async handBack(): Promise<void> {
+    const branch = await this.read()
+    if (liveAttachment(branch)) return
+
+    // Its idle time starts now.
+    const now = new Date()
+    const handedBack = await this.branches.update(
+      { projectId: this.host.id, name: branch.name, revision: branch.revision, at: now },
+      { attachment: null, lastSeenAt: now }
+    )
+    // Moved on meanwhile: the next tick looks again.
+    if (!handedBack) return
+    this.branch = handedBack
+    this.decidedOn = handedBack
+    this.attachedTo = null
+  }
+
+  /**
    * Makes the branch's sandbox ready to run it: resumed, or made anew with its checkout, as the
-   * branch's creator reads the repository. The runtime starts at the tick.
+   * branch's creator reads the repository. The runtime starts at the tick, unless a machine holds
+   * the branch.
    */
   private async openSandbox(): Promise<void> {
     const { host } = this
@@ -394,7 +450,7 @@ export class HeldBranch {
     const sandboxes = host.sandboxes as SandboxFactory
 
     await this.authorizeSource()
-    await this.write({ state: "starting", error: null })
+    await this.write({ state: this.attachedTo ? "stopped" : "starting", error: null })
 
     // The worker's own environment never reaches the sandbox. Its network is open, as on a
     // developer's computer: branch mode turns off the framework's own effects, and the project's
@@ -600,11 +656,11 @@ export class HeldBranch {
 
   /**
    * Starts the runtime with production's values, in branch mode: it opens production's providers
-   * on the branch before anything uses them.
+   * on the branch before anything uses them. Never while a machine holds the branch.
    */
   private async startRuntime(): Promise<void> {
     const { sandbox } = this
-    if (!sandbox?.start) return
+    if (!sandbox?.start || this.attachedTo) return
 
     const process = await sandbox.start("sh", ["-c", BRANCH_RUNTIME_COMMAND], {
       cwd: this.projectDirectory(),
@@ -818,6 +874,7 @@ export class HeldBranch {
    */
   private async teardown(): Promise<void> {
     await this.credentials?.revoke().catch(() => {})
+    await this.untilMachineDone()
     await this.fence()
     await this.sandbox?.destroy()
     this.sandbox = undefined
@@ -825,6 +882,17 @@ export class HeldBranch {
     await this.fence()
     await dropBranchData(this.host, this.branch.name)
     await this.branches.delete({ projectId: this.host.id, name: this.branch.name })
+  }
+
+  /**
+   * Waits while a machine whose lease production revoked may still run on the branch's data: it
+   * learns at its next renewal, then releases the branch. Its lease expiring ends the wait anyway.
+   */
+  private async untilMachineDone(): Promise<void> {
+    while (revokedAttachment(await this.read())) {
+      await waitUnlessAborted(BRANCH_TICK_MS, this.signal)
+      this.signal.throwIfAborted()
+    }
   }
 
   /**

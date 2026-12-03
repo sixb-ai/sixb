@@ -284,7 +284,8 @@ describe("branch routes", () => {
   })
 
   // A branch runs code nobody reviewed on its creator's data: who sees one stays a trusted set.
-  // Guard check: take `console.observe` again in `assertMayManageBranches`
+  // Guard checks: take `console.observe` again in `assertMayManageBranches`, or read the rows
+  // through `hostedStorage()` rather than `store()` in `attach` or `renewAttachment`
   // (`branches/execution.ts`).
   test("refuse, on every route, whoever does not manage the project's source", async () => {
     const { app, storage } = await createApp()
@@ -297,6 +298,18 @@ describe("branch routes", () => {
       ["usr_sales", "sales"],
     ] as const) {
       const headers = await signIn(storage, userId, groupId)
+
+      // A machine's attach and renewal too. Its release takes no grant: a machine gives the
+      // branch back whatever its person may still do.
+      const machine = [
+        await call(app, "/api/branches/attach", "POST", headers, { name, machine: "ops-laptop" }),
+        await call(app, "/api/branches/attachments/renew", "POST", headers, {
+          name,
+          id: "att_1",
+          secret: "sixb_attach_secret",
+        }),
+      ]
+      expect(machine.map((answer) => answer.status)).toEqual([403, 403])
 
       const answers = [
         await call(app, "/api/branches", "GET", headers),
@@ -313,5 +326,140 @@ describe("branch routes", () => {
     expect((await storage.hostedBranches.list({ projectId })).map((row) => row.wanted)).toEqual([
       "stopped",
     ])
+  })
+
+  // `sixb dev --branch`: what the CLI asks for, and what it gets.
+  test("attach a machine to a branch, renew its lease and release it", async () => {
+    setSystemTime(NOW)
+    const { app, storage } = await createApp()
+    const headers = await signIn(storage, "usr_dev", "developers")
+    const name = "feature/invoices"
+    await call(app, "/api/branches", "POST", headers, { name })
+
+    const waiting = await call(app, "/api/branches/attach", "POST", headers, {
+      name,
+      machine: "dev-laptop",
+    })
+    expect(waiting.status).toBe(202)
+    expect(await waiting.json()).toMatchObject({
+      status: "waiting",
+      retryAfterMs: 3_000,
+      branch: { name, wanted: "stopped", data: { state: "copying" }, attachment: null },
+    })
+
+    // Production copied its data.
+    await storage.hostedBranches.update(
+      { projectId, name, at: new Date() },
+      { data: { takenAt: new Date(NOW.getTime() + 60_000) } }
+    )
+
+    const answer = await call(app, "/api/branches/attach", "POST", headers, {
+      name,
+      machine: "dev-laptop",
+    })
+    expect(answer.status).toBe(200)
+    const { attachment } = (await answer.json()) as {
+      attachment: { id: string; secret: string } & Record<string, unknown>
+    }
+    // A lease, when the copy was taken, and who the machine lets in: nothing of production's data
+    // or credentials.
+    expect(attachment).toEqual({
+      id: expect.stringMatching(/^att_/),
+      secret: expect.stringMatching(/^sixb_attach_/),
+      branch: name,
+      userId: "usr_dev",
+      person: {
+        id: "usr_dev",
+        email: "usr_dev@acme.com",
+        displayName: null,
+        groupIds: ["developers"],
+      },
+      expiresAt: expect.any(String),
+      renewEveryMs: 20_000,
+      copy: { takenAt: "2026-11-30T08:01:00.000Z" },
+    })
+
+    // The Console shows who runs it.
+    const listed = (await (await call(app, "/api/branches", "GET", headers)).json()) as {
+      branches: { attachment: unknown }[]
+    }
+    expect(listed.branches[0]?.attachment).toMatchObject({
+      userId: "usr_dev",
+      machine: "dev-laptop",
+      attachedAt: expect.any(String),
+      expiresAt: expect.any(String),
+    })
+
+    // Someone else's machine is refused, and told whose it is.
+    const other = await signIn(storage, "usr_other", "developers")
+    const taken = await call(app, "/api/branches/attach", "POST", other, {
+      name,
+      machine: "other-laptop",
+    })
+    expect(taken.status).toBe(409)
+    expect(await taken.json()).toMatchObject({
+      code: "branch.attached",
+      error: expect.stringContaining("usr_dev@acme.com's machine (dev-laptop)"),
+    })
+
+    const lease = { name, id: attachment.id, secret: attachment.secret }
+    const renewed = await call(app, "/api/branches/attachments/renew", "POST", headers, lease)
+    expect(renewed.status).toBe(200)
+    expect(await renewed.json()).toEqual({
+      expiresAt: expect.any(String),
+      remoteCommit: null,
+      sandboxRuns: false,
+    })
+
+    const released = await call(app, "/api/branches/attachments/release", "POST", headers, lease)
+    expect(await released.json()).toEqual({ released: true })
+
+    const ended = await call(app, "/api/branches/attachments/renew", "POST", headers, lease)
+    expect(ended.status).toBe(409)
+    expect(await ended.json()).toMatchObject({ code: "branch.attachment_ended" })
+  })
+
+  // Guard check: renew through `hostedStorage()` instead of `store()` in `renewAttachment`.
+  test("refuse to renew a lease once its person may manage branches no more", async () => {
+    const { app, storage } = await createApp()
+    const headers = await signIn(storage, "usr_dev", "developers")
+    const name = "feature/invoices"
+    await call(app, "/api/branches", "POST", headers, { name })
+    await storage.hostedBranches.update(
+      { projectId, name, at: new Date() },
+      {
+        data: {
+          takenAt: new Date(),
+        },
+      }
+    )
+    const { attachment } = (await (
+      await call(app, "/api/branches/attach", "POST", headers, { name, machine: "dev-laptop" })
+    ).json()) as { attachment: { id: string; secret: string } }
+
+    // They move to sales.
+    await storage.auth.groupMemberships.upsert({
+      projectId,
+      userId: "usr_dev",
+      groupId: "sales",
+      source: "manual",
+    })
+    await storage.auth.groupMemberships.remove({
+      projectId,
+      userId: "usr_dev",
+      groupId: "developers",
+    })
+    const lease = { name, id: attachment.id, secret: attachment.secret }
+    // Past the 5 s production trusts a resolved session for.
+    setSystemTime(new Date(Date.now() + 6_000))
+
+    expect(
+      (await call(app, "/api/branches/attachments/renew", "POST", headers, lease)).status
+    ).toBe(403)
+    // Giving the branch back takes no grant.
+    expect(
+      (await call(app, "/api/branches/attachments/release", "POST", headers, lease)).status
+    ).toBe(200)
+    expect((await storage.hostedBranches.get({ projectId, name }))?.attachment).toBeNull()
   })
 })

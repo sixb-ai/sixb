@@ -1,5 +1,5 @@
 import type { SixbHostView } from "@sixb/core"
-import { BRANCH_KEY_HEADER, previewNamespaceOf } from "@sixb/core/internal/branches"
+import { BRANCH_KEY_HEADER, liveAttachment, previewNamespaceOf } from "@sixb/core/internal/branches"
 import {
   type ForwardedHandshake,
   type ForwardedSocket,
@@ -89,6 +89,12 @@ export class BranchPreview {
     const branch = await this.lookup(namespace)
     if (!branch || branch.wanted === "deleted") return noBranch()
 
+    // One runtime per branch: while someone's machine runs it, its preview has nothing to serve.
+    const attachment = liveAttachment(branch)
+    if (attachment) {
+      const name = await this.personName(attachment.userId)
+      return onTheirMachine(name, branch.wanted === "running")
+    }
     if (branch.wanted !== "running") return notRunning()
     // Nothing starts without its data: it waits for someone to ask for another copy.
     if (branch.copyError !== null) return copyFailed()
@@ -153,6 +159,14 @@ export class BranchPreview {
     this.lookups.set(namespace, { at: now, branch })
     if (this.lookups.size > 1_000) this.lookups.delete(this.lookups.keys().next().value as string)
     return branch
+  }
+
+  /** How people know someone: their name, else their email. */
+  private async personName(userId: string): Promise<string | null> {
+    const user = await this.host.storage.auth?.users
+      .getById({ projectId: this.host.id, id: userId })
+      .catch(() => null)
+    return user?.displayName || user?.email || null
   }
 
   /** A slot for one request or socket, or null when branches hold them all. */
@@ -226,6 +240,16 @@ function copyFailed(): Response {
     "This branch's copy of production's data failed. Whoever works on it can try again from production.",
     { status: 503, headers: { "cache-control": "no-store" } }
   )
+}
+
+/** A started branch comes back here once that computer stops; one never started doesn't. */
+function onTheirMachine(name: string | null, started: boolean): Response {
+  const whose = name ? `${name}'s computer` : "someone's computer"
+  const back = started ? " It comes back here when they stop." : ""
+  return new Response(`This branch is running on ${whose}.${back}`, {
+    status: 503,
+    headers: { "cache-control": "no-store", "retry-after": "30" },
+  })
 }
 
 function busy(): Response {

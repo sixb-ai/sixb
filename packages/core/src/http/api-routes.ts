@@ -1225,6 +1225,29 @@ export const SIXB_API_ROUTES: readonly SixbApiRoute[] = [
     accessToken: true,
     agentApi: false,
   },
+  // `sixb dev --branch` runs a branch on its person's machine: a personal access token attaches
+  // as its person, as `sixb login` does. A service account runs no branch: the runtime refuses it.
+  {
+    operationId: "attachBranch",
+    method: "POST",
+    path: "/api/branches/attach",
+    accessToken: true,
+    agentApi: false,
+  },
+  {
+    operationId: "renewBranchAttachment",
+    method: "POST",
+    path: "/api/branches/attachments/renew",
+    accessToken: true,
+    agentApi: false,
+  },
+  {
+    operationId: "releaseBranchAttachment",
+    method: "POST",
+    path: "/api/branches/attachments/release",
+    accessToken: true,
+    agentApi: false,
+  },
 ]
 
 /**

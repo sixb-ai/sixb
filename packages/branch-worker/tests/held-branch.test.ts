@@ -596,11 +596,11 @@ describe("a held branch", () => {
     expect(lab.destroyed).toEqual(["sandbox-1"])
   })
 
-  // A sandbox that cannot open fails its runtime only: the branch's data, copied already, stays.
-  // Guard check: write `data: null` and the error as `copyError` with the failure in `failed`
-  // (`held-branch.ts`).
+  // A sandbox that cannot open fails its runtime only: the branch's data, copied already, stays
+  // for a machine to run on. Guard check: write `data: null` and the error as `copyError` with
+  // the failure in `failed` (`held-branch.ts`).
   test("fails its runtime, not its data, when its sandbox cannot open", async () => {
-    const { lab, host } = await setup()
+    const { lab, host, bo } = await setup()
     lab.checkoutFailure = { step: "git clone", stderr: "fatal: unable to access the repository" }
     const held = await hold(host)
     await settled(held.life)
@@ -613,6 +613,9 @@ describe("a held branch", () => {
       copyError: null,
     })
     expect(failed?.data?.takenAt).toBeInstanceOf(Date)
+    expect(await bo.branches.attach(NAME, { machine: "bo-laptop" })).toMatchObject({
+      status: "attached",
+    })
   })
 
   test("says which step ran out of time", async () => {

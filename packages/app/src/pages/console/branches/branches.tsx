@@ -49,6 +49,7 @@ import {
   Clock,
   GitFork,
   Info,
+  Laptop,
   Loader2,
   MoreHorizontal,
   Play,
@@ -124,6 +125,11 @@ export const BRANCH_UNUSED_MS = 14 * 24 * 60 * 60_000
  */
 export function branchStatus(branch: Branch, now = Date.now()): BranchStatus {
   if (branch.wanted === "deleted") return "deleting"
+  // Someone's machine runs it (`sixb dev --branch`): its sandbox waits for them.
+  if (branch.attachment) return "attached"
+  // A refresh ended their lease: their machine runs it until it learns, within a minute, and the
+  // new copy waits for it.
+  if (branch.revokedAttachment) return "releasing"
   if (branch.data.state === "failed") return "attention"
   if (branch.data.state === "copying") return unclaimed(branch, now) ? "waiting" : "copying"
   if (branch.state === "failed") return "attention"
@@ -157,7 +163,9 @@ export function branchStep(branch: Branch, now = Date.now()): BranchStep | null 
 export function branchesPollInterval(branches: readonly Branch[] | undefined): number {
   const moving = branches?.some((branch) => {
     const status = branchStatus(branch)
-    return status !== "ready" && status !== "stopped" && status !== "attention"
+    return (
+      status !== "ready" && status !== "stopped" && status !== "attention" && status !== "attached"
+    )
   })
   return moving ? BRANCHES_POLL_MS.moving : BRANCHES_POLL_MS.settled
 }
@@ -193,7 +201,12 @@ function useExpiry(): (branch: Pick<Branch, "lastSeenAt">) => string {
 }
 
 /** Statuses on the way to Ready: one that reaches it says so. */
-const ON_THE_WAY: ReadonlySet<BranchStatus> = new Set(["copying", "starting", "waiting"])
+const ON_THE_WAY: ReadonlySet<BranchStatus> = new Set([
+  "copying",
+  "starting",
+  "waiting",
+  "releasing",
+])
 
 const statusTones: Record<BranchStatus, Tone> = {
   ready: "ok",
@@ -204,16 +217,20 @@ const statusTones: Record<BranchStatus, Tone> = {
   stopped: "muted",
   attention: "warn",
   deleting: "muted",
+  attached: "info",
+  releasing: "info",
 }
 
 type Confirm = {
   readonly kind: "refresh" | "delete"
   readonly name: string
+  /** Whose computer runs the branch now: each of these ends that. */
+  readonly attachedBy: Lease | null
 }
 
 /** What asking for `kind` on the branch confirms. */
 function confirmOf(kind: Confirm["kind"], branch: Branch): Confirm {
-  return { kind, name: branch.name }
+  return { kind, name: branch.name, attachedBy: branch.attachment }
 }
 
 /**
@@ -239,7 +256,7 @@ export function ConsoleBranchesPage() {
   const listed = branchesQuery.data?.branches
   const branches = useMemo(() => listed && sortBranches(listed), [listed])
   const unavailable = branchesQuery.data?.unavailable ?? null
-  // Branches still get their data without a sandbox: only Start and previews need one.
+  // Branches still run on a computer without a sandbox: only Start and previews need one.
   const sandboxUnavailable = branchesQuery.data?.sandboxUnavailable ?? null
   // Production's clock, as of its last answer: the one the branches' times were written in.
   const now = branchesQuery.data ? Date.parse(branchesQuery.data.now) : Date.now()
@@ -495,14 +512,14 @@ function showSigningIn(tab: Window, text: string) {
 }
 
 /**
- * What production lacks to run a branch in a sandbox, above the list: branches still get their
- * data, so it says so, with the setting and the guide.
+ * What production lacks to run a branch in a sandbox, above the list: branches still run on a
+ * computer, so it says how, with the setting and the guide.
  */
 function SandboxNeeded({ unavailable }: { readonly unavailable: Unavailable }) {
   const messages = useBranchesMessages()
   const snippet = SETUP_SNIPPETS[unavailable.code]
   return (
-    <Callout icon={Info}>
+    <Callout icon={Laptop}>
       <span className="block font-medium text-foreground">{messages.sandboxSetup.title}</span>
       <span className="mt-0.5 block">{messages.setup[unavailable.code]}</span>
       {snippet ? (
@@ -594,9 +611,15 @@ function BranchRow({
   const deleting = status === "deleting"
   const onTheWay = ON_THE_WAY.has(status)
   const running = branch.wanted === "running" && !deleting
+  // Whose computer runs it: one that holds it, or one a refresh is waiting for.
+  const lease = status === "releasing" ? branch.revokedAttachment : branch.attachment
+  const holder = useAttachedBy(lease)
+  const onComputer = status === "attached" || status === "releasing"
+  // A refresh that waits for the computer says so on the pill: the click did something.
+  const label = status === "attached" && holder ? holder.pill : messages.status[status]
   // A branch nobody uses goes 14 days after it was last used.
   const expires = status === "stopped" ? expiry(branch) : null
-  const pill = <Pill tone={statusTones[status]}>{messages.status[status]}</Pill>
+  const pill = <Pill tone={statusTones[status]}>{label}</Pill>
   // Each status has one thing to do, which the row's button does: Open a ready branch, Start a
   // stopped one, Try again a copy or a sandbox that failed.
   const primary =
@@ -694,11 +717,28 @@ function BranchRow({
 
       {step ||
       status === "attention" ||
+      onComputer ||
       (status === "waiting" && workerHint) ||
       expires ||
       branch.notices.length > 0 ? (
         <div className="flex flex-col gap-2 sm:pl-[3.125rem]">
           {step ? <Progress step={step} waiting={status === "waiting"} /> : null}
+          {onComputer && holder && lease ? (
+            <Callout icon={Laptop}>
+              {status === "releasing" ? holder.waits(lease.machine) : holder.note(lease.machine)}
+              {/* Its preview pauses while a computer runs it, when it has one running. */}
+              {status === "attached" && branch.wanted === "running" ? ` ${holder.back}` : null}
+              {/* The Console can't reach a computer: `sixb preview` signs its owner in there. */}
+              {status === "attached" && holder.mine ? (
+                <>
+                  <span className="mt-1.5 block">{messages.attached.openYours}</span>
+                  <span className="mt-2 inline-flex max-w-full">
+                    <Snippet value={`sixb preview ${branch.name}`} />
+                  </span>
+                </>
+              ) : null}
+            </Callout>
+          ) : null}
           {status === "waiting" && workerHint ? <WaitingForWorker count={1} /> : null}
           {status === "attention" ? <NeedsAttention branch={branch} /> : null}
           {branch.notices.map((notice) => (
@@ -766,6 +806,66 @@ function useStartedBy(userId: string): string {
   const person = useUser(userId, { enabled: me?.id !== userId, retry: false }).data
   if (me?.id === userId) return messages.startedByYou
   return messages.startedBy(person?.displayName || person?.email || userId)
+}
+
+/** A computer's hold on a branch: whose, and which machine. */
+type Lease = Pick<NonNullable<Branch["attachment"]>, "userId" | "machine">
+
+/**
+ * Who runs the branch on their computer, in the pill's words and the note under it: "your" for
+ * the reader, their name when the directory says, else the machine's.
+ */
+function useAttachedBy(lease: Lease | null): {
+  /** The reader's own computer runs it. */
+  readonly mine: boolean
+  readonly pill: string
+  readonly note: (machine: string) => string
+  /** What a refresh waiting for that computer to stop says. */
+  readonly waits: (machine: string) => string
+  /** That its preview comes back once that computer stops. */
+  readonly back: string
+  /** What ending the branch's run there says. */
+  readonly ends: string
+} | null {
+  const messages = useBranchesMessages()
+  const me = useCurrentUser()
+  const userId = lease?.userId ?? null
+  const mine = userId !== null && me?.id === userId
+  const person = useUser(userId ?? "", { enabled: userId !== null && !mine, retry: false }).data
+  if (lease === null) return null
+  if (mine) {
+    return {
+      mine: true,
+      pill: messages.attached.pillYours,
+      note: messages.attached.noteYours,
+      waits: messages.attached.waitsYours,
+      back: messages.attached.backYours,
+      ends: messages.attached.endsYours,
+    }
+  }
+
+  // Reading people's names takes the directory, which managing branches doesn't: without it, the
+  // machine says where the branch runs.
+  const name = person?.displayName || person?.email
+  if (!name) {
+    return {
+      mine: false,
+      pill: messages.attached.pillOn(lease.machine),
+      note: () => messages.attached.noteOn(lease.machine),
+      waits: () => messages.attached.waitsOn(lease.machine),
+      back: messages.attached.back,
+      ends: messages.attached.endsOn(lease.machine),
+    }
+  }
+
+  return {
+    mine: false,
+    pill: messages.attached.pill(name),
+    note: () => messages.attached.note(name),
+    waits: () => messages.attached.waits(name),
+    back: messages.attached.back,
+    ends: messages.attached.ends(name),
+  }
 }
 
 /** The steps a branch takes on its way up, the current one live, the rest done or waiting. */
@@ -961,8 +1061,10 @@ function ConfirmDialog({
   useEffect(() => {
     if (confirm) setShown(confirm)
   }, [confirm])
+  const holder = useAttachedBy(shown?.attachedBy ?? null)
   const name = shown?.name ?? ""
   const text = shown?.kind === "delete" ? messages.remove : messages.refresh
+  const description = [text.description, holder?.ends].filter(Boolean).join(" ")
 
   return (
     <AlertDialog open={confirm !== null} onOpenChange={(open) => (open ? undefined : onClose())}>
@@ -971,7 +1073,7 @@ function ConfirmDialog({
           <AlertDialogTitle className="break-words">
             {withCode(text.title(name), name)}
           </AlertDialogTitle>
-          <AlertDialogDescription>{text.description}</AlertDialogDescription>
+          <AlertDialogDescription>{description}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>{messages.cancel}</AlertDialogCancel>
