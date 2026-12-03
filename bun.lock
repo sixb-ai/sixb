@@ -1019,6 +1019,7 @@
         "@sixb/workflow-worker": "workspace:*",
       },
       "devDependencies": {
+        "@sixb/blob-local": "workspace:*",
         "@sixb/deploy-ssh": "workspace:*",
         "@sixb/desktop": "workspace:*",
         "@sixb/ducklake": "workspace:*",

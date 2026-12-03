@@ -506,6 +506,7 @@ describe("who may open a section page", () => {
                 name: "feature/route-planner",
                 dataTakenAt: null,
                 productionUrl: "https://app.northline.test",
+                onThisComputer: false,
               },
             },
           ],

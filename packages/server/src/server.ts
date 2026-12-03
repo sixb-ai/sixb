@@ -36,6 +36,7 @@ import {
 import { CSRF_TOKEN_RESPONSE_HEADER_NAME } from "./auth/csrf"
 import type { SixbAuthExperienceOptions } from "./auth/experience"
 import { ServerAuthGuard } from "./auth/guard"
+import { jsonForbiddenResponse } from "./auth/responses"
 import { type RunTokenDecision, requestRunToken, resolveRunTokenRequest } from "./auth/run-token"
 import { SESSION_ACTIVITY_HEADER_NAME } from "./auth/session-activity"
 import { createSessionRenewalCookieHeaders } from "./auth/session-cookies"
@@ -353,7 +354,15 @@ export function createSixbApi(server: SixbServer) {
 
   const app = new Elysia()
 
+  // A branch on a developer's computer serves production's data on this computer only: a page
+  // elsewhere that resolves its own name to 127.0.0.1 is refused by the name it asks for.
+  const servesThisComputerOnly = host.branch !== null && !branchRuntimeOf(host)?.origin
+
   app.onRequest(({ request }) => {
+    if (servesThisComputerOnly && !isLoopbackHost(request)) {
+      return jsonForbiddenResponse("A branch answers this computer only")
+    }
+
     const response = rejectDisallowedBrowserOrigin(request, apiBrowserPolicy)
     if (response) {
       return response
@@ -884,6 +893,15 @@ async function stopElysiaHooks(app: SixbApp): Promise<void> {
   const hooks = internal.event?.stop ?? []
   internal.server = null
   await Promise.all(hooks.map((hook) => Promise.resolve(hook.fn(app))))
+}
+
+/** Whether a request names this computer: localhost (and `*.localhost`), 127.0.0.1 or [::1]. */
+function isLoopbackHost(request: Request): boolean {
+  const host = (request.headers.get("host") ?? new URL(request.url).host).toLowerCase()
+  const name = host.startsWith("[") ? host.slice(0, host.indexOf("]") + 1) : host.split(":")[0]
+  return (
+    name === "localhost" || name.endsWith(".localhost") || name === "127.0.0.1" || name === "[::1]"
+  )
 }
 
 /**

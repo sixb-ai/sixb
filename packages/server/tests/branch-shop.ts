@@ -125,6 +125,23 @@ export async function exchange(app: ReturnType<typeof createSixbApi>, code: stri
   )
 }
 
+/** What `sixb use` does on the branch: trades the code for a branch CLI token. */
+export async function tokenFor(app: ReturnType<typeof createSixbApi>, code: string) {
+  return app.fetch(
+    new Request("http://branch.localhost/api/branch-handover/token", {
+      method: "POST",
+      headers: { "content-type": "application/json", "user-agent": "sixb-cli" },
+      body: JSON.stringify({ code, clientName: "sixb use on ada-mbp" }),
+    })
+  )
+}
+
+/** A branch CLI token for Ada, as the branch hands it over. */
+export async function branchToken(app: ReturnType<typeof createSixbApi>) {
+  const { code } = (await (await prepare(app)).json()) as { code: string }
+  return (await (await tokenFor(app, code)).json()) as { token: string; expiresAt: string }
+}
+
 /** The cookies a response set, as a browser sends them back. */
 export function cookiesOf(response: Response): string {
   return response.headers

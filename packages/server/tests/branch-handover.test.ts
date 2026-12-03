@@ -77,6 +77,19 @@ async function followLink(url: string): Promise<Response> {
   })
 }
 
+describe("a branch CLI token", () => {
+  // Guard check: drop the strategy check from `startBranchBearerSession` (`auth/runtime.ts`).
+  test("is made by a branch production runs only", async () => {
+    const production = new SixbHost(options(new InMemoryStorage()))
+
+    expect(
+      await production.auth
+        .startBranchBearerSession({ userId: ada.id, clientName: "sixb", now: new Date() })
+        .catch((error: unknown) => error)
+    ).toMatchObject({ message: "[Sixb] Only a branch makes branch CLI tokens." })
+  })
+})
+
 describe("signing into a branch from production", () => {
   // Production's half and the branch's, end to end over HTTP: the person production names is the
   // one the branch signs in.

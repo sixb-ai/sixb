@@ -6,6 +6,7 @@ import { createTestSixb } from "@sixb/core/testing"
 import {
   ada,
   branchApp,
+  branchToken,
   cookiesOf,
   developers,
   exchange,
@@ -14,6 +15,7 @@ import {
   prepare,
   projectId,
   sessionOf,
+  tokenFor,
 } from "../branch-shop"
 
 // A branch's side of the handover, in a process on the branch as production starts one:
@@ -128,6 +130,24 @@ describe("a branch's handover", () => {
     const bare = await app.fetch(new Request("http://branch.localhost/auth/branch-handover"))
     expect(bare.status).toBe(400)
     expect(await bare.text()).toContain("This link was used already, or it expired.")
+  })
+
+  // The app's page for a browser signed out: production's Console signs it in again. Guard
+  // check: answer `branch` undefined in `signedOutSessionResponse` (`routes/auth.ts`).
+  test("tells a browser signed out to open it again from production", async () => {
+    const { app } = await branchApp()
+
+    const signedOut = await app.fetch(new Request("http://branch.localhost/api/auth/session"))
+
+    expect(await signedOut.json()).toEqual({
+      authenticated: false,
+      authEnabled: false,
+      branch: {
+        name: "feature/invoices",
+        onThisComputer: false,
+        productionUrl: "https://app.shop.test",
+      },
+    })
   })
 
   // Guard check: drop the `expiresAt` check from `exchange` (`branches/handover.ts`).
@@ -308,6 +328,146 @@ describe("a branch's credentials", () => {
 
     jest.setSystemTime(new Date(now.getTime() + BRANCH_SESSION_MAX_MS + 60_000))
     expect((await sessionOf(app, cookie)).authenticated).not.toBe(true)
+  })
+})
+
+describe("a branch CLI token", () => {
+  // `sixb use`: the same code a browser trades, traded by a program for a bearer token, which the
+  // API takes as the person's session, without the CSRF a browser's cookie needs.
+  // Guard check: leave the code in `codes` in `take` (`branches/handover.ts`): the second trade
+  // succeeds.
+  test("is traded once for a code, and is the person's session to the API", async () => {
+    const { app } = await branchApp()
+    const { code } = (await (await prepare(app)).json()) as { code: string }
+
+    const traded = await tokenFor(app, code)
+    expect(traded.status).toBe(200)
+    expect(traded.headers.get("cache-control")).toBe("no-store")
+    expect(traded.headers.getSetCookie()).toEqual([])
+    const { token } = (await traded.json()) as { token: string }
+    expect(token).toStartWith("sixb_at_")
+
+    const bearer = { authorization: `Bearer ${token}` }
+    const session = await app.fetch(
+      new Request("http://branch.localhost/api/auth/session", { headers: bearer })
+    )
+    expect(await session.json()).toMatchObject({ authenticated: true, user: { id: ada.id } })
+    const listed = await app.fetch(
+      new Request("http://branch.localhost/api/objects?objectTypeId=order", { headers: bearer })
+    )
+    expect(listed.status).toBe(200)
+    // A write needs no CSRF token: a bearer token is no ambient cookie.
+    const query = await app.fetch(
+      new Request("http://branch.localhost/api/objects/query", {
+        method: "POST",
+        headers: { ...bearer, "content-type": "application/json" },
+        body: JSON.stringify({ objectTypeId: Order.id }),
+      })
+    )
+    expect(query.status).not.toBe(403)
+
+    const again = await tokenFor(app, code)
+    expect(again.status).toBe(400)
+    expect(await again.json()).toEqual({
+      error: "This code was used already, or it expired. Ask production for another.",
+    })
+  })
+
+  // Guard check: drop the `expiresAt` check from `take` (`branches/handover.ts`).
+  test("refuses a code past its minute, and another branch's", async () => {
+    jest.useFakeTimers({ now: new Date("2026-11-25T12:00:00.000Z") })
+    const first = await branchApp()
+    const second = await branchApp()
+    const { code } = (await (await prepare(first.app)).json()) as { code: string }
+
+    expect((await tokenFor(second.app, code)).status).toBe(400)
+
+    jest.advanceTimersByTime(BRANCH_HANDOVER_CODE_TTL_MS + 1)
+    expect((await tokenFor(first.app, code)).status).toBe(400)
+  })
+
+  // The project lets its sessions last 30 days; the token still ends at 4 hours, and nothing
+  // renews it: `sixb use` asks production for the next, which checks the grant again.
+  // Guard check: return the project's `session` as it is from `branchHandoverAuth`.
+  test("ends at 4 hours, whatever the project's session length, with nothing to refresh it", async () => {
+    const now = new Date("2026-11-25T08:00:00.000Z")
+    jest.useFakeTimers({ now })
+    const { app, storage } = await branchApp("http://branch.localhost", {
+      auth: {
+        strategy: { id: "test", kind: "dev" },
+        session: { absoluteTimeoutMs: 30 * 86_400_000, idleTimeoutMs: 14 * 86_400_000 },
+      },
+    })
+    const traded = await branchToken(app)
+    const sessionWith = async () =>
+      (await (
+        await app.fetch(
+          new Request("http://branch.localhost/api/auth/session", {
+            headers: { authorization: `Bearer ${traded.token}` },
+          })
+        )
+      ).json()) as { authenticated?: boolean }
+
+    expect(Date.parse(traded.expiresAt) - now.getTime()).toBe(BRANCH_SESSION_MAX_MS)
+    expect(Object.keys(traded).sort()).toEqual(["expiresAt", "token"])
+    expect((await sessionWith()).authenticated).toBe(true)
+
+    // Only its hash is kept, and its session is named for the sessions list.
+    const [session] = await storage.auth.sessions.listActiveByUserId({
+      projectId,
+      userId: ada.id,
+      now,
+    })
+    expect(session?.bearer?.clientName).toBe("sixb use on ada-mbp")
+    expect(JSON.stringify(session)).not.toContain(traded.token.split(".").at(-1))
+
+    jest.setSystemTime(new Date(now.getTime() + BRANCH_SESSION_MAX_MS + 60_000))
+    expect((await sessionWith()).authenticated).not.toBe(true)
+  })
+
+  // The token is a session production let in: it mints nothing that outlives it.
+  // Guard check: drop `assertMakesAccessTokens` from `createPersonalAccessToken` (`auth/runtime.ts`).
+  test("makes no access token and issues no share link", async () => {
+    const OrderLink = defineShare("order-link", {
+      target: Order,
+      grants: ({ target }) => [can.view(target)],
+    })
+    const { app, host } = await branchApp("http://branch.localhost", {
+      shares: [OrderLink],
+      roles: [
+        defineRole("developers", {
+          grantedTo: [developers],
+          grants: [can.view(Order), can.share(OrderLink), can.manage(project.source)],
+        }),
+      ],
+    })
+    await createTestSixb(host)
+      .objects(Order)
+      .upsert({ properties: { id: "o1" } })
+    const { token } = await branchToken(app)
+    const post = (path: string, body: unknown) =>
+      app.fetch(
+        new Request(`http://branch.localhost${path}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+          body: JSON.stringify(body),
+        })
+      )
+
+    const minted = await post("/api/auth/access-tokens", {
+      name: "laptop",
+      expiresAt: new Date(Date.now() + 30 * 86_400_000).toISOString(),
+    })
+    expect(minted.status).toBe(403)
+    expect(await minted.text()).toContain("makes no access tokens")
+
+    const issued = await post("/api/share-grants", {
+      definitionId: "order-link",
+      target: { objectTypeId: "order", primaryId: "o1" },
+      destinationPath: "/orders/o1",
+      expiresAt: "2098-01-01T00:00:00.000Z",
+    })
+    expect(issued.status).toBe(409)
   })
 })
 

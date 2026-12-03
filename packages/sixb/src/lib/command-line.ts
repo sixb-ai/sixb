@@ -1,4 +1,5 @@
-type OptionKind = "boolean" | "string"
+/** `optional`: a flag alone, or a flag and its value, such as `--branch` or `--branch main`. */
+type OptionKind = "boolean" | "string" | "optional"
 
 export const CLI_OPTION_DEFINITIONS = {
   entry: {
@@ -56,6 +57,16 @@ export const CLI_OPTION_DEFINITIONS = {
     syntax: "--app-public-origin <origin>",
     summary: "Public app origin",
     kind: "string",
+  },
+  branch: {
+    syntax: "--branch [name]",
+    summary: "Run on a branch's copy of production (default: the current git branch)",
+    kind: "optional",
+  },
+  "take-over": {
+    syntax: "--take-over",
+    summary: "With --branch: end another computer's run of the branch, and take it",
+    kind: "boolean",
   },
   desktop: {
     syntax: "--desktop",
@@ -230,6 +241,8 @@ const commandTree: readonly CommandNode[] = [
       "subagent-concurrency-per-run",
       "app-public-origin",
       "desktop",
+      "branch",
+      "take-over",
     ],
     repeatable: ["concurrency"],
   }),
@@ -666,6 +679,23 @@ function parseOptions(
     }
     if (options[name] !== undefined && !repeatable.has(name)) {
       throw new CliUsageError(`--${name} may only be provided once.`, helpFor(node, path))
+    }
+
+    if (definition.kind === "optional") {
+      // Its value is the next argument unless that is another option: `--branch` alone, or
+      // `--branch main`.
+      const next = args[index + 1]
+      const value =
+        equalsIndex >= 0
+          ? argument.slice(equalsIndex + 1)
+          : next !== undefined && !next.startsWith("-")
+            ? args[++index]
+            : true
+      if (value === "") {
+        throw new CliUsageError(`--${name}= requires a value.`, helpFor(node, path))
+      }
+      options[name] = value ?? true
+      continue
     }
 
     if (definition.kind === "boolean") {

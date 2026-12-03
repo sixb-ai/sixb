@@ -8,6 +8,7 @@ import {
 } from "@sixb/app/server"
 import { branchRuntimeOf } from "@sixb/core/internal/branches"
 import { createSixbServer, requestTimingOptionsFromEnv } from "@sixb/server"
+import { assertBranchServing, unreachable } from "../lib/branch-runtime"
 import {
   apiDocsUrl,
   apiEventsUrl,
@@ -43,6 +44,10 @@ export interface DevOptions {
   subagentConcurrencyPerRun?: string
   /** Also open the app in a desktop window. The supervisor does, so the window outlives restarts. */
   desktop?: boolean
+  /** Run on a branch's copy of production: the branch named, or `true` for the current git one. */
+  branch?: string | true
+  /** With `branch`: end another computer's run of it, and take it. */
+  takeOver?: boolean
 }
 
 export async function runDevRuntime(options: DevOptions = {}) {
@@ -62,6 +67,8 @@ export async function runDevRuntime(options: DevOptions = {}) {
 
   let customAppServer: CustomAppDevServer | null = null
   let sixb: LoadedSixbHost | null = null
+  /** `sixb dev --branch`: a connection the project cannot make is the developer's network. */
+  let laptopBranch = false
   let runtime: Awaited<ReturnType<typeof startSixbRuntime>> | null = null
   let runtimeOwnsProviders = false
   const abort = new AbortController()
@@ -104,6 +111,12 @@ export async function runDevRuntime(options: DevOptions = {}) {
             appPublicOrigin: options.appPublicOrigin,
           }
     )
+    // Or `sixb dev --branch`: this computer runs a branch production runs otherwise. Either way,
+    // the project's `createSixb()` opens its providers on the branch as it loads.
+    if (process.env.SIXB_BRANCH) {
+      assertBranchServing({ hosted, topology })
+      laptopBranch = hosted === null
+    }
 
     const host: LoadedSixbHost = await loadSixbFromEntry(entry)
     sixb = host
@@ -200,8 +213,9 @@ export async function runDevRuntime(options: DevOptions = {}) {
     })
 
     await Promise.race([stopped, runtime.waitForWorkerFailure()])
-  } catch (error) {
+  } catch (caught) {
     if (!abort.signal.aborted) {
+      const error = laptopBranch ? (unreachable(caught) ?? caught) : caught
       // The supervisor passes it on to a hosted branch's front, which tells production.
       const remediation = errorRemediation(error)
       const file = projectFileOf(error, dirname(entry))

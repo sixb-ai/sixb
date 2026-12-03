@@ -1,3 +1,4 @@
+import { SixbCliError } from "./errors"
 import { configuredOrigin } from "./public-origin"
 
 /**
@@ -182,4 +183,47 @@ function parsePort(value: string | undefined, label: string): number | undefined
 
 function toKebabCase(value: string): string {
   return value.replaceAll("_", "-")
+}
+
+/**
+ * What a branch's runtime on this computer would expose beyond it: a bind address or a public
+ * origin, from a flag or from `SIXB_API_PUBLIC_ORIGIN` / `SIXB_APP_PUBLIC_ORIGIN`. Only the person
+ * who attached the branch signs in there, through the link the supervisor hands this computer's
+ * browser, and the runtime answers this computer's names only: anything that exposes it is refused.
+ */
+export function exposedBeyondThisMachine(topology: BrowserTopology): string[] {
+  const values = [
+    topology.host,
+    topology.apiHost,
+    topology.apiPublicOrigin,
+    topology.appPublicOrigin,
+  ]
+  return values
+    .filter((value): value is string => value !== null)
+    .filter((value) => !namesThisMachine(value))
+}
+
+/** Refuses a topology a branch would serve beyond this computer on, saying what to drop. */
+export function assertServedHereOnly(topology: BrowserTopology): void {
+  const exposed = exposedBeyondThisMachine(topology)
+  if (exposed.length === 0) return
+
+  throw new SixbCliError(
+    `[SixbDev] A branch runs on this computer only, since it serves production's data over plain http: ${exposed.join(", ")} would let others reach it.`,
+    {
+      remediation:
+        "Drop --host, --api-host, --api-public-origin and --app-public-origin (or SIXB_API_PUBLIC_ORIGIN and SIXB_APP_PUBLIC_ORIGIN), or point them at localhost.",
+    }
+  )
+}
+
+function namesThisMachine(value: string): boolean {
+  const host = (/^[a-z]+:\/\//i.test(value) ? new URL(value).hostname : value).toLowerCase()
+  return (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host === "127.0.0.1" ||
+    host === "[::1]" ||
+    host === "::1"
+  )
 }

@@ -1,5 +1,6 @@
 import { dirname, resolve } from "node:path"
 import { runDevSupervisor } from "../lib/dev-supervisor"
+import { SixbCliError } from "../lib/errors"
 import { hostedBranchRuntime } from "../lib/hosted-branch"
 import type { DevOptions } from "./dev-runner"
 import { assertDevEnv } from "./env"
@@ -34,9 +35,67 @@ export async function runDev(options: DevOptions = {}) {
   }
   const root = dirname(resolve(options.entry ?? "sixb.config.ts"))
   const hosted = hostedBranchRuntime()
+  assertBranchOptions(options, hosted !== null)
 
   // A branch production runs has production's own values, not the project's `dev` ones.
   if (hosted === null) await assertDevEnv(root)
 
-  await runDevSupervisor(options)
+  const branch = options.branch
+  await runDevSupervisor(
+    options,
+    branch === undefined
+      ? {
+          // On a git branch production runs too, `sixb dev` says once that `--branch` would run
+          // the code on its data. A branch's own runtime has nothing to suggest.
+          ...(hosted === null
+            ? {
+                hint: async () => {
+                  const { branchHint } = await import("../lib/branch-hint")
+                  return branchHint({ root })
+                },
+              }
+            : {}),
+        }
+      : {
+          // Local code on the branch's data, production's sandbox paused meanwhile.
+          branch: async (hooks) => {
+            const { openDevBranch } = await import("../lib/dev-on-branch")
+            return openDevBranch({
+              root,
+              options,
+              branch,
+              takeOver: options.takeOver === true,
+              ...hooks,
+            })
+          },
+        }
+  )
+}
+
+function assertBranchOptions(options: DevOptions, hosted: boolean): void {
+  if (options.takeOver && options.branch === undefined) {
+    throw new SixbCliError("[SixbDev] --take-over takes a branch from another computer.", {
+      remediation: "Run `sixb dev --branch --take-over`.",
+    })
+  }
+  // The window opens the app signed out, and a branch signs nobody in but through the link its
+  // supervisor opens in the browser.
+  if (options.branch !== undefined && options.desktop) {
+    throw new SixbCliError(
+      "[SixbDev] --desktop doesn't open a branch: its window can't sign into one.",
+      {
+        remediation:
+          "Run `sixb dev --branch` without --desktop: it opens the branch in your browser, signed in, and `sixb preview` signs in another.",
+      }
+    )
+  }
+  if (options.branch !== undefined && hosted) {
+    throw new SixbCliError(
+      "[SixbDev] --branch runs a branch on your computer, not in production's sandbox.",
+      {
+        remediation:
+          "Run `sixb dev` without --branch: production starts the branch's runtime here.",
+      }
+    )
+  }
 }

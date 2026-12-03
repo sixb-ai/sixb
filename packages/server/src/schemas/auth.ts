@@ -288,6 +288,18 @@ export const AuthSessionResponseSchema = z.union([
      * sign in to. Browser shells read it instead of being told by the server that serves them.
      */
     authEnabled: z.boolean(),
+    /**
+     * On a branch, where nobody signs in but through whoever started it: how to get back in.
+     * `onThisComputer` for one `sixb dev --branch` runs, which `sixb preview` signs into again;
+     * else production's Console, at `productionUrl` when the deployment says where.
+     */
+    branch: z
+      .object({
+        name: z.string(),
+        onThisComputer: z.boolean(),
+        productionUrl: z.string().nullable(),
+      })
+      .optional(),
   }),
   z.object({
     authenticated: z.literal(true),

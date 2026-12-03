@@ -7,8 +7,9 @@ import { ProjectInfoResponseSchema } from "../schemas/project"
 
 /**
  * What the app reads once when it loads. On a branch it says which, for the banner every page
- * draws: its name, when production branched its data, and production's app, where the banner
- * goes back to and refreshes it, when the deployment says where.
+ * draws: its name, when production branched its data, whether a developer's computer runs it,
+ * and production's app, where the banner goes back to and refreshes it, when the deployment says
+ * where.
  */
 export function registerProjectRoutes(app: Elysia, host: SixbHostView) {
   const branch = host.branch
@@ -23,6 +24,8 @@ export function registerProjectRoutes(app: Elysia, host: SixbHostView) {
             name: branch.name,
             dataTakenAt: runtime?.takenAt ?? null,
             productionUrl: runtime?.productionOrigin ?? null,
+            // As the signed-out page says it: a computer's branch answers no origin of its own.
+            onThisComputer: !runtime?.origin,
           },
         }
       : {}),

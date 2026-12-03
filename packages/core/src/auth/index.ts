@@ -18,6 +18,7 @@ export {
   DEFAULT_CSRF_COOKIE_NAME,
   DEFAULT_SESSION_COOKIE_NAME,
   getCookie,
+  isLoopbackHostname,
   parseCookieHeader,
   resolveAuthCookieOptions,
   serializeCookie,

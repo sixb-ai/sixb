@@ -1,12 +1,21 @@
 import { getProjectInfoOptions } from "@sixb/client/hooks"
+import { Popover, PopoverContent, PopoverTrigger } from "@sixb/ui/components"
 import { defineMessages, type MessageTree, type Translation, useLocale } from "@sixb/ui/lib/i18n"
 import { cn } from "@sixb/ui/lib/utils"
 import { useQuery } from "@tanstack/react-query"
-import { ArrowUpRight, ChevronDown, ChevronUp, Database, GitFork, RefreshCw } from "lucide-react"
+import {
+  ArrowUpRight,
+  ChevronDown,
+  ChevronUp,
+  Database,
+  GitFork,
+  Laptop,
+  RefreshCw,
+} from "lucide-react"
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { elided } from "../pages/console/branches/messages"
-import { useFormat } from "../pages/section-ui"
+import { Snippet, useFormat } from "../pages/section-ui"
 import { useSessionAccess } from "../session"
 
 const en = {
@@ -16,8 +25,14 @@ const en = {
   dataJustNow: "Production data from just now",
   /** The bar on a phone, read aloud before the age its icon stands beside: "Data 2 h ago". */
   dataShort: "Data",
+  onThisComputer: "On this computer",
   refresh: "Refresh…",
   refreshLabel: (name: string) => `Refresh ${name} from production`,
+  /** A computer's branch refreshes from the project's terminal: what to run, and what follows. */
+  refreshHere: {
+    title: "Refresh from production",
+    hint: "Run this in your project. It stops the branch on this computer: start sixb dev --branch again afterwards.",
+  },
   back: "Back to production",
   hide: "Hide the branch bar",
   show: (name: string) => `Show the bar of branch ${name}`,
@@ -29,8 +44,13 @@ const fr: Translation<typeof en> = {
   dataFrom: (age: string) => `Données de production ${elided(age)}`,
   dataJustNow: "Données de production d’à l’instant",
   dataShort: "Données",
+  onThisComputer: "Sur cet ordinateur",
   refresh: "Actualiser…",
   refreshLabel: (name: string) => `Actualiser ${name} depuis la production`,
+  refreshHere: {
+    title: "Actualiser depuis la production",
+    hint: "Lancez ceci dans votre projet. La branche s’arrête alors sur cet ordinateur : relancez ensuite sixb dev --branch.",
+  },
   back: "Retour à la production",
   hide: "Masquer la barre de la branche",
   show: (name: string) => `Afficher la barre de la branche ${name}`,
@@ -44,6 +64,8 @@ export interface BannerBranch {
   readonly dataTakenAt: string | null
   /** Production's app, on a branch production runs that knows it. */
   readonly productionUrl: string | null
+  /** `sixb dev --branch` runs it on this computer: production's Console can't refresh it here. */
+  readonly onThisComputer: boolean
 }
 
 const COLLAPSED_KEY = "sixb:branch-bar-collapsed"
@@ -55,7 +77,8 @@ const BAR_COLORS = "bg-slate-800 text-slate-50 dark:bg-slate-700"
 /**
  * The thin bar on top of every page of a branch's app, so nobody mistakes it for production: the
  * branch, how old its copy of production's data is, and, on a branch production runs, a way back
- * to production and, for those who may, to refresh it there. The framework draws it; the
+ * to production and, for those who may, to refresh it there. On a computer, it says so, and how
+ * to refresh it from the project. The framework draws it; the
  * project's code has no say. In production, and in a plain `sixb dev`, it draws nothing.
  */
 export function BranchBanner() {
@@ -197,6 +220,20 @@ export function BranchBar({
       <span className="min-w-0 truncate font-mono font-medium" title={branch.name}>
         {branch.name}
       </span>
+      {branch.onThisComputer ? (
+        <>
+          <span aria-hidden className="shrink-0 opacity-40 max-sm:hidden">
+            ·
+          </span>
+          <span
+            title={messages.onThisComputer}
+            className="flex shrink-0 items-center gap-1 whitespace-nowrap opacity-75"
+          >
+            <Laptop aria-hidden className="size-3.5" />
+            <span className="max-sm:sr-only">{messages.onThisComputer}</span>
+          </span>
+        </>
+      ) : null}
       {/* The name comes first: a phone says the age beside an icon from 360 px wide. */}
       {age ? (
         <>
@@ -223,6 +260,8 @@ export function BranchBar({
             <RefreshCw aria-hidden className="size-3.5" />
             <span className="hidden sm:inline">{messages.refresh}</span>
           </BarAction>
+        ) : branch.onThisComputer && canRefresh ? (
+          <RefreshHere name={branch.name} />
         ) : null}
         {production ? (
           <BarAction href={production} label={messages.back}>
@@ -237,6 +276,53 @@ export function BranchBar({
     </aside>
   )
 }
+
+/**
+ * Refresh, on a branch a computer runs: it knows no production app to link to, so the bar hands
+ * over the command that refreshes it from the project.
+ */
+function RefreshHere({ name }: { readonly name: string }) {
+  const messages = useBannerMessages()
+  const label = messages.refreshLabel(name)
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button type="button" aria-label={label} title={label} className={BAR_ACTION}>
+          <RefreshCw aria-hidden className="size-3.5" />
+          <span className="hidden sm:inline">{messages.refresh}</span>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-[min(24rem,calc(100vw-1.5rem))] text-left">
+        <p className="text-sm font-medium">{messages.refreshHere.title}</p>
+        <p className="mt-1 text-[0.8125rem] leading-5 text-muted-foreground">
+          {withCommand(messages.refreshHere.hint, DEV_ON_BRANCH)}
+        </p>
+        <div className="mt-3">
+          <Snippet value={`sixb branches refresh ${name}`} />
+        </div>
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+/** What runs the branch on this computer again, once its refresh ended the run. */
+const DEV_ON_BRANCH = "sixb dev --branch"
+
+/** `text` with `command` in it set as code, kept on one line. */
+function withCommand(text: string, command: string): ReactNode {
+  const at = text.indexOf(command)
+  if (at < 0) return text
+  return (
+    <>
+      {text.slice(0, at)}
+      <code className="font-mono text-[0.92em] whitespace-nowrap text-foreground">{command}</code>
+      {text.slice(at + command.length)}
+    </>
+  )
+}
+
+const BAR_ACTION =
+  "flex size-11 shrink-0 items-center justify-center gap-1.5 rounded-md opacity-80 transition-opacity outline-none hover:bg-white/10 hover:opacity-100 focus-visible:ring-2 focus-visible:ring-white/60 sm:size-auto sm:h-6 sm:min-w-6 sm:px-2"
 
 /**
  * One of the bar's actions: 24 px tall on a wide screen, a 44 px square on a phone, where its
@@ -255,8 +341,7 @@ function BarAction({
   readonly onClick?: () => void
   readonly children: ReactNode
 }) {
-  const className =
-    "flex size-11 shrink-0 items-center justify-center gap-1.5 rounded-md opacity-80 transition-opacity outline-none hover:bg-white/10 hover:opacity-100 focus-visible:ring-2 focus-visible:ring-white/60 sm:size-auto sm:h-6 sm:min-w-6 sm:px-2"
+  const className = BAR_ACTION
   return href ? (
     <a
       href={href}

@@ -21,6 +21,11 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+/** An error's message without its `[Sixb…]` prefix, for a line or a sentence that has its own. */
+export function plainMessage(error: unknown): string {
+  return errorMessage(error).replace(/^\[Sixb[A-Za-z]*\]\s*/, "")
+}
+
 /**
  * Reads a remediation off an error, including through a wrapper's `cause` — wrapping is how the
  * CLI adds context to a provider's failure.

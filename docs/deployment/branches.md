@@ -76,6 +76,52 @@ sixb serve worker branches
 | Bun 1.4.2+ in the sandbox | Boot it from the [Sixb agent image](https://github.com/sixb-ai/sixb/tree/main/sandboxes/agent-image#use-with-a-sandbox-provider); otherwise the branch installs Bun first |
 | `SIXB_APP_PUBLIC_ORIGIN` on the worker (optional) | Production's app, which every page of a branch links back to |
 
+## Run your code on a branch's data
+
+```txt
+$ sixb dev --branch
+[SixbDev] Reading production's values…
+[SixbDev] Attaching feature/churn to this computer…
+[SixbDev] Copying production's data…
+[SixbDev] ▰ feature/churn · production's data from just now
+
+  app      http://localhost:3000
+  api      http://localhost:3001/api
+
+^C
+[SixbDev] Handed feature/churn back: its data stays next to production.
+```
+
+When the branch's preview is started, `sixb dev --branch` also says where it is and each push it
+will run once you stop:
+
+```txt
+[SixbDev] Preview: https://feature-churn-a3e71090.shop-preview.dev · paused while you run here
+[SixbDev] Pushed 4975148 · the preview runs it when you stop.
+^C
+[SixbDev] Handed feature/churn back: its preview runs your last push again.
+```
+
+- **Your computer connects to production's services itself**, with production's values read from
+  the project's env source (`sixb.env.ts`) with your own sign-in to it, kept in memory. A project
+  without an env source cannot run a branch locally.
+- **Reaching them is yours to set up**: an address production's database allows, or the VPN that
+  reaches it. The lake and the uploaded files must be on object storage, with a DuckLake catalog in
+  PostgreSQL: a lake or files on production's own disk cannot be reached from your computer. When a
+  host is out of reach, `sixb dev --branch` names it.
+- `sixb dev --branch` opens the app signed in as you, as production does on the preview: your
+  roles apply. The link works once; `sixb preview` hands you another while the branch runs on
+  your computer, and the page says so when you are signed out. `--desktop` does not open a branch.
+- It needs no push and no sandbox, and creates the branch when there is none. A started preview
+  pauses while your computer runs the branch, and `ctrl+c` hands it back, on your last push: push
+  before you stop.
+- Another computer running it is named; `--take-over` moves it to yours, and theirs stops within
+  20 seconds. A refresh, a delete or a takeover stops yours, and says why. Stopping the preview
+  doesn't.
+- Your project's own `fetch` calls and the agent's web tools go out from your computer.
+- Plain `sixb dev` stays on your local dev data, and says once when the git branch is also a
+  branch next to production.
+
 ## From code
 
 ```ts
