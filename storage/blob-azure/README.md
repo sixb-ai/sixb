@@ -146,6 +146,25 @@ read as a blob. Azure garbage-collects abandoned uncommitted blocks after a week
 without further successful block/commit activity. The provider does not delete
 the destination on failure because another writer may have published it.
 
+## Branches
+
+`blobStorage.branches` keeps each branch in a folder of `<basePath>-branches/` (`branches/` when
+`basePath` is empty), in the same container and with the same credentials:
+
+```text
+<container>/
+  sixb/                                main
+  sixb-branches/<slug>_<hash>/         feature/churn
+    branch.json
+    blobs/sha256/<sha256 hex>
+    uploads/<uploadId>/...
+```
+
+A branch writes, and stages its browser uploads, only in its folder, and reads it before main's
+blobs. Creating one writes `branch.json` and copies nothing; dropping it lists and deletes every
+blob in its folder, so the identity needs list and delete rights on the container. A lifecycle rule
+on `<basePath>/uploads/` does not cover a branch's staging, which its drop removes.
+
 ## Browser uploads
 
 The provider implements `DirectUploadBlobStorage` with single-PUT and multipart SAS uploads.

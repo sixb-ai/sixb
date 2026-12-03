@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises"
+import { mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { BlobStorageError } from "@sixb/core/blob-storage/server"
@@ -18,6 +18,7 @@ describe("LocalBlobStorage", () => {
 
   afterEach(async () => {
     await rm(basePath, { recursive: true, force: true })
+    await rm(`${basePath}-branches`, { recursive: true, force: true })
   })
 
   test("stores blobs using the default sha256 content-addressed layout", async () => {
@@ -72,5 +73,24 @@ describe("LocalBlobStorage", () => {
     await expect(store.stat(missingBlobId)).resolves.toBeNull()
     await expect(store.open(missingBlobId)).rejects.toBeInstanceOf(BlobStorageError)
     await expect(store.open(missingBlobId)).rejects.toThrow(`Unknown blob '${missingBlobId}'`)
+  })
+
+  test("writes a branch's blobs in its own folder beside the base path, and drop deletes it", async () => {
+    const branches = store.branches
+    await branches.create("feature/churn")
+    const branch = await branches.open("feature/churn")
+
+    const fileRef = await branch.put({ body: encoder.encode("on the branch") })
+    const hex = fileRef.digest.slice("sha256:".length)
+    const [folder] = await readdir(`${basePath}-branches`)
+
+    expect(folder).toMatch(/^feature-churn_[a-f0-9]{16}$/)
+    expect(
+      await readFile(join(`${basePath}-branches`, `${folder}`, "blobs", "sha256", hex), "utf8")
+    ).toBe("on the branch")
+
+    await branches.drop("feature/churn")
+
+    expect(await readdir(`${basePath}-branches`)).toEqual([])
   })
 })

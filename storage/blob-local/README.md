@@ -55,3 +55,17 @@ Blob ids are content-addressed as `blob_<sha256 hex>`, and identical bytes reuse
 file name, media type, or logical path. `stat(...)` returns size and digest information for an
 existing blob, or `null` when the blob id is unknown. `open(...)` returns a
 `ReadableStream<Uint8Array>` for the stored bytes and throws for unknown blob ids.
+
+## Branches
+
+`blobStorage.branches` keeps each branch in a folder beside `basePath`, laid out the same way:
+
+```text
+.sixb/                              main
+.sixb-branches/<slug>_<hash>/       feature/churn
+  branch.json
+  blobs/sha256/<sha256 hex>
+```
+
+A branch writes only to its folder and reads it before main's blobs. Creating one copies nothing;
+dropping it deletes its folder. Add `.sixb-branches/` to `.gitignore` next to `.sixb/`.
