@@ -38,6 +38,12 @@ sandbox, or agent/auth storage), `@sixb/core/testing` exports conformance suites
 `runSandboxesContractSuite` — that assert your implementation satisfies the provider
 contract. This is only relevant when building an integration, not when testing an app.
 
+A provider that implements `branches` runs the suite for its kind too:
+`runStorageBranchesContractSuite`, `runLakeBranchesContractSuite`, or
+`runBlobBranchesContractSuite`. Each checks that a branch holds the provider's data as it was at
+`create`, that writes on either side never reach the other, and that `drop` removes the branch
+alone.
+
 ## Query builder parity
 
 For a lighter check that skips HTTP, compare query IR directly — the client and

@@ -1,20 +1,29 @@
 import { describe, expect, spyOn, test } from "bun:test"
 import { createHash, randomUUID } from "node:crypto"
-import { GetObjectCommand, PutObjectCommand, S3Client } from "@aws-sdk/client-s3"
-import { BlobStorageError, computeBlobDigest } from "@sixb/core/blob-storage/server"
-import { runBlobStorageContractSuite } from "@sixb/core/testing"
+import {
+  GetObjectCommand,
+  ListObjectsV2Command,
+  PutObjectCommand,
+  S3Client,
+} from "@aws-sdk/client-s3"
+import {
+  BlobStorageError,
+  computeBlobDigest,
+  supportsDirectUpload,
+} from "@sixb/core/blob-storage/server"
+import { runBlobBranchesContractSuite, runBlobStorageContractSuite } from "@sixb/core/testing"
 import { S3BlobStorage } from "../src"
 
 const encoder = new TextEncoder()
 
-function createStorage(): S3BlobStorage {
+function createStorage(basePath = `test-${randomUUID()}`): S3BlobStorage {
   return new S3BlobStorage({
     bucket: process.env.SIXB_S3_BUCKET,
     endpoint: process.env.SIXB_S3_ENDPOINT,
     accessKeyId: process.env.SIXB_S3_ACCESS_KEY_ID,
     secretAccessKey: process.env.SIXB_S3_SECRET_ACCESS_KEY,
     region: "us-east-1",
-    basePath: `test-${randomUUID()}`,
+    basePath,
   })
 }
 
@@ -32,7 +41,66 @@ function rawS3Client(): S3Client {
 }
 
 runBlobStorageContractSuite("S3BlobStorage contract", {
-  createStorage,
+  createStorage: () => createStorage(),
+})
+
+runBlobBranchesContractSuite("S3BlobStorage branches contract", {
+  createStorage: () => createStorage(),
+})
+
+describe("S3BlobStorage branches", () => {
+  test("writes a branch's blobs and its direct uploads under <basePath>-branches", async () => {
+    const basePath = `test-${randomUUID()}`
+    const storage = createStorage(basePath)
+    await storage.branches.create("feature/churn")
+    const branch = await storage.branches.open("feature/churn")
+
+    const fileRef = await branch.put({ body: encoder.encode("on the branch") })
+    const keys = await listKeys(`${basePath}-branches/`)
+
+    expect(keys).toEqual([
+      expect.stringMatching(/^test-[^/]+-branches\/feature-churn_[a-f0-9]{16}\/blobs\/sha256\//),
+      expect.stringMatching(/^test-[^/]+-branches\/feature-churn_[a-f0-9]{16}\/branch\.json$/),
+    ])
+    expect(keys[0]?.endsWith(fileRef.digest.slice("sha256:".length))).toBe(true)
+    expect(await listKeys(`${basePath}/`)).toEqual([])
+
+    if (!supportsDirectUpload(branch)) throw new Error("Expected direct uploads on the branch")
+    const upload = await branch.createUpload({
+      uploadId: "branch_upload",
+      expectedDigest: fileRef.digest,
+      sizeBytes: fileRef.sizeBytes,
+      expiresAt: new Date(Date.now() + 60_000),
+    })
+    expect(upload.stagingKey.startsWith(keys[1]?.slice(0, -"branch.json".length) ?? "-")).toBe(true)
+  })
+
+  test("drop deletes a folder past the listing's page of 1,000 keys", async () => {
+    const basePath = `test-${randomUUID()}`
+    const storage = createStorage(basePath)
+    await storage.branches.create("feature/large")
+    const [marker] = await listKeys(`${basePath}-branches/`)
+    const folder = marker?.slice(0, -"branch.json".length) ?? ""
+
+    const s3 = rawS3Client()
+    const keys = Array.from({ length: 1_001 }, (_, index) => `${folder}blobs/sha256/k${index}`)
+    for (let start = 0; start < keys.length; start += 100) {
+      await Promise.all(
+        keys
+          .slice(start, start + 100)
+          .map((key) =>
+            s3.send(
+              new PutObjectCommand({ Bucket: process.env.SIXB_S3_BUCKET, Key: key, Body: "x" })
+            )
+          )
+      )
+    }
+
+    await storage.branches.drop("feature/large")
+
+    expect(await listKeys(folder)).toEqual([])
+    expect(await storage.branches.list()).toEqual([])
+  }, 30_000)
 })
 
 describe("S3BlobStorage", () => {
@@ -331,6 +399,25 @@ describe("S3BlobStorage", () => {
     }
   }, 15_000)
 })
+
+async function listKeys(prefix: string): Promise<string[]> {
+  const keys: string[] = []
+  let token: string | undefined
+
+  do {
+    const page = await rawS3Client().send(
+      new ListObjectsV2Command({
+        Bucket: process.env.SIXB_S3_BUCKET,
+        Prefix: prefix,
+        ContinuationToken: token,
+      })
+    )
+    keys.push(...(page.Contents ?? []).flatMap((object) => (object.Key ? [object.Key] : [])))
+    token = page.NextContinuationToken
+  } while (token)
+
+  return keys.sort()
+}
 
 function setEnv(values: Record<string, string | undefined>): void {
   for (const [name, value] of Object.entries(values)) {

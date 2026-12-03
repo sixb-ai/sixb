@@ -155,6 +155,26 @@ name, media type, or logical path. `stat(...)` returns size and digest informati
 blob, or `null` when the blob id is unknown. `open(...)` returns a `ReadableStream<Uint8Array>` for
 the stored bytes and throws for unknown blob ids.
 
+## Branches
+
+`blobStorage.branches` keeps each branch in a folder of `<basePath>-branches/` (`branches/` when
+`basePath` is empty), in the same bucket and with the same credentials:
+
+```text
+s3://<bucket>/
+  sixb/                                main
+  sixb-branches/<slug>_<hash>/         feature/churn
+    branch.json
+    blobs/sha256/<sha256 hex>
+    uploads/<uploadId>/object
+```
+
+A branch writes, and stages its direct uploads, only in its folder, and reads it before main's
+blobs. Creating one writes `branch.json` and copies nothing; dropping it lists and deletes every
+key in its folder. The credentials need `s3:ListBucket` and `s3:DeleteObject` on that prefix. A
+lifecycle rule on `<basePath>/uploads/` does not cover a branch's staging, which its drop removes;
+scope the `AbortIncompleteMultipartUpload` rule to the whole bucket to cover branches' parts too.
+
 ## Tests
 
 ```bash
@@ -173,5 +193,5 @@ environment variables:
 bun storage/blob-s3/scripts/verify-direct-upload.ts
 ```
 
-Checks a 10 MiB upload and readback, rejects altered bytes, and cleans up its isolated
-`sixb-upload-verification/` prefix. Validation or cleanup failures return a nonzero exit code.
+Checks a 10 MiB upload and readback on a branch, rejects altered bytes, and drops the branch, which
+lists and deletes its isolated `sixb-upload-verification/<id>-branches/` prefix. Validation or cleanup failures return a nonzero exit code.

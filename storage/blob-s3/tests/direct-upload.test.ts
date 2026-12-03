@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { createHash } from "node:crypto"
-import { computeBlobDigest } from "@sixb/core/blob-storage/server"
+import { computeBlobDigest, supportsDirectUpload } from "@sixb/core/blob-storage/server"
 import { S3BlobStorage } from "../src/s3-blob-storage"
 
 const bytes = new TextEncoder().encode("%PDF-1.7\nverified PDF bytes\n%%EOF")
@@ -267,6 +267,35 @@ describe("S3 direct upload verification", () => {
       f.objects.clear()
       await expect(f.storage.completeUpload(input)).rejects.toThrow("was not found")
       expect(f.objects.size).toBe(0)
+    } finally {
+      f.close()
+    }
+  })
+
+  // Remove `requireIssuedStagingKey` from completeUpload and abortUpload and the branch deletes
+  // main's staged upload and its stored blob.
+  test("a branch never completes or aborts an upload it did not stage", async () => {
+    const f = fixture()
+    try {
+      const stored = await f.storage.completeUpload(await f.stage())
+      const mainStaged = await f.stage()
+      expect(stored.digest).toBe(digest)
+
+      await f.storage.branches.create("feature/uploads")
+      const branch = await f.storage.branches.open("feature/uploads")
+      if (!supportsDirectUpload(branch)) throw new Error("Expected direct uploads on the branch")
+
+      const aborted = await branch.abortUpload(mainStaged).catch((error) => error)
+      const completed = await branch.completeUpload(mainStaged).catch((error) => error)
+      const storedKey = await branch
+        .abortUpload({ uploadId: mainStaged.uploadId, stagingKey: finalKey })
+        .catch((error) => error)
+
+      for (const error of [aborted, completed, storedKey]) {
+        expect(String(error)).toContain("was not staged by this storage")
+      }
+      expect(f.objects.get(mainStaged.stagingKey)).toEqual(bytes)
+      expect(f.objects.get(finalKey)).toEqual(bytes)
     } finally {
       f.close()
     }

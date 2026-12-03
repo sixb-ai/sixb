@@ -1,15 +1,18 @@
 import { createHash, randomUUID } from "node:crypto"
 import { createReadStream, createWriteStream } from "node:fs"
-import { mkdir, rename, rm, stat } from "node:fs/promises"
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { Readable, Writable } from "node:stream"
 import type { BlobByteRange, BlobInfo, BlobStorage, FileRef } from "@sixb/core"
 import {
   assertExpectedBlobSize,
   assertValidExpectedBlobSize,
+  BLOB_BRANCH_MARKER,
   BlobStorageError,
+  type Branches,
   blobDigestHex,
   blobIdFromDigest,
+  blobStorageBranches,
   createFileRef,
   type PutBlobInput,
   type RangeReadableBlobStorage,
@@ -30,7 +33,11 @@ async function pathExists(path: string): Promise<boolean> {
 }
 
 function isMissingFileError(error: unknown): boolean {
-  return error instanceof Error && "code" in error && error.code === "ENOENT"
+  return hasErrorCode(error, "ENOENT")
+}
+
+function hasErrorCode(error: unknown, code: string): boolean {
+  return error instanceof Error && "code" in error && error.code === code
 }
 
 function hexFromBlobId(blobId: string): string | null {
@@ -44,8 +51,82 @@ function hexFromBlobId(blobId: string): string | null {
 export class LocalBlobStorage implements BlobStorage, RangeReadableBlobStorage {
   private readonly basePath: string
 
+  /**
+   * Each branch is a folder of `<basePath>-branches`, laid out like `basePath`, beside it rather
+   * than in it: dropping a branch deletes its folder and nothing of main's.
+   */
+  readonly branches: Branches<BlobStorage>
+
   constructor(options: LocalBlobStorageOptions = {}) {
     this.basePath = resolve(options.basePath ?? ".sixb")
+
+    const root = `${this.basePath}-branches`
+
+    this.branches = blobStorageBranches({
+      label: "[BlobLocal]",
+      main: this,
+      open: (folder) => new LocalBlobStorage({ basePath: join(root, folder) }),
+
+      async mark(folder, marker) {
+        await mkdir(join(root, folder), { recursive: true })
+
+        try {
+          await writeFile(join(root, folder, BLOB_BRANCH_MARKER), marker, { flag: "wx" })
+          return true
+        } catch (error) {
+          if (hasErrorCode(error, "EEXIST")) {
+            return false
+          }
+          throw error
+        }
+      },
+
+      async marker(folder) {
+        try {
+          return await readFile(join(root, folder, BLOB_BRANCH_MARKER), "utf8")
+        } catch (error) {
+          if (isMissingFileError(error)) {
+            return null
+          }
+          throw error
+        }
+      },
+
+      async folders() {
+        try {
+          const entries = await readdir(root, { withFileTypes: true })
+          return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name)
+        } catch (error) {
+          if (isMissingFileError(error)) {
+            return []
+          }
+          throw error
+        }
+      },
+
+      async remove(folder) {
+        const path = join(root, folder)
+
+        let entries: string[]
+        try {
+          entries = await readdir(path)
+        } catch (error) {
+          if (isMissingFileError(error)) {
+            return
+          }
+          throw error
+        }
+
+        // The marker goes last: a drop cut short leaves a listed branch to drop again.
+        for (const entry of entries) {
+          if (entry !== BLOB_BRANCH_MARKER) {
+            await rm(join(path, entry), { recursive: true, force: true })
+          }
+        }
+
+        await rm(path, { recursive: true, force: true })
+      },
+    })
   }
 
   async put(input: PutBlobInput): Promise<FileRef> {

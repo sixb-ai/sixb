@@ -1,16 +1,19 @@
 import { randomUUID } from "node:crypto"
-import { computeBlobDigest } from "@sixb/core/blob-storage/server"
+import { computeBlobDigest, supportsDirectUpload } from "@sixb/core/blob-storage/server"
 import { S3BlobStorage } from "../src/s3-blob-storage"
 
 // Run separately by an operator or trusted CI with the provider's normal S3_* environment.
 // Never log credentials or signed URLs. Only touch this run's random, isolated key prefix.
+// The uploads run on a branch of it, so dropping the branch removes every key they wrote, and
+// checks that the backend lists and deletes a folder.
 const basePath = `sixb-upload-verification/${randomUUID()}`
-const storage = new S3BlobStorage({ basePath })
+const { branches } = new S3BlobStorage({ basePath })
+await branches.create("verification")
+const storage = await branches.open("verification")
+if (!supportsDirectUpload(storage)) throw new Error("Expected direct uploads on the branch")
 const body = new Uint8Array(10 * 1024 * 1024).fill(42)
 body.set(new TextEncoder().encode("%PDF-1.7\nSixb upload verification\n"))
 const digest = computeBlobDigest(body)
-const finalKey = `${basePath}/blobs/sha256/${digest.slice("sha256:".length)}`
-const stagedKeys: string[] = []
 let succeeded = false
 try {
   for (const tampered of [false, true]) {
@@ -23,7 +26,6 @@ try {
       expiresAt: new Date(Date.now() + 300_000),
     })
     if (upload.strategy !== "direct-put") throw new Error("Expected direct PUT")
-    stagedKeys.push(upload.stagingKey)
     const sent = body.slice()
     if (tampered) sent[sent.length - 1] ^= 1
     const response = await fetch(upload.url, {
@@ -76,14 +78,12 @@ try {
     throw new Error("Rejected upload corrupted existing blob")
   succeeded = true
 } finally {
-  // Final keys are also safe to delete here: basePath is unique to this synthetic verification.
-  const cleanup = await Promise.allSettled(
-    [...stagedKeys, finalKey].map((stagingKey) =>
-      storage.abortUpload({ uploadId: "verification-cleanup", stagingKey })
-    )
-  )
-  if (cleanup.some((result) => result.status === "rejected")) {
-    console.error(`Cleanup incomplete; remove only the test prefix: ${basePath}`)
+  const dropped = await branches
+    .drop("verification")
+    .then(async () => (await branches.list()).length === 0)
+    .catch(() => false)
+  if (!dropped) {
+    console.error(`Cleanup incomplete; remove only the test prefix: ${basePath}-branches`)
     process.exitCode = 1
   }
 }

@@ -31,6 +31,7 @@ npm-debug.log*
 
 .local/
 .sixb/
+.sixb-branches/
 .tsbuild/
 apps/docs/src/generated/
 apps/docs/public/

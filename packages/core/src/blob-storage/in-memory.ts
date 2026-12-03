@@ -1,3 +1,5 @@
+import type { Branches } from "../provider-branches"
+import { blobStorageBranches } from "./branches"
 import { blobIdFromDigest } from "./derive"
 import { BlobStorageError } from "./errors"
 import type {
@@ -23,6 +25,34 @@ type StoredBlob = {
 
 export class InMemoryBlobStorage implements BlobStorage, RangeReadableBlobStorage {
   private readonly blobsById = new Map<string, StoredBlob>()
+
+  /** Branch folders by name: a marker and a storage of their own. */
+  private readonly folders = new Map<
+    string,
+    { readonly marker: string; readonly storage: InMemoryBlobStorage }
+  >()
+
+  readonly branches: Branches<BlobStorage> = blobStorageBranches({
+    label: "[BlobStorage]",
+    main: this,
+    open: (folder) => this.requireFolder(folder).storage,
+
+    mark: async (folder, marker) => {
+      if (this.folders.has(folder)) {
+        return false
+      }
+
+      this.folders.set(folder, { marker, storage: new InMemoryBlobStorage() })
+      return true
+    },
+
+    marker: async (folder) => this.folders.get(folder)?.marker ?? null,
+    folders: async () => [...this.folders.keys()],
+
+    remove: async (folder) => {
+      this.folders.delete(folder)
+    },
+  })
 
   async put(input: PutBlobInput): Promise<FileRef> {
     assertValidExpectedBlobSize(input.expectedSizeBytes)
@@ -61,6 +91,15 @@ export class InMemoryBlobStorage implements BlobStorage, RangeReadableBlobStorag
   async stat(blobId: string): Promise<BlobInfo | null> {
     const stored = this.blobsById.get(blobId)
     return stored ? { ...stored.info } : null
+  }
+
+  private requireFolder(folder: string) {
+    const entry = this.folders.get(folder)
+    if (!entry) {
+      throw new BlobStorageError(`[BlobStorage] Unknown branch folder '${folder}'`)
+    }
+
+    return entry
   }
 
   private requireStoredBlob(blobId: string): StoredBlob {
