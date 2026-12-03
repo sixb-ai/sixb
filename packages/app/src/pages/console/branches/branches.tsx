@@ -45,8 +45,10 @@ import {
   ChevronRight,
   CircleStop,
   Clock,
+  GitBranch,
   GitFork,
   Info,
+  Laptop,
   Loader2,
   MoreHorizontal,
   Play,
@@ -122,6 +124,14 @@ export const BRANCH_UNOPENED_MS = 14 * 24 * 60 * 60_000
  */
 export function branchStatus(branch: Branch, now = Date.now()): BranchStatus {
   if (branch.wanted === "deleted") return "deleting"
+  // Someone's machine runs it (`sixb dev --branch`): its preview waits for them.
+  if (branch.wanted === "running" && branch.attachment) return "attached"
+  // A refresh or a stop ended their lease: their machine runs it until it learns, within a
+  // minute, and the branch waits for it.
+  if (branch.revokedAttachment) {
+    if (branch.wanted === "running") return "releasing"
+    if (branch.wanted === "stopped") return "stopping"
+  }
   if (branch.state === "failed") return "attention"
   if (branch.wanted === "stopped") return branch.state === "stopped" ? "stopped" : "stopping"
   // Production can't get it from the repository: nothing is on its way until someone acts.
@@ -157,7 +167,9 @@ export function branchStep(branch: Branch, now = Date.now()): BranchStep | null 
 export function branchesPollInterval(branches: readonly Branch[] | undefined): number {
   const moving = branches?.some((branch) => {
     const status = branchStatus(branch)
-    return status !== "ready" && status !== "stopped" && status !== "attention"
+    return (
+      status !== "ready" && status !== "stopped" && status !== "attention" && status !== "attached"
+    )
   })
   return moving ? BRANCHES_POLL_MS.moving : BRANCHES_POLL_MS.settled
 }
@@ -170,6 +182,16 @@ export function sortBranches(branches: readonly Branch[]): readonly Branch[] {
       Date.parse(right.openedAt) - Date.parse(left.openedAt) ||
       left.name.localeCompare(right.name)
   )
+}
+
+/**
+ * The remote's default branch it runs until its first push, or null. Only a branch a computer
+ * opened follows it: a branch the Console opens waits for its own.
+ */
+export function followedDefaultBranch(branch: Branch): string | null {
+  return branch.remoteBranch !== null && branch.remoteBranch !== branch.name
+    ? branch.remoteBranch
+    : null
 }
 
 /**
@@ -200,7 +222,12 @@ function refreshPending(branch: Branch): boolean {
 }
 
 /** Statuses on the way to Ready: one that reaches it says so. */
-const ON_THE_WAY: ReadonlySet<BranchStatus> = new Set(["starting", "refreshing", "waiting"])
+const ON_THE_WAY: ReadonlySet<BranchStatus> = new Set([
+  "starting",
+  "refreshing",
+  "waiting",
+  "releasing",
+])
 
 const statusTones: Record<BranchStatus, Tone> = {
   ready: "ok",
@@ -211,13 +238,19 @@ const statusTones: Record<BranchStatus, Tone> = {
   stopped: "muted",
   attention: "warn",
   deleting: "muted",
+  attached: "info",
+  releasing: "info",
 }
 
 type Confirm = {
-  readonly kind: "refresh" | "delete"
+  readonly kind: "refresh" | "delete" | "stop"
   readonly name: string
+  /** Whose computer runs the branch now: each of these ends that. */
+  readonly attachedBy: string | null
   /** A refresh starts a branch that isn't running. */
   readonly running: boolean
+  /** When it last started: a stop keeps its data 14 days from then. */
+  readonly openedAt: string
 }
 
 /** What asking for `kind` on the branch confirms. */
@@ -225,7 +258,9 @@ function confirmOf(kind: Confirm["kind"], branch: Branch): Confirm {
   return {
     kind,
     name: branch.name,
+    attachedBy: branch.attachment?.userId ?? null,
     running: branch.wanted === "running",
+    openedAt: branch.openedAt,
   }
 }
 
@@ -411,7 +446,12 @@ export function ConsoleBranchesPage() {
               opening={opening === branch.name}
               onOpen={() => openInTab(branch.name)}
               onStart={() => openMutation.mutate({ body: { name: branch.name } })}
-              onStop={() => stopMutation.mutate({ body: { name: branch.name } })}
+              // Stopping a branch someone's computer runs ends that: it asks first.
+              onStop={() =>
+                branch.attachment
+                  ? setConfirm(confirmOf("stop", branch))
+                  : stopMutation.mutate({ body: { name: branch.name } })
+              }
               onRefresh={() => setConfirm(confirmOf("refresh", branch))}
               onDelete={() => setConfirm(confirmOf("delete", branch))}
             />
@@ -425,6 +465,7 @@ export function ConsoleBranchesPage() {
         onConfirm={(target) => {
           const body = { name: target.name }
           if (target.kind === "refresh") refreshMutation.mutate({ body })
+          else if (target.kind === "stop") stopMutation.mutate({ body })
           else deleteMutation.mutate({ query: body })
           setConfirm(null)
         }}
@@ -548,9 +589,18 @@ function BranchRow({
   const deleting = status === "deleting"
   const onTheWay = ON_THE_WAY.has(status)
   const running = branch.wanted === "running" && status !== "attention"
+  // Whose computer runs it: one that holds it, or one a refresh is waiting for.
+  const lease = status === "releasing" ? branch.revokedAttachment : branch.attachment
+  const holder = useAttachedBy(lease?.userId ?? null)
+  const onComputer = status === "attached" || status === "releasing"
+  // A refresh that waits for the computer says so on the pill: the click did something.
+  const label = status === "attached" && holder ? holder.pill : messages.status[status]
+  // What production runs of it when no computer does.
+  const defaultBranch =
+    status === "attention" || deleting || onComputer ? null : followedDefaultBranch(branch)
   // The data of a stopped branch nobody starts again goes 14 days after its last start.
   const expiry = status === "stopped" && branch.data ? dataExpiry(branch) : null
-  const pill = <Pill tone={statusTones[status]}>{messages.status[status]}</Pill>
+  const pill = <Pill tone={statusTones[status]}>{label}</Pill>
   // Each status has one thing to do, which the row's button does: Open a ready branch, Start a
   // stopped one, Try again one whose machine failed.
   const primary =
@@ -643,10 +693,33 @@ function BranchRow({
         </div>
       </div>
 
-      {step || status === "attention" || expiry || branch.notices.length > 0 ? (
+      {step ||
+      status === "attention" ||
+      onComputer ||
+      defaultBranch ||
+      expiry ||
+      branch.notices.length > 0 ? (
         <div className="flex flex-col gap-2 sm:pl-[3.125rem]">
           {step ? <Progress step={step} waiting={status === "waiting"} /> : null}
-
+          {onComputer && holder && lease ? (
+            <Callout icon={Laptop}>
+              {status === "releasing" ? holder.waits(lease.machine) : holder.note(lease.machine)}
+              {/* The Console can't reach a computer: `sixb preview` signs its owner in there. */}
+              {status === "attached" && holder.mine ? (
+                <>
+                  <span className="mt-1.5 block">{messages.attached.openYours}</span>
+                  <span className="mt-2 inline-flex max-w-full">
+                    <Snippet value={`sixb preview ${branch.name}`} />
+                  </span>
+                </>
+              ) : null}
+            </Callout>
+          ) : null}
+          {defaultBranch ? (
+            <Callout icon={GitBranch}>
+              {withCode(messages.followsDefault(defaultBranch), defaultBranch)}
+            </Callout>
+          ) : null}
           {status === "waiting" && workerHint ? <WaitingForWorker count={1} /> : null}
           {status === "attention" ? <NeedsAttention branch={branch} /> : null}
           {branch.notices.map((notice) => (
@@ -713,6 +786,45 @@ function useStartedBy(userId: string): string {
   const person = useUser(userId, { enabled: me?.id !== userId, retry: false }).data
   if (me?.id === userId) return messages.startedByYou
   return messages.startedBy(person?.displayName || person?.email || userId)
+}
+
+/**
+ * Who runs the branch on their computer, in the pill's words and the note under it: "your" for
+ * the reader, their name when the directory says, else the person's id.
+ */
+function useAttachedBy(userId: string | null): {
+  /** The reader's own computer runs it. */
+  readonly mine: boolean
+  readonly pill: string
+  readonly note: (machine: string) => string
+  /** What a refresh waiting for that computer to stop says. */
+  readonly waits: (machine: string) => string
+  /** What ending the branch's run there says. */
+  readonly ends: string
+} | null {
+  const messages = useBranchesMessages()
+  const me = useCurrentUser()
+  const mine = userId !== null && me?.id === userId
+  const person = useUser(userId ?? "", { enabled: userId !== null && !mine, retry: false }).data
+  if (userId === null) return null
+  if (mine) {
+    return {
+      mine: true,
+      pill: messages.attached.pillYours,
+      note: messages.attached.noteYours,
+      waits: messages.attached.waitsYours,
+      ends: messages.attached.endsYours,
+    }
+  }
+
+  const name = person?.displayName || person?.email || userId
+  return {
+    mine: false,
+    pill: messages.attached.pill(name),
+    note: () => messages.attached.note(name),
+    waits: () => messages.attached.waits(name),
+    ends: messages.attached.ends(name),
+  }
 }
 
 /** The steps a branch takes on its way up, the current one live, the rest done or waiting. */
@@ -889,7 +1001,7 @@ function Callout({
   )
 }
 
-/** Refresh and Delete ask once, saying what is lost. */
+/** Refresh and Delete ask once, saying what is lost; Stop asks when someone's computer runs it. */
 function ConfirmDialog({
   confirm,
   onClose,
@@ -905,14 +1017,23 @@ function ConfirmDialog({
   useEffect(() => {
     if (confirm) setShown(confirm)
   }, [confirm])
+  const holder = useAttachedBy(shown?.attachedBy ?? null)
   const name = shown?.name ?? ""
-  const text = shown?.kind === "delete" ? messages.remove : messages.refresh
-  // A refresh starts a branch that isn't running.
+  const text =
+    shown?.kind === "delete"
+      ? messages.remove
+      : shown?.kind === "stop"
+        ? messages.stop
+        : messages.refresh
+  const dataExpiry = useDataExpiry()
+  // A refresh starts a branch that isn't running; a stop says how long the data stays.
   const starts = shown?.kind === "refresh" && !shown.running
   const description = (
     shown?.kind === "delete"
-      ? [messages.remove.description]
-      : [messages.refresh.description, starts ? messages.refresh.starts : null]
+      ? [messages.remove.description, holder?.ends]
+      : shown?.kind === "stop"
+        ? [holder?.ends, dataExpiry(shown)]
+        : [messages.refresh.description, starts ? messages.refresh.starts : null, holder?.ends]
   )
     .filter(Boolean)
     .join(" ")

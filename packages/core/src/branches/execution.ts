@@ -1,17 +1,30 @@
-import { randomBytes } from "node:crypto"
+import { randomBytes, randomUUID } from "node:crypto"
 import { AuthorizationError, assertAuthorized } from "../authorization"
 import { branchRefusal } from "../branch-mode/refusals"
+import { createSixbError } from "../errors/internal"
 import type { ExecutionContext } from "../execution"
 import { resolveRuntimeAuthorization } from "../execution/authorization"
 import type { SixbRuntimeContext } from "../runtime/types"
 import type {
+  HostedBranchAttachmentRecord,
   HostedBranchChanges,
+  HostedBranchData,
   HostedBranchError,
   HostedBranchRecord,
   HostedBranchState,
   HostedBranchStorage,
   HostedBranchWanted,
 } from "../storage/branches"
+import {
+  BRANCH_ATTACH_RETRY_MS,
+  BRANCH_ATTACHMENT_LEASE_MS,
+  BRANCH_ATTACHMENT_RENEW_MS,
+  isAttachmentSecret,
+  liveAttachment,
+  newAttachmentSecret,
+  revoked,
+  revokedAttachment,
+} from "./attachments"
 import { branchNamespaceName } from "./data"
 import {
   BRANCH_HANDOVER_PREPARE_PATH,
@@ -45,6 +58,13 @@ export interface BranchView {
   readonly remoteBranch: string | null
   /** The commit `remoteBranch` was at when production last read the remote: a push moves it. */
   readonly remoteCommit: string | null
+  /** The machine that runs it while its lease lasts (`sixb dev --branch`), or null. */
+  readonly attachment: BranchAttachmentView | null
+  /**
+   * The machine whose lease a refresh, a stop or a delete revoked, which runs the branch until it
+   * learns at its next renewal, within a minute: what the branch waits for meanwhile. Else null.
+   */
+  readonly revokedAttachment: BranchAttachmentView | null
   /**
    * Where people open it: its own origin under the preview domain, else its sandbox's. Null until
    * it has one.
@@ -61,6 +81,76 @@ export interface BranchView {
 export interface BranchViewNotice {
   readonly code: "machine-ended"
   readonly message: string
+}
+
+/** Who runs a branch on their machine, and until when unless they renew. */
+export interface BranchAttachmentView {
+  readonly userId: string
+  readonly machine: string
+  readonly attachedAt: Date
+  readonly expiresAt: Date
+}
+
+/** What a machine says of itself when it attaches. */
+export interface BranchAttachOptions {
+  /** The machine, as people know it: its host name. Named to whoever finds the branch taken. */
+  readonly machine: string
+  /** Ends another machine's lease on the branch, and takes it. */
+  readonly takeOver?: boolean
+  /**
+   * Opens again a branch whose copy or start failed, rather than answer with its failure. The
+   * first attach of a run sets it; the attaches that wait for the copy leave it out, so a failure
+   * stops them rather than take a new copy every few seconds.
+   */
+  readonly retryFailed?: boolean
+}
+
+/** What renews and releases a lease: its id and its secret. */
+export interface BranchAttachmentRef {
+  readonly id: string
+  readonly secret: string
+}
+
+/**
+ * An attach's answer: the branch's progress while production copies its data (ask again after
+ * `retryAfterMs`), then the lease.
+ */
+export type BranchAttachResult =
+  | {
+      readonly status: "waiting"
+      readonly branch: BranchView
+      readonly retryAfterMs: number
+    }
+  | { readonly status: "attached"; readonly attachment: BranchAttachment }
+
+/**
+ * A machine's lease on a branch. The machine runs the branch's code with production's own values,
+ * which it reads itself: production gives it the lease, and nothing else. Production keeps the
+ * secret's hash only: this is the one time it is given.
+ */
+export interface BranchAttachment {
+  readonly id: string
+  /** Renews and releases the lease. */
+  readonly secret: string
+  readonly branch: string
+  /** Who attached it, holding the lease. */
+  readonly userId: string
+  /**
+   * Who the machine lets into the branch, as production knows them now: it hands them over to its
+   * runtime as production does for a branch it runs (`branches/handover.ts`), so they are signed
+   * in as themselves, with their groups.
+   */
+  readonly person: BranchHandoverPerson
+  /** The lease ends here unless renewed, every `renewEveryMs`. */
+  readonly expiresAt: Date
+  readonly renewEveryMs: number
+  /** The copy of production the branch holds: when production took it. */
+  readonly copy: BranchAttachmentCopy
+}
+
+export interface BranchAttachmentCopy {
+  /** When production took it: the branch's data is production's as of then. */
+  readonly takenAt: Date
 }
 
 /**
@@ -88,6 +178,27 @@ export interface BranchesRuntime {
    * on the branch's own origin, trades a one-time code for it. Open it within a minute.
    */
   signIn(name: string): Promise<{ readonly url: string }>
+  /**
+   * Runs the branch on your machine, on its data: opens it if it isn't, and once production copied
+   * its data, takes a lease for this machine. Its sandbox's runtime stops meanwhile. A branch
+   * another machine holds is refused, unless `takeOver`.
+   */
+  attach(name: string, options: BranchAttachOptions): Promise<BranchAttachResult>
+  /**
+   * Keeps the lease another minute, and says where the branch's remote stands: a push while the
+   * machine holds it reaches the sandbox's checkout, not the machine. Within 10 s of the last
+   * renewal, only checks the lease. Refused once it ended, or once you may manage branches no more.
+   */
+  renewAttachment(name: string, attachment: BranchAttachmentRef): Promise<BranchAttachmentRenewal>
+  /** Ends the lease: the branch's sandbox runs it again, on its last push. */
+  releaseAttachment(name: string, attachment: BranchAttachmentRef): Promise<void>
+}
+
+/** A renewed lease: until when, and the branch's remote as its view has it. */
+export interface BranchAttachmentRenewal {
+  readonly expiresAt: Date
+  readonly remoteBranch: string | null
+  readonly remoteCommit: string | null
 }
 
 /** A one-time code for a branch CLI token, good for a minute, and where to trade it. */
@@ -163,13 +274,19 @@ export function createBranchesRuntime(
 
   /**
    * Asks the branch, with its key, for a one-time code for the person asking: what a browser
-   * trades on the branch's origin.
+   * trades on the branch's origin. Refused while a computer runs the branch.
    */
   const handOver = async (name: string): Promise<BranchCliSignIn> => {
     const branches = store()
     const branch = await branches.get({ projectId, name })
     if (!branch) throw new Error(`[Sixb] There is no branch '${name}'. Open it first.`)
 
+    const holder = branch.wanted === "running" ? liveAttachment(branch) : null
+    if (holder) {
+      throw createSixbError("branch.attached", await heldMessage(runtime, branch, holder), {
+        details: { branch: name, userId: holder.userId, machine: holder.machine },
+      })
+    }
     if (branch.state !== "ready" || !branch.url) {
       throw new Error(`[Sixb] Branch '${name}' is not ready yet: it is ${branch.state}.`)
     }
@@ -245,18 +362,188 @@ export function createBranchesRuntime(
       return want(name, (current) => reopened(current, now), deleting)
     },
 
+    // A refresh, a stop and a delete each end a machine's lease: the next copy loads in the
+    // sandbox, and a stopped or deleted branch runs nowhere. The lease is revoked, not removed:
+    // the branch's worker leaves its data alone until the machine is done with it.
     refresh: (name) => {
       const now = new Date()
       return want(
         name,
-        () => ({ wanted: "running", refreshRequestedAt: now, lastSeenAt: now }),
+        (branch) => ({
+          wanted: "running",
+          refreshRequestedAt: now,
+          lastSeenAt: now,
+          attachment: revoked(branch.attachment, now),
+        }),
         deleting
       )
     },
 
-    stop: (name) => want(name, () => ({ wanted: "stopped" }), deleting),
+    stop: (name) =>
+      want(
+        name,
+        (branch) => ({ wanted: "stopped", attachment: revoked(branch.attachment, new Date()) }),
+        deleting
+      ),
 
-    delete: (name) => want(name, () => ({ wanted: "deleted" })),
+    delete: (name) =>
+      want(name, (branch) => ({
+        wanted: "deleted",
+        attachment: revoked(branch.attachment, new Date()),
+      })),
+
+    attach: async (name, options) => {
+      const branches = store()
+      assertGitBranchName(name)
+      const machine = options.machine.trim()
+      if (!machine || machine.length > 200) {
+        throw new Error(
+          "[Sixb] Name the machine that attaches: its host name, 200 characters at most."
+        )
+      }
+      if (!dependencies.source) {
+        throw new Error(
+          "[Sixb] Branches run the project's code from its repository: name it with createSixb({ source: { repository } })."
+        )
+      }
+      const person = openingPerson(execution)
+      // Checked as a sign-in production hands over is: the machine signs its person in with it.
+      const signingInPerson = await signingIn(runtime, execution)
+      const now = new Date()
+      // A branch your machine opens runs the remote's default branch until your first push.
+      await branches.create(newBranch(projectId, name, person, now, true))
+
+      for (let attempt = 0; attempt < WANT_ATTEMPTS; attempt += 1) {
+        const branch = await branches.get({ projectId, name })
+        if (!branch) {
+          throw new Error(`[Sixb] Branch '${name}' went away as you attached: try again.`)
+        }
+
+        const refusal = attachRefusal(branch)
+        if (refusal) throw new Error(`[Sixb] Branch '${name}' ${refusal}`)
+
+        // Production still copies its data: you ask again.
+        const copy = loadedCopy(branch)
+        if (!copy) {
+          const waiting = await waitForCopy(branches, branch, now, options.retryFailed === true)
+          if (!waiting) continue
+          return {
+            status: "waiting",
+            branch: view(waiting),
+            retryAfterMs: BRANCH_ATTACH_RETRY_MS,
+          }
+        }
+
+        const holder = liveAttachment(branch, now.getTime())
+        const sameMachine = holder?.userId === person && holder.machine === machine
+        if (holder && !sameMachine && !options.takeOver) {
+          throw createSixbError("branch.attached", await heldMessage(runtime, branch, holder), {
+            details: { branch: name, userId: holder.userId, machine: holder.machine },
+          })
+        }
+
+        const { secret, hash } = newAttachmentSecret()
+        const attachment: HostedBranchAttachmentRecord = {
+          id: `att_${randomUUID()}`,
+          secretHash: hash,
+          userId: person,
+          machine,
+          attachedAt: now,
+          expiresAt: new Date(now.getTime() + BRANCH_ATTACHMENT_LEASE_MS),
+          revokedAt: null,
+        }
+        const written = await branches.update(
+          { projectId, name, revision: branch.revision, at: now },
+          { ...reopened(branch, now), followsDefaultBranch: true, attachment }
+        )
+        if (!written) continue
+
+        return {
+          status: "attached",
+          attachment: {
+            id: attachment.id,
+            secret,
+            branch: written.name,
+            userId: attachment.userId,
+            person: signingInPerson,
+            expiresAt: attachment.expiresAt,
+            renewEveryMs: BRANCH_ATTACHMENT_RENEW_MS,
+            copy: { takenAt: copy.takenAt },
+          },
+        }
+      }
+      throw new Error(`[Sixb] Branch '${name}' kept changing as you attached: try again.`)
+    },
+
+    renewAttachment: async (name, reference) => {
+      const branches = store()
+      const person = openingPerson(execution)
+
+      for (let attempt = 0; attempt < WANT_ATTEMPTS; attempt += 1) {
+        const now = new Date()
+        const lease = leaseOf(await branches.get({ projectId, name }), reference, person, now)
+        if (!("attachment" in lease)) {
+          const ended = "takenBy" in lease ? await takenOver(runtime, lease.takenBy) : lease.ended
+          throw createSixbError(
+            "branch.attachment_ended",
+            `[Sixb] This machine no longer runs branch '${name}': ${ended} Attach again.`,
+            { details: { branch: name } }
+          )
+        }
+
+        // A machine asking again soon after, whether it still holds the branch, moves nothing: the
+        // branch's worker and its remote's mirror write over the same row.
+        const remote = {
+          remoteBranch: lease.branch.remoteBranch,
+          remoteCommit: lease.branch.remoteCommit,
+        }
+        const left = lease.attachment.expiresAt.getTime() - now.getTime()
+        if (left > BRANCH_ATTACHMENT_LEASE_MS - FRESH_RENEWAL_MS) {
+          return { expiresAt: lease.attachment.expiresAt, ...remote }
+        }
+
+        // A machine running the branch uses it: its idle time never runs out meanwhile.
+        const expiresAt = new Date(now.getTime() + BRANCH_ATTACHMENT_LEASE_MS)
+        const written = await branches.update(
+          { projectId, name, revision: lease.branch.revision, at: now },
+          { attachment: { ...lease.attachment, expiresAt }, lastSeenAt: now }
+        )
+        if (written) {
+          return {
+            expiresAt,
+            remoteBranch: written.remoteBranch,
+            remoteCommit: written.remoteCommit,
+          }
+        }
+      }
+      throw new Error(`[Sixb] Branch '${name}' kept changing as you renewed: try again.`)
+    },
+
+    // Releasing needs no grant: a machine gives the branch back even once its person may no
+    // longer manage branches. Its secret, and being the person who attached, are enough.
+    releaseAttachment: async (name, reference) => {
+      const branches = hostedStorage()
+      const person = openingPerson(execution)
+
+      for (let attempt = 0; attempt < WANT_ATTEMPTS; attempt += 1) {
+        const now = new Date()
+        const branch = await branches.get({ projectId, name })
+        const attachment = branch?.attachment
+        const ours =
+          attachment?.id === reference.id &&
+          attachment.userId === person &&
+          isAttachmentSecret(attachment, reference.secret)
+        if (!branch || !ours) return
+
+        // Its idle time starts now: nobody used the sandbox while the machine ran the branch.
+        const written = await branches.update(
+          { projectId, name, revision: branch.revision, at: now },
+          { attachment: null, lastSeenAt: now }
+        )
+        if (written) return
+      }
+      throw new Error(`[Sixb] Branch '${name}' kept changing as you released it: try again.`)
+    },
 
     signIn: async (name) => {
       const { origin, code } = await handOver(name)
@@ -267,6 +554,9 @@ export function createBranchesRuntime(
     },
   }
 }
+
+/** How soon after a renewal another only checks the lease, without writing it. */
+const FRESH_RENEWAL_MS = 10_000
 
 /** How long production waits for a branch to prepare a session. */
 const HANDOVER_TIMEOUT_MS = 10_000
@@ -358,12 +648,23 @@ export function toBranchView(branch: HostedBranchRecord, previewDomain: string |
     ),
     remoteBranch: branch.remoteBranch,
     remoteCommit: branch.remoteCommit,
+    attachment: attachmentView(branch.wanted === "running" ? liveAttachment(branch) : null),
+    revokedAttachment: attachmentView(revokedAttachment(branch)),
     previewUrl: branchPreviewOrigin(branch, previewDomain),
     data: branch.data && { takenAt: branch.data.takenAt },
     refreshRequestedAt: branch.refreshRequestedAt,
     openedAt: branch.openedAt,
     lastSeenAt: branch.lastSeenAt,
   }
+}
+
+function attachmentView(
+  attachment: HostedBranchAttachmentRecord | null
+): BranchAttachmentView | null {
+  if (!attachment) return null
+
+  const { userId, machine, attachedAt, expiresAt } = attachment
+  return { userId, machine, attachedAt, expiresAt }
 }
 
 /**
@@ -432,5 +733,105 @@ function reopened(branch: HostedBranchRecord, now: Date): HostedBranchChanges {
     ...(branch.state === "failed" && branch.wanted !== "running"
       ? { state: "stopped" as const, error: null }
       : {}),
+  }
+}
+
+/** Why a machine may not attach to the branch, or null. */
+function attachRefusal(branch: HostedBranchRecord): string | null {
+  return branch.wanted === "deleted" ? "is being deleted. Attach again once it is gone." : null
+}
+
+/** The copy the branch holds, unless a refresh waits to replace it. */
+function loadedCopy(branch: HostedBranchRecord): HostedBranchData | null {
+  if (!branch.data) return null
+
+  const refresh = branch.refreshRequestedAt
+  return !refresh || refresh.getTime() <= branch.data.takenAt.getTime() ? branch.data : null
+}
+
+/**
+ * Opens a branch production has not copied yet, if it isn't, and makes it run the default branch
+ * until its first push: production copies its data meanwhile. A failed branch stays failed, for
+ * the machine to say why, unless `retryFailed`. The branch as written, or null when it moved on
+ * under the write.
+ */
+async function waitForCopy(
+  branches: HostedBranchStorage,
+  branch: HostedBranchRecord,
+  now: Date,
+  retryFailed: boolean
+): Promise<HostedBranchRecord | null> {
+  if (branch.wanted === "running" && branch.followsDefaultBranch) return branch
+  if (branch.state === "failed" && !retryFailed) return branch
+
+  return branches.update(
+    { projectId: branch.projectId, name: branch.name, revision: branch.revision, at: now },
+    { ...reopened(branch, now), followsDefaultBranch: true }
+  )
+}
+
+/** Who holds the branch, in words: whoever finds it taken knows whom to ask. */
+async function heldMessage(
+  runtime: SixbRuntimeContext,
+  branch: HostedBranchRecord,
+  holder: HostedBranchAttachmentRecord
+): Promise<string> {
+  const who = await personName(runtime, holder.userId)
+
+  return `[Sixb] Branch '${branch.name}' runs on ${who}'s machine (${holder.machine}) since ${holder.attachedAt.toISOString()}. Wait until they stop, or take it over to end theirs.`
+}
+
+/** Who took the branch over, in words: whoever lost it knows whom to ask. */
+async function takenOver(
+  runtime: SixbRuntimeContext,
+  holder: HostedBranchAttachmentRecord
+): Promise<string> {
+  return `${await personName(runtime, holder.userId)} took it over on ${holder.machine}.`
+}
+
+/** A person as production's members name them, or their id. */
+async function personName(runtime: SixbRuntimeContext, userId: string): Promise<string> {
+  const user = await runtime.storage.auth?.users
+    .getById({ projectId: runtime.projectId, id: userId })
+    .catch(() => null)
+
+  return user?.displayName || user?.email || userId
+}
+
+/** The lease `reference` names, live and `person`'s, or why it is over, or who took it. */
+function leaseOf(
+  branch: HostedBranchRecord | null,
+  reference: BranchAttachmentRef,
+  person: string,
+  now: Date
+):
+  | { readonly branch: HostedBranchRecord; readonly attachment: HostedBranchAttachmentRecord }
+  | { readonly ended: string }
+  | { readonly takenBy: HostedBranchAttachmentRecord } {
+  if (!branch || branch.wanted === "deleted") return { ended: "it was deleted." }
+  if (branch.wanted !== "running") return { ended: "it was stopped." }
+
+  const attachment = branch.attachment
+  const ours =
+    attachment?.id === reference.id &&
+    attachment.userId === person &&
+    isAttachmentSecret(attachment, reference.secret)
+  if (ours) {
+    // Revoked by a refresh, or by a stop the branch was opened again after.
+    if (attachment.revokedAt) {
+      const refreshed =
+        (branch.refreshRequestedAt?.getTime() ?? 0) >= attachment.revokedAt.getTime()
+      return { ended: refreshed ? "the branch was refreshed from production." : "it was stopped." }
+    }
+    return attachment.expiresAt.getTime() > now.getTime()
+      ? { branch, attachment }
+      : { ended: "its lease lapsed, unrenewed for a minute." }
+  }
+
+  if (attachment && liveAttachment(branch, now.getTime())) {
+    return { takenBy: attachment }
+  }
+  return {
+    ended: "its lease ended: it lapsed, was released, or the branch was refreshed from production.",
   }
 }

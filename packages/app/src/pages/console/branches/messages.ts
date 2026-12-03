@@ -43,7 +43,28 @@ export const en = {
     stopped: "Stopped",
     attention: "Needs attention",
     deleting: "Deleting",
+    attached: "On a computer",
+    releasing: "Refresh pending",
   },
+  attached: {
+    pill: (name: string) => `On ${name}'s computer`,
+    pillYours: "On your computer",
+    note: (name: string) =>
+      `${name} is running this branch on their computer. It comes back here when they stop.`,
+    noteYours: (machine: string) =>
+      `You're running this branch on your computer (${machine}). It comes back here when you stop.`,
+    ends: (name: string) => `It stops running on ${name}'s computer.`,
+    endsYours: "It stops running on your computer.",
+    waits: (name: string) =>
+      `The refresh waits for ${name}'s computer to stop running this branch, within a minute.`,
+    waitsYours: (machine: string) =>
+      `The refresh waits for your computer (${machine}) to stop running this branch, within a minute.`,
+    /** How to reach it: `sixb preview` signs you in where `sixb dev --branch` serves it. */
+    openYours: "To open it, run this in the project on your computer:",
+  },
+  /** A branch a computer opened before its first push: the remote's default branch, such as main. */
+  followsDefault: (branch: string) =>
+    `Not pushed yet: it runs the code of ${branch} until its first push.`,
   steps: {
     label: "Progress",
     preparing: "Preparing machine",
@@ -113,6 +134,10 @@ export const en = {
     confirm: "Refresh",
     confirmAndStart: "Refresh and start",
   },
+  stop: {
+    title: (name: string) => `Stop ${name}?`,
+    confirm: "Stop",
+  },
   remove: {
     title: (name: string) => `Delete ${name}?`,
     description:
@@ -178,7 +203,26 @@ export const fr: Translation<BranchesMessages> = {
     stopped: "Arrêtée",
     attention: "À vérifier",
     deleting: "Suppression",
+    attached: "Sur un ordinateur",
+    releasing: "Actualisation en attente",
   },
+  attached: {
+    pill: (name: string) => `Sur l’ordinateur de ${name}`,
+    pillYours: "Sur votre ordinateur",
+    note: (name: string) =>
+      `${name} fait tourner cette branche sur son ordinateur. Elle revient ici dès qu’elle s’y arrête.`,
+    noteYours: (machine: string) =>
+      `Vous faites tourner cette branche sur votre ordinateur (${machine}). Elle revient ici dès que vous l’arrêtez.`,
+    ends: (name: string) => `Elle ne tournera plus sur l’ordinateur de ${name}.`,
+    endsYours: "Elle ne tournera plus sur votre ordinateur.",
+    waits: (name: string) =>
+      `L’actualisation attend que la branche s’arrête sur l’ordinateur de ${name}, d’ici une minute.`,
+    waitsYours: (machine: string) =>
+      `L’actualisation attend que la branche s’arrête sur votre ordinateur (${machine}), d’ici une minute.`,
+    openYours: "Pour l’ouvrir, lancez ceci dans le projet sur votre ordinateur :",
+  },
+  followsDefault: (branch: string) =>
+    `Pas encore poussée : elle fait tourner le code de ${branch} jusqu’à ce qu’elle le soit.`,
   steps: {
     label: "Progression",
     preparing: "Préparation de la machine",
@@ -248,6 +292,10 @@ export const fr: Translation<BranchesMessages> = {
     starts: "La branche démarre aussi.",
     confirm: "Actualiser",
     confirmAndStart: "Actualiser et démarrer",
+  },
+  stop: {
+    title: (name: string) => `Arrêter ${name} ?`,
+    confirm: "Arrêter",
   },
   remove: {
     title: (name: string) => `Supprimer ${name} ?`,

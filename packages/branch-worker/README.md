@@ -2,11 +2,12 @@
 
 Runs a project's git branches next to production: each in a sandbox of its own, on production's
 data branched inside production's own storage. Production only records what is wanted of a branch
-(`sixb.branches.start`, `refresh`, `stop`, `delete`); this worker does the work.
+(`sixb.branches.start`, `refresh`, `stop`, `delete`, `attach`); this worker does the work.
 
 You normally do not import it. `sixb serve worker branches` constructs it, from the project
 production runs. It is never started on its own: production names it. The public guide is
-`docs/deployment/branches.md`; the lifecycle is in `packages/core/src/branches/README.md`.
+`docs/deployment/branches.md`; the lifecycle, the attach protocol and the sign-in are in
+`packages/core/src/branches/README.md`.
 
 ## What it does
 
@@ -28,6 +29,10 @@ A worker holds a branch for 60 s and renews it every 20 s, apart from its work, 
 branching never lets another worker take it. A worker that cannot renew lets the branch go, and
 checks the lease still holds for 15 s before any step that drops data or a sandbox. Its writes
 compare the row's revision: a retry never writes its own `wanted` over a newer request.
+
+A computer can hold the branch instead (`sixb dev --branch`): the worker sees the live lease, stops
+the sandbox's runtime and keeps the sandbox and its pulls; once the lease ends, it starts the
+runtime on the last push.
 
 ## The handover
 

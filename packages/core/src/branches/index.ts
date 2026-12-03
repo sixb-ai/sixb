@@ -4,6 +4,12 @@
  */
 
 export { assertBranchName } from "../provider-branches"
+export {
+  BRANCH_ATTACHMENT_LEASE_MS,
+  BRANCH_ATTACHMENT_SECRET_PREFIX,
+  liveAttachment,
+  revokedAttachment,
+} from "./attachments"
 export { takeBranchCopySlot } from "./copy-slots"
 export {
   type BranchDataHost,

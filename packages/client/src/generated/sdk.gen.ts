@@ -20,6 +20,9 @@ import type {
   AddConnectorConnectionData,
   AddConnectorConnectionErrors,
   AddConnectorConnectionResponses,
+  AttachBranchData,
+  AttachBranchErrors,
+  AttachBranchResponses,
   CancelAgentRunByIdData,
   CancelAgentRunByIdErrors,
   CancelAgentRunByIdResponses,
@@ -590,9 +593,15 @@ import type {
   ReleaseAgentComputerSessionData,
   ReleaseAgentComputerSessionErrors,
   ReleaseAgentComputerSessionResponses,
+  ReleaseBranchAttachmentData,
+  ReleaseBranchAttachmentErrors,
+  ReleaseBranchAttachmentResponses,
   RemoveAgentThreadParticipantData,
   RemoveAgentThreadParticipantErrors,
   RemoveAgentThreadParticipantResponses,
+  RenewBranchAttachmentData,
+  RenewBranchAttachmentErrors,
+  RenewBranchAttachmentResponses,
   RequestActionData,
   RequestActionErrors,
   RequestActionResponses,
@@ -2268,6 +2277,78 @@ export const signIntoBranch = <ThrowOnError extends boolean = false>(
       { scheme: "bearer", type: "http" },
     ],
     url: "/api/branches/sign-in",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  })
+
+/**
+ * Run a branch on your machine: a lease on it
+ *
+ * Opens the branch when it isn't. While production copies its data, answers 202 with the branch: ask again after `retryAfterMs`, without `retryFailed`, and stop once the branch reads `failed`. Then takes a lease for this machine, which stops the branch's sandbox runtime; renew it every `renewEveryMs`. The machine runs the branch with production's values, which it reads itself. Another machine's lease is refused with `branch.attached`, unless `takeOver`.
+ */
+export const attachBranch = <ThrowOnError extends boolean = false>(
+  options: Options<AttachBranchData, ThrowOnError>
+) =>
+  (options.client ?? client).post<AttachBranchResponses, AttachBranchErrors, ThrowOnError>({
+    security: [
+      { name: "x-sixb-csrf", type: "apiKey" },
+      { scheme: "bearer", type: "http" },
+      { scheme: "bearer", type: "http" },
+    ],
+    url: "/api/branches/attach",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  })
+
+/**
+ * Keep a machine's lease on a branch another minute
+ *
+ * Answers where the branch's remote stands too: a push while the machine holds the branch reaches its sandbox's checkout, not the machine. Refused with `branch.attachment_ended` once the lease lapsed, was taken over, or the branch was stopped, refreshed or deleted, and with 403 once you may manage branches no more.
+ */
+export const renewBranchAttachment = <ThrowOnError extends boolean = false>(
+  options: Options<RenewBranchAttachmentData, ThrowOnError>
+) =>
+  (options.client ?? client).post<
+    RenewBranchAttachmentResponses,
+    RenewBranchAttachmentErrors,
+    ThrowOnError
+  >({
+    security: [
+      { name: "x-sixb-csrf", type: "apiKey" },
+      { scheme: "bearer", type: "http" },
+      { scheme: "bearer", type: "http" },
+    ],
+    url: "/api/branches/attachments/renew",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  })
+
+/**
+ * End a machine's lease on a branch: its sandbox runs it again, on its last push
+ */
+export const releaseBranchAttachment = <ThrowOnError extends boolean = false>(
+  options: Options<ReleaseBranchAttachmentData, ThrowOnError>
+) =>
+  (options.client ?? client).post<
+    ReleaseBranchAttachmentResponses,
+    ReleaseBranchAttachmentErrors,
+    ThrowOnError
+  >({
+    security: [
+      { name: "x-sixb-csrf", type: "apiKey" },
+      { scheme: "bearer", type: "http" },
+      { scheme: "bearer", type: "http" },
+    ],
+    url: "/api/branches/attachments/release",
     ...options,
     headers: {
       "Content-Type": "application/json",

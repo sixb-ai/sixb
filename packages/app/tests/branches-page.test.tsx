@@ -94,6 +94,8 @@ function branch(overrides: Partial<Branch> = {}): Branch {
     // Pushed: the remote has the git branch by its own name.
     remoteBranch: overrides.name ?? "feature/route-planner",
     remoteCommit: "a".repeat(40),
+    attachment: null,
+    revokedAttachment: null,
     previewUrl: null,
     notices: [],
     data: { takenAt: ago(2 * 60 * 60_000) },
@@ -101,6 +103,15 @@ function branch(overrides: Partial<Branch> = {}): Branch {
     openedAt: ago(3 * 60 * 60_000),
     lastSeenAt: ago(5 * 60_000),
     ...overrides,
+  }
+}
+
+function attachment(userId = ada.id): NonNullable<Branch["attachment"]> {
+  return {
+    userId,
+    machine: "ada-macbook",
+    attachedAt: ago(20 * 60_000),
+    expiresAt: ago(-45_000),
   }
 }
 
@@ -171,6 +182,21 @@ describe("a branch's status", () => {
     expect(branchStatus(branch({ refreshRequestedAt: ago(1_000) }))).toBe("refreshing")
     // A refresh the copy already answered is over.
     expect(branchStatus(branch({ refreshRequestedAt: ago(3 * 60 * 60_000) }))).toBe("ready")
+    // Someone's machine runs it: its worker reports it stopped meanwhile.
+    expect(branchStatus(branch({ state: "stopped", attachment: attachment() }))).toBe("attached")
+  })
+
+  // A refresh or a stop revoked the lease of the computer that runs the branch: it runs it until
+  // its next renewal, and the branch waits. It once read "Stopped", with Start, and no one's
+  // computer. Red check: drop the `revokedAttachment` case from `branchStatus`.
+  test("waits for the computer a refresh or a stop took the branch from", () => {
+    const revoked = { state: "stopped", revokedAttachment: attachment() } as const
+
+    expect(
+      branchStatus(branch({ ...revoked, refreshRequestedAt: ago(5_000), openedAt: ago(10_000) }))
+    ).toBe("releasing")
+    expect(branchStatus(branch({ ...revoked, wanted: "stopped" }))).toBe("stopping")
+    expect(branchStatus(branch({ ...revoked, wanted: "deleted" }))).toBe("deleting")
   })
 
   // A stopped branch refreshed long after it was opened: nothing took the refresh up, and it once
@@ -204,6 +230,9 @@ describe("a branch's status", () => {
       BRANCHES_POLL_MS.moving
     )
     expect(branchesPollInterval([branch(), branch({ state: "failed" })])).toBe(
+      BRANCHES_POLL_MS.settled
+    )
+    expect(branchesPollInterval([branch({ state: "stopped", attachment: attachment() })])).toBe(
       BRANCHES_POLL_MS.settled
     )
   })
@@ -352,6 +381,139 @@ describe("Console › Branches", () => {
     const stopped = within(rowOf(view, "fix/driver-hours"))
     expect(stopped.getAllByText("Stopped")).toHaveLength(2)
     expect(stopped.getByRole("button", { name: "Start" })).toBeDefined()
+  })
+
+  // `sixb dev --branch` runs it on someone's computer: nothing to open here meanwhile.
+  // Red check: drop the `attached` case from `branchStatus`.
+  test("says whose computer runs a branch, and offers nothing to open meanwhile", async () => {
+    answerWith((request) =>
+      request.url.includes("usr_sam")
+        ? Response.json({
+            id: "usr_sam",
+            email: "sam@northline.test",
+            displayName: "Sam Ortiz",
+            status: "active",
+          })
+        : Response.json({ branches: [], unavailable: null, now: NOW })
+    )
+    const { view } = renderPage({
+      branches: [
+        branch({ state: "stopped", attachment: attachment("usr_sam") }),
+        branch({ name: "fix/driver-hours", state: "stopped", attachment: attachment() }),
+      ],
+      unavailable: null,
+      now: NOW,
+    })
+
+    const sams = within(rowOf(view, "feature/route-planner"))
+    expect(await sams.findAllByText("On Sam Ortiz's computer")).toHaveLength(2)
+    expect(
+      sams.getByText(
+        "Sam Ortiz is running this branch on their computer. It comes back here when they stop."
+      )
+    ).toBeDefined()
+    expect(sams.queryByRole("button", { name: "Open" })).toBeNull()
+    expect(sams.queryByRole("button", { name: "Start" })).toBeNull()
+
+    const mine = within(rowOf(view, "fix/driver-hours"))
+    expect(mine.getAllByText("On your computer")).toHaveLength(2)
+    expect(
+      mine.getByText(
+        "You're running this branch on your computer (ada-macbook). It comes back here when you stop."
+      )
+    ).toBeDefined()
+
+    // The Console can't reach a computer: `sixb preview` signs its owner in there. Nobody else
+    // can reach it, so only the owner is told. Red check: drop `holder.mine` from the condition
+    // in `BranchRow`, and Sam's row offers Ada a command that opens nothing.
+    expect(mine.getByText("To open it, run this in the project on your computer:")).toBeDefined()
+    expect(mine.getByText("sixb preview fix/driver-hours")).toBeDefined()
+    expect(sams.queryByText(/sixb preview/)).toBeNull()
+  })
+
+  // Right after Refresh, the pill still named the computer: the click seemed to do nothing. Red
+  // check: read `holder.pill` for "releasing" too in `BranchRow`'s `label`. Or read
+  // `branch.attachment` alone for `lease`: the row names no one's computer.
+  test("says a refresh is pending, and whose computer it waits for", async () => {
+    answerWith((request) =>
+      request.url.includes("usr_sam")
+        ? Response.json({
+            id: "usr_sam",
+            email: "sam@northline.test",
+            displayName: "Sam Ortiz",
+            status: "active",
+          })
+        : Response.json({ branches: [], unavailable: null, now: NOW })
+    )
+    const refreshed = { state: "stopped", refreshRequestedAt: ago(5_000) } as const
+    const { view } = renderPage({
+      branches: [
+        branch({ ...refreshed, revokedAttachment: attachment("usr_sam") }),
+        branch({ ...refreshed, name: "fix/driver-hours", revokedAttachment: attachment() }),
+      ],
+      unavailable: null,
+      now: NOW,
+    })
+
+    const sams = within(rowOf(view, "feature/route-planner"))
+    expect(
+      await sams.findByText(
+        "The refresh waits for Sam Ortiz's computer to stop running this branch, within a minute."
+      )
+    ).toBeDefined()
+    expect(sams.getAllByText("Refresh pending")).toHaveLength(2)
+    expect(sams.queryByText("On Sam Ortiz's computer")).toBeNull()
+    expect(sams.queryByText("Stopped")).toBeNull()
+    expect(sams.queryByRole("button", { name: "Start" })).toBeNull()
+    expect(sams.queryByRole("button", { name: "Open" })).toBeNull()
+
+    const mine = within(rowOf(view, "fix/driver-hours"))
+    expect(mine.getAllByText("Refresh pending")).toHaveLength(2)
+    expect(
+      mine.getByText(
+        "The refresh waits for your computer (ada-macbook) to stop running this branch, within a minute."
+      )
+    ).toBeDefined()
+  })
+
+  // Stop, Refresh and Delete end Sam's run on his computer: Stop asks first, and each says so.
+  // Red check: stop at once in `onStop` whatever `branch.attachment` says.
+  test("asks before stopping a branch someone's computer runs, and says it ends their run", async () => {
+    const seen = answerWith((request) =>
+      request.url.includes("usr_sam")
+        ? Response.json({
+            id: "usr_sam",
+            email: "sam@northline.test",
+            displayName: "Sam Ortiz",
+            status: "active",
+          })
+        : Response.json({ branches: [], unavailable: null, now: NOW })
+    )
+    const { view } = renderPage({
+      branches: [branch({ state: "stopped", attachment: attachment("usr_sam") })],
+      unavailable: null,
+      now: NOW,
+    })
+
+    const row = within(rowOf(view, "feature/route-planner"))
+    fireEvent.pointerDown(row.getByRole("button", { name: "More for feature/route-planner" }), {
+      button: 0,
+      ctrlKey: false,
+    })
+    fireEvent.click(await view.findByRole("menuitem", { name: "Stop" }))
+
+    const dialog = await view.findByRole("alertdialog")
+    expect(
+      await within(dialog).findByText(
+        "It stops running on Sam Ortiz's computer. Its data is cleared in 14 days unless it's started again."
+      )
+    ).toBeDefined()
+    expect(seen.some((request) => request.url.endsWith("/api/branches/stop"))).toBe(false)
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Stop" }))
+    await waitFor(() =>
+      expect(seen.some((request) => request.url.endsWith("/api/branches/stop"))).toBe(true)
+    )
   })
 
   test("shows the steps of a branch starting, the current one marked", () => {
@@ -573,6 +735,27 @@ describe("Console › Branches", () => {
     const dialog = await view.findByRole("alertdialog")
     expect(within(dialog).getByText(/It starts the branch too\.$/)).toBeDefined()
     expect(within(dialog).getByRole("button", { name: "Refresh and start" })).toBeDefined()
+  })
+
+  // Decision: a branch a computer opened before its first push runs the remote's default branch
+  // until then. It once read "Ready" like any other. Red check: return null from
+  // `followedDefaultBranch`.
+  test("says a branch never pushed runs the default branch's code until its first push", () => {
+    const { view } = renderPage({
+      branches: [
+        branch({ name: "feature/local-only", remoteBranch: "main" }),
+        branch({ name: "feature/pushed" }),
+      ],
+      unavailable: null,
+      now: NOW,
+    })
+
+    const local = rowOf(view, "feature/local-only")
+    expect(local.textContent).toContain(
+      "Not pushed yet: it runs the code of main until its first push."
+    )
+    expect(within(local).getAllByText("Ready")).toHaveLength(2)
+    expect(rowOf(view, "feature/pushed").textContent).not.toContain("Not pushed yet")
   })
 
   // The remote never had it: production failed it before any worker took it up. Try again starts

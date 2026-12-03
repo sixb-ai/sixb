@@ -1038,6 +1038,13 @@ export type { CreateFileDownloadUrlOptions, FileDownloadUrl } from "./blob-stora
 export type { BlobsRuntime } from "./blob-storage/execution"
 export type { SixbBranch } from "./branch-mode"
 export type {
+  BranchAttachment,
+  BranchAttachmentCopy,
+  BranchAttachmentRef,
+  BranchAttachmentRenewal,
+  BranchAttachmentView,
+  BranchAttachOptions,
+  BranchAttachResult,
   BranchesRuntime,
   BranchView,
   BranchViewNotice,

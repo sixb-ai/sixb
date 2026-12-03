@@ -9,6 +9,7 @@ branch to its gates: production's data is never changed by the framework on a br
 
 ```txt
 sixb.branches.start(name)       branches row (wanted: running)
+sixb.branches.attach(name)      the same, or a lease for a person's machine once its data is copied
         │
 sixb serve worker branches      reads the remote's heads (git ls-remote, every 10 s)
   │                             claims the row once the remote has the branch (lease, revision)
@@ -20,6 +21,8 @@ sixb serve worker branches      reads the remote's heads (git ls-remote, every 1
   ├─ runtime      `sixb dev` in branch mode, with production's values: its front, its API, the
   │               project's app, on providers opened with `branches.open(name)`
   ├─ every 3 s    keep-alive, pull remoteCommit, refresh, status and use from the front
+  ├─ attached     a machine's lease is live: the runtime stops, the sandbox and the pulls go on;
+  │               the lease ends → the runtime starts on the last push
   └─ stop         unused 20 min, or drained → stopped, its data kept;
                   deleted, gone from the remote, or 14 days unopened → sandbox (by name), the
                   providers' `branches.drop(name)` (blobs, lake, objects), row
@@ -27,7 +30,8 @@ sixb serve worker branches      reads the remote's heads (git ls-remote, every 1
 
 | Where | What |
 |---|---|
-| `execution.ts` | `sixb.branches`: list, start, refresh, stop, delete, sign-in. They only say what is wanted, over the row as read |
+| `execution.ts` | `sixb.branches`: list, start, refresh, stop, delete, sign-in, attach. They only say what is wanted, over the row as read |
+| `attachments.ts` | A machine's lease on a branch: its secret, its lifetime |
 | `data.ts` | Production's side of a branch's data: which providers, in what order, and the clean-up |
 | `copy-slots.ts` | How many branches are created at once: two per project in each process, one per person |
 | `runtime.ts` | The branch runtime: what its starter gives it besides `SIXB_BRANCH` (key, origins, when its data was taken), and its front's status |
@@ -58,6 +62,7 @@ values, the database login and storage keys included.
 | Event | What happens |
 |---|---|
 | Start | A row, with its namespace and key. The worker claims it once the remote has the branch; a branch the remote never had fails, and says so |
+| Attach | As start, but a branch the remote does not have yet runs the remote's default branch until its first push (`followsDefaultBranch`). Once its data is copied, a lease for the machine: see "Attaching a machine" |
 | Claim | Sandbox resumed, or made: its checkout runs as the worker's own commands, each bounded at 10 min and failing in its own words, Bun installed from npm first where the image has none or one older than 1.4.2, then first on the PATH. A last step marks the checkout done. Copy taken when the branch has none, runtime started |
 | Push | The read of the remote writes the head to `remoteCommit`; the worker holding the branch resets its checkout to it, and the runtime's watcher reloads the code. A push that changes `package.json` or a lockfile stops the runtime, installs, then starts it. The data stays |
 | Refresh | A new copy: the branch's data is dropped and created again, so what the branch wrote goes. The row has no copy until the new one is made |
@@ -65,6 +70,7 @@ values, the database login and storage keys included.
 | Start again | The runtime starts again on the branch's data. A sandbox whose last session still runs (its worker died) is waited for, up to 12 min. One whose state is gone, or whose first checkout never finished, is deleted by name and made anew under the same name and port: the port is the sandbox's route, set when it was made, and the worker never changes it |
 | Machine ended | A provider that ends a session at its limit (Vercel's plan maximum) stops the branch, with a `machine-ended` notice |
 | 14 days unopened | Its data goes; the next open takes a new copy |
+| Lease ends | Released, or a minute unrenewed: the worker writes the lease away over the row's revision (a late renewal is refused), and the sandbox's runtime starts on the last push. A sandbox that ended meanwhile stops the branch then, with `machine-ended` |
 | Delete, or its remote branch deleted | Sandbox, data and row go. A branch is deleted from the remote only once the remote had it (`remoteBranch` names it). A saved sandbox is deleted by name (`SandboxFactory.destroy`), without a session or credentials. A delete that fails stays wanted, and the next claim tries again |
 | Worker drained or stopped | Each branch it holds is put back as a stop puts it, at once: the next worker opens it |
 | Nobody holds it, stopped | `settleStopped` writes it stopped through its revision, once per revision and worker, so a branch whose worker died reads as it is. One unopened for 14 days loses its data there |
@@ -72,7 +78,8 @@ values, the database login and storage keys included.
 A merge ends nothing by itself: a branch reset to the default branch looks the same, and would
 lose its data. A branch ends when its remote branch is deleted, as a merged one usually is.
 
-Use is what the runtime's front forwards: production's status reads don't count. A copy counts
+Use is what the runtime's front forwards: production's status reads don't count. A machine's live
+lease counts as use too, and a released or lapsed one starts the idle time again. A copy counts
 as use when it ends, however long it took.
 
 ## The lease
@@ -124,6 +131,52 @@ branch's own sessions guard. Until the runtime answers, a request without the ke
 `/health`, `/ready`) to the API on the next port, and the rest to the project's app on the one
 after. A runtime that keeps exiting starts again after 5 s, then twice as long each time, up to 5
 min; one that never answers within 3 min fails the branch.
+
+## Attaching a machine
+
+A branch runs one runtime at a time. `sixb dev --branch` runs local code on the branch's data:
+production's API attaches the person's machine, and the sandbox's runtime stops until the machine
+lets go. Production gives the machine the lease and when the data was branched, nothing else.
+These calls are the CLI's own protocol, not a public API: the public docs leave them out.
+
+```ts
+const answer = await sixb.branches.attach(name, { machine, takeOver?, retryFailed? })
+// { status: "waiting", branch, retryAfterMs } while production branches its data: ask again
+// { status: "attached", attachment }: the lease ({ id, secret, expiresAt, renewEveryMs, copy })
+await sixb.branches.renewAttachment(name, { id, secret }) // every 20 s
+await sixb.branches.releaseAttachment(name, { id, secret })
+```
+
+Over HTTP: `POST /api/branches/attach` with `{ name, machine, takeOver?, retryFailed? }`, then
+`POST /api/branches/attachments/renew` and `/release` with `{ name, id, secret }`. Each takes
+`can.manage(project.source)`, from a session or a personal access token.
+
+```txt
+attach(name, { machine })   starts the branch if needed; 202 { waiting, branch } until branched
+    │  CAS on the row's revision: one lease ({ id, secret's hash, person, machine, expiresAt })
+machine     renews every 20 s (re-checks the grant, hears the remote's head); a minute unrenewed,
+            the lease is over. Asked again within 10 s, production only checks it: no write
+worker      sees the lease: stops the runtime, keeps the sandbox and its pulls; once it ends,
+            starts the runtime on the last push
+```
+
+| When | The branch |
+|---|---|
+| Another machine holds it | Refuses with `branch.attached`, naming whose it is; `takeOver` ends theirs. The same person on the same machine takes it back without (a crashed `sixb dev` within its minute) |
+| Its copy or start failed | Answers `waiting` with the branch `failed` and its `error`. Only `retryFailed`, sent on the first attach of a `sixb dev --branch` run, starts it again: a poll never branches the data anew |
+| The machine stops renewing | Goes back to its preview a minute later, on the last push |
+| It is refreshed, stopped or deleted | The lease is revoked: its next renewal is refused (`branch.attachment_ended`) and the machine stops its dev process, at most 20 s later. The worker touches the branch's data only once the lease has expired or the machine released it |
+| The person loses `can.manage(project.source)` | The next renewal is refused |
+| Someone opens its preview | 503, "This branch is running on Ada's computer. It comes back here when they stop." Signing in is refused with `branch.attached` |
+
+| Holds | How |
+|---|---|
+| One lease | Written over the revision attach read: two machines attaching at once get one lease, the other `branch.attached` |
+| One runtime, by agreement | Nothing cuts a runtime off: it runs with production's values. The worker stops the sandbox's runtime at its next tick once a lease is live, a machine whose renewal is refused stops its dev process, and a revoked lease keeps the branch's data untouched until it expires or is released, so a machine still running never meets a new copy |
+| Use | Each renewal counts as use: a lease that lapses after the idle time hands the branch back, never stops it |
+| The secret | `sixb_attach_…`, given once; production keeps its SHA-256 and compares in constant time |
+
+While attached the row reads `state: "stopped"`; the Console says on whose computer.
 
 ## Signing in
 

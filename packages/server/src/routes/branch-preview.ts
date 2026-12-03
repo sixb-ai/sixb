@@ -1,5 +1,5 @@
 import type { SixbHostView } from "@sixb/core"
-import { BRANCH_KEY_HEADER, previewNamespaceOf } from "@sixb/core/internal/branches"
+import { BRANCH_KEY_HEADER, liveAttachment, previewNamespaceOf } from "@sixb/core/internal/branches"
 import {
   type ForwardedHandshake,
   type ForwardedSocket,
@@ -89,6 +89,9 @@ export class BranchPreview {
     const branch = await this.lookup(namespace)
     if (!branch || branch.wanted === "deleted") return noBranch()
 
+    // One runtime per branch: while someone's machine runs it, its preview has nothing to serve.
+    const attachment = branch.wanted === "running" ? liveAttachment(branch) : null
+    if (attachment) return onTheirMachine(await this.personName(attachment.userId))
     if (branch.state !== "ready" || !branch.url) return starting()
 
     const release = this.acquire()
@@ -152,6 +155,14 @@ export class BranchPreview {
     return branch
   }
 
+  /** How people know someone: their name, else their email. */
+  private async personName(userId: string): Promise<string | null> {
+    const user = await this.host.storage.auth?.users
+      .getById({ projectId: this.host.id, id: userId })
+      .catch(() => null)
+    return user?.displayName || user?.email || null
+  }
+
   /** A slot for one request or socket, or null when branches hold them all. */
   private acquire(): (() => void) | null {
     if (this.inFlight >= BRANCH_PREVIEW_MAX_IN_FLIGHT) return null
@@ -208,6 +219,14 @@ function starting(): Response {
   return new Response("The branch is starting. Reload in a moment.", {
     status: 503,
     headers: { "cache-control": "no-store", "retry-after": "5" },
+  })
+}
+
+function onTheirMachine(name: string | null): Response {
+  const whose = name ? `${name}'s computer` : "someone's computer"
+  return new Response(`This branch is running on ${whose}. It comes back here when they stop.`, {
+    status: 503,
+    headers: { "cache-control": "no-store", "retry-after": "30" },
   })
 }
 

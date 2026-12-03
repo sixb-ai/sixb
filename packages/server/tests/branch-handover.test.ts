@@ -301,6 +301,37 @@ describe("a branch's preview host", () => {
     expect(await answer.text()).toContain("starting")
   })
 
+  // One runtime per branch: while Ada's machine runs it, its preview has nothing to serve.
+  // Guard check: drop the `liveAttachment` answer from `BranchPreview.forward`.
+  test("says a branch someone's machine runs is on their computer, and serves nothing", async () => {
+    const seen: string[] = []
+    const { call, branchHost } = await previewLab(
+      (request) => {
+        seen.push(request.url)
+        return new Response("from the branch")
+      },
+      {
+        attachment: {
+          id: "att_1",
+          secretHash: "s".repeat(64),
+          userId: "usr_ada",
+          machine: "ada-laptop",
+          attachedAt: new Date(),
+          expiresAt: new Date(Date.now() + 60_000),
+          revokedAt: null,
+        },
+      }
+    )
+
+    const answer = await call(branchHost)
+
+    expect(answer.status).toBe(503)
+    expect(await answer.text()).toBe(
+      "This branch is running on Ada's computer. It comes back here when they stop."
+    )
+    expect(seen).toEqual([])
+  })
+
   // Branch code answers these, so branches share a bounded number of production's connections.
   // Guard check: return a slot from `acquire` whatever `inFlight` is.
   test("holds at most 64 requests for branches at once", async () => {

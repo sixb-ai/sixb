@@ -14,6 +14,7 @@ import {
   addAgentThreadParticipants,
   addArtifactComment,
   addConnectorConnection,
+  attachBranch,
   cancelAgentRun,
   cancelAgentRunById,
   cancelWorkflowIntervention,
@@ -201,7 +202,9 @@ import {
   refreshAuthSession,
   refreshBranch,
   releaseAgentComputerSession,
+  releaseBranchAttachment,
   removeAgentThreadParticipant,
+  renewBranchAttachment,
   requestAction,
   requestPipelineRun,
   requestSyncRun,
@@ -260,6 +263,9 @@ import type {
   AddConnectorConnectionData,
   AddConnectorConnectionError,
   AddConnectorConnectionResponse,
+  AttachBranchData,
+  AttachBranchError,
+  AttachBranchResponse,
   CancelAgentRunByIdData,
   CancelAgentRunByIdError,
   CancelAgentRunByIdResponse,
@@ -802,8 +808,14 @@ import type {
   RefreshBranchResponse,
   ReleaseAgentComputerSessionData,
   ReleaseAgentComputerSessionError,
+  ReleaseBranchAttachmentData,
+  ReleaseBranchAttachmentError,
+  ReleaseBranchAttachmentResponse,
   RemoveAgentThreadParticipantData,
   RemoveAgentThreadParticipantError,
+  RenewBranchAttachmentData,
+  RenewBranchAttachmentError,
+  RenewBranchAttachmentResponse,
   RequestActionData,
   RequestActionError,
   RequestActionResponse,
@@ -3451,6 +3463,87 @@ export const signIntoBranchMutation = (
   > = {
     mutationFn: async (fnOptions) => {
       const { data } = await signIntoBranch({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
+/**
+ * Run a branch on your machine: a lease on it
+ *
+ * Opens the branch when it isn't. While production copies its data, answers 202 with the branch: ask again after `retryAfterMs`, without `retryFailed`, and stop once the branch reads `failed`. Then takes a lease for this machine, which stops the branch's sandbox runtime; renew it every `renewEveryMs`. The machine runs the branch with production's values, which it reads itself. Another machine's lease is refused with `branch.attached`, unless `takeOver`.
+ */
+export const attachBranchMutation = (
+  options?: Partial<Options<AttachBranchData>>
+): UseMutationOptions<AttachBranchResponse, AttachBranchError, Options<AttachBranchData>> => {
+  const mutationOptions: UseMutationOptions<
+    AttachBranchResponse,
+    AttachBranchError,
+    Options<AttachBranchData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await attachBranch({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
+/**
+ * Keep a machine's lease on a branch another minute
+ *
+ * Answers where the branch's remote stands too: a push while the machine holds the branch reaches its sandbox's checkout, not the machine. Refused with `branch.attachment_ended` once the lease lapsed, was taken over, or the branch was stopped, refreshed or deleted, and with 403 once you may manage branches no more.
+ */
+export const renewBranchAttachmentMutation = (
+  options?: Partial<Options<RenewBranchAttachmentData>>
+): UseMutationOptions<
+  RenewBranchAttachmentResponse,
+  RenewBranchAttachmentError,
+  Options<RenewBranchAttachmentData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    RenewBranchAttachmentResponse,
+    RenewBranchAttachmentError,
+    Options<RenewBranchAttachmentData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await renewBranchAttachment({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
+/**
+ * End a machine's lease on a branch: its sandbox runs it again, on its last push
+ */
+export const releaseBranchAttachmentMutation = (
+  options?: Partial<Options<ReleaseBranchAttachmentData>>
+): UseMutationOptions<
+  ReleaseBranchAttachmentResponse,
+  ReleaseBranchAttachmentError,
+  Options<ReleaseBranchAttachmentData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    ReleaseBranchAttachmentResponse,
+    ReleaseBranchAttachmentError,
+    Options<ReleaseBranchAttachmentData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await releaseBranchAttachment({
         ...options,
         ...fnOptions,
         throwOnError: true,

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import type { SixbHostView } from "@sixb/core"
-import { branchesUnavailable } from "@sixb/core/internal/branches"
+import { branchesUnavailable, liveAttachment } from "@sixb/core/internal/branches"
 import { Worker, waitUnlessAborted } from "@sixb/core/internal/workers"
 import type { HostedBranchRecord, HostedBranchStorage } from "@sixb/core/storage"
 import {
@@ -23,7 +23,10 @@ export const BRANCH_MIRROR_MS = 10_000
 const DEFAULT_CONCURRENCY = 4
 
 export interface BranchWorkerOptions {
-  /** Branches this worker runs at once. Defaults to 4. */
+  /**
+   * Branches this worker runs at once. Defaults to 4. A branch a computer runs is held beyond it:
+   * its sandbox runs nothing meanwhile.
+   */
   readonly concurrency?: number
   /** Production's app origin, which a branch's banner links back to. Without it, it links nowhere. */
   readonly appPublicOrigin?: string
@@ -135,13 +138,18 @@ export class BranchWorker extends Worker {
     const now = new Date()
     let waiting = false
 
+    // A computer running a branch runs it on the computer, not in its sandbox: it is taken first,
+    // and even when this worker is full, so its sandbox runs it again once the computer is done.
     const rows = await this.branches.list({ projectId: this.host.id })
+    const attached = (branch: HostedBranchRecord) =>
+      branch.wanted === "running" && liveAttachment(branch, now.getTime()) !== null
+    const ordered = [...rows.filter(attached), ...rows.filter((branch) => !attached(branch))]
 
-    for (const branch of rows) {
+    for (const branch of ordered) {
       // A worker that began stopping claims nothing more: what it let go is the next worker's.
       if (signal.aborted || this.drainSignal.aborted) return waiting
       if (this.held.has(branch.name)) continue
-      if (this.held.size >= this.concurrency) continue
+      if (this.held.size >= this.concurrency && !attached(branch)) continue
 
       const lapsed =
         branch.owner === null || (branch.leaseExpiresAt?.getTime() ?? 0) < now.getTime()
