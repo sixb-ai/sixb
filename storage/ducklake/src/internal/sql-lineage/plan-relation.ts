@@ -16,7 +16,7 @@ export interface PlanColumn {
    * `table_index.column_index` in the plan. Most expressions reference their input by position
    * (BOUND_REF); the subtree under a table function's input keeps binding references instead.
    */
-  readonly binding?: string
+  readonly binding: string
 }
 
 /** The output of a plan operator: its columns, and what decides which rows exist and their order. */

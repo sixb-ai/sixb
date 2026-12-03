@@ -139,7 +139,7 @@ test("a worker older than the API keeps the delivery, and the rollout writes it"
 
 // What `ingest` refuses in the request, against what DuckDB refuses when it stages the value: a
 // check stricter than DuckDB would turn working webhooks away, and a looser one answers 200 for a
-// change it then drops. Reproduce: relax TIMESTAMP_FORMAT in value-limits.ts to `.*`.
+// change it then drops. Reproduce: return null from int64Refusal in value-limits.ts.
 test("ingest refuses exactly what DuckDB refuses, for what its schema lets through", async () => {
   const { lakeStorage } = await setup()
   await lakeStorage.createDataset(invoices)
@@ -190,6 +190,9 @@ test("ingest refuses exactly what DuckDB refuses, for what its schema lets throu
       "Sep 9, 2026 10:00 AM",
       "Sep 9 2026",
       "2026-09-09 10:00:00 GMT",
+      "2026-09-09 10:00:00 EST",
+      "2026-09-09 10:00:00 UTC",
+      " 2026-09-09 10:00:00 ",
       "+012026-09-09T10:00:00Z",
       "2026-09-09T10:00:00z",
       "+275760-09-13T00:00:00.000Z",

@@ -378,6 +378,18 @@ describe("SQL lineage: hand-checked constructs", () => {
       columns: { s: ["cust.country", "cust.name"] },
     },
     {
+      name: "recursive CTE keeping one row per key",
+      sql: ({ cust }) => `
+        WITH RECURSIVE h(id, best) USING KEY (id, max(best)) AS (
+          SELECT id, name FROM ${cust} c
+          UNION ALL
+          SELECT c.id, c.segment FROM ${cust} c JOIN h ON c.parent_id = h.id
+        )
+        SELECT id, best FROM h`,
+      rows: ["cust.id", "cust.name", "cust.parent_id", "cust.segment"],
+      columns: { id: ["cust.id"], best: ["cust.name", "cust.segment"] },
+    },
+    {
       name: "EXCEPT",
       sql: ({ inv, inv2 }) => `SELECT id FROM ${inv} a EXCEPT SELECT id FROM ${inv2} b`,
       rows: ["inv.id", "inv2.id"],
@@ -390,6 +402,14 @@ describe("SQL lineage: hand-checked constructs", () => {
         FROM ${inv} i`,
       rows: ["inv.id", "lines.invoice_id"],
       columns: { id: ["inv.id"], total: ["lines.price", "lines.qty"] },
+    },
+    {
+      name: "correlated quantified comparison (an empty result for rows with no match)",
+      sql: ({ inv, lines }) => `
+        SELECT id FROM ${inv} i
+        WHERE amount > ALL (SELECT price FROM ${lines} l WHERE l.invoice_id = i.id)`,
+      rows: ["inv.amount", "inv.id", "lines.invoice_id", "lines.price"],
+      columns: { id: ["inv.id"] },
     },
     {
       name: "uncorrelated scalar subquery",
@@ -419,6 +439,15 @@ describe("SQL lineage: hand-checked constructs", () => {
         `SELECT id, customer_id IN (SELECT id FROM ${cust} c) known FROM ${inv} i`,
       rows: ["cust.id", "inv.customer_id"],
       columns: { id: ["inv.id"], known: ["cust.id", "inv.customer_id"] },
+    },
+    {
+      name: "a join condition that is not a comparison",
+      sql: ({ inv, cust }) => `
+        SELECT i.id, c.name
+        FROM ${inv} i LEFT JOIN ${cust} c
+          ON i.customer_id = c.id AND (i.currency = 'EUR' OR c.segment = 'x')`,
+      rows: ["cust.id", "cust.segment", "inv.currency", "inv.customer_id"],
+      columns: { id: ["inv.id"], name: ["cust.name"] },
     },
     {
       name: "ANTI JOIN",
@@ -859,9 +888,9 @@ describe("SQL lineage: data platform pipelines", () => {
       name: "list lambdas over a JSON payload",
       sql: ({ samples }) => `
         SELECT id,
-          list_transform(CAST(payload -> '$.values' AS DOUBLE[]), x -> x * scale) AS scaled,
+          list_transform(CAST(payload -> '$.values' AS DOUBLE[]), lambda x: x * scale) AS scaled,
           list_filter(CAST(payload -> '$.tags' AS VARCHAR[]), lambda t: t <> excluded_tag) AS tags,
-          list_reduce(CAST(payload -> '$.values' AS DOUBLE[]), (a, b) -> greatest(a, b)) AS peak
+          list_reduce(CAST(payload -> '$.values' AS DOUBLE[]), lambda a, b: greatest(a, b)) AS peak
         FROM ${samples}`,
       rows: [],
       columns: {
@@ -1216,6 +1245,11 @@ describe("SQL lineage: perturbation", () => {
         `SELECT id, (SELECT max(b) FROM ${t} t WHERE t.id = s.id) AS top_b FROM ${s} s`,
     },
     {
+      name: "correlated ALL",
+      sql: ({ s, t }) =>
+        `SELECT id FROM ${s} s WHERE a >= ALL (SELECT b FROM ${t} t WHERE t.id = s.id)`,
+    },
+    {
       name: "window",
       sql: ({ s }) => `SELECT id, sum(a) OVER (PARTITION BY g ORDER BY id, m) AS running FROM ${s}`,
     },
@@ -1521,9 +1555,21 @@ describe("SQL lineage: DuckDB plan format drift", () => {
     })
   })
 
+  test("rejects a filter pushed into a scan", async () => {
+    for (const key of ["filters", "multi_column_filters"]) {
+      const plan = await planOf("SELECT id FROM inv")
+      const scan = find(plan, (node) => node.type === "LOGICAL_GET")
+      scan.table_filters = { ...Object(scan.table_filters), [key]: [{}] }
+
+      expectRejected(
+        plan,
+        "unexpected DuckDB plan format: an unoptimized scan has pushed-down filters"
+      )
+    }
+  })
+
   test("keeps UNION deduplication without a DISTINCT above it", async () => {
-    // Today DuckDB plans UNION as DISTINCT over UNION ALL (DuckDB 1.5.6 also marks that union
-    // ALL; 1.5.2 did not). Should the deduplication move into the set operation, a union without
+    // Today DuckDB plans UNION as DISTINCT over UNION ALL. Should the deduplication move into the set operation, a union without
     // setop_all still makes every column a row dependency.
     const plan = await planOf("SELECT id FROM inv UNION SELECT name FROM cust")
     expect(plan.type).toBe("LOGICAL_DISTINCT")

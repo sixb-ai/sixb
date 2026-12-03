@@ -125,8 +125,8 @@ function visit(
 
   const entries = cteEntries(value)
   const defined = new Set(ctes)
-  for (const { name, query } of entries) {
-    visit(query, check, new Set(defined))
+  for (const { name, definition } of entries) {
+    visit(definition, check, new Set(defined))
     defined.add(name)
   }
 
@@ -149,16 +149,16 @@ function visit(
  */
 function cteEntries(
   node: JsonObject
-): readonly { readonly name: string; readonly query: unknown }[] {
+): readonly { readonly name: string; readonly definition: JsonObject }[] {
   const map = node.cte_map
   if (!isJsonObject(map) || !Array.isArray(map.map)) return []
 
-  const entries: { name: string; query: unknown }[] = []
+  const entries: { name: string; definition: JsonObject }[] = []
   for (const entry of map.map) {
     if (!isJsonObject(entry) || typeof entry.key !== "string" || !isJsonObject(entry.value)) {
       return []
     }
-    entries.push({ name: entry.key.toLowerCase(), query: entry.value.query })
+    entries.push({ name: entry.key.toLowerCase(), definition: entry.value })
   }
   return entries
 }

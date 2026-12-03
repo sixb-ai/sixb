@@ -47,10 +47,11 @@ export interface BeginVersionTransactionInput<T> {
  * the dataset's lock, shared with other writes and exclusive of compaction, in any process.
  *
  * DuckLake keeps the deletes of a small write in the catalog, pointing at rows of a data file. If
- * another process's compaction rewrites or merges that file while the write is open, the write
- * still commits without conflict, and its deletes are lost: the rows they deleted read again
- * (duckdb/ducklake#1484). In one process, the commit slot already keeps writes and compaction
- * apart, and a local catalog has no other process. A PostgreSQL catalog needs this lock.
+ * another process's compaction rewrites or merges that file while the write is open, a DuckLake
+ * build before 08089b16dc still commits the write without conflict, and its deletes are lost: the
+ * rows they deleted read again (duckdb/ducklake#1484). The lock keeps the two apart while a
+ * process of an earlier release shares the catalog, as during a deploy. In one process, the commit
+ * slot already does, and a local catalog has no other process.
  *
  * It is a transaction lock: the PostgreSQL extension's pool resets every connection it gets back
  * with DISCARD ALL, which drops a session lock. And it comes first, before the transaction reads

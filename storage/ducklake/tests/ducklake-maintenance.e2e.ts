@@ -227,8 +227,7 @@ describe("DuckLakeStorage retention", () => {
         await collectRows(storage.readRows({ datasetId: rooms.id, versionId: applied.versionId }))
       ).toEqual(rows("b"))
 
-      // The files only expired versions read go once their deletion is due. Two days cover every
-      // zone a SQLite catalog may be compared in (see deleteScheduledFiles).
+      // The files only expired versions read go once their deletion is due.
       expect(await scheduledFileCount()).toBeGreaterThan(0)
       await backdateScheduledFiles(["2 days"])
 
@@ -374,54 +373,40 @@ describe("DuckLakeStorage retention", () => {
     )
   })
 
-  // Regression proof: in DuckLakeMaintenance.deleteScheduledFiles, always give DuckLake the due
-  // time. The first pass then deletes all three files due.
-  test("deletes at most `limit` scheduled files per pass, oldest first", async () => {
-    await scheduleFiles(["4 days", "3 days", "2 days", "0 seconds"])
+  for (const catalog of ["duckdb", "sqlite"] as const) {
+    // Regression proof: in DuckLakeMaintenance.deleteScheduledFiles, always give DuckLake the due
+    // time. The first pass then deletes all three files due.
+    test(`${catalog}: deletes at most \`limit\` scheduled files per pass, oldest first`, async () => {
+      await useCatalog(catalog)
+      await storage.createDataset(ordersDataset)
+      await scheduleFiles(["4 days", "3 days", "2 days", "0 seconds"])
 
-    const first = await storage.maintenance.applyRetention({ ...ONE_HOUR, limit: 2 })
-    expect(first).toMatchObject({ deletedFiles: 2, hasMore: true })
-    expect(await scheduledFileCount()).toBe(2)
+      const first = await storage.maintenance.applyRetention({ ...ONE_HOUR, limit: 2 })
+      expect(first).toMatchObject({ deletedFiles: 2, hasMore: true })
+      expect(await scheduledFileCount()).toBe(2)
 
-    const second = await storage.maintenance.applyRetention({ ...ONE_HOUR, limit: 2 })
-    expect(second).toMatchObject({ deletedFiles: 1, hasMore: false })
-    expect(await scheduledFileCount()).toBe(1)
-  })
+      const second = await storage.maintenance.applyRetention({ ...ONE_HOUR, limit: 2 })
+      expect(second).toMatchObject({ deletedFiles: 1, hasMore: false })
+      expect(await scheduledFileCount()).toBe(1)
+    })
+  }
 
-  // Regression proof: in deleteScheduledFilesOnSqlite, delete nothing while a file isn't due: this
-  // pass then deletes none, as on every pass of a lake that keeps writing. Or skip the method in
-  // deleteScheduledFiles: the file scheduled a moment ago then goes with the due ones.
-  test("sqlite: deletes the files due, and never a file that isn't", async () => {
-    await useCatalog("sqlite")
-    await storage.createDataset(ordersDataset)
-    await scheduleFiles(["4 days", "3 days", "2 days", "0 seconds"])
-
-    expect((await storage.maintenance.applyRetention(ONE_HOUR)).deletedFiles).toBe(3)
-    expect(await scheduledFileCount()).toBe(1)
-  })
-
-  // Regression proof: in deleteScheduledFilesOnSqlite, give older_than the first date itself. Text
-  // comparison then selects the file not due. Both files are stored under one date, whatever the
-  // time of the run: the late one's offset puts it half a day after that date ends.
-  test("sqlite: a due file waits for the files stored under its date", async () => {
+  // A SQLite catalog stores schedule times as text. Regression proof: install @duckdb/node-api
+  // 1.5.6-r.2, with DuckLake build ac7595b0, which compares them as text: the file not due yet,
+  // half a day after the others but stored under the same date, then goes with them.
+  test("sqlite: tells the files due from one stored under their date", async () => {
     await useCatalog("sqlite")
     await storage.createDataset(ordersDataset)
     await scheduleFiles(["2 hours"])
 
     const twoHoursAgo = new Date(Date.now() - 2 * HOUR_MS).toISOString()
     const date = twoHoursAgo.slice(0, 10)
-    const due = `${date} ${twoHoursAgo.slice(11, 19)}+00`
 
-    await storeScheduleTimes(due)
+    await storeScheduleTimes(`${date} ${twoHoursAgo.slice(11, 19)}+00`)
     await storeScheduleTimes(`${date} 23:59:59-12`, { oneFile: true })
 
-    expect((await storage.maintenance.applyRetention(ONE_HOUR)).deletedFiles).toBe(0)
-    expect(await scheduledFileCount()).toBe(4)
-
-    await storeScheduleTimes(due)
-
-    expect((await storage.maintenance.applyRetention(ONE_HOUR)).deletedFiles).toBe(4)
-    expect(await scheduledFileCount()).toBe(0)
+    expect((await storage.maintenance.applyRetention(ONE_HOUR)).deletedFiles).toBe(3)
+    expect(await scheduledFileCount()).toBe(1)
   })
 
   // DuckLake removes the catalog row of a scheduled file already gone from disk: no pass yields.

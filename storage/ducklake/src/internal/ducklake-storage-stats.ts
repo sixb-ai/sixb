@@ -322,6 +322,9 @@ function inlinedDeleteTableName(tableId: bigint): string {
 /**
  * Inlined rows of the tables. DuckLake keeps them in one catalog table per table and schema
  * version, listed in `ducklake_inlined_data_tables`, until a flush moves them to a file.
+ *
+ * Such a table starts with DuckLake's own three columns. The query names them itself, by position:
+ * a catalog of DuckLake 1.0 calls the third `end_snapshot`, one of 1.1 `_ducklake_end_snapshot`.
  */
 async function queryInlinedRows(
   options: DuckLakeStorageOptions,
@@ -350,8 +353,9 @@ async function queryInlinedRows(
             SELECT
               ${getBigIntLike(inlined, "table_id")} AS table_id,
               CAST(count(*) AS BIGINT) AS inlined_rows,
-              CAST(count(*) FILTER (WHERE end_snapshot IS NULL) AS BIGINT) AS live_inlined_rows
+              CAST(count(*) FILTER (WHERE _ducklake_end_snapshot IS NULL) AS BIGINT) AS live_inlined_rows
             FROM ${table(getString(inlined, "table_name"))}
+              AS inlined (_ducklake_row_id, _ducklake_begin_snapshot, _ducklake_end_snapshot)
           `
         )
         .join(" UNION ALL ")

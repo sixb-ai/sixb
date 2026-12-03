@@ -8,18 +8,15 @@ const INT64_MAX = 2n ** 63n - 1n
 /** The dates DuckDB reads: year, month and day in that order, separated by `-` or `/`. */
 const DATE_PART = String.raw`(\d{1,4})([-/])(\d{1,2})\2(\d{1,2})`
 
-/**
- * The time DuckDB reads after one, and an offset: `Z` in capitals or numbers, never a name. The
- * offset is captured, for `normalizeDuckDbTimestampValue` to find.
- */
-const TIME_PART = String.raw`(?:[T ]\d{1,2}:\d{1,2}(?::\d{1,2}(?:\.\d+)?)?(Z|[+-]\d{2}(?::?\d{2})?)?)?`
+/** The time DuckDB reads after one, then UTC or the offset `normalizeDuckDbTimestampValue` applies. */
+const TIME_PART = String.raw`(?:[T ]\d{1,2}:\d{1,2}(?::\d{1,2}(?:\.\d+)?)?(?:Z| UTC|(?<offset>[+-]\d{2}(?::?\d{2})?))?)?`
 
-export const TIMESTAMP_FORMAT = new RegExp(`^${DATE_PART}${TIME_PART}$`)
+export const TIMESTAMP_FORMAT = new RegExp(`^ *${DATE_PART}${TIME_PART} *$`)
 const DATE_FORMAT = new RegExp(`^${DATE_PART}$`)
 
 /**
  * The first value DuckDB cannot hold, found without opening the lake, so `ingest` can refuse it to
- * its caller. `Date.parse` and the schema's validation accept more than DuckDB reads, such as
+ * its caller. `Date.parse` and the schema's validation accept more than DuckDB reads right, such as
  * `Mon, 09 Sep 2026 10:00:00 GMT` or `2026-02-30`. `ducklake-ingest.e2e.ts` holds this against what
  * DuckDB does.
  */
@@ -52,7 +49,7 @@ function refusalOf(type: string, value: unknown, columnName: string): string | n
     case "int64":
       return int64Refusal(value)
     case "timestamp":
-      return datedRefusal(value, TIMESTAMP_FORMAT, "a timestamp")
+      return timestampRefusal(value)
     case "date":
       return datedRefusal(value, DATE_FORMAT, "a date")
     default:
@@ -75,6 +72,10 @@ function int64Refusal(value: unknown): string | null {
   return integer < INT64_MIN || integer > INT64_MAX ? "it does not fit in 64 bits." : null
 }
 
+export function timestampRefusal(value: unknown): string | null {
+  return datedRefusal(value, TIMESTAMP_FORMAT, "a timestamp")
+}
+
 function datedRefusal(value: unknown, format: RegExp, kind: string): string | null {
   if (typeof value !== "string") return null
 
@@ -87,7 +88,7 @@ function datedRefusal(value: unknown, format: RegExp, kind: string): string | nu
     : `'${value}' names a day that does not exist.`
 }
 
-export function isCalendarDay(year: number, month: number, day: number): boolean {
+function isCalendarDay(year: number, month: number, day: number): boolean {
   if (month < 1 || month > 12 || day < 1) return false
 
   // Day 0 of the next month is the last of this one. `setUTCFullYear` keeps years below 100.

@@ -2,6 +2,7 @@ import {
   asObject,
   booleanField,
   field,
+  functionName,
   indexField,
   isJsonObject,
   type JsonObject,
@@ -52,16 +53,20 @@ function addExpression(target: Set<number>, value: unknown, input: readonly Plan
     case "BOUND_CONSTANT":
       return
 
-    case "BOUND_CAST":
     case "BOUND_UNNEST":
       addExpression(target, field(expression, "child"), input)
       return
 
     case "BOUND_FUNCTION":
-      // A lambda body lives in the bind data with its own column numbering, and every column it
-      // captures is also passed as an extra child.
+      // Comparisons and casts too. The bind data repeats the body of a lambda child.
       assertNoHiddenExpressions(expression, "lambda_expr")
       addExpressions(target, listField(expression, "children"), input)
+      return
+
+    case "BOUND_LAMBDA":
+      // The body numbers its columns on its own. DuckDB moves the columns it captures next to the
+      // lambda, among the function's children, so this list is normally empty.
+      addExpressions(target, listField(expression, "captures"), input)
       return
 
     case "BOUND_AGGREGATE":
@@ -74,17 +79,6 @@ function addExpression(target: Set<number>, value: unknown, input: readonly Plan
 
     case "BOUND_WINDOW":
       addWindowExpression(target, expression, input)
-      return
-
-    case "BOUND_COMPARISON":
-      addExpression(target, field(expression, "left"), input)
-      addExpression(target, field(expression, "right"), input)
-      return
-
-    case "BOUND_BETWEEN":
-      addExpression(target, field(expression, "input"), input)
-      addExpression(target, field(expression, "lower"), input)
-      addExpression(target, field(expression, "upper"), input)
       return
 
     case "BOUND_CONJUNCTION":
@@ -162,14 +156,18 @@ function columnByBinding(expression: JsonObject, input: readonly PlanColumn[]): 
     reject("correlated column references that the planner did not flatten are not supported")
   }
 
-  const binding = objectField(expression, "binding")
-  const key = bindingKey(indexField(binding, "table_index"), indexField(binding, "column_index"))
+  const key = columnBinding(objectField(expression, "binding"))
   const column = input.find((candidate) => candidate.binding === key)
   if (column === undefined) {
     rejectPlanFormat(`column binding ${key} does not resolve`)
   }
 
   return column
+}
+
+/** The key of a serialized column binding. */
+export function columnBinding(binding: JsonObject): string {
+  return bindingKey(indexField(binding, "table_index"), indexField(binding, "column_index"))
 }
 
 /**
@@ -190,7 +188,7 @@ function assertNoHiddenExpressions(expression: JsonObject, allowedKey?: string):
 
   if (inspected.some(containsExpression)) {
     reject(
-      `function '${stringField(expression, "name")}' keeps expressions in its bind data, which is not supported`
+      `function '${functionName(expression)}' keeps expressions in its bind data, which is not supported`
     )
   }
 }
