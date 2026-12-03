@@ -493,6 +493,8 @@ export const postgresStorageMigrations = defineMigrations<PostgresMigrationConte
     pgSql("116-agent-turn-vectors", agentTurnVectorsSql),
     pgSql("117-branch-copy-executions", branchCopyExecutionsSql),
     pgSql("118-skipped-action-effects", skippedActionEffectsSql),
+    pgSql("119-hosted-branches", hostedBranchesSql),
+    pgSql("120-hosted-branch-namespaces", hostedBranchNamespacesSql),
   ],
 })
 
@@ -619,5 +621,9 @@ import branchCopyExecutionsSql from "./migrations/117-branch-copy-executions.sql
   type: "text",
 }
 import skippedActionEffectsSql from "./migrations/118-skipped-action-effects.sql" with {
+  type: "text",
+}
+import hostedBranchesSql from "./migrations/119-hosted-branches.sql" with { type: "text" }
+import hostedBranchNamespacesSql from "./migrations/120-hosted-branch-namespaces.sql" with {
   type: "text",
 }

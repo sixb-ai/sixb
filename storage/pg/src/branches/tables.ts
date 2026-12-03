@@ -163,4 +163,7 @@ export const PG_BRANCH_EMPTY_TABLES: readonly string[] = [
 
   // The branch prepares its own query indexes, which the copy leaves out.
   "object_query_preparation",
+
+  // Production's own record of its branches.
+  "hosted_branches",
 ]

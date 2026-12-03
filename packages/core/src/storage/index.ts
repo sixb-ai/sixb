@@ -478,6 +478,18 @@ export type {
 } from "./auth"
 export { AuthStorageError, InMemoryAuthStorage, MAX_PENDING_DEVICE_AUTHORIZATIONS } from "./auth"
 export type {
+  HostedBranchAttachmentRecord,
+  HostedBranchChanges,
+  HostedBranchData,
+  HostedBranchError,
+  HostedBranchNotice,
+  HostedBranchRecord,
+  HostedBranchRef,
+  HostedBranchState,
+  HostedBranchStorage,
+  HostedBranchWanted,
+} from "./branches"
+export type {
   AttachConnectorConnectionRunAuthorizationInput,
   ClaimConnectorConnectionRunCallbackInput,
   ClaimConnectorConnectionRunCallbackResult,

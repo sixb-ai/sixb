@@ -9,6 +9,7 @@ import { type AiLimitStorage, InMemoryAiLimitStorage } from "../ai-limits"
 import { type AiUsageStorage, InMemoryAiUsageStorage } from "../ai-usage"
 import { type ArtifactStorage, InMemoryArtifactStorage } from "../artifacts"
 import { type AuthStorage, InMemoryAuthStorage } from "../auth"
+import { type HostedBranchStorage, InMemoryHostedBranchStorage } from "../branches"
 import {
   type ConnectorConnectionStorage,
   InMemoryConnectorConnectionStorage,
@@ -152,6 +153,7 @@ export class InMemoryStorage implements Storage {
   private readonly fileUploadSessionStorage = new InMemoryFileUploadSessions()
   private readonly datasetIngestStorage = new InMemoryDatasetIngestStorage()
   private readonly fileDownloadGrantStorage = new InMemoryFileDownloadGrantStorage()
+  private readonly branchStorage = new InMemoryHostedBranchStorage()
   private readonly maintenanceHeartbeatStorage = new InMemoryMaintenanceHeartbeatStorage()
   private readonly lakeRetentionRunStorage = new InMemoryLakeRetentionRunStorage()
   private readonly connectorConnectionStorage: InMemoryConnectorConnectionStorage
@@ -176,6 +178,7 @@ export class InMemoryStorage implements Storage {
   readonly fileUploadSessions: FileUploadSessionStore
   readonly datasetIngest: DatasetIngestStorage
   readonly fileDownloadGrants: FileDownloadGrantStorage
+  readonly hostedBranches: HostedBranchStorage
   readonly maintenanceHeartbeats: MaintenanceHeartbeatStorage
   readonly lakeRetentionRuns: LakeRetentionRunStorage
   readonly connectorConnections: ConnectorConnectionStorage
@@ -227,6 +230,7 @@ export class InMemoryStorage implements Storage {
     this.fileUploadSessions = createOperationScopedFacade(this.fileUploadSessionStorage, scope)
     this.datasetIngest = createOperationScopedFacade(this.datasetIngestStorage, scope)
     this.fileDownloadGrants = createOperationScopedFacade(this.fileDownloadGrantStorage, scope)
+    this.hostedBranches = createOperationScopedFacade(this.branchStorage, scope)
     this.maintenanceHeartbeats = createOperationScopedFacade(
       this.maintenanceHeartbeatStorage,
       scope
@@ -463,6 +467,7 @@ export class InMemoryStorage implements Storage {
       fileUploadSessions: this.fileUploadSessionStorage,
       datasetIngest: this.datasetIngestStorage,
       fileDownloadGrants: this.fileDownloadGrantStorage,
+      hostedBranches: this.branchStorage,
       maintenanceHeartbeats: this.maintenanceHeartbeatStorage,
       lakeRetentionRuns: this.lakeRetentionRunStorage,
       connectorConnections: this.connectorConnectionStorage,
@@ -499,6 +504,7 @@ export class InMemoryStorage implements Storage {
       fileUploadSessions: this.fileUploadSessionStorage.snapshot(),
       datasetIngest: this.datasetIngestStorage.snapshot(),
       fileDownloadGrants: this.fileDownloadGrantStorage.snapshot(),
+      hostedBranches: this.branchStorage.snapshot(),
       maintenanceHeartbeats: this.maintenanceHeartbeatStorage.snapshot(),
       lakeRetentionRuns: this.lakeRetentionRunStorage.snapshot(),
       connectorConnections: this.connectorConnectionStorage.snapshot(),
@@ -530,6 +536,7 @@ export class InMemoryStorage implements Storage {
     this.fileUploadSessionStorage.restore(snapshot.fileUploadSessions)
     this.datasetIngestStorage.restore(snapshot.datasetIngest)
     this.fileDownloadGrantStorage.restore(snapshot.fileDownloadGrants)
+    this.branchStorage.restore(snapshot.hostedBranches)
     this.maintenanceHeartbeatStorage.restore(snapshot.maintenanceHeartbeats)
     this.lakeRetentionRunStorage.restore(snapshot.lakeRetentionRuns)
     this.connectorConnectionStorage.restore(snapshot.connectorConnections)
@@ -561,6 +568,7 @@ export interface InMemoryStorageSnapshot {
   readonly fileUploadSessions: ReturnType<InMemoryFileUploadSessions["snapshot"]>
   readonly datasetIngest: ReturnType<InMemoryDatasetIngestStorage["snapshot"]>
   readonly fileDownloadGrants: ReturnType<InMemoryFileDownloadGrantStorage["snapshot"]>
+  readonly hostedBranches: ReturnType<InMemoryHostedBranchStorage["snapshot"]>
   readonly maintenanceHeartbeats: ReturnType<InMemoryMaintenanceHeartbeatStorage["snapshot"]>
   readonly lakeRetentionRuns: ReturnType<InMemoryLakeRetentionRunStorage["snapshot"]>
   readonly connectorConnections: ReturnType<InMemoryConnectorConnectionStorage["snapshot"]>
