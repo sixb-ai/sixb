@@ -6,6 +6,7 @@ import {
   type CustomAppInstance,
   createCustomApp,
 } from "@sixb/app/server"
+import { branchRuntimeOf } from "@sixb/core/internal/branches"
 import { createSixbServer, requestTimingOptionsFromEnv } from "@sixb/server"
 import {
   apiDocsUrl,
@@ -106,6 +107,7 @@ export async function runDevRuntime(options: DevOptions = {}) {
 
     const host: LoadedSixbHost = await loadSixbFromEntry(entry)
     sixb = host
+    const branch = host.branch ? branchRuntimeOf(host) : null
     abort.signal.throwIfAborted()
 
     const customApp = await createCustomApp({
@@ -177,7 +179,13 @@ export async function runDevRuntime(options: DevOptions = {}) {
         { type: "lake", worker: runtime.lakeWorker },
         { type: "render", worker: runtime.renderWorker },
       ].flatMap(({ type, worker }) => (worker ? [{ type, concurrency: worker.concurrency }] : [])),
-      warnings: devApp.warning ? [devApp.warning, ...runtime.warnings] : runtime.warnings,
+      warnings: [
+        ...(branch
+          ? branchNotice(branch.takenAt, apiUrl(topology), { header: hosted !== null })
+          : []),
+        ...(devApp.warning ? [devApp.warning] : []),
+        ...runtime.warnings,
+      ],
     }
     task.stop()
     await renderStatic(devView(view))
@@ -248,6 +256,32 @@ export async function startDevApp(
     if (!(error instanceof AppPackagesMissingError)) throw error
     return { server: null, warning: error.message.replace("[SixbCustomApp] ", "") }
   }
+}
+
+/**
+ * What the startup view says of a branch: where its data comes from, and what is off on it. Under
+ * `sixb dev --branch` the supervisor's header says the first part already.
+ */
+function branchNotice(
+  takenAt: string | null,
+  apiUrl: string,
+  options: { readonly header: boolean }
+): string[] {
+  return [
+    ...(options.header
+      ? [`Branch: ${copiedLine(takenAt)}. Refresh it from production for newer data.`]
+      : []),
+    "Off on this branch: connectors, action writebacks and effects, syncs, inbound webhooks, emails, cron schedules and directory checks. Your project's own fetch calls and the agent's web tools still go out.",
+    `Run a cron schedule on this branch: sixb schedules run <id> --api-url ${apiUrl}`,
+  ]
+}
+
+function copiedLine(takenAt: string | null): string {
+  if (!takenAt) return "production's data"
+
+  const age = Math.max(0, Math.round((Date.now() - Date.parse(takenAt)) / 60_000))
+  const when = age < 60 ? `${age} min ago` : `${Math.round(age / 60)} h ago`
+  return `production's data from ${when} (${takenAt})`
 }
 
 /**

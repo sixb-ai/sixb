@@ -1,0 +1,139 @@
+# Hosted branches
+
+A git branch of the project next to production, on production's data at one moment. A branch is
+its data first: each of production's providers branches what it holds (`Branches<T>`,
+`provider-branches.ts`), and production only says which branch, and when. Its code runs on that
+data in its sandbox once started: its own `sixb dev` runs there with production's values, behind a
+front that answers only production, and opens every provider on the branch before anything uses
+them. Branch mode (`branch-mode/README.md`) holds the branch to its gates: production's data is
+never changed by the framework on a branch.
+
+```txt
+sixb.branches.create(name)      branches row (wanted: stopped): its data is copied, nothing runs
+sixb.branches.start(name)       wanted: running, its sandbox runs it once the data is copied
+        │
+sixb serve worker branches      reads the remote's heads (git ls-remote, every 10 s)
+  │                             claims a row with work: a copy, a sandbox, a delete (lease, revision)
+  ├─ every 20 s   renew the lease; past it unrenewed, let the branch go
+  ├─ copy         as the creator, who may still manage the source: storage, lake, then blob
+  │               storage each `branches.create(name)`, the last made dropped if one fails.
+  │               Nothing more is wanted: the worker lets the branch go
+  ├─ sandbox      once wanted running and pushed: resumed, or made anew under its name: Bun if
+  │               missing, clone, install, each a worker command
+  ├─ runtime      `sixb dev` in branch mode, with production's values: its front, its API, the
+  │               project's app, on providers opened with `branches.open(name)`
+  ├─ every 3 s    keep-alive, pull remoteCommit, refresh, status and use from the front
+  └─ stop         unused 20 min, stopped, or drained → the sandbox stops, the data stays;
+                  deleted, gone from the remote, or 14 days unused → sandbox (by name), the
+                  providers' `branches.drop(name)` (blobs, lake, objects), row
+```
+
+| Where | What |
+|---|---|
+| `execution.ts` | `sixb.branches`: list, create, start, refresh, stop, delete. They only say what is wanted, over the row as read |
+| `data.ts` | Production's side of a branch's data: which providers, in what order, the clean-up, and whether a copy is wanted |
+| `hosting.ts` | What production lacks for branches: their data (`branchesUnavailable`), or a sandbox to run one (`branchSandboxUnavailable`) |
+| `copy-slots.ts` | How many branches are created at once: two per project in each process, one per person |
+| `runtime.ts` | The branch runtime: what its starter gives it besides `SIXB_BRANCH` (key, origins, when its data was taken), and its front's status |
+| `source.ts` | `createSixb({ source })`, the checkout recipe and the install |
+| `@sixb/branch-worker` | The worker: the read of the remote, the lease, the copy, the runtime |
+| `storage/branches` | Each branch's row: what is wanted of it, and what its worker found |
+| Each provider | What its `branches` does with what it holds: its own README (`@sixb/pg`, `@sixb/ducklake`, the blob storages) |
+| CLI `dev-branch.ts` | The runtime's front |
+
+## What a copy holds
+
+Creating a branch takes `can.manage(project.source)`, which trusts its holder with all of
+production's data, so a copy is not narrowed to what they read: every object of every type,
+marked properties included, every link, every member and group, every dataset and every uploaded
+file. The grant is the boundary: a branch's code reads all of its copy, and runs with production's
+values, the database login and storage keys included.
+
+| Holds | How |
+|---|---|
+| Who took it | `copyBranchData` (worker) refuses a creator who is no longer an active member holding the grant |
+| One branch, all or nothing | `createBranchData` creates objects, then the lake, then blobs: no object is ahead of the lake, and the branch's projections catch up on what the lake holds more. A provider that fails drops what the others made, so the next copy is never refused by a name they hold |
+| Each provider branches what it holds | `unbranchedProvider` refuses a production whose storage, lake or blob storage has no `branches`, naming it: no branch is created, the worker never starts, and the Console says what to use |
+| Nothing goes through the framework | No provider contract takes a URL, a token or a production endpoint. A branch's runtime opens the project's own providers, with production's values, on the branch |
+
+## Lifecycle
+
+| Event | What happens |
+|---|---|
+| Create | A row, with its namespace and key, `wanted: stopped`. The worker claims it and copies its data, then lets it go. It needs production's providers only: no repository, no sandbox. Creating one that exists changes nothing, except a copy that failed, which is asked for again |
+| Copy fails | `copyError` says why, and nothing is copied again until someone asks: a create or a refresh. A failed copy never fails the sandbox: a started branch stays started, and its sandbox runs it once a new copy lands |
+| Start | `wanted: running`, refused where production has no repository or sandbox for it (`branchSandboxUnavailable`). Once the data is copied and the remote has the branch, the worker opens its sandbox and starts the runtime. A branch the remote never had fails, and says so |
+| Claim of a sandbox | Resumed, or made: its checkout runs as the worker's own commands, each bounded at 10 min and failing in its own words, Bun installed from npm first where the image has none or one older than 1.4.2, then first on the PATH. A last step marks the checkout done. A sandbox that fails fails the runtime (`state: failed`): the data stays |
+| Push | The read of the remote writes the head to `remoteCommit`; the worker holding the branch resets its checkout to it, and the runtime's watcher reloads the code. A push that changes `package.json` or a lockfile stops the runtime, installs, then starts it. The data stays |
+| Refresh | A new copy: the branch's data is dropped and created again, so what the branch wrote goes. A running sandbox restarts on it |
+| Stop, or 20 min unused | The sandbox's runtime stops; the branch's data stays, and a provider that persists sandboxes keeps its state |
+| Start again | The runtime starts again on the branch's data. A sandbox whose last session still runs (its worker died) is waited for, up to 12 min. One whose state is gone, or whose first checkout never finished, is deleted by name and made anew under the same name and port: the port is the sandbox's route, set when it was made, and the worker never changes it |
+| Machine ended | A provider that ends a session at its limit (Vercel's plan maximum) stops the sandbox, with a `machine-ended` notice |
+| 14 days unused | No use (`lastSeenAt`): `settleStopped` writes it deleted, and it goes as a delete does |
+| Delete, or its remote branch deleted | Sandbox, data and row go. A branch is deleted from the remote only once the remote had it (`remoteCommit` set). A saved sandbox is deleted by name (`SandboxFactory.destroy`), without a session or credentials. A delete that fails stays wanted, and the next claim tries again |
+| Worker drained or stopped | Each branch it holds is put back as a stop puts it, at once: the next worker opens it |
+| Nobody holds it, stopped | `settleStopped` writes it stopped through its revision, once per revision and worker, so a branch whose worker died reads as it is |
+
+A merge ends nothing by itself: a branch reset to the default branch looks the same, and would
+lose its data. A branch ends when its remote branch is deleted, as a merged one usually is.
+
+Use is what the runtime's front forwards: production's status reads don't count. A copy counts
+as use when it ends, however long it took.
+
+## The lease
+
+A worker holds a branch for 60 s at a time and renews it every 20 s, apart from its work: a
+clone, a copy or an install outlasting the lease never lets another worker take the branch. A
+worker that cannot renew in time lets the branch go: it stops the runtime and the sandbox, as
+another worker may hold the branch by then. A worker that begins stopping claims nothing more.
+Before each step that drops or makes what the branch has (its data, each provider's part of a
+copy, its sandbox), the hold checks the lease still holds for 15 s, renewing it first when it does
+not: a worker back from a pause finds another worker's name on the row, and touches nothing more.
+
+The worker's writes compare the row's revision. A retry after someone else moved the row on
+writes what the worker found, but never its own `wanted` over a newer delete, stop, open or
+refresh.
+
+The read of the remote (`mirror.ts`) writes why it failed to `remoteError` on the branches that
+wait for it, a private repository read without credentials say, and clears it once a read
+succeeds. Source credentials come from the project's sandbox `auth`, with the host's connector
+connections for an OAuth source: the creator's own for a branch's clone, and a waiting branch's
+creator's for the read of every branch.
+
+## The runtime
+
+`sixb dev` in the sandbox, started with production's values (the worker's `productionEnv`: the
+project's `.env` production started from, and every variable `sixb.env.ts` declares that its
+environment sets, read again at each start), then branch mode's variables over them:
+`SIXB_BRANCH`, `NODE_ENV=production`, the front's key and port (`SIXB_BRANCH_KEY`,
+`SIXB_BRANCH_PORT`), plus:
+
+| Variable | Read by |
+|---|---|
+| `SIXB_BRANCH_PUBLIC_ORIGIN` | The project's app, which sends its API requests to the front |
+| `SIXB_BRANCH_PRODUCTION_ORIGIN` | The runtime (`hosted.productionOrigin`), for the bar on every page: production's app, from the worker's `SIXB_APP_PUBLIC_ORIGIN` |
+| `SIXB_BRANCH_COPIED_AT` | The runtime, which says how old its data is |
+
+`createSixb()` reads `SIXB_BRANCH` and opens the project's storage, lake and blob storage on the
+branch before anything sees them (`branch-mode/README.md`). The worker refuses a sandbox recipe that
+sets `env`, which its provider would give every sandbox: a branch runs with production's values
+only.
+
+The front, on the branch's port, never loads project code. It answers with the generation's state,
+the commit, the project file a startup error points at, and its use: the API requests and the
+sockets it accepted from a signed-in browser, never a crawler, a refused session or the "starting"
+page. Its status (`/__sixb/branch`) needs the branch's key, which only production holds; the rest is
+people's traffic, which the branch's own sessions guard. Until the runtime answers, a request
+without the key gets a bare "starting" page, never a startup error. It sends the API's paths
+(`/api`, `/auth`, `/ws`, `/docs`, `/health`, `/ready`) to the API on the next port, and the rest to
+the project's app on the one after. A runtime that keeps exiting starts again after 5 s, then twice
+as long each time, up to 5 min; one that never answers within 3 min fails the branch.
+
+## The sandbox
+
+In production the worker refuses `@sixb/sandboxes-local`, which runs a branch on its own host.
+`@sixb/sandboxes-vercel` serves a port through its public domain (4 ports at most),
+`@sixb/sandboxes-smolvm` on the host's loopback. The worker also refuses a provider that resumes
+sandboxes but cannot delete one by name, and, with source `auth`, one whose commands get request
+credentials only through a forwarder (`forwardsRequestCredentials`: smolvm), which `git clone`
+does not use.

@@ -1,4 +1,59 @@
 import type { HostedBranchError, HostedBranchState } from "../storage/branches"
+import { BRANCH_TOOLS_PATH } from "./source"
+
+/**
+ * What a branch's runtime is told by whatever started it, production for a branch it runs or
+ * `sixb dev --branch` on a developer's computer, besides `SIXB_BRANCH`: plumbing between the
+ * two, in the runtime's environment. A runtime on a branch with none of it still runs on the
+ * branch; nobody can sign into it.
+ */
+export interface BranchRuntime {
+  /**
+   * The key the handover asks for: whoever started the branch prepares sign-ins with it
+   * (`branches/handover.ts`). Null when nothing gave one: nobody signs in then.
+   */
+  readonly key: string | null
+  /**
+   * Where people open the branch, when whoever started it says so: the only origin it answers
+   * browsers on. Null on a developer's computer, which answers at the origins it serves on.
+   */
+  readonly origin: string | null
+  /** Production's app, when the deployment says where: the branch's bar links back to it. */
+  readonly productionOrigin: string | null
+  /** When production branched the branch's data: its data is production's as of then. */
+  readonly takenAt: string | null
+}
+
+const runtimes = new WeakMap<object, BranchRuntime>()
+
+/** The branch runtime a host runs on, or null off a branch. */
+export function branchRuntimeOf(host: object): BranchRuntime | null {
+  return runtimes.get(host) ?? null
+}
+
+/** Records what started the branch `host` runs as: createSixb() does, from its environment. */
+export function attachBranchRuntime(host: object, runtime: BranchRuntime): void {
+  runtimes.set(host, Object.freeze({ ...runtime }))
+}
+
+/** What the environment says of the branch's runtime: {@link BranchRuntime}. */
+export function branchRuntimeFromEnv(
+  env: Readonly<Record<string, string | undefined>>
+): BranchRuntime {
+  const key = env[BRANCH_KEY_ENV] || null
+  if (key !== null && key.length < 32) {
+    throw new Error(
+      `[Sixb] ${BRANCH_KEY_ENV} must be at least 32 characters: whoever started the branch signs people in with it.`
+    )
+  }
+
+  return {
+    key,
+    origin: env[BRANCH_PUBLIC_ORIGIN_ENV] || null,
+    productionOrigin: env[BRANCH_PRODUCTION_ORIGIN_ENV] || null,
+    takenAt: env[BRANCH_COPIED_AT_ENV] || null,
+  }
+}
 
 /**
  * A branch production runs: the project's own `sixb dev`, in branch mode, with production's
@@ -24,6 +79,9 @@ export const BRANCH_PUBLIC_ORIGIN_ENV = "SIXB_BRANCH_PUBLIC_ORIGIN"
 
 /** Production's app, when the deployment says where: the branch's banner links back to it. */
 export const BRANCH_PRODUCTION_ORIGIN_ENV = "SIXB_BRANCH_PRODUCTION_ORIGIN"
+
+/** When production copied the branch, as an ISO time: what the branch's bar says of its data. */
+export const BRANCH_COPIED_AT_ENV = "SIXB_BRANCH_COPIED_AT"
 
 /**
  * Paths the front sends to the API; everything else goes to the project's app, the app's own
@@ -58,6 +116,18 @@ export interface BranchRuntimeStatus {
   /** Requests the front forwarded since it started: production's own status reads not counted. */
   readonly requests: number
 }
+
+/**
+ * Starts the project's own `sixb dev` as the branch's runtime, from the project's folder, its own
+ * `sixb` first on the PATH, then the Bun its checkout installed, if any, its log in
+ * `.sixb/branch.log`.
+ */
+export const BRANCH_RUNTIME_COMMAND = [
+  "mkdir -p .sixb",
+  'root="$(git rev-parse --show-toplevel)"',
+  `PATH="$PWD/node_modules/.bin:$root/node_modules/.bin:${BRANCH_TOOLS_PATH}:$PATH"`,
+  `exec sixb dev --port "$${BRANCH_PORT_ENV}" --host 0.0.0.0 >> .sixb/branch.log 2>&1`,
+].join("; ")
 
 /** Reads a front's answer, or null when it isn't one. */
 export function parseBranchRuntimeStatus(value: unknown): BranchRuntimeStatus | null {

@@ -9,6 +9,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createSixb, defineObjectType, prop, SixbHost } from "../../src"
 import { InMemoryBlobStorage } from "../../src/blob-storage"
+import { branchRuntimeOf } from "../../src/branches"
 import { InMemoryLakeStorage } from "../../src/lake-storage"
 import { InMemoryStorage } from "../../src/storage"
 import { createTestSixb } from "../../src/testing"
@@ -111,6 +112,7 @@ try {
       missing,
       unbranchable,
       branch: host.branch,
+      runtime: branchRuntimeOf(host),
       onBranch: await count(onBranch),
       production: await count(production),
       calls,

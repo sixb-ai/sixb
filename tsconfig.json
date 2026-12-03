@@ -194,6 +194,7 @@
       "@sixb/desktop": ["./packages/desktop/src/index.ts"],
       "@sixb/lake-local": ["./storage/lake-local/src/index.ts"],
       "@sixb/lake-worker": ["./packages/lake-worker/src/index.ts"],
+      "@sixb/branch-worker": ["./packages/branch-worker/src/index.ts"],
       "@sixb/logger-pino": ["./loggers/pino/src/index.ts"],
       "@sixb/model-protocols/responses": ["./models/protocols/src/responses.ts"],
       "@sixb/model-protocols/messages": ["./models/protocols/src/messages.ts"],

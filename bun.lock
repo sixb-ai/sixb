@@ -785,6 +785,24 @@
         "react-router-dom": "^7.0.0",
       },
     },
+    "packages/branch-worker": {
+      "name": "@sixb/branch-worker",
+      "version": "0.2.10",
+      "devDependencies": {
+        "@sixb/blob-local": "workspace:*",
+        "@sixb/broker-redis": "workspace:*",
+        "@sixb/core": "workspace:*",
+        "@sixb/ducklake": "workspace:*",
+        "@sixb/pg": "workspace:*",
+        "@sixb/sandboxes-local": "workspace:*",
+        "@sixb/server": "workspace:*",
+        "@types/bun": "latest",
+        "typescript": "^5.7.0",
+      },
+      "peerDependencies": {
+        "@sixb/core": "workspace:*",
+      },
+    },
     "packages/cli": {
       "name": "@sixb/cli",
       "version": "0.2.11",
@@ -984,6 +1002,7 @@
         "@sixb/agent": "workspace:*",
         "@sixb/agent-worker": "workspace:*",
         "@sixb/app": "workspace:^",
+        "@sixb/branch-worker": "workspace:*",
         "@sixb/cli": "workspace:^",
         "@sixb/client": "workspace:^",
         "@sixb/core": "workspace:*",
@@ -1877,6 +1896,8 @@
     "@sixb/blob-local": ["@sixb/blob-local@workspace:storage/blob-local"],
 
     "@sixb/blob-s3": ["@sixb/blob-s3@workspace:storage/blob-s3"],
+
+    "@sixb/branch-worker": ["@sixb/branch-worker@workspace:packages/branch-worker"],
 
     "@sixb/broker-nats": ["@sixb/broker-nats@workspace:broker/nats"],
 

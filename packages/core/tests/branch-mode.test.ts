@@ -103,6 +103,7 @@ describe("branch mode", () => {
     )
     expect(result).toMatchObject({
       branch: BRANCH,
+      runtime: { key: null, origin: null, productionOrigin: null, takenAt: null },
       onBranch: 1,
       production: 0,
       calls: [],
