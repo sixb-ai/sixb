@@ -221,8 +221,12 @@ function postgresMigrationSession(
     },
     state: {
       async ensure() {
+        // A branch's role owns its schema but may not create schemas, which PostgreSQL checks
+        // before it sees that the schema exists.
+        const [existing] = await sql<{ oid: string | null }[]>`
+          SELECT to_regnamespace(${schema})::oid AS oid`
         await sql.unsafe(`
-          CREATE SCHEMA IF NOT EXISTS ${schema};
+          ${existing?.oid ? "" : `CREATE SCHEMA IF NOT EXISTS ${schema};`}
 
           CREATE TABLE IF NOT EXISTS ${migrationsTable} (
             adapter_id TEXT NOT NULL,

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import type { ReservedSQL, SQL, SQLClient } from "./pg-client"
+import { PG_LOCK_SCOPE_SETTING, type ReservedSQL, type SQL, type SQLClient } from "./pg-client"
 import { explainPgError, isConnectionLost } from "./storage-errors"
 
 // Why transactions are driven here instead of through porsager's `sql.begin`:
@@ -167,19 +167,32 @@ export function authLockKey(kind: string, ...parts: readonly string[]): string {
   return ["auth", kind, ...parts].join(":")
 }
 
+/**
+ * Takes these keys' advisory locks until the transaction ends. A branch's session holds them apart
+ * from production's: its first half is XORed with a hash of the session's lock scope, which only a
+ * branch's sessions set (`PG_LOCK_SCOPE_SETTING`). Production's keys are what they always were, so
+ * processes of different versions still take the same ones.
+ */
 export async function lockAdvisoryKeys(sql: SQLClient, keys: readonly string[]): Promise<void> {
   const locks = [...new Set(keys)].sort().map(advisoryLockParts)
   if (locks.length === 0) return
 
   await sql`
-    SELECT pg_advisory_xact_lock(locks.first_key, locks.second_key)
+    SELECT pg_advisory_xact_lock(locks.first_key # scope.mask, locks.second_key)
     FROM unnest(
       ${locks.map(([first]) => first)}::integer[],
       ${locks.map(([, second]) => second)}::integer[]
-    ) WITH ORDINALITY AS locks(first_key, second_key, lock_order)
+    ) WITH ORDINALITY AS locks(first_key, second_key, lock_order),
+    (SELECT ${sql.unsafe(PG_LOCK_SCOPE_MASK)} AS mask) AS scope
     ORDER BY locks.lock_order
   `
 }
+
+/** 0 on production's sessions; on a branch's, a hash of its lock scope. */
+export const PG_LOCK_SCOPE_MASK = `coalesce(hashtext(nullif(current_setting('${PG_LOCK_SCOPE_SETTING}', true), '')), 0)`
+
+/** The same for a 64-bit key: 0 on production's sessions. */
+export const PG_LOCK_SCOPE_MASK_64 = `coalesce(hashtextextended(nullif(current_setting('${PG_LOCK_SCOPE_SETTING}', true), ''), 0), 0)`
 
 function advisoryLockParts(key: string): readonly [number, number] {
   const hash = createHash("sha256").update(key).digest()

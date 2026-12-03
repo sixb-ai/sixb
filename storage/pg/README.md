@@ -108,6 +108,58 @@ Nested transactions are rejected. A serialization conflict or deadlock surfaces 
 `StorageTransactionError` with `code: "serialization_failure"`, which is the signal that the
 operation is safe to retry.
 
+## Branches
+
+`storage.branches` implements core's `Branches` contract: a branch is production's data at one
+moment, in production's own database. The code is in `src/branches/`.
+
+**A schema and a role per branch.** Each branch is a schema, `<schema>_branch_<slug>_<hash>` (cut
+to PostgreSQL's 63 bytes), owned by a role of its own, `sixb_branch_<hash>`, which cannot log in. A
+branch's storage connects with production's login and acts as the role from its first statement
+(the `role` startup parameter), with the branch's schema as its `search_path`. The role owns its
+schema and holds no privilege on production's, so a wrong `search_path` or a call site that names
+production's schema fails (`42501`, `42P01`) instead of writing production. It guards against
+mistakes, not against the branch's own code, which runs with production's login.
+
+**`CREATEROLE`.** Production's login creates and drops the roles. Without the attribute, `create`
+refuses and prints the statement to run as a superuser: `ALTER ROLE "<login>" CREATEROLE`.
+
+**Advisory locks.** They belong to the whole database. A branch's sessions carry their schema in
+`sixb.lock_scope`, and `lockAdvisoryKeys` moves their keys apart by it, so a branch never waits on
+production's locks. Production's sessions have no scope: their keys are unchanged.
+
+**Timeouts.** A branch's sessions run under a 15-minute statement timeout, a 1-minute idle
+transaction timeout and, on PostgreSQL 17, a 30-minute transaction timeout, or production's own when
+shorter. A branch never holds back production's vacuum for long.
+
+**What a branch holds.** `src/branches/tables.ts` classifies every table. Copied: objects with
+their partitions, links, edits, telemetry, vectors, unique values, commits, projection state,
+members, and the artifacts objects hold. Left empty: sessions, tokens, invitations, shared links,
+connections, conversations, AI accounting, activity, run history and pending work. A test fails
+when a migration adds a table in neither list. Copied commits name one execution the copy records;
+a service account forgets the session it was created in.
+
+**How `create` copies.**
+
+1. As the role: this package's migrations on the new schema, the partitions of `objects`
+   production has, then the copied tables lose their secondary indexes and foreign keys.
+2. As production's login, on 4 lanes: lane 0 opens a `REPEATABLE READ` transaction, exports its
+   snapshot (`pg_export_snapshot`) and lists the tables and partitions to copy inside it; the other
+   lanes adopt the snapshot. Each lane runs one `INSERT … SELECT` per unit, largest first, and
+   commits as soon as none is left. A partition production adds during the copy is seen on one
+   side of the snapshot or the other, and its rows go through the branch's `objects`.
+3. Identity sequences continue from production's; indexes are built again, then foreign keys,
+   which check every copied row; then `ANALYZE`.
+
+A copy holds 8 connections: 4 as the login, 4 as the role. The schema's comment says `loading`
+until the copy finished: `list` leaves it out, `open` refuses it, and the next `create` drops it
+and starts again. A copy that fails drops the schema and the role. A session advisory lock keeps
+two processes from creating the same branch at once.
+
+**Dropping** closes the storages `open` returned, ends the branch's sessions (their
+`application_name` is the role) when their locks hold the drop back, and drops the schema and the
+role. Dropping again does nothing.
+
 ## Preparing queries
 
 Declare query capabilities on properties and recurring compound access patterns on the object type:
