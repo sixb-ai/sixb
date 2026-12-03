@@ -34,6 +34,7 @@ export {
   SandboxNotRunningError,
   SandboxRequestRefusedError,
   SandboxStateUnavailableError,
+  SandboxStillRunningError,
   SandboxTimeoutError,
 } from "./errors"
 export type { ExecOptions } from "./exec"
@@ -62,6 +63,7 @@ export type {
   SandboxFileRecord,
   SandboxNetworkPolicy,
   SandboxNetworkTarget,
+  SandboxProcess,
   SandboxRequestCredential,
   SandboxRequestMethod,
   SandboxSessionOptions,
