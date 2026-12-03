@@ -196,6 +196,12 @@ export interface BranchesRuntime {
    */
   signIn(name: string): Promise<{ readonly url: string }>
   /**
+   * Lets a program of yours into a running branch, as `sixb use` does: the branch prepares a
+   * session for you, and the program trades the one-time code, on the branch's own origin
+   * (`POST /api/branch-handover/token`), for a branch CLI token, within a minute.
+   */
+  signInCli(name: string): Promise<BranchCliSignIn>
+  /**
    * Runs the branch on your machine, on its data: once production copied it, takes a lease for this
    * machine. Its sandbox's runtime, when it runs, stops meanwhile. A branch another machine holds
    * is refused, unless `takeOver`.
@@ -297,8 +303,8 @@ export function createBranchesRuntime(
     branch.wanted === "deleted" ? "is being deleted. Create it again once it is gone." : null
 
   /**
-   * Asks the branch, with its key, for a one-time code for the person asking: what a browser trades
-   * on the branch's origin. Refused while a computer runs the branch.
+   * Asks the branch, with its key, for a one-time code for the person asking: what both a browser
+   * and a program trade on the branch's origin. Refused while a computer runs the branch.
    */
   const handOver = async (name: string): Promise<BranchCliSignIn> => {
     const branches = store()
@@ -585,6 +591,8 @@ export function createBranchesRuntime(
       url.searchParams.set("code", code)
       return { url: url.toString() }
     },
+
+    signInCli: (name) => handOver(name),
   }
 }
 

@@ -676,6 +676,9 @@ import type {
   SignFileUploadPartResponses,
   SignIntoBranchData,
   SignIntoBranchErrors,
+  SignIntoBranchFromCliData,
+  SignIntoBranchFromCliErrors,
+  SignIntoBranchFromCliResponses,
   SignIntoBranchResponses,
   SignOutAllData,
   SignOutAllErrors,
@@ -2306,6 +2309,32 @@ export const signIntoBranch = <ThrowOnError extends boolean = false>(
       { scheme: "bearer", type: "http" },
     ],
     url: "/api/branches/sign-in",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
+  })
+
+/**
+ * Sign a program into a running branch: a one-time code for a branch CLI token
+ *
+ * The code is good once, within a minute: the program trades it on the branch's `origin`, `POST /api/branch-handover/token` with `{ code, clientName }`, for a bearer token of the branch's that lasts 4 hours at most. Refused with `branch.attached` while a computer runs the branch.
+ */
+export const signIntoBranchFromCli = <ThrowOnError extends boolean = false>(
+  options: Options<SignIntoBranchFromCliData, ThrowOnError>
+) =>
+  (options.client ?? client).post<
+    SignIntoBranchFromCliResponses,
+    SignIntoBranchFromCliErrors,
+    ThrowOnError
+  >({
+    security: [
+      { name: "x-sixb-csrf", type: "apiKey" },
+      { scheme: "bearer", type: "http" },
+      { scheme: "bearer", type: "http" },
+    ],
+    url: "/api/branches/cli-sign-in",
     ...options,
     headers: {
       "Content-Type": "application/json",

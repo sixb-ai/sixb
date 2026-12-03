@@ -318,7 +318,7 @@ describe("sixb.branches", () => {
     const branches = as(host, ["staff"]).branches
     await branches.create(BRANCH.name)
     await workerWrites(host, { state: "ready", url: "http://127.0.0.1:1" })
-    const signIns = [branches.signIn]
+    const signIns = [branches.signIn, branches.signInCli]
 
     for (const signIn of signIns) {
       expect(String(await signIn(BRANCH.name).catch((error: unknown) => error))).toContain(

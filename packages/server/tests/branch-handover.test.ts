@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, jest, test } from "bun:test"
 import { InMemoryStorage, SixbHost, type SixbHostOptions } from "@sixb/core"
+import { createAccessTokenCredential } from "@sixb/core/internal/auth"
 import {
   BRANCH_KEY_HEADER,
   branchHandoverAuth,
@@ -196,6 +197,156 @@ describe("signing into a branch from production", () => {
     expect(answer.ok).toBe(false)
     expect(await answer.json()).toMatchObject({
       error: expect.stringContaining("answered with a redirect, which production never follows"),
+    })
+  })
+})
+
+describe("signing a program into a branch from production", () => {
+  /** Production and a branch it runs, Ada signed in to production as a developer and an admin. */
+  async function production() {
+    const branch = await branchServer()
+    const branchUrl = branch.url
+
+    const storage = new InMemoryStorage()
+    const host = new SixbHost(options(storage, { source: { repository: "acme/shop" } }))
+    const app = createSixbApi(
+      new SixbServer({ host, quiet: true, browser: createTestBrowserPolicy() })
+    )
+    const session = await signIn(storage)
+    await storage.auth.groupMemberships.upsert({
+      projectId,
+      userId: ada.id,
+      groupId: "admins",
+      source: "manual",
+    })
+    await storage.hostedBranches.create(readyBranch(branchUrl))
+
+    /** Ada's personal access token, acting in `groupIds`. */
+    const token = async (groupIds: readonly string[]) => {
+      const pat = createAccessTokenCredential("personal")
+      await storage.auth.accessTokens.create({
+        id: pat.tokenId,
+        projectId,
+        name: "laptop",
+        kind: "personal",
+        subject: { type: "user", id: ada.id },
+        tokenHash: pat.tokenHash,
+        groupIds: [...groupIds],
+        createdAt: new Date(),
+        expiresAt: new Date("2099-01-01T00:00:00.000Z"),
+      })
+      return { authorization: `Bearer ${pat.tokenValue}`, "content-type": "application/json" }
+    }
+
+    /** What the Console's Open does: production's handover, then the browser on the branch. */
+    const openInBrowser = async () => {
+      const answer = await app.fetch(
+        new Request("http://localhost/api/branches/sign-in", {
+          method: "POST",
+          headers: session,
+          body: JSON.stringify({ name: "feature/invoices" }),
+        })
+      )
+      const { url } = (await answer.json()) as { url: string }
+      await followLink(url)
+    }
+
+    /** What `sixb use` asks production for, with `headers`. */
+    const signInCli = (headers: Record<string, string>) =>
+      app.fetch(
+        new Request("http://localhost/api/branches/cli-sign-in", {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ name: "feature/invoices" }),
+        })
+      )
+
+    /** Ada's groups on the branch: one set, read by every session of hers there. */
+    const groupsOnBranch = async () => (await (await fetch(branch.groups)).json()) as string[]
+
+    return { branchUrl, token, openInBrowser, signInCli, groupsOnBranch }
+  }
+
+  // Production's half and the branch's, end to end over HTTP: `sixb use` asks production with
+  // Ada's personal access token, and trades the code on the branch's origin. Opening the branch
+  // in the Console afterwards changes nothing of what her token acts with.
+  test("returns a one-time code and the branch's origin, for the person who asked", async () => {
+    const { branchUrl, token, openInBrowser, signInCli, groupsOnBranch } = await production()
+
+    const answer = await signInCli(await token(["developers", "admins"]))
+    expect(answer.status).toBe(200)
+    const { origin, code } = (await answer.json()) as { origin: string; code: string }
+    expect(origin).toBe(branchUrl)
+
+    const traded = await fetch(`${origin}/api/branch-handover/token`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ code, clientName: "sixb use on ada-mbp" }),
+    })
+    const { token: branchToken } = (await traded.json()) as { token: string }
+    const session = await fetch(`${origin}/api/auth/session`, {
+      headers: { authorization: `Bearer ${branchToken}` },
+    })
+    expect(await session.json()).toMatchObject({ authenticated: true, user: { id: ada.id } })
+    expect(await groupsOnBranch()).toEqual(["admins", "developers"])
+
+    await openInBrowser()
+    expect(await groupsOnBranch()).toEqual(["admins", "developers"])
+  })
+
+  // The branch holds Ada in her groups once, for every session of hers: a token narrower than
+  // her would narrow her browser's session there too. Guard check: give `signingIn`
+  // (`branches/execution.ts`) the token's groups instead of refusing it: the code is handed over,
+  // and the branch drops her from admins. Refuse it with a plain `Error`: it answers 400, where a
+  // credential that may not act answers 403.
+  test("refuses a token narrower than the person, and leaves the browser's groups whole", async () => {
+    const { token, openInBrowser, signInCli, groupsOnBranch } = await production()
+    await openInBrowser()
+    expect(await groupsOnBranch()).toEqual(["admins", "developers"])
+
+    const answer = await signInCli(await token(["developers"]))
+
+    expect(answer.status).toBe(403)
+    expect(await answer.json()).toMatchObject({
+      error:
+        "[Sixb] Signing into a branch needs a token that acts with all your groups: this one is limited to developers. Sign in again with `sixb login`.",
+    })
+    expect(await groupsOnBranch()).toEqual(["admins", "developers"])
+  })
+
+  // One runtime per branch: while a computer runs it, nothing answers on its origin.
+  test("is refused, naming whose computer runs the branch", async () => {
+    const storage = new InMemoryStorage()
+    const production = new SixbHost(options(storage, { source: { repository: "acme/shop" } }))
+    const app = createSixbApi(
+      new SixbServer({ host: production, quiet: true, browser: createTestBrowserPolicy() })
+    )
+    const headers = await signIn(storage)
+    const at = new Date()
+    await storage.hostedBranches.create({
+      ...readyBranch("http://127.0.0.1:1"),
+      attachment: {
+        id: "att_1",
+        secretHash: "0".repeat(64),
+        userId: ada.id,
+        machine: "ada-mbp",
+        attachedAt: at,
+        expiresAt: new Date(at.getTime() + 60_000),
+        revokedAt: null,
+      },
+    })
+
+    const answer = await app.fetch(
+      new Request("http://localhost/api/branches/cli-sign-in", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ name: "feature/invoices" }),
+      })
+    )
+    expect(answer.status).toBe(409)
+    expect(await answer.json()).toMatchObject({
+      code: "branch.attached",
+      error: expect.stringContaining("ada-mbp"),
     })
   })
 })

@@ -1248,6 +1248,15 @@ export const SIXB_API_ROUTES: readonly SixbApiRoute[] = [
     accessToken: true,
     agentApi: false,
   },
+  // `sixb use` signs the CLI into a branch as its person, with `sixb login`'s session or a
+  // personal access token. The branch's token it gets reaches the branch alone.
+  {
+    operationId: "signIntoBranchFromCli",
+    method: "POST",
+    path: "/api/branches/cli-sign-in",
+    accessToken: true,
+    agentApi: false,
+  },
 ]
 
 /**

@@ -89,6 +89,13 @@ export const BranchSignInResponseSchema = z.object({
   url: z.string(),
 })
 
+export const BranchCliSignInResponseSchema = z.object({
+  /** The branch's own origin, where the code is traded and the CLI then sends its requests. */
+  origin: z.string(),
+  /** Good once, within a minute: `POST <origin>/api/branch-handover/token` trades it. */
+  code: z.string(),
+})
+
 export const BranchAttachBodySchema = BranchNameBodySchema.extend({
   /** The machine, as people know it: its host name. Whoever finds the branch taken sees it. */
   machine: z.string().min(1).max(200),

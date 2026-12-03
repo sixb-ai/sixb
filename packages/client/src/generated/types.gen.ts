@@ -9000,6 +9000,56 @@ export type SignIntoBranchResponses = {
 
 export type SignIntoBranchResponse = SignIntoBranchResponses[keyof SignIntoBranchResponses]
 
+export type SignIntoBranchFromCliData = {
+  body: {
+    name: string
+  }
+  path?: never
+  query?: never
+  url: "/api/branches/cli-sign-in"
+}
+
+export type SignIntoBranchFromCliErrors = {
+  /**
+   * Response for status 400
+   */
+  400: {
+    error: string
+  }
+  /**
+   * Response for status 403
+   */
+  403: {
+    error: string
+  }
+  /**
+   * Response for status 409
+   */
+  409: {
+    error: string
+    /**
+     * Stable machine-readable failure code for programmatic handling.
+     */
+    code: "branch.attached" | "branch.attachment_ended" | "branch.refused"
+  }
+}
+
+export type SignIntoBranchFromCliError =
+  SignIntoBranchFromCliErrors[keyof SignIntoBranchFromCliErrors]
+
+export type SignIntoBranchFromCliResponses = {
+  /**
+   * Response for status 200
+   */
+  200: {
+    origin: string
+    code: string
+  }
+}
+
+export type SignIntoBranchFromCliResponse =
+  SignIntoBranchFromCliResponses[keyof SignIntoBranchFromCliResponses]
+
 export type AttachBranchData = {
   body: {
     name: string

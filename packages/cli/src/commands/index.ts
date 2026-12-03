@@ -2,6 +2,7 @@ import type { ApiClient } from "../api-client"
 import { fail } from "../output"
 import { actions } from "./actions"
 import { artifacts } from "./artifacts"
+import { branches, preview } from "./branches"
 import { datasets, runnables } from "./data"
 import { files } from "./files"
 import { memory } from "./memory"
@@ -57,6 +58,8 @@ const COMMANDS: Readonly<Record<string, Command>> = {
   logs,
   activity,
   connectors,
+  branches: (api, args) => branches(api, args),
+  preview: (api, args) => preview(api, args),
 }
 
 export function isInstanceCommand(command: string): boolean {

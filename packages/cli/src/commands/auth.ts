@@ -2,6 +2,7 @@ import { spawn } from "node:child_process"
 import { hostname } from "node:os"
 import { createInterface } from "node:readline/promises"
 import { isHelp, parseCommandArgs, requestsHelp } from "../arguments"
+import { signOutOfBranch } from "../branch-use"
 import { renderKeyValues, renderOutput, renderTable, style } from "../format"
 import { CliError, EXIT_API, fail, writeText } from "../output"
 import {
@@ -126,6 +127,8 @@ export async function logout(args: readonly string[]): Promise<void> {
       store: profileSessionStore(name),
     }).catch(() => {})
   }
+  // And the token of the branch it used (`sixb use`).
+  if (stored.branch) await signOutOfBranch(stored.branch)
 
   // Logging out of the current profile leaves none current: the next command must not reach
   // another instance, with its credentials, that nobody chose.

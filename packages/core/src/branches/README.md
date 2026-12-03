@@ -253,16 +253,47 @@ browser     POST /auth/branch-handover   code (form)
 branch      BranchHandover.exchange        a native cookie session, CSRF cookie included → "/"
 ```
 
+The link's GET spends nothing, because a browser may send it twice: Chrome's navigation preload
+for the app's service worker sends a reserved navigation alongside the worker's own fetch, and a
+link reopened from history comes back too. Only the form's POST trades the code.
+
+A program signs in the same way, without a browser: `sixb.branches.signInCli(name)` (`POST
+/api/branches/cli-sign-in`, a session or a personal access token) returns the code and the
+branch's origin, and the program trades the code there, `POST /api/branch-handover/token` with
+`{ code, clientName }`, for a branch CLI token (`exchangeForToken`).
+
 On a branch, hosted or on a computer, the project's strategy is replaced by `branchHandoverAuth`,
 which has no sign-in method: the handover is the only way in, and the sessions it makes are the
 project's own, so CSRF, guards and attribution work unchanged. Its sessions last 4 hours at most:
 production checks the grant only at the handover. Nothing else lets anyone in: the branch makes no
-access token (`AuthRuntime`) and issues no share link (`shares/execution.ts`), and says why. Its
-cookies are `Secure` when the branch's public origin is https, which its API, behind the front's
-plain http, cannot see. The runtime makes the replacement, from its `hosted` part (its key and its
-origin), and the server reads both from there: it registers the handover with the key, and admits
-browsers from that origin only, whatever it was given, so a page on production's own origin never
-acts in the branch.
+access token (`AuthRuntime`) and issues no share link (`shares/execution.ts`), and says why; the
+branch CLI token below is a session the handover starts, not an access token. Its cookies are
+`Secure` when the branch's public origin is https, which its API, behind the front's plain http,
+cannot see. The runtime makes the replacement, from its `hosted` part (its key and its origin), and
+the server reads both from there: it registers the handover with the key, and admits browsers from
+that origin only, whatever it was given, so a page on production's own origin never acts in the
+branch.
+
+### The branch CLI token
+
+What `sixb use` sends its requests with: a bearer session of the branch's
+(`AuthRuntime.startBranchBearerSession`), for the person the code was made for, in the groups the
+handover gave them. The API takes it as that person's session: every guard and grant as for a
+browser, and no CSRF token, which only an ambient cookie needs.
+
+The branch holds a person's groups once, read by every session of theirs there, so a handover
+always gives all of their groups in production. A personal access token acting in fewer is
+refused (`signingIn`): signed in, it would narrow the browser's session on the branch, and the
+next Console sign-in would widen the CLI's past the token.
+
+| It | How |
+|---|---|
+| Lasts 4 hours at most | As long as a branch's session may (`BRANCH_SESSION_MAX_MS`), idle or not; nothing renews it |
+| Has no refresh | Its refresh token's secret is never kept: the CLI asks production for the next code, which checks the grant again |
+| Is the only token a branch makes | Personal and service-account tokens and share links stay refused, the token's holder included |
+| Is kept as a hash | In the branch's sessions table, named `sixb use on <machine>` in the person's sessions |
+| Dies with the branch's data | A refresh or a delete drops the branch's data, sessions included; `sixb use production` and `sixb logout` sign it out |
+| Reaches the branch alone | Production forwards it on the preview host without reading it. Production's own sign-in never goes to the branch: the CLI asks production for the code with it, and nothing else |
 
 `prepare` lets the person in as production has them: it activates them when the copy holds them
 suspended, and gives them exactly production's groups. A code lives in one API process, so it dies

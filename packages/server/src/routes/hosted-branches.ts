@@ -11,6 +11,7 @@ import {
   BranchAttachmentReleasedResponseSchema,
   BranchAttachmentRenewedResponseSchema,
   BranchAttachWaitingResponseSchema,
+  BranchCliSignInResponseSchema,
   BranchListResponseSchema,
   BranchNameBodySchema,
   BranchNameQuerySchema,
@@ -178,6 +179,31 @@ export function registerHostedBranchRoutes(app: Elysia, host: SixbHostView) {
           tags: [OPENAPI_TAGS.branches.name],
           operationId: "signIntoBranch",
           security: accessTokenSecurityRequirement("signIntoBranch"),
+        },
+      }
+    )
+    .post(
+      "/api/branches/cli-sign-in",
+      async (context) => {
+        try {
+          const prepared = await requireRequestSixb(context).branches.signInCli(context.body.name)
+
+          context.set.headers["cache-control"] = "no-store"
+          return prepared
+        } catch (error) {
+          return handleRouteError(error, context.set)
+        }
+      },
+      {
+        body: BranchNameBodySchema,
+        response: { 200: BranchCliSignInResponseSchema, ...attachmentErrors },
+        detail: {
+          summary: "Sign a program into a running branch: a one-time code for a branch CLI token",
+          description:
+            "The code is good once, within a minute: the program trades it on the branch's `origin`, `POST /api/branch-handover/token` with `{ code, clientName }`, for a bearer token of the branch's that lasts 4 hours at most. Refused with `branch.attached` while a computer runs the branch.",
+          tags: [OPENAPI_TAGS.branches.name],
+          operationId: "signIntoBranchFromCli",
+          security: accessTokenSecurityRequirement("signIntoBranchFromCli"),
         },
       }
     )

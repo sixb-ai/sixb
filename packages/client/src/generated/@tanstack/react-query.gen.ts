@@ -230,6 +230,7 @@ import {
   setSharedAccessGuestName,
   signFileUploadPart,
   signIntoBranch,
+  signIntoBranchFromCli,
   signOut,
   signOutAll,
   signOutSharedAccess,
@@ -891,6 +892,9 @@ import type {
   SignFileUploadPartResponse,
   SignIntoBranchData,
   SignIntoBranchError,
+  SignIntoBranchFromCliData,
+  SignIntoBranchFromCliError,
+  SignIntoBranchFromCliResponse,
   SignIntoBranchResponse,
   SignOutAllData,
   SignOutAllError,
@@ -3496,6 +3500,35 @@ export const signIntoBranchMutation = (
   > = {
     mutationFn: async (fnOptions) => {
       const { data } = await signIntoBranch({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
+/**
+ * Sign a program into a running branch: a one-time code for a branch CLI token
+ *
+ * The code is good once, within a minute: the program trades it on the branch's `origin`, `POST /api/branch-handover/token` with `{ code, clientName }`, for a bearer token of the branch's that lasts 4 hours at most. Refused with `branch.attached` while a computer runs the branch.
+ */
+export const signIntoBranchFromCliMutation = (
+  options?: Partial<Options<SignIntoBranchFromCliData>>
+): UseMutationOptions<
+  SignIntoBranchFromCliResponse,
+  SignIntoBranchFromCliError,
+  Options<SignIntoBranchFromCliData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    SignIntoBranchFromCliResponse,
+    SignIntoBranchFromCliError,
+    Options<SignIntoBranchFromCliData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await signIntoBranchFromCli({
         ...options,
         ...fnOptions,
         throwOnError: true,

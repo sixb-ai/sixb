@@ -1,12 +1,17 @@
 import { isHelp, requestsHelp } from "./arguments"
+import { branchFailure, type CommandConnection, instanceTarget } from "./branch-use"
 import { dispatch, isInstanceCommand } from "./commands"
 import { login, logout, profile } from "./commands/auth"
 import { renderHelp } from "./commands/metadata"
+import { use } from "./commands/use"
 import { fail, writeText } from "./output"
-import { resolveProfile } from "./profiles"
+import { type ResolvedProfile, resolveProfile, selectInstance } from "./profiles"
 import { createInstanceApiClient } from "./run"
 
 const CONNECTION_FLAGS = new Set(["api-url", "profile", "token"])
+
+/** The branches are production's to manage: these commands never go to one `sixb use` chose. */
+const PRODUCTION_COMMANDS = new Set(["branches", "preview"])
 
 /**
  * Runs `args` when they name an API, account or help command, as `@sixb/cli` and a project's own
@@ -35,6 +40,7 @@ export async function runApiCommand(args: readonly string[]): Promise<boolean> {
   if (command === "login") await login(rest)
   else if (command === "logout") await logout(rest)
   else if (command === "profile") await profile(rest)
+  else if (command === "use") await use(rest)
   else if (isInstanceCommand(command)) await runInstanceCommand(args)
   else return false
   return true
@@ -46,16 +52,44 @@ async function runInstanceCommand(args: readonly string[]): Promise<void> {
   // Help needs no connection.
   if (requestsHelp(rest)) return dispatch(createInstanceApiClient({ baseUrl: "" }), command, rest)
 
-  const resolved = await resolveProfile(flags)
+  // A branch in use needs nothing of production's sign-in until its token is due. `--token`, a
+  // production credential, sends the command to production, as the branches' own commands go.
+  const selected = await selectInstance(flags)
+  const used = selected?.profile
+  const branch =
+    flags.token === undefined && !PRODUCTION_COMMANDS.has(command) ? used?.stored.branch : undefined
+  const resolved: ResolvedProfile & CommandConnection =
+    branch && used
+      ? { apiUrl: used.stored.apiUrl, profile: used.name, branch, source: selected.source }
+      : await resolveProfile(flags)
+  // Branches live next to production: never in the project's own `sixb dev`, whose answers would
+  // be about this computer's local data.
+  if (PRODUCTION_COMMANDS.has(command) && resolved.source === "default") {
+    fail(
+      "Branches run next to production, as you: no profile is signed in to it.",
+      "profile_required",
+      "Run 'sixb login <production api url>' first."
+    )
+  }
+  const target = await instanceTarget(resolved)
+
+  // Where it goes, when it isn't production: on stderr, so `--json` output stays as it is.
+  if (target.kind !== "production") {
+    process.stderr.write(`→ ${target.branch}${target.kind === "here" ? " · this computer" : ""}\n`)
+  }
+
   const api = createInstanceApiClient({
-    baseUrl: resolved.apiUrl,
-    ...(resolved.token ? { token: resolved.token } : {}),
+    baseUrl: target.baseUrl,
+    ...(target.token ? { token: target.token } : {}),
+    ...(target.kind === "branch" ? { renewToken: () => target.renewToken() } : {}),
     ...(resolved.runId ? { runId: resolved.runId } : {}),
   })
   await dispatch(api, command, rest, {
-    ...(resolved.token ? { authenticated: true } : {}),
+    ...(target.kind !== "production" || target.token ? { authenticated: true } : {}),
     ...(resolved.profile ? { profile: resolved.profile } : {}),
     ...(resolved.source === "default" ? {} : { source: resolved.source }),
+  }).catch((error: unknown) => {
+    throw branchFailure(error, target)
   })
 }
 
