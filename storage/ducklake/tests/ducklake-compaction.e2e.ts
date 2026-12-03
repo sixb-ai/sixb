@@ -40,6 +40,12 @@ const accounts = defineDataset("crm.accounts", {
   primaryKey: "id",
 })
 
+const readings = defineDataset("raw.readings", {
+  schema: [col("id", "string"), col("day", "int64"), col("value", "int64")],
+  primaryKey: "id",
+  partitionBy: ["day"],
+})
+
 const events = defineDataset("raw.events", {
   schema: [col("id", "string"), col("batch", "int64")],
 })
@@ -189,6 +195,30 @@ describe("DuckLakeStorage compaction", () => {
 
     expect(await settled(accounts)).toMatchObject({ deleteFiles: 0, rowCount: 100 })
     expect(await history([accounts])).toEqual(before)
+  })
+
+  // A rewrite writes at most 4 files per commit, and each partition has its own. Regression proof: in
+  // DuckLakeCompaction.compactCalls, drop the rewrite's `max_compacted_files`. One commit then
+  // rewrites all 10 files.
+  test("rewrites many files in several commits", async () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      await storage.createDataset(readings)
+      const readingsOf = (count: number, value: number) =>
+        rows(10, (day) => rows(count, (i) => ({ id: `d${day}_${i}`, day, value }))).flat()
+      await merge(readings, readingsOf(100, 0))
+
+      // A new provider checks its first commit: replacing 11 of the 100 rows of each day.
+      await reopen()
+      await merge(readings, readingsOf(11, 1))
+      const before = await history([readings])
+
+      expect(await settled(readings)).toMatchObject({ deleteFiles: 0, rowCount: 1_000 })
+      expect(await history([readings])).toEqual(before)
+      expect(await rewriteCommits()).toBe(3)
+    } finally {
+      warn.mockRestore()
+    }
   })
 
   for (const catalogType of ["duckdb", "sqlite"] as const) {
@@ -566,6 +596,17 @@ describe("DuckLakeStorage compaction", () => {
     )
 
     return files.map((file) => Number(file.record_count))
+  }
+
+  async function rewriteCommits(): Promise<number> {
+    const changes = duckLakeMetadataTableName(
+      localDuckLakeOptions(rootDir),
+      "ducklake_snapshot_changes"
+    )
+    const commits = await internals(storage).connections.withExclusiveAttached((runtime) =>
+      runtime.query(`SELECT 1 FROM ${changes} WHERE changes_made LIKE '%rewrite_delete%'`)
+    )
+    return commits.length
   }
 
   async function catalogFormat(): Promise<unknown> {

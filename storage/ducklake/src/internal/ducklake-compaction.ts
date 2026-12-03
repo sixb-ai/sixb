@@ -29,8 +29,13 @@ const FLUSH_INLINED_ROWS = 1_000
 /** Small files a dataset's tables may hold before they are merged. */
 const MERGE_SMALL_FILES = 16
 
-/** Most files one merge reads, so that one pass, and the commits waiting behind it, stay short. */
+/**
+ * Most files one merge or rewrite of a table writes, so that one commit, and the writes waiting
+ * behind it, stay short. Each holds about 512 MB at most, from one partition, so a rewrite of up
+ * to about 2 GB of a partition's rows fits one commit.
+ */
 const MERGE_MAX_FILES = 256
+const REWRITE_MAX_FILES = 4
 
 /**
  * DuckLake commits a transaction on top of non-conflicting commits that landed since it began,
@@ -216,7 +221,7 @@ export class DuckLakeCompaction {
   /** Rewrites the files carrying enough deletes first: DuckLake merges no file with deletes. */
   private compactCalls(table: DatasetTableRef): readonly string[] {
     return this.tableNames(table).flatMap((name) => [
-      `CALL ducklake_rewrite_data_files(${this.aliasSql()}, ${quoteSqlString(name)}, delete_threshold => ${REWRITE_DELETED_SHARE})`,
+      `CALL ducklake_rewrite_data_files(${this.aliasSql()}, ${quoteSqlString(name)}, delete_threshold => ${REWRITE_DELETED_SHARE}, max_compacted_files => ${REWRITE_MAX_FILES})`,
       `CALL ducklake_merge_adjacent_files(${this.aliasSql()}, ${quoteSqlString(name)}, max_file_size => ${SMALL_FILE_BYTES}, max_compacted_files => ${MERGE_MAX_FILES})`,
     ])
   }

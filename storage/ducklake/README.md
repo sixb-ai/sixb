@@ -190,8 +190,9 @@ is configured.
   1,000 rows or deletes inlined in the catalog, a data file with a tenth of its rows deleted, or
   16 files under 1 MiB.
 - **What.** A first maintenance commit flushes what the catalog holds to files. A second rewrites
-  the files with a tenth of their rows deleted, then merges files under 1 MiB, at most 256 per
-  pass. A backlog takes several passes, one after the other.
+  the files with a tenth of their rows deleted, then merges files under 1 MiB. One commit writes at
+  most 4 rewritten and 256 merged files per table, each of about 512 MB at most and from one
+  partition. A backlog takes several passes, one after the other.
 - **Never a version.** DuckLake records these commits as `inline_flush`, `rewrite_delete` and
   `merge_adjacent`, which change no rows: they are not versions, the change feed skips them, and
   every retained version reads the same rows through the new files. Whoever runs them, by hand

@@ -75,10 +75,9 @@ export function duckLakeMetadataTableName(
 /**
  * Render a metadata query that runs where the catalog lives.
  *
- * DuckDB's PostgreSQL scanner pushes comparisons and constant IN lists down to PostgreSQL, but not
- * string matching, so a query that filters on text would copy the whole column into DuckDB. On a
- * PostgreSQL catalog the query therefore runs server-side through `postgres_query`; elsewhere the
- * catalog is local and DuckDB runs it. `build` must produce SQL that both dialects accept.
+ * On a PostgreSQL catalog the query runs server-side through `postgres_query`, so that PostgreSQL
+ * joins and filters with its indexes and only the result is sent; elsewhere the catalog is local
+ * and DuckDB runs it. `build` must produce SQL that both dialects accept.
  */
 export function buildDuckLakeMetadataQuery(
   options: Pick<DuckLakeStorageOptions, "alias" | "catalog">,
