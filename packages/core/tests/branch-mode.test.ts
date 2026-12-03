@@ -1,0 +1,176 @@
+import { describe, expect, test } from "bun:test"
+import { resolveBranchMode, type SixbBranch } from "../src/branch-mode"
+import { isSixbError } from "../src/errors/internal"
+import {
+  connectAccount,
+  createHarness,
+  managementCommand,
+  projectOwner,
+  rejectionOf,
+} from "./connector-connections.fixture"
+import { runOnBranch } from "./helpers/on-branch"
+
+// How a process comes to run as a branch. What a host on a branch refuses is
+// `on-branch/gates.branch.ts`'s, which runs in a process on the branch, as production starts one:
+// core reads `SIXB_BRANCH` when it loads, so no host in this process is ever on a branch.
+
+const BRANCH: SixbBranch = { name: "feature/invoices" }
+
+runOnBranch(`${import.meta.dir}/on-branch`)
+
+function expectRefusal(error: unknown, ...mentions: string[]): void {
+  expect(isSixbError(error) && error.code).toBe("branch.refused")
+  const message = (error as Error).message
+  expect(message).toStartWith(`[Sixb] Branch "${BRANCH.name}": `)
+  for (const mention of mentions) expect(message).toContain(mention)
+}
+
+describe("branch mode", () => {
+  test("is off unless the host names the branch", () => {
+    expect(resolveBranchMode({})).toBeNull()
+    expect(resolveBranchMode({ SIXB_BRANCH: "feature/invoices" })).toEqual(BRANCH)
+
+    expect(() => resolveBranchMode({ SIXB_BRANCH: "my branch" })).toThrow(
+      '[Sixb] SIXB_BRANCH: Invalid branch name "my branch"'
+    )
+    expect(() => resolveBranchMode({ SIXB_BRANCH: "" })).toThrow("Invalid branch name")
+  })
+
+  // A branch runs with production's values, `NODE_ENV=production` included: the project's own
+  // convention picks production's providers, which open on the branch.
+  test("runs with NODE_ENV=production", () => {
+    expect(resolveBranchMode({ SIXB_BRANCH: "feature/invoices", NODE_ENV: "production" })).toEqual(
+      BRANCH
+    )
+  })
+
+  // Guard check: read `process.env` in `resolveHostBranch` instead of the values `mode.ts` captured
+  // when it loaded (`branch-mode/mode.ts`): the tampered config runs off the branch.
+  test.each([
+    "delete",
+    "rename",
+  ])("holds when the project's code tampers with the variables (%s)", async (tamper) => {
+    const child = Bun.spawn(
+      [process.execPath, `${import.meta.dir}/fixtures/branch-config.ts`, tamper],
+      {
+        env: { ...process.env, SIXB_BRANCH: BRANCH.name },
+        stdout: "pipe",
+        stderr: "pipe",
+      }
+    )
+    const kill = setTimeout(() => child.kill("SIGKILL"), 10_000)
+    const [exitCode, stdout, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]).finally(() => clearTimeout(kill))
+
+    expect(exitCode, stderr).toBe(0)
+    expect(JSON.parse(stdout)).toEqual(BRANCH)
+  })
+
+  // The project's providers hold production's data: on a branch, createSixb() opens each of them
+  // on the branch before anything uses it, and a host built straight on them is refused before
+  // it uses any. Guard checks: return the env's branch whatever the providers in
+  // `resolveHostBranch` (`branch-mode/mode.ts`), and the direct host builds and calls production;
+  // hand `options` to the host instead of `providers` in `createSixb` (`runtime/create.ts`), and
+  // production takes the object; fall back to the provider in `openProvider`
+  // (`branch-mode/opened.ts`), and the unbranchable lake is used as is.
+  test("runs only on providers opened on the branch", async () => {
+    const child = Bun.spawn([process.execPath, `${import.meta.dir}/fixtures/branch-opening.ts`], {
+      env: { ...process.env, SIXB_BRANCH: BRANCH.name },
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    const kill = setTimeout(() => child.kill("SIGKILL"), 20_000)
+    const [exitCode, stdout, stderr] = await Promise.all([
+      child.exited,
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+    ]).finally(() => clearTimeout(kill))
+
+    expect(exitCode, stderr).toBe(0)
+    const result = JSON.parse(stdout)
+
+    expect(result.direct).toContain(
+      `[Sixb] Branch "${BRANCH.name}": this host's storage, lake storage and blob storage are production's`
+    )
+    expect(result.missing).toContain(
+      `Branch "${BRANCH.name}" does not exist in the project's storage (InMemoryStorage)`
+    )
+    expect(result.unbranchable).toContain(
+      `Branch "${BRANCH.name}" cannot run: the project's lake storage (InMemoryLakeStorage) cannot be branched`
+    )
+    expect(result).toMatchObject({
+      branch: BRANCH,
+      onBranch: 1,
+      production: 0,
+      calls: [],
+    })
+  })
+})
+
+describe("connections on a branch", () => {
+  // Guard check: remove `refuseOnBranch` from any of `connectExecutionConnection`,
+  // `assertExecutionConnectionUsable` or `createConnectionTokenSource` in `connectors/service.ts`,
+  // or return the unwrapped process from `connectionProcess`.
+  test("refuse an OAuth connection's client, its token and every connection change", async () => {
+    const harness = createHarness()
+    await harness.ready
+    const { authorizationId } = await connectAccount(harness)
+    const [connection] = await harness.service.listAllConnections(harness.connector)
+    const before = { ...harness.counts(), connects: harness.connectionSignals.length }
+
+    // The same connection, as a branch would find it if one ever reached its storage.
+    const branch = harness.peer({ branch: BRANCH })
+    const process = branch.connectionProcess!
+
+    expectRefusal(
+      await rejectionOf(branch.connectExecutionConnection(harness.connector, connection!)),
+      "connector 'social'"
+    )
+    expectRefusal(
+      await rejectionOf(branch.assertExecutionConnectionUsable(harness.connector, connection!)),
+      "connector 'social'"
+    )
+    expectRefusal(
+      await rejectionOf(
+        branch.connectConnection(harness.connector, { owner: projectOwner, slot: "social" })
+      ),
+      "connector 'social'"
+    )
+    expect(() =>
+      branch.createConnectionTokenSource(harness.connector, { owner: projectOwner, slot: "social" })
+    ).toThrow("connector 'social' is not called on a branch")
+
+    const command = managementCommand()
+    const refusedChanges = [
+      process.startAuthorization(command, "social", {
+        owner: projectOwner,
+        slot: "other",
+        redirectUri: "https://app.test/callback",
+      }),
+      process.startReauthorization(command, "social", connection!.id, {
+        redirectUri: "https://app.test/callback",
+        returnTo: "/",
+      }),
+      process.revokeConnection(command, "social", connection!.id),
+      process.revokeAuthorization(command, "social", authorizationId),
+      process.disconnect(command, "social", connection!.id),
+      process.callbackProcess.completeConnectionRun({
+        state: "state",
+        code: "code",
+        redirectUri: "https://app.test/callback",
+        callbackBinding: "binding",
+        callbackParameters: {},
+      }),
+    ]
+    for (const change of refusedChanges) {
+      expectRefusal(await rejectionOf(change), "connections")
+    }
+
+    // Reads stay, so the console still shows what there is.
+    expect(await process.listConnections(command, "social")).toHaveLength(1)
+    expect({ ...harness.counts(), connects: harness.connectionSignals.length }).toEqual(before)
+  })
+})

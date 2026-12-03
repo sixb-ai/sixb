@@ -2,6 +2,12 @@ export type { ActivityCaptureRuntime } from "../activity/execution"
 export { getActivityCaptureRuntime } from "../activity/execution"
 export type { MediaTranscriber } from "../artifacts/media/transcriber"
 export { findMediaTranscriber } from "../artifacts/media/transcriber"
+export type { SixbBranch } from "../branch-mode"
+export {
+  BRANCH_NAME_ENV,
+  branchRefusals,
+  resolveBranchMode,
+} from "../branch-mode"
 export { getConnectorConnectionsRuntime } from "../connectors/connections/capability"
 export type {
   CompleteConnectorAuthorizationInput,

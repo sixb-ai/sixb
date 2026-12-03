@@ -1,6 +1,8 @@
 import { createServer } from "node:net"
 import type { SixbApiBrowserPolicy } from "../src"
 
+export { branchable, onBranch, unbranched } from "../../core/tests/helpers/branchable"
+
 interface TestApp {
   fetch(request: Request): Response | Promise<Response>
 }

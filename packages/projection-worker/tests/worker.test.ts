@@ -17,6 +17,7 @@ import {
   type SixbErrorContext,
   type SixbErrorHandler,
   SixbHost,
+  type SixbHostOptions,
 } from "@sixb/core"
 import {
   ProjectionRunDispatcher,
@@ -55,16 +56,18 @@ function createSixb(
     projections?: readonly ProjectionDefinition[]
     onError?: SixbErrorHandler
   },
-  deps = createDeps()
+  deps: Pick<SixbHostOptions, keyof ReturnType<typeof createDeps>> = createDeps()
 ) {
-  return new SixbHost({
+  const hostOptions = {
     id: "projection-worker-tests",
     ontology: [Room],
     ...deps,
     datasets: options.datasets ?? [],
     projections: options.projections ?? [],
     onError: options.onError,
-  })
+  }
+
+  return new SixbHost(hostOptions)
 }
 
 function requireProjectionRunsStorage(input: {

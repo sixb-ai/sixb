@@ -12,6 +12,7 @@ import {
   discoverProjectInstructions,
 } from "../bootstrap/agent-context"
 import { discoverOntologySources, discoverProjectDefinitions } from "../bootstrap/discovery"
+import { hostBranch, openOnBranch } from "../branch-mode"
 import type { Broker } from "../broker"
 import type { ConnectorConnectionOptions, ConnectorDefinition } from "../connectors/types"
 import type { DatasetDefinition } from "../datasets"
@@ -129,6 +130,11 @@ export async function createSixb<const TParams extends ParamsConfig = ParamsConf
   const ontologyFiles = await discoverOntologyFiles(projectRoot)
   const { maxSteps, subagentMaxSteps, web } = options.agent ?? {}
 
+  // On a branch, the project's providers hold production's data: each is opened on the branch
+  // before the host, or anything else, uses it.
+  const branch = hostBranch()
+  const providers = branch ? await openOnBranch(branch, options) : options
+
   // Explicit definitions come first so local setup can override ordering while duplicate ids are
   // still rejected by the SixbHost constructor. Every family merges — `actions` and `projections`
   // used to *replace* discovery instead, silently and undocumented.
@@ -138,10 +144,10 @@ export async function createSixb<const TParams extends ParamsConfig = ParamsConf
     timeZone: options.timeZone,
     ontology: allSources,
     broker: options.broker,
-    storage: options.storage,
-    lakeStorage: options.lakeStorage,
+    storage: providers.storage,
+    lakeStorage: providers.lakeStorage,
     lakeMaintenance: options.lakeMaintenance,
-    blobStorage: options.blobStorage,
+    blobStorage: providers.blobStorage,
     queues: options.queues,
     sandboxes: options.sandboxes,
     logger: options.logger,

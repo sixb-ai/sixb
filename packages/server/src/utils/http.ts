@@ -17,6 +17,7 @@ import { RequestBodyTooLargeError } from "./request-body"
 const HTTP_STATUS_BY_ERROR_CODE: Partial<Record<SixbErrorCode, number>> = {
   "action.run_in_progress": 409,
   "agent.search_unavailable": 501,
+  "branch.refused": 409,
   "connector.adapter_invalid": 502,
   "connector.authorization_invalid": 400,
   "connector.authorization_required": 409,

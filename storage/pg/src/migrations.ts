@@ -492,6 +492,7 @@ export const postgresStorageMigrations = defineMigrations<PostgresMigrationConte
     pgSql("115-agent-message-artifact-context", agentMessageArtifactContextSql),
     pgSql("116-agent-turn-vectors", agentTurnVectorsSql),
     pgSql("117-branch-copy-executions", branchCopyExecutionsSql),
+    pgSql("118-skipped-action-effects", skippedActionEffectsSql),
   ],
 })
 
@@ -615,5 +616,8 @@ import agentMessageArtifactContextSql from "./migrations/115-agent-message-artif
 }
 import agentTurnVectorsSql from "./migrations/116-agent-turn-vectors.sql" with { type: "text" }
 import branchCopyExecutionsSql from "./migrations/117-branch-copy-executions.sql" with {
+  type: "text",
+}
+import skippedActionEffectsSql from "./migrations/118-skipped-action-effects.sql" with {
   type: "text",
 }
