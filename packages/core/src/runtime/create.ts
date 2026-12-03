@@ -13,6 +13,7 @@ import {
 } from "../bootstrap/agent-context"
 import { discoverOntologySources, discoverProjectDefinitions } from "../bootstrap/discovery"
 import { hostBranch, openOnBranch } from "../branch-mode"
+import { branchHandoverAuth } from "../branches/handover"
 import { attachBranchRuntime, branchRuntimeFromEnv } from "../branches/runtime"
 import type { ProjectSource } from "../branches/source"
 import type { Broker } from "../broker"
@@ -138,10 +139,13 @@ export async function createSixb<const TParams extends ParamsConfig = ParamsConf
   const { maxSteps, subagentMaxSteps, web } = options.agent ?? {}
 
   // On a branch, the project's providers hold production's data: each is opened on the branch
-  // before the host, or anything else, uses it.
+  // before the host, or anything else, uses it. People sign in only through the handover.
   const branch = hostBranch()
   const runtime = branch && branchRuntimeFromEnv(process.env)
   const providers = branch ? await openOnBranch(branch, options) : options
+  const auth = runtime
+    ? branchHandoverAuth(options.auth, runtime.origin ?? undefined)
+    : options.auth
 
   // Explicit definitions come first so local setup can override ordering while duplicate ids are
   // still rejected by the SixbHost constructor. Every family merges — `actions` and `projections`
@@ -190,7 +194,7 @@ export async function createSixb<const TParams extends ParamsConfig = ParamsConf
     },
     shares: [...(options.shares ?? []), ...definitions.shares],
     definitionFolders: { ...definitions.folders, objectTypes: discoveredOntology.folders },
-    auth: options.auth,
+    auth,
     source: options.source,
   })
   if (runtime) attachBranchRuntime(host, runtime)

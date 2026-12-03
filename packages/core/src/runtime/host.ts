@@ -31,6 +31,7 @@ import {
   resolveHostBranch,
   type SixbBranch,
 } from "../branch-mode"
+import { BRANCH_HANDOVER_STRATEGY_ID } from "../branches/handover"
 import { branchesUnavailable, branchSandboxUnavailable } from "../branches/hosting"
 import { captureProjectSource, type ProjectSource } from "../branches/source"
 import type { Broker } from "../broker"
@@ -307,7 +308,10 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
     this.sandboxes = options.sandboxes
     this.sandboxRecipeEnv = Object.keys(options.sandboxes?.configuration?.env ?? {})
     this.projectRoot = resolve(options.projectRoot ?? process.cwd())
-    this.source = options.source === undefined ? null : captureProjectSource(options.source)
+    this.source =
+      options.source === undefined
+        ? null
+        : captureProjectSource(options.source, authCookieDomain(options.auth))
 
     const definitions = resolveDefinitions(options)
     assertViewConditionsReadable({
@@ -693,6 +697,7 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
       source: this.source,
       branchesUnavailable: () => branchesUnavailable(this),
       branchSandboxUnavailable: () => branchSandboxUnavailable(this),
+      signsInThroughProduction: this.auth.getStrategy()?.id === BRANCH_HANDOVER_STRATEGY_ID,
       lakeStorage: this.lakeStorage,
       datasetVersionMarkings: this.datasetVersionMarkings,
       datasetIngest: this.datasetIngest,
@@ -868,4 +873,9 @@ function delegate<T extends object>(target: T, override: (property: PropertyKey)
       return typeof value === "function" ? value.bind(object) : value
     },
   })
+}
+
+/** Production's `cookieDomain`, which a branch preview domain must stay out of. */
+function authCookieDomain(config: SixbAuthConfig | undefined): string | undefined {
+  return config && "strategy" in config ? config.cookies?.cookieDomain : undefined
 }

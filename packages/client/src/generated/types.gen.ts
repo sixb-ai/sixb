@@ -8448,6 +8448,7 @@ export type DeleteBranchResponses = {
       message: string
     }>
     remoteCommit: string | null
+    previewUrl: string | null
     data:
       | {
           state: "copying"
@@ -8520,6 +8521,7 @@ export type ListBranchesResponses = {
         message: string
       }>
       remoteCommit: string | null
+      previewUrl: string | null
       data:
         | {
             state: "copying"
@@ -8545,6 +8547,7 @@ export type ListBranchesResponses = {
         | "sandboxes"
         | "sandbox-provider"
         | "sandbox-shares-host"
+        | "preview-domain"
         | "sandbox-env"
       message: string
     } | null
@@ -8557,6 +8560,7 @@ export type ListBranchesResponses = {
         | "sandboxes"
         | "sandbox-provider"
         | "sandbox-shares-host"
+        | "preview-domain"
         | "sandbox-env"
       message: string
     } | null
@@ -8619,6 +8623,7 @@ export type CreateBranchResponses = {
       message: string
     }>
     remoteCommit: string | null
+    previewUrl: string | null
     data:
       | {
           state: "copying"
@@ -8692,6 +8697,7 @@ export type StartBranchResponses = {
       message: string
     }>
     remoteCommit: string | null
+    previewUrl: string | null
     data:
       | {
           state: "copying"
@@ -8765,6 +8771,7 @@ export type RefreshBranchResponses = {
       message: string
     }>
     remoteCommit: string | null
+    previewUrl: string | null
     data:
       | {
           state: "copying"
@@ -8838,6 +8845,7 @@ export type StopBranchResponses = {
       message: string
     }>
     remoteCommit: string | null
+    previewUrl: string | null
     data:
       | {
           state: "copying"
@@ -8857,6 +8865,49 @@ export type StopBranchResponses = {
 }
 
 export type StopBranchResponse = StopBranchResponses[keyof StopBranchResponses]
+
+export type SignIntoBranchData = {
+  body: {
+    name: string
+  }
+  path?: never
+  query?: never
+  url: "/api/branches/sign-in"
+}
+
+export type SignIntoBranchErrors = {
+  /**
+   * Response for status 400
+   */
+  400: {
+    error: string
+  }
+  /**
+   * Response for status 403
+   */
+  403: {
+    error: string
+  }
+  /**
+   * Response for status 409
+   */
+  409: {
+    error: string
+  }
+}
+
+export type SignIntoBranchError = SignIntoBranchErrors[keyof SignIntoBranchErrors]
+
+export type SignIntoBranchResponses = {
+  /**
+   * Response for status 200
+   */
+  200: {
+    url: string
+  }
+}
+
+export type SignIntoBranchResponse = SignIntoBranchResponses[keyof SignIntoBranchResponses]
 
 export type ListWorkflowsData = {
   body?: never
@@ -11393,6 +11444,12 @@ export type IssueSharedAccessGrantErrors = {
    * Response for status 404
    */
   404: {
+    error: string
+  }
+  /**
+   * Response for status 409
+   */
+  409: {
     error: string
   }
   /**

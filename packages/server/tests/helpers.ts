@@ -1,4 +1,11 @@
 import { createServer } from "node:net"
+import { SixbHost, type SixbHostOptions } from "@sixb/core"
+import {
+  attachBranchRuntime,
+  type BranchRuntime,
+  branchHandoverAuth,
+} from "@sixb/core/internal/branches"
+import { openHere } from "../../core/tests/helpers/branchable"
 import type { SixbApiBrowserPolicy } from "../src"
 
 export { branchable, onBranch, unbranched } from "../../core/tests/helpers/branchable"
@@ -111,4 +118,22 @@ export async function nextWsMessage(
     ws.addEventListener("message", onMessage)
     ws.addEventListener("error", onError)
   })
+}
+
+/**
+ * The project's host on the branch this process runs as, built as createSixb() builds it: its
+ * providers opened there (each `branchable`), the handover as its only sign-in, and what started
+ * the branch recorded. Only a process on a branch has one: see `tests/on-branch/`.
+ */
+export async function hostOnBranch(
+  options: SixbHostOptions,
+  runtime: Partial<BranchRuntime> = {}
+): Promise<SixbHost> {
+  const started = { key: null, origin: null, productionOrigin: null, takenAt: null, ...runtime }
+  const host = new SixbHost({
+    ...(await openHere(options)),
+    auth: branchHandoverAuth(options.auth, started.origin ?? undefined),
+  })
+  attachBranchRuntime(host, started)
+  return host
 }

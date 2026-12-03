@@ -25311,6 +25311,10 @@
                             "type": "string",
                             "nullable": true
                           },
+                          "previewUrl": {
+                            "type": "string",
+                            "nullable": true
+                          },
                           "data": {
                             "anyOf": [
                               {
@@ -25375,6 +25379,7 @@
                           "remoteError",
                           "notices",
                           "remoteCommit",
+                          "previewUrl",
                           "data",
                           "claimed",
                           "openedAt",
@@ -25396,6 +25401,7 @@
                             "sandboxes",
                             "sandbox-provider",
                             "sandbox-shares-host",
+                            "preview-domain",
                             "sandbox-env"
                           ]
                         },
@@ -25420,6 +25426,7 @@
                             "sandboxes",
                             "sandbox-provider",
                             "sandbox-shares-host",
+                            "preview-domain",
                             "sandbox-env"
                           ]
                         },
@@ -25626,6 +25633,10 @@
                       "type": "string",
                       "nullable": true
                     },
+                    "previewUrl": {
+                      "type": "string",
+                      "nullable": true
+                    },
                     "data": {
                       "anyOf": [
                         {
@@ -25690,6 +25701,7 @@
                     "remoteError",
                     "notices",
                     "remoteCommit",
+                    "previewUrl",
                     "data",
                     "claimed",
                     "openedAt",
@@ -25849,6 +25861,10 @@
                       "type": "string",
                       "nullable": true
                     },
+                    "previewUrl": {
+                      "type": "string",
+                      "nullable": true
+                    },
                     "data": {
                       "anyOf": [
                         {
@@ -25913,6 +25929,7 @@
                     "remoteError",
                     "notices",
                     "remoteCommit",
+                    "previewUrl",
                     "data",
                     "claimed",
                     "openedAt",
@@ -26110,6 +26127,10 @@
                       "type": "string",
                       "nullable": true
                     },
+                    "previewUrl": {
+                      "type": "string",
+                      "nullable": true
+                    },
                     "data": {
                       "anyOf": [
                         {
@@ -26174,6 +26195,7 @@
                     "remoteError",
                     "notices",
                     "remoteCommit",
+                    "previewUrl",
                     "data",
                     "claimed",
                     "openedAt",
@@ -26371,6 +26393,10 @@
                       "type": "string",
                       "nullable": true
                     },
+                    "previewUrl": {
+                      "type": "string",
+                      "nullable": true
+                    },
                     "data": {
                       "anyOf": [
                         {
@@ -26435,6 +26461,7 @@
                     "remoteError",
                     "notices",
                     "remoteCommit",
+                    "previewUrl",
                     "data",
                     "claimed",
                     "openedAt",
@@ -26631,6 +26658,10 @@
                       "type": "string",
                       "nullable": true
                     },
+                    "previewUrl": {
+                      "type": "string",
+                      "nullable": true
+                    },
                     "data": {
                       "anyOf": [
                         {
@@ -26695,11 +26726,147 @@
                     "remoteError",
                     "notices",
                     "remoteCommit",
+                    "previewUrl",
                     "data",
                     "claimed",
                     "openedAt",
                     "lastSeenAt"
                   ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/branches/sign-in": {
+      "post": {
+        "summary": "Sign into a running branch: a one-time URL on the branch's own origin",
+        "tags": ["Branches"],
+        "operationId": "signIntoBranch",
+        "security": [
+          {
+            "sixbCsrf": []
+          },
+          {
+            "sixbAccessToken": []
+          },
+          {
+            "sixbSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": ["name"],
+                "additionalProperties": false
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": ["name"],
+                "additionalProperties": false
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": ["name"],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Response for status 200",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "url": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["url"],
                   "additionalProperties": false
                 }
               }
@@ -33862,6 +34029,23 @@
           },
           "404": {
             "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
             "content": {
               "application/json": {
                 "schema": {

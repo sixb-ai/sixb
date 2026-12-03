@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto"
 import { AuthorizationError, assertAuthorized } from "../authorization"
 import { branchRefusal } from "../branch-mode/refusals"
 import type { ExecutionContext } from "../execution"
+import { resolveRuntimeAuthorization } from "../execution/authorization"
 import type { SixbRuntimeContext } from "../runtime/types"
 import type {
   HostedBranchChanges,
@@ -12,7 +13,14 @@ import type {
   HostedBranchWanted,
 } from "../storage/branches"
 import { branchNamespaceName, loadedCopy } from "./data"
+import {
+  BRANCH_HANDOVER_PREPARE_PATH,
+  BRANCH_HANDOVER_SIGN_IN_PATH,
+  type BranchHandoverPerson,
+} from "./handover"
 import type { BranchesUnavailable } from "./hosting"
+import { branchPreviewOrigin } from "./preview"
+import { BRANCH_KEY_HEADER } from "./runtime"
 import { assertGitBranchName, type ProjectSource } from "./source"
 
 /** How often a write retries over a row its worker moved on meanwhile. */
@@ -36,6 +44,11 @@ export interface BranchView {
   readonly notices: readonly BranchViewNotice[]
   /** The git branch's head when production last read the remote, or null before: a push moves it. */
   readonly remoteCommit: string | null
+  /**
+   * Where people open it: its own origin under the preview domain, else its sandbox's. Null until
+   * it has one.
+   */
+  readonly previewUrl: string | null
   /** Its copy of production's data. */
   readonly data: BranchDataView
   /**
@@ -93,6 +106,18 @@ export interface BranchesRuntime {
   stop(name: string): Promise<BranchView>
   /** Drops its sandbox and its data, then forgets it. */
   delete(name: string): Promise<BranchView>
+  /**
+   * Lets you into a running branch: the branch prepares a session for you, and the returned URL,
+   * on the branch's own origin, trades a one-time code for it. Open it within a minute.
+   */
+  signIn(name: string): Promise<{ readonly url: string }>
+}
+
+/** A one-time code for a branch CLI token, good for a minute, and where to trade it. */
+export interface BranchCliSignIn {
+  /** The branch's own origin: its preview's, which production forwards, or its sandbox's. */
+  readonly origin: string
+  readonly code: string
 }
 
 export interface BranchesRuntimeDependencies {
@@ -109,7 +134,8 @@ export function createBranchesRuntime(
   dependencies: BranchesRuntimeDependencies
 ): BranchesRuntime {
   const { projectId } = runtime
-  const view = (branch: HostedBranchRecord) => toBranchView(branch)
+  const previewDomain = dependencies.source?.previewDomain ?? null
+  const view = (branch: HostedBranchRecord) => toBranchView(branch, previewDomain)
 
   const store = (): HostedBranchStorage => {
     assertMayManageBranches(runtime)
@@ -161,6 +187,58 @@ export function createBranchesRuntime(
 
   const deleting = (branch: HostedBranchRecord) =>
     branch.wanted === "deleted" ? "is being deleted. Create it again once it is gone." : null
+
+  /**
+   * Asks the branch, with its key, for a one-time code for the person asking: what a browser trades
+   * on the branch's origin.
+   */
+  const handOver = async (name: string): Promise<BranchCliSignIn> => {
+    const branches = store()
+    const branch = await branches.get({ projectId, name })
+    if (!branch) throw new Error(`[Sixb] There is no branch '${name}'. Create it first.`)
+
+    // Not started, its sandbox has nothing to sign anyone into.
+    if (branch.wanted !== "running") {
+      throw new Error(`[Sixb] Branch '${name}' does not run in its sandbox: start it first.`)
+    }
+    if (branch.state !== "ready" || !branch.url) {
+      throw new Error(`[Sixb] Branch '${name}' is not ready yet: it is ${branch.state}.`)
+    }
+
+    const person = await signingIn(runtime, execution)
+
+    // The branch's code answers this request, and production sends it from its own network:
+    // followed, a redirect would carry the key and the person anywhere production reaches.
+    const response = await fetch(new URL(BRANCH_HANDOVER_PREPARE_PATH, branch.url), {
+      method: "POST",
+      headers: { "content-type": "application/json", [BRANCH_KEY_HEADER]: branch.key },
+      body: JSON.stringify(person),
+      redirect: "error",
+      signal: AbortSignal.timeout(HANDOVER_TIMEOUT_MS),
+    }).catch((error: unknown) => {
+      if (isRefusedRedirect(error)) {
+        throw new Error(
+          `[Sixb] Branch '${name}' answered with a redirect, which production never follows. ` +
+            "The branch's code must answer the sign-in itself."
+        )
+      }
+      throw new Error(`[Sixb] Branch '${name}' did not answer: ${errorMessage(error)}`)
+    })
+    const answer = (await response.json().catch(() => null)) as {
+      code?: unknown
+      error?: unknown
+    } | null
+    if (!response.ok || typeof answer?.code !== "string") {
+      // The branch's own reason, when it gave one: it is about the person, never a secret.
+      const reason = typeof answer?.error === "string" ? answer.error : `HTTP ${response.status}`
+      throw new Error(`[Sixb] Branch '${name}' did not let you in: ${reason}`)
+    }
+
+    return {
+      origin: branchPreviewOrigin(branch, previewDomain) ?? new URL(branch.url).origin,
+      code: answer.code,
+    }
+  }
 
   return {
     list: async () => {
@@ -240,7 +318,86 @@ export function createBranchesRuntime(
     stop: (name) => want(name, () => ({ wanted: "stopped" }), deleting),
 
     delete: (name) => want(name, () => ({ wanted: "deleted" })),
+
+    signIn: async (name) => {
+      const { origin, code } = await handOver(name)
+
+      const url = new URL(BRANCH_HANDOVER_SIGN_IN_PATH, origin)
+      url.searchParams.set("code", code)
+      return { url: url.toString() }
+    },
   }
+}
+
+/** Refuses what production lacks something for, saying what. */
+function refuseUnavailable(unavailable: BranchesUnavailable | null, needs = "Branches need"): void {
+  if (unavailable) throw new Error(`[Sixb] ${needs} ${unavailable.message}.`)
+}
+
+/** How long production waits for a branch to prepare a session. */
+const HANDOVER_TIMEOUT_MS = 10_000
+
+/** The person signing in, as production knows them: who the branch lets in. */
+async function signingIn(
+  runtime: SixbRuntimeContext,
+  execution: ExecutionContext
+): Promise<BranchHandoverPerson> {
+  const requester = execution.requestedBy
+  if (requester?.type !== "user") {
+    throw new AuthorizationError("branch:person", "[Sixb] Only a person signs into a branch.")
+  }
+  const auth = runtime.storage.auth
+  if (!auth) throw new Error("[Sixb] Signing into a branch takes storage.auth's members.")
+
+  const user = await auth.users.getById({ projectId: runtime.projectId, id: requester.id })
+  if (!user || user.status !== "active") {
+    throw new Error(`[Sixb] '${requester.id}' is not an active member.`)
+  }
+  const memberships = await auth.groupMemberships.listForUser({
+    projectId: runtime.projectId,
+    userId: user.id,
+  })
+  const groupIds = memberships.map((membership) => membership.groupId)
+
+  // The branch holds a person in their groups once, for every session of theirs there: all of
+  // them, or a narrower token would narrow the browser's session too. A personal access token
+  // acting in fewer would let a session in wider than itself, so it signs nobody in.
+  const resolved = resolveRuntimeAuthorization(runtime.runtimeAuthorization)
+  if (resolved.type === "principal") {
+    const acting = new Set(resolved.context.groupIds)
+    if (groupIds.some((groupId) => !acting.has(groupId))) {
+      const limited = groupIds.filter((groupId) => acting.has(groupId))
+      throw new AuthorizationError(
+        "branch:all-groups",
+        `[Sixb] Signing into a branch needs a token that acts with all your groups: this one is ${
+          limited.length > 0 ? `limited to ${wordList(limited)}` : "in none of them"
+        }. Sign in again with \`sixb login\`.`
+      )
+    }
+  }
+
+  return {
+    id: user.id,
+    email: user.email,
+    displayName: user.displayName ?? null,
+    groupIds,
+  }
+}
+
+/** `a`, `a and b`, `a, b and c`. */
+function wordList(words: readonly string[]): string {
+  return words.length < 2
+    ? words.join("")
+    : `${words.slice(0, -1).join(", ")} and ${words[words.length - 1]}`
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/** `fetch` refusing a redirect, under `redirect: "error"`. */
+function isRefusedRedirect(error: unknown): boolean {
+  return error instanceof Error && (error as { code?: unknown }).code === "UnexpectedRedirect"
 }
 
 /**
@@ -252,7 +409,7 @@ export function assertMayManageBranches(runtime: SixbRuntimeContext): void {
   assertAuthorized(runtime, { kind: "source.manage" })
 }
 
-export function toBranchView(branch: HostedBranchRecord): BranchView {
+export function toBranchView(branch: HostedBranchRecord, previewDomain: string | null): BranchView {
   return {
     name: branch.name,
     wanted: branch.wanted,
@@ -266,6 +423,7 @@ export function toBranchView(branch: HostedBranchRecord): BranchView {
       (notice): notice is BranchViewNotice => notice.code === "machine-ended"
     ),
     remoteCommit: branch.remoteCommit,
+    previewUrl: branchPreviewOrigin(branch, previewDomain),
     data: dataView(branch),
     claimed: branch.owner !== null && (branch.leaseExpiresAt?.getTime() ?? 0) > Date.now(),
     openedAt: branch.openedAt,
@@ -279,11 +437,6 @@ function dataView(branch: HostedBranchRecord): BranchDataView {
 
   const copy = loadedCopy(branch)
   return copy ? { state: "ready", takenAt: copy.takenAt } : { state: "copying" }
-}
-
-/** Refuses what production lacks something for, saying what. */
-function refuseUnavailable(unavailable: BranchesUnavailable | null, needs = "Branches need"): void {
-  if (unavailable) throw new Error(`[Sixb] ${needs} ${unavailable.message}.`)
 }
 
 /**

@@ -103,6 +103,8 @@ describe("branch mode", () => {
     )
     expect(result).toMatchObject({
       branch: BRANCH,
+      // Nobody signs into a branch but through the handover.
+      strategy: "branch-handover",
       runtime: { key: null, origin: null, productionOrigin: null, takenAt: null },
       onBranch: 1,
       production: 0,

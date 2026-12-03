@@ -45,6 +45,12 @@ contract: what `branches.open` returns has no `branches` of its own. Only the va
 a branch, so this repo's tests of a branch host run in a process started with it, as production
 starts one (`tests/on-branch/` in each package).
 
+On a branch, `createSixb()` also replaces the project's sign-in with the handover
+(`branchHandoverAuth`, `branches/handover.ts`): whoever started the branch, production or
+`sixb dev --branch`, lets people in with the key it gave the runtime (`SIXB_BRANCH_KEY`), and
+nothing else signs anyone in. What it was started with is `branchRuntimeOf(host)`
+(`branches/runtime.ts`).
+
 ## The gates
 
 Every gate answers with a `branch.refused` error, `[Sixb] Branch "<name>": …`, saying what and what
@@ -63,6 +69,7 @@ to do instead (`refusals.ts`). Nothing turned off is a silent no-op. The HTTP AP
 | Inbound webhooks refused before a run is admitted | `registerWebhookRoutes` (server) | Providers call production |
 | Directory checks off, and refused when called | `SixbHost.directoryPasses`, `AuthRuntime.checkDirectory` | They suspend people |
 | No invitation and no sign-in link emailed | `withoutEmails` in `auth/runtime.ts` | A branch's members are production's people |
+| No access token and no share link | `AuthRuntime.assertMakesAccessTokens`, `issueByDefinition` in `shares/execution.ts` | People come in through the handover only, for sessions that end within 4 hours |
 | Agent turns and agent steps on | Nothing to gate | A model call writes nothing to production. Their actions and connectors hit the gates above; their sandbox's source access and their web tools do not (below) |
 
 ## Keeping to itself
