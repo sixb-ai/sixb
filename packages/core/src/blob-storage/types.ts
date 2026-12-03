@@ -1,3 +1,4 @@
+import type { Branches } from "../provider-branches"
 export type BlobDigest = `sha256:${string}`
 
 /**
@@ -57,6 +58,9 @@ export interface BlobStorage {
   put(input: PutBlobInput): Promise<FileRef>
   open(blobId: string): Promise<ReadableStream<Uint8Array>>
   stat(blobId: string): Promise<BlobInfo | null>
+
+  /** Branches of this storage: a folder of its own, read before the files it was created from. */
+  readonly branches?: Branches<BlobStorage>
 
   /** Release external resources. Optional: a provider that owns none omits it. */
   close?(): void | Promise<void>

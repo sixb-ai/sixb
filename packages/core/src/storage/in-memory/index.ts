@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks"
+import type { Branches } from "../../provider-branches"
 import { InMemoryActionRunStorage } from "../action-runs"
 import { type ActivityStorage, InMemoryActivityStorage } from "../activity"
 import { type AgentStorage, InMemoryAgentStorage } from "../agents"
@@ -59,6 +60,13 @@ import {
   type WorkflowInterventionStorage,
 } from "../workflow-interventions"
 import { InMemoryWorkflowRunStorage, type WorkflowRunStorage } from "../workflow-runs"
+import {
+  branchCopyExecution,
+  branchSnapshot,
+  committedProjects,
+  InMemoryStorageBranches,
+  newCopyExecutionId,
+} from "./branches"
 import { registerInMemoryStorageTestingAdapter } from "./testing"
 
 /**
@@ -173,7 +181,20 @@ export class InMemoryStorage implements Storage {
   readonly connectorConnections: ConnectorConnectionStorage
   readonly activity: ActivityStorage
 
+  /**
+   * Production's data at one moment, each branch a storage of its own; see `./branches`. A branch's
+   * storage has none: branches are created from production only.
+   */
+  get branches(): Branches<InMemoryStorage> | undefined {
+    return this.#branches
+  }
+
+  #branches: Branches<InMemoryStorage> | undefined
+  readonly #options: InMemoryStorageOptions
+
   constructor(options: InMemoryStorageOptions = {}) {
+    this.#options = options
+    this.#branches = new InMemoryStorageBranches(() => this.branchCopy())
     this.connectorConnectionStorage = new InMemoryConnectorConnectionStorage(
       options.connectorConnections
     )
@@ -285,6 +306,24 @@ export class InMemoryStorage implements Storage {
       workflowId: node.workflowId,
       workflowRunId: node.workflowRunId,
     }
+  }
+
+  /**
+   * A storage holding what a branch keeps of this one's data, taken under its lock: later writes
+   * to either never reach the other.
+   */
+  private async branchCopy(): Promise<InMemoryStorage> {
+    const branch = new InMemoryStorage(this.#options)
+    branch.#branches = undefined
+
+    const executionId = newCopyExecutionId()
+    const production = await this.withStorageOperation(() => this.snapshot())
+    branch.restore(branchSnapshot(production, branch.snapshot(), executionId))
+
+    for (const projectId of committedProjects(production)) {
+      await branch.executions.create(branchCopyExecution(projectId, executionId))
+    }
+    return branch
   }
 
   private readonly transactionScope = new AsyncLocalStorage<object>()

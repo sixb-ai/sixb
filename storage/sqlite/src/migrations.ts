@@ -345,6 +345,7 @@ export const sqliteStorageMigrations = defineMigrations({
     sqliteSql("111-artifact-video-export-asks", artifactVideoExportAsksSql),
     sqliteSql("112-agent-message-artifact-context", agentMessageArtifactContextSql),
     sqliteSql("113-agent-turn-vectors", agentTurnVectorsSql),
+    sqliteSql("114-branch-copy-executions", branchCopyExecutionsSql),
   ],
 })
 
@@ -801,3 +802,6 @@ import agentMessageArtifactContextSql from "./migrations/112-agent-message-artif
   type: "text",
 }
 import agentTurnVectorsSql from "./migrations/113-agent-turn-vectors.sql" with { type: "text" }
+import branchCopyExecutionsSql from "./migrations/114-branch-copy-executions.sql" with {
+  type: "text",
+}

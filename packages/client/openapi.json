@@ -35457,6 +35457,20 @@
                                             },
                                             "required": ["type", "threadId"],
                                             "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "type": {
+                                                "type": "string",
+                                                "enum": ["storage.createBranch"]
+                                              },
+                                              "copyId": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": ["type", "copyId"],
+                                            "additionalProperties": false
                                           }
                                         ]
                                       }
@@ -35654,6 +35668,20 @@
                                               }
                                             },
                                             "required": ["type", "threadId"],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "type": {
+                                                "type": "string",
+                                                "enum": ["storage.createBranch"]
+                                              },
+                                              "copyId": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": ["type", "copyId"],
                                             "additionalProperties": false
                                           }
                                         ]
@@ -80868,6 +80896,20 @@
                                             },
                                             "required": ["type", "threadId"],
                                             "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "type": {
+                                                "type": "string",
+                                                "enum": ["storage.createBranch"]
+                                              },
+                                              "copyId": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": ["type", "copyId"],
+                                            "additionalProperties": false
                                           }
                                         ]
                                       }
@@ -81065,6 +81107,20 @@
                                               }
                                             },
                                             "required": ["type", "threadId"],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "type": {
+                                                "type": "string",
+                                                "enum": ["storage.createBranch"]
+                                              },
+                                              "copyId": {
+                                                "type": "string"
+                                              }
+                                            },
+                                            "required": ["type", "copyId"],
                                             "additionalProperties": false
                                           }
                                         ]
@@ -82109,6 +82165,20 @@
                                                 },
                                                 "required": ["type", "threadId"],
                                                 "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "type": {
+                                                    "type": "string",
+                                                    "enum": ["storage.createBranch"]
+                                                  },
+                                                  "copyId": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": ["type", "copyId"],
+                                                "additionalProperties": false
                                               }
                                             ]
                                           }
@@ -82647,6 +82717,20 @@
                                                   }
                                                 },
                                                 "required": ["type", "threadId"],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "type": {
+                                                    "type": "string",
+                                                    "enum": ["storage.createBranch"]
+                                                  },
+                                                  "copyId": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": ["type", "copyId"],
                                                 "additionalProperties": false
                                               }
                                             ]
@@ -83187,6 +83271,20 @@
                                                 },
                                                 "required": ["type", "threadId"],
                                                 "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "type": {
+                                                    "type": "string",
+                                                    "enum": ["storage.createBranch"]
+                                                  },
+                                                  "copyId": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": ["type", "copyId"],
+                                                "additionalProperties": false
                                               }
                                             ]
                                           }
@@ -83695,6 +83793,20 @@
                                                 },
                                                 "required": ["type", "threadId"],
                                                 "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "type": {
+                                                    "type": "string",
+                                                    "enum": ["storage.createBranch"]
+                                                  },
+                                                  "copyId": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": ["type", "copyId"],
+                                                "additionalProperties": false
                                               }
                                             ]
                                           }
@@ -84090,6 +84202,20 @@
                                                   }
                                                 },
                                                 "required": ["type", "threadId"],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "type": {
+                                                    "type": "string",
+                                                    "enum": ["storage.createBranch"]
+                                                  },
+                                                  "copyId": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": ["type", "copyId"],
                                                 "additionalProperties": false
                                               }
                                             ]
@@ -84627,6 +84753,20 @@
                                                 },
                                                 "required": ["type", "threadId"],
                                                 "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "type": {
+                                                    "type": "string",
+                                                    "enum": ["storage.createBranch"]
+                                                  },
+                                                  "copyId": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": ["type", "copyId"],
+                                                "additionalProperties": false
                                               }
                                             ]
                                           }
@@ -85162,6 +85302,20 @@
                                                   }
                                                 },
                                                 "required": ["type", "threadId"],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "type": {
+                                                    "type": "string",
+                                                    "enum": ["storage.createBranch"]
+                                                  },
+                                                  "copyId": {
+                                                    "type": "string"
+                                                  }
+                                                },
+                                                "required": ["type", "copyId"],
                                                 "additionalProperties": false
                                               }
                                             ]

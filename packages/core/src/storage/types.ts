@@ -356,6 +356,8 @@ export type {
 } from "./workflow-runs"
 export { WORKFLOW_RUN_FAILURE_CODES, WorkflowRunError } from "./workflow-runs"
 
+import type { Branches } from "../provider-branches"
+
 export interface StorageTransactionOptions {
   readonly isolation?: "default" | "serializable"
 }
@@ -388,6 +390,9 @@ export interface Storage {
   lakeRetentionRuns?: LakeRetentionRunStorage
   connectorConnections?: ConnectorConnectionStorage
   activity?: ActivityStorage
+
+  /** Branches of this storage: production's data at one moment, in this storage's own place. */
+  readonly branches?: Branches<Storage>
 
   /** Lightweight reachability probe. It must not open a write transaction or run migrations. */
   ping(): Promise<void>
