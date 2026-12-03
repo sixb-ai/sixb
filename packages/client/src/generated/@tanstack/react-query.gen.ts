@@ -30,6 +30,7 @@ import {
   createAuthPersonalAccessToken,
   createAuthServiceAccount,
   createAuthServiceAccountAccessToken,
+  createBranch,
   createDeviceAuthorization,
   createFileUpload,
   decideAgentApproval,
@@ -38,6 +39,7 @@ import {
   deleteArtifact,
   deleteArtifactComment,
   deleteArtifactStateValue,
+  deleteBranch,
   disableAuthServiceAccount,
   disconnectConnectorConnection,
   editAgentThreadMessage,
@@ -155,6 +157,7 @@ import {
   listAuthServiceAccountAccessTokens,
   listAuthServiceAccounts,
   listAuthSessions,
+  listBranches,
   listConnectorAccounts,
   listConnectorConnectionSyncRuns,
   listConnectorConnections,
@@ -197,6 +200,7 @@ import {
   reauthorizeConnectorConnection,
   recreateAgentThreadSandbox,
   refreshAuthSession,
+  refreshBranch,
   releaseAgentComputerSession,
   removeAgentThreadParticipant,
   requestAction,
@@ -225,9 +229,11 @@ import {
   signOut,
   signOutAll,
   signOutSharedAccess,
+  startBranch,
   startConnectorConnectionRun,
   startVideoGeneration,
   stopAgentBackgroundCommand,
+  stopBranch,
   submitWorkflowIntervention,
   suspendAuthMember,
   transcribeAudio,
@@ -302,6 +308,9 @@ import type {
   CreateAuthServiceAccountData,
   CreateAuthServiceAccountError,
   CreateAuthServiceAccountResponse,
+  CreateBranchData,
+  CreateBranchError,
+  CreateBranchResponse,
   CreateDeviceAuthorizationData,
   CreateDeviceAuthorizationError,
   CreateDeviceAuthorizationResponse,
@@ -326,6 +335,9 @@ import type {
   DeleteArtifactStateValueData,
   DeleteArtifactStateValueError,
   DeleteArtifactStateValueResponse,
+  DeleteBranchData,
+  DeleteBranchError,
+  DeleteBranchResponse,
   DisableAuthServiceAccountData,
   DisableAuthServiceAccountError,
   DisableAuthServiceAccountResponse,
@@ -672,6 +684,9 @@ import type {
   ListAuthSessionsData,
   ListAuthSessionsError,
   ListAuthSessionsResponse,
+  ListBranchesData,
+  ListBranchesError,
+  ListBranchesResponse,
   ListConnectorAccountsData,
   ListConnectorAccountsResponse,
   ListConnectorConnectionSyncRunsData,
@@ -785,6 +800,9 @@ import type {
   RefreshAuthSessionData,
   RefreshAuthSessionError,
   RefreshAuthSessionResponse,
+  RefreshBranchData,
+  RefreshBranchError,
+  RefreshBranchResponse,
   ReleaseAgentComputerSessionData,
   ReleaseAgentComputerSessionError,
   RemoveAgentThreadParticipantData,
@@ -867,6 +885,9 @@ import type {
   SignOutSharedAccessData,
   SignOutSharedAccessError,
   SignOutSharedAccessResponse,
+  StartBranchData,
+  StartBranchError,
+  StartBranchResponse,
   StartConnectorConnectionRunData,
   StartConnectorConnectionRunError,
   StartConnectorConnectionRunResponse,
@@ -876,6 +897,9 @@ import type {
   StopAgentBackgroundCommandData,
   StopAgentBackgroundCommandError,
   StopAgentBackgroundCommandResponse,
+  StopBranchData,
+  StopBranchError,
+  StopBranchResponse,
   SubmitWorkflowInterventionData,
   SubmitWorkflowInterventionError,
   SubmitWorkflowInterventionResponse,
@@ -3287,6 +3311,152 @@ export const runScheduleMutation = (
   > = {
     mutationFn: async (fnOptions) => {
       const { data } = await runSchedule({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
+/**
+ * Delete a branch: its sandbox and its data
+ */
+export const deleteBranchMutation = (
+  options?: Partial<Options<DeleteBranchData>>
+): UseMutationOptions<DeleteBranchResponse, DeleteBranchError, Options<DeleteBranchData>> => {
+  const mutationOptions: UseMutationOptions<
+    DeleteBranchResponse,
+    DeleteBranchError,
+    Options<DeleteBranchData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await deleteBranch({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
+export const listBranchesQueryKey = (options?: Options<ListBranchesData>) =>
+  createQueryKey("listBranches", options)
+
+/**
+ * List the branches next to production
+ */
+export const listBranchesOptions = (options?: Options<ListBranchesData>) =>
+  queryOptions<
+    ListBranchesResponse,
+    ListBranchesError,
+    ListBranchesResponse,
+    ReturnType<typeof listBranchesQueryKey>
+  >({
+    queryFn: async ({ queryKey, signal }) => {
+      const { data } = await listBranches({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      })
+      return data
+    },
+    queryKey: listBranchesQueryKey(options),
+  })
+
+/**
+ * Create a branch of production's data for a git branch
+ *
+ * Production branches its data, as it is now, in its own providers: the branch reads `copying` until it is done. A branch that exists stays as it is, except one whose copy failed, which is copied again. Nothing runs it yet: start it to run it in its sandbox.
+ */
+export const createBranchMutation = (
+  options?: Partial<Options<CreateBranchData>>
+): UseMutationOptions<CreateBranchResponse, CreateBranchError, Options<CreateBranchData>> => {
+  const mutationOptions: UseMutationOptions<
+    CreateBranchResponse,
+    CreateBranchError,
+    Options<CreateBranchData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await createBranch({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
+/**
+ * Run a branch's code in its sandbox, from its pushed git branch
+ *
+ * The branch runs once its data is copied, and stops after 20 minutes nobody reaches it. A branch whose copy failed waits for a create or a refresh.
+ */
+export const startBranchMutation = (
+  options?: Partial<Options<StartBranchData>>
+): UseMutationOptions<StartBranchResponse, StartBranchError, Options<StartBranchData>> => {
+  const mutationOptions: UseMutationOptions<
+    StartBranchResponse,
+    StartBranchError,
+    Options<StartBranchData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await startBranch({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
+/**
+ * Branch a branch's data again from production, discarding what it wrote
+ *
+ * A sandbox running the branch starts again on the new copy.
+ */
+export const refreshBranchMutation = (
+  options?: Partial<Options<RefreshBranchData>>
+): UseMutationOptions<RefreshBranchResponse, RefreshBranchError, Options<RefreshBranchData>> => {
+  const mutationOptions: UseMutationOptions<
+    RefreshBranchResponse,
+    RefreshBranchError,
+    Options<RefreshBranchData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await refreshBranch({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
+/**
+ * Stop a branch's sandbox; its data stays
+ */
+export const stopBranchMutation = (
+  options?: Partial<Options<StopBranchData>>
+): UseMutationOptions<StopBranchResponse, StopBranchError, Options<StopBranchData>> => {
+  const mutationOptions: UseMutationOptions<
+    StopBranchResponse,
+    StopBranchError,
+    Options<StopBranchData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await stopBranch({
         ...options,
         ...fnOptions,
         throwOnError: true,

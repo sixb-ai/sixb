@@ -13,6 +13,9 @@ import { type ArtifactsRuntime, createArtifactsRuntime } from "../artifacts/exec
 import { type BlobsRuntime, createBlobsRuntime } from "../blob-storage/execution"
 import type { BlobStorage } from "../blob-storage/types"
 import type { SixbBranch } from "../branch-mode"
+import { type BranchesRuntime, createBranchesRuntime } from "../branches/execution"
+import type { BranchesUnavailable } from "../branches/hosting"
+import type { ProjectSource } from "../branches/source"
 import { registerConnectorConnectionsRuntime } from "../connectors/connections/capability"
 import type { ConnectorConnectionProcess } from "../connectors/connections/contracts"
 import { createConnectorConnectionsRuntime } from "../connectors/connections/execution"
@@ -74,6 +77,8 @@ export interface Sixb<TParams extends Record<string, unknown> = Record<string, u
   readonly schedules: SchedulesRuntime
   readonly shares: SharesRuntime
   readonly users: UsersRuntime
+  /** The branches that run next to production: open, refresh, stop and delete them. */
+  readonly branches: BranchesRuntime
   readonly connector: ConnectorRuntime
   readonly blobs: BlobsRuntime
 }
@@ -92,6 +97,11 @@ export interface SixbDependencies {
   readonly activity: ActivityService
   readonly connectorService: ConnectorService
   readonly connectorConnections?: ConnectorConnectionProcess
+  readonly source: ProjectSource | null
+  /** What production lacks to branch its data, or null when it can (`branches/hosting.ts`). */
+  readonly branchesUnavailable: () => BranchesUnavailable | null
+  /** What production lacks to run a branch in a sandbox, or null when it can. */
+  readonly branchSandboxUnavailable: () => BranchesUnavailable | null
   readonly members: MemberStatusRuntime
   readonly blobStorage: BlobStorage
   readonly apiPublicOrigin: () => string | undefined
@@ -222,6 +232,11 @@ function createExecutionFacades<TParams extends Record<string, unknown>>(
     schedules: createSchedulesRuntime(runtime, dependencies.definitions),
     shares: createSharesRuntime(runtime, execution, dependencies.definitions.shares),
     users: createUsersRuntime(runtime, dependencies.members),
+    branches: createBranchesRuntime(runtime, execution, {
+      source: dependencies.source,
+      unavailable: dependencies.branchesUnavailable,
+      sandboxUnavailable: dependencies.branchSandboxUnavailable,
+    }),
     connector: createConnectorRuntime(runtime, execution, dependencies.connectorService),
     blobs: createBlobsRuntime(
       runtime,

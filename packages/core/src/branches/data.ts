@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import type { BlobStorage } from "../blob-storage"
 import type { LakeStorage } from "../lake-storage/types"
 import type { Branches } from "../provider-branches"
+import type { HostedBranchData, HostedBranchRecord } from "../storage/branches"
 import type { Storage } from "../storage/types"
 
 /**
@@ -42,17 +43,28 @@ function branchedProviders(host: BranchDataHost): readonly BranchedProvider[] {
  * Makes the branch's data: production's, as it is now, in each provider's own storage. A step that
  * fails drops what the steps before it made, so a branch has all of its data or none. A provider
  * refuses a name it holds already: `dropBranchData` first, for a new copy.
+ *
+ * `fence` throws unless the caller still holds the branch. It runs before each step and before
+ * that clean-up: a caller paused long enough to lose the branch stops there, and leaves what it
+ * made to whoever holds the branch now, whose copy drops it first.
  */
-export async function createBranchData(host: BranchDataHost, name: string): Promise<void> {
+export async function createBranchData(
+  host: BranchDataHost,
+  name: string,
+  fence: () => Promise<void> = async () => {}
+): Promise<void> {
   const providers = branchedProviders(host)
   const created: BranchedProvider[] = []
 
   try {
     for (const provider of providers) {
+      await fence()
       await provider.branches.create(name)
       created.push(provider)
     }
   } catch (error) {
+    await fence()
+
     for (const provider of created.reverse()) {
       await provider.branches.drop(name).catch((dropping: unknown) => {
         console.error(
@@ -121,4 +133,22 @@ export function branchNamespaceName(branch: string): string {
     .replace(/-+$/, "")
 
   return slug ? `${slug}-${hash}` : hash
+}
+
+/** The copy the branch holds, unless a new one was asked for since. */
+export function loadedCopy(
+  branch: Pick<HostedBranchRecord, "data" | "copyRequestedAt">
+): HostedBranchData | null {
+  if (!branch.data) return null
+  return branch.copyRequestedAt.getTime() <= branch.data.takenAt.getTime() ? branch.data : null
+}
+
+/**
+ * Whether the branch waits for a copy: none was taken since one was asked for, and the last one
+ * did not fail. A failed copy waits for someone to ask again.
+ */
+export function copyWanted(
+  branch: Pick<HostedBranchRecord, "data" | "copyRequestedAt" | "copyError">
+): boolean {
+  return branch.copyError === null && loadedCopy(branch) === null
 }

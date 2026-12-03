@@ -116,6 +116,31 @@ describe("a branch's data", () => {
     }
   })
 
+  // A worker paused mid-copy may have lost the branch to another, whose copy reuses the name: it
+  // goes no further, and drops nothing that may now be the other's. Guard check: drop the `fence()`
+  // calls in `createBranchData`: the lake is made, then the objects are dropped.
+  test("stops, dropping nothing, once the caller no longer holds the branch", async () => {
+    for (const lostAt of ["step", "clean-up"] as const) {
+      const { host, log } = production(lostAt === "clean-up" ? { create: "lake" } : {})
+      let fences = 0
+      const lost = new Error("lost the branch")
+      // The objects' step goes through; the hold is lost before the next step, or before the
+      // clean-up after the lake fails.
+      const fence = async () => {
+        fences += 1
+        if (fences > (lostAt === "step" ? 1 : 2)) throw lost
+      }
+
+      const error = await createBranchData(host, NAME, fence).catch((caught: unknown) => caught)
+
+      expect(error).toBe(lost)
+      expect(log).toEqual(
+        lostAt === "step" ? ["create objects"] : ["create objects", "create lake"]
+      )
+      expect(await host.storage.branches?.list()).toEqual([NAME])
+    }
+  })
+
   // Guard check: stop at the first failure in `dropBranchData`: the objects are never dropped.
   test("asks every provider to drop, then says the first that failed", async () => {
     const { host, log } = production({ drop: "lake" })

@@ -31,6 +31,8 @@ import {
   resolveHostBranch,
   type SixbBranch,
 } from "../branch-mode"
+import { branchesUnavailable, branchSandboxUnavailable } from "../branches/hosting"
+import { captureProjectSource, type ProjectSource } from "../branches/source"
 import type { Broker } from "../broker"
 import { canonicalTimeZone } from "../calendar"
 import {
@@ -203,6 +205,8 @@ export interface SixbHostOptions<in out TParams extends ParamsConfig = ParamsCon
   /** The folder each definition sits in below its directory. createSixb() discovers them. */
   definitionFolders?: DefinitionFolderIndex
   auth?: SixbAuthConfig
+  /** Where the project's code lives, so production can run its git branches. */
+  source?: ProjectSource
 }
 
 // Invariant by declaration, like `SixbHostOptions`: left to measurement, TypeScript probes `TParams`
@@ -242,8 +246,25 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
   readonly lakeStorage: LakeStorage
   readonly blobStorage: BlobStorage
   readonly queues: Queues
-  readonly sandboxes?: Pick<SandboxFactory, "create" | "resume">
+  readonly sandboxes?: Pick<
+    SandboxFactory,
+    | "create"
+    | "resume"
+    | "destroy"
+    | "stop"
+    | "sharesHost"
+    | "runsBranches"
+    | "forwardsRequestCredentials"
+    | "servesOnLoopback"
+  >
+  /**
+   * The variables the sandbox recipe sets, by name. Its provider gives them to every sandbox it
+   * makes, so a hosted branch refuses a recipe that sets any.
+   */
+  readonly sandboxRecipeEnv: readonly string[]
   readonly projectRoot: string
+  /** Where the project's code lives, or null when the project named no repository. */
+  readonly source: ProjectSource | null
   private readonly cron: MaintenancePass
   private readonly errorReporter: ErrorReporter
   /** What every execution in this process runs on once it has bound a script; see `withScope`. */
@@ -284,7 +305,9 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
       ? namespaceQueues(options.queues, this.projectId, transportId)
       : options.queues
     this.sandboxes = options.sandboxes
+    this.sandboxRecipeEnv = Object.keys(options.sandboxes?.configuration?.env ?? {})
     this.projectRoot = resolve(options.projectRoot ?? process.cwd())
+    this.source = options.source === undefined ? null : captureProjectSource(options.source)
 
     const definitions = resolveDefinitions(options)
     assertViewConditionsReadable({
@@ -667,6 +690,9 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
         : { connectorConnections: this.connectorService.connectionProcess }),
       blobStorage: this.blobStorage,
       apiPublicOrigin: () => getApiPublicOrigin(this),
+      source: this.source,
+      branchesUnavailable: () => branchesUnavailable(this),
+      branchSandboxUnavailable: () => branchSandboxUnavailable(this),
       lakeStorage: this.lakeStorage,
       datasetVersionMarkings: this.datasetVersionMarkings,
       datasetIngest: this.datasetIngest,
