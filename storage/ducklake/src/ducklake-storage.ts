@@ -86,7 +86,8 @@ export class DuckLakeStorage implements LakeStorageWithSql<"duckdb"> {
       normalizedOptions,
       this.connections,
       this.datasets,
-      this.snapshotReader
+      this.snapshotReader,
+      branchDataPath === undefined ? { branches: this.branches } : { branchDataPath }
     )
     this.rows = new DuckLakeRowReader(normalizedOptions, this.connections, this.snapshotReader)
     this.changes = new DuckLakeChangeReader(

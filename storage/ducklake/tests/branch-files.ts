@@ -1,10 +1,12 @@
 import { readdir } from "node:fs/promises"
 import { join, relative } from "node:path"
+import type { LakeStorage } from "@sixb/core/lake-storage"
 import { S3Client } from "bun"
 import { DuckLakeStorage, type DuckLakeStorageOptions } from "../src"
 import { branchDataPath } from "../src/internal/ducklake-branches"
 import type { DuckLakeConnectionManager } from "../src/internal/ducklake-connection-manager"
 import { withTrailingSlash } from "../src/internal/lake-files"
+import { duckLakeMetadataTableName } from "../src/internal/sql"
 
 /** A lake whose `branches` is there: every catalog the suites run on branches. */
 export type BranchingDuckLake = DuckLakeStorage & {
@@ -28,6 +30,27 @@ export function listLakeFiles(lake: DuckLakeStorage, branch?: string): Promise<s
   const root = branch === undefined ? main : branchDataPath(main, branch)
 
   return root.startsWith("s3://") ? listBucket(new URL(root).pathname.slice(1)) : listLocal(root)
+}
+
+/**
+ * Moves everything a lake recorded `ms` into the past: its commits, and when it scheduled files
+ * for deletion. On main or on a branch: each lake's own catalog.
+ */
+export async function ageLake(lake: LakeStorage, ms: number): Promise<void> {
+  if (!(lake instanceof DuckLakeStorage)) throw new Error("Not a DuckLake lake.")
+
+  const options = optionsOf(lake)
+  const runtime = await connectionsOf(lake).attachedRuntime()
+  const interval = `INTERVAL '${Math.round(ms)} milliseconds'`
+
+  for (const [table, column] of [
+    ["ducklake_snapshot", "snapshot_time"],
+    ["ducklake_files_scheduled_for_deletion", "schedule_start"],
+  ] as const) {
+    await runtime.run(
+      `UPDATE ${duckLakeMetadataTableName(options, table)} SET ${column} = CAST(CAST(${column} AS TIMESTAMPTZ) - ${interval} AS TIMESTAMPTZ)`
+    )
+  }
 }
 
 export function connectionsOf(lake: DuckLakeStorage): DuckLakeConnectionManager {
