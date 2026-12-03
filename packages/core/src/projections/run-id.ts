@@ -1,6 +1,11 @@
 import { sha256Canonical } from "../materialization/identity"
 import type { ProjectionMaterializationIdentity } from "../materialization/model"
 
+/**
+ * A projection run is named by what it applies, so every process derives the same id. A branch's
+ * runs are kept in its own storage, so its ids are derived the same way: a run copied from
+ * production with the branch's objects is the run a branch dispatching that version finds.
+ */
 export function createProjectionRunId(
   projectId: string,
   identity: ProjectionMaterializationIdentity
