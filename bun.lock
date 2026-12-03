@@ -274,7 +274,7 @@
     },
     "connectors/microsoft": {
       "name": "@sixb/connector-microsoft",
-      "version": "0.2.5",
+      "version": "0.2.11",
       "dependencies": {
         "@azure/msal-node": "^6.0.0",
         "@sixb/connector-rest": "workspace:^",
@@ -493,7 +493,7 @@
     },
     "deploy/ssh": {
       "name": "@sixb/deploy-ssh",
-      "version": "0.2.7",
+      "version": "0.2.11",
       "bin": {
         "sixb-deploy-ssh": "./src/server/cli.ts",
       },
@@ -712,7 +712,7 @@
     },
     "packages/agent": {
       "name": "@sixb/agent",
-      "version": "0.2.10",
+      "version": "0.2.11",
       "dependencies": {
         "@sixb/cli": "workspace:^",
         "hast-util-from-parse5": "^8.0.4",
@@ -737,7 +737,7 @@
     },
     "packages/agent-worker": {
       "name": "@sixb/agent-worker",
-      "version": "0.2.10",
+      "version": "0.2.11",
       "dependencies": {
         "@sixb/agent": "workspace:*",
       },
@@ -754,7 +754,7 @@
     },
     "packages/app": {
       "name": "@sixb/app",
-      "version": "0.2.8",
+      "version": "0.2.11",
       "dependencies": {
         "@sixb/client": "workspace:^",
         "@sixb/core": "workspace:^",
@@ -787,7 +787,7 @@
     },
     "packages/cli": {
       "name": "@sixb/cli",
-      "version": "0.2.10",
+      "version": "0.2.11",
       "bin": {
         "sixb": "./src/bin/sixb",
       },
@@ -798,7 +798,7 @@
     },
     "packages/client": {
       "name": "@sixb/client",
-      "version": "0.2.8",
+      "version": "0.2.11",
       "dependencies": {
         "@sixb/core": "workspace:^",
       },
@@ -825,7 +825,7 @@
     },
     "packages/core": {
       "name": "@sixb/core",
-      "version": "0.2.10",
+      "version": "0.2.11",
       "dependencies": {
         "mdast-util-from-markdown": "2.0.3",
         "mdast-util-gfm": "3.1.0",
@@ -847,7 +847,7 @@
     },
     "packages/create-sixb": {
       "name": "create-sixb",
-      "version": "0.2.2",
+      "version": "0.2.11",
       "bin": {
         "create-sixb": "./dist/index.js",
       },
@@ -876,7 +876,7 @@
     },
     "packages/lake-worker": {
       "name": "@sixb/lake-worker",
-      "version": "0.2.10",
+      "version": "0.2.11",
       "devDependencies": {
         "@sixb/core": "workspace:*",
         "@types/bun": "latest",
@@ -888,7 +888,7 @@
     },
     "packages/orchestrator": {
       "name": "@sixb/orchestrator",
-      "version": "0.2.10",
+      "version": "0.2.11",
       "devDependencies": {
         "@sixb/core": "workspace:*",
         "@types/bun": "latest",
@@ -900,7 +900,7 @@
     },
     "packages/pipeline-worker": {
       "name": "@sixb/pipeline-worker",
-      "version": "0.2.10",
+      "version": "0.2.11",
       "devDependencies": {
         "@sixb/core": "workspace:*",
         "@types/bun": "latest",
@@ -912,7 +912,7 @@
     },
     "packages/projection-worker": {
       "name": "@sixb/projection-worker",
-      "version": "0.2.10",
+      "version": "0.2.11",
       "devDependencies": {
         "@sixb/core": "workspace:*",
         "@types/bun": "latest",
@@ -924,7 +924,7 @@
     },
     "packages/render-worker": {
       "name": "@sixb/render-worker",
-      "version": "0.2.10",
+      "version": "0.2.11",
       "devDependencies": {
         "@sixb/core": "workspace:*",
         "@sixb/sandboxes-local": "workspace:*",
@@ -937,7 +937,7 @@
     },
     "packages/rules-worker": {
       "name": "@sixb/rules-worker",
-      "version": "0.2.10",
+      "version": "0.2.11",
       "devDependencies": {
         "@sixb/core": "workspace:*",
         "@types/bun": "latest",
@@ -949,7 +949,7 @@
     },
     "packages/server": {
       "name": "@sixb/server",
-      "version": "0.2.10",
+      "version": "0.2.11",
       "dependencies": {
         "@elysiajs/cors": "^1.2.0",
         "@elysiajs/openapi": "^1.4.16",
@@ -976,7 +976,7 @@
     },
     "packages/sixb": {
       "name": "sixb",
-      "version": "0.2.10",
+      "version": "0.2.11",
       "bin": {
         "sixb": "./src/index.ts",
       },
@@ -1011,7 +1011,7 @@
     },
     "packages/sync-worker": {
       "name": "@sixb/sync-worker",
-      "version": "0.2.10",
+      "version": "0.2.11",
       "devDependencies": {
         "@sixb/core": "workspace:*",
         "@types/bun": "latest",
@@ -1070,7 +1070,7 @@
     },
     "packages/workflow-worker": {
       "name": "@sixb/workflow-worker",
-      "version": "0.2.10",
+      "version": "0.2.11",
       "devDependencies": {
         "@sixb/core": "workspace:*",
         "@types/bun": "latest",
@@ -1082,7 +1082,7 @@
     },
     "queues/bullmq": {
       "name": "@sixb/queues-bullmq",
-      "version": "0.2.5",
+      "version": "0.2.11",
       "dependencies": {
         "bullmq": "^5.34.0",
         "ioredis": "^5.4.1",
@@ -1255,7 +1255,7 @@
     },
     "storage/pg": {
       "name": "@sixb/pg",
-      "version": "0.2.10",
+      "version": "0.2.11",
       "dependencies": {
         "postgres": "^3.4.5",
       },
@@ -1270,7 +1270,7 @@
     },
     "storage/sqlite": {
       "name": "@sixb/sqlite",
-      "version": "0.2.10",
+      "version": "0.2.11",
       "dependencies": {
         "sqlite-vec": "0.1.9",
       },

@@ -1,6 +1,6 @@
 {
   "name": "sixb",
-  "version": "0.2.10",
+  "version": "0.2.11",
   "description": "The sixb command: run, build and deploy a Sixb project, and work with its API",
   "keywords": [
     "sixb",

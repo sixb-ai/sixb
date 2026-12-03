@@ -2,7 +2,10 @@
 
 Sixb packages are versioned independently. Each release entry names the packages that shipped.
 
-## Unreleased
+## 2026-12-03 — Sixb 0.2.11
+
+0.2.11 ships every command in one `sixb` package that the project installs, lets the Agent find
+earlier conversations by meaning, and moves the document editors to Sixb's own engine.
 
 ### Breaking changes
 
@@ -32,6 +35,16 @@ Sixb packages are versioned independently. Each release entry names the packages
 
 ### Highlights
 
+- The Agent finds earlier conversations by meaning. `sixb.agent.threads.search({ text })`,
+  `POST /api/agent-threads/search` and `sixb threads search <text>` return the caller's closest
+  conversations, with their best turns and what they published. It searches only conversations the
+  caller owns or was added to, and needs an embedding model in `models.embedding` and storage that
+  searches vectors (pgvector or sqlite-vec); without them it answers `agent.search_unavailable`.
+  The Agent is told to search only when the project can.
+- A run in a shared conversation reaches only the project's memory, never its requester's personal
+  memory, sub-agents included.
+- The Microsoft connector reads the one message a Graph notification names, instead of syncing the
+  mailbox: one Graph call per notification. `isItemNotFound(error)` is new.
 - Conversations on models that replay encrypted reasoning, such as OpenAI's GPT and Google's
   Gemini, no longer compact long before their limit. The context estimate counted that reasoning
   as text, up to 15 bytes a token, and put such threads at two to four times what their calls
@@ -46,13 +59,25 @@ Sixb packages are versioned independently. Each release entry names the packages
   its size.
 - ⌘K's link field keeps the focus, so the address typed next goes into it rather than over the
   selected words.
+- The composer's model chip folds to an icon on narrow screens.
 
 ### Upgrade notes
 
+- Run `sixb db migrate`: PostgreSQL `116-agent-turn-vectors`, SQLite `113-agent-turn-vectors`.
+- Third-party queues must implement the new `turnIndexing` lane. `AgentWorker` consumes it.
 - A project that pinned `@tiptap/*` or `prosemirror-*` packages to match the document editor can
   remove them: `@sixb/app` loads neither.
 - A node or mark the document editor does not know stays in the live document, unshown, where the
   editor used to delete it for everyone.
+
+### Package versions
+
+- `0.2.11`: `@sixb/core`, `@sixb/client`, `@sixb/server`, `@sixb/app`, `@sixb/cli`, `@sixb/agent`,
+  `@sixb/orchestrator`, `@sixb/pg`, `@sixb/sqlite`, `@sixb/lake-worker`, `@sixb/agent-worker`,
+  `@sixb/render-worker`, `@sixb/pipeline-worker`, `@sixb/projection-worker`, `@sixb/rules-worker`,
+  `@sixb/sync-worker`, `@sixb/workflow-worker`, `@sixb/queues-bullmq`, `@sixb/deploy-ssh`,
+  `@sixb/connector-microsoft`, `create-sixb`.
+- `0.2.11` (new): `sixb`.
 
 ## 2026-11-25 — Sixb 0.2.10
 
