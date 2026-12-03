@@ -24,6 +24,8 @@ Sixb packages are versioned independently. Each release entry names the packages
 
 - On a PostgreSQL catalog, compaction no longer gives up when another process commits during a
   flush. DuckLake builds before `08089b16dc` lost deletes there.
+- Compaction that rewrites more than about 2 GB of a dataset's rows, to drop deleted ones, works in
+  several short commits instead of one long one, and lets waiting writes in between.
 - On a SQLite catalog, lake cleanup deletes a file as soon as it is due, and follows `limit`. It used
   to wait up to a day.
 
