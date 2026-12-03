@@ -135,9 +135,9 @@ shorter. A branch never holds back production's vacuum for long.
 **What a branch holds.** `src/branches/tables.ts` classifies every table. Copied: objects with
 their partitions, links, edits, telemetry, vectors, unique values, commits, projection state,
 members, and the artifacts objects hold. Left empty: sessions, tokens, invitations, shared links,
-connections, conversations, AI accounting, activity, run history and pending work. A test fails
-when a migration adds a table in neither list. Copied commits name one execution the copy records;
-a service account forgets the session it was created in.
+connections, conversations, AI accounting, activity, run history, pending work and hosted-branch
+records. A test fails when a migration adds a table in neither list. Copied commits name one
+execution the copy records; a service account forgets the session it was created in.
 
 **How `create` copies.**
 

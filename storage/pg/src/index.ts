@@ -42,6 +42,7 @@ import { createPostgresStorageMigrators, dropSchema } from "./migrations"
 import { PgObjectStorage, PgSortIndexCatalog } from "./objects"
 import { preparePgObjectQueries } from "./objects/prepare-queries"
 import { ensurePgObjectQueryIndexes, type PgObjectQueryIndex } from "./objects/query-indexes"
+import { PgHostedBranchStorage } from "./pg-branch-storage"
 
 export type { PgObjectQueryIndex, PgObjectQueryIndexScope } from "./objects/query-indexes"
 
@@ -192,6 +193,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
   readonly fileUploadSessions: PgFileUploadSessionStorage
   readonly datasetIngest: PgDatasetIngestStorage
   readonly fileDownloadGrants: PgFileDownloadGrantStorage
+  readonly hostedBranches: PgHostedBranchStorage
   readonly activity: PgActivityStorage
   readonly maintenanceHeartbeats: PgMaintenanceHeartbeatStorage
   readonly lakeRetentionRuns: PgLakeRetentionRunStorage
@@ -341,6 +343,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
     this.fileUploadSessions = createOperationScopedFacade(stores.fileUploadSessions, scope)
     this.datasetIngest = createOperationScopedFacade(stores.datasetIngest, scope)
     this.fileDownloadGrants = createOperationScopedFacade(stores.fileDownloadGrants, scope)
+    this.hostedBranches = createOperationScopedFacade(stores.hostedBranches, scope)
     this.activity = createOperationScopedFacade(stores.activity, scope)
     this.maintenanceHeartbeats = createOperationScopedFacade(stores.maintenanceHeartbeats, scope)
     this.lakeRetentionRuns = createOperationScopedFacade(stores.lakeRetentionRuns, scope)
@@ -548,6 +551,7 @@ function createPostgresStores(
     fileUploadSessions: new PgFileUploadSessionStorage(sql),
     datasetIngest: new PgDatasetIngestStorage(sql),
     fileDownloadGrants: new PgFileDownloadGrantStorage(sql),
+    hostedBranches: new PgHostedBranchStorage(sql),
     activity: new PgActivityStorage(sql),
     maintenanceHeartbeats: new PgMaintenanceHeartbeatStorage(sql),
     lakeRetentionRuns: new PgLakeRetentionRunStorage(sql),
@@ -579,6 +583,7 @@ interface PostgresStoreSet {
   readonly fileUploadSessions: PgFileUploadSessionStorage
   readonly datasetIngest: PgDatasetIngestStorage
   readonly fileDownloadGrants: PgFileDownloadGrantStorage
+  readonly hostedBranches: PgHostedBranchStorage
   readonly activity: PgActivityStorage
   readonly maintenanceHeartbeats: PgMaintenanceHeartbeatStorage
   readonly lakeRetentionRuns: PgLakeRetentionRunStorage

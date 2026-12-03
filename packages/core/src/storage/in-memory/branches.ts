@@ -160,6 +160,7 @@ export function branchSnapshot(
     fileUploadSessions: empty.fileUploadSessions,
     datasetIngest: empty.datasetIngest,
     fileDownloadGrants: empty.fileDownloadGrants,
+    hostedBranches: empty.hostedBranches,
     maintenanceHeartbeats: empty.maintenanceHeartbeats,
     lakeRetentionRuns: empty.lakeRetentionRuns,
     connectorConnections: empty.connectorConnections,
