@@ -187,6 +187,22 @@ describe("signing into a branch from production", () => {
   })
 })
 
+describe("a branch's project info", () => {
+  test("says nothing of branches in production", async () => {
+    const production = createSixbApi(
+      new SixbServer({
+        host: new SixbHost(options(new InMemoryStorage())),
+        quiet: true,
+        browser: createTestBrowserPolicy(),
+      })
+    )
+    const project = await (
+      await production.fetch(new Request("http://localhost/api/project"))
+    ).json()
+    expect(project).not.toHaveProperty("branch")
+  })
+})
+
 describe("a branch's server", () => {
   // Its API sees plain http from the front: the public origin says https.
   // Guard check: drop `secure` from `branchHandoverAuth`.

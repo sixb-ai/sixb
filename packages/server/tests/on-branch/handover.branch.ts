@@ -330,3 +330,24 @@ describe("a branch's origin", () => {
     expect((await from(preview, "/ws/events", upgrade)).status).not.toBe(403)
   })
 })
+
+describe("a branch's project info", () => {
+  // What the bar on every page of the branch's app says. Guard check: drop `branch` from
+  // `registerProjectRoutes` (`routes/project.ts`).
+  test("names the branch, its data's age and production, which the bar links back to", async () => {
+    const { app } = await branchApp()
+
+    const { code } = (await (await prepare(app)).json()) as { code: string }
+    const cookie = cookiesOf(await exchange(app, code))
+    const project = await (
+      await app.fetch(new Request("http://branch.localhost/api/project", { headers: { cookie } }))
+    ).json()
+    expect(project).toMatchObject({
+      branch: {
+        name: "feature/invoices",
+        dataTakenAt: "2026-11-25T08:00:00.000Z",
+        productionUrl: "https://app.shop.test",
+      },
+    })
+  })
+})
