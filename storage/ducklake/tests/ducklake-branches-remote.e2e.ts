@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { col, defineDataset } from "@sixb/core"
 import { runLakeBranchesContractSuite } from "@sixb/core/testing"
 import type { DuckLakeStorageOptions } from "../src"
-import { type BranchingDuckLake, branchingLake, listLakeFiles } from "./branch-files"
+import { ageLake, type BranchingDuckLake, branchingLake, listLakeFiles } from "./branch-files"
 import { collectRows } from "./test-utils"
 
 // A PostgreSQL catalog branches into a schema beside main's, in the same database. Files stay
@@ -33,6 +33,7 @@ for (const data of ["local", "s3"] as const) {
     teardown: closeLake,
     listMainFiles: (lake) => listLakeFiles(lake),
     listBranchFiles: (lake, name) => listLakeFiles(lake, name),
+    age: ageLake,
   })
 }
 
