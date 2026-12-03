@@ -1174,6 +1174,43 @@ export const SIXB_API_ROUTES: readonly SixbApiRoute[] = [
     accessToken: true,
     agentApi: false,
   },
+  // `sixb branches` and `sixb preview` manage branches as their person, with `sixb login`'s session
+  // or a personal access token. Branches are people's: a service account's token is refused.
+  {
+    operationId: "listBranches",
+    method: "GET",
+    path: "/api/branches",
+    accessToken: true,
+    agentApi: false,
+  },
+  {
+    operationId: "startBranch",
+    method: "POST",
+    path: "/api/branches",
+    accessToken: true,
+    agentApi: false,
+  },
+  {
+    operationId: "refreshBranch",
+    method: "POST",
+    path: "/api/branches/refresh",
+    accessToken: true,
+    agentApi: false,
+  },
+  {
+    operationId: "stopBranch",
+    method: "POST",
+    path: "/api/branches/stop",
+    accessToken: true,
+    agentApi: false,
+  },
+  {
+    operationId: "deleteBranch",
+    method: "DELETE",
+    path: "/api/branches",
+    accessToken: true,
+    agentApi: false,
+  },
 ]
 
 /**

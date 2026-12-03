@@ -13,6 +13,8 @@ import {
 } from "../bootstrap/agent-context"
 import { discoverOntologySources, discoverProjectDefinitions } from "../bootstrap/discovery"
 import { hostBranch, openOnBranch } from "../branch-mode"
+import { attachBranchRuntime, branchRuntimeFromEnv } from "../branches/runtime"
+import type { ProjectSource } from "../branches/source"
 import type { Broker } from "../broker"
 import type { ConnectorConnectionOptions, ConnectorDefinition } from "../connectors/types"
 import type { DatasetDefinition } from "../datasets"
@@ -97,6 +99,11 @@ export interface CreateSixbOptions<in out TParams extends ParamsConfig = ParamsC
   /** Share definitions to register in addition to auto-discovered `shares/` exports. */
   shares?: readonly ShareDefinition[]
   auth?: SixbAuthConfig
+  /**
+   * Where the project's code lives, such as `{ repository: "acme/operations" }`: production runs
+   * its git branches next to itself from there (`sixb serve worker branches`).
+   */
+  source?: ProjectSource
   projectRoot?: string
 }
 
@@ -133,12 +140,13 @@ export async function createSixb<const TParams extends ParamsConfig = ParamsConf
   // On a branch, the project's providers hold production's data: each is opened on the branch
   // before the host, or anything else, uses it.
   const branch = hostBranch()
+  const runtime = branch && branchRuntimeFromEnv(process.env)
   const providers = branch ? await openOnBranch(branch, options) : options
 
   // Explicit definitions come first so local setup can override ordering while duplicate ids are
   // still rejected by the SixbHost constructor. Every family merges — `actions` and `projections`
   // used to *replace* discovery instead, silently and undocumented.
-  return new SixbHost<TParams>({
+  const host = new SixbHost<TParams>({
     id: options.id,
     locale: options.locale,
     timeZone: options.timeZone,
@@ -183,5 +191,9 @@ export async function createSixb<const TParams extends ParamsConfig = ParamsConf
     shares: [...(options.shares ?? []), ...definitions.shares],
     definitionFolders: { ...definitions.folders, objectTypes: discoveredOntology.folders },
     auth: options.auth,
+    source: options.source,
   })
+  if (runtime) attachBranchRuntime(host, runtime)
+
+  return host
 }

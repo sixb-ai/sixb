@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { assertBranchName } from "../src/branches"
+import { assertBranchName, assertGitBranchName } from "../src/branches"
 
 describe("branch names", () => {
   test("a git branch name of at most 255 bytes is one", () => {
@@ -64,5 +64,17 @@ describe("branch names", () => {
 
     expect(refused).toBeInstanceOf(LakeError)
     expect(String(refused)).toContain('[Lake] Invalid branch name "a b"')
+  })
+
+  // A branch's checkout puts its name in a shell command. Without the character set in
+  // `assertGitBranchName`, these git branch names reach the sandbox's shell.
+  test("a branch a sandbox checks out is also one word to a shell", () => {
+    expect(() => assertGitBranchName("feature/invoices-2.1_b")).not.toThrow()
+
+    for (const name of ["feature/$(id)", "a;b", "a'b", "a`b", "a&b", "a|b", "a>b"]) {
+      expect(() => assertBranchName(name)).not.toThrow()
+      expect(() => assertGitBranchName(name)).toThrow("letters, digits")
+    }
+    expect(() => assertGitBranchName("a b")).toThrow("Invalid branch name")
   })
 })
