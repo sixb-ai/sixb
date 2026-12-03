@@ -846,6 +846,10 @@ export type GetAuthSessionResponses = {
            * Console › Logs: they hold can.observe(project.logs)
            */
           logs: boolean
+          /**
+           * Branches: they hold can.manage(project.source)
+           */
+          branches: boolean
         }
         session: {
           id: string
@@ -5114,6 +5118,11 @@ export type GetProjectInfoResponses = {
     id: string
     locale: string
     timeZone: string
+    branch?: {
+      name: string
+      dataTakenAt: string | null
+      productionUrl: string | null
+    }
   }
 }
 
