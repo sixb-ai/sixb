@@ -1,8 +1,9 @@
-import { dirname, resolve } from "node:path"
+import { dirname, relative, resolve, sep } from "node:path"
 import {
   AppPackagesMissingError,
   type CustomAppDevOptions,
   type CustomAppDevServer,
+  type CustomAppInstance,
   createCustomApp,
 } from "@sixb/app/server"
 import { createSixbServer, requestTimingOptionsFromEnv } from "@sixb/server"
@@ -14,6 +15,8 @@ import {
   servedUrl,
 } from "../lib/browser-topology"
 import type { DevChildMessage } from "../lib/dev-messages"
+import { errorMessage, errorRemediation } from "../lib/errors"
+import { hostedBranchRuntime } from "../lib/hosted-branch"
 import { type LoadedSixbHost, loadSixbFromEntry } from "../lib/loadSixb"
 import { stopQuietly } from "../lib/role-lifecycle"
 import { startSixbRuntime, stopSixbProviders } from "../lib/runtime"
@@ -42,7 +45,8 @@ export interface DevOptions {
 }
 
 export async function runDevRuntime(options: DevOptions = {}) {
-  process.env.NODE_ENV = "development"
+  // A branch runs as production does, with production's NODE_ENV: whatever started it set it.
+  if (!process.env.SIXB_BRANCH) process.env.NODE_ENV = "development"
 
   const workerConcurrency = resolveWorkerConcurrency(options.concurrency)
   const vectorConcurrency = resolveVectorConcurrency(options.vectorConcurrency)
@@ -72,20 +76,38 @@ export async function runDevRuntime(options: DevOptions = {}) {
     await generateProjectTypes({ entry })
     abort.signal.throwIfAborted()
     task.step("Loading project")
+    const projectRoot = dirname(resolve(entry))
+
+    // A branch production runs: this runtime in branch mode, with production's values.
+    const hosted = hostedBranchRuntime()
+    // A hosted branch's API and app listen only where its front, on the port, forwards to; the
+    // app reaches the API through the front, as a browser does.
+    const topology = resolveBrowserTopology(
+      hosted
+        ? {
+            role: "dev",
+            host: "127.0.0.1",
+            apiHost: "127.0.0.1",
+            port: String(hosted.ports.app),
+            apiPort: String(hosted.ports.api),
+            apiPublicOrigin: hosted.publicOrigin,
+            appPublicOrigin: hosted.publicOrigin,
+          }
+        : {
+            role: "dev",
+            host: options.host,
+            apiHost: options.apiHost,
+            port: options.port,
+            apiPort: options.apiPort,
+            apiPublicOrigin: options.apiPublicOrigin,
+            appPublicOrigin: options.appPublicOrigin,
+          }
+    )
+
     const host: LoadedSixbHost = await loadSixbFromEntry(entry)
     sixb = host
     abort.signal.throwIfAborted()
-    const projectRoot = dirname(resolve(entry))
 
-    const topology = resolveBrowserTopology({
-      role: "dev",
-      host: options.host,
-      apiHost: options.apiHost,
-      port: options.port,
-      apiPort: options.apiPort,
-      apiPublicOrigin: options.apiPublicOrigin,
-      appPublicOrigin: options.appPublicOrigin,
-    })
     const customApp = await createCustomApp({
       rootDir: projectRoot,
       apiBaseUrl: topology.apiPublicOrigin,
@@ -97,7 +119,7 @@ export async function runDevRuntime(options: DevOptions = {}) {
 
     abort.signal.throwIfAborted()
     const server = createSixbServer({
-      host: sixb,
+      host,
       port: topology.apiPort,
       hostname: topology.apiHost,
       quiet: true,
@@ -132,7 +154,11 @@ export async function runDevRuntime(options: DevOptions = {}) {
     abort.signal.throwIfAborted()
 
     task.step("Starting app")
-    const devApp = await startDevApp(customApp, { host: topology.host, port: topology.appPort })
+    const devApp = await startDevApp(
+      customApp,
+      { host: topology.host, port: topology.appPort },
+      process.env.SIXB_BRANCH ? { builtIn: resolve(projectRoot, ".sixb", "branch", "app") } : {}
+    )
     customAppServer = devApp.server
     abort.signal.throwIfAborted()
 
@@ -168,7 +194,17 @@ export async function runDevRuntime(options: DevOptions = {}) {
     await Promise.race([stopped, runtime.waitForWorkerFailure()])
   } catch (error) {
     if (!abort.signal.aborted) {
-      send({ type: "startup-error" })
+      // The supervisor passes it on to a hosted branch's front, which tells production.
+      const remediation = errorRemediation(error)
+      const file = projectFileOf(error, dirname(entry))
+      send({
+        type: "startup-error",
+        error: {
+          message: errorMessage(error),
+          ...(remediation ? { remediation } : {}),
+          ...(file ? { file } : {}),
+        },
+      })
       task.stop()
       await renderCliError(error)
       process.exitCode = 1
@@ -187,15 +223,54 @@ export async function runDevRuntime(options: DevOptions = {}) {
 /**
  * Starts the app's dev server. A project missing the packages the app is bundled from still gets
  * its API, with the install command as a warning; `sixb build` refuses instead.
+ *
+ * On a branch (`builtIn`), the app is built and served as production serves it. A branch runs
+ * with production's `NODE_ENV`, which Bun's dev bundler would inline into a page it compiles for
+ * development: React's production `jsxDEV` is undefined, and the page fails before it renders.
+ * The supervisor restarts the runtime when the app's sources change, which builds it again.
  */
 export async function startDevApp(
-  customApp: { dev(options: CustomAppDevOptions): Promise<CustomAppDevServer> },
-  options: CustomAppDevOptions
+  customApp: Pick<CustomAppInstance, "dev" | "build" | "start">,
+  options: CustomAppDevOptions,
+  { builtIn }: { readonly builtIn?: string } = {}
 ): Promise<{ readonly server: CustomAppDevServer | null; readonly warning?: string }> {
   try {
-    return { server: await customApp.dev(options) }
+    if (!builtIn) return { server: await customApp.dev(options) }
+
+    const built = await customApp.build({ outdir: builtIn })
+    if (!built.success) {
+      throw new Error(`[SixbDev] Could not build the app: ${(built.logs ?? []).join("\n")}`)
+    }
+
+    const server = await customApp.start({ ...options, outdir: builtIn })
+    return { server: Object.assign(server, { watchesSources: false }) }
   } catch (error) {
     if (!(error instanceof AppPackagesMissingError)) throw error
     return { server: null, warning: error.message.replace("[SixbCustomApp] ", "") }
   }
+}
+
+/**
+ * The project file a startup error points at, relative to the project: the first frame of its
+ * stack inside the project and outside its dependencies, so a broken branch names what to fix.
+ */
+export function projectFileOf(error: unknown, root: string): string | undefined {
+  // A loader's error wraps the module's own: its cause holds the frame inside the project.
+  for (let current = error, depth = 0; current instanceof Error && depth < 5; depth += 1) {
+    const file = projectFileInStack(current.stack, root)
+    if (file) return file
+    current = current.cause
+  }
+  return undefined
+}
+
+function projectFileInStack(stack: string | undefined, root: string): string | undefined {
+  if (!stack) return undefined
+  for (const match of stack.matchAll(/(?:\(|at |file:\/\/)(\/[^():\s]+):\d+/g)) {
+    const path = match[1]!
+    if (!path.startsWith(root + sep) || path.includes(`${sep}node_modules${sep}`)) continue
+    if (path.includes(`${sep}.sixb${sep}`)) continue
+    return relative(root, path).split(sep).join("/")
+  }
+  return undefined
 }

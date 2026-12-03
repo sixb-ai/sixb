@@ -1,9 +1,41 @@
-import { expect, test } from "bun:test"
+import { afterEach, expect, jest, test } from "bun:test"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
+import { DEV_STARTUP_TIMEOUT_MS, startupDeadline } from "../src/lib/dev-supervisor"
+
 const supervisor = resolve(import.meta.dir, "../src/lib/dev-supervisor.ts")
+
+afterEach(() => {
+  jest.useRealTimers()
+})
+
+// A dev process that never says it is ready would hold `sixb dev` for good. Guard check: drop
+// the timer in `startupDeadline` (`lib/dev-supervisor.ts`): nothing ever expires.
+test("gives a dev process a minute to say it is ready", () => {
+  jest.useFakeTimers()
+  const expired: string[] = []
+  startupDeadline((timeout) => expired.push(timeout.message))
+
+  jest.advanceTimersByTime(DEV_STARTUP_TIMEOUT_MS - 1)
+  expect(expired).toEqual([])
+  jest.advanceTimersByTime(1)
+  expect(expired).toEqual(["Startup timed out."])
+})
+
+test("stops counting once the dev process is ready", () => {
+  jest.useFakeTimers()
+  let expired = 0
+  const deadline = startupDeadline(() => {
+    expired += 1
+  })
+
+  deadline.observe({ type: "ready", watchesApp: false, app: null })
+  jest.advanceTimersByTime(2 * DEV_STARTUP_TIMEOUT_MS)
+
+  expect(expired).toBe(0)
+})
 
 // Guard check: remove process.execArgv from the spawn arguments in dev-supervisor.ts.
 // The child then reports null instead of the global initialized by the preload.
