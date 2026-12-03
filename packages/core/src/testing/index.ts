@@ -220,6 +220,10 @@ export {
   type ShareSessionStorageContractSuiteOptions,
 } from "./share-session-storage-contract"
 export {
+  runStorageBranchesContractSuite,
+  type StorageBranchesContractSuiteOptions,
+} from "./storage-branches-contract"
+export {
   createTestSyncExecution,
   queueTestSyncRun,
   startTestSyncRun,

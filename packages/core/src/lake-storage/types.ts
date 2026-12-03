@@ -1,5 +1,6 @@
 import type { DatasetDefinition, DatasetSchema } from "../datasets"
 import type { MergeChange } from "../datasets/changes"
+import type { Branches } from "../provider-branches"
 import type { LakeMaintenance } from "./maintenance"
 import type { BeginDatasetMergeInput, LakeMergeSession } from "./merge"
 
@@ -299,6 +300,9 @@ export interface LakeStorage {
 
   /** Optional retention and storage description. A provider that keeps no history omits it. */
   readonly maintenance?: LakeMaintenance
+
+  /** Branches of this lake: its catalog at one moment, reading the files it was created from. */
+  readonly branches?: Branches<LakeStorage>
 
   /** Release external resources. Optional: a provider that owns none omits it. */
   close?(): void | Promise<void>

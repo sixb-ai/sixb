@@ -12017,6 +12017,10 @@ export type GetObjectLineageResponses = {
                         type: "agents.indexTurns"
                         threadId: string
                       }
+                    | {
+                        type: "storage.createBranch"
+                        copyId: string
+                      }
                 }
               | {
                   type: "script"
@@ -12083,6 +12087,10 @@ export type GetObjectLineageResponses = {
                     | {
                         type: "agents.indexTurns"
                         threadId: string
+                      }
+                    | {
+                        type: "storage.createBranch"
+                        copyId: string
                       }
                 }
               | {
@@ -28366,6 +28374,10 @@ export type GetObjectLinkLineageResponses = {
                         type: "agents.indexTurns"
                         threadId: string
                       }
+                    | {
+                        type: "storage.createBranch"
+                        copyId: string
+                      }
                 }
               | {
                   type: "script"
@@ -28432,6 +28444,10 @@ export type GetObjectLinkLineageResponses = {
                     | {
                         type: "agents.indexTurns"
                         threadId: string
+                      }
+                    | {
+                        type: "storage.createBranch"
+                        copyId: string
                       }
                 }
               | {
@@ -28784,6 +28800,10 @@ export type ListEventsResponses = {
                       type: "agents.indexTurns"
                       threadId: string
                     }
+                  | {
+                      type: "storage.createBranch"
+                      copyId: string
+                    }
               }
             | {
                 type: "script"
@@ -28963,6 +28983,10 @@ export type ListEventsResponses = {
                   | {
                       type: "agents.indexTurns"
                       threadId: string
+                    }
+                  | {
+                      type: "storage.createBranch"
+                      copyId: string
                     }
               }
             | {
@@ -29144,6 +29168,10 @@ export type ListEventsResponses = {
                       type: "agents.indexTurns"
                       threadId: string
                     }
+                  | {
+                      type: "storage.createBranch"
+                      copyId: string
+                    }
               }
             | {
                 type: "script"
@@ -29313,6 +29341,10 @@ export type ListEventsResponses = {
                       type: "agents.indexTurns"
                       threadId: string
                     }
+                  | {
+                      type: "storage.createBranch"
+                      copyId: string
+                    }
               }
             | {
                 type: "script"
@@ -29430,6 +29462,10 @@ export type ListEventsResponses = {
                   | {
                       type: "agents.indexTurns"
                       threadId: string
+                    }
+                  | {
+                      type: "storage.createBranch"
+                      copyId: string
                     }
               }
             | {
@@ -29609,6 +29645,10 @@ export type ListEventsResponses = {
                       type: "agents.indexTurns"
                       threadId: string
                     }
+                  | {
+                      type: "storage.createBranch"
+                      copyId: string
+                    }
               }
             | {
                 type: "script"
@@ -29786,6 +29826,10 @@ export type ListEventsResponses = {
                   | {
                       type: "agents.indexTurns"
                       threadId: string
+                    }
+                  | {
+                      type: "storage.createBranch"
+                      copyId: string
                     }
               }
             | {

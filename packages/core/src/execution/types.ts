@@ -33,6 +33,8 @@ export type KernelOperation =
   | { readonly type: "artifacts.transcribeMedia"; readonly digest: string }
   /** Embedding a conversation's turns, so the Agent can search them later, by its thread. */
   | { readonly type: "agents.indexTurns"; readonly threadId: string }
+  /** Copying production's data into a new branch, by the copy's id: the commits it copies name it. */
+  | { readonly type: "storage.createBranch"; readonly copyId: string }
 
 /** Workload currently executing. This is provenance and never grants authority by itself. */
 export type ExecutionExecutor =
