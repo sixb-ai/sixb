@@ -4,10 +4,12 @@ import {
   CopyObjectCommand,
   CreateMultipartUploadCommand,
   DeleteObjectCommand,
+  DeleteObjectsCommand,
   GetObjectCommand,
   HeadObjectCommand,
   type ObjectCannedACL,
   PutObjectCommand,
+  paginateListObjectsV2,
   S3Client,
   UploadPartCommand,
 } from "@aws-sdk/client-s3"
@@ -52,6 +54,14 @@ export interface S3Api extends S3UploadApi {
   copyObject(sourceKey: string, destinationKey: string): Promise<void>
   deleteObject(key: string): Promise<void>
   presignPutObject(input: S3PresignPutObjectInput): Promise<S3PresignedPutObject>
+  /** Writes a small object unless the key exists. Returns false, writing nothing, when it does. */
+  putObjectIfAbsent(key: string, body: Uint8Array): Promise<boolean>
+  /** The names of the folders directly under `prefix`, which ends with `/`. */
+  listFolders(prefix: string): Promise<readonly string[]>
+  /** Every key under `prefix`, a page at a time. */
+  listKeys(prefix: string): AsyncIterable<readonly string[]>
+  /** Deletes up to 1,000 keys in one request. */
+  deleteObjects(keys: readonly string[]): Promise<void>
 }
 
 interface AwsS3ApiOptions
@@ -222,6 +232,74 @@ export function createAwsS3Api(options: AwsS3ApiOptions): S3Api {
       )
     },
 
+    async putObjectIfAbsent(key, body) {
+      try {
+        await client.send(
+          new PutObjectCommand({
+            Bucket: requireBucket(),
+            Key: key,
+            Body: body,
+            ContentLength: body.byteLength,
+            ContentType: "application/json",
+            IfNoneMatch: "*",
+            ACL: acl,
+          })
+        )
+        return true
+      } catch (error) {
+        if (isExistingObjectError(error)) {
+          return false
+        }
+        throw error
+      }
+    },
+
+    async listFolders(prefix) {
+      const folders: string[] = []
+      const pages = paginateListObjectsV2(
+        { client },
+        { Bucket: requireBucket(), Prefix: prefix, Delimiter: "/" }
+      )
+
+      for await (const page of pages) {
+        for (const common of page.CommonPrefixes ?? []) {
+          if (common.Prefix?.startsWith(prefix)) {
+            folders.push(common.Prefix.slice(prefix.length).replace(/\/$/, ""))
+          }
+        }
+      }
+
+      return folders
+    },
+
+    async *listKeys(prefix) {
+      const pages = paginateListObjectsV2({ client }, { Bucket: requireBucket(), Prefix: prefix })
+
+      for await (const page of pages) {
+        yield (page.Contents ?? []).flatMap((object) => (object.Key ? [object.Key] : []))
+      }
+    },
+
+    async deleteObjects(keys) {
+      if (keys.length === 0) {
+        return
+      }
+
+      const response = await client.send(
+        new DeleteObjectsCommand({
+          Bucket: requireBucket(),
+          Delete: { Objects: keys.map((key) => ({ Key: key })), Quiet: true },
+        })
+      )
+
+      const [failed, ...more] = response.Errors ?? []
+      if (failed) {
+        throw new BlobStorageError(
+          `[BlobS3] Could not delete '${failed.Key}' (${failed.Code}: ${failed.Message})${more.length > 0 ? ` and ${more.length} other objects` : ""}.`
+        )
+      }
+    },
+
     async presignPutObject(input) {
       const headers: Record<string, string> = {
         "x-amz-checksum-sha256": input.checksumSha256,
@@ -281,6 +359,20 @@ function objectAcl(acl: S3BlobStorageAcl | undefined): ObjectCannedACL | undefin
     )
   }
   return acl
+}
+
+/** A conditional write lost to an existing object: 412, or 409 while another write is in flight. */
+function isExistingObjectError(error: unknown): boolean {
+  if (typeof error !== "object" || error === null) {
+    return false
+  }
+
+  const record = error as { name?: unknown; $metadata?: { httpStatusCode?: unknown } }
+  return (
+    record.name === "PreconditionFailed" ||
+    record.name === "ConditionalRequestConflict" ||
+    record.$metadata?.httpStatusCode === 412
+  )
 }
 
 function copySource(bucket: string, key: string): string {

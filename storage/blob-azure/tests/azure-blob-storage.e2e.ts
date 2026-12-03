@@ -7,7 +7,7 @@ import {
   computeBlobDigest,
   supportsDirectUpload,
 } from "@sixb/core/blob-storage/server"
-import { runBlobStorageContractSuite } from "@sixb/core/testing"
+import { runBlobBranchesContractSuite, runBlobStorageContractSuite } from "@sixb/core/testing"
 import { AzureBlobStorage, type AzureBlobStorageOptions } from "../src"
 
 const encoder = new TextEncoder()
@@ -44,6 +44,84 @@ afterEach(async () => {
 
 runBlobStorageContractSuite("AzureBlobStorage contract", {
   createStorage: () => new AzureBlobStorage(options()),
+})
+
+runBlobBranchesContractSuite("AzureBlobStorage branches contract", {
+  createStorage: () => new AzureBlobStorage(options()),
+})
+
+describe("AzureBlobStorage branches", () => {
+  async function names(prefix: string): Promise<string[]> {
+    const found: string[] = []
+    for await (const blob of container().listBlobsFlat({ prefix })) found.push(blob.name)
+    return found.sort()
+  }
+
+  test("writes a branch's blobs and uploads under <basePath>-branches, never main's", async () => {
+    const config = options()
+    const storage = new AzureBlobStorage(config)
+    const bytes = encoder.encode("on the branch")
+    const digest = computeBlobDigest(bytes)
+    const mainUpload = await storage.createUpload({
+      uploadId: "main_upload",
+      expectedDigest: digest,
+      sizeBytes: bytes.byteLength,
+      expiresAt: new Date(Date.now() + 60_000),
+    })
+
+    await storage.branches.create("feature/churn")
+    const branch = await storage.branches.open("feature/churn")
+    const fileRef = await branch.put({ body: bytes })
+    const keys = await names(`${config.basePath}-branches/`)
+
+    expect(keys).toEqual([
+      expect.stringMatching(/^test-[^/]+-branches\/feature-churn_[a-f0-9]{16}\/blobs\/sha256\//),
+      expect.stringMatching(/^test-[^/]+-branches\/feature-churn_[a-f0-9]{16}\/branch\.json$/),
+    ])
+    expect(keys[0]?.endsWith(digest.slice("sha256:".length))).toBe(true)
+    expect(await storage.stat(fileRef.blobId)).toBeNull()
+
+    if (!supportsDirectUpload(branch)) throw new Error("Expected direct uploads on the branch")
+    const folder = keys[1]?.slice(0, -"branch.json".length) ?? "-"
+    const upload = await branch.createUpload({
+      uploadId: "branch_upload",
+      expectedDigest: digest,
+      sizeBytes: bytes.byteLength,
+      expiresAt: new Date(Date.now() + 60_000),
+    })
+    expect(upload.stagingKey.startsWith(folder)).toBe(true)
+
+    // An upload session copied from main names main's staging key: the branch refuses it.
+    const refused = await branch
+      .abortUpload({ uploadId: mainUpload.uploadId, stagingKey: mainUpload.stagingKey })
+      .catch((error) => error)
+    expect(String(refused)).toContain("Invalid upload staging key")
+    expect(await names(`${config.basePath}/uploads/main_upload/`)).toEqual([
+      `${config.basePath}/uploads/main_upload/session.json`,
+    ])
+  })
+
+  test("drop deletes a folder past the listing's page of 1,000 blobs", async () => {
+    const config = options()
+    const storage = new AzureBlobStorage(config)
+    await storage.branches.create("feature/large")
+    const [marker] = await names(`${config.basePath}-branches/`)
+    const folder = marker?.slice(0, -"branch.json".length) ?? "-"
+
+    const keys = Array.from({ length: 1_001 }, (_, index) => `${folder}blobs/sha256/k${index}`)
+    for (let start = 0; start < keys.length; start += 100) {
+      await Promise.all(
+        keys
+          .slice(start, start + 100)
+          .map((key) => container().getBlockBlobClient(key).upload(encoder.encode("x"), 1))
+      )
+    }
+
+    await storage.branches.drop("feature/large")
+
+    expect(await names(folder)).toEqual([])
+    expect(await storage.branches.list()).toEqual([])
+  }, 30_000)
 })
 
 describe("AzureBlobStorage", () => {

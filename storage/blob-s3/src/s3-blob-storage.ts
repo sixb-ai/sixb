@@ -5,10 +5,13 @@ import {
   type AbortBlobUploadInput,
   assertExpectedBlobSize,
   assertValidExpectedBlobSize,
+  BLOB_BRANCH_MARKER,
   BlobStorageError,
   type BlobUploadSession,
+  type Branches,
   blobDigestHex,
   blobIdFromDigest,
+  blobStorageBranches,
   type CompleteBlobUploadInput,
   type CreateBlobUploadInput,
   createFileRef,
@@ -28,6 +31,8 @@ const MIN_S3_MULTIPART_PART_SIZE_BYTES = 5 * 1024 * 1024
 const DEFAULT_PUT_PART_SIZE_BYTES = 8 * 1024 * 1024
 const DEFAULT_PUT_CONCURRENCY = 2
 const DEFAULT_PUT_RETRIES = 3
+
+const encoder = new TextEncoder()
 
 export function normalizeS3BlobBasePath(basePath: string): string {
   return basePath
@@ -121,6 +126,13 @@ export class S3BlobStorage
   private readonly putConcurrency: number
   private readonly api: S3Api
 
+  /**
+   * Each branch is a folder of `<basePath>-branches`, laid out like `basePath`, in the same bucket
+   * with the same credentials. It sits beside `basePath` rather than in it: dropping a branch
+   * deletes its folder's keys and nothing of main's.
+   */
+  readonly branches: Branches<BlobStorage>
+
   constructor(options: S3BlobStorageOptions = {}) {
     this.basePath = normalizeS3BlobBasePath(options.basePath ?? "sixb")
     const bucket = options.bucket ?? envValue("S3_BUCKET", "AWS_BUCKET")
@@ -163,6 +175,7 @@ export class S3BlobStorage
       ...(sessionToken === undefined ? {} : { sessionToken }),
       ...(options.acl === undefined ? {} : { acl: options.acl }),
     })
+    this.branches = this.createBranches(options)
   }
 
   async put(input: PutBlobInput): Promise<FileRef> {
@@ -233,6 +246,8 @@ export class S3BlobStorage
   }
 
   async completeUpload(input: CompleteBlobUploadInput): Promise<FileRef> {
+    this.requireIssuedStagingKey(input)
+
     if (input.parts && input.parts.length > 0) {
       throw new BlobStorageError("[BlobS3] Multipart staged uploads are not supported yet.")
     }
@@ -294,6 +309,8 @@ export class S3BlobStorage
   }
 
   async abortUpload(input: AbortBlobUploadInput): Promise<void> {
+    this.requireIssuedStagingKey(input)
+
     try {
       await this.api.deleteObject(input.stagingKey)
     } catch (error) {
@@ -402,6 +419,58 @@ export class S3BlobStorage
         throw new BlobStorageError(`[BlobS3] Staged upload object '${stagingKey}' was not found.`)
       }
       throw error
+    }
+  }
+
+  private createBranches(options: S3BlobStorageOptions): Branches<BlobStorage> {
+    const root = this.basePath ? `${this.basePath}-branches` : "branches"
+    const api = this.api
+
+    return blobStorageBranches({
+      label: "[BlobS3]",
+      main: this,
+      open: (folder) => new S3BlobStorage({ ...options, basePath: `${root}/${folder}` }),
+      mark: (folder, marker) =>
+        api.putObjectIfAbsent(`${root}/${folder}/${BLOB_BRANCH_MARKER}`, encoder.encode(marker)),
+
+      async marker(folder) {
+        try {
+          const body = await api.getObject({ key: `${root}/${folder}/${BLOB_BRANCH_MARKER}` })
+          return await new Response(body).text()
+        } catch (error) {
+          if (isMissingS3ObjectError(error)) {
+            return null
+          }
+          throw error
+        }
+      },
+
+      folders: () => api.listFolders(`${root}/`),
+
+      async remove(folder) {
+        const marker = `${root}/${folder}/${BLOB_BRANCH_MARKER}`
+
+        // The marker goes last: a drop cut short leaves a listed branch to drop again. Incomplete
+        // multipart uploads are not listed; the bucket's lifecycle rule removes them, as on main.
+        for await (const keys of api.listKeys(`${root}/${folder}/`)) {
+          await api.deleteObjects(keys.filter((key) => key !== marker))
+        }
+
+        await api.deleteObject(marker)
+      },
+    })
+  }
+
+  /**
+   * Completing or aborting an upload reads and deletes the staging key the caller hands back, so it
+   * must be the one this storage issued for that upload: never a key of main's or of another
+   * branch, such as a session copied from main into a branch.
+   */
+  private requireIssuedStagingKey(input: AbortBlobUploadInput): void {
+    if (input.stagingKey !== this.uploadKeyForId(input.uploadId)) {
+      throw new BlobStorageError(
+        `[BlobS3] Upload '${input.uploadId}' was not staged by this storage: its staging key is '${input.stagingKey}'.`
+      )
     }
   }
 

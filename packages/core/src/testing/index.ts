@@ -77,6 +77,10 @@ export {
   runAuthStorageContractSuite,
 } from "./auth-storage-contract"
 export {
+  type BlobBranchesContractSuiteOptions,
+  runBlobBranchesContractSuite,
+} from "./blob-branches-contract"
+export {
   type BlobStorageContractSuiteOptions,
   runBlobStorageContractSuite,
 } from "./blob-storage-contract"

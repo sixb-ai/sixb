@@ -5,13 +5,16 @@ import {
   type AbortBlobUploadInput,
   assertExpectedBlobSize,
   assertValidExpectedBlobSize,
+  BLOB_BRANCH_MARKER,
   type BlobByteRange,
   type BlobInfo,
   type BlobStorage,
   BlobStorageError,
   type BlobUploadSession,
+  type Branches,
   blobDigestHex,
   blobIdFromDigest,
+  blobStorageBranches,
   type CompleteBlobUploadInput,
   type CreateBlobUploadInput,
   createFileRef,
@@ -28,6 +31,9 @@ import { MAX_BLOCKS, uploadBlocks } from "./block-upload"
 import { AzureDirectUploads } from "./direct-uploads"
 import type { AzureBlobStorageOptions } from "./types"
 
+/** Blobs deleted at once when a branch is dropped. */
+const REMOVE_CONCURRENCY = 16
+
 export class AzureBlobStorage
   implements BlobStorage, RangeReadableBlobStorage, DirectUploadBlobStorage
 {
@@ -36,6 +42,13 @@ export class AzureBlobStorage
   private readonly blockSizeBytes: number
   private readonly concurrency: number
   private readonly uploads: AzureDirectUploads
+
+  /**
+   * Each branch is a folder of `<basePath>-branches`, laid out like `basePath`, in the same
+   * container with the same credentials. It sits beside `basePath` rather than in it: dropping a
+   * branch deletes its folder's blobs and nothing of main's.
+   */
+  readonly branches: Branches<BlobStorage>
 
   constructor(options: AzureBlobStorageOptions) {
     this.basePath = (options.basePath ?? "sixb").split("/").filter(Boolean).join("/")
@@ -79,6 +92,7 @@ export class AzureBlobStorage
       ),
       publish: (source, info, signal, etag) => this.publish(source, info, signal, etag),
     })
+    this.branches = this.createBranches(options)
   }
 
   createUpload(input: CreateBlobUploadInput): Promise<BlobUploadSession> {
@@ -271,6 +285,87 @@ export class AzureBlobStorage
       // Publication may already have succeeded. Lifecycle cleanup is the backstop.
       console.warn("[BlobAzure] Failed to clean upload staging.", error)
     }
+  }
+
+  private createBranches(options: AzureBlobStorageOptions): Branches<BlobStorage> {
+    const root = this.basePath ? `${this.basePath}-branches` : "branches"
+    const container = this.client.container
+    const marker = (folder: string) =>
+      container.getBlockBlobClient(`${root}/${folder}/${BLOB_BRANCH_MARKER}`)
+
+    return blobStorageBranches({
+      label: "[BlobAzure]",
+      main: this,
+      open: (folder) => new AzureBlobStorage({ ...options, basePath: `${root}/${folder}` }),
+
+      async mark(folder, body) {
+        const bytes = new TextEncoder().encode(body)
+
+        try {
+          await marker(folder).upload(bytes, bytes.byteLength, {
+            conditions: { ifNoneMatch: "*" },
+            blobHTTPHeaders: { blobContentType: "application/json" },
+          })
+          return true
+        } catch (error) {
+          const code = azureErrorCode(error)
+          if (code === "BlobAlreadyExists" || code === "ConditionNotMet") {
+            return false
+          }
+          throw error
+        }
+      },
+
+      async marker(folder) {
+        try {
+          return (await marker(folder).downloadToBuffer()).toString("utf8")
+        } catch (error) {
+          if (azureErrorCode(error) === "BlobNotFound") {
+            return null
+          }
+          throw error
+        }
+      },
+
+      async folders() {
+        const folders: string[] = []
+
+        for await (const item of container.listBlobsByHierarchy("/", { prefix: `${root}/` })) {
+          if (item.kind === "prefix") {
+            folders.push(item.name.slice(root.length + 1).replace(/\/$/, ""))
+          }
+        }
+
+        return folders
+      },
+
+      async remove(folder) {
+        const markerName = marker(folder).name
+        const pages = container
+          .listBlobsFlat({ prefix: `${root}/${folder}/` })
+          .byPage({ maxPageSize: 1_000 })
+
+        // The marker goes last: a drop cut short leaves a listed branch to drop again. Uncommitted
+        // blocks are not listed; Azure discards them after a week, as on main.
+        for await (const page of pages) {
+          const names = page.segment.blobItems
+            .map((item) => item.name)
+            .filter((name) => name !== markerName)
+
+          for (let start = 0; start < names.length; start += REMOVE_CONCURRENCY) {
+            await Promise.all(
+              names
+                .slice(start, start + REMOVE_CONCURRENCY)
+                .map((name) =>
+                  container.getBlobClient(name).deleteIfExists({ deleteSnapshots: "include" })
+                )
+            )
+          }
+        }
+
+        await marker(folder).deleteIfExists()
+      },
+    })
   }
 
   private content(hex: string): BlockBlobClient {
