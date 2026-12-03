@@ -11,6 +11,7 @@ import { activity, connectors, logs } from "./observability"
 import { ontology } from "./ontology"
 import { project } from "./project"
 import { runs } from "./runs"
+import { schedules } from "./schedules"
 import { serviceAccounts } from "./service-accounts"
 import { shares } from "./shares"
 import { type StatusContext, status } from "./status"
@@ -43,6 +44,7 @@ const COMMANDS: Readonly<Record<string, Command>> = {
   "sync-runs": (api, args) => runs(api, "sync", args),
   pipelines: (api, args) => runnables(api, "pipelines", args),
   "pipeline-runs": (api, args) => runs(api, "pipeline", args),
+  schedules: (api, args) => schedules(api, args),
   files,
   users,
   tokens,

@@ -1267,9 +1267,13 @@ describe("OrchestratorWorker", () => {
   test("a mapper that throws loses that event alone, reported at once", async () => {
     const reported: SixbErrorContext[] = []
     const reporter = {}
-    attachSixbErrorReporter(reporter, (_error, context) => {
-      reported.push(context)
-    })
+    attachSixbErrorReporter(
+      reporter,
+      (_error, context) => {
+        reported.push(context)
+      },
+      null
+    )
     const updated = defineSchedule("invoice.updated.mapped").on(events.object(Invoice).updated())
     const mapped = defineWorkflow("mapped-workflow")
       .input({ invoiceId: "string" })

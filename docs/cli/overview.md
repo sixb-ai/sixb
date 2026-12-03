@@ -220,6 +220,7 @@ sixb objects get-by Customer email ada@example.com
 | `models` | List the project's models with their prices, and call them: text, images, speech, transcription. |
 | `datasets` | Read datasets, their versions and rows, for example `sixb datasets rows orders --limit 10`. Columns your clearances don't cover are left out. |
 | `syncs`, `sync-runs`, `pipelines`, `pipeline-runs` | See the syncs and pipelines you may run and their run history, and start one: `sixb syncs run <id>`, `sixb pipelines run <id>`. |
+| `schedules` | Run a cron schedule now: `sixb schedules run <id>`. |
 | `threads`, `memory` | Read the agent's conversations, find earlier ones with `sixb threads search <text>`, and read or save its memory. |
 | `shares` | List, create and revoke [share grants](../auth/shared-access.md). |
 | `logs`, `activity`, `connectors` | Read project logs and activity, and a connector's accounts. |
