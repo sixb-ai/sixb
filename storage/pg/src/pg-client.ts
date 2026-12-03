@@ -71,7 +71,23 @@ export interface CreatePgClientOptions {
    */
   readonly prepare?: boolean
   readonly ssl?: boolean | "require" | "prefer"
+  /**
+   * A branch's connection: every session starts acting as the branch's role, with its advisory
+   * keys apart from production's (`lockAdvisoryKeys`). `transaction_timeout` needs PostgreSQL 17.
+   */
+  readonly branch?: {
+    readonly role: string
+    readonly lockScope: string
+    readonly transactionTimeoutMillis?: number
+  }
 }
+
+/**
+ * The setting a branch's sessions carry their advisory lock scope in. Advisory locks belong to the
+ * whole database, so a branch's keys are moved apart from production's by it; production's
+ * sessions have none, and their keys stay what they always were.
+ */
+export const PG_LOCK_SCOPE_SETTING = "sixb.lock_scope"
 
 // A new connection has an empty catalog cache, so its first query plans several times slower. A
 // short pause should not cost that. Not much longer than this: idle connections hold their slots,
@@ -98,6 +114,16 @@ export function createPgClient(options: CreatePgClientOptions): SQL {
   }
   if (options.idleInTransactionSessionTimeoutMillis !== undefined) {
     connection.idle_in_transaction_session_timeout = options.idleInTransactionSessionTimeoutMillis
+  }
+  if (options.branch) {
+    // Startup parameters are the session's defaults: `RESET ROLE` and `RESET ALL` come back to them.
+    connection.role = options.branch.role
+    connection[PG_LOCK_SCOPE_SETTING] = options.branch.lockScope
+    // Which sessions are the branch's, for dropping it: they all log in as production's user.
+    connection.application_name = options.branch.role
+    if (options.branch.transactionTimeoutMillis !== undefined) {
+      connection.transaction_timeout = options.branch.transactionTimeoutMillis
+    }
   }
 
   const idleTimeout =
