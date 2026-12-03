@@ -90,8 +90,13 @@ The API has the same: `GET /api/branches`, `POST /api/branches` with `{ name }`,
 
 ## Use a branch in the browser
 
-You sign in from production only: the one-time link works once, for you, within a minute, and lets
-you in as production has you now. A branch's session lasts 4 hours at most.
+**Console › Branches** lists the branches with their state, how old their data is and who opened
+each. **Open** signs you into a branch in a new tab; the menu refreshes, stops or deletes it.
+Every page of a branch's app opens under a thin bar: the branch, how old its data is, and **Back to
+production**.
+
+You sign in from production only (**Open**): the one-time link works once, for you, within a minute,
+and lets you in as production has you now. A branch's session lasts 4 hours at most.
 
 A branch has an origin of its own: `<branch>.<previewDomain>` when the project names one, else its
 sandbox's URL (Vercel's own domain). smolvm needs a preview domain.

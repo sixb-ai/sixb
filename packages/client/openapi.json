@@ -2524,6 +2524,10 @@
                             "logs": {
                               "type": "boolean",
                               "description": "Console › Logs: they hold can.observe(project.logs)"
+                            },
+                            "branches": {
+                              "type": "boolean",
+                              "description": "Branches: they hold can.manage(project.source)"
                             }
                           },
                           "required": [
@@ -2532,7 +2536,8 @@
                             "usage",
                             "activity",
                             "console",
-                            "logs"
+                            "logs",
+                            "branches"
                           ],
                           "additionalProperties": false
                         },
@@ -15728,6 +15733,24 @@
                     },
                     "timeZone": {
                       "type": "string"
+                    },
+                    "branch": {
+                      "type": "object",
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "dataTakenAt": {
+                          "type": "string",
+                          "nullable": true
+                        },
+                        "productionUrl": {
+                          "type": "string",
+                          "nullable": true
+                        }
+                      },
+                      "required": ["name", "dataTakenAt", "productionUrl"],
+                      "additionalProperties": false
                     }
                   },
                   "required": ["id", "locale", "timeZone"],

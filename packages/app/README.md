@@ -208,6 +208,8 @@ A typical Tailwind + `@sixb/ui` setup is just:
 
 Tailwind's source detection is scoped to `app/`, and the CLI is resolved from the project's own dependencies (`bun add tailwindcss @tailwindcss/cli`). If `globals.css` uses Tailwind features but the CLI is missing, dev and build fail with an actionable `[SixbCustomApp]` error.
 
+On a branch, every page opens under a thin bar (`src/shell/branch-banner.tsx`) that writes its height to `--app-top-inset` on the root element. The app's shell leaves room for it; a custom layout that sizes itself to the screen subtracts `var(--app-top-inset, 0px)`.
+
 ### 3. Build
 
 `buildApp(options)` runs `Bun.build()` on the generated HTML entry point to produce a minified, browser-targeted bundle with external source maps in `.sixb/dist/app/`. Pass the generated `manifestPath` to copy the framework manifest to the stable output URL. The output directory is build-owned and cleared before each build so stale hashed chunks don't accumulate.
