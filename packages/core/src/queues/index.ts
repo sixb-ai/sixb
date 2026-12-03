@@ -11,6 +11,7 @@ export type {
   AiModelCallAccountingPayload,
   AiModelCallRecordPayload,
 } from "../models/execution/types"
+export type { BranchEndpoint } from "../provider-endpoints"
 export type { ProviderScope } from "../provider-scope"
 export { QueueError } from "./errors"
 export { InMemoryQueues } from "./in-memory"

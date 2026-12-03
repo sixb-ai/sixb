@@ -52,6 +52,11 @@ The front's status and the handover's prepare refuse any request without the key
 | `SIXB_BRANCH_PUBLIC_ORIGIN`, `SIXB_BRANCH_PRODUCTION_ORIGIN` | The branch's own origin, and production's app (`SIXB_APP_PUBLIC_ORIGIN` on the worker) for the bar on every page |
 | `SIXB_BRANCH_COPIED_AT` | When the branch's data was branched |
 
+The sandbox's network reaches only where production's providers connect, the git host, the package
+registries, DuckDB's extensions, the project's model providers, and `SIXB_BRANCH_ALLOW`
+(`network.ts`): a branch holds production's keys, and must make no live side effect outside the
+project's own services.
+
 ## Usage
 
 ```ts

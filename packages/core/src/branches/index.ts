@@ -19,6 +19,11 @@ export {
   unbranchedProvider,
 } from "./data"
 export {
+  type BranchEndpoint,
+  parseBranchEndpoint,
+  providerEndpointsOf,
+} from "./endpoints"
+export {
   assertMayManageBranches,
   type BranchesRuntime,
   type BranchView,

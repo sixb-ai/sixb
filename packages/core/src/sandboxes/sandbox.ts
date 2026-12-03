@@ -179,6 +179,13 @@ export interface Sandbox {
   ) => Promise<void>
 
   /**
+   * Replaces this session's network policy, keeping its request credentials. Like
+   * `setRequestCredentials`, it never changes defaults inherited by future sessions. A provider
+   * whose policy is fixed when the sandbox is made leaves it out.
+   */
+  readonly setNetwork?: (policy: SandboxNetworkPolicy) => Promise<void>
+
+  /**
    * The address guest commands use to reach `url` with this session's request credentials added
    * out of their reach. It is `url` itself where a firewall adds them, or another address, such as
    * `unix:/path/to.sock`, that forwards only to `url`. Present on every sandbox of a factory that

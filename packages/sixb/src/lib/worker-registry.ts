@@ -8,7 +8,7 @@ import { ProjectionWorker } from "@sixb/projection-worker"
 import { RenderWorker } from "@sixb/render-worker"
 import { SyncWorker } from "@sixb/sync-worker"
 import { WorkflowWorker } from "@sixb/workflow-worker"
-import { branchProductionEnv } from "./branch-production-env"
+import { branchAllowedTargets, branchProductionEnv } from "./branch-production-env"
 import { SixbCliError } from "./errors"
 import type { LoadedSixbHost } from "./loadSixb"
 import { configuredOrigin } from "./public-origin"
@@ -115,6 +115,7 @@ const workerFactories: Record<WorkerType, WorkerFactory> = {
         concurrency: options.workerConcurrency?.branches,
         appPublicOrigin: process.env.SIXB_APP_PUBLIC_ORIGIN || undefined,
         productionEnv: branchProductionEnv(sixb.projectRoot),
+        allow: branchAllowedTargets(),
       }),
     unmetRequirement: (_options, _agentApiRequired, sixb) =>
       sixb ? BranchWorker.unmetRequirement(sixb) : null,

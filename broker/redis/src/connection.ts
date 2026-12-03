@@ -341,6 +341,19 @@ function timerDurationMs(value: number, name: string): number {
   return value
 }
 
-function redisUrlFromEnvironment(): string | undefined {
+export function redisUrlFromEnvironment(): string | undefined {
   return process.env["REDIS_URL"] || process.env["VALKEY_URL"]
+}
+
+/**
+ * Where a Redis URL connects, as `host:port`: Bun's own default, `localhost:6379`, when there is
+ * none, and nothing for a Unix socket or a URL Bun could not connect with either.
+ */
+export function redisEndpoint(url: string | undefined): string | null {
+  if (!url) return "localhost:6379"
+
+  const parsed = URL.parse(url)
+  if (!parsed?.hostname || parsed.protocol.includes("unix")) return null
+
+  return `${parsed.hostname.toLowerCase()}:${parsed.port || 6379}`
 }

@@ -27,6 +27,7 @@ import {
   type AiCostStorage,
   type AiLimitStorage,
   type AiUsageStorage,
+  type BranchEndpoint,
   type Branches,
   type ObjectQueryPreparationPlan,
   type ObjectQueryPreparationResult,
@@ -169,6 +170,8 @@ export interface PostgresStorageOptions {
  * ```
  */
 export class PostgresStorage implements MigrationCapableStorage, QueryPreparationCapableStorage {
+  /** Where it connects, so a branch's sandbox may reach it. */
+  readonly endpoints: readonly BranchEndpoint[]
   readonly objects: ObjectStorage
   readonly ontology: PgOntologyStorage
   readonly auth: PgAuthStorage
@@ -347,6 +350,9 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
     this.activity = createOperationScopedFacade(stores.activity, scope)
     this.maintenanceHeartbeats = createOperationScopedFacade(stores.maintenanceHeartbeats, scope)
     this.lakeRetentionRuns = createOperationScopedFacade(stores.lakeRetentionRuns, scope)
+
+    const endpoint = postgresEndpoint(options)
+    this.endpoints = endpoint ? [{ name: "PostgreSQL", url: endpoint }] : []
 
     registerPostgresStorageTestingAdapter(
       this,
@@ -587,6 +593,29 @@ interface PostgresStoreSet {
   readonly activity: PgActivityStorage
   readonly maintenanceHeartbeats: PgMaintenanceHeartbeatStorage
   readonly lakeRetentionRuns: PgLakeRetentionRunStorage
+}
+
+/**
+ * Where this storage connects, as `postgres://host:port`, for a branch's sandbox to be let through
+ * to it. None for a Unix socket, or a connection string that names several hosts.
+ */
+function postgresEndpoint(options: PostgresStorageOptions): string | null {
+  let host = options.host ?? "localhost"
+  let port = options.port ?? 5432
+
+  if (options.connectionString !== undefined) {
+    try {
+      const url = new URL(options.connectionString)
+      host = decodeURIComponent(url.hostname)
+      port = Number(url.port || 5432)
+    } catch {
+      return null
+    }
+  }
+
+  if (!host || host.startsWith("/")) return null
+  const bracketed = host.includes(":") && !host.startsWith("[") ? `[${host}]` : host
+  return `${bracketed}:${port}`
 }
 
 function resolveTimeoutMillis(value: number | undefined, label: string): number | undefined {

@@ -49,6 +49,11 @@ interface S3PresignedPutObject {
 }
 
 export interface S3Api extends S3UploadApi {
+  /**
+   * The URL the client sends the bucket's requests to when the project names no endpoint, as the
+   * SDK resolves it; null with an endpoint, or without a bucket.
+   */
+  readonly defaultEndpoint: string | null
   getObject(input: S3GetObjectInput): Promise<ReadableStream<Uint8Array>>
   headObject(input: S3HeadObjectInput): Promise<S3ObjectHead>
   copyObject(sourceKey: string, destinationKey: string): Promise<void>
@@ -101,6 +106,8 @@ export function createAwsS3Api(options: AwsS3ApiOptions): S3Api {
   }
 
   return {
+    defaultEndpoint: defaultEndpoint(client, options),
+
     async putObject(input) {
       await client.send(
         new PutObjectCommand({
@@ -324,6 +331,38 @@ export function createAwsS3Api(options: AwsS3ApiOptions): S3Api {
       )
       return { url, headers }
     },
+  }
+}
+
+/**
+ * Where the client sends a bucket's requests when the project names no endpoint, by the SDK's own
+ * rules (`endpointProvider`): the bucket's virtual-hosted name in its region, such as
+ * `shop-files.s3.eu-west-3.amazonaws.com`, or the regional host when path style is forced or the
+ * name cannot be a host. The SDK does not switch between the two afterwards: it follows no region
+ * redirect. FIPS, dual-stack and `AWS_ENDPOINT_URL_S3` change the host; they are read from the
+ * environment, as the SDK reads them, but not from the shared AWS config file.
+ */
+function defaultEndpoint(client: S3Client, options: AwsS3ApiOptions): string | null {
+  if (options.endpoint !== undefined || !options.bucket || !options.region) return null
+
+  const configured =
+    process.env["AWS_IGNORE_CONFIGURED_ENDPOINT_URLS"] === "true"
+      ? undefined
+      : process.env["AWS_ENDPOINT_URL_S3"] || process.env["AWS_ENDPOINT_URL"]
+
+  try {
+    const { url } = client.config.endpointProvider({
+      Bucket: options.bucket,
+      Region: options.region,
+      ForcePathStyle: options.pathStyle ?? false,
+      UseFIPS: process.env["AWS_USE_FIPS_ENDPOINT"] === "true",
+      UseDualStack: process.env["AWS_USE_DUALSTACK_ENDPOINT"] === "true",
+      Accelerate: false,
+      ...(configured ? { Endpoint: configured } : {}),
+    })
+    return url.href
+  } catch {
+    return null
   }
 }
 

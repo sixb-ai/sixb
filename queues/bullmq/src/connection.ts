@@ -74,3 +74,14 @@ export function resolveConnections(input: BullMqConnectionInput): BullMqConnecti
 }
 
 function noop(): void {}
+
+/**
+ * Where a connection reaches Redis, as `host:port`. Nothing for a Unix socket, nor for Sentinel:
+ * the primary Sentinel names is known only once it answers.
+ */
+export function redisEndpoint(connection: Redis): string | null {
+  const { host, port, path, sentinels } = connection.options
+  if (path || sentinels?.length || !host) return null
+
+  return `${host.includes(":") ? `[${host}]` : host}:${port ?? 6379}`
+}

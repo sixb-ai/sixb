@@ -1,3 +1,4 @@
+import type { BranchEndpoint } from "../provider-endpoints"
 import type { ActionRunStorage } from "./action-runs"
 import type { ActivityStorage } from "./activity"
 import type { AgentStorage } from "./agents"
@@ -364,6 +365,13 @@ export interface StorageTransactionOptions {
 }
 
 export interface Storage {
+  /**
+   * What this provider connects to, so a branch's sandbox may reach it: a branch runs with
+   * production's keys, and its network lets through only the project's own services. A provider
+   * that leaves it out is reached only where the deployment allows (`SIXB_BRANCH_ALLOW`).
+   */
+  readonly endpoints?: readonly BranchEndpoint[]
+
   objects: ObjectStorage
   timeseries: TimeseriesStorage
   ontology: OntologyStorage

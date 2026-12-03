@@ -1,3 +1,4 @@
+export type { BranchEndpoint } from "../provider-endpoints"
 export type { ProviderScope } from "../provider-scope"
 export { BrokerCursorExpiredError, BrokerError } from "./errors"
 export { InMemoryBroker, type InMemoryBrokerOptions } from "./in-memory"

@@ -11,6 +11,7 @@ import type { ClaimedQueueJob, Queue, QueueJob, Queues } from "../queues"
 export function namespaceBroker(broker: Broker, transportId: string): Broker {
   return {
     scope: broker.scope,
+    ...(broker.endpoints === undefined ? {} : { endpoints: broker.endpoints }),
     ensureStream: (params) => broker.ensureStream({ ...params, projectId: transportId }),
     append: (params) => broker.append({ ...params, projectId: transportId }),
     read: (params) => broker.read({ ...params, projectId: transportId }),
@@ -41,6 +42,7 @@ export function namespaceQueues(queues: Queues, projectId: string, transportId: 
     agents: lane(queues.agents),
     turnIndexing: lane(queues.turnIndexing),
     scope: queues.scope,
+    ...(queues.endpoints === undefined ? {} : { endpoints: queues.endpoints }),
     health: () => queues.health(),
     ...(queues.close === undefined ? {} : { close: () => queues.close?.() }),
   }

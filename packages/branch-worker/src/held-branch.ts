@@ -2,6 +2,7 @@ import { posix } from "node:path"
 import {
   type Sandbox,
   type SandboxFactory,
+  type SandboxNetworkPolicy,
   SandboxNotRunningError,
   type SandboxProcess,
   type SandboxRequestCredential,
@@ -20,15 +21,19 @@ import {
   BRANCH_PUBLIC_ORIGIN_ENV,
   BRANCH_RUNTIME_COMMAND,
   BRANCH_STATUS_PATH,
+  type BranchEndpoint,
   branchCheckout,
   branchPreviewOrigin,
   dropBranchData,
   liveAttachment,
   parseBranchRuntimeStatus,
+  providerEndpointsOf,
   revokedAttachment,
+  sourceGitUrl,
 } from "@sixb/core/internal/branches"
 import { reportBranchFailure } from "@sixb/core/internal/error-reporting"
 import { captureSixbFailure } from "@sixb/core/internal/errors"
+import { modelOriginsOf } from "@sixb/core/internal/model-origins"
 import { BRANCH_NAME_ENV } from "@sixb/core/internal/runtime"
 import { waitUnlessAborted } from "@sixb/core/internal/workers"
 import { SandboxStateUnavailableError, SandboxStillRunningError } from "@sixb/core/sandboxes"
@@ -39,6 +44,7 @@ import type {
   HostedBranchStorage,
 } from "@sixb/core/storage"
 import { copyBranchData } from "./copy"
+import { branchNetwork, type ResolveHost } from "./network"
 import { freeRuntimePort } from "./ports"
 import { authorizeSourceRead } from "./source-auth"
 
@@ -84,6 +90,10 @@ export interface HeldBranchSettings {
   readonly appPublicOrigin: string | undefined
   /** The values production started with, which each branch's runtime starts with too. */
   readonly productionEnv: () => Promise<Readonly<Record<string, string>>>
+  /** What a branch's sandbox reaches beyond its defaults. */
+  readonly allow: readonly BranchEndpoint[]
+  /** How a TCP endpoint's host becomes addresses. Default: the system's resolver. */
+  readonly resolve?: ResolveHost
 }
 
 /** What a branch nobody runs says of itself. */
@@ -120,6 +130,8 @@ export class HeldBranch {
   /** Whether the hold ended because another worker may hold the branch now. */
   private lost = false
   private sandbox: Sandbox | undefined
+  /** The network policy the sandbox has now, as the worker last gave it. */
+  private network: SandboxNetworkPolicy | undefined
   private runtime: { readonly process: SandboxProcess; exited: boolean } | undefined
   private url: string | undefined
   private credentials:
@@ -435,9 +447,11 @@ export class HeldBranch {
     this.attachedTo = attachment?.id ?? null
     await this.write({ state: attachment ? "stopped" : "starting", error: null })
 
-    // The worker's own environment never reaches the sandbox.
+    // The worker's own environment never reaches the sandbox, and its network reaches only what
+    // the branch needs: production's providers among it, which it opens on the branch.
+    this.network = await this.branchNetwork()
     const session = {
-      network: { mode: "all" as const },
+      network: this.network,
       ...(this.credentials?.requests.length
         ? { requestCredentials: this.credentials.requests }
         : {}),
@@ -633,6 +647,20 @@ export class HeldBranch {
     return this.branch.refreshRequestedAt.getTime() > copied.getTime()
   }
 
+  /** What the branch's sandbox may reach, its providers' hosts resolved now. */
+  private branchNetwork(): Promise<SandboxNetworkPolicy> {
+    const { host } = this
+
+    return branchNetwork({
+      gitUrl: sourceGitUrl(requireSource(host)),
+      endpoints: providerEndpointsOf(host),
+      models: modelOriginsOf(host.definitions.models),
+      duckLake: host.lakeStorage.standard?.id === "ducklake",
+      allow: this.settings.allow,
+      ...(this.settings.resolve ? { resolve: this.settings.resolve } : {}),
+    })
+  }
+
   /**
    * Starts the runtime with production's values, in branch mode: it opens production's providers
    * on the branch before anything uses them. Never while a machine holds the branch.
@@ -640,6 +668,8 @@ export class HeldBranch {
   private async startRuntime(): Promise<void> {
     const { sandbox } = this
     if (!sandbox?.start || this.attachedTo) return
+
+    await this.refreshNetwork(sandbox)
 
     const process = await sandbox.start("sh", ["-c", BRANCH_RUNTIME_COMMAND], {
       cwd: this.projectDirectory(),
@@ -684,6 +714,27 @@ export class HeldBranch {
       ...production,
       ...copiedAt,
     }
+  }
+
+  /**
+   * Resolves production's providers again before a runtime starts: a managed database's address
+   * moves on failover, and a runtime restarted on the old one would never reach it. A provider
+   * whose policy is fixed when the sandbox is made keeps the addresses it had, until the branch is
+   * opened again.
+   */
+  private async refreshNetwork(sandbox: Sandbox): Promise<void> {
+    const network = await this.branchNetwork()
+    if (JSON.stringify(network) === JSON.stringify(this.network)) return
+
+    if (!sandbox.setNetwork) {
+      console.warn(
+        `[SixbBranchWorker] Branch '${this.branch.name}': production's providers moved, and the sandbox provider '${sandbox.provider}' cannot change a sandbox's network. The branch reaches them again once it is opened anew.`
+      )
+      return
+    }
+
+    await sandbox.setNetwork(network)
+    this.network = network
   }
 
   private async stopRuntime(): Promise<void> {

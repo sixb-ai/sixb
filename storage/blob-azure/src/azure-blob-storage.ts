@@ -11,6 +11,7 @@ import {
   type BlobStorage,
   BlobStorageError,
   type BlobUploadSession,
+  type BranchEndpoint,
   type Branches,
   blobDigestHex,
   blobIdFromDigest,
@@ -49,6 +50,8 @@ export class AzureBlobStorage
    * branch deletes its folder's blobs and nothing of main's.
    */
   readonly branches: Branches<BlobStorage>
+  /** Where it connects, so a branch's sandbox may reach it. */
+  readonly endpoints: readonly BranchEndpoint[]
 
   constructor(options: AzureBlobStorageOptions) {
     this.basePath = (options.basePath ?? "sixb").split("/").filter(Boolean).join("/")
@@ -93,6 +96,15 @@ export class AzureBlobStorage
       publish: (source, info, signal, etag) => this.publish(source, info, signal, etag),
     })
     this.branches = this.createBranches(options)
+
+    // Azurite serves plain HTTP: it is reached over TCP, by its host and port.
+    const at = new URL(this.client.container.url)
+    this.endpoints = [
+      {
+        name: "Azure Blob Storage",
+        url: at.protocol === "https:" ? at.origin : `${at.hostname}:${at.port || 80}`,
+      },
+    ]
   }
 
   createUpload(input: CreateBlobUploadInput): Promise<BlobUploadSession> {

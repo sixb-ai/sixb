@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto"
 import type { SixbHostView } from "@sixb/core"
-import { branchesUnavailable, liveAttachment } from "@sixb/core/internal/branches"
+import {
+  type BranchEndpoint,
+  branchesUnavailable,
+  liveAttachment,
+} from "@sixb/core/internal/branches"
 import { Worker, waitUnlessAborted } from "@sixb/core/internal/workers"
 import type { HostedBranchRecord, HostedBranchStorage } from "@sixb/core/storage"
 import {
@@ -35,6 +39,12 @@ export interface BranchWorkerOptions {
    * project's code as production does, on its own copy of production's data.
    */
   readonly productionEnv: () => Promise<Readonly<Record<string, string>>>
+  /**
+   * More than a branch's sandbox reaches by default (production's storage, lake, files, broker and
+   * queues, the git host, the package registries, the models' providers): a service production's
+   * values point at, for one, as an `https://` origin or `host:port`.
+   */
+  readonly allow?: readonly BranchEndpoint[]
 }
 
 /**
@@ -85,6 +95,7 @@ export class BranchWorker extends Worker {
       owner: this.owner,
       appPublicOrigin: options.appPublicOrigin,
       productionEnv: options.productionEnv,
+      allow: options.allow ?? [],
     }
   }
 

@@ -1,6 +1,8 @@
 import { describe, expect, jest, test } from "bun:test"
+import { InMemoryLakeStorage, type LanguageModel } from "@sixb/core"
 import { BRANCH_KEY_HEADER } from "@sixb/core/internal/branches"
 import { flushSixbErrors } from "@sixb/core/internal/error-reporting"
+import { registerModelOrigin } from "@sixb/core/internal/model-origins"
 import {
   SandboxError,
   type SandboxSourceAuthInput,
@@ -63,6 +65,116 @@ describe("a held branch", () => {
       SIXB_BRANCH_COPIED_AT: branch?.data?.takenAt.toISOString(),
     })
     expect(lab.started[0]?.SIXB_BRANCH_KEY).toHaveLength(43)
+  })
+
+  // A branch runs code nobody reviewed: its sandbox reaches what it needs, and nothing else.
+  // Guard check: give `create` `{ mode: "all" }` instead of `branchNetwork` in `open`. A branch
+  // also reaches its broker: drop `host.broker` from `providerEndpointsOf` (`endpoints.ts`), and
+  // production's Redis goes missing.
+  test("reaches only production's providers, the package registries and what it is allowed", async () => {
+    const { lab, host } = await setup()
+    const held = await hold(host, {
+      allow: [
+        { name: "search", url: "https://search.shop.test" },
+        { name: "nats", url: "10.0.0.9:4222" },
+      ],
+    })
+    await ready(host)
+    await held.stop()
+
+    expect(lab.created[0]?.network).toEqual({
+      mode: "restricted",
+      allow: [
+        { name: "npm registry", origin: "https://registry.npmjs.org" },
+        { name: "yarn registry", origin: "https://registry.yarnpkg.com" },
+        // Where production's providers said they connect: a TCP service by its addresses.
+        { name: "production PostgreSQL", origin: "https://10.0.0.7:5432" },
+        { name: "production files", origin: "https://files.shop.test" },
+        { name: "production Redis", origin: "https://10.0.0.8:6379" },
+        // What the deployment adds, an HTTPS origin or a TCP service.
+        { name: "search", origin: "https://search.shop.test" },
+        { name: "nats", origin: "https://10.0.0.9:4222" },
+      ],
+    })
+  })
+
+  // A managed database's address moves on failover: a runtime restarted on the old one never
+  // reaches it again. Guard check: drop `refreshNetwork` from `startRuntime` (`held-branch.ts`).
+  test("resolves production's providers again each time it starts the runtime", async () => {
+    const { lab, host } = await setup()
+    Object.assign(host.queues, {
+      endpoints: [{ name: "production queues", url: "queues.shop.internal:6379" }],
+    })
+    const dns = new Map([["queues.shop.internal", ["10.0.1.1"]]])
+    lab.state = "starting"
+    const held = await hold(host, { resolve: async (name) => dns.get(name) ?? [] })
+    await until(
+      async () => lab.started.length,
+      (count) => count === 1
+    )
+
+    expect(lab.created[0]?.network).toMatchObject({
+      allow: expect.arrayContaining([
+        { name: "production queues", origin: "https://10.0.1.1:6379" },
+      ]),
+    })
+    expect(lab.networks).toEqual([])
+
+    // The failover: the same name, a new address, and the runtime crashes on the old one.
+    dns.set("queues.shop.internal", ["10.0.1.2"])
+    lab.exits.at(-1)?.(1)
+    await until(
+      async () => lab.started.length,
+      (count) => count === 2,
+      { stepMs: 1_000, steps: 200 }
+    )
+    await held.stop()
+
+    const origins = JSON.stringify(lab.networks.at(-1))
+    expect(origins).toContain("https://10.0.1.2:6379")
+    expect(origins).not.toContain("https://10.0.1.1:6379")
+  })
+
+  // A DuckLake branch installs DuckDB's extensions on first use, which every lake read once
+  // failed on: the sandbox could not reach them. Guard check: drop `duckLake` from
+  // `branchNetwork` in `open`.
+  test("reaches DuckDB's extensions when the project's lake is DuckLake", async () => {
+    const lakeStorage = Object.assign(new InMemoryLakeStorage(), {
+      standard: { id: "ducklake", version: "1.0" } as const,
+    })
+    const { lab, host } = await setup({ host: { lakeStorage } })
+    const held = await hold(host)
+    await ready(host)
+    await held.stop()
+
+    expect(lab.created[0]?.network).toMatchObject({
+      allow: expect.arrayContaining([
+        { name: "DuckDB extensions", origin: "https://extensions.duckdb.org" },
+      ]),
+    })
+  })
+
+  // Agents, workflow steps and embeddings call the project's models from the branch's sandbox.
+  // Guard check: drop `models` from `branchNetwork` in `open`.
+  test("reaches the providers of the project's models", async () => {
+    registerModelOrigin("acme-llm", "https://llm.acme.test/v1")
+    const model: LanguageModel = {
+      providerId: "acme-llm",
+      modelId: "acme-1",
+      definition: { kind: "language", providerId: "acme-llm", modelId: "acme-1", capabilities: {} },
+      async stream() {
+        throw new Error("The branch's network is all this test reads.")
+      },
+    }
+    const { lab, host } = await setup({ host: { models: { language: [model] } } })
+    const held = await hold(host)
+    await ready(host)
+    await held.stop()
+
+    expect(lab.created[0]?.network).toMatchObject({
+      mode: "restricted",
+      allow: expect.arrayContaining([{ name: "model provider", origin: "https://llm.acme.test" }]),
+    })
   })
 
   // A failed branch is a failure the project hears of, as any other: through `onError`.

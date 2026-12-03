@@ -1,5 +1,6 @@
 import { type Broker, cloneJsonValue } from "@sixb/core"
 import {
+  type BranchEndpoint,
   BrokerCursorExpiredError,
   type BrokerPage,
   type BrokerRecord,
@@ -12,6 +13,8 @@ import {
   type RedisBrokerCommandClient,
   type RedisBrokerConnectionOptions,
   RedisConnectionManager,
+  redisEndpoint,
+  redisUrlFromEnvironment,
 } from "./connection"
 import { assertCursor, compareStreamIds } from "./cursor"
 import { RedisBrokerError } from "./errors"
@@ -73,6 +76,8 @@ export interface RedisBrokerOptions {
  */
 export class RedisBroker implements Broker {
   readonly scope = "shared" as const
+  /** Where it connects, so a branch's sandbox may reach it. */
+  readonly endpoints: readonly BranchEndpoint[]
   private readonly connectionManager: RedisConnectionManager
   private readonly streamManager: StreamManager
   private readonly subscriptionRegistry = new SubscriptionRegistry()
@@ -89,6 +94,9 @@ export class RedisBroker implements Broker {
     assertPrefix(prefix)
 
     this.connectionManager = new RedisConnectionManager(options.connection)
+    const endpoint = redisEndpoint(options.connection?.url ?? redisUrlFromEnvironment())
+    this.endpoints = endpoint ? [{ name: "Redis", url: endpoint }] : []
+
     this.dedupeTtlMs = positiveInteger(options.dedupeTtlMs ?? DEFAULT_DEDUPE_TTL_MS)
     this.streamManager = new StreamManager({ connectionManager: this.connectionManager, prefix })
     this.readBatchSize = positiveInteger(options.readBatchSize ?? DEFAULT_READ_BATCH_SIZE)

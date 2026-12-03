@@ -24,7 +24,11 @@ import {
   BRANCH_KEY_HEADER,
   BRANCH_STATUS_PATH,
 } from "@sixb/core/internal/branches"
-import type { CreateSandboxOptions, SandboxSourceAuth } from "@sixb/core/sandboxes"
+import type {
+  CreateSandboxOptions,
+  SandboxNetworkPolicy,
+  SandboxSourceAuth,
+} from "@sixb/core/sandboxes"
 import type { Branches } from "@sixb/core/storage"
 import { createTestSixb } from "@sixb/core/testing"
 import * as copyModule from "../../src/copy"
@@ -179,6 +183,8 @@ export interface Lab {
   /** The sandboxes whose checkout finished, by name or id. */
   readonly marked: Set<string>
   readonly created: CreateSandboxOptions[]
+  /** Each network policy a running sandbox was given afterwards, in order. */
+  readonly networks: SandboxNetworkPolicy[]
   readonly destroyed: string[]
   readonly started: Record<string, string>[]
   readonly kills: number[]
@@ -200,6 +206,9 @@ function fakeSandboxes(
   const sandbox = (id: string, name?: string): Sandbox => ({
     id,
     provider: "fake",
+    setNetwork: async (policy) => {
+      lab.networks.push(policy)
+    },
     get status() {
       return lab.sandboxStatus
     },
@@ -359,6 +368,7 @@ export async function setup(
     checkout: [],
     marked: new Set(),
     created: [],
+    networks: [],
     destroyed: [],
     started: [],
     kills: [],
@@ -405,6 +415,14 @@ export async function setup(
     broker: new InMemoryBroker(),
     queues: new InMemoryQueues(),
   }
+  // Where production's providers declare they connect.
+  Object.assign(storage, { endpoints: [{ name: "production PostgreSQL", url: "10.0.0.7:5432" }] })
+  Object.assign(providers.blobStorage, {
+    endpoints: [{ name: "production files", url: "https://files.shop.test" }],
+  })
+  Object.assign(providers.broker, {
+    endpoints: [{ name: "production Redis", url: "10.0.0.8:6379" }],
+  })
 
   const host = new SixbHost({
     id: projectId,
@@ -458,6 +476,7 @@ export const settings: HeldBranchSettings = {
   owner: "worker-test",
   appPublicOrigin: "https://app.shop.test",
   productionEnv: async () => PRODUCTION_ENV,
+  allow: [],
 }
 
 /**

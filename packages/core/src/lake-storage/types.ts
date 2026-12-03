@@ -1,6 +1,7 @@
 import type { DatasetDefinition, DatasetSchema } from "../datasets"
 import type { MergeChange } from "../datasets/changes"
 import type { Branches } from "../provider-branches"
+import type { BranchEndpoint } from "../provider-endpoints"
 import type { LakeMaintenance } from "./maintenance"
 import type { BeginDatasetMergeInput, LakeMergeSession } from "./merge"
 
@@ -220,6 +221,13 @@ export interface LakeWriteSession {
 }
 
 export interface LakeStorage {
+  /**
+   * What this provider connects to, so a branch's sandbox may reach it: a branch runs with
+   * production's keys, and its network lets through only the project's own services. A provider
+   * that leaves it out is reached only where the deployment allows (`SIXB_BRANCH_ALLOW`).
+   */
+  readonly endpoints?: readonly BranchEndpoint[]
+
   readonly standard?: LakeStandardDescriptor
   /**
    * Whether this provider stores `DatasetVersion.lineage` on every version it commits, as

@@ -4,6 +4,7 @@ import { DeliverPolicy, jetstream } from "@nats-io/jetstream"
 import type { ConnectionOptions } from "@nats-io/nats-core"
 import { type Broker, cloneJsonValue } from "@sixb/core"
 import {
+  type BranchEndpoint,
   BrokerCursorExpiredError,
   type BrokerPage,
   type BrokerRecord,
@@ -13,7 +14,7 @@ import {
   createStreamRetentionResolver,
   waitForSubscriber,
 } from "@sixb/core/broker"
-import { NatsConnectionManager } from "./connection"
+import { NatsConnectionManager, natsEndpoints } from "./connection"
 import { NatsBrokerError } from "./errors"
 import { validateProjectId } from "./project-id"
 import { assertEncodableRecord, decodeRecord, encodeRecord } from "./serialization"
@@ -60,6 +61,8 @@ export interface NatsBrokerOptions {
  */
 export class NatsBroker implements Broker {
   readonly scope = "shared" as const
+  /** Where it connects, so a branch's sandbox may reach it. */
+  readonly endpoints: readonly BranchEndpoint[]
   private readonly connectionManager: NatsConnectionManager
   private readonly streamManager: StreamManager
   private readonly subscriptionRegistry = new SubscriptionRegistry()
@@ -73,6 +76,8 @@ export class NatsBroker implements Broker {
     this.namespace = options.namespace ?? DEFAULT_NAMESPACE
     assertNamespace(this.namespace)
     this.connectionManager = new NatsConnectionManager(options.connection)
+    this.endpoints = natsEndpoints(options.connection.servers).map((url) => ({ name: "NATS", url }))
+
     this.streamManager = new StreamManager({
       connectionManager: this.connectionManager,
       namespace: this.namespace,

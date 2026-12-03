@@ -14,8 +14,8 @@ sixb.branches.attach(name)      the same, or a lease for a person's machine once
 sixb serve worker branches      reads the remote's heads (git ls-remote, every 10 s)
   │                             claims the row once the remote has the branch (lease, revision)
   ├─ every 20 s   renew the lease; past it unrenewed, let the branch go
-  ├─ sandbox      resumed, or made anew under its name: Bun if missing, clone, install, each
-  │               a worker command
+  ├─ sandbox      network limited to what the branch needs; resumed, or made anew under its
+  │               name: Bun if missing, clone, install, each a worker command
   ├─ copy         as the creator, who may still manage the source: storage, lake, then blob
   │               storage each `branches.create(name)`, the last made dropped if one fails
   ├─ runtime      `sixb dev` in branch mode, with production's values: its front, its API, the
@@ -34,6 +34,7 @@ sixb serve worker branches      reads the remote's heads (git ls-remote, every 1
 | `attachments.ts` | A machine's lease on a branch: its secret, its lifetime |
 | `data.ts` | Production's side of a branch's data: which providers, in what order, and the clean-up |
 | `copy-slots.ts` | How many branches are created at once: two per project in each process, one per person |
+| `endpoints.ts` | Where each of production's providers connects, as it says when it is made: the sandbox's network |
 | `runtime.ts` | The branch runtime: what its starter gives it besides `SIXB_BRANCH` (key, origins, when its data was taken), and its front's status |
 | `source.ts` | `createSixb({ source })`, the checkout recipe and the install |
 | `@sixb/branch-worker` | The worker: the read of the remote, the lease, the copy, the runtime |
@@ -231,3 +232,31 @@ In production the worker refuses `@sixb/sandboxes-local`, which runs a branch on
 sandboxes but cannot delete one by name, and, with source `auth`, one whose commands get request
 credentials only through a forwarder (`forwardsRequestCredentials`: smolvm), which `git clone`
 does not use.
+
+A branch runs with production's keys, so its network keeps it from making live side effects
+outside the project's own services. It is restricted to where production's providers connect, as
+each declares on its contract's optional `endpoints` (`Storage`, `LakeStorage`, `BlobStorage`,
+`Broker`, `Queues`; read by `providerEndpointsOf`, `endpoints.ts`), the git host, the npm and yarn
+registries, `https://extensions.duckdb.org` when the project's lake is DuckLake, the providers of
+the project's models (each says where it calls when it is made: `registerModelOrigin`,
+`models/origins.ts`), and what `SIXB_BRANCH_ALLOW` adds (a service production's values point at, a
+model provider of the project's own). The provider refuses the rest: private ranges, link-local
+and cloud metadata included. First-party wrappers carry `endpoints` through: a blob branch's
+read-through storage, and a branch's namespaced broker and queues.
+
+An endpoint, declared or allowed, is an `https://` origin or a TCP service as `host:port`; a URL of
+another scheme is refused, not allowed as nothing. A TCP service is allowed by its addresses, as
+`https://<address>:<port>`: sandbox providers read a target's host only, and a TCP service such as
+PostgreSQL negotiates TLS after it connects, so no firewall that reads TLS names can match its host
+name. The worker resolves them when it makes the sandbox and again each time it starts the
+runtime, and gives a changed policy to the sandbox (`setNetwork`), so a failover's new address is
+reached after the runtime's next start. A provider without `setNetwork` (smolvm) keeps the
+addresses the sandbox was made with until the branch is opened anew. A provider's host that does
+not resolve fails the branch, naming it; a `SIXB_BRANCH_ALLOW` host that does not resolve is left
+out, with a warning. A provider that declares nothing is reached only through `SIXB_BRANCH_ALLOW`.
+
+| Provider | Enforces | Notes |
+|---|---|---|
+| Vercel | Domains by TLS name, a TCP endpoint's addresses as `/32` | Production's database must accept connections from Vercel's addresses |
+| smolvm | Hosts, resolved when the VM starts, every port of each | A real-VM test proves metadata and other private addresses unreachable |
+| local | Nothing (`isolation: "none"`) | Development and tests only |

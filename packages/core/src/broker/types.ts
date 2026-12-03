@@ -1,4 +1,5 @@
 import type { JsonValue } from "../json"
+import type { BranchEndpoint } from "../provider-endpoints"
 import type { ProviderScope } from "../provider-scope"
 
 /**
@@ -54,6 +55,13 @@ export interface BrokerPage {
 }
 
 export interface Broker {
+  /**
+   * What this provider connects to, so a branch's sandbox may reach it: a branch runs with
+   * production's keys, and its network lets through only the project's own services. A provider
+   * that leaves it out is reached only where the deployment allows (`SIXB_BRANCH_ALLOW`).
+   */
+  readonly endpoints?: readonly BranchEndpoint[]
+
   /** Ensures a retained stream exists for the given project. */
   ensureStream(params: { projectId: string; stream: BrokerStreamDefinition }): Promise<void>
 

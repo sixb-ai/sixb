@@ -2,6 +2,7 @@ import type { Queues } from "@sixb/core"
 import type {
   AgentQueueJob,
   AgentQueueJobFailureCode,
+  BranchEndpoint,
   LakeQueueJob,
   PipelineQueueJobFailureCode,
   PipelineRunRequestedQueueJob,
@@ -20,6 +21,7 @@ import { type BullMqLaneShared, BullMqQueue } from "./bullmq-queue"
 import {
   type BullMqConnectionInput,
   type BullMqConnections,
+  redisEndpoint,
   resolveConnections,
 } from "./connection"
 
@@ -77,6 +79,8 @@ export interface BullMqQueuesOptions {
  */
 export class BullMqQueues implements Queues {
   readonly scope = "shared" as const
+  /** Where it connects, so a branch's sandbox may reach it. */
+  readonly endpoints: readonly BranchEndpoint[]
   readonly vectorIndexing: BullMqQueue<
     VectorIndexingQueueJob,
     "internal.unexpected" | "runtime.cancelled"
@@ -97,6 +101,8 @@ export class BullMqQueues implements Queues {
 
   constructor(options: BullMqQueuesOptions) {
     this.connections = resolveConnections(options.connection)
+    const endpoint = redisEndpoint(this.connections.queueConnection)
+    this.endpoints = endpoint ? [{ name: "Redis", url: endpoint }] : []
 
     const shared: BullMqLaneShared = {
       connections: this.connections,

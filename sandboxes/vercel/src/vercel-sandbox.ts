@@ -125,6 +125,7 @@ export interface VercelSandboxOptions extends SandboxSessionOptions {
 export class VercelSandbox implements Sandbox {
   readonly setRequestCredentials?: Sandbox["setRequestCredentials"]
   readonly credentialedUrl?: Sandbox["credentialedUrl"]
+  readonly setNetwork?: Sandbox["setNetwork"]
   readonly url?: Sandbox["url"]
   readonly id: string
   readonly provider = "vercel"
@@ -180,15 +181,17 @@ export class VercelSandbox implements Sandbox {
 
     if (options.client.updateNetworkPolicy) {
       const updateNetworkPolicy = options.client.updateNetworkPolicy.bind(options.client)
-      const network = options.network
+      // The session's policy is both: each update replaces it whole, egress and credentials.
+      let network = options.network
+      let credentials = options.requestCredentials ?? []
 
       // The firewall adds a credential to a matching request on its way out: commands call the
       // URL itself.
       this.credentialedUrl = (url) => url
       // Each update replaces the session policy: configured egress plus these exact targets.
-      this.setRequestCredentials = async (credentials) => {
+      this.setRequestCredentials = async (next) => {
         this.assertRunning("update request credentials")
-        const policy = withRequestCredentials(network, credentials)
+        const policy = withRequestCredentials(network, next)
 
         try {
           await updateNetworkPolicy(policy)
@@ -196,6 +199,19 @@ export class VercelSandbox implements Sandbox {
           // SDK request errors can include the injected headers.
           throw new SandboxError("[Sandbox] Vercel credential injection update failed.")
         }
+        credentials = next
+      }
+      this.setNetwork = async (next) => {
+        this.assertRunning("update the network policy")
+        // Refuses a target the firewall cannot enforce, as at creation, before anything changes.
+        const policy = withRequestCredentials(next, credentials)
+
+        try {
+          await updateNetworkPolicy(policy)
+        } catch {
+          throw new SandboxError("[Sandbox] Vercel network policy update failed.")
+        }
+        network = next
       }
     }
   }

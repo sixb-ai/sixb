@@ -8,6 +8,7 @@ import {
   BLOB_BRANCH_MARKER,
   BlobStorageError,
   type BlobUploadSession,
+  type BranchEndpoint,
   type Branches,
   blobDigestHex,
   blobIdFromDigest,
@@ -132,6 +133,8 @@ export class S3BlobStorage
    * deletes its folder's keys and nothing of main's.
    */
   readonly branches: Branches<BlobStorage>
+  /** Where it connects, so a branch's sandbox may reach it. */
+  readonly endpoints: readonly BranchEndpoint[]
 
   constructor(options: S3BlobStorageOptions = {}) {
     this.basePath = normalizeS3BlobBasePath(options.basePath ?? "sixb")
@@ -176,6 +179,19 @@ export class S3BlobStorage
       ...(options.acl === undefined ? {} : { acl: options.acl }),
     })
     this.branches = this.createBranches(options)
+
+    // Without an endpoint, the client reaches AWS where the SDK resolves the bucket. A store over
+    // plain HTTP, such as MinIO, is reached over TCP, by its host and port.
+    const target = endpoint ?? this.api.defaultEndpoint
+    const at = target === null ? null : URL.parse(target)
+    this.endpoints = at
+      ? [
+          {
+            name: "S3 files",
+            url: at.protocol === "https:" ? at.origin : `${at.hostname}:${at.port || 80}`,
+          },
+        ]
+      : []
   }
 
   async put(input: PutBlobInput): Promise<FileRef> {

@@ -115,6 +115,27 @@ describe("Vercel ephemeral request credentials", () => {
     ).toBe(true)
   })
 
+  test("a new network policy keeps the session's credentials", async () => {
+    // Regression proof: build the policy from `next` alone in VercelSandbox.setNetwork; the
+    // update then drops the credential the session holds.
+    const f = fixture()
+    const sandbox = await f.factory.create({
+      network,
+      requestCredentials: [credential("held-secret")],
+    })
+    const before = f.requests.length
+
+    await sandbox.setNetwork!({
+      mode: "restricted",
+      allow: [...network.allow, { name: "database", origin: "https://10.0.1.2:5432" }],
+    })
+
+    const [update] = f.requests.slice(before)
+    expect(endpoint(update)).toBe("POST /v2/sandboxes/sessions/session-1/network-policy")
+    expect(JSON.stringify(update?.body)).toContain("held-secret")
+    expect(JSON.stringify(update?.body)).toContain("10.0.1.2/32")
+  })
+
   test("a stopped or destroyed handle rejects credentials without a request", async () => {
     // Regression proof: remove assertRunning from VercelSandbox.setRequestCredentials; the
     // stale handle sends a policy update.

@@ -25,6 +25,7 @@ export type { ModelProviderIds } from "../models/events"
 export type { ObjectRef } from "../ontology"
 export type { UniqueValueKind } from "../ontology/unique-values"
 export { assertBranchName, type Branches } from "../provider-branches"
+export type { BranchEndpoint } from "../provider-endpoints"
 export type { RedactionReason, Redactions } from "../security/types"
 export type {
   ShareAccessPlan,

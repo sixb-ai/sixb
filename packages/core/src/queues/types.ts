@@ -8,6 +8,7 @@ import type {
   AiModelCallRecordPayload,
 } from "../models/execution/types"
 import type { ProjectionRunFailureCode } from "../projections/types"
+import type { BranchEndpoint } from "../provider-endpoints"
 import type { ProviderScope } from "../provider-scope"
 import type { AgentRunFailureCode } from "../storage/agents/types"
 import type { ArtifactFile, ArtifactReference } from "../storage/artifacts/types"
@@ -431,6 +432,13 @@ export type RenderQueueJob =
   | ArtifactVideoStillsRequestedQueueJob
 
 export interface Queues {
+  /**
+   * What this provider connects to, so a branch's sandbox may reach it: a branch runs with
+   * production's keys, and its network lets through only the project's own services. A provider
+   * that leaves it out is reached only where the deployment allows (`SIXB_BRANCH_ALLOW`).
+   */
+  readonly endpoints?: readonly BranchEndpoint[]
+
   readonly vectorIndexing: Queue<
     VectorIndexingQueueJob,
     "internal.unexpected" | "runtime.cancelled"

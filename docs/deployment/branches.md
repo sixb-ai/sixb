@@ -71,6 +71,35 @@ sixb serve worker branches
 | Bun 1.4.2+ in the sandbox | Boot it from the [Sixb agent image](https://github.com/sixb-ai/sixb/tree/main/sandboxes/agent-image#use-with-a-sandbox-provider); otherwise the branch installs Bun first |
 | `SIXB_APP_PUBLIC_ORIGIN` on the worker (optional) | Production's app, which every page of a branch links back to |
 
+A branch's sandbox reaches production's database, lake and file storage, broker and queues, the git
+host, the package registries, DuckDB's extensions, the project's model providers, and what
+`SIXB_BRANCH_ALLOW` adds: nothing else, no private address and no cloud metadata endpoint.
+`SIXB_BRANCH_ALLOW` on the worker takes a comma-separated list of `https://` origins and `host:port`
+services, such as a search engine production's values point at
+(`SIXB_BRANCH_ALLOW=search.shop.example:9200`). It keeps a branch, which holds production's keys,
+from making live side effects outside the project's own services.
+
+A provider of your own (storage, lake, blob storage, broker or queues) declares where it connects
+on its `endpoints`, as an `https://` origin or `host:port`, and branches reach it with nothing to
+allow:
+
+```ts
+import type { Broker, BranchEndpoint } from "@sixb/core/broker"
+
+export class KafkaBroker implements Broker {
+  readonly endpoints: readonly BranchEndpoint[]
+
+  constructor(options: { readonly host: string; readonly port: number }) {
+    this.endpoints = [{ name: "Kafka", url: `${options.host}:${options.port}` }]
+  }
+  // …
+}
+```
+
+On Vercel, addresses are resolved again each time a branch's runtime starts, so after a database
+failover the branch reaches the new address once its runtime restarts. A provider's host that does not resolve stops the branch, naming it; a
+`SIXB_BRANCH_ALLOW` host that does not resolve is left out, with a warning on the worker.
+
 ## From code
 
 ```ts

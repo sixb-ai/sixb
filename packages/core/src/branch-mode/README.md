@@ -87,7 +87,9 @@ to do instead (`refusals.ts`). Nothing turned off is a silent no-op. The HTTP AP
 
 - Code that reaches outside without a connector, such as `fetch` or an SDK built from an
   environment variable, is invisible to core. A branch runs with production's values, so such code
-  reaches what production's does.
+  reaches what production's does: on a branch production runs, its sandbox's network allows only
+  production's providers, the git host, the package registries, the models' providers and what
+  the deployment adds (`SIXB_BRANCH_ALLOW`); on a developer's computer, nothing narrows it.
 - The Agent's `web_search` and `web_fetch` reach the web ungated on a branch. They read, through
   the AI Gateway, but a fetched URL can still carry what the Agent puts in it.
 

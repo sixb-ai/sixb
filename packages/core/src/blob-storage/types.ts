@@ -1,4 +1,5 @@
 import type { Branches } from "../provider-branches"
+import type { BranchEndpoint } from "../provider-endpoints"
 export type BlobDigest = `sha256:${string}`
 
 /**
@@ -55,6 +56,13 @@ export interface BlobInfo {
  * same blob id and digest for identical bytes.
  */
 export interface BlobStorage {
+  /**
+   * What this provider connects to, so a branch's sandbox may reach it: a branch runs with
+   * production's keys, and its network lets through only the project's own services. A provider
+   * that leaves it out is reached only where the deployment allows (`SIXB_BRANCH_ALLOW`).
+   */
+  readonly endpoints?: readonly BranchEndpoint[]
+
   put(input: PutBlobInput): Promise<FileRef>
   open(blobId: string): Promise<ReadableStream<Uint8Array>>
   stat(blobId: string): Promise<BlobInfo | null>

@@ -121,7 +121,14 @@ export function blobStorageBranches(folders: BlobBranchFolders): Branches<BlobSt
  * bytes.
  */
 export function readThroughBlobStorage(branch: BlobStorage, main: BlobStorage): BlobStorage {
+  // It connects where both do, each place once.
+  const endpoints = [...(branch.endpoints ?? []), ...(main.endpoints ?? [])].filter(
+    (endpoint, index, all) => all.findIndex((other) => other.url === endpoint.url) === index
+  )
+
   const storage: BlobStorage & Partial<RangeReadableBlobStorage & DirectUploadBlobStorage> = {
+    ...(endpoints.length > 0 ? { endpoints } : {}),
+
     put: (input: PutBlobInput): Promise<FileRef> => branch.put(input),
 
     open: (blobId) =>

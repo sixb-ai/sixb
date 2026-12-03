@@ -75,3 +75,17 @@ export class NatsConnectionManager {
     await nc.drain()
   }
 }
+
+/**
+ * Where NATS servers are, as `host:port`: the NATS client's own default, `127.0.0.1:4222`, when
+ * none is named. A server written without a scheme, such as `nats.internal:4222`, is a NATS URL.
+ */
+export function natsEndpoints(servers: string | readonly string[] | undefined): string[] {
+  const named =
+    servers === undefined ? ["127.0.0.1:4222"] : typeof servers === "string" ? [servers] : servers
+
+  return named.flatMap((server) => {
+    const url = URL.parse(server.includes("://") ? server : `nats://${server}`)
+    return url?.hostname ? [`${url.hostname}:${url.port || 4222}`] : []
+  })
+}
