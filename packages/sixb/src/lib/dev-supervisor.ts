@@ -2,8 +2,56 @@ import { spawn } from "node:child_process"
 import { dirname, resolve } from "node:path"
 import type { DevOptions } from "../commands/dev-runner"
 import { DESKTOP_RUNNER_ENTRY, loadDesktop } from "./desktop"
+import { startBranchFront } from "./dev-branch"
+import type { DevChildMessage } from "./dev-messages"
 import { watchDevSource } from "./dev-watch"
 import { errorMessage } from "./errors"
+import { type HostedBranchRuntime, hostedBranchRuntime } from "./hosted-branch"
+
+/**
+ * Who hears of the dev processes besides the terminal: a hosted branch's front, which answers
+ * production with their state. The terminal gets the supervisor's `[SixbDev]` lines either way.
+ */
+export interface DevListener {
+  /** A new dev process is about to start. */
+  starting(): void
+  message(message: DevChildMessage): void
+  exited(code: number | null): void
+  timedOut(timeout: DevTimeout): void
+}
+
+/** How long a dev process has to be ready. */
+export const DEV_STARTUP_TIMEOUT_MS = 60_000
+
+/** Why the supervisor stopped a dev process that did not become ready. */
+export interface DevTimeout {
+  readonly kind: "startup"
+  readonly message: string
+  readonly remediation: string
+}
+
+const STARTUP_TIMED_OUT: DevTimeout = {
+  kind: "startup",
+  message: "Startup timed out.",
+  remediation: "Edit a source file to retry.",
+}
+
+/** A dev process's startup deadline: its minute to say it is ready. */
+export function startupDeadline(onExpired: (timeout: DevTimeout) => void): {
+  observe(message: DevChildMessage): void
+  clear(): void
+} {
+  const timer = setTimeout(() => onExpired(STARTUP_TIMED_OUT), DEV_STARTUP_TIMEOUT_MS)
+
+  return {
+    observe(message) {
+      if (message.type === "ready") clearTimeout(timer)
+    },
+    clear() {
+      clearTimeout(timer)
+    },
+  }
+}
 
 /** The parent never imports project modules: every generation gets a fresh module graph. */
 export async function runDevSupervisor(options: DevOptions): Promise<void> {
@@ -20,7 +68,7 @@ export async function runDevSupervisor(options: DevOptions): Promise<void> {
   let appWatched = false
   let started = false
   let timer: ReturnType<typeof setTimeout> | undefined
-  let startupTimer: ReturnType<typeof setTimeout> | undefined
+  let startup: ReturnType<typeof startupDeadline> | undefined
   let complete!: () => void
   const finished = new Promise<void>((resolve) => {
     complete = resolve
@@ -35,6 +83,11 @@ export async function runDevSupervisor(options: DevOptions): Promise<void> {
     clearSpinner()
     console.error(`[SixbDev] ${text}`)
   }
+
+  // A hosted branch answers production through its front, which follows every dev process.
+  const hosted = hostedBranchRuntime()
+  const front = hosted ? startBranchFront({ ...branchFrontOptions(options, hosted), root }) : null
+
   function terminate(current: NonNullable<typeof child>, signal: NodeJS.Signals) {
     try {
       if (process.platform !== "win32" && current.process.pid) {
@@ -50,7 +103,7 @@ export async function runDevSupervisor(options: DevOptions): Promise<void> {
   }
 
   async function stopChild() {
-    clearTimeout(startupTimer)
+    startup?.clear()
     const current = child
     if (!current) return
     // Give the runtime ownership of graceful shutdown. Kill the isolated process group
@@ -83,6 +136,7 @@ export async function runDevSupervisor(options: DevOptions): Promise<void> {
         // All saves before this spawn are already in its fresh module graph.
         pending = false
         clearTimeout(timer)
+        front?.listener.starting()
         const proc = spawn(process.execPath, [...process.execArgv, ...process.argv.slice(1)], {
           env: {
             ...process.env,
@@ -103,10 +157,12 @@ export async function runDevSupervisor(options: DevOptions): Promise<void> {
         proc.on("message", (message: unknown) => {
           if (child !== current || !message || typeof message !== "object") return
           if (!("type" in message)) return
-          if (message.type === "ready" || message.type === "startup-error") spinning = false
+          const said = message as DevChildMessage
+          startup?.observe(said)
+          front?.listener.message(said)
+          if (said.type === "ready" || said.type === "startup-error") spinning = false
           if (message.type === "ready") {
             console.log(`[SixbDev] Ready (pid ${proc.pid}). Watching ${root}`)
-            clearTimeout(startupTimer)
             appWatched = "watchesApp" in message && message.watchesApp === true
             const app = servedApp(message)
             if (desktop && app && !desktopWindow) {
@@ -130,12 +186,13 @@ export async function runDevSupervisor(options: DevOptions): Promise<void> {
         })
         child = current
         spinning = true
-        startupTimer = setTimeout(() => {
+        startup = startupDeadline((timeout) => {
           if (child === current) {
-            report("Startup timed out. Edit a source file to retry.")
+            report(`${timeout.message} ${timeout.remediation}`)
+            front?.listener.timedOut(timeout)
             terminate(current, "SIGKILL")
           }
-        }, 60_000)
+        })
         void current.exited
           .then((code) => {
             terminate(current, "SIGKILL")
@@ -146,11 +203,12 @@ export async function runDevSupervisor(options: DevOptions): Promise<void> {
             }
             spinning = false
             if (child !== current) return
-            clearTimeout(startupTimer)
+            startup?.clear()
             child = null
             appWatched = false
             if (!stopping && !restarting) {
               report(`Dev process exited (${code}). Waiting for source changes.`)
+              front?.listener.exited(code)
             }
           })
           .catch(fail)
@@ -212,9 +270,25 @@ export async function runDevSupervisor(options: DevOptions): Promise<void> {
     process.off("SIGINT", requestShutdown)
     process.off("SIGTERM", requestShutdown)
     await shutdown()
+    await front?.stop()
   }
 }
 
+/** Where a hosted branch's front listens, and where it forwards. */
+function branchFrontOptions(options: DevOptions, hosted: HostedBranchRuntime) {
+  if (options.desktop) throw new Error("[SixbDev] A branch's runtime has no desktop window.")
+
+  return {
+    branch: hosted.branch,
+    key: hosted.key,
+    host: options.host ?? "127.0.0.1",
+    port: hosted.ports.front,
+    apiPort: hosted.ports.api,
+    appPort: hosted.ports.app,
+  }
+}
+
+/** Where the dev process serves the app, from its ready message; `null` when it serves none. */
 function servedApp(message: object): { readonly url: string; readonly apiOrigin: string } | null {
   if (!("app" in message) || typeof message.app !== "object" || message.app === null) return null
   const { url, apiOrigin } = message.app as { readonly url?: unknown; readonly apiOrigin?: unknown }
