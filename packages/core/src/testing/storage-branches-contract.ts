@@ -1,0 +1,475 @@
+import { describe, expect, test } from "bun:test"
+import { artifactRef, defineObjectType, link, OntologyRegistry, prop, ref, SixbHost } from ".."
+import { InMemoryBlobStorage } from "../blob-storage"
+import { InMemoryBroker } from "../broker"
+import { InMemoryLakeStorage } from "../lake-storage"
+import type { Branches } from "../provider-branches"
+import { InMemoryQueues } from "../queues"
+import { migrateStorage } from "../storage/migrations"
+import type { Storage } from "../storage/types"
+import { createTestSixb } from "./execution"
+
+export interface StorageBranchesContractSuiteOptions<TStorage extends Storage> {
+  /** Production's storage for one test: migrated, holding no project yet, with `branches`. */
+  readonly createStorage: () => Promise<TStorage>
+  /** Releases it, with every branch it still holds. */
+  readonly cleanup?: (storage: TStorage) => void | Promise<void>
+  /** Per test. A SQL provider creates a schema and runs its migrations for each branch. */
+  readonly timeoutMs?: number
+}
+
+const PROJECT = "storage-branches-contract"
+const AT = new Date("2026-12-01T10:00:00.000Z")
+const BRIEF = "art_k3m9q2x7tp"
+const ALICE = { type: "user", id: "usr_alice" } as const
+const LATER = new Date("2026-12-31T10:00:00.000Z")
+
+const Customer = defineObjectType({
+  id: "BranchCustomer",
+  name: "Customer",
+  properties: [
+    prop("id", "string", { primary: true, required: true }),
+    prop("name", "string"),
+    prop("email", "string", { unique: true }),
+  ],
+})
+
+const Invoice = defineObjectType({
+  id: "BranchInvoice",
+  name: "Invoice",
+  properties: [
+    prop("id", "string", { primary: true, required: true }),
+    prop("amount", "double"),
+    prop("brief", ref.artifact(), { nullable: true }),
+  ],
+  links: [link("customer", Customer, { cardinality: "one" })],
+})
+
+/**
+ * `Storage.branches` on a storage provider: a branch holds production's data as it was at
+ * `create`, without its sessions, credentials, connections, conversations or run history, and
+ * nothing either one writes afterwards reaches the other.
+ */
+export function runStorageBranchesContractSuite<TStorage extends Storage>(
+  label: string,
+  options: StorageBranchesContractSuiteOptions<TStorage>
+): void {
+  const timeout = options.timeoutMs ?? 30_000
+
+  async function withStorage(
+    run: (storage: TStorage, branches: Branches<Storage>) => Promise<void>
+  ): Promise<void> {
+    const storage = await options.createStorage()
+    try {
+      if (!storage.branches) throw new Error(`[Sixb] ${label} has no branches.`)
+      await run(storage, storage.branches)
+    } finally {
+      await options.cleanup?.(storage)
+    }
+  }
+
+  describe(label, () => {
+    test(
+      "a branch holds the data, its members and edits, and none of the sessions, credentials, connections, threads or runs",
+      async () => {
+        await withStorage(async (production, branches) => {
+          const seeded = await seed(production)
+
+          await branches.create("feature/churn")
+          const branch = await branches.open("feature/churn")
+
+          expect(await objectOf(branch, Customer.id, "c1")).toMatchObject({
+            properties: { id: "c1", name: "Ada", email: "ada@example.com" },
+          })
+          expect(await objectOf(branch, Invoice.id, "i1")).toMatchObject({
+            properties: { id: "i1", amount: 10 },
+          })
+          expect(await linkTargets(branch, Invoice.id, "i1")).toEqual(["c1"])
+
+          // Unique values come along: another customer cannot take Grace's email on the branch.
+          const taken = await createTestSixb(host(branch))
+            .objects(Customer)
+            .upsert({ properties: { id: "c9", name: "Grace 2", email: "grace@example.com" } })
+            .catch((error: unknown) => error)
+          expect(taken).toBeInstanceOf(Error)
+          expect(await objectOf(branch, Customer.id, "c9")).toBe(null)
+
+          expect(await branch.auth?.users.getById({ projectId: PROJECT, id: "usr_alice" })).toEqual(
+            expect.objectContaining({ id: "usr_alice", email: "alice@example.com" })
+          )
+          expect(
+            await branch.auth?.groupMemberships.listForUser({
+              projectId: PROJECT,
+              userId: "usr_alice",
+            })
+          ).toEqual([expect.objectContaining({ groupId: "owners" })])
+
+          // A service account comes along, without the session it was created in.
+          const account = await branch.auth?.serviceAccounts.getById({
+            projectId: PROJECT,
+            id: "svc_ingest",
+          })
+          expect(account).toMatchObject({ name: "Ingest" })
+          expect(account?.createdBySessionId).toBeUndefined()
+
+          // A commit keeps its place and what it did; its execution is the copy's own.
+          const commit = await branch.ontology.commits.getById({
+            projectId: PROJECT,
+            id: seeded.commitId,
+          })
+          expect(commit?.id).toBe(seeded.commitId)
+          expect(
+            await branch.executions.getById({ projectId: PROJECT, id: commit!.executionId })
+          ).toMatchObject({ executor: { type: "kernel" } })
+
+          expect(await branch.auth?.sessions.getById({ projectId: PROJECT, id: "ses_1" })).toBe(
+            null
+          )
+          expect(await branch.auth?.accessTokens.getById({ projectId: PROJECT, id: "tok_1" })).toBe(
+            null
+          )
+          expect(
+            await branch.connectorConnections?.getConnectionRun({
+              projectId: PROJECT,
+              connectorId: "crm",
+              runId: "run-a",
+            })
+          ).toBe(null)
+          expect(await branch.agents?.threads.getById({ projectId: PROJECT, id: "thr_1" })).toBe(
+            null
+          )
+          expect(
+            await branch.executions.getById({ projectId: PROJECT, id: seeded.executionId })
+          ).toBe(null)
+
+          // Production keeps all of it.
+          expect(
+            await production.auth?.sessions.getById({ projectId: PROJECT, id: "ses_1" })
+          ).not.toBe(null)
+          expect(
+            await production.executions.getById({ projectId: PROJECT, id: seeded.executionId })
+          ).not.toBe(null)
+        })
+      },
+      timeout
+    )
+
+    test(
+      "what a branch writes stays on it, and what production writes after create never reaches it",
+      async () => {
+        await withStorage(async (production, branches) => {
+          await seed(production)
+          await branches.create("feature/churn")
+          const branch = await branches.open("feature/churn")
+
+          const onBranch = createTestSixb(host(branch))
+          await onBranch.objects(Customer).upsert({ properties: { id: "c1", name: "Ada B." } })
+          await onBranch.objects(Customer).upsert({ properties: { id: "c3", name: "Linus" } })
+          await branch.auth?.users.create({
+            projectId: PROJECT,
+            id: "usr_branch",
+            email: "branch@example.com",
+          })
+
+          const onProduction = createTestSixb(host(production))
+          await onProduction.objects(Customer).upsert({ properties: { id: "c4", name: "Edsger" } })
+          await onProduction.objects(Invoice).byId("i1").unlink(Invoice.l.customer, {
+            objectTypeId: Customer.id,
+            primaryId: "c1",
+          })
+
+          expect(await objectOf(production, Customer.id, "c1")).toMatchObject({
+            properties: { name: "Ada" },
+          })
+          expect(await objectOf(production, Customer.id, "c3")).toBe(null)
+          expect(
+            await production.auth?.users.getById({ projectId: PROJECT, id: "usr_branch" })
+          ).toBe(null)
+
+          expect(await objectOf(branch, Customer.id, "c1")).toMatchObject({
+            properties: { name: "Ada B." },
+          })
+          expect(await objectOf(branch, Customer.id, "c4")).toBe(null)
+          expect(await linkTargets(branch, Invoice.id, "i1")).toEqual(["c1"])
+          expect(await linkTargets(production, Invoice.id, "i1")).toEqual([])
+        })
+      },
+      timeout
+    )
+
+    test(
+      "create refuses a name that exists, list names the branches sorted, drop deletes and can repeat",
+      async () => {
+        await withStorage(async (production, branches) => {
+          await seed(production)
+          await branches.create("feature/b")
+          await branches.create("feature/a")
+
+          const again = await branches.create("feature/b").catch((error: unknown) => error)
+          expect(again).toBeInstanceOf(Error)
+          expect(String(again)).toContain("exists")
+
+          expect(await branches.list()).toEqual(["feature/a", "feature/b"])
+
+          await branches.drop("feature/b")
+          await branches.drop("feature/b")
+          expect(await branches.list()).toEqual(["feature/a"])
+
+          const dropped = await branches.open("feature/b").catch((error: unknown) => error)
+          expect(dropped).toBeInstanceOf(Error)
+
+          // The name is free again, and the new branch starts from production as it is now.
+          await createTestSixb(host(production))
+            .objects(Customer)
+            .upsert({ properties: { id: "c5", name: "Barbara" } })
+          await branches.create("feature/b")
+          const recreated = await branches.open("feature/b")
+          expect(await objectOf(recreated, Customer.id, "c5")).not.toBe(null)
+        })
+      },
+      timeout
+    )
+
+    test(
+      "open refuses a branch that does not exist, and a branch cannot be branched",
+      async () => {
+        await withStorage(async (production, branches) => {
+          await seed(production)
+
+          const missing = await branches.open("nowhere").catch((error: unknown) => error)
+          expect(missing).toBeInstanceOf(Error)
+          expect(String(missing)).toContain("nowhere")
+
+          // A branch has no `branches`: it is created from production only.
+          await branches.create("feature/churn")
+          const branch = await branches.open("feature/churn")
+          expect(branch.branches).toBeUndefined()
+          expect(await branches.list()).toEqual(["feature/churn"])
+        })
+      },
+      timeout
+    )
+
+    test(
+      "an artifact an object holds opens on the branch, without its comments, conversations or turns",
+      async () => {
+        await withStorage(async (production, branches) => {
+          await seed(production)
+
+          await branches.create("feature/churn")
+          const branch = await branches.open("feature/churn")
+          const artifacts = branch.artifacts!
+
+          const invoice = await objectOf(branch, Invoice.id, "i1")
+          expect(invoice?.properties.brief).toEqual(artifactRef(BRIEF))
+
+          // What a reader opens: the artifact, its version and files, and what they kept in it.
+          expect(await artifacts.get({ projectId: PROJECT, id: BRIEF })).toMatchObject({
+            id: BRIEF,
+            kind: "document",
+            owner: ALICE,
+          })
+          expect(
+            await artifacts.getVersion({ projectId: PROJECT, artifactId: BRIEF, version: 1 })
+          ).toMatchObject({ title: "Brief", entry: "brief.md" })
+          expect(
+            await artifacts.getState({
+              projectId: PROJECT,
+              artifactId: BRIEF,
+              principal: ALICE,
+              key: "zoom",
+            })
+          ).toMatchObject({ value: "2" })
+
+          // Comments are a conversation, and conversations and Agent turns stay behind.
+          expect(await artifacts.listComments({ projectId: PROJECT, id: BRIEF })).toEqual([])
+          expect(await artifacts.listThreadIds({ projectId: PROJECT, id: BRIEF })).toEqual([])
+          expect(
+            await artifacts.listTurnWrites({ projectId: PROJECT, turnRunId: "run_1" })
+          ).toEqual([])
+
+          // A version the branch writes stays on it.
+          await artifacts.publish({
+            projectId: PROJECT,
+            artifactId: BRIEF,
+            kind: "document",
+            version: briefVersion("Brief on the branch"),
+          })
+          expect(await production.artifacts?.get({ projectId: PROJECT, id: BRIEF })).toMatchObject({
+            revision: 1,
+          })
+          expect(
+            await production.artifacts?.listComments({ projectId: PROJECT, id: BRIEF })
+          ).toEqual([expect.objectContaining({ id: "cmt_1" })])
+        })
+      },
+      timeout
+    )
+  })
+}
+
+/** Two customers, an invoice linked to one, a member, and what a branch leaves behind. */
+async function seed(
+  storage: Storage
+): Promise<{ readonly commitId: string; readonly executionId: string }> {
+  await migrateStorage(storage, {
+    projectId: PROJECT,
+    ontology: new OntologyRegistry({ sources: [Customer, Invoice] }),
+  })
+  const sixb = createTestSixb(host(storage))
+
+  for (const [id, name] of [
+    ["c1", "Ada"],
+    ["c2", "Grace"],
+  ] as const) {
+    await sixb
+      .objects(Customer)
+      .upsert({ properties: { id, name, email: `${name.toLowerCase()}@example.com` } })
+  }
+  await sixb.objects(Invoice).upsert({ properties: { id: "i1", amount: 10 } })
+  await sixb
+    .objects(Invoice)
+    .byId("i1")
+    .link(Invoice.l.customer, { objectTypeId: Customer.id, primaryId: "c1" })
+
+  await storage.auth?.users.create({
+    projectId: PROJECT,
+    id: "usr_alice",
+    email: "alice@example.com",
+  })
+  await storage.auth?.groupMemberships.upsert({
+    projectId: PROJECT,
+    userId: "usr_alice",
+    groupId: "owners",
+    source: "manual",
+  })
+  await storage.auth?.sessions.create({
+    id: "ses_1",
+    projectId: PROJECT,
+    userId: "usr_alice",
+    strategyId: "magic-link",
+    tokenHash: "session-hash",
+    createdAt: AT,
+    expiresAt: LATER,
+  })
+  await storage.auth?.serviceAccounts.create({
+    id: "svc_ingest",
+    projectId: PROJECT,
+    name: "Ingest",
+    createdByPrincipal: { type: "user", id: "usr_alice" },
+    createdBySessionId: "ses_1",
+    createdAt: AT,
+  })
+  await storage.auth?.accessTokens.create({
+    id: "tok_1",
+    projectId: PROJECT,
+    name: "CLI",
+    kind: "personal",
+    subject: { type: "user", id: "usr_alice" },
+    tokenHash: "token-hash",
+    groupIds: [],
+    createdAt: AT,
+    expiresAt: LATER,
+  })
+  await storage.connectorConnections?.createConnectionRun({
+    id: "run-a",
+    projectId: PROJECT,
+    connectorId: "crm",
+    kind: "connect",
+    owner: { type: "project" },
+    slot: "default",
+    initiatedByExecutionId: "execution-a",
+    ttlMs: 60_000,
+  })
+  await storage.agents?.threads.create({
+    id: "thr_1",
+    projectId: PROJECT,
+    ownerPrincipal: { type: "user", id: "usr_alice" },
+    createdAt: AT,
+  })
+
+  // An artifact the invoice holds, written by a turn in thr_1, which Alice read and commented on.
+  await storage.artifacts?.create({
+    projectId: PROJECT,
+    id: BRIEF,
+    kind: "document",
+    owner: ALICE,
+    version: briefVersion("Brief"),
+    turnRunId: "run_1",
+  })
+  await storage.artifacts?.setState({
+    projectId: PROJECT,
+    artifactId: BRIEF,
+    principal: ALICE,
+    key: "zoom",
+    value: "2",
+    updatedAt: AT,
+  })
+  await storage.artifacts?.createComment({
+    projectId: PROJECT,
+    artifactId: BRIEF,
+    id: "cmt_1",
+    anchor: { revision: 1 },
+    body: "Shorter, please",
+    author: ALICE,
+    createdAt: AT,
+  })
+  await sixb
+    .objects(Invoice)
+    .upsert({ properties: { id: "i1", amount: 10, brief: artifactRef(BRIEF) } })
+
+  const { commits } = await storage.ontology.commits.list({ projectId: PROJECT, limit: 1 })
+  const commit = commits[0]
+  if (!commit) throw new Error("[Sixb] The seed made no commit.")
+  return { commitId: commit.id, executionId: commit.executionId }
+}
+
+function briefVersion(title: string) {
+  const digest = "b".repeat(64)
+  return {
+    title,
+    entry: "brief.md",
+    files: [
+      {
+        path: "brief.md",
+        file: {
+          blobId: `blob_${digest}`,
+          digest: `sha256:${digest}`,
+          sizeBytes: 42,
+          fileName: "brief.md",
+          mediaType: "text/markdown",
+        },
+      },
+    ],
+    outline: { kind: "document", headings: [] },
+    references: [],
+    author: ALICE,
+    origin: { threadId: "thr_1", runId: "run_1" },
+    updatedAt: AT,
+  } as const
+}
+
+function host(storage: Storage): SixbHost {
+  return new SixbHost({
+    id: PROJECT,
+    ontology: [Customer, Invoice],
+    blobStorage: new InMemoryBlobStorage(),
+    broker: new InMemoryBroker(),
+    lakeStorage: new InMemoryLakeStorage(),
+    queues: new InMemoryQueues(),
+    storage,
+  })
+}
+
+async function objectOf(storage: Storage, objectTypeId: string, primaryId: string) {
+  return storage.objects.getByPrimaryId({ projectId: PROJECT, objectTypeId, primaryId })
+}
+
+async function linkTargets(
+  storage: Storage,
+  objectTypeId: string,
+  objectId: string
+): Promise<readonly string[]> {
+  const links = await storage.objects.listLinks({ projectId: PROJECT, objectTypeId, objectId })
+  return links.map((row) => row.targetId).sort()
+}

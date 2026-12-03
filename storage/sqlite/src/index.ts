@@ -2,6 +2,7 @@
 // source.
 /// <reference path="./sql.d.ts" />
 
+import { Database } from "bun:sqlite"
 import { AsyncLocalStorage } from "node:async_hooks"
 import type {
   MigrationCapableStorage,
@@ -27,6 +28,7 @@ import {
   type AiCostStorage,
   type AiLimitStorage,
   type AiUsageStorage,
+  type Branches,
   type ShareGrantStorage,
   type ShareSessionStorage,
   StorageTransactionError,
@@ -39,6 +41,7 @@ import { SqliteAiLimitStorage } from "./ai-limit-storage"
 import { SqliteAiUsageStorage } from "./ai-usage-storage"
 import { SqliteArtifactStorage } from "./artifact-storage"
 import { SqliteAuthStorage } from "./auth-storage"
+import { SqliteStorageBranches } from "./branches"
 import { SqliteConnectorConnectionStorage } from "./connector-connection-storage"
 import { SqliteDatasetIngestStorage } from "./dataset-ingest-storage"
 import { SqliteExecutionStorage } from "./execution-storage"
@@ -118,14 +121,34 @@ export class SqliteStorage implements MigrationCapableStorage {
   readonly activity: SqliteActivityStorage
   readonly migrators: readonly StorageMigrator[]
 
+  private readonly basePath: string | undefined
   private readonly connection: SqliteStoreConnection
   private readonly readConnection: SqliteStoreConnection
   private readonly transactionScope = new AsyncLocalStorage<{ active: boolean }>()
   private transactionTail: Promise<void> = Promise.resolve()
 
+  /**
+   * Production's data at one moment, each branch a database of its own; see `./branches`. A
+   * branch's storage has none: branches are created from production only.
+   */
+  get branches(): Branches<SqliteStorage> | undefined {
+    return this.#productionBranches
+  }
+
+  readonly #productionBranches: SqliteStorageBranches<SqliteStorage> | undefined
+
+  /** Set only while `#openBranch` constructs a branch's storage. */
+  static #opening: { readonly db?: Database } | undefined
+
   constructor(options: SqliteStorageOptions = {}) {
+    const branch = SqliteStorage.#opening
+    SqliteStorage.#opening = undefined
+
     const path = options.path ? sqliteStoragePath(options.path) : undefined
-    this.connection = openSqliteStoreConnection({ path })
+    this.basePath = options.path
+    this.connection = branch?.db
+      ? { db: branch.db, ownsConnection: true }
+      : openSqliteStoreConnection({ path })
     if (path) {
       this.connection.db.run("PRAGMA journal_mode = WAL")
 
@@ -192,6 +215,23 @@ export class SqliteStorage implements MigrationCapableStorage {
     this.lakeRetentionRuns = createOperationScopedFacade(stores.lakeRetentionRuns, scope)
     this.activity = createOperationScopedFacade(stores.activity, scope)
     this.migrators = options.path ? createSqliteStorageMigrators(options.path) : []
+
+    this.#productionBranches = branch
+      ? undefined
+      : new SqliteStorageBranches<SqliteStorage>({
+          basePath: this.basePath,
+          copyTo: (file) => this.copyTo(file),
+          copyInMemory: () =>
+            this.withTransactionLock(async () =>
+              Database.deserialize(this.connection.db.serialize())
+            ),
+          executionsOn: (db) =>
+            createSqliteStores(
+              { db, ownsConnection: false },
+              { runOntologyOperation: async (run) => run(), transactionContext: null }
+            ).executions,
+          open: (target) => SqliteStorage.#openBranch(target),
+        })
     registerSqliteStorageTestingAdapter(this, {
       advanceConnectorConnectionTime: (durationMs) =>
         stores.connectorConnections.advanceTimeForTesting(durationMs),
@@ -257,8 +297,36 @@ export class SqliteStorage implements MigrationCapableStorage {
   }
 
   close(): void {
+    this.#productionBranches?.close()
     if (this.readConnection !== this.connection) closeSqliteStoreConnection(this.readConnection)
     closeSqliteStoreConnection(this.connection)
+  }
+
+  /**
+   * A consistent copy of this database in `file`, read on a connection of its own: a WAL read
+   * transaction keeps the file as it was when the copy began, whatever is written meanwhile.
+   */
+  private async copyTo(file: string): Promise<void> {
+    if (!this.basePath) throw new Error("[SixbSqlite] A storage in memory has no file to copy.")
+
+    const connection = openSqliteStoreConnection({
+      path: sqliteStoragePath(this.basePath),
+      readonly: true,
+    })
+    try {
+      connection.db.run("VACUUM INTO ?", [file])
+    } finally {
+      closeSqliteStoreConnection(connection)
+    }
+  }
+
+  static #openBranch(target: { readonly path: string } | { readonly db: Database }): SqliteStorage {
+    SqliteStorage.#opening = "db" in target ? { db: target.db } : {}
+    try {
+      return new SqliteStorage("path" in target ? { path: target.path } : {})
+    } finally {
+      SqliteStorage.#opening = undefined
+    }
   }
 
   private createTransactionStorage(

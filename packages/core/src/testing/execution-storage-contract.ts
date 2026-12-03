@@ -122,6 +122,8 @@ export function runExecutionStorageContractSuite<TStorage extends ExecutionStora
           }),
           // Reproduce by leaving `agents.indexTurns` out of a provider's migration.
           kernelExecution("turns-execution", { type: "agents.indexTurns", threadId: "thr_1" }),
+          // Reproduce by leaving `storage.createBranch` out of a provider's migration.
+          kernelExecution("branch-execution", { type: "storage.createBranch", copyId: "copy_1" }),
           scriptExecution("script-execution"),
         ] as const
 
