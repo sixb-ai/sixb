@@ -356,7 +356,7 @@ async function objectsFacets(api: ApiClient, args: readonly string[]): Promise<v
   const record = asRecord(body)
   if (!Object.hasOwn(record, "query") || !Object.hasOwn(record, "facets")) {
     fail(
-      'objects facets reads {"query": <query>, "facets": [{"propertyId": "<property>"}]}.',
+      'objects facets reads {"query": <query>, "facets": [{"propertyId": "<property>", "limit": 10}]}.',
       "invalid_arguments",
       "Run `sixb objects facets --example`."
     )

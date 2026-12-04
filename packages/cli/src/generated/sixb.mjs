@@ -4231,7 +4231,7 @@ async function objectsFacets(api, args) {
   const body = await readJson(options["--file"]);
   const record = asRecord5(body);
   if (!Object.hasOwn(record, "query") || !Object.hasOwn(record, "facets")) {
-    fail('objects facets reads {"query": <query>, "facets": [{"propertyId": "<property>"}]}.', "invalid_arguments", "Run `sixb objects facets --example`.");
+    fail('objects facets reads {"query": <query>, "facets": [{"propertyId": "<property>", "limit": 10}]}.', "invalid_arguments", "Run `sixb objects facets --example`.");
   }
   writeJson(await api.post("/api/objects/query/facets", body));
 }
