@@ -163,12 +163,16 @@ export function renderAgentCliCatalog(options: AgentCliCatalogOptions = {}): str
     "sixb objects query | count | exists | facets --file <file|->",
     "sixb telemetry latest | history <type> <id> <prop>",
     "sixb telemetry query --file <file|->",
-    "sixb actions list | get <id> | request <id> --file -",
+    "sixb actions list | get <id> | request <id> [--subject-type <type> --subject-id <id>] --file -",
     "sixb workflows list | get | start",
     "sixb action-runs, workflow-runs, datasets, syncs, sync-runs, pipelines, pipeline-runs, files, users, threads",
     `sixb ${otherGroups.join(", ")}`,
     "",
-    "Run `sixb <group> --help` for a group's commands and flags, and `sixb objects query --example list` for query IR. API commands print JSON.",
+    "A query is JSON such as:",
+    "",
+    '{"kind":"filter","input":{"kind":"start","objectTypeId":"Customer"},"predicate":{"op":"eq","propertyId":"status","value":"active"}}',
+    "",
+    "Run `sixb objects query --example list` for its other forms, and `sixb <group> --help` for a group's commands and flags. API commands print JSON.",
     ...(options.workspace === true
       ? [
           "In a checked-out Sixb project, `sixb dev`, `env pull`, `check` and `typegen` run the project's own pinned `sixb`.",
