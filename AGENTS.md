@@ -161,6 +161,9 @@ source.
   watch the test fail — a test that passes either way locks in nothing, and reads for years as if
   it did. Say in the test how to reproduce that check, and say it there when a toolchain version
   is what makes the failure reachable.
+- A fixed port a test listens on, or a container it starts publishes, stays below 32768. Linux
+  hands 32768–60999 to outgoing connections, the image pull's own among them, and a container
+  whose host port one of them holds fails to start with "address already in use".
 - No `Bun.spawnSync` in a test. Inside `bun test --parallel` it sometimes never sees its child
   exit, so the test dies at its timeout or the worker spins beside a zombie until the CI guard
   kills the run. Spawn with async `Bun.spawn` and a kill timer, or call the code in-process when

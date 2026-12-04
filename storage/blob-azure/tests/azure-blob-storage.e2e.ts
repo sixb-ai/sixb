@@ -385,7 +385,7 @@ describe("AzureBlobStorage", () => {
             )
           }
         }
-        url.port = "49010"
+        url.port = "29010"
         const headers = new Headers(request.headers)
         headers.set("host", url.host)
         return fetch(url, { method: request.method, headers, body })
@@ -394,7 +394,7 @@ describe("AzureBlobStorage", () => {
     // Route only SDK block uploads through the fault injector. Copy-source URLs
     // must retain the real emulator endpoint (Azurite only copies within itself).
     const proxied = BlobServiceClient.fromConnectionString(
-      config.connectionString!.replace(":49010/", `:${proxy.port}/`),
+      config.connectionString!.replace(":29010/", `:${proxy.port}/`),
       { retryOptions: { maxTries: 2 } }
     ).getContainerClient(config.container)
     const stage = BlockBlobClient.prototype.stageBlock

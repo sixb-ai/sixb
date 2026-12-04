@@ -14,7 +14,7 @@ services:
       AWS_SECRET_ACCESS_KEY: sixb-secret
       S3_BUCKET: sixb-test
     ports:
-      - "127.0.0.1:49000:8333"
+      - "127.0.0.1:29000:8333"
     healthcheck:
       # Wait for authenticated access to the pre-created bucket, not just a listening port.
       test:

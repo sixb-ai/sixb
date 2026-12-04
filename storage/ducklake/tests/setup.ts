@@ -7,7 +7,7 @@ beforeAll(async () => {
   await Bun.$`docker compose -p ${composeProject} -f ${composeFile} up -d --wait postgres s3`.quiet()
 
   process.env.SIXB_DUCKLAKE_POSTGRES_HOST = "127.0.0.1"
-  process.env.SIXB_DUCKLAKE_POSTGRES_PORT = "54331"
+  process.env.SIXB_DUCKLAKE_POSTGRES_PORT = "25331"
   process.env.SIXB_DUCKLAKE_POSTGRES_DATABASE = "postgres"
   process.env.SIXB_DUCKLAKE_POSTGRES_USER = "postgres"
   process.env.SIXB_DUCKLAKE_POSTGRES_PASSWORD = "test"
