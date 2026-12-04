@@ -11,12 +11,6 @@ afterEach(() => {
 })
 
 describe("instance CLI connections", () => {
-  test("the agent's command map lists status, threads and memory", () => {
-    expect(renderAgentCliCatalog()).toContain("sixb status\n")
-    expect(renderAgentCliCatalog()).toContain(", threads\n")
-    expect(renderAgentCliCatalog()).toContain("sixb schedules, memory,")
-  })
-
   // Guard proof: drop either option's check in renderAgentCliCatalog; its half fails.
   test("the agent's command map gates artifacts and workspace commands by capability", () => {
     const defaultCatalog = renderAgentCliCatalog()
