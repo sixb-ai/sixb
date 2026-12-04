@@ -7349,8 +7349,10 @@ describe("AgentWorker", () => {
           },
         })
       )
-      expect(capturedSystem).toContain("headless workflow agent")
-      expect(capturedSystem).toContain("ask a user for approval or follow-up")
+      expect(capturedSystem).toContain("You do one step of a workflow")
+      expect(capturedSystem).toContain(
+        "never start another workflow or ask for approval or follow-up"
+      )
       // The task works for whoever started the workflow.
       expect(capturedSystem).toContain('they mean the user {"type":"user","id":"usr_requester"}.')
       // Regression proof: give workflow plans every project skill, or the conversation's
@@ -10169,7 +10171,7 @@ describe("AgentWorker", () => {
       expect(childToolNames).not.toContain("spawn_agent")
       expect(childToolNames).not.toContain("message_agent")
       const childPrompt = JSON.stringify(childCalls[0]?.messages)
-      expect(childPrompt).toContain("headless child agent")
+      expect(childPrompt).toContain("You do a task another agent delegated to you")
       expect(childPrompt).toContain("Research the exact delegated fact.")
 
       expect(sandboxes.sandboxes).toHaveLength(2)
