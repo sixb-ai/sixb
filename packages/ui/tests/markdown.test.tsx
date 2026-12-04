@@ -236,7 +236,9 @@ describe("streamed code blocks", () => {
     mock.restore()
   })
 
-  afterAll(() => {
+  afterAll(async () => {
+    // Work a last render scheduled can still reach for the DOM; let it run first.
+    await Bun.sleep(0)
     for (const [key, descriptor] of previous) {
       if (descriptor) Object.defineProperty(globalThis, key, descriptor)
       else Reflect.deleteProperty(globalThis, key)
