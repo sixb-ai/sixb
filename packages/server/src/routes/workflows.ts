@@ -8,46 +8,28 @@ import {
 } from "@sixb/core"
 import { publishAgentRunCancel } from "@sixb/core/internal/agents"
 import { createSixbError, toSixbFailure } from "@sixb/core/internal/errors"
-import { assertValidFileRefs } from "@sixb/core/internal/ontology"
 import type { WorkflowRunView } from "@sixb/core/internal/request-execution"
-import {
-  snapshotWorkflowInterventionResponse,
-  type WorkflowInterventionNodeDefinition,
-} from "@sixb/core/internal/workflows"
-import type {
-  WorkflowInterventionRecord,
-  WorkflowNodeRunRecord,
-  WorkflowRunRecord,
-} from "@sixb/core/storage"
+import type { WorkflowNodeRunRecord, WorkflowRunRecord } from "@sixb/core/storage"
 import { AGENT_RUN_FAILURE_CODES, WORKFLOW_RUN_FAILURE_CODES } from "@sixb/core/storage"
 import type { Elysia } from "elysia"
 import { z } from "zod"
 import { accessTokenSecurityRequirement } from "../auth/access-token-boundary"
-import { requestActor, requestAuthState, requireRequestSixb } from "../auth/scope"
+import { requestAuthState, requireRequestSixb } from "../auth/scope"
 import {
   createContextualFileContentResponse,
   fileContentGetResponses,
   fileContentHeadResponses,
   handleFileContentQueryValidationError,
 } from "../files/content"
-import { SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT } from "../openapi/security"
 import { OPENAPI_TAGS } from "../openapi/tags"
 import { ErrorResponseSchema } from "../schemas/common"
 import { FileContentQuerySchema } from "../schemas/files"
 import {
-  CancelWorkflowInterventionBodySchema,
-  CancelWorkflowInterventionResponseSchema,
   CancelWorkflowRunBodySchema,
   CancelWorkflowRunResponseSchema,
   RequestWorkflowRunBodySchema,
   RequestWorkflowRunResponseSchema,
-  SubmitWorkflowInterventionBodySchema,
-  SubmitWorkflowInterventionResponseSchema,
   WorkflowAgentNodeExecutionSchema,
-  WorkflowInterventionListResponseSchema,
-  WorkflowInterventionParamsSchema,
-  WorkflowInterventionSchema,
-  WorkflowInterventionsQuerySchema,
   WorkflowParamsSchema,
   WorkflowRunDetailResponseSchema,
   WorkflowRunListResponseSchema,
@@ -220,31 +202,6 @@ function toAgentCancellationFailure(input: {
     }
   )
 }
-function serializeWorkflowIntervention(intervention: WorkflowInterventionRecord) {
-  return {
-    id: intervention.id,
-    projectId: intervention.projectId,
-    workflowId: intervention.workflowId,
-    workflowRunId: intervention.workflowRunId,
-    nodeRunId: intervention.nodeRunId,
-    nodeIndex: intervention.nodeIndex,
-    nodeId: intervention.nodeId,
-    nodeKey: intervention.nodeKey,
-    interventionId: intervention.interventionId,
-    input: intervention.input,
-    defaultResponse: intervention.defaultResponse,
-    status: intervention.status,
-    requestedAt: toIsoString(intervention.requestedAt),
-    expiresAt: intervention.expiresAt ? toIsoString(intervention.expiresAt) : undefined,
-    submittedAt: intervention.submittedAt ? toIsoString(intervention.submittedAt) : undefined,
-    submittedBy: intervention.submittedBy,
-    response: intervention.response,
-    cancelledAt: intervention.cancelledAt ? toIsoString(intervention.cancelledAt) : undefined,
-    cancelledBy: intervention.cancelledBy,
-    expiredAt: intervention.expiredAt ? toIsoString(intervention.expiredAt) : undefined,
-  }
-}
-
 async function workflowRunFileContentResponse(
   host: SixbHostView,
   context: {
@@ -377,137 +334,15 @@ function serializeWorkflow(
         }
       }
 
-      if (node.type === "agent") {
-        return {
-          type: "agent" as const,
-          id: node.id,
-          key: node.key,
-          input: node.agentStep.input,
-          output: node.agentStep.output,
-        }
-      }
-
       return {
-        type: "intervention" as const,
+        type: "agent" as const,
         id: node.id,
         key: node.key,
-        input: node.intervention.input,
-        response: node.intervention.response,
-        description: node.intervention.description,
+        input: node.agentStep.input,
+        output: node.agentStep.output,
       }
     }),
     latestRun,
-  })
-}
-
-function requireRegisteredInterventionNode(
-  workflow: WorkflowDefinition,
-  intervention: WorkflowInterventionRecord
-): WorkflowInterventionNodeDefinition {
-  const node = workflow.nodes[intervention.nodeIndex]
-  if (
-    node?.type !== "intervention" ||
-    node.id !== intervention.nodeId ||
-    node.key !== intervention.nodeKey ||
-    node.intervention.id !== intervention.interventionId
-  ) {
-    throw new Error(
-      `[SixbServer] Workflow intervention '${intervention.id}' does not match a registered intervention node.`
-    )
-  }
-
-  return node
-}
-
-function assertPendingIntervention(intervention: WorkflowInterventionRecord): void {
-  if (intervention.status !== "pending") {
-    throw new Error(`[SixbServer] Workflow intervention '${intervention.id}' is not pending.`)
-  }
-}
-
-async function emitWorkflowInterventionSubmitted(
-  host: SixbHostView,
-  intervention: WorkflowInterventionRecord
-): Promise<void> {
-  if (!intervention.submittedAt) {
-    throw new Error(`[SixbServer] Submitted intervention '${intervention.id}' has no submittedAt.`)
-  }
-
-  await host.events.append({
-    events: [
-      {
-        type: "workflow.intervention.submitted",
-        payload: {
-          workflowId: intervention.workflowId,
-          runId: intervention.workflowRunId,
-          nodeRunId: intervention.nodeRunId,
-          interventionId: intervention.interventionId,
-          pendingInterventionId: intervention.id,
-          submittedAt: intervention.submittedAt.toISOString(),
-        },
-      },
-    ],
-  })
-}
-
-async function emitWorkflowInterventionCancelled(input: {
-  readonly host: SixbHostView
-  readonly workflow: WorkflowDefinition
-  readonly intervention: WorkflowInterventionRecord
-  readonly node: WorkflowNodeRunRecord
-  readonly run: WorkflowRunRecord
-}): Promise<void> {
-  const { host, workflow, intervention, node, run } = input
-  if (!intervention.cancelledAt) {
-    throw new Error(`[SixbServer] Cancelled intervention '${intervention.id}' has no cancelledAt.`)
-  }
-  if (!node.finishedAt) {
-    throw new Error(`[SixbServer] Cancelled workflow node run '${node.id}' has no finishedAt.`)
-  }
-  if (!run.finishedAt) {
-    throw new Error(`[SixbServer] Cancelled workflow run '${run.id}' has no finishedAt.`)
-  }
-
-  await host.events.append({
-    events: [
-      {
-        type: "workflow.intervention.cancelled",
-        payload: {
-          workflowId: intervention.workflowId,
-          runId: intervention.workflowRunId,
-          nodeRunId: intervention.nodeRunId,
-          interventionId: intervention.interventionId,
-          pendingInterventionId: intervention.id,
-          cancelledAt: intervention.cancelledAt.toISOString(),
-        },
-      },
-      {
-        type: "workflow.run.node.finished",
-        payload: {
-          workflowId: node.workflowId,
-          runId: node.workflowRunId,
-          nodeRunId: node.id,
-          nodeIndex: node.nodeIndex,
-          totalNodes: workflow.nodes.length,
-          nodeType: node.nodeType,
-          nodeId: node.nodeId,
-          nodeKey: node.nodeKey,
-          status: "cancelled",
-          finishedAt: node.finishedAt.toISOString(),
-          ...(node.error ? { error: node.error } : {}),
-        },
-      },
-      {
-        type: "workflow.run.finished",
-        payload: {
-          workflowId: run.workflowId,
-          runId: run.id,
-          status: "cancelled",
-          finishedAt: run.finishedAt.toISOString(),
-          ...(run.error ? { error: run.error } : {}),
-        },
-      },
-    ],
   })
 }
 
@@ -614,308 +449,6 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
           tags: [OPENAPI_TAGS.workflows.name],
           operationId: "getWorkflow",
           security: accessTokenSecurityRequirement("getWorkflow"),
-        },
-      }
-    )
-    .get(
-      "/api/workflow-interventions",
-      async (context) => {
-        const { query, set } = context
-        const sixb = requireRequestSixb(context)
-        try {
-          const parsed = WorkflowInterventionsQuerySchema.parse(query)
-          const limit = parseOptionalInt(parsed.limit)
-          const offset = parseOptionalInt(parsed.offset)
-          const storage = host.storage.workflowInterventions
-          if (!storage) {
-            return unconfiguredStorageResponse(set, "Workflow intervention storage")
-          }
-
-          const result = await sixb.workflows.interventions.list({
-            workflowId: parsed.workflowId,
-            workflowRunId: parsed.workflowRunId,
-            nodeRunId: parsed.nodeRunId,
-            nodeId: parsed.nodeId,
-            nodeKey: parsed.nodeKey,
-            interventionId: parsed.interventionId,
-            statuses: parsed.status ? [parsed.status] : undefined,
-            requestedAfter: parseDate(parsed.requestedAfter),
-            requestedBefore: parseDate(parsed.requestedBefore),
-            limit,
-            offset,
-            order: parsed.order,
-          })
-
-          return WorkflowInterventionListResponseSchema.parse({
-            interventions: result.interventions.map(serializeWorkflowIntervention),
-            hasMore: result.hasMore,
-            total: result.total,
-          })
-        } catch (error) {
-          return handleRouteError(error, set)
-        }
-      },
-      {
-        query: WorkflowInterventionsQuerySchema,
-        response: {
-          200: WorkflowInterventionListResponseSchema,
-          400: ErrorResponseSchema,
-          501: ErrorResponseSchema,
-        },
-        detail: {
-          summary: "List workflow interventions",
-          tags: [OPENAPI_TAGS.workflowInterventions.name],
-          operationId: "listWorkflowInterventions",
-        },
-      }
-    )
-    .get(
-      "/api/workflow-interventions/:interventionId",
-      async (context) => {
-        const { params, set } = context
-        const sixb = requireRequestSixb(context)
-        try {
-          const storage = host.storage.workflowInterventions
-          if (!storage) {
-            return unconfiguredStorageResponse(set, "Workflow intervention storage")
-          }
-
-          const intervention = await sixb.workflows.interventions.getById(params.interventionId)
-          if (!intervention) {
-            set.status = 404
-            return { error: "Workflow intervention not found" }
-          }
-
-          return WorkflowInterventionSchema.parse(serializeWorkflowIntervention(intervention))
-        } catch (error) {
-          return handleRouteError(error, set)
-        }
-      },
-      {
-        params: WorkflowInterventionParamsSchema,
-        response: {
-          200: WorkflowInterventionSchema,
-          400: ErrorResponseSchema,
-          404: ErrorResponseSchema,
-          501: ErrorResponseSchema,
-        },
-        detail: {
-          summary: "Get workflow intervention detail",
-          tags: [OPENAPI_TAGS.workflowInterventions.name],
-          operationId: "getWorkflowIntervention",
-        },
-      }
-    )
-    .post(
-      "/api/workflow-interventions/:interventionId/submit",
-      async (context) => {
-        const { params, body, set } = context
-        const sixb = requireRequestSixb(context)
-        try {
-          const storage = host.storage.workflowInterventions
-          if (!storage) {
-            return unconfiguredStorageResponse(set, "Workflow intervention storage")
-          }
-
-          const intervention = await sixb.workflows.interventions.getById(params.interventionId)
-          if (!intervention) {
-            set.status = 404
-            return { error: "Workflow intervention not found" }
-          }
-          assertPendingIntervention(intervention)
-
-          const workflow = sixb.workflows.getById(intervention.workflowId)
-          if (!workflow) {
-            set.status = 404
-            return { error: "Workflow not found" }
-          }
-
-          const node = requireRegisteredInterventionNode(workflow, intervention)
-          const parsedBody = SubmitWorkflowInterventionBodySchema.parse(body)
-          const response = snapshotWorkflowInterventionResponse({
-            workflowId: workflow.id,
-            intervention: node.intervention,
-            value: parsedBody.response,
-            valueTypesById: host.definitions.ontology.getValueTypesById(),
-          })
-          assertValidFileRefs(
-            parsedBody.response,
-            `Workflow "${workflow.id}" intervention "${node.intervention.id}" response`
-          )
-
-          const submitted = await storage.submit({
-            projectId: host.id,
-            id: intervention.id,
-            response,
-            submittedBy: serializePrincipal(requestActor(sixb)),
-          })
-
-          const [job] = await host.queues.workflows.enqueue({
-            projectId: host.id,
-            jobs: [
-              {
-                type: "workflow.run.resume.requested",
-                payload: {
-                  runId: submitted.workflowRunId,
-                  nodeRunId: submitted.nodeRunId,
-                },
-              },
-            ],
-          })
-
-          await emitWorkflowInterventionSubmitted(host, submitted)
-
-          set.status = 202
-          return SubmitWorkflowInterventionResponseSchema.parse({
-            intervention: serializeWorkflowIntervention(submitted),
-            jobId: job?.id ?? "",
-          })
-        } catch (error) {
-          return handleRouteError(error, set)
-        }
-      },
-      {
-        params: WorkflowInterventionParamsSchema,
-        body: SubmitWorkflowInterventionBodySchema,
-        response: {
-          202: SubmitWorkflowInterventionResponseSchema,
-          400: ErrorResponseSchema,
-          404: ErrorResponseSchema,
-          501: ErrorResponseSchema,
-        },
-        detail: {
-          summary: "Submit a workflow intervention response",
-          tags: [OPENAPI_TAGS.workflowInterventions.name],
-          operationId: "submitWorkflowIntervention",
-          security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
-        },
-      }
-    )
-    .post(
-      "/api/workflow-interventions/:interventionId/cancel",
-      async (context) => {
-        const { params, body, set } = context
-        const sixb = requireRequestSixb(context)
-        try {
-          const interventionStorage = host.storage.workflowInterventions
-          if (!interventionStorage) {
-            return unconfiguredStorageResponse(set, "Workflow intervention storage")
-          }
-
-          const runStorage = host.storage.workflowRuns
-          if (!runStorage) {
-            return unconfiguredStorageResponse(set, "Workflow run storage")
-          }
-
-          const intervention = await sixb.workflows.interventions.getById(params.interventionId)
-          if (!intervention) {
-            set.status = 404
-            return { error: "Workflow intervention not found" }
-          }
-          assertPendingIntervention(intervention)
-
-          const workflow = sixb.workflows.getById(intervention.workflowId)
-          if (!workflow) {
-            set.status = 404
-            return { error: "Workflow not found" }
-          }
-          requireRegisteredInterventionNode(workflow, intervention)
-
-          const run = await sixb.workflows.runs.getById(intervention.workflowRunId)
-          if (!run) {
-            set.status = 404
-            return { error: "Workflow run not found" }
-          }
-          if (run.status !== "waiting") {
-            set.status = 400
-            return { error: "Workflow run is not waiting" }
-          }
-
-          const nodeRun = await runStorage.nodes.getById({
-            projectId: host.id,
-            id: intervention.nodeRunId,
-          })
-          if (!nodeRun) {
-            set.status = 404
-            return { error: "Workflow node run not found" }
-          }
-          if (nodeRun.status !== "waiting") {
-            set.status = 400
-            return { error: "Workflow node run is not waiting" }
-          }
-
-          CancelWorkflowInterventionBodySchema.parse(body ?? {})
-          const cancelledAt = new Date()
-          const cancellationMessage = "Workflow intervention cancelled."
-          const { cancelled, cancelledNode, cancelledRun } = await host.storage.transaction(
-            async (tx) => {
-              if (!tx.workflowInterventions || !tx.workflowRuns) {
-                throw new Error("[SixbServer] Workflow storage disappeared during cancellation.")
-              }
-              const cancelled = await tx.workflowInterventions.cancel({
-                projectId: host.id,
-                id: intervention.id,
-                cancelledAt,
-                cancelledBy: serializePrincipal(requestActor(sixb)),
-              })
-              const cancelledNode = await tx.workflowRuns.nodes.finish({
-                projectId: host.id,
-                id: intervention.nodeRunId,
-                status: "cancelled",
-                finishedAt: cancelledAt,
-                error: toWorkflowCancellationFailure({
-                  message: cancellationMessage,
-                  at: cancelledAt,
-                  workflowId: intervention.workflowId,
-                  runId: intervention.workflowRunId,
-                  nodeRunId: intervention.nodeRunId,
-                }),
-              })
-              const cancelledRun = await tx.workflowRuns.finish({
-                projectId: host.id,
-                id: intervention.workflowRunId,
-                status: "cancelled",
-                finishedAt: cancelledAt,
-                error: toWorkflowCancellationFailure({
-                  message: cancellationMessage,
-                  at: cancelledAt,
-                  workflowId: intervention.workflowId,
-                  runId: intervention.workflowRunId,
-                }),
-              })
-              return { cancelled, cancelledNode, cancelledRun }
-            }
-          )
-
-          await emitWorkflowInterventionCancelled({
-            host,
-            workflow,
-            intervention: cancelled,
-            node: cancelledNode,
-            run: cancelledRun,
-          })
-
-          return CancelWorkflowInterventionResponseSchema.parse({
-            intervention: serializeWorkflowIntervention(cancelled),
-          })
-        } catch (error) {
-          return handleRouteError(error, set)
-        }
-      },
-      {
-        params: WorkflowInterventionParamsSchema,
-        body: CancelWorkflowInterventionBodySchema,
-        response: {
-          200: CancelWorkflowInterventionResponseSchema,
-          400: ErrorResponseSchema,
-          404: ErrorResponseSchema,
-          501: ErrorResponseSchema,
-        },
-        detail: {
-          summary: "Cancel a workflow intervention",
-          tags: [OPENAPI_TAGS.workflowInterventions.name],
-          operationId: "cancelWorkflowIntervention",
-          security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
       }
     )
@@ -1145,24 +678,6 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
                     runId: run.id,
                     nodeRunId: active.id,
                   }),
-                })
-              }
-            }
-            if (active?.nodeType === "intervention" && tx.workflowInterventions) {
-              const pending = await tx.workflowInterventions.list({
-                projectId: host.id,
-                workflowRunId: run.id,
-                nodeRunId: active.id,
-                statuses: ["pending"],
-                limit: 1,
-              })
-              const intervention = pending.interventions[0]
-              if (intervention) {
-                await tx.workflowInterventions.cancel({
-                  projectId: host.id,
-                  id: intervention.id,
-                  cancelledAt,
-                  cancelledBy: serializePrincipal(requestActor(sixb)),
                 })
               }
             }

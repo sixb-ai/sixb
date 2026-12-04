@@ -206,5 +206,5 @@ workers, so no manual wiring is needed there.
   another `workflow.run.queued` event; a crash or failed initial publication can leave that
   notification absent even when replay later repairs job delivery.
 - **No dynamic routes**: adding syncs, pipelines, or projections after startup requires a restart.
-- Event schedules use the registered event selectors (including object, link, rule and Action
+- Event schedules use the registered event selectors (including object, link and Action
   events); this change does not introduce new selector kinds.

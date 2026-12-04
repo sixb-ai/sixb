@@ -100,7 +100,7 @@ Send messages to control the subscription:
 { "type": "unsubscribe" }
 ```
 
-- `topic` -- Filter by topic: `objects`, `telemetry`, `links`, `schedules`, `syncs`, `pipelines`, `workflows`, `datasets`, or `rules`.
+- `topic` -- Filter by topic: `objects`, `telemetry`, `links`, `schedules`, `syncs`, `pipelines`, `workflows`, or `datasets`.
 - `types` -- Filter by event type, for example `object.updated`, `link.created`, `telemetry.appended`, or `workflow.run.finished`.
 - `afterCursor` -- Start streaming after a broker cursor. Defaults to the cursor captured when the socket opened.
 

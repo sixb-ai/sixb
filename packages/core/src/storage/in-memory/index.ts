@@ -47,7 +47,6 @@ import {
 } from "../operation-scope"
 import { InMemoryPipelineRunStorage, type PipelineRunStorage } from "../pipeline-runs"
 import { InMemoryProjectionRunStorage } from "../projection-runs"
-import { InMemoryRulesStorage, type RulesStorage } from "../rules"
 import { InMemoryShareGrantStorage, type ShareGrantStorage } from "../share-grants"
 import { InMemoryShareSessionStorage, type ShareSessionStorage } from "../share-sessions"
 import { InMemorySyncRunStorage, type SyncRunStorage } from "../sync-runs"
@@ -56,10 +55,6 @@ import { InMemoryTimeseriesStorage } from "../timeseries/store"
 import { createTransactionStorageProxy, throwNestedStorageTransaction } from "../transaction"
 import type { Storage, StorageTransactionOptions } from "../types"
 import { InMemoryWebhookRunStorage, type WebhookRunStorage } from "../webhook-runs"
-import {
-  InMemoryWorkflowInterventionStorage,
-  type WorkflowInterventionStorage,
-} from "../workflow-interventions"
 import { InMemoryWorkflowRunStorage, type WorkflowRunStorage } from "../workflow-runs"
 import {
   branchCopyExecution,
@@ -147,9 +142,7 @@ export class InMemoryStorage implements Storage {
     executions: this.executionStorage,
   })
   private readonly workflowRunStorage = new InMemoryWorkflowRunStorage(this.executionStorage)
-  private readonly workflowInterventionStorage = new InMemoryWorkflowInterventionStorage()
   private readonly webhookRunStorage = new InMemoryWebhookRunStorage(this.executionStorage)
-  private readonly rulesStorage = new InMemoryRulesStorage()
   private readonly fileUploadSessionStorage = new InMemoryFileUploadSessions()
   private readonly datasetIngestStorage = new InMemoryDatasetIngestStorage()
   private readonly fileDownloadGrantStorage = new InMemoryFileDownloadGrantStorage()
@@ -170,9 +163,7 @@ export class InMemoryStorage implements Storage {
   readonly pipelineRuns: PipelineRunStorage
   readonly projectionRuns: InMemoryProjectionRunStorage
   readonly workflowRuns: WorkflowRunStorage
-  readonly workflowInterventions: WorkflowInterventionStorage
   readonly webhookRuns: WebhookRunStorage
-  readonly rules: RulesStorage
   readonly shareGrants: ShareGrantStorage
   readonly shareSessions: ShareSessionStorage
   readonly fileUploadSessions: FileUploadSessionStore
@@ -219,12 +210,7 @@ export class InMemoryStorage implements Storage {
     this.pipelineRuns = createOperationScopedFacade(this.pipelineRunStorage, scope)
     this.projectionRuns = createOperationScopedFacade(this.projectionRunStorage, scope)
     this.workflowRuns = createWorkflowRunOperationScope(this.workflowRunStorage, scope)
-    this.workflowInterventions = createOperationScopedFacade(
-      this.workflowInterventionStorage,
-      scope
-    )
     this.webhookRuns = createOperationScopedFacade(this.webhookRunStorage, scope)
-    this.rules = createOperationScopedFacade(this.rulesStorage, scope)
     this.shareGrants = createOperationScopedFacade(this.shareGrantStorage, scope)
     this.shareSessions = createOperationScopedFacade(this.shareSessionStorage, scope)
     this.fileUploadSessions = createOperationScopedFacade(this.fileUploadSessionStorage, scope)
@@ -459,9 +445,7 @@ export class InMemoryStorage implements Storage {
       pipelineRuns: this.pipelineRunStorage,
       projectionRuns: this.projectionRunStorage,
       workflowRuns: this.workflowRunStorage,
-      workflowInterventions: this.workflowInterventionStorage,
       webhookRuns: this.webhookRunStorage,
-      rules: this.rulesStorage,
       shareGrants: this.shareGrantStorage,
       shareSessions: this.shareSessionStorage,
       fileUploadSessions: this.fileUploadSessionStorage,
@@ -496,9 +480,7 @@ export class InMemoryStorage implements Storage {
       pipelineRuns: this.pipelineRunStorage.snapshot(),
       projectionRuns: this.projectionRunStorage.snapshot(),
       workflowRuns: this.workflowRunStorage.snapshot(),
-      workflowInterventions: this.workflowInterventionStorage.snapshot(),
       webhookRuns: this.webhookRunStorage.snapshot(),
-      rules: this.rulesStorage.snapshot(),
       shareGrants: this.shareGrantStorage.snapshot(),
       shareSessions: this.shareSessionStorage.snapshot(),
       fileUploadSessions: this.fileUploadSessionStorage.snapshot(),
@@ -528,9 +510,7 @@ export class InMemoryStorage implements Storage {
     this.pipelineRunStorage.restore(snapshot.pipelineRuns)
     this.projectionRunStorage.restore(snapshot.projectionRuns)
     this.workflowRunStorage.restore(snapshot.workflowRuns)
-    this.workflowInterventionStorage.restore(snapshot.workflowInterventions)
     this.webhookRunStorage.restore(snapshot.webhookRuns)
-    this.rulesStorage.restore(snapshot.rules)
     this.shareGrantStorage.restore(snapshot.shareGrants)
     this.shareSessionStorage.restore(snapshot.shareSessions)
     this.fileUploadSessionStorage.restore(snapshot.fileUploadSessions)
@@ -560,9 +540,7 @@ export interface InMemoryStorageSnapshot {
   readonly pipelineRuns: ReturnType<InMemoryPipelineRunStorage["snapshot"]>
   readonly projectionRuns: ReturnType<InMemoryProjectionRunStorage["snapshot"]>
   readonly workflowRuns: ReturnType<InMemoryWorkflowRunStorage["snapshot"]>
-  readonly workflowInterventions: ReturnType<InMemoryWorkflowInterventionStorage["snapshot"]>
   readonly webhookRuns: ReturnType<InMemoryWebhookRunStorage["snapshot"]>
-  readonly rules: ReturnType<InMemoryRulesStorage["snapshot"]>
   readonly shareGrants: ReturnType<InMemoryShareGrantStorage["snapshot"]>
   readonly shareSessions: ReturnType<InMemoryShareSessionStorage["snapshot"]>
   readonly fileUploadSessions: ReturnType<InMemoryFileUploadSessions["snapshot"]>

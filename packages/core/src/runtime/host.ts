@@ -108,7 +108,6 @@ import type { PipelineDefinition } from "../pipelines/types"
 import { registerProjectionRegistry } from "../projections/internal"
 import type { ProjectionDefinition } from "../projections/types"
 import type { Queues } from "../queues"
-import type { RuleDefinition } from "../rules"
 import type { SandboxFactory } from "../sandboxes"
 import {
   createSandboxDefinition,
@@ -191,7 +190,6 @@ export interface SixbHostOptions<in out TParams extends ParamsConfig = ParamsCon
   syncs?: readonly SyncDefinition[]
   pipelines?: readonly PipelineDefinition[]
   projections?: readonly ProjectionDefinition[]
-  rules?: readonly RuleDefinition[]
   workflows?: readonly WorkflowDefinition[]
   models?: ModelCatalogInput
   /** Project tools available to Agent runtimes. */

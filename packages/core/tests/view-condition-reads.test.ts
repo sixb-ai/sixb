@@ -8,7 +8,6 @@ import {
   defineGroup,
   defineObjectType,
   defineRole,
-  defineRule,
   defineShare,
   link,
   ObjectNotFoundError,
@@ -87,10 +86,6 @@ const teamShare = defineShare("team-share", {
   grants: ({ target }) => [can.view(target).withLinks([Team.l.tickets])],
 })
 
-const openTicket = defineRule("ticket.open")
-  .on(Ticket)
-  .where((ticket) => ticket.p.status.eq("open"))
-
 const isOpen = can.view(Ticket).where((ticket) => ticket.p.status.eq("open"))
 const isMine = can.view(Ticket).where((ticket) => ticket.p.owner.eq(currentUser()))
 const isNotMine = can.view(Ticket).where((ticket) => ticket.p.owner.neq(currentUser()))
@@ -129,7 +124,6 @@ async function deploy() {
     ontology: [Team, Ticket, Incident],
     actions: [escalate],
     shares: [ticketShare, teamShare],
-    rules: [openTicket],
     groups: groupsOf(roles),
     roles,
     ...createTestRuntimeDeps(),

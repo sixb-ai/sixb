@@ -4,7 +4,6 @@ import {
   defineAction,
   defineAgentStep,
   defineGroup,
-  defineIntervention,
   defineObjectType,
   defineWorkflow,
   defineWorkflowStep,
@@ -135,30 +134,6 @@ const prepareInvoice = defineWorkflowStep("prepare-invoice")
     amount: 250,
     transaction: input.transaction,
     extraContext: "ignored-by-action-request",
-  }))
-
-const reviewBeforeAttach = defineIntervention("review-before-attach")
-  .input({
-    transaction: ref(Transaction),
-    invoice: ref(Invoice),
-    confidence: "double",
-  })
-  .response({
-    invoice: ref(Invoice),
-  })
-  .defaults(({ input }) => ({
-    invoice: input.invoice,
-  }))
-
-const attachReviewedInvoice = defineWorkflowStep("attach-reviewed-invoice")
-  .input({
-    invoice: ref(Invoice),
-  })
-  .output({
-    invoice: ref(Invoice),
-  })
-  .run(({ input }) => ({
-    invoice: input.invoice,
   }))
 
 const failingStep = defineWorkflowStep("explode")
@@ -331,7 +306,11 @@ async function runWorkflowResumeJob(input: TestJobInput<RunWorkflowResumeJobInpu
     await workflowRuns.startOrReclaim({ projectId, id: input.job.id, execution })
   }
 
-  return executeWorkflowResumeJob({ ...input, job: { ...input.job, execution } })
+  return executeWorkflowResumeJob({
+    ...input,
+    runtime: await bindToRunExecution(input.runtime, input.job.id),
+    job: { ...input.job, execution },
+  })
 }
 
 async function claimedWorkflowJob(input: TestJobInput<RunWorkflowJobInput>) {
@@ -371,20 +350,30 @@ async function runWorkflowJob(input: TestJobInput<RunWorkflowJobInput>) {
     })
   }
   if (!existing) throw new Error("Expected durable workflow run.")
-  const durableExecution = await input.runtime.storage.executions.getById({
-    projectId: input.runtime.projectId,
-    id: existing.executionId,
-  })
-  if (!durableExecution) throw new Error("Expected durable workflow execution.")
-  const host = (input.runtime as WorkflowWorkerContext & { host: WorkflowWorkerHost }).host
-  const bound = bindDurablePrimitiveExecution(host, {
-    execution: durableExecution,
-    primitive: { kind: "workflow", id: existing.workflowId, runId: existing.id },
-  })
   return claimedWorkflowJob({
     ...input,
-    runtime: { ...input.runtime, sixb: bound.sixb },
+    runtime: await bindToRunExecution(input.runtime, input.job.id),
   })
+}
+
+/** The runtime as the worker sees it for this run: bound to the run's durable execution. */
+async function bindToRunExecution(
+  runtime: WorkflowWorkerContext,
+  runId: string
+): Promise<WorkflowWorkerContext> {
+  const run = await runtime.workflowRuns.getById({ projectId: runtime.projectId, id: runId })
+  if (!run) throw new Error("Expected durable workflow run.")
+  const durableExecution = await runtime.storage.executions.getById({
+    projectId: runtime.projectId,
+    id: run.executionId,
+  })
+  if (!durableExecution) throw new Error("Expected durable workflow execution.")
+  const host = (runtime as WorkflowWorkerContext & { host: WorkflowWorkerHost }).host
+  const bound = bindDurablePrimitiveExecution(host, {
+    execution: durableExecution,
+    primitive: { kind: "workflow", id: run.workflowId, runId: run.id },
+  })
+  return { ...runtime, sixb: bound.sixb }
 }
 
 describe("runWorkflowJob", () => {
@@ -598,95 +587,6 @@ describe("runWorkflowJob", () => {
     })
   })
 
-  test("suspends workflow runs at intervention nodes", async () => {
-    const workflow = defineWorkflow("intervention-suspends")
-      .input({
-        transaction: ref(Transaction),
-      })
-      .then(findBestInvoice)
-      .then(reviewBeforeAttach)
-    const sixb = createSixb({ workflows: [workflow] })
-
-    const result = await runWorkflowJob({
-      runtime: createRuntime(sixb),
-      job: {
-        id: "wfrun_intervention_waiting",
-        workflowId: workflow.id,
-        input: {
-          transaction: { objectTypeId: "Transaction", primaryId: "txn_1" },
-        },
-      },
-      observer: new EventsRuntimeWorkflowRunObserver(sixb.events),
-    })
-
-    const run = await sixb.storage.workflowRuns!.getById({
-      projectId: sixb.id,
-      id: "wfrun_intervention_waiting",
-    })
-    const nodes = await sixb.storage.workflowRuns!.nodes.list({
-      projectId: sixb.id,
-      workflowRunId: "wfrun_intervention_waiting",
-      order: "asc",
-    })
-    const interventions = await sixb.storage.workflowInterventions!.list({
-      projectId: sixb.id,
-    })
-    const events = await sixb.events.read({
-      types: [
-        "workflow.run.started",
-        "workflow.run.node.started",
-        "workflow.run.node.finished",
-        "workflow.intervention.requested",
-        "workflow.run.node.waiting",
-        "workflow.run.waiting",
-        "workflow.run.finished",
-      ],
-    })
-
-    expect(result.status).toBe("waiting")
-    expect(run?.status).toBe("waiting")
-    expect(nodes.nodes.map((node) => `${node.nodeId}:${node.status}`)).toEqual([
-      "find-best-invoice:succeeded",
-      "review-before-attach:waiting",
-    ])
-    expect(interventions.total).toBe(1)
-    expect(interventions.interventions[0]).toMatchObject({
-      id: "wfrun_intervention_waiting:intervention:1",
-      workflowId: workflow.id,
-      workflowRunId: "wfrun_intervention_waiting",
-      nodeRunId: "wfrun_intervention_waiting:node:1",
-      nodeIndex: 1,
-      nodeId: "review-before-attach",
-      nodeKey: "reviewBeforeAttach",
-      interventionId: "review-before-attach",
-      status: "pending",
-      input: {
-        transaction: { objectTypeId: "Transaction", primaryId: "txn_1" },
-        invoice: { objectTypeId: "Invoice", primaryId: "inv_1" },
-        confidence: 0.98,
-      },
-      defaultResponse: {
-        invoice: { objectTypeId: "Invoice", primaryId: "inv_1" },
-      },
-    })
-    expect(events.map((event) => event.type)).toEqual([
-      "workflow.run.started",
-      "workflow.run.node.started",
-      "workflow.run.node.finished",
-      "workflow.run.node.started",
-      "workflow.intervention.requested",
-      "workflow.run.node.waiting",
-      "workflow.run.waiting",
-    ])
-    expect(events[4]?.payload).toMatchObject({
-      workflowId: workflow.id,
-      runId: "wfrun_intervention_waiting",
-      nodeRunId: "wfrun_intervention_waiting:node:1",
-      interventionId: "review-before-attach",
-      pendingInterventionId: "wfrun_intervention_waiting:intervention:1",
-    })
-  })
-
   test("parks at an agent node and resumes from its validated structured output", async () => {
     const finance = defineGroup("finance")
     const configuredStep = defineAgentStep("resolve-invoice-with-agent", {
@@ -814,12 +714,16 @@ describe("runWorkflowJob", () => {
   })
 
   // Regression proof: remove the later-node check in createForAgentNodeResume. The stale resume
-  // then takes the run out of `waiting` and re-runs the approval after the agent node.
+  // then takes the run out of `waiting` and re-runs the confirming agent node after it.
   test("treats a repeated agent resume as handled once the run waits on a later node", async () => {
-    const confirmInvoice = defineIntervention("confirm-resolved-invoice")
+    const confirmInvoice = defineAgentStep("confirm-resolved-invoice", {
+      model: agentStepModel,
+      instructions: "Confirm the resolved invoice.",
+    })
       .input({ invoice: ref(Invoice), confidence: "double", reason: "string" })
-      .response({ approved: "boolean" })
-    const workflow = defineWorkflow("agent-then-approval")
+      .output({ approved: "boolean" })
+      .prompt(({ input }) => `Confirm invoice '${input.invoice.primaryId}'.`)
+    const workflow = defineWorkflow("agent-then-confirmation")
       .input({ transaction: ref(Transaction) })
       .then(resolveInvoiceWithAgent)
       .then(confirmInvoice)
@@ -864,7 +768,7 @@ describe("runWorkflowJob", () => {
     expect((await runWorkflowResumeJob(resume)).status).toBe("waiting")
     const listNodes = () =>
       runs.nodes.list({ projectId: sixb.id, workflowRunId: parked.id, order: "asc" })
-    const nodesWaitingOnApproval = await listNodes()
+    const nodesWaitingOnConfirmation = await listNodes()
 
     const repeated = await runWorkflowResumeJob(resume)
 
@@ -872,7 +776,7 @@ describe("runWorkflowJob", () => {
     expect(await runs.getById({ projectId: sixb.id, id: parked.id })).toMatchObject({
       status: "waiting",
     })
-    expect(await listNodes()).toEqual(nodesWaitingOnApproval)
+    expect(await listNodes()).toEqual(nodesWaitingOnConfirmation)
   })
 
   test("isolates lifecycle observer failures from the run and from later notifications", async () => {
@@ -921,120 +825,12 @@ describe("runWorkflowJob", () => {
     }
   })
 
-  test("resumes submitted interventions and continues workflow dataflow", async () => {
-    const workflow = defineWorkflow("intervention-resumes")
-      .input({
-        transaction: ref(Transaction),
-      })
-      .then(findBestInvoice)
-      .then(reviewBeforeAttach)
-      .then(attachReviewedInvoice, ({ steps }) => ({
-        invoice: steps.reviewBeforeAttach.invoice,
-      }))
-    const sixb = createSixb({ workflows: [workflow] })
-    const runtime = createRuntime(sixb)
-    const observer = new EventsRuntimeWorkflowRunObserver(sixb.events)
-
-    const waiting = await runWorkflowJob({
-      runtime,
-      job: {
-        id: "wfrun_resume",
-        workflowId: workflow.id,
-        input: {
-          transaction: { objectTypeId: "Transaction", primaryId: "txn_1" },
-        },
-      },
-      observer,
-    })
-
-    expect(waiting.status).toBe("waiting")
-    await sixb.storage.workflowInterventions!.submit({
-      projectId: sixb.id,
-      id: "wfrun_resume:intervention:1",
-      response: {
-        invoice: { objectTypeId: "Invoice", primaryId: "inv_reviewed" },
-      },
-      submittedAt: new Date("2026-05-08T12:00:00.000Z"),
-    })
-
-    const resumed = await runWorkflowResumeJob({
-      runtime,
-      job: {
-        id: "wfrun_resume",
-        workflowId: workflow.id,
-        nodeRunId: "wfrun_resume:node:1",
-      },
-      observer,
-    })
-
-    const run = await sixb.storage.workflowRuns!.getById({
-      projectId: sixb.id,
-      id: "wfrun_resume",
-    })
-    const nodes = await sixb.storage.workflowRuns!.nodes.list({
-      projectId: sixb.id,
-      workflowRunId: "wfrun_resume",
-      order: "asc",
-    })
-    const events = await sixb.events.read({
-      types: ["workflow.run.node.finished", "workflow.run.node.started", "workflow.run.finished"],
-    })
-
-    expect(resumed.status).toBe("succeeded")
-    expect(run?.status).toBe("succeeded")
-    expect(run?.output).toEqual(nodes.nodes[2]?.output)
-    expect(nodes.nodes.map((node) => `${node.nodeId}:${node.status}`)).toEqual([
-      "find-best-invoice:succeeded",
-      "review-before-attach:succeeded",
-      "attach-reviewed-invoice:succeeded",
-    ])
-    expect(nodes.nodes[1]?.output).toEqual({
-      invoice: { objectTypeId: "Invoice", primaryId: "inv_reviewed" },
-    })
-    expect(resumed.steps.reviewBeforeAttach.invoice).toEqual({
-      objectTypeId: "Invoice",
-      primaryId: "inv_reviewed",
-    })
-    expect(resumed.steps.attachReviewedInvoice.invoice).toEqual({
-      objectTypeId: "Invoice",
-      primaryId: "inv_reviewed",
-    })
-    expect(events.map((event) => event.type)).toEqual([
-      "workflow.run.node.started",
-      "workflow.run.node.finished",
-      "workflow.run.node.started",
-      "workflow.run.node.finished",
-      "workflow.run.node.started",
-      "workflow.run.node.finished",
-      "workflow.run.finished",
-    ])
-
-    const duplicate = await runWorkflowResumeJob({
-      runtime,
-      job: {
-        id: "wfrun_resume",
-        workflowId: workflow.id,
-        nodeRunId: "wfrun_resume:node:1",
-      },
-      observer,
-    })
-    const afterDuplicate = await sixb.storage.workflowRuns!.nodes.list({
-      projectId: sixb.id,
-      workflowRunId: "wfrun_resume",
-      order: "asc",
-    })
-
-    expect(duplicate.status).toBe("succeeded")
-    expect(afterDuplicate.nodes.map((node) => node.id)).toEqual(nodes.nodes.map((node) => node.id))
-  })
-
   test("rejects a foreign resume node before recovering a running delivery", async () => {
-    const workflow = defineWorkflow("intervention-resume-identity")
+    const workflow = defineWorkflow("agent-resume-identity")
       .input({
         transaction: ref(Transaction),
       })
-      .then(findBestInvoice)
-      .then(reviewBeforeAttach)
+      .then(resolveInvoiceWithAgent)
     const sixb = createSixb({ workflows: [workflow] })
     const runtime = createRuntime(sixb)
 
@@ -1062,12 +858,12 @@ describe("runWorkflowJob", () => {
         job: {
           id: "wfrun_resume_owner",
           workflowId: workflow.id,
-          nodeRunId: "wfrun_resume_other:node:1",
+          nodeRunId: "wfrun_resume_other:node:0",
         },
       })
     ).rejects.toMatchObject({
       code: "internal.unexpected",
-      message: expect.stringContaining("does not match run 'wfrun_resume_owner'"),
+      message: expect.stringContaining("does not belong to workflow run 'wfrun_resume_owner'"),
     })
 
     const run = await sixb.storage.workflowRuns!.getById({
@@ -1075,65 +871,6 @@ describe("runWorkflowJob", () => {
       id: "wfrun_resume_owner",
     })
     expect(run?.status).toBe("running")
-  })
-
-  test("keeps runs waiting when submitted intervention responses are invalid", async () => {
-    const workflow = defineWorkflow("intervention-invalid-response")
-      .input({
-        transaction: ref(Transaction),
-      })
-      .then(findBestInvoice)
-      .then(reviewBeforeAttach)
-      .then(attachReviewedInvoice, ({ steps }) => ({
-        invoice: steps.reviewBeforeAttach.invoice,
-      }))
-    const sixb = createSixb({ workflows: [workflow] })
-    const runtime = createRuntime(sixb)
-
-    await runWorkflowJob({
-      runtime,
-      job: {
-        id: "wfrun_invalid_resume_response",
-        workflowId: workflow.id,
-        input: {
-          transaction: { objectTypeId: "Transaction", primaryId: "txn_1" },
-        },
-      },
-    })
-    await sixb.storage.workflowInterventions!.submit({
-      projectId: sixb.id,
-      id: "wfrun_invalid_resume_response:intervention:1",
-      response: {
-        invoice: { objectTypeId: "Transaction", primaryId: "txn_1" },
-      },
-    })
-
-    await expect(
-      runWorkflowResumeJob({
-        runtime,
-        job: {
-          id: "wfrun_invalid_resume_response",
-          workflowId: workflow.id,
-          nodeRunId: "wfrun_invalid_resume_response:node:1",
-        },
-      })
-    ).rejects.toBeInstanceOf(WorkflowValidationError)
-
-    const run = await sixb.storage.workflowRuns!.getById({
-      projectId: sixb.id,
-      id: "wfrun_invalid_resume_response",
-    })
-    const nodes = await sixb.storage.workflowRuns!.nodes.list({
-      projectId: sixb.id,
-      workflowRunId: "wfrun_invalid_resume_response",
-      order: "asc",
-    })
-
-    expect(run?.status).toBe("waiting")
-    expect(nodes.nodes.map((node) => `${node.nodeId}:${node.status}`)).toEqual([
-      "find-best-invoice:succeeded",
-      "review-before-attach:waiting",
-    ])
   })
 
   test("marks queued runs failed when validation fails before start", async () => {

@@ -61,7 +61,7 @@ export function StatsSkeleton({ labels }: { readonly labels: readonly string[] }
   )
 }
 
-/** A page's count beside its title while it loads, such as "12 rules". */
+/** A page's count beside its title while it loads, such as "12 workflows". */
 export function CountSkeleton() {
   return (
     <span>

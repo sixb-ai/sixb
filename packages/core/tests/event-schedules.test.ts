@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
   defineObjectType,
-  defineRule,
   defineSchedule,
   events,
   InMemoryBroker,
@@ -33,10 +32,6 @@ const Invoice = defineObjectType({
     }),
   ],
 })
-
-const invoiceAtRisk = defineRule("invoice.at-risk")
-  .on(Invoice)
-  .where((invoice) => invoice.p.amount.gt(500))
 
 describe("evaluateEventSchedule", () => {
   test("returns the typed post-mutation context only on a false-to-true edge", async () => {
@@ -285,19 +280,6 @@ describe("event schedules", () => {
     })
   })
 
-  test("supports rule event sources without conditions", () => {
-    const ruleSchedule = defineSchedule("invoice.at-risk-triggered").on(
-      events.rule(invoiceAtRisk).triggered()
-    )
-
-    expect(ruleSchedule.trigger.source).toEqual({
-      topic: "rules",
-      types: ["rule.triggered"],
-      ruleId: invoiceAtRisk.id,
-    })
-    expect("where" in ruleSchedule).toBe(false)
-  })
-
   test("rejects non-terminal event selectors", () => {
     expect(() => defineSchedule("bad-source").on(events.object(Invoice))).toThrow(
       "Schedule event source must select an event operation"
@@ -388,23 +370,23 @@ describe("validateSchedulesAtStartup", () => {
     ).toThrow('Schedule "bad-link-property": unknown property "missing" on link "payments"')
   })
 
-  test("rejects unknown rule sources", () => {
+  test("rejects unknown dataset sources", () => {
     const ontology = new OntologyRegistry({ sources: [Invoice, Payment] })
+    const dataset = { kind: "dataset", id: "raw.invoices" } as const
 
     expect(() =>
       validateSchedulesAtStartup(
-        [defineSchedule("invoice.at-risk-triggered").on(events.rule(invoiceAtRisk).triggered())],
+        [defineSchedule("invoices-updated").on(events.dataset(dataset).updated())],
         ontology
       )
-    ).toThrow('unknown rule "invoice.at-risk"')
+    ).toThrow('unknown dataset "raw.invoices"')
   })
 
-  test("accepts registered rule, dataset, sync, and pipeline event sources", () => {
+  test("accepts registered dataset, sync, and pipeline event sources", () => {
     const dataset = { kind: "dataset", id: "raw.invoices" } as const
     const sync = { kind: "sync", id: "import-invoices" } as const
     const pipeline = { kind: "pipeline", id: "normalize-invoices" } as const
     const schedules = [
-      defineSchedule("invoice.at-risk-triggered").on(events.rule(invoiceAtRisk).triggered()),
       defineSchedule("invoices-updated").on(events.dataset(dataset).updated()),
       defineSchedule("import-succeeded").on(events.sync(sync).succeeded()),
       defineSchedule("normalization-failed").on(events.pipeline(pipeline).failed()),
@@ -412,7 +394,6 @@ describe("validateSchedulesAtStartup", () => {
 
     expect(() =>
       validateSchedulesAtStartup(schedules, new OntologyRegistry({ sources: [Invoice, Payment] }), {
-        registeredRuleIds: new Set([invoiceAtRisk.id]),
         registeredDatasetIds: new Set([dataset.id]),
         registeredSyncIds: new Set([sync.id]),
         registeredPipelineIds: new Set([pipeline.id]),

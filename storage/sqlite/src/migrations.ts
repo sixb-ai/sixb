@@ -347,6 +347,8 @@ export const sqliteStorageMigrations = defineMigrations({
     sqliteSql("113-agent-turn-vectors", agentTurnVectorsSql),
     sqliteSql("114-branch-copy-executions", branchCopyExecutionsSql),
     sqliteSql("115-skipped-action-effects", skippedActionEffectsSql),
+    sqliteSql("116-drop-rule-states", dropRuleStatesSql),
+    sqliteSql("117-drop-workflow-interventions", dropWorkflowInterventionsSql),
   ],
 })
 
@@ -807,5 +809,9 @@ import branchCopyExecutionsSql from "./migrations/114-branch-copy-executions.sql
   type: "text",
 }
 import skippedActionEffectsSql from "./migrations/115-skipped-action-effects.sql" with {
+  type: "text",
+}
+import dropRuleStatesSql from "./migrations/116-drop-rule-states.sql" with { type: "text" }
+import dropWorkflowInterventionsSql from "./migrations/117-drop-workflow-interventions.sql" with {
   type: "text",
 }

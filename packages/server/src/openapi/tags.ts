@@ -75,18 +75,6 @@ export const OPENAPI_TAGS = {
     name: "Workflow Runs",
     description: "Workflow run history and requests",
   },
-  workflowInterventions: {
-    name: "Workflow Interventions",
-    description: "Workflow intervention tasks",
-  },
-  rules: {
-    name: "Rules",
-    description: "Rule definitions",
-  },
-  ruleStates: {
-    name: "Rule States",
-    description: "Active rule states",
-  },
   projections: {
     name: "Projections",
     description: "Projection definitions",

@@ -54,7 +54,6 @@ import { SqliteObjectStorage } from "./objects"
 import { SqliteOntologyStorage, type SqliteOntologyTransactionContext } from "./ontology-storage"
 import { SqlitePipelineRunStorage } from "./pipeline-run-storage"
 import { SqliteProjectionRunStorage } from "./projection-run-storage"
-import { SqliteRulesStorage } from "./rules-storage"
 import { SqliteShareGrantStorage } from "./share-grant-storage"
 import { SqliteShareSessionStorage } from "./share-session-storage"
 import { SqliteSyncRunStorage } from "./sync-run-storage"
@@ -67,7 +66,6 @@ import {
   type SqliteStoreConnection,
 } from "./transactions"
 import { SqliteWebhookRunStorage } from "./webhook-run-storage"
-import { SqliteWorkflowInterventionStorage } from "./workflow-intervention-storage"
 import { SqliteWorkflowRunStorage } from "./workflow-run-storage"
 
 export interface SqliteStorageOptions {
@@ -106,10 +104,8 @@ export class SqliteStorage implements MigrationCapableStorage {
   readonly syncRuns: SqliteSyncRunStorage
   readonly projectionRuns: SqliteProjectionRunStorage
   readonly workflowRuns: SqliteWorkflowRunStorage
-  readonly workflowInterventions: SqliteWorkflowInterventionStorage
   readonly timeseries: Storage["timeseries"]
   readonly webhookRuns: SqliteWebhookRunStorage
-  readonly rules: SqliteRulesStorage
   readonly shareGrants: ShareGrantStorage
   readonly shareSessions: ShareSessionStorage
   readonly connectorConnections: SqliteConnectorConnectionStorage
@@ -202,9 +198,7 @@ export class SqliteStorage implements MigrationCapableStorage {
     this.syncRuns = createOperationScopedFacade(stores.syncRuns, scope)
     this.projectionRuns = createOperationScopedFacade(stores.projectionRuns, scope)
     this.workflowRuns = createWorkflowRunOperationScope(stores.workflowRuns, scope)
-    this.workflowInterventions = createOperationScopedFacade(stores.workflowInterventions, scope)
     this.webhookRuns = createOperationScopedFacade(stores.webhookRuns, scope)
-    this.rules = createOperationScopedFacade(stores.rules, scope)
     this.shareGrants = createOperationScopedFacade(stores.shareGrants, scope)
     this.shareSessions = createOperationScopedFacade(stores.shareSessions, scope)
     this.connectorConnections = createOperationScopedFacade(stores.connectorConnections, scope)
@@ -416,9 +410,7 @@ function createSqliteStores(
     syncRuns: new SqliteSyncRunStorage({ connection, executions }),
     projectionRuns: new SqliteProjectionRunStorage({ connection, executions }),
     workflowRuns: new SqliteWorkflowRunStorage({ connection, executions }),
-    workflowInterventions: new SqliteWorkflowInterventionStorage({ connection }),
     webhookRuns: new SqliteWebhookRunStorage({ connection, executions }),
-    rules: new SqliteRulesStorage({ connection }),
     shareGrants,
     shareSessions,
     connectorConnections: new SqliteConnectorConnectionStorage(connection),
@@ -446,10 +438,8 @@ interface SqliteStoreSet {
   readonly syncRuns: SqliteSyncRunStorage
   readonly projectionRuns: SqliteProjectionRunStorage
   readonly workflowRuns: SqliteWorkflowRunStorage
-  readonly workflowInterventions: SqliteWorkflowInterventionStorage
   readonly timeseries: SqliteTimeseriesStorage
   readonly webhookRuns: SqliteWebhookRunStorage
-  readonly rules: SqliteRulesStorage
   readonly shareGrants: SqliteShareGrantStorage
   readonly shareSessions: SqliteShareSessionStorage
   readonly connectorConnections: SqliteConnectorConnectionStorage

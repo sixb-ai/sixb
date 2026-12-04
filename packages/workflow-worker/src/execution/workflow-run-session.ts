@@ -3,23 +3,18 @@ import { captureSixbFailure, createSixbError } from "@sixb/core/internal/errors"
 import { resolveLoggingService } from "@sixb/core/internal/logging"
 import type {
   WorkflowAgentNodeDefinition,
-  WorkflowInterventionNodeDefinition,
   WorkflowIOSnapshot,
   WorkflowNodeDefinition,
 } from "@sixb/core/internal/workflows"
 import {
   snapshotWorkflowInput,
-  snapshotWorkflowInterventionResponse,
   unwrapWorkflowNodeFailure,
   validateWorkflowAgentStepOutput,
   validateWorkflowInput,
-  validateWorkflowInterventionResponse,
   validateWorkflowStepOutput,
 } from "@sixb/core/internal/workflows"
 import type {
   SixbFailure,
-  WorkflowInterventionRecord,
-  WorkflowInterventionStorage,
   WorkflowNodeRunRecord,
   WorkflowRunFailureCode,
   WorkflowRunRecord,
@@ -222,15 +217,6 @@ export class WorkflowRunSession {
       workflowRunId: run.id,
       id: job.nodeRunId,
     })
-    if (resumeNode.nodeType === "intervention") {
-      return WorkflowRunSession.createForInterventionResume(input, options, {
-        signal,
-        workflow,
-        valueTypesById,
-        run,
-        nodeRun: resumeNode,
-      })
-    }
     if (resumeNode.nodeType !== "agent") {
       throw createSixbError(
         "internal.unexpected",
@@ -252,165 +238,6 @@ export class WorkflowRunSession {
       run,
       nodeRun: resumeNode,
     })
-  }
-
-  private static async createForInterventionResume(
-    input: RunWorkflowResumeJobInput,
-    options: { readonly executors: WorkflowNodeExecutorRegistry },
-    context: WorkflowResumeContext
-  ): Promise<WorkflowRunSession | WorkflowRunResult> {
-    const { runtime, job } = input
-    const { workflow, valueTypesById, run, nodeRun: waitingNode } = context
-    const workflowInterventions = runtime.storage.workflowInterventions
-
-    if (!workflowInterventions) {
-      throw createSixbError(
-        "internal.unexpected",
-        `[SixbWorkflowWorker] Workflow '${job.workflowId}' resume requires storage.workflowInterventions.`,
-        {
-          details: {
-            workflowId: job.workflowId,
-            workflowRunId: job.id,
-            nodeId: waitingNode.nodeId,
-            nodeRunId: waitingNode.id,
-          },
-        }
-      )
-    }
-
-    const intervention = await requireInterventionForNode({
-      storage: workflowInterventions,
-      projectId: runtime.projectId,
-      workflowId: workflow.id,
-      workflowRunId: job.id,
-      nodeRunId: waitingNode.id,
-    })
-
-    assertResumeMatchesRun({ workflow, job, run, intervention, waitingNode })
-
-    if (run.status === "running") {
-      return WorkflowRunSession.recoverRunning(input, options)
-    }
-
-    const nodeRuns = await runtime.workflowRuns.nodes.list({
-      projectId: runtime.projectId,
-      workflowRunId: job.id,
-      order: "asc",
-    })
-
-    if (run.status === "succeeded" && waitingNode.status === "succeeded") {
-      return completedWorkflowResumeResult(context, nodeRuns.nodes)
-    }
-
-    if (run.status !== "waiting") {
-      throw createSixbError(
-        "internal.unexpected",
-        `[SixbWorkflowWorker] Workflow run '${job.id}' must be waiting to resume.`,
-        {
-          details: {
-            workflowId: workflow.id,
-            workflowRunId: run.id,
-            nodeRunId: waitingNode.id,
-            interventionId: intervention.interventionId,
-            interventionRecordId: intervention.id,
-          },
-        }
-      )
-    }
-
-    if (waitingNode.status !== "waiting") {
-      throw createSixbError(
-        "internal.unexpected",
-        `[SixbWorkflowWorker] Workflow node run '${waitingNode.id}' must be waiting to resume.`,
-        {
-          details: {
-            workflowId: workflow.id,
-            workflowRunId: run.id,
-            nodeId: waitingNode.nodeId,
-            nodeRunId: waitingNode.id,
-            interventionId: intervention.interventionId,
-            interventionRecordId: intervention.id,
-          },
-        }
-      )
-    }
-
-    if (intervention.status !== "submitted" || !intervention.response) {
-      throw createSixbError(
-        "internal.unexpected",
-        `[SixbWorkflowWorker] Workflow intervention '${intervention.id}' must be submitted to resume.`,
-        {
-          details: {
-            workflowId: workflow.id,
-            workflowRunId: run.id,
-            nodeId: waitingNode.nodeId,
-            nodeRunId: waitingNode.id,
-            interventionId: intervention.interventionId,
-            interventionRecordId: intervention.id,
-          },
-        }
-      )
-    }
-
-    const interventionNode = requireInterventionNode(workflow, intervention)
-    const response = validateWorkflowInterventionResponse({
-      workflowId: workflow.id,
-      intervention: interventionNode.intervention,
-      value: intervention.response,
-      valueTypesById,
-    })
-    const responseSnapshot = snapshotWorkflowInterventionResponse({
-      workflowId: workflow.id,
-      intervention: interventionNode.intervention,
-      value: response,
-      valueTypesById,
-    })
-    const responseOutput: Record<string, unknown> = { ...response }
-    const state = reconstructWorkflowState({
-      workflow,
-      run,
-      nodeRuns: nodeRuns.nodes,
-      upToNodeIndex: intervention.nodeIndex,
-      valueTypesById,
-    })
-    const recorder = new WorkflowRunRecorder({
-      projectId: runtime.projectId,
-      workflow,
-      runId: job.id,
-      workflowRuns: runtime.workflowRuns,
-      observer: input.observer ?? noopWorkflowRunObserver,
-      initialCompletedNodes: nodeRuns.nodes.filter(
-        (nodeRun) => nodeRun.nodeIndex < intervention.nodeIndex && nodeRun.status === "succeeded"
-      ),
-      alreadyStarted: true,
-      execution: job.execution,
-    })
-    const session = WorkflowRunSession.createResumedSession({
-      input,
-      options,
-      context,
-      state,
-      recorder,
-    })
-    await resumeWorkflowRun(input)
-    session.markSideEffectBoundaryPassed()
-
-    try {
-      await recorder.finishNodeSucceeded({
-        nodeRunId: waitingNode.id,
-        output: responseSnapshot,
-      })
-    } catch (error) {
-      await session.finishAfterError(error)
-      throw error
-    }
-
-    state.current = responseOutput
-    state.currentSnapshot = responseSnapshot
-    state.steps[interventionNode.key] = responseOutput
-    session.resumeFromIndex = intervention.nodeIndex + 1
-
-    return session
   }
 
   private static async createForAgentNodeResume(
@@ -763,35 +590,6 @@ function requireWorkflow(
   return workflow
 }
 
-async function requireInterventionForNode(input: {
-  readonly storage: WorkflowInterventionStorage
-  readonly projectId: string
-  readonly workflowId: string
-  readonly workflowRunId: string
-  readonly nodeRunId: string
-}): Promise<WorkflowInterventionRecord> {
-  const result = await input.storage.list({
-    projectId: input.projectId,
-    nodeRunId: input.nodeRunId,
-    limit: 2,
-  })
-  const intervention = result.interventions[0]
-  if (!intervention || result.total !== 1) {
-    throw createSixbError(
-      "internal.unexpected",
-      `[SixbWorkflowWorker] Workflow node '${input.nodeRunId}' must reference exactly one intervention.`,
-      {
-        details: {
-          workflowId: input.workflowId,
-          workflowRunId: input.workflowRunId,
-          nodeRunId: input.nodeRunId,
-        },
-      }
-    )
-  }
-  return intervention
-}
-
 async function requireWorkflowRun(input: {
   readonly workflowRuns: WorkflowRunStorage
   readonly projectId: string
@@ -835,93 +633,6 @@ async function requireWorkflowNodeRun(input: {
           workflowId: input.workflowId,
           workflowRunId: input.workflowRunId,
           nodeRunId: input.id,
-        },
-      }
-    )
-  }
-
-  return node
-}
-
-function assertResumeMatchesRun(input: {
-  readonly workflow: WorkflowDefinition
-  readonly job: { readonly id: string; readonly workflowId: string }
-  readonly run: WorkflowRunRecord
-  readonly intervention: WorkflowInterventionRecord
-  readonly waitingNode: WorkflowNodeRunRecord
-}): void {
-  if (input.run.workflowId !== input.workflow.id || input.job.workflowId !== input.workflow.id) {
-    throw createSixbError(
-      "internal.unexpected",
-      `[SixbWorkflowWorker] Workflow resume job for '${input.job.workflowId}' does not match run '${input.run.workflowId}'.`,
-      { details: { workflowId: input.job.workflowId, runId: input.job.id } }
-    )
-  }
-
-  if (
-    input.intervention.workflowId !== input.workflow.id ||
-    input.intervention.workflowRunId !== input.job.id
-  ) {
-    throw createSixbError(
-      "internal.unexpected",
-      `[SixbWorkflowWorker] Workflow intervention '${input.intervention.id}' does not match run '${input.job.id}'.`,
-      {
-        details: {
-          workflowId: input.workflow.id,
-          workflowRunId: input.job.id,
-          nodeRunId: input.intervention.nodeRunId,
-          interventionId: input.intervention.interventionId,
-          interventionRecordId: input.intervention.id,
-        },
-      }
-    )
-  }
-
-  if (
-    input.waitingNode.workflowId !== input.workflow.id ||
-    input.waitingNode.workflowRunId !== input.job.id ||
-    input.waitingNode.id !== input.intervention.nodeRunId
-  ) {
-    throw createSixbError(
-      "internal.unexpected",
-      `[SixbWorkflowWorker] Workflow node run '${input.waitingNode.id}' does not match intervention '${input.intervention.id}'.`,
-      {
-        details: {
-          workflowId: input.workflow.id,
-          workflowRunId: input.job.id,
-          nodeId: input.waitingNode.nodeId,
-          nodeRunId: input.waitingNode.id,
-          interventionId: input.intervention.interventionId,
-          interventionRecordId: input.intervention.id,
-        },
-      }
-    )
-  }
-}
-
-function requireInterventionNode(
-  workflow: WorkflowDefinition,
-  intervention: WorkflowInterventionRecord
-): WorkflowInterventionNodeDefinition {
-  const node = workflow.nodes[intervention.nodeIndex]
-
-  if (
-    !node ||
-    node.type !== "intervention" ||
-    node.id !== intervention.nodeId ||
-    node.key !== intervention.nodeKey
-  ) {
-    throw createSixbError(
-      "internal.unexpected",
-      `[SixbWorkflowWorker] Workflow '${workflow.id}' does not contain intervention node '${intervention.nodeId}' at index ${intervention.nodeIndex}.`,
-      {
-        details: {
-          workflowId: workflow.id,
-          workflowRunId: intervention.workflowRunId,
-          nodeId: intervention.nodeId,
-          nodeRunId: intervention.nodeRunId,
-          interventionId: intervention.interventionId,
-          interventionRecordId: intervention.id,
         },
       }
     )
@@ -1061,15 +772,6 @@ function restoreCompletedNodeOutput(input: {
         ...validateWorkflowAgentStepOutput({
           workflowId: input.workflowId,
           agentStep: input.node.agentStep,
-          value: output,
-          valueTypesById: input.valueTypesById,
-        }),
-      }
-    case "intervention":
-      return {
-        ...validateWorkflowInterventionResponse({
-          workflowId: input.workflowId,
-          intervention: input.node.intervention,
           value: output,
           valueTypesById: input.valueTypesById,
         }),

@@ -67,8 +67,6 @@ function hasDefinitionCatalogs(value: Record<PropertyKey, unknown>): boolean {
     hasMethods(definitions.pipelines, ["list", "getById"]) &&
     isRecord(definitions.schedules) &&
     hasMethods(definitions.schedules, ["list", "getById"]) &&
-    isRecord(definitions.rules) &&
-    hasMethods(definitions.rules, ["list", "getById"]) &&
     isRecord(definitions.projections) &&
     hasMethods(definitions.projections, [
       "list",

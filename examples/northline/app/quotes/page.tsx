@@ -28,14 +28,6 @@ import {
   Section,
   StatusBadge,
 } from "../_components/ui"
-import {
-  type Intervention,
-  type InterventionResponse,
-  numberValue,
-  refValue,
-  textValue,
-  useInterventionReviews,
-} from "../_lib/interventions"
 import type { QueryRow } from "../_lib/query-types"
 import { isQuoteOpen, quotePath } from "../_lib/quotes"
 import { casePath } from "../_lib/service-cases"
@@ -55,6 +47,29 @@ const linkedServiceCases = objects(ServiceCase)
   .expand(ServiceCase.l.equipment)
   .limit(100)
 
+// A case waiting on authorization after a field visit needs a repair quote before the customer
+// can decide.
+const quoteReviewCases = objects(ServiceCase)
+  .query()
+  .where((serviceCase) =>
+    serviceCase.and(
+      serviceCase.p.status.eq("awaiting_authorization"),
+      serviceCase.p.currentVisitId.exists()
+    )
+  )
+  .expand(ServiceCase.l.customer)
+  .expand(ServiceCase.l.facility)
+  .expand(ServiceCase.l.equipment)
+  .limit(100)
+
+/** The repair Northline proposes for the uncovered RTU-7 drive failure. */
+const repairProposal = {
+  scope: "Replace the failed supply-fan variable-frequency drive and recommission RTU-7.",
+  reason: "Major replacement components are excluded from PriorityCare parts coverage.",
+  amount: 4280,
+}
+const quoteValidDays = 14
+
 const views = [
   ["all", "All"],
   ["internal_review", "Internal review"],
@@ -73,6 +88,7 @@ const sortOptions = [
 
 type QuoteRow = QueryRow<typeof allQuotes>
 type ServiceCaseRow = QueryRow<typeof linkedServiceCases>
+type ReviewCaseRow = QueryRow<typeof quoteReviewCases>
 type View = (typeof views)[number][0]
 type Sort = (typeof sortOptions)[number][0]
 type QuoteDecision = "approved" | "declined"
@@ -85,13 +101,7 @@ export default function QuotesPage() {
   const [search, setSearch] = useState("")
   const quotes = useObjectsQuery(allQuotes)
   const serviceCases = useObjectsQuery(linkedServiceCases)
-  const {
-    reviews,
-    pending: pendingReviews,
-    approve,
-    submitting,
-    failed,
-  } = useInterventionReviews("review-repair-quote")
+  const reviewCases = useObjectsQuery(quoteReviewCases)
 
   const allRows = quotes.data?.objects ?? []
   const caseRows = serviceCases.data?.objects ?? []
@@ -122,30 +132,19 @@ export default function QuotesPage() {
       })
       .sort((left, right) => compareQuotes(left, right, sort))
   }, [allRows, search, sort, view])
-  const unmatchedReviews = pendingReviews.filter((intervention) => {
-    const caseNumber = textValue(intervention.input.caseNumber)
-    return !allRows.some((quote) => quote.links.serviceCase?.properties.number === caseNumber)
-  })
-
-  function reviewFor(quote: QuoteRow): Intervention | undefined {
-    return pendingReviews.find(
-      (intervention) =>
-        textValue(intervention.input.caseNumber) === quote.links.serviceCase?.properties.number
-    )
-  }
-
-  function reviewState(intervention: Intervention | undefined) {
-    return { pending: submitting(intervention), failed: failed(intervention) }
-  }
+  // Once a case has a quote, the quote carries the decision.
+  const pendingReviews = (reviewCases.data?.objects ?? []).filter(
+    (serviceCase) =>
+      !allRows.some((quote) => quote.links.serviceCase?.primaryId === serviceCase.primaryId)
+  )
 
   if (selectedId !== null) {
     const quote = allRows.find((row) => row.primaryId === selectedId)
-    const review = quote ? reviewFor(quote) : undefined
     return (
       <QuoteDocumentPage number={quote?.properties.number}>
         <QueryState
-          loading={quotes.isLoading || reviews.isLoading}
-          error={quotes.isError || reviews.isError}
+          loading={quotes.isLoading}
+          error={quotes.isError}
           empty={!quote}
           emptyMessage="Quote not found."
         >
@@ -155,11 +154,6 @@ export default function QuotesPage() {
               serviceCase={caseRows.find(
                 (serviceCase) => serviceCase.primaryId === quote.links.serviceCase?.primaryId
               )}
-              review={review}
-              {...reviewState(review)}
-              onApproveReview={(response) => {
-                if (review) approve(review, response)
-              }}
             />
           ) : null}
         </QueryState>
@@ -206,34 +200,24 @@ export default function QuotesPage() {
         />
       </PageHeader>
 
-      {unmatchedReviews.length > 0 ? (
+      {!quotes.isLoading && pendingReviews.length > 0 ? (
         <div className="mb-5 flex flex-col gap-4">
-          {unmatchedReviews.map((intervention) => (
-            <ReviewCard
-              key={intervention.id}
-              intervention={intervention}
-              serviceCase={caseForReview(intervention, caseRows)}
-              {...reviewState(intervention)}
-              onApprove={(response) => approve(intervention, response)}
-            />
+          {pendingReviews.map((serviceCase) => (
+            <ReviewCard key={serviceCase.primaryId} serviceCase={serviceCase} />
           ))}
         </div>
       ) : null}
 
       <Section className="overflow-hidden">
         <QueryState
-          loading={quotes.isLoading || reviews.isLoading}
-          error={quotes.isError || reviews.isError}
+          loading={quotes.isLoading}
+          error={quotes.isError}
           empty={visibleRows.length === 0}
           emptyMessage={search ? "No quotes match that search." : "No quotes in this view."}
         >
           <ul>
             {visibleRows.map((quote) => (
-              <QuoteListRow
-                key={quote.primaryId}
-                quote={quote}
-                awaitingApproval={Boolean(reviewFor(quote))}
-              />
+              <QuoteListRow key={quote.primaryId} quote={quote} />
             ))}
           </ul>
         </QueryState>
@@ -242,7 +226,7 @@ export default function QuotesPage() {
   )
 }
 
-function QuoteListRow({ quote, awaitingApproval }: { quote: QuoteRow; awaitingApproval: boolean }) {
+function QuoteListRow({ quote }: { quote: QuoteRow }) {
   const status = quote.properties.status
   const open = isQuoteOpen(status)
   const caseNumber = quote.links.serviceCase?.properties.number
@@ -279,10 +263,7 @@ function QuoteListRow({ quote, awaitingApproval }: { quote: QuoteRow; awaitingAp
           <span className="text-[16px] font-semibold tracking-[-0.01em] tabular-nums">
             {formatMoney(quote.properties.amount)}
           </span>
-          <StatusBadge
-            value={status}
-            label={awaitingApproval ? "Needs approval" : statusLabel(status)}
-          />
+          <StatusBadge value={status} label={statusLabel(status)} />
           <span
             className={cn(
               "text-[13px] whitespace-nowrap tabular-nums max-sm:ml-auto",
@@ -301,25 +282,42 @@ function QuoteListRow({ quote, awaitingApproval }: { quote: QuoteRow; awaitingAp
 }
 
 /** A repair scope that has no quote record yet: Northline approves it before it is sent. */
-function ReviewCard({
-  intervention,
-  serviceCase,
-  pending,
-  failed,
-  onApprove,
-}: {
-  intervention: Intervention
-  serviceCase: ServiceCaseRow | undefined
-  pending: boolean
-  failed: boolean
-  onApprove(response: InterventionResponse): void
-}) {
-  const scope = textValue(intervention.defaultResponse.scope ?? intervention.input.scope)
-  const amount = numberValue(intervention.defaultResponse.amount ?? intervention.input.amount)
-  const caseNumber = textValue(intervention.input.caseNumber) || serviceCase?.properties.number
-  const caseId = refValue(intervention.input.serviceCase)?.primaryId ?? serviceCase?.primaryId
-  const validUntil = textValue(intervention.input.validUntil)
-  const customer = serviceCase?.links.customer?.properties.name
+function ReviewCard({ serviceCase }: { serviceCase: ReviewCaseRow }) {
+  const prepare = useActionRunMutation<{
+    customer: { objectTypeId: "CustomerAccount"; primaryId: string }
+    facility: { objectTypeId: "Facility"; primaryId: string }
+    originatingVisit: { objectTypeId: "ServiceVisit"; primaryId: string }
+    scope: string
+    reason: string
+    amount: number
+    validUntil: string
+  }>({
+    actionId: "prepare-repair-quote",
+    subject: { objectType: ServiceCase, primaryId: serviceCase.primaryId },
+    invalidateOnCommit: true,
+  })
+  const [validUntil] = useState(() => new Date(Date.now() + quoteValidDays * 24 * 60 * 60_000))
+  const { scope, reason, amount } = repairProposal
+  const caseNumber = serviceCase.properties.number
+  const caseId = serviceCase.primaryId
+  const customerId = serviceCase.links.customer?.primaryId
+  const facilityId = serviceCase.links.facility?.primaryId
+  const visitId = serviceCase.properties.currentVisitId
+  const customer = serviceCase.links.customer?.properties.name
+  const pending = prepare.isPending
+
+  function approve() {
+    if (!customerId || !facilityId || !visitId) return
+    prepare.mutate({
+      customer: { objectTypeId: "CustomerAccount", primaryId: customerId },
+      facility: { objectTypeId: "Facility", primaryId: facilityId },
+      originatingVisit: { objectTypeId: "ServiceVisit", primaryId: visitId },
+      scope,
+      reason,
+      amount,
+      validUntil: validUntil.toISOString().slice(0, 10),
+    })
+  }
 
   return (
     <section className={cn("flex flex-col gap-4 p-6 max-sm:p-5", decisionRingClass)}>
@@ -327,7 +325,7 @@ function ReviewCard({
         <div className="flex min-w-0 flex-col gap-1">
           <span className="text-[12px] font-semibold text-primary">Needs your approval</span>
           <h2 className="text-[22px] leading-7 font-semibold tracking-[-0.015em] text-balance">
-            {scope ? headline(scope) : "Repair quote review"}
+            {headline(scope)}
           </h2>
           <p className="max-w-2xl text-[15px] leading-6 text-pretty text-foreground/75">
             Approve the scope and price before the quote goes to {customer ?? "the customer"} for
@@ -339,42 +337,29 @@ function ReviewCard({
         </span>
       </div>
       <dl className="flex flex-wrap gap-x-9 gap-y-3">
-        {caseNumber ? (
-          <Fact label="Service case">
-            {caseId ? (
-              <Link to={casePath(caseId)} className="text-primary hover:underline">
-                {caseNumber}
-              </Link>
-            ) : (
-              caseNumber
-            )}
-          </Fact>
-        ) : null}
+        <Fact label="Service case">
+          <Link to={casePath(caseId)} className="text-primary hover:underline">
+            {caseNumber}
+          </Link>
+        </Fact>
         {customer ? <Fact label="Customer">{customer}</Fact> : null}
-        {serviceCase?.links.equipment ? (
+        {serviceCase.links.equipment ? (
           <Fact label="Equipment">{serviceCase.links.equipment.properties.name}</Fact>
         ) : null}
-        {validUntil ? <Fact label="Valid until">{formatDate(validUntil)}</Fact> : null}
+        <Fact label="Valid until">{formatDate(validUntil)}</Fact>
       </dl>
-      {textValue(intervention.input.reason) ? (
-        <p className="rounded-[12px] bg-muted px-4 py-3 text-[14px] leading-5 text-foreground/80">
-          {textValue(intervention.input.reason)}
-        </p>
-      ) : null}
+      <p className="rounded-[12px] bg-muted px-4 py-3 text-[14px] leading-5 text-foreground/80">
+        {reason}
+      </p>
       <div className="flex flex-wrap items-center gap-2.5">
-        <PillButton
-          disabled={pending || !scope || amount <= 0}
-          onClick={() => onApprove({ scope, amount })}
-        >
+        <PillButton disabled={pending || !customerId || !facilityId || !visitId} onClick={approve}>
           {pending ? "Sending…" : "Approve and send"}
         </PillButton>
-        {caseId && caseNumber ? (
-          <PillLink tone="secondary" to={casePath(caseId)}>
-            Open {caseNumber}
-          </PillLink>
-        ) : null}
+        <PillLink tone="secondary" to={casePath(caseId)}>
+          Open {caseNumber}
+        </PillLink>
       </div>
-      {failed ? <ErrorLine>The approval could not be sent. Try again.</ErrorLine> : null}
+      {prepare.isError ? <ErrorLine>The approval could not be sent. Try again.</ErrorLine> : null}
     </section>
   )
 }
@@ -403,17 +388,9 @@ function QuoteDocumentPage({
 function QuoteDocument({
   quote,
   serviceCase,
-  review,
-  pending: reviewPending,
-  failed: reviewFailed,
-  onApproveReview,
 }: {
   quote: QuoteRow
   serviceCase: ServiceCaseRow | undefined
-  review: Intervention | undefined
-  pending: boolean
-  failed: boolean
-  onApproveReview(response: InterventionResponse): void
 }) {
   const decide = useActionRunMutation<{
     serviceCase: { objectTypeId: "ServiceCase"; primaryId: string }
@@ -430,26 +407,7 @@ function QuoteDocument({
   const decided = properties.status === "approved" || properties.status === "declined"
 
   let next: ReactNode = null
-  if (review) {
-    const scope = textValue(review.defaultResponse.scope ?? review.input.scope)
-    const amount = numberValue(review.defaultResponse.amount ?? review.input.amount)
-    next = (
-      <NextStepCard
-        title="Approve the quote for customer authorization"
-        detail={`Confirm the repair scope and ${formatMoney(amount)} price before the quote is sent to ${customer?.properties.name ?? "the customer"}.`}
-      >
-        <div className="flex flex-wrap items-center gap-2.5">
-          <PillButton
-            disabled={reviewPending || !scope || amount <= 0}
-            onClick={() => onApproveReview({ scope, amount })}
-          >
-            {reviewPending ? "Sending…" : "Approve and send"}
-          </PillButton>
-        </div>
-        {reviewFailed ? <ErrorLine>The approval could not be sent. Try again.</ErrorLine> : null}
-      </NextStepCard>
-    )
-  } else if (linkedCase && isQuoteOpen(properties.status)) {
+  if (linkedCase && isQuoteOpen(properties.status)) {
     const recording = decide.isPending ? decide.variables?.decision : undefined
     const record = (decision: QuoteDecision) =>
       decide.mutate({
@@ -494,10 +452,7 @@ function QuoteDocument({
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2 pt-2">
-            <StatusBadge
-              value={properties.status}
-              label={review ? "Needs approval" : statusLabel(properties.status)}
-            />
+            <StatusBadge value={properties.status} label={statusLabel(properties.status)} />
           </div>
         </div>
         <dl className="flex flex-wrap gap-x-9 gap-y-3 pt-1">
@@ -634,18 +589,6 @@ function DocumentPart({ label, children }: { label: string; children: ReactNode 
       <h3 className="text-[12.5px] font-semibold text-muted-foreground">{label}</h3>
       {children}
     </div>
-  )
-}
-
-function caseForReview(
-  intervention: Intervention,
-  cases: readonly ServiceCaseRow[]
-): ServiceCaseRow | undefined {
-  const caseId = refValue(intervention.input.serviceCase)?.primaryId
-  const caseNumber = textValue(intervention.input.caseNumber)
-  return (
-    cases.find((serviceCase) => serviceCase.primaryId === caseId) ??
-    cases.find((serviceCase) => serviceCase.properties.number === caseNumber)
   )
 }
 

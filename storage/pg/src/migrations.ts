@@ -495,6 +495,8 @@ export const postgresStorageMigrations = defineMigrations<PostgresMigrationConte
     pgSql("118-skipped-action-effects", skippedActionEffectsSql),
     pgSql("119-hosted-branches", hostedBranchesSql),
     pgSql("120-hosted-branch-namespaces", hostedBranchNamespacesSql),
+    pgSql("121-drop-rule-states", dropRuleStatesSql),
+    pgSql("122-drop-workflow-interventions", dropWorkflowInterventionsSql),
   ],
 })
 
@@ -625,5 +627,9 @@ import skippedActionEffectsSql from "./migrations/118-skipped-action-effects.sql
 }
 import hostedBranchesSql from "./migrations/119-hosted-branches.sql" with { type: "text" }
 import hostedBranchNamespacesSql from "./migrations/120-hosted-branch-namespaces.sql" with {
+  type: "text",
+}
+import dropRuleStatesSql from "./migrations/121-drop-rule-states.sql" with { type: "text" }
+import dropWorkflowInterventionsSql from "./migrations/122-drop-workflow-interventions.sql" with {
   type: "text",
 }

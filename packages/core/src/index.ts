@@ -294,14 +294,6 @@ export type {
   PropertyChange,
   PropertyChangeMap,
   PropertyChangeOperation,
-  RuleEvent,
-  RuleEventSelectorBuilder,
-  RuleEventSelectorContext,
-  RuleEventSelectorEvent,
-  RuleEventSelectorOperation,
-  RuleEventSubject,
-  RuleResolvedEvent,
-  RuleTriggeredEvent,
   RunEventSelectorOperation,
   RuntimeMutationEventOrigin,
   ScheduleEvent,
@@ -399,20 +391,6 @@ export type {
   PropertyPredicateBuilder,
   PropertyPredicateOperator,
 } from "./predicates"
-
-// ── Rules ──────────────────────────────────────────────────
-
-export type {
-  RuleDefinition,
-  RuleEventDependency,
-  RulePredicate,
-  RuleSubject,
-} from "./rules"
-export {
-  defineRule,
-  isRuleDefinition,
-  RuleValidationError,
-} from "./rules"
 
 // ── Auth ───────────────────────────────────────────────────
 
@@ -841,21 +819,10 @@ export type {
   DefineAgentStepConfig,
   InferAgentStepInput,
   InferAgentStepOutput,
-  InferInterventionInput,
-  InferInterventionResponse,
   InferStepInput,
   InferStepOutput,
   InferWorkflowContract,
   InferWorkflowInput,
-  InterventionBuilder,
-  InterventionDefaultsHandler,
-  InterventionDefaultsRuntimeHandler,
-  InterventionDefinition,
-  InterventionFieldConfig,
-  InterventionResponseBuilder,
-  InterventionResponseConfig,
-  InterventionResponseDraftBuilder,
-  InterventionResponseField,
   RequestWorkflowRunInput,
   StepBuilder,
   StepDefinition,
@@ -884,12 +851,9 @@ export type {
 } from "./workflows"
 export {
   defineAgentStep,
-  defineIntervention,
   defineWorkflow,
   defineWorkflowStep,
-  interventionField,
   isAgentStepDefinition,
-  isInterventionDefinition,
   isStepDefinition,
   isWorkflowDefinition,
   WorkflowDefinitionError,
@@ -1083,7 +1047,6 @@ export type {
   SixbLakeRetentionFailedContext,
   SixbMaintenancePassFailedContext,
   SixbOrchestratorDispatchFailedContext,
-  SixbRuleEvaluationFailedContext,
   SixbRunFailedContext,
   SixbRunFailureByKind,
   SixbRunIdentityByKind,
@@ -1137,7 +1100,6 @@ export type {
   ProjectionRunsRuntime,
   ProjectionsRuntime,
 } from "./projections/execution"
-export type { RuleStatesRuntime, RulesRuntime } from "./rules/execution"
 export type {
   BatchItemResult,
   CreateSixbOptions,
@@ -1233,7 +1195,6 @@ export type {
   LatestWorkflowRunListResult,
   ListWorkflowRunNodesInput,
   WorkflowAgentNodeRunView,
-  WorkflowInterventionsRuntime,
   WorkflowNodeRunListResult,
   WorkflowNodeRunView,
   WorkflowRunListResult,

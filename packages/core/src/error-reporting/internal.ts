@@ -10,7 +10,6 @@ export {
   type ReportLakeRetentionFailureInput,
   type ReportMaintenancePassFailureInput,
   type ReportOrchestratorDispatchFailureInput,
-  type ReportRuleEvaluationFailureInput,
   type ReportRunFailureInput,
   reportActionPhaseFailure,
   reportArtifactLiveWriteFailure,
@@ -21,7 +20,6 @@ export {
   reportLakeRetentionFailure,
   reportMaintenancePassFailure,
   reportOrchestratorDispatchFailure,
-  reportRuleEvaluationFailure,
   reportRunFailure,
   shareSixbErrorReporter,
 } from "./capability"

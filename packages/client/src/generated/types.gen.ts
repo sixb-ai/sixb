@@ -9347,34 +9347,6 @@ export type ListWorkflowsResponses = {
           }
         }
       | {
-          type: "intervention"
-          id: string
-          key: string
-          input: {
-            [key: string]:
-              | string
-              | number
-              | boolean
-              | Array<unknown>
-              | {
-                  [key: string]: unknown
-                }
-              | null
-          }
-          response: {
-            [key: string]:
-              | string
-              | number
-              | boolean
-              | Array<unknown>
-              | {
-                  [key: string]: unknown
-                }
-              | null
-          }
-          description?: string
-        }
-      | {
           type: "agent"
           id: string
           key: string
@@ -9537,34 +9509,6 @@ export type GetWorkflowResponses = {
           }
         }
       | {
-          type: "intervention"
-          id: string
-          key: string
-          input: {
-            [key: string]:
-              | string
-              | number
-              | boolean
-              | Array<unknown>
-              | {
-                  [key: string]: unknown
-                }
-              | null
-          }
-          response: {
-            [key: string]:
-              | string
-              | number
-              | boolean
-              | Array<unknown>
-              | {
-                  [key: string]: unknown
-                }
-              | null
-          }
-          description?: string
-        }
-      | {
           type: "agent"
           id: string
           key: string
@@ -9635,434 +9579,6 @@ export type GetWorkflowResponses = {
 }
 
 export type GetWorkflowResponse = GetWorkflowResponses[keyof GetWorkflowResponses]
-
-export type ListWorkflowInterventionsData = {
-  body?: never
-  path?: never
-  query?: {
-    workflowId?: string
-    workflowRunId?: string
-    nodeRunId?: string
-    nodeId?: string
-    nodeKey?: string
-    interventionId?: string
-    status?: "pending" | "submitted" | "cancelled" | "expired"
-    requestedAfter?: string
-    requestedBefore?: string
-    limit?: string
-    offset?: string
-    order?: "asc" | "desc"
-  }
-  url: "/api/workflow-interventions"
-}
-
-export type ListWorkflowInterventionsErrors = {
-  /**
-   * Response for status 400
-   */
-  400: {
-    error: string
-  }
-  /**
-   * Response for status 501
-   */
-  501: {
-    error: string
-  }
-}
-
-export type ListWorkflowInterventionsError =
-  ListWorkflowInterventionsErrors[keyof ListWorkflowInterventionsErrors]
-
-export type ListWorkflowInterventionsResponses = {
-  /**
-   * Response for status 200
-   */
-  200: {
-    interventions: Array<{
-      id: string
-      projectId: string
-      workflowId: string
-      workflowRunId: string
-      nodeRunId: string
-      nodeIndex: number
-      nodeId: string
-      nodeKey: string
-      interventionId: string
-      input: {
-        [key: string]:
-          | string
-          | number
-          | boolean
-          | Array<unknown>
-          | {
-              [key: string]: unknown
-            }
-          | null
-      }
-      defaultResponse: {
-        [key: string]:
-          | string
-          | number
-          | boolean
-          | Array<unknown>
-          | {
-              [key: string]: unknown
-            }
-          | null
-      }
-      status: "pending" | "submitted" | "cancelled" | "expired"
-      requestedAt: string
-      expiresAt?: string
-      submittedAt?: string
-      submittedBy?: {
-        type: "user" | "serviceAccount" | "system"
-        id: string
-      }
-      response?: {
-        [key: string]:
-          | string
-          | number
-          | boolean
-          | Array<unknown>
-          | {
-              [key: string]: unknown
-            }
-          | null
-      }
-      cancelledAt?: string
-      cancelledBy?: {
-        type: "user" | "serviceAccount" | "system"
-        id: string
-      }
-      expiredAt?: string
-    }>
-    hasMore: boolean
-    total: number
-  }
-}
-
-export type ListWorkflowInterventionsResponse =
-  ListWorkflowInterventionsResponses[keyof ListWorkflowInterventionsResponses]
-
-export type GetWorkflowInterventionData = {
-  body?: never
-  path: {
-    interventionId: string
-  }
-  query?: never
-  url: "/api/workflow-interventions/{interventionId}"
-}
-
-export type GetWorkflowInterventionErrors = {
-  /**
-   * Response for status 400
-   */
-  400: {
-    error: string
-  }
-  /**
-   * Response for status 404
-   */
-  404: {
-    error: string
-  }
-  /**
-   * Response for status 501
-   */
-  501: {
-    error: string
-  }
-}
-
-export type GetWorkflowInterventionError =
-  GetWorkflowInterventionErrors[keyof GetWorkflowInterventionErrors]
-
-export type GetWorkflowInterventionResponses = {
-  /**
-   * Response for status 200
-   */
-  200: {
-    id: string
-    projectId: string
-    workflowId: string
-    workflowRunId: string
-    nodeRunId: string
-    nodeIndex: number
-    nodeId: string
-    nodeKey: string
-    interventionId: string
-    input: {
-      [key: string]:
-        | string
-        | number
-        | boolean
-        | Array<unknown>
-        | {
-            [key: string]: unknown
-          }
-        | null
-    }
-    defaultResponse: {
-      [key: string]:
-        | string
-        | number
-        | boolean
-        | Array<unknown>
-        | {
-            [key: string]: unknown
-          }
-        | null
-    }
-    status: "pending" | "submitted" | "cancelled" | "expired"
-    requestedAt: string
-    expiresAt?: string
-    submittedAt?: string
-    submittedBy?: {
-      type: "user" | "serviceAccount" | "system"
-      id: string
-    }
-    response?: {
-      [key: string]:
-        | string
-        | number
-        | boolean
-        | Array<unknown>
-        | {
-            [key: string]: unknown
-          }
-        | null
-    }
-    cancelledAt?: string
-    cancelledBy?: {
-      type: "user" | "serviceAccount" | "system"
-      id: string
-    }
-    expiredAt?: string
-  }
-}
-
-export type GetWorkflowInterventionResponse =
-  GetWorkflowInterventionResponses[keyof GetWorkflowInterventionResponses]
-
-export type SubmitWorkflowInterventionData = {
-  body: {
-    response: {
-      [key: string]:
-        | string
-        | number
-        | boolean
-        | Array<unknown>
-        | {
-            [key: string]: unknown
-          }
-        | null
-    }
-  }
-  path: {
-    interventionId: string
-  }
-  query?: never
-  url: "/api/workflow-interventions/{interventionId}/submit"
-}
-
-export type SubmitWorkflowInterventionErrors = {
-  /**
-   * Response for status 400
-   */
-  400: {
-    error: string
-  }
-  /**
-   * Response for status 404
-   */
-  404: {
-    error: string
-  }
-  /**
-   * Response for status 501
-   */
-  501: {
-    error: string
-  }
-}
-
-export type SubmitWorkflowInterventionError =
-  SubmitWorkflowInterventionErrors[keyof SubmitWorkflowInterventionErrors]
-
-export type SubmitWorkflowInterventionResponses = {
-  /**
-   * Response for status 202
-   */
-  202: {
-    intervention: {
-      id: string
-      projectId: string
-      workflowId: string
-      workflowRunId: string
-      nodeRunId: string
-      nodeIndex: number
-      nodeId: string
-      nodeKey: string
-      interventionId: string
-      input: {
-        [key: string]:
-          | string
-          | number
-          | boolean
-          | Array<unknown>
-          | {
-              [key: string]: unknown
-            }
-          | null
-      }
-      defaultResponse: {
-        [key: string]:
-          | string
-          | number
-          | boolean
-          | Array<unknown>
-          | {
-              [key: string]: unknown
-            }
-          | null
-      }
-      status: "pending" | "submitted" | "cancelled" | "expired"
-      requestedAt: string
-      expiresAt?: string
-      submittedAt?: string
-      submittedBy?: {
-        type: "user" | "serviceAccount" | "system"
-        id: string
-      }
-      response?: {
-        [key: string]:
-          | string
-          | number
-          | boolean
-          | Array<unknown>
-          | {
-              [key: string]: unknown
-            }
-          | null
-      }
-      cancelledAt?: string
-      cancelledBy?: {
-        type: "user" | "serviceAccount" | "system"
-        id: string
-      }
-      expiredAt?: string
-    }
-    jobId: string
-  }
-}
-
-export type SubmitWorkflowInterventionResponse =
-  SubmitWorkflowInterventionResponses[keyof SubmitWorkflowInterventionResponses]
-
-export type CancelWorkflowInterventionData = {
-  body: {
-    [key: string]: never
-  }
-  path: {
-    interventionId: string
-  }
-  query?: never
-  url: "/api/workflow-interventions/{interventionId}/cancel"
-}
-
-export type CancelWorkflowInterventionErrors = {
-  /**
-   * Response for status 400
-   */
-  400: {
-    error: string
-  }
-  /**
-   * Response for status 404
-   */
-  404: {
-    error: string
-  }
-  /**
-   * Response for status 501
-   */
-  501: {
-    error: string
-  }
-}
-
-export type CancelWorkflowInterventionError =
-  CancelWorkflowInterventionErrors[keyof CancelWorkflowInterventionErrors]
-
-export type CancelWorkflowInterventionResponses = {
-  /**
-   * Response for status 200
-   */
-  200: {
-    intervention: {
-      id: string
-      projectId: string
-      workflowId: string
-      workflowRunId: string
-      nodeRunId: string
-      nodeIndex: number
-      nodeId: string
-      nodeKey: string
-      interventionId: string
-      input: {
-        [key: string]:
-          | string
-          | number
-          | boolean
-          | Array<unknown>
-          | {
-              [key: string]: unknown
-            }
-          | null
-      }
-      defaultResponse: {
-        [key: string]:
-          | string
-          | number
-          | boolean
-          | Array<unknown>
-          | {
-              [key: string]: unknown
-            }
-          | null
-      }
-      status: "pending" | "submitted" | "cancelled" | "expired"
-      requestedAt: string
-      expiresAt?: string
-      submittedAt?: string
-      submittedBy?: {
-        type: "user" | "serviceAccount" | "system"
-        id: string
-      }
-      response?: {
-        [key: string]:
-          | string
-          | number
-          | boolean
-          | Array<unknown>
-          | {
-              [key: string]: unknown
-            }
-          | null
-      }
-      cancelledAt?: string
-      cancelledBy?: {
-        type: "user" | "serviceAccount" | "system"
-        id: string
-      }
-      expiredAt?: string
-    }
-  }
-}
-
-export type CancelWorkflowInterventionResponse =
-  CancelWorkflowInterventionResponses[keyof CancelWorkflowInterventionResponses]
 
 export type ListWorkflowRunsData = {
   body?: never
@@ -10251,7 +9767,7 @@ export type GetWorkflowRunResponses = {
       workflowRunId: string
       workflowId: string
       nodeIndex: number
-      nodeType: "step" | "action" | "intervention" | "agent"
+      nodeType: "step" | "action" | "agent"
       nodeId: string
       nodeKey: string
       status: "running" | "waiting" | "succeeded" | "failed" | "cancelled"
@@ -10965,7 +10481,7 @@ export type CancelWorkflowRunResponses = {
       workflowRunId: string
       workflowId: string
       nodeIndex: number
-      nodeType: "step" | "action" | "intervention" | "agent"
+      nodeType: "step" | "action" | "agent"
       nodeId: string
       nodeKey: string
       status: "running" | "waiting" | "succeeded" | "failed" | "cancelled"
@@ -11346,338 +10862,6 @@ export type RequestWorkflowRunResponses = {
 
 export type RequestWorkflowRunResponse =
   RequestWorkflowRunResponses[keyof RequestWorkflowRunResponses]
-
-export type ListRulesData = {
-  body?: never
-  path?: never
-  query?: never
-  url: "/api/rules"
-}
-
-export type ListRulesResponses = {
-  /**
-   * Response for status 200
-   */
-  200: Array<{
-    kind: "rule"
-    id: string
-    /**
-     * Folder below the definition's directory, such as `raw/erp`; absent at its top.
-     */
-    folder?: string
-    subject: {
-      kind: "object"
-      objectTypeId: string
-    }
-    predicate:
-      | {
-          kind: "all"
-          predicates: Array<
-            | {
-                kind: "all"
-                predicates: Array<unknown>
-              }
-            | {
-                kind: "any"
-                predicates: Array<unknown>
-              }
-            | {
-                kind: "not"
-                predicate?: unknown
-              }
-            | {
-                kind: "property"
-                propertyId: string
-                op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
-                value?: string | number | boolean | null
-              }
-            | {
-                kind: "link"
-                linkId: string
-                op: "exists" | "isMissing"
-              }
-          >
-        }
-      | {
-          kind: "any"
-          predicates: Array<
-            | {
-                kind: "all"
-                predicates: Array<unknown>
-              }
-            | {
-                kind: "any"
-                predicates: Array<unknown>
-              }
-            | {
-                kind: "not"
-                predicate?: unknown
-              }
-            | {
-                kind: "property"
-                propertyId: string
-                op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
-                value?: string | number | boolean | null
-              }
-            | {
-                kind: "link"
-                linkId: string
-                op: "exists" | "isMissing"
-              }
-          >
-        }
-      | {
-          kind: "not"
-          predicate:
-            | {
-                kind: "all"
-                predicates: Array<unknown>
-              }
-            | {
-                kind: "any"
-                predicates: Array<unknown>
-              }
-            | {
-                kind: "not"
-                predicate?: unknown
-              }
-            | {
-                kind: "property"
-                propertyId: string
-                op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
-                value?: string | number | boolean | null
-              }
-            | {
-                kind: "link"
-                linkId: string
-                op: "exists" | "isMissing"
-              }
-        }
-      | {
-          kind: "property"
-          propertyId: string
-          op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
-          value?: string | number | boolean | null
-        }
-      | {
-          kind: "link"
-          linkId: string
-          op: "exists" | "isMissing"
-        }
-    dependencies: Array<
-      | {
-          type: "object.created" | "object.updated" | "object.deleted"
-          objectTypeId: string
-        }
-      | {
-          type: "link.created" | "link.updated" | "link.deleted"
-          sourceTypeId: string
-          linkId: string
-        }
-    >
-  }>
-}
-
-export type ListRulesResponse = ListRulesResponses[keyof ListRulesResponses]
-
-export type GetRuleData = {
-  body?: never
-  path: {
-    ruleId: string
-  }
-  query?: never
-  url: "/api/rules/{ruleId}"
-}
-
-export type GetRuleErrors = {
-  /**
-   * Response for status 404
-   */
-  404: {
-    error: string
-  }
-}
-
-export type GetRuleError = GetRuleErrors[keyof GetRuleErrors]
-
-export type GetRuleResponses = {
-  /**
-   * Response for status 200
-   */
-  200: {
-    kind: "rule"
-    id: string
-    /**
-     * Folder below the definition's directory, such as `raw/erp`; absent at its top.
-     */
-    folder?: string
-    subject: {
-      kind: "object"
-      objectTypeId: string
-    }
-    predicate:
-      | {
-          kind: "all"
-          predicates: Array<
-            | {
-                kind: "all"
-                predicates: Array<unknown>
-              }
-            | {
-                kind: "any"
-                predicates: Array<unknown>
-              }
-            | {
-                kind: "not"
-                predicate?: unknown
-              }
-            | {
-                kind: "property"
-                propertyId: string
-                op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
-                value?: string | number | boolean | null
-              }
-            | {
-                kind: "link"
-                linkId: string
-                op: "exists" | "isMissing"
-              }
-          >
-        }
-      | {
-          kind: "any"
-          predicates: Array<
-            | {
-                kind: "all"
-                predicates: Array<unknown>
-              }
-            | {
-                kind: "any"
-                predicates: Array<unknown>
-              }
-            | {
-                kind: "not"
-                predicate?: unknown
-              }
-            | {
-                kind: "property"
-                propertyId: string
-                op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
-                value?: string | number | boolean | null
-              }
-            | {
-                kind: "link"
-                linkId: string
-                op: "exists" | "isMissing"
-              }
-          >
-        }
-      | {
-          kind: "not"
-          predicate:
-            | {
-                kind: "all"
-                predicates: Array<unknown>
-              }
-            | {
-                kind: "any"
-                predicates: Array<unknown>
-              }
-            | {
-                kind: "not"
-                predicate?: unknown
-              }
-            | {
-                kind: "property"
-                propertyId: string
-                op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
-                value?: string | number | boolean | null
-              }
-            | {
-                kind: "link"
-                linkId: string
-                op: "exists" | "isMissing"
-              }
-        }
-      | {
-          kind: "property"
-          propertyId: string
-          op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
-          value?: string | number | boolean | null
-        }
-      | {
-          kind: "link"
-          linkId: string
-          op: "exists" | "isMissing"
-        }
-    dependencies: Array<
-      | {
-          type: "object.created" | "object.updated" | "object.deleted"
-          objectTypeId: string
-        }
-      | {
-          type: "link.created" | "link.updated" | "link.deleted"
-          sourceTypeId: string
-          linkId: string
-        }
-    >
-  }
-}
-
-export type GetRuleResponse = GetRuleResponses[keyof GetRuleResponses]
-
-export type ListRuleStatesData = {
-  body?: never
-  path?: never
-  query?: {
-    ruleId?: string
-    objectTypeId?: string
-    primaryId?: string
-    limit?: string
-    offset?: string
-    order?: "asc" | "desc"
-  }
-  url: "/api/rule-states"
-}
-
-export type ListRuleStatesErrors = {
-  /**
-   * Response for status 400
-   */
-  400: {
-    error: string
-  }
-  /**
-   * Response for status 501
-   */
-  501: {
-    error: string
-  }
-}
-
-export type ListRuleStatesError = ListRuleStatesErrors[keyof ListRuleStatesErrors]
-
-export type ListRuleStatesResponses = {
-  /**
-   * Response for status 200
-   */
-  200: {
-    states: Array<{
-      projectId: string
-      ruleId: string
-      subject: {
-        kind: "object"
-        objectTypeId: string
-        primaryId: string
-      }
-      triggeredAt: string
-    }>
-    hasMore: boolean
-    total: number
-  }
-}
-
-export type ListRuleStatesResponse = ListRuleStatesResponses[keyof ListRuleStatesResponses]
 
 export type ListSharedAccessGrantsData = {
   body?: never
@@ -12918,14 +12102,7 @@ export type GetObjectLineageResponses = {
                 }
               | {
                   type: "primitive"
-                  kind:
-                    | "action"
-                    | "pipeline"
-                    | "projection"
-                    | "rule"
-                    | "sync"
-                    | "webhook"
-                    | "workflow"
+                  kind: "action" | "pipeline" | "projection" | "sync" | "webhook" | "workflow"
                   id: string
                   runId: string
                 }
@@ -12989,14 +12166,7 @@ export type GetObjectLineageResponses = {
                 }
               | {
                   type: "primitive"
-                  kind:
-                    | "action"
-                    | "pipeline"
-                    | "projection"
-                    | "rule"
-                    | "sync"
-                    | "webhook"
-                    | "workflow"
+                  kind: "action" | "pipeline" | "projection" | "sync" | "webhook" | "workflow"
                   id: string
                   runId: string
                 }
@@ -29329,14 +28499,7 @@ export type GetObjectLinkLineageResponses = {
                 }
               | {
                   type: "primitive"
-                  kind:
-                    | "action"
-                    | "pipeline"
-                    | "projection"
-                    | "rule"
-                    | "sync"
-                    | "webhook"
-                    | "workflow"
+                  kind: "action" | "pipeline" | "projection" | "sync" | "webhook" | "workflow"
                   id: string
                   runId: string
                 }
@@ -29400,14 +28563,7 @@ export type GetObjectLinkLineageResponses = {
                 }
               | {
                   type: "primitive"
-                  kind:
-                    | "action"
-                    | "pipeline"
-                    | "projection"
-                    | "rule"
-                    | "sync"
-                    | "webhook"
-                    | "workflow"
+                  kind: "action" | "pipeline" | "projection" | "sync" | "webhook" | "workflow"
                   id: string
                   runId: string
                 }
@@ -29629,7 +28785,6 @@ export type ListEventsData = {
       | "pipelines"
       | "workflows"
       | "datasets"
-      | "rules"
       | "users"
       | "artifacts"
       | "connectors"
@@ -29655,13 +28810,7 @@ export type ListEventsData = {
       | "workflow.run.node.waiting"
       | "workflow.run.node.finished"
       | "workflow.run.finished"
-      | "workflow.intervention.requested"
-      | "workflow.intervention.submitted"
-      | "workflow.intervention.cancelled"
-      | "workflow.intervention.expired"
       | "dataset.version.committed"
-      | "rule.triggered"
-      | "rule.resolved"
       | "user.joined"
       | "user.suspended"
       | "user.reactivated"
@@ -29755,14 +28904,7 @@ export type ListEventsResponses = {
               }
             | {
                 type: "primitive"
-                kind:
-                  | "action"
-                  | "pipeline"
-                  | "projection"
-                  | "rule"
-                  | "sync"
-                  | "webhook"
-                  | "workflow"
+                kind: "action" | "pipeline" | "projection" | "sync" | "webhook" | "workflow"
                 id: string
                 runId: string
               }
@@ -29939,14 +29081,7 @@ export type ListEventsResponses = {
               }
             | {
                 type: "primitive"
-                kind:
-                  | "action"
-                  | "pipeline"
-                  | "projection"
-                  | "rule"
-                  | "sync"
-                  | "webhook"
-                  | "workflow"
+                kind: "action" | "pipeline" | "projection" | "sync" | "webhook" | "workflow"
                 id: string
                 runId: string
               }
@@ -30123,14 +29258,7 @@ export type ListEventsResponses = {
               }
             | {
                 type: "primitive"
-                kind:
-                  | "action"
-                  | "pipeline"
-                  | "projection"
-                  | "rule"
-                  | "sync"
-                  | "webhook"
-                  | "workflow"
+                kind: "action" | "pipeline" | "projection" | "sync" | "webhook" | "workflow"
                 id: string
                 runId: string
               }
@@ -30296,14 +29424,7 @@ export type ListEventsResponses = {
               }
             | {
                 type: "primitive"
-                kind:
-                  | "action"
-                  | "pipeline"
-                  | "projection"
-                  | "rule"
-                  | "sync"
-                  | "webhook"
-                  | "workflow"
+                kind: "action" | "pipeline" | "projection" | "sync" | "webhook" | "workflow"
                 id: string
                 runId: string
               }
@@ -30418,14 +29539,7 @@ export type ListEventsResponses = {
               }
             | {
                 type: "primitive"
-                kind:
-                  | "action"
-                  | "pipeline"
-                  | "projection"
-                  | "rule"
-                  | "sync"
-                  | "webhook"
-                  | "workflow"
+                kind: "action" | "pipeline" | "projection" | "sync" | "webhook" | "workflow"
                 id: string
                 runId: string
               }
@@ -30600,14 +29714,7 @@ export type ListEventsResponses = {
               }
             | {
                 type: "primitive"
-                kind:
-                  | "action"
-                  | "pipeline"
-                  | "projection"
-                  | "rule"
-                  | "sync"
-                  | "webhook"
-                  | "workflow"
+                kind: "action" | "pipeline" | "projection" | "sync" | "webhook" | "workflow"
                 id: string
                 runId: string
               }
@@ -30782,14 +29889,7 @@ export type ListEventsResponses = {
               }
             | {
                 type: "primitive"
-                kind:
-                  | "action"
-                  | "pipeline"
-                  | "projection"
-                  | "rule"
-                  | "sync"
-                  | "webhook"
-                  | "workflow"
+                kind: "action" | "pipeline" | "projection" | "sync" | "webhook" | "workflow"
                 id: string
                 runId: string
               }
@@ -30968,13 +30068,7 @@ export type ListEventsResponses = {
             | "workflow.run.node.waiting"
             | "workflow.run.node.finished"
             | "workflow.run.finished"
-            | "workflow.intervention.requested"
-            | "workflow.intervention.submitted"
-            | "workflow.intervention.cancelled"
-            | "workflow.intervention.expired"
             | "dataset.version.committed"
-            | "rule.triggered"
-            | "rule.resolved"
             | "user.joined"
             | "user.suspended"
             | "user.reactivated"
@@ -30993,7 +30087,6 @@ export type ListEventsResponses = {
             | "pipelines"
             | "workflows"
             | "datasets"
-            | "rules"
             | "users"
             | "artifacts"
             | "connectors"

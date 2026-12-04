@@ -125,53 +125,6 @@ export function reportEventDeliveryFailure(
   })
 }
 
-export interface ReportRuleEvaluationFailureInput {
-  readonly projectId: string
-  readonly source: "live" | "reconciliation"
-  readonly eventIds?: readonly string[]
-  readonly occurredAt?: Date | string
-  /** Set when the failure could be attributed to one rule/subject candidate. */
-  readonly ruleId?: string
-  readonly subject?: { readonly objectTypeId: string; readonly primaryId: string }
-}
-
-export function reportRuleEvaluationFailure(
-  reporter: ErrorReporter,
-  error: unknown,
-  input: ReportRuleEvaluationFailureInput
-): void {
-  const occurredAt = resolveOccurredAt(input.occurredAt)
-  const eventIds = [...(input.eventIds ?? [])].sort()
-  const failure = captureSixbFailure(error, {
-    allowedCodes: ["internal.unexpected"],
-    defaultCode: "internal.unexpected",
-    details: {
-      source: input.source,
-      eventIds,
-      ...(input.ruleId === undefined ? {} : { ruleId: input.ruleId }),
-      ...(input.subject === undefined ? {} : { subject: input.subject }),
-    },
-    at: new Date(occurredAt),
-  })
-  // A candidate-level failure keys on the candidate, so two rules failing over the same batch stay
-  // two notifications rather than collapsing into one.
-  const occurrence =
-    input.ruleId && input.subject
-      ? `${input.ruleId}:${input.subject.objectTypeId}:${input.subject.primaryId}`
-      : (eventIds[0] ?? "current-state")
-  reporter.report(error, {
-    type: "rule.evaluation.failed",
-    notificationId: `project:${input.projectId}:rule-evaluation:${input.source}:${occurrence}:failed:${occurredAt}`,
-    projectId: input.projectId,
-    occurredAt,
-    failure,
-    source: input.source,
-    eventIds,
-    ...(input.ruleId === undefined ? {} : { ruleId: input.ruleId }),
-    ...(input.subject === undefined ? {} : { subject: input.subject }),
-  })
-}
-
 export interface ReportMaintenancePassFailureInput {
   readonly projectId: string
   readonly passId: string

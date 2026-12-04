@@ -235,6 +235,8 @@ const shippedMigrationIds = [
   "113-agent-turn-vectors",
   "114-branch-copy-executions",
   "115-skipped-action-effects",
+  "116-drop-rule-states",
+  "117-drop-workflow-interventions",
 ]
 
 afterEach(async () => {

@@ -7,7 +7,6 @@ import type { EventScheduleCondition, EventScheduleDefinition, ScheduleDefinitio
 
 const objectEventTypes = new Set(["object.created", "object.updated", "object.deleted"])
 const linkEventTypes = new Set(["link.created", "link.updated", "link.deleted"])
-const ruleEventTypes = new Set(["rule.triggered", "rule.resolved"])
 const datasetEventTypes = new Set(["dataset.version.committed"])
 const syncEventTypes = new Set(["sync.run.finished"])
 const pipelineEventTypes = new Set(["pipeline.run.finished"])
@@ -26,7 +25,6 @@ const runStatuses = new Set(["succeeded", "failed", "cancelled"])
 const linkIdentityFields = new Set(["target.objectTypeId", "target.primaryId"])
 
 export interface ValidateSchedulesAtStartupOptions {
-  readonly registeredRuleIds?: ReadonlySet<string>
   readonly registeredDatasetIds?: ReadonlySet<string>
   readonly registeredSyncIds?: ReadonlySet<string>
   readonly registeredPipelineIds?: ReadonlySet<string>
@@ -146,9 +144,6 @@ function assertEventSourceShape(
       assertNonEmptyString(value.objectTypeId, `${path} objectTypeId`, createError)
       assertNonEmptyString(value.linkId, `${path} linkId`, createError)
       return
-    case "rules":
-      assertNonEmptyString(value.ruleId, `${path} ruleId`, createError)
-      return
     case "datasets":
       assertNonEmptyString(value.datasetId, `${path} datasetId`, createError)
       return
@@ -167,7 +162,7 @@ function assertEventSourceShape(
       return
     default:
       throw createError(
-        `${path} must select object, link, rule, dataset, sync, pipeline, member, or connection events.`
+        `${path} must select object, link, dataset, sync, pipeline, member, or connection events.`
       )
   }
 }
@@ -216,15 +211,6 @@ function validateEventSchedule(
       else validateLinkSource(schedule, objectType)
       return
     }
-    case "rules":
-      validateRegisteredSource(
-        schedule,
-        source.ruleId,
-        options.registeredRuleIds,
-        ruleEventTypes,
-        "rule"
-      )
-      return
     case "datasets":
       validateRegisteredSource(
         schedule,
@@ -310,7 +296,7 @@ function validateRegisteredSource(
   sourceId: string | undefined,
   registeredIds: ReadonlySet<string> | undefined,
   supportedTypes: ReadonlySet<string>,
-  sourceKind: "rule" | "dataset" | "sync" | "pipeline" | "OAuth connector"
+  sourceKind: "dataset" | "sync" | "pipeline" | "OAuth connector"
 ): void {
   validateEventTypes(schedule, supportedTypes, sourceKind)
   if (!registeredIds?.has(sourceId ?? "")) {

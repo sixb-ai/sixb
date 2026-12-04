@@ -29,7 +29,6 @@ import type { ModelCatalogInput } from "../models"
 import type { PipelineDefinition } from "../pipelines/types"
 import type { ProjectionDefinition } from "../projections/types"
 import type { Queues } from "../queues"
-import type { RuleDefinition } from "../rules"
 import type { SandboxFactory } from "../sandboxes"
 import type { ScheduleDefinition } from "../schedules"
 import type {
@@ -91,7 +90,6 @@ export interface CreateSixbOptions<in out TParams extends ParamsConfig = ParamsC
   syncs?: readonly SyncDefinition[]
   pipelines?: readonly PipelineDefinition[]
   projections?: readonly ProjectionDefinition[]
-  rules?: readonly RuleDefinition[]
   workflows?: readonly WorkflowDefinition[]
   markings?: readonly MarkingDefinition[]
   groups?: readonly GroupDefinition[]
@@ -113,7 +111,7 @@ export interface CreateSixbOptions<in out TParams extends ParamsConfig = ParamsC
  *
  * The host auto-discovers exported definitions from `ontology/`, `actions/`, `datasets/`,
  * `connectors/`, `syncs/`, `schedules/`, `pipelines/`, `projections/`,
- * `rules/`, `workflows/`, `shares/`, and `security/{groups,roles,policies}/`
+ * `workflows/`, `shares/`, and `security/{groups,roles,policies}/`
  * relative to `projectRoot`, along with the Agent's `skills/`, `SIXB.md`, and the docs and scripts
  * under `ontology/`.
  */
@@ -176,7 +174,6 @@ export async function createSixb<const TParams extends ParamsConfig = ParamsConf
     syncs: [...(options.syncs ?? []), ...definitions.syncs],
     pipelines: [...(options.pipelines ?? []), ...definitions.pipelines],
     projections: [...(options.projections ?? []), ...definitions.projections],
-    rules: [...(options.rules ?? []), ...definitions.rules],
     workflows: [...(options.workflows ?? []), ...definitions.workflows],
     markings: [...(options.markings ?? []), ...definitions.markings],
     groups: [...(options.groups ?? []), ...definitions.groups],

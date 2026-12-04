@@ -10,7 +10,6 @@ import {
 } from "../src"
 import { buildEventSelectorPredicate, eventSelectorSpec } from "../src/events"
 import { defineObjectType, link, prop } from "../src/ontology"
-import { defineRule } from "../src/rules"
 
 const Payment = defineObjectType({
   id: "Payment",
@@ -32,10 +31,6 @@ const Invoice = defineObjectType({
     }),
   ],
 })
-
-const invoiceAtRisk = defineRule("invoice.at-risk")
-  .on(Invoice)
-  .where((invoice) => invoice.p.amount.gt(500))
 
 const rawInvoices = defineDataset("raw.invoices", {
   schema: [col("id", "string")],
@@ -128,14 +123,6 @@ describe("events selector builder", () => {
       linkId: "payments",
       propertyId: "amount",
       propertyOperation: "updated",
-    })
-  })
-
-  test("builds rule selectors from definition tokens", () => {
-    expect(eventSelectorSpec(events.rule(invoiceAtRisk).triggered())).toEqual({
-      topic: "rules",
-      types: ["rule.triggered"],
-      ruleId: "invoice.at-risk",
     })
   })
 
@@ -320,37 +307,6 @@ describe("buildEventSelectorPredicate", () => {
             propertyChanges: {
               amount: { operation: "created", after: 700 },
             },
-          },
-        })
-      )
-    ).toBe(false)
-  })
-
-  test("matches rule definition ids", () => {
-    const matchesRule = buildEventSelectorPredicate(events.rule(invoiceAtRisk).triggered())
-
-    expect(
-      matchesRule(
-        event({
-          type: "rule.triggered",
-          topic: "rules",
-          payload: {
-            ruleId: invoiceAtRisk.id,
-            subject: { kind: "object", objectTypeId: Invoice.id, primaryId: "inv-1" },
-            triggeredAt: "2026-07-09T18:00:00.000Z",
-          },
-        })
-      )
-    ).toBe(true)
-    expect(
-      matchesRule(
-        event({
-          type: "rule.triggered",
-          topic: "rules",
-          payload: {
-            ruleId: "invoice.other",
-            subject: { kind: "object", objectTypeId: Invoice.id, primaryId: "inv-1" },
-            triggeredAt: "2026-07-09T18:00:00.000Z",
           },
         })
       )

@@ -17,7 +17,6 @@ import {
   attachBranch,
   cancelAgentRun,
   cancelAgentRunById,
-  cancelWorkflowIntervention,
   cancelWorkflowRun,
   captureActivity,
   clearArtifactState,
@@ -115,7 +114,6 @@ import {
   getProjectInfo,
   getProjection,
   getProjectionRun,
-  getRule,
   getSharedAccessSession,
   getStatus,
   getSync,
@@ -124,7 +122,6 @@ import {
   getVideoGeneration,
   getWorkflow,
   getWorkflowAgentNodeExecution,
-  getWorkflowIntervention,
   getWorkflowNodeRunFileContent,
   getWorkflowRun,
   getWorkflowRunFileContent,
@@ -179,14 +176,11 @@ import {
   listPipelines,
   listProjectionRuns,
   listProjections,
-  listRuleStates,
-  listRules,
   listSharedAccessGrants,
   listSyncRuns,
   listSyncs,
   listUsers,
   listWebhookRuns,
-  listWorkflowInterventions,
   listWorkflowRuns,
   listWorkflows,
   markAgentThreadRead,
@@ -239,7 +233,6 @@ import {
   startVideoGeneration,
   stopAgentBackgroundCommand,
   stopBranch,
-  submitWorkflowIntervention,
   suspendAuthMember,
   transcribeAudio,
   updateAgentPreferences,
@@ -274,9 +267,6 @@ import type {
   CancelAgentRunData,
   CancelAgentRunError,
   CancelAgentRunResponse,
-  CancelWorkflowInterventionData,
-  CancelWorkflowInterventionError,
-  CancelWorkflowInterventionResponse,
   CancelWorkflowRunData,
   CancelWorkflowRunError,
   CancelWorkflowRunResponse,
@@ -565,9 +555,6 @@ import type {
   GetProjectionRunData,
   GetProjectionRunError,
   GetProjectionRunResponse,
-  GetRuleData,
-  GetRuleError,
-  GetRuleResponse,
   GetSharedAccessSessionData,
   GetSharedAccessSessionError,
   GetSharedAccessSessionResponse,
@@ -590,9 +577,6 @@ import type {
   GetWorkflowAgentNodeExecutionResponse,
   GetWorkflowData,
   GetWorkflowError,
-  GetWorkflowInterventionData,
-  GetWorkflowInterventionError,
-  GetWorkflowInterventionResponse,
   GetWorkflowNodeRunFileContentData,
   GetWorkflowNodeRunFileContentError,
   GetWorkflowNodeRunFileContentResponse,
@@ -748,11 +732,6 @@ import type {
   ListProjectionRunsResponse,
   ListProjectionsData,
   ListProjectionsResponse,
-  ListRuleStatesData,
-  ListRuleStatesError,
-  ListRuleStatesResponse,
-  ListRulesData,
-  ListRulesResponse,
   ListSharedAccessGrantsData,
   ListSharedAccessGrantsError,
   ListSharedAccessGrantsResponse,
@@ -767,9 +746,6 @@ import type {
   ListWebhookRunsData,
   ListWebhookRunsError,
   ListWebhookRunsResponse,
-  ListWorkflowInterventionsData,
-  ListWorkflowInterventionsError,
-  ListWorkflowInterventionsResponse,
   ListWorkflowRunsData,
   ListWorkflowRunsError,
   ListWorkflowRunsResponse,
@@ -920,9 +896,6 @@ import type {
   StopBranchData,
   StopBranchError,
   StopBranchResponse,
-  SubmitWorkflowInterventionData,
-  SubmitWorkflowInterventionError,
-  SubmitWorkflowInterventionResponse,
   SuspendAuthMemberData,
   SuspendAuthMemberError,
   SuspendAuthMemberResponse,
@@ -3670,163 +3643,6 @@ export const getWorkflowOptions = (options: Options<GetWorkflowData>) =>
     queryKey: getWorkflowQueryKey(options),
   })
 
-export const listWorkflowInterventionsQueryKey = (
-  options?: Options<ListWorkflowInterventionsData>
-) => createQueryKey("listWorkflowInterventions", options)
-
-/**
- * List workflow interventions
- */
-export const listWorkflowInterventionsOptions = (
-  options?: Options<ListWorkflowInterventionsData>
-) =>
-  queryOptions<
-    ListWorkflowInterventionsResponse,
-    ListWorkflowInterventionsError,
-    ListWorkflowInterventionsResponse,
-    ReturnType<typeof listWorkflowInterventionsQueryKey>
-  >({
-    queryFn: async ({ queryKey, signal }) => {
-      const { data } = await listWorkflowInterventions({
-        ...options,
-        ...queryKey[0],
-        signal,
-        throwOnError: true,
-      })
-      return data
-    },
-    queryKey: listWorkflowInterventionsQueryKey(options),
-  })
-
-export const listWorkflowInterventionsInfiniteQueryKey = (
-  options?: Options<ListWorkflowInterventionsData>
-): QueryKey<Options<ListWorkflowInterventionsData>> =>
-  createQueryKey("listWorkflowInterventions", options, true)
-
-/**
- * List workflow interventions
- */
-export const listWorkflowInterventionsInfiniteOptions = (
-  options?: Options<ListWorkflowInterventionsData>
-) =>
-  infiniteQueryOptions<
-    ListWorkflowInterventionsResponse,
-    ListWorkflowInterventionsError,
-    InfiniteData<ListWorkflowInterventionsResponse>,
-    QueryKey<Options<ListWorkflowInterventionsData>>,
-    | string
-    | Pick<
-        QueryKey<Options<ListWorkflowInterventionsData>>[0],
-        "body" | "headers" | "path" | "query"
-      >
-  >(
-    // @ts-ignore
-    {
-      queryFn: async ({ pageParam, queryKey, signal }) => {
-        // @ts-ignore
-        const page: Pick<
-          QueryKey<Options<ListWorkflowInterventionsData>>[0],
-          "body" | "headers" | "path" | "query"
-        > =
-          typeof pageParam === "object"
-            ? pageParam
-            : {
-                query: {
-                  offset: pageParam,
-                },
-              }
-        const params = createInfiniteParams(queryKey, page)
-        const { data } = await listWorkflowInterventions({
-          ...options,
-          ...params,
-          signal,
-          throwOnError: true,
-        })
-        return data
-      },
-      queryKey: listWorkflowInterventionsInfiniteQueryKey(options),
-    }
-  )
-
-export const getWorkflowInterventionQueryKey = (options: Options<GetWorkflowInterventionData>) =>
-  createQueryKey("getWorkflowIntervention", options)
-
-/**
- * Get workflow intervention detail
- */
-export const getWorkflowInterventionOptions = (options: Options<GetWorkflowInterventionData>) =>
-  queryOptions<
-    GetWorkflowInterventionResponse,
-    GetWorkflowInterventionError,
-    GetWorkflowInterventionResponse,
-    ReturnType<typeof getWorkflowInterventionQueryKey>
-  >({
-    queryFn: async ({ queryKey, signal }) => {
-      const { data } = await getWorkflowIntervention({
-        ...options,
-        ...queryKey[0],
-        signal,
-        throwOnError: true,
-      })
-      return data
-    },
-    queryKey: getWorkflowInterventionQueryKey(options),
-  })
-
-/**
- * Submit a workflow intervention response
- */
-export const submitWorkflowInterventionMutation = (
-  options?: Partial<Options<SubmitWorkflowInterventionData>>
-): UseMutationOptions<
-  SubmitWorkflowInterventionResponse,
-  SubmitWorkflowInterventionError,
-  Options<SubmitWorkflowInterventionData>
-> => {
-  const mutationOptions: UseMutationOptions<
-    SubmitWorkflowInterventionResponse,
-    SubmitWorkflowInterventionError,
-    Options<SubmitWorkflowInterventionData>
-  > = {
-    mutationFn: async (fnOptions) => {
-      const { data } = await submitWorkflowIntervention({
-        ...options,
-        ...fnOptions,
-        throwOnError: true,
-      })
-      return data
-    },
-  }
-  return mutationOptions
-}
-
-/**
- * Cancel a workflow intervention
- */
-export const cancelWorkflowInterventionMutation = (
-  options?: Partial<Options<CancelWorkflowInterventionData>>
-): UseMutationOptions<
-  CancelWorkflowInterventionResponse,
-  CancelWorkflowInterventionError,
-  Options<CancelWorkflowInterventionData>
-> => {
-  const mutationOptions: UseMutationOptions<
-    CancelWorkflowInterventionResponse,
-    CancelWorkflowInterventionError,
-    Options<CancelWorkflowInterventionData>
-  > = {
-    mutationFn: async (fnOptions) => {
-      const { data } = await cancelWorkflowIntervention({
-        ...options,
-        ...fnOptions,
-        throwOnError: true,
-      })
-      return data
-    },
-  }
-  return mutationOptions
-}
-
 export const listWorkflowRunsQueryKey = (options?: Options<ListWorkflowRunsData>) =>
   createQueryKey("listWorkflowRuns", options)
 
@@ -4055,118 +3871,6 @@ export const requestWorkflowRunMutation = (
   }
   return mutationOptions
 }
-
-export const listRulesQueryKey = (options?: Options<ListRulesData>) =>
-  createQueryKey("listRules", options)
-
-/**
- * List registered rules
- */
-export const listRulesOptions = (options?: Options<ListRulesData>) =>
-  queryOptions<
-    ListRulesResponse,
-    DefaultError,
-    ListRulesResponse,
-    ReturnType<typeof listRulesQueryKey>
-  >({
-    queryFn: async ({ queryKey, signal }) => {
-      const { data } = await listRules({
-        ...options,
-        ...queryKey[0],
-        signal,
-        throwOnError: true,
-      })
-      return data
-    },
-    queryKey: listRulesQueryKey(options),
-  })
-
-export const getRuleQueryKey = (options: Options<GetRuleData>) => createQueryKey("getRule", options)
-
-/**
- * Get rule metadata
- */
-export const getRuleOptions = (options: Options<GetRuleData>) =>
-  queryOptions<GetRuleResponse, GetRuleError, GetRuleResponse, ReturnType<typeof getRuleQueryKey>>({
-    queryFn: async ({ queryKey, signal }) => {
-      const { data } = await getRule({
-        ...options,
-        ...queryKey[0],
-        signal,
-        throwOnError: true,
-      })
-      return data
-    },
-    queryKey: getRuleQueryKey(options),
-  })
-
-export const listRuleStatesQueryKey = (options?: Options<ListRuleStatesData>) =>
-  createQueryKey("listRuleStates", options)
-
-/**
- * List active rule states
- */
-export const listRuleStatesOptions = (options?: Options<ListRuleStatesData>) =>
-  queryOptions<
-    ListRuleStatesResponse,
-    ListRuleStatesError,
-    ListRuleStatesResponse,
-    ReturnType<typeof listRuleStatesQueryKey>
-  >({
-    queryFn: async ({ queryKey, signal }) => {
-      const { data } = await listRuleStates({
-        ...options,
-        ...queryKey[0],
-        signal,
-        throwOnError: true,
-      })
-      return data
-    },
-    queryKey: listRuleStatesQueryKey(options),
-  })
-
-export const listRuleStatesInfiniteQueryKey = (
-  options?: Options<ListRuleStatesData>
-): QueryKey<Options<ListRuleStatesData>> => createQueryKey("listRuleStates", options, true)
-
-/**
- * List active rule states
- */
-export const listRuleStatesInfiniteOptions = (options?: Options<ListRuleStatesData>) =>
-  infiniteQueryOptions<
-    ListRuleStatesResponse,
-    ListRuleStatesError,
-    InfiniteData<ListRuleStatesResponse>,
-    QueryKey<Options<ListRuleStatesData>>,
-    string | Pick<QueryKey<Options<ListRuleStatesData>>[0], "body" | "headers" | "path" | "query">
-  >(
-    // @ts-ignore
-    {
-      queryFn: async ({ pageParam, queryKey, signal }) => {
-        // @ts-ignore
-        const page: Pick<
-          QueryKey<Options<ListRuleStatesData>>[0],
-          "body" | "headers" | "path" | "query"
-        > =
-          typeof pageParam === "object"
-            ? pageParam
-            : {
-                query: {
-                  offset: pageParam,
-                },
-              }
-        const params = createInfiniteParams(queryKey, page)
-        const { data } = await listRuleStates({
-          ...options,
-          ...params,
-          signal,
-          throwOnError: true,
-        })
-        return data
-      },
-      queryKey: listRuleStatesInfiniteQueryKey(options),
-    }
-  )
 
 export const listSharedAccessGrantsQueryKey = (options: Options<ListSharedAccessGrantsData>) =>
   createQueryKey("listSharedAccessGrants", options)

@@ -18,13 +18,11 @@ import type { ObjectStorage } from "./objects/types"
 import type { OntologyStorage } from "./ontology"
 import type { PipelineRunStorage } from "./pipeline-runs"
 import type { ProjectionRunStorage } from "./projection-runs"
-import type { RulesStorage } from "./rules"
 import type { ShareGrantStorage } from "./share-grants"
 import type { ShareSessionStorage } from "./share-sessions"
 import type { SyncRunStorage } from "./sync-runs"
 import type { TimeseriesStorage } from "./timeseries/types"
 import type { WebhookRunStorage } from "./webhook-runs"
-import type { WorkflowInterventionStorage } from "./workflow-interventions"
 import type { WorkflowRunStorage } from "./workflow-runs"
 
 export type {
@@ -243,12 +241,6 @@ export {
   ProjectionRunHeldError,
 } from "./projection-runs"
 export type {
-  ListActiveRuleStatesInput,
-  ListActiveRuleStatesResult,
-  RuleStateRecord,
-  RulesStorage,
-} from "./rules"
-export type {
   CreateShareGrantInput,
   GetShareGrantByIdInput,
   ListShareGrantsInput,
@@ -307,18 +299,6 @@ export type {
   WebhookRunStorage,
 } from "./webhook-runs"
 export { WEBHOOK_RUN_FAILURE_CODES, WebhookRunError } from "./webhook-runs"
-export type {
-  CancelWorkflowInterventionInput,
-  CreateWorkflowInterventionInput,
-  ExpireWorkflowInterventionInput,
-  ListWorkflowInterventionsInput,
-  ListWorkflowInterventionsResult,
-  SubmitWorkflowInterventionInput,
-  WorkflowInterventionRecord,
-  WorkflowInterventionStatus,
-  WorkflowInterventionStorage,
-} from "./workflow-interventions"
-export { WorkflowInterventionError } from "./workflow-interventions"
 export type {
   CancelWorkflowAgentNodeRunInput,
   ConfirmWorkflowAgentNodeRunExecutionOwnershipInput,
@@ -379,9 +359,7 @@ export interface Storage {
   pipelineRuns?: PipelineRunStorage
   projectionRuns?: ProjectionRunStorage
   workflowRuns?: WorkflowRunStorage
-  workflowInterventions?: WorkflowInterventionStorage
   webhookRuns?: WebhookRunStorage
-  rules?: RulesStorage
   shareGrants?: ShareGrantStorage
   shareSessions?: ShareSessionStorage
   fileUploadSessions?: FileUploadSessionStore

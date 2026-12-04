@@ -9,7 +9,6 @@ import type {
 import type { LoggingService } from "@sixb/core/internal/logging"
 import type { HeldRunClaim } from "@sixb/core/internal/workers"
 import type {
-  WorkflowInterventionRecord,
   WorkflowNodeRunRecord,
   WorkflowRunExecution,
   WorkflowRunFailureCode,
@@ -92,7 +91,6 @@ export interface WorkflowRunObserver {
     node: WorkflowNodeRunRecord,
     context: WorkflowNodeLifecycleContext & WorkflowWaitingLifecycleContext
   ): Promise<void>
-  onInterventionRequested?(intervention: WorkflowInterventionRecord): Promise<void>
   onNodeFinished(node: WorkflowNodeRunRecord, context: WorkflowNodeLifecycleContext): Promise<void>
   onRunFinished(run: WorkflowRunRecord): Promise<void>
 }

@@ -6,7 +6,6 @@ import {
   defineObjectType,
   definePipeline,
   definePipelineStep,
-  defineRule,
   defineSchedule,
   defineSync,
   defineWorkflow,
@@ -40,13 +39,6 @@ const daily = defineSchedule("daily").cron("0 2 * * *")
 const highTemperature = defineSchedule("room.high-temperature")
   .on(events.object(Room).updated())
   .where((event) => event.object.p.temperature.gt(30))
-
-const highTemperatureRule = defineRule("room.high-temperature-rule")
-  .on(Room)
-  .where((room) => room.p.temperature.gt(30))
-const ruleTriggered = defineSchedule("room.rule-triggered").on(
-  events.rule(highTemperatureRule).triggered()
-)
 
 function makeDataset(id: string) {
   return defineDataset(id, { schema: [col("id", "string", { nullable: true })] })
@@ -162,7 +154,7 @@ describe("compileRoutes", () => {
     ])
   })
 
-  test("rule, dataset, sync, and pipeline event schedules use source-scoped routes", () => {
+  test("dataset, sync, and pipeline event schedules use source-scoped routes", () => {
     const upstreamSync = makeSync("upstream-sync")
     const upstreamPipeline = makePipeline("upstream-pipeline")
     const syncSucceeded = defineSchedule("upstream-sync-succeeded").on(
@@ -173,16 +165,12 @@ describe("compileRoutes", () => {
     )
 
     const routes = compile({
-      schedules: [ruleTriggered, rawRoomsUpdated, syncSucceeded, pipelineSucceeded],
+      schedules: [rawRoomsUpdated, syncSucceeded, pipelineSucceeded],
       syncs: [makeSync("from-dataset", rawRoomsUpdated)],
       pipelines: [makePipeline("from-sync", syncSucceeded)],
-      workflows: [
-        makeWorkflow("rule-alert", ruleTriggered),
-        makeWorkflow("from-pipeline", pipelineSucceeded),
-      ],
+      workflows: [makeWorkflow("from-pipeline", pipelineSucceeded)],
     })
 
-    expect(routes.has("event-schedule:rule.triggered:room.high-temperature-rule")).toBe(true)
     expect(routes.has("event-schedule:dataset.version.committed:raw.rooms")).toBe(true)
     expect(routes.has("event-schedule:sync.run.finished:upstream-sync")).toBe(true)
     expect(routes.has("event-schedule:pipeline.run.finished:upstream-pipeline")).toBe(true)

@@ -164,9 +164,6 @@
       "path": "packages/projection-worker/tsconfig.build.json"
     },
     {
-      "path": "packages/rules-worker/tsconfig.build.json"
-    },
-    {
       "path": "packages/server/tsconfig.build.json"
     },
     {

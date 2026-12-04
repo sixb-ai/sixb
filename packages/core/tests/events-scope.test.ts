@@ -48,14 +48,6 @@ test.each<[string, DomainEvent, EventScopeKeys]>([
     event("syncs", "sync.run.started", { syncId: "s", runId: "r3" }),
     { syncId: "s", runId: "r3" },
   ],
-  [
-    "rule topics carry rule scope",
-    event("rules", "rule.triggered", {
-      ruleId: "x",
-      subject: { objectTypeId: "d", primaryId: "1" },
-    }),
-    { ruleId: "x" },
-  ],
 ])("scopeKeysForEvent: %s", (_name, input, expected) => {
   expect(scopeKeysForEvent(input)).toEqual(expected)
 })

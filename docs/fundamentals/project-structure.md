@@ -23,7 +23,6 @@ fit together.
 | [`projections/`](../projections/overview.md) | Mapping dataset rows to your domain model |
 | [`actions/`](../actions/overview.md) | Operations that change your domain's state |
 | [`workflows/`](../workflows/overview.md) | Processes with multiple steps |
-| [`rules/`](../rules/overview.md) | Conditions that signal when objects need attention |
 | [`schedules/`](../schedules/overview.md) | Timer and event triggers for background work |
 | [`security/`](../auth/authorization.md) | Access control in `groups/`, `roles/`, and `policies/` |
 | [`shares/`](../auth/shared-access.md) | Permissions that can be granted through a share link |

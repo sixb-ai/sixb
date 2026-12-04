@@ -1,27 +1,18 @@
 import { describe, expect, test } from "bun:test"
 import {
-  defineIntervention,
   defineObjectType,
   defineWorkflow,
   defineWorkflowStep,
-  interventionField,
   prop,
   ref,
-  stringEnum,
   WorkflowValidationError,
 } from "../src"
 import {
   snapshotWorkflowActionInput,
   snapshotWorkflowInput,
-  snapshotWorkflowInterventionDefaultResponse,
-  snapshotWorkflowInterventionInput,
-  snapshotWorkflowInterventionResponse,
   snapshotWorkflowStepInput,
   snapshotWorkflowStepOutput,
   validateWorkflowInput,
-  validateWorkflowInterventionDefaultResponse,
-  validateWorkflowInterventionInput,
-  validateWorkflowInterventionResponse,
   validateWorkflowStepInput,
   validateWorkflowStepOutput,
 } from "../src/workflows"
@@ -67,20 +58,6 @@ const timestampStep = defineWorkflowStep("record-review-window")
     reviewedAt: "timestamp",
   })
   .run(({ input }) => input)
-
-const reviewDraftDocument = defineIntervention("review-draft-document")
-  .input({
-    invoice: ref(Invoice),
-    proposedTotalCents: "integer",
-  })
-  .response({
-    decision: interventionField(stringEnum(["approve", "request_changes", "reject"]), {
-      required: true,
-    }),
-    finalTotalCents: interventionField("integer", { required: true }),
-    reviewerNote: interventionField("string", { required: false }),
-    reviewedAt: interventionField("timestamp", { required: false }),
-  })
 
 describe("workflow runtime validation", () => {
   test("validates workflow input fields with object refs", () => {
@@ -161,49 +138,6 @@ describe("workflow runtime validation", () => {
     )
   })
 
-  test("validates intervention input, response, and default response contracts", () => {
-    const interventionInput = validateWorkflowInterventionInput({
-      workflowId: "draft-invoice-proposal",
-      intervention: reviewDraftDocument,
-      value: {
-        invoice: { objectTypeId: "Invoice", primaryId: "invoice:1" },
-        proposedTotalCents: 12500,
-      },
-      valueTypesById,
-    })
-    const response = (value: unknown) =>
-      validateWorkflowInterventionResponse({
-        workflowId: "draft-invoice-proposal",
-        intervention: reviewDraftDocument,
-        value,
-        valueTypesById,
-      })
-    const defaultResponse = (value: unknown) =>
-      validateWorkflowInterventionDefaultResponse({
-        workflowId: "draft-invoice-proposal",
-        intervention: reviewDraftDocument,
-        value,
-        valueTypesById,
-      })
-
-    expect(interventionInput.invoice).toEqual({
-      objectTypeId: "Invoice",
-      primaryId: "invoice:1",
-    })
-    expect(response({ decision: "approve", finalTotalCents: 12500 })).toEqual({
-      decision: "approve",
-      finalTotalCents: 12500,
-    })
-    expect(defaultResponse({ finalTotalCents: 12500 })).toEqual({ finalTotalCents: 12500 })
-
-    expect(() => response({ decision: "approve" })).toThrow("Missing required field")
-    expect(() => response({ decision: "approve", finalTotalCents: 12500, unknown: true })).toThrow(
-      "Unknown field"
-    )
-    expect(() => defaultResponse({ decision: "escalate" })).toThrow(WorkflowValidationError)
-    expect(() => defaultResponse({ extra: true })).toThrow("Unknown field")
-  })
-
   test("snapshots workflow IO as compact JSON-safe values, and rejects what is not JSON", () => {
     const reviewedAt = new Date("2026-05-08T10:00:00.000Z")
 
@@ -233,34 +167,6 @@ describe("workflow runtime validation", () => {
         invoice: { objectTypeId: "Invoice", primaryId: "invoice:1" },
       },
     })
-    const interventionInputSnapshot = snapshotWorkflowInterventionInput({
-      workflowId: "draft-invoice-proposal",
-      intervention: reviewDraftDocument,
-      value: {
-        invoice: { objectTypeId: "Invoice", primaryId: "invoice:1" },
-        proposedTotalCents: 12500,
-      },
-      valueTypesById,
-    })
-    const interventionResponseSnapshot = snapshotWorkflowInterventionResponse({
-      workflowId: "draft-invoice-proposal",
-      intervention: reviewDraftDocument,
-      value: {
-        decision: "approve",
-        finalTotalCents: 12500,
-        reviewedAt,
-      },
-      valueTypesById,
-    })
-    const interventionDefaultSnapshot = snapshotWorkflowInterventionDefaultResponse({
-      workflowId: "draft-invoice-proposal",
-      intervention: reviewDraftDocument,
-      value: {
-        decision: "approve",
-        reviewedAt,
-      },
-      valueTypesById,
-    })
 
     expect(inputSnapshot).toEqual({
       transaction: { objectTypeId: "Transaction", primaryId: "txn_123" },
@@ -277,19 +183,6 @@ describe("workflow runtime validation", () => {
         reviewedAt: "2026-05-08T10:00:00.000Z",
         invoice: { objectTypeId: "Invoice", primaryId: "invoice:1" },
       },
-    })
-    expect(interventionInputSnapshot).toEqual({
-      invoice: { objectTypeId: "Invoice", primaryId: "invoice:1" },
-      proposedTotalCents: 12500,
-    })
-    expect(interventionResponseSnapshot).toEqual({
-      decision: "approve",
-      finalTotalCents: 12500,
-      reviewedAt: "2026-05-08T10:00:00.000Z",
-    })
-    expect(interventionDefaultSnapshot).toEqual({
-      decision: "approve",
-      reviewedAt: "2026-05-08T10:00:00.000Z",
     })
 
     const nonJson = () =>

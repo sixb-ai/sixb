@@ -419,12 +419,6 @@
       "import": "./dist/objects/query/index.js",
       "default": "./dist/objects/query/index.js"
     },
-    "./internal/rules": {
-      "types": "./dist/rules/internal.d.ts",
-      "bun": "./src/rules/internal.ts",
-      "import": "./dist/rules/internal.js",
-      "default": "./dist/rules/internal.js"
-    },
     "./internal/runtime": {
       "types": "./dist/runtime/internal.d.ts",
       "bun": "./src/runtime/internal.ts",

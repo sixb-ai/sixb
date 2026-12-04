@@ -67,7 +67,6 @@ const TRUSTED_PRIMITIVE_KINDS = [
   "action",
   "pipeline",
   "projection",
-  "rule",
   "sync",
   "webhook",
   "workflow",

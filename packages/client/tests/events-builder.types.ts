@@ -3,14 +3,7 @@
 // and `.upserted()` on a wide object type must survive `Object.entries().map()`
 // WITHOUT tripping TS2589 — the recursion-prone path real components hit.
 // Checked by `cd packages/client && bun run typecheck` (tests are in the program).
-import {
-  col,
-  defineConnector,
-  defineDataset,
-  definePipeline,
-  defineRule,
-  defineSync,
-} from "@sixb/core"
+import { col, defineConnector, defineDataset, definePipeline, defineSync } from "@sixb/core"
 import { defineObjectType, link, prop } from "@sixb/core/ontology"
 import { events } from "../src/events-builder"
 import { useEvents, useInvalidateOnEvent, useLatest, useLatestByObject } from "../src/events-hooks"
@@ -32,10 +25,6 @@ const Sensor = defineObjectType({
   ],
   links: [link.ref("zone", "Zone", { cardinality: "one", properties: [prop("rank", "integer")] })],
 })
-
-const sensorOffline = defineRule("sensor.offline")
-  .on(Sensor)
-  .where((sensor) => sensor.p.name.eq("offline"))
 
 const readings = defineDataset("sensor.readings", { schema: [col("id", "string")] })
 const source = defineConnector("sensor-source", { type: "test", connect: () => ({}) })
@@ -60,14 +49,6 @@ events
   .subscribe((event) => {
     const value: number = event.payload.value
     void value
-  })
-
-events
-  .rule(sensorOffline)
-  .triggered()
-  .subscribe((event) => {
-    const ruleId: string = event.payload.ruleId
-    void ruleId
   })
 
 function useRunEventsTypeProof() {
