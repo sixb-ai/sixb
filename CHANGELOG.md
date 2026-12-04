@@ -22,6 +22,9 @@ Sixb packages are versioned independently. Each release entry names the packages
 
 ### Highlights
 
+- `@sixb/ducklake` can keep its catalog on a Quack server, DuckDB's own: every process sees the same
+  lake, as on PostgreSQL, with only DuckDB to run. `catalog: { type: "quack", host, token }`; see
+  the package README for running the server and taking backups.
 - On a PostgreSQL catalog, compaction no longer gives up when another process commits during a
   flush. DuckLake builds before `08089b16dc` lost deletes there.
 - Compaction that rewrites more than about 2 GB of a dataset's rows, to drop deleted ones, works in

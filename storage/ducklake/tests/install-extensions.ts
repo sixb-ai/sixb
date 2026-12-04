@@ -13,7 +13,7 @@ export async function installExtensions(): Promise<void> {
   const instance = await DuckDBInstance.create(":memory:")
   const connection = await instance.connect()
   try {
-    for (const extension of ["ducklake", "sqlite", "postgres", "httpfs"]) {
+    for (const extension of ["ducklake", "sqlite", "postgres", "httpfs", "quack"]) {
       await connection.run(`INSTALL ${extension}`)
     }
   } finally {

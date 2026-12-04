@@ -373,7 +373,8 @@ export class DuckLakeMaintenance implements LakeMaintenance {
 /**
  * Runs one retention step, or yields if another retention pass on the same catalog won a race
  * for it. On PostgreSQL, two passes expiring or deleting the same rows at once fail the later
- * transaction ("could not serialize access due to concurrent update") before it changes anything.
+ * transaction ("could not serialize access due to concurrent update") before it changes anything;
+ * on a Quack catalog, a DuckDB database, they fail it as a "Conflict on tuple deletion".
  * Two passes deleting the same files on a local data path also race on the files themselves: the
  * later one fails on a file the other removed. A stale plan, run after the other pass committed,
  * finds nothing left and succeeds.
@@ -405,6 +406,7 @@ function lostToConcurrentPass(error: unknown): boolean {
 
   return (
     error.message.includes("could not serialize access due to concurrent") ||
+    error.message.includes("Conflict on tuple deletion") ||
     error.message.includes("Transaction conflict") ||
     (error.message.includes("Could not remove file") &&
       error.message.includes("No such file or directory"))

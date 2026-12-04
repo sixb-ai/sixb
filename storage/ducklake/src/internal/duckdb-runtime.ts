@@ -12,9 +12,9 @@ import { prefetchDuckDbExtensions } from "./duckdb-extensions"
 import { type DuckDbReader, type DuckDbReaderOptions, NodeDuckDbReader } from "./duckdb-reader"
 import { sixbDuckDbValueConverter } from "./duckdb-value-converter"
 import {
-  buildAttachSql,
-  buildConfigurePostgresMetadataPoolSql,
+  buildAttachStatements,
   buildCreateSecretSql,
+  buildQuackSetupSql,
   buildSetPostgresPoolSql,
   quoteIdentifier,
   quoteSqlString,
@@ -524,15 +524,15 @@ export async function setupDuckLake(
     await runtime.runStatements(buildSetPostgresPoolSql(options))
   }
 
+  await runtime.runStatements(buildQuackSetupSql(options))
+
   for (const secret of options.secrets ?? []) {
     await runtime.run(buildCreateSecretSql(secret))
   }
 
   if (setupOptions.attach ?? true) {
-    await runtime.run(buildAttachSql(options))
-
-    if (options.catalog.type === "postgres") {
-      await runtime.run(buildConfigurePostgresMetadataPoolSql(options))
+    for (const sql of buildAttachStatements(options)) {
+      await runtime.run(sql)
     }
   }
 }
