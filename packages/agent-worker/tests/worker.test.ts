@@ -7350,9 +7350,7 @@ describe("AgentWorker", () => {
         })
       )
       expect(capturedSystem).toContain("You do one step of a workflow")
-      expect(capturedSystem).toContain(
-        "never start another workflow or ask for approval or follow-up"
-      )
+      expect(capturedSystem).toContain("Complete it on your own, and never start another workflow.")
       // The task works for whoever started the workflow.
       expect(capturedSystem).toContain('they mean the user {"type":"user","id":"usr_requester"}.')
       // Regression proof: give workflow plans every project skill, or the conversation's
