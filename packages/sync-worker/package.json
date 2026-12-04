@@ -1,6 +1,6 @@
 {
   "name": "@sixb/sync-worker",
-  "version": "0.2.11",
+  "version": "0.2.12",
   "description": "Worker that runs Sixb syncs",
   "keywords": [
     "sixb",

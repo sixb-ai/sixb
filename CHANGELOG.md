@@ -2,10 +2,12 @@
 
 Sixb packages are versioned independently. Each release entry names the packages that shipped.
 
-## 2026-12-03 — Sixb 0.2.11
+## 2026-12-04 — Sixb 0.2.12
 
-0.2.11 ships every command in one `@sixb/sixb` package that the project installs, lets the Agent
-find earlier conversations by meaning, and moves the document editors to Sixb's own engine.
+0.2.12 runs git branches next to production on a copy of its data, ships every command in one
+`@sixb/sixb` package that the project installs, lets the Agent find earlier conversations by
+meaning, and moves the document editors to Sixb's own engine. It replaces 0.2.11, which reached
+`next` only.
 
 ### Breaking changes
 
@@ -35,6 +37,18 @@ find earlier conversations by meaning, and moves the document editors to Sixb's 
 
 ### Highlights
 
+- Branches next to production. A git branch gets a copy of all of production's data, kept inside
+  production's own storage, and runs its code on it: on your computer with `sixb dev --branch`, or
+  in a sandbox with a preview signed in through production (`sixb preview`). `sixb branches`,
+  `sixb use <branch>`, `sixb.branches` and `/api/branches` manage them, and Console › Branches
+  lists them. On a branch, connectors, syncs, writebacks, emails, webhooks and cron schedules are
+  off, and refuse with `branch.refused`. It takes `can.manage(project.source)`, `@sixb/pg`
+  (PostgreSQL 16+ with `CREATEROLE`), and the new branch worker: `sixb serve worker branches`. See
+  `docs/deployment/branches.md`.
+- `sixb schedules run <id>`, `sixb.schedules.run(id)` and `POST /api/schedules/:scheduleId/runs`
+  run a cron schedule now, as its next occurrence would. It takes `can.manage(project.source)`.
+- An unreachable database, or one that refuses the runtime's login, answers 503
+  `storage.unavailable` with a plain message, instead of a 400 with PostgreSQL's own words.
 - The Agent finds earlier conversations by meaning. `sixb.agent.threads.search({ text })`,
   `POST /api/agent-threads/search` and `sixb threads search <text>` return the caller's closest
   conversations, with their best turns and what they published. It searches only conversations the
@@ -63,7 +77,9 @@ find earlier conversations by meaning, and moves the document editors to Sixb's 
 
 ### Upgrade notes
 
-- Run `sixb db migrate`: PostgreSQL `116-agent-turn-vectors`, SQLite `113-agent-turn-vectors`.
+- Run `sixb db migrate`: PostgreSQL `116-agent-turn-vectors` to `120-hosted-branch-namespaces`,
+  SQLite `113-agent-turn-vectors` to `115-skipped-action-effects`.
+- Skip the `0.2.11` versions on `next`: upgrade to the versions below.
 - Third-party queues must implement the new `turnIndexing` lane. `AgentWorker` consumes it.
 - A project that pinned `@tiptap/*` or `prosemirror-*` packages to match the document editor can
   remove them: `@sixb/app` loads neither.
@@ -72,12 +88,15 @@ find earlier conversations by meaning, and moves the document editors to Sixb's 
 
 ### Package versions
 
-- `0.2.11`: `@sixb/core`, `@sixb/client`, `@sixb/server`, `@sixb/app`, `@sixb/cli`, `@sixb/agent`,
-  `@sixb/orchestrator`, `@sixb/pg`, `@sixb/sqlite`, `@sixb/lake-worker`, `@sixb/agent-worker`,
-  `@sixb/render-worker`, `@sixb/pipeline-worker`, `@sixb/projection-worker`, `@sixb/rules-worker`,
-  `@sixb/sync-worker`, `@sixb/workflow-worker`, `@sixb/queues-bullmq`, `@sixb/deploy-ssh`,
-  `@sixb/connector-microsoft`, `create-sixb`.
-- `0.2.11` (new): `@sixb/sixb`.
+- `0.2.12`: `@sixb/core`, `@sixb/client`, `@sixb/server`, `@sixb/app`, `@sixb/ui`, `@sixb/cli`,
+  `@sixb/agent`, `@sixb/orchestrator`, `@sixb/pg`, `@sixb/sqlite`, `@sixb/ducklake`,
+  `@sixb/blob-local`, `@sixb/blob-s3`, `@sixb/blob-azure`, `@sixb/lake-worker`,
+  `@sixb/agent-worker`, `@sixb/render-worker`, `@sixb/pipeline-worker`, `@sixb/projection-worker`,
+  `@sixb/rules-worker`, `@sixb/sync-worker`, `@sixb/workflow-worker`, `@sixb/sandboxes-local`,
+  `@sixb/sandboxes-vercel`, `@sixb/sandboxes-smolvm`, `@sixb/sandboxes-boxd`, `@sixb/deploy-ssh`,
+  `create-sixb`.
+- `0.2.12` (new): `@sixb/sixb`, `@sixb/branch-worker`.
+- `0.2.11`: `@sixb/queues-bullmq`, `@sixb/connector-microsoft`.
 
 ## 2026-11-25 — Sixb 0.2.10
 
