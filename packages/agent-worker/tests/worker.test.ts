@@ -10169,7 +10169,7 @@ describe("AgentWorker", () => {
       expect(childToolNames).not.toContain("spawn_agent")
       expect(childToolNames).not.toContain("message_agent")
       const childPrompt = JSON.stringify(childCalls[0]?.messages)
-      expect(childPrompt).toContain("You do a task another agent delegated to you")
+      expect(childPrompt).toContain("You do a task your parent Agent delegated to you")
       expect(childPrompt).toContain("Research the exact delegated fact.")
 
       expect(sandboxes.sandboxes).toHaveLength(2)
@@ -11531,7 +11531,7 @@ describe("AgentWorker", () => {
     )
 
     // What to do with a held call arrives with it, not in the prompt.
-    expect(next).toContain("Preview each held call for the user")
+    expect(next).toContain("Write a one-line preview of each held call for the user")
     expect(results).toEqual([
       {
         runId: child.id,
@@ -13980,7 +13980,7 @@ describe("AgentWorker", () => {
       expect(system).toContain("- Churn is 60 days without renewal")
       expect(system).not.toContain("prefers")
       expect(system).not.toContain("user/")
-      expect(system).toContain("This conversation is shared, so no one's own memory is loaded")
+      expect(system).toContain("This conversation is shared and no one's own memory is loaded")
       // Nor is it installed for the turn to read. Alice's first turn, alone and before the role
       // lets her run the agent, installs her own memory alone.
       const manifests = sandboxes.sandboxes.flatMap((sandbox) =>

@@ -1204,10 +1204,7 @@ function measureEnvironmentSystemPrompt(input: {
     contextDirectory: input.sandbox.contextDirectory,
     instructions: plan.instructions,
     skills: plan.skills,
-    // Workflow prompts are kept lean: their steps get the files without the index.
-    ...(mode !== "workflow-task" && input.ontologyDocs
-      ? { ontologyIndex: input.ontologyDocs.index }
-      : {}),
+    ...(input.ontologyDocs ? { ontologyIndex: input.ontologyDocs.index } : {}),
     sandboxResetAt: workspace?.resetAt,
     workspace: workspace?.promptContext,
     ...(mode === "subagent" && input.sandbox.lent ? { inParentWorkspace: true } : {}),
