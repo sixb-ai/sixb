@@ -138,9 +138,9 @@ export interface AgentCliCatalogOptions {
 }
 
 /**
- * Compact command map for agent system prompts: the groups an agent reaches for, spelled out, and
- * the rest by name, so every group stays discoverable without the full help page on every turn.
- * Skills name the commands they use themselves.
+ * Compact command map for agent system prompts: one line per command, `|` only between
+ * alternatives, the groups an agent reaches for spelled out and the rest named, so every group
+ * stays discoverable without the full help page on every turn. Skills name the commands they use.
  */
 export function renderAgentCliCatalog(options: AgentCliCatalogOptions = {}): string {
   const otherGroups = [
@@ -155,21 +155,25 @@ export function renderAgentCliCatalog(options: AgentCliCatalogOptions = {}): str
     "shares",
   ]
   return [
-    "Sixb CLI: `sixb <command>`, already signed in as this run (never configure auth). API commands print JSON.",
-    "- Discovery: `status` | `project show` | `ontology list` | `ontology get <type>`",
-    "- Objects: `objects get <type> <id>...` | `get-by <type> <prop> <val>` | `inspect <type> <id>` | `list` | `search <text> [--type <type>]` | `query|count|exists|facets --file <file|->` | `links <type> <id>`",
-    "- Telemetry: `telemetry latest <type> <id> <prop>` | `history <type> <id> <prop>` | `query --file <file|->`",
-    "- Actions and workflows: `actions list|get|request` | `action-runs list|get` | `workflows list|get|start` | `workflow-runs list|get|cancel`",
-    "- Data and files: `datasets list|get|versions|rows` | `syncs list|get|run` | `sync-runs list` | `pipelines list|get|run` | `pipeline-runs list|get` | `files upload|download`",
-    '- Users: `users search <text>` | `users list|get`. A user value is `{"type":"user","id":"<user-id>"}`.',
-    "- Threads: `threads list|get|messages|search`",
-    `- Also: ${otherGroups.map((group) => `\`${group}\``).join(", ")}`,
+    "sixb status",
+    "sixb project show",
+    "sixb ontology list | get <type>",
+    "sixb objects get <type> <id>... | get-by <type> <prop> <value> | inspect <type> <id> | list | links <type> <id>",
+    "sixb objects search <text> [--type <type>]",
+    "sixb objects query | count | exists | facets --file <file|->",
+    "sixb telemetry latest | history <type> <id> <prop>",
+    "sixb telemetry query --file <file|->",
+    "sixb actions list | get <id> | request <id> --file -",
+    "sixb workflows list | get | start",
+    "sixb action-runs, workflow-runs, datasets, syncs, sync-runs, pipelines, pipeline-runs, files, users, threads",
+    `sixb ${otherGroups.join(", ")}`,
+    "",
+    "Run `sixb <group> --help` for a group's commands and flags, and `sixb objects query --example list` for query IR. API commands print JSON.",
     ...(options.workspace === true
       ? [
-          "- In a checked-out Sixb project, `sixb dev`, `env pull`, `check` and `typegen` run the project's own pinned `sixb`.",
+          "In a checked-out Sixb project, `sixb dev`, `env pull`, `check` and `typegen` run the project's own pinned `sixb`.",
         ]
       : []),
-    "Run `sixb <group> --help` for a group's commands and flags, and `sixb objects query --example list` for query IR.",
   ].join("\n")
 }
 
