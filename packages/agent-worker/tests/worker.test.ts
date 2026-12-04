@@ -7435,9 +7435,10 @@ describe("AgentWorker", () => {
   const STEP_REPOSITORY = "https://example.com/repository.git"
 
   // Removal proof: drop sandboxModels from resolveWorkflowAgentStepExecutionPlan's call; the step's
-  // prompt no longer names the image command.
-  test("tells an agent step which of the project's media models it can call", async () => {
+  // prompt no longer names the image command, and the sixb-models skill it points to is missing.
+  test("tells an agent step which of the project's media models it can call, with their skill", async () => {
     let system: string | undefined
+    const sandboxes = new RecordingSandboxFactory()
     const painter: ImageModel = {
       providerId: "test",
       modelId: "painter",
@@ -7450,6 +7451,7 @@ describe("AgentWorker", () => {
     const { sixb, runs, nodeRunId } = await queueWorkflowAgentNode({
       model,
       models: { language: [model], image: [painter] },
+      sandboxes,
       runId: "workflow-media-models",
     })
     const worker = new AgentWorker(sixb, workerOptions())
@@ -7459,6 +7461,7 @@ describe("AgentWorker", () => {
       expect(system).toContain("`sixb models image")
       expect(system).toContain("- painter\n")
       expect(system).not.toContain("sixb models speech")
+      expect(installedModelsSkill(sandboxes)).toBe(true)
     } finally {
       await worker.stop()
     }
@@ -7467,6 +7470,8 @@ describe("AgentWorker", () => {
   test("gives a workflow step without its own sandbox the project's blank sandbox", async () => {
     // Regression proof: give every workflow node's ephemeralRunSandbox the project factory's
     // static recipe; creation then receives a recipe and the prompt describes a workspace.
+    // Install MODELS_SKILL unconditionally in run-environment.ts; this step, with no media
+    // models, then gets a skill its prompt never names.
     let system: string | undefined
     const sandboxes = new RecordingSandboxFactory()
     const { sixb, runs, nodeRunId } = await queueWorkflowAgentNode({
@@ -7501,6 +7506,7 @@ describe("AgentWorker", () => {
         },
       ])
       expect(system).not.toContain("<workspace>")
+      expect(installedModelsSkill(sandboxes)).toBe(false)
     } finally {
       await worker.stop()
     }
@@ -18812,3 +18818,10 @@ describe("AgentWorker video generation checks", () => {
     ).resolves.toEqual({ kind: "fail" })
   })
 })
+
+/** Whether a run wrote the sixb-models skill, which its prompt names only for media models. */
+function installedModelsSkill(sandboxes: RecordingSandboxFactory): boolean {
+  return sandboxes.sandboxes.some((sandbox) =>
+    sandbox.writtenFiles.some((file) => file.path.endsWith("/skills/sixb-models/SKILL.md"))
+  )
+}
