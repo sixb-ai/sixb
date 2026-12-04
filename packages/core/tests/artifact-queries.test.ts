@@ -223,7 +223,7 @@ describe("publishing a version that holds queries", () => {
           },
         })
       ),
-      "[Sixb] queries/due.json: $.query.predicate: Property 'dueDate' on 'Invoice' must set query.searchable: true and query.filterable: true before it can be used in predicates"
+      "[Sixb] queries/due.json: $.query.predicate: Property 'dueDate' on 'Invoice' is not filterable, so predicates cannot use it (its definition would need query.searchable: true and query.filterable: true). Filterable on 'Invoice': 'status', 'amount' and the primary key."
     )
     await expectRefused(
       alice.artifacts.create(
@@ -561,7 +561,7 @@ describe("reading a version's query", () => {
 
     await expectRefused(
       sixb.artifacts.query(artifact.id, "open"),
-      "[Sixb] Query 'open' no longer matches the ontology: $.predicate: Property 'status' on 'Invoice' must set query.searchable: true and query.filterable: true before it can be used in predicates",
+      "[Sixb] Query 'open' no longer matches the ontology: $.predicate: Property 'status' on 'Invoice' is not filterable, so predicates cannot use it (its definition would need query.searchable: true and query.filterable: true). Filterable on 'Invoice': 'amount' and the primary key.",
       "query_invalid"
     )
     await expectRefused(

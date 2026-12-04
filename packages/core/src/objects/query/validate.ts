@@ -14,6 +14,7 @@ import {
   isSortableSchema,
   isTextSchema,
   queryScalarKindForSchema,
+  resolvePropertyQueryCapabilities,
 } from "../../ontology/query-capabilities"
 import { isCurrentUser, isUserRefPropertySchema } from "../../ontology/user-ref"
 import {
@@ -793,7 +794,7 @@ function resolveAndValidatePredicateProperty(
         ctx,
         path,
         "property_not_filterable",
-        `Property '${propertyId}' on '${objectType.id}' must set query.searchable: true and query.filterable: true before it can be used in predicates`
+        notFilterableMessage(objectType, property, ctx.valueTypesById)
       )
       continue
     }
@@ -2098,6 +2099,36 @@ function resolveSchema(
 
   seenValueTypeIds.add(schema.valueTypeId)
   return resolveSchema(resolved, valueTypesById, seenValueTypeIds)
+}
+
+/**
+ * A predicate on a property that cannot be filtered. Only the property's author can change its
+ * `query` flags, so the message also says what the type does accept: whoever wrote the query, a
+ * person or an agent, can then rewrite it in one step.
+ */
+function notFilterableMessage(
+  objectType: ObjectType,
+  property: Property,
+  valueTypesById: ReadonlyMap<string, ValueType>
+): string {
+  const filterable = objectType.properties
+    .filter(
+      (candidate) =>
+        !candidate.primary &&
+        resolvePropertyQueryCapabilities(candidate, valueTypesById).operators.length > 0
+    )
+    .map((candidate) => `'${candidate.id}'`)
+  return [
+    `Property '${property.id}' on '${objectType.id}' is not filterable, so predicates cannot use it (its definition would need query.searchable: true and query.filterable: true).`,
+    ...(resolvePropertyQueryCapabilities(property, valueTypesById).text
+      ? [
+          `A text query matches it: {"kind":"text","input":...,"query":"<text>","fields":["${property.id}"]}.`,
+        ]
+      : []),
+    filterable.length === 0
+      ? `Only the primary key of '${objectType.id}' is filterable.`
+      : `Filterable on '${objectType.id}': ${filterable.join(", ")} and the primary key.`,
+  ].join(" ")
 }
 
 function isPrimaryExactPredicate(property: Property, op: ObjectQueryPredicate["op"]): boolean {
