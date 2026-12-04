@@ -170,4 +170,6 @@ Nothing of a batch in flight was written. Run `sixb db migrate` to resume it.
 ## `sixb dev`
 
 `sixb dev` runs the pending migrations on local data at startup. A change no migration covers is a
-warning: the recorded shape stays as it was, so the migration runs once you add it.
+warning: the recorded shape stays as it was, so the migration runs once you add it. On a
+[branch next to production](../deployment/branches.md#when-the-branch-changes-an-object-type), it
+runs them on the branch's copy of production's data.
