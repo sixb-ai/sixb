@@ -33,7 +33,7 @@ export function uniqueLookupKeyOf(
   const kind = property?.unique ? uniqueValueKind(property.schema, valueTypesById) : undefined
   if (!property || !kind) {
     throw new OntologyValidationError(
-      `[Sixb] Cannot look up '${path}' by value: getBy needs a property declared with unique: true.`
+      `[Sixb] Cannot look up '${path}' by value: getBy needs a property declared with unique: true.${property && !property.unique ? ` ${uniqueAlternatives(objectType)}` : ""}`
     )
   }
 
@@ -52,4 +52,17 @@ export function uniqueLookupKeyOf(
     throw new OntologyValidationError(`[Sixb] Cannot look up '${path}' by this value.`)
   }
   return key
+}
+
+/** What a lookup by a property that is not unique can use instead. */
+function uniqueAlternatives(objectType: ObjectType): string {
+  const unique = objectType.properties
+    .filter((property) => property.unique)
+    .map((property) => `'${property.id}'`)
+  return [
+    unique.length === 0
+      ? `'${objectType.id}' has no unique property besides its primary key.`
+      : `Unique on '${objectType.id}': ${unique.join(", ")}.`,
+    "To find objects by another property's value, run an object query.",
+  ].join(" ")
 }

@@ -761,6 +761,28 @@ describe("object query validation", () => {
     expect(issues.map((issue) => issue.code)).toEqual(expect.arrayContaining([...codes]))
   })
 
+  // Whoever wrote the query cannot change a property's flags, so the issue says what works.
+  test("says what a type accepts when a predicate names a property it cannot filter", () => {
+    const messages = (propertyId: string) =>
+      collectObjectQueryValidationIssues(
+        {
+          kind: "filter",
+          input: { kind: "start", objectTypeId: "Customer" },
+          predicate: { op: "eq", propertyId, value: "x" },
+        },
+        { ontology }
+      )
+        .filter((issue) => issue.code === "property_not_filterable")
+        .map((issue) => issue.message)
+
+    expect(messages("email")).toEqual([
+      `Property 'email' on 'Customer' is not filterable, so predicates cannot use it (its definition would need query.searchable: true and query.filterable: true). A text query matches it: {"kind":"text","input":...,"query":"<text>","fields":["email"]}. Filterable on 'Customer': 'status' and the primary key.`,
+    ])
+    expect(messages("embedding")).toEqual([
+      "Property 'embedding' on 'Customer' is not filterable, so predicates cannot use it (its definition would need query.searchable: true and query.filterable: true). Filterable on 'Customer': 'status' and the primary key.",
+    ])
+  })
+
   test("uses search profile defaults and reports missing or mismatched profiles", () => {
     const defaultText = validateObjectQuery(
       {

@@ -150,8 +150,10 @@ describe("getBy", () => {
   test("refuses a property that is not unique, a missing value and an invalid one", async () => {
     const sixb = await seed(createHost())
 
-    await expect(sixb.objects.getBy("Person", "name", "Ada")).rejects.toThrow(
-      "[Sixb] Cannot look up 'Person.name' by value: getBy needs a property declared with unique: true."
+    const notUnique = await sixb.objects.getBy("Person", "name", "Ada").catch((error) => error)
+    expect(notUnique).toBeInstanceOf(OntologyValidationError)
+    expect(notUnique.message).toBe(
+      "[Sixb] Cannot look up 'Person.name' by value: getBy needs a property declared with unique: true. Unique on 'Person': 'email', 'badge', 'birthDate', 'account'. To find objects by another property's value, run an object query."
     )
     await expect(sixb.objects.getBy("Person", "email", null)).rejects.toBeInstanceOf(
       OntologyValidationError

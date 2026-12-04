@@ -86,7 +86,7 @@ test("an object is found by a unique property", async () => {
   expect(notUnique.status).toBe(400)
   expect(await notUnique.json()).toEqual({
     error:
-      "[Sixb] Cannot look up 'UniquePerson.name' by value: getBy needs a property declared with unique: true.",
+      "[Sixb] Cannot look up 'UniquePerson.name' by value: getBy needs a property declared with unique: true. Unique on 'UniquePerson': 'email'. To find objects by another property's value, run an object query.",
   })
 })
 
