@@ -249,4 +249,6 @@ export const RequestWorkflowRunResponseSchema = z.object({
   jobId: z.string(),
   workflowId: z.string(),
   queuedAt: z.string(),
+  /** `false` when a run that already existed answers the request: no new run was created. */
+  created: z.boolean(),
 })

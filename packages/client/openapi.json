@@ -23491,9 +23491,12 @@
                           },
                           "queuedAt": {
                             "type": "string"
+                          },
+                          "created": {
+                            "type": "boolean"
                           }
                         },
-                        "required": ["runId", "jobId", "syncId", "queuedAt"],
+                        "required": ["runId", "jobId", "syncId", "queuedAt", "created"],
                         "additionalProperties": false
                       }
                     }
@@ -25035,9 +25038,12 @@
                     },
                     "queuedAt": {
                       "type": "string"
+                    },
+                    "created": {
+                      "type": "boolean"
                     }
                   },
-                  "required": ["runId", "jobId", "pipelineId", "queuedAt"],
+                  "required": ["runId", "jobId", "pipelineId", "queuedAt", "created"],
                   "additionalProperties": false
                 }
               }
@@ -30643,9 +30649,12 @@
                     },
                     "queuedAt": {
                       "type": "string"
+                    },
+                    "created": {
+                      "type": "boolean"
                     }
                   },
-                  "required": ["runId", "jobId", "workflowId", "queuedAt"],
+                  "required": ["runId", "jobId", "workflowId", "queuedAt", "created"],
                   "additionalProperties": false
                 }
               }
