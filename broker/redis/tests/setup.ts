@@ -6,7 +6,8 @@ const composeFile = `${import.meta.dir}/../docker-compose.yml`
 // runs workspaces in parallel, so on 2-vCPU CI runners several Docker images are
 // pulled/started concurrently — keep the margin generous to avoid flakes.
 beforeAll(async () => {
-  await Bun.$`docker compose -f ${composeFile} up -d --wait`.quiet()
+  // Compose gives up before this hook does, and names the service that never became healthy.
+  await Bun.$`docker compose -f ${composeFile} up -d --wait --wait-timeout 50`.quiet()
   process.env.SIXB_REDIS_BROKER_URL = "redis://127.0.0.1:26380"
 }, 60_000)
 
