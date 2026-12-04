@@ -489,7 +489,9 @@ describe("Azure SAS uploads", () => {
   })
 
   test("supports concurrent completions without trusting missing staging", async () => {
-    const options = config()
+    // Two clients need a socket at once, so one takes an idle keep-alive socket Azurite may have
+    // closed: "socket hang up". The SDK's first retry runs at once, and the test proves the same.
+    const options = config({ retries: 1 })
     const storage = new AzureBlobStorage(options)
     const bytes = new Uint8Array(128 * 1024).fill(11)
     const { upload, completion } = await session(storage, bytes)
