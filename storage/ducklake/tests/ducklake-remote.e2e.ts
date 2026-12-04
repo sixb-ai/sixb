@@ -698,7 +698,7 @@ describe("DuckLakeStorage remote catalogs", () => {
       return session.commit()
     }
 
-    // Regression proof: let a snapshot that deleted no rows commit without its claim. The later
+    // Regression proof: in replaceRows, skip the DELETE when the table is empty. The later
     // snapshot then commits over the earlier one and keeps its rows, which it replaces.
     test("two snapshots of an empty dataset replace each other", async () => {
       const rows = await twoWriters(async ({ storage, other, dataset }) => {
@@ -720,8 +720,8 @@ describe("DuckLakeStorage remote catalogs", () => {
       expect(rows).toEqual([{ id: "a", v: "mine" }])
     }, 60_000)
 
-    // Regression proof: let an append into an empty dataset commit without its claim. The
-    // snapshot, which read the dataset empty too, then deletes nothing and keeps the appended rows.
+    // Regression proof: in replaceRows, skip the DELETE when the table is empty. The snapshot,
+    // which read the dataset empty too, then commits over the append and keeps the appended rows.
     test("a snapshot of an empty dataset replaces the rows of a concurrent append", async () => {
       const rows = await twoWriters(async ({ storage, other, dataset }) => {
         const spy = beforeCommitMetadata(storage, async () => {
@@ -769,17 +769,27 @@ describe("DuckLakeStorage remote catalogs", () => {
       expect(appended.lineage).toEqual(leaked)
     }, 60_000)
 
-    // Regression proof: let a keyed append or merge into a dataset with rows commit without its
-    // claim. DuckLake has no primary key, and both writes of the new key commit.
-    for (const mode of ["append", "merge"] as const) {
-      test(`keyed ${mode}s of one new key over each other keep the key unique`, async () => {
+    // DuckLake has no primary key. Each keyed write deletes its keys before inserting them, and from
+    // DuckDB 2.0.1 a delete that matches no row conflicts with a concurrent insert
+    // (duckdb/ducklake#1394). Regression proof: in applyDatasetRowsFromRelation, check the appended
+    // keys with a SELECT instead of deleteAppendedKeys, or run a merge's DELETE only when it matches
+    // rows. Both writes of the new key then commit.
+    const keyedWrites = ["append", "merge"] as const
+    for (const [first, mode] of keyedWrites.flatMap((a) =>
+      keyedWrites.map((b) => [a, b] as const)
+    )) {
+      test(`a keyed ${mode} of one new key over a ${first} keeps the key unique`, async () => {
         const keyed = defineDataset(`raw.pg.keyed.${randomId()}`, {
           schema: [col("id", "string"), col("v", "string")],
           primaryKey: "id",
         })
         const sync = { producer: { kind: "sync", id: "erp" } } as const
-        const upsert = async (storage: DuckLakeStorage, v: string) => {
-          if (mode === "append") {
+        const upsert = async (
+          storage: DuckLakeStorage,
+          v: string,
+          how: "append" | "merge" = mode
+        ) => {
+          if (how === "append") {
             return write(storage, keyed, { ...sync, mode: "append" }, [{ id: "2", v }])
           }
 
@@ -792,7 +802,7 @@ describe("DuckLakeStorage remote catalogs", () => {
           await write(storage, dataset, sync, [{ id: "1", v: "seed" }])
 
           const spy = beforeCommitMetadata(storage, async () => {
-            await upsert(other, "theirs")
+            await upsert(other, "theirs", first)
           })
           try {
             const error = await upsert(storage, "mine").then(
@@ -846,6 +856,41 @@ describe("DuckLakeStorage remote catalogs", () => {
       }, keyed)
     }
 
+    // Deletes from different files do not conflict. Regression proof: in mustClaimTable, let a
+    // merge that inserts no rows commit without its claim. The later merge then commits on top of
+    // the earlier one unseen, and records the row count of the version it read.
+    test("merges that only delete rows of different files do not both commit", async () => {
+      const { error, rows, latest } = await twoKeyedFiles(async ({ storage, other, dataset }) => {
+        const remove = async (target: DuckLakeStorage, id: string) => {
+          const merge = await target.beginMerge({ dataset })
+          await merge.writeChanges([change.delete({ id })])
+          return merge.commit()
+        }
+
+        const spy = beforeCommitMetadata(storage, async () => {
+          await remove(other, "f2_0")
+        })
+        try {
+          const error = await remove(storage, "f1_0").then(
+            () => undefined,
+            (failure: unknown) => failure
+          )
+          return {
+            error,
+            rows: await collectRows(storage.readRows({ datasetId: dataset.id })),
+            latest: await storage.getLatestVersion(dataset.id),
+          }
+        } finally {
+          spy.mockRestore()
+        }
+      })
+
+      // The rerun finds the dataset moved on its stale base, and gives up.
+      expect(String(error)).toContain("Optimistic merge commit failed")
+      expect(rows).toHaveLength(399)
+      expect(latest?.rowCount).toBe(399)
+    }, 60_000)
+
     const sortedRows = async (storage: DuckLakeStorage, dataset: DatasetDefinition) =>
       (await collectRows(storage.readRows({ datasetId: dataset.id }))).sort((left, right) =>
         String(left.id).localeCompare(String(right.id))
@@ -854,9 +899,10 @@ describe("DuckLakeStorage remote catalogs", () => {
     const sortedById = (rows: readonly { id: string; v: string }[]) =>
       [...rows].sort((left, right) => left.id.localeCompare(right.id))
 
-    // Regression proof: in applyKeyedSnapshot, stop rewriting an unchanged row for a difference
-    // that only inserts or only deletes. Two inserts never conflict, nor deletes from different
-    // files, so both snapshots commit, and the dataset holds a mix of the two.
+    // Regression proof: in applyDelta, skip the DELETE when the difference deletes no row (adds),
+    // or stop rewriting an unchanged row for a difference that only deletes (removes). Two inserts
+    // never conflict, nor deletes from different files, so both snapshots commit, and the dataset
+    // holds a mix of the two.
     for (const shape of ["adds", "removes"] as const) {
       test(`two keyed snapshots that only ${shape === "adds" ? "add" : "remove"} rows do not both commit`, async () => {
         const { rows, mine } = await twoKeyedFiles(async ({ storage, other, dataset, seed }) => {
@@ -1112,12 +1158,9 @@ describe("DuckLakeStorage remote catalogs", () => {
       expect(result.appended.lineage).toEqual({ rows: [], columns: { id: [], v: [notes, secret] } })
     }, 60_000)
 
-    // Regression proof: drop the table claim, or fix the transaction's snapshot after the parent
-    // read. DuckLake then commits the append on top of the concurrent one without a conflict,
-    // and the append records the lineage of a parent it no longer sits on.
     // Regression proof: rerun 5 times without waiting between attempts. A writer that loses to
-    // another starts its rerun behind it, loses again, and runs out of attempts. Each write
-    // claims its keyed table, so every commit conflicts with every concurrent one.
+    // another starts its rerun behind it, loses again, and runs out of attempts. Each keyed append
+    // deletes its keys before inserting them, so every commit conflicts with every concurrent one.
     test("concurrent keyed appends to one dataset all commit", async () => {
       const writers = 6
       const writesPerWriter = 5
@@ -1163,6 +1206,9 @@ describe("DuckLakeStorage remote catalogs", () => {
       }
     }, 120_000)
 
+    // Regression proof: drop the table claim, or fix the transaction's snapshot after the parent
+    // read. DuckLake then commits the append on top of the concurrent one without a conflict,
+    // and the append records the lineage of a parent it no longer sits on.
     test("an append over a concurrent append reruns and keeps its lineage", async () => {
       const { result, concurrent } = await race(async ({ storage, dataset, concurrently }) => {
         const spy = afterParentRead(storage, concurrently)
@@ -1675,13 +1721,13 @@ describe("DuckLakeStorage automatic compaction on a PostgreSQL catalog", () => {
     })
   }, 60_000)
 
-  // Regression proof: in DuckLakeCompaction, take no lock in lockDataset. The write then commits
-  // while the compaction waits to, and no write ever waits for the lock.
-  test("a write in another process waits for a compaction to commit", async () => {
+  // DuckLake decides this, no Sixb code: the test holds the promise against later DuckLake builds.
+  // The compaction's merge read the files before the write replaced their rows, so committing it
+  // would bring the replaced rows back.
+  test("a compaction in another process yields to a write that commits first", async () => {
     await withLake(async (options) => {
       const writer = new DuckLakeStorage(options)
       let compactor: DuckLakeStorage | undefined
-      const adminSql = createAdminSql()
       const warn = spyOn(console, "warn").mockImplementation(() => {})
       let release: (() => void) | undefined
 
@@ -1696,12 +1742,10 @@ describe("DuckLakeStorage automatic compaction on a PostgreSQL catalog", () => {
         const compaction = (
           compactor as unknown as {
             compaction: {
-              plan(dataset: DatasetDefinition): Promise<unknown>
-              commit(runtime: unknown, dataset: DatasetDefinition, retries: number): Promise<void>
+              commit(runtime: unknown, dataset: DatasetDefinition): Promise<void>
             }
           }
         ).compaction
-        const plan = spyOn(compaction, "plan")
         const commit = compaction.commit.bind(compaction)
         const committed: string[] = []
         let ready!: () => void
@@ -1711,10 +1755,10 @@ describe("DuckLakeStorage automatic compaction on a PostgreSQL catalog", () => {
         const released = new Promise<void>((resolve) => {
           release = resolve
         })
-        spyOn(compaction, "commit").mockImplementation(async (runtime, dataset, retries) => {
+        spyOn(compaction, "commit").mockImplementation(async (runtime, dataset) => {
           ready()
           await released
-          await commit(runtime, dataset, retries)
+          await commit(runtime, dataset)
           committed.push("compaction")
         })
 
@@ -1723,22 +1767,13 @@ describe("DuckLakeStorage automatic compaction on a PostgreSQL catalog", () => {
 
         const replace = await writer.beginWrite({ dataset: events, mode: "snapshot" })
         await replace.writeRows(batch(99))
-        const replacing = replace.commit().then((version) => {
-          committed.push("write")
-          return version
-        })
+        const replaced = await replace.commit()
 
-        await waitForDatasetLock(adminSql, options, events.id, {
-          mode: "ShareLock",
-          granted: false,
-        })
         release?.()
         await compactor.close()
-        const replaced = await replacing
 
-        expect(committed).toEqual(["compaction", "write"])
+        expect(committed).toEqual([])
         expect(warn).not.toHaveBeenCalled()
-        expect(plan).toHaveBeenCalledTimes(1)
         expect((await writer.getLatestVersion(events.id))?.versionId).toBe(replaced.versionId)
         expect(await collectRows(writer.readRows({ datasetId: events.id }))).toEqual(
           batch(99).map((row) => ({ ...row, batch: "99" }))
@@ -1749,7 +1784,6 @@ describe("DuckLakeStorage automatic compaction on a PostgreSQL catalog", () => {
         warn.mockRestore()
         await compactor?.close()
         await writer.close()
-        await adminSql.close()
       }
     })
   }, 60_000)
@@ -1800,10 +1834,10 @@ describe("DuckLakeStorage automatic compaction on a PostgreSQL catalog", () => {
   const sortedById = (rows: readonly Record<string, unknown>[]) =>
     [...rows].sort((left, right) => String(left.id).localeCompare(String(right.id)))
 
-  // Regression proof: in beginDatasetTransaction, take no lock. The other process's compaction
-  // then merges the 16 files while the write is open, the write still commits, and the two rows
-  // it replaced read twice. DuckLake keeps the write's two deletes in the catalog, which is what
-  // loses them (duckdb/ducklake#1484).
+  // The other process's compaction merges the 16 files while the write is open, and commits first.
+  // The write then conflicts and reruns. Regression proof: run on DuckDB 1.5.6, whose DuckLake
+  // build predates 08089b16dc. The write then commits on top of the merge, and the two rows it
+  // replaced read twice: DuckLake kept its two deletes in the catalog (fixed by duckdb/ducklake#1579).
   test("a write open in one process keeps its deletes across another's compaction", async () => {
     await withLake(async (options) => {
       const writer = new DuckLakeStorage(options)
@@ -1813,7 +1847,7 @@ describe("DuckLakeStorage automatic compaction on a PostgreSQL catalog", () => {
       try {
         await fillAccounts(writer)
 
-        // The compaction runs, and finishes, while the write's transaction holds the lock.
+        // The compaction runs, and finishes, while the write's transaction is open.
         let filesWhileOpen: number | undefined
         beforeCommit(writer, async () => {
           if (filesWhileOpen !== undefined) {
@@ -1840,62 +1874,11 @@ describe("DuckLakeStorage automatic compaction on a PostgreSQL catalog", () => {
           expected
         )
 
-        // The compaction waited for the write, then yielded to it, as to a conflict.
-        expect(filesWhileOpen).toBe(16)
+        expect(filesWhileOpen).toBeLessThan(16)
         expect(warn).not.toHaveBeenCalled()
-
-        // Once the write is done, the next compaction merges the files and keeps every row.
-        const next = new DuckLakeStorage(options)
-        try {
-          compactionOf(next).afterCommit(accounts)
-          await compactionOf(next).close()
-
-          const [health] = await next.maintenance.describeStorage([accounts.id])
-          expect(health?.dataFiles).toBeLessThan(16)
-          expect(sortedById(await collectRows(next.readRows({ datasetId: accounts.id })))).toEqual(
-            expected
-          )
-        } finally {
-          await next.close()
-        }
       } finally {
         warn.mockRestore()
         await compactor.close()
-        await writer.close()
-      }
-    })
-  }, 60_000)
-
-  // Regression proof: in beginTransactionOnLatestVersion, take the lock after readLatestVersion.
-  // The first read of the lake then finds no lock held. DuckDB commits a transaction's databases
-  // in reverse order of first use, so a lock taken after it would end before DuckLake commits.
-  test("a write holds its dataset's lock before it first reads the lake", async () => {
-    await withLake(async (options) => {
-      const writer = new DuckLakeStorage(options)
-      const adminSql = createAdminSql()
-
-      try {
-        await fillAccounts(writer)
-
-        const reader = (writer as unknown as { snapshotReader: DuckLakeSnapshotReader })
-          .snapshotReader
-        const readLatest = reader.getLatestVersionSummaryAtCurrentSnapshot.bind(reader)
-
-        const locksAtFirstRead: unknown[] = []
-        spyOn(reader, "getLatestVersionSummaryAtCurrentSnapshot").mockImplementation(
-          async (...args) => {
-            locksAtFirstRead.push(...(await datasetLocks(adminSql, options, accounts.id)))
-            return readLatest(...args)
-          }
-        )
-
-        const merge = await writer.beginMerge({ dataset: accounts })
-        await merge.writeChanges([change.upsert({ id: "b1_3", batch: 100 })])
-        await merge.commit()
-
-        expect(locksAtFirstRead).toEqual([{ mode: "ShareLock", granted: true }])
-      } finally {
-        await adminSql.close()
         await writer.close()
       }
     })
@@ -1945,55 +1928,6 @@ function createAdminSql(): SQL {
   url.password = process.env.SIXB_DUCKLAKE_POSTGRES_PASSWORD ?? "test"
 
   return new SQL({ url: url.toString(), max: 1 })
-}
-
-interface DatasetLockRow {
-  readonly mode: string
-  readonly granted: boolean
-}
-
-/** The PostgreSQL advisory locks held on, or waited for, a dataset's lock key. */
-async function datasetLocks(
-  sql: SQL,
-  options: DuckLakeStorageOptions,
-  datasetId: string
-): Promise<DatasetLockRow[]> {
-  const { metadataSchema } = options.catalog as { readonly metadataSchema: string }
-  const name = `sixb:${metadataSchema}:${encodeDatasetTableName(datasetId)}`
-
-  // A bigint advisory key is stored as its high and low 32 bits.
-  return (await sql.unsafe(
-    `
-      SELECT mode, granted FROM pg_locks
-      WHERE locktype = 'advisory'
-        AND objsubid = 1
-        AND ((classid::bigint << 32) | objid::bigint) = hashtextextended($1, 0)
-    `,
-    [name]
-  )) as DatasetLockRow[]
-}
-
-async function waitForDatasetLock(
-  sql: SQL,
-  options: DuckLakeStorageOptions,
-  datasetId: string,
-  lock: DatasetLockRow
-): Promise<void> {
-  const deadline = Date.now() + 10_000
-  let locks: DatasetLockRow[] = []
-
-  while (Date.now() < deadline) {
-    locks = await datasetLocks(sql, options, datasetId)
-    if (locks.some((row) => row.mode === lock.mode && row.granted === lock.granted)) {
-      return
-    }
-
-    await sleep(20)
-  }
-
-  throw new Error(
-    `[SixbDuckLake] Expected a ${lock.granted ? "granted" : "waiting"} ${lock.mode} on dataset '${datasetId}', found ${JSON.stringify(locks)}.`
-  )
 }
 
 async function expectCatalogConnectionsAtMost(

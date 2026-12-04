@@ -63,7 +63,6 @@ export async function applyDatasetMergeFromRelation(
           dataChangeExpected: orderingChanged,
           sourceRowCount,
           resultingRowCount: { kind: "exact", value: previousRowCount },
-          targetWasEmpty: previousRowCount === 0,
           insertedRows: 0,
           deletedRows: 0,
         }
@@ -111,7 +110,6 @@ export async function applyDatasetMergeFromRelation(
           kind: "exact",
           value: previousRowCount + effects.inserts - effects.deletes,
         },
-        targetWasEmpty: previousRowCount === 0,
         insertedRows: effects.inserts + effects.updates,
         deletedRows: effects.updates + effects.deletes,
       }
