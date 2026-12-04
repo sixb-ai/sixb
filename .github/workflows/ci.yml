@@ -257,6 +257,11 @@ jobs:
         if: steps.scope.outputs.run != 'false'
         run: bun install --frozen-lockfile
 
+      # Outside the suites' startup hooks, with retries: see the script.
+      - name: Pull test images
+        if: steps.scope.outputs.run != 'false'
+        run: bun scripts/pull-test-images.ts '${{ matrix.package }}'
+
       - name: E2E tests
         if: steps.scope.outputs.run != 'false'
         run: bun --filter '${{ matrix.package }}' test:e2e
