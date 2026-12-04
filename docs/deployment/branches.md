@@ -212,6 +212,17 @@ source: { repository: "acme/shop", previewDomain: "shop-preview.dev" },
 - Point a wildcard record, `*.shop-preview.dev`, at production's API server, with a wildcard
   certificate. Production forwards each host to its branch, WebSockets included.
 
+## When the branch changes an object type
+
+A branch starts on the shapes production's objects fit. Its own start, `sixb dev --branch` or its
+preview, checks its copy against its code as a deploy does, and runs the migrations its code adds
+([Migrations](../ontology/migrations.md)):
+
+- They rewrite the branch's data only. Production's objects, and the migrations it has run, stay.
+- A change no migration covers is a warning, as in `sixb dev`: the branch starts, and the migration
+  runs once you add it.
+- A migration run production left open goes with the copy, and the branch finishes it on its own.
+
 ## Limits
 
 | When | The branch |
