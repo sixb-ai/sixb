@@ -187,7 +187,6 @@ import {
   WorkerTestModel,
   type WorkerTestStreamEvent,
 } from "../../agent/tests/worker-model-fixture"
-import { AGENT_CONTEXT_DEFAULT_BYTES_PER_TOKEN } from "../../core/src/agents/context-token-rate"
 import { createSixbApi, SixbServer } from "../../server/src/server"
 import { createTestBrowserPolicy } from "../../server/tests/helpers"
 import { AgentWorker, type AgentWorkerOptions } from "../src"
@@ -6337,10 +6336,10 @@ describe("AgentWorker", () => {
         '<memory repo="user">\n# Before\n</memory>\n\n<memory repo="project">\n# Shared\n</memory>\n</sixb_memory>'
       )
       // Everyone who can run the agent reads and adds to the project's memory.
-      expect(system).toContain("- project/: what everyone in this project should know")
+      expect(system).toContain("project/ holds what everyone in this project should know")
       expect(system).not.toContain("# After")
       expect(system).toContain(
-        "For in-place edits, topic files, or merge conflicts, read .sixb/agent/skills/sixb-memory/SKILL.md."
+        "For in-place edits, topic files or merge conflicts, read .sixb/agent/skills/sixb-memory/SKILL.md."
       )
 
       const sandbox = await waitFor(
@@ -7356,7 +7355,9 @@ describe("AgentWorker", () => {
       expect(capturedSystem).toContain('they mean the user {"type":"user","id":"usr_requester"}.')
       // Regression proof: give workflow plans every project skill, or the conversation's
       // project instructions, and these fail.
-      expect(capturedSystem).toContain("- project-matching: Use for project-matching.")
+      expect(capturedSystem).toContain(
+        "- project-matching (.sixb/agent/skills/project-matching/SKILL.md): Use for project-matching."
+      )
       expect(capturedSystem).not.toContain("customer-replies")
       expect(capturedSystem).not.toContain("Always answer in French.")
       const installedSkills = sandboxes.sandboxes[0]?.writtenFiles
@@ -9179,13 +9180,13 @@ describe("AgentWorker", () => {
         stdoutValue(secondBash.stdout, "bashEnv")
       )
       const systemPrompt = firstEnvironment.turnContext.systemPrompt
-      expect(systemPrompt).toContain("<sixb_mode_rules>")
+      expect(systemPrompt).toContain("<sixb_rules>")
       expect(systemPrompt).toContain("The project is an ontology of object types")
-      expect(systemPrompt).toContain("Read and change its live data with the `sixb` CLI")
-      expect(systemPrompt).toContain("`inspect <type> <id>`")
+      expect(systemPrompt).toContain("Read and change its live data with `sixb`")
+      expect(systemPrompt).toContain("| inspect <type> <id> |")
       // The project has no skills; the catalog holds only the built-in one.
-      expect(systemPrompt).toContain("Skills: read a skill's SKILL.md")
-      expect(systemPrompt).toContain("\n- sixb-artifacts: ")
+      expect(systemPrompt).toContain("<skills>\nRead a skill's SKILL.md")
+      expect(systemPrompt).toContain("\n- sixb-artifacts (")
       expect(systemPrompt).not.toContain("<agent_instructions>")
       expect(systemPrompt).not.toContain("/tmp/sixb-recording-sandbox")
 
@@ -9445,7 +9446,7 @@ describe("AgentWorker", () => {
         run,
       })
     )
-    expect(environment.turnContext.systemPrompt).toContain("<sixb_runtime_context>")
+    expect(environment.turnContext.systemPrompt).toContain("<sixb_cli>")
     expect(recording.sandboxes).toHaveLength(0)
 
     try {
@@ -13640,7 +13641,7 @@ describe("AgentWorker", () => {
       })
       const run = await waitForTerminalRun(storage, runId)
       expect(run.status).toBe("succeeded")
-      expect(capturedSystem).toContain("(.sixb/agent/skills/acme-style/SKILL.md)")
+      expect(capturedSystem).toContain("(.sixb/agent/skills/acme-style/SKILL.md):")
       expect(capturedSystem).toContain("Use when drafting Acme customer-facing messages.")
       expect(capturedSystem).toContain(
         "<agent_instructions>\nAlways answer in French.\n</agent_instructions>"
@@ -13995,7 +13996,7 @@ describe("AgentWorker", () => {
 
       // The system prompt says who takes part; each message when it was sent, then who sent it.
       expect(system).toMatch(
-        /<\/sixb_runtime_facts>\n\n<sixb_conversation>\nThis conversation is shared\. Its owner: usr_alice\.\nAlso taking part: usr_bob\.[\s\S]*<\/sixb_conversation>/
+        /<\/sixb_request>\n\n<sixb_conversation>\nThis conversation is shared\. Its owner: usr_alice\.\nAlso taking part: usr_bob\.[\s\S]*<\/sixb_conversation>/
       )
       expect(closings[1]).toMatch(
         /^\n\n<sixb_current_time time_zone="America\/New_York" locale="en-US">[^<]*<\/sixb_current_time>\n<sixb_author id="usr_bob">usr_bob<\/sixb_author>$/
@@ -14037,14 +14038,14 @@ describe("AgentWorker", () => {
       expect(run.status).toBe("succeeded")
       // The requester's settings are their message's, never the prompt's (see the replay test).
       expect(capturedSystem).not.toContain("Asia/Kolkata")
-      expect(capturedSystem).toContain("<sixb_mode_rules>")
-      expect(capturedSystem).toContain("<sixb_runtime_context>")
+      expect(capturedSystem).toContain("<sixb_rules>")
+      expect(capturedSystem).toContain("<sixb_cli>")
       expect(capturedSystem).toContain("The project is an ontology of object types")
-      expect(capturedSystem).toContain("Read and change its live data with the `sixb` CLI")
-      expect(capturedSystem).toContain("Sixb CLI")
+      expect(capturedSystem).toContain("Read and change its live data with `sixb`")
+      expect(capturedSystem).toContain("sixb objects search <text> [--type <type>]")
       expect(capturedSystem).not.toContain("<agent_instructions>")
-      expect(capturedSystem).toContain("Skills: read a skill's SKILL.md")
-      expect(capturedSystem).toContain("\n- sixb-artifacts: ")
+      expect(capturedSystem).toContain("<skills>\nRead a skill's SKILL.md")
+      expect(capturedSystem).toContain("\n- sixb-artifacts (")
       const createOptions = sandboxes.createOptions[0]
       expect(createOptions?.network).toMatchObject({
         mode: "restricted",
