@@ -106,6 +106,8 @@ async function crashThenResume(primitive: "sync" | "pipeline") {
 
   const crashed = await runProcess(env, primitive, "crash")
   expect(crashed.exitCode, crashed.stderr).toBe(SIGKILL_EXIT_CODE)
+  // A lease lost before the commit lets the same worker run the job again: attempt 3, not 2.
+  expect(crashed.stderr).not.toContain("Lost lease")
 
   const resumed = await runProcess(env, primitive, "resume")
   expect(resumed.exitCode, resumed.stderr).toBe(0)
