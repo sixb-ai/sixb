@@ -12,8 +12,8 @@ import {
   tableRowCount,
 } from "./ducklake-storage-stats"
 import { CatalogMovedError, commitVersionTransaction } from "./ducklake-version-transaction"
-import { encodeDatasetSequenceTableName, encodeDatasetTableName } from "./names"
-import { buildDatasetLockSql, duckLakeAlias, quoteIdentifier, quoteSqlString } from "./sql"
+import { encodeDatasetSequenceTableName } from "./names"
+import { duckLakeAlias, quoteIdentifier, quoteSqlString } from "./sql"
 import type { SixbCommitMetadata } from "./versions"
 
 /**
@@ -29,33 +29,21 @@ const FLUSH_INLINED_ROWS = 1_000
 /** Small files a dataset's tables may hold before they are merged. */
 const MERGE_SMALL_FILES = 16
 
-/** Most files one merge reads, so that one pass, and the commits waiting behind it, stay short. */
+/**
+ * Most files one merge or rewrite of a table writes, so that one commit, and the writes waiting
+ * behind it, stay short. Each holds about 512 MB at most, from one partition, so a rewrite of up
+ * to about 2 GB of a partition's rows fits one commit.
+ */
 const MERGE_MAX_FILES = 256
+const REWRITE_MAX_FILES = 4
 
 /**
  * DuckLake commits a transaction on top of non-conflicting commits that landed since it began,
  * waiting before each retry: 10 retries and about 11 s of waiting by default, while this
- * provider's connection waits too. A rewrite and a merge retry 3 times, about half a second; a
- * flush never does. A conflict fails at once whatever the count, and the compaction yields.
+ * provider's connection waits too. Compaction retries 3 times, about half a second. A conflict
+ * fails at once whatever the count, and the compaction yields.
  */
 const COMPACTION_COMMIT_RETRIES = 3
-
-/**
- * A flush never commits on top of another commit. Overtaken by one, of any table and from any
- * client, DuckLake (build ac7595b0) writes the flush's delete file but leaves the deletes it moved
- * in the catalog too, and scans of that data file then skip them: replaced rows read again, and a
- * merge's insert finds the row its own delete removed, so the upsert is lost. An overtaken flush
- * fails as a conflict instead, compaction yields, and a later check flushes again.
- */
-const FLUSH_COMMIT_RETRIES = 0
-
-/**
- * How long compaction waits for another process's writes to a dataset on a PostgreSQL catalog. A
- * write holds the dataset for its transaction only, and a small merge takes about 100 ms in all,
- * so this covers the writes in flight. It also bounds the stall compaction causes meanwhile: writes in
- * this process wait behind its commit slot, and other processes' writes queue behind its request.
- */
-const COMPACTION_LOCK_TIMEOUT = "500ms"
 
 interface DatasetCompactionState {
   /** Commits since the last pass began, counting from the first commit's check. */
@@ -86,11 +74,11 @@ const warnedPartitionedDatasets = new Set<string>()
  * dataset versions (see `commitMaintenance`). Time travel to a retained version reads the same
  * rows after them.
  *
- * Each commit takes the catalog commit lock, as writes do, and a merge reads at most
- * `MERGE_MAX_FILES` files, so writes in this process wait one short commit at most; a backlog
- * takes several passes. A compaction that conflicts with another process's write, or on a
- * PostgreSQL catalog waits too long for one (see `lockDataset`), yields: the next check tries
- * again.
+ * Each commit takes the catalog commit lock, as writes do, and writes at most `MERGE_MAX_FILES`
+ * or `REWRITE_MAX_FILES` files, so writes in this process wait one short commit at most; a backlog
+ * takes several passes. Another process's write and a compaction of its files conflict, whichever
+ * commits second: the write reruns, the compaction yields until the next check. DuckLake before
+ * 08089b16dc committed the write instead, and lost its deletes (fixed by duckdb/ducklake#1579).
  */
 export class DuckLakeCompaction {
   private readonly datasets = new Map<string, DatasetCompactionState>()
@@ -174,18 +162,13 @@ export class DuckLakeCompaction {
       progressed = await this.commitMaintenance(
         dataset,
         this.flushCalls(plan.table),
-        FLUSH_COMMIT_RETRIES,
         plan.flushesDeletes
       )
     }
 
     if (plan.compact) {
       progressed =
-        (await this.commitMaintenance(
-          dataset,
-          this.compactCalls(plan.table),
-          COMPACTION_COMMIT_RETRIES
-        )) || progressed
+        (await this.commitMaintenance(dataset, this.compactCalls(plan.table))) || progressed
     }
 
     return progressed
@@ -230,7 +213,7 @@ export class DuckLakeCompaction {
   /** Rewrites the files carrying enough deletes first: DuckLake merges no file with deletes. */
   private compactCalls(table: DatasetTableRef): readonly string[] {
     return this.tableNames(table).flatMap((name) => [
-      `CALL ducklake_rewrite_data_files(${this.aliasSql()}, ${quoteSqlString(name)}, delete_threshold => ${REWRITE_DELETED_SHARE})`,
+      `CALL ducklake_rewrite_data_files(${this.aliasSql()}, ${quoteSqlString(name)}, delete_threshold => ${REWRITE_DELETED_SHARE}, max_compacted_files => ${REWRITE_MAX_FILES})`,
       `CALL ducklake_merge_adjacent_files(${this.aliasSql()}, ${quoteSqlString(name)}, max_file_size => ${SMALL_FILE_BYTES}, max_compacted_files => ${MERGE_MAX_FILES})`,
     ])
   }
@@ -246,7 +229,6 @@ export class DuckLakeCompaction {
   private async commitMaintenance(
     dataset: DatasetDefinition,
     calls: readonly string[],
-    retries: number,
     movesUnreported = false
   ): Promise<boolean> {
     return this.withCommitRuntime(async (runtime) => {
@@ -255,7 +237,6 @@ export class DuckLakeCompaction {
 
       await runtime.run("BEGIN TRANSACTION")
       try {
-        await this.lockDataset(runtime, dataset)
         await runtime.run(
           `CALL ${quoteIdentifier(duckLakeAlias(this.options))}.set_commit_message(${quoteSqlString("Sixb")}, ${quoteSqlString(`compact dataset ${dataset.id}`)}, extra_info => ${quoteSqlString(compactionCommitInfo(dataset))})`
         )
@@ -264,7 +245,7 @@ export class DuckLakeCompaction {
           moved = (await runtime.query(call)).some(movedAnything) || moved
         }
 
-        await this.commit(runtime, dataset, retries)
+        await this.commit(runtime, dataset)
         committed = true
       } catch (error) {
         await runtime.run("ROLLBACK").catch(() => {
@@ -281,50 +262,8 @@ export class DuckLakeCompaction {
     })
   }
 
-  /**
-   * On a PostgreSQL catalog, takes the dataset's lock, exclusive of writes in any process (see
-   * `beginDatasetTransaction`), as the transaction's first statement. Waiting for the writes in
-   * flight lets compaction in: later writes queue behind it, where a try-lock under steady writes
-   * almost never found the dataset free. A pass that waits `COMPACTION_LOCK_TIMEOUT` in vain
-   * yields to the writes, as to a conflict.
-   */
-  private async lockDataset(
-    runtime: DuckDbQueryRuntime,
-    dataset: DatasetDefinition
-  ): Promise<void> {
-    if (this.options.catalog.type !== "postgres") {
-      return
-    }
-
-    const tableName = encodeDatasetTableName(dataset.id)
-    try {
-      await runtime.run(
-        buildDatasetLockSql(this.options, tableName, {
-          mode: "exclusive",
-          timeout: COMPACTION_LOCK_TIMEOUT,
-        })
-      )
-    } catch (error) {
-      if (
-        error instanceof Error &&
-        error.message.includes("canceling statement due to lock timeout")
-      ) {
-        throw new CatalogMovedError(
-          `[SixbDuckLake] Writes to dataset '${dataset.id}' held it for ${COMPACTION_LOCK_TIMEOUT}; compaction yields.`,
-          { cause: error }
-        )
-      }
-
-      throw error
-    }
-  }
-
-  private async commit(
-    runtime: DuckDbQueryRuntime,
-    dataset: DatasetDefinition,
-    retries: number
-  ): Promise<void> {
-    await runtime.run(`SET ducklake_max_retry_count = ${retries}`)
+  private async commit(runtime: DuckDbQueryRuntime, dataset: DatasetDefinition): Promise<void> {
+    await runtime.run(`SET ducklake_max_retry_count = ${COMPACTION_COMMIT_RETRIES}`)
     try {
       await commitVersionTransaction(runtime, dataset.id)
     } finally {

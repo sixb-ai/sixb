@@ -28,15 +28,20 @@ describe("normalizeDuckDbTimestampValue", () => {
     )
   })
 
-  test("does not normalize strings with invalid calendar days so DuckDB can refuse them", () => {
-    // Feb 29 on non-leap year 2026
-    expect(normalizeDuckDbTimestampValue("2026-02-29T10:00:00-08:00")).toBe(
-      "2026-02-29T10:00:00-08:00"
-    )
-    // Non-existent day
-    expect(normalizeDuckDbTimestampValue("2026-02-30T10:00:00+02:00")).toBe(
-      "2026-02-30T10:00:00+02:00"
-    )
+  test("refuses a calendar day that does not exist", () => {
+    for (const value of ["2026-02-29T10:00:00-08:00", "2026-02-30T10:00:00Z"]) {
+      expect(() => normalizeDuckDbTimestampValue(value)).toThrow("names a day that does not exist")
+    }
+  })
+
+  // DuckDB 2.0's appender drops a zone name instead of refusing it: 10:00 EST would read as 10:00
+  // UTC.
+  test("refuses a zone DuckDB would drop", () => {
+    for (const zone of ["GMT", "EST", "America/New_York", "GMT+0200", "UTC+2", "+02"]) {
+      expect(() => normalizeDuckDbTimestampValue(`2026-09-09 10:00:00 ${zone}`)).toThrow(
+        "is not a timestamp DuckDB reads"
+      )
+    }
   })
 
   test("normalizes Date instances to ISO UTC strings", () => {
@@ -44,8 +49,15 @@ describe("normalizeDuckDbTimestampValue", () => {
     expect(normalizeDuckDbTimestampValue(date)).toBe("2017-01-02T17:51:02.000Z")
   })
 
-  test("returns original string if value does not have a timezone offset", () => {
-    expect(normalizeDuckDbTimestampValue("not-a-timestamp")).toBe("not-a-timestamp")
-    expect(normalizeDuckDbTimestampValue("9/9/2026")).toBe("9/9/2026")
+  test("keeps a timestamp that names no offset", () => {
+    for (const value of ["2026-09-09", "2026-09-09 10:00:00", " 2026-09-09 10:00:00 UTC "]) {
+      expect(normalizeDuckDbTimestampValue(value)).toBe(value)
+    }
+  })
+
+  test("refuses a string that is not a timestamp", () => {
+    for (const value of ["not-a-timestamp", "9/9/2026"]) {
+      expect(() => normalizeDuckDbTimestampValue(value)).toThrow("is not a timestamp DuckDB reads")
+    }
   })
 })

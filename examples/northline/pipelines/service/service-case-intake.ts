@@ -58,7 +58,7 @@ export const deriveServiceCases = definePipelineStep("derive-service-cases")
               1100 + list_sum(
                 list_transform(
                   range(1, length(alarm_id) + 1),
-                  i -> ascii(substr(alarm_id, i, 1)) * i
+                  lambda i: ascii(substr(alarm_id, i, 1)) * i
                 )
               ) % 800
               AS VARCHAR

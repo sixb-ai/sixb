@@ -522,7 +522,12 @@ describe("DuckLakeStorage writes and latest reads", () => {
       { id: "e1", createdAt: "2017-01-02T09:51:02-08:00" },
       { id: "e2", createdAt: "2017-01-02T17:51:02Z" },
       { id: "e3", createdAt: new Date("2017-01-02T17:51:02.000Z") },
+      { id: "e4", createdAt: "2017-01-02 17:51:02 UTC" },
     ])
+    const refused = await write
+      .writeRows([{ id: "e5", createdAt: "2017-01-02 12:51:02 EST" }])
+      .catch((error: unknown) => error)
+    expect(String(refused)).toContain("is not a timestamp DuckDB reads")
     await write.commit()
 
     const rows = await collectRows(storage.readRows({ datasetId: eventsDataset.id }))
@@ -530,6 +535,7 @@ describe("DuckLakeStorage writes and latest reads", () => {
       { id: "e1", createdAt: "2017-01-02T17:51:02.000Z" },
       { id: "e2", createdAt: "2017-01-02T17:51:02.000Z" },
       { id: "e3", createdAt: "2017-01-02T17:51:02.000Z" },
+      { id: "e4", createdAt: "2017-01-02T17:51:02.000Z" },
     ])
   })
 
@@ -874,10 +880,10 @@ describe("DuckLakeStorage keyed snapshot writes", () => {
 
     const grown = [...seedRows, { id: "new1", name: "new", score: 1 }]
     const growth = await snapshot(accounts, grown)
-    // A difference that only adds or only removes rows also rewrites an unchanged one.
-    expect(await feedOf(accounts, growth.versionId)).toEqual({ delete: 1, insert: 2 })
+    expect(await feedOf(accounts, growth.versionId)).toEqual({ insert: 1 })
     expect(await sortedRows(accounts, growth.versionId)).toEqual(readRows(grown))
 
+    // A difference that only removes rows also rewrites an unchanged one.
     const shrunk = grown.filter((row) => row.id !== "a7")
     const shrink = await snapshot(accounts, shrunk)
     expect(await feedOf(accounts, shrink.versionId)).toEqual({ delete: 2, insert: 1 })

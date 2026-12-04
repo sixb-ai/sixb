@@ -409,10 +409,13 @@ class PostgresBranchCatalogs implements BranchCatalogs {
     )
   }
 
-  private execute(runtime: DuckDbQueryRuntime, statements: readonly string[]): Promise<void> {
-    return runtime.run(
-      `CALL postgres_execute(${quoteSqlString(this.metadataCatalog)}, ${quoteSqlString(statements.join(";\n"))})`
-    )
+  /** Runs each statement where the catalog lives: DuckDB 2.0's `postgres_execute` takes one. */
+  private async execute(runtime: DuckDbQueryRuntime, statements: readonly string[]): Promise<void> {
+    for (const statement of statements) {
+      await runtime.run(
+        `CALL postgres_execute(${quoteSqlString(this.metadataCatalog)}, ${quoteSqlString(statement)})`
+      )
+    }
   }
 }
 

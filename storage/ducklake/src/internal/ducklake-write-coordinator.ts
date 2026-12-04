@@ -39,7 +39,6 @@ import type { DuckLakeDatasetCatalog } from "./ducklake-dataset-catalog"
 import { createDuckLakeMergeSession, type DuckLakeCommitMergeInput } from "./ducklake-merge-session"
 import type { DuckLakeSnapshotReader, DuckLakeVersionSummary } from "./ducklake-snapshot-reader"
 import {
-  beginDatasetTransaction,
   beginTransactionOnLatestVersion,
   CatalogMovedError,
   commitVersionTransaction,
@@ -685,7 +684,7 @@ export class DuckLakeWriteCoordinator {
       input.expectedLatestVersionId === undefined &&
       !isSqliteCatalog(this.options.catalog)
     ) {
-      await beginDatasetTransaction(this.options, input.runtime, input.dataset.id)
+      await input.runtime.run("BEGIN TRANSACTION")
       return undefined
     }
 
@@ -804,35 +803,41 @@ export class DuckLakeWriteCoordinator {
  * more of their parent than its lineage do not build on unseen versions (see
  * `mustCommitOnReadSnapshot`).
  *
+ * Every write runs a DELETE but an unkeyed append, and from DuckDB 2.0.1 a DELETE, even of no row,
+ * conflicts with any concurrent insert into the table (duckdb/ducklake#1394). It does so only while
+ * it is uncommitted, though: once committed, only rows it deleted conflict with later commits.
+ *
  * - A version that changes no rows claims: it is also how it gets a snapshot.
- * - A write into an empty table claims, whatever it holds. It deletes nothing, so a snapshot that
- *   also read the table empty would delete nothing either, and keep the rows it replaces.
- * - A snapshot that changes rows needs no claim: it both inserts and deletes rows, so any
- *   concurrent change to the table's rows conflicts with it. One that replaced every row does;
- *   one that wrote only the rows that differ rewrites an unchanged row when it would only insert
- *   or only delete (see `applyKeyedSnapshot`), rather than claim.
- * - A keyed append or merge claims. DuckLake has no primary key: two writes that insert one new
- *   key both commit unless the earlier one claims.
- * - An unkeyed append into a table with rows claims when the lineage it stores carries a
- *   dependency, or is unknown. A concurrent snapshot of that table deletes rows, and conflicts.
+ * - A keyed write that inserts rows needs no claim, though DuckLake has no primary key. It deletes
+ *   its keys first (see `deleteAppendedKeys`), so of two writes of one new key, whatever their
+ *   modes, the one that commits second fails.
+ * - A merge that inserts no rows claims. Its deletes alone do not conflict with a concurrent
+ *   delete from other files, which would commit on top of it unseen, counting rows from the
+ *   parent it read. A keyed snapshot that would only delete rewrites an unchanged row instead
+ *   (see `addUnchangedRowToDelta`).
+ * - A snapshot that deleted rows needs no claim: any later concurrent insert conflicts with its
+ *   deletes, and any later delete with its inserts.
+ * - Any other write claims when the lineage it stores carries a dependency, or is unknown: a
+ *   concurrent unkeyed append, which only inserts, would otherwise commit on top of it unseen.
  */
 function mustClaimTable(
   input: DuckLakeCommitVersionOutcomeRuntimeInput,
   changeResult: ApplyDatasetRowsResult,
   lineage: DatasetVersionLineage | undefined
 ): boolean {
-  if (!changeResult.dataChangeExpected || changeResult.targetWasEmpty) {
+  if (!changeResult.dataChangeExpected) {
     return true
   }
 
-  if (input.mode === "snapshot") {
+  if (input.mode === "merge" && changeResult.insertedRows === 0) {
+    return true
+  }
+
+  if (input.mode === "snapshot" && changeResult.deletedRows > 0) {
     return false
   }
 
-  return (
-    getDatasetPrimaryKeyColumns(input.dataset) !== null ||
-    carriesDependencies(input.producer, lineage)
-  )
+  return carriesDependencies(input.producer, lineage)
 }
 
 /**
