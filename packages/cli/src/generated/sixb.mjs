@@ -109,12 +109,22 @@ function parseCommandArgs(args, kinds, command, positionalCount = 0) {
   }
   const [minimum, maximum] = typeof positionalCount === "number" ? [positionalCount, positionalCount] : positionalCount;
   if (positionals.length < minimum || positionals.length > maximum) {
-    fail(`Invalid arguments for '${command}'.`);
+    const given = positionals.map((positional) => `'${positional}'`).join(" ");
+    fail(`Invalid arguments for '${command}': it takes ${argumentCount(minimum, maximum)}, not ${positionals.length}${given ? ` (${given})` : ""}.`, "invalid_arguments", `Run \`sixb ${command} --help\`.`);
   }
   return {
     positionals,
     options
   };
+}
+function argumentCount(minimum, maximum) {
+  if (maximum === Number.POSITIVE_INFINITY)
+    return `at least ${minimum} arguments`;
+  if (minimum !== maximum)
+    return `${minimum} to ${maximum} arguments`;
+  if (minimum === 0)
+    return "no arguments";
+  return minimum === 1 ? "1 argument" : `${minimum} arguments`;
 }
 function requestsHelp(args) {
   const separator = args.indexOf("--");
@@ -2037,7 +2047,7 @@ async function actions(api, args, requestWaitMs = ACTION_REQUEST_WAIT_MS) {
       }, { signal: waiting }));
     } catch (error) {
       if (!waiting.aborted)
-        throw error;
+        throw subjectType ? error : withSubjectHint(error);
       throw new CliError({
         code: "action_wait_timeout",
         message: `Action run '${requestedRunId}' did not finish within ${requestWaitMs / 1000} ` + "seconds. It was not cancelled.",
@@ -2046,6 +2056,16 @@ async function actions(api, args, requestWaitMs = ACTION_REQUEST_WAIT_MS) {
     }
   }
   fail(`Unknown actions command '${sub}'.`);
+}
+function withSubjectHint(error) {
+  if (!(error instanceof CliError) || error.body.hint !== undefined)
+    return error;
+  if (!error.body.message.includes("requires an object subject"))
+    return error;
+  return new CliError({
+    ...error.body,
+    hint: "Name it with --subject-type <type> --subject-id <id>: the --file JSON holds only its params."
+  }, error.exitCode);
 }
 
 // src/commands/artifacts.ts

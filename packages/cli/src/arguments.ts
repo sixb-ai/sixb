@@ -54,13 +54,26 @@ export function parseCommandArgs<const T extends OptionKinds>(
   const [minimum, maximum] =
     typeof positionalCount === "number" ? [positionalCount, positionalCount] : positionalCount
   if (positionals.length < minimum || positionals.length > maximum) {
-    fail(`Invalid arguments for '${command}'.`)
+    const given = positionals.map((positional) => `'${positional}'`).join(" ")
+    fail(
+      `Invalid arguments for '${command}': it takes ${argumentCount(minimum, maximum)}, not ${positionals.length}${given ? ` (${given})` : ""}.`,
+      "invalid_arguments",
+      `Run \`sixb ${command} --help\`.`
+    )
   }
   return {
     positionals,
     // Every assigned option was checked against its declared kind above.
     options: options as { [K in keyof T]?: OptionValue<T[K]> },
   }
+}
+
+/** `no arguments`, `1 argument`, `2 to 3 arguments`, `at least 2 arguments`: what a command's positionals may be. */
+function argumentCount(minimum: number, maximum: number): string {
+  if (maximum === Number.POSITIVE_INFINITY) return `at least ${minimum} arguments`
+  if (minimum !== maximum) return `${minimum} to ${maximum} arguments`
+  if (minimum === 0) return "no arguments"
+  return minimum === 1 ? "1 argument" : `${minimum} arguments`
 }
 
 export function requestsHelp(args: readonly string[]): boolean {

@@ -76,7 +76,7 @@ export async function actions(
         )
       )
     } catch (error) {
-      if (!waiting.aborted) throw error
+      if (!waiting.aborted) throw subjectType ? error : withSubjectHint(error)
       throw new CliError(
         {
           code: "action_wait_timeout",
@@ -93,4 +93,20 @@ export async function actions(
     }
   }
   fail(`Unknown actions command '${sub}'.`)
+}
+
+/**
+ * The API names an action's missing subject in its own terms: the hint says how this command
+ * takes one, since a subject written into the params file is read as params.
+ */
+function withSubjectHint(error: unknown): unknown {
+  if (!(error instanceof CliError) || error.body.hint !== undefined) return error
+  if (!error.body.message.includes("requires an object subject")) return error
+  return new CliError(
+    {
+      ...error.body,
+      hint: "Name it with --subject-type <type> --subject-id <id>: the --file JSON holds only its params.",
+    },
+    error.exitCode
+  )
 }

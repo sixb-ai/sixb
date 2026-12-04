@@ -497,6 +497,20 @@ export function runSandboxCliContractSuite(given: SandboxCliContractImplementati
         )
         expect(facets.exitCode).toBe(2)
         expect(JSON.parse(facets.stderr).error.message).toContain('{"query": <query>, "facets":')
+
+        // An argument a command does not take is named, with where its usage is. Reproduce:
+        // put back the bare "Invalid arguments" in parseCommandArgs and regenerate the bundle.
+        const extra = await runCli(
+          implementation,
+          ["objects", "facets", "Technician", "--file", path],
+          apiEnv(api)
+        )
+        expect(JSON.parse(extra.stderr).error).toEqual({
+          code: "invalid_arguments",
+          message:
+            "Invalid arguments for 'objects facets': it takes no arguments, not 1 ('Technician').",
+          hint: "Run `sixb objects facets --help`.",
+        })
       } finally {
         api.close()
         await rm(tempDir, { recursive: true, force: true })
@@ -1199,6 +1213,32 @@ export function runSandboxCliContractSuite(given: SandboxCliContractImplementati
           "POST /api/actions/dispatch%2Fwork",
         ])
         expect(api.requests[0]?.body).toEqual({ params: {}, runId: "act/opaque" })
+      } finally {
+        api.close()
+      }
+    })
+
+    // Reproduce: throw the API's error as it is in the actions request command, and regenerate
+    // the bundle; the hint is missing.
+    test("says how to name an Action's subject when the API asks for one", async () => {
+      const message =
+        "Action 'acknowledge' requires an object subject: name the ServiceCase it acts on, by its object type and primary id."
+      const api = startTestApi((request) => {
+        if (request.method === "POST" && request.url.pathname === "/api/actions/acknowledge") {
+          return json({ error: message }, 400)
+        }
+      })
+      try {
+        const result = await runCli(
+          implementation,
+          ["actions", "request", "acknowledge"],
+          apiEnv(api)
+        )
+
+        expect(JSON.parse(result.stderr).error).toMatchObject({
+          message,
+          hint: "Name it with --subject-type <type> --subject-id <id>: the --file JSON holds only its params.",
+        })
       } finally {
         api.close()
       }
