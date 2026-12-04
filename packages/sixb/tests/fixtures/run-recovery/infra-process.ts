@@ -239,7 +239,9 @@ function report(result: unknown): never {
 }
 
 if (phase === "crash") {
-  if (primitive === "pipeline") await seedSource()
+  // Both primitives, though the sync never reads it: the first lake write opens the catalog and
+  // loads extensions, seconds on a slow runner, and inside the run it outlasted the short lease.
+  await seedSource()
 
   killRightAfterCommit()
   shortenTheQueueLease()
