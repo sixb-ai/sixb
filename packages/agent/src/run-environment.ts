@@ -1210,7 +1210,6 @@ function measureEnvironmentSystemPrompt(input: {
       : {}),
     sandboxResetAt: workspace?.resetAt,
     workspace: workspace?.promptContext,
-    ...(mode === "conversation" && input.sandbox.lend ? { lendsWorkspace: true } : {}),
     ...(mode === "subagent" && input.sandbox.lent ? { inParentWorkspace: true } : {}),
     ...(input.readOnly ? { readOnly: true } : {}),
     facts: requester === undefined ? {} : { requester },

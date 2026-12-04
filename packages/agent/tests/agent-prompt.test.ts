@@ -427,17 +427,11 @@ describe("agent system prompt", () => {
 
   test("tells a child in its parent's workspace that it changes the files there, with no out/", () => {
     // Removal proof: render subagentRules without inParentWorkspace; the child is told to write
-    // to out/. Render renderWorkspaceContext without lendsWorkspace; the parent is not told.
+    // to out/.
     const workspace = { workingDirectory: "/vercel/sandbox", retention: "persistent" as const }
     const blank = renderPrompt({ mode: "subagent", skills: [] })
     const child = renderPrompt({ mode: "subagent", skills: [], workspace, inParentWorkspace: true })
-    const parent = renderPrompt({
-      mode: "conversation",
-      skills: [],
-      workspace,
-      lendsWorkspace: true,
-    })
-    const alone = renderPrompt({ mode: "conversation", skills: [], workspace })
+    const parent = renderPrompt({ mode: "conversation", skills: [], workspace })
 
     expect(blank).toContain("Write files to return under `out/`")
     expect(blank).toContain("Files outside out/ are lost when the task ends.")
@@ -446,16 +440,9 @@ describe("agent system prompt", () => {
     expect(child).toContain('Working directory: "/vercel/sandbox"')
     expect(child).not.toContain("out/")
 
-    const rule = "The agents you start with spawn_agent work in this workspace on these same files"
-    expect(parent).toContain(rule)
-    expect(parent).toContain("pass readOnly for reviews or investigations")
-    // No contradiction in mode rules: isolated files/out/ transfer belongs to spawn_agent's schema.
-    expect(
-      parent.slice(parent.indexOf("<sixb_rules>"), parent.indexOf("</sixb_rules>"))
-    ).not.toContain("out/")
-    expect(alone).not.toContain(rule)
-    // It belongs to the workspace section, never to the rules every conversation shares.
-    expect(parent.indexOf(rule)).toBeLessThan(parent.indexOf("</workspace>"))
+    // How its children share the workspace is spawn_agent's description, said once there.
+    expect(parent).not.toContain("on these same files")
+    expect(parent).not.toContain("out/")
     // Workspace-attached runs get the checked-out project CLI commands.
     expect(parent).toContain("`sixb dev`, `env pull`, `check` and `typegen` run the project's own")
   })
