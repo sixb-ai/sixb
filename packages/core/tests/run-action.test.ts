@@ -17,6 +17,7 @@ import {
   SixbHost,
 } from "../src"
 import { type ActionRunHost, executeActionRun } from "../src/actions/run/execute"
+import { translateActionPhaseError } from "../src/actions/run/normalize"
 import { runAction } from "../src/actions/run/run-action"
 import { ACTION_TIMEOUT_MS, ActionRunSignals } from "../src/actions/run/signals"
 import type { ActionRunContext, PendingActionRun } from "../src/actions/run/types"
@@ -28,7 +29,13 @@ import {
   type LanguageModel,
   type LanguageModelStreamEvent,
 } from "../src/models"
-import type { ActionRunParams, ActionRunRecord } from "../src/storage"
+import {
+  type ActionRunParams,
+  type ActionRunRecord,
+  type Storage,
+  StorageTransactionError,
+  type StorageTransactionOptions,
+} from "../src/storage"
 import { decorateOperationScopedMethodForTesting } from "../src/storage/operation-scope"
 import { createTestActionExecution, createTestSixb } from "../src/testing"
 
@@ -830,6 +837,98 @@ describe("runAction", () => {
     }
     expect(edits).toBe(3)
     expect(await sixb.objects(Sensor).get("summary")).toBeNull()
+  })
+
+  // The Materializer runs a commit's transaction three times before its serialization failure
+  // reaches the run. Guard proof: drop the serialization branch of `translateActionPhaseError`
+  // (`actions/run/normalize.ts`) and the run fails with `action.phase_failed` after one attempt.
+  test("replays a commit whose transactions keep failing to serialize", async () => {
+    let edits = 0
+    const markPaid = defineAction("markPaid")
+      .on(Device)
+      .params({})
+      .edits(({ objects, subject }) => {
+        edits += 1
+        objects(Device).byId(subject.primaryId).update({ status: "paid" })
+      })
+
+    const inner = new InMemoryStorage()
+    let failures = 0
+    const storage = new Proxy(inner, {
+      get(target, property, receiver) {
+        if (property !== "transaction") return Reflect.get(target, property, receiver)
+
+        return (run: (tx: Storage) => unknown, options?: StorageTransactionOptions) =>
+          target.transaction(async (tx) => {
+            const result = await run(tx)
+            if (options?.isolation !== "serializable" || failures === 0) return result
+
+            failures -= 1
+            throw new StorageTransactionError("[Sixb] Forced serialization failure.", {
+              code: "serialization_failure",
+            })
+          }, options)
+      },
+    })
+    const host = new SixbHost({
+      id: "action-run-tests",
+      ontology: [Device],
+      actions: [markPaid],
+      broker: new InMemoryBroker(),
+      storage,
+      lakeStorage: new InMemoryLakeStorage(),
+      blobStorage: new InMemoryBlobStorage(),
+      queues: new InMemoryQueues(),
+    })
+    attachSixbErrorReporter(host, () => {})
+    const sixb = createTestSixb(host)
+    await sixb.objects(Device).upsert({ properties: { id: "device-1", name: "Device 1" } })
+
+    // Every transaction of the first attempt, and then of the second, fails.
+    failures = 6
+    const replayed = await sixb
+      .objects(Device)
+      .byId("device-1")
+      .requestAction({ action: markPaid, params: {} })
+
+    expect(replayed.status).toBe("succeeded")
+    expect(edits).toBe(3)
+    expect((await sixb.objects(Device).get("device-1"))?.properties.status).toBe("paid")
+
+    // Every transaction of all three attempts fails: nothing is committed.
+    edits = 0
+    failures = Number.POSITIVE_INFINITY
+    const exhausted = await sixb
+      .objects(Device)
+      .byId("device-1")
+      .requestAction({ action: markPaid, params: {} })
+
+    expect(exhausted).toMatchObject({
+      status: "failed",
+      error: { code: "action.read_conflict", retryable: true, details: { phase: "commit" } },
+    })
+    expect(edits).toBe(3)
+  })
+
+  // Only a commit's serialization failure is a conflict with other commits: a phase before it
+  // writes nothing, and a transaction that is no longer active did not conflict with anything.
+  // Guard proof: drop the serialization branch of `translateActionPhaseError` and the commit's
+  // failure becomes `action.phase_failed`.
+  test("treats only a commit's serialization failure as a read conflict", () => {
+    const ids = { actionId: "markPaid", runId: "act_1" }
+    const serialization = new StorageTransactionError("[Sixb] Forced serialization failure.", {
+      code: "serialization_failure",
+    })
+    const inactive = new StorageTransactionError("[Sixb] Forced inactive transaction.", {
+      code: "transaction_inactive",
+    })
+
+    const codeOf = (error: unknown, phase: "edits" | "commit") =>
+      (translateActionPhaseError(error, phase, ids) as { code?: string }).code
+
+    expect(codeOf(serialization, "commit")).toBe("action.read_conflict")
+    expect(codeOf(serialization, "edits")).toBe("action.phase_failed")
+    expect(codeOf(inactive, "commit")).toBe("action.phase_failed")
   })
 
   test("records a failed run when the action definition is missing", async () => {
