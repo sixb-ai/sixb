@@ -298,10 +298,18 @@ async function objectsQuery(api: ApiClient, args: readonly string[]): Promise<vo
   if (!source) fail("objects query requires --file <path|->.")
   const input = await readJson(source)
   const record = asRecord(input)
-  const body = Object.hasOwn(record, "query")
+  const body = isQueryRequest(record)
     ? { ...record, ...(Object.hasOwn(record, "includeTotal") ? {} : { includeTotal }) }
     : { query: input, includeTotal }
   writeJson(await api.post("/api/objects/query", body))
+}
+
+/**
+ * A file holds either a query or a request around one ({ query, includeTotal }). Every query node
+ * has a kind and a request has none: a text query's own `query` is its search text.
+ */
+function isQueryRequest(record: Record<string, unknown>): boolean {
+  return Object.hasOwn(record, "query") && !Object.hasOwn(record, "kind")
 }
 
 async function objectsScalar(
@@ -315,7 +323,7 @@ async function objectsScalar(
   const record = asRecord(input)
   writeJson(
     await api.post(`/api/objects/query/${operation}`, {
-      query: Object.hasOwn(record, "query") ? record.query : input,
+      query: isQueryRequest(record) ? record.query : input,
     })
   )
 }
