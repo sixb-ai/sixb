@@ -21,11 +21,6 @@ export interface ApplyDatasetRowsResult {
   readonly sourceRowCount: number
   readonly resultingRowCount: CommitRowCount
   /**
-   * The table held no rows when this transaction read it. A write into an empty table deletes
-   * nothing, so DuckLake lets it commit alongside a concurrent one that also read the table empty.
-   */
-  readonly targetWasEmpty: boolean
-  /**
    * Rows of the dataset table this write inserts and deletes, an updated row counting in both:
    * what DuckLake checks against concurrent changes to the table. A merge that only advances
    * source ordering changes none.
@@ -98,7 +93,6 @@ export async function applyDatasetRowsFromRelation(input: {
   const columnsSql = datasetSchemaColumnNamesSql(input.dataset.schema)
   const primaryKeyColumns = getDatasetPrimaryKeyColumns(input.dataset)
 
-  let baselineRowCount: number | undefined
   let sourceRowCount: number | undefined
   if (primaryKeyColumns !== null) {
     sourceRowCount = await inspectUniqueKeyedRelation({
@@ -109,18 +103,18 @@ export async function applyDatasetRowsFromRelation(input: {
     })
 
     if (input.mode === "append") {
-      baselineRowCount = await inspectUniqueKeyedRelation({
+      await inspectUniqueKeyedRelation({
         runtime: input.runtime,
         dataset: input.dataset,
         relationSql: table,
         context: "current baseline",
       })
-      await assertNoPrimaryKeyOverlap({
+      await deleteAppendedKeys({
         runtime: input.runtime,
         dataset: input.dataset,
-        leftRelationSql: input.sourceRelationSql,
-        rightRelationSql: table,
-        context: "append",
+        table,
+        sourceRelationSql: input.sourceRelationSql,
+        primaryKeyColumns,
       })
     }
   }
@@ -156,16 +150,12 @@ export async function applyDatasetRowsFromRelation(input: {
   }
 
   const appendedRowCount = await countRows(input.runtime, input.sourceRelationSql)
-  const knownRowCount = baselineRowCount ?? input.previousRowCount
-  const targetWasEmpty =
-    knownRowCount === undefined ? await isEmptyRelation(input.runtime, table) : knownRowCount === 0
   await input.runtime.run(
     `INSERT INTO ${table} (${columnsSql}) SELECT ${columnsSql} FROM ${input.sourceRelationSql}`
   )
 
   return {
     dataChangeExpected: appendedRowCount > 0,
-    targetWasEmpty,
     sourceRowCount: appendedRowCount,
     resultingRowCount:
       input.previousRowCount === undefined
@@ -308,8 +298,8 @@ async function applyDelta(
   const { runtime, table, sourceRelationSql, primaryKeyColumns } = input
   const columnsSql = datasetSchemaColumnNamesSql(input.dataset.schema)
 
-  const oneSided = counts.insertedRows === 0 || counts.deletedRows === 0
-  if (oneSided) {
+  const deletesOnly = counts.insertedRows === 0
+  if (deletesOnly) {
     await addUnchangedRowToDelta(input, delta)
   }
 
@@ -336,16 +326,17 @@ async function applyDelta(
     dataChangeExpected: true,
     sourceRowCount: input.sourceRowCount,
     resultingRowCount: { kind: "exact", value: input.sourceRowCount },
-    targetWasEmpty: false,
-    insertedRows: oneSided ? counts.insertedRows + 1 : counts.insertedRows,
-    deletedRows: oneSided ? counts.deletedRows + 1 : counts.deletedRows,
+    insertedRows: deletesOnly ? 1 : counts.insertedRows,
+    deletedRows: deletesOnly ? counts.deletedRows + 1 : counts.deletedRows,
   }
 }
 
 /**
- * DuckLake commits two writes that only insert concurrently, and two that only delete from
- * different files: a difference that would only do one rewrites an unchanged row too, so that any
- * concurrent change to the table's rows conflicts with it, as with a replacement.
+ * DuckLake commits two writes that only delete from different files concurrently: a difference
+ * that would only delete rewrites an unchanged row too, so that any concurrent change to the
+ * table's rows conflicts with it, as with a replacement. One that only inserts needs no row: its
+ * DELETE, which matches nothing, conflicts with any concurrent insert, and its inserts with any
+ * concurrent delete.
  */
 async function addUnchangedRowToDelta(input: KeyedSnapshotInput, delta: string): Promise<void> {
   const sourceKeysSql = input.primaryKeyColumns
@@ -383,7 +374,6 @@ async function replaceRows(input: {
     dataChangeExpected: input.sourceRowCount > 0 || input.targetRowCount > 0,
     sourceRowCount: input.sourceRowCount,
     resultingRowCount: { kind: "exact", value: input.sourceRowCount },
-    targetWasEmpty: input.targetRowCount === 0,
     insertedRows: input.sourceRowCount,
     deletedRows: input.targetRowCount,
   }
@@ -394,7 +384,6 @@ function unchangedSnapshot(sourceRowCount: number, targetRowCount: number): Appl
     dataChangeExpected: false,
     sourceRowCount,
     resultingRowCount: { kind: "exact", value: targetRowCount },
-    targetWasEmpty: targetRowCount === 0,
     insertedRows: 0,
     deletedRows: 0,
   }
@@ -481,30 +470,29 @@ export async function inspectUniqueKeyedRelation(input: {
   return rowCount
 }
 
-async function assertNoPrimaryKeyOverlap(input: {
+/**
+ * Refuses a keyed append of a key the table holds, by deleting the appended keys from it: a
+ * delete that matches a row fails the append, which then rolls back. One that matches none
+ * still counts, for DuckLake, as deleting from the table, and conflicts with any concurrent
+ * insert into it (duckdb/ducklake#1394). Of two writes of one new key, the one that commits
+ * second then fails, where an insert alone would commit beside the other (see `mustClaimTable`).
+ */
+async function deleteAppendedKeys(input: {
   readonly runtime: DuckDbQueryRuntime
   readonly dataset: DatasetDefinition
-  readonly leftRelationSql: string
-  readonly rightRelationSql: string
-  readonly context: string
+  readonly table: string
+  readonly sourceRelationSql: string
+  readonly primaryKeyColumns: readonly string[]
 }): Promise<void> {
-  const primaryKeyColumns = getDatasetPrimaryKeyColumns(input.dataset)
-  if (primaryKeyColumns === null) {
-    return
-  }
-
-  const matchSql = primaryKeyColumns
-    .map((column) => `left_rows.${quoteIdentifier(column)} = right_rows.${quoteIdentifier(column)}`)
-    .join(" AND ")
-  const [collision] = await input.runtime.query(`
-    SELECT 1
-    FROM ${input.leftRelationSql} left_rows
-    JOIN ${input.rightRelationSql} right_rows ON ${matchSql}
-    LIMIT 1
+  const [row] = await input.runtime.query(`
+    DELETE FROM ${input.table} AS target
+    USING ${input.sourceRelationSql} AS source
+    WHERE ${primaryKeyMatchSql(input.primaryKeyColumns, "target", "source")}
   `)
-  if (collision !== undefined) {
+
+  if (row !== undefined && getBigIntLike(row, "Count") > 0n) {
     throw new LakeStorageError(
-      `[SixbDuckLake] Dataset '${input.dataset.id}' ${input.context} contains duplicate primary key.`
+      `[SixbDuckLake] Dataset '${input.dataset.id}' append contains duplicate primary key.`
     )
   }
 }
@@ -554,9 +542,4 @@ async function countRows(runtime: DuckDbQueryRuntime, relationSql: string): Prom
   }
 
   return Number(getBigIntLike(row, "row_count"))
-}
-
-async function isEmptyRelation(runtime: DuckDbQueryRuntime, relationSql: string): Promise<boolean> {
-  const rows = await runtime.query(`SELECT 1 AS present FROM ${relationSql} LIMIT 1`)
-  return rows.length === 0
 }

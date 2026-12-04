@@ -26,6 +26,10 @@ Sixb packages are versioned independently. Each release entry names the packages
   flush. DuckLake builds before `08089b16dc` lost deletes there.
 - Compaction that rewrites more than about 2 GB of a dataset's rows, to drop deleted ones, works in
   several short commits instead of one long one, and lets waiting writes in between.
+- Keyed merges and appends into a lake on PostgreSQL take about a third less time, and two writers
+  merge about 35% more a second. They keep a new key from being added twice without marking the
+  table changed, which made every connection reload the catalog: DuckDB 2.0.1 makes two such writes
+  conflict.
 - On a SQLite catalog, lake cleanup deletes a file as soon as it is due, and follows `limit`. It used
   to wait up to a day.
 - Projections publish to PostgreSQL faster with `@sixb/pg`: a full projection of 50k objects takes
@@ -39,6 +43,10 @@ Sixb packages are versioned independently. Each release entry names the packages
   SQLite catalog. A new lake gets the 1.1 format, which earlier releases cannot open. A DuckDB-file
   catalog changes its storage as soon as this release opens it: copy the file first if you may roll
   back.
+- On a PostgreSQL catalog, stop every process of the previous release before this one starts, and
+  stop this one before you roll back. While both releases write to one lake, a key can be stored
+  twice and deleted rows can come back. `sixb deploy` runs the two side by side for a few minutes:
+  run `sixb deploy stop` first.
 
 ## 2026-12-04 — Sixb 0.2.12
 
