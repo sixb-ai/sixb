@@ -7,7 +7,7 @@ beforeAll(async () => {
   await Bun.$`docker compose -f ${composeFile} up -d --wait azurite`.quiet()
   // Keep provisioning outside the provider, as in a deployed application.
   process.env.SIXB_AZURE_CONNECTION_STRING =
-    "DefaultEndpointsProtocol=http;AccountName=sixbtest;AccountKey=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=;BlobEndpoint=http://127.0.0.1:49010/sixbtest;"
+    "DefaultEndpointsProtocol=http;AccountName=sixbtest;AccountKey=MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=;BlobEndpoint=http://127.0.0.1:29010/sixbtest;"
   process.env.SIXB_AZURE_CONTAINER = "sixb-test"
   const service = BlobServiceClient.fromConnectionString(process.env.SIXB_AZURE_CONNECTION_STRING)
   await service.setProperties({

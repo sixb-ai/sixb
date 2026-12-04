@@ -1906,7 +1906,7 @@ function postgresCatalog(): Extract<DuckLakeStorageOptions["catalog"], { type: "
   return {
     type: "postgres",
     host: process.env.SIXB_DUCKLAKE_POSTGRES_HOST ?? "127.0.0.1",
-    port: Number(process.env.SIXB_DUCKLAKE_POSTGRES_PORT ?? "54331"),
+    port: Number(process.env.SIXB_DUCKLAKE_POSTGRES_PORT ?? "25331"),
     database: process.env.SIXB_DUCKLAKE_POSTGRES_DATABASE ?? "postgres",
     user: process.env.SIXB_DUCKLAKE_POSTGRES_USER ?? "postgres",
     password: process.env.SIXB_DUCKLAKE_POSTGRES_PASSWORD ?? "test",
@@ -1938,7 +1938,7 @@ function randomId(): string {
 function createAdminSql(): SQL {
   const url = new URL(
     `postgres://${process.env.SIXB_DUCKLAKE_POSTGRES_HOST ?? "127.0.0.1"}:${
-      process.env.SIXB_DUCKLAKE_POSTGRES_PORT ?? "54331"
+      process.env.SIXB_DUCKLAKE_POSTGRES_PORT ?? "25331"
     }/${process.env.SIXB_DUCKLAKE_POSTGRES_DATABASE ?? "postgres"}`
   )
   url.username = process.env.SIXB_DUCKLAKE_POSTGRES_USER ?? "postgres"

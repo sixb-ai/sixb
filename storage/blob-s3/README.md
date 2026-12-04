@@ -124,7 +124,7 @@ For S3-compatible providers, pass an `endpoint`. For example, with the local Sea
 ```ts
 const blobStorage = new S3BlobStorage({
   bucket: "sixb-test",
-  endpoint: "http://127.0.0.1:49000",
+  endpoint: "http://127.0.0.1:29000",
   accessKeyId: "sixb",
   secretAccessKey: "sixb-secret",
   basePath: "sixb",
@@ -181,7 +181,7 @@ scope the `AbortIncompleteMultipartUpload` rule to the whole bucket to cover bra
 bun --filter @sixb/blob-s3 test:e2e
 ```
 
-Requires Docker. The suite starts a digest-pinned SeaweedFS instance on `127.0.0.1:49000`,
+Requires Docker. The suite starts a digest-pinned SeaweedFS instance on `127.0.0.1:29000`,
 creates its test bucket, and removes its containers and data afterward. No cloud credentials required.
 
 ### Verify your backend
