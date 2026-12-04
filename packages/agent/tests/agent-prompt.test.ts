@@ -818,6 +818,20 @@ describe("agent system prompt", () => {
     expect(total).toBe(bytes(prompt))
   })
 
+  // Removal proof: pick the first file again in renderOntologyDocs; the example is conventions.md.
+  test("gives an object type's file as the example, not a team doc before it", () => {
+    const prompt = renderPrompt({
+      mode: "conversation",
+      skills: [],
+      ontologyIndex: [
+        { path: "conventions.md", summary: "Naming conventions" },
+        { path: "meeting-room.md", summary: "MeetingRoom", objectTypeId: "MeetingRoom" },
+      ],
+    })
+
+    expect(prompt).toContain("Read it, such as .sixb/agent/ontology/meeting-room.md,")
+  })
+
   test("lists the ontology files it is given and tells the agent to read them first", () => {
     const prompt = renderPrompt({
       mode: "conversation",
