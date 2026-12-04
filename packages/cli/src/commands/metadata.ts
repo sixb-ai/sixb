@@ -170,7 +170,7 @@ export function renderAgentCliCatalog(options: AgentCliCatalogOptions = {}): str
     "",
     "A query is JSON such as:",
     "",
-    '{"kind":"filter","input":{"kind":"start","objectTypeId":"Customer"},"predicate":{"op":"and","items":[{"op":"eq","propertyId":"status","value":"active"},{"op":"gte","propertyId":"createdAt","value":"2026-01-01T00:00:00Z"}]}}',
+    '{"kind":"filter","input":{"kind":"start","objectTypeId":"Customer"},"predicate":{"op":"and","items":[{"op":"eq","propertyId":"status","value":"active"},{"op":"in","propertyId":"region","values":["east","west"]}]}}',
     "",
     "Run `sixb objects query --example list` for its other forms, and `sixb <group> --help` for a group's commands and flags. API commands print JSON.",
     ...(options.workspace === true

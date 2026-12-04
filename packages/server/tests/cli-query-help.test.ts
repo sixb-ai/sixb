@@ -1,4 +1,7 @@
 import { describe, expect, spyOn, test } from "bun:test"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { renderAgentCliCatalog, runApiCommand } from "@sixb/cli"
 import { parseArtifactQuery } from "../../core/src/artifacts/queries"
 import {
@@ -104,6 +107,33 @@ describe("sixb objects query help", () => {
         name,
         issues: undefined,
       })
+    }
+  })
+
+  // Removal proof: drop `"limit": 10` from the facets refusal in the CLI's objects.ts; the shape
+  // it names is one the API refuses.
+  test("refuses a facets request with a shape the API accepts", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sixb-facets-"))
+    const path = join(dir, "facets.json")
+    try {
+      await writeFile(path, QUERY)
+      const error = await runApiCommand([
+        "--api-url",
+        "http://unused.test",
+        "objects",
+        "facets",
+        "--file",
+        path,
+      ]).catch((refusal: unknown) => refusal)
+      const message = error instanceof Error ? error.message : ""
+      const shape = message
+        .slice(message.indexOf("{"), message.lastIndexOf("}") + 1)
+        .replace("<query>", QUERY)
+        .replace('"<property>"', '"status"')
+
+      expect(ObjectQueryFacetsRequestSchema.safeParse(JSON.parse(shape)).success).toBe(true)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
     }
   })
 

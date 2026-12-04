@@ -22,7 +22,8 @@ export const BASH_TOOL_SPEC = {
       command: { type: "string" },
       cwd: {
         type: "string",
-        description: "Absolute, or relative to the workspace. Defaults to the workspace.",
+        description:
+          "Leave it out to run in the working directory. Another folder: absolute, or relative to the working directory.",
       },
       timeoutMs: {
         type: "number",
