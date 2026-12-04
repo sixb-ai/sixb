@@ -1,6 +1,6 @@
 ---
 name: sixb-artifacts
-description: Publish a deliverable the user should see, such as a report, a write-up, a table of data, a deck, a video, or a file they asked for, as an artifact, revise it by publishing it again with its id, or show one in a reply. Read it before you start making one, since each kind has its own format and tools; for a reel from the user's clips, before touching them.
+description: Make, revise or show a deliverable the user should keep (a report, table, deck, video or file) as an artifact. Read it before you start one, since each kind has its own format and tools; for a reel from the user's clips, before touching them.
 ---
 
 # Artifacts
