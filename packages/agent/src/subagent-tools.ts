@@ -405,7 +405,7 @@ export class SubagentCoordinator {
           : []),
         lendsWorkspace
           ? "The child works in this workspace on these same files and sees your changes: name the paths it needs in its task, give each writing child its own files to change, and its changes stay here when it finishes (no out/). Published artifacts appear in $SIXB_ARTIFACTS once wait returns."
-          : `Pass files to copy files or directories of your sandbox into the child's at the same paths before it starts. What the child writes to out/ comes back in wait's result under ${childFilesDir} (and in $SIXB_ATTACHMENTS as <key>/<path>, up to the latest ${SANDBOX_ATTACHMENT_LIMITS.maxFiles} tool files). Published artifacts appear in $SIXB_ARTIFACTS once wait returns.`,
+          : `Pass files to copy files or directories of your sandbox into the child's at the same paths before it starts. What the child writes to out/ comes back in wait's result under ${childFilesDir}. Published artifacts appear in $SIXB_ARTIFACTS once wait returns.`,
         "Pass readOnly for a review or investigation that should leave files unchanged: the child gets no edit or write tool, though its commands still run.",
         `At most ${this.context.subagentConcurrencyPerRun} children may be active at once.`,
       ].join("\n"),
@@ -1465,13 +1465,16 @@ function spawnInputSchema(
             },
           }
         : {}),
-      reasoning: { type: "string", enum: [...AGENT_REASONING_LEVELS] },
+      reasoning: {
+        type: "string",
+        enum: [...AGENT_REASONING_LEVELS],
+        description: "How much the child reasons. Omit it for its model's default.",
+      },
       maxSteps: {
         type: "integer",
         minimum: 1,
         maximum: models.maxSteps,
-        description:
-          "At most this many steps (model calls) for the child. Omit it to use the limit.",
+        description: `At most this many steps (model calls) for the child. Omit it for the project's limit of ${models.maxSteps}.`,
       },
       ...(options.lendsWorkspace
         ? {}

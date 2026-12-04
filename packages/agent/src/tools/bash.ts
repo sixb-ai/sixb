@@ -31,7 +31,7 @@ export const BASH_TOOL_SPEC = {
       run_in_background: {
         type: "boolean",
         description:
-          "Run it in the background, returning at once with its id and output file: for servers, watchers, long builds. You are told when it ends; wait for it with wait, stop it with stop, or read its file. No timeout, unless the sandbox limits how long a command runs: you are told if it stops there. It ends with the run, a pause for approval too, and its file with it; in the user's folder on their computer it runs until it exits, is stopped, or sixb quits.",
+          "Return at once with an id and output file, for servers, watchers and long builds. You are told when it ends; use wait or stop, or read its file. No timeout; it ends with the run or a pause for approval, except in the user's folder on their computer, where it runs until it exits or is stopped.",
       },
     },
     required: ["command"],
