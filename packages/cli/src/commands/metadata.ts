@@ -198,8 +198,8 @@ export function renderHelp(): string {
 
 const SEARCH_DETAILS = `Without --type, search matches primary-id prefixes and full-text fields across visible types.
 With --type, the server embeds the text with the profile's model and ranks results by score,
-a cosine similarity where higher is closer. \`sixb ontology list\` shows each type's
-vectorProfiles. To combine semantic search with filters, run
+a cosine similarity where higher is closer; a type with no vector profile is searched by its
+full-text fields instead. \`sixb ontology list\` shows each type's vectorProfiles. To combine semantic search with filters, run
 \`sixb objects query --example vector\`.`
 
 export const SEARCH_HELP = `Usage:

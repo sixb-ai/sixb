@@ -488,6 +488,15 @@ export function runSandboxCliContractSuite(given: SandboxCliContractImplementati
           { query: text, includeTotal: false },
           { query: text },
         ])
+
+        // A facets request needs its wrapper, which the refusal spells out.
+        const facets = await runCli(
+          implementation,
+          ["objects", "facets", "--file", path],
+          apiEnv(api)
+        )
+        expect(facets.exitCode).toBe(2)
+        expect(JSON.parse(facets.stderr).error.message).toContain('{"query": <query>, "facets":')
       } finally {
         api.close()
         await rm(tempDir, { recursive: true, force: true })
@@ -869,11 +878,8 @@ export function runSandboxCliContractSuite(given: SandboxCliContractImplementati
             error: { message: "Product has no vector profile 'body'. Use content." },
           },
           {
-            args: ["objects", "search", "northline", "--type", "Customer"],
-            error: {
-              message: "Customer has no vector search profile.",
-              hint: "Omit --type for identifier and full-text search.",
-            },
+            args: ["objects", "search", "northline", "--type", "Customer", "--vector-profile=x"],
+            error: { message: "Customer has no vector profile to pass --vector-profile for." },
           },
         ] as const
         for (const { args, error } of refusals) {
@@ -886,6 +892,28 @@ export function runSandboxCliContractSuite(given: SandboxCliContractImplementati
         }
         // Each refusal reads the type definition and never issues a query.
         expect(api.requests.map(({ method }) => method)).toEqual(["GET", "GET", "GET"])
+
+        // Removal proof: fail again in objectsSearch when the type has no vector profile; the
+        // search exits 2 without a query.
+        api.requests.length = 0
+        const textual = await runCli(
+          implementation,
+          ["objects", "search", "northline", "--type", "Customer"],
+          apiEnv(api)
+        )
+        expect(textual.exitCode).toBe(0)
+        expect(api.requests.at(-1)?.body).toEqual({
+          query: {
+            kind: "limit",
+            input: {
+              kind: "text",
+              input: { kind: "start", objectTypeId: "Customer" },
+              query: "northline",
+            },
+            limit: 20,
+          },
+          includeTotal: false,
+        })
       } finally {
         api.close()
       }

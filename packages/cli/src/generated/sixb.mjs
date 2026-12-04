@@ -1484,8 +1484,8 @@ function renderHelp() {
 }
 var SEARCH_DETAILS = `Without --type, search matches primary-id prefixes and full-text fields across visible types.
 With --type, the server embeds the text with the profile's model and ranks results by score,
-a cosine similarity where higher is closer. \`sixb ontology list\` shows each type's
-vectorProfiles. To combine semantic search with filters, run
+a cosine similarity where higher is closer; a type with no vector profile is searched by its
+full-text fields instead. \`sixb ontology list\` shows each type's vectorProfiles. To combine semantic search with filters, run
 \`sixb objects query --example vector\`.`;
 var SEARCH_HELP = `Usage:
   sixb objects search <text> [--limit <1-${CLI_LIMITS.search.maximum}>]
@@ -4114,6 +4114,16 @@ async function objectsSearch(api, args) {
     fail(`Semantic search text must be nonempty and at most ${CLI_LIMITS.vectorSearchText.maximum} characters.`);
   }
   const objectType = asRecord5(await api.get(`/api/object-types/${encodeURIComponent(objectTypeId)}`));
+  if (vectorProfileNames(objectType).length === 0 && !options["--vector-profile"]) {
+    return writeJson(await api.post("/api/objects/query", {
+      query: {
+        kind: "limit",
+        input: { kind: "text", input: { kind: "start", objectTypeId }, query: text },
+        limit
+      },
+      includeTotal: false
+    }));
+  }
   const profile = selectVectorProfile(objectTypeId, objectType, options["--vector-profile"]);
   writeJson(await api.post("/api/objects/query", {
     query: {
@@ -4128,9 +4138,8 @@ async function objectsSearch(api, args) {
 }
 function selectVectorProfile(objectTypeId, objectType, requested) {
   const profiles = vectorProfileNames(objectType);
-  if (profiles.length === 0) {
-    fail(`${objectTypeId} has no vector search profile.`, "invalid_arguments", "Omit --type for identifier and full-text search.");
-  }
+  if (profiles.length === 0)
+    fail(`${objectTypeId} has no vector profile to pass --vector-profile for.`);
   if (requested !== undefined) {
     if (!profiles.includes(requested)) {
       fail(`${objectTypeId} has no vector profile '${requested}'. Use ${profiles.join(", ")}.`);
@@ -4202,7 +4211,7 @@ async function objectsFacets(api, args) {
   const body = await readJson(options["--file"]);
   const record = asRecord5(body);
   if (!Object.hasOwn(record, "query") || !Object.hasOwn(record, "facets")) {
-    fail("objects facets input must contain query and facets.");
+    fail('objects facets reads {"query": <query>, "facets": [{"propertyId": "<property>"}]}.', "invalid_arguments", "Run `sixb objects facets --example`.");
   }
   writeJson(await api.post("/api/objects/query/facets", body));
 }
