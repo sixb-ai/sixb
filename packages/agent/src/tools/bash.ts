@@ -14,23 +14,19 @@ export const BASH_TOOL_SPEC = {
   name: "bash",
   strict: true,
   description:
-    `Run a Bash command in the agent run sandbox. A command is stopped after ${durationText(DEFAULT_COMMAND_TIMEOUT_MS)} ` +
-    `(${DEFAULT_COMMAND_TIMEOUT_MS} ms); pass timeoutMs to give it up to ${durationText(MAX_COMMAND_TIMEOUT_MS)} ` +
-    `(${MAX_COMMAND_TIMEOUT_MS} ms). A stopped command returns timedOut: true with what it printed until then.`,
+    `Run a Bash command in the sandbox. It is stopped after ${durationText(DEFAULT_COMMAND_TIMEOUT_MS)} ` +
+    `unless timeoutMs allows up to ${durationText(MAX_COMMAND_TIMEOUT_MS)}; a stopped command returns timedOut: true with its output so far.`,
   inputSchema: {
     type: "object",
     properties: {
       command: { type: "string" },
       cwd: {
         type: "string",
-        description:
-          "Directory to run the command in. Defaults to the sandbox workspace. Accepts absolute paths or paths relative to the workspace.",
+        description: "Absolute, or relative to the workspace. Defaults to the workspace.",
       },
       timeoutMs: {
         type: "number",
-        description:
-          `Milliseconds before the command is stopped. Defaults to ${DEFAULT_COMMAND_TIMEOUT_MS} ` +
-          `(${durationText(DEFAULT_COMMAND_TIMEOUT_MS)}); at most ${MAX_COMMAND_TIMEOUT_MS} (${durationText(MAX_COMMAND_TIMEOUT_MS)}).`,
+        description: `Default ${DEFAULT_COMMAND_TIMEOUT_MS}; at most ${MAX_COMMAND_TIMEOUT_MS}.`,
       },
       run_in_background: {
         type: "boolean",
@@ -130,9 +126,11 @@ function parseBashToolInput(value: unknown): BashToolInput {
       throw new TypeError(`Bash tool input contains unknown property '${key}'.`)
     }
   }
+  // Some models fill an optional field they mean to leave out with "" or the string "null".
+  const cwd = input.cwd === "" || input.cwd === "null" ? undefined : input.cwd
   return {
     command: input.command,
-    ...(input.cwd === undefined ? {} : { cwd: input.cwd }),
+    ...(cwd === undefined ? {} : { cwd }),
     ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
     ...(input.run_in_background ? { run_in_background: true } : {}),
   }
