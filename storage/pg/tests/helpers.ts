@@ -45,7 +45,14 @@ export async function createTestStorage(options: TestStorageOptions = {}): Promi
   if (migrated > checkpoint) await migrateDatabase(database, migrated)
 
   const connectionString = databaseUrl(database)
-  const storage = new PostgresStorage({ connectionString, schemaName: SCHEMA_NAME, max: 5 })
+  // A close waits up to its shutdown bound for connections to end, 5s by default: the whole of a
+  // test's timeout. The DROP ... WITH (FORCE) after it ends whatever is left.
+  const storage = new PostgresStorage({
+    connectionString,
+    schemaName: SCHEMA_NAME,
+    max: 5,
+    shutdownTimeoutMillis: 1000,
+  })
   databases.set(storage, database)
   return { storage, schemaName: SCHEMA_NAME, connectionString }
 }
