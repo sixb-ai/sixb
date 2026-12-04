@@ -131,49 +131,111 @@ export const GetObjectByUniquePropertyBodySchema = z.object({
     .describe("A value of the unique property, as a write would give it: a date as an ISO string."),
 })
 
+/** Each predicate's shape, which a refused one names instead of zod's "Invalid input". */
+const PREDICATE_SHAPES: Readonly<Record<string, string>> = {
+  and: '{"op":"and","items":[<predicate>, ...]}',
+  or: '{"op":"or","items":[<predicate>, ...]}',
+  not: '{"op":"not","item":<predicate>}',
+  ...Object.fromEntries(
+    ["eq", "neq", "lt", "lte", "gt", "gte"].map((op) => [
+      op,
+      `{"op":"${op}","propertyId":"<property>","value":<value>}`,
+    ])
+  ),
+  in: '{"op":"in","propertyId":"<property>","values":[<value>, ...]}',
+  exists: '{"op":"exists","propertyId":"<property>","value":true}',
+  contains: '{"op":"contains","propertyId":"<property>","value":<value>}',
+}
+
+/**
+ * A refused predicate says the shape its op takes. When the predicate is right and one nested in
+ * it is not, it passes on the nested one's message with where it is, so the deepest mistake is
+ * the one named.
+ */
+const predicateErrorMap: z.ZodErrorMap = (issue, ctx) => {
+  if (issue.code !== "invalid_union") return { message: ctx.defaultError }
+  const op =
+    typeof ctx.data === "object" && ctx.data !== null && "op" in ctx.data
+      ? (ctx.data as { readonly op: unknown }).op
+      : undefined
+  const shape = typeof op === "string" ? PREDICATE_SHAPES[op] : undefined
+  if (shape === undefined) {
+    const ops = Object.keys(PREDICATE_SHAPES).map((name) => `'${name}'`)
+    return { message: `A predicate's op is one of ${ops.join(", ")}.` }
+  }
+
+  const branch = issue.unionErrors.find(
+    (error) =>
+      !error.issues.some(
+        (refused) => refused.path.length === issue.path.length + 1 && refused.path.at(-1) === "op"
+      )
+  )
+  // Only a predicate nested in this one, under `items` or `item`: a refused value says less.
+  const nested = branch?.issues.find((candidate) => {
+    const key = candidate.path[issue.path.length]
+    const depth = candidate.path.length - issue.path.length
+    return (
+      candidate.code === "invalid_union" &&
+      ((key === "items" && depth === 2) || (key === "item" && depth === 1))
+    )
+  })
+  if (nested !== undefined) {
+    const where = nested.path
+      .slice(issue.path.length)
+      .map((segment) => (typeof segment === "number" ? `[${segment}]` : `.${segment}`))
+      .join("")
+      .replace(/^\./, "")
+    return { message: `${where}: ${nested.message}` }
+  }
+  return { message: `Predicate op '${op}' takes ${shape}.` }
+}
+
 export const ObjectQueryPredicateSchema: z.ZodType<unknown> = z.lazy(() =>
-  z.union([
-    z
-      .object({
-        op: z.enum(["and", "or"]),
-        items: z.array(ObjectQueryPredicateSchema),
-      })
-      .strict(),
-    z
-      .object({
-        op: z.literal("not"),
-        item: ObjectQueryPredicateSchema,
-      })
-      .strict(),
-    z
-      .object({
-        op: z.enum(["eq", "neq", "lt", "lte", "gt", "gte"]),
-        propertyId: z.string().min(1),
-        value: JsonValueSchema,
-      })
-      .strict(),
-    z
-      .object({
-        op: z.literal("in"),
-        propertyId: z.string().min(1),
-        values: z.array(JsonValueSchema),
-      })
-      .strict(),
-    z
-      .object({
-        op: z.literal("exists"),
-        propertyId: z.string().min(1),
-        value: z.boolean(),
-      })
-      .strict(),
-    z
-      .object({
-        op: z.literal("contains"),
-        propertyId: z.string().min(1),
-        value: JsonValueSchema,
-      })
-      .strict(),
-  ])
+  z.union(
+    [
+      z
+        .object({
+          op: z.enum(["and", "or"]),
+          items: z.array(ObjectQueryPredicateSchema),
+        })
+        .strict(),
+      z
+        .object({
+          op: z.literal("not"),
+          item: ObjectQueryPredicateSchema,
+        })
+        .strict(),
+      z
+        .object({
+          op: z.enum(["eq", "neq", "lt", "lte", "gt", "gte"]),
+          propertyId: z.string().min(1),
+          value: JsonValueSchema,
+        })
+        .strict(),
+      z
+        .object({
+          op: z.literal("in"),
+          propertyId: z.string().min(1),
+          values: z.array(JsonValueSchema),
+        })
+        .strict(),
+      z
+        .object({
+          op: z.literal("exists"),
+          propertyId: z.string().min(1),
+          value: z.boolean(),
+        })
+        .strict(),
+      z
+        .object({
+          op: z.literal("contains"),
+          propertyId: z.string().min(1),
+          value: JsonValueSchema,
+        })
+        .strict(),
+    ],
+    { errorMap: predicateErrorMap }
+  )
 )
 
 export const ObjectQuerySortFieldSchema = z.union([

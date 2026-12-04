@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test"
-import { runApiCommand } from "@sixb/cli"
+import { renderAgentCliCatalog, runApiCommand } from "@sixb/cli"
 import { parseArtifactQuery } from "../../core/src/artifacts/queries"
 import {
   ObjectQueryFacetsRequestSchema,
@@ -104,6 +104,48 @@ describe("sixb objects query help", () => {
         name,
         issues: undefined,
       })
+    }
+  })
+
+  test("shows the agent a query the API accepts", () => {
+    const catalog = renderAgentCliCatalog({ artifacts: true, workspace: false })
+    const example = catalog.split("\n").find((line) => line.startsWith('{"kind":'))
+
+    expect(ObjectQuerySchema.safeParse(JSON.parse(example ?? "null")).error?.issues).toBeUndefined()
+  })
+
+  // Regression proof: drop `errorMap` from ObjectQueryPredicateSchema; each message is zod's
+  // "Invalid input", which names no shape.
+  test("refuses a predicate with the shape its op takes, one the API accepts", () => {
+    const refused = (predicate: unknown) =>
+      ObjectQueryPredicateSchema.safeParse(predicate).error?.issues.map((issue) => issue.message)
+    const eq = JSON.parse(PREDICATE)
+
+    const messages = [
+      refused({ op: "and", children: [eq] }),
+      refused({ op: "or", items: [eq, { op: "eq", propertyId: "status", values: ["open"] }] }),
+      refused({ op: "not", item: { op: "in", propertyId: "status", value: "open" } }),
+      refused({ op: "equals", propertyId: "status", value: "open" }),
+    ]
+
+    expect(messages).toEqual([
+      [`Predicate op 'and' takes {"op":"and","items":[<predicate>, ...]}.`],
+      [`items[1]: Predicate op 'eq' takes {"op":"eq","propertyId":"<property>","value":<value>}.`],
+      [
+        `item: Predicate op 'in' takes {"op":"in","propertyId":"<property>","values":[<value>, ...]}.`,
+      ],
+      [
+        "A predicate's op is one of 'and', 'or', 'not', 'eq', 'neq', 'lt', 'lte', 'gt', 'gte', 'in', 'exists', 'contains'.",
+      ],
+    ])
+    for (const message of messages.slice(0, 3).map((issues) => issues?.[0] ?? "")) {
+      const shape = message
+        .slice(message.indexOf("{"), message.lastIndexOf("}") + 1)
+        .replace("<predicate>, ...", PREDICATE)
+        .replace("<value>, ...", '"open"')
+        .replace('"<property>"', '"status"')
+        .replace("<value>", '"open"')
+      expect(ObjectQueryPredicateSchema.safeParse(JSON.parse(shape)).success).toBe(true)
     }
   })
 })
