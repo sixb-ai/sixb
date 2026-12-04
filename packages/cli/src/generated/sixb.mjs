@@ -1901,6 +1901,7 @@ List, create, and revoke shared-access grants.`,
 var QUERY_EXAMPLES = {
   exact: '{"kind":"refs","refs":[{"objectTypeId":"RepositoryIssue","primaryId":"github:issue:owner/repo#297"}]}',
   filter: `{"kind":"limit","input":{"kind":"filter","input":{"kind":"start","objectTypeId":"Customer"},"predicate":{"op":"eq","propertyId":"status","value":"active"}},"limit":${CLI_LIMITS.list.default}}`,
+  text: `{"kind":"limit","input":{"kind":"text","input":{"kind":"start","objectTypeId":"Customer"},"query":"acme","fields":["name"]},"limit":${CLI_LIMITS.list.default}}`,
   and: `{"kind":"limit","input":{"kind":"filter","input":{"kind":"start","objectTypeId":"Customer"},"predicate":{"op":"and","items":[{"op":"eq","propertyId":"status","value":"active"},{"op":"gte","propertyId":"createdAt","value":"2026-01-01T00:00:00Z"}]}},"limit":${CLI_LIMITS.list.default}}`,
   not: `{"kind":"limit","input":{"kind":"filter","input":{"kind":"start","objectTypeId":"Customer"},"predicate":{"op":"not","item":{"op":"eq","propertyId":"status","value":"churned"}}},"limit":${CLI_LIMITS.list.default}}`,
   in: `{"kind":"limit","input":{"kind":"filter","input":{"kind":"start","objectTypeId":"Customer"},"predicate":{"op":"in","propertyId":"status","values":["active","trial"]}},"limit":${CLI_LIMITS.list.default}}`,
@@ -4169,8 +4170,11 @@ async function objectsQuery(api, args) {
     fail("objects query requires --file <path|->.");
   const input = await readJson(source);
   const record = asRecord5(input);
-  const body = Object.hasOwn(record, "query") ? { ...record, ...Object.hasOwn(record, "includeTotal") ? {} : { includeTotal } } : { query: input, includeTotal };
+  const body = isQueryRequest(record) ? { ...record, ...Object.hasOwn(record, "includeTotal") ? {} : { includeTotal } } : { query: input, includeTotal };
   writeJson(await api.post("/api/objects/query", body));
+}
+function isQueryRequest(record) {
+  return Object.hasOwn(record, "query") && !Object.hasOwn(record, "kind");
 }
 async function objectsScalar(api, operation, args) {
   if (requestsHelp(args))
@@ -4179,7 +4183,7 @@ async function objectsScalar(api, operation, args) {
   const input = await readJson(source);
   const record = asRecord5(input);
   writeJson(await api.post(`/api/objects/query/${operation}`, {
-    query: Object.hasOwn(record, "query") ? record.query : input
+    query: isQueryRequest(record) ? record.query : input
   }));
 }
 async function objectsFacets(api, args) {

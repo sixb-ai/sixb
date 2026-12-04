@@ -466,6 +466,34 @@ export function runSandboxCliContractSuite(given: SandboxCliContractImplementati
       }
     })
 
+    // Removal proof: in `objects.ts`, make `isQueryRequest` only check for `query` and run
+    // `bun run generate:cli`; the text query's search string is then sent as the whole query.
+    test("sends a text query as the query, though it has a query field of its own", async () => {
+      const api = startGraphApi()
+      const tempDir = await mkdtemp(join(tmpdir(), "sixb-sandbox-cli-text-"))
+      try {
+        const text = {
+          kind: "text",
+          input: { kind: "start", objectTypeId: "RepositoryIssue" },
+          query: "flaky",
+          fields: ["title"],
+        }
+        const path = join(tempDir, "text.json")
+        await writeFile(path, JSON.stringify(text))
+
+        await runCli(implementation, ["objects", "query", "--file", path], apiEnv(api))
+        await runCli(implementation, ["objects", "count", "--file", path], apiEnv(api))
+
+        expect(api.requests.map((request) => request.body)).toEqual([
+          { query: text, includeTotal: false },
+          { query: text },
+        ])
+      } finally {
+        api.close()
+        await rm(tempDir, { recursive: true, force: true })
+      }
+    })
+
     test("inspects a two-hop graph in two requests with compact defaults", async () => {
       const api = startGraphApi()
       try {
