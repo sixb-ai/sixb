@@ -1,4 +1,8 @@
 import { afterAll, describe, expect, mock, test } from "bun:test"
+import { randomUUID } from "node:crypto"
+import { QueueWorker } from "@sixb/core/internal/workers"
+import type { ClaimedQueueJob, SyncRunRequestedQueueJob } from "@sixb/core/queues"
+import { SYNC_RUN_FAILURE_CODES } from "@sixb/core/storage"
 import { runQueueContractSuite } from "@sixb/core/testing"
 import { Queue as BullQueue } from "bullmq"
 import IORedis from "ioredis"
@@ -210,6 +214,68 @@ describe("BullMqQueues (Redis-specific)", () => {
     })
   })
 
+  // The worker's claim sits in BullMQ's blocking read when the job arrives. To see this fail,
+  // remove both `signal.aborted` checks that follow a fetch in `BullMqQueue.claim`: the stopping
+  // worker then claims the job and runs it.
+  describe("a stopping worker", () => {
+    for (const shutdown of ["drain", "stop"] as const) {
+      test(`${shutdown} claims no job that arrives while its claim waits`, async () => {
+        const prefix = `sixb-test-${randomUUID().slice(0, 8)}`
+        const projectId = "project-a"
+        const provider = createTestQueues({ prefix })
+        const redis = createBorrowedConnection()
+        const nativeQueue = new BullQueue("sync.runs", {
+          connection: redis,
+          prefix: `${prefix}:${projectId}`,
+        })
+        const executed: string[] = []
+
+        class RecordingWorker extends QueueWorker<
+          SyncRunRequestedQueueJob,
+          typeof SYNC_RUN_FAILURE_CODES
+        > {
+          protected async execute(
+            claimed: ClaimedQueueJob<SyncRunRequestedQueueJob>
+          ): Promise<void> {
+            executed.push(claimed.job.id)
+          }
+        }
+        const worker = new RecordingWorker({
+          projectId,
+          queue: provider.syncRuns,
+          failureCodes: SYNC_RUN_FAILURE_CODES,
+          workerId: "worker-1",
+        })
+
+        try {
+          await worker.start()
+          await blockedReadUnder(redis, prefix)
+
+          const stopping = shutdown === "drain" ? worker.drain() : worker.stop()
+          const [queued] = await provider.syncRuns.enqueue({
+            projectId,
+            jobs: [{ type: "sync.run.requested", payload: { runId: "run-s-1" } }],
+          })
+          await stopping
+
+          expect(executed).toEqual([])
+
+          // Back as it was: waiting, unlocked, its attempt unspent.
+          const jobId = toBullMqJobId(queued!.id)
+          const nativeJob = await nativeQueue.getJob(jobId)
+          expect(await nativeJob?.getState()).toBe("waiting")
+          expect(nativeJob?.attemptsStarted).toBe(0)
+          expect(await redis.exists(nativeQueue.toKey(`${jobId}:lock`))).toBe(0)
+        } finally {
+          await worker.stop()
+          await nativeQueue.close()
+          await provider.close()
+          await redis.quit()
+        }
+      })
+    }
+  })
+
   describe("terminal failure diagnostics", () => {
     test("projects the stable code and message onto BullMQ's native failed job", async () => {
       const connection = createBorrowedConnection()
@@ -269,3 +335,14 @@ describe("BullMqQueues (Redis-specific)", () => {
     })
   })
 })
+
+/** Resolves once a BullMQ Worker under `prefix` waits in its blocking read on Redis. */
+async function blockedReadUnder(redis: IORedis, prefix: string): Promise<void> {
+  for (;;) {
+    const clients = String(await redis.client("LIST")).split("\n")
+    if (clients.some((line) => line.includes(` name=${prefix}:`) && line.includes(" flags=b "))) {
+      return
+    }
+    await Bun.sleep(5)
+  }
+}
