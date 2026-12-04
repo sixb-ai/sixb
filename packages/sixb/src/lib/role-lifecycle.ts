@@ -30,14 +30,6 @@ export async function runUntilSignal(
   onShutdown: (signal: ShutdownSignal) => Promise<void>,
   options: RunUntilSignalOptions = {}
 ): Promise<void> {
-  // Test-only readiness hook: e2e tests detect that a long-running role finished
-  // starting by watching for this marker, rather than on the wording of what the
-  // role prints. Unset in production, so this is a no-op there.
-  const readyLog = process.env.SIXB_CLI_TEST_READY_LOG
-  if (readyLog) {
-    appendFileSync(readyLog, `${JSON.stringify({ type: "role:ready" })}\n`, "utf-8")
-  }
-
   await new Promise<void>((resolvePromise) => {
     let shuttingDown = false
 
@@ -69,5 +61,14 @@ export async function runUntilSignal(
     const onSigterm = () => handle("SIGTERM")
     process.on("SIGINT", onSigint)
     process.on("SIGTERM", onSigterm)
+
+    // Test-only readiness hook: e2e tests detect that a long-running role finished starting by
+    // watching for this marker, rather than on the wording of what the role prints, and signal it
+    // at once. Written once the handlers are in place: a signal before them takes the default
+    // action and kills the role without its shutdown. Unset in production, so a no-op there.
+    const readyLog = process.env.SIXB_CLI_TEST_READY_LOG
+    if (readyLog) {
+      appendFileSync(readyLog, `${JSON.stringify({ type: "role:ready" })}\n`, "utf-8")
+    }
   })
 }
