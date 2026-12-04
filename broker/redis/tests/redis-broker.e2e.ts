@@ -226,15 +226,24 @@ describe("RedisBroker", () => {
 
   test("delivers live bulk append records before maxRecords retention trims them", async () => {
     const { broker, projectId, cleanup } = createTestBroker()
+    const admin = new RedisClient(requireRedisUrl())
     const stream = { id: "__live_bulk_retained", retention: { maxRecords: 1 } }
     const received: string[] = []
     let unsubscribe: (() => void) | undefined
 
     try {
+      await admin.connect()
+      const existingXreadClients = await xreadClientIds(admin)
       await broker.ensureStream({ projectId, stream })
       unsubscribe = await broker.subscribe({ projectId, streamId: stream.id }, (records) => {
         received.push(...records.map((record) => String(record.payload)))
       })
+      // Live means its read is already waiting in Redis. `subscribe` returns before that read is
+      // sent, and an append and trim that land first leave it only "three" to read.
+      await waitUntil(async () => {
+        const clientIds = await xreadClientIds(admin)
+        return [...clientIds].some((id) => !existingXreadClients.has(id))
+      }, 2_000)
 
       await broker.append({
         projectId,
@@ -242,7 +251,8 @@ describe("RedisBroker", () => {
         records: [{ payload: "one" }, { payload: "two" }, { payload: "three" }],
       })
 
-      await waitUntil(() => received.length === 3, 5_000)
+      // Within the test's own 5s, so a miss reaches the assertion and shows what did arrive.
+      await waitUntil(() => received.length === 3, 2_000).catch(() => {})
       expect(received).toEqual(["one", "two", "three"])
       expect(
         (await broker.read({ projectId, streamId: stream.id })).records.map(
@@ -251,6 +261,7 @@ describe("RedisBroker", () => {
       ).toEqual(["three"])
     } finally {
       unsubscribe?.()
+      admin.close()
       await cleanup()
     }
   })
