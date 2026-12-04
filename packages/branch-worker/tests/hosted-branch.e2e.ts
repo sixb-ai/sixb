@@ -165,11 +165,17 @@ async function installDependencies(): Promise<string> {
   const cli = resolve(import.meta.dir, "../../sixb")
   const modules = join(directory, "deps", "node_modules")
   await mkdir(join(modules, ".bin"), { recursive: true })
+  await mkdir(join(modules, "@sixb"), { recursive: true })
 
+  // `@sixb` is a real folder here, so the CLI joins it without writing into this package's own.
   for (const entry of await readdir(own)) {
-    if (entry !== ".bin") await symlink(join(own, entry), join(modules, entry))
+    if (entry !== ".bin" && entry !== "@sixb") await symlink(join(own, entry), join(modules, entry))
   }
-  await symlink(cli, join(modules, "sixb"))
+  for (const entry of await readdir(join(own, "@sixb"))) {
+    await symlink(join(own, "@sixb", entry), join(modules, "@sixb", entry))
+  }
+
+  await symlink(cli, join(modules, "@sixb", "sixb"))
   await symlink(join(cli, "src/index.ts"), join(modules, ".bin", "sixb"))
   return modules
 }

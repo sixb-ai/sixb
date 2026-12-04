@@ -94,7 +94,7 @@ export function packageName(packageInfo: PublishablePackage): string {
 
 /** Whether a dependency names one of this repo's packages: `@sixb/*`, `sixb` or `create-sixb`. */
 export function isSixbPackageName(name: string): boolean {
-  return name.startsWith("@sixb/") || name === "sixb" || name === "create-sixb"
+  return name.startsWith("@sixb/") || name === "create-sixb"
 }
 
 /**

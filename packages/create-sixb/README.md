@@ -14,4 +14,4 @@ connector, sync, dataset, projection, typed object query, and custom app without
 access.
 
 This package holds only the template and what copies it, with no dependencies. The generated
-project installs the `sixb` package, and runs its `sixb` command.
+project installs the `@sixb/sixb` package, and runs its `sixb` command.

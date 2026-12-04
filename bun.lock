@@ -582,11 +582,11 @@
         "@sixb/deploy-ssh": "workspace:*",
         "@sixb/desktop": "workspace:*",
         "@sixb/server": "workspace:*",
+        "@sixb/sixb": "workspace:*",
         "@types/bun": "latest",
         "@types/node": "^22.15.30",
         "@types/react": "^19.0.0",
         "@types/react-dom": "^19.0.0",
-        "sixb": "workspace:*",
       },
     },
     "examples/panasonic-ac": {
@@ -994,7 +994,7 @@
       },
     },
     "packages/sixb": {
-      "name": "sixb",
+      "name": "@sixb/sixb",
       "version": "0.2.11",
       "bin": {
         "sixb": "./src/index.ts",
@@ -2022,6 +2022,8 @@
 
     "@sixb/server": ["@sixb/server@workspace:packages/server"],
 
+    "@sixb/sixb": ["@sixb/sixb@workspace:packages/sixb"],
+
     "@sixb/sqlite": ["@sixb/sqlite@workspace:storage/sqlite"],
 
     "@sixb/sync-worker": ["@sixb/sync-worker@workspace:packages/sync-worker"],
@@ -2953,8 +2955,6 @@
     "shebang-regex": ["shebang-regex@3.0.0", "", {}, "sha512-7++dFhtcx3353uBaq8DDR4NuxBetBzC7ZQOhmTQInHEd6bSrXdiEyzCvG07Z44UYdLShWUyXt5M/yhz8ekcb1A=="],
 
     "shiki": ["shiki@4.4.3", "", { "dependencies": { "@shikijs/core": "4.4.3", "@shikijs/engine-javascript": "4.4.3", "@shikijs/engine-oniguruma": "4.4.3", "@shikijs/langs": "4.4.3", "@shikijs/themes": "4.4.3", "@shikijs/types": "4.4.3", "@shikijs/vscode-textmate": "^10.0.2", "@types/hast": "^3.0.5" } }, "sha512-Mb/GvXPHBAXdgGIcnfU5L3ldpn1XcxrGkPHwqgRx17/I2XRfqlFKk2vGkHWINn1kdXvzJZeuO3is6I9KLPFm0g=="],
-
-    "sixb": ["sixb@workspace:packages/sixb"],
 
     "smart-buffer": ["smart-buffer@4.2.0", "", {}, "sha512-94hK0Hh8rPqQl2xXc3HsaBoOXKV20MToPkcXvwbISWLEs+64sBq5kFgn2kJDHb1Pry9yrP0dxrCI9RRci7RXKg=="],
 

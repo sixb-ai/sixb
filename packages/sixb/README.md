@@ -1,7 +1,7 @@
-# `sixb`
+# `@sixb/sixb`
 
 The `sixb` command for a Sixb project: run it locally, build it, deploy it, and work with its API.
-A project installs this package; a new project already lists it.
+A project installs this package, `@sixb/sixb`; a new project already lists it.
 
 ```bash
 bun sixb dev                    # the API, app and workers, restarting as you edit
@@ -24,4 +24,4 @@ Every command prints plain screens (`src/ui/README.md`), so a person, a CI log a
 the same thing. `sixb` runs on Bun.
 
 Production servers run each role as `sixb serve <role>`; `@sixb/deploy-ssh` resolves this
-package's `sixb/command` export in the project and runs it directly.
+package's `@sixb/sixb/command` export in the project and runs it directly.

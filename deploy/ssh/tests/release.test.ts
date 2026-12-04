@@ -74,7 +74,7 @@ class FakeServer implements ReleaseHost {
   async run(command: readonly string[]) {
     const words = command.map((word) =>
       word
-        .replace(/.*\/node_modules\/sixb\/src\/index\.ts$/, "sixb")
+        .replace(/.*\/node_modules\/@sixb\/sixb\/src\/index\.ts$/, "sixb")
         .replace(/.*\/node_modules\/\.bin\//, "")
         .replace(/.*\/\.sixb\/bun\/[^/]+\/bun$/, "bun")
     )
@@ -85,7 +85,7 @@ class FakeServer implements ReleaseHost {
   }
 
   projectSixb(project: string) {
-    return `${project}/node_modules/sixb/src/index.ts`
+    return `${project}/node_modules/@sixb/sixb/src/index.ts`
   }
 
   async systemctl(...args: string[]) {
@@ -227,7 +227,7 @@ async function liveInBlue(server: FakeServer): Promise<void> {
     layout,
     slot: blue,
     release: r1,
-    projectSixb: `${r1.project}/node_modules/sixb/src/index.ts`,
+    projectSixb: `${r1.project}/node_modules/@sixb/sixb/src/index.ts`,
     holdExclusive: false,
   })
   await writeFile(blue.manifest, JSON.stringify(manifest))
@@ -256,7 +256,7 @@ async function legacyInGreen(server: FakeServer): Promise<void> {
         layout,
         slot: slotLayout(layout, "green"),
         release: releaseLayout(layout, { id: "x", projectPath: PROJECT, bunVersion: "1.4.2" }),
-        projectSixb: `/x/node_modules/sixb/src/index.ts`,
+        projectSixb: `/x/node_modules/@sixb/sixb/src/index.ts`,
         holdExclusive: false,
       }),
       slot: "green",

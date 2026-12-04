@@ -339,8 +339,8 @@ describe("Sixb CLI project delegation", () => {
     }
   })
 
-  // Reproduce: resolve `sixb/command` from `cwd` in findProjectSixb (src/project.ts) without first
-  // finding a `node_modules/sixb`; Bun then asks the registry for `sixb`, and would run it.
+  // Reproduce: resolve `@sixb/sixb/command` from `cwd` in findProjectSixb (src/project.ts) without
+  // first finding `node_modules/@sixb/sixb`; Bun then asks the registry for it, and would run it.
   test("outside a project, asks no registry for sixb", async () => {
     const tempDir = await mkdtemp(join(tmpdir(), "sixb-cli-no-install-"))
     const requested: string[] = []
@@ -378,11 +378,11 @@ describe("Sixb CLI project delegation", () => {
 
   /** A `sixb` in a project's node_modules, whose entry is TypeScript under `bun`, as published. */
   async function installProjectSixb(project: string, entry: string): Promise<void> {
-    const projectSixb = join(project, "node_modules", "sixb")
+    const projectSixb = join(project, "node_modules", "@sixb", "sixb")
     await mkdir(join(projectSixb, "src"), { recursive: true })
     await writeFile(
       join(projectSixb, "package.json"),
-      JSON.stringify({ name: "sixb", exports: { "./command": { bun: "./src/index.ts" } } })
+      JSON.stringify({ name: "@sixb/sixb", exports: { "./command": { bun: "./src/index.ts" } } })
     )
     await writeFile(join(projectSixb, "src", "index.ts"), entry)
   }
