@@ -158,9 +158,9 @@ describe("spawn_agent capability shaping", () => {
     ],
   })
 
-  function coordinator() {
+  function coordinator(language = catalog.language) {
     return new SubagentCoordinator(
-      { models: delegationOf(catalog.language), toolNames: [] },
+      { models: delegationOf(language), toolNames: [] },
       { subagentConcurrencyPerRun: 4 } as never,
       { id: "run_parent", projectId: "proj_1", threadId: "thr_1" } as ConversationAgentRunRecord,
       {} as never,
@@ -195,5 +195,35 @@ describe("spawn_agent capability shaping", () => {
     expect(spawn?.description).toContain("Start an isolated child agent")
     expect(spawn?.description).toContain("/tmp/sixb-agent/run_1/children/<key>/")
     expect(properties).toContain("files")
+  })
+  // Removal proof: return true from choosesModel; the one-model half then lists the model and
+  // offers a model parameter with nothing to choose between.
+  test("offers a model choice only when there is one to make", async () => {
+    const schemaOf = (spawn: { readonly inputSchema?: unknown } | undefined) =>
+      Object.keys(
+        (spawn?.inputSchema as { readonly properties?: Record<string, unknown> })?.properties ?? {}
+      )
+    const [one] = await coordinator().createTools()
+    expect(one?.description).not.toContain("Available models")
+    expect(one?.description).not.toContain("Omit model")
+    expect(schemaOf(one)).not.toContain("model")
+    expect(schemaOf(one)).toContain("reasoning")
+
+    const two = createModelCatalog({
+      language: ["openai/gpt-5.5", "anthropic/claude-sonnet-5.5"].map(
+        (modelId) =>
+          new WorkerTestModel({
+            definition: {
+              kind: "language",
+              providerId: "gateway",
+              modelId,
+              capabilities: { localTools: true },
+            },
+          })
+      ),
+    })
+    const [spawn] = await coordinator(two.language).createTools()
+    expect(spawn?.description).toContain("Available models")
+    expect(schemaOf(spawn)).toContain("model")
   })
 })
