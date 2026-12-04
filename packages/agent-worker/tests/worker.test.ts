@@ -5436,10 +5436,10 @@ describe("AgentWorker", () => {
       const finished = await storage.runs.getById({ projectId: PROJECT_ID, id: childRunId })
       expect(finished?.kind === "subagent" && finished.result?.files).toBeFalsy()
 
-      // The parent is told its children work there; the child that it works in its parent's.
+      // spawn_agent tells the parent its children work there; the child is told it works in its
+      // parent's.
       const systemOf = (request: LanguageModelRequest | undefined) =>
         JSON.stringify(request?.messages.find((message) => message.role === "system")?.content)
-      expect(systemOf(parentCalls[0])).toContain("The agents you start with spawn_agent work in")
       const spawnTool = parentCalls[0]?.tools?.find((tool) => tool.name === "spawn_agent")
       expect(spawnTool?.description).toContain("Start a child agent in this workspace")
       expect(spawnTool?.description).not.toContain("Pass files to copy")

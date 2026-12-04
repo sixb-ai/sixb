@@ -145,8 +145,6 @@ export interface RenderAgentSystemPromptInput {
   /** Its `sixb` searches the requester's earlier conversations; never a workflow's agent node. */
   readonly conversationSearch?: boolean
   readonly memory?: AgentMemoryPromptContext
-  /** A conversation whose children work in its workspace, which the workspace section says. */
-  readonly lendsWorkspace?: boolean
   /** A child that works in its parent's workspace instead of a sandbox of its own. */
   readonly inParentWorkspace?: boolean
   /** A child with no `edit` and no `write`. */
@@ -293,13 +291,7 @@ function renderAgentSystemPromptSections(
     ),
     promptSectionParts(
       "workspace",
-      system(
-        input.workspace &&
-          renderWorkspaceContext(
-            input.workspace,
-            input.mode === "conversation" && input.lendsWorkspace
-          )
-      )
+      system(input.workspace && renderWorkspaceContext(input.workspace))
     ),
     promptSectionParts(
       "workspace_instructions",
@@ -914,23 +906,16 @@ function promptSection(tag: string, body: string | undefined): string {
 }
 
 /**
- * The workspace the run works in. A conversation that lends it to its children is told they work
- * there too: the conversation rules, shared with chats that have no workspace, say how files go
- * to a child with a sandbox of its own.
+ * The workspace the run works in. How a conversation's children share it is spawn_agent's to
+ * say: its description changes when they do, and it exists only when they can.
  */
-function renderWorkspaceContext(
-  workspace: AgentWorkspacePromptContext,
-  lendsWorkspace = false
-): string {
-  const children = lendsWorkspace ? [CHILDREN_IN_WORKSPACE_RULE] : []
-
+function renderWorkspaceContext(workspace: AgentWorkspacePromptContext): string {
   if (workspace.retention === "computer") {
     return [
       `Working directory: ${quoteWorkspaceValue(workspace.workingDirectory)}`,
       "This is the user's own folder, on their computer. Your commands run there as the user, with their tools and network: what you change is real and stays, with no copy to fall back on.",
       "Work as a careful engineer in someone else's project: look before you change, keep changes to what the task needs, follow the conventions you find, and ask before deleting, moving or overwriting what you did not create in this conversation.",
       "Do not commit or push unless the user asks.",
-      ...children,
     ].join("\n")
   }
   return [
@@ -939,12 +924,8 @@ function renderWorkspaceContext(
       ? "Files persist between runs in this conversation, subject to workspace retention."
       : "This workspace is discarded when the task ends.",
     ...(workspace.source ? renderWorkspaceSource(workspace.source, workspace.retention) : []),
-    ...children,
   ].join("\n")
 }
-
-const CHILDREN_IN_WORKSPACE_RULE =
-  "The agents you start with spawn_agent work in this workspace on these same files and see your changes: name the paths they need in their task, give each writing child its own files, and pass readOnly for reviews or investigations (no out/)."
 
 function renderWorkspaceSource(
   source: NonNullable<AgentWorkspacePromptContext["source"]>,
