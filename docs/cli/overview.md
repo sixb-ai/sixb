@@ -3,7 +3,7 @@
 `sixb` runs, builds and deploys a Sixb project, and works with a running API: query data and run
 operations.
 
-A project installs it as the `sixb` package, which a new project already lists. Run it with
+A project installs it as the `@sixb/sixb` package, which a new project already lists. Run it with
 `bun sixb`, or through the project's scripts such as `bun dev`:
 
 ```bash
@@ -49,7 +49,7 @@ signed in as you can send it messages, and the agent's commands run there withou
 To keep a computer available without the desktop app, such as a machine that stays on, run:
 
 ```bash
-bunx sixb@latest connect ~/projects/notes
+bunx @sixb/sixb@latest connect ~/projects/notes
 ```
 
 It asks once before allowing each folder for the project you're connected to, runs turns sent to

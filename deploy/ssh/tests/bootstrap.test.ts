@@ -48,7 +48,7 @@ async function runBootstrap(
       "#!/bin/sh",
       'case "$1" in',
       "  --version) echo 1.4.2 ;;",
-      `  install) mkdir -p node_modules/.bin node_modules/sixb node_modules/@sixb/deploy-ssh/src/server && touch node_modules/@sixb/deploy-ssh/src/server/release.ts node_modules/.bin/sixb${options.cliInsteadOfSixb ? "" : " node_modules/sixb/package.json"}${options.withoutDeployBin ? "" : " node_modules/.bin/sixb-deploy-ssh"} ;;`,
+      `  install) mkdir -p node_modules/.bin node_modules/@sixb/sixb node_modules/@sixb/deploy-ssh/src/server && touch node_modules/@sixb/deploy-ssh/src/server/release.ts node_modules/.bin/sixb${options.cliInsteadOfSixb ? "" : " node_modules/@sixb/sixb/package.json"}${options.withoutDeployBin ? "" : " node_modules/.bin/sixb-deploy-ssh"} ;;`,
       `  *) echo "runner $*"; exit ${options.runnerExit ?? 0} ;;`,
       "esac",
     ].join("\n"),
@@ -117,7 +117,9 @@ describe("the bootstrap", () => {
     const run = await runBootstrap(withDeployDir, { cliInsteadOfSixb: true })
 
     expect(run.exitCode).toBe(1)
-    expect(run.lines).toContain("sixb is not installed. Add it to the project's dependencies.")
+    expect(run.lines).toContain(
+      "@sixb/sixb is not installed. Add it to the project's dependencies."
+    )
   })
 
   test("names a project that doesn't depend on @sixb/deploy-ssh", async () => {

@@ -45,10 +45,10 @@
     "@sixb/deploy-ssh": "workspace:*",
     "@sixb/desktop": "workspace:*",
     "@sixb/server": "workspace:*",
+    "@sixb/sixb": "workspace:*",
     "@types/bun": "latest",
     "@types/node": "^22.15.30",
     "@types/react": "^19.0.0",
-    "@types/react-dom": "^19.0.0",
-    "sixb": "workspace:*"
+    "@types/react-dom": "^19.0.0"
   }
 }

@@ -45,7 +45,7 @@ export const coreInternalCompanions: ReadonlySet<string> = new Set([
 
 export const coreInternalConsumers: ReadonlySet<string> = new Set([
   ...coreInternalCompanions,
-  "sixb",
+  "@sixb/sixb",
 ])
 
 const extensionRoots = new Set([
@@ -60,7 +60,7 @@ const extensionRoots = new Set([
   "storage",
 ])
 
-/** The internal companions the `sixb` package constructs around its own exact core runtime. */
+/** The internal companions the `@sixb/sixb` package constructs around its own exact core runtime. */
 const cliRuntimeCompanions = new Set(
   [...coreInternalCompanions].filter((name) => name !== "@sixb/pg" && name !== "@sixb/sqlite")
 )
@@ -69,7 +69,7 @@ const cliRuntimeCompanions = new Set(
  * One policy for every shipped workspace edge.
  *
  * Public APIs use caret ranges. Extensions peer on the host core. Consumers of core internals use
- * exact peers, while the `sixb` package owns core and pins the internal companions it constructs.
+ * exact peers, while the `@sixb/sixb` package owns core and pins the internal companions it constructs.
  */
 export function expectedWorkspaceDependency(
   packageInfo: PublishablePackage,
@@ -82,7 +82,7 @@ export function expectedWorkspaceDependency(
     return { field: "dependencies", protocol: exactWorkspaceProtocol }
   }
 
-  if (name === "sixb") {
+  if (name === "@sixb/sixb") {
     return {
       field: "dependencies",
       protocol:

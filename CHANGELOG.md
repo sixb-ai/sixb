@@ -4,14 +4,14 @@ Sixb packages are versioned independently. Each release entry names the packages
 
 ## 2026-12-03 — Sixb 0.2.11
 
-0.2.11 ships every command in one `sixb` package that the project installs, lets the Agent find
-earlier conversations by meaning, and moves the document editors to Sixb's own engine.
+0.2.11 ships every command in one `@sixb/sixb` package that the project installs, lets the Agent
+find earlier conversations by meaning, and moves the document editors to Sixb's own engine.
 
 ### Breaking changes
 
-- A project installs the `sixb` package instead of `@sixb/cli`, and gets every command from it. In
-  each project: `bun remove @sixb/cli && bun add sixb`. Commands in `package.json` scripts stay as
-  they are, `sixb dev` included. A deploy stops early when `sixb` is missing.
+- A project installs the `@sixb/sixb` package instead of `@sixb/cli`, and gets every command from
+  it. In each project: `bun remove @sixb/cli && bun add @sixb/sixb`. Commands in `package.json`
+  scripts stay as they are, `sixb dev` included. A deploy stops early when `@sixb/sixb` is missing.
 - `@sixb/cli` is now a small package with no dependencies, for use outside a project: sign-in and the
   API commands. Inside a project, it hands every other command to the project's `sixb`.
 - Production roles moved under `sixb serve`. Update Dockerfiles, systemd units and process managers
@@ -77,7 +77,7 @@ earlier conversations by meaning, and moves the document editors to Sixb's own e
   `@sixb/render-worker`, `@sixb/pipeline-worker`, `@sixb/projection-worker`, `@sixb/rules-worker`,
   `@sixb/sync-worker`, `@sixb/workflow-worker`, `@sixb/queues-bullmq`, `@sixb/deploy-ssh`,
   `@sixb/connector-microsoft`, `create-sixb`.
-- `0.2.11` (new): `sixb`.
+- `0.2.11` (new): `@sixb/sixb`.
 
 ## 2026-11-25 — Sixb 0.2.10
 

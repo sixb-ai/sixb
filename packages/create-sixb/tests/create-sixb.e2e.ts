@@ -253,8 +253,8 @@ async function assertScaffold(projectDir: string, name: string): Promise<void> {
   ) as { dependencies: Record<string, string> }
 
   // One package gives a project every `sixb` command.
-  expect(packageJson.dependencies?.sixb).toStartWith("^")
-  expect(packageJson.dependencies?.sixb).toBe(template.dependencies.sixb)
+  expect(packageJson.dependencies?.["@sixb/sixb"]).toStartWith("^")
+  expect(packageJson.dependencies?.["@sixb/sixb"]).toBe(template.dependencies["@sixb/sixb"])
   expect(packageJson.dependencies?.["@sixb/cli"]).toBeUndefined()
   expect(packageJson.dependencies?.["@sixb/ducklake"]).toBe(template.dependencies["@sixb/ducklake"])
   expect(packageJson.dependencies?.cobe).toBe("^2.0.1")

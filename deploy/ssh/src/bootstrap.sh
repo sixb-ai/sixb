@@ -78,9 +78,9 @@ event "Install Bun $bun_version" "done"
 event "Install dependencies" "running"
 cd "$project"
 PATH="$bun_dir:$PATH" "$bun" install --frozen-lockfile --backend=hardlink
-# The release runs the project's `sixb` package, not whatever links `.bin/sixb`: `@sixb/cli` does too.
-if [ ! -e node_modules/sixb/package.json ]; then
-  echo "sixb is not installed. Add it to the project's dependencies." >&2
+# The release runs the project's `@sixb/sixb` package, not whatever links `.bin/sixb`: `@sixb/cli` does too.
+if [ ! -e node_modules/@sixb/sixb/package.json ]; then
+  echo "@sixb/sixb is not installed. Add it to the project's dependencies." >&2
   exit 1
 fi
 if [ ! -e node_modules/.bin/sixb-deploy-ssh ]; then

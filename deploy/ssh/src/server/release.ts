@@ -70,7 +70,7 @@ export interface ReleaseHost {
   answers(url: string): Promise<boolean>
   supervise(runDir: string, command: SupervisorCommand, service: string): Promise<void>
   readState(runDir: string): Promise<ProcessState | null>
-  /** The entry of the project's own `sixb` package, which its services and release steps run on. */
+  /** The entry of the project's own `@sixb/sixb` package, which its services and release steps run on. */
   projectSixb(project: string): string
   sleep(ms: number): Promise<void>
   print(line: string): void

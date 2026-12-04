@@ -36,14 +36,14 @@ async function main(args: readonly string[]): Promise<void> {
       fail(
         `This project has no sixb installed, which runs 'sixb ${command}'.`,
         "runtime_unavailable",
-        `Run 'bun install' in ${root}, or 'bun add sixb' if the project doesn't list it.`
+        `Run 'bun install' in ${root}, or 'bun add @sixb/sixb' if the project doesn't list it.`
       )
     }
     fail(
       `'sixb ${command}' runs in a Sixb project, and there is none here.`,
       "runtime_unavailable",
       command === "connect"
-        ? "Run it with 'bunx sixb@latest connect', which needs no project."
+        ? "Run it with 'bunx @sixb/sixb@latest connect', which needs no project."
         : "Run it in a project folder, or create one: bun create sixb <dir>."
     )
   }

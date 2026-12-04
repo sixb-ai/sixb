@@ -210,7 +210,7 @@ function findProjectSixb(cwd = process.cwd()) {
   if (!installedIn)
     return null;
   try {
-    return createRequire(join(installedIn, "package.json")).resolve("sixb/command");
+    return createRequire(join(installedIn, "package.json")).resolve("@sixb/sixb/command");
   } catch (error) {
     if (isNotFound(error))
       return null;
@@ -219,7 +219,7 @@ function findProjectSixb(cwd = process.cwd()) {
 }
 function findInstalledSixb(cwd) {
   for (let dir = resolve(cwd);; dir = dirname(dir)) {
-    if (existsSync(join(dir, "node_modules", "sixb", "package.json")))
+    if (existsSync(join(dir, "node_modules", "@sixb", "sixb", "package.json")))
       return dir;
     if (dirname(dir) === dir)
       return null;
@@ -5729,9 +5729,9 @@ async function main(args) {
     }
     const root = findProjectRoot();
     if (root) {
-      fail(`This project has no sixb installed, which runs 'sixb ${command}'.`, "runtime_unavailable", `Run 'bun install' in ${root}, or 'bun add sixb' if the project doesn't list it.`);
+      fail(`This project has no sixb installed, which runs 'sixb ${command}'.`, "runtime_unavailable", `Run 'bun install' in ${root}, or 'bun add @sixb/sixb' if the project doesn't list it.`);
     }
-    fail(`'sixb ${command}' runs in a Sixb project, and there is none here.`, "runtime_unavailable", command === "connect" ? "Run it with 'bunx sixb@latest connect', which needs no project." : "Run it in a project folder, or create one: bun create sixb <dir>.");
+    fail(`'sixb ${command}' runs in a Sixb project, and there is none here.`, "runtime_unavailable", command === "connect" ? "Run it with 'bunx @sixb/sixb@latest connect', which needs no project." : "Run it in a project folder, or create one: bun create sixb <dir>.");
   }
   fail(`Unknown ${command?.startsWith("-") ? "option" : "command"} '${command}'. Run 'sixb --help'.`);
 }

@@ -39,14 +39,14 @@ async function deployment(options: { readonly env?: boolean } = {}) {
   const deployDir = join(root, "deploy")
   const log = join(home, "runs.jsonl")
   // Installed as a project installs it, with no bin link. Reproduce: run `node_modules/.bin/sixb` in
-  // runSixb instead of the package's `sixb/command` entry.
-  const projectSixb = join(project, "node_modules", "sixb")
+  // runSixb instead of the package's `@sixb/sixb/command` entry.
+  const projectSixb = join(project, "node_modules", "@sixb", "sixb")
   await mkdir(join(projectSixb, "src"), { recursive: true })
   await mkdir(deployDir, { recursive: true })
   await writeFile(
     join(projectSixb, "package.json"),
     JSON.stringify({
-      name: "sixb",
+      name: "@sixb/sixb",
       exports: { "./command": { bun: "./src/index.ts" } },
     })
   )

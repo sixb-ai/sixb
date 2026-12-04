@@ -254,7 +254,7 @@ async function installDependencies(): Promise<string> {
   const modules = join(directory, "deps", "node_modules")
   await mkdir(join(modules, "@sixb"), { recursive: true })
   await mkdir(join(modules, ".bin"), { recursive: true })
-  await symlink(join(repoRoot, "packages/sixb"), join(modules, "sixb"))
+  await symlink(join(repoRoot, "packages/sixb"), join(modules, "@sixb", "sixb"))
   for (const [name, path] of [
     ["cli", "packages/cli"],
     ["core", "packages/core"],
@@ -264,7 +264,7 @@ async function installDependencies(): Promise<string> {
   ] as const) {
     await symlink(join(repoRoot, path), join(modules, "@sixb", name))
   }
-  await symlink("../sixb/src/index.ts", join(modules, ".bin", "sixb"))
+  await symlink("../@sixb/sixb/src/index.ts", join(modules, ".bin", "sixb"))
   return modules
 }
 

@@ -16,7 +16,7 @@ export function createSixbTemplateDependencyErrors(
   const errors: string[] = []
 
   for (const [dependency, range] of Object.entries(template.dependencies ?? {})) {
-    // `sixb` is ours too, though unscoped: any workspace package's range is checked.
+    // Any workspace package's range is checked, scoped or not.
     const packageInfo = byName.get(dependency)
     if (!packageInfo) {
       if (dependency.startsWith("@sixb/")) {
