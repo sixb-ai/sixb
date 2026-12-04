@@ -1,6 +1,10 @@
 import { LakeStorageError } from "@sixb/core/lake-storage"
 import type { DuckLakeStorageOptions } from "../types"
-import { localCatalogCoordinationKey } from "./catalog-key"
+import {
+  isCatalogConnectionLost,
+  isServerCatalog,
+  localCatalogCoordinationKey,
+} from "./catalog-key"
 import type { DuckDbReader } from "./duckdb-reader"
 import {
   createDuckDbRuntime,
@@ -11,12 +15,7 @@ import {
   setupDuckLake,
 } from "./duckdb-runtime"
 import { DuckLakeReadGate } from "./ducklake-read-gate"
-import {
-  buildAttachSql,
-  buildConfigurePostgresMetadataPoolSql,
-  duckLakeAlias,
-  quoteIdentifier,
-} from "./sql"
+import { buildAttachStatements, buildDetachStatements, duckLakeAlias, quoteIdentifier } from "./sql"
 
 export interface DuckLakeAttachedRuntimeLease {
   readonly runtime: DuckDbRuntime
@@ -47,6 +46,8 @@ export class DuckLakeConnectionManager {
   private runtimePoisoned = false
   private pinnedReaders = 0
   private refreshRequested = false
+  /** A Quack catalog's server lost this runtime's connections; the next lease attaches again. */
+  private reattachRequested = false
   private readonly shutdown = new AbortController()
   private readonly reads = new DuckLakeReadGate()
   private readonly maxStreamingReads: number
@@ -75,7 +76,10 @@ export class DuckLakeConnectionManager {
   }
 
   private async nativeReaderLimit(runtime: DuckDbRuntime): Promise<number> {
-    if (this.options.catalog.type === "duckdb") return this.maxStreamingReads
+    // A Quack server answers each query on its own; nothing to pool.
+    if (this.options.catalog.type === "duckdb" || this.options.catalog.type === "quack") {
+      return this.maxStreamingReads
+    }
     // SQLite metadata transactions keep a read lock for the native stream's lifetime.
     // Unknown/custom catalogs use bounded queries too, without assuming their locking behavior.
     if (this.options.catalog.type !== "postgres") return 0
@@ -117,6 +121,7 @@ export class DuckLakeConnectionManager {
     try {
       return await runtime.openReader(sql, { signal, onClose })
     } catch (error) {
+      if (isCatalogConnectionLost(error)) this.reattachRequested = true
       await onClose()
       throw error
     } finally {
@@ -202,12 +207,14 @@ export class DuckLakeConnectionManager {
   }
 
   async withAttachedRuntime<T>(run: (runtime: DuckDbRuntime) => Promise<T>): Promise<T> {
-    const lease = await this.acquireAttachedRuntime()
-    try {
-      return await run(lease.runtime)
-    } finally {
-      await lease.release()
-    }
+    return this.rerunWhenConnectionLost(async () => {
+      const lease = await this.acquireAttachedRuntime()
+      try {
+        return await run(lease.runtime)
+      } finally {
+        await lease.release()
+      }
+    })
   }
 
   async acquireAttachedRuntime(): Promise<DuckLakeAttachedRuntimeLease> {
@@ -236,6 +243,10 @@ export class DuckLakeConnectionManager {
     }
 
     try {
+      if (this.reattachRequested) {
+        this.reattachRequested = false
+        await this.resetRuntimeUnlocked()
+      }
       await this.refreshForExternalChangesUnlocked()
       const runtime = await this.attachedRuntime()
       return { runtime, release }
@@ -246,18 +257,39 @@ export class DuckLakeConnectionManager {
   }
 
   async withExclusiveAttached<T>(run: (runtime: DuckDbExclusiveRuntime) => Promise<T>): Promise<T> {
-    const lease = await this.acquireAttachedRuntime()
+    return this.rerunWhenConnectionLost(async () => {
+      const lease = await this.acquireAttachedRuntime()
+      try {
+        return await lease.runtime.withExclusive(run)
+      } finally {
+        await lease.release()
+      }
+    })
+  }
+
+  /**
+   * Runs `work` once more, attached again, when a Quack catalog's server lost its connection: after
+   * a restart, or when another process created the catalog meanwhile. The server ran none of the
+   * statement that failed, and every unit of work here reads, or writes in one transaction that
+   * rolled back, so the rerun stores nothing twice. Staged rows outlive the reattach.
+   */
+  private async rerunWhenConnectionLost<T>(work: () => Promise<T>): Promise<T> {
     try {
-      return await lease.runtime.withExclusive(run)
-    } finally {
-      await lease.release()
+      return await work()
+    } catch (error) {
+      if (!isCatalogConnectionLost(error)) {
+        throw error
+      }
+
+      this.reattachRequested = true
+      return work()
     }
   }
 
   async stagingRuntime(): Promise<DuckDbRuntime> {
     const runtime = await this.runtime()
 
-    if (this.options.catalog.type !== "postgres") {
+    if (!isServerCatalog(this.options.catalog)) {
       // Local catalogs can keep stale attached metadata when another provider
       // commits while this write session is open. Stage rows unattached so the
       // later exclusive commit attaches fresh without losing temp tables.
@@ -346,7 +378,7 @@ export class DuckLakeConnectionManager {
   }
 
   async refreshForExternalChanges(): Promise<void> {
-    if (this.options.catalog.type === "postgres") {
+    if (isServerCatalog(this.options.catalog)) {
       return
     }
 
@@ -370,7 +402,7 @@ export class DuckLakeConnectionManager {
   }
 
   markLocalCatalogChanged(): void {
-    if (this.options.catalog.type === "postgres") {
+    if (isServerCatalog(this.options.catalog)) {
       return
     }
 
@@ -378,7 +410,7 @@ export class DuckLakeConnectionManager {
   }
 
   async detachLocalCatalogAfterCommit(runtime: DuckDbQueryRuntime): Promise<void> {
-    if (this.options.catalog.type === "postgres") {
+    if (isServerCatalog(this.options.catalog)) {
       return
     }
 
@@ -424,8 +456,9 @@ export class DuckLakeConnectionManager {
     await this.closeRuntimePromise(runtimePromise, {
       // For Postgres catalogs, the DuckDB Postgres extension owns the attached
       // pool. Explicit DETACH can briefly create or retain another backend;
-      // closing the DuckDB runtime is the tighter shutdown path.
-      detach: this.attached && this.options.catalog.type !== "postgres",
+      // closing the DuckDB runtime is the tighter shutdown path. It closes a
+      // Quack catalog's connections too.
+      detach: this.attached && !isServerCatalog(this.options.catalog),
     })
     this.attached = false
   }
@@ -479,21 +512,13 @@ export class DuckLakeConnectionManager {
   }
 
   private async attachRuntime(runtime: DuckDbRuntime): Promise<void> {
-    await runtime.runStatements([
-      buildAttachSql(this.options),
-      ...(this.options.catalog.type === "postgres"
-        ? [buildConfigurePostgresMetadataPoolSql(this.options)]
-        : []),
-    ])
+    await runtime.runStatements(buildAttachStatements(this.options))
   }
 
   private async refreshAttachedRuntime(runtime: DuckDbRuntime): Promise<void> {
     await runtime.runStatements([
-      `DETACH ${quoteIdentifier(duckLakeAlias(this.options))}`,
-      buildAttachSql(this.options),
-      ...(this.options.catalog.type === "postgres"
-        ? [buildConfigurePostgresMetadataPoolSql(this.options)]
-        : []),
+      ...buildDetachStatements(this.options),
+      ...buildAttachStatements(this.options),
     ])
   }
 
@@ -547,7 +572,7 @@ export class DuckLakeConnectionManager {
     }
 
     const runtime = await this.runtime()
-    await runtime.run(`DETACH ${quoteIdentifier(duckLakeAlias(this.options))}`)
+    await runtime.runStatements(buildDetachStatements(this.options))
     this.attached = false
   }
 
