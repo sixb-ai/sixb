@@ -280,11 +280,19 @@ test("renders the reader's view of each type, merged with the team's docs", () =
   )
   expect(file("conventions.md")).toBe("Intro\n\n## Naming conventions\n")
   expect(rendered.index).toEqual([
-    { path: "billing/invoice.md", summary: "Invoice: A bill sent to a customer." },
+    {
+      path: "billing/invoice.md",
+      summary: "Invoice: A bill sent to a customer.",
+      objectTypeId: "Invoice",
+    },
     { path: "billing/scripts/", summary: "Scripts" },
     { path: "conventions.md", summary: "Naming conventions" },
-    { path: "crm/Customer.md", summary: "Customer: A company we bill, e.g. a retailer." },
-    { path: "crm/Payment.md", summary: "Payment" },
+    {
+      path: "crm/Customer.md",
+      summary: "Customer: A company we bill, e.g. a retailer.",
+      objectTypeId: "Customer",
+    },
+    { path: "crm/Payment.md", summary: "Payment", objectTypeId: "Payment" },
   ])
 })
 
