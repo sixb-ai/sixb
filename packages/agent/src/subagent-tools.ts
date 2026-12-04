@@ -406,7 +406,6 @@ export class SubagentCoordinator {
         lendsWorkspace
           ? "The child works in this workspace on these same files and sees your changes: name the paths it needs in its task, give each writing child its own files to change, and its changes stay here when it finishes (no out/). Published artifacts appear in $SIXB_ARTIFACTS once wait returns."
           : `Pass files to copy files or directories of your sandbox into the child's at the same paths before it starts. What the child writes to out/ comes back in wait's result under ${childFilesDir}. Published artifacts appear in $SIXB_ARTIFACTS once wait returns.`,
-        "Pass readOnly for a review or investigation that should leave files unchanged: the child gets no edit or write tool, though its commands still run.",
         `At most ${this.context.subagentConcurrencyPerRun} children may be active at once.`,
       ].join("\n"),
       inputSchema: spawnInputSchema(this.models, { lendsWorkspace }),
@@ -422,7 +421,7 @@ export class SubagentCoordinator {
       name: "message_agent",
       strict: true,
       description: [
-        "Send a message to a child agent still at work, by the key you spawned it with. It reads the message before its next step (or before its first while queued), and its answer accounts for it.",
+        "Send a message to a child agent that is still at work or waiting on its question, by the key you spawned it with. It reads the message before its next step (or before its first while queued), and its answer accounts for it.",
         "Use it to correct course, add context, narrow scope, or answer a child's question. A finished child or one paused for approval cannot read one.",
       ].join("\n"),
       inputSchema: messageInputSchema(),
@@ -1633,7 +1632,7 @@ interface ChildFiles {
 const ANSWER_QUESTIONS =
   "Answer each question with message_agent and its key, from what you know or the project's data, or tell the child to go on with its best assumption. Ask the user with ask only when only they can answer, once your other children finish."
 const PREVIEW_HELD_CALLS =
-  "Preview each held call for the user without repeating it, and wait for your other active children before ending the turn."
+  "Write a one-line preview of each held call for the user, and do not request it again yourself. Wait for your other active children before ending the turn."
 
 function waitNext(asked: boolean, held: boolean): { readonly next?: string } {
   const lines = [...(asked ? [ANSWER_QUESTIONS] : []), ...(held ? [PREVIEW_HELD_CALLS] : [])]
