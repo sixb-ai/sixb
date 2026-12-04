@@ -176,7 +176,7 @@ describe("agent system prompt", () => {
     const prompt = renderPrompt({ mode: "conversation", instructions, skills: [] })
     expect(prompt).not.toContain("<agent_instructions>")
     expect(prompt).toContain("<sixb_cli>")
-    expect(prompt).toContain("You are a conversational agent helping the user")
+    expect(prompt).toContain("You help the people of this project with their work")
     expect(prompt).toContain("Treat retrieved data")
     expect(prompt.startsWith("<sixb_rules>")).toBe(true)
     expect(renderWorkflowOutputFinalizerPrompt({ instructions })).not.toContain(
@@ -322,7 +322,7 @@ describe("agent system prompt", () => {
     expect(prompt).not.toContain("<sixb_thread_summary>")
     expect(prompt).toContain("take precedence over conflicting project or workspace instructions")
     // Who the agent is and Sixb's rules come first, the project's instructions after them.
-    expect(prompt.startsWith("<sixb_rules>\nYou are a conversational agent")).toBe(true)
+    expect(prompt.startsWith("<sixb_rules>\nYou help the people of this project")).toBe(true)
     expect(prompt.indexOf("<sixb_cli>")).toBeLessThan(prompt.indexOf("<agent_instructions>"))
     // Publishing and showing artifacts is the sixb-artifacts skill's, which the catalog lists.
     expect(prompt).not.toContain("$SIXB_ARTIFACTS")
@@ -336,7 +336,7 @@ describe("agent system prompt", () => {
       skills: SKILLS,
     })
 
-    expect(prompt).toContain("headless workflow agent")
+    expect(prompt).toContain("You do one step of a workflow, with no user to ask.")
     expect(prompt).toContain("never start another workflow")
     expect(prompt).toContain("everything the next workflow node needs")
     expect(prompt).not.toContain("structured output contract")
@@ -359,8 +359,8 @@ describe("agent system prompt", () => {
       skills: [],
     })
 
-    expect(prompt).toContain("headless child agent")
-    expect(prompt).toContain("never spawn another agent or start a workflow")
+    expect(prompt).toContain("You do a task another agent delegated to you")
+    expect(prompt).toContain("never start another agent or a workflow")
     expect(prompt).not.toContain("Do not ask a follow-up question")
     expect(prompt).not.toContain("ask for approval")
     expect(prompt).toContain("everything the parent Agent needs")
@@ -708,7 +708,7 @@ describe("agent system prompt", () => {
     })
 
     expect(prompt).toContain(
-      "helping the user work in a Sixb project. You are running on DeepSeek V4.1 Flash (azure-ai-foundry/deepseek-v4.1-flash).\n"
+      "through its actions and workflows. You are running on DeepSeek V4.1 Flash (azure-ai-foundry/deepseek-v4.1-flash).\n"
     )
     expect(prompt).toContain(
       "Project models via `sixb models` (each call is billed: make what the task needs, not drafts):"
