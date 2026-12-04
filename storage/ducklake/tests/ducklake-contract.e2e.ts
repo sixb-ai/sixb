@@ -5,17 +5,47 @@ import { join } from "node:path"
 import type { DatasetRow } from "@sixb/core"
 import { col, defineDataset } from "@sixb/core"
 import { runLakeMergeStorageContractSuite, runLakeStorageContractSuite } from "@sixb/core/testing"
-import type { DuckLakeStorage } from "../src"
-import { createLocalDuckLakeStorage } from "./test-utils"
+import { DuckLakeStorage } from "../src"
+import { createLocalDuckLakeStorage, type QuackServer, startQuackServer } from "./test-utils"
 
 const roots = new WeakMap<DuckLakeStorage, string>()
+const quackServers = new Map<string, QuackServer>()
 
-for (const catalog of ["duckdb", "sqlite"] as const) {
+/** A lake in `rootDir`; on Quack, served by one server for every storage that opens it. */
+async function openStorage(
+  rootDir: string,
+  catalog: "duckdb" | "sqlite" | "quack"
+): Promise<DuckLakeStorage> {
+  if (catalog !== "quack") {
+    return createLocalDuckLakeStorage(rootDir, catalog)
+  }
+
+  let server = quackServers.get(rootDir)
+  if (!server) {
+    server = await startQuackServer(rootDir)
+    quackServers.set(rootDir, server)
+  }
+
+  return new DuckLakeStorage({ catalog: server.catalog, dataPath: join(rootDir, "data") })
+}
+
+async function removeLake(storage: DuckLakeStorage): Promise<void> {
+  await storage.close()
+
+  const rootDir = roots.get(storage)
+  if (rootDir) {
+    await quackServers.get(rootDir)?.stop()
+    quackServers.delete(rootDir)
+    await rm(rootDir, { recursive: true, force: true })
+  }
+}
+
+for (const catalog of ["duckdb", "sqlite", "quack"] as const) {
   const reopen = async (storage: DuckLakeStorage) => {
     const rootDir = roots.get(storage)
     if (!rootDir) throw new Error("Missing test root")
     await storage.close()
-    const reopened = createLocalDuckLakeStorage(rootDir, catalog)
+    const reopened = await openStorage(rootDir, catalog)
     roots.set(reopened, rootDir)
     return reopened
   }
@@ -26,36 +56,22 @@ for (const catalog of ["duckdb", "sqlite"] as const) {
     reopen,
     async createStorage() {
       const rootDir = await mkdtemp(join(tmpdir(), "sixb-ducklake-contract-"))
-      const storage = createLocalDuckLakeStorage(rootDir, catalog)
+      const storage = await openStorage(rootDir, catalog)
       roots.set(storage, rootDir)
       return storage
     },
-    async teardown(storage) {
-      await storage.close()
-
-      const rootDir = roots.get(storage)
-      if (rootDir) {
-        await rm(rootDir, { recursive: true, force: true })
-      }
-    },
+    teardown: removeLake,
   })
 
   runLakeMergeStorageContractSuite(`DuckLakeStorage ${catalog} merge contract`, {
     reopen,
     async createStorage() {
       const rootDir = await mkdtemp(join(tmpdir(), "sixb-ducklake-merge-contract-"))
-      const storage = createLocalDuckLakeStorage(rootDir, catalog)
+      const storage = await openStorage(rootDir, catalog)
       roots.set(storage, rootDir)
       return storage
     },
-    async teardown(storage) {
-      await storage.close()
-
-      const rootDir = roots.get(storage)
-      if (rootDir) {
-        await rm(rootDir, { recursive: true, force: true })
-      }
-    },
+    teardown: removeLake,
   })
 }
 

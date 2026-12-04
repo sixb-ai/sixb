@@ -194,9 +194,7 @@ export function isSqliteCatalog(catalog: DuckLakeCatalogOptions): boolean {
 function catalogMovedError(error: unknown, datasetId: string): CatalogMovedError | undefined {
   if (
     error instanceof Error &&
-    error.message.startsWith(
-      "TransactionContext Error: Failed to commit: Failed to commit DuckLake transaction."
-    ) &&
+    DUCKLAKE_COMMIT_FAILURES.some((prefix) => error.message.startsWith(prefix)) &&
     (error.message.includes("Transaction conflict - ") ||
       error.message.includes("Exceeded the maximum retry count"))
   ) {
@@ -208,6 +206,12 @@ function catalogMovedError(error: unknown, datasetId: string): CatalogMovedError
 
   return undefined
 }
+
+/** How a refused commit reads: committed here, or on a Quack catalog's server. */
+const DUCKLAKE_COMMIT_FAILURES = [
+  "TransactionContext Error: Failed to commit: Failed to commit DuckLake transaction.",
+  "TransactionContext Error: Failed to commit: Failed to invoke server-side ducklake_commit: Failed to commit DuckLake transaction.",
+]
 
 async function currentSnapshotId(
   options: DuckLakeStorageOptions,
