@@ -96,7 +96,7 @@ export const PUBLISH_ARTIFACT_TOOL_SPEC = {
   name: CREATE_TOOL,
   strict: true,
   description: [
-    "Publish a file or directory in the sandbox as an artifact: a deliverable the user opens beside the conversation. Read the sixb-artifacts skill before the first publish.",
+    "Publish a file or directory in the sandbox as an artifact: a deliverable the user opens beside the conversation.",
     "Pass kind for a new artifact. Pass id to update one of this conversation's, or one an object the user may edit holds: your files replace its current version's, which stays open, and its kind stays; versions the user created stay as they are. $SIXB_ARTIFACTS lists this conversation's artifacts, each with its current version under $SIXB_ARTIFACTS_DIR/<id>/; open one it does not list with open_artifact first.",
     "Returns the artifact's id, version and revision; a refusal says what to fix.",
   ].join("\n"),

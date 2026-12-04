@@ -396,9 +396,10 @@ export class SubagentCoordinator {
           ? "Start a child agent in this workspace and return immediately. Collect its result with `wait` and its key."
           : "Start an isolated child agent and return immediately. Collect its result with `wait` and its key.",
         "Use a short, stable key for the same logical delegation so retries cannot duplicate work.",
-        renderSubagentModelGuide(this.models),
-        ...modelChoice(this.models).advice,
-        OMIT_MODEL,
+        // With one model there is nothing to choose: no guide, and no model parameter.
+        ...(choosesModel(this.models)
+          ? [renderSubagentModelGuide(this.models), ...modelChoice(this.models).advice]
+          : []),
         lendsWorkspace
           ? "The child works in this workspace on these same files and sees your changes: name the paths it needs in its task, give each writing child its own files to change, and its changes stay here when it finishes (no out/). Published artifacts appear in $SIXB_ARTIFACTS once wait returns."
           : `Pass files to copy files or directories of your sandbox into the child's at the same paths before it starts. What the child writes to out/ comes back in wait's result under ${childFilesDir} (and in $SIXB_ATTACHMENTS as <key>/<path>, up to the latest ${SANDBOX_ATTACHMENT_LIMITS.maxFiles} tool files). Published artifacts appear in $SIXB_ARTIFACTS once wait returns.`,
@@ -420,7 +421,8 @@ export class SubagentCoordinator {
       description: [
         "Send a message to a child agent still at work, by the key you spawned it with. It reads the message before its next step (or before its first while queued), and its answer accounts for it.",
         "Use it to correct course, add context, or narrow scope instead of discarding its work. A finished child or one paused for approval cannot read one.",
-        "Also use it to answer a child's question (from wait's `questions`, `<sixb_child_questions>`, or `<sixb_waiting_children>`): answer from what you know or the project's data, or tell it to proceed with its best assumption; only ask the user with `ask` (once other children finish) if only the user can answer. A child listed as `awaiting_answer` from an earlier turn continues where it stopped once you reply.",
+        "It also answers a child's question, from wait's `questions`, `<sixb_child_questions>` or `<sixb_waiting_children>`. Answer from what you know or the project's data, or tell it to go on with its best assumption. Ask the user with `ask` only when only they can answer, once your other children finish.",
+        "A child listed as `awaiting_answer` from an earlier turn continues where it stopped once you reply.",
       ].join("\n"),
       inputSchema: messageInputSchema(),
       parseInput: parseMessageInput,
@@ -1401,6 +1403,11 @@ export function renderSubagentModelGuide(models: AgentRunDelegation): string {
   ].join("\n")
 }
 
+/** Whether a parent has a model to choose for its child: a tier, or more than one model. */
+function choosesModel(models: AgentRunDelegation): boolean {
+  return models.tiers.length > 0 || models.models.length > 1
+}
+
 function modelChoice(models: AgentRunDelegation): typeof LISTED_MODEL_CHOICE {
   return models.tiers.length > 0 ? TIERED_MODEL_CHOICE : LISTED_MODEL_CHOICE
 }
@@ -1437,24 +1444,18 @@ function spawnInputSchema(
         type: "string",
         minLength: 1,
         maxLength: 128,
-        description: "Stable key for this logical delegation, for example 'compare-suppliers'.",
+        description: "Such as 'compare-suppliers'.",
       },
       task: { type: "string", minLength: 1, description: "Focused task for the child agent." },
-      model: {
-        description: `${modelChoice(models).field} Keep provider and modelId unchanged, including any '/' inside modelId. ${OMIT_MODEL}`,
-        anyOf: [...tierChoice(models.tiers), ...modelRefChoices(models)],
-      },
-      reasoning: {
-        anyOf: [
-          { type: "string", enum: [...AGENT_REASONING_LEVELS] },
-          {
-            type: "object",
-            properties: { budgetTokens: { type: "integer", minimum: 0 } },
-            required: ["budgetTokens"],
-            additionalProperties: false,
-          },
-        ],
-      },
+      ...(choosesModel(models)
+        ? {
+            model: {
+              description: `${modelChoice(models).field} Keep provider and modelId unchanged, including any '/' inside modelId. ${OMIT_MODEL}`,
+              anyOf: [...tierChoice(models.tiers), ...modelRefChoices(models)],
+            },
+          }
+        : {}),
+      reasoning: { type: "string", enum: [...AGENT_REASONING_LEVELS] },
       maxSteps: {
         type: "integer",
         minimum: 1,

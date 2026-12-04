@@ -13,25 +13,24 @@ afterEach(() => {
 describe("instance CLI connections", () => {
   test("the agent's command map lists status, threads and memory", () => {
     expect(renderAgentCliCatalog()).toContain("`status`")
-    expect(renderAgentCliCatalog()).toContain(
-      "`threads list|get|messages|runs|approvals|search ...`"
-    )
-    expect(renderAgentCliCatalog()).toContain("`memory get|pull|save ...`")
+    expect(renderAgentCliCatalog()).toContain("`threads list|get|messages|search`")
+    expect(renderAgentCliCatalog()).toContain("`memory`")
   })
 
+  // Guard proof: drop either option's check in renderAgentCliCatalog; its half fails.
   test("the agent's command map gates artifacts and workspace commands by capability", () => {
     const defaultCatalog = renderAgentCliCatalog()
-    expect(defaultCatalog).toContain("comments list|resolve|reply")
+    expect(defaultCatalog).toContain("`artifacts`")
     expect(defaultCatalog).not.toContain("sixb dev")
     expect(defaultCatalog.length).toBeLessThan(renderHelp().length / 2)
 
     const workflowCatalog = renderAgentCliCatalog({ artifacts: false, workspace: false })
-    expect(workflowCatalog).not.toContain("Artifacts:")
+    expect(workflowCatalog).not.toContain("artifacts")
     expect(workflowCatalog).not.toContain("sixb dev")
 
     const workspaceCatalog = renderAgentCliCatalog({ artifacts: true, workspace: true })
-    expect(workspaceCatalog).toContain("Artifacts:")
-    expect(workspaceCatalog).toContain("`sixb dev` | `env pull` | `check` | `typegen`")
+    expect(workspaceCatalog).toContain("`artifacts`")
+    expect(workspaceCatalog).toContain("`sixb dev`, `env pull`, `check` and `typegen`")
   })
 
   // Reproduce: drop `|search` from the threads line in API_COMMANDS (src/commands/metadata.ts);

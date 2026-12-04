@@ -131,43 +131,46 @@ Agent on this computer:
 
 /** Options shaping the compact CLI command map embedded in agent system prompts. */
 export interface AgentCliCatalogOptions {
-  /** Include `sixb artifacts` commands (conversations and subagents). Defaults to `true`. */
+  /** Name the `sixb artifacts` group (conversations and subagents). Defaults to `true`. */
   readonly artifacts?: boolean
   /** Include checked-out project commands (`sixb dev`, `env pull`, `check`, `typegen`). */
   readonly workspace?: boolean
 }
 
 /**
- * Compact command map for agent system prompts. Keeps every top-level command group discoverable
- * without injecting the full human help page on every turn; agents inspect narrow group or command
- * help (`sixb <group> --help`) only when exact flags are needed.
+ * Compact command map for agent system prompts: the groups an agent reaches for, spelled out, and
+ * the rest by name, so every group stays discoverable without the full help page on every turn.
+ * Skills name the commands they use themselves.
  */
 export function renderAgentCliCatalog(options: AgentCliCatalogOptions = {}): string {
-  const lines = [
-    "Sixb CLI (`sixb <command> [options]`; uses the run's SIXB_API_BASE_URL and credentials, so never configure auth; API commands emit JSON; downloads write to `--output`):",
+  const otherGroups = [
+    "schedules",
+    "memory",
+    ...(options.artifacts === false ? [] : ["artifacts"]),
+    "logs",
+    "activity",
+    "connectors",
+    "tokens",
+    "service-accounts",
+    "shares",
+  ]
+  return [
+    "Sixb CLI: `sixb <command>`, already signed in as this run (never configure auth). API commands print JSON.",
     "- Discovery: `status` | `project show` | `ontology list` | `ontology get <type>`",
     "- Objects: `objects get <type> <id>...` | `get-by <type> <prop> <val>` | `inspect <type> <id>` | `list` | `search <text> [--type <type>]` | `query|count|exists|facets --file <file|->` | `links <type> <id>`",
     "- Telemetry: `telemetry latest <type> <id> <prop>` | `history <type> <id> <prop>` | `query --file <file|->`",
-    "- Actions & workflows: `actions list|get|request ...` | `action-runs list|get ...` | `workflows list|get|start ...` | `workflow-runs list|get|cancel ...`",
-    "- Data & files: `datasets list|get|versions|rows ...` | `syncs list|get|run ...` | `sync-runs list ...` | `pipelines list|get|run ...` | `pipeline-runs list|get ...` | `schedules run <id>` | `files upload|download ...`",
-    '- Members & access: `users search <text>` | `users list|get ...` (user value: `{"type":"user","id":"<user-id>"}`) | `tokens|service-accounts|shares list ...`',
-    "- Threads & memory: `threads list|get|messages|runs|approvals|search ...` | `memory get|pull|save ...`",
-    "- Observability: `logs list ...` | `activity summary|visits|users ...` | `connectors accounts <connector-id>`",
-  ]
-  if (options.artifacts !== false) {
-    lines.push(
-      "- Artifacts: `artifacts list|get|version|freeze|delete ...` | `comments list|resolve|reply ...` | `media <id> --path <file> ...` | `export <id> --output <path.mp4>`"
-    )
-  }
-  if (options.workspace === true) {
-    lines.push(
-      "- Checked-out Sixb project: `sixb dev` | `env pull` | `check` | `typegen` run the project's pinned CLI."
-    )
-  }
-  lines.push(
-    "For exact flags or query IR, run `sixb <group> --help`, `sixb <group> <cmd> --help`, or `sixb objects query --example list` (never `sixb --help`)."
-  )
-  return lines.join("\n")
+    "- Actions and workflows: `actions list|get|request` | `action-runs list|get` | `workflows list|get|start` | `workflow-runs list|get|cancel`",
+    "- Data and files: `datasets list|get|versions|rows` | `syncs list|get|run` | `sync-runs list` | `pipelines list|get|run` | `pipeline-runs list|get` | `files upload|download`",
+    '- Users: `users search <text>` | `users list|get`. A user value is `{"type":"user","id":"<user-id>"}`.',
+    "- Threads: `threads list|get|messages|search`",
+    `- Also: ${otherGroups.map((group) => `\`${group}\``).join(", ")}`,
+    ...(options.workspace === true
+      ? [
+          "- In a checked-out Sixb project, `sixb dev`, `env pull`, `check` and `typegen` run the project's own pinned `sixb`.",
+        ]
+      : []),
+    "Run `sixb <group> --help` for a group's commands and flags, and `sixb objects query --example list` for query IR.",
+  ].join("\n")
 }
 
 /** What `sixb --help` prints: every command, signing in and running a project included. */

@@ -9180,13 +9180,11 @@ describe("AgentWorker", () => {
       )
       const systemPrompt = firstEnvironment.turnContext.systemPrompt
       expect(systemPrompt).toContain("<sixb_mode_rules>")
-      expect(systemPrompt).toContain("with relative paths from this prompt or `sandboxPath`")
-      expect(systemPrompt).toContain("You operate inside a live Sixb project")
-      expect(systemPrompt).toContain("Use the `sixb` CLI for live project data or actions")
-      expect(systemPrompt).toContain("never `sixb --help`")
+      expect(systemPrompt).toContain("The project is an ontology of object types")
+      expect(systemPrompt).toContain("Read and change its live data with the `sixb` CLI")
       expect(systemPrompt).toContain("`inspect <type> <id>`")
       // The project has no skills; the catalog holds only the built-in one.
-      expect(systemPrompt).toContain("Skills ($SIXB_SKILLS_DIR):")
+      expect(systemPrompt).toContain("Skills: read a skill's SKILL.md")
       expect(systemPrompt).toContain("\n- sixb-artifacts: ")
       expect(systemPrompt).not.toContain("<agent_instructions>")
       expect(systemPrompt).not.toContain("/tmp/sixb-recording-sandbox")
@@ -14041,12 +14039,11 @@ describe("AgentWorker", () => {
       expect(capturedSystem).not.toContain("Asia/Kolkata")
       expect(capturedSystem).toContain("<sixb_mode_rules>")
       expect(capturedSystem).toContain("<sixb_runtime_context>")
-      expect(capturedSystem).toContain("You operate inside a live Sixb project")
-      expect(capturedSystem).toContain("Use the `sixb` CLI for live project data or actions")
-      expect(capturedSystem).toContain("never `sixb --help`")
+      expect(capturedSystem).toContain("The project is an ontology of object types")
+      expect(capturedSystem).toContain("Read and change its live data with the `sixb` CLI")
       expect(capturedSystem).toContain("Sixb CLI")
       expect(capturedSystem).not.toContain("<agent_instructions>")
-      expect(capturedSystem).toContain("Skills ($SIXB_SKILLS_DIR):")
+      expect(capturedSystem).toContain("Skills: read a skill's SKILL.md")
       expect(capturedSystem).toContain("\n- sixb-artifacts: ")
       const createOptions = sandboxes.createOptions[0]
       expect(createOptions?.network).toMatchObject({
