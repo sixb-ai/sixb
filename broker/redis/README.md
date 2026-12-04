@@ -167,7 +167,7 @@ Start the test Redis server:
 docker compose up -d --wait
 ```
 
-This exposes Redis on `127.0.0.1:46380`.
+This exposes Redis on `127.0.0.1:26380`.
 
 Stop and clean up with:
 

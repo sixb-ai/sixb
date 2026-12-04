@@ -4,12 +4,12 @@ services:
     # -js enables JetStream; -p overrides client port so local dev NATS
     # instances on 4222 do not collide with this test server.
     # -m exposes the monitoring endpoint used by the healthcheck.
-    command: ["-js", "-p", "42222", "-m", "42223"]
+    command: ["-js", "-p", "24222", "-m", "24223"]
     ports:
-      - "127.0.0.1:42222:42222"
-      - "127.0.0.1:42223:42223"
+      - "127.0.0.1:24222:24222"
+      - "127.0.0.1:24223:24223"
     healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:42223/healthz"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:24223/healthz"]
       interval: 2s
       timeout: 3s
       retries: 15

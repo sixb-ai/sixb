@@ -310,11 +310,11 @@ describe("Azure SAS uploads", () => {
     })
     const server = new SixbServer({
       host,
-      port: 49011,
+      port: 29011,
       hostname: "127.0.0.1",
       quiet: true,
       browser: {
-        publicOrigin: "http://127.0.0.1:49011",
+        publicOrigin: "http://127.0.0.1:29011",
         allowedOrigins: ["http://app.localhost"],
       },
     })
@@ -328,7 +328,7 @@ describe("Azure SAS uploads", () => {
       { preconnect: fetch.preconnect }
     )
     try {
-      const client = createSixbClient({ baseUrl: "http://127.0.0.1:49011", fetch: tracedFetch })
+      const client = createSixbClient({ baseUrl: "http://127.0.0.1:29011", fetch: tracedFetch })
       const bytes = new Uint8Array(26 * 1024 * 1024).fill(19)
       const ref = await uploadFile(
         new File([bytes], "large.bin", { type: "application/octet-stream" }),

@@ -314,13 +314,13 @@ bun --filter @sixb/blob-azure test:e2e
 E2E tests start a pinned Azurite container through Docker Compose, provision an
 isolated test container, and run the shared Sixb storage contract plus Azure-specific
 streaming, concurrency, cancellation, and publication tests. The fixture uses
-localhost port `49010` and tears down its containers afterward.
+localhost port `29010` and tears down its containers afterward.
 
 Azurite exercises shared-key storage, SAS uploads, CORS preflight, and a 26 MiB
 upload through both single-PUT and multipart paths in the standard client and Files API
 under Bun. Session-limit tests exercise sizes above 5,000 MiB without transferring
 multi-gigabyte fixtures. That API integration
-test also uses localhost port `49011`. Unit tests cover user-delegation key caching
+test also uses localhost port `29011`. Unit tests cover user-delegation key caching
 and signing. Managed identity, Azure RBAC, and private-source bearer authorization
 still require verification against a real Azure account; live verification is
 deferred for this delivery.

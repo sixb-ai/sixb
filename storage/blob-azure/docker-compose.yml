@@ -5,7 +5,7 @@ services:
     environment:
       AZURITE_ACCOUNTS: "sixbtest:MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
     ports:
-      - "127.0.0.1:49010:10000"
+      - "127.0.0.1:29010:10000"
     healthcheck:
       test:
         - CMD

@@ -7,7 +7,7 @@ const composeFile = `${import.meta.dir}/../docker-compose.yml`
 // pulled/started concurrently — keep the margin generous to avoid flakes.
 beforeAll(async () => {
   await Bun.$`docker compose -f ${composeFile} up -d --wait`.quiet()
-  process.env.NATS_URL = "nats://127.0.0.1:42222"
+  process.env.NATS_URL = "nats://127.0.0.1:24222"
 }, 60_000)
 
 afterAll(async () => {
