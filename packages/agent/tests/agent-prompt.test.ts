@@ -399,7 +399,6 @@ describe("agent system prompt", () => {
 
     for (const userFacing of [
       "Never ask for confirmation in text",
-      "Delegate with `spawn_agent`",
       "<sixb_user_context>",
       "At the start of each turn, if the user states a lasting preference",
       "sixb memory save",
@@ -484,13 +483,10 @@ describe("agent system prompt", () => {
     expect(parent).not.toContain("ask your parent")
   })
 
-  test("tells the Agent when to delegate and when one generation is enough", () => {
-    // Removal proof: drop the delegation rule from conversationRules.
+  test("leaves when to delegate to spawn_agent's description", () => {
     const prompt = renderPrompt({ mode: "conversation", skills: [] })
 
-    expect(prompt).toContain(
-      "Delegate with `spawn_agent` only independent, heavier work that can run in parallel, never a simple lookup or a quick generation."
-    )
+    expect(prompt).not.toContain("independent, heavier work")
   })
 
   test("tells an isolated child its handed-file and out/ limits", () => {

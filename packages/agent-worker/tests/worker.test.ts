@@ -11527,8 +11527,13 @@ describe("AgentWorker", () => {
       result: { text: "" },
     })
 
-    const { results } = await coordinator.wait({ runIds: [child.id] }, new AbortController().signal)
+    const { results, next } = await coordinator.wait(
+      { runIds: [child.id] },
+      new AbortController().signal
+    )
 
+    // What to do with a held call arrives with it, not in the prompt.
+    expect(next).toContain("Preview each held call for the user")
     expect(results).toEqual([
       {
         runId: child.id,

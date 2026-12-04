@@ -24,7 +24,7 @@ export const WAIT_TOOL_SPEC = {
   description: [
     "Wait for work you started: background commands (by the id bash returned) and child agents (by their key).",
     "A command returns its status (running, exited with its code, or stopped) and output since your last read (newest 20,000 bytes; read its file for the rest without waiting).",
-    "A child returns its result (final text, failure, awaitingApproval calls, unread messages, and any files returned from isolated out/). If a child returns awaitingApproval, preview the held call for the user without repeating it, and wait for other active children before ending the turn.",
+    "A child returns its result (final text, failure, awaitingApproval calls, unread messages, and any files returned from isolated out/), with what to do next when one asks a question or waits for approval.",
     "Returns once all have ended, as soon as a child asks a question (in `questions`), or once timeoutMs passes for commands. You are told when a command ends: do not poll.",
   ].join("\n"),
   inputSchema: {

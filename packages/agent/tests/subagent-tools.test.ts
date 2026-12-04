@@ -196,6 +196,18 @@ describe("spawn_agent capability shaping", () => {
     expect(spawn?.description).toContain("/tmp/sixb-agent/run_1/children/<key>/")
     expect(properties).toContain("files")
   })
+
+  test("says when to delegate, and how to brief a child that does not see the conversation", async () => {
+    const [spawn] = await coordinator().createTools()
+    const task = (
+      spawn?.inputSchema as { readonly properties: Record<string, { description?: string }> }
+    ).properties.task
+
+    expect(spawn?.description).toContain(
+      "Use it only for independent, heavier work that can run in parallel, never a simple lookup or a quick generation."
+    )
+    expect(task?.description).toContain("since it does not see this conversation")
+  })
   // Removal proof: return true from choosesModel; the one-model half then lists the model and
   // offers a model parameter with nothing to choose between.
   test("offers a model choice only when there is one to make", async () => {

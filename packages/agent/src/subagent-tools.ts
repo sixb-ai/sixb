@@ -201,6 +201,8 @@ export interface WaitForSubagentsOutput {
   readonly artifactsError?: string
   /** The folders the Agent published from that took what the children wrote. */
   readonly artifactsNote?: string
+  /** What to do about a question or a held call, said only when the result has one. */
+  readonly next?: string
 }
 
 /** What a turn offers the children it spawns. */
@@ -395,6 +397,7 @@ export class SubagentCoordinator {
         lendsWorkspace
           ? "Start a child agent in this workspace and return immediately. Collect its result with `wait` and its key."
           : "Start an isolated child agent and return immediately. Collect its result with `wait` and its key.",
+        "Use it only for independent, heavier work that can run in parallel, never a simple lookup or a quick generation.",
         "Use a short, stable key for the same logical delegation so retries cannot duplicate work.",
         // With one model there is nothing to choose: no guide, and no model parameter.
         ...(choosesModel(this.models)
@@ -404,7 +407,7 @@ export class SubagentCoordinator {
           ? "The child works in this workspace on these same files and sees your changes: name the paths it needs in its task, give each writing child its own files to change, and its changes stay here when it finishes (no out/). Published artifacts appear in $SIXB_ARTIFACTS once wait returns."
           : `Pass files to copy files or directories of your sandbox into the child's at the same paths before it starts. What the child writes to out/ comes back in wait's result under ${childFilesDir} (and in $SIXB_ATTACHMENTS as <key>/<path>, up to the latest ${SANDBOX_ATTACHMENT_LIMITS.maxFiles} tool files). Published artifacts appear in $SIXB_ARTIFACTS once wait returns.`,
         "Pass readOnly for a review or investigation that should leave files unchanged: the child gets no edit or write tool, though its commands still run.",
-        `A child that has not answered after ${this.models.maxSteps} steps stops with agent.step_limit_reached; pass maxSteps to stop it sooner. At most ${this.context.subagentConcurrencyPerRun} children may be active at once.`,
+        `At most ${this.context.subagentConcurrencyPerRun} children may be active at once.`,
       ].join("\n"),
       inputSchema: spawnInputSchema(this.models, { lendsWorkspace }),
       parseInput: parseSpawnInput,
@@ -420,9 +423,7 @@ export class SubagentCoordinator {
       strict: true,
       description: [
         "Send a message to a child agent still at work, by the key you spawned it with. It reads the message before its next step (or before its first while queued), and its answer accounts for it.",
-        "Use it to correct course, add context, or narrow scope instead of discarding its work. A finished child or one paused for approval cannot read one.",
-        "It also answers a child's question, from wait's `questions`, `<sixb_child_questions>` or `<sixb_waiting_children>`. Answer from what you know or the project's data, or tell it to go on with its best assumption. Ask the user with `ask` only when only they can answer, once your other children finish.",
-        "A child listed as `awaiting_answer` from an earlier turn continues where it stopped once you reply.",
+        "Use it to correct course, add context, narrow scope, or answer a child's question. A finished child or one paused for approval cannot read one.",
       ].join("\n"),
       inputSchema: messageInputSchema(),
       parseInput: parseMessageInput,
@@ -1119,6 +1120,10 @@ export class SubagentCoordinator {
           ...(delivered.artifactsNote === undefined
             ? {}
             : { artifactsNote: delivered.artifactsNote }),
+          ...waitNext(
+            listed.length > 0,
+            children.some((run) => (awaiting.get(run.id)?.length ?? 0) > 0)
+          ),
         }
       }
       // A child of an earlier turn ends into that turn's mailbox, which this one does not hear.
@@ -1446,7 +1451,12 @@ function spawnInputSchema(
         maxLength: 128,
         description: "Such as 'compare-suppliers'.",
       },
-      task: { type: "string", minLength: 1, description: "Focused task for the child agent." },
+      task: {
+        type: "string",
+        minLength: 1,
+        description:
+          "Everything the child needs, since it does not see this conversation: the goal, ids and paths, what you ruled out, and what to return.",
+      },
       ...(choosesModel(models)
         ? {
             model: {
@@ -1615,6 +1625,16 @@ function isTerminalSubagent(
 interface ChildFiles {
   readonly files?: readonly InstalledChildFile[]
   readonly note?: string
+}
+
+const ANSWER_QUESTIONS =
+  "Answer each question with message_agent and its key, from what you know or the project's data, or tell the child to go on with its best assumption. Ask the user with ask only when only they can answer, once your other children finish."
+const PREVIEW_HELD_CALLS =
+  "Preview each held call for the user without repeating it, and wait for your other active children before ending the turn."
+
+function waitNext(asked: boolean, held: boolean): { readonly next?: string } {
+  const lines = [...(asked ? [ANSWER_QUESTIONS] : []), ...(held ? [PREVIEW_HELD_CALLS] : [])]
+  return lines.length > 0 ? { next: lines.join(" ") } : {}
 }
 
 function waitedResult(
