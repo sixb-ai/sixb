@@ -319,11 +319,13 @@ for (const signal of ["SIGTERM", "SIGKILL"] as const)
       await fixture.write(
         "sixb.config.ts",
         `
-import { writeFileSync } from "node:fs"
+import { renameSync, writeFileSync } from "node:fs"
 const descendant = Bun.spawn([process.execPath, "-e", "setInterval(() => {}, 1000)"], {
   stdin: "ignore", stdout: "ignore", stderr: "ignore"
 })
-writeFileSync(${JSON.stringify(marker)}, JSON.stringify({ child: process.pid, descendant: descendant.pid }))
+// Written whole, then moved into place: the test reads it as soon as it exists.
+writeFileSync(${JSON.stringify(`${marker}.tmp`)}, JSON.stringify({ child: process.pid, descendant: descendant.pid }))
+renameSync(${JSON.stringify(`${marker}.tmp`)}, ${JSON.stringify(marker)})
 await new Promise(() => {})
 `
       )

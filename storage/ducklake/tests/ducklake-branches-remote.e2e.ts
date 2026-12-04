@@ -95,7 +95,7 @@ function postgresOptions(rootDir: string, data: "local" | "s3"): DuckLakeStorage
     catalog: {
       type: "postgres",
       host: process.env.SIXB_DUCKLAKE_POSTGRES_HOST ?? "127.0.0.1",
-      port: Number(process.env.SIXB_DUCKLAKE_POSTGRES_PORT ?? "54331"),
+      port: Number(process.env.SIXB_DUCKLAKE_POSTGRES_PORT ?? "25331"),
       database: process.env.SIXB_DUCKLAKE_POSTGRES_DATABASE ?? "postgres",
       user: process.env.SIXB_DUCKLAKE_POSTGRES_USER ?? "postgres",
       password: process.env.SIXB_DUCKLAKE_POSTGRES_PASSWORD ?? "test",

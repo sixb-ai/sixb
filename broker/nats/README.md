@@ -138,8 +138,8 @@ A `docker-compose.yml` is included for running the test server:
 docker compose up -d --wait
 ```
 
-This exposes a JetStream-enabled NATS server on `127.0.0.1:42222` with the
-monitoring endpoint on `42223`.
+This exposes a JetStream-enabled NATS server on `127.0.0.1:24222` with the
+monitoring endpoint on `24223`.
 
 Stop and clean up with:
 

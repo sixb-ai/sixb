@@ -4,10 +4,11 @@ const composeFile = `${import.meta.dir}/../docker-compose.yml`
 const composeProject = `sixb-ducklake-${process.pid}`
 
 beforeAll(async () => {
-  await Bun.$`docker compose -p ${composeProject} -f ${composeFile} up -d --wait postgres s3`.quiet()
+  // Compose gives up before this hook does, and names the service that never became healthy.
+  await Bun.$`docker compose -p ${composeProject} -f ${composeFile} up -d --wait --wait-timeout 80 postgres s3`.quiet()
 
   process.env.SIXB_DUCKLAKE_POSTGRES_HOST = "127.0.0.1"
-  process.env.SIXB_DUCKLAKE_POSTGRES_PORT = "54331"
+  process.env.SIXB_DUCKLAKE_POSTGRES_PORT = "25331"
   process.env.SIXB_DUCKLAKE_POSTGRES_DATABASE = "postgres"
   process.env.SIXB_DUCKLAKE_POSTGRES_USER = "postgres"
   process.env.SIXB_DUCKLAKE_POSTGRES_PASSWORD = "test"
