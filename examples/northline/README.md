@@ -117,13 +117,14 @@ Harbor Foods Group's Newark Distribution Center has an active alarm on rooftop u
 PriorityCare 24/7 contract requires a response within 90 minutes. From Northline Operations you can:
 
 1. Acknowledge the service case.
-2. Review and approve the deterministic dispatch recommendation.
+2. Review the deterministic dispatch recommendation on **Dispatch** and approve it to dispatch the
+   work order.
 3. Open Elena Park's technician workspace and start the visit.
 4. Record the failed variable-frequency-drive diagnosis.
-5. Approve the repair quote for customer authorization.
+5. Approve the repair quote on **Quotes** to send it for customer authorization.
 6. Complete field work, verify telemetry recovery, and close the case.
 
-The same objects, links and rule state, the action and workflow runs, and the datasets and
+The same objects and links, the action and workflow runs, and the datasets and
 projections remain inspectable in the app's **Console**.
 
 ## Demo commands
@@ -197,9 +198,9 @@ committed.
 | Northline Operations | Cross-system service cases and operational decisions |
 
 The local implementations are typed, validated, atomic file-backed clients. Connectors, syncs,
-actions, workflows, and the app use those clients rather than importing fixtures. The data plane
-uses a local DuckDB catalog and local DuckLake storage; its pipeline transformations execute as
-DuckDB SQL rather than row-by-row TypeScript.
+actions, and the app use those clients rather than importing fixtures. The data plane uses a local
+DuckDB catalog and local DuckLake storage; its pipeline transformations execute as DuckDB SQL
+rather than row-by-row TypeScript.
 
 ## Keyed merge example
 
@@ -247,13 +248,12 @@ Follow one connected path rather than browsing by feature:
 8. [`projections/equipment/equipment-telemetry.ts`](./projections/equipment/equipment-telemetry.ts)
 9. [`actions/recordBuildingAlarm.ts`](./actions/recordBuildingAlarm.ts)
 10. [`actions/service-case/dispatchWorkOrder.ts`](./actions/service-case/dispatchWorkOrder.ts)
-11. [`rules/service-operations.ts`](./rules/service-operations.ts)
-12. [`workflows/service-response.ts`](./workflows/service-response.ts)
-13. [`ai/models.ts`](./ai/models.ts)
-14. [`ai/tools.ts`](./ai/tools.ts)
-15. [`app/_components/operations-assistant.tsx`](./app/_components/operations-assistant.tsx)
-16. [`app/service-cases/[id]/page.tsx`](./app/service-cases/%5Bid%5D/page.tsx)
-17. [`tests/scenario.test.ts`](./tests/scenario.test.ts)
+11. [`app/dispatch/page.tsx`](./app/dispatch/page.tsx)
+12. [`ai/models.ts`](./ai/models.ts)
+13. [`ai/tools.ts`](./ai/tools.ts)
+14. [`app/_components/operations-assistant.tsx`](./app/_components/operations-assistant.tsx)
+15. [`app/service-cases/[id]/page.tsx`](./app/service-cases/%5Bid%5D/page.tsx)
+16. [`tests/scenario.test.ts`](./tests/scenario.test.ts)
 
 ## Why the example is deliberately bounded
 

@@ -23,7 +23,6 @@ import {
 import { PipelineWorker } from "@sixb/pipeline-worker"
 import { ProjectionWorker } from "@sixb/projection-worker"
 import { RenderWorker } from "@sixb/render-worker"
-import { RulesWorker } from "@sixb/rules-worker"
 import { SyncWorker } from "@sixb/sync-worker"
 import { WorkflowWorker } from "@sixb/workflow-worker"
 import type { LoadedSixbHost } from "./loadSixb"
@@ -48,7 +47,6 @@ async function closeProvider(provider: { close?(): void | Promise<void> }): Prom
 }
 
 export interface RunningSixbRuntime {
-  readonly rulesWorker: RulesWorker | null
   readonly syncWorker: SyncWorker | null
   readonly lakeWorker: LakeWorker | null
   readonly renderWorker: RenderWorker | null
@@ -78,11 +76,6 @@ export interface StartSixbRuntimeOptions {
 
 export interface RuntimeApiServer {
   start(): Promise<void>
-  stop(): Promise<void>
-}
-
-export interface RunningRulesRuntime {
-  readonly rulesWorker: RulesWorker | null
   stop(): Promise<void>
 }
 
@@ -149,22 +142,6 @@ export async function stopSixbProviders(sixb: LoadedSixbHost): Promise<void> {
   await stopQuietly(() => closeProvider(sixb.lakeStorage))
   await stopQuietly(() => sixb.closeBlobs())
   await stopQuietly(() => sixb.closeLogger())
-}
-
-export async function startRulesRuntime(sixb: LoadedSixbHost): Promise<RunningRulesRuntime> {
-  let rulesWorker: RulesWorker | null = null
-
-  if (sixb.definitions.rules.list().length > 0) {
-    rulesWorker = new RulesWorker(sixb)
-    await rulesWorker.start()
-  }
-
-  return {
-    rulesWorker,
-    async stop() {
-      await stopQuietly(() => rulesWorker?.stop() ?? Promise.resolve())
-    },
-  }
 }
 
 export async function startOrchestratorRuntime(
@@ -246,15 +223,14 @@ function hasRecoverableRuns({ definitions }: LoadedSixbHost): boolean {
  * Starts the background runtimes owned by the CLI host.
  *
  * Startup order (consumers before producers):
- *   1. RulesWorker (subscribes to ontology events)
- *   2. ProjectionWorker (claims from queues)
- *   3. PipelineWorker (claims from queues)
- *   4. WorkflowWorker (claims from queues)
- *   5. SyncWorker (claims from queues)
- *   6. LakeWorker and RenderWorker (claim from queues)
- *   7. Orchestrator (subscribes to events, enqueues jobs, runs cron and the maintenance loop)
- *   8. API server, when this process serves it
- *   9. AgentWorker (claims from queues; its turns call the API)
+ *   1. ProjectionWorker (claims from queues)
+ *   2. PipelineWorker (claims from queues)
+ *   3. WorkflowWorker (claims from queues)
+ *   4. SyncWorker (claims from queues)
+ *   5. LakeWorker and RenderWorker (claim from queues)
+ *   6. Orchestrator (subscribes to events, enqueues jobs, runs cron and the maintenance loop)
+ *   7. API server, when this process serves it
+ *   8. AgentWorker (claims from queues; its turns call the API)
  *
  * Shutdown order (producers before consumers):
  *   1. AgentWorker (ends its turns while the API still answers them)
@@ -265,16 +241,13 @@ function hasRecoverableRuns({ definitions }: LoadedSixbHost): boolean {
  *   6. WorkflowWorker
  *   7. PipelineWorker
  *   8. ProjectionWorker
- *   9. RulesWorker (drains pending evaluations)
- *  10. Runtime providers (connectors, broker)
+ *   9. Runtime providers (connectors, broker)
  */
 export async function startSixbRuntime(
   sixb: LoadedSixbHost,
   options: StartSixbRuntimeOptions = {}
 ): Promise<RunningSixbRuntime> {
-  let rulesRuntime: RunningRulesRuntime | null = null
   let orchestratorRuntime: RunningOrchestratorRuntime | null = null
-  let rulesWorker: RulesWorker | null = null
   let syncWorker: SyncWorker | null = null
   let lakeWorker: LakeWorker | null = null
   let renderWorker: RenderWorker | null = null
@@ -295,7 +268,6 @@ export async function startSixbRuntime(
     await stopQuietly(() => workflowWorker?.stop() ?? Promise.resolve())
     await stopQuietly(() => pipelineWorker?.stop() ?? Promise.resolve())
     await stopQuietly(() => projectionWorker?.stop() ?? Promise.resolve())
-    await stopQuietly(() => rulesRuntime?.stop() ?? Promise.resolve())
     await stopSixbProviders(sixb)
   }
 
@@ -304,8 +276,6 @@ export async function startSixbRuntime(
     await migrateRuntimeStorage(sixb)
     await checkRuntimeLakeDefinitions(sixb)
     await checkRuntimePipelineMarkings(sixb)
-    rulesRuntime = await startRulesRuntime(sixb)
-    rulesWorker = rulesRuntime.rulesWorker
 
     if (options.cohostWorkers) {
       // Constructed here so a configuration error stops startup early; started last, below.
@@ -372,7 +342,6 @@ export async function startSixbRuntime(
 
   const activeWorkers = (): Worker[] => {
     const workers: Worker[] = []
-    if (rulesWorker) workers.push(rulesWorker)
     if (syncWorker) workers.push(syncWorker)
     if (lakeWorker) workers.push(lakeWorker)
     if (renderWorker) workers.push(renderWorker)
@@ -385,7 +354,6 @@ export async function startSixbRuntime(
   }
 
   return {
-    rulesWorker,
     syncWorker,
     lakeWorker,
     renderWorker,

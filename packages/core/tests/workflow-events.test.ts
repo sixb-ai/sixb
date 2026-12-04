@@ -56,16 +56,6 @@ describe("workflow runtime events", () => {
           payload: { ...RUN, waitingAt: "2026-05-08T10:00:01.500Z" },
         },
         {
-          type: "workflow.intervention.requested",
-          payload: {
-            ...RUN,
-            nodeRunId: "wfrun_1:node:0",
-            interventionId: "review-draft",
-            pendingInterventionId: "wfi_1",
-            requestedAt: "2026-05-08T10:00:01.500Z",
-          },
-        },
-        {
           type: "workflow.run.node.finished",
           payload: {
             ...NODE,
@@ -94,17 +84,16 @@ describe("workflow runtime events", () => {
         "workflow.run.started",
         "workflow.run.node.started",
         "workflow.run.waiting",
-        "workflow.intervention.requested",
         "workflow.run.node.finished",
         "workflow.run.finished",
       ].map((type) => [type, "workflows", "reconcile-transaction:wfrun_1"])
     )
-    expect(events[6]?.payload).toEqual({
+    expect(events[5]?.payload).toEqual({
       ...RUN,
       status: "failed",
       finishedAt: "2026-05-08T10:00:03.000Z",
       error: WORKFLOW_FAILURE,
     })
-    expect(events[5]?.payload).toMatchObject({ error: WORKFLOW_FAILURE })
+    expect(events[4]?.payload).toMatchObject({ error: WORKFLOW_FAILURE })
   })
 })

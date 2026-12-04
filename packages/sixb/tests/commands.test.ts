@@ -113,9 +113,7 @@ describe("sixb command line", () => {
 
     const help = await runInProcess(() => renderHelp(serveHelp.help))
 
-    expect(help.output).toContain(
-      "sixb serve <api|app|orchestrator|rules|worker|worker-group> [options]"
-    )
+    expect(help.output).toContain("sixb serve <api|app|orchestrator|worker|worker-group> [options]")
     expect(help.output).not.toContain("Real-time digital twin framework")
   })
 

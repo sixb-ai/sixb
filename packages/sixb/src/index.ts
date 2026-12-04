@@ -207,12 +207,6 @@ async function main(): Promise<void> {
       break
     }
 
-    case "serve:rules": {
-      const { runRules } = await import("./commands/rules")
-      await runRules({ entry: getFlag("entry"), noMigrate: hasFlag("no-migrate") })
-      break
-    }
-
     case "check": {
       const { runCheck } = await import("./commands/check")
       await runCheck({

@@ -14,7 +14,6 @@ import type {
   StoredLinkMutationEvent,
   StoredObjectMutationEvent,
   StoredPipelineRunStartedEvent,
-  StoredRuleTriggeredEvent,
   StoredScheduleTriggeredEvent,
   StoredSyncRunStartedEvent,
   StoredTelemetryAppendedEvent,
@@ -360,18 +359,6 @@ const datasetEvent: StoredDatasetVersionCommittedEvent = {
   },
 }
 
-const ruleEvent: StoredRuleTriggeredEvent = {
-  ...envelope,
-  type: "rule.triggered",
-  topic: "rules",
-  partitionKey: "note/n1",
-  payload: {
-    ruleId: "stale-note",
-    subject: { kind: "object", objectTypeId: "note", primaryId: "n1" },
-    triggeredAt: envelope.occurredAt,
-  },
-}
-
 const memberEvent: Extract<StoredDomainEvent, { type: "user.invited" }> = {
   ...envelope,
   type: "user.invited",
@@ -423,7 +410,6 @@ describe("canViewEvent", () => {
   test.each([
     ["object", objectEvent, { view: ["note"] }],
     ["telemetry", telemetryEvent, { view: ["note"] }],
-    ["rule", ruleEvent, { view: ["note"] }],
     ["workflow", workflowEvent, { run: ["review"] }],
     ["sync", syncEvent, { syncs: ["sync-orders"] }],
     ["pipeline", pipelineEvent, { pipelines: ["pipeline-orders"] }],

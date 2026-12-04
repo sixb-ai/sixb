@@ -16,7 +16,6 @@ import type {
   InferObjectReadProperties,
   InferPropertyValue,
   PipelineDefinition,
-  RuleDefinition,
   SyncDefinition,
 } from "@sixb/core"
 import {
@@ -247,12 +246,6 @@ export interface EventsTopicBuilder<TEvent extends SixbEvent> extends Subscribab
 export interface EventsRunBuilder<TEvent extends SixbEvent> extends SubscribableEvents<TEvent> {
   /** Scope to a single run id. */
   run(runId: string): EventsRunBuilder<TEvent>
-}
-
-/** Rule-scoped topic builder: `events.rule(rule).triggered()`. */
-export interface EventsRuleBuilder<TEvent extends SixbEvent> extends SubscribableEvents<TEvent> {
-  triggered(): EventsRuleBuilder<SixbEventOfType<"rule.triggered">>
-  resolved(): EventsRuleBuilder<SixbEventOfType<"rule.resolved">>
 }
 
 export interface EventsDatasetBuilder<TDataset extends DatasetDefinition, TEvent extends SixbEvent>
@@ -515,14 +508,6 @@ class EventsBuilderImpl {
     return this
   }
 
-  triggered(): EventsBuilderImpl {
-    return this.withFilter({ topic: "rules", types: ["rule.triggered"] })
-  }
-
-  resolved(): EventsBuilderImpl {
-    return this.withFilter({ topic: "rules", types: ["rule.resolved"] })
-  }
-
   joined(): EventsBuilderImpl {
     return this.withMemberSelector((selector) => selector.joined())
   }
@@ -629,10 +614,6 @@ export interface SixbEventsApi {
   objects(options?: SixbEventsClientOptions): EventsTopicBuilder<SixbEventOfTopic<"objects">>
   telemetry(options?: SixbEventsClientOptions): EventsTopicBuilder<SixbEventOfTopic<"telemetry">>
   links(options?: SixbEventsClientOptions): EventsTopicBuilder<SixbEventOfTopic<"links">>
-  rule<TRule extends RuleDefinition>(
-    rule: TRule,
-    options?: SixbEventsClientOptions
-  ): EventsRuleBuilder<SixbEventOfTopic<"rules">>
   dataset<TDataset extends DatasetDefinition>(
     dataset: TDataset,
     options?: SixbEventsClientOptions
@@ -646,7 +627,6 @@ export interface SixbEventsApi {
     options?: SixbEventsClientOptions
   ): EventsPipelineBuilder<TPipeline, SixbEventOfTopic<"pipelines">>
   schedules(options?: SixbEventsClientOptions): EventsTopicBuilder<SixbEventOfTopic<"schedules">>
-  rules(options?: SixbEventsClientOptions): EventsTopicBuilder<SixbEventOfTopic<"rules">>
   datasets(options?: SixbEventsClientOptions): EventsTopicBuilder<SixbEventOfTopic<"datasets">>
   workflows(options?: SixbEventsClientOptions): EventsRunBuilder<SixbEventOfTopic<"workflows">>
   pipelines(options?: SixbEventsClientOptions): EventsRunBuilder<SixbEventOfTopic<"pipelines">>
@@ -685,10 +665,6 @@ eventsApi.all = (options) => createBuilder({}, options) as unknown as EventsTopi
 eventsApi.objects = (options) => topicBuilder("objects", options)
 eventsApi.telemetry = (options) => topicBuilder("telemetry", options)
 eventsApi.links = (options) => topicBuilder("links", options)
-eventsApi.rule = (rule, options) =>
-  createBuilder({ topic: "rules", ruleId: rule.id }, options) as unknown as EventsRuleBuilder<
-    SixbEventOfTopic<"rules">
-  >
 eventsApi.dataset = (dataset, options) => {
   const selector = selectEvents.dataset(dataset)
   return createBuilder(eventSelectorSpec(selector), options, {
@@ -708,7 +684,6 @@ eventsApi.pipeline = (pipeline, options) => {
   }) as unknown as EventsPipelineBuilder<typeof pipeline, SixbEventOfTopic<"pipelines">>
 }
 eventsApi.schedules = (options) => topicBuilder("schedules", options)
-eventsApi.rules = (options) => topicBuilder("rules", options)
 eventsApi.datasets = (options) => topicBuilder("datasets", options)
 eventsApi.artifacts = (options) => topicBuilder("artifacts", options)
 eventsApi.workflows = (options) => runBuilder("workflows", options)

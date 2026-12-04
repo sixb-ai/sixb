@@ -10,7 +10,7 @@ const workflow = {
   triggers: [{ type: "schedule", scheduleId: "hourly" }],
   nodes: [
     { type: "step", id: "one", key: "loadContext", input: {}, output: {} },
-    { type: "intervention", id: "two", key: "reviewDispatch", input: {}, response: {} },
+    { type: "agent", id: "two", key: "reviewDispatch", input: {}, output: {} },
     { type: "action", id: "three", key: "dispatchWorkOrder", params: {} },
     { type: "agent", id: "four", key: "summarizeVisit", input: {}, output: {} },
     { type: "step", id: "five", key: "recordOutcome", input: {}, output: {} },

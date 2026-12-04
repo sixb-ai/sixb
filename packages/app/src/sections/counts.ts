@@ -5,7 +5,6 @@ import {
   listObjectTypesOptions,
   listPipelinesOptions,
   listProjectionsOptions,
-  listRulesOptions,
   listSyncsOptions,
   listWorkflowsOptions,
   objectCountOptions,
@@ -23,7 +22,6 @@ export function usePageCounts(section: AppSectionId | undefined): Readonly<Recor
   const objects = useQuery({ ...objectCountOptions(), ...open }).data
   const actions = useQuery({ ...listActionsOptions(), ...open }).data
   const workflows = useQuery({ ...listWorkflowsOptions(), ...open }).data
-  const rules = useQuery({ ...listRulesOptions(), ...open }).data
   const connectors = useQuery({ ...listConnectorsOptions(), ...open }).data
   const syncs = useQuery({ ...listSyncsOptions(), ...open }).data
   const datasets = useQuery({ ...listDatasetsOptions(), ...open }).data
@@ -44,7 +42,6 @@ export function usePageCounts(section: AppSectionId | undefined): Readonly<Recor
     "/console/objects": objects,
     "/console/actions": actions?.length,
     "/console/workflows": workflows?.length,
-    "/console/rules": rules?.length,
   }
   return Object.fromEntries(
     Object.entries(counts).filter((entry): entry is [string, number] => entry[1] !== undefined)

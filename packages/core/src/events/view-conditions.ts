@@ -34,7 +34,7 @@ export interface ObjectHistory {
  *
  * - An object's creation or update is decided on the state it carries, its deletion on the last
  *   state the object held.
- * - Link events, telemetry and rule transitions carry no state to decide on. The objects they name
+ * - Link events and telemetry carry no state to decide on. The objects they name
  *   of a conditioned type are read through the reader as they are now, in one call for the batch.
  * - One that no longer exists is decided on the state it held when the event happened, from its
  *   last event before it. A reader who saw an object is told what its deletion removed, and
@@ -155,11 +155,6 @@ function decide(
     case "telemetry": {
       const { objectTypeId, objectId } = event.payload
       return namedObjects(conditions, clearance, [{ objectTypeId, primaryId: objectId }])
-    }
-
-    case "rules": {
-      const { objectTypeId, primaryId } = event.payload.subject
-      return namedObjects(conditions, clearance, [{ objectTypeId, primaryId }])
     }
 
     default:

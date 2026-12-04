@@ -7,10 +7,8 @@ import {
   defineMarking,
   defineObjectType,
   defineRole,
-  defineRule,
   link,
   prop,
-  type RuleDefinition,
   ref,
   SixbHost,
   type StoredDomainEvent,
@@ -51,14 +49,6 @@ const Ticket = defineObjectType({
   links: [link("team", Team, { cardinality: "one" })],
 })
 
-const openTicket = defineRule("ticket.open")
-  .on(Ticket)
-  .where((ticket) => ticket.p.status.eq("open"))
-
-const watchedTeam = defineRule("team.watched")
-  .on(Team)
-  .where((team) => team.not(team.p.id.eq("")))
-
 const roles = [
   defineRole("open-tickets", {
     grantedTo: [defineGroup("open")],
@@ -87,7 +77,6 @@ async function deploy() {
     id: projectId,
     ontology: [Team, Ticket],
     markings: [restricted],
-    rules: [openTicket, watchedTeam],
     groups: groupsOf(roles),
     roles,
     ...createTestRuntimeDeps(),
@@ -123,8 +112,6 @@ function describeEvent(event: StoredDomainEvent): string {
       return `${event.type} ${event.payload.sourceId}->${event.payload.targetId}`
     case "telemetry":
       return `${event.type} ${event.payload.objectId}`
-    case "rules":
-      return `${event.type} ${event.payload.subject.primaryId}`
     default:
       return event.type
   }
@@ -159,43 +146,6 @@ async function createTicket(
       status: properties.status,
       owner: properties.owner === undefined ? null : userRef(properties.owner),
     },
-  })
-}
-
-async function triggerRule(
-  host: SixbHost,
-  primaryId: string,
-  rule: RuleDefinition = openTicket
-): Promise<void> {
-  const [triggered] = await host.events.append({
-    events: [
-      {
-        type: "rule.triggered",
-        payload: {
-          ruleId: rule.id,
-          subject: { kind: "object", objectTypeId: rule.subject.objectTypeId, primaryId },
-          triggeredAt: "2026-10-24T00:00:00.000Z",
-        },
-      },
-    ],
-  })
-  if (triggered?.type !== "rule.triggered") throw new Error("[Test] Expected a rule event.")
-
-  await host.storage.rules?.applyTriggered(triggered)
-}
-
-async function resolveRule(host: SixbHost, primaryId: string): Promise<void> {
-  await host.events.append({
-    events: [
-      {
-        type: "rule.resolved",
-        payload: {
-          ruleId: openTicket.id,
-          subject: { kind: "object", objectTypeId: Ticket.id, primaryId },
-          resolvedAt: "2026-10-24T00:00:00.000Z",
-        },
-      },
-    ],
   })
 }
 
@@ -358,7 +308,7 @@ describe("events follow view conditions", () => {
   })
 
   // Reproduce: in visibleUnderConditions() of events/view-conditions.ts, keep only `seenNow` and
-  // t-open's link deletion and rule resolution are withheld, here and when shown on their own.
+  // t-open's link deletion is withheld, here and when shown on their own.
   // Return true from seenBeforeDeletion()'s lookups instead, and t-closed's are delivered.
   test("deleting an object tells the readers who saw it what the deletion removed", async () => {
     const deployment = await deploy()
@@ -373,9 +323,7 @@ describe("events follow view conditions", () => {
         targetTypeId: Team.id,
         targetId: "team-1",
       })
-      await triggerRule(host, id)
       await trusted.objects(Ticket).byId(id).delete()
-      await resolveRule(host, id)
     }
     await logged(deployment, [
       "link.created t-closed->team-1",
@@ -386,10 +334,6 @@ describe("events follow view conditions", () => {
       "object.created t-open",
       "object.deleted t-closed",
       "object.deleted t-open",
-      "rule.resolved t-closed",
-      "rule.resolved t-open",
-      "rule.triggered t-closed",
-      "rule.triggered t-open",
     ])
 
     // Read back once both are gone, each event is decided on what its ticket held then.
@@ -399,8 +343,6 @@ describe("events follow view conditions", () => {
       "link.deleted t-open->team-1",
       "object.created t-open",
       "object.deleted t-open",
-      "rule.resolved t-open",
-      "rule.triggered t-open",
     ])
 
     // Delivered on its own, apart from the deletion that caused it, a link deletion decides alike.
@@ -463,28 +405,6 @@ describe("events follow view conditions", () => {
     ])
   })
 
-  // Reproduce: return true for "rules" in decide() of events/view-conditions.ts.
-  test("a rule transition shows while its object is visible", async () => {
-    const deployment = await deploy()
-    const { host, sixbFor } = deployment
-
-    await createTicket(deployment, { id: "t-open", status: "open" })
-    await createTicket(deployment, { id: "t-closed", status: "closed" })
-    await triggerRule(host, "t-closed")
-    await triggerRule(host, "t-open")
-    await logged(deployment, [
-      "object.created t-closed",
-      "object.created t-open",
-      "rule.triggered t-closed",
-      "rule.triggered t-open",
-    ])
-
-    expect(await shown(sixbFor(["open"]))).toEqual([
-      "object.created t-open",
-      "rule.triggered t-open",
-    ])
-  })
-
   test("a reader sees the union of its grants", async () => {
     const deployment = await deploy()
     const { sixbFor } = deployment
@@ -543,8 +463,7 @@ describe("events follow view conditions", () => {
 
   // Reproduce: drop the hiddenBy check for "objects" in decide() of events/view-conditions.ts;
   // the ticket's update is delivered, which reveals that its marked notes read "vip". Dropping it
-  // from namedObjects() fails the link and rule events' read instead of withholding them. Dropping
-  // it from rules.states.list in rules/execution.ts fails the listing instead of leaving it empty.
+  // from namedObjects() fails the link events' read instead of withholding them.
   test("a condition that reads a property the reader is not cleared for hides its type", async () => {
     const deployment = await deploy()
     const { host, trusted, sixbFor } = deployment
@@ -555,26 +474,20 @@ describe("events follow view conditions", () => {
       targetTypeId: Team.id,
       targetId: "team-1",
     })
-    await triggerRule(host, "t-1")
     await logged(deployment, [
       "link.created t-1->team-1",
       "object.created t-1",
       "object.updated t-1",
-      "rule.triggered t-1",
     ])
     expect(await shown(sixbFor(["noted"]))).toEqual([
       "link.created t-1->team-1",
       "object.updated t-1",
-      "rule.triggered t-1",
     ])
 
     // A dataset version marks the notes the condition reads, as a projection would apply it.
     markAppliedNotes(host)
 
     expect(await shown(sixbFor(["noted"]))).toEqual([])
-    expect(
-      await sixbFor(["noted"]).rules.states.list({ objectTypeId: Ticket.id, primaryId: "t-1" })
-    ).toEqual({ states: [], hasMore: false, total: 0 })
   })
 
   // Reproduce: subscribe without filtering through `visible` in events/execution.ts; the closed
@@ -646,7 +559,7 @@ describe("what a reader pays for view conditions", () => {
     return reads
   }
 
-  /** Two tickets, each linked, measured and matching a rule: ten events about tickets. */
+  /** Two tickets, each linked and measured: eight events about tickets. */
   async function seed(deployment: Deployment): Promise<void> {
     const { host, trusted } = deployment
 
@@ -664,29 +577,28 @@ describe("what a reader pays for view conditions", () => {
         .byId(id)
         .telemetry(Ticket.p.temperature)
         .append({ value: 21, unit: "degreeCelsius", at: new Date(0) })
-      await triggerRule(host, id)
     }
 
     await waitFor(
       () => host.events.read(),
-      (events) => events.length === 11
+      (events) => events.length === 9
     )
   }
 
   // Reproduce: in events/view-conditions.ts, drop the early return of visibleUnderConditions()
   // and the `conditions.has` filter of namedObjects(); the reader of every ticket reads the objects its
-  // link, telemetry and rule events name.
+  // link and telemetry events name.
   test("a reader without conditions reads no object to show events", async () => {
     const deployment = await deploy()
     await seed(deployment)
     const reads = countBatchReads()
 
-    expect(await shown(deployment.sixbFor(["all"]))).toHaveLength(10)
+    expect(await shown(deployment.sixbFor(["all"]))).toHaveLength(8)
     expect(reads).toEqual({ unscoped: [], conditional: [], logged: 0 })
   })
 
   // Reproduce: read each event's objects on its own in visibleUnderConditions(); the reader makes
-  // one read per link, telemetry and rule event. The hidden ticket still exists, so it is checked
+  // one read per link and telemetry event. The hidden ticket still exists, so it is checked
   // once and never looked up in the log.
   test("a reader with conditions reads the objects a batch names once", async () => {
     const deployment = await deploy()
@@ -697,132 +609,9 @@ describe("what a reader pays for view conditions", () => {
       "link.created t-open->team-1",
       "object.created t-open",
       "object.updated t-open",
-      "rule.triggered t-open",
       "telemetry.appended t-open",
     ])
     expect(reads).toEqual({ unscoped: [1], conditional: [2], logged: 0 })
-  })
-})
-
-describe("rules follow view conditions", () => {
-  // Reproduce: drop the readerViewConditions() check from `visible` in rules/execution.ts.
-  test("a rule on a conditioned type is listed", async () => {
-    const { sixbFor } = await deploy()
-    const reader = sixbFor(["open"])
-
-    expect(reader.rules.list().map((rule) => rule.id)).toEqual([openTicket.id, watchedTeam.id])
-    expect(reader.rules.getById(openTicket.id)?.id).toBe(openTicket.id)
-    expect(sixbFor([]).rules.list()).toEqual([])
-  })
-
-  /** Three watched teams, and the open rule matching an open and a closed ticket. */
-  async function seedMatches(deployment: Deployment): Promise<void> {
-    const { host, trusted } = deployment
-
-    for (const id of ["team-2", "team-3"]) {
-      await trusted.objects(Team).upsert({ properties: { id } })
-    }
-    for (const id of ["team-1", "team-2", "team-3"]) {
-      await triggerRule(host, id, watchedTeam)
-    }
-
-    await createTicket(deployment, { id: "t-open", status: "open" })
-    await createTicket(deployment, { id: "t-closed", status: "closed" })
-    await triggerRule(host, "t-open")
-    await triggerRule(host, "t-closed")
-  }
-
-  const subjects = (result: Awaited<ReturnType<Reader["rules"]["states"]["list"]>>) =>
-    result.states.map((state) => state.subject.primaryId).sort()
-
-  // Reproduce: list the conditioned types too in rules/execution.ts (`objectTypeIds` from the
-  // reader's conditions as well as its grants); the tickets' matches are listed and counted.
-  test("a listing that names no object leaves out matches on a conditioned type", async () => {
-    const deployment = await deploy()
-    await seedMatches(deployment)
-    const reader = deployment.sixbFor(["open"])
-
-    const first = await reader.rules.states.list({ order: "asc", limit: 2 })
-    expect(first).toMatchObject({ total: 3, hasMore: true })
-    const rest = await reader.rules.states.list({ order: "asc", limit: 2, offset: 2 })
-    expect(rest).toMatchObject({ total: 3, hasMore: false })
-    expect([...subjects(first), ...subjects(rest)].sort()).toEqual(["team-1", "team-2", "team-3"])
-
-    const tickets = await reader.rules.states.list({ objectTypeId: Ticket.id })
-    expect(tickets).toEqual({ states: [], hasMore: false, total: 0 })
-
-    // A role that views every ticket lists them all.
-    const union = await deployment.sixbFor(["open", "all"]).rules.states.list()
-    expect(union.total).toBe(5)
-  })
-
-  // Reproduce: drop the per-object branch from rules/execution.ts, and the open ticket's match is
-  // not listed; list without reading the object, and the closed and missing tickets' are.
-  test("a listing that names an object of a conditioned type lists its matches when it is visible", async () => {
-    const deployment = await deploy()
-    const { host, sixbFor } = deployment
-    await seedMatches(deployment)
-    await triggerRule(host, "t-missing")
-    const reader = sixbFor(["open"])
-    const ticket = (primaryId: string) => ({ objectTypeId: Ticket.id, primaryId })
-
-    const open = await reader.rules.states.list(ticket("t-open"))
-    expect(subjects(open)).toEqual(["t-open"])
-    expect(open).toMatchObject({ total: 1, hasMore: false })
-
-    const empty = { states: [], hasMore: false, total: 0 }
-    expect(await reader.rules.states.list(ticket("t-closed"))).toEqual(empty)
-    expect(await reader.rules.states.list(ticket("t-missing"))).toEqual(empty)
-
-    expect(subjects(await sixbFor(["all"]).rules.states.list(ticket("t-closed")))).toEqual([
-      "t-closed",
-    ])
-  })
-
-  // Reproduce: drop the readerViewConditions() check from the per-object branch in
-  // rules/execution.ts; the reader of every ticket reads the object it lists matches for.
-  test("only a reader that views the object's type under a condition reads the object", async () => {
-    const deployment = await deploy()
-    await seedMatches(deployment)
-    const reads = { unscoped: 0, conditional: 0 }
-    const store = InMemoryObjectStorage.prototype
-
-    const get = store.getByPrimaryId
-    const unscoped = spyOn(store, "getByPrimaryId").mockImplementation(function (
-      this: InMemoryObjectStorage,
-      input
-    ) {
-      reads.unscoped += 1
-      return get.call(this, input)
-    })
-
-    const conditional = store.createConditionalReadScope
-    const scoped = spyOn(store, "createConditionalReadScope").mockImplementation(function (
-      this: InMemoryObjectStorage,
-      input
-    ) {
-      const storage = conditional.call(this, input)
-      return {
-        ...storage,
-        getByPrimaryId: (read) => {
-          reads.conditional += 1
-          return storage.getByPrimaryId(read)
-        },
-      }
-    })
-
-    try {
-      const ticket = { objectTypeId: Ticket.id, primaryId: "t-open" }
-      await deployment.sixbFor(["all"]).rules.states.list(ticket)
-      await deployment.sixbFor(["open"]).rules.states.list()
-      expect(reads).toEqual({ unscoped: 0, conditional: 0 })
-
-      await deployment.sixbFor(["open"]).rules.states.list(ticket)
-      expect(reads).toEqual({ unscoped: 0, conditional: 1 })
-    } finally {
-      unscoped.mockRestore()
-      scoped.mockRestore()
-    }
   })
 })
 

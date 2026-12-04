@@ -1,12 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import {
-  col,
-  defineConnector,
-  defineDataset,
-  definePipeline,
-  defineRule,
-  defineSync,
-} from "@sixb/core"
+import { col, defineConnector, defineDataset, definePipeline, defineSync } from "@sixb/core"
 import { defineObjectType, link, prop } from "@sixb/core/ontology"
 import { createSixbClient } from "../src/api"
 import type { SixbEvent } from "../src/events"
@@ -23,10 +16,6 @@ const Sensor = defineObjectType({
   ],
   links: [link.ref("zone", "Zone", { cardinality: "one", properties: [prop("rank", "integer")] })],
 })
-
-const sensorOffline = defineRule("sensor.offline")
-  .on(Sensor)
-  .where((sensor) => sensor.p.status.eq("offline"))
 
 const readings = defineDataset("sensor.readings", { schema: [col("id", "string")] })
 const source = defineConnector("sensor-source", { type: "test", connect: () => ({}) })
@@ -136,14 +125,6 @@ describe("events builder filter spec", () => {
     expect(events.all().ir).toEqual({})
     expect(events.telemetry().ir).toEqual({ topic: "telemetry" })
     expect(events.workflows().run("run-1").ir).toEqual({ topic: "workflows", runId: "run-1" })
-  })
-
-  test("definition-scoped rule builders", () => {
-    expect(events.rule(sensorOffline).triggered().ir).toEqual({
-      topic: "rules",
-      ruleId: "sensor.offline",
-      types: ["rule.triggered"],
-    })
   })
 
   test("definition-scoped dataset, sync, and pipeline builders", () => {

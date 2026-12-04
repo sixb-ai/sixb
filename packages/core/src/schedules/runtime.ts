@@ -91,15 +91,6 @@ export function buildEventScheduleContext(event: DomainEvent): RuntimeEventSched
           p: currentProperties(event),
         },
       }
-    case "rule.triggered":
-    case "rule.resolved":
-      return {
-        ruleId: event.payload.ruleId,
-        subject: {
-          objectTypeId: event.payload.subject.objectTypeId,
-          primaryId: event.payload.subject.primaryId,
-        },
-      }
     case "dataset.version.committed":
       return { ...event.payload }
     case "sync.run.finished":

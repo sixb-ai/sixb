@@ -254,7 +254,7 @@ describe("InMemoryWorkflowRunStorage", () => {
       workflowRunId: "wf-run-waiting",
       workflowId: "review-workflow",
       nodeIndex: 0,
-      nodeType: "intervention",
+      nodeType: "agent",
       nodeId: "review-draft",
       nodeKey: "reviewDraft",
       input: { draftId: "draft-1" },

@@ -15,7 +15,6 @@ export interface EventScopeKeys {
   readonly primaryId?: string
   readonly propertyId?: string
   readonly linkId?: string
-  readonly ruleId?: string
   readonly runId?: string
   readonly datasetId?: string
   readonly syncId?: string
@@ -45,8 +44,6 @@ export function scopeKeysForEvent(event: DomainEvent): EventScopeKeys {
       return { pipelineId: event.payload.pipelineId, runId: event.payload.runId }
     case "syncs":
       return { syncId: event.payload.syncId, runId: event.payload.runId }
-    case "rules":
-      return { ruleId: event.payload.ruleId }
     case "schedules":
       return {}
     case "datasets":

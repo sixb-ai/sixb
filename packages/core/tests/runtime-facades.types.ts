@@ -39,7 +39,6 @@ void sixb.datasets.list()
 void sixb.syncs.list()
 void sixb.pipelines.list()
 void sixb.schedules.list()
-void sixb.rules.list()
 void sixb.projections.list()
 void sixb.events.read()
 void sixb.connector
@@ -60,7 +59,5 @@ void sixb.disconnectConnectors()
 void sixb.blobStorage
 // @ts-expect-error Use sixb.schedules.list().
 void sixb.listSchedules()
-// @ts-expect-error Use sixb.rules.list().
-void sixb.listRules()
 // @ts-expect-error Use sixb.projections.list().
 void sixb.listObjectProjections()

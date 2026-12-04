@@ -29,7 +29,6 @@ class ProcessLocalQueues {
 
 const EVENT_PLANE_ROLES: readonly ProductionRole[] = [
   "api",
-  "rules",
   "orchestrator",
   "worker",
   "worker-group",

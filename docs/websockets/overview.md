@@ -58,7 +58,6 @@ This abbreviated example shows common fields. The event also carries its subject
 | `links` | `link.created`, `link.updated`, `link.deleted` |
 | `telemetry` | `telemetry.appended` |
 | `workflows` | `workflow.run.started`, `workflow.run.finished` |
-| `rules` | `rule.triggered`, `rule.resolved` |
 | `schedules` | `schedule.triggered` |
 | `datasets` | `dataset.version.committed` |
 | `syncs`, `pipelines` | Run lifecycle events. |

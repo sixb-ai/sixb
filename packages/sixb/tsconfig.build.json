@@ -46,9 +46,6 @@
       "path": "../render-worker/tsconfig.build.json"
     },
     {
-      "path": "../rules-worker/tsconfig.build.json"
-    },
-    {
       "path": "../server/tsconfig.build.json"
     },
     {

@@ -166,9 +166,6 @@ function assertEventSource(source: EventSelectorSpec): void {
       assertNonEmpty(source.objectTypeId ?? "", "event source objectTypeId")
       assertNonEmpty(source.linkId ?? "", "event source linkId")
       return
-    case "rules":
-      assertNonEmpty(source.ruleId ?? "", "event source ruleId")
-      return
     case "datasets":
       assertNonEmpty(source.datasetId ?? "", "event source datasetId")
       return
@@ -185,7 +182,7 @@ function assertEventSource(source: EventSelectorSpec): void {
       return
     default:
       throw new ScheduleValidationError(
-        "Schedule event source must select object, link, rule, dataset, sync, pipeline, member, or connection events."
+        "Schedule event source must select object, link, dataset, sync, pipeline, member, or connection events."
       )
   }
 }

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, jest, test } from "bun:test"
 import {
   type ActionDefinition,
-  defineIntervention,
+  defineAgentStep,
   defineObjectType,
   defineWorkflow,
   defineWorkflowStep,
@@ -20,7 +20,7 @@ import {
 import { flushSixbErrors } from "@sixb/core/internal/error-reporting"
 import { createSixbError } from "@sixb/core/internal/errors"
 import { LOGS_STREAM } from "@sixb/core/internal/logging"
-import { type DecisionModel, decisionOutput, question } from "@sixb/core/models"
+import { type DecisionModel, decisionOutput, type LanguageModel, question } from "@sixb/core/models"
 import type { ClaimedQueueJob, WorkflowQueueJob } from "@sixb/core/queues"
 import {
   createTestSixb,
@@ -81,13 +81,23 @@ const failingStep = defineWorkflowStep("explode")
     throw workflowExplosion
   })
 
-const reviewInvoice = defineIntervention("review-invoice")
-  .input({
-    invoice: ref(Invoice),
-  })
-  .response({
-    approvedInvoice: ref(Invoice),
-  })
+// The worker parks at an agent node; the model is checked at startup but never called.
+const agentStepModel: LanguageModel = {
+  providerId: "test",
+  modelId: "test-model",
+  definition: { kind: "language", providerId: "test", modelId: "test-model", capabilities: {} },
+  async stream() {
+    throw new Error("The agent step's model must not be called.")
+  },
+}
+
+const resolveInvoice = defineAgentStep("resolve-invoice", {
+  model: agentStepModel,
+  instructions: "Resolve the invoice for the transaction.",
+})
+  .input({ transaction: ref(Transaction) })
+  .output({ invoice: ref(Invoice) })
+  .prompt(({ input }) => `Resolve transaction '${input.transaction.primaryId}'.`)
 
 const workers: WorkflowWorker[] = []
 
@@ -239,29 +249,6 @@ describe("WorkflowWorker", () => {
     })
 
     expect(() => new WorkflowWorker(withoutWorkflowRuns)).toThrow("storage.workflowRuns")
-
-    const interventionWorkflow = defineWorkflow("review-transaction")
-      .input({
-        transaction: ref(Transaction),
-      })
-      .then(findBestInvoice)
-      .then(reviewInvoice)
-    const sixbWithIntervention = createSixb({ workflows: [interventionWorkflow] })
-    const storageWithoutInterventions = {
-      ...sixbWithIntervention.storage,
-      workflowInterventions: undefined,
-    }
-    const withoutWorkflowInterventions = new Proxy(sixbWithIntervention, {
-      get(target, property, receiver) {
-        return property === "storage"
-          ? storageWithoutInterventions
-          : Reflect.get(target, property, receiver)
-      },
-    })
-
-    expect(() => new WorkflowWorker(withoutWorkflowInterventions)).toThrow(
-      "storage.workflowInterventions"
-    )
   })
 
   test("does not retry deterministic coded delivery failures", async () => {
@@ -718,17 +705,14 @@ describe("WorkflowWorker", () => {
   test("reports a resumed workflow only when it transitions to failed", async () => {
     const resumeError = new Error("resumed workflow exploded")
     const failAfterResume = defineWorkflowStep("fail-after-resume")
-      .input({ approvedInvoice: ref(Invoice) })
+      .input({ invoice: ref(Invoice) })
       .output({ invoice: ref(Invoice) })
       .run(() => {
         throw resumeError
       })
     const workflow = defineWorkflow("failing-resumed-workflow")
       .input({ transaction: ref(Transaction) })
-      .then(findBestInvoice)
-      .then(reviewInvoice, ({ steps }) => ({
-        invoice: steps.findBestInvoice.invoice,
-      }))
+      .then(resolveInvoice)
       .then(failAfterResume)
     const reports: Array<{ error: Error; context: SixbErrorContext }> = []
     const sixb = createSixb({
@@ -754,12 +738,24 @@ describe("WorkflowWorker", () => {
         }),
       (value) => value?.status === "waiting"
     )
-    await sixb.storage.workflowInterventions!.submit({
+    const agentNodeRunId = "wfrun_worker_resume_failed:node:0"
+    const runs = sixb.storage.workflowRuns!
+    await runs.agentNodes.start({
       projectId: sixb.id,
-      id: "wfrun_worker_resume_failed:intervention:1",
-      response: {
-        approvedInvoice: { objectTypeId: "Invoice", primaryId: "inv_reviewed" },
-      },
+      nodeRunId: agentNodeRunId,
+      execution: { token: "agent_execution_1", queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+    })
+    await runs.agentNodes.finish({
+      projectId: sixb.id,
+      nodeRunId: agentNodeRunId,
+      executionToken: "agent_execution_1",
+      status: "succeeded",
+    })
+    await runs.nodes.finish({
+      projectId: sixb.id,
+      id: agentNodeRunId,
+      status: "succeeded",
+      output: { invoice: { objectTypeId: "Invoice", primaryId: "inv_resolved" } },
     })
     await sixb.queues.workflows.enqueue({
       projectId: sixb.id,
@@ -768,7 +764,7 @@ describe("WorkflowWorker", () => {
           type: "workflow.run.resume.requested",
           payload: {
             runId: "wfrun_worker_resume_failed",
-            nodeRunId: "wfrun_worker_resume_failed:node:1",
+            nodeRunId: agentNodeRunId,
           },
         },
       ],
@@ -795,7 +791,7 @@ describe("WorkflowWorker", () => {
         workflowId: workflow.id,
         workflowRunId: "wfrun_worker_resume_failed",
         nodeId: "fail-after-resume",
-        nodeRunId: "wfrun_worker_resume_failed:node:2",
+        nodeRunId: "wfrun_worker_resume_failed:node:1",
         stepId: "fail-after-resume",
       },
     })

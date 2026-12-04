@@ -159,6 +159,8 @@ const SHIPPED_MIGRATIONS = [
   "118-skipped-action-effects",
   "119-hosted-branches",
   "120-hosted-branch-namespaces",
+  "121-drop-rule-states",
+  "122-drop-workflow-interventions",
 ]
 
 const steps = postgresStorageMigrations.steps

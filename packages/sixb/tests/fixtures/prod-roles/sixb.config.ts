@@ -13,7 +13,6 @@ import {
   InMemoryStorage,
   prop,
   type Queues,
-  type RuleDefinition,
   SixbHost,
   type StorageMigrator,
 } from "@sixb/core"
@@ -43,13 +42,6 @@ const ordersSync = defineSync("sync-orders")
   .intoDataset(rawOrders)
 
 const daily = defineSchedule("prod-roles-daily").cron("0 2 * * *")
-
-const postedRule: RuleDefinition = {
-  kind: "rule",
-  id: "transaction.posted",
-  subject: { kind: "object", objectTypeId: "Transaction" },
-  predicate: { kind: "property", propertyId: "status", op: "eq", value: "posted" },
-}
 
 function logFixtureEvent(entry: Record<string, unknown>): void {
   const logPath = process.env.SIXB_CLI_TEST_LOG
@@ -176,5 +168,4 @@ export const sixb = new SixbHost({
   datasets: [rawOrders],
   syncs: [ordersSync],
   schedules: [daily],
-  rules: [postedRule],
 })

@@ -8,7 +8,6 @@ import { createDelegatedRequestScope, createTestingScope } from "../src/executio
 import { OntologyRegistry } from "../src/ontology"
 import { createPipelinesRuntime } from "../src/pipelines/execution"
 import { createProjectionsRuntime } from "../src/projections/execution"
-import { createRulesRuntime } from "../src/rules/execution"
 import { SixbHost } from "../src/runtime/host"
 import { createBoundSixb, type SixbDependencies } from "../src/runtime/sixb"
 import type { SixbRuntimeContext } from "../src/runtime/types"
@@ -109,7 +108,6 @@ describe("AuthorizedObjectReader runtime binding", () => {
         listLinks: trap,
         listTelemetry: trap,
       }),
-      createRulesRuntime(runtime, source),
       createSchedulesRuntime(runtime, {
         schedules: source,
         syncs: source,
@@ -153,7 +151,6 @@ describe("AuthorizedObjectReader runtime binding", () => {
     expect(await sixb.pipelines.runs.list()).toEqual({ runs: [], total: 0, hasMore: false })
     expect(await sixb.projections.runs.list()).toEqual({ runs: [], total: 0, hasMore: false })
     expect(await sixb.agent.threads.list()).toEqual({ threads: [], total: 0, hasMore: false })
-    expect(await sixb.rules.states.list()).toEqual({ states: [], total: 0, hasMore: false })
     expect(() => sixb.logs.read()).toThrow()
     expect(() => sixb.blobs.open("guessed")).toThrow()
     expect(() => sixb.events.append({ events: [] })).toThrow()

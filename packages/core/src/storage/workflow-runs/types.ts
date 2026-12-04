@@ -22,7 +22,7 @@ export type WorkflowRunStatus =
   | "failed"
   | "cancelled"
 export type WorkflowNodeRunStatus = Exclude<WorkflowRunStatus, "queued">
-export type WorkflowNodeRunType = "step" | "action" | "intervention" | "agent"
+export type WorkflowNodeRunType = "step" | "action" | "agent"
 
 /** Error codes a workflow or workflow-node run can persist and expose. */
 export const WORKFLOW_RUN_FAILURE_CODES = [

@@ -27,7 +27,6 @@ export {
   canViewPrimitiveRun,
   canViewProjection,
   canViewProjectionRun,
-  canViewWorkflowIntervention,
   canViewWorkflowRun,
   type PrimitiveRunSubject,
 } from "./run-visibility"

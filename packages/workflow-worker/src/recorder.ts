@@ -3,7 +3,6 @@ import type { WorkflowDefinition } from "@sixb/core"
 import type { WorkflowIOSnapshot } from "@sixb/core/internal/workflows"
 import type {
   SixbFailure,
-  WorkflowInterventionRecord,
   WorkflowNodeRunRecord,
   WorkflowRunExecution,
   WorkflowRunFailureCode,
@@ -17,7 +16,6 @@ export const noopWorkflowRunObserver: WorkflowRunObserver = {
   onNodeStarted: async () => undefined,
   onRunWaiting: async () => undefined,
   onNodeWaiting: async () => undefined,
-  onInterventionRequested: async () => undefined,
   onNodeFinished: async () => undefined,
   onRunFinished: async () => undefined,
 }
@@ -110,30 +108,6 @@ export class WorkflowRunRecorder {
     return node
   }
 
-  async waitActiveNode(params: {
-    readonly nodeRunId: string
-    readonly waitingAt?: Date
-  }): Promise<WorkflowNodeRunRecord> {
-    const waitingAt = params.waitingAt ?? new Date()
-    const node = await this.dependencies.workflowRuns.nodes.wait({
-      projectId: this.dependencies.projectId,
-      id: params.nodeRunId,
-      waitingAt,
-      executionToken: this.dependencies.execution?.token,
-    })
-    this.nodeRuns.push(node)
-    if (this.activeNodeRunId === node.id) {
-      this.activeNodeRunId = null
-    }
-    await this.notify(async () => {
-      await this.dependencies.observer.onNodeWaiting?.(node, {
-        ...this.nodeContext(),
-        waitingAt,
-      })
-    })
-    return node
-  }
-
   async recordParkedNode(params: {
     readonly node: WorkflowNodeRunRecord
     readonly run: WorkflowRunRecord
@@ -209,26 +183,6 @@ export class WorkflowRunRecorder {
     this.finished = true
     await this.notify(() => this.dependencies.observer.onRunFinished(run))
     return run
-  }
-
-  async waitRun(params: { readonly waitingAt?: Date } = {}): Promise<WorkflowRunRecord> {
-    const waitingAt = params.waitingAt ?? new Date()
-    const run = await this.dependencies.workflowRuns.wait({
-      projectId: this.dependencies.projectId,
-      id: this.dependencies.runId,
-      waitingAt,
-      executionToken: this.dependencies.execution?.token,
-    })
-    await this.notify(async () => {
-      await this.dependencies.observer.onRunWaiting?.(run, { waitingAt })
-    })
-    return run
-  }
-
-  async recordInterventionRequested(intervention: WorkflowInterventionRecord): Promise<void> {
-    await this.notify(async () => {
-      await this.dependencies.observer.onInterventionRequested?.(intervention)
-    })
   }
 
   async finishRunAfterError(params: {

@@ -29,9 +29,6 @@ import type {
   CancelAgentRunData,
   CancelAgentRunErrors,
   CancelAgentRunResponses,
-  CancelWorkflowInterventionData,
-  CancelWorkflowInterventionErrors,
-  CancelWorkflowInterventionResponses,
   CancelWorkflowRunData,
   CancelWorkflowRunErrors,
   CancelWorkflowRunResponses,
@@ -320,9 +317,6 @@ import type {
   GetProjectionRunData,
   GetProjectionRunErrors,
   GetProjectionRunResponses,
-  GetRuleData,
-  GetRuleErrors,
-  GetRuleResponses,
   GetSharedAccessSessionData,
   GetSharedAccessSessionErrors,
   GetSharedAccessSessionResponses,
@@ -345,9 +339,6 @@ import type {
   GetWorkflowAgentNodeExecutionResponses,
   GetWorkflowData,
   GetWorkflowErrors,
-  GetWorkflowInterventionData,
-  GetWorkflowInterventionErrors,
-  GetWorkflowInterventionResponses,
   GetWorkflowNodeRunFileContentData,
   GetWorkflowNodeRunFileContentErrors,
   GetWorkflowNodeRunFileContentResponses,
@@ -530,11 +521,6 @@ import type {
   ListProjectionRunsResponses,
   ListProjectionsData,
   ListProjectionsResponses,
-  ListRuleStatesData,
-  ListRuleStatesErrors,
-  ListRuleStatesResponses,
-  ListRulesData,
-  ListRulesResponses,
   ListSharedAccessGrantsData,
   ListSharedAccessGrantsErrors,
   ListSharedAccessGrantsResponses,
@@ -549,9 +535,6 @@ import type {
   ListWebhookRunsData,
   ListWebhookRunsErrors,
   ListWebhookRunsResponses,
-  ListWorkflowInterventionsData,
-  ListWorkflowInterventionsErrors,
-  ListWorkflowInterventionsResponses,
   ListWorkflowRunsData,
   ListWorkflowRunsErrors,
   ListWorkflowRunsResponses,
@@ -704,9 +687,6 @@ import type {
   StopBranchData,
   StopBranchErrors,
   StopBranchResponses,
-  SubmitWorkflowInterventionData,
-  SubmitWorkflowInterventionErrors,
-  SubmitWorkflowInterventionResponses,
   SuspendAuthMemberData,
   SuspendAuthMemberErrors,
   SuspendAuthMemberResponses,
@@ -2445,84 +2425,6 @@ export const getWorkflow = <ThrowOnError extends boolean = false>(
   })
 
 /**
- * List workflow interventions
- */
-export const listWorkflowInterventions = <ThrowOnError extends boolean = false>(
-  options?: Options<ListWorkflowInterventionsData, ThrowOnError>
-) =>
-  (options?.client ?? client).get<
-    ListWorkflowInterventionsResponses,
-    ListWorkflowInterventionsErrors,
-    ThrowOnError
-  >({
-    security: [{ scheme: "bearer", type: "http" }],
-    url: "/api/workflow-interventions",
-    ...options,
-  })
-
-/**
- * Get workflow intervention detail
- */
-export const getWorkflowIntervention = <ThrowOnError extends boolean = false>(
-  options: Options<GetWorkflowInterventionData, ThrowOnError>
-) =>
-  (options.client ?? client).get<
-    GetWorkflowInterventionResponses,
-    GetWorkflowInterventionErrors,
-    ThrowOnError
-  >({
-    security: [{ scheme: "bearer", type: "http" }],
-    url: "/api/workflow-interventions/{interventionId}",
-    ...options,
-  })
-
-/**
- * Submit a workflow intervention response
- */
-export const submitWorkflowIntervention = <ThrowOnError extends boolean = false>(
-  options: Options<SubmitWorkflowInterventionData, ThrowOnError>
-) =>
-  (options.client ?? client).post<
-    SubmitWorkflowInterventionResponses,
-    SubmitWorkflowInterventionErrors,
-    ThrowOnError
-  >({
-    security: [
-      { name: "x-sixb-csrf", type: "apiKey" },
-      { scheme: "bearer", type: "http" },
-    ],
-    url: "/api/workflow-interventions/{interventionId}/submit",
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...options.headers,
-    },
-  })
-
-/**
- * Cancel a workflow intervention
- */
-export const cancelWorkflowIntervention = <ThrowOnError extends boolean = false>(
-  options: Options<CancelWorkflowInterventionData, ThrowOnError>
-) =>
-  (options.client ?? client).post<
-    CancelWorkflowInterventionResponses,
-    CancelWorkflowInterventionErrors,
-    ThrowOnError
-  >({
-    security: [
-      { name: "x-sixb-csrf", type: "apiKey" },
-      { scheme: "bearer", type: "http" },
-    ],
-    url: "/api/workflow-interventions/{interventionId}/cancel",
-    ...options,
-    headers: {
-      "Content-Type": "application/json",
-      ...options.headers,
-    },
-  })
-
-/**
  * List workflow run history
  */
 export const listWorkflowRuns = <ThrowOnError extends boolean = false>(
@@ -2693,42 +2595,6 @@ export const requestWorkflowRun = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
-  })
-
-/**
- * List registered rules
- */
-export const listRules = <ThrowOnError extends boolean = false>(
-  options?: Options<ListRulesData, ThrowOnError>
-) =>
-  (options?.client ?? client).get<ListRulesResponses, unknown, ThrowOnError>({
-    security: [{ scheme: "bearer", type: "http" }],
-    url: "/api/rules",
-    ...options,
-  })
-
-/**
- * Get rule metadata
- */
-export const getRule = <ThrowOnError extends boolean = false>(
-  options: Options<GetRuleData, ThrowOnError>
-) =>
-  (options.client ?? client).get<GetRuleResponses, GetRuleErrors, ThrowOnError>({
-    security: [{ scheme: "bearer", type: "http" }],
-    url: "/api/rules/{ruleId}",
-    ...options,
-  })
-
-/**
- * List active rule states
- */
-export const listRuleStates = <ThrowOnError extends boolean = false>(
-  options?: Options<ListRuleStatesData, ThrowOnError>
-) =>
-  (options?.client ?? client).get<ListRuleStatesResponses, ListRuleStatesErrors, ThrowOnError>({
-    security: [{ scheme: "bearer", type: "http" }],
-    url: "/api/rule-states",
-    ...options,
   })
 
 /**

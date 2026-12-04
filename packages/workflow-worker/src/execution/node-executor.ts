@@ -2,7 +2,6 @@ import type { ValueType, WorkflowDefinition, WorkflowStepOutputs } from "@sixb/c
 import type { WorkflowIOSnapshot, WorkflowNodeDefinition } from "@sixb/core/internal/workflows"
 import type {
   WorkflowAgentNodeRunRecord,
-  WorkflowInterventionRecord,
   WorkflowNodeRunRecord,
   WorkflowRunRecord,
 } from "@sixb/core/storage"
@@ -41,10 +40,6 @@ export type WorkflowNodeOutcome =
       readonly status?: "succeeded"
       readonly outputSnapshot?: WorkflowIOSnapshot
       readonly statePatch?: WorkflowNodeStatePatch
-    }
-  | {
-      readonly status: "waiting"
-      readonly intervention: WorkflowInterventionRecord
     }
   | {
       readonly status: "waiting"

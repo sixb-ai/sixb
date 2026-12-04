@@ -137,13 +137,6 @@ export const sectionCatalog: readonly SectionDefinition[] = [
           { path: "/console/workflows/runs/:runId", exportName: "ConsoleWorkflowRunPage" },
         ],
       },
-      {
-        id: "rules",
-        path: "/console/rules",
-        exportName: "ConsoleRulesPage",
-        group: "ontology",
-        details: [{ path: "/console/rules/:ruleId", exportName: "ConsoleRulePage" }],
-      },
       // Logs read across Data and Ontology, so they close the list rather than open it.
       {
         id: "logs",

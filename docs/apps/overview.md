@@ -237,7 +237,6 @@ counting what each holds, then Logs and Branches.
 | Ontology | Graph | `/console/graph` | The types and the links between them; select one to inspect it |
 | Ontology | Actions | `/console/actions` | Each action with its latest run, applied from its card; **Runs** lists every action run, filtered by action and status |
 | Ontology | Workflows | `/console/workflows` | Each workflow with its latest run |
-| Ontology | Rules | `/console/rules` | Each rule, what it watches, and how many objects it holds active |
 | | Logs | `/console/logs` | Logs as runs write them, filtered by kind and level and searchable |
 | | Branches | `/console/branches` | The [git branches production runs](../deployment/branches.md), live: **Open** one signed in, refresh it from production, stop or delete it |
 
@@ -252,8 +251,7 @@ to its workflow's page, which answers it.
 
 An object type opens its own page, such as `/console/object-types/Deal`: what it inherits and what
 extends it, then its properties, vectors, links, actions and the
-[projections](../projections/overview.md) that fill it. A rule opens its definition and the objects
-it holds active.
+[projections](../projections/overview.md) that fill it.
 
 A workflow opens as a canvas of its steps, such as `/console/workflows/review-deal`. **Run
 workflow** starts one with a form for its input. **Runs** lists its runs; selecting one draws each

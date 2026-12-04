@@ -58,12 +58,6 @@ export class WorkflowWorker extends RunWorker<
       throw new Error("[SixbWorkflowWorker] Workflow workers require storage.workflowRuns.")
     }
 
-    if (requiresWorkflowInterventionStorage(host) && !host.storage.workflowInterventions) {
-      throw new Error(
-        "[SixbWorkflowWorker] Workflow workers with intervention nodes require storage.workflowInterventions."
-      )
-    }
-
     super({
       projectId: host.id,
       queue: host.queues.workflows,
@@ -238,12 +232,6 @@ export class WorkflowWorker extends RunWorker<
 
     return super.onExecutionError(claimed, error)
   }
-}
-
-function requiresWorkflowInterventionStorage(host: WorkflowWorkerHost): boolean {
-  return host.definitions.workflows
-    .list()
-    .some((workflow) => workflow.nodes.some((node) => node.type === "intervention"))
 }
 
 function buildWorkflowContext(

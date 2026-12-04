@@ -6,7 +6,6 @@ export type {
   LinkEventSelectorBuilder,
   ObjectEventSelectorBuilder,
   PipelineEventSelectorBuilder,
-  RuleEventSelectorBuilder,
   SyncEventSelectorBuilder,
   UserEventSelectorBuilder,
 } from "./builder"
@@ -32,9 +31,6 @@ export type {
   PipelineEventSelectorContext,
   PipelineEventSelectorEvent,
   PipelineEventToken,
-  RuleEventSelectorContext,
-  RuleEventSelectorEvent,
-  RuleEventSelectorOperation,
   RunEventSelectorOperation,
   SyncEventSelectorContext,
   SyncEventSelectorEvent,

@@ -9,7 +9,6 @@ export type { ConnectorAccountCandidate } from "../connectors"
 export type { SealedConnectorCredential } from "../connectors/credentials"
 export type { MergeChange } from "../datasets/changes"
 export type { SixbFailure } from "../errors/types"
-export type { StoredRuleResolvedEvent, StoredRuleTriggeredEvent } from "../events"
 export type { ReadonlyJsonObject, ReadonlyJsonValue } from "../json"
 export { stableJsonStringify } from "../json"
 export type { DatasetRow } from "../lake-storage/types"
@@ -923,18 +922,6 @@ export {
   ProjectionRunHeldError,
 } from "./projection-runs"
 export type {
-  ListActiveRuleStatesInput,
-  ListActiveRuleStatesResult,
-  ListRuleStatesReconciliationPageInput,
-  ListRuleStatesReconciliationPageResult,
-  RuleStateCursor,
-  RuleStateIdentity,
-  RuleStateRecord,
-  RuleStateTransitionEvent,
-  RulesStorage,
-} from "./rules"
-export { InMemoryRulesStorage } from "./rules"
-export type {
   ClaimRunInput,
   ConfirmRunExecutionInput,
   ListLostRunsInput,
@@ -1013,21 +1000,6 @@ export {
   WEBHOOK_RUN_FAILURE_CODES,
   WebhookRunError,
 } from "./webhook-runs"
-export type {
-  CancelWorkflowInterventionInput,
-  CreateWorkflowInterventionInput,
-  ExpireWorkflowInterventionInput,
-  ListWorkflowInterventionsInput,
-  ListWorkflowInterventionsResult,
-  SubmitWorkflowInterventionInput,
-  WorkflowInterventionRecord,
-  WorkflowInterventionStatus,
-  WorkflowInterventionStorage,
-} from "./workflow-interventions"
-export {
-  InMemoryWorkflowInterventionStorage,
-  WorkflowInterventionError,
-} from "./workflow-interventions"
 export type {
   CancelWorkflowAgentNodeRunInput,
   ConfirmWorkflowAgentNodeRunExecutionOwnershipInput,
