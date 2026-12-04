@@ -81,8 +81,6 @@ describe("access token auth boundary", () => {
       ["POST", "/api/auth/service-accounts/svc_1/access-tokens"],
       // Link reads enforce both source and target view, so they take a signed-in session.
       ["GET", "/api/objects/device/fan-1/links"],
-      ["GET", "/api/workflow-interventions"],
-      ["POST", "/api/workflow-interventions/int_1/submit"],
       ["GET", "/api/workflows/renew-contract/runs/run_1"],
       ["GET", "/api/agent"],
       ["GET", "/api/agent-threads"],

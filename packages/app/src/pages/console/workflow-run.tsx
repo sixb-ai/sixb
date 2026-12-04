@@ -6,12 +6,11 @@ import {
 } from "@sixb/client/hooks"
 import { cn } from "@sixb/ui/lib/utils"
 import { useQuery } from "@tanstack/react-query"
-import { Bot, ChevronRight, Cog, Hand, Workflow, Zap } from "lucide-react"
+import { Bot, ChevronRight, Cog, Workflow, Zap } from "lucide-react"
 import { type ComponentType, useMemo, useState } from "react"
-import { Link, useParams } from "react-router-dom"
+import { useParams } from "react-router-dom"
 import { AgentExecutionTrace } from "../../agent/agent-execution-trace"
 import { useAppMessages } from "../../locale"
-import { useSectionOpen } from "../../sections/sections"
 import { workflowCanvasHref } from "../routes"
 import { DetailFallback, SectionPage } from "../section-page"
 import {
@@ -50,7 +49,6 @@ type WorkflowNode = GetWorkflowResponse["nodes"][number]
 const nodeIcons: Record<RunNode["nodeType"], ComponentType<{ readonly className?: string }>> = {
   step: Cog,
   action: Zap,
-  intervention: Hand,
   agent: Bot,
 }
 
@@ -225,13 +223,11 @@ function StepRow({
   readonly valueTypes: ValueTypeSchemas
 }) {
   const messages = useConsoleMessages().run
-  const workflowsOpen = useSectionOpen("console")
   // A failed or waiting step is what the reader came for, so it starts open.
   const [open, setOpen] = useState(node.status === "failed" || node.status === "waiting")
   const Icon = nodeIcons[node.nodeType]
   const io = definition ? workflowNodeIoSchemas(definition) : null
   const files = (root: "input" | "output") => workflowStepFileLinks(run.id, node.nodeKey, root)
-  const isIntervention = node.nodeType === "intervention"
 
   return (
     <div>
@@ -267,19 +263,6 @@ function StepRow({
       {open ? (
         <div className="flex flex-col gap-4 border-t border-border/60 bg-muted/20 px-4 py-4">
           {node.error ? <FailureSummary failure={node.error} /> : null}
-          {isIntervention && node.status === "waiting" ? (
-            <p className="text-[0.8125rem] text-muted-foreground">
-              {messages.waiting}{" "}
-              {workflowsOpen ? (
-                <Link
-                  to={workflowCanvasHref(run.workflowId, run.id, node.nodeId)}
-                  className="font-medium text-foreground underline-offset-2 hover:underline"
-                >
-                  {messages.answer}
-                </Link>
-              ) : null}
-            </p>
-          ) : null}
           {node.nodeType === "agent" ? <AgentTrace run={run} node={node} /> : null}
           <div className="grid gap-4 lg:grid-cols-2">
             <ValuePanel
@@ -290,11 +273,11 @@ function StepRow({
               emptyLabel={messages.noInput}
             />
             <ValuePanel
-              title={isIntervention ? messages.response : messages.output}
+              title={messages.output}
               value={node.output}
               schema={io?.output ? valueSchema(io.output, valueTypes) : undefined}
               fileLinks={files("output")}
-              emptyLabel={isIntervention ? messages.noResponse : messages.noOutput}
+              emptyLabel={messages.noOutput}
             />
           </div>
         </div>

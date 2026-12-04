@@ -239,6 +239,8 @@ const shippedMigrationIds = [
   "117-ontology-migrate-executions",
   "118-ontology-migration-runs",
   "119-ontology-migration-staged-values",
+  "120-drop-rule-states",
+  "121-drop-workflow-interventions",
 ]
 
 afterEach(async () => {

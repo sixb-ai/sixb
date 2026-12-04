@@ -19,7 +19,6 @@ import type { ObjectTypeWithPropertyTokens } from "../ontology/tokens"
 import type { ValueType } from "../ontology/types"
 import { isPipelineDefinition } from "../pipelines"
 import { isProjectionDefinition } from "../projections/builders"
-import { isRuleDefinition } from "../rules"
 import type { DefinitionFolderFamily, DefinitionFolderIndex } from "../runtime/definitions"
 import { RuntimeError } from "../runtime/errors"
 import { isScheduleDefinition } from "../schedules"
@@ -112,7 +111,6 @@ export type DiscoveryModuleKind =
   | "pipeline"
   | "projection"
   | "role"
-  | "rule"
   | "schedule"
   | "share"
   | "sync"
@@ -173,7 +171,6 @@ const definitionDiscoveryRegistry = {
     isDefinition: isPipelineDefinition,
   },
   datasets: { directory: ["datasets"], kind: "dataset", isDefinition: isDatasetDefinition },
-  rules: { directory: ["rules"], kind: "rule", isDefinition: isRuleDefinition },
   workflows: {
     directory: ["workflows"],
     kind: "workflow",
@@ -234,7 +231,7 @@ export type DiscoveredProjectDefinitions = {
 
 /** The families whose folders the app shows; the rest are kept by id alone. */
 const folderFamilies: ReadonlySet<string> = new Set<Exclude<DefinitionFolderFamily, "objectTypes">>(
-  ["actions", "connectors", "datasets", "pipelines", "projections", "rules", "syncs", "workflows"]
+  ["actions", "connectors", "datasets", "pipelines", "projections", "syncs", "workflows"]
 )
 
 export async function discoverProjectDefinitions(

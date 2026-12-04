@@ -12,7 +12,6 @@ import {
   listAuthServiceAccountsQueryKey,
   listAuthSessionsQueryKey,
   listObjectTypesOptions,
-  listRulesOptions,
   listSyncsQueryKey,
   listWorkflowsOptions,
   objectCountOptions,
@@ -98,7 +97,6 @@ const allConsolePages = [
   "graph",
   "actions",
   "workflows",
-  "rules",
   "logs",
   "branches",
 ]
@@ -431,7 +429,6 @@ describe("section navigation", () => {
       [objectCountOptions().queryKey, 15],
       [listActionsOptions().queryKey, []],
       [listWorkflowsOptions().queryKey, []],
-      [listRulesOptions().queryKey, []],
     ] as const
     const objectPage = (session?: GetAuthSessionResponse) =>
       renderApp(

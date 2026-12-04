@@ -20,7 +20,6 @@ import { createOntologyDocsCatalog } from "../ontology/docs"
 import type { PipelineDefinition } from "../pipelines/types"
 import { ProjectionRegistry } from "../projections"
 import type { ProjectionDefinition } from "../projections/types"
-import { type RuleDefinition, validateRulesAtStartup } from "../rules"
 import { type ScheduleDefinition, validateSchedulesAtStartup } from "../schedules"
 import {
   type GroupDefinition,
@@ -55,7 +54,6 @@ interface DefinitionOptions {
   readonly syncs?: readonly SyncDefinition[]
   readonly pipelines?: readonly PipelineDefinition[]
   readonly projections?: readonly ProjectionDefinition[]
-  readonly rules?: readonly RuleDefinition[]
   readonly workflows?: readonly WorkflowDefinition[]
   readonly tools?: readonly AgentToolDefinition[]
   readonly agent?: AgentDefinitionsInput
@@ -164,13 +162,7 @@ export function resolveDefinitions(options: DefinitionOptions): ResolvedDefiniti
 
   validateKeyedDatasetWriterTopology({ datasetsById, syncs, pipelines })
 
-  // Rules resolve against the complete ontology so inherited properties and links are available.
-  const rules = options.rules ?? []
-  validateRulesAtStartup(rules, ontology)
-  const rulesById = indexUniqueDefinitions("rule", rules)
-
   validateSchedulesAtStartup(schedules, ontology, {
-    registeredRuleIds: new Set(rulesById.keys()),
     registeredDatasetIds: new Set(datasetsById.keys()),
     registeredSyncIds: new Set(syncsById.keys()),
     registeredPipelineIds: new Set(pipelinesById.keys()),
@@ -250,7 +242,6 @@ export function resolveDefinitions(options: DefinitionOptions): ResolvedDefiniti
     ...(models === undefined ? {} : { models }),
     pipelines: createDefinitionCatalog(pipelinesById),
     projections: projectionRegistry,
-    rules: createDefinitionCatalog(rulesById),
     schedules: createDefinitionCatalog(schedulesById),
     security,
     shares: createDefinitionCatalog(sharesById),
@@ -262,7 +253,7 @@ export function resolveDefinitions(options: DefinitionOptions): ResolvedDefiniti
 }
 
 function indexUniqueDefinitions<TDefinition extends { readonly id: string }>(
-  kind: "schedule" | "workflow" | "agent" | "connector" | "rule",
+  kind: "schedule" | "workflow" | "agent" | "connector",
   definitions: readonly TDefinition[]
 ): ReadonlyMap<string, TDefinition> {
   const definitionsById = new Map<string, TDefinition>()
@@ -274,7 +265,7 @@ function indexUniqueDefinitions<TDefinition extends { readonly id: string }>(
 }
 
 function assertUniqueDefinitionId(
-  kind: "dataset" | "schedule" | "sync" | "pipeline" | "workflow" | "agent" | "connector" | "rule",
+  kind: "dataset" | "schedule" | "sync" | "pipeline" | "workflow" | "agent" | "connector",
   id: string,
   definitionsById: ReadonlyMap<string, unknown>
 ): void {

@@ -969,18 +969,6 @@
         "@sixb/core": "workspace:*",
       },
     },
-    "packages/rules-worker": {
-      "name": "@sixb/rules-worker",
-      "version": "0.2.12",
-      "devDependencies": {
-        "@sixb/core": "workspace:*",
-        "@types/bun": "latest",
-        "typescript": "^5.7.0",
-      },
-      "peerDependencies": {
-        "@sixb/core": "workspace:*",
-      },
-    },
     "packages/server": {
       "name": "@sixb/server",
       "version": "0.2.12",
@@ -1027,7 +1015,6 @@
         "@sixb/pipeline-worker": "workspace:*",
         "@sixb/projection-worker": "workspace:*",
         "@sixb/render-worker": "workspace:*",
-        "@sixb/rules-worker": "workspace:*",
         "@sixb/sandboxes-local": "workspace:^",
         "@sixb/server": "workspace:*",
         "@sixb/sync-worker": "workspace:*",
@@ -2022,8 +2009,6 @@
     "@sixb/queues-bullmq": ["@sixb/queues-bullmq@workspace:queues/bullmq"],
 
     "@sixb/render-worker": ["@sixb/render-worker@workspace:packages/render-worker"],
-
-    "@sixb/rules-worker": ["@sixb/rules-worker@workspace:packages/rules-worker"],
 
     "@sixb/sandboxes-apple-container": ["@sixb/sandboxes-apple-container@workspace:sandboxes/apple-container"],
 

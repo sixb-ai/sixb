@@ -5,11 +5,9 @@ import {
   defineAction,
   defineConnector,
   defineDataset,
-  defineIntervention,
   defineObjectType,
   definePipeline,
   definePipelineStep,
-  defineRule,
   defineSchedule,
   defineSync,
   defineWebhook,
@@ -20,7 +18,6 @@ import {
   InMemoryBroker,
   InMemoryLakeStorage,
   InMemoryQueues,
-  interventionField,
   link,
   param,
   prop,
@@ -141,23 +138,11 @@ const inspectDeviceWorkflow: WorkflowDefinition = defineWorkflow("inspect-device
   .when(deviceUpdated, ({ event }) => ({ deviceId: event.object.primaryId }))
   .then(inspectDeviceStep)
 
-const reviewDeviceHealth = defineIntervention("review-device-health", {
-  description: "Review the device health result before downstream work continues.",
-})
-  .input({ deviceId: "string", healthy: "boolean" })
-  .response({
-    approved: interventionField("boolean", { required: true }),
-    note: interventionField("string", { required: false }),
-    evidence: interventionField("fileRef", { required: false }),
-  })
-  .defaults(({ input }) => ({ approved: input.healthy }))
-
 const reviewDeviceHealthWorkflow: WorkflowDefinition = defineWorkflow(
   "review-device-health-workflow"
 )
   .input({ deviceId: "string" })
   .then(inspectDeviceStep)
-  .then(reviewDeviceHealth)
 
 const setSpeed = defineAction("setSpeed")
   .on(Device)
@@ -184,99 +169,6 @@ const createMaintenanceRun = defineAction("createMaintenanceRun")
   .params({ note: param("string") })
   .writeback(async () => {})
 
-const highRpmRule = defineRule("device.high-rpm")
-  .on(Device)
-  .where((device) => device.p.rpm.gt(1000))
-
-async function seedPendingReviewIntervention(sixb: SixbHost, suffix: string) {
-  const workflowRuns = sixb.storage.workflowRuns
-  const workflowInterventions = sixb.storage.workflowInterventions
-  if (!workflowRuns || !workflowInterventions) {
-    throw new Error("Expected workflow run and intervention storage in test runtime.")
-  }
-
-  const runId = `workflow-run-waiting-${suffix}`
-  const stepNodeRunId = `workflow-node-run-step-${suffix}`
-  const interventionNodeRunId = `workflow-node-run-intervention-${suffix}`
-  const pendingInterventionId = `workflow-intervention-${suffix}`
-  const stepOutput = { deviceId: "fan-1", healthy: true }
-
-  const workflowExecutionId = await createTestWorkflowExecution(sixb.storage.executions, {
-    projectId: sixb.id,
-    workflowId: "review-device-health-workflow",
-    runId,
-  })
-  await workflowRuns.queue({
-    id: runId,
-    projectId: sixb.id,
-    executionId: workflowExecutionId,
-    workflowId: "review-device-health-workflow",
-    input: { deviceId: "fan-1" },
-    queuedAt: new Date("2026-02-18T09:19:59.000Z"),
-  })
-  await startTestRun(workflowRuns, {
-    id: runId,
-    projectId: sixb.id,
-    startedAt: new Date("2026-02-18T09:20:00.000Z"),
-  })
-  await workflowRuns.nodes.start({
-    id: stepNodeRunId,
-    projectId: sixb.id,
-    workflowRunId: runId,
-    workflowId: "review-device-health-workflow",
-    nodeIndex: 0,
-    nodeType: "step",
-    nodeId: "inspect-device",
-    nodeKey: "inspectDevice",
-    input: { deviceId: "fan-1" },
-    startedAt: new Date("2026-02-18T09:20:01.000Z"),
-  })
-  await workflowRuns.nodes.finish({
-    id: stepNodeRunId,
-    projectId: sixb.id,
-    status: "succeeded",
-    finishedAt: new Date("2026-02-18T09:20:02.000Z"),
-    output: stepOutput,
-  })
-  await workflowRuns.nodes.start({
-    id: interventionNodeRunId,
-    projectId: sixb.id,
-    workflowRunId: runId,
-    workflowId: "review-device-health-workflow",
-    nodeIndex: 1,
-    nodeType: "intervention",
-    nodeId: "review-device-health",
-    nodeKey: "reviewDeviceHealth",
-    input: stepOutput,
-    startedAt: new Date("2026-02-18T09:20:03.000Z"),
-  })
-  await workflowRuns.nodes.wait({
-    id: interventionNodeRunId,
-    projectId: sixb.id,
-    waitingAt: new Date("2026-02-18T09:20:04.000Z"),
-  })
-  await workflowRuns.wait({
-    id: runId,
-    projectId: sixb.id,
-    waitingAt: new Date("2026-02-18T09:20:04.000Z"),
-  })
-
-  return await workflowInterventions.create({
-    id: pendingInterventionId,
-    projectId: sixb.id,
-    workflowId: "review-device-health-workflow",
-    workflowRunId: runId,
-    nodeRunId: interventionNodeRunId,
-    nodeIndex: 1,
-    nodeId: "review-device-health",
-    nodeKey: "reviewDeviceHealth",
-    interventionId: "review-device-health",
-    input: stepOutput,
-    defaultResponse: { approved: true },
-    requestedAt: new Date("2026-02-18T09:20:04.000Z"),
-  })
-}
-
 describe("SixbServer HTTP contract", () => {
   async function withHttpContractServer(
     run: (context: { baseUrl: string; events: DomainEventLog; sixb: SixbHost }) => Promise<void>
@@ -300,7 +192,6 @@ describe("SixbServer HTTP contract", () => {
       syncs: [githubEventsSync],
       pipelines: [githubEventsPipeline],
       workflows: [inspectDeviceWorkflow, reviewDeviceHealthWorkflow],
-      rules: [highRpmRule],
     })
 
     const setup = createTestSixb(sixb)
@@ -323,26 +214,6 @@ describe("SixbServer HTTP contract", () => {
         at: new Date("2026-02-18T10:00:10.000Z"),
       },
     ])
-
-    await sixb.storage.rules!.applyTriggered({
-      id: "rule-state-event-1",
-      cursor: "1",
-      schemaVersion: 1,
-      projectId: "contract-project",
-      type: "rule.triggered",
-      topic: "rules",
-      partitionKey: "device.high-rpm:device:fan-1",
-      payload: {
-        ruleId: "device.high-rpm",
-        subject: {
-          kind: "object",
-          objectTypeId: "device",
-          primaryId: "fan-1",
-        },
-        triggeredAt: "2026-02-18T10:00:10.000Z",
-      },
-      occurredAt: "2026-02-18T10:00:10.000Z",
-    })
 
     await lakeStorage.createDataset(githubEventsDataset)
     const write = await lakeStorage.beginWrite({
@@ -999,17 +870,6 @@ describe("SixbServer HTTP contract", () => {
             id: "inspect-device",
             key: "inspectDevice",
           },
-          {
-            type: "intervention",
-            id: "review-device-health",
-            key: "reviewDeviceHealth",
-            input: { deviceId: "string", healthy: "boolean" },
-            response: {
-              approved: { schema: "boolean", required: true },
-              note: { schema: "string", required: false },
-            },
-            description: "Review the device health result before downstream work continues.",
-          },
         ],
       })
 
@@ -1066,74 +926,6 @@ describe("SixbServer HTTP contract", () => {
             output: { deviceId: "fan-1", healthy: true },
           },
         ],
-      })
-
-      const rulesResponse = await fetch(`${baseUrl}/api/rules`)
-      expect(rulesResponse.status).toBe(200)
-      expect(await rulesResponse.json()).toEqual([
-        {
-          kind: "rule",
-          id: "device.high-rpm",
-          subject: {
-            kind: "object",
-            objectTypeId: "device",
-          },
-          predicate: {
-            kind: "property",
-            propertyId: "rpm",
-            op: "gt",
-            value: 1000,
-          },
-          dependencies: [
-            {
-              type: "object.created",
-              objectTypeId: "device",
-            },
-            {
-              type: "object.updated",
-              objectTypeId: "device",
-            },
-            {
-              type: "object.deleted",
-              objectTypeId: "device",
-            },
-          ],
-        },
-      ])
-
-      const ruleResponse = await fetch(`${baseUrl}/api/rules/device.high-rpm`)
-      expect(ruleResponse.status).toBe(200)
-      expect(await ruleResponse.json()).toMatchObject({
-        id: "device.high-rpm",
-        subject: {
-          kind: "object",
-          objectTypeId: "device",
-        },
-      })
-
-      const missingRuleResponse = await fetch(`${baseUrl}/api/rules/missing`)
-      expect(missingRuleResponse.status).toBe(404)
-      expect(await missingRuleResponse.json()).toEqual({ error: "Rule not found" })
-
-      const ruleStatesResponse = await fetch(
-        `${baseUrl}/api/rule-states?ruleId=device.high-rpm&limit=5`
-      )
-      expect(ruleStatesResponse.status).toBe(200)
-      expect(await ruleStatesResponse.json()).toEqual({
-        states: [
-          {
-            projectId: "contract-project",
-            ruleId: "device.high-rpm",
-            subject: {
-              kind: "object",
-              objectTypeId: "device",
-              primaryId: "fan-1",
-            },
-            triggeredAt: "2026-02-18T10:00:10.000Z",
-          },
-        ],
-        hasMore: false,
-        total: 1,
       })
 
       const objectTypesResponse = await fetch(`${baseUrl}/api/object-types`)
@@ -1767,245 +1559,6 @@ describe("SixbServer HTTP contract", () => {
           properties: expect.objectContaining({ label: "Fan 1" }),
         }),
       ])
-    })
-  })
-
-  test("supports workflow intervention review endpoints", async () => {
-    await withHttpContractServer(async ({ baseUrl, events, sixb }) => {
-      const pending = await seedPendingReviewIntervention(sixb, "submit")
-
-      const listResponse = await fetch(
-        `${baseUrl}/api/workflow-interventions?status=pending&workflowId=review-device-health-workflow`
-      )
-      expect(listResponse.status).toBe(200)
-      expect(await listResponse.json()).toMatchObject({
-        total: 1,
-        hasMore: false,
-        interventions: [
-          {
-            id: pending.id,
-            workflowId: "review-device-health-workflow",
-            workflowRunId: pending.workflowRunId,
-            nodeRunId: pending.nodeRunId,
-            nodeId: "review-device-health",
-            nodeKey: "reviewDeviceHealth",
-            interventionId: "review-device-health",
-            status: "pending",
-            input: { deviceId: "fan-1", healthy: true },
-            defaultResponse: { approved: true },
-            requestedAt: "2026-02-18T09:20:04.000Z",
-          },
-        ],
-      })
-
-      const detailResponse = await fetch(`${baseUrl}/api/workflow-interventions/${pending.id}`)
-      expect(detailResponse.status).toBe(200)
-      expect(await detailResponse.json()).toMatchObject({
-        id: pending.id,
-        workflowId: "review-device-health-workflow",
-        status: "pending",
-      })
-
-      const invalidSubmitResponse = await fetch(
-        `${baseUrl}/api/workflow-interventions/${pending.id}/submit`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ response: { approved: "yes" } }),
-        }
-      )
-      expect(invalidSubmitResponse.status).toBe(400)
-
-      // Regression proof: drop assertValidFileRefs from the submit route; this answers 202.
-      const evidence = await sixb.blobStorage.put({ body: new TextEncoder().encode("photo") })
-      const listedEvidenceResponse = await fetch(
-        `${baseUrl}/api/workflow-interventions/${pending.id}/submit`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            response: {
-              approved: true,
-              evidence: { ...evidence, mediaType: "image/png,text/html" },
-            },
-          }),
-        }
-      )
-      expect(listedEvidenceResponse.status).toBe(400)
-      expect(await listedEvidenceResponse.json()).toEqual({
-        error:
-          '[Sixb] Property Workflow "review-device-health-workflow" intervention "review-device-health" response.evidence.mediaType must be one media type, such as "application/pdf"',
-      })
-
-      const validSubmitResponse = await fetch(
-        `${baseUrl}/api/workflow-interventions/${pending.id}/submit`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            response: { approved: false, note: "Needs inspection." },
-          }),
-        }
-      )
-      expect(validSubmitResponse.status).toBe(202)
-      const validSubmitBody = (await validSubmitResponse.json()) as {
-        jobId: string
-        intervention: {
-          id: string
-          status: string
-          response: Record<string, unknown>
-          submittedBy: { type: string; id: string }
-        }
-      }
-      expect(validSubmitBody.jobId).toBeTruthy()
-      expect(validSubmitBody.intervention).toMatchObject({
-        id: pending.id,
-        status: "submitted",
-        response: { approved: false, note: "Needs inspection." },
-        submittedBy: { type: "system", id: "system" },
-      })
-
-      const [resumeJob] = await sixb.queues.workflows.claim({
-        projectId: sixb.id,
-        workerId: "contract-test",
-      })
-      expect(resumeJob?.job.id).toBe(validSubmitBody.jobId)
-      expect(resumeJob?.job).toEqual({
-        id: validSubmitBody.jobId,
-        projectId: sixb.id,
-        createdAt: expect.any(String),
-        availableAt: expect.any(String),
-        attempt: 1,
-        metadata: undefined,
-        type: "workflow.run.resume.requested",
-        payload: {
-          runId: pending.workflowRunId,
-          nodeRunId: pending.nodeRunId,
-        },
-      })
-
-      const duplicateSubmitResponse = await fetch(
-        `${baseUrl}/api/workflow-interventions/${pending.id}/submit`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ response: { approved: true } }),
-        }
-      )
-      expect(duplicateSubmitResponse.status).toBe(400)
-
-      const duplicateResumeJobs = await sixb.queues.workflows.claim({
-        projectId: sixb.id,
-        workerId: "contract-test-duplicate",
-      })
-      expect(duplicateResumeJobs).toEqual([])
-
-      const workflowEvents = await events.read({
-        topics: ["workflows"],
-        types: ["workflow.intervention.submitted"],
-        limit: 10,
-      })
-      expect(workflowEvents).toEqual([
-        expect.objectContaining({
-          type: "workflow.intervention.submitted",
-          payload: expect.objectContaining({
-            workflowId: "review-device-health-workflow",
-            runId: pending.workflowRunId,
-            nodeRunId: pending.nodeRunId,
-            interventionId: "review-device-health",
-            pendingInterventionId: pending.id,
-          }),
-        }),
-      ])
-    })
-  })
-
-  test("cancels pending workflow interventions and waiting runs", async () => {
-    await withHttpContractServer(async ({ baseUrl, events, sixb }) => {
-      const pending = await seedPendingReviewIntervention(sixb, "cancel")
-
-      const cancelResponse = await fetch(
-        `${baseUrl}/api/workflow-interventions/${pending.id}/cancel`,
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({}),
-        }
-      )
-      expect(cancelResponse.status).toBe(200)
-      expect(await cancelResponse.json()).toMatchObject({
-        intervention: {
-          id: pending.id,
-          status: "cancelled",
-          cancelledBy: { type: "system", id: "system" },
-        },
-      })
-
-      const cancelledRun = await sixb.storage.workflowRuns!.getById({
-        projectId: sixb.id,
-        id: pending.workflowRunId,
-      })
-      expect(cancelledRun).toMatchObject({
-        id: pending.workflowRunId,
-        status: "cancelled",
-        error: {
-          code: "runtime.cancelled",
-          message: "Execution was cancelled.",
-          retryable: false,
-          details: {
-            workflowId: "review-device-health-workflow",
-            workflowRunId: pending.workflowRunId,
-          },
-        },
-      })
-
-      const cancelledNode = await sixb.storage.workflowRuns!.nodes.getById({
-        projectId: sixb.id,
-        id: pending.nodeRunId,
-      })
-      expect(cancelledNode).toMatchObject({
-        id: pending.nodeRunId,
-        status: "cancelled",
-        error: {
-          code: "runtime.cancelled",
-          message: "Execution was cancelled.",
-          retryable: false,
-          details: {
-            workflowId: "review-device-health-workflow",
-            workflowRunId: pending.workflowRunId,
-            nodeRunId: pending.nodeRunId,
-          },
-        },
-      })
-
-      const workflowEvents = await events.read({
-        topics: ["workflows"],
-        types: [
-          "workflow.intervention.cancelled",
-          "workflow.run.node.finished",
-          "workflow.run.finished",
-        ],
-        limit: 10,
-      })
-      expect(workflowEvents.map((event) => event.type)).toEqual([
-        "workflow.intervention.cancelled",
-        "workflow.run.node.finished",
-        "workflow.run.finished",
-      ])
-      expect(workflowEvents[0]).toMatchObject({
-        payload: expect.objectContaining({
-          workflowId: "review-device-health-workflow",
-          runId: pending.workflowRunId,
-          nodeRunId: pending.nodeRunId,
-          pendingInterventionId: pending.id,
-        }),
-      })
-      expect(workflowEvents[1]).toMatchObject({
-        payload: expect.objectContaining({ error: cancelledNode?.error }),
-      })
-      expect(workflowEvents[2]).toMatchObject({
-        payload: expect.objectContaining({ error: cancelledRun?.error }),
-      })
     })
   })
 

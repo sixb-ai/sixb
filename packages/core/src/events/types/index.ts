@@ -7,7 +7,6 @@ import type { DatasetEvent } from "./datasets"
 import type { LinkEvent } from "./links"
 import type { ObjectEvent } from "./objects"
 import type { PipelineEvent } from "./pipelines"
-import type { RuleEvent } from "./rules"
 import type { ScheduleEvent } from "./schedules"
 import type { SyncEvent } from "./syncs"
 import type { TelemetryEvent } from "./telemetry"
@@ -56,12 +55,6 @@ export type {
   PipelineRunStepFinishedEvent,
   PipelineRunStepStartedEvent,
 } from "./pipelines"
-export type {
-  RuleEvent,
-  RuleEventSubject,
-  RuleResolvedEvent,
-  RuleTriggeredEvent,
-} from "./rules"
 export type { ScheduleEvent, ScheduleTriggeredEvent } from "./schedules"
 export type { SyncEvent, SyncRunFinishedEvent, SyncRunStartedEvent } from "./syncs"
 export type { TelemetryAppendedEvent, TelemetryEvent } from "./telemetry"
@@ -75,10 +68,6 @@ export type {
 } from "./users"
 export type {
   WorkflowEvent,
-  WorkflowInterventionCancelledEvent,
-  WorkflowInterventionExpiredEvent,
-  WorkflowInterventionRequestedEvent,
-  WorkflowInterventionSubmittedEvent,
   WorkflowRunFinishedEvent,
   WorkflowRunNodeFinishedEvent,
   WorkflowRunNodeStartedEvent,
@@ -93,7 +82,6 @@ export type DomainEvent =
   | TelemetryEvent
   | LinkEvent
   | ScheduleEvent
-  | RuleEvent
   | SyncEvent
   | PipelineEvent
   | WorkflowEvent
@@ -145,8 +133,6 @@ export type StoredScheduleTriggeredEvent = Extract<
   StoredDomainEvent,
   { type: "schedule.triggered" }
 >
-export type StoredRuleTriggeredEvent = Extract<StoredDomainEvent, { type: "rule.triggered" }>
-export type StoredRuleResolvedEvent = Extract<StoredDomainEvent, { type: "rule.resolved" }>
 export type StoredSyncRunStartedEvent = Extract<StoredDomainEvent, { type: "sync.run.started" }>
 export type StoredSyncRunFinishedEvent = Extract<StoredDomainEvent, { type: "sync.run.finished" }>
 export type StoredPipelineRunStartedEvent = Extract<
@@ -192,22 +178,6 @@ export type StoredWorkflowRunNodeFinishedEvent = Extract<
 export type StoredWorkflowRunFinishedEvent = Extract<
   StoredDomainEvent,
   { type: "workflow.run.finished" }
->
-export type StoredWorkflowInterventionRequestedEvent = Extract<
-  StoredDomainEvent,
-  { type: "workflow.intervention.requested" }
->
-export type StoredWorkflowInterventionSubmittedEvent = Extract<
-  StoredDomainEvent,
-  { type: "workflow.intervention.submitted" }
->
-export type StoredWorkflowInterventionCancelledEvent = Extract<
-  StoredDomainEvent,
-  { type: "workflow.intervention.cancelled" }
->
-export type StoredWorkflowInterventionExpiredEvent = Extract<
-  StoredDomainEvent,
-  { type: "workflow.intervention.expired" }
 >
 export type StoredDatasetVersionCommittedEvent = Extract<
   StoredDomainEvent,

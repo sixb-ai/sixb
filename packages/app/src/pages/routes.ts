@@ -35,11 +35,6 @@ export function graphTypeHref(objectTypeId: string): string {
   return `/console/graph?type=${encodeURIComponent(objectTypeId)}`
 }
 
-/** A rule's page in Console › Rules. */
-export function ruleHref(ruleId: string): string {
-  return `/console/rules/${encodeURIComponent(ruleId)}`
-}
-
 /** A workflow's canvas in Console › Workflows. */
 export function workflowHref(workflowId: string): string {
   return `/console/workflows/${encodeURIComponent(workflowId)}`

@@ -118,7 +118,7 @@ A hidden object behaves like a missing one, everywhere it could appear:
 | Events | Not delivered. An update that hides an object sends that reader nothing, so their copy stays stale until they read it again. Deleting an object they saw sends them its deletion and the links it removed. |
 | Telemetry and files | Return nothing, as for a missing object. |
 | Action requests | A hidden subject or `ref()` parameter is not found (`404`). |
-| Action runs and rule matches | Shown while their object is visible. On such a type, list them for one object: a listing that names no object leaves them out. |
+| Action runs | Shown while their object is visible. On such a type, list them for one object: a listing that names no object leaves them out. |
 | Writes with `can.edit` | Deleting or linking it fails as for a missing object. Writing its id, or a [unique](../ontology/properties.md#unique-values) value it holds, fails as taken (`409`): the writer learns the value exists. |
 
 Limits:

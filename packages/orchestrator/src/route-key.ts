@@ -48,7 +48,6 @@ function eventScheduleRouteKey(
   scope: {
     readonly objectTypeId?: string
     readonly linkId?: string
-    readonly ruleId?: string
     readonly datasetId?: string
     readonly syncId?: string
     readonly pipelineId?: string
@@ -62,8 +61,6 @@ function eventScheduleRouteKey(
       return scope.objectTypeId && scope.linkId
         ? `event-schedule:${eventType}:${scope.objectTypeId}:${scope.linkId}`
         : null
-    case "rules":
-      return scope.ruleId ? `event-schedule:${eventType}:${scope.ruleId}` : null
     case "datasets":
       return scope.datasetId ? `event-schedule:${eventType}:${scope.datasetId}` : null
     case "syncs":

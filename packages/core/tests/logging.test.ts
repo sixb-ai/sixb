@@ -440,8 +440,7 @@ describe("log metadata", () => {
   })
 
   test("exposes the canonical run kinds", () => {
-    // Everything here has a run record with an id. Rules do not — they are evaluated live per
-    // subject — which is why they are absent and report as `rule.evaluation.failed` instead.
+    // Everything here has a run record with an id.
     expect(SIXB_RUN_KINDS).toEqual([
       "action",
       "agent",

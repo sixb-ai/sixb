@@ -2,7 +2,6 @@ import type { ObjectRef } from "../src"
 import {
   decimal,
   defineObjectType,
-  defineRule,
   defineSchedule,
   defineWorkflow,
   defineWorkflowStep,
@@ -61,17 +60,6 @@ const highValuePayment = defineSchedule("invoice.high-value-payment")
     return event.link.p.amount.gt(500)
   })
 
-const invoiceAtRisk = defineRule("invoice.at-risk")
-  .on(Invoice)
-  .where((invoice) => invoice.p.amount.gt(500))
-
-const atRiskTriggered = defineSchedule("invoice.at-risk-triggered").on(
-  events.rule(invoiceAtRisk).triggered()
-)
-
-// @ts-expect-error rule sources do not expose state predicates
-atRiskTriggered.where(() => ({ kind: "becomesTrue" }))
-
 defineSchedule("invoice.object-updated")
   .on(events.object(Invoice).updated())
   .where((event) => {
@@ -123,15 +111,6 @@ defineWorkflow("missing-trigger-mapper")
   .input({ invoice: ref(Invoice) })
   // @ts-expect-error workflows with input need a trigger mapper
   .when(highValuePayment)
-
-defineWorkflow("collect-at-risk-invoice")
-  .input({ invoice: ref(Invoice) })
-  .when(atRiskTriggered, ({ event }) => {
-    const invoice: ObjectRef<"Invoice"> = event.subject
-    const ruleId: "invoice.at-risk" = event.ruleId
-
-    return { invoice, ruleId }
-  })
 
 defineWorkflow("empty-triggered-workflow")
   .input({})

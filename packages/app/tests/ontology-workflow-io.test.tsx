@@ -39,20 +39,4 @@ describe("workflow node IO schemas", () => {
     expect(render({ subject: fileRef }, io.input)).not.toContain(fileMarker)
     expect(io.output).toBeNull()
   })
-
-  test("uses an intervention's response as its output", () => {
-    const node = {
-      type: "intervention",
-      id: "review",
-      key: "review",
-      input: {},
-      response: { approvedAt: "timestamp" },
-    } satisfies WorkflowNode
-    const html = render(
-      { approvedAt: "2026-10-01T12:00:00.000Z" },
-      workflowNodeIoSchemas(node).output
-    )
-    expect(html).not.toContain(">2026-10-01T12:00:00.000Z<")
-    expect(html).toContain("2026")
-  })
 })

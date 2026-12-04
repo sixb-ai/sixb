@@ -763,7 +763,6 @@ const trustedPrimitiveKinds = [
   "action",
   "pipeline",
   "projection",
-  "rule",
   "sync",
   "webhook",
   "workflow",

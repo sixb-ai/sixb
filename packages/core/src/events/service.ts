@@ -131,8 +131,8 @@ export class DomainEventService
    *
    * Unlike `append`, this never rejects: the caller's unit of work is done, so a broker outage must not
    * turn a successful run into a failed one. It is not a swallow either — every event Sixb publishes is
-   * a potential trigger edge (a rule's `.when()`, an event schedule, a workflow's wait node), so a lost
-   * batch is a handler that silently never runs. The loss is escalated to `onError` as
+   * a potential trigger edge (an event schedule, a workflow's wait node), so a lost batch is a
+   * handler that silently never runs. The loss is escalated to `onError` as
    * `event.delivery.failed`, or to the default console reporter when no handler was configured.
    *
    * Framework emit sites want this. Application code wants `append`, which reports failure to the

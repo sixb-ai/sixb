@@ -99,22 +99,6 @@ const cases: readonly [string, StoredDomainEvent, readonly OrchestratorRouteKey[
     ["event-schedule:link.created:Invoice:payments"],
   ],
   [
-    "rule events route to event schedules by rule id",
-    {
-      ...base,
-      id: "evt-rule",
-      type: "rule.triggered",
-      topic: "rules",
-      partitionKey: "invoice.at-risk:Invoice:inv-1",
-      payload: {
-        ruleId: "invoice.at-risk",
-        subject: { kind: "object", objectTypeId: "Invoice", primaryId: "inv-1" },
-        triggeredAt: base.occurredAt,
-      },
-    },
-    ["event-schedule:rule.triggered:invoice.at-risk"],
-  ],
-  [
     "member events route to one project-wide key per type",
     {
       ...base,

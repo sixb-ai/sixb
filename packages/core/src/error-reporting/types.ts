@@ -59,10 +59,6 @@ export interface SixbRunFailureByKind {
  * The failed unit of work, discriminated by primitive. Each variant carries the correlation its
  * primitive actually has and the exact failure persisted by that run. There is exactly one variant
  * per `SixbRunKind`.
- *
- * Rules are deliberately absent: they are evaluated live, per subject, with no run record, so they
- * report through `SixbRuleEvaluationFailedContext` instead of being handed a `runId` that would name
- * an entity nothing can resolve.
  */
 export type SixbFailedRun = {
   readonly [TKind in keyof SixbRunIdentityByKind]: {
@@ -111,8 +107,8 @@ export interface SixbActionPhaseFailedContext extends SixbFailureContext<"action
 /**
  * A batch of domain events never reached its subscribers.
  *
- * Every event Sixb publishes is a potential trigger edge — a rule's `.when()`, an event schedule, a
- * workflow's wait node — so a lost batch is a handler that silently never runs.
+ * Every event Sixb publishes is a potential trigger edge — an event schedule, a workflow's wait
+ * node — so a lost batch is a handler that silently never runs.
  *
  * Two paths report here, which is why `eventIds` is optional. The outbox dispatcher persists envelopes
  * before publishing them, so it has ids and reports a rising `attempts` as it retries. A rejected
@@ -133,32 +129,6 @@ export interface SixbEventDeliveryFailedContext
    * Payloads and lease identifiers are never exposed.
    */
   readonly eventIds?: readonly string[]
-}
-
-/**
- * A rule evaluation failed.
- *
- * `source` is the field to alert on. A failing `live` evaluation is recoverable: the periodic
- * reconciliation pass rebuilds rule state from committed objects, so the affected subjects are
- * re-evaluated within one interval. A failing `reconciliation` pass is not — it *is* the repair path,
- * so while it keeps failing, rule state stops converging.
- *
- * `ruleId` and `subject` are present whenever the failure could be attributed to one candidate. They
- * are absent when the failure took down a whole batch or pass before any single candidate could be
- * blamed, which is itself the case worth escalating.
- */
-export interface SixbRuleEvaluationFailedContext
-  extends SixbFailureContext<"rule.evaluation.failed"> {
-  /**
-   * Canonical snapshot of the thrown value. Rule failures remain `internal.unexpected` until the
-   * evaluator can distinguish deterministic rule failures from retryable dependency failures.
-   */
-  readonly failure: SixbFailure<"internal.unexpected">
-  readonly source: "live" | "reconciliation"
-  /** Envelope IDs involved in a live evaluation; empty for reconciliation. */
-  readonly eventIds: readonly string[]
-  readonly ruleId?: string
-  readonly subject?: { readonly objectTypeId: string; readonly primaryId: string }
 }
 
 /**
@@ -303,7 +273,6 @@ export type SixbErrorContext =
   | SixbActionPhaseFailedContext
   | SixbRunFailedContext
   | SixbEventDeliveryFailedContext
-  | SixbRuleEvaluationFailedContext
   | SixbMaintenancePassFailedContext
   | SixbOrchestratorDispatchFailedContext
 

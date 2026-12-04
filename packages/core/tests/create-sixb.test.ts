@@ -12,7 +12,6 @@ import {
   defineDataset,
   defineObjectType,
   defineProjection,
-  defineRule,
   defineSchedule,
   defineSync,
   defineValueType,
@@ -143,16 +142,10 @@ describe("createSixb", () => {
     const workflow = defineWorkflow("explicit-transaction-workflow")
       .input({ transaction: ref(Transaction) })
       .then(normalizeTransaction)
-    const largeTransaction = defineRule("transaction.large")
-      .on(Transaction)
-      .where((transaction) => transaction.p.amount.gt(500))
-    // The rule-triggered schedule validates only if the host passes registered rules to schedule
-    // validation.
     const schedules = [
       defineSchedule("transaction.high-value")
         .on(events.object(Transaction).updated())
         .where((event) => event.object.p.amount.gt(500)),
-      defineSchedule("transaction.large-triggered").on(events.rule(largeTransaction).triggered()),
     ]
     const roomProjection = defineProjection("room-proj", Room)
       .fromDataset(canonicalRoomsDataset)
@@ -162,7 +155,6 @@ describe("createSixb", () => {
       projectRoot: emptyRoot,
       ontologies: [Transaction, Room],
       datasets: [canonicalRoomsDataset],
-      rules: [largeTransaction],
       schedules,
       workflows: [workflow],
       projections: [roomProjection],
@@ -173,7 +165,6 @@ describe("createSixb", () => {
       "Transaction",
       "Room",
     ])
-    expect(sixb.definitions.rules.list()).toEqual([largeTransaction])
     expect(sixb.definitions.schedules.list()).toEqual(schedules)
     expect(sixb.definitions.workflows.list()).toEqual([workflow])
     expect(sixb.definitions.projections.listObjects().map((projection) => projection.id)).toEqual([

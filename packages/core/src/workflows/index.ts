@@ -1,10 +1,8 @@
 export { workflowAgentStepActorId } from "./agent-step-identity"
 export {
   defineAgentStep,
-  defineIntervention,
   defineWorkflow,
   defineWorkflowStep,
-  interventionField,
 } from "./builders"
 export { WorkflowDefinitionError, WorkflowValidationError } from "./errors"
 export type { WorkflowNodeFailureIdentity } from "./failure"
@@ -27,9 +25,6 @@ export {
   snapshotWorkflowAgentStepInput,
   snapshotWorkflowAgentStepOutput,
   snapshotWorkflowInput,
-  snapshotWorkflowInterventionDefaultResponse,
-  snapshotWorkflowInterventionInput,
-  snapshotWorkflowInterventionResponse,
   snapshotWorkflowStepInput,
   snapshotWorkflowStepOutput,
 } from "./snapshot"
@@ -44,21 +39,10 @@ export type {
   DerivedWorkflowNodeKey,
   InferAgentStepInput,
   InferAgentStepOutput,
-  InferInterventionInput,
-  InferInterventionResponse,
   InferStepInput,
   InferStepOutput,
   InferWorkflowContract,
   InferWorkflowInput,
-  InterventionBuilder,
-  InterventionDefaultsHandler,
-  InterventionDefaultsRuntimeHandler,
-  InterventionDefinition,
-  InterventionFieldConfig,
-  InterventionResponseBuilder,
-  InterventionResponseConfig,
-  InterventionResponseDraftBuilder,
-  InterventionResponseField,
   StepBuilder,
   StepDefinition,
   StepHandler,
@@ -74,7 +58,6 @@ export type {
   WorkflowChainDefinition,
   WorkflowDefinition,
   WorkflowDraftBuilder,
-  WorkflowInterventionNodeDefinition,
   WorkflowIOSnapshot,
   WorkflowMapperContext,
   WorkflowNodeDefinition,
@@ -89,7 +72,6 @@ export type {
 } from "./types"
 export {
   isAgentStepDefinition,
-  isInterventionDefinition,
   isStepDefinition,
   isWorkflowDefinition,
   validateWorkflowAgentStepGroupReferences,
@@ -97,9 +79,6 @@ export {
   validateWorkflowAgentStepOutput,
   validateWorkflowDefinition,
   validateWorkflowInput,
-  validateWorkflowInterventionDefaultResponse,
-  validateWorkflowInterventionInput,
-  validateWorkflowInterventionResponse,
   validateWorkflowStepInput,
   validateWorkflowStepOutput,
   validateWorkflowsAtStartup,

@@ -157,7 +157,6 @@ const backgroundRoles: Array<{
   expectProviderClose?: boolean
 }> = [
   { name: "orchestrator", command: ["orchestrator"] },
-  { name: "rules", command: ["rules"] },
   { name: "worker sync", command: ["worker", "sync"], expectProviderClose: true },
   { name: "worker lake", command: ["worker", "lake"], expectProviderClose: true },
 ]
@@ -336,9 +335,9 @@ describe("role startup connection budget", () => {
   )
 
   test(
-    "sixb serve rules --no-migrate starts without migrating storage",
+    "sixb serve orchestrator --no-migrate starts without migrating storage",
     async () => {
-      const { ready, logEntries } = await startRole(["rules", "--no-migrate"])
+      const { ready, logEntries } = await startRole(["orchestrator", "--no-migrate"])
 
       expect(ready).toBe(true)
       expect(logEntries.some((entry) => entry.type === "storage:migrate")).toBe(false)

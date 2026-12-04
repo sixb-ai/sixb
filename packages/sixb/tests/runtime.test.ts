@@ -26,7 +26,6 @@ import {
   type LakeStorage,
   type LoggerProvider,
   prop,
-  type RuleDefinition,
   SixbHost,
   type StorageMigrator,
 } from "@sixb/core"
@@ -38,7 +37,6 @@ import { createTestingScope } from "../../core/src/execution/scopes"
 import {
   migrateRuntimeStorage,
   startOrchestratorRuntime,
-  startRulesRuntime,
   startSixbRuntime,
   stopSixbProviders,
 } from "../src/lib/runtime"
@@ -81,21 +79,6 @@ const workflowStep = defineWorkflowStep("runtime-workflow-step")
   .input({})
   .output({})
   .run(() => ({}))
-
-const postedRule: RuleDefinition = {
-  kind: "rule",
-  id: "transaction.posted",
-  subject: {
-    kind: "object",
-    objectTypeId: "Transaction",
-  },
-  predicate: {
-    kind: "property",
-    propertyId: "status",
-    op: "eq",
-    value: "posted",
-  },
-}
 
 function createLakeStorage() {
   return new InMemoryLakeStorage()
@@ -272,7 +255,6 @@ describe("startSixbRuntime", () => {
     const runtime = await startSixbRuntime(sixb, { cohostWorkers: true })
 
     expect(runtime.agentWorker).not.toBeNull()
-    expect(runtime.rulesWorker).toBeNull()
     expect(runtime.syncWorker).toBeNull()
     expect(runtime.projectionWorker).toBeNull()
     expect(runtime.pipelineWorker).toBeNull()
@@ -400,7 +382,6 @@ describe("startSixbRuntime", () => {
     const runtime = await startSixbRuntime(sixb, { cohostWorkers: false })
 
     expect(runtime.agentWorker).toBeNull()
-    expect(runtime.rulesWorker).toBeNull()
     expect(runtime.syncWorker).toBeNull()
     expect(runtime.projectionWorker).toBeNull()
     expect(runtime.workflowWorker).toBeNull()
@@ -821,67 +802,12 @@ describe("startSixbRuntime", () => {
     }
   })
 
-  test("co-hosts the rules worker when rules are registered", async () => {
-    const broker = new InMemoryBroker()
-    const sixb = new SixbHost({
-      id: "cli-with-rules-worker",
-      ontology: [Transaction],
-      broker,
-      storage: new InMemoryStorage(),
-      lakeStorage: createLakeStorage(),
-      blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
-      rules: [postedRule],
-    })
-
-    const runtime = await startSixbRuntime(sixb)
-
-    expect(runtime.rulesWorker).not.toBeNull()
-
-    await createTestSixb(sixb).objects.upsert("Transaction", { id: "tx-1", status: "posted" })
-
-    const events = await waitFor(
-      () => sixb.events.read({ topics: ["rules"] }),
-      (value) => value.length === 1
-    )
-
-    expect(events[0]?.type).toBe("rule.triggered")
-
-    await runtime.stop()
-  })
-
-  test("stops the rules worker before closing runtime providers", async () => {
-    const calls: string[] = []
-    const broker = new LifecycleBroker(calls)
-    const sixb = new SixbHost({
-      id: "cli-rules-lifecycle-order",
-      ontology: [Transaction],
-      broker,
-      storage: new InMemoryStorage(),
-      lakeStorage: createLakeStorage(),
-      blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
-      rules: [postedRule],
-    })
-    sixb.closeConnectors = async () => {
-      calls.push("connectors:stop")
-    }
-
-    const runtime = await startSixbRuntime(sixb)
-
-    expect(calls).toEqual(["rules:start"])
-
-    await runtime.stop()
-
-    expect(calls).toEqual(["rules:start", "rules:stop", "connectors:stop", "broker:stop"])
-  })
-
   test("closes optional provider handles during runtime cleanup", async () => {
     const calls: string[] = []
     const sixb = new SixbHost({
       id: "cli-provider-cleanup",
       ontology: [Transaction],
-      broker: new LifecycleBroker(calls),
+      broker: new ClosableBroker(calls),
       storage: new ClosableStorage(calls),
       lakeStorage: new ClosableLakeStorage(calls),
       blobStorage: new ClosableBlobStorage(calls),
@@ -991,28 +917,6 @@ describe("startSixbRuntime", () => {
 })
 
 describe("split production runtime roles", () => {
-  test("starts only rules evaluation for the rules role", async () => {
-    const calls: string[] = []
-    const sixb = new SixbHost({
-      id: "cli-rules-role",
-      ontology: [Transaction],
-      broker: new LifecycleBroker(calls),
-      storage: new InMemoryStorage(),
-      lakeStorage: createLakeStorage(),
-      blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
-      rules: [postedRule],
-    })
-    const runtime = await startRulesRuntime(sixb)
-
-    expect(runtime.rulesWorker).not.toBeNull()
-    expect(calls).toEqual(["rules:start"])
-
-    await runtime.stop()
-
-    expect(calls).toEqual(["rules:start", "rules:stop"])
-  })
-
   test("starts only the event orchestrator for the orchestrator role", async () => {
     const calls: string[] = []
     const daily = defineSchedule("role-workflow-daily").cron("0 2 * * *")
@@ -1174,16 +1078,13 @@ describe("split runtime preparation", () => {
       lakeStorage: new LakeAccessTrackingStorage(calls),
       blobStorage: new InMemoryBlobStorage(),
       queues: new InMemoryQueues(),
-      rules: [postedRule],
     })
 
-    const rules = await startRulesRuntime(sixb)
     const orchestrator = await startOrchestratorRuntime(sixb)
 
     expect(calls).toEqual([])
 
     await orchestrator.stop()
-    await rules.stop()
   })
 })
 
@@ -1215,26 +1116,9 @@ class LakeAccessTrackingStorage extends InMemoryLakeStorage {
   }
 }
 
-class LifecycleBroker extends InMemoryBroker {
+class ClosableBroker extends InMemoryBroker {
   constructor(private readonly calls: string[]) {
     super()
-  }
-
-  override async subscribe(
-    params: Parameters<InMemoryBroker["subscribe"]>[0],
-    handler: Parameters<InMemoryBroker["subscribe"]>[1]
-  ): Promise<() => void> {
-    if (params.names?.includes("object.created")) {
-      this.calls.push("rules:start")
-    }
-
-    const unsubscribe = await super.subscribe(params, handler)
-    return () => {
-      if (params.names?.includes("object.created")) {
-        this.calls.push("rules:stop")
-      }
-      unsubscribe()
-    }
   }
 
   async close(): Promise<void> {

@@ -116,14 +116,13 @@ async function listArchive(stream: ReadableStream<Uint8Array>): Promise<string[]
 }
 
 describe("deploy release", () => {
-  test("runs every Sixb service by default, rules included", () => {
+  test("runs every Sixb service by default", () => {
     const built = release()
 
     expect(built.services.map((entry) => [entry.name, entry.kind])).toEqual([
       ["api", "http"],
       ["app", "http"],
       ["orchestrator", "singleton"],
-      ["rules", "singleton"],
       ["workers", "workers"],
     ])
     expect(built.bunVersion).toBe("1.4.2")
@@ -132,7 +131,7 @@ describe("deploy release", () => {
     )
     expect(service(built, "api").http?.readinessPath).toBe("/ready")
     expect(commandLine(built, "app")).toBe("sixb serve app --host 127.0.0.1 --port 3001")
-    expect(commandLine(built, "rules")).toBe("sixb serve rules --no-migrate")
+    expect(commandLine(built, "orchestrator")).toBe("sixb serve orchestrator --no-migrate")
     expect(commandLine(built, "workers")).toBe("sixb serve worker-group --no-migrate")
     // No `env` step: a project without a source keeps its own `.env`.
     expect(built.steps).toEqual({
@@ -156,7 +155,6 @@ describe("deploy release", () => {
       api: "api",
       app: "app",
       orchestrator: "orchestrator",
-      rules: "rules",
       workers: "worker-group",
     }
 
@@ -203,7 +201,6 @@ describe("deploy release", () => {
       ["api", true],
       ["app", false],
       ["orchestrator", false],
-      ["rules", false],
       ["workers", true],
     ])
     const overridden = release({
@@ -222,7 +219,7 @@ describe("deploy release", () => {
       services: {
         app: { domain: "ops.example.com" },
         api: { env: { POSTGRES_POOL_MAX: "6" } },
-        rules: false,
+        orchestrator: false,
       },
     })
 
@@ -240,7 +237,7 @@ describe("deploy release", () => {
       domain: "ops.example.com",
       publicOrigin: "https://ops.example.com",
     })
-    expect(built.services.some((entry) => entry.name === "rules")).toBe(false)
+    expect(built.services.some((entry) => entry.name === "orchestrator")).toBe(false)
   })
 
   test("tells a desktop build where browsers reach the app and the API", () => {
@@ -648,7 +645,6 @@ export default {
       "api",
       "app",
       "orchestrator",
-      "rules",
       "workers",
     ])
     expect(service(built, "api").http?.port).toBe(3002)

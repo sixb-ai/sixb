@@ -13,10 +13,6 @@ import type {
   AgentStepBuilder,
   AgentStepDefinition,
   DefineAgentStepConfig,
-  InterventionBuilder,
-  InterventionDefaultsRuntimeHandler,
-  InterventionDefinition,
-  InterventionFieldConfig,
   StepBuilder,
   StepDefinition,
   StepHandler,
@@ -30,23 +26,14 @@ import {
   assertAgentStepSandbox,
   assertNonEmpty,
   isAgentStepDefinition,
-  isInterventionDefinition,
   isStepDefinition,
 } from "./validation"
-
-type InterventionOptions = {
-  description?: string
-}
 
 type RuntimeWorkflowInput = Record<string, SchemaOrRef>
 type RuntimeWorkflowValueInput = Record<string, unknown>
 type RuntimeWorkflowMapper = (...args: never[]) => unknown
 type RuntimeWorkflowScheduleMapper = WorkflowScheduleMapper<unknown, RuntimeWorkflowValueInput>
-type RuntimeWorkflowThenDefinition =
-  | StepDefinition
-  | InterventionDefinition
-  | ActionDefinition
-  | AgentStepDefinition
+type RuntimeWorkflowThenDefinition = StepDefinition | ActionDefinition | AgentStepDefinition
 type RuntimeWorkflowThen = (
   nodeDefinition: RuntimeWorkflowThenDefinition,
   mapper?: RuntimeWorkflowMapper
@@ -58,42 +45,6 @@ type RuntimeWorkflowDraftBuilder = {
     mapper: RuntimeWorkflowScheduleMapper
   ): RuntimeWorkflowDraftBuilder
   readonly then: RuntimeWorkflowThen
-}
-
-/**
- * See the action-param helper for why widened booleans are rejected. Optional
- * response fields must be an explicit literal decision so inference stays honest.
- */
-type StrictBoolean<T extends boolean> = boolean extends T ? never : T
-
-type InterventionFieldResult<TSchema extends SchemaOrRef, TRequired extends boolean> = {
-  readonly schema: TSchema
-  readonly required: TRequired
-  readonly description?: string
-}
-
-export function interventionField<const TSchema extends SchemaOrRef>(
-  schema: TSchema
-): InterventionFieldResult<TSchema, true>
-export function interventionField<
-  const TSchema extends SchemaOrRef,
-  const TRequired extends boolean = true,
->(
-  schema: TSchema,
-  options: {
-    required?: StrictBoolean<TRequired>
-    description?: string
-  }
-): InterventionFieldResult<TSchema, TRequired>
-export function interventionField(
-  schema: SchemaOrRef,
-  options?: { required?: boolean; description?: string }
-): InterventionFieldConfig {
-  return {
-    schema,
-    required: options?.required ?? true,
-    ...(options?.description !== undefined ? { description: options.description } : {}),
-  }
 }
 
 export function defineWorkflowStep<const TId extends string>(id: TId): StepBuilder<TId> {
@@ -274,28 +225,6 @@ function assertUniqueAgentStepValues(
   }
 }
 
-export function defineIntervention<const TId extends string>(
-  id: TId,
-  options?: InterventionOptions
-): InterventionBuilder<TId> {
-  assertNonEmpty(id, "Intervention", "id")
-
-  return {
-    input(input: RuntimeWorkflowInput): unknown {
-      return {
-        response(response: Record<string, unknown>): unknown {
-          return createInterventionDefinition({
-            id,
-            input,
-            response,
-            description: options?.description,
-          })
-        },
-      }
-    },
-  } as unknown as InterventionBuilder<TId>
-}
-
 export function defineWorkflow<const TId extends string>(id: TId): WorkflowBuilder<TId> {
   assertNonEmpty(id, "Workflow", "id")
 
@@ -339,16 +268,6 @@ function createWorkflowDraftBuilder(
       }
 
       nodes.push(createAgentNode(id, nodes, nodeDefinition, mapper))
-      definition ??= createWorkflowDefinition(id, input, triggers, nodes, appendNode)
-      return definition
-    }
-
-    if (isInterventionDefinition(nodeDefinition)) {
-      if (mapper !== undefined && !isRuntimeWorkflowMapper(mapper)) {
-        throw new WorkflowDefinitionError(`Invalid workflow "${id}" .then(...) call.`)
-      }
-
-      nodes.push(createInterventionNode(id, nodes, nodeDefinition, mapper))
       definition ??= createWorkflowDefinition(id, input, triggers, nodes, appendNode)
       return definition
     }
@@ -469,42 +388,6 @@ function createAgentNode(
   }
 }
 
-function createInterventionDefinition(input: {
-  readonly id: string
-  readonly input: RuntimeWorkflowInput
-  readonly response: Record<string, unknown>
-  readonly description?: string
-}): unknown {
-  const base = {
-    kind: "intervention" as const,
-    id: input.id,
-    input: input.input,
-    response: input.response,
-    ...(input.description !== undefined ? { description: input.description } : {}),
-  }
-
-  const defaults = (handlerOrContext: unknown) => {
-    if (typeof handlerOrContext === "function") {
-      return {
-        ...base,
-        defaults: handlerOrContext as InterventionDefaultsRuntimeHandler,
-      }
-    }
-
-    // A no-defaults intervention is still usable as a definition immediately after
-    // `.response(...)`. Treating the builder method as an empty default handler keeps
-    // future executor code simple if it calls `definition.defaults?.(ctx) ?? {}`.
-    return {}
-  }
-
-  Object.defineProperty(base, "defaults", {
-    value: defaults,
-    enumerable: false,
-  })
-
-  return base
-}
-
 function createActionNode(
   workflowId: string,
   nodes: readonly WorkflowNodeDefinition[],
@@ -522,25 +405,6 @@ function createActionNode(
     action,
     ...(mapper !== undefined ? { mapper } : {}),
   }
-}
-
-function createInterventionNode(
-  workflowId: string,
-  nodes: readonly WorkflowNodeDefinition[],
-  intervention: InterventionDefinition,
-  mapper: RuntimeWorkflowMapper | undefined
-): WorkflowNodeDefinition {
-  const key = deriveWorkflowNodeKey(intervention.id)
-  assertNodeKey(workflowId, intervention.id, key)
-  assertUniqueNode(workflowId, nodes, intervention.id, key)
-
-  return {
-    type: "intervention",
-    id: intervention.id,
-    key,
-    intervention,
-    ...(mapper !== undefined ? { mapper } : {}),
-  } as WorkflowNodeDefinition
 }
 
 function assertNodeKey(workflowId: string, nodeId: string, key: string): void {

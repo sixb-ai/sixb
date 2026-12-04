@@ -19,7 +19,6 @@ export function WorkflowNodeExecutionPanel({
   inputFileLinks: FileLinksAt
   outputFileLinks: FileLinksAt
 }) {
-  const outputLabel = node.nodeType === "intervention" ? "Response" : "Output"
   const raw = stringifyRunDebugValue(node)
   const metadata = [
     ["Node type", node.nodeType],
@@ -43,7 +42,7 @@ export function WorkflowNodeExecutionPanel({
       <Tabs defaultValue={node.error ? "input" : "output"} className="gap-3">
         <TabsList variant="line" className="h-9 w-full border-b border-border/70">
           <TabsTrigger value="input">Input</TabsTrigger>
-          <TabsTrigger value="output">{outputLabel}</TabsTrigger>
+          <TabsTrigger value="output">Output</TabsTrigger>
           <TabsTrigger value="details">Details</TabsTrigger>
         </TabsList>
 
@@ -60,7 +59,7 @@ export function WorkflowNodeExecutionPanel({
           <ValueTree
             value={node.output ?? null}
             schema={outputSchema}
-            emptyLabel={`No ${outputLabel.toLowerCase()}`}
+            emptyLabel="No output"
             fileLinks={outputFileLinks}
           />
         </TabsContent>

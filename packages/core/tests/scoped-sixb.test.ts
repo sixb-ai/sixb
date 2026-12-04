@@ -1394,7 +1394,6 @@ describe("bound Sixb surface", () => {
         "objects",
         "pipelines",
         "projections",
-        "rules",
         "schedules",
         "shares",
         "syncs",
@@ -1444,7 +1443,7 @@ describe("bound Sixb surface", () => {
       "readRows",
     ])
     expect(Object.keys(scoped.workflows).sort()).toEqual(
-      ["getById", "interventions", "list", "request", "requestById", "runs"].sort()
+      ["getById", "list", "request", "requestById", "runs"].sort()
     )
     expect(Object.keys(scoped.syncs).sort()).toEqual([
       "accounts",
@@ -1459,7 +1458,6 @@ describe("bound Sixb surface", () => {
     expect(Object.keys(scoped.projections).sort()).toEqual(
       ["getById", "list", "listLinks", "listObjects", "listTelemetry", "runs"].sort()
     )
-    expect(Object.keys(scoped.rules).sort()).toEqual(["getById", "list", "states"])
     expect(Object.keys(scoped.agent).sort()).toEqual([
       "approvals",
       "get",

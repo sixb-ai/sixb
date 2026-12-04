@@ -34,7 +34,7 @@ export default defineDeploy({
 })
 ```
 
-This serves the API at `shop-api.example.com` and your app at `shop-app.example.com`. It runs the orchestrator, rules, and workers alongside them.
+This serves the API at `shop-api.example.com` and your app at `shop-app.example.com`. It runs the orchestrator and workers alongside them.
 
 Preview what will run, without connecting to the server:
 
@@ -75,7 +75,6 @@ export default defineDeploy({
   target: new SshTarget({ host: "203.0.113.10" }),
   services: {
     app: { domain: "shop.example.com" },
-    rules: false,
     workers: {
       concurrency: { sync: 4 },
       process: { instances: 2, maxMemory: "1G" },
@@ -84,12 +83,12 @@ export default defineDeploy({
 })
 ```
 
-The rules process waits idly when the project has no rules; turn it off to save memory. Keep the orchestrator on: it runs cron schedules, delivers events whose first delivery failed, brings back runs that lost their worker, and requests [storage maintenance](../datasets/overview.md#storage-maintenance), which runs in the `lake` worker. Without it a lost sync run stays `running`, and later runs of that sync wait behind it. `sixb deploy` warns when a deployment leaves either out. The `lake` worker also writes the changes [`ingest`](../datasets/ingestion.md) stores, with or without the orchestrator; without that worker they wait, and Console › Lake health shows them.
+Keep the orchestrator on: it runs cron schedules, delivers events whose first delivery failed, brings back runs that lost their worker, and requests [storage maintenance](../datasets/overview.md#storage-maintenance), which runs in the `lake` worker. Without it a lost sync run stays `running`, and later runs of that sync wait behind it. `sixb deploy` warns when a deployment leaves either out. The `lake` worker also writes the changes [`ingest`](../datasets/ingestion.md) stores, with or without the orchestrator; without that worker they wait, and Console › Lake health shows them.
 
 | Service | Settings |
 | --- | --- |
 | `api`, `app` | `domain`, `env`, `process` |
-| `orchestrator`, `rules` | `env`, `process`. Each always runs as one process. |
+| `orchestrator` | `env`, `process`. It always runs as one process. |
 | `workers` | `types` (default: every type the project registers work for), `concurrency` per type, `env`, `process` |
 
 `process` sets `maxMemory` (restart a process that grows past a size such as `"512M"`), `killTimeoutMs` (how long a stopping process may take; default 10000, and 70000 for `api` and `workers`, which first wait up to 65 seconds for the Actions they are running and their effects), and `restartDelayMs` (the wait before restarting a process that exited, growing with each restart; default 1000). For `workers` and your own processes, `instances` runs several copies.
@@ -143,7 +142,7 @@ A deploy:
 2. Unpacks the commit into its own `releases/<id>` folder, then installs the pinned Bun and the dependencies.
 3. [Writes `.env`](environment-variables.md#deploy) into the release if the project has a source, and runs `sixb build` (carrying one generation of hashed browser chunks forward, so open tabs never `404`).
 4. Runs `sixb check --migrate --lake` from the new release: it brings the storage schema up to date, checks every provider, and checks the lake's datasets.
-5. Starts the new release beside the live one, on its own ports, without its singletons (`orchestrator`, `rules` and your processes). It waits for the API's `/ready`, and fails if a process exits in its first seconds.
+5. Starts the new release beside the live one, on its own ports, without its singletons (`orchestrator` and your processes). It waits for the API's `/ready`, and fails if a process exits in its first seconds.
 6. Moves Caddy's routes to the new release, then moves the singletons, and checks again.
 7. Lets the previous release finish its requests and agent turns for up to five minutes, then stops it. A deploy within those minutes gives it ten more seconds.
 

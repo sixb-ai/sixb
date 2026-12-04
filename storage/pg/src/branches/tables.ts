@@ -161,15 +161,13 @@ export const PG_BRANCH_EMPTY_TABLES: readonly string[] = [
   "workflow_runs",
   "workflow_node_runs",
   "workflow_agent_node_runs",
-  "workflow_interventions",
   "lake_retention_runs",
 
-  // Pending work: deliveries, indexing, rule state, leases.
+  // Pending work: deliveries, indexing, leases.
   "ontology_outbox",
   "object_vector_indexing",
   "dataset_ingest_deliveries",
   "dataset_ingest_state",
-  "rule_states",
   "maintenance_heartbeats",
 
   // The branch prepares its own query indexes, which the copy leaves out.

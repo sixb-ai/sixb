@@ -2,7 +2,6 @@ import type { ProjectionDefinition, ProjectionTarget } from "../projections"
 import { projectionTargetOf } from "../projections/builders"
 import type { ActionRunRecord } from "../storage/action-runs"
 import type { PipelineRunRecord } from "../storage/pipeline-runs"
-import type { WorkflowInterventionRecord } from "../storage/workflow-interventions"
 import type { WorkflowRunRecord } from "../storage/workflow-runs"
 import { isAllowed } from "./decision"
 import type { AuthorizationContext } from "./types"
@@ -40,16 +39,6 @@ export function canViewWorkflowRun(
   )
 }
 
-export function canViewWorkflowIntervention(
-  authorization: AuthorizationContext | null | undefined,
-  intervention: Pick<WorkflowInterventionRecord, "workflowId">
-): boolean {
-  return (
-    !authorization ||
-    isAllowed(authorization, { kind: "workflow.run", workflowId: intervention.workflowId })
-  )
-}
-
 export function canViewPipelineRun(
   authorization: AuthorizationContext | null | undefined,
   run: Pick<PipelineRunRecord, "pipelineId">
@@ -83,14 +72,14 @@ export function canViewProjectionRun(
  */
 export type PrimitiveRunSubject =
   | {
-      readonly kind: "pipeline" | "sync" | "workflow" | "rule" | "webhook"
+      readonly kind: "pipeline" | "sync" | "workflow" | "webhook"
       readonly id: string
     }
   | { readonly kind: "projection"; readonly target: ProjectionTarget }
 
 /**
  * Whether a principal may view a trusted primitive's run, decided as that primitive's run facade
- * decides. Rules and webhooks have no run facade, so a principal sees none of their runs.
+ * decides. Webhooks have no run facade, so a principal sees none of their runs.
  */
 export function canViewPrimitiveRun(
   authorization: AuthorizationContext | null | undefined,
@@ -107,7 +96,6 @@ export function canViewPrimitiveRun(
       return canViewWorkflowRun(authorization, { workflowId: run.id })
     case "projection":
       return canViewProjectionRun(authorization, run.target)
-    case "rule":
     case "webhook":
       return false
   }

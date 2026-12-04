@@ -66,11 +66,9 @@ import { PgLakeRetentionRunStorage } from "./pg-lake-retention-run-storage"
 import { PgMaintenanceHeartbeatStorage } from "./pg-maintenance-heartbeat-storage"
 import { PgPipelineRunStorage } from "./pg-pipeline-run-storage"
 import { PgProjectionRunStorage } from "./pg-projection-run-storage"
-import { PgRulesStorage } from "./pg-rules-storage"
 import { PgSyncRunStorage } from "./pg-sync-run-storage"
 import { PgTimeseriesStorage } from "./pg-timeseries-storage"
 import { PgWebhookRunStorage } from "./pg-webhook-run-storage"
-import { PgWorkflowInterventionStorage } from "./pg-workflow-intervention-storage"
 import { PgWorkflowRunStorage } from "./pg-workflow-run-storage"
 import { PgShareGrantStorage } from "./share-grant-storage"
 import { PgShareSessionStorage } from "./share-session-storage"
@@ -181,12 +179,10 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
   readonly actionRuns: PgActionRunStorage
   readonly pipelineRuns: PgPipelineRunStorage
   readonly workflowRuns: PgWorkflowRunStorage
-  readonly workflowInterventions: PgWorkflowInterventionStorage
   readonly syncRuns: PgSyncRunStorage
   readonly projectionRuns: PgProjectionRunStorage
   readonly timeseries: Storage["timeseries"]
   readonly webhookRuns: PgWebhookRunStorage
-  readonly rules: PgRulesStorage
   readonly connectorConnections: PgConnectorConnectionStorage
   readonly shareGrants: PgShareGrantStorage
   readonly shareSessions: PgShareSessionStorage
@@ -335,12 +331,10 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
     this.actionRuns = createOperationScopedFacade(stores.actionRuns, scope)
     this.pipelineRuns = createOperationScopedFacade(stores.pipelineRuns, scope)
     this.workflowRuns = createWorkflowRunOperationScope(stores.workflowRuns, scope)
-    this.workflowInterventions = createOperationScopedFacade(stores.workflowInterventions, scope)
     this.syncRuns = createOperationScopedFacade(stores.syncRuns, scope)
     this.projectionRuns = createOperationScopedFacade(stores.projectionRuns, scope)
     this.timeseries = createOperationScopedFacade(stores.timeseries, scope)
     this.webhookRuns = createOperationScopedFacade(stores.webhookRuns, scope)
-    this.rules = createOperationScopedFacade(stores.rules, scope)
     this.connectorConnections = createOperationScopedFacade(stores.connectorConnections, scope)
     this.shareGrants = createOperationScopedFacade(stores.shareGrants, scope)
     this.shareSessions = createOperationScopedFacade(stores.shareSessions, scope)
@@ -546,12 +540,10 @@ function createPostgresStores(
     actionRuns: new PgActionRunStorage(sql, executions),
     pipelineRuns: new PgPipelineRunStorage(sql, executions),
     workflowRuns: new PgWorkflowRunStorage(sql, executions),
-    workflowInterventions: new PgWorkflowInterventionStorage(sql),
     syncRuns: new PgSyncRunStorage(sql, executions),
     projectionRuns: new PgProjectionRunStorage(sql, executions),
     timeseries: new PgTimeseriesStorage(sql),
     webhookRuns: new PgWebhookRunStorage(sql, executions),
-    rules: new PgRulesStorage(sql),
     connectorConnections: new PgConnectorConnectionStorage(sql),
     shareGrants,
     shareSessions,
@@ -578,12 +570,10 @@ interface PostgresStoreSet {
   readonly actionRuns: PgActionRunStorage
   readonly pipelineRuns: PgPipelineRunStorage
   readonly workflowRuns: PgWorkflowRunStorage
-  readonly workflowInterventions: PgWorkflowInterventionStorage
   readonly syncRuns: PgSyncRunStorage
   readonly projectionRuns: PgProjectionRunStorage
   readonly timeseries: PgTimeseriesStorage
   readonly webhookRuns: PgWebhookRunStorage
-  readonly rules: PgRulesStorage
   readonly connectorConnections: PgConnectorConnectionStorage
   readonly shareGrants: PgShareGrantStorage
   readonly shareSessions: PgShareSessionStorage

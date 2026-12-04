@@ -44,10 +44,6 @@ export function canViewEvent(
         kind: "workflow.run",
         workflowId: event.payload.workflowId,
       })
-    case "rules":
-      // Rule events carry the object they fired on, so gate on viewing it —
-      // otherwise they leak the existence and id of hidden-type objects.
-      return viewsObjects(event.payload.subject.objectTypeId)
     // Run grant gates the operational stream. These payloads may also carry the
     // produced datasetId/versionId; that target is already visible to a runner
     // through the sync/pipeline catalog (`sync.target.dataset`), so surfacing it

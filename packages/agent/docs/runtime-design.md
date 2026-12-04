@@ -74,8 +74,8 @@ so only while the run is active; a request admitted before the run ends still fi
 Requests keep the API's own body limits. Staged and direct-provider uploads are not exposed.
 Agents must preview and ask for confirmation before starting a domain-changing action or workflow.
 Workflow agent nodes cannot start another workflow, which bounds recursive execution. Generic
-object/link writes, telemetry append, workflow cancellation/interventions/node diagnostics,
-starting a sync or pipeline, and infrastructure or administration routes stay closed to run tokens.
+object/link writes, telemetry append, workflow cancellation and node diagnostics, starting a sync
+or pipeline, and infrastructure or administration routes stay closed to run tokens.
 
 Project tools run where the project is, never in the sandbox or the harness: a turn's and a child's
 through their session's `callTool`, a workflow task's in the worker (`runAgentTool` in core either

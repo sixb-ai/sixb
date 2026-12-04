@@ -152,7 +152,7 @@ describe("SqliteWorkflowRunStorage", () => {
     ).resolves.toMatchObject({ status: "running" })
   })
 
-  test("waits and resumes workflow and intervention node runs", async () => {
+  test("waits and resumes workflow and agent node runs", async () => {
     await storage.start({
       id: "wf-run-waiting",
       projectId: "my-app",
@@ -165,7 +165,7 @@ describe("SqliteWorkflowRunStorage", () => {
       workflowRunId: "wf-run-waiting",
       workflowId: "review-workflow",
       nodeIndex: 0,
-      nodeType: "intervention",
+      nodeType: "agent",
       nodeId: "review-draft",
       nodeKey: "reviewDraft",
       input: { draftId: "draft-1" },

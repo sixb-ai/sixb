@@ -133,9 +133,6 @@ describe("OpenAPI docs", () => {
     expect(spec.paths?.["/api/auth/access-tokens"]?.get?.tags).toEqual(["Auth Access Tokens"])
     expect(spec.paths?.["/api/auth/service-accounts"]?.get?.tags).toEqual(["Auth Service Accounts"])
     expect(spec.paths?.["/api/workflow-runs"]?.get?.tags).toEqual(["Workflow Runs"])
-    expect(spec.paths?.["/api/workflow-interventions"]?.get?.tags).toEqual([
-      "Workflow Interventions",
-    ])
     expect(spec.paths?.["/api/agent-threads"]?.get?.tags).toEqual(["Agent Threads"])
     expect(spec.paths?.["/api/connectors/{connectorId}/connections"]?.get?.tags).toEqual([
       "Connector Connections",
@@ -155,8 +152,6 @@ describe("OpenAPI docs", () => {
       ["post", "/api/syncs/{syncId}/runs"],
       ["post", "/api/pipelines/{pipelineId}/runs"],
       ["post", "/api/schedules/{scheduleId}/runs"],
-      ["post", "/api/workflow-interventions/{interventionId}/submit"],
-      ["post", "/api/workflow-interventions/{interventionId}/cancel"],
       ["post", "/api/agent-threads"],
       ["post", "/api/agent-threads/{threadId}/messages"],
       ["patch", "/api/agent-threads/{threadId}/inbox/{itemId}"],

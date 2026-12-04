@@ -1,9 +1,4 @@
-import {
-  assertAuthorized,
-  canViewWorkflowIntervention,
-  canViewWorkflowRun,
-  isRuntimeAllowed,
-} from "../authorization"
+import { assertAuthorized, canViewWorkflowRun, isRuntimeAllowed } from "../authorization"
 import type { AuthorizablePrincipal, ExecutionContext } from "../execution"
 import { resolveRuntimeAuthorizationForProject } from "../execution/authorization"
 import { resolveExecutionCosts } from "../runtime/ai-cost"
@@ -11,11 +6,6 @@ import { resolveExecutionUsage } from "../runtime/ai-usage"
 import type { SixbRuntimeContext } from "../runtime/types"
 import type { AiCostSummary } from "../storage/ai-cost"
 import type { AiModelCallUsage } from "../storage/ai-usage"
-import type {
-  ListWorkflowInterventionsInput,
-  ListWorkflowInterventionsResult,
-  WorkflowInterventionRecord,
-} from "../storage/workflow-interventions"
 import type {
   ListLatestWorkflowRunsResult,
   ListWorkflowNodeRunsInput,
@@ -83,13 +73,6 @@ export interface WorkflowNodeRunListResult extends Omit<ListWorkflowNodeRunsResu
   readonly nodes: readonly WorkflowNodeRunView[]
 }
 
-export interface WorkflowInterventionsRuntime {
-  getById(interventionId: string): Promise<WorkflowInterventionRecord | null>
-  list(
-    input?: Omit<ListWorkflowInterventionsInput, "projectId" | "workflowIds">
-  ): Promise<ListWorkflowInterventionsResult>
-}
-
 export interface WorkflowsRuntime {
   list(): readonly WorkflowDefinition[]
   getById(workflowId: string): WorkflowDefinition | null
@@ -99,7 +82,6 @@ export interface WorkflowsRuntime {
   ): Promise<WorkflowRunRequestResult>
   requestById(input: RequestWorkflowRunInput): Promise<WorkflowRunRequestResult>
   readonly runs: WorkflowRunsRuntime
-  readonly interventions: WorkflowInterventionsRuntime
 }
 
 export function createWorkflowsRuntime(
@@ -219,33 +201,6 @@ export function createWorkflowsRuntime(
         }
       },
       listNodes,
-    },
-    interventions: {
-      getById: async (interventionId) => {
-        if (authority.type === "denied" || authority.type === "delegated") return null
-        const intervention =
-          (await runtime.storage.workflowInterventions?.getById({
-            projectId: runtime.projectId,
-            id: interventionId,
-          })) ?? null
-        if (!intervention || !canAccessHistory(intervention.workflowId)) return null
-        return authority.type === "unrestricted" ||
-          canViewWorkflowIntervention(authority.context, intervention)
-          ? intervention
-          : null
-      },
-      list: (input = {}) => {
-        if (authority.type === "denied" || authority.type === "delegated") {
-          return Promise.resolve({ interventions: [], hasMore: false, total: 0 })
-        }
-        const storage = runtime.storage.workflowInterventions
-        if (!storage) return Promise.resolve({ interventions: [], hasMore: false, total: 0 })
-        return storage.list({
-          ...input,
-          workflowIds: historyFilterIds(),
-          projectId: runtime.projectId,
-        })
-      },
     },
   }
 }

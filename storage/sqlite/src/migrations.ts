@@ -351,6 +351,8 @@ export const sqliteStorageMigrations = defineStorageMigrations({
     sqliteSql("117-ontology-migrate-executions", ontologyMigrateExecutionsSql),
     sqliteSql("118-ontology-migration-runs", ontologyMigrationRunsSql),
     sqliteSql("119-ontology-migration-staged-values", ontologyMigrationStagedValuesSql),
+    sqliteSql("120-drop-rule-states", dropRuleStatesSql),
+    sqliteSql("121-drop-workflow-interventions", dropWorkflowInterventionsSql),
   ],
 })
 
@@ -821,5 +823,9 @@ import ontologyMigrationRunsSql from "./migrations/118-ontology-migration-runs.s
   type: "text",
 }
 import ontologyMigrationStagedValuesSql from "./migrations/119-ontology-migration-staged-values.sql" with {
+  type: "text",
+}
+import dropRuleStatesSql from "./migrations/120-drop-rule-states.sql" with { type: "text" }
+import dropWorkflowInterventionsSql from "./migrations/121-drop-workflow-interventions.sql" with {
   type: "text",
 }

@@ -36,7 +36,7 @@ The hook manages subscription cleanup and reconnects. In a Sixb app, every subsc
 | `events.workflows().run(runId)` | Events for one workflow run. |
 | `events.users().joined()` | New [members](../auth/members.md#react-to-member-changes). Requires `can.view(project.users)`. |
 
-Use topic builders such as `events.datasets()`, `events.rules()`, and `events.schedules()` for broader subscriptions. `events.all()` selects all visible events.
+Use topic builders such as `events.datasets()` and `events.schedules()` for broader subscriptions. `events.all()` selects all visible events.
 
 ## Read live telemetry
 

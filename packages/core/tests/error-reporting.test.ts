@@ -7,7 +7,6 @@ import {
   flushSixbErrors,
   normalizeReportedError,
   reportEventDeliveryFailure,
-  reportRuleEvaluationFailure,
   reportRunFailure,
   SixbErrorReporter,
 } from "../src/error-reporting/internal"
@@ -175,44 +174,6 @@ describe("Sixb error reporting", () => {
     expect(reports[0]?.notificationId).toBe(`project:${PROJECT_ID}:event-delivery:emit:loss-1`)
   })
 
-  test("reports rule evaluation failures without event payloads", async () => {
-    const host = {}
-    const reports: Array<{ error: Error; context: SixbErrorContext }> = []
-    attachSixbErrorReporter(
-      host,
-      (error, context) => {
-        reports.push({ error, context })
-      },
-      null
-    )
-
-    reportRuleEvaluationFailure(host, new Error("rule storage unavailable"), {
-      projectId: PROJECT_ID,
-      source: "live",
-      eventIds: ["event-b", "event-a"],
-      occurredAt: "2026-01-02T03:04:05.000Z",
-    })
-    await flushSixbErrors(host)
-
-    expect(reports[0]?.context).toEqual({
-      type: "rule.evaluation.failed",
-      notificationId:
-        "project:error-reporting-tests:rule-evaluation:live:event-a:failed:2026-01-02T03:04:05.000Z",
-      projectId: PROJECT_ID,
-      occurredAt: "2026-01-02T03:04:05.000Z",
-      failure: {
-        code: "internal.unexpected",
-        message: "An unexpected internal error occurred.",
-        retryable: false,
-        at: "2026-01-02T03:04:05.000Z",
-        details: { source: "live", eventIds: ["event-a", "event-b"] },
-      },
-      source: "live",
-      eventIds: ["event-a", "event-b"],
-    })
-    expect(JSON.stringify(reports[0]?.context)).not.toContain("payload")
-  })
-
   test("normalizes cross-realm-like errors and hostile thrown values", () => {
     const errorLike = normalizeReportedError({ name: "ProviderError", message: "offline" })
     expect(errorLike.name).toBe("ProviderError")
@@ -352,57 +313,6 @@ describe("Sixb error reporting", () => {
     } finally {
       consoleError.mockRestore()
     }
-  })
-
-  test("a rule failure is correlated by candidate, since it has no run id", async () => {
-    const host = {}
-    const reports: Array<{ error: Error; context: SixbErrorContext }> = []
-    attachSixbErrorReporter(
-      host,
-      (error, context) => {
-        reports.push({ error, context })
-      },
-      null
-    )
-
-    reportRuleEvaluationFailure(host, new Error("predicate exploded"), {
-      projectId: PROJECT_ID,
-      occurredAt: OCCURRED_AT,
-      source: "live",
-      eventIds: ["event-1"],
-      ruleId: "invoice.overdue",
-      subject: { objectTypeId: "invoice", primaryId: "inv-1" },
-    })
-    await flushSixbErrors(host)
-
-    // Keyed on the candidate, not the batch: two rules failing over the same events stay two
-    // notifications instead of collapsing into one.
-    expect(reports[0]?.context.notificationId).toBe(
-      `project:${PROJECT_ID}:rule-evaluation:live:invoice.overdue:invoice:inv-1:failed:${OCCURRED_AT}`
-    )
-  })
-
-  test("a rule failure with no attributable candidate falls back to the batch", async () => {
-    const host = {}
-    const reports: Array<{ error: Error; context: SixbErrorContext }> = []
-    attachSixbErrorReporter(
-      host,
-      (error, context) => {
-        reports.push({ error, context })
-      },
-      null
-    )
-
-    reportRuleEvaluationFailure(host, new Error("reconciliation exploded"), {
-      projectId: PROJECT_ID,
-      occurredAt: OCCURRED_AT,
-      source: "reconciliation",
-    })
-    await flushSixbErrors(host)
-
-    expect(reports[0]?.context.notificationId).toBe(
-      `project:${PROJECT_ID}:rule-evaluation:reconciliation:current-state:failed:${OCCURRED_AT}`
-    )
   })
 
   test("a failed emit is reported instead of being swallowed", async () => {
