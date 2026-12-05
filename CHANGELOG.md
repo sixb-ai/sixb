@@ -73,6 +73,9 @@ meaning, and moves the document editors to Sixb's own engine. It replaces 0.2.11
   its size.
 - ⌘K's link field keeps the focus, so the address typed next goes into it rather than over the
   selected words.
+- `@sixb/connector-github` reads a commit's whole tree with `repo().git.trees.get(sha, { recursive
+  })`. Comparing two trees lists every file that differs between two commits, past the 300 files
+  `compare()` returns.
 - The composer's model chip folds to an icon on narrow screens.
 
 ### Upgrade notes
