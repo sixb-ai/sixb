@@ -1,7 +1,8 @@
 # Workers
 
 `Worker` supervises a loop, `QueueWorker` claims and settles queue jobs, and `RunWorker` adds what a
-durable run needs on top: surviving the process that runs it. This file describes that last part.
+durable run needs on top: surviving the process that runs it. `RunClaimWorker` does the same with no
+queue: it claims runs straight from their table. This file describes how runs survive.
 
 ## Run recovery
 
@@ -23,7 +24,8 @@ Three things make that safe:
   the store refuses a stale one. A worker that was only slow cannot write over the one that took its
   run.
 - **The lease.** A run's `execution` copies the queue lease of the delivery holding it, renewed with
-  it (`projectRunLease`). The queue stays the only source of timing. A duplicate can tell a live
+  it (`projectRunLease`). The queue stays the only source of timing. A sync run has no queue, and its
+  lease is its own (see "Claiming from the run table"). A duplicate can tell a live
   holder from a dead one, so a second job never fences out a healthy run.
 - **The hand-back.** A worker that stops, or an attempt that fails, expires its lease
   (`releaseExecution`), so the job that comes back does not wait one out that nobody holds. If that
@@ -40,14 +42,33 @@ The delivery past the fifth attempt still gets the run: it records what already 
 that landed above all, starts nothing new, and ends the run `failed` with the steps or nodes it left
 running. It announces its `*.run.finished` like any other: schedules and the Console read that outcome.
 
+### Claiming from the run table
+
+A sync worker has no queue. It asks its store for the next run (`claimNext`), which takes the oldest
+ready run of the project in one transaction: queued, or running with a lapsed lease, and not held
+back by a hand-back's delay (`available_at`). Taking it is the same `planRunClaim` as above, so a run
+taken twice is impossible rather than a duplicate to detect.
+
+| | Where | Value |
+| --- | --- | --- |
+| Lease | the run row, on the store's clock | `RUN_LEASE_MS`, 60 s |
+| Renewal | `renew`, from the worker | every 20 s |
+| Giving up | the worker's own clock, from before the request that set the lease | 10 s before it ends |
+| Hand-back after a failure | `available_at`, attempt stays spent | 1 s, doubling to 60 s |
+| Hand-back after a stop | lease ends now, attempt given back | none |
+
+A renewal that finds another token on the run means the run was lost: the execution aborts and hands
+nothing back. A worker with nothing to take looks again a second later, or as soon as a run it held
+ends, since that may leave the next run of the same sync ready.
+
 ### What each primitive supplies
 
-`RunWorker` is the mechanism for syncs, pipelines, workflows and projections: claim, lease, hand-back,
-attempts.
+`RunWorker` is the mechanism for pipelines, workflows and projections, and `RunClaimWorker` for
+syncs: claim, lease, hand-back, attempts.
 
 | Primitive | Worker | Resume point | Lives in |
 | --- | --- | --- | --- |
-| Sync | `RunWorker` | Its one commit: recorded if it landed, otherwise read again from the last checkpoint | `packages/sync-worker/src/run-sync-job.ts` |
+| Sync | `RunClaimWorker` | Its one commit: recorded if it landed, otherwise read again from the last checkpoint | `packages/sync-worker/src/run-sync-job.ts` |
 | Pipeline | `RunWorker` | The steps not on record as succeeded, found by step id | `packages/pipeline-worker/src/run-pipeline-job.ts`, `run-step.ts` |
 | Workflow | `RunWorker` | The first node not on record as finished | `recoverRunning`, `packages/workflow-worker` |
 | Projection | `RunWorker` | Adopts its candidate; telemetry from its checkpoint | `startOrReclaim`, `packages/projection-worker` |
@@ -125,18 +146,18 @@ the run failed, and if the lake cannot say, the run stays open for the next deli
 
 A checkpoint is one cursor, and two runs reading from it read the same rows. So a queued sync run
 waits while another run of that sync is `running`, however that one is doing, and triggers that
-arrive meanwhile join it, through one job per run. A sync of an OAuth connector runs once per
+arrive meanwhile join it. A sync of an OAuth connector runs once per
 connection, with a checkpoint for each, and the rule still holds per sync: every connection's runs
 commit to the one dataset, and a merge run's commit fails if anything committed since its read
-began. A trigger joins only its own connection's queued run. The check holds in the transaction that claims the
-run (an advisory lock on PostgreSQL). Datasets stay multi-writer, which is why this is a rule about
+began. A trigger joins only its own connection's queued run. `claimNext` skips a run whose sync has
+another run held under a lease, and the check holds in the transaction that takes it (an advisory lock
+on PostgreSQL). Datasets stay multi-writer, which is why this is a rule about
 syncs and not about the dataset: guarding every sync from its start would fail it for any ingest that
 landed while it read.
 
-A run that ends wakes the oldest run waiting for it, with a job of its own. The waiting job comes back
-in case that word gets lost, a minute later at first and twice as late each time it still has to
-wait, up to ten minutes, and the `runs` pass brings a job to a sibling whose lease lapsed. Only a
-sibling with an execution counts: an older version's run never promised this rule, so it holds
+The worker whose run ended claims again at once, and any other worker finds the next run on its next
+look. A sibling whose lease lapsed holds nothing back: the next claim resumes it first, being older.
+Only a sibling with an execution counts: an older version's run never promised this rule, so it holds
 nothing back, as on that version.
 
 ### Runs of a workflow per concurrency key
@@ -174,7 +195,7 @@ decided the same way, in the claim:
   run id first (`lockRunId`), so two requests for one id with different keys are admitted one
   after the other; a workflow without `join` skips it, its primary key dedupes, and a join
   workflow and a non-join one sharing an explicit run id can both answer it. Syncs and pipelines
-  join without such a record: a replayed trigger whose joined run has ended queues a new one.
+  record theirs the same way (below).
 - **What recovery sees.** A held run is not lost, so the `runs` pass doesn't list it: for each key
   it looks only at the oldest queued run, once nothing of its key is running or waiting, and counts
   from when the key had room (`roomSince`: the latest of its queue time and the last end in its
@@ -184,8 +205,8 @@ decided the same way, in the claim:
 ### Joining a run that has not started
 
 A sync or pipeline trigger, or a request for one connection of a sync, joins the oldest run of its
-key that has not started (`dispatchQueuedRun`): the sync and connection, or the pipeline. The join is
-recorded in the same transaction, under the request's own run id (`sync_run_joins`,
+key that has not started (`admitRun`, and `dispatchQueuedRun` for a pipeline): the sync and
+connection, or the pipeline. The join is recorded in the same transaction, under the request's own run id (`sync_run_joins`,
 `pipeline_run_joins`), with who asked and through what. That id answers with the joined run from
 then on, however long ago it ended: the orchestrator reads retained events again on every start, and
 a trigger that joined would otherwise find nothing under its id and queue a run on every deploy.
@@ -222,11 +243,12 @@ stopped for longer has its runs end. A job still in such a queue can reach its r
 ### Jobs that never come back
 
 A delivery can only recover a run it reaches. `republishLostRuns` is the orchestrator's `runs` pass,
-every 30 seconds on its maintenance loop. It brings a job to syncs, pipelines and workflows that have
-none: queued runs whose job was lost, and running runs whose lease lapsed, which covers one handed
-back. Projections join it, queued and lapsed. A job on its way gets 30 seconds first, so a clean
-shutdown publishes nothing beside the job that came back. It is the only way back, so a deployment
-with no orchestrator leaves a lost run where it is, and a sync's later runs wait behind it.
+every 30 seconds on its maintenance loop. It brings a job to pipelines and workflows that have none:
+queued runs whose job was lost, and running runs whose lease lapsed, which covers one handed back.
+Projections join it, queued and lapsed. A job on its way gets 30 seconds first, so a clean shutdown
+publishes nothing beside the job that came back. It is the only way back for them, so a deployment
+with no orchestrator leaves a lost one where it is. A sync run needs no job: the next claim takes it,
+and the pass only ends the sync runs that are stale or orphaned.
 
 It asks each store for those runs alone (`listLost`), from the `(project_id, status, ...)` index:
 queued and running rows are few however long the history, so a project with nothing lost reads no

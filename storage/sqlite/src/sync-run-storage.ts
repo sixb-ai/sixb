@@ -1,16 +1,11 @@
 import type { Database } from "bun:sqlite"
 import type { JsonValue } from "@sixb/core"
 import { parseSixbFailure, serializeSixbFailure } from "@sixb/core/internal/errors"
-import {
-  canFinishSyncRun,
-  canRequeueSyncRunAfterEnqueueFailure,
-  mayFinishRun,
-} from "@sixb/core/internal/storage"
+import { canFinishSyncRun, mayFinishRun } from "@sixb/core/internal/storage"
 import { assertSyncRunExecution } from "@sixb/core/internal/sync-run-storage-provider"
 import type {
   ClaimNextRunInput,
   ClaimRunInput,
-  ConfirmRunExecutionInput,
   ExecutionStorage,
   FinishSyncRunInput,
   HandBackRunInput,
@@ -23,7 +18,6 @@ import type {
   OldestQueuedSyncRunInput,
   PrepareSyncRunCommitInput,
   QueueSyncRunInput,
-  ReleaseRunExecutionInput,
   RenewRunInput,
   RequestedRun,
   RunClaim,
@@ -36,11 +30,9 @@ import { queryLatestRunsByOwnerId } from "./latest-run-query"
 import {
   claimNextSqliteRun,
   claimSqliteRun,
-  confirmSqliteRunExecution,
   handBackSqliteRun,
   listLostSqliteRuns,
   readRunningSqliteSibling,
-  releaseSqliteRun,
   renewSqliteRun,
   requireHeldSqliteRun,
   requireSqliteRun,
@@ -145,7 +137,9 @@ export class SqliteSyncRunStorage implements SyncRunStorage {
         )
     } catch (error) {
       if (isUniqueConstraintError(error)) {
-        return this.requeueAfterEnqueueFailure(input, queuedAt)
+        throw new SyncRunError(
+          `[SixbSqlite] Sync run '${input.id}' already exists for project '${input.projectId}'.`
+        )
       }
 
       throw error
@@ -159,41 +153,6 @@ export class SqliteSyncRunStorage implements SyncRunStorage {
     }
 
     return record
-  }
-
-  private async requeueAfterEnqueueFailure(
-    input: QueueSyncRunInput,
-    queuedAt: Date
-  ): Promise<SyncRunRecord> {
-    return this.db.transaction(() => {
-      const existing = this.db
-        .query("SELECT * FROM sync_runs WHERE project_id = ? AND id = ?")
-        .get(input.projectId, input.id) as DatabaseRow | null
-      if (!existing || !canRequeueSyncRunAfterEnqueueFailure(rowToSyncRunRecord(existing), input)) {
-        throw new SyncRunError(
-          `[SixbSqlite] Sync run '${input.id}' already exists for project '${input.projectId}'.`
-        )
-      }
-
-      this.db
-        .query(
-          `
-          UPDATE sync_runs
-          SET status = ?, queued_at = ?, attempt = 0, execution_token = NULL,
-              execution_queue_lease_expires_at = NULL, available_at = NULL,
-              commit_prepared_at = NULL,
-              started_at = NULL, finished_at = NULL,
-              rows_read = NULL, output_version_id = NULL, error = NULL, checkpoint = NULL
-          WHERE project_id = ? AND id = ?
-        `
-        )
-        .run("queued", queuedAt.toISOString(), input.projectId, input.id)
-
-      const updated = this.db
-        .query("SELECT * FROM sync_runs WHERE project_id = ? AND id = ?")
-        .get(input.projectId, input.id) as DatabaseRow
-      return rowToSyncRunRecord(updated)
-    })()
   }
 
   async claimNext(input: ClaimNextRunInput): Promise<TakenRun<SyncRunRecord> | null> {
@@ -213,20 +172,12 @@ export class SqliteSyncRunStorage implements SyncRunStorage {
     return renewSqliteRun(this.db, SYNC_RUNS, input)
   }
 
-  async handBack(input: HandBackRunInput): Promise<void> {
-    handBackSqliteRun(this.db, SYNC_RUNS, input)
-  }
-
-  async confirmExecutionOwnership(input: ConfirmRunExecutionInput): Promise<SyncRunRecord> {
-    return this.db.transaction(() => confirmSqliteRunExecution(this.db, SYNC_RUNS, input))()
+  async handBack(input: HandBackRunInput): Promise<boolean> {
+    return handBackSqliteRun(this.db, SYNC_RUNS, input)
   }
 
   async listLost(input: ListLostRunsInput): Promise<readonly SyncRunRecord[]> {
     return listLostSqliteRuns(this.db, SYNC_RUNS, input)
-  }
-
-  async releaseExecution(input: ReleaseRunExecutionInput): Promise<void> {
-    releaseSqliteRun(this.db, SYNC_RUNS, input)
   }
 
   async prepareCommit(input: PrepareSyncRunCommitInput): Promise<SyncRunRecord> {

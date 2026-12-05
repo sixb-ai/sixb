@@ -245,13 +245,14 @@ export async function handBackPgRun(
   sql: PgStoreClient,
   table: Pick<PgRunTable<never, never>, "name">,
   input: HandBackRunInput
-): Promise<void> {
-  await sql.unsafe(
+): Promise<boolean> {
+  const rows = await sql.unsafe(
     `UPDATE ${table.name}
      SET execution_queue_lease_expires_at = now(),
          available_at = now() + $1 * interval '1 millisecond',
          attempt = attempt - $2
-     WHERE project_id = $3 AND id = $4 AND status = 'running' AND execution_token = $5`,
+     WHERE project_id = $3 AND id = $4 AND status = 'running' AND execution_token = $5
+     RETURNING id`,
     [
       input.retryAfterMs ?? 0,
       input.spentAttempt ? 0 : 1,
@@ -260,6 +261,8 @@ export async function handBackPgRun(
       input.executionToken,
     ]
   )
+
+  return rows.length > 0
 }
 
 /**

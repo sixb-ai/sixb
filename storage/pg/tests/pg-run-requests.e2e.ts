@@ -134,7 +134,7 @@ async function project(options: { readonly defaultIsolation?: "repeatable read" 
     return row
   }
 
-  const jobs = async (queue: "workflows" | "syncRuns" | "pipelines" | "projections") =>
+  const jobs = async (queue: "workflows" | "pipelines" | "projections") =>
     (await queues[queue].claim({ projectId: host.id, workerId: "test", limit: 100 })).length
 
   const joins = async (table: "sync_run_joins" | "pipeline_run_joins") => {
@@ -331,12 +331,11 @@ describe("Run requests on PostgreSQL", () => {
       runs: CONCURRENT,
       executions: CONCURRENT,
     })
-    expect(await jobs("syncRuns")).toBe(CONCURRENT)
     expect(await jobs("pipelines")).toBe(CONCURRENT)
   })
 
-  // Reproduce the second guard here: drop `ON CONFLICT (project_id, id) DO NOTHING` from the sync
-  // or pipeline queue insert (storage/pg/src/pg-*-run-storage.ts). The losing insert then aborts
+  // Reproduce the second guard here: drop `ON CONFLICT (project_id, id) DO NOTHING` from the
+  // pipeline queue insert (storage/pg/src/pg-pipeline-run-storage.ts). The losing insert then aborts
   // its transaction before the queue can read the run that won, and the request fails.
   test("one sync or pipeline run id requested at once is created once, and the others find it", async () => {
     const { sixb, count, jobs } = await project()
@@ -358,7 +357,6 @@ describe("Run requests on PostgreSQL", () => {
     expect(createdCounts(pipelines)).toEqual({ created: 1, existing: CONCURRENT - 1, errors: [] })
     expect(await count("sync_runs", "sync")).toEqual({ runs: 1, executions: 1 })
     expect(await count("pipeline_runs", "pipeline")).toEqual({ runs: 1, executions: 1 })
-    expect(await jobs("syncRuns")).toBe(1)
     expect(await jobs("pipelines")).toBe(1)
   })
 
@@ -445,7 +443,7 @@ describe.each(["sync", "pipeline"] as const)("Triggers of a %s on PostgreSQL", (
     })
   })
 
-  // Reproduce: drop `lockRunId` from `persistRunInTransaction`. A trigger delivered twice at once
+  // Reproduce: drop `lockRunId` from `admitInTransaction`. A trigger delivered twice at once
   // then waits on the key alone, finds the run its twin queued under its own id, and records a join
   // of that id to itself.
   test("one trigger delivered many times at once queues its run once and joins nothing", async () => {

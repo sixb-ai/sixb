@@ -1,4 +1,3 @@
-import { withFailureMessage } from "../errors/internal"
 import type { SixbErrorCode, SixbFailure } from "../errors/types"
 import type { ClaimedQueueJob, QueueJob } from "../queues"
 import { type BackoffPolicy, backoffDelay } from "../shared/backoff"
@@ -17,6 +16,7 @@ import {
   type QueueWorkerFailureCodes,
   type QueueWorkerFailureDecision,
 } from "./queue-worker"
+import { runAttemptsSpent } from "./run-claim-worker"
 import { projectRunLease } from "./run-lease"
 
 /** A run a worker can lose and take up again: what the shared recovery reads of it. */
@@ -92,22 +92,6 @@ class RunWaitingForSiblingError extends Error {
   constructor(runId: string) {
     super(`[SixbQueueWorker] Run '${runId}' waits for a sibling to end.`)
   }
-}
-
-/** A run that resumed this many times without ending is not going to end by resuming. */
-class RunAttemptsSpentError extends Error {
-  readonly name = "RunAttemptsSpentError"
-
-  constructor(runId: string, attempts: number) {
-    super(`[SixbQueueWorker] Run '${runId}' was given up after ${attempts} attempts.`)
-  }
-}
-
-function runAttemptsSpent(runId: string, attempts: number): Error {
-  return withFailureMessage(
-    new RunAttemptsSpentError(runId, attempts),
-    `Its worker stopped ${attempts} times before it could finish.`
-  )
 }
 
 const DEFAULT_MAX_ATTEMPTS = 5

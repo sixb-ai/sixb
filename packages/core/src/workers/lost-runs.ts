@@ -41,7 +41,7 @@ export interface RepublishLostRunsInput {
     Storage,
     "executions" | "syncRuns" | "pipelineRuns" | "workflowRuns" | "projectionRuns" | "transaction"
   >
-  readonly queues: Pick<Queues, "syncRuns" | "pipelines" | "workflows" | "projections">
+  readonly queues: Pick<Queues, "pipelines" | "workflows" | "projections">
   readonly events: Pick<DomainEventLog, "emit">
   readonly now: Date
   /** Most runs of each primitive one call looks at, longest lost first. */
@@ -67,7 +67,7 @@ interface RepublishLostRunsResult {
 /** What the next `runs` pass would do with one primitive's lost runs. */
 export interface LostRunCount {
   readonly primitive: "sync" | "pipeline" | "workflow"
-  /** They get a job, and run: a workflow's side effects with them. */
+  /** They get a job, and run: a workflow's side effects with them. Always 0 for syncs. */
   readonly goOn: number
   /** They end `cancelled`. */
   readonly end: number
@@ -84,7 +84,8 @@ type LostRunFailure = SixbFailure<"runtime.cancelled">
 interface RunLane<TRun extends LostRunCandidate> {
   readonly primitive: LostRunCount["primitive"]
   listLost(input: Omit<ListLostRunsInput, "projectId">): Promise<readonly TRun[]>
-  enqueue(jobs: readonly RecoveryJob[]): Promise<unknown>
+  /** Absent where workers claim runs from their table: a lost run there is just ready. */
+  enqueue?(jobs: readonly RecoveryJob[]): Promise<unknown>
   /** End what the run left running, its steps or its nodes. */
   cancelChildren?(run: TRun, failure: LostRunFailure): Promise<void>
   /** Waiting runs left past their wake time, oldest first: their resume job may be lost. */
@@ -108,8 +109,10 @@ interface RecoveryJob {
 /**
  * What keeps a run from staying unfinished for good, for syncs, pipelines and workflows:
  *
- * - A queued run whose job never made it, or was lost with the queue, gets a job.
- * - A running run whose lease lapsed, which covers one handed back, gets a job.
+ * - A queued run whose job never made it, or was lost with the queue, gets a job. A sync worker
+ *   claims its runs from their table, so a sync run needs none: the next claim takes it.
+ * - A running run whose lease lapsed, which covers one handed back, gets a job, or for a sync run
+ *   is resumed by the next claim.
  * - A running run with no lease, from a version that held none, is given time to end on its old
  *   worker, then ends `cancelled`. A cancelled run does not count as having read its inputs, so
  *   the triggers that were waiting on it fire again.
@@ -178,7 +181,7 @@ async function countLane<TRun extends LostRunCandidate>(
 
   return {
     primitive: lane.primitive,
-    goOn: lost.length - end + due.length - stale,
+    goOn: (lane.enqueue ? lost.length - end : 0) + due.length - stale,
     end: end + stale,
   }
 }
@@ -238,9 +241,9 @@ async function recoverLane<TRun extends LostRunCandidate>(
     await settleRun(input, lane, run).catch((error) => failures.push(error))
   }
 
-  const jobs = lost.filter((run) => !isBeyondRecovery(run, now)).map(recoveryJob)
-
-  if (jobs.length > 0) await lane.enqueue(jobs)
+  // A run of a lane with no jobs goes on without one: the next claim takes it.
+  const goOn = lane.enqueue ? lost.filter((run) => !isBeyondRecovery(run, now)) : []
+  if (lane.enqueue && goOn.length > 0) await lane.enqueue(goOn.map(recoveryJob))
 
   const due = await listDueRuns(input, lane, input.limit ?? DEFAULT_LIMIT)
   const staleDue = due.filter((run) => isStaleDue(lane, run, now))
@@ -263,7 +266,7 @@ async function recoverLane<TRun extends LostRunCandidate>(
   }
 
   return {
-    republished: jobs.length + wakes.length,
+    republished: goOn.length + wakes.length,
     settled: beyondRecovery.length + staleDue.length + (orphans ?? 0) - failures.length,
   }
 }
@@ -358,16 +361,13 @@ type LaneInput = Pick<
   "projectId" | "storage" | "queues" | "events" | "now" | "workflowConcurrencyLimits"
 >
 
-function syncLane({ projectId, storage, queues }: LaneInput) {
+function syncLane({ projectId, storage }: LaneInput) {
   const runs = storage.syncRuns
   if (!runs) return undefined
 
   return {
     primitive: "sync",
     listLost: (filter) => runs.listLost({ ...filter, projectId }),
-
-    enqueue: (jobs) =>
-      queues.syncRuns.enqueue({ projectId, jobs: queueJobs("sync.run.requested", jobs) }),
 
     async cancel(run, failure) {
       await runs.finish({ projectId, id: run.id, status: "cancelled", error: failure })

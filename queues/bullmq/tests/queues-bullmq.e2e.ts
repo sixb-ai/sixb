@@ -1,8 +1,8 @@
 import { afterAll, describe, expect, mock, test } from "bun:test"
 import { randomUUID } from "node:crypto"
 import { QueueWorker } from "@sixb/core/internal/workers"
-import type { ClaimedQueueJob, SyncRunRequestedQueueJob } from "@sixb/core/queues"
-import { SYNC_RUN_FAILURE_CODES } from "@sixb/core/storage"
+import type { ClaimedQueueJob, PipelineRunRequestedQueueJob } from "@sixb/core/queues"
+import { PIPELINE_RUN_FAILURE_CODES } from "@sixb/core/storage"
 import { runQueueContractSuite } from "@sixb/core/testing"
 import { Job as BullJob, Queue as BullQueue } from "bullmq"
 import IORedis from "ioredis"
@@ -45,7 +45,7 @@ describe("BullMqQueues (Redis-specific)", () => {
     const id = "workflow:run-1:resume"
     const asked = (runId: string, replace: true | "settled") => ({
       id,
-      type: "sync.run.requested" as const,
+      type: "pipeline.run.requested" as const,
       payload: { runId },
       replace,
     })
@@ -53,13 +53,13 @@ describe("BullMqQueues (Redis-specific)", () => {
     const remove = BullJob.prototype.remove
 
     try {
-      await queues.syncRuns.enqueue({ projectId: "p", jobs: [asked("first", "settled")] })
-      const [claimed] = await queues.syncRuns.claim({ projectId: "p", workerId: "w" })
-      await queues.syncRuns.complete({ projectId: "p", jobId: id, leaseId: claimed!.leaseId })
+      await queues.pipelines.enqueue({ projectId: "p", jobs: [asked("first", "settled")] })
+      const [claimed] = await queues.pipelines.claim({ projectId: "p", workerId: "w" })
+      await queues.pipelines.complete({ projectId: "p", jobId: id, leaseId: claimed!.leaseId })
 
       let replaced: Promise<unknown> | null = null
       const replace = () => {
-        replaced ??= queues.syncRuns.enqueue({ projectId: "p", jobs: [asked("replace", true)] })
+        replaced ??= queues.pipelines.enqueue({ projectId: "p", jobs: [asked("replace", true)] })
         return replaced
       }
       BullJob.prototype.remove = async function (this: BullJob, ...args) {
@@ -68,11 +68,11 @@ describe("BullMqQueues (Redis-specific)", () => {
         return remove.apply(this, args)
       }
 
-      await queues.syncRuns.enqueue({ projectId: "p", jobs: [asked("settled", "settled")] })
+      await queues.pipelines.enqueue({ projectId: "p", jobs: [asked("settled", "settled")] })
       BullJob.prototype.remove = remove
       await replace()
 
-      const claims = await queues.syncRuns.claim({ projectId: "p", workerId: "w", limit: 5 })
+      const claims = await queues.pipelines.claim({ projectId: "p", workerId: "w", limit: 5 })
       expect(claims.map((claim) => claim.job.payload.runId)).toEqual(["replace"])
     } finally {
       BullJob.prototype.remove = remove
@@ -86,17 +86,17 @@ describe("BullMqQueues (Redis-specific)", () => {
       const providerB = createTestQueues()
 
       try {
-        await providerA.syncRuns.enqueue({
+        await providerA.pipelines.enqueue({
           projectId: "shared-project",
-          jobs: [{ type: "sync.run.requested", payload: { runId: "run-a-1" } }],
+          jobs: [{ type: "pipeline.run.requested", payload: { runId: "run-a-1" } }],
         })
 
-        const claimedByB = await providerB.syncRuns.claim({
+        const claimedByB = await providerB.pipelines.claim({
           projectId: "shared-project",
           workerId: "worker-b",
           limit: 10,
         })
-        const claimedByA = await providerA.syncRuns.claim({
+        const claimedByA = await providerA.pipelines.claim({
           projectId: "shared-project",
           workerId: "worker-a",
           limit: 10,
@@ -150,9 +150,9 @@ describe("BullMqQueues (Redis-specific)", () => {
       const provider = new BullMqQueues({ connection: borrowed, prefix: "sixb-test-borrowed" })
 
       try {
-        await provider.syncRuns.enqueue({
+        await provider.pipelines.enqueue({
           projectId: "project-a",
-          jobs: [{ type: "sync.run.requested", payload: { runId: "run-s-1" } }],
+          jobs: [{ type: "pipeline.run.requested", payload: { runId: "run-s-1" } }],
         })
 
         expect(duplicateSpy).not.toHaveBeenCalled()
@@ -167,9 +167,9 @@ describe("BullMqQueues (Redis-specific)", () => {
       const provider = new BullMqQueues({ connection: borrowed, prefix: "sixb-test-borrowed" })
 
       try {
-        await provider.syncRuns.enqueue({
+        await provider.pipelines.enqueue({
           projectId: "project-a",
-          jobs: [{ type: "sync.run.requested", payload: { runId: "run-s-1" } }],
+          jobs: [{ type: "pipeline.run.requested", payload: { runId: "run-s-1" } }],
         })
         await provider.close()
 
@@ -233,17 +233,17 @@ describe("BullMqQueues (Redis-specific)", () => {
       const provider = createTestQueues({ defaultLeaseMs: 100, stalledInterval: 50 })
 
       try {
-        const [job] = await provider.syncRuns.enqueue({
+        const [job] = await provider.pipelines.enqueue({
           projectId: "project-a",
-          jobs: [{ type: "sync.run.requested", payload: { runId: "run-s-1" } }],
+          jobs: [{ type: "pipeline.run.requested", payload: { runId: "run-s-1" } }],
         })
-        const [firstClaim] = await provider.syncRuns.claim({
+        const [firstClaim] = await provider.pipelines.claim({
           projectId: "project-a",
           workerId: "worker-1",
         })
 
         await Bun.sleep(300)
-        const [secondClaim] = await provider.syncRuns.claim({
+        const [secondClaim] = await provider.pipelines.claim({
           projectId: "project-a",
           workerId: "worker-2",
         })
@@ -267,26 +267,26 @@ describe("BullMqQueues (Redis-specific)", () => {
         const projectId = "project-a"
         const provider = createTestQueues({ prefix })
         const redis = createBorrowedConnection()
-        const nativeQueue = new BullQueue("sync.runs", {
+        const nativeQueue = new BullQueue("pipeline.runs", {
           connection: redis,
           prefix: `${prefix}:${projectId}`,
         })
         const executed: string[] = []
 
         class RecordingWorker extends QueueWorker<
-          SyncRunRequestedQueueJob,
-          typeof SYNC_RUN_FAILURE_CODES
+          PipelineRunRequestedQueueJob,
+          typeof PIPELINE_RUN_FAILURE_CODES
         > {
           protected async execute(
-            claimed: ClaimedQueueJob<SyncRunRequestedQueueJob>
+            claimed: ClaimedQueueJob<PipelineRunRequestedQueueJob>
           ): Promise<void> {
             executed.push(claimed.job.id)
           }
         }
         const worker = new RecordingWorker({
           projectId,
-          queue: provider.syncRuns,
-          failureCodes: SYNC_RUN_FAILURE_CODES,
+          queue: provider.pipelines,
+          failureCodes: PIPELINE_RUN_FAILURE_CODES,
           workerId: "worker-1",
         })
 
@@ -295,9 +295,9 @@ describe("BullMqQueues (Redis-specific)", () => {
           await blockedReadUnder(redis, prefix)
 
           const stopping = shutdown === "drain" ? worker.drain() : worker.stop()
-          const [queued] = await provider.syncRuns.enqueue({
+          const [queued] = await provider.pipelines.enqueue({
             projectId,
-            jobs: [{ type: "sync.run.requested", payload: { runId: "run-s-1" } }],
+            jobs: [{ type: "pipeline.run.requested", payload: { runId: "run-s-1" } }],
           })
           await stopping
 
@@ -370,9 +370,9 @@ describe("BullMqQueues (Redis-specific)", () => {
       await provider.close()
 
       await expect(
-        provider.syncRuns.enqueue({
+        provider.pipelines.enqueue({
           projectId: "project-a",
-          jobs: [{ type: "sync.run.requested", payload: { runId: "run-s-1" } }],
+          jobs: [{ type: "pipeline.run.requested", payload: { runId: "run-s-1" } }],
         })
       ).rejects.toThrow(/closed/i)
     })

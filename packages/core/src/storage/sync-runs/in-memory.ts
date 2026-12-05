@@ -5,14 +5,11 @@ import type { ExecutionStorage } from "../executions"
 import {
   type ClaimNextRunInput,
   type ClaimRunInput,
-  type ConfirmRunExecutionInput,
   type HandBackRunInput,
   type ListLostRunsInput,
-  laterLease,
   mayFinishRun,
   newRunExecution,
   planRunClaim,
-  type ReleaseRunExecutionInput,
   type RenewRunInput,
   RUN_LEASE_MS,
   type RunClaim,
@@ -31,7 +28,6 @@ import {
   toStatusSet,
 } from "../run-listing"
 import { SyncRunError } from "./errors"
-import { canRequeueSyncRunAfterEnqueueFailure } from "./idempotency"
 import { assertSyncRunExecution } from "./provider"
 import { canFinishSyncRun } from "./transitions"
 import type {
@@ -90,17 +86,14 @@ export class InMemorySyncRunStorage implements SyncRunStorage {
   async queue(input: QueueSyncRunInput): Promise<SyncRunRecord> {
     const key = syncRunKey(input.projectId, input.id)
     const existing = this.rows.get(key)
-    if (existing && !canRequeueSyncRunAfterEnqueueFailure(existing, input)) {
+    if (existing) {
       throw new SyncRunError(
         `[Sixb] Sync run '${input.id}' already exists for project '${input.projectId}'.`
       )
     }
     if (
       [...this.rows.values()].some(
-        (run) =>
-          run.projectId === input.projectId &&
-          run.id !== input.id &&
-          run.executionId === input.executionId
+        (run) => run.projectId === input.projectId && run.executionId === input.executionId
       )
     ) {
       throw new SyncRunError(
@@ -116,26 +109,6 @@ export class InMemorySyncRunStorage implements SyncRunStorage {
     })
 
     const queuedAt = new Date(input.queuedAt ?? new Date())
-    if (existing) {
-      const next: SyncRunRecord = {
-        ...existing,
-        status: "queued",
-        attempt: 0,
-        execution: undefined,
-        availableAt: undefined,
-        commitPreparedAt: undefined,
-        queuedAt,
-        startedAt: undefined,
-        finishedAt: undefined,
-        rowsRead: undefined,
-        output: undefined,
-        error: undefined,
-        checkpoint: undefined,
-      }
-      this.rows.set(key, structuredClone(next))
-      return cloneSyncRunRecord(next)
-    }
-
     const record: SyncRunRecord = {
       id: input.id,
       projectId: input.projectId,
@@ -193,9 +166,11 @@ export class InMemorySyncRunStorage implements SyncRunStorage {
     return true
   }
 
-  async handBack(input: HandBackRunInput): Promise<void> {
+  async handBack(input: HandBackRunInput): Promise<boolean> {
     const existing = this.rows.get(syncRunKey(input.projectId, input.id))
-    if (existing?.status !== "running" || existing.execution?.token !== input.executionToken) return
+    if (existing?.status !== "running" || existing.execution?.token !== input.executionToken) {
+      return false
+    }
 
     const now = Date.now()
     this.write({
@@ -204,39 +179,11 @@ export class InMemorySyncRunStorage implements SyncRunStorage {
       availableAt: new Date(now + (input.retryAfterMs ?? 0)),
       attempt: input.spentAttempt ? existing.attempt : existing.attempt - 1,
     })
-  }
-
-  async confirmExecutionOwnership(input: ConfirmRunExecutionInput): Promise<SyncRunRecord> {
-    const existing = this.requireHeldRun(input.projectId, input.id, input.executionToken)
-
-    return this.write({
-      ...existing,
-      execution: {
-        token: input.executionToken,
-        queueLeaseExpiresAt: laterLease(
-          existing.execution?.queueLeaseExpiresAt,
-          input.queueLeaseExpiresAt
-        ),
-      },
-    })
+    return true
   }
 
   async listLost(input: ListLostRunsInput): Promise<readonly SyncRunRecord[]> {
     return selectLostRuns(this.rows.values(), input).map((run) => structuredClone(run))
-  }
-
-  async releaseExecution(input: ReleaseRunExecutionInput): Promise<void> {
-    const existing = this.rows.get(syncRunKey(input.projectId, input.id))
-    if (existing?.status !== "running" || existing.execution?.token !== input.executionToken) return
-
-    this.write({
-      ...existing,
-      execution: {
-        token: input.executionToken,
-        queueLeaseExpiresAt: new Date(input.releasedAt ?? new Date()),
-      },
-      attempt: input.spentAttempt ? existing.attempt : existing.attempt - 1,
-    })
   }
 
   async prepareCommit(input: PrepareSyncRunCommitInput): Promise<SyncRunRecord> {

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test"
 import { InMemoryQueues } from "../src"
-import type { ClaimedQueueJob, SyncRunRequestedQueueJob } from "../src/queues"
+import type { ClaimedQueueJob, PipelineRunRequestedQueueJob } from "../src/queues"
 import { createQueueDelivery } from "../src/workers/queue-delivery"
 
 const PROJECT_ID = "queue-delivery-tests"
@@ -26,12 +26,12 @@ async function advance(ms: number): Promise<void> {
 async function claimOne(
   queues: InMemoryQueues,
   leaseMs: number
-): Promise<ClaimedQueueJob<SyncRunRequestedQueueJob>> {
-  await queues.syncRuns.enqueue({
+): Promise<ClaimedQueueJob<PipelineRunRequestedQueueJob>> {
+  await queues.pipelines.enqueue({
     projectId: PROJECT_ID,
-    jobs: [{ type: "sync.run.requested", payload: { runId: "sync" } }],
+    jobs: [{ type: "pipeline.run.requested", payload: { runId: "run" } }],
   })
-  const [claimed] = await queues.syncRuns.claim({
+  const [claimed] = await queues.pipelines.claim({
     projectId: PROJECT_ID,
     workerId: "worker",
     leaseMs,
@@ -45,16 +45,16 @@ describe("QueueDelivery", () => {
     const queues = new InMemoryQueues()
     const leaseMs = 60
     const claimed = await claimOne(queues, leaseMs)
-    const originalRenew = queues.syncRuns.renewLease?.bind(queues.syncRuns)
+    const originalRenew = queues.pipelines.renewLease?.bind(queues.pipelines)
     if (!originalRenew) throw new Error("Expected queue renewal support.")
     let renewals = 0
-    queues.syncRuns.renewLease = async (params) => {
+    queues.pipelines.renewLease = async (params) => {
       renewals += 1
       return originalRenew(params)
     }
 
     const delivery = createQueueDelivery({
-      queue: queues.syncRuns,
+      queue: queues.pipelines,
       claimed,
       leaseMs,
       signal: new AbortController().signal,
@@ -79,7 +79,7 @@ describe("QueueDelivery", () => {
       await delivery.close()
     }
 
-    const redelivered = await queues.syncRuns.claim({
+    const redelivered = await queues.pipelines.claim({
       projectId: PROJECT_ID,
       workerId: "observer",
     })
@@ -91,13 +91,13 @@ describe("QueueDelivery", () => {
     const leaseMs = 45
     const claimed = await claimOne(queues, leaseMs)
     let completeCalls = 0
-    queues.syncRuns.renewLease = async () => null
-    queues.syncRuns.complete = async () => {
+    queues.pipelines.renewLease = async () => null
+    queues.pipelines.complete = async () => {
       completeCalls += 1
     }
 
     const delivery = createQueueDelivery({
-      queue: queues.syncRuns,
+      queue: queues.pipelines,
       claimed,
       leaseMs,
       signal: new AbortController().signal,
@@ -117,18 +117,18 @@ describe("QueueDelivery", () => {
     const queues = new InMemoryQueues()
     const leaseMs = 90
     const claimed = await claimOne(queues, leaseMs)
-    const originalRenew = queues.syncRuns.renewLease?.bind(queues.syncRuns)
+    const originalRenew = queues.pipelines.renewLease?.bind(queues.pipelines)
     if (!originalRenew) throw new Error("Expected queue renewal support.")
     let attempts = 0
     let reportedErrors = 0
-    queues.syncRuns.renewLease = async (params) => {
+    queues.pipelines.renewLease = async (params) => {
       attempts += 1
       if (attempts === 1) throw new Error("temporary queue outage")
       return originalRenew(params)
     }
 
     const delivery = createQueueDelivery({
-      queue: queues.syncRuns,
+      queue: queues.pipelines,
       claimed,
       leaseMs,
       signal: new AbortController().signal,
@@ -155,10 +155,10 @@ describe("QueueDelivery", () => {
     const queues = new InMemoryQueues()
     const leaseMs = 45
     const claimed = await claimOne(queues, leaseMs)
-    queues.syncRuns.renewLease = () => new Promise(() => {})
+    queues.pipelines.renewLease = () => new Promise(() => {})
 
     const delivery = createQueueDelivery({
-      queue: queues.syncRuns,
+      queue: queues.pipelines,
       claimed,
       leaseMs,
       signal: new AbortController().signal,

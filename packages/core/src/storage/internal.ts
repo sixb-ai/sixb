@@ -103,7 +103,6 @@ export {
   type RunClaimPlan,
   type TakeRunPlan,
 } from "./run-claim"
-export { canRequeueSyncRunAfterEnqueueFailure } from "./sync-runs/idempotency"
 export { canFinishSyncRun } from "./sync-runs/transitions"
 export {
   assertTransactionActive,

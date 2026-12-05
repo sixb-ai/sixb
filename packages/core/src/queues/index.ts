@@ -42,8 +42,6 @@ export type {
   QueueJobFailure,
   Queues,
   RenderQueueJob,
-  SyncQueueJobFailureCode,
-  SyncRunRequestedQueueJob,
   TurnIndexingQueueJob,
   VectorIndexingQueueJob,
   WorkflowQueueJob,

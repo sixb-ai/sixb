@@ -1035,14 +1035,8 @@ describe("runSyncJob", () => {
       startOrReclaim(input) {
         return delegate.startOrReclaim(input)
       },
-      confirmExecutionOwnership(input) {
-        return delegate.confirmExecutionOwnership(input)
-      },
       listLost(input) {
         return delegate.listLost(input)
-      },
-      releaseExecution(input) {
-        return delegate.releaseExecution(input)
       },
       prepareCommit(input) {
         return delegate.prepareCommit(input)

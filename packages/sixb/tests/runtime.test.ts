@@ -455,7 +455,6 @@ describe("startSixbRuntime", () => {
       id: sixb.id,
       definitions: sixb.definitions,
       storage: sixb.storage,
-      queues: sixb.queues,
     }).dispatch({
       syncId: "sync-orders",
       runId: "runtime-sync-1",

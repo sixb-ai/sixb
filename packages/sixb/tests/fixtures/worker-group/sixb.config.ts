@@ -91,8 +91,8 @@ class TrackingLakeStorage extends InMemoryLakeStorage {
 }
 
 // Wraps a queue so the first `claim` poll logs which worker type came online.
-// Workers poll their queue immediately on start, so this reveals exactly which
-// workers a `worker-group` invocation booted — without relying on its printed output.
+// Workers poll as soon as they start, so this reveals exactly which workers a
+// `worker-group` invocation booted — without relying on its printed output.
 function claimLoggingQueue<T extends object>(queue: T, workerType: string): T {
   let logged = false
   return new Proxy(queue, {
@@ -127,7 +127,6 @@ class SharedQueues implements Queues {
   readonly turnIndexing = this.inner.turnIndexing
   readonly lake = this.inner.lake
   readonly renders = this.inner.renders
-  readonly syncRuns = claimLoggingQueue(this.inner.syncRuns, "sync")
   readonly pipelines = claimLoggingQueue(this.inner.pipelines, "pipeline")
   readonly projections = claimLoggingQueue(this.inner.projections, "projection")
   readonly workflows = claimLoggingQueue(this.inner.workflows, "workflow")
@@ -162,7 +161,19 @@ function loggingStorage() {
     },
   }
 
-  return Object.assign(new InMemoryStorage(), { migrators: [migrator] })
+  // A sync worker claims its runs from storage, not from a queue.
+  const storage = new InMemoryStorage()
+  const claimNext = storage.syncRuns.claimNext.bind(storage.syncRuns)
+  let claimed = false
+  storage.syncRuns.claimNext = (input) => {
+    if (!claimed) {
+      claimed = true
+      logFixtureEvent({ type: "claim", workerType: "sync" })
+    }
+    return claimNext(input)
+  }
+
+  return Object.assign(storage, { migrators: [migrator] })
 }
 
 export const sixb = new SixbHost({
