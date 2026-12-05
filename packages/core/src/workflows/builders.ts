@@ -27,6 +27,7 @@ import type {
   WorkflowBuilder,
   WorkflowChainDefinition,
   WorkflowConcurrencyDefinition,
+  WorkflowDefinition,
   WorkflowEndNodeDefinition,
   WorkflowNodeDefinition,
   WorkflowScheduleMapper,
@@ -40,6 +41,7 @@ import {
   isAgentStepDefinition,
   isInterventionDefinition,
   isStepDefinition,
+  isWorkflowDefinition,
 } from "./validation"
 
 type InterventionOptions = {
@@ -55,6 +57,7 @@ type RuntimeWorkflowThenDefinition =
   | InterventionDefinition
   | ActionDefinition
   | AgentStepDefinition
+  | WorkflowDefinition
 type RuntimeWorkflowThen = (
   nodeDefinition: RuntimeWorkflowThenDefinition,
   mapper?: RuntimeWorkflowMapper
@@ -666,8 +669,31 @@ function createNode(
   if (isActionDefinition(nodeDefinition)) {
     return createActionNode(workflowId, nodes, nodeDefinition, mapper)
   }
+  if (isWorkflowDefinition(nodeDefinition)) {
+    const { id, key } = childNodeIdentity(workflowId, nodes, nodeDefinition)
+    return {
+      type: "workflow",
+      id,
+      key,
+      workflow: nodeDefinition,
+      ...(mapper !== undefined ? { mapper } : {}),
+    }
+  }
 
   throw new WorkflowDefinitionError(`Invalid workflow "${workflowId}" .then(...) call.`)
+}
+
+/** A child node is named after the workflow it runs, as a step node is after its step. */
+function childNodeIdentity(
+  workflowId: string,
+  nodes: readonly WorkflowNodeDefinition[],
+  child: WorkflowDefinition
+): { readonly id: string; readonly key: string } {
+  const key = deriveWorkflowNodeKey(child.id)
+  assertNodeKey(workflowId, child.id, key)
+  assertUniqueNode(workflowId, nodes, child.id, key)
+
+  return { id: child.id, key }
 }
 
 function createWorkflowDefinition(chain: RuntimeWorkflowChain): WorkflowChainDefinition {

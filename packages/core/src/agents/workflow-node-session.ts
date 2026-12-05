@@ -22,7 +22,7 @@ import type {
   WorkflowRunRecord,
   WorkflowRunStorage,
 } from "../storage/workflow-runs"
-import { wakeNextWorkflowRun } from "../workflows/concurrency"
+import { wakeAfterWorkflowRunEnded } from "../workflows/children"
 import { enqueueWorkflowResume } from "../workflows/wake"
 import { resolveAgentExecutionAuthorization } from "./authority"
 import { createAgentRunExecutionToken } from "./ids"
@@ -305,7 +305,7 @@ export async function claimWorkflowAgentNode(
         },
         { source: "SixbAgentWorker" }
       )
-      await wakeNextWorkflowRun(host.workflowQueue, workflowRuns, failed.run)
+      await wakeAfterWorkflowRunEnded(host.workflowQueue, workflowRuns, failed.run)
       return failed
     },
     close: cancel.stop,

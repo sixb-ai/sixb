@@ -18,6 +18,7 @@ import {
 import { SandboxError } from "../sandboxes/errors"
 import type { ScheduleDefinition } from "../schedules"
 import type { SecurityDefinitionCatalog } from "../security"
+import { assertWorkflowChildren, childNodeOutputFields } from "./children"
 import { workflowConcurrency } from "./concurrency"
 import { validateWorkflowCondition } from "./conditions"
 import { WorkflowDefinitionError, WorkflowValidationError } from "./errors"
@@ -29,6 +30,7 @@ import type {
   StepDefinition,
   WorkflowActionNodeDefinition,
   WorkflowAgentNodeDefinition,
+  WorkflowChildNodeDefinition,
   WorkflowDefinition,
   WorkflowEndNodeDefinition,
   WorkflowInterventionNodeDefinition,
@@ -210,6 +212,8 @@ function guaranteedOutputFields(
           isInterventionResponseFieldRequired(field)
         )
       )
+    case "workflow":
+      return childNodeOutputFields(node)
     case "action":
     case "sleep":
     case "end":
@@ -270,6 +274,8 @@ export function validateWorkflowsAtStartup(options: {
       }
     }
   }
+
+  assertWorkflowChildren(options.workflows)
 
   return options.workflows
 }
@@ -537,7 +543,26 @@ function validateWorkflowNodeDefinition(workflowId: string, node: WorkflowNodeDe
     return
   }
 
+  if (node.type === "workflow") {
+    validateChildNodeDefinition(workflowId, node)
+    return
+  }
+
   throw new WorkflowDefinitionError(`Workflow "${workflowId}" contains an unsupported node type.`)
+}
+
+function validateChildNodeDefinition(workflowId: string, node: WorkflowChildNodeDefinition): void {
+  if (!isWorkflowDefinition(node.workflow) || node.workflow.id !== node.id) {
+    throw new WorkflowDefinitionError(
+      `Workflow "${workflowId}" node "${node.id}" must run the workflow it is named after.`
+    )
+  }
+
+  if (node.mapper !== undefined && typeof node.mapper !== "function") {
+    throw new WorkflowDefinitionError(
+      `Workflow "${workflowId}" node "${node.id}" mapper must be a function.`
+    )
+  }
 }
 
 function validateEndNodeDefinition(workflowId: string, node: WorkflowEndNodeDefinition): void {

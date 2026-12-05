@@ -32,7 +32,10 @@ export const en = {
       agent: "Agent",
       sleep: "Sleep",
       end: "End",
+      workflow: "Workflow",
     },
+    /** The run a  node started. */
+    children: "Runs it started",
     /** Why a node was skipped: "kind = invoice was false". */
     conditionFalse: (condition: string) => `${condition} was false`,
     waiting: "Waiting for someone to respond.",
@@ -172,7 +175,9 @@ export const fr: Translation<ConsoleMessages> = {
       agent: "Agent",
       sleep: "Pause",
       end: "Fin",
+      workflow: "Workflow",
     },
+    children: "Exécutions lancées",
     conditionFalse: (condition: string) => `${condition} : faux`,
     waiting: "En attente d’une réponse.",
     retryingIn: (wait: string) => `Nouvelle tentative dans ${wait}`,

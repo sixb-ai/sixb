@@ -45,13 +45,15 @@ import {
   Zap,
 } from "lucide-react"
 import { type ReactNode, useEffect, useMemo } from "react"
-import { Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom"
+import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { folderBack } from "../../folders"
+import { workflowHref } from "../../routes"
 import { DetailFallback, SectionWorkspace } from "../../section-page"
 import {
   CopyButton,
   FailureSummary,
   formatDuration,
+  humanize,
   isUnrecorded,
   RunStatusPill,
   SkeletonText,
@@ -465,6 +467,14 @@ interface EndNodeData extends BaseNodeData {
   label: string
 }
 
+/** `.then(childWorkflow)`: a node that runs another workflow. */
+interface ChildNodeData extends BaseNodeData {
+  kind: "workflow"
+  index: number
+  label: string
+  workflowId: string
+}
+
 type WorkflowNodeData =
   | StartNodeData
   | StepNodeData
@@ -473,6 +483,7 @@ type WorkflowNodeData =
   | AgentNodeData
   | SleepNodeData
   | EndNodeData
+  | ChildNodeData
 type WorkflowFlowNode = Node<WorkflowNodeData>
 
 /** A sleep's length, such as "5m" or "1h 30m". */
@@ -518,6 +529,9 @@ function toNodeData(node: WorkflowNode, index: number): WorkflowNodeData {
   }
   if (node.type === "end") {
     return { kind: "end", index, label: node.key }
+  }
+  if (node.type === "workflow") {
+    return { kind: "workflow", index, label: node.key, workflowId: node.workflowId }
   }
   return {
     kind: "step",
@@ -704,6 +718,13 @@ function NodeMetaLine({ data }: { data: WorkflowNodeData }) {
   if (data.kind === "end") {
     return <p className="mt-0.5 truncate text-[11px] text-muted-foreground">ends the run</p>
   }
+  if (data.kind === "workflow") {
+    return (
+      <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
+        runs {humanize(data.workflowId)}
+      </p>
+    )
+  }
   return (
     <p className="mt-0.5 truncate text-[11px] tabular-nums text-muted-foreground">
       {data.inputCount} in · {data.outputCount} out
@@ -722,6 +743,7 @@ function kindLabel(kind: WorkflowNodeData["kind"]): string {
   if (kind === "agent") return "Agent"
   if (kind === "sleep") return "Sleep"
   if (kind === "end") return "End"
+  if (kind === "workflow") return "Workflow"
   return "Step"
 }
 
@@ -733,6 +755,7 @@ function NodeKindIcon({ kind }: { kind: WorkflowNodeData["kind"] }) {
   if (kind === "agent") return <Bot className={className} />
   if (kind === "sleep") return <Hourglass className={className} />
   if (kind === "end") return <Flag className={className} />
+  if (kind === "workflow") return <GitBranch className={className} />
   return <Workflow className={className} />
 }
 
@@ -1144,6 +1167,13 @@ function nodeHeader(node: WorkflowNode): {
       description: "Ends the run when its condition holds. Otherwise the run goes on.",
     }
   }
+  if (node.type === "workflow") {
+    return {
+      title: node.key,
+      kind: "workflow",
+      description: "Runs another workflow and waits for it to end.",
+    }
+  }
   return { title: node.key, kind: "step", description: "Transforms workflow data." }
 }
 
@@ -1255,6 +1285,18 @@ function NodeKindSections({ node }: { node: WorkflowNode }) {
           <SchemaShape fields={node.output} emptyLabel="No output fields" />
         </PanelBlock>
       </>
+    )
+  }
+  if (node.type === "workflow") {
+    return (
+      <PanelBlock label="Runs" icon={<GitBranch className={SECTION_ICON} />}>
+        <Link
+          className="text-sm text-foreground underline-offset-4 hover:underline"
+          to={workflowHref(node.workflowId)}
+        >
+          {humanize(node.workflowId)}
+        </Link>
+      </PanelBlock>
     )
   }
   if (node.type === "sleep") {

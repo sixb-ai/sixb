@@ -6,7 +6,19 @@ export {
   defineWorkflowStep,
   interventionField,
 } from "./builders"
-export { type CancelWorkflowRunWithWaitsInput, cancelWorkflowRunWithWaits } from "./cancel"
+export {
+  type CancelledWorkflowChildren,
+  type CancelWorkflowRunWithWaitsInput,
+  cancelWorkflowChildren,
+  cancelWorkflowRunWithWaits,
+} from "./cancel"
+export { dispatchWorkflowChildren, type WorkflowChildRunRequest } from "./child-dispatch"
+export {
+  enqueueChildrenCascade,
+  type WorkflowParentNodeDefinition,
+  wakeAfterWorkflowRunEnded,
+  workflowChildRunId,
+} from "./children"
 export { wakeNextWorkflowRun, workflowConcurrencyLimits } from "./concurrency"
 export { evaluateWorkflowCondition, workflowConditionShape } from "./conditions"
 export {
@@ -83,6 +95,7 @@ export type {
   InferStepOutput,
   InferWorkflowContract,
   InferWorkflowInput,
+  InferWorkflowOutput,
   InterventionBuilder,
   InterventionDefaultsHandler,
   InterventionDefaultsRuntimeHandler,
@@ -105,6 +118,8 @@ export type {
   WorkflowAgentNodeDefinition,
   WorkflowBuilder,
   WorkflowChainDefinition,
+  WorkflowChildNodeDefinition,
+  WorkflowChildOutput,
   WorkflowConcurrencyConfig,
   WorkflowConcurrencyDefinition,
   WorkflowConcurrencyKey,

@@ -28549,6 +28549,26 @@
                                   },
                                   "required": ["type", "id", "key"],
                                   "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "type": {
+                                      "type": "string",
+                                      "enum": ["workflow"]
+                                    },
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "key": {
+                                      "type": "string"
+                                    },
+                                    "workflowId": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": ["type", "id", "key", "workflowId"],
+                                  "additionalProperties": false
                                 }
                               ]
                             },
@@ -29091,6 +29111,9 @@
                             "required": ["type", "id"],
                             "additionalProperties": false
                           },
+                          "parentRunId": {
+                            "type": "string"
+                          },
                           "wait": {
                             "type": "object",
                             "properties": {
@@ -29538,6 +29561,26 @@
                                   }
                                 },
                                 "required": ["type", "id", "key"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "enum": ["workflow"]
+                                  },
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "key": {
+                                    "type": "string"
+                                  },
+                                  "workflowId": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": ["type", "id", "key", "workflowId"],
                                 "additionalProperties": false
                               }
                             ]
@@ -30080,6 +30123,9 @@
                           },
                           "required": ["type", "id"],
                           "additionalProperties": false
+                        },
+                        "parentRunId": {
+                          "type": "string"
                         },
                         "wait": {
                           "type": "object",
@@ -31471,6 +31517,22 @@
             }
           },
           {
+            "name": "parentRunId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "parentNodeRunId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
             "name": "status",
             "in": "query",
             "required": false,
@@ -31644,6 +31706,9 @@
                             },
                             "required": ["type", "id"],
                             "additionalProperties": false
+                          },
+                          "parentRunId": {
+                            "type": "string"
                           },
                           "wait": {
                             "type": "object",
@@ -31870,6 +31935,9 @@
                           "required": ["type", "id"],
                           "additionalProperties": false
                         },
+                        "parentRunId": {
+                          "type": "string"
+                        },
                         "wait": {
                           "type": "object",
                           "properties": {
@@ -31978,7 +32046,15 @@
                           },
                           "nodeType": {
                             "type": "string",
-                            "enum": ["step", "action", "intervention", "agent", "sleep", "end"]
+                            "enum": [
+                              "step",
+                              "action",
+                              "intervention",
+                              "agent",
+                              "sleep",
+                              "end",
+                              "workflow"
+                            ]
                           },
                           "nodeId": {
                             "type": "string"
@@ -32337,6 +32413,49 @@
                               }
                             },
                             "required": ["status", "attempt"],
+                            "additionalProperties": false
+                          },
+                          "children": {
+                            "type": "object",
+                            "properties": {
+                              "total": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "queued": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "running": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "waiting": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "succeeded": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "failed": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "cancelled": {
+                                "type": "integer",
+                                "minimum": 0
+                              }
+                            },
+                            "required": [
+                              "total",
+                              "queued",
+                              "running",
+                              "waiting",
+                              "succeeded",
+                              "failed",
+                              "cancelled"
+                            ],
                             "additionalProperties": false
                           }
                         },
@@ -33852,6 +33971,9 @@
                           "required": ["type", "id"],
                           "additionalProperties": false
                         },
+                        "parentRunId": {
+                          "type": "string"
+                        },
                         "wait": {
                           "type": "object",
                           "properties": {
@@ -33960,7 +34082,15 @@
                           },
                           "nodeType": {
                             "type": "string",
-                            "enum": ["step", "action", "intervention", "agent", "sleep", "end"]
+                            "enum": [
+                              "step",
+                              "action",
+                              "intervention",
+                              "agent",
+                              "sleep",
+                              "end",
+                              "workflow"
+                            ]
                           },
                           "nodeId": {
                             "type": "string"
@@ -34319,6 +34449,49 @@
                               }
                             },
                             "required": ["status", "attempt"],
+                            "additionalProperties": false
+                          },
+                          "children": {
+                            "type": "object",
+                            "properties": {
+                              "total": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "queued": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "running": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "waiting": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "succeeded": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "failed": {
+                                "type": "integer",
+                                "minimum": 0
+                              },
+                              "cancelled": {
+                                "type": "integer",
+                                "minimum": 0
+                              }
+                            },
+                            "required": [
+                              "total",
+                              "queued",
+                              "running",
+                              "waiting",
+                              "succeeded",
+                              "failed",
+                              "cancelled"
+                            ],
                             "additionalProperties": false
                           }
                         },

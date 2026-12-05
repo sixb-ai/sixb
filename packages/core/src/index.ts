@@ -875,6 +875,7 @@ export type {
   InferStepOutput,
   InferWorkflowContract,
   InferWorkflowInput,
+  InferWorkflowOutput,
   InterventionBuilder,
   InterventionDefaultsHandler,
   InterventionDefaultsRuntimeHandler,

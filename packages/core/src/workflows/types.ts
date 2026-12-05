@@ -49,6 +49,7 @@ declare const agentStepInputValueType: unique symbol
 declare const agentStepOutputValueType: unique symbol
 declare const interventionInputValueType: unique symbol
 declare const interventionResponseValueType: unique symbol
+declare const workflowOutputValueType: unique symbol
 
 export type DerivedWorkflowNodeKey<TId extends string> = string extends TId
   ? string
@@ -639,6 +640,23 @@ export interface WorkflowEndNodeDefinition<TMapper = unknown> {
   readonly mapper?: TMapper
 }
 
+/**
+ * `.then(childWorkflow)`: the run starts one run of another workflow and waits for it to end. Its
+ * output is the child's declared output, or `{ runId }` for a child that declares none.
+ */
+export interface WorkflowChildNodeDefinition<
+  TWorkflow extends WorkflowDefinition = WorkflowDefinition,
+  TMapper = unknown,
+> {
+  readonly type: "workflow"
+  readonly id: TWorkflow["id"]
+  readonly key: DerivedWorkflowNodeKey<TWorkflow["id"]>
+  readonly workflow: TWorkflow
+  readonly mapper?: TMapper
+  /** Runs the node only when it holds; otherwise the node is skipped. */
+  readonly condition?: Predicate
+}
+
 export type WorkflowNodeDefinition =
   | WorkflowStepNodeDefinition
   | WorkflowActionNodeDefinition
@@ -646,6 +664,7 @@ export type WorkflowNodeDefinition =
   | WorkflowAgentNodeDefinition
   | WorkflowSleepNodeDefinition
   | WorkflowEndNodeDefinition
+  | WorkflowChildNodeDefinition
 
 /** `TSkipped` is `undefined` for a node that runs on a condition, which may have been skipped. */
 type AddStepOutput<
@@ -697,6 +716,40 @@ type DirectAgentStepDataflowGuard<
   TCurrent extends Record<string, unknown>,
   TAgentStep extends AgentStepDefinition,
 > = [TCurrent] extends [InferAgentStepInput<TAgentStep>] ? unknown : never
+
+type DirectWorkflowDataflowGuard<
+  TCurrent extends Record<string, unknown>,
+  TWorkflow extends WorkflowDefinition,
+> = [TCurrent] extends [InferWorkflowInput<TWorkflow>] ? unknown : never
+
+/**
+ * What a workflow's run returns: its declared `.output()`, `undefined` without one, or `unknown` for
+ * a workflow typed only as `WorkflowDefinition`, whose chain type is gone.
+ */
+export type InferWorkflowOutput<TWorkflow extends WorkflowDefinition> =
+  typeof workflowOutputValueType extends keyof TWorkflow
+    ? TWorkflow extends { readonly [workflowOutputValueType]?: { readonly value: infer TOutput } }
+      ? TOutput
+      : undefined
+    : unknown
+
+/**
+ * What a `.then(childWorkflow)` node gives the next: the child's declared output, or its run id. A
+ * child typed only as `WorkflowDefinition` may return either: its fields are unknown.
+ */
+export type WorkflowChildOutput<TWorkflow extends WorkflowDefinition> =
+  unknown extends InferWorkflowOutput<TWorkflow>
+    ? Record<string, unknown>
+    : InferWorkflowOutput<TWorkflow> extends Record<string, unknown>
+      ? InferWorkflowOutput<TWorkflow>
+      : { runId: string }
+
+type AddNodeOutput<
+  TSteps extends WorkflowStepOutputs,
+  TId extends string,
+  TOutput extends Record<string, unknown>,
+  TSkipped extends undefined = never,
+> = Simplify<TSteps & { [K in DerivedWorkflowNodeKey<TId>]: TOutput | TSkipped }>
 
 export interface WorkflowDefinition<
   TId extends string = string,
@@ -801,6 +854,8 @@ export interface WorkflowChainDefinition<
   TSteps extends WorkflowStepOutputs = WorkflowStepOutputs,
   TOutput extends WorkflowOutputValue = undefined,
 > extends WorkflowDefinition<TId, TInput, TNodes> {
+  /** What a run of this workflow returns, for a parent that runs it: types only. */
+  readonly [workflowOutputValueType]?: { readonly value: TOutput }
   then<const TStep extends StepDefinition>(
     step: TStep & DirectDataflowGuard<TCurrent, TStep>
   ): WorkflowChainDefinition<
@@ -892,6 +947,39 @@ export interface WorkflowChainDefinition<
     >,
     InferInterventionResponse<TIntervention>,
     AddInterventionOutput<TSteps, TIntervention>,
+    TOutput
+  >
+  /** Starts a run of `workflow` with the current output as its input, and waits for it to end. */
+  then<const TWorkflow extends WorkflowDefinition>(
+    workflow: TWorkflow & DirectWorkflowDataflowGuard<TCurrent, TWorkflow>
+  ): WorkflowChainDefinition<
+    TId,
+    TInput,
+    Append<TNodes, WorkflowChildNodeDefinition<TWorkflow, undefined>>,
+    WorkflowChildOutput<TWorkflow>,
+    AddNodeOutput<TSteps, TWorkflow["id"], WorkflowChildOutput<TWorkflow>>,
+    TOutput
+  >
+  /** Starts a run of `workflow` with the input `mapper` returns, and waits for it to end. */
+  then<const TWorkflow extends WorkflowDefinition>(
+    workflow: TWorkflow,
+    mapper: WorkflowStepMapper<
+      InferSchemaOrRefRecord<TInput>,
+      TSteps,
+      InferWorkflowInput<TWorkflow>
+    >
+  ): WorkflowChainDefinition<
+    TId,
+    TInput,
+    Append<
+      TNodes,
+      WorkflowChildNodeDefinition<
+        TWorkflow,
+        WorkflowStepMapper<InferSchemaOrRefRecord<TInput>, TSteps, InferWorkflowInput<TWorkflow>>
+      >
+    >,
+    WorkflowChildOutput<TWorkflow>,
+    AddNodeOutput<TSteps, TWorkflow["id"], WorkflowChildOutput<TWorkflow>>,
     TOutput
   >
   then<const TAction extends WorkflowActionDefinition>(
@@ -1088,6 +1176,39 @@ export interface WorkflowConditionalBuilder<
     AddInterventionOutput<TSteps, TIntervention, undefined>,
     TOutput
   >
+  /** Starts a run of `workflow` with the current output as its input, and waits for it to end. */
+  then<const TWorkflow extends WorkflowDefinition>(
+    workflow: TWorkflow & DirectWorkflowDataflowGuard<TCurrent, TWorkflow>
+  ): WorkflowChainDefinition<
+    TId,
+    TInput,
+    Append<TNodes, WorkflowChildNodeDefinition<TWorkflow, undefined>>,
+    TCurrent | WorkflowChildOutput<TWorkflow>,
+    AddNodeOutput<TSteps, TWorkflow["id"], WorkflowChildOutput<TWorkflow>, undefined>,
+    TOutput
+  >
+  /** Starts a run of `workflow` with the input `mapper` returns, and waits for it to end. */
+  then<const TWorkflow extends WorkflowDefinition>(
+    workflow: TWorkflow,
+    mapper: WorkflowStepMapper<
+      InferSchemaOrRefRecord<TInput>,
+      TSteps,
+      InferWorkflowInput<TWorkflow>
+    >
+  ): WorkflowChainDefinition<
+    TId,
+    TInput,
+    Append<
+      TNodes,
+      WorkflowChildNodeDefinition<
+        TWorkflow,
+        WorkflowStepMapper<InferSchemaOrRefRecord<TInput>, TSteps, InferWorkflowInput<TWorkflow>>
+      >
+    >,
+    TCurrent | WorkflowChildOutput<TWorkflow>,
+    AddNodeOutput<TSteps, TWorkflow["id"], WorkflowChildOutput<TWorkflow>, undefined>,
+    TOutput
+  >
   then<const TAction extends WorkflowActionDefinition>(
     action: TAction & DirectActionDataflowGuard<TCurrent, TAction>
   ): WorkflowChainDefinition<
@@ -1253,6 +1374,38 @@ export interface WorkflowDraftBuilder<
     ],
     InferInterventionResponse<TIntervention>,
     AddInterventionOutput<TSteps, TIntervention>,
+    TOutput
+  >
+  /** Starts a run of `workflow` with the current output as its input, and waits for it to end. */
+  then<const TWorkflow extends WorkflowDefinition>(
+    workflow: TWorkflow & DirectWorkflowDataflowGuard<TCurrent, TWorkflow>
+  ): WorkflowChainDefinition<
+    TId,
+    TInput,
+    [WorkflowChildNodeDefinition<TWorkflow, undefined>],
+    WorkflowChildOutput<TWorkflow>,
+    AddNodeOutput<TSteps, TWorkflow["id"], WorkflowChildOutput<TWorkflow>>,
+    TOutput
+  >
+  /** Starts a run of `workflow` with the input `mapper` returns, and waits for it to end. */
+  then<const TWorkflow extends WorkflowDefinition>(
+    workflow: TWorkflow,
+    mapper: WorkflowStepMapper<
+      InferSchemaOrRefRecord<TInput>,
+      TSteps,
+      InferWorkflowInput<TWorkflow>
+    >
+  ): WorkflowChainDefinition<
+    TId,
+    TInput,
+    [
+      WorkflowChildNodeDefinition<
+        TWorkflow,
+        WorkflowStepMapper<InferSchemaOrRefRecord<TInput>, TSteps, InferWorkflowInput<TWorkflow>>
+      >,
+    ],
+    WorkflowChildOutput<TWorkflow>,
+    AddNodeOutput<TSteps, TWorkflow["id"], WorkflowChildOutput<TWorkflow>>,
     TOutput
   >
   then<const TAction extends WorkflowActionDefinition>(

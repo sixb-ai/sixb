@@ -8,8 +8,8 @@ import {
 import type { WorkflowNodeExecutionContext } from "./node-executor"
 
 /**
- * A node's error in the workflow's durable vocabulary, naming the node. A step's timeout already
- * is one, and keeps its own code.
+ * A node's error in the workflow's durable vocabulary, naming the node. A step's timeout, a child
+ * that failed and a definition that changed already are, and keep their own codes.
  */
 export function workflowNodeFailure(
   error: unknown,
@@ -19,7 +19,7 @@ export function workflowNodeFailure(
     readonly nodeRunId?: string
   }
 ): SixbCodedError {
-  if (isSixbError(error) && error.code === "workflow.step_timeout") return error
+  if (isSixbError(error) && KEPT_CODES.has(error.code)) return error
 
   return createWorkflowNodeFailure(error, {
     workflowId: input.context.workflow.id,
@@ -29,6 +29,12 @@ export function workflowNodeFailure(
     child: workflowNodeFailureChild(input.node, error),
   })
 }
+
+const KEPT_CODES: ReadonlySet<string> = new Set([
+  "workflow.step_timeout",
+  "workflow.child_failed",
+  "workflow.definition_changed",
+])
 
 function workflowNodeFailureChild(
   node: WorkflowNodeDefinition,
@@ -51,5 +57,7 @@ function workflowNodeFailureChild(
       return { type: "sleep" }
     case "end":
       return { type: "end" }
+    case "workflow":
+      return { type: "workflow", childWorkflowId: node.workflow.id }
   }
 }

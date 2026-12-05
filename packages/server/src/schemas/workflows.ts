@@ -52,6 +52,10 @@ export const WorkflowInterventionStatusSchema = z.enum([
 
 export const WorkflowRunsQuerySchema = z.object({
   workflowId: z.string().optional(),
+  /** The runs this run's workflow nodes started. */
+  parentRunId: z.string().optional(),
+  /** The runs one node of a run started: its node run id. */
+  parentNodeRunId: z.string().optional(),
   status: WorkflowRunStatusSchema.optional(),
   startedAfter: z.string().optional(),
   startedBefore: z.string().optional(),
@@ -139,6 +143,13 @@ const WorkflowNodeSchema = z
       id: z.string(),
       key: z.string(),
     }),
+    z.object({
+      type: z.literal("workflow"),
+      id: z.string(),
+      key: z.string(),
+      /** The workflow the node starts a run of. */
+      workflowId: z.string(),
+    }),
   ])
   .and(
     z.object({
@@ -167,6 +178,8 @@ export const WorkflowRunSummarySchema = z.object({
   finishedAt: z.string().optional(),
   error: WorkflowRunFailureSchema.optional(),
   requestedBy: PrincipalSchema,
+  /** For a run a workflow node started: the run that waits on it. */
+  parentRunId: z.string().optional(),
   wait: WorkflowRunWaitSchema.optional(),
 })
 
@@ -206,7 +219,7 @@ export const WorkflowNodeRunSchema = z.object({
   workflowRunId: z.string(),
   workflowId: z.string(),
   nodeIndex: z.number(),
-  nodeType: z.enum(["step", "action", "intervention", "agent", "sleep", "end"]),
+  nodeType: z.enum(["step", "action", "intervention", "agent", "sleep", "end", "workflow"]),
   nodeId: z.string(),
   nodeKey: z.string(),
   /** `skipped`: the node runs on a condition, which was false. */
@@ -224,6 +237,18 @@ export const WorkflowNodeRunSchema = z.object({
   /** The errors of the attempts before the latest, oldest first: the most recent ten. */
   earlierErrors: z.array(WorkflowRunFailureSchema).optional(),
   agentExecution: WorkflowAgentNodeExecutionSummarySchema.optional(),
+  /** For a node that starts workflow runs: how many it started, by status. */
+  children: z
+    .object({
+      total: z.number().int().nonnegative(),
+      queued: z.number().int().nonnegative(),
+      running: z.number().int().nonnegative(),
+      waiting: z.number().int().nonnegative(),
+      succeeded: z.number().int().nonnegative(),
+      failed: z.number().int().nonnegative(),
+      cancelled: z.number().int().nonnegative(),
+    })
+    .optional(),
 })
 
 export const WorkflowInterventionSchema = z.object({
