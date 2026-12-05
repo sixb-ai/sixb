@@ -22,6 +22,7 @@ import {
   type InMemoryOntologyStorageTestingAdapter,
   registerInMemoryOntologyStorageTestingAdapter,
 } from "./testing"
+import { InMemoryOntologyTypeShapeStorage } from "./type-shapes"
 import { InMemoryOntologyUniqueValueStorage } from "./unique-values"
 
 export type InMemoryOntologyStorageSnapshot = InMemoryOntologyState
@@ -47,6 +48,7 @@ export class InMemoryOntologyStorage implements OntologyStorage {
   readonly replacementPlans: InMemoryOntologyReplacementPlanStorage
   readonly outbox: InMemoryOntologyOutboxStorage
   readonly uniqueValues: InMemoryOntologyUniqueValueStorage
+  readonly typeShapes: InMemoryOntologyTypeShapeStorage
   private testHooks: InMemoryOntologyStorageTestHooks = {}
   private readonly testingAdapter: InMemoryOntologyStorageTestingAdapter = {
     setTestHooks: (hooks) => this.setTestHooks(hooks),
@@ -84,6 +86,12 @@ export class InMemoryOntologyStorage implements OntologyStorage {
       options.readExecution
     )
     this.uniqueValues = new InMemoryOntologyUniqueValueStorage(objects, options.runRootOperation)
+    this.typeShapes = new InMemoryOntologyTypeShapeStorage(
+      this.state,
+      objects,
+      timeseries,
+      options.runRootOperation
+    )
     const hooks: InMemoryOntologyStorageTestHooks = {
       beforeRead: (boundary) => this.testHooks.beforeRead?.(boundary),
       beforeWrite: (boundary, ordinal) => this.testHooks.beforeWrite?.(boundary, ordinal),
