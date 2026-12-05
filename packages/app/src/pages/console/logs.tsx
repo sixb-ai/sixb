@@ -262,19 +262,19 @@ export function RunLogs({
   return (
     <PageSection title={messages.title} description={messages.runDescription}>
       <Panel>
-        {lines.length === 0 ? (
+        {lines.length === 0 && (denied || error) ? (
           <PanelEmpty
             icon={ScrollText}
-            tone={denied || error ? "error" : undefined}
-            title={
-              denied
-                ? messages.deniedTitle
-                : error
-                  ? messages.disconnectedTitle
-                  : messages.runEmptyTitle
-            }
-            description={denied ? messages.denied : (error ?? messages.runEmpty)}
+            tone="error"
+            title={denied ? messages.deniedTitle : messages.disconnectedTitle}
+            description={denied ? messages.denied : (error ?? undefined)}
           />
+        ) : lines.length === 0 ? (
+          // Nothing went wrong: one line says so, without taking the room of a failure.
+          <p className="flex items-center gap-2 px-4 py-3 text-sm text-muted-foreground">
+            <ScrollText aria-hidden className="size-4 shrink-0" />
+            {messages.runEmpty}
+          </p>
         ) : (
           <div className="max-h-[28rem] overflow-y-auto">
             {lines.map((line) => (
