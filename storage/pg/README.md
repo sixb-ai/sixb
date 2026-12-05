@@ -104,6 +104,12 @@ await storage.transaction(
 )
 ```
 
+A transaction runs at READ COMMITTED unless it asks for another level: the provider names the level
+on every transaction it opens, so the server's `default_transaction_isolation` changes nothing. The
+operations that decide under a row lock, such as claiming a workflow run or ending a child run,
+need READ COMMITTED, and refuse to run inside a `repeatableRead` or `serializable` transaction:
+call them outside it. Reads through `tx.objects` need one snapshot, and ask for `serializable`.
+
 Nested transactions are rejected. A serialization conflict or deadlock surfaces as a
 `StorageTransactionError` with `code: "serialization_failure"`, which is the signal that the
 operation is safe to retry.

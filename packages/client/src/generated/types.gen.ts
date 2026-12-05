@@ -9537,6 +9537,7 @@ export type ListWorkflowsResponses = {
           | "workflow.node_failed"
           | "workflow.definition_changed"
           | "workflow.step_timeout"
+          | "workflow.child_failed"
           | "ai.usage_limit_exceeded"
           | "ai.usage_limit_unavailable"
         message: string
@@ -9563,7 +9564,7 @@ export type ListWorkflowsResponses = {
         id: string
       }
       wait?: {
-        reason: "intervention" | "agent" | "sleep" | "retry"
+        reason: "intervention" | "agent" | "sleep" | "retry" | "children"
         nodeRunId: string
         wakeAt?: string
       }
@@ -9854,6 +9855,7 @@ export type GetWorkflowResponses = {
           | "workflow.node_failed"
           | "workflow.definition_changed"
           | "workflow.step_timeout"
+          | "workflow.child_failed"
           | "ai.usage_limit_exceeded"
           | "ai.usage_limit_unavailable"
         message: string
@@ -9880,7 +9882,7 @@ export type GetWorkflowResponses = {
         id: string
       }
       wait?: {
-        reason: "intervention" | "agent" | "sleep" | "retry"
+        reason: "intervention" | "agent" | "sleep" | "retry" | "children"
         nodeRunId: string
         wakeAt?: string
       }
@@ -10386,6 +10388,7 @@ export type ListWorkflowRunsResponses = {
           | "workflow.node_failed"
           | "workflow.definition_changed"
           | "workflow.step_timeout"
+          | "workflow.child_failed"
           | "ai.usage_limit_exceeded"
           | "ai.usage_limit_unavailable"
         message: string
@@ -10412,7 +10415,7 @@ export type ListWorkflowRunsResponses = {
         id: string
       }
       wait?: {
-        reason: "intervention" | "agent" | "sleep" | "retry"
+        reason: "intervention" | "agent" | "sleep" | "retry" | "children"
         nodeRunId: string
         wakeAt?: string
       }
@@ -10476,6 +10479,7 @@ export type GetWorkflowRunResponses = {
           | "workflow.node_failed"
           | "workflow.definition_changed"
           | "workflow.step_timeout"
+          | "workflow.child_failed"
           | "ai.usage_limit_exceeded"
           | "ai.usage_limit_unavailable"
         message: string
@@ -10502,7 +10506,7 @@ export type GetWorkflowRunResponses = {
         id: string
       }
       wait?: {
-        reason: "intervention" | "agent" | "sleep" | "retry"
+        reason: "intervention" | "agent" | "sleep" | "retry" | "children"
         nodeRunId: string
         wakeAt?: string
       }
@@ -10571,6 +10575,7 @@ export type GetWorkflowRunResponses = {
           | "workflow.node_failed"
           | "workflow.definition_changed"
           | "workflow.step_timeout"
+          | "workflow.child_failed"
           | "ai.usage_limit_exceeded"
           | "ai.usage_limit_unavailable"
         message: string
@@ -10600,6 +10605,7 @@ export type GetWorkflowRunResponses = {
           | "workflow.node_failed"
           | "workflow.definition_changed"
           | "workflow.step_timeout"
+          | "workflow.child_failed"
           | "ai.usage_limit_exceeded"
           | "ai.usage_limit_unavailable"
         message: string
@@ -10904,6 +10910,7 @@ export type GetWorkflowAgentNodeExecutionResponses = {
                     | "workflow.node_failed"
                     | "workflow.definition_changed"
                     | "workflow.step_timeout"
+                    | "workflow.child_failed"
                   message: string
                   retryable: boolean
                   at: string
@@ -11231,6 +11238,7 @@ export type CancelWorkflowRunResponses = {
           | "workflow.node_failed"
           | "workflow.definition_changed"
           | "workflow.step_timeout"
+          | "workflow.child_failed"
           | "ai.usage_limit_exceeded"
           | "ai.usage_limit_unavailable"
         message: string
@@ -11257,7 +11265,7 @@ export type CancelWorkflowRunResponses = {
         id: string
       }
       wait?: {
-        reason: "intervention" | "agent" | "sleep" | "retry"
+        reason: "intervention" | "agent" | "sleep" | "retry" | "children"
         nodeRunId: string
         wakeAt?: string
       }
@@ -11326,6 +11334,7 @@ export type CancelWorkflowRunResponses = {
           | "workflow.node_failed"
           | "workflow.definition_changed"
           | "workflow.step_timeout"
+          | "workflow.child_failed"
           | "ai.usage_limit_exceeded"
           | "ai.usage_limit_unavailable"
         message: string
@@ -11355,6 +11364,7 @@ export type CancelWorkflowRunResponses = {
           | "workflow.node_failed"
           | "workflow.definition_changed"
           | "workflow.step_timeout"
+          | "workflow.child_failed"
           | "ai.usage_limit_exceeded"
           | "ai.usage_limit_unavailable"
         message: string
@@ -13731,6 +13741,7 @@ export type RequestActionErrors = {
       | "workflow.node_failed"
       | "workflow.definition_changed"
       | "workflow.step_timeout"
+      | "workflow.child_failed"
   }
   /**
    * Response for status 503
@@ -16082,6 +16093,7 @@ export type ListAgentThreadMessagesResponses = {
                       | "workflow.node_failed"
                       | "workflow.definition_changed"
                       | "workflow.step_timeout"
+                      | "workflow.child_failed"
                     message: string
                     retryable: boolean
                     at: string
@@ -16781,6 +16793,7 @@ export type PostAgentThreadMessageResponses = {
                       | "workflow.node_failed"
                       | "workflow.definition_changed"
                       | "workflow.step_timeout"
+                      | "workflow.child_failed"
                     message: string
                     retryable: boolean
                     at: string
@@ -17326,6 +17339,7 @@ export type ListAgentThreadInboxResponses = {
                       | "workflow.node_failed"
                       | "workflow.definition_changed"
                       | "workflow.step_timeout"
+                      | "workflow.child_failed"
                     message: string
                     retryable: boolean
                     at: string
@@ -17861,6 +17875,7 @@ export type UpdateAgentThreadInboxItemResponses = {
                       | "workflow.node_failed"
                       | "workflow.definition_changed"
                       | "workflow.step_timeout"
+                      | "workflow.child_failed"
                     message: string
                     retryable: boolean
                     at: string
@@ -18547,6 +18562,7 @@ export type EditAgentThreadMessageResponses = {
                       | "workflow.node_failed"
                       | "workflow.definition_changed"
                       | "workflow.step_timeout"
+                      | "workflow.child_failed"
                     message: string
                     retryable: boolean
                     at: string
@@ -21036,6 +21052,7 @@ export type ListAgentThreadApprovalsResponses = {
                 | "workflow.node_failed"
                 | "workflow.definition_changed"
                 | "workflow.step_timeout"
+                | "workflow.child_failed"
               message: string
               retryable: boolean
               at: string
@@ -21279,6 +21296,7 @@ export type DecideAgentApprovalResponses = {
                 | "workflow.node_failed"
                 | "workflow.definition_changed"
                 | "workflow.step_timeout"
+                | "workflow.child_failed"
               message: string
               retryable: boolean
               at: string
@@ -21635,6 +21653,7 @@ export type ListAgentApprovalsResponses = {
                 | "workflow.node_failed"
                 | "workflow.definition_changed"
                 | "workflow.step_timeout"
+                | "workflow.child_failed"
               message: string
               retryable: boolean
               at: string
@@ -22017,6 +22036,7 @@ export type ListObservedAgentThreadMessagesResponses = {
                       | "workflow.node_failed"
                       | "workflow.definition_changed"
                       | "workflow.step_timeout"
+                      | "workflow.child_failed"
                     message: string
                     retryable: boolean
                     at: string

@@ -168,6 +168,7 @@ const SHIPPED_MIGRATIONS = [
   "127-workflow-node-attempts",
   "128-workflow-concurrency-keys",
   "129-workflow-node-conditions",
+  "130-workflow-children",
 ]
 
 const steps = postgresStorageMigrations.steps
@@ -781,6 +782,41 @@ describe("Postgres storage migrations", () => {
       )
       expect(check).toEqual({ convalidated: false })
       expect(await insertNode(2, "branch").catch((error) => error)).toBeInstanceOf(Error)
+    })
+  })
+
+  test("runs from before 130 have no parent, and a node can run a workflow", async () => {
+    // Removal proof: drop 130's DROP CONSTRAINT; the old check rejects the forEach node below.
+    const index = indexOf("130-workflow-children")
+    await withDatabase({ migrateThrough: index }, async ({ storage, sql, migrateThrough }) => {
+      await sql.unsafe(
+        `INSERT INTO workflow_node_runs (project_id, id, workflow_run_id, workflow_id, node_index,
+           node_type, node_id, node_key, status, input, started_at)
+         VALUES ('project-a', 'run:node:0', 'run', 'history', 0, 'step', 'list', 'list',
+           'succeeded', '{}', now())`
+      )
+
+      await migrateThrough(index + 1)
+      await sql.unsafe(
+        `INSERT INTO workflow_node_runs (project_id, id, workflow_run_id, workflow_id, node_index,
+           node_type, node_id, node_key, status, input, started_at)
+         VALUES ('project-a', 'run:node:1', 'run', 'history', 1, 'forEach', 'classify',
+           'classify', 'waiting', '{"items":2}', now())`
+      )
+
+      const nodes = await storage.workflowRuns.nodes.list({
+        projectId: "project-a",
+        workflowRunId: "run",
+        order: "asc",
+      })
+      expect(nodes.nodes.map((node) => node.nodeType)).toEqual(["step", "forEach"])
+
+      const [check] = await sql.unsafe<{ convalidated: boolean }[]>(
+        `SELECT convalidated FROM pg_constraint
+         WHERE conrelid = 'workflow_node_runs'::regclass
+           AND conname = 'workflow_node_runs_node_type_check'`
+      )
+      expect(check).toEqual({ convalidated: false })
     })
   })
 

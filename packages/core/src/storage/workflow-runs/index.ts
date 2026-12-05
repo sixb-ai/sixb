@@ -6,6 +6,7 @@ export {
 } from "./in-memory"
 export type {
   CancelledWorkflowRun,
+  CancelQueuedWorkflowChildRunsInput,
   CancelWorkflowAgentNodeRunInput,
   CancelWorkflowRunInput,
   ClaimWorkflowRunInput,
@@ -28,6 +29,8 @@ export type {
   LostWorkflowRunRecord,
   ParkedWorkflowRun,
   ParkWorkflowRunInput,
+  QueueWorkflowChildRunInput,
+  QueueWorkflowChildRunsInput,
   QueueWorkflowRunInput,
   ReclaimWorkflowAgentNodeRunInput,
   RecordWorkflowRunDefinitionInput,
@@ -45,6 +48,8 @@ export type {
   WorkflowAgentNodeRunRecord,
   WorkflowAgentNodeRunStatus,
   WorkflowAgentNodeRunStorage,
+  WorkflowChildRunCounts,
+  WorkflowChildRunStorage,
   WorkflowConcurrencyKeyInput,
   WorkflowContractShape,
   WorkflowDefinitionRecord,
