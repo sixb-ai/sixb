@@ -6,6 +6,7 @@ const KERNEL_OPERATION_TYPES: ReadonlySet<string> = new Set<KernelOperation["typ
   "artifacts.transcribeMedia",
   "agents.indexTurns",
   "storage.createBranch",
+  "ontology.migrate",
 ])
 
 export function isKernelOperationType(type: unknown): type is KernelOperation["type"] {
@@ -24,6 +25,8 @@ export function kernelOperationId(operation: KernelOperation): string {
       return operation.threadId
     case "storage.createBranch":
       return operation.copyId
+    case "ontology.migrate":
+      return operation.runId
     default:
       return unknownOperation(operation)
   }
@@ -41,6 +44,8 @@ export function kernelOperationFromId(type: KernelOperation["type"], id: string)
       return { type, threadId: id }
     case "storage.createBranch":
       return { type, copyId: id }
+    case "ontology.migrate":
+      return { type, runId: id }
     default:
       return unknownOperation(type)
   }

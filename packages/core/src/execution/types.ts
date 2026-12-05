@@ -35,6 +35,8 @@ export type KernelOperation =
   | { readonly type: "agents.indexTurns"; readonly threadId: string }
   /** Copying production's data into a new branch, by the copy's id: the commits it copies name it. */
   | { readonly type: "storage.createBranch"; readonly copyId: string }
+  /** Applying the ontology migrations of one run, by the run's id. */
+  | { readonly type: "ontology.migrate"; readonly runId: string }
 
 /** Workload currently executing. This is provenance and never grants authority by itself. */
 export type ExecutionExecutor =
