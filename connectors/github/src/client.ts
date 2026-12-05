@@ -7,6 +7,7 @@ import { createRepositoryChecksApi } from "./resources/checks"
 import { createRepositoryCommitsApi } from "./resources/commits"
 import { createRepositoryCompareApi } from "./resources/compare"
 import { createRepositoryContentsApi } from "./resources/contents"
+import { createRepositoryGitApi } from "./resources/git"
 import {
   createAuthenticatedUserIssuesApi,
   createOrganizationIssuesApi,
@@ -48,6 +49,7 @@ export function createGitHubClient(http: RestClient, apiBaseUrl: URL): GitHubCli
       commits: createRepositoryCommitsApi(context, target),
       ...createRepositoryCompareApi(context, target),
       contents: createRepositoryContentsApi(context, target),
+      git: createRepositoryGitApi(context, target),
       issues: createRepositoryIssuesApi(context, target),
       labels: createRepositoryLabelsApi(context, target),
       milestones: createRepositoryMilestonesApi(context, target),
