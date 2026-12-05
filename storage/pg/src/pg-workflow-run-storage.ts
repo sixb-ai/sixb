@@ -12,13 +12,14 @@ import {
 import {
   assertWorkflowAgentNodeRunExecution,
   assertWorkflowRunExecution,
+  planWorkflowRunClaim,
 } from "@sixb/core/internal/workflow-run-storage-provider"
 import type { WorkflowIOSnapshot } from "@sixb/core/internal/workflows"
 import type {
   CancelledWorkflowRun,
   CancelWorkflowAgentNodeRunInput,
   CancelWorkflowRunInput,
-  ClaimRunInput,
+  ClaimWorkflowRunInput,
   ConfirmWorkflowAgentNodeRunExecutionOwnershipInput,
   ConfirmWorkflowRunExecutionOwnershipInput,
   CreateWorkflowAgentNodeRunInput,
@@ -40,21 +41,26 @@ import type {
   ParkWorkflowRunInput,
   QueueWorkflowRunInput,
   ReclaimWorkflowAgentNodeRunInput,
+  RecordWorkflowRunDefinitionInput,
+  RegisterWorkflowDefinitionsInput,
   ReleaseRunExecutionInput,
   ResumedWorkflowRun,
   ResumeWorkflowRunInput,
-  RunClaim,
   StartWorkflowAgentNodeRunInput,
   StartWorkflowNodeRunInput,
   WakeWorkflowRunInput,
   WokenWorkflowRun,
   WorkflowAgentNodeRunRecord,
   WorkflowAgentNodeRunStorage,
+  WorkflowDefinitionRecord,
+  WorkflowDefinitionStorage,
   WorkflowNodeRunRecord,
   WorkflowNodeRunStorage,
+  WorkflowRunClaim,
   WorkflowRunRecord,
   WorkflowRunStorage,
   WorkflowRunWait,
+  WorkflowShape,
 } from "@sixb/core/storage"
 import {
   AGENT_RUN_FAILURE_CODES,
@@ -64,13 +70,14 @@ import {
 import { queryLatestRunsByOwnerId } from "./latest-run-query"
 import type { SqlParameter } from "./pg-client"
 import {
-  claimPgRun,
   confirmPgRunExecution,
   listLostPgRuns,
+  lockPgRun,
   type PgRunExecutionColumns,
   type PgRunTable,
   pgRunExecutionFields,
   releasePgRun,
+  takePgRun,
 } from "./run-claim-sql"
 import { appendRunListFilters, hasEmptyStatuses, queryRunList } from "./run-list-query"
 import { isUniqueViolation } from "./storage-errors"
@@ -89,6 +96,7 @@ const WORKFLOW_RUNS: PgRunTable<WorkflowRunDatabaseRow, WorkflowRunRecord> = {
 export class PgWorkflowRunStorage implements WorkflowRunStorage {
   readonly nodes: PgWorkflowNodeRunStorage
   readonly agentNodes: PgWorkflowAgentNodeRunStorage
+  readonly definitions: PgWorkflowDefinitionStorage
 
   constructor(
     private readonly sql: PgStoreClient,
@@ -96,6 +104,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
   ) {
     this.nodes = new PgWorkflowNodeRunStorage(sql)
     this.agentNodes = new PgWorkflowAgentNodeRunStorage(sql, executions)
+    this.definitions = new PgWorkflowDefinitionStorage(sql)
   }
 
   async queue(input: QueueWorkflowRunInput): Promise<WorkflowRunRecord> {
@@ -146,8 +155,15 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
     }
   }
 
-  async startOrReclaim(input: ClaimRunInput): Promise<RunClaim<WorkflowRunRecord>> {
-    return runPgTransaction(this.sql, (tx) => claimPgRun(tx, WORKFLOW_RUNS, input))
+  async startOrReclaim(input: ClaimWorkflowRunInput): Promise<WorkflowRunClaim> {
+    return runPgTransaction(this.sql, async (tx) => {
+      const existing = await lockPgRun(tx, WORKFLOW_RUNS, input.projectId, input.id)
+
+      const plan = planWorkflowRunClaim(existing, input)
+      if (!plan.take) return plan.claim
+
+      return takePgRun(tx, WORKFLOW_RUNS, input, plan, { definition_hash: plan.definitionHash })
+    })
   }
 
   async listLost(input: ListLostRunsInput): Promise<readonly WorkflowRunRecord[]> {
@@ -162,6 +178,20 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
     input: ConfirmWorkflowRunExecutionOwnershipInput
   ): Promise<WorkflowRunRecord> {
     return runPgTransaction(this.sql, (tx) => confirmPgRunExecution(tx, WORKFLOW_RUNS, input))
+  }
+
+  async recordDefinition(input: RecordWorkflowRunDefinitionInput): Promise<WorkflowRunRecord> {
+    const [updated] = await this.sql<WorkflowRunDatabaseRow[]>`
+      UPDATE workflow_runs SET definition_hash = ${input.definitionHash}
+      WHERE project_id = ${input.projectId}
+        AND id = ${input.id}
+        AND status = ${"running"}
+        AND execution_token = ${input.executionToken}
+      RETURNING *
+    `
+    if (!updated) throw WORKFLOW_RUNS.staleExecution(input.id)
+
+    return rowToWorkflowRunRecord(updated)
   }
 
   async finish(input: FinishWorkflowRunInput): Promise<WorkflowRunRecord> {
@@ -412,7 +442,8 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
           execution_queue_lease_expires_at = ${input.execution?.queueLeaseExpiresAt ?? null},
           wait_reason = ${null},
           wait_node_run_id = ${null},
-          wake_at = ${null}
+          wake_at = ${null},
+          definition_hash = COALESCE(${input.definitionHash ?? null}, definition_hash)
         WHERE project_id = ${input.projectId} AND id = ${input.id}
         RETURNING *
       `
@@ -514,6 +545,67 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
       runs: rows.map(rowToWorkflowRunRecord),
     }
   }
+}
+
+export class PgWorkflowDefinitionStorage implements WorkflowDefinitionStorage {
+  constructor(private readonly sql: PgStoreClient) {}
+
+  async register(input: RegisterWorkflowDefinitionsInput): Promise<void> {
+    if (input.definitions.length === 0) return
+
+    const registeredAt = input.registeredAt ?? new Date()
+    const rows = input.definitions.map((definition) => ({
+      project_id: input.projectId,
+      hash: definition.hash,
+      workflow_id: definition.workflowId,
+      shape: definition.shape,
+      registered_at: registeredAt,
+    }))
+
+    // One statement for every shape: a known shape keeps it, and only moves its last registration.
+    await this.sql`
+      INSERT INTO workflow_definitions (
+        project_id, hash, workflow_id, shape, registered_at, last_registered_at
+      )
+      SELECT project_id, hash, workflow_id, shape, registered_at, registered_at
+      FROM jsonb_to_recordset(${JSON.stringify(rows)}::text::jsonb) AS registered (
+        project_id TEXT, hash TEXT, workflow_id TEXT, shape JSONB, registered_at TIMESTAMPTZ
+      )
+      ON CONFLICT (project_id, hash) DO UPDATE
+        SET last_registered_at = EXCLUDED.last_registered_at
+        WHERE workflow_definitions.last_registered_at < EXCLUDED.last_registered_at
+    `
+  }
+
+  async get(params: {
+    readonly projectId: string
+    readonly hash: string
+  }): Promise<WorkflowDefinitionRecord | null> {
+    const [row] = await this.sql<WorkflowDefinitionDatabaseRow[]>`
+      SELECT * FROM workflow_definitions
+      WHERE project_id = ${params.projectId} AND hash = ${params.hash}
+    `
+
+    return row
+      ? {
+          projectId: row.project_id,
+          hash: row.hash,
+          workflowId: row.workflow_id,
+          shape: parseJson(row.shape),
+          registeredAt: new Date(row.registered_at),
+          lastRegisteredAt: new Date(row.last_registered_at),
+        }
+      : null
+  }
+}
+
+interface WorkflowDefinitionDatabaseRow {
+  project_id: string
+  hash: string
+  workflow_id: string
+  shape: WorkflowShape | string
+  registered_at: Date | string
+  last_registered_at: Date | string
 }
 
 export class PgWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunStorage {
@@ -741,7 +833,12 @@ export class PgWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
       }
 
       try {
+        // One statement: the run is locked above, so moving its current node costs no round trip.
         const [row] = await tx<WorkflowNodeRunDatabaseRow[]>`
+          WITH current_node AS (
+            UPDATE workflow_runs SET current_node_index = ${input.nodeIndex}
+            WHERE project_id = ${input.projectId} AND id = ${input.workflowRunId}
+          )
           INSERT INTO workflow_node_runs (
             project_id,
             id,
@@ -924,6 +1021,10 @@ function rowToWorkflowRunRecord(row: WorkflowRunDatabaseRow): WorkflowRunRecord 
     error: row.error === null ? undefined : parseSixbFailure(row.error, WORKFLOW_RUN_FAILURE_CODES),
     ...pgRunExecutionFields(row),
     ...rowToWorkflowRunWait(row),
+    ...(row.definition_hash === null ? {} : { definitionHash: row.definition_hash }),
+    ...(row.current_node_index === null
+      ? {}
+      : { currentNodeIndex: Number(row.current_node_index) }),
   }
 }
 
@@ -1017,6 +1118,8 @@ interface WorkflowRunDatabaseRow extends PgRunExecutionColumns {
   wait_reason: string | null
   wait_node_run_id: string | null
   wake_at: Date | string | null
+  definition_hash: string | null
+  current_node_index: number | string | null
 }
 
 interface WorkflowNodeRunDatabaseRow {

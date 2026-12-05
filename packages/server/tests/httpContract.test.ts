@@ -2279,6 +2279,78 @@ describe("SixbServer HTTP contract", () => {
     })
   })
 
+  test("cancels a run of a workflow a deploy removed", async () => {
+    // Guard proof: restore the route's 404 for a run whose workflow is not defined; this gets it.
+    await withHttpContractServer(async ({ baseUrl, sixb }) => {
+      const runs = sixb.storage.workflowRuns!
+      const runId = "removed-workflow-run"
+      const executionId = await createTestWorkflowExecution(sixb.storage.executions, {
+        projectId: sixb.id,
+        workflowId: "removed-workflow",
+        runId,
+      })
+      await runs.queue({
+        id: runId,
+        projectId: sixb.id,
+        executionId,
+        workflowId: "removed-workflow",
+        input: {},
+      })
+
+      // The release that ran it registered its shape: three steps, the run in the second.
+      const step = (id: string) => ({ type: "step" as const, id, key: id, input: {}, output: {} })
+      await runs.definitions.register({
+        projectId: sixb.id,
+        definitions: [
+          {
+            workflowId: "removed-workflow",
+            hash: "removed-hash",
+            shape: {
+              id: "removed-workflow",
+              input: {},
+              triggers: [],
+              nodes: [step("load"), step("review"), step("send")],
+            },
+          },
+        ],
+      })
+      await runs.startOrReclaim({
+        projectId: sixb.id,
+        id: runId,
+        execution: { token: "old-release", queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+        definitionHashes: new Map([["removed-workflow", "removed-hash"]]),
+      })
+      await runs.nodes.start({
+        id: `${runId}:node:1`,
+        projectId: sixb.id,
+        workflowRunId: runId,
+        workflowId: "removed-workflow",
+        nodeIndex: 1,
+        nodeType: "step",
+        nodeId: "review",
+        nodeKey: "review",
+        input: {},
+        executionToken: "old-release",
+      })
+
+      const response = await fetch(`${baseUrl}/api/workflow-runs/${runId}/cancel`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({}),
+      })
+      expect(response.status).toBe(200)
+      expect(await response.json()).toMatchObject({
+        run: { id: runId, status: "cancelled" },
+        nodes: [{ nodeId: "review", status: "cancelled" }],
+      })
+
+      const finished = await sixb.events.read({ types: ["workflow.run.node.finished"] })
+      expect(finished.map((event) => event.payload)).toMatchObject([
+        { runId, nodeIndex: 1, totalNodes: 3, status: "cancelled" },
+      ])
+    })
+  })
+
   test("returns a typed workflow agent trace and failure phase", async () => {
     await withHttpContractServer(async ({ baseUrl, sixb }) => {
       const runs = sixb.storage.workflowRuns!

@@ -132,7 +132,13 @@ function workflowPrimitive(
       })
       return runs.queue({ id, projectId, executionId, workflowId: "review", input: {} })
     },
-    startOrReclaim: (input) => runs.startOrReclaim(input),
+    async startOrReclaim(input) {
+      // Asked without the worker's shape hashes, a store knows every workflow.
+      const claim = await runs.startOrReclaim(input)
+      if (claim.outcome === "unknown") throw new Error("[Test] No workflow should be unknown here.")
+
+      return claim
+    },
     confirmExecutionOwnership: (input) => runs.confirmExecutionOwnership(input),
     releaseExecution: (input) => runs.releaseExecution(input),
     listLost: (input) => runs.listLost({ ...input, projectId }),

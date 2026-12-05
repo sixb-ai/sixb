@@ -276,6 +276,7 @@ events
         | "internal.unexpected"
         | "runtime.cancelled"
         | "workflow.node_failed"
+        | "workflow.definition_changed"
         | "ai.usage_limit_exceeded"
         | "ai.usage_limit_unavailable" = event.payload.error.code
       const message: string = event.payload.error.message

@@ -45,7 +45,8 @@ review is submitted, or the task answers, the run is due and resumes on the next
   sending an email, is too late by then.
 - A run that can no longer resume ends `failed`, and its error names the node. This happens when a
   deploy changed the workflow so that what the run stored no longer fits, such as a review response
-  without a field the new response requires.
+  without a field the new response requires. See
+  [Change a workflow while runs wait](overview.md#change-a-workflow-while-runs-wait).
 
 ## Cancel a run
 

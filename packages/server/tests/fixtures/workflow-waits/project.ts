@@ -43,6 +43,12 @@ const approvePaymentWithNote = defineIntervention("approve-payment")
   .input({ invoice: ref(Invoice), amount: "double" })
   .response({ approved: "boolean", note: "string" })
 
+/** Another deploy checks the supplier before the approval, in the approval's place. */
+const checkSupplier = defineWorkflowStep("check-supplier")
+  .input({ invoice: ref(Invoice), amount: "double", supplier: "string" })
+  .output({ invoice: ref(Invoice), amount: "double" })
+  .run(({ input }) => ({ invoice: input.invoice, amount: input.amount }))
+
 const recordApproval = defineWorkflowStep("record-approval")
   .input({ approved: "boolean" })
   .output({ recorded: "boolean" })
@@ -51,14 +57,17 @@ const recordApproval = defineWorkflowStep("record-approval")
     return { recorded: input.approved }
   })
 
-export function approveInvoice(version: "v1" | "v2" = "v1"): WorkflowDefinition {
+export type ProjectVersion = "v1" | "v2" | "v3"
+
+export function approveInvoice(version: ProjectVersion = "v1"): WorkflowDefinition {
   const draft = defineWorkflow("approve-invoice")
     .input({ invoice: ref(Invoice) })
     .then(matchInvoice)
 
-  return version === "v1"
-    ? draft.then(approvePayment).then(recordApproval)
-    : draft.then(approvePaymentWithNote).then(recordApproval)
+  if (version === "v2") return draft.then(approvePaymentWithNote).then(recordApproval)
+  if (version === "v3") return draft.then(checkSupplier).then(approvePayment).then(recordApproval)
+
+  return draft.then(approvePayment).then(recordApproval)
 }
 
 /** Holds the last part of a batch until the test lets it go: the moment its worker is stopped. */
@@ -93,7 +102,7 @@ export const reconcileBatch = defineWorkflow("reconcile-batch")
 export interface ProjectOptions {
   readonly connectionString: string
   readonly schemaName: string
-  readonly version?: "v1" | "v2"
+  readonly version?: ProjectVersion
   /** Shared by the hosts that stand for workers of one deployment, as one queue service. */
   readonly queues?: InMemoryQueues
   readonly extraWorkflows?: readonly WorkflowDefinition[]

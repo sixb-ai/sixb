@@ -38,6 +38,7 @@ const HTTP_STATUS_BY_ERROR_CODE: Partial<Record<SixbErrorCode, number>> = {
   "object.unique_violation": 409,
   "runtime.stopping": 503,
   "vector.response_invalid": 502,
+  "workflow.definition_changed": 409,
   "ai.usage_limit_exceeded": 429,
   "ai.usage_limit_unavailable": 429,
   "storage.unavailable": 503,

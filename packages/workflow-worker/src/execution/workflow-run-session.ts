@@ -37,6 +37,11 @@ import type {
   WorkflowLogSession,
   WorkflowRunResult,
 } from "../types"
+import {
+  assertStartedNodesUnchanged,
+  unlessNewerRelease,
+  whereStoredValuesFit,
+} from "./definition-check"
 import type { WorkflowExecutionState, WorkflowNodeExecutorRegistry } from "./node-executor"
 import { WorkflowNodeRunner } from "./workflow-node-runner"
 
@@ -156,18 +161,40 @@ export class WorkflowRunSession {
       workflowRunId: run.id,
       order: "asc",
     })
-    const recovery = analyzeRunningWorkflowHistory({
-      workflow,
-      workflowRunId: run.id,
-      nodeRuns: listed.nodes,
-    })
-    const state = reconstructWorkflowState({
-      workflow,
+    const definition = {
+      workflowRuns: runtime.workflowRuns,
+      projectId: runtime.projectId,
       run,
-      nodeRuns: recovery.completed,
-      upToNodeIndex: recovery.resumeFromIndex,
-      valueTypesById,
+      definitionHash: job.definitionHash,
+    }
+    const { recovery, state } = await unlessNewerRelease(definition, async () => {
+      assertStartedNodesUnchanged({ workflow, workflowRunId: run.id, nodeRuns: listed.nodes })
+
+      const recovery = analyzeRunningWorkflowHistory({
+        workflow,
+        workflowRunId: run.id,
+        nodeRuns: listed.nodes,
+      })
+      const state = reconstructWorkflowState({
+        workflow,
+        run,
+        nodeRuns: recovery.completed,
+        upToNodeIndex: recovery.resumeFromIndex,
+        valueTypesById,
+      })
+
+      return { recovery, state }
     })
+
+    // The run passed its check: from here it runs on this worker's shape, which it now records.
+    if (job.definitionHash && job.definitionHash !== run.definitionHash) {
+      await runtime.workflowRuns.recordDefinition({
+        projectId: runtime.projectId,
+        id: run.id,
+        executionToken: job.execution.token,
+        definitionHash: job.definitionHash,
+      })
+    }
 
     const recorder = new WorkflowRunRecorder({
       projectId: runtime.projectId,
@@ -224,14 +251,32 @@ export class WorkflowRunSession {
       workflowRunId: run.id,
       id: job.nodeRunId,
     })
-    if (resumeNode.nodeType === "intervention") {
-      return WorkflowRunSession.createForInterventionResume(input, options, {
+
+    const definition = {
+      workflowRuns: runtime.workflowRuns,
+      projectId: runtime.projectId,
+      run,
+      definitionHash: job.definitionHash,
+    }
+    return unlessNewerRelease(definition, () =>
+      WorkflowRunSession.createForNodeResume(input, options, {
         signal,
         workflow,
         valueTypesById,
         run,
         nodeRun: resumeNode,
       })
+    )
+  }
+
+  private static async createForNodeResume(
+    input: RunWorkflowResumeJobInput,
+    options: { readonly executors: WorkflowNodeExecutorRegistry },
+    context: WorkflowResumeContext
+  ): Promise<WorkflowRunSession | WorkflowRunResult> {
+    const { workflow, run, nodeRun: resumeNode } = context
+    if (resumeNode.nodeType === "intervention") {
+      return WorkflowRunSession.createForInterventionResume(input, options, context)
     }
     if (resumeNode.nodeType !== "agent") {
       throw createSixbError(
@@ -247,13 +292,7 @@ export class WorkflowRunSession {
         }
       )
     }
-    return WorkflowRunSession.createForAgentNodeResume(input, options, {
-      signal,
-      workflow,
-      valueTypesById,
-      run,
-      nodeRun: resumeNode,
-    })
+    return WorkflowRunSession.createForAgentNodeResume(input, options, context)
   }
 
   private static async createForInterventionResume(
@@ -342,13 +381,21 @@ export class WorkflowRunSession {
       )
     }
 
+    assertStartedNodesUnchanged({ workflow, workflowRunId: run.id, nodeRuns: nodeRuns.nodes })
+
     const interventionNode = requireInterventionNode(workflow, intervention)
-    const response = validateWorkflowInterventionResponse({
-      workflowId: workflow.id,
-      intervention: interventionNode.intervention,
-      value: intervention.response,
-      valueTypesById,
-    })
+    const submitted = intervention.response
+    const response = whereStoredValuesFit(
+      { workflowId: workflow.id, workflowRunId: run.id },
+      { value: "response", nodeRun: waitingNode },
+      () =>
+        validateWorkflowInterventionResponse({
+          workflowId: workflow.id,
+          intervention: interventionNode.intervention,
+          value: submitted,
+          valueTypesById,
+        })
+    )
     const responseSnapshot = snapshotWorkflowInterventionResponse({
       workflowId: workflow.id,
       intervention: interventionNode.intervention,
@@ -478,13 +525,21 @@ export class WorkflowRunSession {
         }
       )
     }
+    assertStartedNodesUnchanged({ workflow, workflowRunId: run.id, nodeRuns: nodeRuns.nodes })
+
     const agentNode = requireAgentNode(workflow, nodeRun)
-    const output = validateWorkflowAgentStepOutput({
-      workflowId: workflow.id,
-      agentStep: agentNode.agentStep,
-      value: nodeRun.output,
-      valueTypesById,
-    })
+    const stored = nodeRun.output
+    const output = whereStoredValuesFit(
+      { workflowId: workflow.id, workflowRunId: run.id },
+      { value: "output", nodeRun },
+      () =>
+        validateWorkflowAgentStepOutput({
+          workflowId: workflow.id,
+          agentStep: agentNode.agentStep,
+          value: stored,
+          valueTypesById,
+        })
+    )
     const state = reconstructWorkflowState({
       workflow,
       run,
@@ -766,8 +821,8 @@ function completedWorkflowResumeResult(
 }
 
 /**
- * Takes the waiting run for this execution, and finishes the node it waited on with `answer` in
- * the same transaction. Two deliveries of one wake both get here: the one that loses finds the run
+ * Takes the waiting run for this execution, on the shape it was just checked against, and finishes
+ * the node it waited on with `answer` in the same transaction. Two deliveries of one wake both get here: the one that loses finds the run
  * held, and comes back once it is released, or finds it moved on, and stops.
  */
 async function resumeWorkflowRun(
@@ -786,6 +841,7 @@ async function resumeWorkflowRun(
       id: job.id,
       nodeRunId: nodeRun.id,
       execution: job.execution,
+      definitionHash: job.definitionHash,
     })
     if (resumed.outcome === "held") throw new RunOwnedElsewhereError(job.id, resumed.ownedUntil)
     if (resumed.outcome !== "resumed") return null
@@ -1019,11 +1075,16 @@ function reconstructWorkflowState(input: {
   readonly upToNodeIndex: number
   readonly valueTypesById: ReadonlyMap<string, ValueType>
 }): WorkflowExecutionState {
-  const workflowInput = validateWorkflowInput({
-    workflow: input.workflow,
-    value: input.run.input,
-    valueTypesById: input.valueTypesById,
-  })
+  const workflowInput = whereStoredValuesFit(
+    { workflowId: input.workflow.id, workflowRunId: input.run.id },
+    { value: "input" },
+    () =>
+      validateWorkflowInput({
+        workflow: input.workflow,
+        value: input.run.input,
+        valueTypesById: input.valueTypesById,
+      })
+  )
   const state: WorkflowExecutionState = {
     workflowInput,
     current: workflowInput,
@@ -1083,7 +1144,11 @@ function applyCompletedNodeToState(input: {
     )
   }
 
-  const stateOutput = restoreCompletedNodeOutput(input)
+  const stateOutput = whereStoredValuesFit(
+    { workflowId: input.workflowId, workflowRunId: input.nodeRun.workflowRunId },
+    { value: input.node.type === "intervention" ? "response" : "output", nodeRun: input.nodeRun },
+    () => restoreCompletedNodeOutput(input)
+  )
   if (!stateOutput) return
 
   input.state.current = stateOutput

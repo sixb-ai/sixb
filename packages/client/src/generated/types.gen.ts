@@ -9415,6 +9415,7 @@ export type ListWorkflowsResponses = {
           | "internal.unexpected"
           | "runtime.cancelled"
           | "workflow.node_failed"
+          | "workflow.definition_changed"
           | "ai.usage_limit_exceeded"
           | "ai.usage_limit_unavailable"
         message: string
@@ -9605,6 +9606,7 @@ export type GetWorkflowResponses = {
           | "internal.unexpected"
           | "runtime.cancelled"
           | "workflow.node_failed"
+          | "workflow.definition_changed"
           | "ai.usage_limit_exceeded"
           | "ai.usage_limit_unavailable"
         message: string
@@ -9880,9 +9882,25 @@ export type SubmitWorkflowInterventionErrors = {
     error: string
   }
   /**
+   * Response for status 409
+   */
+  409: {
+    error: string
+    /**
+     * Stable machine-readable failure code for programmatic handling.
+     */
+    code: "workflow.definition_changed"
+  }
+  /**
    * Response for status 501
    */
   501: {
+    error: string
+  }
+  /**
+   * Response for status 503
+   */
+  503: {
     error: string
   }
 }
@@ -10114,6 +10132,7 @@ export type ListWorkflowRunsResponses = {
           | "internal.unexpected"
           | "runtime.cancelled"
           | "workflow.node_failed"
+          | "workflow.definition_changed"
           | "ai.usage_limit_exceeded"
           | "ai.usage_limit_unavailable"
         message: string
@@ -10197,6 +10216,7 @@ export type GetWorkflowRunResponses = {
           | "internal.unexpected"
           | "runtime.cancelled"
           | "workflow.node_failed"
+          | "workflow.definition_changed"
           | "ai.usage_limit_exceeded"
           | "ai.usage_limit_unavailable"
         message: string
@@ -10284,6 +10304,7 @@ export type GetWorkflowRunResponses = {
           | "internal.unexpected"
           | "runtime.cancelled"
           | "workflow.node_failed"
+          | "workflow.definition_changed"
           | "ai.usage_limit_exceeded"
           | "ai.usage_limit_unavailable"
         message: string
@@ -10586,6 +10607,7 @@ export type GetWorkflowAgentNodeExecutionResponses = {
                     | "webhook.delivery_failed"
                     | "webhook.delivery_rejected"
                     | "workflow.node_failed"
+                    | "workflow.definition_changed"
                   message: string
                   retryable: boolean
                   at: string
@@ -10911,6 +10933,7 @@ export type CancelWorkflowRunResponses = {
           | "internal.unexpected"
           | "runtime.cancelled"
           | "workflow.node_failed"
+          | "workflow.definition_changed"
           | "ai.usage_limit_exceeded"
           | "ai.usage_limit_unavailable"
         message: string
@@ -10998,6 +11021,7 @@ export type CancelWorkflowRunResponses = {
           | "internal.unexpected"
           | "runtime.cancelled"
           | "workflow.node_failed"
+          | "workflow.definition_changed"
           | "ai.usage_limit_exceeded"
           | "ai.usage_limit_unavailable"
         message: string
@@ -13372,6 +13396,7 @@ export type RequestActionErrors = {
       | "webhook.delivery_failed"
       | "webhook.delivery_rejected"
       | "workflow.node_failed"
+      | "workflow.definition_changed"
   }
   /**
    * Response for status 503
@@ -15721,6 +15746,7 @@ export type ListAgentThreadMessagesResponses = {
                       | "webhook.delivery_failed"
                       | "webhook.delivery_rejected"
                       | "workflow.node_failed"
+                      | "workflow.definition_changed"
                     message: string
                     retryable: boolean
                     at: string
@@ -16418,6 +16444,7 @@ export type PostAgentThreadMessageResponses = {
                       | "webhook.delivery_failed"
                       | "webhook.delivery_rejected"
                       | "workflow.node_failed"
+                      | "workflow.definition_changed"
                     message: string
                     retryable: boolean
                     at: string
@@ -16961,6 +16988,7 @@ export type ListAgentThreadInboxResponses = {
                       | "webhook.delivery_failed"
                       | "webhook.delivery_rejected"
                       | "workflow.node_failed"
+                      | "workflow.definition_changed"
                     message: string
                     retryable: boolean
                     at: string
@@ -17494,6 +17522,7 @@ export type UpdateAgentThreadInboxItemResponses = {
                       | "webhook.delivery_failed"
                       | "webhook.delivery_rejected"
                       | "workflow.node_failed"
+                      | "workflow.definition_changed"
                     message: string
                     retryable: boolean
                     at: string
@@ -18178,6 +18207,7 @@ export type EditAgentThreadMessageResponses = {
                       | "webhook.delivery_failed"
                       | "webhook.delivery_rejected"
                       | "workflow.node_failed"
+                      | "workflow.definition_changed"
                     message: string
                     retryable: boolean
                     at: string
@@ -20665,6 +20695,7 @@ export type ListAgentThreadApprovalsResponses = {
                 | "webhook.delivery_failed"
                 | "webhook.delivery_rejected"
                 | "workflow.node_failed"
+                | "workflow.definition_changed"
               message: string
               retryable: boolean
               at: string
@@ -20906,6 +20937,7 @@ export type DecideAgentApprovalResponses = {
                 | "webhook.delivery_failed"
                 | "webhook.delivery_rejected"
                 | "workflow.node_failed"
+                | "workflow.definition_changed"
               message: string
               retryable: boolean
               at: string
@@ -21260,6 +21292,7 @@ export type ListAgentApprovalsResponses = {
                 | "webhook.delivery_failed"
                 | "webhook.delivery_rejected"
                 | "workflow.node_failed"
+                | "workflow.definition_changed"
               message: string
               retryable: boolean
               at: string
@@ -21640,6 +21673,7 @@ export type ListObservedAgentThreadMessagesResponses = {
                       | "webhook.delivery_failed"
                       | "webhook.delivery_rejected"
                       | "workflow.node_failed"
+                      | "workflow.definition_changed"
                     message: string
                     retryable: boolean
                     at: string

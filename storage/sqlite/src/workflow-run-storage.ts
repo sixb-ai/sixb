@@ -12,13 +12,14 @@ import {
 import {
   assertWorkflowAgentNodeRunExecution,
   assertWorkflowRunExecution,
+  planWorkflowRunClaim,
 } from "@sixb/core/internal/workflow-run-storage-provider"
 import type { WorkflowIOSnapshot } from "@sixb/core/internal/workflows"
 import type {
   CancelledWorkflowRun,
   CancelWorkflowAgentNodeRunInput,
   CancelWorkflowRunInput,
-  ClaimRunInput,
+  ClaimWorkflowRunInput,
   ConfirmWorkflowAgentNodeRunExecutionOwnershipInput,
   ConfirmWorkflowRunExecutionOwnershipInput,
   CreateWorkflowAgentNodeRunInput,
@@ -40,18 +41,22 @@ import type {
   ParkWorkflowRunInput,
   QueueWorkflowRunInput,
   ReclaimWorkflowAgentNodeRunInput,
+  RecordWorkflowRunDefinitionInput,
+  RegisterWorkflowDefinitionsInput,
   ReleaseRunExecutionInput,
   ResumedWorkflowRun,
   ResumeWorkflowRunInput,
-  RunClaim,
   StartWorkflowAgentNodeRunInput,
   StartWorkflowNodeRunInput,
   WakeWorkflowRunInput,
   WokenWorkflowRun,
   WorkflowAgentNodeRunRecord,
   WorkflowAgentNodeRunStorage,
+  WorkflowDefinitionRecord,
+  WorkflowDefinitionStorage,
   WorkflowNodeRunRecord,
   WorkflowNodeRunStorage,
+  WorkflowRunClaim,
   WorkflowRunRecord,
   WorkflowRunStorage,
   WorkflowRunWait,
@@ -63,13 +68,14 @@ import {
 } from "@sixb/core/storage"
 import { queryLatestRunsByOwnerId } from "./latest-run-query"
 import {
-  claimSqliteRun,
   confirmSqliteRunExecution,
   listLostSqliteRuns,
   releaseSqliteRun,
+  requireSqliteRun,
   type SqliteRunExecutionColumns,
   type SqliteRunTable,
   sqliteRunExecutionFields,
+  takeSqliteRun,
 } from "./run-claim-sql"
 import {
   appendRunListFilters,
@@ -107,6 +113,7 @@ const WORKFLOW_RUNS: SqliteRunTable<WorkflowRunDatabaseRow, WorkflowRunRecord> =
 export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
   readonly nodes: SqliteWorkflowNodeRunStorage
   readonly agentNodes: SqliteWorkflowAgentNodeRunStorage
+  readonly definitions: SqliteWorkflowDefinitionStorage
 
   private readonly connection: SqliteStoreConnection
   private readonly db: Database
@@ -119,6 +126,7 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
 
     this.nodes = new SqliteWorkflowNodeRunStorage(this.db)
     this.agentNodes = new SqliteWorkflowAgentNodeRunStorage(this.db, this.executions)
+    this.definitions = new SqliteWorkflowDefinitionStorage(this.db)
   }
 
   async queue(input: QueueWorkflowRunInput): Promise<WorkflowRunRecord> {
@@ -172,8 +180,17 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
     return this.requireWorkflowRun(input.projectId, input.id)
   }
 
-  async startOrReclaim(input: ClaimRunInput): Promise<RunClaim<WorkflowRunRecord>> {
-    return this.db.transaction(() => claimSqliteRun(this.db, WORKFLOW_RUNS, input))()
+  async startOrReclaim(input: ClaimWorkflowRunInput): Promise<WorkflowRunClaim> {
+    return this.db.transaction((): WorkflowRunClaim => {
+      const existing = requireSqliteRun(this.db, WORKFLOW_RUNS, input.projectId, input.id)
+
+      const plan = planWorkflowRunClaim(existing, input)
+      if (!plan.take) return plan.claim
+
+      return takeSqliteRun(this.db, WORKFLOW_RUNS, input, plan, {
+        definition_hash: plan.definitionHash,
+      })
+    })()
   }
 
   async listLost(input: ListLostRunsInput): Promise<readonly WorkflowRunRecord[]> {
@@ -188,6 +205,26 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
     input: ConfirmWorkflowRunExecutionOwnershipInput
   ): Promise<WorkflowRunRecord> {
     return this.db.transaction(() => confirmSqliteRunExecution(this.db, WORKFLOW_RUNS, input))()
+  }
+
+  async recordDefinition(input: RecordWorkflowRunDefinitionInput): Promise<WorkflowRunRecord> {
+    const updated = this.db
+      .query(
+        `
+        UPDATE workflow_runs SET definition_hash = ?
+        WHERE project_id = ? AND id = ? AND status = 'running' AND execution_token = ?
+        RETURNING *
+      `
+      )
+      .get(
+        input.definitionHash,
+        input.projectId,
+        input.id,
+        input.executionToken
+      ) as WorkflowRunDatabaseRow | null
+    if (!updated) throw WORKFLOW_RUNS.staleExecution(input.id)
+
+    return rowToWorkflowRunRecord(updated)
   }
 
   async finish(input: FinishWorkflowRunInput): Promise<WorkflowRunRecord> {
@@ -440,13 +477,15 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
             execution_queue_lease_expires_at = ?,
             wait_reason = NULL,
             wait_node_run_id = NULL,
-            wake_at = NULL
+            wake_at = NULL,
+            definition_hash = COALESCE(?, definition_hash)
           WHERE project_id = ? AND id = ?
         `
         )
         .run(
           input.execution?.token ?? null,
           input.execution?.queueLeaseExpiresAt.toISOString() ?? null,
+          input.definitionHash ?? null,
           input.projectId,
           input.id
         )
@@ -574,6 +613,67 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
 
     return rowToWorkflowRunRecord(record)
   }
+}
+
+export class SqliteWorkflowDefinitionStorage implements WorkflowDefinitionStorage {
+  constructor(private readonly db: Database) {}
+
+  async register(input: RegisterWorkflowDefinitionsInput): Promise<void> {
+    const registeredAt = (input.registeredAt ?? new Date()).toISOString()
+    const insert = this.db.query(
+      `
+      INSERT INTO workflow_definitions (
+        project_id, hash, workflow_id, shape, registered_at, last_registered_at
+      )
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT (project_id, hash) DO UPDATE
+        SET last_registered_at = excluded.last_registered_at
+        WHERE workflow_definitions.last_registered_at < excluded.last_registered_at
+    `
+    )
+
+    this.db.transaction(() => {
+      for (const definition of input.definitions) {
+        insert.run(
+          input.projectId,
+          definition.hash,
+          definition.workflowId,
+          JSON.stringify(definition.shape),
+          registeredAt,
+          registeredAt
+        )
+      }
+    })()
+  }
+
+  async get(params: {
+    readonly projectId: string
+    readonly hash: string
+  }): Promise<WorkflowDefinitionRecord | null> {
+    const row = this.db
+      .query("SELECT * FROM workflow_definitions WHERE project_id = ? AND hash = ?")
+      .get(params.projectId, params.hash) as WorkflowDefinitionDatabaseRow | null
+
+    return row
+      ? {
+          projectId: row.project_id,
+          hash: row.hash,
+          workflowId: row.workflow_id,
+          shape: JSON.parse(row.shape),
+          registeredAt: new Date(row.registered_at),
+          lastRegisteredAt: new Date(row.last_registered_at),
+        }
+      : null
+  }
+}
+
+interface WorkflowDefinitionDatabaseRow {
+  project_id: string
+  hash: string
+  workflow_id: string
+  shape: string
+  registered_at: string
+  last_registered_at: string
 }
 
 export class SqliteWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunStorage {
@@ -887,6 +987,9 @@ export class SqliteWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
             serializeRecord(input.input),
             startedAt.toISOString()
           )
+        this.db
+          .query("UPDATE workflow_runs SET current_node_index = ? WHERE project_id = ? AND id = ?")
+          .run(input.nodeIndex, input.projectId, input.workflowRunId)
       } catch (error) {
         if (isUniqueConstraintError(error)) {
           throw new WorkflowRunError(
@@ -1058,6 +1161,8 @@ function rowToWorkflowRunRecord(row: WorkflowRunDatabaseRow): WorkflowRunRecord 
     error: row.error === null ? undefined : parseSixbFailure(row.error, WORKFLOW_RUN_FAILURE_CODES),
     ...sqliteRunExecutionFields(row),
     ...rowToWorkflowRunWait(row),
+    ...(row.definition_hash === null ? {} : { definitionHash: row.definition_hash }),
+    ...(row.current_node_index === null ? {} : { currentNodeIndex: row.current_node_index }),
   }
 }
 
@@ -1138,6 +1243,8 @@ interface WorkflowRunDatabaseRow extends SqliteRunExecutionColumns {
   wait_reason: string | null
   wait_node_run_id: string | null
   wake_at: string | null
+  definition_hash: string | null
+  current_node_index: number | null
 }
 
 interface WorkflowNodeRunDatabaseRow {

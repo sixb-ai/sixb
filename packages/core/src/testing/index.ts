@@ -273,6 +273,10 @@ export {
   type WorkflowInterventionStorageContractSuiteOptions,
 } from "./workflow-intervention-storage-contract"
 export {
+  runWorkflowRunShapeContractSuite,
+  type WorkflowRunShapeContractSuiteOptions,
+} from "./workflow-run-shape-contract"
+export {
   runWorkflowRunStorageContractSuite,
   type WorkflowRunStorageContractStorage,
   type WorkflowRunStorageContractSuiteOptions,
