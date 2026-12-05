@@ -72,6 +72,8 @@ export interface ActivityWorkflowEntry {
   readonly status: WorkflowRunStatus | "incomplete"
   /** Whether the viewer may read the run itself, as Observability › Runs shows it. */
   readonly runVisible: boolean
+  /** The session retried a failed run, which another execution had requested. */
+  readonly retried?: true
 }
 
 /** A conversation's run: its metadata, and its thread's title only for those who read threads. */
@@ -191,6 +193,23 @@ export async function composeActivityTimeline(
     viewableActionRuns(runtime.objectReader, runtime.authorization, actionRuns),
   ])
 
+  // A retry is recorded with an execution of its own beside the run's: its run is found by id.
+  const retriedRunIds = executions.flatMap((execution) =>
+    execution.executor.type === "primitive" &&
+    execution.executor.kind === "workflow" &&
+    !workflowRuns.some((run) => run.executionId === execution.id)
+      ? [execution.executor.runId]
+      : []
+  )
+  const retriedRuns = await Promise.all(
+    [...new Set(retriedRunIds)].map(
+      (id) => storage.workflowRuns?.getById({ projectId, id }) ?? Promise.resolve(null)
+    )
+  )
+  const retriedRunById = new Map(
+    retriedRuns.flatMap((run) => (run ? [[run.id, run] as const] : []))
+  )
+
   const actionRunByExecution = new Map(actionRuns.map((run) => [run.executionId, run]))
   const viewableRunIds = new Set(viewableRuns.map((run) => run.id))
   const workflowRunByExecution = new Map(workflowRuns.map((run) => [run.executionId, run]))
@@ -234,7 +253,9 @@ export async function composeActivityTimeline(
       }
 
       if (executor.kind === "workflow") {
-        const run = workflowRunByExecution.get(execution.id)
+        const requested = workflowRunByExecution.get(execution.id)
+        const retried = requested ? undefined : retriedRunById.get(executor.runId)
+        const run = requested ?? retried
 
         // A run a workflow node started shows on its parent's page, not as activity of its own.
         if (run?.parentRunId !== undefined) return []
@@ -248,6 +269,7 @@ export async function composeActivityTimeline(
             runId: executor.runId,
             status: run?.status ?? "incomplete",
             runVisible: run !== undefined && canViewWorkflowRun(runtime.authorization, run),
+            ...(retried ? { retried: true as const } : {}),
           },
         ]
       }

@@ -44,6 +44,8 @@ export const forEachNodeExecutor: WorkflowNodeExecutor<WorkflowForEachNodeDefini
 
   execute({ node, nodeIndex, nodeRun, prepared, context }) {
     const expected = Number(nodeRun.input.items)
+    const childId = (itemIndex: number) =>
+      workflowChildRunId(context.job.id, nodeIndex, itemIndex, nodeRun.attempt)
 
     return runChildren({
       node,
@@ -55,11 +57,29 @@ export const forEachNodeExecutor: WorkflowNodeExecutor<WorkflowForEachNodeDefini
         remainingItems(node, context, prepared, nodeRun)
           .slice(from)
           .map((input, offset) => ({
-            id: workflowChildRunId(context.job.id, nodeIndex, from + offset),
+            id: childId(from + offset),
             workflow: node.workflow,
             input,
             itemIndex: from + offset,
           })),
+      // Restarted by a retry, it keeps the children that succeeded and starts the items of the
+      // others again, from the input each stored: the items are those it started from.
+      replacements: {
+        among: ["failed", "cancelled"],
+        replace: (earlier) => {
+          const itemIndex = earlier.itemIndex ?? 0
+          const id = childId(itemIndex)
+          if (earlier.id === id) return null
+
+          return {
+            id,
+            workflow: node.workflow,
+            input: earlier.input,
+            itemIndex,
+            replaces: earlier.id,
+          }
+        },
+      },
       finish: async (counts) => {
         const failed = counts.failed + counts.cancelled
 

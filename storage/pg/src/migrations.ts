@@ -505,6 +505,7 @@ export const postgresStorageMigrations = defineStorageMigrations<PostgresMigrati
     pgSql("128-workflow-concurrency-keys", workflowConcurrencyKeysSql),
     pgSql("129-workflow-node-conditions", workflowNodeConditionsSql),
     pgSql("130-workflow-children", workflowChildrenSql),
+    pgSql("131-workflow-run-retries", workflowRunRetriesSql),
   ],
 })
 
@@ -659,3 +660,4 @@ import workflowNodeConditionsSql from "./migrations/129-workflow-node-conditions
   type: "text",
 }
 import workflowChildrenSql from "./migrations/130-workflow-children.sql" with { type: "text" }
+import workflowRunRetriesSql from "./migrations/131-workflow-run-retries.sql" with { type: "text" }

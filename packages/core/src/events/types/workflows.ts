@@ -20,6 +20,21 @@ export interface WorkflowRunQueuedEvent extends EventEnvelope {
   }
 }
 
+/** A failed run went back to the queue, to restart at `nodeIndex`, under the same run id. */
+export interface WorkflowRunRetriedEvent extends EventEnvelope {
+  type: "workflow.run.retried"
+  topic: "workflows"
+  partitionKey: string
+  payload: {
+    workflowId: string
+    runId: string
+    /** The node it restarts at: the one that failed, or the one after the last that ran. */
+    nodeIndex: number
+    nodeId?: string
+    retriedAt: string
+  }
+}
+
 export interface WorkflowRunStartedEvent extends EventEnvelope {
   type: "workflow.run.started"
   topic: "workflows"
@@ -28,6 +43,8 @@ export interface WorkflowRunStartedEvent extends EventEnvelope {
     workflowId: string
     runId: string
     startedAt: string
+    /** For a run a workflow node started: the run that waits on it. */
+    parentRunId?: string
   }
 }
 
@@ -127,6 +144,8 @@ export interface WorkflowRunFinishedEvent extends EventEnvelope {
     status: "succeeded" | "failed" | "cancelled"
     finishedAt: string
     error?: SixbFailure<WorkflowRunFailureCode>
+    /** For a run a workflow node started: the run that waits on it, whose page counts it. */
+    parentRunId?: string
   }
 }
 
@@ -188,6 +207,7 @@ export interface WorkflowInterventionExpiredEvent extends EventEnvelope {
 
 export type WorkflowEvent =
   | WorkflowRunQueuedEvent
+  | WorkflowRunRetriedEvent
   | WorkflowRunStartedEvent
   | WorkflowRunNodeStartedEvent
   | WorkflowRunWaitingEvent

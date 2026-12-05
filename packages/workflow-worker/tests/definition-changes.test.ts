@@ -255,11 +255,14 @@ describe("a deploy that changes a workflow while a run waits on a review", () =>
       message:
         "The workflow changed in a way this run can't resume on. Node 2, intervention 'review-classification', is now step 'check-sender'.",
       retryable: false,
+      // Removal proof: drop `reason` from `workflowDefinitionChanged`'s details; the run's page
+      // then says only where it failed.
       details: {
         workflowId: "classify-thread",
         workflowRunId: "thread-1",
         nodeId: "review-classification",
         nodeIndex: 1,
+        reason: "Node 2, intervention 'review-classification', is now step 'check-sender'.",
       },
     })
     expect(run?.definitionHash).toBe(shapeHash(before))

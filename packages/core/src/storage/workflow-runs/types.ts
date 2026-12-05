@@ -218,7 +218,10 @@ export interface WorkflowRunRecord {
   readonly concurrencyKey?: string
   /** For a run a workflow node started: the run that waits on it. Its requester is the parent's. */
   readonly parentRunId?: string
-  /** The node of `parentRunId` that started it, and that its end wakes. */
+  /**
+   * The node of `parentRunId` that started it, and that its end wakes. Absent once a retry of its
+   * parent replaced it: the child the retry started for its item counts for the node instead.
+   */
   readonly parentNodeRunId?: string
   /** Its item's place among a `.forEach()` node's children, from 0. */
   readonly itemIndex?: number
@@ -264,6 +267,16 @@ export interface WorkflowNodeRunRecord {
    * `WORKFLOW_NODE_EARLIER_ERRORS_LIMIT`, the most recent ones. Absent when there were none.
    */
   readonly earlierErrors?: readonly SixbFailure<WorkflowRunFailureCode>[]
+  /**
+   * For a node a retry of its run restarted: the attempt it restarted on. A step's retry policy
+   * counts its attempts from there, so each retry of the run gets them all again.
+   */
+  readonly restartAttempt?: number
+  /**
+   * Set by a retry of the run on the node it restarts at, until a worker restarts it: the one
+   * mark that a failed node is to run again. A failed node without it ends its run.
+   */
+  readonly restartRequestedAt?: Date
 }
 
 export interface QueueWorkflowRunInput {
@@ -387,6 +400,22 @@ export interface CancelledWorkflowRun {
   readonly nodes: readonly WorkflowNodeRunRecord[]
 }
 
+/**
+ * Takes a failed run back to `queued`, to restart at `nodeIndex`, and marks the node there, when it
+ * has started, to restart (`restartRequestedAt`): it keeps its id, its input, its requester and
+ * its node runs, and waits for a worker and for its concurrency key as a new request
+ * would, behind the runs queued before it. A child goes back only while its parent still waits on
+ * its node, which then waits for it again. A run with children still active is refused: what its
+ * failure stopped is still stopping.
+ */
+export interface RetryWorkflowRunInput {
+  readonly id: string
+  readonly projectId: string
+  /** The node it restarts at: the one that failed, or the next one when it failed before it. */
+  readonly nodeIndex: number
+  readonly retriedAt?: Date
+}
+
 export interface ResumeWorkflowRunInput {
   readonly id: string
   readonly projectId: string
@@ -463,6 +492,20 @@ export interface RetryWorkflowNodeRunInput {
   readonly executionToken?: string
 }
 
+/**
+ * Restarts the node a retry of its run picks up, failed or cancelled, and asked to restart
+ * (`restartRequestedAt`), which it clears: it runs again from `input`,
+ * on its next attempt, which becomes its `restartAttempt`. Its error stays until it succeeds, as
+ * between two attempts. Fenced by the execution holding the run.
+ */
+export interface RestartWorkflowNodeRunInput {
+  readonly id: string
+  readonly projectId: string
+  readonly input: WorkflowIOSnapshot
+  readonly startedAt?: Date
+  readonly executionToken?: string
+}
+
 /** Takes a node its run waited on back to running, for the execution that resumed the run. */
 export interface ResumeWorkflowNodeRunInput {
   readonly id: string
@@ -497,6 +540,8 @@ export interface ListWorkflowRunsInput {
   readonly parentNodeRunId?: string
   readonly workflowId?: string
   readonly workflowIds?: readonly string[]
+  /** Runs of any workflow but these: those of workflows a deploy removed, given the ones deployed. */
+  readonly excludeWorkflowIds?: readonly string[]
   readonly statuses?: readonly WorkflowRunStatus[]
   readonly startedAfter?: Date
   readonly startedBefore?: Date
@@ -631,6 +676,13 @@ export interface QueueWorkflowChildRunInput {
   readonly input: WorkflowIOSnapshot
   readonly concurrencyKey?: string
   readonly itemIndex?: number
+  /**
+   * A child of the same node, ended, that this one replaces, for a node a retry of its parent
+   * restarted: it leaves the node in the transaction that queues this one. One a retry of its own
+   * took up again is not replaced: the batch is refused, whole, with
+   * `WorkflowReplacedChildRetriedError` naming it.
+   */
+  readonly replaces?: string
 }
 
 export interface QueueWorkflowChildRunsInput {
@@ -735,6 +787,8 @@ export interface WorkflowRunStorage {
    */
   wake(input: WakeWorkflowRunInput): Promise<WokenWorkflowRun | null>
   cancel(input: CancelWorkflowRunInput): Promise<CancelledWorkflowRun>
+  /** Fails with `WorkflowRunError` when the run cannot go back (see `RetryWorkflowRunInput`). */
+  retry(input: RetryWorkflowRunInput): Promise<WorkflowRunRecord>
   /** Fenced by the execution's token, like every write to a running run. */
   recordDefinition(input: RecordWorkflowRunDefinitionInput): Promise<WorkflowRunRecord>
   /** Takes a waiting run back to `running` for the execution that resumes it. */
@@ -744,8 +798,13 @@ export interface WorkflowRunStorage {
    * wakes, and the one a request joins. In a transaction it locks the key first, until the
    * transaction ends, as a claim of a run of that key does: two requests that both find nothing
    * cannot both queue a run, and a run cannot start between a request joining it and its commit.
+   *
+   * With `joinable`, only a run that has started nothing yet: a retried run, queued again with the
+   * nodes it ran, would leave a joining request's change unprocessed.
    */
-  oldestQueued(input: WorkflowConcurrencyKeyInput): Promise<WorkflowRunRecord | null>
+  oldestQueued(
+    input: WorkflowConcurrencyKeyInput & { readonly joinable?: boolean }
+  ): Promise<WorkflowRunRecord | null>
   /**
    * What a run id names, in one read: its run, or the join a request recorded under it. At most
    * one of them exists.
@@ -799,6 +858,8 @@ export interface WorkflowNodeRunStorage {
   retry(input: RetryWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord>
   /** Takes the waiting node of a resumed run back to running. */
   resume(input: ResumeWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord>
+  /** Restarts the failed or cancelled node of a retried run, on its next attempt. */
+  restart(input: RestartWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord>
   finish(input: FinishWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord>
   getById(params: { projectId: string; id: string }): Promise<WorkflowNodeRunRecord | null>
   list(input: ListWorkflowNodeRunsInput): Promise<ListWorkflowNodeRunsResult>

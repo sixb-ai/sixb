@@ -214,6 +214,7 @@ import {
   restoreAgentThreadSandbox,
   restoreArtifact,
   retryAgentRun,
+  retryWorkflowRun,
   revokeAuthAccessToken,
   revokeAuthInvitation,
   revokeAuthServiceAccountAccessToken,
@@ -845,6 +846,9 @@ import type {
   RetryAgentRunData,
   RetryAgentRunError,
   RetryAgentRunResponse,
+  RetryWorkflowRunData,
+  RetryWorkflowRunError,
+  RetryWorkflowRunResponse,
   RevokeAuthAccessTokenData,
   RevokeAuthAccessTokenError,
   RevokeAuthAccessTokenResponse,
@@ -3965,6 +3969,33 @@ export const cancelWorkflowRunMutation = (
   > = {
     mutationFn: async (fnOptions) => {
       const { data } = await cancelWorkflowRun({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
+/**
+ * Retry a failed workflow run where it failed
+ */
+export const retryWorkflowRunMutation = (
+  options?: Partial<Options<RetryWorkflowRunData>>
+): UseMutationOptions<
+  RetryWorkflowRunResponse,
+  RetryWorkflowRunError,
+  Options<RetryWorkflowRunData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    RetryWorkflowRunResponse,
+    RetryWorkflowRunError,
+    Options<RetryWorkflowRunData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await retryWorkflowRun({
         ...options,
         ...fnOptions,
         throwOnError: true,

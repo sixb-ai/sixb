@@ -4,6 +4,7 @@ import {
   snapshotWorkflowInterventionDefaultResponse,
   snapshotWorkflowInterventionInput,
   validateWorkflowInterventionInput,
+  workflowInterventionRecordId,
 } from "@sixb/core/internal/workflows"
 import type { WorkflowNodeExecutor } from "../execution/node-executor"
 import { parkWorkflowRun } from "../execution/park"
@@ -69,7 +70,11 @@ export const interventionNodeExecutor: WorkflowNodeExecutor<WorkflowIntervention
       valueTypesById: context.valueTypesById,
     })
     const requestedAt = new Date()
-    const interventionRecordId = `${context.job.id}:intervention:${nodeIndex}`
+    const interventionRecordId = workflowInterventionRecordId(
+      context.job.id,
+      nodeIndex,
+      nodeRun.attempt
+    )
     const workflowInterventions = context.runtime.storage.workflowInterventions
     if (!workflowInterventions) {
       throw createSixbError(

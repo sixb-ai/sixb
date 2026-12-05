@@ -32089,6 +32089,68 @@
                           "type": "integer",
                           "exclusiveMinimum": true,
                           "minimum": 0
+                        },
+                        "retry": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "retryable": {
+                                  "type": "boolean",
+                                  "enum": [true]
+                                },
+                                "nodeIndex": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "node": {
+                                  "type": "object",
+                                  "properties": {
+                                    "type": {
+                                      "type": "string"
+                                    },
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "key": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": ["type", "id", "key"],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": ["retryable", "nodeIndex"],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "retryable": {
+                                  "type": "boolean",
+                                  "enum": [false]
+                                },
+                                "reason": {
+                                  "type": "string",
+                                  "enum": [
+                                    "not_failed",
+                                    "workflow_removed",
+                                    "workflow_changed",
+                                    "agent_step",
+                                    "replaced",
+                                    "parent_ended",
+                                    "parent_busy",
+                                    "children_active"
+                                  ]
+                                },
+                                "message": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": ["retryable", "reason", "message"],
+                              "additionalProperties": false
+                            }
+                          ]
                         }
                       },
                       "required": [
@@ -32351,6 +32413,10 @@
                               "required": ["code", "message", "retryable", "at"],
                               "additionalProperties": false
                             }
+                          },
+                          "restartAttempt": {
+                            "type": "integer",
+                            "minimum": 2
                           },
                           "agentExecution": {
                             "type": "object",
@@ -34126,6 +34192,68 @@
                           "type": "integer",
                           "exclusiveMinimum": true,
                           "minimum": 0
+                        },
+                        "retry": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "retryable": {
+                                  "type": "boolean",
+                                  "enum": [true]
+                                },
+                                "nodeIndex": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "node": {
+                                  "type": "object",
+                                  "properties": {
+                                    "type": {
+                                      "type": "string"
+                                    },
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "key": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": ["type", "id", "key"],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": ["retryable", "nodeIndex"],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "retryable": {
+                                  "type": "boolean",
+                                  "enum": [false]
+                                },
+                                "reason": {
+                                  "type": "string",
+                                  "enum": [
+                                    "not_failed",
+                                    "workflow_removed",
+                                    "workflow_changed",
+                                    "agent_step",
+                                    "replaced",
+                                    "parent_ended",
+                                    "parent_busy",
+                                    "children_active"
+                                  ]
+                                },
+                                "message": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": ["retryable", "reason", "message"],
+                              "additionalProperties": false
+                            }
+                          ]
                         }
                       },
                       "required": [
@@ -34389,6 +34517,10 @@
                               "additionalProperties": false
                             }
                           },
+                          "restartAttempt": {
+                            "type": "integer",
+                            "minimum": 2
+                          },
                           "agentExecution": {
                             "type": "object",
                             "properties": {
@@ -34628,6 +34760,447 @@
                     }
                   },
                   "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "501": {
+            "description": "Response for status 501",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workflow-runs/{runId}/retry": {
+      "post": {
+        "summary": "Retry a failed workflow run where it failed",
+        "tags": ["Workflow Runs"],
+        "operationId": "retryWorkflowRun",
+        "security": [
+          {
+            "sixbCsrf": []
+          },
+          {
+            "sixbAccessToken": []
+          },
+          {
+            "sixbSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false,
+                "default": {}
+              }
+            },
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false,
+                "default": {}
+              }
+            },
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false,
+                "default": {}
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Response for status 202",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "run": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "projectId": {
+                          "type": "string"
+                        },
+                        "workflowId": {
+                          "type": "string"
+                        },
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "queued",
+                            "running",
+                            "waiting",
+                            "succeeded",
+                            "failed",
+                            "cancelled"
+                          ]
+                        },
+                        "queuedAt": {
+                          "type": "string"
+                        },
+                        "startedAt": {
+                          "type": "string"
+                        },
+                        "finishedAt": {
+                          "type": "string"
+                        },
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "internal.unexpected",
+                                "runtime.cancelled",
+                                "workflow.node_failed",
+                                "workflow.definition_changed",
+                                "workflow.step_timeout",
+                                "workflow.child_failed",
+                                "ai.usage_limit_exceeded",
+                                "ai.usage_limit_unavailable"
+                              ]
+                            },
+                            "message": {
+                              "type": "string",
+                              "maxLength": 4096
+                            },
+                            "retryable": {
+                              "type": "boolean"
+                            },
+                            "at": {
+                              "type": "string",
+                              "format": "date-time"
+                            },
+                            "details": {
+                              "description": "Any JSON-compatible value.",
+                              "nullable": true,
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "boolean"
+                                },
+                                {
+                                  "type": "array",
+                                  "items": {}
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            },
+                            "httpStatus": {
+                              "type": "integer",
+                              "minimum": 100,
+                              "maximum": 599
+                            },
+                            "redacted": {
+                              "type": "boolean",
+                              "enum": [true]
+                            },
+                            "truncated": {
+                              "type": "boolean",
+                              "enum": [true]
+                            }
+                          },
+                          "required": ["code", "message", "retryable", "at"],
+                          "additionalProperties": false
+                        },
+                        "requestedBy": {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": ["user", "serviceAccount", "system"]
+                            },
+                            "id": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": ["type", "id"],
+                          "additionalProperties": false
+                        },
+                        "parentRunId": {
+                          "type": "string"
+                        },
+                        "wait": {
+                          "type": "object",
+                          "properties": {
+                            "reason": {
+                              "type": "string",
+                              "enum": ["intervention", "agent", "sleep", "retry", "children"]
+                            },
+                            "nodeRunId": {
+                              "type": "string"
+                            },
+                            "wakeAt": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["reason", "nodeRunId"],
+                          "additionalProperties": false
+                        },
+                        "input": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "description": "Any JSON-compatible value.",
+                            "nullable": true,
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "boolean"
+                              },
+                              {
+                                "type": "array",
+                                "items": {}
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": true
+                              }
+                            ]
+                          }
+                        },
+                        "output": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "description": "Any JSON-compatible value.",
+                            "nullable": true,
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "boolean"
+                              },
+                              {
+                                "type": "array",
+                                "items": {}
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": true
+                              }
+                            ]
+                          }
+                        },
+                        "waitingBehind": {
+                          "type": "integer",
+                          "exclusiveMinimum": true,
+                          "minimum": 0
+                        },
+                        "retry": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "retryable": {
+                                  "type": "boolean",
+                                  "enum": [true]
+                                },
+                                "nodeIndex": {
+                                  "type": "integer",
+                                  "minimum": 0
+                                },
+                                "node": {
+                                  "type": "object",
+                                  "properties": {
+                                    "type": {
+                                      "type": "string"
+                                    },
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "key": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": ["type", "id", "key"],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": ["retryable", "nodeIndex"],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "retryable": {
+                                  "type": "boolean",
+                                  "enum": [false]
+                                },
+                                "reason": {
+                                  "type": "string",
+                                  "enum": [
+                                    "not_failed",
+                                    "workflow_removed",
+                                    "workflow_changed",
+                                    "agent_step",
+                                    "replaced",
+                                    "parent_ended",
+                                    "parent_busy",
+                                    "children_active"
+                                  ]
+                                },
+                                "message": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": ["retryable", "reason", "message"],
+                              "additionalProperties": false
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "projectId",
+                        "workflowId",
+                        "status",
+                        "startedAt",
+                        "requestedBy",
+                        "input"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "nodeIndex": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  },
+                  "required": ["run", "nodeIndex"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Response for status 400",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Response for status 403",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Response for status 404",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string",
+                      "enum": [
+                        "not_failed",
+                        "workflow_removed",
+                        "workflow_changed",
+                        "agent_step",
+                        "replaced",
+                        "parent_ended",
+                        "parent_busy",
+                        "children_active"
+                      ]
+                    }
+                  },
+                  "required": ["error", "reason"],
                   "additionalProperties": false
                 }
               }
@@ -86613,6 +87186,7 @@
                 "pipeline.run.step.finished",
                 "pipeline.run.finished",
                 "workflow.run.queued",
+                "workflow.run.retried",
                 "workflow.run.started",
                 "workflow.run.node.started",
                 "workflow.run.waiting",
@@ -90629,6 +91203,7 @@
                                   "pipeline.run.step.finished",
                                   "pipeline.run.finished",
                                   "workflow.run.queued",
+                                  "workflow.run.retried",
                                   "workflow.run.started",
                                   "workflow.run.node.started",
                                   "workflow.run.waiting",
@@ -92363,6 +92938,11 @@
                               "runVisible": {
                                 "type": "boolean",
                                 "description": "Whether the viewer may read the run itself."
+                              },
+                              "retried": {
+                                "type": "boolean",
+                                "enum": [true],
+                                "description": "The session retried a failed run that another execution had requested."
                               }
                             },
                             "required": [

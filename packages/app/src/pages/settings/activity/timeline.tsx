@@ -286,6 +286,9 @@ function EntryContent({
       return (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <RunName name={name} href={entry.runVisible ? workflowRunHref(entry.runId) : undefined} />
+          {entry.retried ? (
+            <span className="text-xs text-muted-foreground">{messages.retried}</span>
+          ) : null}
           <EntryStatus status={entry.status} />
         </div>
       )

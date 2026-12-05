@@ -193,11 +193,41 @@ export const WorkflowRunSummarySchema = z.object({
   wait: WorkflowRunWaitSchema.optional(),
 })
 
+/** Why a failed run can't be retried. */
+export const WorkflowRunRetryRefusalSchema = z.enum([
+  "not_failed",
+  "workflow_removed",
+  "workflow_changed",
+  "agent_step",
+  "replaced",
+  "parent_ended",
+  "parent_busy",
+  "children_active",
+])
+
+/** For a failed run: where a retry restarts it, or why it can't. */
+const WorkflowRunRetrySchema = z.union([
+  z.object({
+    retryable: z.literal(true),
+    /** The node it restarts at: the one that failed, or the one after the last that ran. */
+    nodeIndex: z.number().int().nonnegative(),
+    /** That node, as the workflow declares it now; absent when the run failed after its last. */
+    node: z.object({ type: z.string(), id: z.string(), key: z.string() }).optional(),
+  }),
+  z.object({
+    retryable: z.literal(false),
+    reason: WorkflowRunRetryRefusalSchema,
+    message: z.string(),
+  }),
+])
+
 export const WorkflowRunDetailSchema = WorkflowRunSummarySchema.extend({
   input: WorkflowIOSnapshotSchema,
   output: WorkflowIOSnapshotSchema.optional(),
   /** A queued run held by its workflow's concurrency limit: the runs of its key ahead of it. */
   waitingBehind: z.number().int().positive().optional(),
+  /** For a failed run: where a retry restarts it, or why it can't. */
+  retry: WorkflowRunRetrySchema.optional(),
 })
 
 export const WorkflowAgentNodeExecutionSummarySchema = z.object({
@@ -255,6 +285,8 @@ export const WorkflowNodeRunSchema = z.object({
   attempt: z.number().int().positive(),
   /** The errors of the attempts before the latest, oldest first: the most recent ten. */
   earlierErrors: z.array(WorkflowRunFailureSchema).optional(),
+  /** For a node a retry of its run restarted: the attempt it restarted on. */
+  restartAttempt: z.number().int().min(2).optional(),
   agentExecution: WorkflowAgentNodeExecutionSummarySchema.optional(),
   /** For a node that starts workflow runs: how many it started, by status. */
   children: z
@@ -316,6 +348,21 @@ export const WorkflowRunDetailResponseSchema = z.object({
 })
 
 export const CancelWorkflowRunResponseSchema = WorkflowRunDetailResponseSchema
+
+export const RetryWorkflowRunBodySchema = z.object({}).default({})
+
+export const RetryWorkflowRunResponseSchema = z.object({
+  /** The run, queued again under its id. */
+  run: WorkflowRunDetailSchema,
+  /** The node it restarts at. */
+  nodeIndex: z.number().int().nonnegative(),
+})
+
+/** A retry the run's state refused: `reason` says why, `error` what to do instead. */
+export const RetryWorkflowRunRefusedSchema = z.object({
+  error: z.string(),
+  reason: WorkflowRunRetryRefusalSchema,
+})
 
 export const WorkflowInterventionListResponseSchema = z.object({
   interventions: z.array(WorkflowInterventionSchema),

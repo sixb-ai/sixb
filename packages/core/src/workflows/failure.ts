@@ -13,6 +13,12 @@ interface WorkflowNodeFailureIdentityBase {
   readonly nodeRunId?: string
   readonly failurePhase?: "output-preflight" | "agent-loop" | "structured-finalizer"
   readonly modelId?: string
+  /**
+   * What the error said, in a line: what the project's own code said when a step threw, or an
+   * error nobody expected in any other node. Whoever reads the run sees why the node failed. The
+   * failure's message stays the public one, for everyone else.
+   */
+  readonly reason?: string
 }
 
 export interface WorkflowNodeFailureIdentity extends WorkflowNodeFailureIdentityBase {
@@ -114,6 +120,7 @@ function workflowNodeFailureDetails(identity: WorkflowNodeFailureIdentity) {
     ...(identity.nodeRunId ? { nodeRunId: identity.nodeRunId } : {}),
     ...(identity.failurePhase ? { failurePhase: identity.failurePhase } : {}),
     ...(identity.modelId ? { modelId: identity.modelId } : {}),
+    ...(identity.reason ? { reason: identity.reason } : {}),
   }
 
   switch (identity.child.type) {

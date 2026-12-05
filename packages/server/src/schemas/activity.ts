@@ -195,6 +195,10 @@ const ActivityTimelineEntrySchema = z.discriminatedUnion("kind", [
     runId: z.string(),
     status: z.union([WorkflowRunStatusSchema, z.literal("incomplete")]),
     runVisible: z.boolean().describe("Whether the viewer may read the run itself."),
+    retried: z
+      .literal(true)
+      .optional()
+      .describe("The session retried a failed run that another execution had requested."),
   }),
   z.object({
     kind: z.literal("agent"),
