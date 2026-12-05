@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto"
+
 /**
  * Who holds a running run: the token that fences every write to it, and until when the queue lease
  * behind that token is known to last.
@@ -6,6 +8,12 @@ export interface RunExecution {
   readonly token: string
   readonly queueLeaseExpiresAt: Date
 }
+
+/**
+ * How long a claim holds a run, on the store's clock. Its worker renews it well before then; once a
+ * worker stops renewing, the next claim takes the run.
+ */
+export const RUN_LEASE_MS = 60_000
 
 /**
  * A run from before runs held a lease shows nothing that says whether a worker still has it. It is
@@ -39,6 +47,32 @@ export type RunClaim<TRun> =
   | { readonly outcome: "held"; readonly run: TRun; readonly ownedUntil: Date }
   | { readonly outcome: "waiting"; readonly run: TRun; readonly sibling: ClaimableRun }
   | { readonly outcome: "settled"; readonly run: TRun }
+
+/** A run a claim took: the run as it now is, held by the claim's execution. */
+export type TakenRun<TRun> = Extract<RunClaim<TRun>, { readonly outcome: "started" | "resumed" }>
+
+export interface ClaimNextRunInput {
+  readonly projectId: string
+}
+
+export interface RenewRunInput {
+  readonly projectId: string
+  readonly id: string
+  readonly executionToken: string
+}
+
+export interface HandBackRunInput {
+  readonly projectId: string
+  readonly id: string
+  readonly executionToken: string
+  /**
+   * False hands the run back as if this execution had not happened: a worker stopping for a deploy
+   * must not use up the attempts a run has against crashes and failures.
+   */
+  readonly spentAttempt: boolean
+  /** How long the run waits before a claim may take it again. Defaults to 0. */
+  readonly retryAfterMs?: number
+}
 
 export interface ConfirmRunExecutionInput {
   readonly projectId: string
@@ -83,6 +117,42 @@ export interface ClaimableRun {
   readonly execution?: RunExecution
 }
 
+/** The execution a claim made at `now`, on the store's clock, gives the run it takes. */
+export function newRunExecution(now: Date): RunExecution {
+  return { token: randomUUID(), queueLeaseExpiresAt: new Date(now.getTime() + RUN_LEASE_MS) }
+}
+
+type ClaimCandidate = ClaimableRun & {
+  readonly projectId: string
+  readonly queuedAt: Date
+  readonly availableAt?: Date
+}
+
+/**
+ * `claimNext`'s candidates, over rows held in memory: queued runs, and running runs whose lease
+ * ended, unless a hand-back holds them back. Oldest first. Stores that query say the same in SQL.
+ */
+export function selectClaimCandidates<TRun extends ClaimCandidate>(
+  runs: Iterable<TRun>,
+  projectId: string,
+  now: Date
+): readonly TRun[] {
+  return [...runs]
+    .filter(
+      (run) =>
+        run.projectId === projectId &&
+        (run.availableAt === undefined || run.availableAt.getTime() <= now.getTime()) &&
+        (run.status === "queued" ||
+          (run.status === "running" &&
+            run.execution !== undefined &&
+            run.execution.queueLeaseExpiresAt.getTime() <= now.getTime()))
+    )
+    .sort(
+      (left, right) =>
+        left.queuedAt.getTime() - right.queuedAt.getTime() || left.id.localeCompare(right.id)
+    )
+}
+
 export type RunClaimPlan<TRun> =
   | {
       readonly take: true
@@ -92,6 +162,9 @@ export type RunClaimPlan<TRun> =
       readonly execution: RunExecution
     }
   | { readonly take: false; readonly claim: RunClaim<TRun> }
+
+/** What a store writes when a claim takes a run. */
+export type TakeRunPlan = Extract<RunClaimPlan<ClaimableRun>, { readonly take: true }>
 
 /** Until when an execution may be holding a running run. */
 function runHeldUntil(run: ClaimableRun): Date | undefined {
