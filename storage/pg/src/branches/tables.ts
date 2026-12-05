@@ -60,6 +60,7 @@ export const PG_BRANCH_COPIED_TABLES: readonly PgBranchCopiedTable[] = [
   // its batches name the copy's execution, as the copied commits do.
   { name: "ontology_migration_runs", replace: { execution_id: "copyExecution" } },
   { name: "ontology_migration_run_lanes" },
+  { name: "ontology_migration_staged_values" },
   { name: "ontology_migrations_settled" },
 
   // Members: who they are and their groups. Not how they signed in.
