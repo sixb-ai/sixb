@@ -87,6 +87,14 @@ export type {
 } from "./contents"
 export type { GitHubDiffEntry, GitHubDiffStatus } from "./diff"
 export type {
+  GetTreeOptions,
+  GitHubTree,
+  GitHubTreeEntry,
+  GitHubTreeEntryType,
+  RepositoryGitApi,
+  RepositoryGitTreesApi,
+} from "./git"
+export type {
   CreateIssueCommentInput,
   GitHubIssueComment,
   ListIssueCommentsOptions,

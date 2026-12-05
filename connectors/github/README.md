@@ -11,6 +11,7 @@ A small GitHub connector for Sixb, built on `@sixb/connector-rest`.
 - **Stacks** — see where a pull request sits in a stack of dependent pull requests, list a repository's stacks, get one with its pull requests in order
 - **Commits** — list a repository's commits by branch, path, author or date, get one with its changed files, compare two refs
 - **Contents** — read a file, a symlink, a submodule or a directory at a branch, tag or commit, and a file's raw bytes
+- **Git trees** — list every file at a commit, to find each file that differs between two commits
 - **Attachments** — find the images, videos and files in an issue or comment body and download them
 - **Releases** — list/get/create/update/delete releases, generate release notes, manage and download assets, react
 - **Actions** — read workflows, runs, their jobs, logs and artifacts, re-run or cancel a run, and start one by hand
@@ -182,6 +183,7 @@ The client is scoped by GitHub resource:
 | `gh.repo({ owner, repo }).compare({ base, head })` | `GET /repos/{owner}/{repo}/compare/{base}...{head}` |
 | `gh.repo({ owner, repo }).contents.get(path, { ref })` | `GET /repos/{owner}/{repo}/contents/{path}` |
 | `gh.repo({ owner, repo }).contents.raw(path, { ref })` | `GET /repos/{owner}/{repo}/contents/{path}` (raw) |
+| `gh.repo({ owner, repo }).git.trees.get(treeish)` | `GET /repos/{owner}/{repo}/git/trees/{treeish}` |
 | `gh.repo({ owner, repo }).issues.list()` | `GET /repos/{owner}/{repo}/issues`            |
 | `gh.repo({ owner, repo }).issues.get()`  | `GET /repos/{owner}/{repo}/issues/{number}`   |
 | `gh.repo({ owner, repo }).issues.create()` | `POST /repos/{owner}/{repo}/issues`         |
@@ -582,6 +584,24 @@ file's content, and a path that walks up out of the repository is refused before
 ```ts
 const file = await repo.contents.get("src/login.ts", { ref: pull.head.sha })
 const text = file.type === "file" ? Buffer.from(file.content, "base64").toString("utf8") : ""
+```
+
+**Git trees.** `git.trees.get(treeish, { recursive })` reads the tree at a tree SHA, a commit SHA,
+or a branch or tag name. With `recursive: true` it lists every entry below it, each `path` from the
+repository root, with its `type` (`blob`, `tree` or a submodule's `commit`) and `sha`. Two commits
+hold the same file where the blob SHAs at a path match, so two recursive trees list every file that
+differs between them, past the 300 files `compare()` returns. GitHub stops a recursive listing at
+100,000 entries or 7 MB and sets `truncated`; read the remaining subtrees one at a time then.
+
+```ts
+const [before, after] = await Promise.all([
+  repo.git.trees.get(mergeBaseSha, { recursive: true }),
+  repo.git.trees.get(headSha, { recursive: true }),
+])
+const isFile = (entry: GitHubTreeEntry) => entry.type === "blob"
+const blobs = new Map(before.tree.filter(isFile).map((entry) => [entry.path, entry.sha]))
+// Files added or changed; a file in `before` that is missing from `after` was removed.
+const changed = after.tree.filter((entry) => isFile(entry) && blobs.get(entry.path) !== entry.sha)
 ```
 
 Release calls accept a `signal` to abort the request. `releases.list()` returns
