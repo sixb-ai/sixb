@@ -34,7 +34,6 @@ export function namespaceQueues(queues: Queues, projectId: string, transportId: 
     vectorIndexing: lane(queues.vectorIndexing),
     lake: lane(queues.lake),
     renders: lane(queues.renders),
-    syncRuns: lane(queues.syncRuns),
     pipelines: lane(queues.pipelines),
     projections: lane(queues.projections),
     workflows: lane(queues.workflows),

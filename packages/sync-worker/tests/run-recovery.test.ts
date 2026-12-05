@@ -1,4 +1,4 @@
-import { describe, expect, setSystemTime, test } from "bun:test"
+import { describe, expect, setSystemTime, spyOn, test } from "bun:test"
 import {
   col,
   defineConnector,
@@ -14,13 +14,12 @@ import {
   type SixbHostOptions,
   type SyncDefinition,
 } from "@sixb/core"
-import { republishLostRuns } from "@sixb/core/internal/workers"
+import { RUN_LEASE_MS } from "@sixb/core/internal/storage"
 import { RecoveryGate, runRunRecoveryContractSuite } from "@sixb/core/testing"
 import { SyncWorker } from "../src"
 
 const projectId = "sync-recovery"
 const runId = "run-1"
-const LEASE_MS = 15 * 60_000
 const RETRY_BACKOFF_MS = 1_000
 
 const orders = defineDataset("orders", { schema: [col("id", "string")] })
@@ -32,12 +31,12 @@ const erpDb = defineConnector("erpDb", {
   },
 })
 
-/** Tells a test when a delivery has nothing left to do, which `stop` would otherwise decide for it. */
+/** Tells a test when an execution has nothing left to do, which `stop` would otherwise decide. */
 class WatchedSyncWorker extends SyncWorker {
   ended: Promise<void> = Promise.resolve()
 
-  protected override execute(...args: Parameters<SyncWorker["execute"]>): Promise<void> {
-    const execution = super.execute(...args)
+  protected override executeRun(...args: Parameters<SyncWorker["executeRun"]>): Promise<void> {
+    const execution = super.executeRun(...args)
     this.ended = execution.then(
       () => {},
       () => {}
@@ -49,7 +48,7 @@ class WatchedSyncWorker extends SyncWorker {
 function createHost(
   sync: SyncDefinition,
   onError?: SixbErrorHandler,
-  parts: Partial<Pick<SixbHostOptions, "storage" | "lakeStorage" | "queues">> = {}
+  parts: Partial<Pick<SixbHostOptions, "storage" | "lakeStorage">> = {}
 ) {
   return new SixbHost({
     id: projectId,
@@ -87,10 +86,6 @@ async function queueRun(host: SixbHost, id = runId) {
     syncId: "orders-sync",
     datasetId: orders.id,
     mode: "append",
-  })
-  await host.queues.syncRuns.enqueue({
-    projectId,
-    jobs: [{ id, type: "sync.run.requested", payload: { runId: id } }],
   })
 }
 
@@ -163,12 +158,26 @@ async function runWorkerUntil(host: SixbHost, done: () => boolean | Promise<bool
   }
 }
 
+/** Counts the claims that found nothing ready: a worker that looked, and left every run alone. */
+function countEmptyClaims(host: SixbHost): () => number {
+  const syncRuns = host.storage.syncRuns!
+  const claimNext = syncRuns.claimNext.bind(syncRuns)
+  let empty = 0
+
+  syncRuns.claimNext = async (input) => {
+    const taken = await claimNext(input)
+    if (!taken) empty += 1
+    return taken
+  }
+  return () => empty
+}
+
 async function readRuns(host: SixbHost) {
   const { runs } = await host.storage.syncRuns!.list({ projectId, order: "asc" })
   return runs
 }
 
-/** Executions that died in turn, as each next delivery finds them: their leases are long gone. */
+/** Executions that died in turn, as each next claim finds them: their leases are long gone. */
 async function spendAttempts(host: SixbHost, count: number) {
   for (let crash = 1; crash <= count; crash += 1) {
     await host.storage.syncRuns!.startOrReclaim({
@@ -199,19 +208,12 @@ runRunRecoveryContractSuite("Sync", async () => {
 
   const host = createHost(sync)
   const first = new WatchedSyncWorker(host)
-
-  let jobsSettled = 0
-  const queue = host.queues.syncRuns
-  const retry = queue.retry.bind(queue)
-  queue.retry = async (input) => {
-    jobsSettled += 1
-    return retry(input)
-  }
+  const emptyClaims = countEmptyClaims(host)
 
   return {
     afterCrash: "resumes",
     afterShutdown: "resumes",
-    leaseMs: LEASE_MS,
+    leaseMs: RUN_LEASE_MS,
 
     async begin() {
       await queueRun(host)
@@ -224,12 +226,10 @@ runRunRecoveryContractSuite("Sync", async () => {
 
     redeliver: () => runWorkerUntil(host, async () => (await runStatus(host)) !== "running"),
 
+    // A second worker looks for work while the first holds the run.
     async deliverDuplicate() {
-      await queue.enqueue({
-        projectId,
-        jobs: [{ id: `${runId}:join:other`, type: "sync.run.requested", payload: { runId } }],
-      })
-      await runWorkerUntil(host, () => jobsSettled > 0)
+      const before = emptyClaims()
+      await runWorkerUntil(host, () => emptyClaims() > before)
     },
 
     status: async () => String(await runStatus(host)),
@@ -266,7 +266,7 @@ describe("SyncWorker recovery", () => {
     expect(await runStatus(host)).toBe("running")
     expect(await readRows(host)).toHaveLength(1)
 
-    setSystemTime(new Date(Date.now() + LEASE_MS + 1))
+    setSystemTime(new Date(Date.now() + RUN_LEASE_MS + 1))
     await runWorkerUntil(host, async () => (await runStatus(host)) === "succeeded")
     setSystemTime()
 
@@ -309,7 +309,7 @@ describe("SyncWorker recovery", () => {
     await gate.reached
     expect(await readRows(host)).toEqual([])
 
-    setSystemTime(new Date(Date.now() + LEASE_MS + 1))
+    setSystemTime(new Date(Date.now() + RUN_LEASE_MS + 1))
     await runWorkerUntil(host, async () => (await runStatus(host)) === "succeeded")
     setSystemTime()
 
@@ -369,14 +369,12 @@ describe("SyncWorker recovery", () => {
       throw new Error("lake unreachable")
     }
 
-    let retried = false
-    const retry = host.queues.syncRuns.retry.bind(host.queues.syncRuns)
-    host.queues.syncRuns.retry = async (input) => {
-      await retry(input)
-      retried = true
-    }
-
-    await runWorkerUntil(host, () => retried)
+    const logged = spyOn(console, "error").mockImplementation(() => {})
+    await runWorkerUntil(host, async () => {
+      const run = await host.storage.syncRuns!.getById({ projectId, id: runId })
+      return run?.availableAt !== undefined
+    })
+    logged.mockRestore()
     expect(await runStatus(host)).toBe("running")
 
     setSystemTime(new Date(Date.now() + RETRY_BACKOFF_MS))
@@ -407,7 +405,7 @@ describe("SyncWorker recovery", () => {
     await dead.start()
     await died.reached
 
-    setSystemTime(new Date(Date.now() + LEASE_MS + 1))
+    setSystemTime(new Date(Date.now() + RUN_LEASE_MS + 1))
     await spendAttempts(host, 4)
 
     await runWorkerUntil(host, async () => (await runStatus(host)) !== "running")
@@ -447,10 +445,9 @@ describe("SyncWorker recovery", () => {
     const deployed = createHost(definition("snapshot"), undefined, {
       storage: host.storage,
       lakeStorage: host.lakeStorage,
-      queues: host.queues,
     })
 
-    setSystemTime(new Date(Date.now() + LEASE_MS + 1))
+    setSystemTime(new Date(Date.now() + RUN_LEASE_MS + 1))
     await runWorkerUntil(deployed, async () => (await runStatus(deployed)) !== "running")
     setSystemTime()
 
@@ -487,7 +484,7 @@ describe("SyncWorker recovery", () => {
     }
 
     gate.open()
-    setSystemTime(new Date(Date.now() + LEASE_MS + 1))
+    setSystemTime(new Date(Date.now() + RUN_LEASE_MS + 1))
     await runWorkerUntil(host, async () => (await runStatus(host)) === "succeeded")
     setSystemTime()
 
@@ -496,52 +493,7 @@ describe("SyncWorker recovery", () => {
     await dead.stop()
   })
 
-  // Skip the pass to watch the second run wait for good, with nothing left to wake it.
-  test("a restart that loses the queue does not wedge the sync", async () => {
-    let held = true
-    const gate = new RecoveryGate()
-    const sync = defineSync("orders-sync", { mode: "append" })
-      .from(erpDb)
-      .read(async function* (_client, { signal }) {
-        yield { id: "order-1" }
-        if (held) await gate.wait(signal)
-      })
-      .intoDataset(orders)
-    const host = createHost(sync)
-    await queueRun(host)
-
-    const stopped = new SyncWorker(host)
-    await stopped.start()
-    await gate.reached
-    await stopped.stop()
-
-    expect(await runStatus(host)).toBe("running")
-
-    // Memory queues die with the process. Persistent storage and the lake do not.
-    held = false
-    const restarted = createHost(sync, undefined, {
-      storage: host.storage,
-      lakeStorage: host.lakeStorage,
-    })
-    await queueRun(restarted, "run-2")
-
-    await republishLostRuns({
-      projectId: restarted.id,
-      storage: restarted.storage,
-      queues: restarted.queues,
-      events: restarted.events,
-      now: new Date(Date.now() + 60_000),
-    })
-
-    await runWorkerUntil(
-      restarted,
-      async () => (await runStatus(restarted, "run-2")) === "succeeded"
-    )
-
-    expect(await runStatus(restarted)).toBe("succeeded")
-  })
-
-  // Remove the attempt check from `RunWorker.execute` to watch this run forever.
+  // Remove the attempt check from `RunClaimWorker.hold` to watch this run forever.
   test("gives up on a run that keeps taking its worker down", async () => {
     const reports: string[] = []
     const gate = new RecoveryGate()
@@ -622,7 +574,7 @@ describe("SyncWorker recovery", () => {
     await sleeping.start()
     await asleep.reached
 
-    setSystemTime(new Date(Date.now() + LEASE_MS + 1))
+    setSystemTime(new Date(Date.now() + RUN_LEASE_MS + 1))
     await runWorkerUntil(host, async () => (await runStatus(host)) === "succeeded")
     setSystemTime()
 
@@ -671,7 +623,7 @@ describe("SyncWorker recovery", () => {
     await sleeping.start()
     await asleep.reached
 
-    setSystemTime(new Date(Date.now() + LEASE_MS + 1))
+    setSystemTime(new Date(Date.now() + RUN_LEASE_MS + 1))
     const second = new SyncWorker(host)
     await second.start()
     await reading.reached
@@ -696,9 +648,8 @@ describe("SyncWorker recovery", () => {
     await sleeping.stop()
   })
 
-  // Drop the `sibling` check from the stores to watch the second run read the first one's rows, and
-  // `wakeNextRun` to watch it sit out its slow recheck.
-  test("runs one run of a sync at a time, and a trigger that comes meanwhile joins the next", async () => {
+  // Drop the `sibling` check from the stores to watch the second run read the first one's rows.
+  test("runs one run of a sync at a time, and the next as soon as the first ends", async () => {
     const gate = new RecoveryGate()
     const reads: (string | undefined)[] = []
     const sync = defineSync("orders-sync", { mode: "append" })
@@ -715,22 +666,16 @@ describe("SyncWorker recovery", () => {
     await queueRun(host)
     await queueRun(host, "run-2")
 
-    let held = 0
-    const retry = host.queues.syncRuns.retry.bind(host.queues.syncRuns)
-    host.queues.syncRuns.retry = async (input) => {
-      held += 1
-      return retry(input)
-    }
-
+    const emptyClaims = countEmptyClaims(host)
     const worker = new SyncWorker(host, { concurrency: 2 })
     await worker.start()
     await gate.reached
-    await waitFor(() => held > 0)
+    await waitFor(() => emptyClaims() > 0)
 
     expect(reads).toEqual([undefined])
     expect(await runStatus(host, "run-2")).toBe("queued")
 
-    // The first run's end wakes the second: its own job is parked for a minute.
+    // The first run's end wakes the worker, which claims the second at once.
     gate.open()
     await waitFor(async () => (await runStatus(host, "run-2")) === "succeeded")
     await worker.stop()

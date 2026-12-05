@@ -5,8 +5,9 @@ import { join } from "node:path"
 
 // Crash recovery on the infrastructure production runs on: BullMQ on Redis, PostgreSQL storage, and
 // DuckLake with a PostgreSQL catalog. A worker is killed with SIGKILL right after its lake commit.
-// Its queue lease then runs out for real, and BullMQ redelivers the job to the next process, with
-// nothing in this test helping it along.
+// A pipeline's queue lease then runs out for real, and BullMQ redelivers the job to the next
+// process. A sync's lease is on its run row, and lasts a minute, so the next process ends it first;
+// its worker then claims the run with nothing else helping it along.
 //
 // The services are throwaway containers of this test's own Compose project.
 //

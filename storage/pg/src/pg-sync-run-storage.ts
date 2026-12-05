@@ -1,11 +1,10 @@
 import type { JsonValue } from "@sixb/core"
 import { parseSixbFailure, serializeSixbFailure } from "@sixb/core/internal/errors"
-import { canFinishSyncRun, canRequeueSyncRunAfterEnqueueFailure } from "@sixb/core/internal/storage"
+import { canFinishSyncRun } from "@sixb/core/internal/storage"
 import { assertSyncRunExecution } from "@sixb/core/internal/sync-run-storage-provider"
 import type {
   ClaimNextRunInput,
   ClaimRunInput,
-  ConfirmRunExecutionInput,
   ExecutionStorage,
   FinishSyncRunInput,
   HandBackRunInput,
@@ -18,7 +17,6 @@ import type {
   OldestQueuedSyncRunInput,
   PrepareSyncRunCommitInput,
   QueueSyncRunInput,
-  ReleaseRunExecutionInput,
   RenewRunInput,
   RequestedRun,
   RunClaim,
@@ -32,7 +30,6 @@ import type { SqlParameter } from "./pg-client"
 import {
   claimNextPgRun,
   claimPgRun,
-  confirmPgRunExecution,
   handBackPgRun,
   listLostPgRuns,
   lockHeldPgRun,
@@ -43,7 +40,6 @@ import {
   type PgRunTable,
   pgRunExecutionFields,
   readRunningPgSibling,
-  releasePgRun,
   renewPgRun,
 } from "./run-claim-sql"
 import { getPgRequestedRun, lockPgJoinKey, lockPgRunId, PgRunJoinStorage } from "./run-joins-sql"
@@ -122,49 +118,19 @@ export class PgSyncRunStorage implements SyncRunStorage {
           ${input.expectedLatestVersionId ?? null},
           ${input.commitMessage ?? null}
         )
-        ON CONFLICT (project_id, id) DO NOTHING
         RETURNING *, checkpoint IS NOT NULL AS checkpoint_present
       `
-
-      // Inside a transaction a failed insert would abort it, so an id that exists already is
-      // skipped rather than refused, and read under a lock below.
-      if (!row) return this.requeueAfterEnqueueFailure(input)
 
       return rowToSyncRunRecord(row)
     } catch (error) {
       if (isUniqueViolation(error)) {
-        return this.requeueAfterEnqueueFailure(input)
-      }
-
-      throw error
-    }
-  }
-
-  private async requeueAfterEnqueueFailure(input: QueueSyncRunInput): Promise<SyncRunRecord> {
-    return runPgTransaction(this.sql, async (tx) => {
-      const [existing] = await tx<DatabaseRow[]>`
-        SELECT *, checkpoint IS NOT NULL AS checkpoint_present FROM sync_runs
-        WHERE project_id = ${input.projectId} AND id = ${input.id}
-        FOR UPDATE
-      `
-      if (!existing || !canRequeueSyncRunAfterEnqueueFailure(rowToSyncRunRecord(existing), input)) {
         throw new SyncRunError(
           `[SixbPg] Sync run '${input.id}' already exists for project '${input.projectId}'.`
         )
       }
 
-      const [updated] = await tx<DatabaseRow[]>`
-        UPDATE sync_runs
-        SET status = ${"queued"}, queued_at = ${input.queuedAt ?? new Date()},
-            attempt = ${0}, execution_token = ${null}, execution_queue_lease_expires_at = ${null},
-            available_at = ${null}, commit_prepared_at = ${null}, started_at = ${null},
-            finished_at = ${null}, rows_read = ${null},
-            output_version_id = ${null}, error = ${null}, checkpoint = ${null}
-        WHERE project_id = ${input.projectId} AND id = ${input.id}
-        RETURNING *, checkpoint IS NOT NULL AS checkpoint_present
-      `
-      return rowToSyncRunRecord(updated)
-    })
+      throw error
+    }
   }
 
   async claimNext(input: ClaimNextRunInput): Promise<TakenRun<SyncRunRecord> | null> {
@@ -187,20 +153,12 @@ export class PgSyncRunStorage implements SyncRunStorage {
     return renewPgRun(this.sql, SYNC_RUNS, input)
   }
 
-  async handBack(input: HandBackRunInput): Promise<void> {
-    await handBackPgRun(this.sql, SYNC_RUNS, input)
-  }
-
-  async confirmExecutionOwnership(input: ConfirmRunExecutionInput): Promise<SyncRunRecord> {
-    return runPgTransaction(this.sql, (tx) => confirmPgRunExecution(tx, SYNC_RUNS, input))
+  async handBack(input: HandBackRunInput): Promise<boolean> {
+    return handBackPgRun(this.sql, SYNC_RUNS, input)
   }
 
   async listLost(input: ListLostRunsInput): Promise<readonly SyncRunRecord[]> {
     return listLostPgRuns(this.sql, SYNC_RUNS, input)
-  }
-
-  async releaseExecution(input: ReleaseRunExecutionInput): Promise<void> {
-    await releasePgRun(this.sql, SYNC_RUNS, input)
   }
 
   async prepareCommit(input: PrepareSyncRunCommitInput): Promise<SyncRunRecord> {

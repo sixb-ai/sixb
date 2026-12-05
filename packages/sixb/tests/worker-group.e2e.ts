@@ -19,7 +19,7 @@ const WORKER_GROUP_TIMEOUT_MS = 30_000
 const CLAIM_TIMEOUT_MS = 10_000
 
 /**
- * Starts the group, waits until each expected worker type has claimed from its queue, then stops
+ * Starts the group, waits until each expected worker type has looked for work, then stops
  * it. A worker claims as it starts, before the group reports ready, so the set of types that
  * claimed is final by then: a type missing from it was never started.
  */
@@ -108,7 +108,7 @@ describe("sixb serve worker-group (e2e)", () => {
       )
 
       expect(ready).toBe(true)
-      expect(logEntries).toContainEqual({ type: "claim", workerType: "sync", limit: 2 })
+      expect(logEntries).toContainEqual({ type: "claim", workerType: "sync" })
       expect(logEntries).toContainEqual({ type: "claim", workerType: "agent", limit: 6 })
       // Registered, but not named on the command line.
       const claimed = claimedWorkerTypes(logEntries)

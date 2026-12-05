@@ -233,22 +233,26 @@ export function handBackSqliteRun(
   db: Database,
   table: Pick<SqliteRunTable<never, never>, "name">,
   input: HandBackRunInput
-): void {
+): boolean {
   const now = Date.now()
-  db.query(
-    `
+  const { changes } = db
+    .query(
+      `
     UPDATE ${table.name}
     SET execution_queue_lease_expires_at = ?, available_at = ?, attempt = attempt - ?
     WHERE project_id = ? AND id = ? AND status = 'running' AND execution_token = ?
   `
-  ).run(
-    new Date(now).toISOString(),
-    new Date(now + (input.retryAfterMs ?? 0)).toISOString(),
-    input.spentAttempt ? 0 : 1,
-    input.projectId,
-    input.id,
-    input.executionToken
-  )
+    )
+    .run(
+      new Date(now).toISOString(),
+      new Date(now + (input.retryAfterMs ?? 0)).toISOString(),
+      input.spentAttempt ? 0 : 1,
+      input.projectId,
+      input.id,
+      input.executionToken
+    )
+
+  return changes > 0
 }
 
 export function requireHeldSqliteRun<

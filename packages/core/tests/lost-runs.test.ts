@@ -41,7 +41,6 @@ function createFixture() {
       }),
     queuePipeline: (id: string, queuedAt = longAgo) =>
       queueTestPipelineRun(storage, { id, projectId, pipelineId: "customers", queuedAt }),
-    claimSyncJobs: () => queues.syncRuns.claim({ projectId, workerId: "test", limit: 10 }),
     claimWorkflowJobs: () => queues.workflows.claim({ projectId, workerId: "test", limit: 10 }),
     parkWorkflow: (id: string, wakeAt: Date) => parkTestWorkflowRun(storage, id, wakeAt),
     claimPipelineJobs: () => queues.pipelines.claim({ projectId, workerId: "test", limit: 10 }),
@@ -49,26 +48,24 @@ function createFixture() {
 }
 
 describe("republishLostRuns", () => {
-  test("publishes a job for queued runs of both lanes, and only for those past the grace", async () => {
+  // Treat every lost run of a lane with no jobs as beyond recovery to watch the waiting sync run end.
+  test("publishes a job for a queued pipeline run past the grace, and none for a sync run", async () => {
     const fixture = createFixture()
-    await fixture.queueSync("sync-lost")
-    await fixture.queueSync("sync-just-queued", new Date(now.getTime() - 1_000))
     await fixture.queuePipeline("pipeline-lost")
+    await fixture.queuePipeline("pipeline-just-queued", new Date(now.getTime() - 1_000))
+    await fixture.queueSync("sync-waiting")
 
-    await expect(fixture.pass()).resolves.toEqual({ republished: 2, settled: 0 })
+    await expect(fixture.pass()).resolves.toEqual({ republished: 1, settled: 0 })
 
-    const [syncJob] = await fixture.claimSyncJobs()
-    expect(syncJob?.job).toMatchObject({
-      id: queuedJob("sync-lost"),
-      type: "sync.run.requested",
-      payload: { runId: "sync-lost" },
-    })
     const [pipelineJob] = await fixture.claimPipelineJobs()
     expect(pipelineJob?.job).toMatchObject({
       id: queuedJob("pipeline-lost"),
       type: "pipeline.run.requested",
       payload: { runId: "pipeline-lost" },
     })
+    await expect(
+      fixture.storage.syncRuns.getById({ projectId, id: "sync-waiting" })
+    ).resolves.toMatchObject({ status: "queued" })
   })
 
   // A run queued again after its publication failed keeps its id, whose job may be settled. Bring
@@ -76,75 +73,79 @@ describe("republishLostRuns", () => {
   // job, and the run waits until it is a week old.
   test("brings a job to a queued run whose own job is settled", async () => {
     const fixture = createFixture()
-    await fixture.queueSync("sync-requeued")
-    await fixture.queues.syncRuns.enqueue({
+    await fixture.queuePipeline("pipeline-requeued")
+    await fixture.queues.pipelines.enqueue({
       projectId,
       jobs: [
-        { id: "sync-requeued", type: "sync.run.requested", payload: { runId: "sync-requeued" } },
+        {
+          id: "pipeline-requeued",
+          type: "pipeline.run.requested",
+          payload: { runId: "pipeline-requeued" },
+        },
       ],
     })
-    for (const { job, leaseId } of await fixture.claimSyncJobs()) {
-      await fixture.queues.syncRuns.complete({ projectId, jobId: job.id, leaseId })
+    for (const { job, leaseId } of await fixture.claimPipelineJobs()) {
+      await fixture.queues.pipelines.complete({ projectId, jobId: job.id, leaseId })
     }
 
     await expect(fixture.pass()).resolves.toEqual({ republished: 1, settled: 0 })
 
-    const jobs = await fixture.claimSyncJobs()
-    expect(jobs.map(({ job }) => job.id)).toEqual([queuedJob("sync-requeued")])
+    const jobs = await fixture.claimPipelineJobs()
+    expect(jobs.map(({ job }) => job.id)).toEqual([queuedJob("pipeline-requeued")])
   })
 
   // A job still in the queue must absorb this one: republishing is what makes it safe to repeat.
   test("publishes one job however many passes see the run", async () => {
     const fixture = createFixture()
-    await fixture.queueSync("sync-lost")
+    await fixture.queuePipeline("pipeline-lost")
 
     await fixture.pass()
     await fixture.pass()
 
-    await expect(fixture.claimSyncJobs()).resolves.toHaveLength(1)
+    await expect(fixture.claimPipelineJobs()).resolves.toHaveLength(1)
   })
 
   // Reuse the run's own job id here to watch this fail: the provider keeps the settled id.
   test("brings a new job to a running run whose lease lapsed, and none to a live one", async () => {
     const fixture = createFixture()
-    await fixture.queueSync("sync-lapsed")
-    await fixture.queueSync("sync-live")
+    await fixture.queuePipeline("pipeline-lapsed")
+    await fixture.queuePipeline("pipeline-live")
 
     const lease = (at: Date) => ({ token: `token:${at.getTime()}`, queueLeaseExpiresAt: at })
-    await fixture.storage.syncRuns.startOrReclaim({
+    await fixture.storage.pipelineRuns.startOrReclaim({
       projectId,
-      id: "sync-lapsed",
+      id: "pipeline-lapsed",
       execution: lease(new Date(now.getTime() - JOB_ON_ITS_WAY_MS)),
       claimedAt: longAgo,
     })
-    await fixture.storage.syncRuns.startOrReclaim({
+    await fixture.storage.pipelineRuns.startOrReclaim({
       projectId,
-      id: "sync-live",
+      id: "pipeline-live",
       execution: lease(new Date(now.getTime() + 60_000)),
       claimedAt: longAgo,
     })
 
     await expect(fixture.pass()).resolves.toEqual({ republished: 1, settled: 0 })
 
-    const [job] = await fixture.claimSyncJobs()
+    const [job] = await fixture.claimPipelineJobs()
     expect(job?.job).toMatchObject({
-      id: "sync-lapsed:recover:1",
-      payload: { runId: "sync-lapsed" },
+      id: "pipeline-lapsed:recover:1",
+      payload: { runId: "pipeline-lapsed" },
     })
   })
 
   // Pass the lease's end as `lapsedBy` to watch every clean shutdown publish a job beside its own.
   test("leaves a run just handed back to the job that came back with it", async () => {
     const fixture = createFixture()
-    await fixture.queueSync("sync-handed-back")
+    await fixture.queuePipeline("pipeline-handed-back")
 
-    const claim = await claimTestRun(fixture.storage.syncRuns, {
+    const claim = await claimTestRun(fixture.storage.pipelineRuns, {
       projectId,
-      id: "sync-handed-back",
+      id: "pipeline-handed-back",
     })
-    await fixture.storage.syncRuns.releaseExecution({
+    await fixture.storage.pipelineRuns.releaseExecution({
       projectId,
-      id: "sync-handed-back",
+      id: "pipeline-handed-back",
       executionToken: claim.execution.token,
       spentAttempt: false,
       releasedAt: new Date(now.getTime() - 1),
@@ -157,53 +158,52 @@ describe("republishLostRuns", () => {
   test("finds a lapsed run behind more live runs than it looks at", async () => {
     const fixture = createFixture()
 
-    await fixture.queueSync("sync-live")
-    await fixture.storage.syncRuns.startOrReclaim({
+    await fixture.queuePipeline("pipeline-live")
+    await fixture.storage.pipelineRuns.startOrReclaim({
       projectId,
-      id: "sync-live",
+      id: "pipeline-live",
       execution: { token: "live", queueLeaseExpiresAt: new Date(now.getTime() + 60_000) },
       claimedAt: new Date(longAgo.getTime() - 1_000),
     })
-    await fixture.queueSync("sync-lapsed")
-    await fixture.storage.syncRuns.startOrReclaim({
+    await fixture.queuePipeline("pipeline-lapsed")
+    await fixture.storage.pipelineRuns.startOrReclaim({
       projectId,
-      id: "sync-lapsed",
+      id: "pipeline-lapsed",
       execution: { token: "lapsed", queueLeaseExpiresAt: longAgo },
       claimedAt: longAgo,
     })
 
     await expect(fixture.pass(1)).resolves.toEqual({ republished: 1, settled: 0 })
 
-    const [job] = await fixture.claimSyncJobs()
-    expect(job?.job.id).toBe("sync-lapsed:recover:1")
+    const [job] = await fixture.claimPipelineJobs()
+    expect(job?.job.id).toBe("pipeline-lapsed:recover:1")
   })
 
   test("reads no run, and publishes nothing, when nothing is lost", async () => {
     const fixture = createFixture()
-    await fixture.queueSync("sync-just-queued", new Date(now.getTime() - 1_000))
+    await fixture.queuePipeline("pipeline-just-queued", new Date(now.getTime() - 1_000))
 
     await expect(fixture.pass()).resolves.toEqual({ republished: 0, settled: 0 })
-    await expect(fixture.claimSyncJobs()).resolves.toEqual([])
+    await expect(fixture.claimPipelineJobs()).resolves.toEqual([])
   })
 
   test("looks at no more than its limit per lane, oldest first", async () => {
     const fixture = createFixture()
-    await fixture.queueSync("sync-newer", new Date(longAgo.getTime() + 1_000))
-    await fixture.queueSync("sync-oldest")
+    await fixture.queuePipeline("pipeline-newer", new Date(longAgo.getTime() + 1_000))
+    await fixture.queuePipeline("pipeline-oldest")
 
     await expect(fixture.pass(1)).resolves.toEqual({ republished: 1, settled: 0 })
 
-    const [job] = await fixture.claimSyncJobs()
-    expect(job?.job.id).toBe(queuedJob("sync-oldest"))
+    const [job] = await fixture.claimPipelineJobs()
+    expect(job?.job.id).toBe(queuedJob("pipeline-oldest"))
   })
 
   test("a lane that fails does not hold the other, and still reaches the caller", async () => {
     const fixture = createFixture()
-    await fixture.queueSync("sync-lost")
     await fixture.queuePipeline("pipeline-lost")
-    fixture.queues.syncRuns.enqueue = () => Promise.reject(new Error("sync queue unavailable"))
+    fixture.storage.syncRuns.listLost = () => Promise.reject(new Error("sync runs unavailable"))
 
-    await expect(fixture.pass()).rejects.toThrow("sync queue unavailable")
+    await expect(fixture.pass()).rejects.toThrow("sync runs unavailable")
 
     await expect(fixture.claimPipelineJobs()).resolves.toHaveLength(1)
   })
@@ -211,15 +211,15 @@ describe("republishLostRuns", () => {
   // Lets a run be lost for good: its job never came back, and nothing else would notice.
   test("brings a job to a run that was handed back", async () => {
     const fixture = createFixture()
-    await fixture.queueSync("sync-handed-back")
+    await fixture.queuePipeline("pipeline-handed-back")
 
-    const claim = await claimTestRun(fixture.storage.syncRuns, {
+    const claim = await claimTestRun(fixture.storage.pipelineRuns, {
       projectId,
-      id: "sync-handed-back",
+      id: "pipeline-handed-back",
     })
-    await fixture.storage.syncRuns.releaseExecution({
+    await fixture.storage.pipelineRuns.releaseExecution({
       projectId,
-      id: "sync-handed-back",
+      id: "pipeline-handed-back",
       executionToken: claim.execution.token,
       spentAttempt: true,
       releasedAt: longAgo,
@@ -301,16 +301,16 @@ describe("republishLostRuns", () => {
   test("a run that cannot be ended does not hold back the lane", async () => {
     const fixture = createFixture()
     await leaveRunningWithoutLease(fixture, new Date(now.getTime() - ORPHANED_RUN_AFTER_MS))
-    await fixture.queueSync("sync-lost")
+    await fixture.queuePipeline("pipeline-lost")
 
-    const finish = fixture.storage.syncRuns.finish.bind(fixture.storage.syncRuns)
-    fixture.storage.syncRuns.finish = (input) =>
-      input.id === "sync-old" ? Promise.reject(new Error("row refused")) : finish(input)
+    const finish = fixture.storage.pipelineRuns.finish.bind(fixture.storage.pipelineRuns)
+    fixture.storage.pipelineRuns.finish = (input) =>
+      input.id === "pipeline-old" ? Promise.reject(new Error("row refused")) : finish(input)
 
     await expect(fixture.pass()).rejects.toThrow("Could not end every run beyond recovery")
 
-    const [job] = await fixture.claimSyncJobs()
-    expect(job?.job.id).toBe(queuedJob("sync-lost"))
+    const [job] = await fixture.claimPipelineJobs()
+    expect(job?.job.id).toBe(queuedJob("pipeline-lost"))
   })
 
   // Drop the settling from `recoverLane` to watch the trigger pass wait on this run for good.
@@ -321,17 +321,16 @@ describe("republishLostRuns", () => {
     await fixture.queueSync("sync-stale", longer)
     await fixture.queuePipeline("pipeline-stale", longer)
     const outage = new Date(longer.getTime() + 60_000)
-    await fixture.queueSync("sync-outage", outage)
+    await fixture.queuePipeline("pipeline-outage", outage)
 
     await expect(fixture.pass()).resolves.toEqual({ republished: 1, settled: 2 })
 
     await expect(
       fixture.storage.syncRuns.getById({ projectId, id: "sync-stale" })
     ).resolves.toMatchObject({ status: "cancelled", error: { code: "runtime.cancelled" } })
-    expect((await fixture.claimSyncJobs()).map(({ job }) => job.id)).toEqual([
-      queuedJob("sync-outage", outage),
+    expect((await fixture.claimPipelineJobs()).map(({ job }) => job.id)).toEqual([
+      queuedJob("pipeline-outage", outage),
     ])
-    expect(await fixture.claimPipelineJobs()).toEqual([])
   })
 
   // Reproduce: return `run` unchanged for a keyed queued run in `selectLostWorkflowRuns` (and the
@@ -500,13 +499,14 @@ describe("republishLostRuns", () => {
     await fixture.queueSync("sync-lost")
     await fixture.queuePipeline("pipeline-lost")
 
+    // A sync run that is not beyond recovery is only ready: the next claim takes it.
     await expect(fixture.count()).resolves.toEqual([
-      { primitive: "sync", goOn: 1, end: 1 },
+      { primitive: "sync", goOn: 0, end: 1 },
       { primitive: "pipeline", goOn: 1, end: 0 },
       { primitive: "workflow", goOn: 0, end: 0 },
     ])
 
-    expect(await fixture.claimSyncJobs()).toEqual([])
+    expect(await fixture.claimPipelineJobs()).toEqual([])
     await expect(
       fixture.storage.syncRuns.getById({ projectId, id: "sync-stale" })
     ).resolves.toMatchObject({ status: "queued" })

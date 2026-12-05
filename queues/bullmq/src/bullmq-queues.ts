@@ -8,8 +8,6 @@ import type {
   ProjectionQueueJobFailureCode,
   ProjectionRunRequestedQueueJob,
   RenderQueueJob,
-  SyncQueueJobFailureCode,
-  SyncRunRequestedQueueJob,
   TurnIndexingQueueJob,
   VectorIndexingQueueJob,
   WorkflowQueueJob,
@@ -67,7 +65,7 @@ export interface BullMqQueuesOptions {
  *   - `BullMqQueues`      — the provider, holds the lanes (this class)
  *   - `BullMqQueue<T>`    — one lane, typed by its job payload, implements `Queue<T>`
  *
- * The lanes (`syncRuns`, `pipelines`, `projections`, `workflows`, `lake`) have different generic
+ * The lanes (`pipelines`, `projections`, `workflows`, `lake`) have different generic
  * types, which is why they cannot collapse into a single class: one `BullMqQueue<T>` cannot
  * represent every lane-specific job type at once.
  *
@@ -87,7 +85,6 @@ export class BullMqQueues implements Queues {
   >
   readonly lake: BullMqQueue<LakeQueueJob, "internal.unexpected" | "runtime.cancelled">
   readonly renders: BullMqQueue<RenderQueueJob, "internal.unexpected" | "runtime.cancelled">
-  readonly syncRuns: BullMqQueue<SyncRunRequestedQueueJob, SyncQueueJobFailureCode>
   readonly pipelines: BullMqQueue<PipelineRunRequestedQueueJob, PipelineQueueJobFailureCode>
   readonly projections: BullMqQueue<ProjectionRunRequestedQueueJob, ProjectionQueueJobFailureCode>
   readonly workflows: BullMqQueue<WorkflowQueueJob, WorkflowQueueJobFailureCode>
@@ -112,10 +109,6 @@ export class BullMqQueues implements Queues {
     this.turnIndexing = new BullMqQueue(shared, "turn.indexing")
     this.lake = new BullMqQueue(shared, "lake")
     this.renders = new BullMqQueue(shared, "renders")
-    this.syncRuns = new BullMqQueue<SyncRunRequestedQueueJob, SyncQueueJobFailureCode>(
-      shared,
-      "sync.runs"
-    )
     this.pipelines = new BullMqQueue<PipelineRunRequestedQueueJob, PipelineQueueJobFailureCode>(
       shared,
       "pipeline.runs"
@@ -138,7 +131,6 @@ export class BullMqQueues implements Queues {
 
   async close(): Promise<void> {
     await Promise.all([
-      this.syncRuns.close(),
       this.pipelines.close(),
       this.projections.close(),
       this.workflows.close(),

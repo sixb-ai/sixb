@@ -5,8 +5,8 @@
  * bun process.ts <state directory> <sync|pipeline> <crash point|resume|lost-reply|queue-only>
  *
  * `lost-reply` kills nothing: the first commit lands and answers with an error, as a connection
- * lost during COMMIT does, and the process runs on. `queue-only` queues the run and exits, and its
- * job goes with the process.
+ * lost during COMMIT does, and the process runs on. `queue-only` queues the run and exits: a
+ * pipeline run's job goes with the process, and a sync run waits in its table.
  */
 import { mkdirSync } from "node:fs"
 import { join } from "node:path"
@@ -115,10 +115,6 @@ async function queueSyncRun(id: string): Promise<void> {
     syncId: ordersSync.id,
     datasetId: orders.id,
     mode: "append",
-  })
-  await host.queues.syncRuns.enqueue({
-    projectId,
-    jobs: [{ id, type: "sync.run.requested", payload: { runId: id } }],
   })
 }
 

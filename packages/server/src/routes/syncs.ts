@@ -323,7 +323,6 @@ export function registerSyncRoutes(app: Elysia, host: SixbHostView) {
           return {
             runs: result.runs.map((run) => ({
               runId: run.runId,
-              jobId: run.jobId ?? "",
               syncId: run.syncId,
               connectionId: run.connectionId,
               queuedAt: run.queuedAt,
