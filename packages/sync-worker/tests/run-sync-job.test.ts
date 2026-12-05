@@ -1023,6 +1023,15 @@ describe("runSyncJob", () => {
       queue(input) {
         return delegate.queue(input)
       },
+      claimNext(input) {
+        return delegate.claimNext(input)
+      },
+      renew(input) {
+        return delegate.renew(input)
+      },
+      handBack(input) {
+        return delegate.handBack(input)
+      },
       startOrReclaim(input) {
         return delegate.startOrReclaim(input)
       },

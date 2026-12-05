@@ -2,9 +2,7 @@ import type { JsonValue } from "@sixb/core"
 import { parseSixbFailure, serializeSixbFailure } from "@sixb/core/internal/errors"
 import {
   assertCancelSawNodes,
-  holdsRun,
   LEGACY_WAIT_REASON,
-  mayFinishRun,
   parkWakeAt,
   planWake,
   planWorkflowRunResume,
@@ -92,7 +90,9 @@ import { queryLatestRunsByOwnerId } from "./latest-run-query"
 import type { SqlParameter } from "./pg-client"
 import {
   confirmPgRunExecution,
+  holdsPgRun,
   lockPgRun,
+  mayFinishPgRun,
   type PgRunExecutionColumns,
   type PgRunTable,
   pgRunExecutionFields,
@@ -415,7 +415,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
             `[SixbPg] Workflow run '${input.id}' for project '${input.projectId}' cannot be finished from status '${existing.status}'.`
           )
         }
-        if (!mayFinishRun(rowToWorkflowRunRecord(existing), input)) {
+        if (!(await mayFinishPgRun(tx, rowToWorkflowRunRecord(existing), input))) {
           throw WORKFLOW_RUNS.staleExecution(input.id)
         }
 
@@ -482,7 +482,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
           `[SixbPg] Workflow run '${input.id}' for project '${input.projectId}' must be running to park.`
         )
       }
-      assertWorkflowRunExecutionOwnership(existing, input.executionToken)
+      await assertWorkflowRunExecutionOwnership(tx, existing, input.executionToken)
 
       const [node] = await tx<WorkflowNodeRunDatabaseRow[]>`
         UPDATE workflow_node_runs
@@ -1408,7 +1408,7 @@ export class PgWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
           `[SixbPg] Workflow run '${input.workflowRunId}' for project '${input.projectId}' must be running.`
         )
       }
-      assertWorkflowRunExecutionOwnership(workflowRun, input.executionToken)
+      await assertWorkflowRunExecutionOwnership(tx, workflowRun, input.executionToken)
 
       if (workflowRun.workflow_id !== input.workflowId) {
         throw new WorkflowRunError(
@@ -2073,7 +2073,7 @@ async function assertWorkflowNodeParentRunning(
       `[SixbPg] Workflow run '${run.id}' for project '${run.project_id}' must be running.`
     )
   }
-  assertWorkflowRunExecutionOwnership(run, token)
+  await assertWorkflowRunExecutionOwnership(tx, run, token)
 }
 
 function assertNonNegativeInteger(value: number, fieldName: string): void {
@@ -2228,8 +2228,14 @@ function parseJson<T>(value: T | string): T {
   return typeof value === "string" ? (JSON.parse(value) as T) : value
 }
 
-function assertWorkflowRunExecutionOwnership(row: WorkflowRunDatabaseRow, token?: string): void {
-  if (!holdsRun(rowToWorkflowRunRecord(row), token)) throw WORKFLOW_RUNS.staleExecution(row.id)
+async function assertWorkflowRunExecutionOwnership(
+  sql: PgStoreClient,
+  row: WorkflowRunDatabaseRow,
+  token?: string
+): Promise<void> {
+  if (!(await holdsPgRun(sql, rowToWorkflowRunRecord(row), token))) {
+    throw WORKFLOW_RUNS.staleExecution(row.id)
+  }
 }
 
 async function assertWorkflowNodeParentExecutionOwnership(
@@ -2243,5 +2249,5 @@ async function assertWorkflowNodeParentExecutionOwnership(
     FOR UPDATE
   `
   if (!run) throw new WorkflowRunError(`[SixbPg] Parent workflow run was not found.`)
-  assertWorkflowRunExecutionOwnership(run, token)
+  await assertWorkflowRunExecutionOwnership(sql, run, token)
 }

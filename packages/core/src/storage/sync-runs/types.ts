@@ -2,12 +2,16 @@ import type { SixbErrorCode, SixbFailure } from "../../errors/types"
 import type { JsonValue } from "../../json"
 import type { DatasetVersionRef, DatasetWriteMode } from "../../lake-storage"
 import type {
+  ClaimNextRunInput,
   ClaimRunInput,
   ConfirmRunExecutionInput,
+  HandBackRunInput,
   ListLostRunsInput,
   ReleaseRunExecutionInput,
+  RenewRunInput,
   RunClaim,
   RunExecution,
+  TakenRun,
 } from "../run-claim"
 import type { RequestedRun, RunJoinStorage } from "../run-joins"
 
@@ -39,6 +43,8 @@ export interface SyncRunRecord {
   readonly attempt: number
   /** Absent unless a worker holds the run. */
   readonly execution?: RunExecution
+  /** Until when a hand-back holds the run back from the next claim. */
+  readonly availableAt?: Date
   /** When an execution last got as far as its commit. Before that, no commit can have landed. */
   readonly commitPreparedAt?: Date
   readonly queuedAt: Date
@@ -165,11 +171,17 @@ export interface SyncRunStorage {
 
   queue(input: QueueSyncRunInput): Promise<SyncRunRecord>
   /**
-   * Takes the run for one execution, or says why this delivery cannot. One run of a Sync runs at a
-   * time, whichever connection it reads: a checkpoint is one cursor, and two runs reading from it
-   * would read the same rows. Runs of different connections also commit to one dataset, and a
-   * merge run's commit fails if anything committed since its read began.
+   * Takes the oldest run a worker can start or resume, or returns null when none is ready. One run
+   * of a Sync runs at a time, whichever connection it reads: a checkpoint is one cursor, and two
+   * runs reading from it would read the same rows. Runs of different connections also commit to
+   * one dataset, and a merge run's commit fails if anything committed since its read began.
    */
+  claimNext(input: ClaimNextRunInput): Promise<TakenRun<SyncRunRecord> | null>
+  /** Extends the lease by `RUN_LEASE_MS`. False once the token no longer holds a running run. */
+  renew(input: RenewRunInput): Promise<boolean>
+  /** Lets the next claim take the run. Does nothing once the token no longer holds a running run. */
+  handBack(input: HandBackRunInput): Promise<void>
+  /** Takes this run for one execution, or says why it cannot, by the rules `claimNext` keeps. */
   startOrReclaim(input: ClaimRunInput): Promise<RunClaim<SyncRunRecord>>
   /** Projects a renewed queue lease onto the run. */
   confirmExecutionOwnership(input: ConfirmRunExecutionInput): Promise<SyncRunRecord>

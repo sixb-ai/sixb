@@ -4,8 +4,6 @@ import { assertPipelineRunExecution } from "@sixb/core/internal/pipeline-run-sto
 import {
   canFinishPipelineRun,
   canRequeuePipelineRunAfterEnqueueFailure,
-  holdsRun,
-  mayFinishRun,
 } from "@sixb/core/internal/storage"
 import type { DatasetVersionRef } from "@sixb/core/lake-storage"
 import type {
@@ -37,8 +35,10 @@ import type { SqlParameter } from "./pg-client"
 import {
   claimPgRun,
   confirmPgRunExecution,
+  holdsPgRun,
   listLostPgRuns,
   lockPgRun,
+  mayFinishPgRun,
   type PgRunExecutionColumns,
   type PgRunTable,
   pgRunExecutionFields,
@@ -177,7 +177,7 @@ export class PgPipelineRunStorage implements PipelineRunStorage {
         )
       }
 
-      if (!mayFinishRun(existing, input)) throw staleExecution(input.id)
+      if (!(await mayFinishPgRun(tx, existing, input))) throw staleExecution(input.id)
 
       const [updated] =
         input.status === "succeeded"
@@ -222,7 +222,9 @@ export class PgPipelineRunStorage implements PipelineRunStorage {
         )
       }
 
-      if (!holdsRun(pipelineRun, input.executionToken)) throw staleExecution(input.pipelineRunId)
+      if (!(await holdsPgRun(tx, pipelineRun, input.executionToken))) {
+        throw staleExecution(input.pipelineRunId)
+      }
 
       if (pipelineRun.pipelineId !== input.pipelineId) {
         throw new PipelineRunError(
@@ -306,7 +308,7 @@ export class PgPipelineRunStorage implements PipelineRunStorage {
         input.projectId,
         existing.pipeline_run_id
       )
-      if (!holdsRun(pipelineRun, input.executionToken)) {
+      if (!(await holdsPgRun(tx, pipelineRun, input.executionToken))) {
         throw staleExecution(existing.pipeline_run_id)
       }
 

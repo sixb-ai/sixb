@@ -971,12 +971,16 @@ export {
   ProjectionRunHeldError,
 } from "./projection-runs"
 export type {
+  ClaimNextRunInput,
   ClaimRunInput,
   ConfirmRunExecutionInput,
+  HandBackRunInput,
   ListLostRunsInput,
   ReleaseRunExecutionInput,
+  RenewRunInput,
   RunClaim,
   RunExecution,
+  TakenRun,
 } from "./run-claim"
 export type {
   RecordRunJoinInput,

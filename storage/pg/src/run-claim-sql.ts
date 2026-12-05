@@ -1,18 +1,24 @@
 import {
   type ClaimableRun,
+  holdsRun,
   laterLease,
+  newRunExecution,
   planRunClaim,
+  RUN_LEASE_MS,
   type RunClaimPlan,
 } from "@sixb/core/internal/storage"
 import type {
   ClaimRunInput,
   ConfirmRunExecutionInput,
+  HandBackRunInput,
   ListLostRunsInput,
   ReleaseRunExecutionInput,
+  RenewRunInput,
   RunClaim,
   RunExecution,
+  TakenRun,
 } from "@sixb/core/storage"
-import type { PgStoreClient } from "./transactions"
+import { type PgStoreClient, runPgTransaction, tryLockAdvisoryKey } from "./transactions"
 
 /** The columns every recoverable run keeps, whichever table holds it. */
 export interface PgRunExecutionColumns {
@@ -25,9 +31,19 @@ export interface PgRunExecutionColumns {
 export interface PgRunTable<TRow extends PgRunExecutionColumns, TRun> {
   readonly name: "sync_runs" | "pipeline_runs" | "workflow_runs"
   readonly returning: string
+  /** Runs of one group run one at a time. */
+  readonly group?: PgRunGroup<TRun>
   toRun(row: TRow): TRun
   notFound(projectId: string, id: string): Error
   staleExecution(id: string): Error
+}
+
+/** A column whose runs must not overlap, such as one Sync's. */
+export interface PgRunGroup<TRun> {
+  readonly column: string
+  of(run: TRun): string
+  /** Serializes claims of one group, which would each see the other not running yet. */
+  lockKey(projectId: string, group: string): string
 }
 
 export function pgRunExecutionFields(row: PgRunExecutionColumns): {
@@ -71,13 +87,101 @@ export async function claimPgRun<TRow extends PgRunExecutionColumns, TRun extend
   const existing = await lockPgRun(tx, table, input.projectId, input.id)
 
   const plan = planRunClaim(existing, input, sibling)
-  if (!plan.take) return plan.claim
+  return plan.take ? takePgRun(tx, table, input, plan) : plan.claim
+}
 
-  return takePgRun(tx, table, input, plan)
+/** How many ready runs one claim looks at before it gives up. */
+const CLAIM_CANDIDATES = 8
+
+/**
+ * Takes the oldest ready run `planRunClaim` allows, on the database's clock. Each candidate is
+ * locked alone and locked rows are skipped, so concurrent claims take different runs. A run whose
+ * group has a running run is not ready: its sibling's lease, even a lapsed one, holds the group
+ * until the sibling resumes or ends.
+ */
+export function claimNextPgRun<TRow extends PgRunExecutionColumns, TRun extends ClaimableRun>(
+  sql: PgStoreClient,
+  table: PgRunTable<TRow, TRun>,
+  projectId: string
+): Promise<TakenRun<TRun> | null> {
+  const { group } = table
+
+  return runPgTransaction(sql, async (tx) => {
+    const passed: string[] = []
+
+    while (passed.length < CLAIM_CANDIDATES) {
+      const [row] = await tx.unsafe<(TRow & { readonly claimed_at: Date | string })[]>(
+        `SELECT ${table.returning}, now() AS claimed_at FROM ${table.name} r
+         WHERE project_id = $1
+           AND status IN ('queued', 'running')
+           AND (available_at IS NULL OR available_at <= now())
+           AND (status = 'queued' OR execution_queue_lease_expires_at <= now())
+           ${group ? `AND (status = 'running' OR NOT EXISTS (${groupRunningSql(table, group)}))` : ""}
+           AND id <> ALL($2::text[])
+         ORDER BY queued_at, id
+         LIMIT 1
+         FOR UPDATE OF r SKIP LOCKED`,
+        [projectId, passed]
+      )
+      if (!row) return null
+
+      const run = table.toRun(row)
+      const now = new Date(row.claimed_at)
+      passed.push(run.id)
+
+      let sibling: ClaimableRun | undefined
+      if (group) {
+        if (!(await tryLockAdvisoryKey(tx, group.lockKey(projectId, group.of(run))))) continue
+        // Read after the lock, so a run another claim took and committed meanwhile is seen.
+        sibling = await readRunningPgSibling(tx, table, projectId, run)
+      }
+
+      const plan = planRunClaim(run, { execution: newRunExecution(now), claimedAt: now }, sibling)
+      if (plan.take) return takePgRun(tx, table, { projectId, id: run.id }, plan)
+    }
+
+    return null
+  })
+}
+
+/** The candidate `r`'s group has a running run that holds a lease. */
+function groupRunningSql<TRun>(
+  table: Pick<PgRunTable<never, TRun>, "name">,
+  group: PgRunGroup<TRun>
+): string {
+  return `SELECT 1 FROM ${table.name} s
+    WHERE s.project_id = r.project_id AND s.${group.column} = r.${group.column}
+      AND s.status = 'running' AND s.execution_queue_lease_expires_at IS NOT NULL`
 }
 
 /**
- * What a primitive records on its run beside the shared columns, as a delivery takes it: its own
+ * The running run of `run`'s group that `run` must not overlap. One with no lease was started by an
+ * older version, which never promised the rule, so it is left out.
+ */
+export async function readRunningPgSibling<
+  TRow extends PgRunExecutionColumns,
+  TRun extends ClaimableRun,
+>(
+  tx: PgStoreClient,
+  table: PgRunTable<TRow, TRun>,
+  projectId: string,
+  run: TRun
+): Promise<TRun | undefined> {
+  const { group } = table
+  if (!group) return undefined
+
+  const [row] = await tx.unsafe<TRow[]>(
+    `SELECT ${table.returning} FROM ${table.name}
+     WHERE project_id = $1 AND ${group.column} = $2 AND id <> $3
+       AND status = 'running' AND execution_queue_lease_expires_at IS NOT NULL
+     LIMIT 1`,
+    [projectId, group.of(run), run.id]
+  )
+  return row && table.toRun(row)
+}
+
+/**
+ * What a primitive records on its run beside the shared columns, as a claim takes it: its own
  * columns, by name, typed by its row. An absent value leaves the column as it is.
  */
 export type PgRunClaimSet<TRow> = {
@@ -94,7 +198,7 @@ export async function takePgRun<TRow extends PgRunExecutionColumns, TRun>(
   input: Pick<ClaimRunInput, "projectId" | "id">,
   plan: Extract<RunClaimPlan<TRun>, { readonly take: true }>,
   set: PgRunClaimSet<TRow> = {}
-): Promise<{ readonly outcome: "started" | "resumed"; readonly run: TRun }> {
+): Promise<TakenRun<TRun>> {
   const recorded = Object.entries(set).filter(
     (entry): entry is [string, string | number] => entry[1] !== undefined
   )
@@ -103,7 +207,7 @@ export async function takePgRun<TRow extends PgRunExecutionColumns, TRun>(
   const [updated] = await tx.unsafe<TRow[]>(
     `UPDATE ${table.name}
      SET status = 'running', started_at = $1, attempt = $2, execution_token = $3,
-         execution_queue_lease_expires_at = $4, error = NULL${recordedSet}
+         execution_queue_lease_expires_at = $4, available_at = NULL, error = NULL${recordedSet}
      WHERE project_id = $5 AND id = $6
      RETURNING ${table.returning}`,
     [
@@ -119,6 +223,71 @@ export async function takePgRun<TRow extends PgRunExecutionColumns, TRun>(
   if (!updated) throw table.notFound(input.projectId, input.id)
 
   return { outcome: plan.outcome, run: table.toRun(updated) }
+}
+
+export async function renewPgRun(
+  sql: PgStoreClient,
+  table: Pick<PgRunTable<never, never>, "name">,
+  input: RenewRunInput
+): Promise<boolean> {
+  const rows = await sql.unsafe(
+    `UPDATE ${table.name}
+     SET execution_queue_lease_expires_at = now() + $1 * interval '1 millisecond'
+     WHERE project_id = $2 AND id = $3 AND status = 'running' AND execution_token = $4
+     RETURNING id`,
+    [RUN_LEASE_MS, input.projectId, input.id, input.executionToken]
+  )
+
+  return rows.length > 0
+}
+
+export async function handBackPgRun(
+  sql: PgStoreClient,
+  table: Pick<PgRunTable<never, never>, "name">,
+  input: HandBackRunInput
+): Promise<void> {
+  await sql.unsafe(
+    `UPDATE ${table.name}
+     SET execution_queue_lease_expires_at = now(),
+         available_at = now() + $1 * interval '1 millisecond',
+         attempt = attempt - $2
+     WHERE project_id = $3 AND id = $4 AND status = 'running' AND execution_token = $5`,
+    [
+      input.retryAfterMs ?? 0,
+      input.spentAttempt ? 0 : 1,
+      input.projectId,
+      input.id,
+      input.executionToken,
+    ]
+  )
+}
+
+/**
+ * `holdsRun` on the database's clock, the one each lease here ends on: a hand-back ends it at
+ * `now()`. On this process's clock, a run just handed back would still look held whenever the
+ * database's clock runs ahead.
+ */
+export async function holdsPgRun(
+  tx: PgStoreClient,
+  run: Pick<ClaimableRun, "execution">,
+  token: string | undefined
+): Promise<boolean> {
+  if (token !== undefined || !run.execution) return holdsRun(run, token)
+
+  const [{ now }] = await tx.unsafe<{ readonly now: Date | string }[]>("SELECT now() AS now")
+  return holdsRun(run, undefined, new Date(now))
+}
+
+/** `mayFinishRun`, with a write that has no token judged as `holdsPgRun` does. */
+export function mayFinishPgRun(
+  tx: PgStoreClient,
+  run: Pick<ClaimableRun, "execution">,
+  input: { readonly status: string; readonly executionToken?: string }
+): Promise<boolean> {
+  if (input.status === "cancelled" && input.executionToken === undefined) {
+    return Promise.resolve(true)
+  }
+  return holdsPgRun(tx, run, input.executionToken)
 }
 
 export async function lockHeldPgRun<TRow extends PgRunExecutionColumns, TRun extends ClaimableRun>(

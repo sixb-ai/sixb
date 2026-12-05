@@ -2,16 +2,21 @@ import type { Database } from "bun:sqlite"
 import {
   type ClaimableRun,
   laterLease,
+  newRunExecution,
   planRunClaim,
+  RUN_LEASE_MS,
   type RunClaimPlan,
 } from "@sixb/core/internal/storage"
 import type {
   ClaimRunInput,
   ConfirmRunExecutionInput,
+  HandBackRunInput,
   ListLostRunsInput,
   ReleaseRunExecutionInput,
+  RenewRunInput,
   RunClaim,
   RunExecution,
+  TakenRun,
 } from "@sixb/core/storage"
 
 /** The columns every recoverable run keeps, whichever table holds it. */
@@ -24,9 +29,17 @@ export interface SqliteRunExecutionColumns {
 /** One table of recoverable runs. Only its name, and how a row reads, differ between primitives. */
 export interface SqliteRunTable<TRow extends SqliteRunExecutionColumns, TRun> {
   readonly name: "sync_runs" | "pipeline_runs" | "workflow_runs"
+  /** Runs of one group run one at a time. */
+  readonly group?: SqliteRunGroup<TRun>
   toRun(row: TRow): TRun
   notFound(projectId: string, id: string): Error
   staleExecution(id: string): Error
+}
+
+/** A column whose runs must not overlap, such as one Sync's. */
+export interface SqliteRunGroup<TRun> {
+  readonly column: string
+  of(run: TRun): string
 }
 
 export function sqliteRunExecutionFields(row: SqliteRunExecutionColumns): {
@@ -67,13 +80,91 @@ export function claimSqliteRun<TRow extends SqliteRunExecutionColumns, TRun exte
   sibling?: ClaimableRun
 ): RunClaim<TRun> {
   const plan = planRunClaim(requireSqliteRun(db, table, input.projectId, input.id), input, sibling)
-  if (!plan.take) return plan.claim
+  return plan.take ? takeSqliteRun(db, table, input, plan) : plan.claim
+}
 
-  return takeSqliteRun(db, table, input, plan)
+/** How many ready runs one claim looks at before it gives up. */
+const CLAIM_CANDIDATES = 8
+
+/**
+ * Takes the oldest ready run `planRunClaim` allows. The transaction is immediate, so it holds the
+ * database's one write lock from its first read and no other claim can interleave. A run whose
+ * group has a running run is not ready: its sibling's lease, even a lapsed one, holds the group
+ * until the sibling resumes or ends.
+ */
+export function claimNextSqliteRun<
+  TRow extends SqliteRunExecutionColumns,
+  TRun extends ClaimableRun,
+>(db: Database, table: SqliteRunTable<TRow, TRun>, projectId: string): TakenRun<TRun> | null {
+  const { group } = table
+
+  return db
+    .transaction((): TakenRun<TRun> | null => {
+      const now = new Date()
+      const rows = db
+        .query(
+          `
+          SELECT * FROM ${table.name} r
+          WHERE project_id = ?1
+            AND status IN ('queued', 'running')
+            AND (available_at IS NULL OR available_at <= ?2)
+            AND (status = 'queued' OR execution_queue_lease_expires_at <= ?2)
+            ${group ? `AND (status = 'running' OR NOT EXISTS (${groupRunningSql(table, group)}))` : ""}
+          ORDER BY queued_at, id
+          LIMIT ${CLAIM_CANDIDATES}
+          `
+        )
+        .all(projectId, now.toISOString()) as TRow[]
+
+      for (const row of rows) {
+        const run = table.toRun(row)
+        const sibling = readRunningSqliteSibling(db, table, projectId, run)
+
+        const plan = planRunClaim(run, { execution: newRunExecution(now), claimedAt: now }, sibling)
+        if (plan.take) return takeSqliteRun(db, table, { projectId, id: run.id }, plan)
+      }
+
+      return null
+    })
+    .immediate()
+}
+
+/** The candidate `r`'s group has a running run that holds a lease. */
+function groupRunningSql<TRun>(
+  table: Pick<SqliteRunTable<never, TRun>, "name">,
+  group: SqliteRunGroup<TRun>
+): string {
+  return `SELECT 1 FROM ${table.name} s
+    WHERE s.project_id = r.project_id AND s.${group.column} = r.${group.column}
+      AND s.status = 'running' AND s.execution_queue_lease_expires_at IS NOT NULL`
 }
 
 /**
- * What a primitive records on its run beside the shared columns, as a delivery takes it: its own
+ * The running run of `run`'s group that `run` must not overlap. One with no lease was started by an
+ * older version, which never promised the rule, so it is left out.
+ */
+export function readRunningSqliteSibling<
+  TRow extends SqliteRunExecutionColumns,
+  TRun extends ClaimableRun,
+>(db: Database, table: SqliteRunTable<TRow, TRun>, projectId: string, run: TRun): TRun | undefined {
+  const { group } = table
+  if (!group) return undefined
+
+  const row = db
+    .query(
+      `
+      SELECT * FROM ${table.name}
+      WHERE project_id = ? AND ${group.column} = ? AND id <> ?
+        AND status = 'running' AND execution_queue_lease_expires_at IS NOT NULL
+      LIMIT 1
+      `
+    )
+    .get(projectId, group.of(run), run.id) as TRow | null
+  return row ? table.toRun(row) : undefined
+}
+
+/**
+ * What a primitive records on its run beside the shared columns, as a claim takes it: its own
  * columns, by name, typed by its row. An absent value leaves the column as it is.
  */
 export type SqliteRunClaimSet<TRow> = {
@@ -90,7 +181,7 @@ export function takeSqliteRun<TRow extends SqliteRunExecutionColumns, TRun>(
   input: Pick<ClaimRunInput, "projectId" | "id">,
   plan: Extract<RunClaimPlan<TRun>, { readonly take: true }>,
   set: SqliteRunClaimSet<TRow> = {}
-): { readonly outcome: "started" | "resumed"; readonly run: TRun } {
+): TakenRun<TRun> {
   const recorded = Object.entries(set).filter(
     (entry): entry is [string, string | number] => entry[1] !== undefined
   )
@@ -100,7 +191,7 @@ export function takeSqliteRun<TRow extends SqliteRunExecutionColumns, TRun>(
     `
     UPDATE ${table.name}
     SET status = 'running', started_at = ?, attempt = ?, execution_token = ?,
-        execution_queue_lease_expires_at = ?, error = NULL${recordedSet}
+        execution_queue_lease_expires_at = ?, available_at = NULL, error = NULL${recordedSet}
     WHERE project_id = ? AND id = ?
   `
   ).run(
@@ -114,6 +205,50 @@ export function takeSqliteRun<TRow extends SqliteRunExecutionColumns, TRun>(
   )
 
   return { outcome: plan.outcome, run: requireSqliteRun(db, table, input.projectId, input.id) }
+}
+
+export function renewSqliteRun(
+  db: Database,
+  table: Pick<SqliteRunTable<never, never>, "name">,
+  input: RenewRunInput
+): boolean {
+  const { changes } = db
+    .query(
+      `
+      UPDATE ${table.name} SET execution_queue_lease_expires_at = ?
+      WHERE project_id = ? AND id = ? AND status = 'running' AND execution_token = ?
+    `
+    )
+    .run(
+      new Date(Date.now() + RUN_LEASE_MS).toISOString(),
+      input.projectId,
+      input.id,
+      input.executionToken
+    )
+
+  return changes > 0
+}
+
+export function handBackSqliteRun(
+  db: Database,
+  table: Pick<SqliteRunTable<never, never>, "name">,
+  input: HandBackRunInput
+): void {
+  const now = Date.now()
+  db.query(
+    `
+    UPDATE ${table.name}
+    SET execution_queue_lease_expires_at = ?, available_at = ?, attempt = attempt - ?
+    WHERE project_id = ? AND id = ? AND status = 'running' AND execution_token = ?
+  `
+  ).run(
+    new Date(now).toISOString(),
+    new Date(now + (input.retryAfterMs ?? 0)).toISOString(),
+    input.spentAttempt ? 0 : 1,
+    input.projectId,
+    input.id,
+    input.executionToken
+  )
 }
 
 export function requireHeldSqliteRun<
