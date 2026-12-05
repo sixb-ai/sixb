@@ -14,8 +14,8 @@ export type DurableExecutionExecutor =
   | { readonly type: "script"; readonly runId: string }
 
 /**
- * Durable trigger provenance. An `execution` source is the single logical parent; queue delivery
- * is attempt transport and is never persisted here.
+ * Durable trigger provenance. An `execution` source is the single logical parent; a worker's claim
+ * of the run is an attempt, never persisted here.
  */
 export type DurableExecutionSource =
   | { readonly type: "ontologyCommit"; readonly commitId: string }

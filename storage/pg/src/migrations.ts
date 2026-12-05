@@ -513,6 +513,7 @@ export const postgresStorageMigrations = defineStorageMigrations<PostgresMigrati
     pgSql("136-workflow-run-retries", workflowRunRetriesSql),
     pgSql("137-sync-pipeline-run-joins", syncPipelineRunJoinsSql),
     pgSql("138-links-full-key-indexes", linksFullKeyIndexesSql),
+    pgSql("139-run-claims", runClaimsSql),
   ],
 })
 
@@ -683,3 +684,4 @@ import syncPipelineRunJoinsSql from "./migrations/137-sync-pipeline-run-joins.sq
 import linksFullKeyIndexesSql from "./migrations/138-links-full-key-indexes.sql" with {
   type: "text",
 }
+import runClaimsSql from "./migrations/139-run-claims.sql" with { type: "text" }

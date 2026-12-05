@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setSystemTime, test } from "bun:test"
 import type { SixbFailure } from "../errors/types"
 import type {
   ClaimRunInput,
@@ -217,6 +217,39 @@ export function runRunClaimStorageContractSuite<TStorage extends RunClaimStorage
       })
     })
 
+    // Reproduce: judge the PostgreSQL store's token-less finish on this process's clock
+    // (`mayFinishRun`); a run just handed back still looks held while the database's clock is ahead.
+    test("Sync: a write with no token passes once a hand-back ends the lease, on any process clock", async () => {
+      await withStorage(async (storage) => {
+        const runs = requireRuns(storage.syncRuns)
+        // This process's clock an hour behind the store's, as a database's clock may run ahead.
+        setSystemTime(new Date(Date.now() - 60 * 60_000))
+
+        try {
+          await queueTestSyncRun(storage, {
+            id: "run",
+            projectId,
+            syncId: "orders",
+            datasetId: "orders",
+            mode: "merge",
+          })
+          const taken = await runs.claimNext({ projectId })
+          await runs.handBack({
+            projectId,
+            id: "run",
+            executionToken: taken?.run.execution?.token as string,
+            spentAttempt: true,
+          })
+
+          await expect(
+            runs.finish({ projectId, id: "run", status: "succeeded", rowsRead: 0 })
+          ).resolves.toMatchObject({ status: "succeeded" })
+        } finally {
+          setSystemTime()
+        }
+      })
+    })
+
     test("Sync: one run of a Sync runs at a time", async () => {
       await withStorage(async (storage) => {
         const runs = requireRuns(storage.syncRuns)
@@ -392,6 +425,184 @@ export function runRunClaimStorageContractSuite<TStorage extends RunClaimStorage
         await expect(
           runs.startOrReclaim({ projectId, id: "new", execution: held("new"), claimedAt })
         ).resolves.toMatchObject({ outcome: "started" })
+      })
+    })
+
+    test("Sync: a claim takes the oldest ready run of its project, under a lease", async () => {
+      await withStorage(async (storage) => {
+        const runs = requireRuns(storage.syncRuns)
+        const queue = (id: string, syncId: string, minute: number, project = projectId) =>
+          queueTestSyncRun(storage, {
+            id,
+            projectId: project,
+            syncId,
+            datasetId: syncId,
+            mode: "merge",
+            queuedAt: new Date(`2100-06-01T12:0${minute}:00.000Z`),
+          })
+        await queue("newer", "calendar", 2)
+        await queue("older", "inbox", 1)
+        await queue("elsewhere", "inbox", 0, "another-project")
+        await queue("cancelled", "contacts", 0)
+        await runs.finish({ projectId, id: "cancelled", status: "cancelled" })
+
+        const before = Date.now()
+        const first = await runs.claimNext({ projectId })
+        expect(first).toMatchObject({
+          outcome: "started",
+          run: { id: "older", status: "running", attempt: 1 },
+        })
+        expect(first?.run.execution?.token).toEqual(expect.any(String))
+        expect(first?.run.execution?.queueLeaseExpiresAt.getTime()).toBeGreaterThan(before)
+
+        await expect(runs.claimNext({ projectId })).resolves.toMatchObject({
+          run: { id: "newer" },
+        })
+        // Both runs are held, and nothing else of this project is ready.
+        expect(await runs.claimNext({ projectId })).toBeNull()
+      })
+    })
+
+    test("Sync: concurrent claims take different runs", async () => {
+      await withStorage(async (storage) => {
+        const runs = requireRuns(storage.syncRuns)
+        const { queue } = syncPrimitive(storage)
+        await Promise.all(["a", "b", "c"].map((id) => queue(id, `sync-${id}`)))
+
+        const claims = await Promise.all([1, 2, 3, 4].map(() => runs.claimNext({ projectId })))
+
+        const ids = claims.flatMap((claim) => (claim ? [claim.run.id] : []))
+        expect(ids.sort()).toEqual(["a", "b", "c"])
+      })
+    })
+
+    // Reproduce: drop `group` from the store's sync table; the second claim takes the other run.
+    test("Sync: a claim takes no run of a Sync that has one running", async () => {
+      await withStorage(async (storage) => {
+        const runs = requireRuns(storage.syncRuns)
+        const { queue } = syncPrimitive(storage)
+        await queue("first")
+        await queue("second")
+
+        const claims = await Promise.all([
+          runs.claimNext({ projectId }),
+          runs.claimNext({ projectId }),
+        ])
+        const taken = claims.flatMap((claim) => (claim ? [claim.run] : []))
+        expect(taken).toHaveLength(1)
+        expect(await runs.claimNext({ projectId })).toBeNull()
+
+        const [running] = taken as [SyncRunRecord]
+        await runs.finish({
+          projectId,
+          id: running.id,
+          executionToken: running.execution?.token,
+          status: "succeeded",
+          rowsRead: 0,
+        })
+        const next = await runs.claimNext({ projectId })
+        expect(next?.outcome).toBe("started")
+        expect(next?.run.id).toBe(running.id === "first" ? "second" : "first")
+      })
+    })
+
+    // Reproduce: count leaseless runs in the candidates' sibling clause; "new" then waits a day.
+    test("Sync: a claim is not held back by a run of an older version", async () => {
+      await withStorage(async (storage) => {
+        const runs = requireRuns(storage.syncRuns)
+        const { queue } = syncPrimitive(storage)
+        await queue("old")
+        await queue("new")
+
+        await runs.startOrReclaim({ projectId, id: "old", execution: held("old"), claimedAt })
+        await options.forgetExecution(storage, "sync_runs", "old")
+
+        await expect(runs.claimNext({ projectId })).resolves.toMatchObject({
+          outcome: "started",
+          run: { id: "new" },
+        })
+      })
+    })
+
+    test("Sync: renewing keeps the run only for the execution that holds it", async () => {
+      await withStorage(async (storage) => {
+        const runs = requireRuns(storage.syncRuns)
+        const { queue } = syncPrimitive(storage)
+        await queue("run")
+
+        const claim = await runs.claimNext({ projectId })
+        const token = claim?.run.execution?.token as string
+        const lease = claim?.run.execution?.queueLeaseExpiresAt as Date
+
+        await expect(runs.renew({ projectId, id: "run", executionToken: token })).resolves.toBe(
+          true
+        )
+        const renewed = await runs.getById({ projectId, id: "run" })
+        expect(renewed?.execution?.queueLeaseExpiresAt.getTime()).toBeGreaterThanOrEqual(
+          lease.getTime()
+        )
+        await expect(runs.renew({ projectId, id: "run", executionToken: "stale" })).resolves.toBe(
+          false
+        )
+
+        await runs.finish({
+          projectId,
+          id: "run",
+          executionToken: token,
+          status: "succeeded",
+          rowsRead: 0,
+        })
+        await expect(runs.renew({ projectId, id: "run", executionToken: token })).resolves.toBe(
+          false
+        )
+      })
+    })
+
+    test("Sync: a hand-back lets the next claim resume the run, once any delay ends", async () => {
+      await withStorage(async (storage) => {
+        const runs = requireRuns(storage.syncRuns)
+        const { queue } = syncPrimitive(storage)
+        await queue("run")
+        const first = await runs.claimNext({ projectId })
+        const firstToken = first?.run.execution?.token as string
+
+        // A stopped worker's attempt is given back, and the run is ready again at once.
+        await runs.handBack({
+          projectId,
+          id: "run",
+          executionToken: firstToken,
+          spentAttempt: false,
+        })
+        const resumed = await runs.claimNext({ projectId })
+        expect(resumed).toMatchObject({ outcome: "resumed", run: { id: "run", attempt: 1 } })
+        expect(resumed?.run.startedAt).toEqual(first?.run.startedAt)
+        expect(resumed?.run.execution?.token).not.toBe(firstToken)
+        await expect(
+          runs.renew({ projectId, id: "run", executionToken: firstToken })
+        ).resolves.toBe(false)
+
+        // A failed attempt stays spent, and waits before the next claim may take it.
+        await runs.handBack({
+          projectId,
+          id: "run",
+          executionToken: resumed?.run.execution?.token as string,
+          spentAttempt: true,
+          retryAfterMs: 60_000,
+        })
+        expect(await runs.claimNext({ projectId })).toBeNull()
+
+        const waiting = await runs.getById({ projectId, id: "run" })
+        expect(waiting).toMatchObject({ status: "running", attempt: 1 })
+        expect(waiting?.availableAt?.getTime()).toBeGreaterThan(Date.now())
+
+        // A hand-back from a token that no longer holds the run changes nothing.
+        await runs.handBack({
+          projectId,
+          id: "run",
+          executionToken: firstToken,
+          spentAttempt: false,
+        })
+        await expect(runs.getById({ projectId, id: "run" })).resolves.toMatchObject({ attempt: 1 })
       })
     })
 
