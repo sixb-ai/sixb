@@ -166,6 +166,7 @@ const SHIPPED_MIGRATIONS = [
   "125-workflow-run-waits",
   "126-workflow-definitions",
   "127-workflow-node-attempts",
+  "128-workflow-concurrency-keys",
 ]
 
 const steps = postgresStorageMigrations.steps
@@ -619,13 +620,7 @@ describe("Postgres storage migrations", () => {
           workflowId: "approve-invoice",
           runId,
         })
-        await storage.workflowRuns.queue({
-          id: runId,
-          projectId: "p",
-          executionId,
-          workflowId: "approve-invoice",
-          input: {},
-        })
+        await queueOlderWorkflowRun(sql, { projectId: "p", runId, executionId })
         await sql.unsafe("UPDATE workflow_runs SET status = $1 WHERE id = $2", [status, runId])
         for (let nodeIndex = 0; nodeIndex < nodes; nodeIndex++) {
           await sql.unsafe(
@@ -665,13 +660,7 @@ describe("Postgres storage migrations", () => {
           workflowId: "approve-invoice",
           runId,
         })
-        await runs.queue({
-          id: runId,
-          projectId: "project-a",
-          executionId,
-          workflowId: "approve-invoice",
-          input: {},
-        })
+        await queueOlderWorkflowRun(sql, { projectId: "project-a", runId, executionId })
         await startTestRun(runs, { projectId: "project-a", id: runId })
 
         // What the older version's start and its two separate waits wrote: this version's
@@ -2795,4 +2784,17 @@ async function readUniqueConstraints(
     constraints.set(row.constraint_name, columns)
   }
   return [...constraints.values()]
+}
+
+/** A run as a version before 128 queued it: this version's `queue` writes a column it lacks. */
+async function queueOlderWorkflowRun(
+  sql: SQL,
+  run: { readonly projectId: string; readonly runId: string; readonly executionId: string }
+): Promise<void> {
+  await sql.unsafe(
+    `INSERT INTO workflow_runs (project_id, id, execution_id, workflow_id, status, input,
+       queued_at, started_at, attempt)
+     VALUES ($1, $2, $3, 'approve-invoice', 'queued', '{}', now(), now(), 0)`,
+    [run.projectId, run.runId, run.executionId]
+  )
 }

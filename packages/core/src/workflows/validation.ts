@@ -18,6 +18,7 @@ import {
 import { SandboxError } from "../sandboxes/errors"
 import type { ScheduleDefinition } from "../schedules"
 import type { SecurityDefinitionCatalog } from "../security"
+import { workflowConcurrency } from "./concurrency"
 import { WorkflowDefinitionError, WorkflowValidationError } from "./errors"
 import type {
   AgentStepDefinition,
@@ -108,6 +109,8 @@ export function validateWorkflowDefinition(value: unknown): asserts value is Wor
   if (value.nodes.length === 0) {
     throw new WorkflowDefinitionError(`Workflow "${value.id}" must contain at least one node.`)
   }
+
+  if (value.concurrency !== undefined) workflowConcurrency(value.id, value.concurrency)
 
   const nodeIds = new Set<string>()
   const nodeKeys = new Set<string>()

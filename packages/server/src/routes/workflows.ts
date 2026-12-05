@@ -21,6 +21,7 @@ import {
   snapshotWorkflowInterventionResponse,
   startedNodesChange,
   type WorkflowInterventionNodeDefinition,
+  wakeNextWorkflowRun,
   workflowDefinitionChanged,
   workflowShape,
 } from "@sixb/core/internal/workflows"
@@ -28,6 +29,7 @@ import type {
   WorkflowInterventionRecord,
   WorkflowNodeRunRecord,
   WorkflowRunRecord,
+  WorkflowRunStorage,
 } from "@sixb/core/storage"
 import { AGENT_RUN_FAILURE_CODES, WORKFLOW_RUN_FAILURE_CODES } from "@sixb/core/storage"
 import type { Elysia } from "elysia"
@@ -129,6 +131,25 @@ function serializeWorkflowRunDetail(run: WorkflowRunView) {
 }
 
 type SerializedWorkflowRun = ReturnType<typeof serializeWorkflowRunSummary>
+
+/**
+ * A queued run held by its workflow's concurrency limit, with how many runs of its key it waits
+ * behind: those in progress and those requested before it. A queued run with room to start is
+ * only waiting for a worker, and says nothing.
+ */
+async function waitingBehind(
+  host: SixbHostView,
+  storage: Pick<WorkflowRunStorage, "countAhead">,
+  run: WorkflowRunView
+): Promise<{ readonly waitingBehind?: number }> {
+  const limit = host.definitions.workflows.getById(run.workflowId)?.concurrency?.limit
+  if (run.status !== "queued" || run.concurrencyKey === undefined || limit === undefined) {
+    return {}
+  }
+
+  const ahead = await storage.countAhead({ projectId: run.projectId, id: run.id })
+  return ahead >= limit ? { waitingBehind: ahead } : {}
+}
 
 function serializeWorkflowNodeRun(node: WorkflowNodeRunView) {
   return {
@@ -461,7 +482,7 @@ async function requireUnchangedInterventionNode(
       throw new NewerReleaseRunError(run)
     }
 
-    await failRunOnDefinitionChange(host, workflow, run, intervention, change)
+    await failRunOnDefinitionChange(host, runs, workflow, run, intervention, change)
 
     throw createSixbError(
       "workflow.definition_changed",
@@ -493,11 +514,13 @@ class NewerReleaseRunError extends Error {
 
 /**
  * Ends the run as a resume that met the change would: its review cancelled, its node and the run
- * `failed`, through the run's own fence, then reported and announced. A run something else moved
+ * `failed`, through the run's own fence, then the run next in line for its key woken, and the end
+ * reported and announced. A run something else moved
  * on meanwhile is left as it is.
  */
 async function failRunOnDefinitionChange(
   host: SixbHostView,
+  runs: WorkflowRunStorage,
   workflow: WorkflowDefinition,
   run: WorkflowRunRecord,
   intervention: WorkflowInterventionRecord,
@@ -526,6 +549,8 @@ async function failRunOnDefinitionChange(
       `[SixbServer] Workflow run '${run.id}' no longer waits for this review; it has moved on.`
     )
   }
+
+  await wakeNextWorkflowRun(host.queues.workflows, runs, failed.run)
 
   reportRunFailure(host, error, {
     projectId: host.id,
@@ -1103,6 +1128,7 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
             node: cancelledNode,
             run: cancelledRun,
           })
+          await wakeNextWorkflowRun(host.queues.workflows, runStorage, cancelledRun)
 
           return CancelWorkflowInterventionResponseSchema.parse({
             intervention: serializeWorkflowIntervention(cancelled),
@@ -1194,7 +1220,10 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
             return { error: "Workflow run not found" }
           }
 
-          const serializedRun = serializeWorkflowRunDetail(run)
+          const serializedRun = {
+            ...serializeWorkflowRunDetail(run),
+            ...(await waitingBehind(host, storage, run)),
+          }
 
           if (agentExecution) {
             return WorkflowRunDetailResponseSchema.parse({ run: serializedRun, nodes: [] })
@@ -1337,6 +1366,7 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
           })
 
           await emitWorkflowRunCancelled({ host, workflow, ...result })
+          await wakeNextWorkflowRun(host.queues.workflows, storage, result.run)
           for (const node of result.nodes.filter((cancelled) => cancelled.nodeType === "agent")) {
             await publishAgentRunCancel(host.broker, {
               projectId: host.id,

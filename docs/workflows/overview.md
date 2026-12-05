@@ -219,7 +219,8 @@ Cron schedules do not supply input, so workflows attached to them must declare `
 
 To pause for a review before sending, add an intervention. See
 [Human-in-the-Loop](interventions.md) for defining the review and submitting a response, and
-[How runs behave](runs.md) for run IDs, retries, time limits, sleeps, waits and cancellation.
+[How runs behave](runs.md) for run IDs, retries, time limits, sleeps, waits and cancellation, and
+[One run at a time per key](concurrency.md) to keep runs of one thread from overlapping.
 
 ## Change a workflow while runs wait
 

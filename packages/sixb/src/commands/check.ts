@@ -3,6 +3,7 @@ import { migrateStorage, type TypeShapeCheck } from "@sixb/core"
 import { getLakeRetentionRuntime, ingestStalledSince } from "@sixb/core/internal/runtime"
 import { applyTypeShapes, checkTypeShapes, inertMigrations } from "@sixb/core/internal/storage"
 import { countLostRuns } from "@sixb/core/internal/workers"
+import { workflowConcurrencyLimits } from "@sixb/core/internal/workflows"
 import { assertDeclaredEnv } from "../lib/env-config"
 import { errorMessage } from "../lib/errors"
 import { checkRuntimeHealth } from "../lib/health"
@@ -298,6 +299,7 @@ async function lostRunWarnings(
     queues: sixb.queues,
     events: sixb.events,
     now: new Date(),
+    workflowConcurrencyLimits: workflowConcurrencyLimits(sixb.definitions.workflows.list()),
   }).catch(() => [])
 
   return counts.flatMap(({ primitive, goOn, end }) => [

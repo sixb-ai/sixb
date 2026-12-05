@@ -110,6 +110,12 @@ export interface WorkflowShape {
   readonly id: string
   readonly input: WorkflowContractShape
   readonly triggers: readonly { readonly schedule: WorkflowDefinitionRef<"schedule"> }[]
+  /** Its concurrency policy: whether runs have a key, not how it is computed. */
+  readonly concurrency?: {
+    readonly limit: number
+    readonly join: boolean
+    readonly keyed: boolean
+  }
   readonly nodes: readonly WorkflowNodeShape[]
 }
 
@@ -125,6 +131,15 @@ export function workflowShape(workflow: WorkflowDefinition): WorkflowShape {
     triggers: workflow.triggers.map((trigger) => ({
       schedule: { kind: "schedule", id: trigger.scheduleId },
     })),
+    ...(workflow.concurrency === undefined
+      ? {}
+      : {
+          concurrency: {
+            limit: workflow.concurrency.limit,
+            join: workflow.concurrency.join,
+            keyed: workflow.concurrency.key !== undefined,
+          },
+        }),
     nodes: workflow.nodes.map(nodeShape),
   }
 }

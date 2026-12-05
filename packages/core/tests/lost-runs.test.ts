@@ -306,6 +306,49 @@ describe("republishLostRuns", () => {
     expect(await fixture.claimPipelineJobs()).toEqual([])
   })
 
+  // Reproduce: return `run` unchanged for a keyed queued run in `selectLostWorkflowRuns` (and the
+  // stores' `listLost`). The run held behind the review is then a week-old lost run, and ends.
+  test("leaves a run held behind a review open for a week, and counts from when its key had room", async () => {
+    const fixture = createFixture()
+    const weekAgo = new Date(now.getTime() - 8 * 24 * 60 * 60_000)
+    await parkTestWorkflowRun(fixture.storage, "review-open", undefined, "thread-1", weekAgo)
+    await queueKeyedWorkflowRun(fixture.storage, "held", "thread-1", weekAgo)
+
+    await expect(fixture.pass()).resolves.toEqual({ republished: 0, settled: 0 })
+    await expect(fixture.count()).resolves.toContainEqual({
+      primitive: "workflow",
+      goOn: 0,
+      end: 0,
+    })
+
+    // The review is cancelled a minute ago: the held run has had room since, and is brought back.
+    await fixture.storage.workflowRuns.cancel({
+      projectId,
+      id: "review-open",
+      cancelledAt: new Date(now.getTime() - 60_000),
+    })
+    await expect(fixture.pass()).resolves.toEqual({ republished: 1, settled: 0 })
+    await expect(
+      fixture.storage.workflowRuns.getById({ projectId, id: "held" })
+    ).resolves.toMatchObject({ status: "queued" })
+    expect((await fixture.claimWorkflowJobs()).map(({ job }) => job.id)).toEqual(["held"])
+  })
+
+  // Reproduce: drop `wakeNextWorkflowRun` from the workflow lane's `cancel`. The run behind the one
+  // it ends then gets no job, and waits for its own next look.
+  test("ends a key's next run that has had room for a week, and wakes the one behind it", async () => {
+    const fixture = createFixture()
+    const weekAgo = new Date(now.getTime() - 8 * 24 * 60 * 60_000)
+    await queueKeyedWorkflowRun(fixture.storage, "lost-for-a-week", "thread-1", weekAgo)
+    await queueKeyedWorkflowRun(fixture.storage, "behind", "thread-1", now)
+
+    await expect(fixture.pass()).resolves.toEqual({ republished: 0, settled: 1 })
+    await expect(
+      fixture.storage.workflowRuns.getById({ projectId, id: "lost-for-a-week" })
+    ).resolves.toMatchObject({ status: "cancelled" })
+    expect((await fixture.claimWorkflowJobs()).map(({ job }) => job.id)).toEqual(["behind"])
+  })
+
   // Before the fix the pass replaced the job: reproduce by passing `replace: true` from the
   // workflow lane's `wake`, and the job waiting out its backoff is due at once, its tries reset.
   test("asks again for a due run's resume, and leaves a job still waiting its turn", async () => {
@@ -408,10 +451,34 @@ interface ForgetsExecution {
 }
 
 /** A workflow run parked on its first node, made due at `wakeAt`. */
+async function queueKeyedWorkflowRun(
+  storage: InMemoryStorage,
+  id: string,
+  concurrencyKey: string,
+  queuedAt: Date
+): Promise<void> {
+  const executionId = await createTestWorkflowExecution(storage.executions, {
+    projectId,
+    workflowId: "approve-invoice",
+    runId: id,
+  })
+  await storage.workflowRuns.queue({
+    id,
+    projectId,
+    executionId,
+    workflowId: "approve-invoice",
+    input: {},
+    queuedAt,
+    concurrencyKey,
+  })
+}
+
 async function parkTestWorkflowRun(
   storage: InMemoryStorage,
   id: string,
-  wakeAt: Date
+  wakeAt?: Date,
+  concurrencyKey?: string,
+  queuedAt?: Date
 ): Promise<void> {
   const runs = storage.workflowRuns
   const executionId = await createTestWorkflowExecution(storage.executions, {
@@ -419,7 +486,15 @@ async function parkTestWorkflowRun(
     workflowId: "approve-invoice",
     runId: id,
   })
-  await runs.queue({ id, projectId, executionId, workflowId: "approve-invoice", input: {} })
+  await runs.queue({
+    id,
+    projectId,
+    executionId,
+    workflowId: "approve-invoice",
+    input: {},
+    ...(queuedAt === undefined ? {} : { queuedAt }),
+    ...(concurrencyKey === undefined ? {} : { concurrencyKey }),
+  })
   const { execution } = await claimTestRun(runs, { projectId, id })
   await runs.nodes.start({
     id: `${id}:node:0`,
@@ -440,5 +515,5 @@ async function parkTestWorkflowRun(
     reason: "intervention",
     executionToken: execution.token,
   })
-  await runs.wake({ projectId, id, nodeRunId: `${id}:node:0`, wakeAt })
+  if (wakeAt) await runs.wake({ projectId, id, nodeRunId: `${id}:node:0`, wakeAt })
 }

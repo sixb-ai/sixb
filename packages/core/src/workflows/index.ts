@@ -7,6 +7,7 @@ export {
   interventionField,
 } from "./builders"
 export { type CancelWorkflowRunWithWaitsInput, cancelWorkflowRunWithWaits } from "./cancel"
+export { wakeNextWorkflowRun, workflowConcurrencyLimits } from "./concurrency"
 export {
   describeNode,
   isWorkflowDefinitionChange,
@@ -102,6 +103,9 @@ export type {
   WorkflowAgentNodeDefinition,
   WorkflowBuilder,
   WorkflowChainDefinition,
+  WorkflowConcurrencyConfig,
+  WorkflowConcurrencyDefinition,
+  WorkflowConcurrencyKey,
   WorkflowDefinition,
   WorkflowDraftBuilder,
   WorkflowInterventionNodeDefinition,

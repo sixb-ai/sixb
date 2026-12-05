@@ -162,6 +162,7 @@ export const PG_BRANCH_EMPTY_TABLES: readonly string[] = [
   "workflow_node_runs",
   "workflow_agent_node_runs",
   "workflow_interventions",
+  "workflow_run_joins",
   "lake_retention_runs",
 
   // The workflow shapes production's workers registered. The branch's workers register their own.
