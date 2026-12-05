@@ -40,8 +40,9 @@ own instruction files, read once when the run acquires it (`acquireRunSandbox`,
   outside a repository, the working directory's alone. Nothing global or home-level.
 - 32 KiB of UTF-8 in all, the root's first: the file that crosses the limit is cut after a whole
   line and says the line it goes on from.
-- `<workspace_instructions>` follows `<workspace>` and counts as `instructions` for the meter. It
-  holds no per-turn value, so unchanged files keep the prompt cached across turns.
+- `<repository_instructions>` follows `<environment>`, each file as a `<file path>`, and counts
+  as `instructions` for the meter. It holds no per-turn value, so unchanged files keep the prompt
+  cached across turns.
 - A failed, timed-out or unparsable read warns and renders no section; it never fails the run.
 
 ## Reaching your data
