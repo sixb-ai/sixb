@@ -37,6 +37,7 @@ import {
   Hourglass,
   Loader2,
   Play,
+  Repeat,
   SlidersHorizontal,
   UserCheck,
   Webhook,
@@ -475,6 +476,16 @@ interface ChildNodeData extends BaseNodeData {
   workflowId: string
 }
 
+/** `.forEach(childWorkflow, items)`: a node that runs another workflow once per item. */
+interface ForEachNodeData extends BaseNodeData {
+  kind: "forEach"
+  index: number
+  label: string
+  workflowId: string
+  /** Children in progress at once. */
+  concurrency: number
+}
+
 type WorkflowNodeData =
   | StartNodeData
   | StepNodeData
@@ -484,6 +495,7 @@ type WorkflowNodeData =
   | SleepNodeData
   | EndNodeData
   | ChildNodeData
+  | ForEachNodeData
 type WorkflowFlowNode = Node<WorkflowNodeData>
 
 /** A sleep's length, such as "5m" or "1h 30m". */
@@ -532,6 +544,15 @@ function toNodeData(node: WorkflowNode, index: number): WorkflowNodeData {
   }
   if (node.type === "workflow") {
     return { kind: "workflow", index, label: node.key, workflowId: node.workflowId }
+  }
+  if (node.type === "forEach") {
+    return {
+      kind: "forEach",
+      index,
+      label: node.key,
+      workflowId: node.workflowId,
+      concurrency: node.concurrency,
+    }
   }
   return {
     kind: "step",
@@ -725,6 +746,13 @@ function NodeMetaLine({ data }: { data: WorkflowNodeData }) {
       </p>
     )
   }
+  if (data.kind === "forEach") {
+    return (
+      <p className="mt-0.5 truncate text-[11px] tabular-nums text-muted-foreground">
+        one run per item · {data.concurrency} at once
+      </p>
+    )
+  }
   return (
     <p className="mt-0.5 truncate text-[11px] tabular-nums text-muted-foreground">
       {data.inputCount} in · {data.outputCount} out
@@ -744,6 +772,7 @@ function kindLabel(kind: WorkflowNodeData["kind"]): string {
   if (kind === "sleep") return "Sleep"
   if (kind === "end") return "End"
   if (kind === "workflow") return "Workflow"
+  if (kind === "forEach") return "For each"
   return "Step"
 }
 
@@ -755,6 +784,7 @@ function NodeKindIcon({ kind }: { kind: WorkflowNodeData["kind"] }) {
   if (kind === "agent") return <Bot className={className} />
   if (kind === "sleep") return <Hourglass className={className} />
   if (kind === "end") return <Flag className={className} />
+  if (kind === "forEach") return <Repeat className={className} />
   if (kind === "workflow") return <GitBranch className={className} />
   return <Workflow className={className} />
 }
@@ -1174,6 +1204,13 @@ function nodeHeader(node: WorkflowNode): {
       description: "Runs another workflow and waits for it to end.",
     }
   }
+  if (node.type === "forEach") {
+    return {
+      title: node.key,
+      kind: "forEach",
+      description: `Runs another workflow once per item, ${node.concurrency} at once, and waits for all of them.`,
+    }
+  }
   return { title: node.key, kind: "step", description: "Transforms workflow data." }
 }
 
@@ -1287,7 +1324,7 @@ function NodeKindSections({ node }: { node: WorkflowNode }) {
       </>
     )
   }
-  if (node.type === "workflow") {
+  if (node.type === "workflow" || node.type === "forEach") {
     return (
       <PanelBlock label="Runs" icon={<GitBranch className={SECTION_ICON} />}>
         <Link

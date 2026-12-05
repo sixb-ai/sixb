@@ -33,6 +33,7 @@ export async function runChildren(input: {
   readonly expected: number
   /** The children from item `from` on, for the ones not started yet. */
   readonly children: (from: number) => readonly WorkflowChildRunRequest[]
+  readonly siblingLimit?: number
   readonly finish: (counts: WorkflowChildRunCounts) => Promise<WorkflowNodeOutcome>
 }): Promise<WorkflowNodeOutcome> {
   const { nodeRun, context } = input
@@ -57,6 +58,7 @@ export async function runChildren(input: {
         executionId: runtime.sixb.execution.id,
         executionToken: job.execution.token,
       },
+      ...(input.siblingLimit === undefined ? {} : { siblingLimit: input.siblingLimit }),
       children: input.children(counts.total),
     })
     context.markSideEffectBoundaryPassed()

@@ -1,32 +1,112 @@
+import { createHash } from "node:crypto"
+import { stableJsonStringify } from "../json"
 import type { Queue, WorkflowQueueJob } from "../queues"
 import type { WorkflowRunRecord, WorkflowRunStorage } from "../storage/workflow-runs"
 import { resumeJobId } from "../workers/job-ids"
 import { wakeNextWorkflowRun } from "./concurrency"
 import { WorkflowDefinitionError } from "./errors"
-import type { WorkflowDefinition, WorkflowNodeDefinition } from "./types"
+import type {
+  WorkflowDefinition,
+  WorkflowForEachNodeDefinition,
+  WorkflowForEachOptions,
+  WorkflowIOSnapshot,
+  WorkflowNodeDefinition,
+} from "./types"
 import { enqueueWorkflowResume } from "./wake"
 
-/** A node that starts child runs: `.then(childWorkflow)`. */
-export type WorkflowParentNodeDefinition = Extract<
-  WorkflowNodeDefinition,
-  { readonly type: "workflow" }
->
-
 /**
- * The id of the run a `.then(childWorkflow)` node starts: `<parentRunId>:workflow:<nodeIndex>`.
- * Deterministic, so a node that starts its child again after a crash finds the one it started.
- *
- * Retrying a failed run (later) restarts a node under the same run id: the ids it derives then
- * have to carry the node's attempt.
+ * The fingerprint of a `.forEach()` node's items, as their children store them: a node recovered
+ * mid-dispatch computes its items again, and goes on only when they are the ones it started from.
  */
-export function workflowChildRunId(parentRunId: string, nodeIndex: number): string {
-  return `${parentRunId}:workflow:${nodeIndex}`
+export function hashForEachItems(items: readonly WorkflowIOSnapshot[]): string {
+  return createHash("sha256").update(stableJsonStringify(items)).digest("hex")
 }
 
-/** The fields a child node's output always has: the child's declared output, or its run id. */
+/** Items one `.forEach()` node may start a child for. */
+export const MAX_FOR_EACH_ITEMS = 10_000
+
+const DEFAULT_FOR_EACH_CONCURRENCY = 10
+const MAX_FOR_EACH_CONCURRENCY = 100
+
+/** A node that starts child runs: `.then(childWorkflow)` or `.forEach(childWorkflow, items)`. */
+export type WorkflowParentNodeDefinition = Extract<
+  WorkflowNodeDefinition,
+  { readonly type: "workflow" | "forEach" }
+>
+
+/** `.forEach()`'s options, checked once, when the workflow is defined, defaults filled in. */
+export function forEachPolicy(input: {
+  readonly workflowId: string
+  readonly childId: string
+  readonly options: unknown
+}): Pick<WorkflowForEachNodeDefinition, "concurrency" | "results" | "allowFailures"> {
+  const subject = `Workflow "${input.workflowId}" .forEach(${input.childId}, …)`
+  const given = input.options ?? {}
+
+  if (!isRecord(given)) {
+    throw new WorkflowDefinitionError(
+      `${subject} options must be an object: { concurrency, results, allowFailures }.`
+    )
+  }
+
+  const known = ["concurrency", "results", "allowFailures"]
+  const unknown = Object.keys(given).filter((name) => !known.includes(name))
+  if (unknown.length > 0) {
+    throw new WorkflowDefinitionError(
+      `${subject} has unknown option ${unknown.map((name) => `"${name}"`).join(", ")}. Use concurrency, results and allowFailures.`
+    )
+  }
+
+  const {
+    concurrency = DEFAULT_FOR_EACH_CONCURRENCY,
+    results = false,
+    allowFailures = false,
+  } = given as WorkflowForEachOptions
+
+  if (
+    typeof concurrency !== "number" ||
+    !Number.isSafeInteger(concurrency) ||
+    concurrency < 1 ||
+    concurrency > MAX_FOR_EACH_CONCURRENCY
+  ) {
+    throw new WorkflowDefinitionError(
+      `${subject} concurrency must be an integer from 1 to ${MAX_FOR_EACH_CONCURRENCY}.`
+    )
+  }
+
+  if (typeof results !== "boolean" || typeof allowFailures !== "boolean") {
+    throw new WorkflowDefinitionError(`${subject} results and allowFailures must be true or false.`)
+  }
+
+  return { concurrency, results, allowFailures }
+}
+
+/**
+ * The id of a run a node starts: `<parentRunId>:workflow:<nodeIndex>` for `.then(childWorkflow)`,
+ * with `:<itemIndex>` after it for one item of a `.forEach()`. Deterministic, so a node that
+ * starts its children again after a crash finds the ones it already started.
+ *
+ * Retrying a failed run (later) restarts a node under the same run id: the ids it derives then
+ * have to carry the node's attempt, in a form that cannot read as an item index.
+ */
+export function workflowChildRunId(
+  parentRunId: string,
+  nodeIndex: number,
+  itemIndex?: number
+): string {
+  const base = `${parentRunId}:workflow:${nodeIndex}`
+  return itemIndex === undefined ? base : `${base}:${itemIndex}`
+}
+
+/**
+ * The fields a child node's output always has: the child's declared output, or its run id; for a
+ * `.forEach()`, its counts.
+ */
 export function childNodeOutputFields(
   node: WorkflowParentNodeDefinition
 ): Readonly<Record<string, unknown>> {
+  if (node.type === "forEach") return { succeeded: "integer", failed: "integer" }
+
   return node.workflow.output ?? { runId: "string" }
 }
 
@@ -39,11 +119,17 @@ export function assertWorkflowChildren(workflows: readonly WorkflowDefinition[])
 
   for (const workflow of workflows) {
     for (const node of workflow.nodes) {
-      if (node.type !== "workflow") continue
+      if (node.type !== "workflow" && node.type !== "forEach") continue
 
       if (byId.get(node.workflow.id) === undefined) {
         throw new WorkflowDefinitionError(
           `Workflow "${workflow.id}" runs workflow "${node.workflow.id}", which is not registered. Export it from 'workflows/' or add it to 'workflows' in createSixb().`
+        )
+      }
+
+      if (node.type === "forEach" && node.results && node.workflow.output === undefined) {
+        throw new WorkflowDefinitionError(
+          `Workflow "${workflow.id}" .forEach(${node.workflow.id}, …, { results: true }) collects outputs "${node.workflow.id}" does not declare. Add .output({...}) to it, or leave results off.`
         )
       }
     }
@@ -61,7 +147,7 @@ export function assertWorkflowChildren(workflows: readonly WorkflowDefinition[])
     }
 
     for (const node of workflow.nodes) {
-      if (node.type !== "workflow") continue
+      if (node.type !== "workflow" && node.type !== "forEach") continue
 
       const child = byId.get(node.workflow.id)
       if (child) visit(child, [...path, workflow.id])
@@ -76,13 +162,14 @@ export function assertWorkflowChildren(workflows: readonly WorkflowDefinition[])
 /**
  * What a run that ended lets go on, once its end committed:
  * - the next run of its key;
+ * - the children of its node its end admitted, in the same transaction, and only those;
  * - its parent, which its end woke in that transaction when it was the last of its node's
  *   children to end;
  * - its own children, when it ended any other way than with all of them ended: its resume job
  *   ends them in batches, on a worker (see `cancelWorkflowChildren`).
  *
- * A lost ask costs a wait, never the run: the runs pass finds a parent due, and children whose
- * parent has ended.
+ * A lost ask costs a wait, never the run: the runs pass finds a parent due, a child admitted
+ * without a job, and children whose parent has ended.
  */
 export async function wakeAfterWorkflowRunEnded(
   queue: Pick<Queue<WorkflowQueueJob>, "enqueue">,
@@ -96,6 +183,14 @@ export async function wakeAfterWorkflowRunEnded(
 
     const { parentRunId, parentNodeRunId } = run
     if (parentRunId === undefined || parentNodeRunId === undefined) return
+
+    if (run.siblingLimit !== undefined && run.finishedAt) {
+      await enqueueAdmittedChildren(queue, runs, {
+        projectId: run.projectId,
+        parentNodeRunId,
+        admittedAt: run.finishedAt,
+      })
+    }
 
     const parent = await runs.getById({ projectId: run.projectId, id: parentRunId })
     if (parent?.status !== "waiting" || parent.wait?.nodeRunId !== parentNodeRunId) return
@@ -146,4 +241,36 @@ export async function enqueueChildrenCascade(
       },
     ],
   })
+}
+
+/**
+ * Asks for the jobs of the children a node admitted at `admittedAt`: in the transaction that
+ * queued them, or that ended one of their siblings. Exactly those, under their own ids, with
+ * `replace`, so a job a delivery settled before the child was admitted is asked for again.
+ */
+export async function enqueueAdmittedChildren(
+  queue: Pick<Queue<WorkflowQueueJob>, "enqueue">,
+  runs: Pick<WorkflowRunStorage, "children">,
+  admission: {
+    readonly projectId: string
+    readonly parentNodeRunId: string
+    readonly admittedAt: Date
+  }
+): Promise<void> {
+  const admitted = await runs.children.admitted(admission)
+  if (admitted.length === 0) return
+
+  await queue.enqueue({
+    projectId: admission.projectId,
+    jobs: admitted.map((child) => ({
+      id: child.id,
+      type: "workflow.run.requested" as const,
+      payload: { runId: child.id },
+      replace: true as const,
+    })),
+  })
+}
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
 }

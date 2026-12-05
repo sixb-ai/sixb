@@ -87,4 +87,4 @@ To send failures to a monitoring service, configure [onError](../logging/overvie
 | `workflow.node_failed` | No | A node failed during preparation or execution, after its last attempt. | Inspect its identity and the native error reported to `onError`. |
 | `workflow.definition_changed` | No | A deploy changed a node the run had already started, or a value it stored no longer fits. | Read the node it names; request the workflow again to start over on the new version. |
 | `workflow.step_timeout` | Yes | A step attempt ran past its `timeoutMs`. The step tries again if it has attempts left. | Check what the step waits on, or raise `timeoutMs`. |
-| `workflow.child_failed` | No | A run the workflow started with `.then()` failed or was cancelled. | Open the child run it names. |
+| `workflow.child_failed` | No | A run the workflow started with `.then()` or `.forEach()` failed or was cancelled. | Open the child run it names. |
