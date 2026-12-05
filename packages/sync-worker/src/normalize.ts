@@ -46,7 +46,7 @@ export function throwIfAborted(signal: AbortSignal): void {
   }
 }
 
-/** Stop awaiting user/provider work when the queue delivery is cancelled or loses its lease. */
+/** Stop awaiting user/provider work when the worker stops or the run loses its lease. */
 export async function runAbortable<T>(
   signal: AbortSignal,
   run: () => PromiseLike<T> | T

@@ -92,8 +92,8 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
       })
     })
 
-    // A lake job claimed from `syncRuns` would run as a sync.
-    test("lake work has its own lane beside sync runs, with idempotent job ids", async () => {
+    // A lake job claimed from `pipelines` would run as a pipeline.
+    test("lake work has its own lane beside pipeline runs, with idempotent job ids", async () => {
       await withQueues(async (queues) => {
         const jobs = [
           {
@@ -106,7 +106,7 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
         await queues.lake.enqueue({ projectId: "project-a", jobs })
 
         expect(
-          await queues.syncRuns.claim({ projectId: "project-a", workerId: "sync" })
+          await queues.pipelines.claim({ projectId: "project-a", workerId: "pipeline" })
         ).toHaveLength(0)
 
         const claimed = await queues.lake.claim({
@@ -217,11 +217,11 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
         await withQueues(async (queues) => {
           const before = Date.now()
 
-          const [job] = await queues.syncRuns.enqueue({
+          const [job] = await queues.pipelines.enqueue({
             projectId: "project-a",
             jobs: [
               {
-                type: "sync.run.requested",
+                type: "pipeline.run.requested",
                 payload: { runId: "sync-1" },
               },
             ],
@@ -230,7 +230,7 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
           expect(job?.id).toMatch(/^[0-9a-f-]{36}$/)
           expect(job?.projectId).toBe("project-a")
           expect(job?.attempt).toBe(0)
-          expect(job?.type).toBe("sync.run.requested")
+          expect(job?.type).toBe("pipeline.run.requested")
           expect(job?.payload.runId).toBe("sync-1")
           expect(Date.parse(job!.createdAt)).toBeGreaterThanOrEqual(before)
           expect(job?.availableAt).toBe(job?.createdAt)
@@ -242,15 +242,15 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
           const id = "workflow:review-meeting:node:0"
           const input = {
             id,
-            type: "sync.run.requested" as const,
+            type: "pipeline.run.requested" as const,
             payload: { runId: "sync-1" },
           }
 
           const [[first], [duplicate]] = await Promise.all([
-            queues.syncRuns.enqueue({ projectId: "project-a", jobs: [input] }),
-            queues.syncRuns.enqueue({ projectId: "project-a", jobs: [input] }),
+            queues.pipelines.enqueue({ projectId: "project-a", jobs: [input] }),
+            queues.pipelines.enqueue({ projectId: "project-a", jobs: [input] }),
           ])
-          const claims = await queues.syncRuns.claim({
+          const claims = await queues.pipelines.claim({
             projectId: "project-a",
             workerId: "worker-1",
             limit: 2,
@@ -261,9 +261,9 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
           expect(duplicate?.id).toBe(id)
           expect(claims).toHaveLength(1)
           expect(claimed?.job.id).toBe(id)
-          if (queues.syncRuns.renewLease) {
+          if (queues.pipelines.renewLease) {
             await expect(
-              queues.syncRuns.renewLease({
+              queues.pipelines.renewLease({
                 projectId: "project-a",
                 jobId: id,
                 leaseId: claimed!.leaseId,
@@ -271,13 +271,13 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
               })
             ).resolves.toMatchObject({ job: { id } })
           }
-          await queues.syncRuns.complete({
+          await queues.pipelines.complete({
             projectId: "project-a",
             jobId: id,
             leaseId: claimed!.leaseId,
           })
           await expect(
-            queues.syncRuns.claim({ projectId: "project-a", workerId: "worker-2" })
+            queues.pipelines.claim({ projectId: "project-a", workerId: "worker-2" })
           ).resolves.toHaveLength(0)
         })
       })
@@ -286,20 +286,23 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
         const id = "artifact:art_1:previews"
         const asked = (runId: string, availableAt?: string) => ({
           id,
-          type: "sync.run.requested" as const,
+          type: "pipeline.run.requested" as const,
           payload: { runId },
           replace: true,
           ...(availableAt ? { availableAt } : {}),
         })
         const claimOne = (queues: Queues) =>
-          queues.syncRuns.claim({ projectId: "project-a", workerId: "worker-1", limit: 2 })
+          queues.pipelines.claim({ projectId: "project-a", workerId: "worker-1", limit: 2 })
 
         test("replaces a waiting job: its payload and when it is due", async () => {
           await withQueues(async (queues) => {
             const later = new Date(Date.now() + 60_000).toISOString()
-            await queues.syncRuns.enqueue({ projectId: "project-a", jobs: [asked("first", later)] })
+            await queues.pipelines.enqueue({
+              projectId: "project-a",
+              jobs: [asked("first", later)],
+            })
 
-            await queues.syncRuns.enqueue({ projectId: "project-a", jobs: [asked("second")] })
+            await queues.pipelines.enqueue({ projectId: "project-a", jobs: [asked("second")] })
             const claims = await claimOne(queues)
 
             expect(claims.map((claim) => claim.job.payload.runId)).toEqual(["second"])
@@ -309,15 +312,15 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
 
         test("delivers a job already completed again, as the one asked for", async () => {
           await withQueues(async (queues) => {
-            await queues.syncRuns.enqueue({ projectId: "project-a", jobs: [asked("first")] })
+            await queues.pipelines.enqueue({ projectId: "project-a", jobs: [asked("first")] })
             const [claimed] = await claimOne(queues)
-            await queues.syncRuns.complete({
+            await queues.pipelines.complete({
               projectId: "project-a",
               jobId: id,
               leaseId: claimed!.leaseId,
             })
 
-            await queues.syncRuns.enqueue({ projectId: "project-a", jobs: [asked("second")] })
+            await queues.pipelines.enqueue({ projectId: "project-a", jobs: [asked("second")] })
             const claims = await claimOne(queues)
 
             expect(claims.map((claim) => claim.job.payload.runId)).toEqual(["second"])
@@ -327,12 +330,12 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
 
         test("lets a claimed job finish its delivery, then waits as the one asked for", async () => {
           await withQueues(async (queues) => {
-            await queues.syncRuns.enqueue({ projectId: "project-a", jobs: [asked("first")] })
+            await queues.pipelines.enqueue({ projectId: "project-a", jobs: [asked("first")] })
             const [claimed] = await claimOne(queues)
 
-            await queues.syncRuns.enqueue({ projectId: "project-a", jobs: [asked("second")] })
+            await queues.pipelines.enqueue({ projectId: "project-a", jobs: [asked("second")] })
             const meanwhile = await claimOne(queues)
-            await queues.syncRuns.complete({
+            await queues.pipelines.complete({
               projectId: "project-a",
               jobId: id,
               leaseId: claimed!.leaseId,
@@ -350,17 +353,17 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
             const later = new Date(Date.now() + 60_000).toISOString()
 
             for (const settle of ["retry", "fail"] as const) {
-              await queues.syncRuns.enqueue({ projectId: "project-a", jobs: [asked("first")] })
+              await queues.pipelines.enqueue({ projectId: "project-a", jobs: [asked("first")] })
               const [claimed] = await claimOne(queues)
-              await queues.syncRuns.enqueue({ projectId: "project-a", jobs: [asked("second")] })
+              await queues.pipelines.enqueue({ projectId: "project-a", jobs: [asked("second")] })
 
               const at = { projectId: "project-a", jobId: id, leaseId: claimed!.leaseId }
-              if (settle === "retry") await queues.syncRuns.retry({ ...at, availableAt: later })
-              else await queues.syncRuns.fail({ ...at, failure: TERMINAL_FAILURE })
+              if (settle === "retry") await queues.pipelines.retry({ ...at, availableAt: later })
+              else await queues.pipelines.fail({ ...at, failure: TERMINAL_FAILURE })
               const [next] = await claimOne(queues)
 
               expect(next?.job.payload.runId).toBe("second")
-              await queues.syncRuns.complete({ ...at, leaseId: next!.leaseId })
+              await queues.pipelines.complete({ ...at, leaseId: next!.leaseId })
             }
           })
         })
@@ -370,27 +373,27 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
         const id = "workflow:run-1:resume"
         const asked = (runId: string, availableAt?: string) => ({
           id,
-          type: "sync.run.requested" as const,
+          type: "pipeline.run.requested" as const,
           payload: { runId },
           replace: "settled" as const,
           ...(availableAt ? { availableAt } : {}),
         })
         const claimOne = (queues: Queues) =>
-          queues.syncRuns.claim({ projectId: "project-a", workerId: "worker-1", limit: 2 })
+          queues.pipelines.claim({ projectId: "project-a", workerId: "worker-1", limit: 2 })
 
         test("leaves a waiting job as it is: its payload, when it is due, its attempts", async () => {
           await withQueues(async (queues) => {
             const soon = new Date(Date.now() + shortLeaseMs).toISOString()
-            await queues.syncRuns.enqueue({ projectId: "project-a", jobs: [asked("first")] })
+            await queues.pipelines.enqueue({ projectId: "project-a", jobs: [asked("first")] })
             const [claimed] = await claimOne(queues)
-            await queues.syncRuns.retry({
+            await queues.pipelines.retry({
               projectId: "project-a",
               jobId: id,
               leaseId: claimed!.leaseId,
               availableAt: soon,
             })
 
-            await queues.syncRuns.enqueue({ projectId: "project-a", jobs: [asked("second")] })
+            await queues.pipelines.enqueue({ projectId: "project-a", jobs: [asked("second")] })
             const early = await claimOne(queues)
             await sleep(retryRedeliveryMs)
             const claims = await claimOne(queues)
@@ -403,11 +406,11 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
 
         test("leaves a claimed job to its delivery, and asks for nothing after it", async () => {
           await withQueues(async (queues) => {
-            await queues.syncRuns.enqueue({ projectId: "project-a", jobs: [asked("first")] })
+            await queues.pipelines.enqueue({ projectId: "project-a", jobs: [asked("first")] })
             const [claimed] = await claimOne(queues)
 
-            await queues.syncRuns.enqueue({ projectId: "project-a", jobs: [asked("second")] })
-            await queues.syncRuns.complete({
+            await queues.pipelines.enqueue({ projectId: "project-a", jobs: [asked("second")] })
+            await queues.pipelines.complete({
               projectId: "project-a",
               jobId: id,
               leaseId: claimed!.leaseId,
@@ -419,16 +422,16 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
 
         test("asks again for a job that settled, or never was", async () => {
           await withQueues(async (queues) => {
-            await queues.syncRuns.enqueue({ projectId: "project-a", jobs: [asked("first")] })
+            await queues.pipelines.enqueue({ projectId: "project-a", jobs: [asked("first")] })
             const [claimed] = await claimOne(queues)
-            await queues.syncRuns.fail({
+            await queues.pipelines.fail({
               projectId: "project-a",
               jobId: id,
               leaseId: claimed!.leaseId,
               failure: TERMINAL_FAILURE,
             })
 
-            await queues.syncRuns.enqueue({ projectId: "project-a", jobs: [asked("second")] })
+            await queues.pipelines.enqueue({ projectId: "project-a", jobs: [asked("second")] })
             const claims = await claimOne(queues)
 
             expect(claims.map((claim) => claim.job.payload.runId)).toEqual(["second"])
@@ -439,7 +442,7 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
 
       test("returns empty array when no jobs are passed", async () => {
         await withQueues(async (queues) => {
-          const result = await queues.syncRuns.enqueue({ projectId: "project-a", jobs: [] })
+          const result = await queues.pipelines.enqueue({ projectId: "project-a", jobs: [] })
 
           expect(result).toEqual([])
         })
@@ -448,9 +451,9 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
       test("rejects empty projectId with QueueError", async () => {
         await withQueues(async (queues) => {
           await expect(
-            queues.syncRuns.enqueue({
+            queues.pipelines.enqueue({
               projectId: "   ",
-              jobs: [{ type: "sync.run.requested", payload: { runId: "sync-1" } }],
+              jobs: [{ type: "pipeline.run.requested", payload: { runId: "sync-1" } }],
             })
           ).rejects.toBeInstanceOf(QueueError)
         })
@@ -481,17 +484,17 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
 
       test("returns empty array when limit is 0 or negative", async () => {
         await withQueues(async (queues) => {
-          await queues.syncRuns.enqueue({
+          await queues.pipelines.enqueue({
             projectId: "project-a",
-            jobs: [{ type: "sync.run.requested", payload: { runId: "s-1" } }],
+            jobs: [{ type: "pipeline.run.requested", payload: { runId: "s-1" } }],
           })
 
-          const zero = await queues.syncRuns.claim({
+          const zero = await queues.pipelines.claim({
             projectId: "project-a",
             workerId: "worker-1",
             limit: 0,
           })
-          const negative = await queues.syncRuns.claim({
+          const negative = await queues.pipelines.claim({
             projectId: "project-a",
             workerId: "worker-1",
             limit: -5,
@@ -504,16 +507,16 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
 
       test("rejects non-positive leaseMs with QueueError", async () => {
         await withQueues(async (queues) => {
-          await queues.syncRuns.enqueue({
+          await queues.pipelines.enqueue({
             projectId: "project-a",
-            jobs: [{ type: "sync.run.requested", payload: { runId: "s-1" } }],
+            jobs: [{ type: "pipeline.run.requested", payload: { runId: "s-1" } }],
           })
 
           await expect(
-            queues.syncRuns.claim({ projectId: "project-a", workerId: "w-1", leaseMs: 0 })
+            queues.pipelines.claim({ projectId: "project-a", workerId: "w-1", leaseMs: 0 })
           ).rejects.toBeInstanceOf(QueueError)
           await expect(
-            queues.syncRuns.claim({ projectId: "project-a", workerId: "w-1", leaseMs: -1 })
+            queues.pipelines.claim({ projectId: "project-a", workerId: "w-1", leaseMs: -1 })
           ).rejects.toBeInstanceOf(QueueError)
         })
       })
@@ -521,17 +524,17 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
       test("respects delayed visibility via availableAt", async () => {
         await withQueues(async (queues) => {
           const availableAt = new Date(Date.now() + shortLeaseMs + 20).toISOString()
-          await queues.syncRuns.enqueue({
+          await queues.pipelines.enqueue({
             projectId: "project-a",
-            jobs: [{ type: "sync.run.requested", payload: { runId: "s-1" }, availableAt }],
+            jobs: [{ type: "pipeline.run.requested", payload: { runId: "s-1" }, availableAt }],
           })
 
-          const before = await queues.syncRuns.claim({
+          const before = await queues.pipelines.claim({
             projectId: "project-a",
             workerId: "worker-1",
           })
           await sleep(shortLeaseMs + 40)
-          const after = await queues.syncRuns.claim({
+          const after = await queues.pipelines.claim({
             projectId: "project-a",
             workerId: "worker-1",
           })
@@ -545,7 +548,7 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
       test("with a signal, waits for work and wakes when a job is enqueued", async () => {
         await withQueues(async (queues) => {
           let settled = false
-          const claim = queues.syncRuns
+          const claim = queues.pipelines
             .claim({
               projectId: "project-a",
               workerId: "worker-1",
@@ -557,9 +560,9 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
           await sleep(50)
           expect(settled).toBe(false)
 
-          await queues.syncRuns.enqueue({
+          await queues.pipelines.enqueue({
             projectId: "project-a",
-            jobs: [{ type: "sync.run.requested", payload: { runId: "s-1" } }],
+            jobs: [{ type: "pipeline.run.requested", payload: { runId: "s-1" } }],
           })
 
           expect((await claim).map((claimed) => claimed.job.payload.runId)).toEqual(["s-1"])
@@ -569,12 +572,12 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
       test("with a signal, wakes when a delayed job comes due", async () => {
         await withQueues(async (queues) => {
           const availableAt = new Date(Date.now() + shortLeaseMs).toISOString()
-          await queues.syncRuns.enqueue({
+          await queues.pipelines.enqueue({
             projectId: "project-a",
-            jobs: [{ type: "sync.run.requested", payload: { runId: "s-1" }, availableAt }],
+            jobs: [{ type: "pipeline.run.requested", payload: { runId: "s-1" }, availableAt }],
           })
 
-          const claiming = queues.syncRuns.claim({
+          const claiming = queues.pipelines.claim({
             projectId: "project-a",
             workerId: "worker-1",
             signal: AbortSignal.timeout(4_000),
@@ -592,7 +595,7 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
       test("with a signal, returns empty once the signal aborts", async () => {
         await withQueues(async (queues) => {
           const waiting = new AbortController()
-          const claim = queues.syncRuns.claim({
+          const claim = queues.pipelines.claim({
             projectId: "project-a",
             workerId: "worker-1",
             signal: waiting.signal,
@@ -609,7 +612,7 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
       test("with a signal, hands out no job that arrives after the signal aborts", async () => {
         await withQueues(async (queues) => {
           const waiting = new AbortController()
-          const claim = queues.syncRuns.claim({
+          const claim = queues.pipelines.claim({
             projectId: "project-a",
             workerId: "worker-1",
             signal: waiting.signal,
@@ -617,15 +620,18 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
           await sleep(50)
           waiting.abort()
 
-          const [queued] = await queues.syncRuns.enqueue({
+          const [queued] = await queues.pipelines.enqueue({
             projectId: "project-a",
-            jobs: [{ type: "sync.run.requested", payload: { runId: "s-1" } }],
+            jobs: [{ type: "pipeline.run.requested", payload: { runId: "s-1" } }],
           })
 
           expect(await claim).toEqual([])
 
           // Untouched: claimable at once, on its first attempt, due when it was enqueued.
-          const next = await queues.syncRuns.claim({ projectId: "project-a", workerId: "worker-2" })
+          const next = await queues.pipelines.claim({
+            projectId: "project-a",
+            workerId: "worker-2",
+          })
           expect(next.map((claimed) => claimed.job.id)).toEqual([queued!.id])
           expect(next[0]?.job.attempt).toBe(1)
           expect(next[0]?.job.availableAt).toBe(queued!.availableAt)
@@ -634,16 +640,16 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
 
       test("isolates jobs across distinct projectIds", async () => {
         await withQueues(async (queues) => {
-          await queues.syncRuns.enqueue({
+          await queues.pipelines.enqueue({
             projectId: "project-a",
-            jobs: [{ type: "sync.run.requested", payload: { runId: "a-1" } }],
+            jobs: [{ type: "pipeline.run.requested", payload: { runId: "a-1" } }],
           })
-          await queues.syncRuns.enqueue({
+          await queues.pipelines.enqueue({
             projectId: "project-b",
-            jobs: [{ type: "sync.run.requested", payload: { runId: "b-1" } }],
+            jobs: [{ type: "pipeline.run.requested", payload: { runId: "b-1" } }],
           })
 
-          const claimedB = await queues.syncRuns.claim({
+          const claimedB = await queues.pipelines.claim({
             projectId: "project-b",
             workerId: "worker-b",
             limit: 10,
@@ -657,10 +663,6 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
 
       test("keeps every worker lane independent", async () => {
         await withQueues(async (queues) => {
-          await queues.syncRuns.enqueue({
-            projectId: "project-a",
-            jobs: [{ type: "sync.run.requested", payload: { runId: "s-1" } }],
-          })
           await queues.pipelines.enqueue({
             projectId: "project-a",
             jobs: [{ type: "pipeline.run.requested", payload: { runId: "p-1" } }],
@@ -693,7 +695,7 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
             ],
           })
 
-          const crossLane = await queues.pipelines.claim({
+          const pipelineLane = await queues.pipelines.claim({
             projectId: "project-a",
             workerId: "pipeline-worker-1",
             limit: 10,
@@ -713,14 +715,9 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
             workerId: "agent-worker-1",
             limit: 10,
           })
-          const sameLane = await queues.syncRuns.claim({
-            projectId: "project-a",
-            workerId: "sync-worker-1",
-            limit: 10,
-          })
 
-          expect(crossLane).toHaveLength(1)
-          expect(crossLane[0]?.job.payload.runId).toBe("p-1")
+          expect(pipelineLane).toHaveLength(1)
+          expect(pipelineLane[0]?.job.payload.runId).toBe("p-1")
           expect(projectionLane).toHaveLength(1)
           expect(projectionLane[0]?.job.payload.runId).toBe("projection-run-1")
           expect(workflowLane).toHaveLength(1)
@@ -730,7 +727,6 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
             type: "agent.run.requested",
             payload: { runId: "agent-run-1" },
           })
-          expect(sameLane).toHaveLength(1)
         })
       })
     })
@@ -738,22 +734,22 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
     describe("complete", () => {
       test("removes the job from the lane permanently", async () => {
         await withQueues(async (queues) => {
-          const [job] = await queues.syncRuns.enqueue({
+          const [job] = await queues.pipelines.enqueue({
             projectId: "project-a",
-            jobs: [{ type: "sync.run.requested", payload: { runId: "s-1" } }],
+            jobs: [{ type: "pipeline.run.requested", payload: { runId: "s-1" } }],
           })
-          const [claim] = await queues.syncRuns.claim({
+          const [claim] = await queues.pipelines.claim({
             projectId: "project-a",
             workerId: "worker-1",
           })
 
-          await queues.syncRuns.complete({
+          await queues.pipelines.complete({
             projectId: "project-a",
             jobId: job!.id,
             leaseId: claim!.leaseId,
           })
 
-          const later = await queues.syncRuns.claim({
+          const later = await queues.pipelines.claim({
             projectId: "project-a",
             workerId: "worker-2",
             limit: 10,
@@ -764,18 +760,18 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
 
       test("rejects a wrong leaseId with QueueError", async () => {
         await withQueues(async (queues) => {
-          const [job] = await queues.syncRuns.enqueue({
+          const [job] = await queues.pipelines.enqueue({
             projectId: "project-a",
-            jobs: [{ type: "sync.run.requested", payload: { runId: "s-1" } }],
+            jobs: [{ type: "pipeline.run.requested", payload: { runId: "s-1" } }],
           })
-          await queues.syncRuns.claim({
+          await queues.pipelines.claim({
             projectId: "project-a",
             workerId: "worker-1",
             leaseMs: shortLeaseMs * 10,
           })
 
           await expect(
-            queues.syncRuns.complete({
+            queues.pipelines.complete({
               projectId: "project-a",
               jobId: job!.id,
               leaseId: "not-the-right-lease",
@@ -788,25 +784,25 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
     describe("retry", () => {
       test("reschedules the job and bumps attempt on next claim", async () => {
         await withQueues(async (queues) => {
-          const [job] = await queues.syncRuns.enqueue({
+          const [job] = await queues.pipelines.enqueue({
             projectId: "project-a",
-            jobs: [{ type: "sync.run.requested", payload: { runId: "s-1" } }],
+            jobs: [{ type: "pipeline.run.requested", payload: { runId: "s-1" } }],
           })
-          const [firstClaim] = await queues.syncRuns.claim({
+          const [firstClaim] = await queues.pipelines.claim({
             projectId: "project-a",
             workerId: "worker-1",
             leaseMs: shortLeaseMs,
           })
 
           const retryAt = new Date(Date.now() + retryRedeliveryMs).toISOString()
-          await queues.syncRuns.retry({
+          await queues.pipelines.retry({
             projectId: "project-a",
             jobId: job!.id,
             leaseId: firstClaim!.leaseId,
             availableAt: retryAt,
           })
           await sleep(retryRedeliveryMs + 30)
-          const [secondClaim] = await queues.syncRuns.claim({
+          const [secondClaim] = await queues.pipelines.claim({
             projectId: "project-a",
             workerId: "worker-2",
             leaseMs: shortLeaseMs,
@@ -819,18 +815,18 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
 
       test("rejects invalid availableAt with QueueError", async () => {
         await withQueues(async (queues) => {
-          const [job] = await queues.syncRuns.enqueue({
+          const [job] = await queues.pipelines.enqueue({
             projectId: "project-a",
-            jobs: [{ type: "sync.run.requested", payload: { runId: "s-1" } }],
+            jobs: [{ type: "pipeline.run.requested", payload: { runId: "s-1" } }],
           })
-          const [claim] = await queues.syncRuns.claim({
+          const [claim] = await queues.pipelines.claim({
             projectId: "project-a",
             workerId: "worker-1",
             leaseMs: shortLeaseMs * 10,
           })
 
           await expect(
-            queues.syncRuns.retry({
+            queues.pipelines.retry({
               projectId: "project-a",
               jobId: job!.id,
               leaseId: claim!.leaseId,
@@ -873,17 +869,17 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
     describe("renewLease", () => {
       test("extends the lease and returns an updated claim", async () => {
         await withQueues(async (queues) => {
-          const [job] = await queues.syncRuns.enqueue({
+          const [job] = await queues.pipelines.enqueue({
             projectId: "project-a",
-            jobs: [{ type: "sync.run.requested", payload: { runId: "s-1" } }],
+            jobs: [{ type: "pipeline.run.requested", payload: { runId: "s-1" } }],
           })
-          const [claim] = await queues.syncRuns.claim({
+          const [claim] = await queues.pipelines.claim({
             projectId: "project-a",
             workerId: "worker-1",
             leaseMs: shortLeaseMs + 20,
           })
 
-          const renewed = await queues.syncRuns.renewLease?.({
+          const renewed = await queues.pipelines.renewLease?.({
             projectId: "project-a",
             jobId: job!.id,
             leaseId: claim!.leaseId,
@@ -900,23 +896,23 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
 
       test("returns null for an unknown job or a lease it does not hold", async () => {
         await withQueues(async (queues) => {
-          const [job] = await queues.syncRuns.enqueue({
+          const [job] = await queues.pipelines.enqueue({
             projectId: "project-a",
-            jobs: [{ type: "sync.run.requested", payload: { runId: "s-1" } }],
+            jobs: [{ type: "pipeline.run.requested", payload: { runId: "s-1" } }],
           })
-          await queues.syncRuns.claim({
+          await queues.pipelines.claim({
             projectId: "project-a",
             workerId: "worker-1",
             leaseMs: shortLeaseMs * 10,
           })
 
-          const unknown = await queues.syncRuns.renewLease?.({
+          const unknown = await queues.pipelines.renewLease?.({
             projectId: "project-a",
             jobId: "00000000-0000-0000-0000-000000000000",
             leaseId: "no-such-lease",
             leaseMs: shortLeaseMs,
           })
-          const mismatched = await queues.syncRuns.renewLease?.({
+          const mismatched = await queues.pipelines.renewLease?.({
             projectId: "project-a",
             jobId: job!.id,
             leaseId: "not-the-right-lease",
@@ -932,11 +928,11 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
     describe("redelivery", () => {
       test("redelivers after lease expiry and rejects completing the expired lease", async () => {
         await withQueues(async (queues) => {
-          const [job] = await queues.syncRuns.enqueue({
+          const [job] = await queues.pipelines.enqueue({
             projectId: "project-a",
-            jobs: [{ type: "sync.run.requested", payload: { runId: "s-1" } }],
+            jobs: [{ type: "pipeline.run.requested", payload: { runId: "s-1" } }],
           })
-          const [first] = await queues.syncRuns.claim({
+          const [first] = await queues.pipelines.claim({
             projectId: "project-a",
             workerId: "worker-1",
             leaseMs: shortLeaseMs,
@@ -945,13 +941,13 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
           await sleep(leaseExpiryRedeliveryMs)
 
           await expect(
-            queues.syncRuns.complete({
+            queues.pipelines.complete({
               projectId: "project-a",
               jobId: job!.id,
               leaseId: first!.leaseId,
             })
           ).rejects.toBeInstanceOf(QueueError)
-          const [second] = await queues.syncRuns.claim({
+          const [second] = await queues.pipelines.claim({
             projectId: "project-a",
             workerId: "worker-2",
             leaseMs: shortLeaseMs,

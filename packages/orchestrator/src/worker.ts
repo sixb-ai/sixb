@@ -249,7 +249,6 @@ async function enqueueDirectJob(
         runId: scheduleConsumerRunId("sync", item.job.payload.syncId, scheduleId, sourceEvent.id),
         source: { type: "schedule", eventId: sourceEvent.id },
         correlationId: correlationIdForEvent(sourceEvent),
-        metadata,
       })
       return
     }
@@ -368,7 +367,6 @@ async function enqueueEventScheduleTarget(
         runId: scheduleConsumerRunId("sync", target.syncId, scheduleId, sourceEvent.id),
         source: { type: "event", eventId: sourceEvent.id },
         correlationId: correlationIdForEvent(sourceEvent),
-        metadata,
         // A connection that just became usable runs alone, so its backfill waits on no one.
         ...(sourceEvent.type === "connector.connection.connected"
           ? {

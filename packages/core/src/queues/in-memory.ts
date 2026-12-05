@@ -17,8 +17,6 @@ import type {
   QueueJobFailure,
   Queues,
   RenderQueueJob,
-  SyncQueueJobFailureCode,
-  SyncRunRequestedQueueJob,
   TurnIndexingQueueJob,
   VectorIndexingQueueJob,
   WorkflowQueueJob,
@@ -496,10 +494,6 @@ export class InMemoryQueues implements Queues {
   readonly renders = new InMemoryQueue<RenderQueueJob, "internal.unexpected" | "runtime.cancelled">(
     this.store,
     "renders"
-  )
-  readonly syncRuns = new InMemoryQueue<SyncRunRequestedQueueJob, SyncQueueJobFailureCode>(
-    this.store,
-    "sync.runs"
   )
   readonly pipelines = new InMemoryQueue<PipelineRunRequestedQueueJob, PipelineQueueJobFailureCode>(
     this.store,

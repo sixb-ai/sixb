@@ -2192,11 +2192,10 @@ describe("SixbServer HTTP contract", () => {
       const {
         runs: [requestSyncRunBody],
       } = (await requestSyncRunResponse.json()) as {
-        runs: [{ runId: string; jobId: string; syncId: string; created: boolean }]
+        runs: [{ runId: string; syncId: string; created: boolean }]
       }
       expect(requestSyncRunBody.runId).toStartWith("run_")
       expect(requestSyncRunBody.created).toBe(true)
-      expect(requestSyncRunBody.jobId).toBeTruthy()
       expect(requestSyncRunBody.syncId).toBe("sync-github-events")
 
       const durableSyncRun = await sixb.storage.syncRuns!.getById({
@@ -2221,13 +2220,10 @@ describe("SixbServer HTTP contract", () => {
         },
       })
 
-      const [queuedSyncRun] = await sixb.queues.syncRuns.claim({
-        projectId: sixb.id,
-        workerId: "contract-test",
-      })
-      expect(queuedSyncRun?.job.payload).toEqual({
-        runId: requestSyncRunBody.runId,
-      })
+      // A sync worker claims the queued run from storage.
+      expect(
+        await sixb.storage.syncRuns!.getById({ projectId: sixb.id, id: requestSyncRunBody.runId })
+      ).toMatchObject({ status: "queued" })
 
       const requestPipelineRunResponse = await fetch(
         `${baseUrl}/api/pipelines/github-events-pipeline/runs`,

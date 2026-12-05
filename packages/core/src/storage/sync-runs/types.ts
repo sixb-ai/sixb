@@ -4,10 +4,8 @@ import type { DatasetVersionRef, DatasetWriteMode } from "../../lake-storage"
 import type {
   ClaimNextRunInput,
   ClaimRunInput,
-  ConfirmRunExecutionInput,
   HandBackRunInput,
   ListLostRunsInput,
-  ReleaseRunExecutionInput,
   RenewRunInput,
   RunClaim,
   RunExecution,
@@ -179,14 +177,13 @@ export interface SyncRunStorage {
   claimNext(input: ClaimNextRunInput): Promise<TakenRun<SyncRunRecord> | null>
   /** Extends the lease by `RUN_LEASE_MS`. False once the token no longer holds a running run. */
   renew(input: RenewRunInput): Promise<boolean>
-  /** Lets the next claim take the run. Does nothing once the token no longer holds a running run. */
-  handBack(input: HandBackRunInput): Promise<void>
+  /**
+   * Lets the next claim take the run. False, and nothing changes, once the token no longer holds a
+   * running run: the run ended, or another claim took it.
+   */
+  handBack(input: HandBackRunInput): Promise<boolean>
   /** Takes this run for one execution, or says why it cannot, by the rules `claimNext` keeps. */
   startOrReclaim(input: ClaimRunInput): Promise<RunClaim<SyncRunRecord>>
-  /** Projects a renewed queue lease onto the run. */
-  confirmExecutionOwnership(input: ConfirmRunExecutionInput): Promise<SyncRunRecord>
-  /** Hands the run back. Does nothing once the token no longer holds a running run. */
-  releaseExecution(input: ReleaseRunExecutionInput): Promise<void>
   listLost(input: ListLostRunsInput): Promise<readonly SyncRunRecord[]>
   prepareCommit(input: PrepareSyncRunCommitInput): Promise<SyncRunRecord>
   finish(input: FinishSyncRunInput): Promise<SyncRunRecord>

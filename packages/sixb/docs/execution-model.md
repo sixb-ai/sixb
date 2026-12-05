@@ -40,16 +40,16 @@ half of the model.
 
 ### Queues and workers
 
-There is one queue per worker type, and each worker claims from exactly one
-queue.
+Each worker claims from exactly one place. A sync worker claims queued sync runs straight from
+their run records in `storage`; every other worker has a queue of its own.
 
-| Worker       | Queue                | Enqueued by                                          |
-| ------------ | -------------------- | ---------------------------------------------------- |
-| `sync`       | `queues.syncRuns`    | orchestrator (sync triggers), or API run-request     |
-| `pipeline`   | `queues.pipelines`   | orchestrator (pipeline triggers), or API run-request |
-| `projection` | `queues.projections` | orchestrator, on `dataset.version.committed`         |
-| `workflow`   | `queues.workflows`   | orchestrator (scheduled), or API run-request         |
-| `agent`      | `queues.agents`      | a posted agent-thread message, enqueued directly     |
+| Worker       | Claims from                | Queued by                                            |
+| ------------ | -------------------------- | ---------------------------------------------------- |
+| `sync`       | sync run records (storage) | orchestrator (sync triggers), or API run-request     |
+| `pipeline`   | `queues.pipelines`         | orchestrator (pipeline triggers), or API run-request |
+| `projection` | `queues.projections`       | orchestrator, on `dataset.version.committed`         |
+| `workflow`   | `queues.workflows`         | orchestrator (scheduled), or API run-request         |
+| `agent`      | `queues.agents`            | a posted agent-thread message, enqueued directly     |
 
 Actions have no queue and no worker.
 

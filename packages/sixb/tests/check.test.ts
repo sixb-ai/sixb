@@ -93,7 +93,8 @@ describe("sixb check", () => {
 
     const output = (await check("lake-project")).output.replace(/[\s│]+/g, " ")
 
-    expect(output).toContain("1 sync run(s) lost their job and will go on")
+    // A lost sync run needs no job: the next claim takes it.
+    expect(output).not.toContain("sync run(s) lost their job")
     expect(output).toContain("1 sync run(s) are too old to go on and will end cancelled.")
   })
 

@@ -20,11 +20,6 @@ export function queuedJobId(runId: string, queuedAt: Date): string {
   return `${runId}:queued:${queuedAt.getTime()}`
 }
 
-/** A finished run waking the one that waited for it. */
-export function wakeJobId(runId: string, finishedRunId: string): string {
-  return `${runId}:wake:${finishedRunId}`
-}
-
 /**
  * A waiting workflow run that is due. Every wake asks under this id with `replace`, so however many
  * wake the run, it keeps one job, and one already settled is delivered again.

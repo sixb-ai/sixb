@@ -1,5 +1,11 @@
-import type { ClaimRunInput, ReleaseRunExecutionInput, RunClaim, RunExecution } from "../storage"
-import type { HeldRunClaim } from "../workers/run-worker"
+import type {
+  ClaimRunInput,
+  HandBackRunInput,
+  ReleaseRunExecutionInput,
+  RunClaim,
+  RunExecution,
+} from "../storage"
+import type { HeldRun } from "../workers/run-claim-worker"
 
 /** A store's claim: a workflow run's may also say its workflow is `unknown` to the claimer. */
 type TestRunClaim<TRun> = RunClaim<TRun> | { readonly outcome: "unknown"; readonly run: TRun }
@@ -13,7 +19,7 @@ export function testRunExecution(runId: string, token = `test_token:${runId}`): 
 export async function claimTestRun<TRun>(
   runs: { startOrReclaim(input: ClaimRunInput): Promise<TestRunClaim<TRun>> },
   input: { readonly projectId: string; readonly id: string; readonly token?: string }
-): Promise<HeldRunClaim<TRun>> {
+): Promise<HeldRun<TRun>> {
   const execution = testRunExecution(input.id, input.token)
   const claim = await runs.startOrReclaim({
     projectId: input.projectId,
@@ -35,9 +41,11 @@ export async function claimTestRun<TRun>(
 export async function startTestRun<TRun>(
   runs: {
     startOrReclaim(input: ClaimRunInput): Promise<TestRunClaim<TRun>>
-    releaseExecution(input: ReleaseRunExecutionInput): Promise<void>
     getById(params: { projectId: string; id: string }): Promise<TRun | null>
-  },
+  } & (
+    | { handBack(input: HandBackRunInput): Promise<boolean> }
+    | { releaseExecution(input: ReleaseRunExecutionInput): Promise<void> }
+  ),
   input: {
     readonly projectId: string
     readonly id: string
@@ -59,12 +67,9 @@ export async function startTestRun<TRun>(
 
   if (input.execution) return claim.run
 
-  await runs.releaseExecution({
-    projectId: input.projectId,
-    id: input.id,
-    executionToken: execution.token,
-    spentAttempt: true,
-  })
+  const handBack = { projectId: input.projectId, id: input.id, executionToken: execution.token }
+  if ("handBack" in runs) await runs.handBack({ ...handBack, spentAttempt: true })
+  else await runs.releaseExecution({ ...handBack, spentAttempt: true })
 
   const run = await runs.getById({ projectId: input.projectId, id: input.id })
   if (!run) throw new Error(`[Test] Run '${input.id}' was not found.`)
