@@ -13,23 +13,18 @@ import {
 } from "@sixb/core/internal/workflows"
 import type { WorkflowNodeExecutor } from "../execution/node-executor"
 import { throwIfAborted } from "../normalize"
-import { callWorkflowMapper, requireRecordInput } from "./mapper"
+import { requireRecordInput, resolveNodeInput } from "./mapper"
 
 export const agentNodeExecutor: WorkflowNodeExecutor<WorkflowAgentNodeDefinition> = {
   type: "agent",
 
   prepare({ node, context }) {
-    const rawInput =
-      node.mapper === undefined
-        ? context.state.current
-        : callWorkflowMapper({
-            mapper: node.mapper,
-            workflowId: context.workflow.id,
-            workflowRunId: context.job.id,
-            nodeId: node.id,
-            workflowInput: context.state.workflowInput,
-            steps: context.state.steps,
-          })
+    const rawInput = resolveNodeInput({
+      mapper: node.mapper,
+      declared: node.agentStep.input,
+      nodeId: node.id,
+      context,
+    })
     const nodeInput = requireRecordInput({
       value: rawInput,
       workflowId: context.workflow.id,

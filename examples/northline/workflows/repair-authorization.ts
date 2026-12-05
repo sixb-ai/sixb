@@ -81,6 +81,8 @@ export const reviewRepairQuote = defineIntervention("review-repair-quote", {
   })
   .defaults(({ input }) => ({ scope: input.scope, amount: input.amount }))
 
+// Annotated: this chain's inferred type is longer than TypeScript writes into a declaration
+// file (TS7056), and examples are typechecked with declarations on.
 export const repairAuthorizationWorkflow: WorkflowDefinition = defineWorkflow(
   "repair-authorization"
 )
