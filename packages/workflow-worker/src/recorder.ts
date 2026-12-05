@@ -63,6 +63,15 @@ export class WorkflowRunRecorder {
     return [...this.nodeRuns]
   }
 
+  /** The node a recovered run left running at this index, until the run picks it up again. */
+  recoveredNodeAt(nodeIndex: number): WorkflowNodeRunRecord | undefined {
+    const recovered = this.dependencies.initialRunningNode
+    if (!recovered || this.recoveredNodeConsumed || recovered.nodeIndex !== nodeIndex)
+      return undefined
+
+    return recovered
+  }
+
   async announceStarted(run: WorkflowRunRecord): Promise<void> {
     await this.notify(() => this.dependencies.observer.onRunStarted(run))
   }
@@ -148,7 +157,7 @@ export class WorkflowRunRecorder {
     return node
   }
 
-  /** Announces a node a write elsewhere finished: a review, in the transaction that resumed. */
+  /** Announces a node a write elsewhere finished: a review or a sleep, as the run resumed. */
   async recordFinishedNode(node: WorkflowNodeRunRecord): Promise<void> {
     this.nodeRuns.push(node)
     this.activeNodeRunId = null

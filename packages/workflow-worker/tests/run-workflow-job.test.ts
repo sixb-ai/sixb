@@ -169,7 +169,7 @@ const attachReviewedInvoice = defineWorkflowStep("attach-reviewed-invoice")
     invoice: input.invoice,
   }))
 
-const failingStep = defineWorkflowStep("explode")
+const failingStep = defineWorkflowStep("explode", { retry: { attempts: 1 } })
   .input({
     invoice: ref(Invoice),
   })
@@ -180,7 +180,7 @@ const failingStep = defineWorkflowStep("explode")
     throw new Error("step exploded")
   })
 
-const invalidOutputStep = defineWorkflowStep("invalid-output")
+const invalidOutputStep = defineWorkflowStep("invalid-output", { retry: { attempts: 1 } })
   .input({
     transaction: ref(Transaction),
   })

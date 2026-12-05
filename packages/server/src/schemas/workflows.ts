@@ -1,3 +1,4 @@
+import { WORKFLOW_WAIT_REASONS } from "@sixb/core/internal/storage"
 import {
   type SixbFailure,
   WORKFLOW_RUN_FAILURE_CODES,
@@ -124,7 +125,21 @@ const WorkflowNodeSchema = z.union([
     input: WorkflowIOSnapshotSchema,
     output: WorkflowIOSnapshotSchema,
   }),
+  z.object({
+    type: z.literal("sleep"),
+    id: z.string(),
+    key: z.string(),
+    /** Absent when the workflow computes the wake time from its steps. */
+    durationMs: z.number().int().positive().optional(),
+  }),
 ])
+
+/** Why a waiting run waits, and when it is due once that is known. */
+const WorkflowRunWaitSchema = z.object({
+  reason: z.enum(WORKFLOW_WAIT_REASONS),
+  nodeRunId: z.string(),
+  wakeAt: z.string().optional(),
+})
 
 export const WorkflowRunSummarySchema = z.object({
   id: z.string(),
@@ -136,6 +151,7 @@ export const WorkflowRunSummarySchema = z.object({
   finishedAt: z.string().optional(),
   error: WorkflowRunFailureSchema.optional(),
   requestedBy: PrincipalSchema,
+  wait: WorkflowRunWaitSchema.optional(),
 })
 
 export const WorkflowRunDetailSchema = WorkflowRunSummarySchema.extend({
@@ -172,7 +188,7 @@ export const WorkflowNodeRunSchema = z.object({
   workflowRunId: z.string(),
   workflowId: z.string(),
   nodeIndex: z.number(),
-  nodeType: z.enum(["step", "action", "intervention", "agent"]),
+  nodeType: z.enum(["step", "action", "intervention", "agent", "sleep"]),
   nodeId: z.string(),
   nodeKey: z.string(),
   status: z.enum(["running", "waiting", "succeeded", "failed", "cancelled"]),
@@ -180,7 +196,14 @@ export const WorkflowNodeRunSchema = z.object({
   startedAt: z.string(),
   finishedAt: z.string().optional(),
   output: WorkflowIOSnapshotSchema.optional(),
+  /**
+   * The latest failed attempt's error, until the node succeeds: it stays while the next attempt
+   * runs.
+   */
   error: WorkflowRunFailureSchema.optional(),
+  attempt: z.number().int().positive(),
+  /** The errors of the attempts before the latest, oldest first: the most recent ten. */
+  earlierErrors: z.array(WorkflowRunFailureSchema).optional(),
   agentExecution: WorkflowAgentNodeExecutionSummarySchema.optional(),
 })
 

@@ -253,6 +253,13 @@ export const SIXB_ERROR_DEFINITIONS = {
     publicMessage: "The workflow changed in a way this run can't resume on.",
     retryable: false,
   },
+  // A step attempt past its `timeoutMs`. A slow or hung call is the usual cause, which another
+  // attempt can get past, and the attempt left behind can no longer call Sixb: see
+  // `workflow-worker/src/nodes/README.md`.
+  "workflow.step_timeout": {
+    publicMessage: "The workflow step did not finish within its time limit.",
+    retryable: true,
+  },
 } as const satisfies Readonly<Record<string, SixbErrorDefinition>>
 
 type CatalogErrorCode = keyof typeof SIXB_ERROR_DEFINITIONS

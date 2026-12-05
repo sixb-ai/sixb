@@ -33,6 +33,7 @@ import {
   Crosshair,
   GitBranch,
   History,
+  Hourglass,
   Loader2,
   Play,
   SlidersHorizontal,
@@ -49,6 +50,7 @@ import { DetailFallback, SectionWorkspace } from "../../section-page"
 import {
   CopyButton,
   FailureSummary,
+  formatDuration,
   isUnrecorded,
   RunStatusPill,
   SkeletonText,
@@ -447,13 +449,27 @@ interface AgentNodeData extends BaseNodeData {
   outputCount: number
 }
 
+interface SleepNodeData extends BaseNodeData {
+  kind: "sleep"
+  index: number
+  label: string
+  /** Absent when the wake time comes from the run's steps. */
+  durationMs?: number
+}
+
 type WorkflowNodeData =
   | StartNodeData
   | StepNodeData
   | ActionNodeData
   | InterventionNodeData
   | AgentNodeData
+  | SleepNodeData
 type WorkflowFlowNode = Node<WorkflowNodeData>
+
+/** A sleep's length, such as "5m" or "1h 30m". */
+function formatSpan(ms: number): string {
+  return formatDuration(new Date(0).toISOString(), new Date(ms).toISOString())
+}
 
 function fieldCount(shape: Readonly<Record<string, unknown>> | undefined): number {
   return Object.keys(shape ?? {}).length
@@ -487,6 +503,9 @@ function toNodeData(node: WorkflowNode, index: number): WorkflowNodeData {
       inputCount: fieldCount(node.input),
       outputCount: fieldCount(node.output),
     }
+  }
+  if (node.type === "sleep") {
+    return { kind: "sleep", index, label: node.key, durationMs: node.durationMs }
   }
   return {
     kind: "step",
@@ -644,6 +663,13 @@ function NodeMetaLine({ data }: { data: WorkflowNodeData }) {
       </p>
     )
   }
+  if (data.kind === "sleep") {
+    return (
+      <p className="mt-0.5 truncate text-[11px] tabular-nums text-muted-foreground">
+        {data.durationMs === undefined ? "until a set time" : `for ${formatSpan(data.durationMs)}`}
+      </p>
+    )
+  }
   return (
     <p className="mt-0.5 truncate text-[11px] tabular-nums text-muted-foreground">
       {data.inputCount} in · {data.outputCount} out
@@ -660,6 +686,7 @@ function kindLabel(kind: WorkflowNodeData["kind"]): string {
   if (kind === "action") return "Action"
   if (kind === "intervention") return "Human"
   if (kind === "agent") return "Agent"
+  if (kind === "sleep") return "Sleep"
   return "Step"
 }
 
@@ -669,6 +696,7 @@ function NodeKindIcon({ kind }: { kind: WorkflowNodeData["kind"] }) {
   if (kind === "action") return <Zap className={className} />
   if (kind === "intervention") return <UserCheck className={className} />
   if (kind === "agent") return <Bot className={className} />
+  if (kind === "sleep") return <Hourglass className={className} />
   return <Workflow className={className} />
 }
 
@@ -1066,6 +1094,13 @@ function nodeHeader(node: WorkflowNode): {
       description: "Runs an agent task with structured output.",
     }
   }
+  if (node.type === "sleep") {
+    return {
+      title: node.key,
+      kind: "sleep",
+      description: "Pauses the run without holding a worker, then passes the data on.",
+    }
+  }
   return { title: node.key, kind: "step", description: "Transforms workflow data." }
 }
 
@@ -1157,6 +1192,17 @@ function NodePanelSections({ node }: { node: WorkflowNode }) {
           <SchemaShape fields={node.output} emptyLabel="No output fields" />
         </PanelBlock>
       </>
+    )
+  }
+  if (node.type === "sleep") {
+    return (
+      <PanelBlock label="Wakes" icon={<Hourglass className={SECTION_ICON} />}>
+        <p className="text-sm text-foreground">
+          {node.durationMs === undefined
+            ? "At the time the workflow computes from its steps"
+            : `After ${formatSpan(node.durationMs)}`}
+        </p>
+      </PanelBlock>
     )
   }
   return (

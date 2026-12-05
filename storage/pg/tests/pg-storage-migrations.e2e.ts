@@ -165,6 +165,7 @@ const SHIPPED_MIGRATIONS = [
   "124-ontology-migration-staged-values",
   "125-workflow-run-waits",
   "126-workflow-definitions",
+  "127-workflow-node-attempts",
 ]
 
 const steps = postgresStorageMigrations.steps
@@ -746,6 +747,50 @@ describe("Postgres storage migrations", () => {
         limit: 10,
       })
       expect(due.map((run) => run.id).sort()).toEqual(["agent-done", "answered"])
+    })
+  })
+
+  test("node runs from before 127 are on their first attempt, and a sleep is a node", async () => {
+    // Removal proof: drop 127's DROP CONSTRAINT; the old node type check rejects the sleep below.
+    // Drop its NOT VALID and the check validates every existing row under the table's lock.
+    const index = indexOf("127-workflow-node-attempts")
+    await withDatabase({ migrateThrough: index }, async ({ storage, sql, migrateThrough }) => {
+      const insertNode = (nodeIndex: number, nodeType: string) =>
+        sql.unsafe(
+          `INSERT INTO workflow_node_runs (project_id, id, workflow_run_id, workflow_id, node_index,
+             node_type, node_id, node_key, status, input, started_at)
+           VALUES ('project-a', $1, 'run', 'classify', $2, $3, $4, $4, 'succeeded', '{}', now())`,
+          [`run:node:${nodeIndex}`, nodeIndex, nodeType, `node-${nodeIndex}`]
+        )
+      await insertNode(0, "step")
+
+      await migrateThrough(index + 1)
+      await insertNode(1, "sleep")
+
+      const nodes = await storage.workflowRuns.nodes.list({
+        projectId: "project-a",
+        workflowRunId: "run",
+        order: "asc",
+      })
+      expect(
+        nodes.nodes.map(({ nodeType, attempt, earlierErrors }) => ({
+          nodeType,
+          attempt,
+          earlierErrors,
+        }))
+      ).toEqual([
+        { nodeType: "step", attempt: 1, earlierErrors: undefined },
+        { nodeType: "sleep", attempt: 1, earlierErrors: undefined },
+      ])
+
+      // Added without reading the rows there were, and still checked for every new one.
+      const [check] = await sql.unsafe<{ convalidated: boolean }[]>(
+        `SELECT convalidated FROM pg_constraint
+         WHERE conrelid = 'workflow_node_runs'::regclass
+           AND conname = 'workflow_node_runs_node_type_check'`
+      )
+      expect(check).toEqual({ convalidated: false })
+      expect(await insertNode(2, "branch").catch((error) => error)).toBeInstanceOf(Error)
     })
   })
 

@@ -1,12 +1,17 @@
-/** The two numbers that tell one retry policy from another. */
+/** The numbers that tell one retry policy from another. */
 export interface BackoffPolicy {
   readonly initialMs: number
   readonly maxMs: number
+  /** How many times longer each delay is than the one before. Defaults to 2. */
+  readonly factor?: number
 }
 
-/** How long attempt `attempt`, counted from 0, waits: the first delay doubling up to the maximum. */
+/**
+ * How long attempt `attempt`, counted from 0, waits: the first delay multiplied by the factor at
+ * each attempt, up to the maximum.
+ */
 export function backoffDelay(attempt: number, policy: BackoffPolicy): number {
-  return Math.min(policy.initialMs * 2 ** attempt, policy.maxMs)
+  return Math.min(policy.initialMs * (policy.factor ?? 2) ** attempt, policy.maxMs)
 }
 
 /** Waits, or stops waiting as soon as the signal aborts. Either way it resolves. */

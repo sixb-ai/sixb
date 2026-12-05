@@ -84,5 +84,6 @@ To send failures to a monitoring service, configure [onError](../logging/overvie
 | `vector.outcome_unknown` | No | An interrupted call may already have been billed. | Inspect the provider outcome before explicitly indexing again. |
 | `webhook.delivery_failed` | Yes | A claimed webhook delivery failed retryably. | Let the provider retry; inspect the handler if it persists. |
 | `webhook.delivery_rejected` | No | A webhook handler returned a terminal non-success response. | Inspect the handler response and provider payload before sending a new delivery. |
-| `workflow.node_failed` | No | A node failed during preparation or execution. | Inspect its identity and the native error reported to `onError`. |
+| `workflow.node_failed` | No | A node failed during preparation or execution, after its last attempt. | Inspect its identity and the native error reported to `onError`. |
 | `workflow.definition_changed` | No | A deploy changed a node the run had already started, or a value it stored no longer fits. | Read the node it names; request the workflow again to start over on the new version. |
+| `workflow.step_timeout` | Yes | A step attempt ran past its `timeoutMs`. The step tries again if it has attempts left. | Check what the step waits on, or raise `timeoutMs`. |

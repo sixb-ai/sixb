@@ -2298,7 +2298,14 @@ describe("SixbServer HTTP contract", () => {
       })
 
       // The release that ran it registered its shape: three steps, the run in the second.
-      const step = (id: string) => ({ type: "step" as const, id, key: id, input: {}, output: {} })
+      const step = (id: string) => ({
+        type: "step" as const,
+        id,
+        key: id,
+        input: {},
+        output: {},
+        retry: { attempts: 3, backoffMs: 2_000, maxBackoffMs: 300_000 },
+      })
       await runs.definitions.register({
         projectId: sixb.id,
         definitions: [

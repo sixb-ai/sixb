@@ -73,7 +73,7 @@ const gatedStep = defineWorkflowStep("gated-step")
   })
 
 const workflowExplosion = new Error("workflow exploded")
-const failingStep = defineWorkflowStep("explode")
+const failingStep = defineWorkflowStep("explode", { retry: { attempts: 1 } })
   .input({
     transaction: ref(Transaction),
   })
@@ -454,6 +454,50 @@ describe("WorkflowWorker", () => {
     }
   })
 
+  // Drop the wake time check from `resumeDelivery` to watch the sleeping run resume an hour early.
+  test("completes an early delivery of a sleeping run, which its job at the wake time resumes", async () => {
+    const workflow = defineWorkflow("follow-up")
+      .input({ transaction: ref(Transaction) })
+      .sleep(60 * 60_000)
+      .then(findBestInvoice)
+    const sixb = createSixb({ workflows: [workflow] })
+    const worker = new InspectableWorkflowWorker(sixb)
+    workers.push(worker)
+    const runs = sixb.storage.workflowRuns!
+    const runId = "workflow-run-sleeping"
+    await requestWorkflowRun(sixb, workflow, runId, {
+      transaction: { objectTypeId: "Transaction", primaryId: "txn_1" },
+    })
+    await worker.start()
+    const parked = await waitFor(
+      () => runs.getById({ projectId: sixb.id, id: runId }),
+      (run) => run?.status === "waiting"
+    )
+    await worker.stop()
+
+    jest.useFakeTimers()
+    try {
+      const delivery = await worker.claimDelivery(resumeDelivery(sixb.id, runId, 1))
+      const early = await sixb.queues.workflows.claim({ projectId: sixb.id, workerId: "test" })
+      jest.advanceTimersByTime(60 * 60_000 + 1)
+      const [due] = await sixb.queues.workflows.claim({ projectId: sixb.id, workerId: "test" })
+
+      expect(parked?.wait).toMatchObject({ reason: "sleep", nodeRunId: `${runId}:node:0` })
+      expect(delivery.outcome).toBe("settled")
+      expect(early).toEqual([])
+      expect(due?.job).toMatchObject({
+        id: `${runId}:resume`,
+        attempt: 1,
+        availableAt: parked?.wait?.wakeAt?.toISOString(),
+      })
+      expect(await runs.getById({ projectId: sixb.id, id: runId })).toMatchObject({
+        status: "waiting",
+      })
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
   // Before the fix a run a newer version parked read as parked by an older one, resumed at once
   // and failed: reproduce by dropping the `isKnownWaitReason` check from `resumeDelivery`, and the
   // delivery is deferred to a resume instead of settled.
@@ -477,12 +521,12 @@ describe("WorkflowWorker", () => {
     )
     await worker.stop()
 
-    // As a newer version would leave it: waiting on a sleep, due now.
+    // As a newer version would leave it: waiting on child runs, due now.
     const parked = await runs.getById({ projectId: sixb.id, id: runId })
     const memory = runs as unknown as { runs: Map<string, typeof parked> }
     memory.runs.set(`${sixb.id}:${runId}`, {
       ...parked!,
-      wait: { reason: "sleep", nodeRunId: `${runId}:node:1`, wakeAt: new Date(0) },
+      wait: { reason: "children", nodeRunId: `${runId}:node:1`, wakeAt: new Date(0) },
     })
 
     const delivery = await worker.claimDelivery(resumeDelivery(sixb.id, runId, 3))
@@ -906,7 +950,7 @@ describe("WorkflowWorker", () => {
 
   test("reports a resumed workflow only when it transitions to failed", async () => {
     const resumeError = new Error("resumed workflow exploded")
-    const failAfterResume = defineWorkflowStep("fail-after-resume")
+    const failAfterResume = defineWorkflowStep("fail-after-resume", { retry: { attempts: 1 } })
       .input({ approvedInvoice: ref(Invoice) })
       .output({ invoice: ref(Invoice) })
       .run(() => {

@@ -9,6 +9,7 @@ import {
   createWorkflowNodeFailure,
   failWaitingWorkflowRun,
   unwrapWorkflowNodeFailure,
+  type WorkflowNodeFailureIdentity,
 } from "@sixb/core/internal/workflows"
 import type {
   WorkflowNodeRunRecord,
@@ -249,14 +250,24 @@ function resumeFailure(
     workflowRunId: run.id,
     nodeId: nodeRun.nodeId,
     nodeRunId: nodeRun.id,
-    child:
-      nodeRun.nodeType === "agent"
-        ? { type: "agent", agentStepId: nodeRun.nodeId }
-        : { type: "intervention", interventionId: nodeRun.nodeId },
+    child: resumedNodeChild(nodeRun),
   })
 
   return captureSixbFailure(
     withFailureMessage(nodeFailure, `It could not resume at node '${nodeRun.nodeId}'.`),
     { allowedCodes: WORKFLOW_RUN_FAILURE_CODES, defaultCode: "internal.unexpected" }
   )
+}
+
+function resumedNodeChild(nodeRun: WorkflowNodeRunRecord): WorkflowNodeFailureIdentity["child"] {
+  switch (nodeRun.nodeType) {
+    case "agent":
+      return { type: "agent", agentStepId: nodeRun.nodeId }
+    case "step":
+      return { type: "step", stepId: nodeRun.nodeId }
+    case "sleep":
+      return { type: "sleep" }
+    default:
+      return { type: "intervention", interventionId: nodeRun.nodeId }
+  }
 }

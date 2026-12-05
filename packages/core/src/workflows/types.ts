@@ -56,8 +56,37 @@ export type DerivedWorkflowNodeKey<TId extends string> = string extends TId
 
 export interface StepRunContext<TInput extends Record<string, unknown>> {
   readonly input: TInput
+  /** With `timeoutMs`, every call through it throws once the attempt passes its deadline. */
   readonly sixb: WorkflowRuntimeFacade
   readonly logger: Logger
+  readonly runId: string
+  /** This attempt of the step, from 1. A worker that stops mid-attempt does not count one. */
+  readonly attempt: number
+  /** Aborts when the attempt passes its `timeoutMs`, or when its worker stops. */
+  readonly signal: AbortSignal
+  /**
+   * `<runId>:<nodeKey>:attempt:<attempt>`: the same when a stopped worker's attempt runs again, new
+   * for each retry, and never the id of a record the engine derives for the run. As the run id of
+   * what the step requests, each attempt asks once: a retry asks again instead of getting the
+   * failed run back.
+   */
+  readonly attemptKey: string
+}
+
+/** How a step tries again after an error. */
+export interface WorkflowStepRetryPolicy {
+  /** Attempts in all, the first one included. Defaults to 3; `1` turns retries off. */
+  readonly attempts?: number
+  /** The wait before the second attempt. Defaults to 2,000. Each next wait is 4 times longer. */
+  readonly backoffMs?: number
+  /** The longest wait between two attempts. Defaults to 300,000 (5 minutes). */
+  readonly maxBackoffMs?: number
+}
+
+export interface DefineWorkflowStepOptions {
+  readonly retry?: WorkflowStepRetryPolicy
+  /** How long each attempt may run. No limit by default. */
+  readonly timeoutMs?: number
 }
 
 /**
@@ -104,6 +133,8 @@ export interface StepDefinition<
   readonly input: TInput
   readonly output: TOutput
   readonly handler: StepHandler<Record<string, unknown>, Record<string, unknown>>
+  readonly retry?: WorkflowStepRetryPolicy
+  readonly timeoutMs?: number
   readonly [stepInputValueType]?: TInputValue
   readonly [stepOutputValueType]?: TOutputValue
 }
@@ -537,11 +568,28 @@ export interface WorkflowAgentNodeDefinition<
   readonly mapper?: TMapper
 }
 
+/** What `.sleep()` computes the run's wake time from, once, when the run reaches it. */
+export type WorkflowSleepUntil<
+  TInput extends Record<string, unknown>,
+  TSteps extends WorkflowStepOutputs,
+> = (ctx: WorkflowMapperContext<TInput, TSteps>) => { readonly until: Date | string }
+
+export interface WorkflowSleepNodeDefinition<TUntil = unknown> {
+  readonly type: "sleep"
+  readonly id: string
+  readonly key: string
+  /** How long the run sleeps, for `.sleep(ms)`. */
+  readonly durationMs?: number
+  /** When the run wakes, for `.sleep(({ steps }) => ({ until }))`. */
+  readonly until?: TUntil
+}
+
 export type WorkflowNodeDefinition =
   | WorkflowStepNodeDefinition
   | WorkflowActionNodeDefinition
   | WorkflowInterventionNodeDefinition
   | WorkflowAgentNodeDefinition
+  | WorkflowSleepNodeDefinition
 
 type AddStepOutput<TSteps extends WorkflowStepOutputs, TStep extends StepDefinition> = Simplify<
   TSteps & {
@@ -716,6 +764,29 @@ export interface WorkflowChainDefinition<
     TCurrent,
     TSteps
   >
+  /** Parks the run for `durationMs`, without holding a worker, then passes the output on. */
+  sleep(
+    durationMs: number
+  ): WorkflowChainDefinition<
+    TId,
+    TInput,
+    Append<TNodes, WorkflowSleepNodeDefinition<undefined>>,
+    TCurrent,
+    TSteps
+  >
+  /** Parks the run until the time `until` returns, computed once, then passes the output on. */
+  sleep(
+    until: WorkflowSleepUntil<InferSchemaOrRefRecord<TInput>, TSteps>
+  ): WorkflowChainDefinition<
+    TId,
+    TInput,
+    Append<
+      TNodes,
+      WorkflowSleepNodeDefinition<WorkflowSleepUntil<InferSchemaOrRefRecord<TInput>, TSteps>>
+    >,
+    TCurrent,
+    TSteps
+  >
 }
 
 export interface WorkflowDraftBuilder<
@@ -836,6 +907,24 @@ export interface WorkflowDraftBuilder<
         WorkflowActionMapper<InferSchemaOrRefRecord<TInput>, TSteps, TAction>
       >,
     ],
+    TCurrent,
+    TSteps
+  >
+  sleep(
+    durationMs: number
+  ): WorkflowChainDefinition<
+    TId,
+    TInput,
+    [WorkflowSleepNodeDefinition<undefined>],
+    TCurrent,
+    TSteps
+  >
+  sleep(
+    until: WorkflowSleepUntil<InferSchemaOrRefRecord<TInput>, TSteps>
+  ): WorkflowChainDefinition<
+    TId,
+    TInput,
+    [WorkflowSleepNodeDefinition<WorkflowSleepUntil<InferSchemaOrRefRecord<TInput>, TSteps>>],
     TCurrent,
     TSteps
   >

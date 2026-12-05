@@ -26,19 +26,131 @@ event delivered twice starts one run.
 ## Steps run at least once
 
 A run outlives its worker. After a crash or a deploy, it resumes at the first node not recorded as
-finished. A step that was running when its worker stopped runs again from the start.
+finished. A step that was running when its worker stopped runs again from the start, and a step
+that throws runs again too (see [Retries](#retries)).
 
-- An action node is recorded under its own run ID, so running it again returns its first outcome.
-  Put what must happen once, such as sending an email, in an action node.
-- A step that writes elsewhere, or requests another workflow, should be safe to run twice.
-- A run whose worker stops five times before the run can move on ends `failed`. Each wait starts
-  that count over.
-- An error thrown by a step fails the run at once. It is not retried.
+**What must not happen twice gets its own node.** An action node is recorded under its own run ID,
+so running it again returns its first outcome: put sending an email in an action node, not in a
+step. A step that writes elsewhere, or requests another workflow, must be safe to run twice.
+
+A run whose worker stops five times before the run can move on ends `failed`. Each wait starts that
+count over.
+
+## Retries
+
+A step that throws tries again, up to 3 attempts in all. The first wait lasts 1 to 2 s, the second
+4 to 8 s, and each next one 4 times longer, at most 5 minutes: each is between half and all of its
+nominal 2 s, 8 s, 32 s…, at random, so steps that failed together don't retry together. A wait of
+10 s or more frees the worker: the run waits, and resumes when the next attempt is due.
+
+```ts
+export const classify = defineWorkflowStep("classify", { retry: { attempts: 5 } })
+```
+
+| Option | Default | |
+| --- | --- | --- |
+| `retry.attempts` | `3` | Attempts in all. `1` turns retries off. |
+| `retry.backoffMs` | `2_000` | The nominal wait before the second attempt. |
+| `retry.maxBackoffMs` | `300_000` | The longest wait, at most 100 years. |
+
+A step is not retried, and fails the run at once, when its error says another attempt cannot help:
+
+- its input does not match what it declares;
+- anywhere in its causes, a Sixb error whose [code](../errors/overview.md) is not retryable, such as
+  `branch.refused` or `internal.unexpected`;
+- anywhere in its causes, an [action](../actions/overview.md) run that failed for a reason that is
+  not retryable: every failure but `action.read_conflict` and `action.run_in_progress`, including
+  an action whose handler threw and `action.timeout` (its writeback may have landed);
+- a `WorkflowStepError` thrown with `retryable: false`. With `retryable: true`, the step retries
+  whatever the cause.
+
+```ts
+import { WorkflowStepError } from "@sixb/core"
+
+throw new WorkflowStepError("The thread has no messages.", { retryable: false })
+```
+
+Action nodes and AI tasks are not retried.
+
+Each attempt gets `attempt` (from 1) and `attemptKey`, `<runId>:<nodeKey>:attempt:<attempt>`. The
+key stays the same when a stopped worker's attempt runs again, changes with each retry, and is never
+the ID of another record of the run. The run ID you give what a step requests decides how often it
+happens:
+
+| Run ID of what the step requests | A crash, then the same attempt again | A retry |
+| --- | --- | --- |
+| `` `${runId}:${nodeKey}:file` `` (stable) | Gets the first request back | Gets the first outcome back, a failure included |
+| `` `${attemptKey}:file` `` | Gets the first request back | Requests again |
+
+So `attemptKey` makes it happen once per attempt, not once per run. What must happen once whatever
+the retries belongs in an action node, or in a step with `retry: { attempts: 1 }`.
+
+The run page shows the attempt a step is on, the errors of its earlier attempts, and when the next
+attempt starts.
+
+## Time limits
+
+A step has no time limit unless it sets `timeoutMs`:
+
+```ts
+// At most 2,147,483,647 ms (about 24.8 days), the longest timer the runtime keeps.
+export const classify = defineWorkflowStep("classify", { timeoutMs: 2 * 60_000 })
+  .input({ thread: ref(EmailThread) })
+  .output({ kind: "string" })
+  .run(async ({ input, signal }) => {
+    const body = JSON.stringify({ thread: input.thread.primaryId })
+    const response = await fetch(classifierUrl, { method: "POST", body, signal })
+    return { kind: await response.text() }
+  })
+```
+
+- At the deadline, `signal` aborts and the attempt fails with `workflow.step_timeout`, which is
+  retried like any other error.
+- From then on, every call through that attempt's `sixb` throws, and through what it got from it
+  before, such as a connector's client: code that ignores `signal` cannot write anything more. A
+  call it started before the deadline finishes.
+- Pass `signal` to what the step waits on, such as `fetch`, so it stops working too.
+
+## Sleep
+
+`.sleep()` pauses the run without holding a worker. The run survives a deploy while it sleeps, and
+the next node receives the output of the node before the sleep.
+
+```ts
+export const followUp = defineWorkflow("follow-up")
+  .input({ thread: ref(EmailThread) })
+  .then(sendQuestion)
+  .sleep(2 * 60 * 60_000) // two hours
+  .then(checkForAnswer)
+  .sleep(({ steps }) => ({ until: steps.checkForAnswer.remindAt }))
+  .then(sendReminder)
+```
+
+- `.sleep(ms)` sleeps for a duration, at most 100 years; `.sleep(({ input, steps }) => ({ until }))`
+  until a `Date` or an ISO 8601 time with its offset, such as `"2026-11-30T14:00:00Z"`. A time
+  without an offset fails the run, since each worker would read it in its own timezone. The time
+  is computed once, when the run reaches the sleep.
+- A time already past does not pause the run.
+- A sleep is named `sleep`, then `sleep-2`, and so on, on the run page.
+
+## Upgrading
+
+Steps retry by default, 3 attempts in all:
+
+- A step that writes something and then throws writes it again on its next attempt. To make it
+  happen once, put it in an action node, or turn retries off for the step with
+  `retry: { attempts: 1 }`. A stable run ID for what the step requests replays its first outcome,
+  a failure included, on every retry; `attemptKey` requests again on each one.
+- A step that throws fails its run after its last attempt, up to about 10 s later than before. One
+  that polls until something is ready, then throws, polls up to 3 times as long.
+- Code that reads `workflow.run.node.*` events or node runs sees `sleep` as a node type, and
+  `sleep` and `retry` as reasons a run waits.
 
 ## Waits
 
-An [intervention](interventions.md) or an AI task frees the worker while the run waits. Once the
-review is submitted, or the task answers, the run is due and resumes on the next free worker.
+An [intervention](interventions.md), an AI task, a sleep or a step's next attempt frees the worker
+while the run waits. Once the review is submitted, the task answers, or the time comes, the run is
+due and resumes on the next free worker.
 
 - If the resume request is lost, Sixb finds the due run within about a minute and resumes it.
 - A run still not resumed a week after it was due ends `cancelled`: what it would do next, such as
