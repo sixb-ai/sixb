@@ -53,14 +53,17 @@ function propertyName(name: ts.PropertyName): string | undefined {
 async function expectSqlWritesOwnedBy(
   files: readonly string[],
   pattern: RegExp,
-  allowedBasenames: readonly string[]
+  allowedBasenames: readonly string[],
+  allowedPaths: readonly string[] = []
 ): Promise<void> {
   for (const file of files) {
     const contents = await readFile(file, "utf8")
     if (!pattern.test(contents)) continue
+    const path = relative(workspaceRoot, file)
     expect(
-      allowedBasenames.some((basename) => file.endsWith(`/${basename}`)),
-      relative(workspaceRoot, file)
+      allowedBasenames.some((basename) => file.endsWith(`/${basename}`)) ||
+        allowedPaths.includes(path),
+      path
     ).toBe(true)
   }
 }
@@ -106,13 +109,29 @@ describe("materializer write ownership", () => {
       )
     ).flat()
 
-    await expectSqlWritesOwnedBy(providerFiles, /INSERT\s+INTO\s+ontology_(?:commits|outbox)\b/i, [
-      "materializations.ts",
-      "materialization-writer.ts",
-    ])
-    await expectSqlWritesOwnedBy(providerFiles, materializerAuthorityWrite, [
-      "materialization-writer.ts",
-    ])
+    // A migration run is the other writer, as a kernel operation whose commits no event announces:
+    // it rewrites the keys a type no longer has, so there is no materialization to go through. It
+    // inserts its commits through `insert*RuntimeCommit` in `commits.ts`.
+    const kernelWriters = [
+      "storage/pg/src/ontology-storage/migrations.ts",
+      "storage/sqlite/src/ontology-storage/migrations.ts",
+    ]
+    const runtimeCommits = [
+      "storage/pg/src/ontology-storage/commits.ts",
+      "storage/sqlite/src/ontology-storage/commits.ts",
+    ]
+    await expectSqlWritesOwnedBy(
+      providerFiles,
+      /INSERT\s+INTO\s+ontology_(?:commits|outbox)\b/i,
+      ["materializations.ts", "materialization-writer.ts"],
+      runtimeCommits
+    )
+    await expectSqlWritesOwnedBy(
+      providerFiles,
+      materializerAuthorityWrite,
+      ["materialization-writer.ts"],
+      kernelWriters
+    )
     await expectSqlWritesOwnedBy(providerFiles, /SET\s+status\s*=\s*'active'/i, [
       "materializations.ts",
     ])
