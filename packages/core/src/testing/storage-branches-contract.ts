@@ -1,11 +1,23 @@
 import { describe, expect, test } from "bun:test"
-import { artifactRef, defineObjectType, link, OntologyRegistry, prop, ref, SixbHost } from ".."
+import {
+  artifactRef,
+  defineMigration,
+  defineObjectType,
+  link,
+  type MigrationDefinition,
+  type ObjectTypeWithPropertyTokens,
+  OntologyRegistry,
+  prop,
+  ref,
+  SixbHost,
+} from ".."
 import { InMemoryBlobStorage } from "../blob-storage"
 import { InMemoryBroker } from "../broker"
 import { InMemoryLakeStorage } from "../lake-storage"
 import type { Branches } from "../provider-branches"
 import { InMemoryQueues } from "../queues"
 import { migrateStorage } from "../storage/migrations"
+import type { OntologyMigrationStorage } from "../storage/ontology/migrations"
 import type { Storage } from "../storage/types"
 import { createTestSixb } from "./execution"
 
@@ -44,6 +56,29 @@ const Invoice = defineObjectType({
   ],
   links: [link("customer", Customer, { cardinality: "one" })],
 })
+
+// The branch's code renames a customer's `name` to `fullName`, with the migration that moves it.
+const RenamedCustomer = defineObjectType({
+  id: Customer.id,
+  name: "Customer",
+  properties: [
+    prop("id", "string", { primary: true, required: true }),
+    prop("fullName", "string"),
+    prop("email", "string", { unique: true }),
+  ],
+})
+
+const RenamedInvoice = defineObjectType({
+  id: Invoice.id,
+  name: "Invoice",
+  properties: Invoice.properties,
+  links: [link("customer", RenamedCustomer, { cardinality: "one" })],
+})
+
+const renameName = defineMigration("customer-full-name", RenamedCustomer).renameProperty(
+  "name",
+  "fullName"
+)
 
 /**
  * `Storage.branches` on a storage provider: a branch holds production's data as it was at
@@ -305,6 +340,82 @@ export function runStorageBranchesContractSuite<TStorage extends Storage>(
       },
       timeout
     )
+
+    test(
+      "a branch's code migrates its copy as a deploy does, and production keeps its data and shapes",
+      async () => {
+        await withStorage(async (production, branches) => {
+          await seed(production)
+          await deploy(production, [Customer, Invoice])
+
+          await branches.create("feature/churn")
+          const branch = await branches.open("feature/churn")
+
+          // The branch starts on the shapes production recorded, so it migrates only what its own
+          // code changed.
+          expect(await customerShape(branch)).toEqual(["email", "id", "name"])
+
+          await deploy(branch, [RenamedCustomer, RenamedInvoice], [renameName])
+
+          expect((await objectOf(branch, Customer.id, "c1"))?.properties).toEqual({
+            id: "c1",
+            fullName: "Ada",
+            email: "ada@example.com",
+          })
+          expect(await customerShape(branch)).toEqual(["email", "fullName", "id"])
+          expect(await settled(branch)).toEqual(["customer-full-name"])
+
+          expect((await objectOf(production, Customer.id, "c1"))?.properties).toMatchObject({
+            name: "Ada",
+          })
+          expect(await customerShape(production)).toEqual(["email", "id", "name"])
+          expect(await settled(production)).toEqual([])
+        })
+      },
+      timeout
+    )
+
+    // Reproduce: copy a migration run's `execution_id` as production's. The branch's batches then
+    // cite an execution the branch doesn't hold, which PostgreSQL and SQLite refuse.
+    test(
+      "a migration run production left open finishes on the branch, and only there",
+      async () => {
+        await withStorage(async (production, branches) => {
+          await seed(production)
+          await deploy(production, [Customer, Invoice])
+
+          // Production's deploy passes the point of no return, then its process dies.
+          const crashed = await deploy(
+            killedBeforeAnyBatch(production),
+            [RenamedCustomer, RenamedInvoice],
+            [renameName]
+          ).catch((error: unknown) => error)
+          expect(String(crashed)).toContain("the process was killed")
+
+          await branches.create("feature/churn")
+          const branch = await branches.open("feature/churn")
+          expect(await branch.ontology.migrations?.getOpenRun({ projectId: PROJECT })).not.toBe(
+            null
+          )
+
+          // The branch's start finishes the run on its copy.
+          await deploy(branch, [RenamedCustomer, RenamedInvoice], [renameName])
+          expect(await branch.ontology.migrations?.getOpenRun({ projectId: PROJECT })).toBe(null)
+          expect((await objectOf(branch, Customer.id, "c2"))?.properties).toMatchObject({
+            fullName: "Grace",
+          })
+
+          // Production's run is still open, and its objects untouched: its next deploy finishes it.
+          expect(await production.ontology.migrations?.getOpenRun({ projectId: PROJECT })).not.toBe(
+            null
+          )
+          expect((await objectOf(production, Customer.id, "c2"))?.properties).toMatchObject({
+            name: "Grace",
+          })
+        })
+      },
+      timeout
+    )
   })
 }
 
@@ -472,4 +583,60 @@ async function linkTargets(
 ): Promise<readonly string[]> {
   const links = await storage.objects.listLinks({ projectId: PROJECT, objectTypeId, objectId })
   return links.map((row) => row.targetId).sort()
+}
+
+/** Checks and records the code's shapes, and runs its migrations, as `sixb db migrate` does. */
+async function deploy(
+  storage: Storage,
+  sources: readonly ObjectTypeWithPropertyTokens[],
+  migrations: readonly MigrationDefinition[] = []
+): Promise<void> {
+  await migrateStorage(storage, {
+    projectId: PROJECT,
+    ontology: new OntologyRegistry({ sources }),
+    migrations,
+    ontologyShapes: "deploy",
+  })
+}
+
+/** The properties of the customer shape the storage recorded. */
+async function customerShape(storage: Storage): Promise<readonly string[]> {
+  const shapes = await storage.ontology.typeShapes.list({ projectId: PROJECT })
+  const customer = shapes.find((row) => row.objectTypeId === Customer.id)
+  return Object.keys(customer?.shape.properties ?? {}).sort()
+}
+
+async function settled(storage: Storage): Promise<readonly string[]> {
+  const rows = (await storage.ontology.migrations?.listSettled({ projectId: PROJECT })) ?? []
+  return rows.map((row) => row.migrationId)
+}
+
+/** The storage, as a process that dies once a migration run is past its point of no return. */
+function killedBeforeAnyBatch<TStorage extends Storage>(storage: TStorage): TStorage {
+  const migrations = storage.ontology.migrations
+  if (!migrations) throw new Error("[Sixb] This storage applies no ontology migration.")
+
+  const killed: OntologyMigrationStorage = {
+    parallelism: migrations.parallelism,
+    getOpenRun: (input) => migrations.getOpenRun(input),
+    listSettled: (input) => migrations.listSettled(input),
+    settle: (input) => migrations.settle(input),
+    values: migrations.values,
+    startRun: (input) => migrations.startRun(input),
+    finishRun: (input) => migrations.finishRun(input),
+    applyBatch: async () => {
+      throw new Error("the process was killed")
+    },
+  }
+
+  const ontology = new Proxy(storage.ontology, {
+    get: (target, key) => (key === "migrations" ? killed : Reflect.get(target, key)),
+  })
+  return new Proxy(storage, {
+    get(target, key) {
+      if (key === "ontology") return ontology
+      const value = Reflect.get(target, key)
+      return typeof value === "function" ? value.bind(target) : value
+    },
+  })
 }
