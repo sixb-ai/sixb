@@ -201,8 +201,8 @@ token, which records the run's thread as the save's source. `@sixb/cli`'s `src/m
 that layout for both sides. A requester with no repo of its own, such as a service account, gets
 the project's alone.
 
-The `<sixb_memory>` section closes the system prompt with when and how to save, then each repo's
-`MEMORY.md` as it was at the thread's start, or at its latest checkpoint once compacted, so a save
+The `<memory>` section closes the system prompt with when and how to save, then each repo's
+`MEMORY.md`, as a `<file path>`, as it was at the thread's start, or at its latest checkpoint once compacted, so a save
 mid-thread leaves the prompt, and the prompt cache, unchanged; the installed files are always the
 latest. Its examples are each one command that edits `MEMORY.md` and saves it: given the edit and
 the save as two steps, small models stop after the edit or save without one. Organizing topic files

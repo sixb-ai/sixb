@@ -228,12 +228,15 @@ function routeRefusal(error: unknown): GateRefusal {
   )
 }
 
-/** What the CLI prints for a held call: the model reads it and ends its turn. */
+/**
+ * What the CLI prints for a held call: the model reads it and ends its turn. It is the only place
+ * an agent is told what to do with one, so the system prompt pays nothing for it.
+ */
 function heldCallBody(approval: AgentApprovalRecord) {
   return {
     status: "awaiting_approval",
     approval: { id: approval.id, ...approvalCallSummary(approval.call) },
     message:
-      "The user approves or denies this in the conversation. Do not retry it or ask in text; end your turn.",
+      "It has not run. The user approves or denies it in the conversation, and you resume with a <sixb_approval> block. Do not retry it, work around it, or continue steps that depend on it; end your turn.",
   } as const
 }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
-import { renderInstanceHelp, runApiCommand } from "../src"
+import { renderAgentCliCatalog, runApiCommand } from "../src"
 import { GROUP_HELP, renderHelp } from "../src/commands/metadata"
 import { createInstanceApiClient } from "../src/run"
 
@@ -11,10 +11,20 @@ afterEach(() => {
 })
 
 describe("instance CLI connections", () => {
-  test("the main help lists status, threads and memory", () => {
-    expect(renderInstanceHelp()).toContain("sixb status")
-    expect(renderInstanceHelp()).toContain("sixb threads")
-    expect(renderInstanceHelp()).toContain("sixb memory")
+  // Guard proof: drop either option's check in renderAgentCliCatalog; its half fails.
+  test("the agent's command map gates artifacts and workspace commands by capability", () => {
+    const defaultCatalog = renderAgentCliCatalog()
+    expect(defaultCatalog).toContain(" artifacts,")
+    expect(defaultCatalog).not.toContain("sixb dev")
+    expect(defaultCatalog.length).toBeLessThan(renderHelp().length / 2)
+
+    const workflowCatalog = renderAgentCliCatalog({ artifacts: false, workspace: false })
+    expect(workflowCatalog).not.toContain("artifacts")
+    expect(workflowCatalog).not.toContain("sixb dev")
+
+    const workspaceCatalog = renderAgentCliCatalog({ artifacts: true, workspace: true })
+    expect(workspaceCatalog).toContain(" artifacts,")
+    expect(workspaceCatalog).toContain("`sixb dev`, `env pull`, `check` and `typegen`")
   })
 
   // Reproduce: drop `|search` from the threads line in API_COMMANDS (src/commands/metadata.ts);
@@ -40,13 +50,11 @@ describe("instance CLI connections", () => {
       expect(people).toContain(line)
     }
     expect(people).toContain("sixb dev                            Run the project locally")
-    expect(people).not.toContain("$SIXB_ONTOLOGY_DIR")
 
     // The agent cannot sign in or run a project's servers from its sandbox: its prompt says neither.
-    const agent = renderInstanceHelp()
-    expect(agent).not.toContain("sixb login")
-    expect(agent).not.toContain("sixb serve")
-    expect(agent).toContain("$SIXB_ONTOLOGY_DIR")
+    const agent = renderAgentCliCatalog({ workspace: true })
+    expect(agent).not.toContain("login")
+    expect(agent).not.toContain("serve")
   })
 
   // Reproduce: drop the leading-connection-flag branch from runApiCommand (src/cli.ts); the command

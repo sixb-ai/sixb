@@ -15,7 +15,7 @@ export const WRITE_TOOL_SPEC = {
   name: "write",
   strict: true,
   description:
-    "Create a file, or replace one whole; missing parent directories are created. Replacing an existing file needs all of it read first, as it is now. To change part of a file, use edit.",
+    "Create a file, or replace one whole; missing parent directories are created. Replacing an existing file needs all of it read first, as it is now. To change part of a file, use edit. Prefer this over writing with bash.",
   inputSchema: {
     type: "object",
     properties: {

@@ -109,12 +109,22 @@ function parseCommandArgs(args, kinds, command, positionalCount = 0) {
   }
   const [minimum, maximum] = typeof positionalCount === "number" ? [positionalCount, positionalCount] : positionalCount;
   if (positionals.length < minimum || positionals.length > maximum) {
-    fail(`Invalid arguments for '${command}'.`);
+    const given = positionals.map((positional) => `'${positional}'`).join(" ");
+    fail(`Invalid arguments for '${command}': it takes ${argumentCount(minimum, maximum)}, not ${positionals.length}${given ? ` (${given})` : ""}.`, "invalid_arguments", `Run \`sixb ${command} --help\`.`);
   }
   return {
     positionals,
     options
   };
+}
+function argumentCount(minimum, maximum) {
+  if (maximum === Number.POSITIVE_INFINITY)
+    return `at least ${minimum} arguments`;
+  if (minimum !== maximum)
+    return `${minimum} to ${maximum} arguments`;
+  if (minimum === 0)
+    return "no arguments";
+  return minimum === 1 ? "1 argument" : `${minimum} arguments`;
 }
 function requestsHelp(args) {
   const separator = args.indexOf("--");
@@ -1484,8 +1494,8 @@ function renderHelp() {
 }
 var SEARCH_DETAILS = `Without --type, search matches primary-id prefixes and full-text fields across visible types.
 With --type, the server embeds the text with the profile's model and ranks results by score,
-a cosine similarity where higher is closer. \`sixb ontology list\` shows each type's
-vectorProfiles. To combine semantic search with filters, run
+a cosine similarity where higher is closer; a type with no vector profile is searched by its
+full-text fields instead. \`sixb ontology list\` shows each type's vectorProfiles. To combine semantic search with filters, run
 \`sixb objects query --example vector\`.`;
 var SEARCH_HELP = `Usage:
   sixb objects search <text> [--limit <1-${CLI_LIMITS.search.maximum}>]
@@ -1901,6 +1911,7 @@ List, create, and revoke shared-access grants.`,
 var QUERY_EXAMPLES = {
   exact: '{"kind":"refs","refs":[{"objectTypeId":"RepositoryIssue","primaryId":"github:issue:owner/repo#297"}]}',
   filter: `{"kind":"limit","input":{"kind":"filter","input":{"kind":"start","objectTypeId":"Customer"},"predicate":{"op":"eq","propertyId":"status","value":"active"}},"limit":${CLI_LIMITS.list.default}}`,
+  text: `{"kind":"limit","input":{"kind":"text","input":{"kind":"start","objectTypeId":"Customer"},"query":"acme","fields":["name"]},"limit":${CLI_LIMITS.list.default}}`,
   and: `{"kind":"limit","input":{"kind":"filter","input":{"kind":"start","objectTypeId":"Customer"},"predicate":{"op":"and","items":[{"op":"eq","propertyId":"status","value":"active"},{"op":"gte","propertyId":"createdAt","value":"2026-01-01T00:00:00Z"}]}},"limit":${CLI_LIMITS.list.default}}`,
   not: `{"kind":"limit","input":{"kind":"filter","input":{"kind":"start","objectTypeId":"Customer"},"predicate":{"op":"not","item":{"op":"eq","propertyId":"status","value":"churned"}}},"limit":${CLI_LIMITS.list.default}}`,
   in: `{"kind":"limit","input":{"kind":"filter","input":{"kind":"start","objectTypeId":"Customer"},"predicate":{"op":"in","propertyId":"status","values":["active","trial"]}},"limit":${CLI_LIMITS.list.default}}`,
@@ -2036,7 +2047,7 @@ async function actions(api, args, requestWaitMs = ACTION_REQUEST_WAIT_MS) {
       }, { signal: waiting }));
     } catch (error) {
       if (!waiting.aborted)
-        throw error;
+        throw subjectType ? error : withSubjectHint(error);
       throw new CliError({
         code: "action_wait_timeout",
         message: `Action run '${requestedRunId}' did not finish within ${requestWaitMs / 1000} ` + "seconds. It was not cancelled.",
@@ -2045,6 +2056,16 @@ async function actions(api, args, requestWaitMs = ACTION_REQUEST_WAIT_MS) {
     }
   }
   fail(`Unknown actions command '${sub}'.`);
+}
+function withSubjectHint(error) {
+  if (!(error instanceof CliError) || error.body.hint !== undefined)
+    return error;
+  if (!error.body.message.includes("requires an object subject"))
+    return error;
+  return new CliError({
+    ...error.body,
+    hint: "Name it with --subject-type <type> --subject-id <id>: the --file JSON holds only its params."
+  }, error.exitCode);
 }
 
 // src/commands/artifacts.ts
@@ -4113,6 +4134,16 @@ async function objectsSearch(api, args) {
     fail(`Semantic search text must be nonempty and at most ${CLI_LIMITS.vectorSearchText.maximum} characters.`);
   }
   const objectType = asRecord5(await api.get(`/api/object-types/${encodeURIComponent(objectTypeId)}`));
+  if (vectorProfileNames(objectType).length === 0 && !options["--vector-profile"]) {
+    return writeJson(await api.post("/api/objects/query", {
+      query: {
+        kind: "limit",
+        input: { kind: "text", input: { kind: "start", objectTypeId }, query: text },
+        limit
+      },
+      includeTotal: false
+    }));
+  }
   const profile = selectVectorProfile(objectTypeId, objectType, options["--vector-profile"]);
   writeJson(await api.post("/api/objects/query", {
     query: {
@@ -4127,9 +4158,8 @@ async function objectsSearch(api, args) {
 }
 function selectVectorProfile(objectTypeId, objectType, requested) {
   const profiles = vectorProfileNames(objectType);
-  if (profiles.length === 0) {
-    fail(`${objectTypeId} has no vector search profile.`, "invalid_arguments", "Omit --type for identifier and full-text search.");
-  }
+  if (profiles.length === 0)
+    fail(`${objectTypeId} has no vector profile to pass --vector-profile for.`);
   if (requested !== undefined) {
     if (!profiles.includes(requested)) {
       fail(`${objectTypeId} has no vector profile '${requested}'. Use ${profiles.join(", ")}.`);
@@ -4169,8 +4199,11 @@ async function objectsQuery(api, args) {
     fail("objects query requires --file <path|->.");
   const input = await readJson(source);
   const record = asRecord5(input);
-  const body = Object.hasOwn(record, "query") ? { ...record, ...Object.hasOwn(record, "includeTotal") ? {} : { includeTotal } } : { query: input, includeTotal };
+  const body = isQueryRequest(record) ? { ...record, ...Object.hasOwn(record, "includeTotal") ? {} : { includeTotal } } : { query: input, includeTotal };
   writeJson(await api.post("/api/objects/query", body));
+}
+function isQueryRequest(record) {
+  return Object.hasOwn(record, "query") && !Object.hasOwn(record, "kind");
 }
 async function objectsScalar(api, operation, args) {
   if (requestsHelp(args))
@@ -4179,7 +4212,7 @@ async function objectsScalar(api, operation, args) {
   const input = await readJson(source);
   const record = asRecord5(input);
   writeJson(await api.post(`/api/objects/query/${operation}`, {
-    query: Object.hasOwn(record, "query") ? record.query : input
+    query: isQueryRequest(record) ? record.query : input
   }));
 }
 async function objectsFacets(api, args) {
@@ -4198,7 +4231,7 @@ async function objectsFacets(api, args) {
   const body = await readJson(options["--file"]);
   const record = asRecord5(body);
   if (!Object.hasOwn(record, "query") || !Object.hasOwn(record, "facets")) {
-    fail("objects facets input must contain query and facets.");
+    fail('objects facets reads {"query": <query>, "facets": [{"propertyId": "<property>", "limit": 10}]}.', "invalid_arguments", "Run `sixb objects facets --example`.");
   }
   writeJson(await api.post("/api/objects/query/facets", body));
 }

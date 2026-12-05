@@ -117,6 +117,7 @@ import sheetGuide from "./sixb-artifacts/sheet.md" with { type: "text" }
 import slidesGuide from "./sixb-artifacts/slides.md" with { type: "text" }
 import videoGuide from "./sixb-artifacts/video.md" with { type: "text" }
 import memorySkillMarkdown from "./sixb-memory/SKILL.md" with { type: "text" }
+import modelsSkillMarkdown from "./sixb-models/SKILL.md" with { type: "text" }
 
 /**
  * Skills the worker ships, in every conversation's catalog. They describe formats the publisher
@@ -178,6 +179,12 @@ export const BUILT_IN_SKILLS: readonly AgentSkillDefinition[] = Object.freeze([
  * memory section of the prompt names it, so runs without memory never see it.
  */
 export const MEMORY_SKILL: AgentSkillDefinition = builtInSkill(memorySkillMarkdown, {})
+
+/**
+ * How to call the project's media models through `sixb models`. Installed only when media models
+ * are configured, outside the catalog: the prompt's models section names it.
+ */
+export const MODELS_SKILL: AgentSkillDefinition = builtInSkill(modelsSkillMarkdown, {})
 
 /** The project's skills, then the built-in ones. */
 export function withBuiltInSkills(

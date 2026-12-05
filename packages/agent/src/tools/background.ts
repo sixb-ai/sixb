@@ -22,10 +22,10 @@ export const WAIT_TOOL_SPEC = {
   name: "wait",
   strict: true,
   description: [
-    "Wait for work you started: background commands, by the id bash returned, and child agents, by their key.",
-    "A command returns its status (running, exited with its code, or stopped) and its output since your last read: the newest 20,000 bytes, the rest in its file. To see a running command's output without waiting, read its file.",
-    "A child returns its final text or failure, and the files it wrote to out/, each with its path in your sandbox.",
-    "It returns once all have ended, or as soon as a child asks you a question, or once timeoutMs passes for commands. You are told when a command ends: do not poll.",
+    "Wait for work you started: background commands (by the id bash returned) and child agents (by their key).",
+    "A command returns its status (running, exited with its code, or stopped) and output since your last read (newest 20,000 bytes; read its file for the rest without waiting).",
+    "A child returns its result, with what to do next when it asks a question or waits for approval.",
+    "Returns once all have ended, as soon as a child asks a question (in `questions`), or once timeoutMs passes for commands. You are told when a command ends: do not poll.",
   ].join("\n"),
   inputSchema: {
     type: "object",

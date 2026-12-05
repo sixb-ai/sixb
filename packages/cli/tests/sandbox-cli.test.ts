@@ -245,7 +245,7 @@ describe("Sixb CLI project delegation", () => {
         expect(res.stdout).not.toStartWith("project\n")
       }
 
-      // People's help, not the agent's: print renderInstanceHelp() for `sixb --help` in
+      // People's help, not the agent's: print renderAgentCliCatalog() for `sixb --help` in
       // src/main.ts and signing in goes missing.
       expect((await run("project/app", ["--help"])).stdout).toContain("sixb login <api-url>")
 

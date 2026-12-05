@@ -29,7 +29,7 @@ export function renderChildQuestions(
       ]
     : [
         "sixb_child_questions",
-        "Your sub-agents ask you, and wait for your answer. Answer each with message_agent and its key, or ask the user when only they can answer.",
+        "Your sub-agents ask you, and wait for your answer. Answer each with message_agent and its key, from what you know or the project's data, or tell it to go on with its best assumption. Ask the user with ask only when only they can answer, once your other children finish.",
       ]
   const lines = questions.map(
     (question) => `- ${escapeText(question.key)} asks: ${escapeText(question.text)}`
