@@ -1275,6 +1275,7 @@ export type { VectorIndexingFailureCode } from "./storage/ontology/vector-indexi
 export type { SyncRunsRuntime, SyncsRuntime } from "./syncs/execution"
 export type {
   LatestWorkflowRunListResult,
+  ListWorkflowRunHistoryInput,
   ListWorkflowRunNodesInput,
   WorkflowAgentNodeRunView,
   WorkflowInterventionsRuntime,

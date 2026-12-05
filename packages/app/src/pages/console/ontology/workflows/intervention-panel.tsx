@@ -9,11 +9,13 @@ import {
   listWorkflowsQueryKey,
   submitWorkflowInterventionMutation,
 } from "@sixb/client/hooks"
-import { Alert, AlertDescription, AlertTitle, Button, CardTitle } from "@sixb/ui/components"
+import { Alert, AlertDescription, AlertTitle, Button } from "@sixb/ui/components"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
-import { AlertCircle, Loader2, Send, UserCheck } from "lucide-react"
+import { AlertCircle, Check, Loader2, Send, UserCheck, X } from "lucide-react"
 import { type SubmitEvent, useCallback, useEffect, useState } from "react"
-import { isUnrecorded } from "../../../section-ui"
+import { isUnrecorded, useFormat } from "../../../section-ui"
+import { ValueTree } from "../../../values"
+import { useWorkflowMessages } from "./messages"
 import {
   buildWorkflowInput,
   createInitialWorkflowInputFormValues,
@@ -22,15 +24,21 @@ import {
   WorkflowRunInputFields,
   workflowInputPathKey,
 } from "./run-input-form"
-import { formatDate, type WorkflowRunNode } from "./utils"
+import type { WorkflowRunNode } from "./utils"
 
 const emptyFields: Readonly<Record<string, unknown>> = {}
 
+/**
+ * A review a run waits on: what it asks someone to look at, then the answer. A review with one
+ * yes-or-no answer is two buttons, Approve and Reject; any other is a form.
+ */
 export function WorkflowInterventionPanel({ node }: { node: WorkflowRunNode }) {
+  const messages = useWorkflowMessages().review
+  const format = useFormat()
   const queryClient = useQueryClient()
   const [values, setValues] = useState<WorkflowInputFormValues>({})
   const [fieldErrors, setFieldErrors] = useState<WorkflowInputFormErrors>({})
-  const [resultMessage, setResultMessage] = useState("")
+  const [answered, setAnswered] = useState(false)
   const [initializedInterventionId, setInitializedInterventionId] = useState<string | null>(null)
   const [pendingFileUploads, setPendingFileUploads] = useState<ReadonlySet<string>>(() => new Set())
 
@@ -55,30 +63,39 @@ export function WorkflowInterventionPanel({ node }: { node: WorkflowRunNode }) {
       candidate.id === intervention?.nodeId
   )
   const responseFields = workflowNode?.type === "intervention" ? workflowNode.response : emptyFields
-  const responseFieldCount = Object.keys(responseFields).length
   const schemaReady = Boolean(workflowNode)
+  const yesOrNo = singleBooleanField(responseFields)
   const apiErrorMessage = errorToMessage(interventionsQuery.error ?? workflowQuery.error)
   const hasPendingFileUploads = pendingFileUploads.size > 0
 
+  // An answer or a refusal that ended the run: the page reads the run, and the review, again.
+  const refreshRun = () =>
+    Promise.all([
+      queryClient.invalidateQueries({
+        queryKey: listWorkflowInterventionsQueryKey(interventionQueryOptions),
+      }),
+      queryClient.invalidateQueries({ queryKey: listWorkflowInterventionsQueryKey() }),
+      queryClient.invalidateQueries({
+        queryKey: getWorkflowRunQueryKey({ path: { runId: node.workflowRunId } }),
+      }),
+      queryClient.invalidateQueries({ queryKey: listWorkflowRunsQueryKey() }),
+      queryClient.invalidateQueries({ queryKey: listWorkflowRunsInfiniteQueryKey() }),
+      queryClient.invalidateQueries({
+        queryKey: getWorkflowQueryKey({ path: { workflowId: node.workflowId } }),
+      }),
+      queryClient.invalidateQueries({ queryKey: listWorkflowsQueryKey() }),
+    ])
+
   const submitResponse = useMutation({
     ...submitWorkflowInterventionMutation(),
-    async onSuccess(data) {
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: listWorkflowInterventionsQueryKey(interventionQueryOptions),
-        }),
-        queryClient.invalidateQueries({ queryKey: listWorkflowInterventionsQueryKey() }),
-        queryClient.invalidateQueries({
-          queryKey: getWorkflowRunQueryKey({ path: { runId: node.workflowRunId } }),
-        }),
-        queryClient.invalidateQueries({ queryKey: listWorkflowRunsQueryKey() }),
-        queryClient.invalidateQueries({ queryKey: listWorkflowRunsInfiniteQueryKey() }),
-        queryClient.invalidateQueries({
-          queryKey: getWorkflowQueryKey({ path: { workflowId: node.workflowId } }),
-        }),
-        queryClient.invalidateQueries({ queryKey: listWorkflowsQueryKey() }),
-      ])
-      setResultMessage(`Response submitted. Resume job ${data.jobId} was queued.`)
+    async onSuccess() {
+      setAnswered(true)
+      await refreshRun()
+    },
+    // A deploy moved a node the run had started: the API ended the run instead of taking the
+    // answer, and the run's page says why.
+    async onError(error) {
+      if (isDefinitionChange(error)) await refreshRun()
     },
   })
 
@@ -87,7 +104,7 @@ export function WorkflowInterventionPanel({ node }: { node: WorkflowRunNode }) {
 
     setValues(createInitialWorkflowInputFormValues(responseFields, intervention.defaultResponse))
     setFieldErrors({})
-    setResultMessage("")
+    setAnswered(false)
     setPendingFileUploads(new Set())
     submitResponse.reset()
     setInitializedInterventionId(intervention.id)
@@ -116,23 +133,21 @@ export function WorkflowInterventionPanel({ node }: { node: WorkflowRunNode }) {
     })
   }
 
+  function submit(response: ReturnType<typeof buildWorkflowInput>["input"]) {
+    if (!intervention) return
+    submitResponse.reset()
+    submitResponse.mutate({ path: { interventionId: intervention.id }, body: { response } })
+  }
+
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!intervention || !schemaReady || hasPendingFileUploads) return
-
-    submitResponse.reset()
-    setResultMessage("")
 
     const result = buildWorkflowInput(responseFields, values)
     setFieldErrors(result.errors)
     if (Object.keys(result.errors).length > 0) return
 
-    submitResponse.mutate({
-      path: { interventionId: intervention.id },
-      body: {
-        response: result.input,
-      },
-    })
+    submit(result.input)
   }
 
   const loading = interventionsQuery.isLoading || (Boolean(intervention) && workflowQuery.isLoading)
@@ -144,108 +159,136 @@ export function WorkflowInterventionPanel({ node }: { node: WorkflowRunNode }) {
     !interventionsQuery.isError
 
   return (
-    <div className="border-t border-border/60 bg-card p-4">
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+    <section
+      id="review"
+      aria-label={messages.title}
+      className="rounded-xl border border-violet-500/30 bg-card p-4"
+    >
+      <div className="mb-3 flex min-w-0 items-start gap-2">
+        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300">
+          <UserCheck aria-hidden className="h-4 w-4" />
+        </span>
         <div className="min-w-0">
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-violet-100 text-violet-700 dark:bg-violet-950 dark:text-violet-300">
-              <UserCheck className="h-4 w-4" />
-            </span>
-            <CardTitle className="truncate text-sm font-medium">Human intervention</CardTitle>
-          </div>
+          {/* The description is what the reviewer is asked: it wraps, whole, on any screen. */}
+          {workflowNode?.type === "intervention" && workflowNode.description ? (
+            <h3 className="text-sm font-medium text-pretty break-words">
+              {workflowNode.description}
+            </h3>
+          ) : (
+            <h3 className="truncate text-sm font-medium">{messages.title}</h3>
+          )}
           {intervention ? (
-            <p className="mt-1 text-xs text-muted-foreground">
-              Requested {formatDate(intervention.requestedAt)}
+            <p className="text-xs text-muted-foreground">
+              {messages.requested(format.relative(intervention.requestedAt))}
             </p>
           ) : null}
         </div>
-        <span className="text-xs tabular-nums text-muted-foreground">
-          {responseFieldCount} response field{responseFieldCount === 1 ? "" : "s"}
-        </span>
       </div>
 
       {loading ? (
-        <p className="text-sm text-muted-foreground">Loading pending intervention...</p>
+        <p className="text-sm text-muted-foreground">{messages.loading}</p>
       ) : isUnrecorded(interventionsQuery.error) ? (
-        // Not destructive: nothing failed. The runtime simply cannot run intervention
-        // nodes at all, which is a configuration answer rather than an incident.
+        // Not destructive: nothing failed. The runtime has no storage for reviews.
         <Alert>
           <UserCheck className="h-4 w-4" />
-          <AlertTitle>Interventions are not recorded</AlertTitle>
-          <AlertDescription>
-            This runtime has no intervention storage configured, so pending interventions cannot be
-            listed or answered. Add the storage provider to use intervention nodes.
-          </AlertDescription>
+          <AlertTitle>{messages.unrecordedTitle}</AlertTitle>
+          <AlertDescription>{messages.unrecorded}</AlertDescription>
         </Alert>
       ) : apiErrorMessage ? (
         <Alert variant="destructive">
           <AlertCircle className="h-4 w-4" />
-          <AlertTitle>Intervention unavailable</AlertTitle>
+          <AlertTitle>{messages.unavailable}</AlertTitle>
           <AlertDescription>{apiErrorMessage}</AlertDescription>
         </Alert>
+      ) : answered ? (
+        <p className="text-sm text-muted-foreground">{messages.answered}</p>
       ) : !intervention ? (
-        <Alert>
-          <UserCheck className="h-4 w-4" />
-          <AlertTitle>No pending intervention</AlertTitle>
-          <AlertDescription>
-            This node is waiting, but no pending intervention record was found.
-          </AlertDescription>
-        </Alert>
+        <p className="text-sm text-muted-foreground">{messages.none}</p>
       ) : !schemaReady ? (
         <Alert variant="destructive">
           <AlertCircle className="h-4 w-4" />
-          <AlertTitle>Response schema unavailable</AlertTitle>
-          <AlertDescription>
-            The pending intervention does not match the registered workflow definition.
-          </AlertDescription>
+          <AlertTitle>{messages.unavailable}</AlertTitle>
+          <AlertDescription>{messages.changed}</AlertDescription>
         </Alert>
       ) : (
-        <form className="space-y-4" onSubmit={handleSubmit}>
-          <WorkflowRunInputFields
-            fields={responseFields}
-            values={values}
-            errors={fieldErrors}
-            emptyLabel="This intervention does not require a structured response."
-            onChange={setFieldValue}
-            onFileUploadPendingChange={handleFileUploadPendingChange}
-          />
-
-          {resultMessage ? (
-            <Alert>
-              <UserCheck className="h-4 w-4" />
-              <AlertTitle>Response accepted</AlertTitle>
-              <AlertDescription>{resultMessage}</AlertDescription>
-            </Alert>
+        <div className="flex flex-col gap-4">
+          {Object.keys(intervention.input).length > 0 ? (
+            <div className="rounded-lg border border-border/60 bg-background/40 px-3 py-2">
+              <p className="mb-1 text-xs font-medium text-muted-foreground">{messages.toReview}</p>
+              <ValueTree value={intervention.input} emptyLabel="" />
+            </div>
           ) : null}
 
           {submitResponse.isError ? (
             <Alert variant="destructive">
               <AlertCircle className="h-4 w-4" />
-              <AlertTitle>Submission failed</AlertTitle>
+              <AlertTitle>{messages.failed}</AlertTitle>
               <AlertDescription>
-                {errorToMessage(submitResponse.error) ?? "Could not submit the response."}
+                {errorToMessage(submitResponse.error) ?? messages.failed}
               </AlertDescription>
             </Alert>
           ) : null}
 
-          <div className="flex justify-end">
-            <Button type="submit" disabled={!canSubmit}>
-              {submitResponse.isPending || hasPendingFileUploads ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Send className="h-4 w-4" />
-              )}
-              {hasPendingFileUploads
-                ? "Uploading..."
-                : submitResponse.isPending
-                  ? "Submitting..."
-                  : "Submit response"}
-            </Button>
-          </div>
-        </form>
+          {yesOrNo ? (
+            <div className="flex flex-wrap gap-2">
+              <Button
+                type="button"
+                disabled={!canSubmit}
+                onClick={() => submit({ [yesOrNo]: true })}
+              >
+                {submitResponse.isPending ? <Loader2 className="animate-spin" /> : <Check />}
+                {messages.approve}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!canSubmit}
+                onClick={() => submit({ [yesOrNo]: false })}
+              >
+                <X />
+                {messages.reject}
+              </Button>
+            </div>
+          ) : (
+            <form className="space-y-4" onSubmit={handleSubmit}>
+              <WorkflowRunInputFields
+                fields={responseFields}
+                values={values}
+                errors={fieldErrors}
+                emptyLabel={messages.noFields}
+                onChange={setFieldValue}
+                onFileUploadPendingChange={handleFileUploadPendingChange}
+              />
+              <div className="flex justify-end">
+                <Button type="submit" disabled={!canSubmit}>
+                  {submitResponse.isPending || hasPendingFileUploads ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Send className="h-4 w-4" />
+                  )}
+                  {hasPendingFileUploads
+                    ? messages.uploading
+                    : submitResponse.isPending
+                      ? messages.sending
+                      : messages.send}
+                </Button>
+              </div>
+            </form>
+          )}
+        </div>
       )}
-    </div>
+    </section>
   )
+}
+
+/** The one field of a yes-or-no review, which two buttons answer; null for any other. */
+function singleBooleanField(fields: Readonly<Record<string, unknown>>): string | null {
+  const entries = Object.entries(fields)
+  if (entries.length !== 1) return null
+
+  const [name, field] = entries[0] ?? []
+  const schema = isRecord(field) && "schema" in field ? field.schema : field
+  return schema === "boolean" && typeof name === "string" ? name : null
 }
 
 function errorToMessage(error: unknown): string | null {
@@ -253,7 +296,11 @@ function errorToMessage(error: unknown): string | null {
   if (isRecord(error) && typeof error.error === "string") return error.error
   if (error instanceof Error) return error.message
   if (typeof error === "string") return error
-  return "Could not load the intervention."
+  return null
+}
+
+function isDefinitionChange(error: unknown): boolean {
+  return isRecord(error) && error.code === "workflow.definition_changed"
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

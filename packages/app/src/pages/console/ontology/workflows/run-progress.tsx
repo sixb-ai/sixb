@@ -1,4 +1,5 @@
 import { cn } from "@sixb/ui/lib/utils"
+import { useWorkflowMessages, type WorkflowMessages } from "./messages"
 import type { WorkflowRunNode, WorkflowRunStatus } from "./utils"
 
 const barColorByStatus: Record<WorkflowRunStatus, string> = {
@@ -23,6 +24,7 @@ interface RunProgressProps {
  * advanced through its defined steps — most useful while a run is streaming live.
  */
 export function RunProgress({ status, nodes, totalSteps, className }: RunProgressProps) {
+  const messages = useWorkflowMessages().canvas.progress
   if (totalSteps <= 0) return null
 
   // A run that succeeded is done with every node, those an `.endIf()` left out included; a
@@ -42,7 +44,7 @@ export function RunProgress({ status, nodes, totalSteps, className }: RunProgres
   return (
     <div className={cn("min-w-0 sm:w-56", className)}>
       <span className="block truncate text-xs font-medium tabular-nums text-foreground">
-        {progressLabel(status, current, succeeded, totalSteps)}
+        {progressLabel(messages, status, current, succeeded, totalSteps)}
       </span>
       <div
         className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-muted"
@@ -64,6 +66,7 @@ export function RunProgress({ status, nodes, totalSteps, className }: RunProgres
 }
 
 function progressLabel(
+  messages: WorkflowMessages["canvas"]["progress"],
   status: WorkflowRunStatus,
   current: number,
   succeeded: number,
@@ -71,15 +74,15 @@ function progressLabel(
 ): string {
   switch (status) {
     case "queued":
-      return `0 of ${total} steps`
+      return messages.queued(total)
     case "running":
-      return `Step ${current} of ${total}`
+      return messages.running(current, total)
     case "failed":
-      return `Failed at step ${current} of ${total}`
+      return messages.failed(current, total)
     case "cancelled":
-      return `Cancelled at step ${current} of ${total}`
+      return messages.cancelled(current, total)
     default:
-      return `${succeeded} of ${total} steps`
+      return messages.done(succeeded, total)
   }
 }
 

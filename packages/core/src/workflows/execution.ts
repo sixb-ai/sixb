@@ -39,9 +39,7 @@ import type { WorkflowDefinition } from "./types"
 
 export interface WorkflowRunsRuntime {
   getById(runId: string): Promise<WorkflowRunView | null>
-  list(
-    input?: Omit<ListWorkflowRunsInput, "projectId" | "workflowIds">
-  ): Promise<WorkflowRunListResult>
+  list(input?: ListWorkflowRunHistoryInput): Promise<WorkflowRunListResult>
   listLatest(workflowIds: readonly string[]): Promise<LatestWorkflowRunListResult>
   listNodes(
     runId: string,
@@ -60,6 +58,17 @@ export interface WorkflowRunRetryOutcome {
   readonly run: WorkflowRunView
   /** The node it restarts at, by index in the workflow. */
   readonly nodeIndex: number
+}
+
+export type ListWorkflowRunHistoryInput = Omit<
+  ListWorkflowRunsInput,
+  "projectId" | "workflowIds" | "excludeWorkflowIds"
+> & {
+  /**
+   * Only runs of workflows no longer deployed, those the caller may still run, still in progress:
+   * what a deploy left behind, to see and cancel. Their statuses are the active ones.
+   */
+  readonly removedWorkflows?: boolean
 }
 
 /** Execution-facing run view with provenance resolved from the immutable execution ledger. */
@@ -131,8 +140,9 @@ export function createWorkflowsRuntime(
         return false
       case "unrestricted":
         return true
+      // A deploy may have removed the workflow: its runs stay readable, to see and cancel them.
       case "principal":
-        return allowed(workflowId) && source.getById(workflowId) !== null
+        return allowed(workflowId)
     }
   }
   const visibleIds = () =>
@@ -206,14 +216,34 @@ export function createWorkflowsRuntime(
         }
         const storage = runtime.storage.workflowRuns
         if (!storage) return { runs: [], hasMore: false, total: 0 }
-        const result = await storage.list({
-          ...input,
-          workflowIds: historyFilterIds(),
-          projectId: runtime.projectId,
-        })
+
+        const { removedWorkflows, ...filters } = input
+        const result = removedWorkflows
+          ? await storage.list({
+              ...filters,
+              statuses: ["queued", "running", "waiting"],
+              excludeWorkflowIds: source.list().map((workflow) => workflow.id),
+              projectId: runtime.projectId,
+            })
+          : await storage.list({
+              ...filters,
+              workflowIds: historyFilterIds(),
+              projectId: runtime.projectId,
+            })
+
+        // The grant names the workflow, removed or not: a principal sees the runs it may run.
+        const visible = removedWorkflows
+          ? result.runs.filter(
+              (run) =>
+                authority.type === "unrestricted" ||
+                (canAccessHistory(run.workflowId) && canViewWorkflowRun(authority.context, run))
+            )
+          : result.runs
+
         return {
           ...result,
-          runs: await Promise.all(result.runs.map((run) => attachRequestedBy(runtime, run))),
+          ...(visible.length === result.runs.length ? {} : { total: visible.length }),
+          runs: await Promise.all(visible.map((run) => attachRequestedBy(runtime, run))),
         }
       },
       listLatest: async (workflowIds) => {
