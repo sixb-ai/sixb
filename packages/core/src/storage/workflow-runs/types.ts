@@ -24,6 +24,27 @@ export type WorkflowRunStatus =
 export type WorkflowNodeRunStatus = Exclude<WorkflowRunStatus, "queued">
 export type WorkflowNodeRunType = "step" | "action" | "intervention" | "agent"
 
+/** What a waiting run waits for. */
+export const WORKFLOW_WAIT_REASONS = ["intervention", "agent"] as const
+
+export type WorkflowWaitReason = (typeof WORKFLOW_WAIT_REASONS)[number]
+
+/**
+ * Why a run waits, on which node, and when it is due. Whatever makes it due sets `wakeAt` in the
+ * transaction that does so, so a run whose resume job is lost is still found and woken.
+ */
+export interface WorkflowRunWait {
+  /**
+   * A reason this version knows, or one a newer version recorded, kept as written: this version
+   * leaves a run waiting for it alone (`isKnownWaitReason`).
+   */
+  readonly reason: WorkflowWaitReason | (string & {})
+  /** The node run the run waits on, which its resume picks up. */
+  readonly nodeRunId: string
+  /** When the run is due. Absent until something wakes it: an answered review, an agent step. */
+  readonly wakeAt?: Date
+}
+
 /** Error codes a workflow or workflow-node run can persist and expose. */
 export const WORKFLOW_RUN_FAILURE_CODES = [
   "internal.unexpected",
@@ -149,6 +170,8 @@ export interface WorkflowRunRecord {
   /** Executions this stretch of the run has used up: a resume from `waiting` starts over at 1. */
   readonly attempt: number
   readonly execution?: WorkflowRunExecution
+  /** Set while the run is `waiting`. A run parked by an older version may have none. */
+  readonly wait?: WorkflowRunWait
 }
 
 export interface WorkflowNodeRunRecord {
@@ -179,18 +202,92 @@ export interface QueueWorkflowRunInput {
 
 export type ConfirmWorkflowRunExecutionOwnershipInput = ConfirmRunExecutionInput
 
-export interface WaitWorkflowRunInput {
+/**
+ * Parks a running run on one of its running nodes. Both become `waiting` in one transaction, which
+ * locks the node, then the run, as every writer of both does. A wake that landed for this node
+ * while the run was running is kept: the run is then due at the earlier of the two.
+ */
+export interface ParkWorkflowRunInput {
   readonly id: string
   readonly projectId: string
+  readonly nodeRunId: string
+  readonly reason: WorkflowWaitReason
+  /** For a wait that ends at a known time. Otherwise whatever ends the wait sets it. */
+  readonly wakeAt?: Date
   readonly waitingAt?: Date
   readonly executionToken?: string
+}
+
+export interface ParkedWorkflowRun {
+  readonly run: WorkflowRunRecord
+  readonly node: WorkflowNodeRunRecord
+}
+
+/**
+ * Makes a run waiting on `nodeRunId` due at `wakeAt`, which defaults to now. A wake only ever moves
+ * the time earlier, so however many wake a run, the earliest counts. A run still running, between
+ * a resume and its next park, keeps the wake for when it parks on that node.
+ */
+export interface WakeWorkflowRunInput {
+  readonly id: string
+  readonly projectId: string
+  readonly nodeRunId: string
+  readonly wakeAt?: Date
+}
+
+export interface WokenWorkflowRun {
+  readonly run: WorkflowRunRecord
+  /** Whether this wake brought the run's wake time forward: only then is a resume to ask for. */
+  readonly earlier: boolean
+}
+
+/**
+ * Ends an active run `cancelled` with its running and waiting nodes. It needs no token: ending the
+ * run is the fence, which the execution holding it finds at its next write. It locks the nodes
+ * before the run, as every writer of both does.
+ */
+export interface CancelWorkflowRunInput {
+  readonly id: string
+  readonly projectId: string
+  readonly cancelledAt?: Date
+  readonly error?: SixbFailure<WorkflowRunFailureCode>
+  /**
+   * The active nodes whose waits the caller ended first, in its transaction. A cancel that finds
+   * any other node active, one that started or parked since, refuses with a retryable
+   * `StorageTransactionError`: the caller cancels again, so no wait outlives the run.
+   */
+  readonly nodeRunIds?: readonly string[]
+}
+
+export interface CancelledWorkflowRun {
+  readonly run: WorkflowRunRecord
+  /** The nodes the cancel ended, in node order. */
+  readonly nodes: readonly WorkflowNodeRunRecord[]
 }
 
 export interface ResumeWorkflowRunInput {
   readonly id: string
   readonly projectId: string
+  /** The node the resume picks up. A run that no longer waits on it is not resumed. */
+  readonly nodeRunId?: string
   readonly resumedAt?: Date
   readonly execution?: WorkflowRunExecution
+}
+
+/**
+ * What a resume found. `resumed` hands it the run, now `running`. `held` means another delivery
+ * resumed it first and still holds it. `settled` means the run no longer waits on that node.
+ */
+export type ResumedWorkflowRun =
+  | { readonly outcome: "resumed"; readonly run: WorkflowRunRecord }
+  | { readonly outcome: "held"; readonly run: WorkflowRunRecord; readonly ownedUntil: Date }
+  | { readonly outcome: "settled"; readonly run: WorkflowRunRecord }
+
+/** What the recovery pass asks for: waiting runs due by `dueBy`, earliest first. */
+export interface ListDueWorkflowRunsInput {
+  readonly projectId: string
+  readonly dueBy: Date
+  readonly limit: number
 }
 
 export type FinishWorkflowRunInput =
@@ -222,13 +319,6 @@ export interface StartWorkflowNodeRunInput {
   readonly nodeKey: string
   readonly input: WorkflowIOSnapshot
   readonly startedAt?: Date
-  readonly executionToken?: string
-}
-
-export interface WaitWorkflowNodeRunInput {
-  readonly id: string
-  readonly projectId: string
-  readonly waitingAt?: Date
   readonly executionToken?: string
 }
 
@@ -277,6 +367,7 @@ export interface ListLatestWorkflowRunsResult {
   readonly runs: readonly WorkflowRunRecord[]
 }
 
+/** The node runs of one run (`workflowRunId`) come in node order, others by start time. */
 export interface ListWorkflowNodeRunsInput {
   readonly projectId: string
   readonly workflowRunId?: string
@@ -312,8 +403,18 @@ export interface WorkflowRunStorage {
   /** Hands the run back. Does nothing once the token no longer holds a running run. */
   releaseExecution(input: ReleaseRunExecutionInput): Promise<void>
   listLost(input: ListLostRunsInput): Promise<readonly WorkflowRunRecord[]>
-  wait(input: WaitWorkflowRunInput): Promise<WorkflowRunRecord>
-  resume(input: ResumeWorkflowRunInput): Promise<WorkflowRunRecord>
+  /** Runs left waiting past their wake time: the ones whose resume job may have been lost. */
+  listDue(input: ListDueWorkflowRunsInput): Promise<readonly WorkflowRunRecord[]>
+  /** Parks the run on a running node, fenced by the execution's token. */
+  park(input: ParkWorkflowRunInput): Promise<ParkedWorkflowRun>
+  /**
+   * Makes a waiting run due, or keeps the wake for a running one. Returns null, changing nothing,
+   * when the run neither waits on that node nor runs.
+   */
+  wake(input: WakeWorkflowRunInput): Promise<WokenWorkflowRun | null>
+  cancel(input: CancelWorkflowRunInput): Promise<CancelledWorkflowRun>
+  /** Takes a waiting run back to `running` for the execution that resumes it. */
+  resume(input: ResumeWorkflowRunInput): Promise<ResumedWorkflowRun>
   finish(input: FinishWorkflowRunInput): Promise<WorkflowRunRecord>
   getById(params: { projectId: string; id: string }): Promise<WorkflowRunRecord | null>
   /** The runs of these executions, in first-occurrence input order; a missing one is omitted. */
@@ -343,7 +444,6 @@ export interface WorkflowAgentNodeRunStorage {
 
 export interface WorkflowNodeRunStorage {
   start(input: StartWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord>
-  wait(input: WaitWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord>
   finish(input: FinishWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord>
   getById(params: { projectId: string; id: string }): Promise<WorkflowNodeRunRecord | null>
   list(input: ListWorkflowNodeRunsInput): Promise<ListWorkflowNodeRunsResult>

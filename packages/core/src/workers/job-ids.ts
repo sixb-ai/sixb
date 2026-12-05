@@ -15,6 +15,14 @@ export function wakeJobId(runId: string, finishedRunId: string): string {
   return `${runId}:wake:${finishedRunId}`
 }
 
+/**
+ * A waiting workflow run that is due. Every wake asks under this id with `replace`, so however many
+ * wake the run, it keeps one job, and one already settled is delivered again.
+ */
+export function resumeJobId(runId: string): string {
+  return `${runId}:resume`
+}
+
 /** The `runs` pass bringing back a running run. Stable per attempt: once is enough. */
 export function recoverJobId(runId: string, attempt: number): string {
   return `${runId}:recover:${attempt}`

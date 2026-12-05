@@ -1,5 +1,6 @@
 import { cloneRecord, hasEmptyStatuses, paginate, storageKey, toStatusSet } from "../run-listing"
 import { WorkflowInterventionError } from "./errors"
+import { repeatsInterventionRequest } from "./request"
 import type {
   CancelWorkflowInterventionInput,
   CreateWorkflowInterventionInput,
@@ -37,7 +38,9 @@ export class InMemoryWorkflowInterventionStorage implements WorkflowIntervention
     assertNonNegativeInteger(input.nodeIndex, "nodeIndex")
 
     const key = storageKey(input.projectId, input.id)
-    if (this.interventions.has(key)) {
+    const existing = this.interventions.get(key)
+    if (existing && repeatsInterventionRequest(existing, input)) return cloneRecord(existing)
+    if (existing) {
       throw new WorkflowInterventionError(
         `[Sixb] Workflow intervention '${input.id}' already exists for project '${input.projectId}'.`
       )

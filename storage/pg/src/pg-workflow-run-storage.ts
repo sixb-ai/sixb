@@ -1,13 +1,23 @@
 import type { JsonValue } from "@sixb/core"
 import { parseSixbFailure, serializeSixbFailure } from "@sixb/core/internal/errors"
-import { holdsRun, mayFinishRun } from "@sixb/core/internal/storage"
+import {
+  assertCancelSawNodes,
+  holdsRun,
+  legacyWaitReason,
+  mayFinishRun,
+  parkWakeAt,
+  planWake,
+  planWorkflowRunResume,
+} from "@sixb/core/internal/storage"
 import {
   assertWorkflowAgentNodeRunExecution,
   assertWorkflowRunExecution,
 } from "@sixb/core/internal/workflow-run-storage-provider"
 import type { WorkflowIOSnapshot } from "@sixb/core/internal/workflows"
 import type {
+  CancelledWorkflowRun,
   CancelWorkflowAgentNodeRunInput,
+  CancelWorkflowRunInput,
   ClaimRunInput,
   ConfirmWorkflowAgentNodeRunExecutionOwnershipInput,
   ConfirmWorkflowRunExecutionOwnershipInput,
@@ -16,6 +26,7 @@ import type {
   FinishWorkflowAgentNodeRunInput,
   FinishWorkflowNodeRunInput,
   FinishWorkflowRunInput,
+  ListDueWorkflowRunsInput,
   ListLatestWorkflowRunsInput,
   ListLatestWorkflowRunsResult,
   ListLostRunsInput,
@@ -25,21 +36,25 @@ import type {
   ListWorkflowNodeRunsResult,
   ListWorkflowRunsInput,
   ListWorkflowRunsResult,
+  ParkedWorkflowRun,
+  ParkWorkflowRunInput,
   QueueWorkflowRunInput,
   ReclaimWorkflowAgentNodeRunInput,
   ReleaseRunExecutionInput,
+  ResumedWorkflowRun,
   ResumeWorkflowRunInput,
   RunClaim,
   StartWorkflowAgentNodeRunInput,
   StartWorkflowNodeRunInput,
-  WaitWorkflowNodeRunInput,
-  WaitWorkflowRunInput,
+  WakeWorkflowRunInput,
+  WokenWorkflowRun,
   WorkflowAgentNodeRunRecord,
   WorkflowAgentNodeRunStorage,
   WorkflowNodeRunRecord,
   WorkflowNodeRunStorage,
   WorkflowRunRecord,
   WorkflowRunStorage,
+  WorkflowRunWait,
 } from "@sixb/core/storage"
 import {
   AGENT_RUN_FAILURE_CODES,
@@ -182,7 +197,10 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
                 output = ${serializeRecord(input.output)}::text::jsonb,
                 error = ${null},
                 execution_token = ${null},
-                execution_queue_lease_expires_at = ${null}
+                execution_queue_lease_expires_at = ${null},
+                wait_reason = ${null},
+                wait_node_run_id = ${null},
+                wake_at = ${null}
               WHERE project_id = ${input.projectId} AND id = ${input.id}
               RETURNING *
             `
@@ -194,7 +212,10 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
                 output = ${null},
                 error = ${input.error === undefined ? null : serializeSixbFailure(input.error, WORKFLOW_RUN_FAILURE_CODES)}::text::jsonb,
                 execution_token = ${null},
-                execution_queue_lease_expires_at = ${null}
+                execution_queue_lease_expires_at = ${null},
+                wait_reason = ${null},
+                wait_node_run_id = ${null},
+                wake_at = ${null}
               WHERE project_id = ${input.projectId} AND id = ${input.id}
               RETURNING *
             `
@@ -203,62 +224,182 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
     })
   }
 
-  async wait(input: WaitWorkflowRunInput): Promise<WorkflowRunRecord> {
+  async park(input: ParkWorkflowRunInput): Promise<ParkedWorkflowRun> {
     return runPgTransaction(this.sql, async (tx) => {
-      const [existing] = await tx<WorkflowRunDatabaseRow[]>`
-        SELECT * FROM workflow_runs
-        WHERE project_id = ${input.projectId} AND id = ${input.id}
+      // The node, then the run: the order every writer of both takes them in.
+      const [parked] = await tx<WorkflowNodeRunDatabaseRow[]>`
+        SELECT * FROM workflow_node_runs
+        WHERE project_id = ${input.projectId}
+          AND id = ${input.nodeRunId}
+          AND workflow_run_id = ${input.id}
+          AND status = ${"running"}
         FOR UPDATE
       `
-
-      if (!existing) {
+      if (!parked) {
         throw new WorkflowRunError(
-          `[SixbPg] Workflow run '${input.id}' not found for project '${input.projectId}'.`
+          `[SixbPg] Workflow run '${input.id}' can only park on one of its running node runs, not '${input.nodeRunId}'.`
         )
       }
 
+      const existing = await lockWorkflowRun(tx, input.projectId, input.id)
       if (existing.status !== "running") {
         throw new WorkflowRunError(
-          `[SixbPg] Workflow run '${input.id}' for project '${input.projectId}' must be running.`
+          `[SixbPg] Workflow run '${input.id}' for project '${input.projectId}' must be running to park.`
         )
       }
       assertWorkflowRunExecutionOwnership(existing, input.executionToken)
 
-      const [updated] = await tx<WorkflowRunDatabaseRow[]>`
+      const [node] = await tx<WorkflowNodeRunDatabaseRow[]>`
+        UPDATE workflow_node_runs
+        SET status = ${"waiting"}, finished_at = ${null}, output = ${null}, error = ${null}
+        WHERE project_id = ${input.projectId} AND id = ${input.nodeRunId}
+        RETURNING *
+      `
+
+      const wakeAt = parkWakeAt(keptWake(existing), input)
+      const [run] = await tx<WorkflowRunDatabaseRow[]>`
         UPDATE workflow_runs
         SET
           status = ${"waiting"},
           finished_at = ${null},
           error = ${null},
           execution_token = ${null},
-          execution_queue_lease_expires_at = ${null}
+          execution_queue_lease_expires_at = ${null},
+          wait_reason = ${input.reason},
+          wait_node_run_id = ${input.nodeRunId},
+          wake_at = ${wakeAt ?? null}
         WHERE project_id = ${input.projectId} AND id = ${input.id}
         RETURNING *
       `
 
-      return rowToWorkflowRunRecord(updated)
+      return { run: rowToWorkflowRunRecord(run), node: rowToWorkflowNodeRunRecord(node) }
     })
   }
 
-  async resume(input: ResumeWorkflowRunInput): Promise<WorkflowRunRecord> {
+  async wake(input: WakeWorkflowRunInput): Promise<WokenWorkflowRun | null> {
     return runPgTransaction(this.sql, async (tx) => {
-      const [existing] = await tx<WorkflowRunDatabaseRow[]>`
-        SELECT * FROM workflow_runs
+      const existing = await lockWorkflowRun(tx, input.projectId, input.id)
+
+      const plan = planWake({ status: existing.status, ...keptWake(existing) }, input)
+      if (!plan) return null
+
+      const [node] =
+        existing.status !== "waiting" || existing.wait_reason
+          ? []
+          : await tx<{ node_type: WorkflowNodeRunRecord["nodeType"] }[]>`
+              SELECT node_type FROM workflow_node_runs
+              WHERE project_id = ${input.projectId} AND id = ${input.nodeRunId}
+            `
+
+      // A running run keeps the wake with no reason: it is not waiting yet.
+      const reason =
+        existing.status === "waiting"
+          ? (existing.wait_reason ?? legacyWaitReason(node?.node_type))
+          : null
+      const [run] = await tx<WorkflowRunDatabaseRow[]>`
+        UPDATE workflow_runs
+        SET wait_reason = ${reason}, wait_node_run_id = ${input.nodeRunId}, wake_at = ${plan.wakeAt}
         WHERE project_id = ${input.projectId} AND id = ${input.id}
+        RETURNING *
+      `
+
+      return { run: rowToWorkflowRunRecord(run), earlier: plan.earlier }
+    })
+  }
+
+  async cancel(input: CancelWorkflowRunInput): Promise<CancelledWorkflowRun> {
+    return runPgTransaction(this.sql, async (tx) => {
+      // The nodes, then the run: the order every writer of both takes them in.
+      const active = await tx<{ id: string }[]>`
+        SELECT id FROM workflow_node_runs
+        WHERE project_id = ${input.projectId}
+          AND workflow_run_id = ${input.id}
+          AND status IN ('running', 'waiting')
+        ORDER BY node_index
         FOR UPDATE
       `
 
-      if (!existing) {
+      const existing = await lockWorkflowRun(tx, input.projectId, input.id)
+      if (!["queued", "running", "waiting"].includes(existing.status)) {
         throw new WorkflowRunError(
-          `[SixbPg] Workflow run '${input.id}' not found for project '${input.projectId}'.`
+          `[SixbPg] Workflow run '${input.id}' for project '${input.projectId}' cannot be cancelled from status '${existing.status}'.`
         )
       }
 
-      if (existing.status !== "waiting") {
-        throw new WorkflowRunError(
-          `[SixbPg] Workflow run '${input.id}' for project '${input.projectId}' must be waiting.`
-        )
+      // A node that started or parked between the two locks is not locked here, and its worker
+      // may hold it: the cancel refuses, and the caller's next try waits for it at the first lock.
+      const now = await tx<{ id: string }[]>`
+        SELECT id FROM workflow_node_runs
+        WHERE project_id = ${input.projectId}
+          AND workflow_run_id = ${input.id}
+          AND status IN ('running', 'waiting')
+      `
+      const locked = active.map((node) => node.id)
+      assertCancelSawNodes(
+        { id: input.id, nodeRunIds: locked },
+        now.map((node) => node.id)
+      )
+      assertCancelSawNodes(input, locked)
+
+      const cancelledAt = input.cancelledAt ?? new Date()
+      const error =
+        input.error === undefined
+          ? null
+          : serializeSixbFailure(input.error, WORKFLOW_RUN_FAILURE_CODES)
+
+      const [run] = await tx<WorkflowRunDatabaseRow[]>`
+        UPDATE workflow_runs
+        SET
+          status = ${"cancelled"},
+          finished_at = ${cancelledAt},
+          output = ${null},
+          error = ${error}::text::jsonb,
+          execution_token = ${null},
+          execution_queue_lease_expires_at = ${null},
+          wait_reason = ${null},
+          wait_node_run_id = ${null},
+          wake_at = ${null}
+        WHERE project_id = ${input.projectId} AND id = ${input.id}
+        RETURNING *
+      `
+
+      const nodes = await tx<WorkflowNodeRunDatabaseRow[]>`
+        UPDATE workflow_node_runs
+        SET status = ${"cancelled"}, finished_at = ${cancelledAt}, output = ${null},
+          error = ${error}::text::jsonb
+        WHERE project_id = ${input.projectId}
+          AND id = ANY(${locked}::text[])
+        RETURNING *
+      `
+
+      return {
+        run: rowToWorkflowRunRecord(run),
+        nodes: nodes.map(rowToWorkflowNodeRunRecord).sort((a, b) => a.nodeIndex - b.nodeIndex),
       }
+    })
+  }
+
+  /** Reads `idx_workflow_runs_project_wake`, which holds only waiting runs with a wake time. */
+  async listDue(input: ListDueWorkflowRunsInput): Promise<readonly WorkflowRunRecord[]> {
+    const rows = await this.sql<WorkflowRunDatabaseRow[]>`
+      SELECT * FROM workflow_runs
+      WHERE project_id = ${input.projectId}
+        AND status = ${"waiting"}
+        AND wake_at IS NOT NULL
+        AND wake_at <= ${input.dueBy}
+      ORDER BY wake_at
+      LIMIT ${input.limit}
+    `
+
+    return rows.map(rowToWorkflowRunRecord)
+  }
+
+  async resume(input: ResumeWorkflowRunInput): Promise<ResumedWorkflowRun> {
+    return runPgTransaction(this.sql, async (tx) => {
+      const existing = rowToWorkflowRunRecord(await lockWorkflowRun(tx, input.projectId, input.id))
+
+      const plan = planWorkflowRunResume(existing, input)
+      if (plan.outcome !== "resume") return plan
 
       const [updated] = await tx<WorkflowRunDatabaseRow[]>`
         UPDATE workflow_runs
@@ -268,12 +409,15 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
           error = ${null},
           attempt = ${1},
           execution_token = ${input.execution?.token ?? null},
-          execution_queue_lease_expires_at = ${input.execution?.queueLeaseExpiresAt ?? null}
+          execution_queue_lease_expires_at = ${input.execution?.queueLeaseExpiresAt ?? null},
+          wait_reason = ${null},
+          wait_node_run_id = ${null},
+          wake_at = ${null}
         WHERE project_id = ${input.projectId} AND id = ${input.id}
         RETURNING *
       `
 
-      return rowToWorkflowRunRecord(updated)
+      return { outcome: "resumed", run: rowToWorkflowRunRecord(updated) }
     })
   }
 
@@ -511,10 +655,9 @@ export class PgWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunStorag
           `[SixbPg] Agent workflow node run '${input.nodeRunId}' not found.`
         )
       }
+      // One that ended meanwhile, by its own finish or another cancel, stays as it ended.
       if (row.status !== "queued" && row.status !== "running") {
-        throw new WorkflowRunError(
-          `[SixbPg] Agent workflow node run '${input.nodeRunId}' cannot be cancelled from status '${row.status}'.`
-        )
+        return rowToWorkflowAgentNodeRunRecord(row)
       }
       const [updated] = await tx<WorkflowAgentNodeRunDatabaseRow[]>`
         UPDATE workflow_agent_node_runs SET
@@ -688,42 +831,6 @@ export class PgWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
     })
   }
 
-  async wait(input: WaitWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord> {
-    return runPgTransaction(this.sql, async (tx) => {
-      const [existing] = await tx<WorkflowNodeRunDatabaseRow[]>`
-        SELECT * FROM workflow_node_runs
-        WHERE project_id = ${input.projectId} AND id = ${input.id}
-        FOR UPDATE
-      `
-
-      if (!existing) {
-        throw new WorkflowRunError(
-          `[SixbPg] Workflow node run '${input.id}' not found for project '${input.projectId}'.`
-        )
-      }
-      await assertWorkflowNodeParentExecutionOwnership(tx, existing, input.executionToken)
-
-      if (existing.status !== "running") {
-        throw new WorkflowRunError(
-          `[SixbPg] Workflow node run '${input.id}' for project '${input.projectId}' must be running.`
-        )
-      }
-
-      const [updated] = await tx<WorkflowNodeRunDatabaseRow[]>`
-        UPDATE workflow_node_runs
-        SET
-          status = ${"waiting"},
-          finished_at = ${null},
-          output = ${null},
-          error = ${null}
-        WHERE project_id = ${input.projectId} AND id = ${input.id}
-        RETURNING *
-      `
-
-      return rowToWorkflowNodeRunRecord(updated)
-    })
-  }
-
   async getById(params: { projectId: string; id: string }): Promise<WorkflowNodeRunRecord | null> {
     const [row] = await this.sql<WorkflowNodeRunDatabaseRow[]>`
       SELECT * FROM workflow_node_runs
@@ -780,6 +887,7 @@ export class PgWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
       params,
       nextIndex: index,
       order: input.order,
+      ...(input.workflowRunId ? { orderColumn: "node_index" as const } : {}),
       limit: input.limit,
       offset: input.offset,
     })
@@ -815,7 +923,47 @@ function rowToWorkflowRunRecord(row: WorkflowRunDatabaseRow): WorkflowRunRecord 
     finishedAt: row.finished_at ? new Date(row.finished_at) : undefined,
     error: row.error === null ? undefined : parseSixbFailure(row.error, WORKFLOW_RUN_FAILURE_CODES),
     ...pgRunExecutionFields(row),
+    ...rowToWorkflowRunWait(row),
   }
+}
+
+/**
+ * A waiting run's wait. A reason a newer version recorded is kept as written, and this version
+ * leaves that run alone. A running run's kept wake has no reason, and is not a wait.
+ */
+function rowToWorkflowRunWait(row: WorkflowRunDatabaseRow): { readonly wait?: WorkflowRunWait } {
+  if (row.status !== "waiting" || !row.wait_reason || !row.wait_node_run_id) return {}
+
+  return {
+    wait: {
+      reason: row.wait_reason,
+      nodeRunId: row.wait_node_run_id,
+      ...(row.wake_at ? { wakeAt: new Date(row.wake_at) } : {}),
+    },
+  }
+}
+
+/** The wake the row keeps: the wait's, or one kept for a running run's next park. */
+function keptWake(row: WorkflowRunDatabaseRow): { nodeRunId?: string; wakeAt?: Date } {
+  return {
+    ...(row.wait_node_run_id ? { nodeRunId: row.wait_node_run_id } : {}),
+    ...(row.wake_at ? { wakeAt: new Date(row.wake_at) } : {}),
+  }
+}
+
+async function lockWorkflowRun(
+  tx: PgStoreClient,
+  projectId: string,
+  id: string
+): Promise<WorkflowRunDatabaseRow> {
+  const [row] = await tx<WorkflowRunDatabaseRow[]>`
+    SELECT * FROM workflow_runs
+    WHERE project_id = ${projectId} AND id = ${id}
+    FOR UPDATE
+  `
+  if (!row) throw WORKFLOW_RUNS.notFound(projectId, id)
+
+  return row
 }
 
 function rowToWorkflowNodeRunRecord(row: WorkflowNodeRunDatabaseRow): WorkflowNodeRunRecord {
@@ -866,6 +1014,9 @@ interface WorkflowRunDatabaseRow extends PgRunExecutionColumns {
   started_at: Date | string
   finished_at: Date | string | null
   error: JsonValue | null
+  wait_reason: string | null
+  wait_node_run_id: string | null
+  wake_at: Date | string | null
 }
 
 interface WorkflowNodeRunDatabaseRow {

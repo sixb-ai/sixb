@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite"
+import { repeatsInterventionRequest } from "@sixb/core/internal/storage"
 import type { WorkflowIOSnapshot } from "@sixb/core/internal/workflows"
 import type {
   CancelWorkflowInterventionInput,
@@ -12,7 +13,6 @@ import type {
   WorkflowInterventionStorage,
 } from "@sixb/core/storage"
 import { WorkflowInterventionError } from "@sixb/core/storage"
-import { isUniqueConstraintError } from "./storage-errors"
 import {
   closeSqliteStoreConnection,
   openSqliteStoreConnection,
@@ -38,55 +38,51 @@ export class SqliteWorkflowInterventionStorage implements WorkflowInterventionSt
   async create(input: CreateWorkflowInterventionInput): Promise<WorkflowInterventionRecord> {
     assertNonNegativeInteger(input.nodeIndex, "nodeIndex")
 
-    try {
-      this.db
-        .query(
-          `
-          INSERT INTO workflow_interventions (
-            project_id,
-            id,
-            workflow_id,
-            workflow_run_id,
-            node_run_id,
-            node_index,
-            node_id,
-            node_key,
-            intervention_id,
-            input,
-            default_response,
-            status,
-            requested_at,
-            expires_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    const inserted = this.db
+      .query(
         `
-        )
-        .run(
-          input.projectId,
-          input.id,
-          input.workflowId,
-          input.workflowRunId,
-          input.nodeRunId,
-          input.nodeIndex,
-          input.nodeId,
-          input.nodeKey,
-          input.interventionId,
-          serializeRecord(input.input),
-          serializeRecord(input.defaultResponse),
-          "pending",
-          (input.requestedAt ?? new Date()).toISOString(),
-          input.expiresAt?.toISOString() ?? null
-        )
-    } catch (error) {
-      if (isUniqueConstraintError(error)) {
-        throw new WorkflowInterventionError(
-          `[SixbSqlite] Workflow intervention '${input.id}' already exists for project '${input.projectId}'.`
-        )
-      }
+        INSERT INTO workflow_interventions (
+          project_id,
+          id,
+          workflow_id,
+          workflow_run_id,
+          node_run_id,
+          node_index,
+          node_id,
+          node_key,
+          intervention_id,
+          input,
+          default_response,
+          status,
+          requested_at,
+          expires_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (project_id, id) DO NOTHING
+      `
+      )
+      .run(
+        input.projectId,
+        input.id,
+        input.workflowId,
+        input.workflowRunId,
+        input.nodeRunId,
+        input.nodeIndex,
+        input.nodeId,
+        input.nodeKey,
+        input.interventionId,
+        serializeRecord(input.input),
+        serializeRecord(input.defaultResponse),
+        "pending",
+        (input.requestedAt ?? new Date()).toISOString(),
+        input.expiresAt?.toISOString() ?? null
+      )
 
-      throw error
-    }
+    const existing = this.requireIntervention(input.projectId, input.id)
+    if (inserted.changes > 0 || repeatsInterventionRequest(existing, input)) return existing
 
-    return this.requireIntervention(input.projectId, input.id)
+    throw new WorkflowInterventionError(
+      `[SixbSqlite] Workflow intervention '${input.id}' already exists for project '${input.projectId}'.`
+    )
   }
 
   async submit(input: SubmitWorkflowInterventionInput): Promise<WorkflowInterventionRecord> {

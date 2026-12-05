@@ -366,6 +366,77 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
         })
       })
 
+      describe("with replace: settled", () => {
+        const id = "workflow:run-1:resume"
+        const asked = (runId: string, availableAt?: string) => ({
+          id,
+          type: "sync.run.requested" as const,
+          payload: { runId },
+          replace: "settled" as const,
+          ...(availableAt ? { availableAt } : {}),
+        })
+        const claimOne = (queues: Queues) =>
+          queues.syncRuns.claim({ projectId: "project-a", workerId: "worker-1", limit: 2 })
+
+        test("leaves a waiting job as it is: its payload, when it is due, its attempts", async () => {
+          await withQueues(async (queues) => {
+            const soon = new Date(Date.now() + shortLeaseMs).toISOString()
+            await queues.syncRuns.enqueue({ projectId: "project-a", jobs: [asked("first")] })
+            const [claimed] = await claimOne(queues)
+            await queues.syncRuns.retry({
+              projectId: "project-a",
+              jobId: id,
+              leaseId: claimed!.leaseId,
+              availableAt: soon,
+            })
+
+            await queues.syncRuns.enqueue({ projectId: "project-a", jobs: [asked("second")] })
+            const early = await claimOne(queues)
+            await sleep(retryRedeliveryMs)
+            const claims = await claimOne(queues)
+
+            expect(early).toHaveLength(0)
+            expect(claims.map((claim) => claim.job.payload.runId)).toEqual(["first"])
+            expect(claims[0]?.job.attempt).toBe(2)
+          })
+        })
+
+        test("leaves a claimed job to its delivery, and asks for nothing after it", async () => {
+          await withQueues(async (queues) => {
+            await queues.syncRuns.enqueue({ projectId: "project-a", jobs: [asked("first")] })
+            const [claimed] = await claimOne(queues)
+
+            await queues.syncRuns.enqueue({ projectId: "project-a", jobs: [asked("second")] })
+            await queues.syncRuns.complete({
+              projectId: "project-a",
+              jobId: id,
+              leaseId: claimed!.leaseId,
+            })
+
+            expect(await claimOne(queues)).toHaveLength(0)
+          })
+        })
+
+        test("asks again for a job that settled, or never was", async () => {
+          await withQueues(async (queues) => {
+            await queues.syncRuns.enqueue({ projectId: "project-a", jobs: [asked("first")] })
+            const [claimed] = await claimOne(queues)
+            await queues.syncRuns.fail({
+              projectId: "project-a",
+              jobId: id,
+              leaseId: claimed!.leaseId,
+              failure: TERMINAL_FAILURE,
+            })
+
+            await queues.syncRuns.enqueue({ projectId: "project-a", jobs: [asked("second")] })
+            const claims = await claimOne(queues)
+
+            expect(claims.map((claim) => claim.job.payload.runId)).toEqual(["second"])
+            expect(claims[0]?.job.attempt).toBe(1)
+          })
+        })
+      })
+
       test("returns empty array when no jobs are passed", async () => {
         await withQueues(async (queues) => {
           const result = await queues.syncRuns.enqueue({ projectId: "project-a", jobs: [] })

@@ -59,7 +59,22 @@ What stays specific, and why:
 
 - **Workflows** wake from `waiting` through `resume`, not through a claim: a resume job first checks
   what woke the run (`claimRun`), and a run's `attempt` starts over at each resume, so a workflow
-  with ten human steps is not ten attempts in.
+  with ten human steps is not ten attempts in. A run parks in one transaction its token fences
+  (`park`), and whatever makes it due records `wake_at` in its own transaction before asking for
+  the resume under the run's one resume job id, with `replace`; a wake that moves nothing asks for
+  nothing. A wake that lands while the run still runs is kept for its park on that node. The park
+  locks the node, then the run, before it writes what the wait needs, so nothing ending the wait
+  meanwhile is missed. The job is only a reason to look, and a delivery that cannot resume the
+  run now completes instead of going back through the queue's retry, so a resume's tries count
+  only resumes that ran: one for a run nothing has woken settles, one that comes early leaves a
+  fresh job at `wake_at`, and one for a wait a newer version recorded leaves the run to the `runs`
+  pass. That pass asks again for a run still waiting 30 s past its wake time, without disturbing
+  a job still waiting or running (`replace: "settled"`), and ends one due for a week. Of two
+  deliveries of one wake, `resume` lets one take the run, in the transaction that records the
+  review's answer; the other finds it held, or moved on, and leaves it. A resume that cannot
+  succeed ends the run `failed`, naming the node, but only while the run still waits on that node.
+  Everything that ends a wait takes its locks in one order: the review or the agent step's row,
+  the node, then the run.
 - **Projections** run on `RunWorker`, but the job takes the run, under the token `RunWorker` made:
   the materializer fences its commits with that token, a claim also asserts the run's immutable
   identity, and a replay answers from the run's outcome. A run that fails transiently retries without

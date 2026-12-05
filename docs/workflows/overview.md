@@ -217,4 +217,5 @@ export const invoiceReminder = defineWorkflow("invoice-reminder")
 Cron schedules do not supply input, so workflows attached to them must declare `.input({})`.
 
 To pause for a review before sending, add an intervention. See
-[Human-in-the-Loop](interventions.md) for defining the review and submitting a response.
+[Human-in-the-Loop](interventions.md) for defining the review and submitting a response, and
+[How runs behave](runs.md) for run IDs, retries after a crash, waits and cancellation.

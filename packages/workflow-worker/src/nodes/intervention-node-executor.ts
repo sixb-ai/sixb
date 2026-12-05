@@ -6,6 +6,7 @@ import {
   validateWorkflowInterventionInput,
 } from "@sixb/core/internal/workflows"
 import type { WorkflowNodeExecutor } from "../execution/node-executor"
+import { parkWorkflowRun } from "../execution/park"
 import { throwIfAborted } from "../normalize"
 import { requireRecordInput, resolveNodeInput } from "./mapper"
 
@@ -88,24 +89,41 @@ export const interventionNodeExecutor: WorkflowNodeExecutor<WorkflowIntervention
     }
 
     context.markSideEffectBoundaryPassed()
-    const intervention = await workflowInterventions.create({
-      id: interventionRecordId,
-      projectId: context.runtime.projectId,
-      workflowId: context.workflow.id,
-      workflowRunId: context.job.id,
-      nodeRunId: nodeRun.id,
-      nodeIndex,
-      nodeId: node.id,
-      nodeKey: node.key,
-      interventionId: node.intervention.id,
-      input: prepared.inputSnapshot,
-      defaultResponse: defaultResponseSnapshot,
-      requestedAt,
+    const park = await parkWorkflowRun({
+      context,
+      nodeRun,
+      reason: "intervention",
+      waitingAt: requestedAt,
+      alongside: async (tx) => {
+        if (!tx.workflowInterventions) {
+          throw new Error(
+            "[SixbWorkflowWorker] Workflow intervention storage is missing from the transaction."
+          )
+        }
+
+        const intervention = await tx.workflowInterventions.create({
+          id: interventionRecordId,
+          projectId: context.runtime.projectId,
+          workflowId: context.workflow.id,
+          workflowRunId: context.job.id,
+          nodeRunId: nodeRun.id,
+          nodeIndex,
+          nodeId: node.id,
+          nodeKey: node.key,
+          interventionId: node.intervention.id,
+          input: prepared.inputSnapshot,
+          defaultResponse: defaultResponseSnapshot,
+          requestedAt,
+        })
+
+        return { value: intervention }
+      },
     })
 
     return {
       status: "waiting",
-      intervention,
+      park,
+      intervention: park.value,
     }
   },
 }

@@ -499,6 +499,7 @@ export const postgresStorageMigrations = defineStorageMigrations<PostgresMigrati
     pgSql("122-ontology-migrate-executions", ontologyMigrateExecutionsSql),
     pgSql("123-ontology-migration-runs", ontologyMigrationRunsSql),
     pgSql("124-ontology-migration-staged-values", ontologyMigrationStagedValuesSql),
+    pgSql("125-workflow-run-waits", workflowRunWaitsSql),
   ],
 })
 
@@ -641,3 +642,4 @@ import ontologyMigrationRunsSql from "./migrations/123-ontology-migration-runs.s
 import ontologyMigrationStagedValuesSql from "./migrations/124-ontology-migration-staged-values.sql" with {
   type: "text",
 }
+import workflowRunWaitsSql from "./migrations/125-workflow-run-waits.sql" with { type: "text" }

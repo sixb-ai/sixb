@@ -250,14 +250,11 @@ async function seedPendingReviewIntervention(sixb: SixbHost, suffix: string) {
     input: stepOutput,
     startedAt: new Date("2026-02-18T09:20:03.000Z"),
   })
-  await workflowRuns.nodes.wait({
-    id: interventionNodeRunId,
-    projectId: sixb.id,
-    waitingAt: new Date("2026-02-18T09:20:04.000Z"),
-  })
-  await workflowRuns.wait({
+  await workflowRuns.park({
     id: runId,
     projectId: sixb.id,
+    nodeRunId: interventionNodeRunId,
+    reason: "intervention",
     waitingAt: new Date("2026-02-18T09:20:04.000Z"),
   })
 
@@ -1770,6 +1767,33 @@ describe("SixbServer HTTP contract", () => {
     })
   })
 
+  // Before the fix the answer was taken, 202, for a run that had ended: reproduce by dropping the
+  // `!woken` refusal from the submit route.
+  test("refuses an answer to a review whose run has ended", async () => {
+    await withHttpContractServer(async ({ baseUrl, sixb }) => {
+      const pending = await seedPendingReviewIntervention(sixb, "ended")
+      await sixb.storage.workflowRuns!.finish({
+        projectId: sixb.id,
+        id: pending.workflowRunId,
+        status: "cancelled",
+      })
+
+      const response = await fetch(`${baseUrl}/api/workflow-interventions/${pending.id}/submit`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ response: { approved: true } }),
+      })
+
+      expect(response.status).toBe(400)
+      expect(await response.json()).toEqual({
+        error: `[SixbServer] Workflow run '${pending.workflowRunId}' no longer waits for this review; it has ended.`,
+      })
+      expect(
+        await sixb.storage.workflowInterventions!.getById({ projectId: sixb.id, id: pending.id })
+      ).toMatchObject({ status: "pending" })
+    })
+  })
+
   test("supports workflow intervention review endpoints", async () => {
     await withHttpContractServer(async ({ baseUrl, events, sixb }) => {
       const pending = await seedPendingReviewIntervention(sixb, "submit")
@@ -2143,8 +2167,7 @@ describe("SixbServer HTTP contract", () => {
         actorId: "device-resolver",
         prompt: "Resolve fan-1.",
       })
-      await runs.nodes.wait({ projectId: sixb.id, id: nodeRunId })
-      await runs.wait({ projectId: sixb.id, id: runId })
+      await runs.park({ projectId: sixb.id, id: runId, nodeRunId: nodeRunId, reason: "agent" })
       await runs.agentNodes.start({
         projectId: sixb.id,
         nodeRunId,
@@ -2298,8 +2321,7 @@ describe("SixbServer HTTP contract", () => {
         actorId: "device-resolver",
         prompt: "Resolve fan-1.",
       })
-      await runs.nodes.wait({ projectId: sixb.id, id: nodeRunId })
-      await runs.wait({ projectId: sixb.id, id: runId })
+      await runs.park({ projectId: sixb.id, id: runId, nodeRunId: nodeRunId, reason: "agent" })
       await runs.agentNodes.start({
         projectId: sixb.id,
         nodeRunId,

@@ -1,3 +1,4 @@
+import { repeatsInterventionRequest } from "@sixb/core/internal/storage"
 import type { WorkflowIOSnapshot } from "@sixb/core/internal/workflows"
 import type {
   CancelWorkflowInterventionInput,
@@ -12,7 +13,6 @@ import type {
 } from "@sixb/core/storage"
 import { WorkflowInterventionError } from "@sixb/core/storage"
 import type { SQLClient, SqlParameter } from "./pg-client"
-import { isUniqueViolation } from "./storage-errors"
 import { type PgStoreClient, runPgTransaction } from "./transactions"
 
 export class PgWorkflowInterventionStorage implements WorkflowInterventionStorage {
@@ -21,52 +21,50 @@ export class PgWorkflowInterventionStorage implements WorkflowInterventionStorag
   async create(input: CreateWorkflowInterventionInput): Promise<WorkflowInterventionRecord> {
     assertNonNegativeInteger(input.nodeIndex, "nodeIndex")
 
-    try {
-      const [row] = await this.sql<WorkflowInterventionDatabaseRow[]>`
-        INSERT INTO workflow_interventions (
-          project_id,
-          id,
-          workflow_id,
-          workflow_run_id,
-          node_run_id,
-          node_index,
-          node_id,
-          node_key,
-          intervention_id,
-          input,
-          default_response,
-          status,
-          requested_at,
-          expires_at
-        ) VALUES (
-          ${input.projectId},
-          ${input.id},
-          ${input.workflowId},
-          ${input.workflowRunId},
-          ${input.nodeRunId},
-          ${input.nodeIndex},
-          ${input.nodeId},
-          ${input.nodeKey},
-          ${input.interventionId},
-          ${serializeRecord(input.input)}::text::jsonb,
-          ${serializeRecord(input.defaultResponse)}::text::jsonb,
-          ${"pending"},
-          ${input.requestedAt ?? new Date()},
-          ${input.expiresAt ?? null}
-        )
-        RETURNING *
-      `
+    // A conflict must not abort the transaction a park runs this in, so it is answered, not raised.
+    const [row] = await this.sql<WorkflowInterventionDatabaseRow[]>`
+      INSERT INTO workflow_interventions (
+        project_id,
+        id,
+        workflow_id,
+        workflow_run_id,
+        node_run_id,
+        node_index,
+        node_id,
+        node_key,
+        intervention_id,
+        input,
+        default_response,
+        status,
+        requested_at,
+        expires_at
+      ) VALUES (
+        ${input.projectId},
+        ${input.id},
+        ${input.workflowId},
+        ${input.workflowRunId},
+        ${input.nodeRunId},
+        ${input.nodeIndex},
+        ${input.nodeId},
+        ${input.nodeKey},
+        ${input.interventionId},
+        ${serializeRecord(input.input)}::text::jsonb,
+        ${serializeRecord(input.defaultResponse)}::text::jsonb,
+        ${"pending"},
+        ${input.requestedAt ?? new Date()},
+        ${input.expiresAt ?? null}
+      )
+      ON CONFLICT (project_id, id) DO NOTHING
+      RETURNING *
+    `
+    if (row) return rowToWorkflowInterventionRecord(row)
 
-      return rowToWorkflowInterventionRecord(row)
-    } catch (error) {
-      if (isUniqueViolation(error)) {
-        throw new WorkflowInterventionError(
-          `[SixbPg] Workflow intervention '${input.id}' already exists for project '${input.projectId}'.`
-        )
-      }
+    const existing = await this.getById({ projectId: input.projectId, id: input.id })
+    if (existing && repeatsInterventionRequest(existing, input)) return existing
 
-      throw error
-    }
+    throw new WorkflowInterventionError(
+      `[SixbPg] Workflow intervention '${input.id}' already exists for project '${input.projectId}'.`
+    )
   }
 
   async submit(input: SubmitWorkflowInterventionInput): Promise<WorkflowInterventionRecord> {

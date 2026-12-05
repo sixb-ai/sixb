@@ -13,12 +13,14 @@ import {
   bindDurablePrimitiveExecution,
   type PrimitiveExecutionHost,
 } from "@sixb/core/internal/primitive-execution"
+import { isKnownWaitReason } from "@sixb/core/internal/storage"
 import type {
   HeldRunClaim,
   QueueWorkerFailureDecision,
   RunDelivery,
 } from "@sixb/core/internal/workers"
-import { RunWorker } from "@sixb/core/internal/workers"
+import { RunOwnedElsewhereError, RunWorker } from "@sixb/core/internal/workers"
+import { enqueueWorkflowResume } from "@sixb/core/internal/workflows"
 import type { ClaimedQueueJob, WorkflowQueueJob } from "@sixb/core/queues"
 import type {
   WorkflowRunExecution,
@@ -27,7 +29,12 @@ import type {
 } from "@sixb/core/storage"
 import { WORKFLOW_RUN_FAILURE_CODES } from "@sixb/core/storage"
 import { EventsRuntimeWorkflowRunObserver } from "./events"
-import { runWorkflowJob, runWorkflowResumeJob } from "./run-workflow-job"
+import {
+  cannotResume,
+  failRunThatCannotResume,
+  runWorkflowJob,
+  runWorkflowResumeJob,
+} from "./run-workflow-job"
 import type {
   WorkflowRunFailureReporter,
   WorkflowRunObserver,
@@ -47,6 +54,10 @@ export class WorkflowWorker extends RunWorker<
   private readonly host: WorkflowWorkerHost
   private readonly observer: WorkflowRunObserver
   private readonly workflowRuns: WorkflowRunStorage
+  /** The token each delivery's claim made: only that delivery may give its run up. */
+  private readonly deliveryTokens = new WeakMap<ClaimedQueueJob<WorkflowQueueJob>, string>()
+  /** Waiting runs this worker left to a newer version, so that it says so once. */
+  private readonly leftWaiting = new Set<string>()
 
   constructor(host: WorkflowWorkerHost, options: WorkflowWorkerOptions = {}) {
     if (host.definitions.workflows.list().length === 0) {
@@ -81,15 +92,18 @@ export class WorkflowWorker extends RunWorker<
 
   /**
    * A resume wakes a run that waits, which moves it to running itself once it checked what woke it.
-   * Any other state it answers from the records. Only a run left running needs claiming.
+   * A run that has ended has nothing to resume. Only a run left running needs claiming.
    */
   protected async claimRun(
     claimed: ClaimedQueueJob<WorkflowQueueJob>,
     execution: WorkflowRunExecution
   ): Promise<RunDelivery<WorkflowRunRecord>> {
+    this.deliveryTokens.set(claimed, execution.token)
+
     if (claimed.job.type === "workflow.run.resume.requested") {
       const run = await this.requireWorkflowRun(claimed.job.payload.runId)
-      if (run.status !== "running") return { outcome: "deferred", run }
+      if (run.status === "waiting") return this.resumeDelivery(run)
+      if (run.status !== "running") return { outcome: "settled", run }
     }
 
     return this.workflowRuns.startOrReclaim({
@@ -130,7 +144,8 @@ export class WorkflowWorker extends RunWorker<
         job: {
           id: run.id,
           workflowId: run.workflowId,
-          nodeRunId: claimed.job.payload.nodeRunId,
+          // The run names the node it waits on; a job may be older than the run's last park.
+          nodeRunId: run.wait?.nodeRunId ?? claimed.job.payload.nodeRunId,
           execution,
         },
         signal,
@@ -195,6 +210,81 @@ export class WorkflowWorker extends RunWorker<
     return failure
   }
 
+  /**
+   * A resume job is only a reason to look at the run. "Not now" and "not mine" both complete the
+   * delivery, so the tries a resume gets are only spent by resumes that ran:
+   *
+   * - a run nothing has woken has nothing to resume: the job outlived an earlier wake;
+   * - one due later gets a fresh job at its wake time;
+   * - one waiting for a reason a newer version recorded is left to it: the runs pass asks for its
+   *   resume again, with a fresh job, every round it stays due.
+   */
+  private async resumeDelivery(run: WorkflowRunRecord): Promise<RunDelivery<WorkflowRunRecord>> {
+    // Parked by an older version, which recorded no wait: the job names the node.
+    if (!run.wait) return { outcome: "deferred", run }
+
+    if (!isKnownWaitReason(run.wait.reason)) {
+      this.leaveWaitingRun(run, `waits for '${run.wait.reason}', which a newer version recorded`)
+      return { outcome: "settled", run }
+    }
+
+    const { wakeAt } = run.wait
+    if (!wakeAt) return { outcome: "settled", run }
+
+    if (wakeAt.getTime() > Date.now()) {
+      await enqueueWorkflowResume(this.host.queues.workflows, { projectId: this.host.id, run })
+      return { outcome: "settled", run }
+    }
+
+    return { outcome: "deferred", run }
+  }
+
+  /** A waiting run this worker cannot resume, said once per run rather than once per pass. */
+  private leaveWaitingRun(run: WorkflowRunRecord, why: string): void {
+    if (this.leftWaiting.has(run.id)) return
+
+    this.leftWaiting.add(run.id)
+    console.warn(
+      `[SixbWorkflowWorker] Workflow run '${run.id}' ${why}; leaving it to that version.`
+    )
+  }
+
+  /**
+   * A resume that failed in a way a retry may fix, a storage blip above all, while the run still
+   * waits: it comes back with backoff. After as many tries as a run gets, the run ends `failed`
+   * instead of waiting on a wake that keeps failing.
+   */
+  private async retryResume(
+    claimed: ClaimedQueueJob<WorkflowQueueJob>,
+    payload: { readonly runId: string; readonly nodeRunId: string },
+    error: unknown
+  ): Promise<QueueWorkerFailureDecision<(typeof WORKFLOW_RUN_FAILURE_CODES)[number]> | null> {
+    const run = await this.workflowRuns
+      .getById({ projectId: this.host.id, id: payload.runId })
+      .catch(() => null)
+    if (run?.status !== "waiting") return null
+
+    if (claimed.job.attempt < this.maxAttempts) {
+      return { kind: "retry", availableAt: this.nextRetryAt(claimed) }
+    }
+
+    await failRunThatCannotResume(
+      {
+        projectId: this.host.id,
+        storage: this.host.storage,
+        workflow: this.host.definitions.workflows.getById(run.workflowId),
+        runId: run.id,
+        // The run names the node it waits on; a job may be older than the run's last park.
+        nodeRunId: run.wait?.nodeRunId ?? payload.nodeRunId,
+        observer: this.observer,
+        onRunFailed: (cause, failed, failure) => this.reportFailedRun(cause, failed, failure),
+      },
+      error
+    )
+
+    return null
+  }
+
   private async requireWorkflowRun(runId: string): Promise<WorkflowRunRecord> {
     const run = await this.workflowRuns.getById({ projectId: this.host.id, id: runId })
     if (!run) {
@@ -224,6 +314,11 @@ export class WorkflowWorker extends RunWorker<
     claimed: ClaimedQueueJob<WorkflowQueueJob>,
     error: unknown
   ): Promise<QueueWorkerFailureDecision<(typeof WORKFLOW_RUN_FAILURE_CODES)[number]>> {
+    if (claimed.job.type === "workflow.run.resume.requested" && mayResumeOnRetry(error)) {
+      const decision = await this.retryResume(claimed, claimed.job.payload, error)
+      if (decision) return decision
+    }
+
     // A coded invariant failure is deterministic. Redelivery cannot repair a malformed durable
     // identity edge, so honor the catalog policy before considering infrastructure retries.
     if (isSixbError(error) && !error.retryable) {
@@ -231,13 +326,26 @@ export class WorkflowWorker extends RunWorker<
         .getById({ projectId: this.host.id, id: claimed.job.payload.runId })
         .catch(() => null)
 
-      return run?.status === "running"
+      // Only the delivery holding the run gives it up: a stale one would end another's run.
+      const token = this.deliveryTokens.get(claimed)
+      const holds = token !== undefined && run?.execution?.token === token
+      return run?.status === "running" && holds
         ? { kind: "fail", failure: await this.giveUp(run, error) }
         : { kind: "fail" }
     }
 
     return super.onExecutionError(claimed, error)
   }
+}
+
+/**
+ * A resume error a retry may fix. A delivery that found the run held by the delivery that won its
+ * wake is not an error of the resume: it comes back once the run is released.
+ */
+function mayResumeOnRetry(error: unknown): boolean {
+  if (error instanceof RunOwnedElsewhereError) return false
+
+  return !cannotResume(error)
 }
 
 function requiresWorkflowInterventionStorage(host: WorkflowWorkerHost): boolean {

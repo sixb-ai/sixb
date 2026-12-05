@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import {
   type AgentRunFailureCode,
+  isStorageSerializationFailure,
   type QueueWorkflowRunInput,
   type RunExecution,
   type SixbFailure,
@@ -14,6 +15,7 @@ import {
   startTestRun,
 } from "@sixb/core/testing"
 import type { PostgresStorage } from "../src"
+import { createPgClient } from "../src/pg-client"
 import { PgWorkflowRunStorage } from "../src/pg-workflow-run-storage"
 import { createTestStorage, disposeTestStorage } from "./helpers"
 
@@ -172,13 +174,11 @@ describe("PgWorkflowRunStorage", () => {
       input: { draftId: "draft-1" },
     })
 
-    const waitingNode = await storage.workflowRuns.nodes.wait({
-      id: "node-waiting",
-      projectId: "my-app",
-    })
-    const waitingRun = await storage.workflowRuns.wait({
+    const { node: waitingNode, run: waitingRun } = await storage.workflowRuns.park({
       id: "wf-run-waiting",
       projectId: "my-app",
+      nodeRunId: "node-waiting",
+      reason: "intervention",
     })
 
     expect(waitingNode.status).toBe("waiting")
@@ -192,7 +192,7 @@ describe("PgWorkflowRunStorage", () => {
       })
     ).rejects.toBeInstanceOf(WorkflowRunError)
 
-    const resumedRun = await storage.workflowRuns.resume({
+    const { run: resumedRun } = await storage.workflowRuns.resume({
       id: "wf-run-waiting",
       projectId: "my-app",
     })
@@ -777,4 +777,143 @@ function createWorkflowRunStorage(root: PostgresStorage) {
     },
   })
   return Object.assign(root, { workflowRuns: testWorkflowRuns })
+}
+
+describe("PgWorkflowRunStorage cancel", () => {
+  // Before the fix the cancel locked the run, then its nodes, while a worker finishing a node locks
+  // it, then the run: PostgreSQL ended one of them with `deadlock detected`. Reproduce by moving the
+  // node `SELECT ... FOR UPDATE` in `cancel` after `lockWorkflowRun`.
+  test("locks the nodes before the run, as a worker finishing a node does", async () => {
+    const { storage, connectionString, schemaName } = await createTestStorage()
+    const sql = createPgClient({ connectionString, schemaName, max: 2 })
+    const projectId = "my-app"
+    const runId = "wf-run-cancelled-mid-finish"
+    const nodeRunId = `${runId}:node:0`
+
+    try {
+      const executionId = await createTestWorkflowExecution(storage.executions, {
+        projectId,
+        workflowId: "review-workflow",
+        runId,
+      })
+      await storage.workflowRuns.queue({
+        id: runId,
+        projectId,
+        executionId,
+        workflowId: "review-workflow",
+        input: {},
+      })
+      const execution = { token: "worker", queueLeaseExpiresAt: new Date(Date.now() + 60_000) }
+      await storage.workflowRuns.startOrReclaim({ projectId, id: runId, execution })
+      await storage.workflowRuns.nodes.start({
+        id: nodeRunId,
+        projectId,
+        workflowRunId: runId,
+        workflowId: "review-workflow",
+        nodeIndex: 0,
+        nodeType: "step",
+        nodeId: "review",
+        nodeKey: "review",
+        input: {},
+        executionToken: "worker",
+      })
+
+      // The worker's finish has its node, and is about to take the run.
+      const worker = await sql.reserve()
+      await worker.unsafe("BEGIN")
+      await worker.unsafe("SELECT id FROM workflow_node_runs WHERE id = $1 FOR UPDATE", [nodeRunId])
+
+      const cancelling = storage.workflowRuns.cancel({ projectId, id: runId })
+      await waitForLockWait(sql)
+
+      await worker.unsafe("SET LOCAL lock_timeout = '3s'")
+      const runLock = await worker
+        .unsafe("SELECT id FROM workflow_runs WHERE id = $1 FOR UPDATE", [runId])
+        .then(() => "taken")
+        .catch((error: unknown) => (error instanceof Error ? error.message : String(error)))
+      await worker.unsafe("COMMIT")
+      worker.release()
+
+      const cancelled = await cancelling
+      expect(runLock).toBe("taken")
+      expect(cancelled.run.status).toBe("cancelled")
+      expect(cancelled.nodes.map((node) => node.status)).toEqual(["cancelled"])
+    } finally {
+      await sql.end()
+      await disposeTestStorage(storage)
+    }
+  })
+})
+
+describe("PgWorkflowRunStorage cancel of a run whose node starts meanwhile", () => {
+  // Before the fix a node that started between the cancel's two locks was skipped, and stayed
+  // running on the cancelled run: reproduce by dropping the first `assertCancelSawNodes` in
+  // `cancel`, and the first cancel below succeeds with that node left running.
+  test("refuses, so that the next try ends the node with the run", async () => {
+    const { storage, connectionString, schemaName } = await createTestStorage()
+    const sql = createPgClient({ connectionString, schemaName, max: 2 })
+    const projectId = "my-app"
+    const runId = "wf-run-node-starts-mid-cancel"
+
+    try {
+      const executionId = await createTestWorkflowExecution(storage.executions, {
+        projectId,
+        workflowId: "review-workflow",
+        runId,
+      })
+      await storage.workflowRuns.queue({
+        id: runId,
+        projectId,
+        executionId,
+        workflowId: "review-workflow",
+        input: {},
+      })
+      const execution = { token: "worker", queueLeaseExpiresAt: new Date(Date.now() + 60_000) }
+      await storage.workflowRuns.startOrReclaim({ projectId, id: runId, execution })
+
+      // The worker's node start holds the run while it inserts the node.
+      const worker = await sql.reserve()
+      await worker.unsafe("BEGIN")
+      await worker.unsafe("SELECT id FROM workflow_runs WHERE id = $1 FOR UPDATE", [runId])
+
+      const cancelling = storage.workflowRuns
+        .cancel({ projectId, id: runId })
+        .catch((error: unknown) => error)
+      await waitForLockWait(sql)
+
+      await worker.unsafe(
+        `INSERT INTO workflow_node_runs (project_id, id, workflow_run_id, workflow_id, node_index,
+           node_type, node_id, node_key, status, input, started_at)
+         VALUES ($1, $2, $3, 'review-workflow', 0, 'step', 'review', 'review', 'running', '{}', now())`,
+        [projectId, `${runId}:node:0`, runId]
+      )
+      await worker.unsafe("COMMIT")
+      worker.release()
+
+      expect(isStorageSerializationFailure(await cancelling)).toBe(true)
+
+      const cancelled = await storage.workflowRuns.cancel({ projectId, id: runId })
+      expect(cancelled.run.status).toBe("cancelled")
+      expect(cancelled.nodes.map((node) => `${node.id}:${node.status}`)).toEqual([
+        `${runId}:node:0:cancelled`,
+      ])
+    } finally {
+      await sql.end()
+      await disposeTestStorage(storage)
+    }
+  })
+})
+
+/** Until another session of this database waits on a row lock. */
+async function waitForLockWait(sql: ReturnType<typeof createPgClient>): Promise<void> {
+  const deadline = Date.now() + 5_000
+  for (;;) {
+    const [row] = await sql.unsafe<{ waiting: number }[]>(
+      `SELECT count(*)::int AS waiting FROM pg_stat_activity
+       WHERE datname = current_database() AND wait_event_type = 'Lock'`
+    )
+    if ((row?.waiting ?? 0) > 0) return
+    if (Date.now() > deadline) throw new Error("[Test] The cancel never waited on a lock.")
+    await Bun.sleep(5)
+  }
 }
