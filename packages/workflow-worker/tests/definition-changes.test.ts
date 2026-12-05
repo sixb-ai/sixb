@@ -301,6 +301,85 @@ describe("a deploy that changes a workflow while a run waits on a review", () =>
   })
 })
 
+describe("a deploy while a run waits past nodes its conditions skipped", () => {
+  /** Classify, end if it is other, check the sender of an invoice, then wait for a person. */
+  function routed(
+    options: { readonly checks?: "invoice" | "quote"; readonly ends?: boolean } = {}
+  ) {
+    const classified = defineWorkflow("classify-thread")
+      .input({ thread: ref(EmailThread) })
+      .then(classify(["invoice", "quote", "other"], "quote"))
+    const ended =
+      options.ends === false
+        ? classified
+        : classified.endIf(({ steps }) => steps.classify.p.kind.eq("other"))
+
+    return ended
+      .if(({ steps }) => steps.classify.p.kind.eq(options.checks ?? "invoice"))
+      .then(checkSender, ({ input }) => ({ thread: input.thread }))
+      .then(review, ({ steps }) => ({ kind: steps.classify.kind }))
+      .then(record)
+  }
+
+  async function resumeReview(host: SixbHost, runId: string): Promise<void> {
+    const due = await host.storage.workflowRuns!.wake({
+      projectId: host.id,
+      id: runId,
+      nodeRunId: `${runId}:node:3`,
+    })
+    await enqueueWorkflowResume(host.queues.workflows, { projectId: host.id, run: due!.run })
+  }
+
+  test("keeps the skips when their nodes keep their place, whatever their conditions now say", async () => {
+    const shared = sharedServices()
+    const before = routed()
+    const v1 = release([before], shared)
+    await waitForReview(v1, before, "thread-1", 3)
+
+    // The new release checks the sender of a quote: this run's skip stands.
+    const v2 = release([routed({ checks: "quote" })], shared)
+    await startWorker(v2)
+    await resumeReview(v2, "thread-1")
+
+    const run = await waitFor(
+      () => readRun(v2, "thread-1"),
+      (value) => value?.status !== "waiting" && value?.status !== "running"
+    )
+    expect(run?.status).toBe("succeeded")
+    expect(await readNodes(v2, "thread-1")).toEqual([
+      "classify:succeeded",
+      "end:skipped",
+      "check-sender:skipped",
+      "review-classification:succeeded",
+      "record:succeeded",
+    ])
+  })
+
+  // Make `assertStartedNodesUnchanged` skip the node runs recorded `skipped` to watch the run
+  // resume with its history shifted, and fail on the review it can no longer find.
+  test("fails the run when a skipped node moved, naming it", async () => {
+    const shared = sharedServices()
+    const before = routed()
+    const v1 = release([before], shared)
+    await waitForReview(v1, before, "thread-1", 3)
+
+    const v2 = release([routed({ ends: false })], shared)
+    await startWorker(v2)
+    await resumeReview(v2, "thread-1")
+
+    const run = await waitFor(
+      () => readRun(v2, "thread-1"),
+      (value) => value?.status === "failed"
+    )
+    expect(run?.error).toMatchObject({
+      code: "workflow.definition_changed",
+      message:
+        "The workflow changed in a way this run can't resume on. Node 2, end 'end', is now step 'check-sender'.",
+      details: { nodeId: "end", nodeIndex: 1 },
+    })
+  })
+})
+
 describe("what a stored output fits", () => {
   test("a field added to an output the run returned fails it: every field is required", async () => {
     const shared = sharedServices()

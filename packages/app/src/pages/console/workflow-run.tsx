@@ -7,7 +7,7 @@ import {
 import { useLocale } from "@sixb/ui/lib/i18n"
 import { cn } from "@sixb/ui/lib/utils"
 import { useQuery } from "@tanstack/react-query"
-import { Bot, ChevronRight, Cog, Hand, Hourglass, Workflow, Zap } from "lucide-react"
+import { Bot, ChevronRight, Cog, Flag, Hand, Hourglass, Workflow, Zap } from "lucide-react"
 import { type ComponentType, useMemo, useState } from "react"
 import { Link, useParams } from "react-router-dom"
 import { AgentExecutionTrace } from "../../agent/agent-execution-trace"
@@ -41,7 +41,7 @@ import {
 import { useWorkflowRunLiveUpdates } from "./live-updates"
 import { RunLogs } from "./logs"
 import { useConsoleMessages } from "./messages"
-import { workflowNodeIoSchemas, workflowSchemas } from "./ontology/workflows/utils"
+import { conditionLabel, workflowNodeIoSchemas, workflowSchemas } from "./ontology/workflows/utils"
 import { PillSkeleton, StatsSkeleton } from "./skeletons"
 
 type Run = GetWorkflowRunResponse["run"]
@@ -54,6 +54,7 @@ const nodeIcons: Record<RunNode["nodeType"], ComponentType<{ readonly className?
   intervention: Hand,
   agent: Bot,
   sleep: Hourglass,
+  end: Flag,
 }
 
 const noSchemas: readonly unknown[] = []
@@ -269,7 +270,14 @@ function StepRow({
                 <span className="tabular-nums">{waitLabel}</span>
               </>
             ) : null}
-            {node.finishedAt ? (
+            {node.status === "skipped" && definition?.condition ? (
+              <>
+                <MetaDot />
+                <span className="truncate">
+                  {messages.conditionFalse(conditionLabel(definition.condition))}
+                </span>
+              </>
+            ) : node.finishedAt ? (
               <>
                 <MetaDot />
                 <span className="tabular-nums">
@@ -315,7 +323,9 @@ function StepRow({
               ) : null}
             </p>
           ) : null}
-          {node.nodeType === "agent" ? <AgentTrace run={run} node={node} /> : null}
+          {node.nodeType === "agent" && node.status !== "skipped" ? (
+            <AgentTrace run={run} node={node} />
+          ) : null}
           <div className="grid gap-4 lg:grid-cols-2">
             <ValuePanel
               title={messages.input}

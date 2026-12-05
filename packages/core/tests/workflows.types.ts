@@ -216,7 +216,7 @@ defineIntervention("review-with-defaults")
   .defaults(({ input, workflowInput, steps }) => {
     const invoice: ObjectRef<"Invoice"> = input.invoice
     const workflowRecord: Readonly<Record<string, unknown>> = workflowInput
-    const previousSteps: Readonly<Record<string, Record<string, unknown>>> = steps
+    const previousSteps: Readonly<Record<string, Record<string, unknown> | undefined>> = steps
 
     void workflowRecord
     void previousSteps

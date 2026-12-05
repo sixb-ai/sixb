@@ -31,7 +31,10 @@ export const en = {
       intervention: "Intervention",
       agent: "Agent",
       sleep: "Sleep",
+      end: "End",
     },
+    /** Why a node was skipped: "kind = invoice was false". */
+    conditionFalse: (condition: string) => `${condition} was false`,
     waiting: "Waiting for someone to respond.",
     /** Why a run waits on the node, with when it is due: "Retrying in 8s". */
     retryingIn: (wait: string) => `Retrying in ${wait}`,
@@ -168,7 +171,9 @@ export const fr: Translation<ConsoleMessages> = {
       intervention: "Intervention",
       agent: "Agent",
       sleep: "Pause",
+      end: "Fin",
     },
+    conditionFalse: (condition: string) => `${condition} : faux`,
     waiting: "En attente d’une réponse.",
     retryingIn: (wait: string) => `Nouvelle tentative dans ${wait}`,
     retryingNow: "Nouvelle tentative imminente",

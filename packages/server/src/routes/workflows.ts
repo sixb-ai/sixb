@@ -21,7 +21,9 @@ import {
   snapshotWorkflowInterventionResponse,
   startedNodesChange,
   type WorkflowInterventionNodeDefinition,
+  type WorkflowNodeDefinition,
   wakeNextWorkflowRun,
+  workflowConditionShape,
   workflowDefinitionChanged,
   workflowShape,
 } from "@sixb/core/internal/workflows"
@@ -395,60 +397,76 @@ function serializeWorkflow(
     id: workflow.id,
     folder,
     input: workflow.input,
+    ...(workflow.output === undefined ? {} : { output: workflow.output }),
     triggers: workflow.triggers,
-    nodes: workflow.nodes.map((node) => {
-      if (node.type === "step") {
-        return {
-          type: "step" as const,
-          id: node.id,
-          key: node.key,
-          input: node.step.input,
-          output: node.step.output,
-        }
-      }
-
-      if (node.type === "action") {
-        return {
-          type: "action" as const,
-          id: node.id,
-          key: node.key,
-          ...(node.action.binding.kind === "object"
-            ? { objectTypeId: node.action.binding.objectType.id }
-            : {}),
-          params: node.action.params,
-        }
-      }
-
-      if (node.type === "agent") {
-        return {
-          type: "agent" as const,
-          id: node.id,
-          key: node.key,
-          input: node.agentStep.input,
-          output: node.agentStep.output,
-        }
-      }
-
-      if (node.type === "sleep") {
-        return {
-          type: "sleep" as const,
-          id: node.id,
-          key: node.key,
-          ...(node.durationMs === undefined ? {} : { durationMs: node.durationMs }),
-        }
-      }
-
-      return {
-        type: "intervention" as const,
-        id: node.id,
-        key: node.key,
-        input: node.intervention.input,
-        response: node.intervention.response,
-        description: node.intervention.description,
-      }
-    }),
+    nodes: workflow.nodes.map((node) => ({
+      ...serializeWorkflowNode(node),
+      ...conditionField(node),
+    })),
     latestRun,
   })
+}
+
+/** A node's condition, as the workflow's shape records it. */
+function conditionField(node: WorkflowNodeDefinition) {
+  const condition = workflowConditionShape(node)
+  return condition === undefined ? {} : { condition }
+}
+
+function serializeWorkflowNode(node: WorkflowNodeDefinition) {
+  if (node.type === "step") {
+    return {
+      type: "step" as const,
+      id: node.id,
+      key: node.key,
+      input: node.step.input,
+      output: node.step.output,
+    }
+  }
+
+  if (node.type === "action") {
+    return {
+      type: "action" as const,
+      id: node.id,
+      key: node.key,
+      ...(node.action.binding.kind === "object"
+        ? { objectTypeId: node.action.binding.objectType.id }
+        : {}),
+      params: node.action.params,
+    }
+  }
+
+  if (node.type === "agent") {
+    return {
+      type: "agent" as const,
+      id: node.id,
+      key: node.key,
+      input: node.agentStep.input,
+      output: node.agentStep.output,
+    }
+  }
+
+  if (node.type === "sleep") {
+    return {
+      type: "sleep" as const,
+      id: node.id,
+      key: node.key,
+      ...(node.durationMs === undefined ? {} : { durationMs: node.durationMs }),
+    }
+  }
+
+  if (node.type === "end") {
+    return { type: "end" as const, id: node.id, key: node.key }
+  }
+
+  return {
+    type: "intervention" as const,
+    id: node.id,
+    key: node.key,
+    input: node.intervention.input,
+    response: node.intervention.response,
+    description: node.intervention.description,
+  }
 }
 
 /**

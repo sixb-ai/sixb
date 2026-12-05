@@ -167,6 +167,7 @@ const SHIPPED_MIGRATIONS = [
   "126-workflow-definitions",
   "127-workflow-node-attempts",
   "128-workflow-concurrency-keys",
+  "129-workflow-node-conditions",
 ]
 
 const steps = postgresStorageMigrations.steps
@@ -780,6 +781,49 @@ describe("Postgres storage migrations", () => {
       )
       expect(check).toEqual({ convalidated: false })
       expect(await insertNode(2, "branch").catch((error) => error)).toBeInstanceOf(Error)
+    })
+  })
+
+  test("node runs from before 129 stay, and a node can be skipped or end the run", async () => {
+    // Removal proof: drop either DROP CONSTRAINT of 129; its old check rejects the skipped node or
+    // the end node below. Drop a NOT VALID and that check validates every row under the lock.
+    const index = indexOf("129-workflow-node-conditions")
+    await withDatabase({ migrateThrough: index }, async ({ storage, sql, migrateThrough }) => {
+      const insertNode = (nodeIndex: number, nodeType: string, status: string) =>
+        sql.unsafe(
+          `INSERT INTO workflow_node_runs (project_id, id, workflow_run_id, workflow_id, node_index,
+             node_type, node_id, node_key, status, input, started_at)
+           VALUES ('project-a', $1, 'run', 'classify', $2, $3, $4, $4, $5, '{}', now())`,
+          [`run:node:${nodeIndex}`, nodeIndex, nodeType, `node-${nodeIndex}`, status]
+        )
+      await insertNode(0, "step", "succeeded")
+
+      await migrateThrough(index + 1)
+      await insertNode(1, "step", "skipped")
+      await insertNode(2, "end", "succeeded")
+
+      const nodes = await storage.workflowRuns.nodes.list({
+        projectId: "project-a",
+        workflowRunId: "run",
+        order: "asc",
+      })
+      expect(nodes.nodes.map(({ nodeType, status }) => ({ nodeType, status }))).toEqual([
+        { nodeType: "step", status: "succeeded" },
+        { nodeType: "step", status: "skipped" },
+        { nodeType: "end", status: "succeeded" },
+      ])
+
+      const checks = await sql.unsafe<{ conname: string; convalidated: boolean }[]>(
+        `SELECT conname, convalidated FROM pg_constraint
+         WHERE conrelid = 'workflow_node_runs'::regclass
+           AND conname IN ('workflow_node_runs_status_check', 'workflow_node_runs_node_type_check')
+         ORDER BY conname`
+      )
+      expect([...checks]).toEqual([
+        { conname: "workflow_node_runs_node_type_check", convalidated: false },
+        { conname: "workflow_node_runs_status_check", convalidated: false },
+      ])
+      expect(await insertNode(3, "step", "paused").catch((error) => error)).toBeInstanceOf(Error)
     })
   })
 

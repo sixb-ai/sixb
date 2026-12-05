@@ -660,11 +660,11 @@ describe("runWorkflowJob", () => {
       "find-best-invoice",
       "review-invoice-match",
     ])
-    expect(result.steps.findBestInvoice.invoice).toEqual({
+    expect(result.steps.findBestInvoice?.invoice).toEqual({
       objectTypeId: "Invoice",
       primaryId: "inv_1",
     })
-    expect(result.steps.reviewInvoiceMatch.invoice).toEqual({
+    expect(result.steps.reviewInvoiceMatch?.invoice).toEqual({
       objectTypeId: "Invoice",
       primaryId: "inv_1",
     })
@@ -1087,11 +1087,11 @@ describe("runWorkflowJob", () => {
     expect(nodes.nodes[1]?.output).toEqual({
       invoice: { objectTypeId: "Invoice", primaryId: "inv_reviewed" },
     })
-    expect(resumed.steps.reviewBeforeAttach.invoice).toEqual({
+    expect(resumed.steps.reviewBeforeAttach?.invoice).toEqual({
       objectTypeId: "Invoice",
       primaryId: "inv_reviewed",
     })
-    expect(resumed.steps.attachReviewedInvoice.invoice).toEqual({
+    expect(resumed.steps.attachReviewedInvoice?.invoice).toEqual({
       objectTypeId: "Invoice",
       primaryId: "inv_reviewed",
     })

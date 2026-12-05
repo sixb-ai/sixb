@@ -49,5 +49,7 @@ function workflowNodeFailureChild(
       return { type: "intervention", interventionId: node.intervention.id }
     case "sleep":
       return { type: "sleep" }
+    case "end":
+      return { type: "end" }
   }
 }

@@ -48,6 +48,7 @@ export const en = {
     failed: "Failed",
     cancelled: "Cancelled",
     superseded: "Superseded",
+    skipped: "Skipped",
   },
   unrecorded: {
     title: (what: string) => `${what} are not recorded`,
@@ -96,6 +97,7 @@ export const fr: Translation<typeof en> = {
     failed: "Échec",
     cancelled: "Annulé",
     superseded: "Remplacé",
+    skipped: "Ignoré",
   },
   unrecorded: {
     title: (what: string) => `${what} : non enregistrées`,
@@ -743,6 +745,7 @@ export type RunStatus =
   | "failed"
   | "cancelled"
   | "superseded"
+  | "skipped"
 
 const statusTones: Record<RunStatus, Tone> = {
   queued: "muted",
@@ -752,6 +755,7 @@ const statusTones: Record<RunStatus, Tone> = {
   failed: "error",
   cancelled: "warn",
   superseded: "muted",
+  skipped: "muted",
 }
 
 /** A run's status as a pill. */

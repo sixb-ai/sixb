@@ -90,7 +90,53 @@ export function workflowNodeIoSchemas(node: WorkflowNode): {
     case "sleep":
       // Records its wake time as `{ until }`, and passes the output before it on.
       return { input: fieldRecordSchema({ until: "string" }), output: null }
+    case "end":
+      // Records what the run ended with: the workflow's declared output, if any.
+      return { input: fieldRecordSchema({}), output: null }
   }
+}
+
+type WorkflowCondition = NonNullable<WorkflowNode["condition"]>
+
+const CONDITION_OPERATORS: Record<string, string> = {
+  eq: "=",
+  notEq: "≠",
+  gt: ">",
+  gte: "≥",
+  lt: "<",
+  lte: "≤",
+}
+
+/**
+ * A node's condition in a line, as its edge on the canvas shows it: "kind = invoice". A field is
+ * named without the step it comes from; the node's panel says more.
+ */
+export function conditionLabel(condition: WorkflowCondition): string {
+  switch (condition.kind) {
+    case "all":
+    case "any":
+      return condition.predicates
+        .map((child) => {
+          const label = conditionLabel(child as WorkflowCondition)
+          return isCombined(child) ? `(${label})` : label
+        })
+        .join(condition.kind === "all" ? " and " : " or ")
+    case "not":
+      return `not (${conditionLabel(condition.predicate as WorkflowCondition)})`
+    case "property": {
+      const field = condition.propertyId.split(".").at(-1) ?? condition.propertyId
+      if (condition.op === "isPresent") return `${field} is set`
+      if (condition.op === "isMissing") return `${field} is missing`
+      return `${field} ${CONDITION_OPERATORS[condition.op] ?? condition.op} ${String(condition.value)}`
+    }
+    default:
+      return "a condition"
+  }
+}
+
+function isCombined(condition: unknown): boolean {
+  const kind = (condition as { kind?: unknown }).kind
+  return kind === "all" || kind === "any"
 }
 
 /** Every schema a workflow declares, as sources of value types. */

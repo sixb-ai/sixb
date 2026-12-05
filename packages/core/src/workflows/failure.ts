@@ -26,6 +26,7 @@ export interface WorkflowNodeFailureIdentity extends WorkflowNodeFailureIdentity
     | { readonly type: "agent"; readonly agentStepId: string }
     | { readonly type: "intervention"; readonly interventionId: string }
     | { readonly type: "sleep" }
+    | { readonly type: "end" }
 }
 
 /** Translate a node-local failure into the workflow primitive's durable vocabulary. */
@@ -128,6 +129,7 @@ function workflowNodeFailureDetails(identity: WorkflowNodeFailureIdentity) {
     case "intervention":
       return { ...base, interventionId: identity.child.interventionId }
     case "sleep":
+    case "end":
       return base
   }
 }

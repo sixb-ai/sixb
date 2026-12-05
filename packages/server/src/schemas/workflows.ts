@@ -14,6 +14,7 @@ import {
   PrincipalSchema,
   sixbFailureSchema,
 } from "./common"
+import { RulePredicateSchema } from "./rules"
 
 export const WorkflowIOSnapshotSchema = z.record(JsonValueSchema)
 
@@ -95,44 +96,59 @@ const WorkflowTriggerSchema = z.object({
   scheduleId: z.string(),
 })
 
-const WorkflowNodeSchema = z.union([
-  z.object({
-    type: z.literal("step"),
-    id: z.string(),
-    key: z.string(),
-    input: WorkflowIOSnapshotSchema,
-    output: WorkflowIOSnapshotSchema,
-  }),
-  z.object({
-    type: z.literal("action"),
-    id: z.string(),
-    key: z.string(),
-    objectTypeId: z.string().optional(),
-    params: WorkflowIOSnapshotSchema,
-  }),
-  z.object({
-    type: z.literal("intervention"),
-    id: z.string(),
-    key: z.string(),
-    input: WorkflowIOSnapshotSchema,
-    response: WorkflowIOSnapshotSchema,
-    description: z.string().optional(),
-  }),
-  z.object({
-    type: z.literal("agent"),
-    id: z.string(),
-    key: z.string(),
-    input: WorkflowIOSnapshotSchema,
-    output: WorkflowIOSnapshotSchema,
-  }),
-  z.object({
-    type: z.literal("sleep"),
-    id: z.string(),
-    key: z.string(),
-    /** Absent when the workflow computes the wake time from its steps. */
-    durationMs: z.number().int().positive().optional(),
-  }),
-])
+const WorkflowNodeSchema = z
+  .union([
+    z.object({
+      type: z.literal("step"),
+      id: z.string(),
+      key: z.string(),
+      input: WorkflowIOSnapshotSchema,
+      output: WorkflowIOSnapshotSchema,
+    }),
+    z.object({
+      type: z.literal("action"),
+      id: z.string(),
+      key: z.string(),
+      objectTypeId: z.string().optional(),
+      params: WorkflowIOSnapshotSchema,
+    }),
+    z.object({
+      type: z.literal("intervention"),
+      id: z.string(),
+      key: z.string(),
+      input: WorkflowIOSnapshotSchema,
+      response: WorkflowIOSnapshotSchema,
+      description: z.string().optional(),
+    }),
+    z.object({
+      type: z.literal("agent"),
+      id: z.string(),
+      key: z.string(),
+      input: WorkflowIOSnapshotSchema,
+      output: WorkflowIOSnapshotSchema,
+    }),
+    z.object({
+      type: z.literal("sleep"),
+      id: z.string(),
+      key: z.string(),
+      /** Absent when the workflow computes the wake time from its steps. */
+      durationMs: z.number().int().positive().optional(),
+    }),
+    z.object({
+      type: z.literal("end"),
+      id: z.string(),
+      key: z.string(),
+    }),
+  ])
+  .and(
+    z.object({
+      /**
+       * A node that runs on a condition carries it: the run skips the node when it is false. An end
+       * node always has one, and ends the run when it holds.
+       */
+      condition: RulePredicateSchema.optional(),
+    })
+  )
 
 /** Why a waiting run waits, and when it is due once that is known. */
 const WorkflowRunWaitSchema = z.object({
@@ -190,10 +206,11 @@ export const WorkflowNodeRunSchema = z.object({
   workflowRunId: z.string(),
   workflowId: z.string(),
   nodeIndex: z.number(),
-  nodeType: z.enum(["step", "action", "intervention", "agent", "sleep"]),
+  nodeType: z.enum(["step", "action", "intervention", "agent", "sleep", "end"]),
   nodeId: z.string(),
   nodeKey: z.string(),
-  status: z.enum(["running", "waiting", "succeeded", "failed", "cancelled"]),
+  /** `skipped`: the node runs on a condition, which was false. */
+  status: z.enum(["running", "waiting", "succeeded", "failed", "cancelled", "skipped"]),
   input: WorkflowIOSnapshotSchema,
   startedAt: z.string(),
   finishedAt: z.string().optional(),
@@ -236,6 +253,8 @@ export const WorkflowSchema = z.object({
   id: z.string(),
   folder: DefinitionFolderSchema,
   input: WorkflowIOSnapshotSchema,
+  /** What a run returns, for a workflow that declares it. */
+  output: WorkflowIOSnapshotSchema.optional(),
   triggers: z.array(WorkflowTriggerSchema),
   nodes: z.array(WorkflowNodeSchema),
   latestRun: WorkflowRunSummarySchema.nullable(),

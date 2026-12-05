@@ -19,6 +19,7 @@ import { SandboxError } from "../sandboxes/errors"
 import type { ScheduleDefinition } from "../schedules"
 import type { SecurityDefinitionCatalog } from "../security"
 import { workflowConcurrency } from "./concurrency"
+import { validateWorkflowCondition } from "./conditions"
 import { WorkflowDefinitionError, WorkflowValidationError } from "./errors"
 import type {
   AgentStepDefinition,
@@ -29,6 +30,7 @@ import type {
   WorkflowActionNodeDefinition,
   WorkflowAgentNodeDefinition,
   WorkflowDefinition,
+  WorkflowEndNodeDefinition,
   WorkflowInterventionNodeDefinition,
   WorkflowNodeDefinition,
   WorkflowSleepNodeDefinition,
@@ -94,12 +96,17 @@ export function isWorkflowDefinition(value: unknown): value is WorkflowDefinitio
     value.kind === "workflow" &&
     typeof value.id === "string" &&
     isRecord(value.input) &&
+    (value.output === undefined || isRecord(value.output)) &&
     Array.isArray(value.triggers) &&
     Array.isArray(value.nodes)
   )
 }
 
-export function validateWorkflowDefinition(value: unknown): asserts value is WorkflowDefinition {
+/** `valueTypesById` lets conditions on value types be checked too, as startup does. */
+export function validateWorkflowDefinition(
+  value: unknown,
+  options: { readonly valueTypesById?: ReadonlyMap<string, ValueType> } = {}
+): asserts value is WorkflowDefinition {
   if (!isWorkflowDefinition(value)) {
     throw new WorkflowDefinitionError("Invalid workflow definition.")
   }
@@ -115,8 +122,25 @@ export function validateWorkflowDefinition(value: unknown): asserts value is Wor
   const nodeIds = new Set<string>()
   const nodeKeys = new Set<string>()
 
-  for (const node of value.nodes) {
+  for (const [index, node] of value.nodes.entries()) {
     validateWorkflowNodeDefinition(value.id, node)
+
+    if (node.type === "end" && node.mapper !== undefined && value.output === undefined) {
+      throw new WorkflowDefinitionError(
+        `Workflow "${value.id}" end "${node.id}" returns an output the workflow does not declare. Add .output({...}) before the first node.`
+      )
+    }
+
+    if (node.condition !== undefined) {
+      validateWorkflowCondition({
+        workflowId: value.id,
+        nodeId: node.id,
+        condition: node.condition,
+        workflowInput: value.input,
+        nodesBefore: value.nodes.slice(0, index),
+        ...(options.valueTypesById ? { valueTypesById: options.valueTypesById } : {}),
+      })
+    }
 
     if (nodeIds.has(node.id)) {
       throw new WorkflowDefinitionError(
@@ -132,18 +156,99 @@ export function validateWorkflowDefinition(value: unknown): asserts value is Wor
     }
     nodeKeys.add(node.key)
   }
+
+  if (value.output !== undefined) assertDeclaredOutputReachable(value, value.output)
+}
+
+/** What a run's current output can be at some point: the node that returned it, and its fields. */
+interface PossibleOutput {
+  /** The node whose output it is; absent for the workflow's input. */
+  readonly nodeId?: string
+  readonly fields: Readonly<Record<string, unknown>>
+}
+
+/**
+ * A run ends with its current output at the end of the chain and at each `.endIf()` without a
+ * mapper. That output is the one of the last node that ran: after a node on a condition, either
+ * its own or the one before it. Each of them must carry every field `.output()` declares; their
+ * values are checked when the run ends.
+ */
+function assertDeclaredOutputReachable(
+  workflow: WorkflowDefinition,
+  output: Readonly<Record<string, unknown>>
+): void {
+  let possible: readonly PossibleOutput[] = [{ fields: workflow.input }]
+
+  for (const node of workflow.nodes) {
+    if (node.type === "end") {
+      if (node.mapper === undefined) assertOutputFields(workflow, output, possible, `"${node.id}"`)
+      continue
+    }
+
+    const fields = guaranteedOutputFields(node)
+    if (fields === null) continue
+
+    const produced = { nodeId: node.id, fields }
+    possible = node.condition === undefined ? [produced] : [...possible, produced]
+  }
+
+  assertOutputFields(workflow, output, possible, "the end of the workflow")
+}
+
+/** The fields a node's output always has: an intervention's optional answers are not. */
+function guaranteedOutputFields(
+  node: WorkflowNodeDefinition
+): Readonly<Record<string, unknown>> | null {
+  switch (node.type) {
+    case "step":
+      return node.step.output
+    case "agent":
+      return node.agentStep.output
+    case "intervention":
+      return Object.fromEntries(
+        Object.entries(node.intervention.response).filter(([, field]) =>
+          isInterventionResponseFieldRequired(field)
+        )
+      )
+    case "action":
+    case "sleep":
+    case "end":
+      return null
+  }
+}
+
+function assertOutputFields(
+  workflow: WorkflowDefinition,
+  output: Readonly<Record<string, unknown>>,
+  possible: readonly PossibleOutput[],
+  endingAt: string
+): void {
+  for (const candidate of possible) {
+    const missing = Object.keys(output).find((field) => !Object.hasOwn(candidate.fields, field))
+    if (missing === undefined) continue
+
+    const source =
+      candidate.nodeId === undefined ? "its input" : `the output of "${candidate.nodeId}"`
+    throw new WorkflowDefinitionError(
+      `[Sixb] Workflow "${workflow.id}" declares output field "${missing}", but a run that ends at ${endingAt} returns ${source}, which has no "${missing}". Return it from that node, or end earlier with .endIf(condition, output).`
+    )
+  }
 }
 
 export function validateWorkflowsAtStartup(options: {
   workflows: readonly WorkflowDefinition[]
   registeredSchedules: ReadonlyMap<string, ScheduleDefinition>
   registeredActionIds: ReadonlySet<string>
+  valueTypesById?: ReadonlyMap<string, ValueType>
   models?: ModelCatalog
   tools: AgentToolCatalog
   skills: AgentSkillCatalog
 }): readonly WorkflowDefinition[] {
   for (const workflow of options.workflows) {
-    validateWorkflowDefinition(workflow)
+    validateWorkflowDefinition(
+      workflow,
+      options.valueTypesById ? { valueTypesById: options.valueTypesById } : {}
+    )
 
     for (const trigger of workflow.triggers) {
       validateWorkflowTriggerAtStartup(
@@ -256,6 +361,21 @@ export function validateWorkflowInput(params: {
     shape: params.workflow.input,
     value: params.value,
     path: `Workflow "${params.workflow.id}" input`,
+    valueTypesById: params.valueTypesById,
+  })
+}
+
+/** A run's output, for a workflow that declares `.output()`: checked when the run ends. */
+export function validateWorkflowOutput(params: {
+  readonly workflowId: string
+  readonly output: Readonly<Record<string, SchemaOrRef>>
+  readonly value: unknown
+  readonly valueTypesById: ReadonlyMap<string, ValueType>
+}): Readonly<Record<string, unknown>> {
+  return validateWorkflowContractRecord({
+    shape: params.output,
+    value: params.value,
+    path: `Workflow "${params.workflowId}" output`,
     valueTypesById: params.valueTypesById,
   })
 }
@@ -412,7 +532,28 @@ function validateWorkflowNodeDefinition(workflowId: string, node: WorkflowNodeDe
     return
   }
 
+  if (node.type === "end") {
+    validateEndNodeDefinition(workflowId, node)
+    return
+  }
+
   throw new WorkflowDefinitionError(`Workflow "${workflowId}" contains an unsupported node type.`)
+}
+
+function validateEndNodeDefinition(workflowId: string, node: WorkflowEndNodeDefinition): void {
+  if (typeof node.id !== "string" || !node.id.trim() || typeof node.key !== "string") {
+    throw new WorkflowDefinitionError(`Workflow "${workflowId}" contains an end without an id.`)
+  }
+  if (!isRecord(node.condition)) {
+    throw new WorkflowDefinitionError(
+      `Workflow "${workflowId}" end "${node.id}" needs the condition it ends the run on.`
+    )
+  }
+  if (node.mapper !== undefined && typeof node.mapper !== "function") {
+    throw new WorkflowDefinitionError(
+      `Workflow "${workflowId}" end "${node.id}" output must be a function.`
+    )
+  }
 }
 
 function validateSleepNodeDefinition(workflowId: string, node: WorkflowSleepNodeDefinition): void {
