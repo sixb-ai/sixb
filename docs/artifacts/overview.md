@@ -1090,13 +1090,15 @@ An artifact is its owner's until they share it. Four things share one:
 | [An object](#hold-an-artifact-in-an-object) that holds it | whoever reads the object | those who may edit the object change it |
 
 Each reader gets the most any of these gives them. `sixb.artifacts.sharing(id)` lists them all for
-the artifact's page: whom its owner shared it with, its links, and the conversations and objects
-the caller reads that reach it. It answers `null` for an artifact the caller cannot read.
+the artifact's page: its owner, whom they shared it with, its links, and the conversations and
+objects the caller reads that reach it. It answers `null` for an artifact the caller cannot read.
 
 ### Share with people
 
 The Share button in an artifact's header lets its owner add people by name or email, their
-groups, and everyone in the project, each as a viewer or an editor. Your code does the same:
+groups, and everyone in the project, each as a viewer or an editor. Everyone else who reads the
+artifact opens the same dialog to see who has access, and to copy the artifact page's link, which
+opens for those people only. Your code does the same:
 
 ```ts
 await sixb.artifacts.share(artifact.id, [
@@ -1164,9 +1166,8 @@ address stops opening. In server code, `sixb.artifacts.links.create(id)` returns
 - **Only the latest.** A guest has no version menu and no restore points: what you take out of the
   artifact is gone from their view too. A frame a deck or page opened in keeps showing its version
   until it expires, within an hour.
-- **Whoever changes it knows.** While a link is on, a globe shows on its owner's Share button,
-  and beside the title for its editors, and `sharing` lists the link for them. The agent is told
-  before it writes to it.
+- **Whoever changes it knows.** While a link is on, a globe shows on Share for everyone who may
+  change it, and `sharing` lists the link for them. The agent is told before it writes to it.
 - **Guests read none of your data.** A live sheet's rows, a page's queries, and a designed
   document's fields show to a guest as they do to someone who may not read that data. Everything
   else is the artifact's own content and shows in full, including a designed document's version

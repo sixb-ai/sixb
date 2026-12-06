@@ -653,6 +653,9 @@ const ArtifactLinkSchema = z.object({
 })
 
 export const ArtifactSharingResponseSchema = ArtifactPeopleResponseSchema.extend({
+  owner: z
+    .object({ principal: PrincipalSchema, name: z.string().optional() })
+    .describe("Who owns it, by name where one is known"),
   conversations: z
     .array(z.object({ threadId: z.string(), title: z.string().optional() }))
     .describe("The conversations you read that share the artifact"),

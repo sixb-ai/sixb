@@ -33,13 +33,11 @@ import {
   ArrowUpRight,
   Check,
   Globe,
-  Link2,
   LoaderCircle,
   Maximize2,
   MoreHorizontal,
   PencilLine,
   Redo2,
-  RefreshCw,
   RotateCcw,
   Trash2,
   TriangleAlert,
@@ -50,7 +48,6 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import { useCurrentUser } from "../session"
 import { useSharedGuest } from "../shared-session"
-import { useCopyFeedback } from "./copy-feedback"
 import { DownloadMenu } from "./downloads"
 import { type ArtifactDraft, EditSessionProvider, saveDraft } from "./edit-session"
 import { MarkdownDocument } from "./editor/markdown-document"
@@ -692,11 +689,13 @@ function ArtifactHeader({
     artifact.kind === "video" && heldLive && liveView.editable ? liveView.start : undefined
   // A canvas is edited where it is read, its undo and redo in the header beside the rest.
   const editsCanvas = artifact.kind === "canvas" && heldLive && liveView.editing
-  // The page's own link, which a phone's header folds into More, so Share keeps its words.
+  // The page's own link, which Share copies: an observer and a link's guest have none to pass on.
   const pageLink =
     chrome.withoutPageLink || guest
       ? undefined
       : () => artifactLink(target, artifact.latestVersion, location.origin)
+  // Share is everyone's who may pass the artifact on: its owner changes it, the others read it.
+  const shareable = !guest && (detail.access === "owner" || pageLink !== undefined)
   if (liveView?.editing && !editsCanvas) {
     return <LiveEditBar chrome={chrome} detail={detail} version={version} liveView={liveView} />
   }
@@ -804,7 +803,6 @@ function ArtifactHeader({
           <span className="hidden @sm:contents">
             <ArtifactHolders artifactId={artifact.id} />
           </span>
-          {detail.access === "update" && !guest ? <LinkGlobe artifactId={artifact.id} /> : null}
           {live ? <LiveStatus version={version} /> : null}
           {heldLive && (editsCanvas || liveView.state.connection === "offline") ? (
             <LiveSaveStatus state={liveView.state} />
@@ -813,7 +811,6 @@ function ArtifactHeader({
         </>
       }
     >
-      {live ? <RefreshButton version={version} /> : null}
       {heldLive ? (
         videoEdit ? (
           <span className="hidden @md:contents">
@@ -838,34 +835,21 @@ function ArtifactHeader({
         <EntryDownloadMenu version={version} kind={artifact.kind} />
       )}
       {artifact.kind === "video" && version.exportable ? (
-        <VideoExportActions
-          detail={detail}
-          chrome={chrome}
-          version={version}
-          onEdit={videoEdit}
-          pageLink={pageLink}
-        />
+        <VideoExportActions detail={detail} chrome={chrome} version={version} onEdit={videoEdit} />
       ) : (
         <ArtifactMenu
           detail={detail}
           chrome={chrome}
-          folded={
-            videoEdit || pageLink ? (
-              <>
-                {videoEdit ? <VideoEditEntry onEdit={videoEdit} /> : null}
-                {pageLink ? <CopyLinkEntry link={pageLink} /> : null}
-              </>
-            ) : null
-          }
+          folded={videoEdit ? <VideoEditEntry onEdit={videoEdit} /> : null}
         />
       )}
-      {pageLink ? (
-        <span className="hidden @md:contents">
-          <CopyLinkButton link={pageLink} />
-        </span>
-      ) : null}
-      {detail.access === "owner" && !guest ? (
-        <ShareButton artifact={artifact} title={version.title} />
+      {shareable ? (
+        <ShareButton
+          artifactId={artifact.id}
+          title={version.title}
+          manage={detail.access === "owner"}
+          pageLink={pageLink}
+        />
       ) : null}
     </ViewerBar>
   )
@@ -936,7 +920,7 @@ function LiveUndo({ liveView }: { readonly liveView: LiveView }) {
 /** How long the header trusts whether the artifact's link is on, before reading it again. */
 const LINK_STALE_MS = 60_000
 
-/** Whether anyone with a link may view the artifact, for whoever may change it. */
+/** Whether anyone with a link may view the artifact: only whoever may change it is told. */
 function useLinkOn(artifactId: string): boolean {
   const sharing = useQuery({
     ...getArtifactSharingOptions({ path: { artifactId } }),
@@ -947,36 +931,14 @@ function useLinkOn(artifactId: string): boolean {
 }
 
 /**
- * While anyone with a link may view the artifact, an editor sees a globe beside its title: each
- * change they make reaches the link's guests too. Its owner sees it on Share.
- */
-function LinkGlobe({ artifactId }: { readonly artifactId: string }) {
-  const messages = useArtifactMessages().share
-  if (!useLinkOn(artifactId)) return null
-
-  return (
-    <HeaderTooltip label={messages.linkNotice}>
-      <span
-        role="img"
-        tabIndex={0}
-        aria-label={messages.linkNotice}
-        className="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      >
-        <Globe aria-hidden="true" className="size-3.5" />
-      </span>
-    </HeaderTooltip>
-  )
-}
-
-/**
  * Says a version's data is live, and when the reader last read it, in their time zone: the time
- * alone on the day, the date with it after. A narrow header keeps its dot, the words in its title;
- * a phone's leaves it to Refresh.
+ * alone on the day, the date with it after. Pressed, it reads every query again, its dot pulsing
+ * meanwhile. A narrow header keeps its dot, the words in its title.
  */
 function LiveStatus({ version }: { readonly version: ArtifactVersion }) {
   const messages = useArtifactMessages().viewer
   const locale = useLocale()
-  const { readAt } = useVersionQueries(version)
+  const { readAt, refreshing, refresh } = useVersionQueries(version)
 
   const read = readAt === null ? null : new Date(readAt)
   const sameDay = read?.toDateString() === new Date().toDateString()
@@ -991,14 +953,26 @@ function LiveStatus({ version }: { readonly version: ArtifactVersion }) {
   )
 
   return (
-    <span
+    <button
+      type="button"
       title={detail}
+      aria-label={messages.refresh}
+      aria-busy={refreshing || undefined}
       data-live=""
-      className="hidden h-5 shrink-0 items-center gap-1.5 rounded-full bg-[color-mix(in_oklab,var(--success)_10%,transparent)] px-[7px] py-0.5 text-xs font-medium whitespace-nowrap text-success tabular-nums @md:flex @lg:px-2"
+      onClick={refresh}
+      className="flex h-5 shrink-0 items-center gap-1.5 rounded-full bg-[color-mix(in_oklab,var(--success)_10%,transparent)] px-[7px] py-0.5 text-xs font-medium whitespace-nowrap text-success tabular-nums outline-none transition-colors hover:bg-[color-mix(in_oklab,var(--success)_18%,transparent)] focus-visible:ring-2 focus-visible:ring-ring @lg:px-2"
     >
-      <span aria-hidden="true" className="size-1.5 rounded-full bg-success" />
-      <span className="sr-only @lg:not-sr-only">{label}</span>
-    </span>
+      <span
+        aria-hidden="true"
+        className={cn(
+          "size-1.5 rounded-full bg-success",
+          refreshing && "animate-pulse motion-reduce:animate-none"
+        )}
+      />
+      <span aria-hidden="true" className="hidden @lg:inline">
+        {label}
+      </span>
+    </button>
   )
 }
 
@@ -1024,15 +998,6 @@ function EditButton({ onClick }: { readonly onClick: () => void }) {
 }
 
 /** Reads every query of the version again, its icon turning while one is read. */
-function RefreshButton({ version }: { readonly version: ArtifactVersion }) {
-  const messages = useArtifactMessages().viewer
-  const { refreshing, refresh } = useVersionQueries(version)
-  return (
-    <HeaderButton label={messages.refresh} onClick={refresh}>
-      <RefreshCw className={cn(refreshing && "animate-spin motion-reduce:animate-none")} />
-    </HeaderButton>
-  )
-}
 
 /** A sheet downloads as its workbook, built in the browser, or any of its sheets as CSV. */
 function SheetDownloadMenu({ version }: { readonly version: ArtifactVersion }) {
@@ -1049,15 +1014,12 @@ function VideoExportActions({
   chrome,
   version,
   onEdit,
-  pageLink,
 }: {
   readonly detail: ArtifactDetail
   readonly chrome: ViewerChrome
   readonly version: ArtifactVersion
   /** Edit, which a phone's header folds into More before the MP4. */
   readonly onEdit?: (() => void) | undefined
-  /** The page's link, which a phone's header folds into More after the MP4. */
-  readonly pageLink?: (() => string) | undefined
 }) {
   const exported = useVideoExport(version)
   const { view } = exported
@@ -1075,29 +1037,20 @@ function VideoExportActions({
         detail={detail}
         chrome={chrome}
         folded={
-          <>
-            {onEdit ? <VideoEditEntry onEdit={onEdit} /> : null}
-            {onEdit && entries ? <DropdownMenuSeparator className="my-1" /> : null}
-            {entries}
-            {pageLink ? (
-              <>
-                {onEdit || entries ? <DropdownMenuSeparator className="my-1" /> : null}
-                <CopyLinkEntry link={pageLink} />
-              </>
-            ) : null}
-          </>
+          onEdit ? (
+            <>
+              <VideoEditEntry onEdit={onEdit} />
+              {entries ? <DropdownMenuSeparator className="my-1" /> : null}
+              {entries}
+            </>
+          ) : (
+            entries
+          )
         }
         foldedMark={view.state === "rendering" ? <VideoExportMark view={view} /> : null}
       />
     </>
   )
-}
-
-/** The page's link, in More on a phone's header, which copies it as the header's button does. */
-function CopyLinkEntry({ link }: { readonly link: () => string }) {
-  const messages = useArtifactMessages().viewer
-  const { copy } = useCopyFeedback()
-  return <MenuAction icon={Link2} title={messages.copyLink} onSelect={() => void copy(link())} />
 }
 
 /** A video's Edit, in More on a phone's header, where editing is the scenes' list. */
@@ -1243,7 +1196,7 @@ function MenuAction({
 }: {
   readonly icon: typeof Trash2
   readonly title: string
-  readonly detail?: string
+  readonly detail: string
   readonly destructive?: boolean
   readonly disabled?: boolean
   readonly onSelect: () => void
@@ -1270,9 +1223,7 @@ function MenuAction({
         >
           {title}
         </span>
-        {detail ? (
-          <span className="text-xs leading-snug text-muted-foreground">{detail}</span>
-        ) : null}
+        <span className="text-xs leading-snug text-muted-foreground">{detail}</span>
       </span>
     </DropdownMenuItem>
   )
@@ -1604,19 +1555,24 @@ function HeaderLink({
 }
 
 /**
- * Opens whom the artifact is shared with, for its owner to change: a globe on it while anyone
- * with the link may view it.
+ * Opens whom the artifact is shared with, for its owner to change and anyone else to read, with the
+ * page's link to copy. A globe on it while anyone with the link may view it: whoever may change it
+ * knows each change reaches the link's guests too.
  */
 function ShareButton({
-  artifact,
+  artifactId,
   title,
+  manage,
+  pageLink,
 }: {
-  readonly artifact: ArtifactDetail["artifact"]
+  readonly artifactId: string
   readonly title: string
+  readonly manage: boolean
+  readonly pageLink?: (() => string) | undefined
 }) {
   const messages = useArtifactMessages().share
   const [open, setOpen] = useState(false)
-  const linkOn = useLinkOn(artifact.id)
+  const linkOn = useLinkOn(artifactId)
   return (
     <>
       <Button
@@ -1631,30 +1587,14 @@ function ShareButton({
         {messages.share}
       </Button>
       <ShareDialog
-        artifactId={artifact.id}
+        artifactId={artifactId}
         title={title}
-        owner={artifact.owner}
+        manage={manage}
+        pageLink={pageLink}
         open={open}
         onOpenChange={setOpen}
       />
     </>
-  )
-}
-
-/** Copies a link to the artifact's page, and says so for a moment. */
-function CopyLinkButton({ link }: { readonly link: () => string }) {
-  const messages = useArtifactMessages().viewer
-  const { copied, copy } = useCopyFeedback()
-  const label = copied ? messages.linkCopied : messages.copyLink
-  return (
-    <HeaderButton
-      label={label}
-      onClick={() => {
-        copy(link())
-      }}
-    >
-      {copied ? <Check /> : <Link2 />}
-    </HeaderButton>
   )
 }
 

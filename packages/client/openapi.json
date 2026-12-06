@@ -66130,6 +66130,32 @@
                       },
                       "description": "Whom the artifact is shared with: users first, then groups, then the project"
                     },
+                    "owner": {
+                      "type": "object",
+                      "properties": {
+                        "principal": {
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "type": "string",
+                              "enum": ["user", "serviceAccount", "system"]
+                            },
+                            "id": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": ["type", "id"],
+                          "additionalProperties": false
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["principal"],
+                      "additionalProperties": false,
+                      "description": "Who owns it, by name where one is known"
+                    },
                     "conversations": {
                       "type": "array",
                       "items": {
@@ -66243,7 +66269,7 @@
                       "description": "The links that let anyone holding one read it, newest first; only whoever may change it sees them"
                     }
                   },
-                  "required": ["people", "conversations", "holders", "links"],
+                  "required": ["people", "owner", "conversations", "holders", "links"],
                   "additionalProperties": false
                 }
               }

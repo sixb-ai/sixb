@@ -86,12 +86,13 @@ function createApp() {
   return { app, host, storage, put }
 }
 
-async function seedSession(storage: InMemoryStorage, userId: string) {
+async function seedSession(storage: InMemoryStorage, userId: string, displayName?: string) {
   const credential = createSessionCredential(`ses_${userId}`)
   await storage.auth.users.create({
     id: userId,
     projectId: PROJECT_ID,
     email: `${userId}@acme.com`,
+    ...(displayName ? { displayName } : {}),
   })
   await storage.auth.sessions.create({
     id: credential.sessionId,
@@ -838,7 +839,7 @@ describe("an artifact an object holds", () => {
 describe("sharing an artifact", () => {
   test("the owner shares it with a teammate, who reads it until it is unshared", async () => {
     const { app, storage, put } = createApp()
-    const alice = await seedSession(storage, "alice")
+    const alice = await seedSession(storage, "alice", "Alice Martin")
     const bob = await seedSession(storage, "bob")
     const files = [await put("document.md", "# Report", "text/markdown")]
     const created = await app.fetch(
@@ -876,8 +877,10 @@ describe("sharing an artifact", () => {
     expect(await read.json()).toMatchObject({ access: "read" })
     const sharedWithBob = await app.fetch(new Request(url("/api/artifacts?sharedWithMe=true"), bob))
     expect(await sharedWithBob.json()).toMatchObject({ total: 1, artifacts: [{ id: artifact.id }] })
+    // Bob reads whom it is shared with too, and whose it is, by name.
     const sharing = await app.fetch(new Request(url(`${base}/sharing`), bob))
     expect(await sharing.json()).toMatchObject({
+      owner: { principal: { type: "user", id: "alice" }, name: "Alice Martin" },
       people: [{ principal: { type: "user", id: "bob" } }],
       conversations: [],
       holders: { holders: [], hasMore: false },

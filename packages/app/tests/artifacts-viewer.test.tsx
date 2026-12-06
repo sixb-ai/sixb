@@ -288,7 +288,8 @@ describe("the viewer", () => {
     expect(html).toContain('role="img" aria-label="Document"')
     expect(html).toContain("Version 2")
     expect(html).toContain(`href="/artifacts/${ARTIFACT_ID}"`)
-    expect(html).toContain('aria-label="Copy link"')
+    // The page's link is copied from Share.
+    expect(html).toContain(">Share</button>")
     // The image resolves to the version's file, through the route that authorizes it.
     expect(html).toContain(
       `/api/artifacts/${ARTIFACT_ID}/versions/2/content?path=figures%2Frevenue.png&amp;disposition=inline&amp;v=`

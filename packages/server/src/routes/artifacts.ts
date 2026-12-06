@@ -363,14 +363,17 @@ function peopleBody(host: SixbHostView, people: readonly ArtifactAccessEntry[]) 
       const { principal } = entry
       const name =
         principal.type === "user"
-          ? (await host.storage.auth?.users.getById({ projectId: host.id, id: principal.id }))
-              ?.displayName
+          ? await userName(host, principal.id)
           : principal.type === "group"
             ? host.definitions.security.getGroupById(principal.id)?.label
             : undefined
       return { ...entry, ...(name ? { name } : {}), addedAt: toIsoString(entry.addedAt) }
     })
   )
+}
+
+async function userName(host: SixbHostView, id: string): Promise<string | undefined> {
+  return (await host.storage.auth?.users.getById({ projectId: host.id, id }))?.displayName
 }
 
 /** The refusal for what the caller may do with an artifact, once that is known. */
@@ -1097,8 +1100,11 @@ export function registerArtifactRoutes(
           const sharing = await requireRequestSixb(context).artifacts.sharing(artifactId)
           if (!sharing) return await refusal(context, artifactId, context.set)
 
+          const ownerName =
+            sharing.owner.type === "user" ? await userName(host, sharing.owner.id) : undefined
           return ArtifactSharingResponseSchema.parse({
             ...sharing,
+            owner: { principal: sharing.owner, ...(ownerName ? { name: ownerName } : {}) },
             people: await peopleBody(host, sharing.people),
             links: sharing.links.map((link) => linkBody(link, browser)),
           })

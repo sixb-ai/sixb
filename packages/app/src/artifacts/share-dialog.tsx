@@ -67,21 +67,26 @@ type Role = Person["role"]
 const GROUPS_STALE_MS = 5 * 60_000
 
 /**
- * Whom an artifact is shared with, from its header: its owner adds people and groups, each as a
- * viewer or an editor; under General access, turns on everyone in the project and a link anyone
- * may view it with; the conversations and objects that also reach it are listed, each opening
- * where it is removed. A dialog, or a drawer on a phone.
+ * Whom an artifact is shared with, from its header, for everyone who reads it: its owner adds
+ * people and groups, each as a viewer or an editor; under General access, turns on everyone in the
+ * project and a link anyone may view it with; the conversations and objects that also reach it are
+ * listed, each opening where it is removed. Anyone else sees the same, without changing it. The
+ * page's own link is copied at the bottom. A dialog, or a drawer on a phone.
  */
 export function ShareDialog({
   artifactId,
   title,
-  owner,
+  manage,
+  pageLink,
   open,
   onOpenChange,
 }: {
   readonly artifactId: string
   readonly title: string
-  readonly owner: { readonly type: string; readonly id: string }
+  /** Whether the reader shares it: its owner. */
+  readonly manage: boolean
+  /** The artifact page's own link, which opens for whoever it is shared with. */
+  readonly pageLink?: (() => string) | undefined
   readonly open: boolean
   readonly onOpenChange: (open: boolean) => void
 }) {
@@ -89,7 +94,8 @@ export function ShareDialog({
   const mobile = useIsMobile()
   const heading = messages.title(title)
 
-  const body = open ? <SharePanel artifactId={artifactId} owner={owner} /> : null
+  const body = open ? <SharePanel artifactId={artifactId} manage={manage} /> : null
+  const footer = open && pageLink ? <CopyPageLink link={pageLink} /> : null
 
   if (mobile) {
     return (
@@ -99,8 +105,9 @@ export function ShareDialog({
             <DrawerTitle className="truncate text-lg">{heading}</DrawerTitle>
             <DrawerDescription className="sr-only">{messages.description}</DrawerDescription>
           </div>
-          <div className="min-h-0 overflow-y-auto px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-            {body}
+          <div className="min-h-0 overflow-y-auto px-4">{body}</div>
+          <div className="shrink-0 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+            {footer}
           </div>
         </DrawerContent>
       </Drawer>
@@ -129,18 +136,39 @@ export function ShareDialog({
           </DialogClose>
         </div>
         <DialogDescription className="sr-only">{messages.description}</DialogDescription>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-5">{body}</div>
+        <div className={cn("min-h-0 flex-1 overflow-y-auto px-5", footer ? "pb-2" : "pb-5")}>
+          {body}
+        </div>
+        {footer ? <div className="shrink-0 px-5 pt-2 pb-5">{footer}</div> : null}
       </DialogContent>
     </Dialog>
   )
 }
 
+/** Copies the artifact page's own link, and says so for a moment. */
+function CopyPageLink({ link }: { readonly link: () => string }) {
+  const messages = useArtifactMessages().share
+  const { copied, copy } = useCopyFeedback()
+
+  return (
+    <Button
+      type="button"
+      variant="outline"
+      className="rounded-full"
+      onClick={() => void copy(link())}
+    >
+      {copied ? <Check aria-hidden="true" /> : <Link2 aria-hidden="true" />}
+      {copied ? messages.linkCopied : messages.copyLink}
+    </Button>
+  )
+}
+
 function SharePanel({
   artifactId,
-  owner,
+  manage,
 }: {
   readonly artifactId: string
-  readonly owner: { readonly type: string; readonly id: string }
+  readonly manage: boolean
 }) {
   const messages = useArtifactMessages().share
   const queries = useQueryClient()
@@ -149,6 +177,7 @@ function SharePanel({
   const [failure, setFailure] = useState<"refused" | "failed" | null>(null)
   const [pending, setPending] = useState<ReadonlySet<string>>(new Set())
 
+  const owner = sharing.data?.owner
   const people = sharing.data?.people ?? []
   const everyone = people.find((person) => person.principal.type === "project")
   const named = people.filter((person) => person.principal.type !== "project")
@@ -212,31 +241,33 @@ function SharePanel({
 
   return (
     <div className="flex flex-col">
-      <AddPeople
-        inputRef={inputRef}
-        exclude={
-          new Set([
-            ...(owner.type === "user" ? [owner.id] : []),
-            ...named.flatMap((person) =>
-              person.principal.type === "user" ? [person.principal.id] : []
-            ),
-          ])
-        }
-        sharedGroups={sharedGroups}
-        sharing={pending.has("add")}
-        onShare={async (choices, groups, role) => {
-          const added = await change("add", () =>
-            share([
-              ...choices.map((choice) => ({ principal: sharePrincipal(choice), role })),
-              ...groups.map(
-                (group) => ({ principal: { type: "group", id: group.id }, role }) as const
+      {manage ? (
+        <AddPeople
+          inputRef={inputRef}
+          exclude={
+            new Set([
+              ...(owner?.principal.type === "user" ? [owner.principal.id] : []),
+              ...named.flatMap((person) =>
+                person.principal.type === "user" ? [person.principal.id] : []
               ),
             ])
-          )
-          if (added) inputRef.current?.focus()
-          return added
-        }}
-      />
+          }
+          sharedGroups={sharedGroups}
+          sharing={pending.has("add")}
+          onShare={async (choices, groups, role) => {
+            const added = await change("add", () =>
+              share([
+                ...choices.map((choice) => ({ principal: sharePrincipal(choice), role })),
+                ...groups.map(
+                  (group) => ({ principal: { type: "group", id: group.id }, role }) as const
+                ),
+              ])
+            )
+            if (added) inputRef.current?.focus()
+            return added
+          }}
+        />
+      ) : null}
 
       {failure ? (
         <p role="alert" className="mt-2 px-1 text-xs text-destructive">
@@ -244,7 +275,7 @@ function SharePanel({
         </p>
       ) : null}
 
-      <section className="mt-5" aria-label={messages.peopleWithAccess}>
+      <section className={cn(manage && "mt-5")} aria-label={messages.peopleWithAccess}>
         <SectionHeading>{messages.peopleWithAccess}</SectionHeading>
 
         {sharing.isPending ? (
@@ -257,13 +288,13 @@ function SharePanel({
           </p>
         ) : (
           <ul className="space-y-0.5">
-            <OwnerRow owner={owner} />
+            {owner ? <OwnerRow owner={owner} /> : null}
             {named.map((person) => (
               <PersonRow
                 key={principalKey(person.principal)}
                 person={person}
                 busy={pending.has(principalKey(person.principal))}
-                onRole={(role) => void setRole(person.principal, role)}
+                onRole={manage ? (role) => void setRole(person.principal, role) : undefined}
               />
             ))}
           </ul>
@@ -280,13 +311,16 @@ function SharePanel({
             <EveryoneRow
               role={everyone?.role ?? null}
               busy={pending.has("project")}
-              onRole={(role) => void setRole({ type: "project" }, role)}
+              onRole={manage ? (role) => void setRole({ type: "project" }, role) : undefined}
             />
-            <AnyoneWithLinkRow
-              link={links[0] ?? null}
-              busy={pending.has("link")}
-              onLink={(on) => void setLink(on)}
-            />
+            {/* An editor sees a link that is on; a viewer is told of none. */}
+            {manage || links[0] ? (
+              <AnyoneWithLinkRow
+                link={links[0] ?? null}
+                busy={pending.has("link")}
+                onLink={manage ? (on) => void setLink(on) : undefined}
+              />
+            ) : null}
           </ul>
         </section>
       ) : null}
@@ -406,11 +440,12 @@ function AddPeople({
   )
 }
 
-function OwnerRow({ owner }: { readonly owner: { readonly type: string; readonly id: string } }) {
+function OwnerRow({ owner }: { readonly owner: GetArtifactSharingResponse["owner"] }) {
   const messages = useArtifactMessages().share
   const user = useCurrentUser()
-  const mine = user !== null && owner.type === "user" && owner.id === user.id
-  const name = mine ? (user.displayName ?? user.email) : owner.id
+  const { principal } = owner
+  const mine = user !== null && principal.type === "user" && principal.id === user.id
+  const name = mine ? (user.displayName ?? user.email) : (owner.name ?? principal.id)
 
   return (
     <Row
@@ -428,12 +463,15 @@ function PersonRow({
 }: {
   readonly person: Person
   readonly busy: boolean
-  readonly onRole: (role: Role | null) => void
+  /** Changes their role, for the owner; anyone else reads it. */
+  readonly onRole?: ((role: Role | null) => void) | undefined
 }) {
   const messages = useArtifactMessages().share
+  const user = useCurrentUser()
   const { principal } = person
   const id = principal.type === "project" ? "" : principal.id
   const name = person.name ?? id
+  const mine = user !== null && principal.type === "user" && principal.id === user.id
 
   return (
     <Row
@@ -447,8 +485,14 @@ function PersonRow({
         )
       }
       name={name}
-      detail={principal.type === "group" ? messages.group : undefined}
-      action={<RoleMenu role={person.role} busy={busy} removable onRole={onRole} />}
+      detail={principal.type === "group" ? messages.group : mine ? messages.you : undefined}
+      action={
+        onRole ? (
+          <RoleMenu role={person.role} busy={busy} removable onRole={onRole} />
+        ) : (
+          <RoleLabel role={person.role} />
+        )
+      }
     />
   )
 }
@@ -460,7 +504,8 @@ function EveryoneRow({
 }: {
   readonly role: Role | null
   readonly busy: boolean
-  readonly onRole: (role: Role | null) => void
+  /** Turns it on as a role, or off, for the owner; anyone else reads it. */
+  readonly onRole?: ((role: Role | null) => void) | undefined
 }) {
   const messages = useArtifactMessages().share
 
@@ -472,7 +517,13 @@ function EveryoneRow({
         </RowIcon>
       }
       name={messages.everyone}
-      action={<RoleMenu role={role} busy={busy} none onRole={onRole} />}
+      action={
+        onRole ? (
+          <RoleMenu role={role} busy={busy} none onRole={onRole} />
+        ) : (
+          <RoleLabel role={role} />
+        )
+      }
     />
   )
 }
@@ -488,11 +539,13 @@ function AnyoneWithLinkRow({
 }: {
   readonly link: ArtifactLink | null
   readonly busy: boolean
-  readonly onLink: (on: boolean) => void
+  /** Turns it on or off, for the owner; an editor reads it. */
+  readonly onLink?: ((on: boolean) => void) | undefined
 }) {
   const messages = useArtifactMessages().share
   const { copied, copy } = useCopyFeedback()
   const url = link?.url ?? null
+  const copyLabel = copied ? messages.linkCopied : messages.copyAnyoneLink
 
   return (
     <Row
@@ -510,15 +563,19 @@ function AnyoneWithLinkRow({
               type="button"
               variant="ghost"
               size="icon-sm"
-              aria-label={copied ? messages.linkCopied : messages.copyLink}
-              title={copied ? messages.linkCopied : messages.copyLink}
+              aria-label={copyLabel}
+              title={copyLabel}
               className="text-muted-foreground hover:text-foreground"
               onClick={() => void copy(url)}
             >
               {copied ? <Check /> : <Copy />}
             </Button>
           ) : null}
-          <LinkMenu on={link !== null} busy={busy} onLink={onLink} />
+          {onLink ? (
+            <LinkMenu on={link !== null} busy={busy} onLink={onLink} />
+          ) : (
+            <RoleLabel role={link ? "viewer" : null} />
+          )}
         </span>
       }
     />
@@ -629,6 +686,20 @@ function RowIcon({ children }: { readonly children: ReactNode }) {
       className="grid size-8 shrink-0 place-items-center rounded-full bg-muted-foreground/15 text-foreground/75 [&_svg]:size-4"
     >
       {children}
+    </span>
+  )
+}
+
+/** What one principal may do, for a reader who changes none of it. */
+function RoleLabel({ role }: { readonly role: Role | null }) {
+  const messages = useArtifactMessages().share
+  return (
+    <span className="shrink-0 px-2 text-xs font-medium text-muted-foreground">
+      {role === "editor"
+        ? messages.canEdit
+        : role === "viewer"
+          ? messages.canView
+          : messages.noAccess}
     </span>
   )
 }

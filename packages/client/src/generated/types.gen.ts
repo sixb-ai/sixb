@@ -22801,6 +22801,16 @@ export type GetArtifactSharingResponses = {
       addedAt: string
     }>
     /**
+     * Who owns it, by name where one is known
+     */
+    owner: {
+      principal: {
+        type: "user" | "serviceAccount" | "system"
+        id: string
+      }
+      name?: string
+    }
+    /**
      * The conversations you read that share the artifact
      */
     conversations: Array<{

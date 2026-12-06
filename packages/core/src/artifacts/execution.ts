@@ -199,6 +199,8 @@ export interface ListArtifactsRuntimeInput {
  * object where it is opened.
  */
 export interface ArtifactSharing {
+  /** Who owns it, and alone shares it. */
+  readonly owner: Principal
   /** Whom its owner shared it with directly, users first, then groups, then the project. */
   readonly people: readonly ArtifactAccessEntry[]
   /** The conversations the caller reads that share it. */
@@ -1319,7 +1321,13 @@ export function createArtifactsRuntime(
         artifacts.holders(artifactId),
         reaches === "owner" || reaches === "update" ? listArtifactLinks(runtime, artifactId) : [],
       ])
-      return { people, conversations, holders: holders ?? { holders: [], hasMore: false }, links }
+      return {
+        owner: artifact.owner,
+        people,
+        conversations,
+        holders: holders ?? { holders: [], hasMore: false },
+        links,
+      }
     },
 
     async share(artifactId, entries) {

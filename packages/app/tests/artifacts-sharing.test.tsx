@@ -48,6 +48,7 @@ installDom([
   "matchMedia",
   "requestAnimationFrame",
   "cancelAnimationFrame",
+  "location",
 ])
 
 const originalConfig = client.getConfig()
@@ -266,25 +267,6 @@ async function openMenu(trigger: HTMLElement) {
   })
 }
 
-/**
- * What each of the header's More menus offers, a phone's first. The test DOM applies no container
- * queries, so both are there: a phone's holds Copy link, a wider header's only what is the
- * reader's own.
- */
-async function moreMenus(ui: ReturnType<typeof viewer>): Promise<string[][]> {
-  const menus: string[][] = []
-  for (const trigger of ui.queryAllByRole("button", { name: "More" })) {
-    await openMenu(trigger)
-    const items = await ui.findAllByRole("menuitem")
-    menus.push(items.map((item) => item.textContent ?? ""))
-    await act(async () => {
-      fireEvent.keyDown(items[0] as HTMLElement, { key: "Escape" })
-    })
-    await waitFor(() => expect(ui.queryByRole("menu") === null).toBe(true))
-  }
-  return menus
-}
-
 function typeInto(input: HTMLElement, value: string) {
   let prototype: object | null = Object.getPrototypeOf(input)
   while (prototype && !Object.getOwnPropertyDescriptor(prototype, "value")) {
@@ -312,10 +294,10 @@ describe("an artifact shared in a conversation", () => {
 
   test("is deleted by its owner only, after asking, and the viewer then closes", async () => {
     // Reproduce by offering Delete for any access in ArtifactMenu: a participant's sheet gets a
-    // wider header's More, with Delete in it.
+    // More menu.
     for (const access of ["update", "read"] as const) {
       const ui = viewer(sharedArtifact("sheet", access))
-      expect(await moreMenus(ui)).toEqual([["Copy link"]])
+      expect(ui.queryByRole("button", { name: "More" })).toBeNull()
       ui.unmount()
     }
 
@@ -327,9 +309,7 @@ describe("an artifact shared in a conversation", () => {
     const closed = mock(() => {})
     const ui = viewer(sharedArtifact("sheet", "owner"), { onClose: closed })
 
-    const [, wide] = ui.getAllByRole("button", { name: "More" })
-    if (!wide) throw new Error("Expected a wider header's More.")
-    await openMenu(wide)
+    await openMenu(ui.getByRole("button", { name: "More" }))
     await act(async () => {
       fireEvent.click(await ui.findByRole("menuitem", { name: /^Delete/ }))
     })
@@ -359,17 +339,16 @@ describe("an artifact shared in a conversation", () => {
     expect(items[2]).toStartWith("Version 1Created Oct 21")
   })
 
-  test("keeps no data for an observer, who has nothing to reset", async () => {
-    // Reproduce by dropping `access !== "read"` from ArtifactMenu: the observer's page gets Reset.
-    for (const [access, reset] of [
+  test("keeps no data for an observer, who has nothing to reset", () => {
+    // Reproduce by dropping `access !== "read"` from ArtifactMenu: the observer's page gets More.
+    for (const [access, more] of [
       ["update", true],
       ["read", false],
     ] as const) {
       const queries = sharedArtifact("page", access)
       queries.setQueryData(["artifact-state", ARTIFACT_ID], new Map([["crew", 12]]))
       const ui = viewer(queries)
-      const items = (await moreMenus(ui)).flat()
-      expect(items.some((item) => item.startsWith("Reset page data"))).toBe(reset)
+      expect(ui.queryByRole("button", { name: "More" }) !== null).toBe(more)
       ui.unmount()
     }
   })
@@ -735,6 +714,7 @@ describe("an artifact shared from its page", () => {
       user: { id: alice.id, email: "alice@example.com", displayName: "Alice Martin", groupIds: [] },
     })
     queries.setQueryData(getArtifactSharingQueryKey({ path: { artifactId: ARTIFACT_ID } }), {
+      owner: { principal: alice, name: "Alice Martin" },
       people: [
         { principal: bob, name: "Bob Durand", role: "viewer", addedBy: alice, addedAt: at },
         {
@@ -752,15 +732,61 @@ describe("an artifact shared from its page", () => {
     return queries
   }
 
-  test("offers Share to its owner only", () => {
-    // Reproduce by showing ShareButton for any access in the viewer: an editor gets it too.
-    for (const access of ["update", "read"] as const) {
-      const ui = viewer(sharedArtifact("sheet", access))
-      expect(ui.queryByRole("button", { name: "Share" })).toBeNull()
-      ui.unmount()
+  test("offers everyone Share, with the page's link, and only its owner changes it", async () => {
+    // Reproduce by passing `manage` whatever the access: Bob, who only reads it, gets the field to
+    // add people and the menus that change their roles.
+    const written: string[] = []
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard")
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (text: string) => void written.push(text) },
+    })
+    try {
+      for (const access of ["owner", "read"] as const) {
+        const queries = owned()
+        if (access === "read") {
+          queries.setQueryData(getAuthSessionQueryKey(), {
+            authenticated: true,
+            authEnabled: true,
+            user: { id: bob.id, email: "bob@example.com", displayName: "Bob Durand", groupIds: [] },
+          })
+          const key = getArtifactQueryKey({ path: { artifactId: ARTIFACT_ID } })
+          const detail = queries.getQueryData<GetArtifactResponse>(key) as GetArtifactResponse
+          queries.setQueryData(key, { ...detail, access })
+        }
+        const ui = viewer(queries)
+        await act(async () => {
+          fireEvent.click(ui.getByRole("button", { name: "Share" }))
+        })
+        const dialog = await ui.findByRole("dialog")
+        // Whose it is, by name, whoever reads it.
+        expect(within(dialog).getByText("Alice Martin")).toBeDefined()
+        expect(within(dialog).queryByRole("combobox") !== null, access).toBe(access === "owner")
+        const bobsRow = within(dialog).getByText("Bob Durand").closest("li") as HTMLElement
+        expect(within(bobsRow).queryByRole("button") !== null, access).toBe(access === "owner")
+        expect(bobsRow.textContent).toContain("Can view")
+        // Bob, reading it, finds himself among them.
+        expect(bobsRow.textContent?.includes("You"), access).toBe(access === "read")
+
+        await act(async () => {
+          fireEvent.click(within(dialog).getByRole("button", { name: "Copy link" }))
+        })
+        expect(written.at(-1)).toBe(`https://app.sixb.test/artifacts/${ARTIFACT_ID}`)
+        ui.unmount()
+      }
+    } finally {
+      if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard)
+      else Reflect.deleteProperty(navigator, "clipboard")
     }
-    const ui = viewer(owned())
-    expect(ui.getByRole("button", { name: "Share" })).toBeDefined()
+
+    // Someone observing the conversation it is in passes nothing on: it isn't shared with them.
+    // Reproduce by dropping `pageLink !== undefined` from `shareable` in ArtifactHeader.
+    const watched = owned()
+    const key = getArtifactQueryKey({ path: { artifactId: ARTIFACT_ID } })
+    const detail = watched.getQueryData<GetArtifactResponse>(key) as GetArtifactResponse
+    watched.setQueryData(key, { ...detail, access: "read" })
+    const watcher = viewer(watched, { withoutPageLink: true })
+    expect(watcher.queryByRole("button", { name: "Share" })).toBeNull()
   })
 
   test("lists whom it is shared with, and changes a role or removes someone", async () => {
@@ -892,6 +918,7 @@ describe("an artifact shared from its page", () => {
           requests.push(`${input.method} ${url.pathname}`)
           if (url.pathname === `/api/artifacts/${ARTIFACT_ID}/sharing`) {
             return Response.json({
+              owner: { principal: alice, name: "Alice Martin" },
               people: [],
               conversations: [],
               holders: { holders: [], hasMore: false },
@@ -935,7 +962,7 @@ describe("an artifact shared from its page", () => {
     const dialog = await ui.findByRole("dialog")
     const row = within(dialog).getByText("Anyone with the link").closest("li")
     if (!row) throw new Error("Expected the link's row.")
-    expect(within(row).queryByRole("button", { name: "Copy link" })).toBeNull()
+    expect(within(row).queryByRole("button", { name: "Copy the link anyone can open" })).toBeNull()
 
     await openMenu(within(row).getByRole("button", { name: /No access/ }))
     await act(async () => {
@@ -943,7 +970,7 @@ describe("an artifact shared from its page", () => {
     })
     await waitFor(() => expect(within(row).queryByText("app.sixb.test/s/1") !== null).toBe(true))
     await act(async () => {
-      fireEvent.click(within(row).getByRole("button", { name: "Copy link" }))
+      fireEvent.click(within(row).getByRole("button", { name: "Copy the link anyone can open" }))
     })
     expect(written).toEqual(["https://app.sixb.test/s/1"])
 
@@ -986,18 +1013,18 @@ describe("an artifact shared from its page", () => {
   })
 
   test("tells whoever may change it, in its header, that anyone with the link sees each change", () => {
-    // Reproduce by rendering LinkGlobe whatever the access: the reader sees it too. Its owner
-    // sees it on Share instead.
+    // Only whoever may change it is told of a link, so Share's globe shows to them alone. Reproduce
+    // by dropping useLinkOn from ShareButton: Share says nothing while the link is on.
     const notice = "Anyone with the link can view"
-    for (const [access, links, onShare, globe] of [
-      ["owner", 1, true, false],
-      ["update", 1, false, true],
-      ["read", 1, false, false],
-      ["owner", 0, false, false],
-      ["update", 0, false, false],
+    for (const [access, links, says] of [
+      ["owner", 1, true],
+      ["update", 1, true],
+      ["read", 0, false],
+      ["owner", 0, false],
     ] as const) {
       const queries = sharedArtifact("sheet", access)
       queries.setQueryData(getArtifactSharingQueryKey({ path: { artifactId: ARTIFACT_ID } }), {
+        owner: { principal: alice, name: "Alice Martin" },
         people: [],
         conversations: [],
         holders: { holders: [], hasMore: false },
@@ -1006,9 +1033,8 @@ describe("an artifact shared from its page", () => {
           : [],
       } satisfies GetArtifactSharingResponse)
       const ui = viewer(queries)
-      const share = ui.queryByRole("button", { name: "Share" })
-      expect(share?.getAttribute("title") === notice, access).toBe(onShare)
-      expect(ui.queryByRole("img", { name: notice }) !== null, access).toBe(globe)
+      const share = ui.getByRole("button", { name: "Share" })
+      expect(share.getAttribute("title") === notice, access).toBe(says)
       ui.unmount()
     }
   })
