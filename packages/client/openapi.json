@@ -1,7 +1,7 @@
 {
   "info": {
     "title": "Sixb API",
-    "description": "Ontology-first digital twins runtime API",
+    "description": "The HTTP API of a Sixb project: its ontology, data, Agent, and content.\n\nBrowsers authenticate with the session cookie and send the CSRF header on every write. Scripts and services send an access token, on the operations that accept one.\n\nLive updates stream over WebSockets, which this reference does not list: `/ws/events`, `/ws/logs`, `/ws/agents`, and `/ws/artifacts`.",
     "version": "0.1.0"
   },
   "components": {
@@ -94529,26 +94529,6 @@
             }
           }
         }
-      }
-    },
-    "/ws/events": {
-      "ws": {
-        "operationId": "wsWsEvents"
-      }
-    },
-    "/ws/logs": {
-      "ws": {
-        "operationId": "wsWsLogs"
-      }
-    },
-    "/ws/agents": {
-      "ws": {
-        "operationId": "wsWsAgents"
-      }
-    },
-    "/ws/artifacts": {
-      "ws": {
-        "operationId": "wsWsArtifacts"
       }
     }
   }

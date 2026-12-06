@@ -77,6 +77,14 @@ import {
   timeRequest,
 } from "./utils/request-timing"
 
+const API_DESCRIPTION = [
+  "The HTTP API of a Sixb project: its ontology, data, Agent, and content.",
+  "Browsers authenticate with the session cookie and send the CSRF header on every write. " +
+    "Scripts and services send an access token, on the operations that accept one.",
+  "Live updates stream over WebSockets, which this reference does not list: " +
+    "`/ws/events`, `/ws/logs`, `/ws/agents`, and `/ws/artifacts`.",
+].join("\n\n")
+
 // Clients send only subscription messages; Bun's default would buffer up to 16 MB for one.
 export const MAX_WEBSOCKET_MESSAGE_BYTES = 64 * 1024
 /** RFC 6455 Service Restart: tells clients to hand off immediately to the new release. */
@@ -565,11 +573,13 @@ export function createSixbApi(server: SixbServer) {
       },
       // openApiJsonSchema below emits OpenAPI 3.0 nullable schemas.
       openapiVersion: "3.0.3",
+      // OpenAPI cannot describe a WebSocket, so API_DESCRIPTION names the sockets instead.
+      exclude: { methods: ["options", "ws"] },
       documentation: {
         info: {
           title: "Sixb API",
           version: "0.1.0",
-          description: "Ontology-first digital twins runtime API",
+          description: API_DESCRIPTION,
         },
         components: {
           securitySchemes: {
