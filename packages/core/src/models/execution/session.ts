@@ -6,7 +6,6 @@ import type { ModelExecutionAttempt } from "./binding"
 import { requireAccountingCapabilities } from "./model-call-accounting"
 import { createAiModelCallLimitController } from "./model-call-limits"
 import { AiModelCallRecorder } from "./model-call-recorder"
-import { enqueueAiModelCallRecovery } from "./recovery-queue"
 
 /** One accounting boundary shared by all model protocols in a bound execution. */
 export class ModelExecutionSession {
@@ -84,7 +83,7 @@ export class ModelExecutionSession {
  * call ended records it as the attempt that admitted it.
  */
 export function createExecutionRecorder(
-  host: Pick<SixbHostContext, "projectId" | "storage" | "queues">,
+  host: Pick<SixbHostContext, "projectId" | "storage">,
   execution: ExecutionRecord,
   attempt: number
 ): AiModelCallRecorder {
@@ -105,6 +104,5 @@ export function createExecutionRecorder(
       requestedBy: execution.requestedBy,
       requesterGroupIds,
     }),
-    recoverAiModelCall: (input) => enqueueAiModelCallRecovery(host.queues.agents, input),
   })
 }

@@ -35,7 +35,6 @@ function sessionHost(
     projectId: host.id,
     storage: host.storage as AgentRunSessionHost["storage"],
     broker: deps.broker,
-    recoverAiModelCall: async () => {},
     events: NOOP_STREAM_SINK,
     domainEvents: { emit: async () => {} },
     security: host.definitions.security,

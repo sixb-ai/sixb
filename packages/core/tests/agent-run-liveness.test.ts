@@ -19,7 +19,6 @@ function setup() {
     projectId: PROJECT_ID,
     storage,
     broker: new InMemoryBroker(),
-    recoverAiModelCall: async () => {},
     events: {
       ...NOOP_STREAM_SINK,
       async publishRunFinished(run: AgentRunRecord) {

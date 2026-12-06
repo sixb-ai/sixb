@@ -10,6 +10,7 @@ import { reportModelCalls } from "../language-call"
 import type { LanguageModel } from "../language-model"
 import { ModelUsageRecordingError } from "./errors"
 import {
+  isPermanentAccountingError,
   normalizeModelCallAccounting,
   recordAiModelCallAccounting,
   requireAccountingCapabilities,
@@ -21,12 +22,7 @@ import {
   estimatedAiModelCallTotalTokens,
 } from "./model-call-admission"
 import type { AiModelCallLimitController } from "./model-call-limits"
-import { isPermanentAiUsageRecoveryError } from "./model-call-recovery"
-import type {
-  ModelCallAccountingStorage,
-  RecoverAiModelCall,
-  RecoverAiModelCallInput,
-} from "./types"
+import type { ModelCallAccountingInput, ModelCallAccountingStorage } from "./types"
 import { aiModelCallUsageFromModel } from "./usage"
 
 const STORAGE_RETRY_DELAYS_MS = [50, 200, 600] as const
@@ -38,7 +34,6 @@ export interface AiModelCallRecorderInput {
   readonly attempt: number
   readonly requesterGroupIds: readonly string[]
   readonly limits: AiModelCallLimitController
-  readonly recoverAiModelCall: RecoverAiModelCall
 }
 
 interface AiModelCallRecorderInternals {
@@ -46,7 +41,7 @@ interface AiModelCallRecorderInternals {
   readonly now?: () => Date
   readonly retryDelaysMs?: readonly number[]
   readonly sleep?: (ms: number) => Promise<void>
-  readonly recordAccounting?: (input: RecoverAiModelCallInput) => Promise<void>
+  readonly recordAccounting?: (input: ModelCallAccountingInput) => Promise<void>
 }
 
 /** Admit every model call against the execution's limits, and record each before it is over. */
@@ -55,7 +50,7 @@ export class AiModelCallRecorder {
   private readonly now: () => Date
   private readonly retryDelaysMs: readonly number[]
   private readonly sleep: (ms: number) => Promise<void>
-  private readonly recordAccounting: (input: RecoverAiModelCallInput) => Promise<void>
+  private readonly recordAccounting: (input: ModelCallAccountingInput) => Promise<void>
   private readonly reservations = new Set<string>()
   private admissionError: unknown
   private recordingError: ModelUsageRecordingError | undefined
@@ -204,7 +199,7 @@ export class AiModelCallRecorder {
         ...(event.usage.raw === undefined ? {} : { rawUsage: rawUsage(event.usage) }),
         occurredAt,
       }
-      const recoveryInput = normalizeModelCallAccounting({
+      const accounting = normalizeModelCallAccounting({
         usage: record,
         cost: event.cost,
         ...(event.estimate === undefined ? {} : { estimate: event.estimate }),
@@ -213,40 +208,16 @@ export class AiModelCallRecorder {
         ...(this.reservations.has(event.callId) ? { reconcileLimitReservation: true } : {}),
       })
 
-      try {
-        await retryOperation(
-          () => this.recordAccounting(recoveryInput),
-          this.retryDelaysMs,
-          this.sleep,
-          (error) => !isPermanentAiUsageRecoveryError(error)
-        )
-      } catch (storageError) {
-        if (isPermanentAiUsageRecoveryError(storageError)) throw storageError
-
-        try {
-          await retryOperation(
-            () => this.input.recoverAiModelCall(recoveryInput),
-            this.retryDelaysMs,
-            this.sleep,
-            (error) => !isPermanentAiUsageRecoveryError(error)
-          )
-        } catch (recoveryError) {
-          throw new AggregateError(
-            [storageError, recoveryError],
-            "Direct AI accounting and durable recovery both failed."
-          )
-        }
-        throw new ModelUsageRecordingError(this.input.executionId, event.callId, true, {
-          cause: storageError,
-        })
-      }
+      await retryOperation(
+        () => this.recordAccounting(accounting),
+        this.retryDelaysMs,
+        this.sleep,
+        (error) => !isPermanentAccountingError(error)
+      )
     } catch (error) {
-      const recordingError =
-        error instanceof ModelUsageRecordingError
-          ? error
-          : new ModelUsageRecordingError(this.input.executionId, event.callId, false, {
-              cause: error,
-            })
+      const recordingError = new ModelUsageRecordingError(this.input.executionId, event.callId, {
+        cause: error,
+      })
       this.recordingError ??= recordingError
       throw recordingError
     }

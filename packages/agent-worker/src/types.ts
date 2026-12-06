@@ -14,7 +14,6 @@ import type { AgentExecutionHost } from "@sixb/core/internal/agent-execution"
 import type { StreamSink } from "@sixb/core/internal/agents"
 import type { SandboxConnectionTokenAccess } from "@sixb/core/internal/connector-connections"
 import type { LoggingService } from "@sixb/core/internal/logging"
-import type { RecoverAiModelCall } from "@sixb/core/internal/model-execution"
 import type {
   AgentStorage,
   AiCostStorage,
@@ -66,8 +65,6 @@ export interface AgentWorkerContext extends AgentRunSettings {
   readonly sandboxes: SandboxFactory
   readonly sandboxConnectionTokens?: SandboxConnectionTokenAccess
   readonly streamSink: StreamSink
-  /** Durable fallback used only when the direct model-call ledger append remains unavailable. */
-  readonly recoverAiModelCall: RecoverAiModelCall
 }
 
 /**
@@ -79,7 +76,7 @@ export interface AgentWorkerOptions {
    * Sixb server origin the run's commands call with their run token, for example
    * `http://localhost:3001`.
    */
-  /** Not required when the worker only processes accounting recovery. */
+  /** Not required when the project has no agent work. */
   readonly apiBaseUrl?: string
   /** Conversation turns and workflow agent nodes this worker runs at once. Defaults to 8. */
   readonly concurrency?: number

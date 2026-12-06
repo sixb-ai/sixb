@@ -1,9 +1,5 @@
 import type { SixbErrorCode, SixbFailure } from "../errors/types"
 import type { JsonValue } from "../json"
-import type {
-  AiModelCallAccountingPayload,
-  AiModelCallRecordPayload,
-} from "../models/execution/types"
 import type { ProviderScope } from "../provider-scope"
 import type { AgentRunFailureCode } from "../storage/agents/types"
 import type { JobPayloads } from "../workers/job-kinds"
@@ -136,28 +132,14 @@ export interface Queue<
   }): Promise<ClaimedQueueJob<TQueueJob> | null>
 }
 
-export interface AgentAiUsageRecordRequestedQueueJob
-  extends QueueJob<
-    "agent.ai-usage.record.requested",
-    {
-      readonly record: AiModelCallRecordPayload
-      readonly accounting: AiModelCallAccountingPayload
-    }
-  > {}
-
 export interface ArtifactPdfRequestedQueueJob
   extends QueueJob<"artifact.pdf.requested", JobPayloads["artifact.pdf"]> {}
 
 export interface AgentModelCallCheckRequestedQueueJob
   extends QueueJob<"agent.model-call.check.requested", JobPayloads["agent.model-call.check"]> {}
 
-/**
- * What the agent worker does beside its turns and workflow agent nodes, which it claims from their
- * tables: model-call work that outlives the call.
- */
-export type AgentQueueJob =
-  | AgentAiUsageRecordRequestedQueueJob
-  | AgentModelCallCheckRequestedQueueJob
+/** The `agents` lane. No worker consumes it: model-call checks are `jobs` rows. */
+export type AgentQueueJob = AgentModelCallCheckRequestedQueueJob
 
 export type VectorIndexingQueueJob = QueueJob<"vector.index.requested", JobPayloads["vector.index"]>
 

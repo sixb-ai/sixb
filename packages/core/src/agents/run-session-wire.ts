@@ -74,7 +74,6 @@ export interface WireError {
   readonly reason?: string
   readonly executionId?: string
   readonly callId?: string
-  readonly recoveryScheduled?: boolean
   readonly details?: unknown
   readonly latest?: unknown
 }
@@ -103,7 +102,6 @@ export function encodeWireError(error: unknown): WireError {
       message: error.message,
       executionId: error.executionId,
       callId: error.callId,
-      recoveryScheduled: error.recoveryScheduled,
     }
   }
   if (error instanceof ArtifactRequestError) {
@@ -185,11 +183,7 @@ export function decodeWireError(error: WireError): Error {
     case "AgentToolOutputError":
       return new AgentToolPublicError(error.message)
     case "ModelUsageRecordingError":
-      return new ModelUsageRecordingError(
-        error.executionId ?? "",
-        error.callId ?? "",
-        error.recoveryScheduled ?? false
-      )
+      return new ModelUsageRecordingError(error.executionId ?? "", error.callId ?? "")
     case "ArtifactRequestError":
       return new ArtifactRequestError(
         error.code as ConstructorParameters<typeof ArtifactRequestError>[0],

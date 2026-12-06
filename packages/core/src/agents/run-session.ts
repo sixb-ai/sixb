@@ -17,7 +17,6 @@ import {
   AiModelCallRecorder,
   createAiModelCallLimitController,
   type ModelCallAccountingStorage,
-  type RecoverAiModelCall,
 } from "../models/execution/index"
 import type { LanguageModel } from "../models/language-model"
 import { resolveLanguageModel } from "../models/resolve"
@@ -294,8 +293,6 @@ export interface AgentRunSessionHost extends AgentRunChildrenHost {
     readonly auth: AuthStorage
   } & ModelCallAccountingStorage
   readonly broker: Broker
-  /** Queues a model call's record when storage cannot take it while the run goes on. */
-  readonly recoverAiModelCall: RecoverAiModelCall
   /** Where live records go; the host keeps them best effort (see isolateStreamSink). */
   readonly events: StreamSink
   /** The project's domain events: what the run changes in artifacts is told there. */
@@ -817,7 +814,6 @@ async function openModelCalls(
       requestedBy: execution.requestedBy,
       requesterGroupIds: execution.requesterGroupIds,
     }),
-    recoverAiModelCall: host.recoverAiModelCall,
   })
 }
 

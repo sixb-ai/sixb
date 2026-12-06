@@ -314,14 +314,12 @@ export function omittedWorkerWarnings(
   ]
 }
 
-/** Explicit model calls can enqueue accounting recovery without a model catalog. */
+/** An agent worker runs turns and workflow agent nodes, which need agent storage to wait in. */
 export function agentWorkerRequired(sixb: LoadedSixbHost): boolean {
-  const { storage } = sixb
-  const canRecoverAccounting = Boolean(storage.aiUsage && storage.aiCosts && storage.aiLimits)
-  return canRecoverAccounting || (agentRuntimeRequired(sixb.definitions) && Boolean(storage.agents))
+  return agentRuntimeRequired(sixb.definitions) && Boolean(sixb.storage.agents)
 }
 
-/** Only agent execution needs a sandbox and an API origin; accounting recovery does not. */
+/** A language model or a workflow agent node: what an agent worker runs. */
 export function agentRuntimeRequired(definitions: LoadedSixbHost["definitions"]): boolean {
   return (
     definitions.models?.language !== undefined ||
