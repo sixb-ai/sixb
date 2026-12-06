@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import type {
   DatasetDefinition,
   DatasetRow,
@@ -88,8 +88,9 @@ function createSixbForPipeline(options: {
   })
 }
 
-async function enqueuePipelineRun(
-  sixb: Pick<SixbHost, "id" | "storage" | "queues">,
+/** Queues a run as dispatch does: the run itself is the work a worker claims. */
+async function queuePipelineRun(
+  sixb: Pick<SixbHost, "id" | "storage">,
   input: { readonly pipelineId: string; readonly runId: string }
 ) {
   const executionId = `exec:${input.runId}`
@@ -109,16 +110,6 @@ async function enqueuePipelineRun(
     projectId: sixb.id,
     executionId,
     pipelineId: input.pipelineId,
-  })
-  return sixb.queues.pipelines.enqueue({
-    projectId: sixb.id,
-    jobs: [
-      {
-        id: input.runId,
-        type: "pipeline.run.requested",
-        payload: { runId: input.runId },
-      },
-    ],
   })
 }
 
@@ -223,7 +214,7 @@ describe("PipelineWorker", () => {
     ])
 
     const worker = new PipelineWorker(sixb)
-    await enqueuePipelineRun(sixb, { pipelineId: "customers", runId: "run-queued" })
+    await queuePipelineRun(sixb, { pipelineId: "customers", runId: "run-queued" })
 
     await worker.start()
 
@@ -231,12 +222,7 @@ describe("PipelineWorker", () => {
       await waitForRunFinished(sixb, "run-queued")
       const run = await sixb.storage.pipelineRuns!.getById({ projectId: sixb.id, id: "run-queued" })
       expect(run).toMatchObject({ status: "succeeded", output: { datasetId: "customers" } })
-
-      const claimed = await sixb.queues.pipelines.claim({
-        projectId: sixb.id,
-        workerId: "observer",
-      })
-      expect(claimed).toHaveLength(0)
+      expect(await sixb.storage.pipelineRuns!.claimNext({ projectId: sixb.id })).toBeNull()
     } finally {
       await worker.stop()
     }
@@ -347,7 +333,7 @@ describe("PipelineWorker", () => {
       lakeStorage,
     })
     const worker = new PipelineWorker(sixb)
-    await enqueuePipelineRun(sixb, { pipelineId: pipeline.id, runId: "run-no-op" })
+    await queuePipelineRun(sixb, { pipelineId: pipeline.id, runId: "run-no-op" })
 
     await worker.start()
     try {
@@ -395,7 +381,7 @@ describe("PipelineWorker", () => {
 
     await worker.start()
     try {
-      await enqueuePipelineRun(sixb, { pipelineId: pipeline.id, runId: "run-rows" })
+      await queuePipelineRun(sixb, { pipelineId: pipeline.id, runId: "run-rows" })
       await waitForRunFinished(sixb, "run-rows")
 
       // A new input version whose only new customer the step leaves out.
@@ -403,7 +389,7 @@ describe("PipelineWorker", () => {
         { id: "cust_1", name: "Ada" },
         { id: "cust_2", name: "" },
       ])
-      await enqueuePipelineRun(sixb, { pipelineId: pipeline.id, runId: "run-provenance" })
+      await queuePipelineRun(sixb, { pipelineId: pipeline.id, runId: "run-provenance" })
       await waitForRunFinished(sixb, "run-provenance")
     } finally {
       await worker.stop()
@@ -444,32 +430,24 @@ describe("PipelineWorker", () => {
         reports.push({ error, context })
       },
     })
-    let settledFailure: unknown
-    const fail = sixb.queues.pipelines.fail.bind(sixb.queues.pipelines)
-    sixb.queues.pipelines.fail = async (input) => {
-      settledFailure = input.failure
-      await fail(input)
-    }
     await seedDatasetVersion(sixb.lakeStorage as InMemoryLakeStorage, rawCustomersDataset, [
       { id: "cust_1", name: "Ada" },
     ])
 
     const worker = new PipelineWorker(sixb)
-    await enqueuePipelineRun(sixb, { pipelineId: "customers", runId: "run-fails-late" })
+    await queuePipelineRun(sixb, { pipelineId: "customers", runId: "run-fails-late" })
 
     await worker.start()
 
     try {
-      // The queue settles the job last, after the run failed and was reported.
-      await waitFor(
-        async () => settledFailure,
-        (failure) => failure !== undefined
+      const run = await waitFor(
+        () => sixb.storage.pipelineRuns!.getById({ projectId: sixb.id, id: "run-fails-late" }),
+        (run) => run?.status === "failed"
       )
-      const run = await sixb.storage.pipelineRuns!.getById({
-        projectId: sixb.id,
-        id: "run-fails-late",
-      })
-      expect(run?.status).toBe("failed")
+      await waitFor(
+        async () => reports.length,
+        (count) => count === 1
+      )
       expect(reports).toHaveLength(1)
       expect(reports[0]?.error).toBe(originalError)
       expect(reports[0]?.context).toEqual({
@@ -485,13 +463,7 @@ describe("PipelineWorker", () => {
         },
         failure: run!.error!,
       })
-      expect(settledFailure).toEqual(run!.error)
-
-      const claimed = await sixb.queues.pipelines.claim({
-        projectId: sixb.id,
-        workerId: "observer",
-      })
-      expect(claimed).toHaveLength(0)
+      expect(await sixb.storage.pipelineRuns!.claimNext({ projectId: sixb.id })).toBeNull()
     } finally {
       await worker.stop()
     }
@@ -572,7 +544,7 @@ describe("PipelineWorker", () => {
     })
   })
 
-  test("fails an aborted queue job after a step has committed without reporting it", async () => {
+  test("cancels a run aborted after a step has committed, without reporting it", async () => {
     let reportCount = 0
     const firstStep = definePipelineStep("clean-customers")
       .inputs({ rawCustomers: rawCustomersDataset })
@@ -599,31 +571,15 @@ describe("PipelineWorker", () => {
     await seedDatasetVersion(sixb.lakeStorage as InMemoryLakeStorage, rawCustomersDataset, [
       { id: "cust_1", name: "Ada" },
     ])
-    // A retried job is held for its backoff, so an empty claim cannot tell it from a failed one.
-    const queue = { failed: 0, retried: 0 }
-    const retry = sixb.queues.pipelines.retry.bind(sixb.queues.pipelines)
-    const fail = sixb.queues.pipelines.fail.bind(sixb.queues.pipelines)
-    sixb.queues.pipelines.retry = async (input) => {
-      queue.retried += 1
-      return retry(input)
-    }
-    sixb.queues.pipelines.fail = async (input) => {
-      queue.failed += 1
-      return fail(input)
-    }
-
     const worker = new PipelineWorker(sixb)
-    await enqueuePipelineRun(sixb, { pipelineId: "customers", runId: "run-aborts-late" })
+    await queuePipelineRun(sixb, { pipelineId: "customers", runId: "run-aborts-late" })
 
     await worker.start()
 
     try {
-      // The queue settles the job last, after the run finished.
-      await waitFor(
-        async () => queue.failed + queue.retried,
-        (count) => count > 0
-      )
-      expect(queue).toEqual({ failed: 1, retried: 0 })
+      await waitForRunFinished(sixb, "run-aborts-late")
+      // Ended for good: nothing is handed back for a later claim to take.
+      expect(await sixb.storage.pipelineRuns!.claimNext({ projectId: sixb.id })).toBeNull()
     } finally {
       await worker.stop()
     }
@@ -682,54 +638,30 @@ describe("PipelineWorker", () => {
     expect(reportCount).toBe(0)
   })
 
-  // Automatic dispatch joins a queued run, so its job must not end while the run stays queued, and
-  // the job's delivery count says nothing about a run that has spent nothing. Fail the run from
-  // `onExecutionError` to watch every trigger that joined it get dropped by one storage error.
-  test.each([
-    [1, 1_000],
-    [2, 2_000],
-    [40, 60_000],
-  ])("retries attempt %i of a job that could not take its run after %i ms", async (attempt, delayMs) => {
+  // Drop the hand-back from `RunClaimWorker.hold` to watch the run wait out its lease instead. How
+  // long it waits is `RunClaimWorker`'s to prove.
+  test("leaves a run it could not execute to a later claim, without reporting it", async () => {
     const fixture = await createUnstartedRunFixture()
-    fixture.failBeforeStart()
-    await fixture.spendAttempts(attempt - 1)
+    fixture.sixb.storage.executions.getById = () => Promise.reject(new Error("storage unavailable"))
+    const logged = spyOn(console, "error").mockImplementation(() => {})
 
-    const before = Date.now()
-    await fixture.runWorkerUntilSettled()
-    const after = Date.now()
+    try {
+      const run = await fixture.runWorkerUntil((run) => run?.availableAt !== undefined)
 
-    expect(fixture.settled).toEqual([{ kind: "retry", availableAt: expect.any(String) }])
-    const availableAt = Date.parse(fixture.settled[0]?.availableAt ?? "")
-    expect(availableAt).toBeGreaterThanOrEqual(before + delayMs)
-    expect(availableAt).toBeLessThanOrEqual(after + delayMs)
-    expect(await fixture.readRun()).toMatchObject({ status: "queued" })
-    expect(fixture.reports).toEqual([])
-  })
-
-  // Treat a settled claim as a start in `execute` to watch the late job run the pipeline again.
-  test("completes the job of a trigger that joined a run another job already ran", async () => {
-    const fixture = await createUnstartedRunFixture()
-    await fixture.sixb.queues.pipelines.enqueue({
-      projectId: fixture.sixb.id,
-      jobs: [
-        {
-          id: "run-never-starts:join:event-2",
-          type: "pipeline.run.requested",
-          payload: { runId: "run-never-starts" },
-        },
-      ],
-    })
-
-    await fixture.runWorkerUntilSettled(2)
-
-    expect(await fixture.readRun()).toMatchObject({ status: "succeeded" })
-    expect(fixture.settled).toEqual([{ kind: "complete" }, { kind: "complete" }])
-    expect(await fixture.sixb.events.read({ types: ["pipeline.run.started"] })).toHaveLength(1)
-    expect(fixture.reports).toEqual([])
+      expect(run).toMatchObject({ status: "running", attempt: 1 })
+      expect(run?.availableAt?.getTime()).toBeGreaterThan(Date.now())
+      expect(fixture.reports).toEqual([])
+      expect(logged).toHaveBeenCalledWith(
+        "[SixbWorker] Run 'run-never-starts' did not finish; it will be tried again.",
+        expect.any(Error)
+      )
+    } finally {
+      logged.mockRestore()
+    }
   })
 })
 
-/** One queued Pipeline run with its own job, and a record of how the worker settles its jobs. */
+/** One queued Pipeline run, and what the project reported about it. */
 async function createUnstartedRunFixture() {
   const reports: SixbErrorContext[] = []
   const cleanStep = definePipelineStep("clean-customers")
@@ -747,64 +679,25 @@ async function createUnstartedRunFixture() {
     },
   })
   const pipelineRuns = sixb.storage.pipelineRuns!
-  const queue = sixb.queues.pipelines
   await seedDatasetVersion(lakeStorage, rawCustomersDataset, [{ id: "cust_1", name: "Ada" }])
-  await enqueuePipelineRun(sixb, { pipelineId: "customers", runId: "run-never-starts" })
+  await queuePipelineRun(sixb, { pipelineId: "customers", runId: "run-never-starts" })
 
-  const settled: SettledJob[] = []
-  const complete = queue.complete.bind(queue)
-  const retry = queue.retry.bind(queue)
-  const fail = queue.fail.bind(queue)
-  queue.complete = async (input) => {
-    settled.push({ kind: "complete" })
-    await complete(input)
-  }
-  queue.retry = async (input) => {
-    settled.push({ kind: "retry", availableAt: input.availableAt })
-    await retry(input)
-  }
-  queue.fail = async (input) => {
-    settled.push({ kind: "fail", failure: input.failure })
-    await fail(input)
-  }
+  const readRun = () => pipelineRuns.getById({ projectId: sixb.id, id: "run-never-starts" })
 
   return {
     sixb,
     reports,
-    settled,
-    readRun: () => pipelineRuns.getById({ projectId: sixb.id, id: "run-never-starts" }),
+    readRun,
 
-    failBeforeStart() {
-      pipelineRuns.startOrReclaim = () => Promise.reject(new Error("storage unavailable"))
-    },
-
-    /** Claim and release the job as earlier deliveries would, so the worker sees a later attempt. */
-    async spendAttempts(count: number) {
-      for (let spent = 0; spent < count; spent += 1) {
-        const [claimed] = await queue.claim({ projectId: sixb.id, workerId: "earlier" })
-        if (!claimed) throw new Error("[Test] Expected the run's job to be claimable.")
-        await retry({ projectId: sixb.id, jobId: claimed.job.id, leaseId: claimed.leaseId })
-      }
-    },
-
-    async runWorkerUntilSettled(count = 1) {
+    async runWorkerUntil(predicate: (run: Awaited<ReturnType<typeof readRun>>) => boolean) {
       const worker = new PipelineWorker(sixb)
       await worker.start()
 
       try {
-        await waitFor(
-          async () => settled.length,
-          (settledCount) => settledCount >= count
-        )
+        return await waitFor(readRun, predicate)
       } finally {
         await worker.stop()
       }
     },
   }
-}
-
-interface SettledJob {
-  readonly kind: "complete" | "retry" | "fail"
-  readonly availableAt?: string
-  readonly failure?: unknown
 }

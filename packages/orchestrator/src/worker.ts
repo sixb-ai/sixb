@@ -271,7 +271,6 @@ async function enqueueDirectJob(
         ),
         source: { type: "schedule", eventId: sourceEvent.id },
         correlationId: correlationIdForEvent(sourceEvent),
-        metadata,
       })
       return
     }
@@ -384,7 +383,6 @@ async function enqueueEventScheduleTarget(
         runId: scheduleConsumerRunId("pipeline", target.pipelineId, scheduleId, sourceEvent.id),
         source: { type: "event", eventId: sourceEvent.id },
         correlationId: correlationIdForEvent(sourceEvent),
-        metadata,
       })
       return
     case "workflows": {

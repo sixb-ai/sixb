@@ -2232,13 +2232,11 @@ describe("SixbServer HTTP contract", () => {
       expect(requestPipelineRunResponse.status).toBe(202)
       const requestPipelineRunBody = (await requestPipelineRunResponse.json()) as {
         runId: string
-        jobId: string
         pipelineId: string
         created: boolean
       }
       expect(requestPipelineRunBody.runId).toStartWith("run_")
       expect(requestPipelineRunBody.created).toBe(true)
-      expect(requestPipelineRunBody.jobId).toBeTruthy()
       expect(requestPipelineRunBody.pipelineId).toBe("github-events-pipeline")
 
       const durablePipelineRun = await sixb.storage.pipelineRuns!.getById({
@@ -2263,13 +2261,9 @@ describe("SixbServer HTTP contract", () => {
         },
       })
 
-      const [queuedPipelineRun] = await sixb.queues.pipelines.claim({
-        projectId: sixb.id,
-        workerId: "contract-test",
-      })
-      expect(queuedPipelineRun?.job.payload).toEqual({
-        runId: requestPipelineRunBody.runId,
-      })
+      // A pipeline worker claims the queued run from storage.
+      const claimedPipelineRun = await sixb.storage.pipelineRuns!.claimNext({ projectId: sixb.id })
+      expect(claimedPipelineRun?.run.id).toBe(requestPipelineRunBody.runId)
 
       const requestWorkflowRunResponse = await fetch(
         `${baseUrl}/api/workflows/inspect-device-workflow/runs`,

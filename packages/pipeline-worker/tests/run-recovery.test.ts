@@ -13,24 +13,24 @@ import {
   type PipelineDefinition,
   SixbHost,
 } from "@sixb/core"
+import { RUN_LEASE_MS } from "@sixb/core/internal/storage"
 import { RecoveryGate, runRunRecoveryContractSuite } from "@sixb/core/testing"
 import { PipelineWorker } from "../src"
 
 const projectId = "pipeline-recovery"
 const runId = "run-1"
-const LEASE_MS = 15 * 60_000
 
 const raw = defineDataset("raw", { schema: [col("id", "string")] })
 const cleaned = defineDataset("cleaned", { schema: [col("id", "string")] })
 const published = defineDataset("published", { schema: [col("id", "string")] })
 const audited = defineDataset("audited", { schema: [col("id", "string")] })
 
-/** Tells a test when a delivery has nothing left to do, which `stop` would otherwise decide for it. */
+/** Tells a test when an execution has nothing left to do, which `stop` would otherwise decide. */
 class WatchedPipelineWorker extends PipelineWorker {
   ended: Promise<void> = Promise.resolve()
 
-  protected override execute(...args: Parameters<PipelineWorker["execute"]>): Promise<void> {
-    const execution = super.execute(...args)
+  protected override executeRun(...args: Parameters<PipelineWorker["executeRun"]>): Promise<void> {
+    const execution = super.executeRun(...args)
     this.ended = execution.then(
       () => {},
       () => {}
@@ -94,10 +94,6 @@ async function queueRun(host: SixbHost, id = runId) {
     executionId: `exec:${id}`,
     pipelineId: "customers",
   })
-  await host.queues.pipelines.enqueue({
-    projectId,
-    jobs: [{ id, type: "pipeline.run.requested", payload: { runId: id } }],
-  })
 }
 
 async function readRows(host: SixbHost, datasetId: string): Promise<DatasetRow[]> {
@@ -122,6 +118,20 @@ async function runWorkerUntil(host: SixbHost, done: () => boolean | Promise<bool
   } finally {
     await worker.stop()
   }
+}
+
+/** Counts the claims that found nothing ready: a worker that looked, and left every run alone. */
+function countEmptyClaims(host: SixbHost): () => number {
+  const pipelineRuns = host.storage.pipelineRuns!
+  const claimNext = pipelineRuns.claimNext.bind(pipelineRuns)
+  let empty = 0
+
+  pipelineRuns.claimNext = async (input) => {
+    const taken = await claimNext(input)
+    if (!taken) empty += 1
+    return taken
+  }
+  return () => empty
 }
 
 async function runStatus(host: SixbHost): Promise<string | undefined> {
@@ -168,18 +178,12 @@ runRunRecoveryContractSuite("Pipeline", async () => {
   const host = await createHost(pipeline)
   const first = new WatchedPipelineWorker(host)
 
-  let jobsSettled = 0
-  const queue = host.queues.pipelines
-  const retry = queue.retry.bind(queue)
-  queue.retry = async (input) => {
-    jobsSettled += 1
-    return retry(input)
-  }
+  const emptyClaims = countEmptyClaims(host)
 
   return {
     afterCrash: "resumes",
     afterShutdown: "resumes",
-    leaseMs: LEASE_MS,
+    leaseMs: RUN_LEASE_MS,
 
     async begin() {
       await queueRun(host)
@@ -192,12 +196,10 @@ runRunRecoveryContractSuite("Pipeline", async () => {
 
     redeliver: () => runWorkerUntil(host, async () => (await runStatus(host)) !== "running"),
 
+    // A second worker looks for work while the first holds the run.
     async deliverDuplicate() {
-      await queue.enqueue({
-        projectId,
-        jobs: [{ id: `${runId}:join:other`, type: "pipeline.run.requested", payload: { runId } }],
-      })
-      await runWorkerUntil(host, () => jobsSettled > 0)
+      const before = emptyClaims()
+      await runWorkerUntil(host, () => emptyClaims() > before)
     },
 
     status: async () => String(await runStatus(host)),
@@ -243,7 +245,7 @@ describe("PipelineWorker recovery", () => {
     expect((await readSteps(host)).steps).toMatchObject([{ stepId: "clean", status: "running" }])
     expect(await readRows(host, cleaned.id)).toHaveLength(2)
 
-    setSystemTime(new Date(Date.now() + LEASE_MS + 1))
+    setSystemTime(new Date(Date.now() + RUN_LEASE_MS + 1))
     await runWorkerUntil(host, async () => (await runStatus(host)) === "succeeded")
     setSystemTime()
 
@@ -302,7 +304,7 @@ describe("PipelineWorker recovery", () => {
     await dead.start()
     await died.reached
 
-    setSystemTime(new Date(Date.now() + LEASE_MS + 1))
+    setSystemTime(new Date(Date.now() + RUN_LEASE_MS + 1))
     for (let crash = 1; crash <= 4; crash += 1) {
       await host.storage.pipelineRuns!.startOrReclaim({
         projectId,
@@ -402,7 +404,7 @@ describe("PipelineWorker recovery", () => {
     await dead.start()
     await gate.reached
 
-    setSystemTime(new Date(Date.now() + LEASE_MS + 1))
+    setSystemTime(new Date(Date.now() + RUN_LEASE_MS + 1))
     await runWorkerUntil(host, async () => (await runStatus(host)) === "succeeded")
     setSystemTime()
 
@@ -436,7 +438,7 @@ describe("PipelineWorker recovery", () => {
     await dead.start()
     await zombie.reached
 
-    setSystemTime(new Date(Date.now() + LEASE_MS + 1))
+    setSystemTime(new Date(Date.now() + RUN_LEASE_MS + 1))
     const second = new PipelineWorker(host)
     await second.start()
     await redo.reached

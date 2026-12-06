@@ -11,7 +11,7 @@ import {
   admitRun,
   hasAutomaticRunProvenance,
   type RunAdmissionPrimitive,
-} from "../workers/queued-run-dispatch"
+} from "../workers/run-admission"
 import { findSyncConnections } from "./connections"
 import { SyncValidationError } from "./errors"
 import type { SyncRunRequestOptions, SyncRunRequestResult } from "./request"

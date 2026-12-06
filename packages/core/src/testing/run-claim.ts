@@ -1,10 +1,4 @@
-import type {
-  ClaimRunInput,
-  HandBackRunInput,
-  ReleaseRunExecutionInput,
-  RunClaim,
-  RunExecution,
-} from "../storage"
+import type { ClaimRunInput, RunClaim, RunExecution } from "../storage"
 import type { HeldRun } from "../workers/run-claim-worker"
 
 /** A store's claim: a workflow run's may also say its workflow is `unknown` to the claimer. */
@@ -35,17 +29,12 @@ export async function claimTestRun<TRun>(
 }
 
 /**
- * Move a queued run to running without a worker. With no `execution` it is handed back at once, so
- * that a fixture can finish it without playing the execution that held it.
+ * Move a queued run to running without a worker. With no `execution`, the run is held by one whose
+ * lease has already ended, so that a fixture can finish it without playing the execution that held
+ * it. That lease ends on this process's clock, the one a write with no token is judged by.
  */
 export async function startTestRun<TRun>(
-  runs: {
-    startOrReclaim(input: ClaimRunInput): Promise<TestRunClaim<TRun>>
-    getById(params: { projectId: string; id: string }): Promise<TRun | null>
-  } & (
-    | { handBack(input: HandBackRunInput): Promise<boolean> }
-    | { releaseExecution(input: ReleaseRunExecutionInput): Promise<void> }
-  ),
+  runs: { startOrReclaim(input: ClaimRunInput): Promise<TestRunClaim<TRun>> },
   input: {
     readonly projectId: string
     readonly id: string
@@ -53,11 +42,13 @@ export async function startTestRun<TRun>(
     readonly execution?: RunExecution
   }
 ): Promise<TRun> {
-  const execution = input.execution ?? testRunExecution(input.id)
   const claim = await runs.startOrReclaim({
     projectId: input.projectId,
     id: input.id,
-    execution,
+    execution: input.execution ?? {
+      token: `test_token:${input.id}`,
+      queueLeaseExpiresAt: new Date(Date.now() - 1),
+    },
     claimedAt: input.startedAt,
   })
 
@@ -65,13 +56,5 @@ export async function startTestRun<TRun>(
     throw new Error(`[Test] Run '${input.id}' could not start: it is ${claim.outcome}.`)
   }
 
-  if (input.execution) return claim.run
-
-  const handBack = { projectId: input.projectId, id: input.id, executionToken: execution.token }
-  if ("handBack" in runs) await runs.handBack({ ...handBack, spentAttempt: true })
-  else await runs.releaseExecution({ ...handBack, spentAttempt: true })
-
-  const run = await runs.getById({ projectId: input.projectId, id: input.id })
-  if (!run) throw new Error(`[Test] Run '${input.id}' was not found.`)
-  return run
+  return claim.run
 }

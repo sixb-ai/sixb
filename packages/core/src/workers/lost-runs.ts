@@ -41,7 +41,7 @@ export interface RepublishLostRunsInput {
     Storage,
     "executions" | "syncRuns" | "pipelineRuns" | "workflowRuns" | "projectionRuns" | "transaction"
   >
-  readonly queues: Pick<Queues, "pipelines" | "workflows" | "projections">
+  readonly queues: Pick<Queues, "workflows" | "projections">
   readonly events: Pick<DomainEventLog, "emit">
   readonly now: Date
   /** Most runs of each primitive one call looks at, longest lost first. */
@@ -67,7 +67,10 @@ interface RepublishLostRunsResult {
 /** What the next `runs` pass would do with one primitive's lost runs. */
 export interface LostRunCount {
   readonly primitive: "sync" | "pipeline" | "workflow"
-  /** They get a job, and run: a workflow's side effects with them. Always 0 for syncs. */
+  /**
+   * They get a job, and run: a workflow's side effects with them. Always 0 for syncs and pipelines,
+   * whose next claim takes them.
+   */
   readonly goOn: number
   /** They end `cancelled`. */
   readonly end: number
@@ -109,10 +112,11 @@ interface RecoveryJob {
 /**
  * What keeps a run from staying unfinished for good, for syncs, pipelines and workflows:
  *
- * - A queued run whose job never made it, or was lost with the queue, gets a job. A sync worker
- *   claims its runs from their table, so a sync run needs none: the next claim takes it.
- * - A running run whose lease lapsed, which covers one handed back, gets a job, or for a sync run
- *   is resumed by the next claim.
+ * - A queued workflow run whose job never made it, or was lost with the queue, gets a job. Sync and
+ *   pipeline workers claim their runs from their table, so their runs need none: the next claim
+ *   takes them.
+ * - A running workflow run whose lease lapsed, which covers one handed back, gets a job. A sync or
+ *   pipeline run is resumed by the next claim.
  * - A running run with no lease, from a version that held none, is given time to end on its old
  *   worker, then ends `cancelled`. A cancelled run does not count as having read its inputs, so
  *   the triggers that were waiting on it fire again.
@@ -387,16 +391,13 @@ function syncLane({ projectId, storage }: LaneInput) {
   } satisfies RunLane<NonNullable<Awaited<ReturnType<typeof runs.getById>>>>
 }
 
-function pipelineLane({ projectId, storage, queues }: LaneInput) {
+function pipelineLane({ projectId, storage }: LaneInput) {
   const runs = storage.pipelineRuns
   if (!runs) return undefined
 
   return {
     primitive: "pipeline",
     listLost: (filter) => runs.listLost({ ...filter, projectId }),
-
-    enqueue: (jobs) =>
-      queues.pipelines.enqueue({ projectId, jobs: queueJobs("pipeline.run.requested", jobs) }),
 
     async cancelChildren(run, failure) {
       const { steps } = await runs.listSteps({

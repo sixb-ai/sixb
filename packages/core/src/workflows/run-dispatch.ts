@@ -20,7 +20,7 @@ import type {
 } from "../storage"
 import { WORKFLOW_RUN_FAILURE_CODES, WorkflowRunError } from "../storage"
 import { joinJobId } from "../workers/job-ids"
-import { runAdmissionTransaction } from "../workers/queued-run-dispatch"
+import { runAdmissionTransaction } from "../workers/run-admission"
 import { wakeNextWorkflowRun, workflowRunConcurrencyKey } from "./concurrency"
 import { WorkflowValidationError } from "./errors"
 import type { WorkflowRunRequestResult } from "./request"

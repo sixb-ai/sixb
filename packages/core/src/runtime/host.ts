@@ -809,7 +809,6 @@ const QUEUE_LANES = [
   "vectorIndexing",
   "turnIndexing",
   "lake",
-  "pipelines",
   "projections",
   "workflows",
   "agents",

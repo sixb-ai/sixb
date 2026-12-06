@@ -1,6 +1,5 @@
 import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
-import { createSixbError, type SixbCodedError } from "../errors/internal"
 import type {
   CreateExecutionInput,
   ExecutionRecord,
@@ -9,15 +8,12 @@ import type {
   RunJoinStorage,
   Storage,
 } from "../storage"
-import { joinJobId, queuedJobId } from "./job-ids"
 
-/** A durable run that waits for a worker: the part of a Sync or Pipeline run dispatch reads. */
+/** A durable run that waits for a worker: the part of a Sync or Pipeline run admission reads. */
 export interface QueuedRun {
   readonly id: string
   readonly executionId: string
-  readonly status: string
   readonly queuedAt: Date
-  readonly error?: { readonly code: string; readonly retryable: boolean }
 }
 
 /** The run store admission reads and writes. */
@@ -38,11 +34,6 @@ export interface AdmissionRunStore<TRun extends QueuedRun> {
     readonly executionId: string
     readonly queuedAt: Date
   }): Promise<TRun>
-}
-
-export interface QueuedRunStore<TRun extends QueuedRun> extends AdmissionRunStore<TRun> {
-  /** Queue again a run whose job could not be published. */
-  requeue(run: TRun, queuedAt: Date): Promise<TRun>
 }
 
 export type RunDispatchProvenance =
@@ -69,31 +60,6 @@ export interface RunAdmissionPrimitive<TRun extends QueuedRun> {
   ) => Error
 }
 
-/** A primitive whose workers take its runs from a queue, which dispatch publishes a job to. */
-export interface QueuedRunPrimitive<TRun extends QueuedRun, TResult>
-  extends RunAdmissionPrimitive<TRun> {
-  /** Details that identify the primitive in a failure, beside the run id. */
-  failureDetails(run: TRun): Readonly<Record<string, string>>
-
-  store(storage: Storage): QueuedRunStore<TRun>
-
-  enqueue(job: {
-    readonly id: string
-    readonly runId: string
-    readonly metadata?: Readonly<Record<string, string>>
-  }): Promise<{ readonly id: string } | undefined>
-  /** Record and report that the run's job could not be published. */
-  failPublication(run: TRun, failure: SixbCodedError, cause: unknown, at: Date): Promise<void>
-
-  result(run: TRun, publication?: RunPublication): TResult
-}
-
-export interface RunPublication {
-  readonly queuedAt: Date
-  readonly jobId: string
-  readonly created: boolean
-}
-
 export interface AdmitRunInput<TRun extends QueuedRun> {
   readonly primitive: RunAdmissionPrimitive<TRun>
   readonly projectId: string
@@ -108,50 +74,14 @@ export interface AdmitRunInput<TRun extends QueuedRun> {
    * recorded under this request's run id, which answers with the joined run from then on.
    */
   readonly joinQueuedRun?: boolean
-  /**
-   * A trigger, not a caller. A run it names may differ from its request (see `assertReusable`). On
-   * a queued primitive, it republishes a queued run it finds, and leaves its publication uncertain:
-   * its consumer retains the batch and retries, where a caller is told it failed.
-   */
+  /** A trigger, not a caller. A run it names may differ from its request (see `assertReusable`). */
   readonly automatic?: boolean
-}
-
-export interface DispatchQueuedRunInput<TRun extends QueuedRun, TResult>
-  extends AdmitRunInput<TRun> {
-  readonly primitive: QueuedRunPrimitive<TRun, TResult>
-  readonly metadata?: Readonly<Record<string, string>>
 }
 
 /** The run that answers a request, and whether this request created it. */
 export interface AdmittedRun<TRun> {
   readonly run: TRun
   readonly created: boolean
-}
-
-/**
- * How a request got its run: it created one, joined one that waits, or its run id already answers,
- * with the run of that id or, with `join`, the run a request of that id joined.
- */
-type Admission<TRun> =
-  | { readonly kind: "created" | "joined"; readonly run: TRun }
-  | ({ readonly kind: "found" } & FoundRun<TRun>)
-
-/** A run that already answers the request: its own, or the one it joined before. */
-interface FoundRun<TRun> {
-  readonly run: TRun
-  /** The join recorded under the request's run id, when the request joined `run`. */
-  readonly join?: RunJoinRecord
-}
-
-/**
- * Persist an execution and a queued run, or find the run that already answers this request. The run
- * is the work: a worker claims it from its table.
- */
-export async function admitRun<TRun extends QueuedRun>(
-  input: AdmitRunInput<TRun>
-): Promise<AdmittedRun<TRun>> {
-  const { kind, run } = await admit(input)
-  return { run, created: kind === "created" }
 }
 
 /**
@@ -182,31 +112,19 @@ export function runAdmissionTransaction<T>(
   return storage.transaction(run, { isolation: "readCommitted" })
 }
 
-/** Persist an execution and a queued run before publishing the run's queue job. */
-export async function dispatchQueuedRun<TRun extends QueuedRun, TResult>(
-  input: DispatchQueuedRunInput<TRun, TResult>
-): Promise<TResult> {
-  const admission = await admit(input)
-  const { run } = admission
-
-  switch (admission.kind) {
-    case "created":
-      return publishRun(input, run, { created: true })
-    case "joined":
-      // The run's own job may be gone, so a joining trigger brings one that can start the run.
-      return publishRun(input, run, { created: false, jobId: joinJobId(run.id) })
-    case "found":
-      return republishFound(input, admission)
-  }
-}
-
-async function admit<TRun extends QueuedRun>(input: AdmitRunInput<TRun>): Promise<Admission<TRun>> {
+/**
+ * Persist an execution and a queued run, or find the run that already answers this request. The run
+ * is the work: a worker claims it from its table.
+ */
+export async function admitRun<TRun extends QueuedRun>(
+  input: AdmitRunInput<TRun>
+): Promise<AdmittedRun<TRun>> {
   const { primitive } = input
   const runId = createRunId(input)
   const store = primitive.store(input.storage)
 
   const existing = await findRequestedRun(input, store, input.storage, runId)
-  if (existing) return { kind: "found", ...existing }
+  if (existing) return { run: existing, created: false }
 
   const execution = await input.createExecution(`exec_${randomUUID()}`, runId)
   const queuedAt = new Date()
@@ -223,7 +141,7 @@ async function admit<TRun extends QueuedRun>(input: AdmitRunInput<TRun>): Promis
     const raced = await findRequestedRun(input, store, input.storage, runId)
     if (!raced) throw error
 
-    return { kind: "found", ...raced }
+    return { run: raced, created: false }
   }
 }
 
@@ -233,7 +151,7 @@ async function admitInTransaction<TRun extends QueuedRun>(
   runId: string,
   execution: CreateExecutionInput,
   queuedAt: Date
-): Promise<Admission<TRun>> {
+): Promise<AdmittedRun<TRun>> {
   const store = input.primitive.store(tx)
 
   // The same run id, asked for twice at once by requests that may join: the second waits here,
@@ -243,7 +161,7 @@ async function admitInTransaction<TRun extends QueuedRun>(
   if (input.joinQueuedRun) await store.lockRunId({ projectId: input.projectId, id: runId })
 
   const raced = await findRequestedRun(input, store, tx, runId)
-  if (raced) return { kind: "found", ...raced }
+  if (raced) return { run: raced, created: false }
 
   if (input.joinQueuedRun) {
     // Holds the key until this commit: a request that finds nothing queues the run the next one
@@ -259,13 +177,13 @@ async function admitInTransaction<TRun extends QueuedRun>(
         correlationId: execution.correlationId,
       })
 
-      return { kind: "joined", run: waiting }
+      return { run: waiting, created: false }
     }
   }
 
   await tx.executions.create(execution)
   const run = await store.queue({ id: runId, executionId: execution.id, queuedAt })
-  return { kind: "created", run }
+  return { run, created: true }
 }
 
 /**
@@ -278,13 +196,13 @@ async function findRequestedRun<TRun extends QueuedRun>(
   store: AdmissionRunStore<TRun>,
   storage: Storage,
   runId: string
-): Promise<FoundRun<TRun> | null> {
+): Promise<TRun | null> {
   const requested = await store.getRequested({ projectId: input.projectId, id: runId })
 
   if (requested.run) {
     assertReusable(input, runId, requested.run)
     await input.validateExistingRun?.(requested.run, storage)
-    return { run: requested.run }
+    return requested.run
   }
 
   if (!requested.join) return null
@@ -300,43 +218,7 @@ async function findRequestedRun<TRun extends QueuedRun>(
   // The joined run carries this request's payload: a join only happens when it matches.
   assertReusable(input, runId, run)
   input.validateExistingJoin?.(join)
-  return { run, join }
-}
-
-/**
- * A run found for the request. A trigger republishes it while it waits to start, under the job id
- * it published first: the run's own, or the join's. A caller gets it back, unless its publication
- * failed in a way worth retrying: the run is then queued again, under a job id of its own, since
- * the ids published before may be settled already.
- */
-async function republishFound<TRun extends QueuedRun, TResult>(
-  input: DispatchQueuedRunInput<TRun, TResult>,
-  found: FoundRun<TRun>
-): Promise<TResult> {
-  const { primitive } = input
-  const { run: existing, join } = found
-
-  if (input.automatic && existing.status === "queued") {
-    await requireExecution(input, existing)
-    return publishRun(input, existing, {
-      created: false,
-      ...(join ? { jobId: joinJobId(existing.id) } : {}),
-    })
-  }
-
-  if (
-    existing.status !== "failed" ||
-    existing.error?.code !== "queue.enqueue_failed" ||
-    !existing.error.retryable
-  ) {
-    return primitive.result(existing)
-  }
-
-  await requireExecution(input, existing)
-
-  const queuedAt = new Date()
-  const run = await primitive.store(input.storage).requeue(existing, queuedAt)
-  return publishRun(input, run, { created: false, jobId: queuedJobId(run.id, queuedAt) })
+  return run
 }
 
 /**
@@ -355,72 +237,6 @@ function assertReusable<TRun extends QueuedRun>(
     throw new input.primitive.RunError(
       `[Sixb] ${input.primitive.label} run '${runId}' already exists with a different request payload.`
     )
-  }
-}
-
-async function requireExecution<TRun extends QueuedRun>(
-  input: AdmitRunInput<TRun>,
-  run: TRun
-): Promise<void> {
-  const execution = await input.storage.executions.getById({
-    projectId: input.projectId,
-    id: run.executionId,
-  })
-  if (!execution) {
-    throw new input.primitive.RunError(
-      `[Sixb] Execution '${run.executionId}' for ${input.primitive.label} run '${run.id}' was not found.`
-    )
-  }
-}
-
-async function publishRun<TRun extends QueuedRun, TResult>(
-  input: DispatchQueuedRunInput<TRun, TResult>,
-  run: TRun,
-  publication: { readonly created: boolean; readonly jobId?: string }
-): Promise<TResult> {
-  const { primitive } = input
-  const jobId = publication.jobId ?? run.id
-
-  try {
-    const job = await primitive.enqueue({
-      id: jobId,
-      runId: run.id,
-      ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
-    })
-    if (!job || job.id !== jobId) {
-      throw new primitive.RunError(
-        `[Sixb] Queue did not acknowledge ${primitive.label} run '${run.id}'.`
-      )
-    }
-
-    return primitive.result(run, {
-      queuedAt: run.queuedAt,
-      jobId: job.id,
-      created: publication.created,
-    })
-  } catch (error) {
-    // Automatic consumers retain the batch and retry. Keep uncertain delivery queued:
-    // a lost reply does not prove that the queue rejected the job.
-    if (input.automatic) throw error
-
-    await primitive.failPublication(
-      run,
-      createSixbError(
-        "queue.enqueue_failed",
-        `[Sixb] Could not enqueue ${primitive.label} run '${run.id}'.`,
-        {
-          cause: error,
-          details: {
-            ...primitive.failureDetails(run),
-            runId: run.id,
-            phase: "enqueue",
-          },
-        }
-      ),
-      error,
-      new Date()
-    )
-    throw error
   }
 }
 

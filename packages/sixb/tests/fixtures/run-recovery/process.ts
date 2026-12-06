@@ -5,8 +5,8 @@
  * bun process.ts <state directory> <sync|pipeline> <crash point|resume|lost-reply|queue-only>
  *
  * `lost-reply` kills nothing: the first commit lands and answers with an error, as a connection
- * lost during COMMIT does, and the process runs on. `queue-only` queues the run and exits: a
- * pipeline run's job goes with the process, and a sync run waits in its table.
+ * lost during COMMIT does, and the process runs on. `queue-only` queues the run and exits, and the
+ * run waits in its table.
  */
 import { mkdirSync } from "node:fs"
 import { join } from "node:path"
@@ -17,7 +17,6 @@ import {
   InMemoryQueues,
   SixbHost,
 } from "@sixb/core"
-import { republishLostRuns } from "@sixb/core/internal/workers"
 import { DuckLakeStorage } from "@sixb/ducklake"
 import { PipelineWorker } from "@sixb/pipeline-worker"
 import { migrateSqliteStorage, SqliteStorage } from "@sixb/sqlite"
@@ -136,10 +135,6 @@ async function queuePipelineRun(id: string): Promise<void> {
     executionId: `exec:pipeline:${id}`,
     pipelineId: pipeline.id,
   })
-  await host.queues.pipelines.enqueue({
-    projectId,
-    jobs: [{ id, type: "pipeline.run.requested", payload: { runId: id } }],
-  })
 }
 
 async function seedSource(): Promise<void> {
@@ -198,13 +193,6 @@ async function finishAndReport(): Promise<never> {
 }
 
 if (phase === "resume") {
-  await republishLostRuns({
-    projectId,
-    storage,
-    queues: host.queues,
-    events: host.events,
-    now: new Date(),
-  })
   await worker.start()
   await finishAndReport()
 }

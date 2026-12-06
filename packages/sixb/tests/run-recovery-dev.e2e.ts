@@ -4,12 +4,12 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
-// A run whose job is gone comes back through the maintenance loop, in `sixb dev` as a project
-// created from the template has it: persistent storage, and a queue that dies with its process.
-// Nothing else publishes in the process that recovers them, so the `runs` pass is all there is.
+// A run its process left behind comes back in `sixb dev`, as a project created from the template
+// has it: persistent storage, and a queue that dies with its process. Nothing publishes a job for
+// it: its worker claims it from its table.
 //
-// To see what this proves, drop `runs` from `startOrchestratorRuntime`: each run stays as it was
-// until `RECOVERY_BOUND_MS`.
+// To see what this proves, stop `sixb dev` from starting its sync and pipeline workers: each run
+// stays as it was until `RECOVERY_BOUND_MS`.
 
 const CLI = resolve(import.meta.dir, "..", "src", "index.ts")
 const CONFIG = join(import.meta.dir, "fixtures/run-recovery/sixb.config.ts")
@@ -41,13 +41,12 @@ async function runProcess(stateDir: string, primitive: string, phase: string): P
   }
 }
 
-/** A lease and a queue's grace only pass with time. What the time is is not what this is about. */
+/** A lease only lapses with time. What the time is is not what this is about. */
 function ageRuns(stateDir: string): void {
   const database = new Database(join(stateDir, "storage", "storage.sqlite"))
   const past = new Date(Date.now() - 60 * 60_000).toISOString()
 
   database.run("UPDATE sync_runs SET execution_queue_lease_expires_at = ?", [past])
-  database.run("UPDATE pipeline_runs SET queued_at = ?", [past])
   database.close()
 }
 
@@ -153,7 +152,7 @@ test(
 )
 
 test(
-  "`sixb dev` starts a run whose job died with its queue",
+  "`sixb dev` starts a run its process queued and left",
   async () => {
     const stateDir = await createStateDir()
 

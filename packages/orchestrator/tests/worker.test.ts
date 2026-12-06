@@ -222,10 +222,10 @@ const signal = new AbortController().signal
 const workers: OrchestratorWorker[] = []
 
 /**
- * The runs the test's sync dispatcher queued. A sync worker claims its runs from storage, so the
- * orchestrator's part ends at the dispatch port, and this stands in for the run table.
+ * The runs a test's sync or pipeline dispatcher queued. Their workers claim runs from storage, so
+ * the orchestrator's part ends at the dispatch port, and this stands in for the run table.
  */
-class DispatchedSyncRuns {
+class DispatchedRuns {
   private readonly queued = new Set<string>()
   private readonly untaken: string[] = []
 
@@ -243,7 +243,8 @@ class DispatchedSyncRuns {
 }
 
 class TestQueues extends InMemoryQueues {
-  readonly syncRuns = new DispatchedSyncRuns()
+  readonly syncRuns = new DispatchedRuns()
+  readonly pipelineRuns = new DispatchedRuns()
 }
 
 // Revert the returned processing promise in consumeBatches: all retained batches enter at once.
@@ -346,7 +347,7 @@ async function startWorker(
     routes,
     dispatchers: {
       syncs: syncDispatcher,
-      pipelines: createTestPipelineRunDispatcher(queues, projectId),
+      pipelines: createTestPipelineRunDispatcher(queues),
       workflows: workflowDispatcher,
       ...(projectionDispatcher === undefined ? {} : { projections: projectionDispatcher }),
     },
@@ -377,28 +378,14 @@ function createTestSyncRunDispatcher(
   }
 }
 
-function createTestPipelineRunDispatcher(
-  queues: InMemoryQueues,
-  projectId = PROJECT_ID
-): PipelineDispatcherPort {
+function createTestPipelineRunDispatcher(queues: TestQueues): PipelineDispatcherPort {
   return {
     async dispatch(input) {
-      const [job] = await queues.pipelines.enqueue({
-        projectId,
-        jobs: [
-          {
-            id: input.runId,
-            type: "pipeline.run.requested",
-            payload: { runId: input.runId },
-            metadata: input.metadata,
-          },
-        ],
-      })
+      await queues.pipelineRuns.queue(input.runId)
       return {
         pipelineId: input.pipelineId,
         runId: input.runId,
-        queuedAt: job!.createdAt,
-        jobId: job!.id,
+        queuedAt: new Date().toISOString(),
         created: true,
       }
     },
@@ -613,14 +600,15 @@ describe("OrchestratorWorker", () => {
     const [sourceEvent] = await eventRuntime.append({
       events: [makeDatasetVersionCommittedEvent()],
     })
-    // Jobs go out one at a time, so they land across polls, and claiming takes them off the queue.
+    // Runs go out one at a time, so they land across polls, and taking them clears them.
     const runIds: string[] = []
     await waitFor(async () => {
-      const jobs = [
-        ...(await queues.pipelines.claim({ projectId: PROJECT_ID, workerId: "pipeline" })),
-        ...(await queues.workflows.claim({ projectId: PROJECT_ID, workerId: "workflow" })),
-      ]
-      runIds.push(...queues.syncRuns.take(), ...jobs.map(({ job }) => job.payload.runId))
+      const jobs = await queues.workflows.claim({ projectId: PROJECT_ID, workerId: "workflow" })
+      runIds.push(
+        ...queues.syncRuns.take(),
+        ...queues.pipelineRuns.take(),
+        ...jobs.map(({ job }) => job.payload.runId)
+      )
       return runIds.length === 3
     })
 
@@ -682,9 +670,7 @@ describe("OrchestratorWorker", () => {
     const claim = { projectId: PROJECT_ID, workerId: "test", limit: 10 }
     await waitFor(async () => {
       claimed.sync.push(...queues.syncRuns.take())
-      for (const job of await queues.pipelines.claim(claim)) {
-        claimed.pipeline.push(job.job.payload.runId)
-      }
+      claimed.pipeline.push(...queues.pipelineRuns.take())
       for (const job of await queues.workflows.claim(claim)) {
         claimed.workflow.push(job.job.payload.runId)
       }
@@ -1155,12 +1141,11 @@ describe("OrchestratorWorker", () => {
       if (++syncAttempts === 1) throw new Error("Unavailable")
       return queueSync(runId)
     }
-    const enqueuePipeline = queues.pipelines.enqueue.bind(queues.pipelines)
+    const queuePipeline = queues.pipelineRuns.queue.bind(queues.pipelineRuns)
     let pipelineDispatches = 0
-    queues.pipelines.enqueue = async (params) => {
-      const jobs = await enqueuePipeline(params)
+    queues.pipelineRuns.queue = async (runId) => {
+      await queuePipeline(runId)
       pipelineDispatches += 1
-      return jobs
     }
 
     jest.useFakeTimers()
@@ -1177,9 +1162,7 @@ describe("OrchestratorWorker", () => {
       // Claimed on the faked clock: the retried job is stamped with it.
       expect(pipelineDispatches).toBe(1)
       expect(queues.syncRuns.take()).toHaveLength(1)
-      expect(
-        await queues.pipelines.claim({ projectId: PROJECT_ID, workerId: "pipeline", limit: 10 })
-      ).toHaveLength(1)
+      expect(queues.pipelineRuns.take()).toHaveLength(1)
     } finally {
       jest.useRealTimers()
     }
@@ -1221,10 +1204,7 @@ describe("OrchestratorWorker", () => {
         await eventRuntime.append({ events: [makeScheduleTriggeredEvent(broken.id)] })
         await eventRuntime.append({ events: [makeScheduleTriggeredEvent(healthy.id)] })
 
-        await waitFor(async () => {
-          const jobs = await queues.pipelines.claim({ projectId: PROJECT_ID, workerId: "test" })
-          return jobs.length === 1
-        })
+        await waitFor(() => queues.pipelineRuns.take().length === 1)
       })
     } finally {
       jest.useRealTimers()
@@ -1385,7 +1365,7 @@ describe("OrchestratorWorker", () => {
   })
 
   // The orchestrator reads retained events again from the start whenever it starts. Reproduce the
-  // duplicate run: make `findRequestedRun` (packages/core/src/workers/queued-run-dispatch.ts)
+  // duplicate run: make `findRequestedRun` (packages/core/src/workers/run-admission.ts)
   // ignore a join. The trigger that joined then finds no run under its id, nothing queued, and
   // queues a run of its own on the restart.
   test("a restart replays the triggers a sync and a pipeline run answered, and queues nothing new", async () => {

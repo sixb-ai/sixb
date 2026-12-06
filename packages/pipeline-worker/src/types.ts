@@ -1,14 +1,7 @@
-import type {
-  DomainEventLog,
-  LakeStorage,
-  Queues,
-  SixbDefinitions,
-  SixbFailure,
-  Storage,
-} from "@sixb/core"
+import type { DomainEventLog, LakeStorage, SixbDefinitions, SixbFailure, Storage } from "@sixb/core"
 import type { LoggingService } from "@sixb/core/internal/logging"
 import type { PrimitiveExecutionHost } from "@sixb/core/internal/primitive-execution"
-import type { HeldRunClaim } from "@sixb/core/internal/workers"
+import type { HeldRun } from "@sixb/core/internal/workers"
 import type { DatasetVersion } from "@sixb/core/lake-storage"
 import type {
   PipelineRunFailureCode,
@@ -33,7 +26,6 @@ export interface PipelineWorkerHost extends PrimitiveExecutionHost {
   readonly events?: DomainEventLog
   readonly logging?: LoggingService
   readonly lakeStorage: LakeStorage
-  readonly queues: Queues
   readonly storage: Storage
   readonly definitions: Pick<SixbDefinitions, "pipelines" | "datasets">
 }
@@ -47,8 +39,8 @@ export interface PipelineJob {
 
 export interface RunPipelineJobInput {
   readonly runtime: PipelineWorkerContext
-  /** The run this delivery holds, and whether an earlier execution already worked on it. */
-  readonly claim: HeldRunClaim<PipelineRunRecord>
+  /** The run this worker holds, and whether an earlier execution already worked on it. */
+  readonly claim: HeldRun<PipelineRunRecord>
   readonly signal?: AbortSignal
   readonly onRunStarted?: PipelineRunStartedHandler
   readonly onRunFinished?: PipelineRunFinishedHandler
@@ -94,7 +86,7 @@ export interface PipelineStepRunResult {
 
 export interface PipelineRunResult {
   readonly run: PipelineRunRecord
-  /** The steps this delivery ran. Those an earlier one finished are on the durable run. */
+  /** The steps this execution ran. Those an earlier one finished are on the durable run. */
   readonly steps: readonly PipelineStepRunResult[]
   readonly version?: DatasetVersion
 }

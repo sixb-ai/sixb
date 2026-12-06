@@ -1,19 +1,15 @@
 import type { Database } from "bun:sqlite"
 import { parseSixbFailure, serializeSixbFailure } from "@sixb/core/internal/errors"
 import { assertPipelineRunExecution } from "@sixb/core/internal/pipeline-run-storage-provider"
-import {
-  canFinishPipelineRun,
-  canRequeuePipelineRunAfterEnqueueFailure,
-  holdsRun,
-  mayFinishRun,
-} from "@sixb/core/internal/storage"
+import { canFinishPipelineRun, holdsRun, mayFinishRun } from "@sixb/core/internal/storage"
 import type { DatasetVersionRef } from "@sixb/core/lake-storage"
 import type {
+  ClaimNextRunInput,
   ClaimRunInput,
-  ConfirmRunExecutionInput,
   ExecutionStorage,
   FinishPipelineRunInput,
   FinishPipelineStepRunInput,
+  HandBackRunInput,
   ListLatestPipelineRunsInput,
   ListLatestPipelineRunsResult,
   ListLostRunsInput,
@@ -26,18 +22,20 @@ import type {
   PipelineRunStorage,
   PipelineStepRunRecord,
   QueuePipelineRunInput,
-  ReleaseRunExecutionInput,
+  RenewRunInput,
   RequestedRun,
   RunClaim,
   StartPipelineStepRunInput,
+  TakenRun,
 } from "@sixb/core/storage"
 import { PIPELINE_RUN_FAILURE_CODES, PipelineRunError } from "@sixb/core/storage"
 import { queryLatestRunsByOwnerId } from "./latest-run-query"
 import {
+  claimNextSqliteRun,
   claimSqliteRun,
-  confirmSqliteRunExecution,
+  handBackSqliteRun,
   listLostSqliteRuns,
-  releaseSqliteRun,
+  renewSqliteRun,
   requireSqliteRun,
   type SqliteRunExecutionColumns,
   type SqliteRunTable,
@@ -129,7 +127,9 @@ export class SqlitePipelineRunStorage implements PipelineRunStorage {
         )
     } catch (error) {
       if (isUniqueConstraintError(error)) {
-        return this.requeueAfterEnqueueFailure(input, queuedAt)
+        throw new PipelineRunError(
+          `[SixbSqlite] Pipeline run '${input.id}' already exists for project '${input.projectId}'.`
+        )
       }
 
       throw error
@@ -145,56 +145,24 @@ export class SqlitePipelineRunStorage implements PipelineRunStorage {
     return record
   }
 
-  private async requeueAfterEnqueueFailure(
-    input: QueuePipelineRunInput,
-    queuedAt: Date
-  ): Promise<PipelineRunRecord> {
-    return this.db.transaction(() => {
-      const existing = this.db
-        .query("SELECT * FROM pipeline_runs WHERE project_id = ? AND id = ?")
-        .get(input.projectId, input.id) as PipelineRunDatabaseRow | null
-      if (
-        !existing ||
-        !canRequeuePipelineRunAfterEnqueueFailure(rowToPipelineRunRecord(existing), input)
-      ) {
-        throw new PipelineRunError(
-          `[SixbSqlite] Pipeline run '${input.id}' already exists for project '${input.projectId}'.`
-        )
-      }
-
-      this.db
-        .query(
-          `
-          UPDATE pipeline_runs
-          SET status = ?, queued_at = ?, attempt = 0, execution_token = NULL,
-              execution_queue_lease_expires_at = NULL, started_at = NULL, finished_at = NULL,
-              output_dataset_id = NULL, output_version_id = NULL, error = NULL
-          WHERE project_id = ? AND id = ?
-        `
-        )
-        .run("queued", queuedAt.toISOString(), input.projectId, input.id)
-
-      const updated = this.db
-        .query("SELECT * FROM pipeline_runs WHERE project_id = ? AND id = ?")
-        .get(input.projectId, input.id) as PipelineRunDatabaseRow
-      return rowToPipelineRunRecord(updated)
-    })()
-  }
-
   async startOrReclaim(input: ClaimRunInput): Promise<RunClaim<PipelineRunRecord>> {
     return this.db.transaction(() => claimSqliteRun(this.db, PIPELINE_RUNS, input))()
   }
 
-  async confirmExecutionOwnership(input: ConfirmRunExecutionInput): Promise<PipelineRunRecord> {
-    return this.db.transaction(() => confirmSqliteRunExecution(this.db, PIPELINE_RUNS, input))()
+  async claimNext(input: ClaimNextRunInput): Promise<TakenRun<PipelineRunRecord> | null> {
+    return claimNextSqliteRun(this.db, PIPELINE_RUNS, input.projectId)
+  }
+
+  async renew(input: RenewRunInput): Promise<boolean> {
+    return renewSqliteRun(this.db, PIPELINE_RUNS, input)
+  }
+
+  async handBack(input: HandBackRunInput): Promise<boolean> {
+    return handBackSqliteRun(this.db, PIPELINE_RUNS, input)
   }
 
   async listLost(input: ListLostRunsInput): Promise<readonly PipelineRunRecord[]> {
     return listLostSqliteRuns(this.db, PIPELINE_RUNS, input)
-  }
-
-  async releaseExecution(input: ReleaseRunExecutionInput): Promise<void> {
-    releaseSqliteRun(this.db, PIPELINE_RUNS, input)
   }
 
   async finish(input: FinishPipelineRunInput): Promise<PipelineRunRecord> {
@@ -580,6 +548,7 @@ function rowToPipelineRunRecord(row: PipelineRunDatabaseRow): PipelineRunRecord 
     pipelineId: row.pipeline_id,
     status: row.status,
     ...sqliteRunExecutionFields(row),
+    availableAt: row.available_at ? new Date(row.available_at) : undefined,
     queuedAt: new Date(row.queued_at),
     startedAt: row.started_at ? new Date(row.started_at) : undefined,
     finishedAt: row.finished_at ? new Date(row.finished_at) : undefined,
@@ -632,6 +601,7 @@ interface PipelineRunDatabaseRow extends SqliteRunExecutionColumns {
   execution_id: string
   pipeline_id: string
   status: PipelineRunRecord["status"]
+  available_at: string | null
   queued_at: string
   started_at: string | null
   finished_at: string | null

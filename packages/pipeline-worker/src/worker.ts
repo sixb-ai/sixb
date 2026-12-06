@@ -1,14 +1,7 @@
 import { reportRunFailure } from "@sixb/core/internal/error-reporting"
 import { bindDurablePrimitiveExecution } from "@sixb/core/internal/primitive-execution"
-import { type HeldRunClaim, RunWorker } from "@sixb/core/internal/workers"
-import type { ClaimedQueueJob, PipelineRunRequestedQueueJob } from "@sixb/core/queues"
-import {
-  PIPELINE_RUN_FAILURE_CODES,
-  type PipelineRunRecord,
-  type PipelineRunStorage,
-  type RunClaim,
-  type RunExecution,
-} from "@sixb/core/storage"
+import { type HeldRun, RunClaimWorker } from "@sixb/core/internal/workers"
+import type { PipelineRunRecord, PipelineRunStorage } from "@sixb/core/storage"
 import {
   emitDatasetVersionCommitted,
   emitPipelineRunFinished,
@@ -20,15 +13,11 @@ import { runPipelineJob } from "./run-pipeline-job"
 import type { PipelineWorkerContext, PipelineWorkerHost, RunPipelineJobInput } from "./types"
 
 export interface PipelineWorkerOptions {
-  /** Maximum pipeline run jobs this worker claims and executes at once. Defaults to 1. */
+  /** Pipeline runs this worker executes at once. Defaults to 1. */
   readonly concurrency?: number
 }
 
-export class PipelineWorker extends RunWorker<
-  PipelineRunRequestedQueueJob,
-  typeof PIPELINE_RUN_FAILURE_CODES,
-  PipelineRunRecord
-> {
+export class PipelineWorker extends RunClaimWorker<PipelineRunRecord> {
   private readonly context: PipelineWorkerContext
   private readonly host: PipelineWorkerHost
 
@@ -44,32 +33,17 @@ export class PipelineWorker extends RunWorker<
 
     super({
       projectId: host.id,
-      queue: host.queues.pipelines,
-      failureCodes: PIPELINE_RUN_FAILURE_CODES,
-      workerId: `pipeline-worker-${host.id}`,
-      claimLimit: options.concurrency,
       runs: pipelineRunsStorage,
       executions: host.storage.executions,
+      concurrency: options.concurrency,
     })
 
     this.context = buildPipelineContext(host, pipelineRunsStorage)
     this.host = host
   }
 
-  protected claimRun(
-    claimed: ClaimedQueueJob<PipelineRunRequestedQueueJob>,
-    execution: RunExecution
-  ): Promise<RunClaim<PipelineRunRecord>> {
-    return this.context.pipelineRunsStorage.startOrReclaim({
-      projectId: this.host.id,
-      id: claimed.job.payload.runId,
-      execution,
-    })
-  }
-
   protected async executeRun(
-    claim: HeldRunClaim<PipelineRunRecord>,
-    _claimed: ClaimedQueueJob<PipelineRunRequestedQueueJob>,
+    claim: HeldRun<PipelineRunRecord>,
     signal: AbortSignal
   ): Promise<void> {
     const { run } = claim

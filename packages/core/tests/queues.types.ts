@@ -1,22 +1,22 @@
-import type { PipelineQueueJobFailureCode, QueueJobFailure, Queues } from "../src/queues"
+import type { QueueJobFailure, Queues, WorkflowQueueJobFailureCode } from "../src/queues"
 
 declare const queues: Queues
 
 const failure = {
   code: "runtime.cancelled",
   retryable: false,
-  message: "Pipeline delivery was cancelled.",
+  message: "Workflow delivery was cancelled.",
   at: "2026-01-01T00:00:00.000Z",
-} as const satisfies QueueJobFailure<PipelineQueueJobFailureCode>
+} as const satisfies QueueJobFailure<WorkflowQueueJobFailureCode>
 
-void queues.pipelines.fail({
+void queues.workflows.fail({
   projectId: "project-a",
   jobId: "job-a",
   leaseId: "lease-a",
   failure,
 })
 
-void queues.pipelines.retry({
+void queues.workflows.retry({
   projectId: "project-a",
   jobId: "job-a",
   leaseId: "lease-a",
@@ -25,11 +25,11 @@ void queues.pipelines.retry({
 })
 
 const unrelatedFailure = {
-  // @ts-expect-error A pipeline queue cannot expose a webhook failure code.
+  // @ts-expect-error A workflow queue cannot expose a webhook failure code.
   code: "webhook.delivery_failed",
   retryable: true,
   message: "Webhook delivery failed.",
   at: "2026-01-01T00:00:00.000Z",
-} as const satisfies QueueJobFailure<PipelineQueueJobFailureCode>
+} as const satisfies QueueJobFailure<WorkflowQueueJobFailureCode>
 
 void unrelatedFailure

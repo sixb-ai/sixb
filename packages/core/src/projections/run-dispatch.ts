@@ -11,7 +11,7 @@ import {
   assertProjectionRunDurableExecution,
   assertProjectionRunIdentityMatches,
 } from "../storage/projection-runs/provider"
-import { runAdmissionTransaction } from "../workers/queued-run-dispatch"
+import { runAdmissionTransaction } from "../workers/run-admission"
 import { getProjectionRegistry } from "./capability"
 import { ProjectionValidationError } from "./errors"
 import { createProjectionRunId } from "./run-id"

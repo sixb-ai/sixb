@@ -113,6 +113,22 @@ function claimLoggingQueue<T extends object>(queue: T, workerType: string): T {
   })
 }
 
+// Logs the first claim from a run table, as `claimLoggingQueue` does for a queue.
+function claimLogging<TInput, TResult>(
+  claimNext: (input: TInput) => Promise<TResult>,
+  runs: object,
+  workerType: string
+): (input: TInput) => Promise<TResult> {
+  let logged = false
+  return (input) => {
+    if (!logged) {
+      logged = true
+      logFixtureEvent({ type: "claim", workerType })
+    }
+    return claimNext.call(runs, input)
+  }
+}
+
 // Not an `InMemoryQueues` instance, so it passes the shared-queue guard while
 // still backed by real in-memory queues for the workers to poll.
 class SharedQueues implements Queues {
@@ -127,7 +143,6 @@ class SharedQueues implements Queues {
   readonly turnIndexing = this.inner.turnIndexing
   readonly lake = this.inner.lake
   readonly renders = this.inner.renders
-  readonly pipelines = claimLoggingQueue(this.inner.pipelines, "pipeline")
   readonly projections = claimLoggingQueue(this.inner.projections, "projection")
   readonly workflows = claimLoggingQueue(this.inner.workflows, "workflow")
   readonly agents = claimLoggingQueue(this.inner.agents, "agent")
@@ -161,17 +176,14 @@ function loggingStorage() {
     },
   }
 
-  // A sync worker claims its runs from storage, not from a queue.
+  // Sync and pipeline workers claim their runs from storage, not from a queue.
   const storage = new InMemoryStorage()
-  const claimNext = storage.syncRuns.claimNext.bind(storage.syncRuns)
-  let claimed = false
-  storage.syncRuns.claimNext = (input) => {
-    if (!claimed) {
-      claimed = true
-      logFixtureEvent({ type: "claim", workerType: "sync" })
-    }
-    return claimNext(input)
-  }
+  storage.syncRuns.claimNext = claimLogging(storage.syncRuns.claimNext, storage.syncRuns, "sync")
+  storage.pipelineRuns.claimNext = claimLogging(
+    storage.pipelineRuns.claimNext,
+    storage.pipelineRuns,
+    "pipeline"
+  )
 
   return Object.assign(storage, { migrators: [migrator] })
 }
