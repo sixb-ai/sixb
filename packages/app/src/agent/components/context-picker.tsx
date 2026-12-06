@@ -1,7 +1,7 @@
 import { type AgentContextInput, agentContextIdentity } from "@sixb/core/agents/context"
 import { Spinner } from "@sixb/ui/components"
 import { cn } from "@sixb/ui/lib/utils"
-import { FileText, Search } from "lucide-react"
+import { Search } from "lucide-react"
 import { Fragment, type ReactNode, useEffect, useRef } from "react"
 import { useAgentMessages } from "../i18n"
 
@@ -13,7 +13,7 @@ export interface ContextPickerResult {
   readonly title: string
   /** Another of its fields, such as an email beside a name, to tell matches apart. */
   readonly detail?: string
-  /** The object type's name, or the page's. */
+  /** The object type's name. */
   readonly kind: string
   /** Before anything is typed, where it comes from. */
   readonly section?: "page" | "recent"
@@ -56,6 +56,7 @@ export function ContextPicker({
 }: ContextPickerProps) {
   const messages = useAgentMessages().context
   const listRef = useRef<HTMLDivElement>(null)
+  const typesRef = useRef<HTMLDivElement>(null)
   const active = results.length > 0 ? activeIndex % results.length : -1
   const terms = searchTerms(query)
 
@@ -67,10 +68,21 @@ export function ContextPicker({
       ?.scrollIntoView({ block: "nearest" })
   }, [open, active])
 
+  // So does the type Tab moved to, past the edge the row fades out at.
+  useEffect(() => {
+    if (!open) return
+    const chips = typesRef.current?.querySelectorAll<HTMLElement>("[data-type-id]") ?? []
+    for (const chip of chips) {
+      if (chip.dataset.typeId === (typeId ?? "")) {
+        chip.scrollIntoView({ block: "nearest", inline: "nearest" })
+      }
+    }
+  }, [open, typeId])
+
   return (
     <div
       className={cn(
-        "absolute inset-x-0 bottom-[calc(100%+0.5rem)] z-20 origin-bottom overflow-hidden rounded-2xl border border-border/80 bg-popover/95 text-popover-foreground shadow-xl shadow-black/5 backdrop-blur-xl",
+        "absolute inset-x-0 bottom-[calc(100%+0.5rem)] z-20 origin-bottom-left overflow-hidden rounded-2xl border border-border/70 bg-popover/90 text-popover-foreground shadow-[0_12px_32px_-12px_rgb(0_0_0/0.22),0_2px_6px_-2px_rgb(0_0_0/0.06)] backdrop-blur-2xl backdrop-saturate-150 sm:right-auto sm:w-[30rem] sm:max-w-full",
         "transition-[opacity,transform,visibility] duration-150 ease-out motion-reduce:transition-none",
         open
           ? "visible translate-y-0 scale-100 opacity-100"
@@ -78,14 +90,16 @@ export function ContextPicker({
       )}
       aria-hidden={!open}
     >
-      <div className="flex min-h-11 items-center gap-2 border-b border-border/60 py-1.5 pr-3 pl-1.5">
+      <div className="flex min-h-10 items-center gap-2 pt-2 pr-3 pb-1 pl-2">
         {types.length > 0 ? (
           <div
+            ref={typesRef}
             role="toolbar"
             aria-label={messages.types}
-            className="flex min-w-0 flex-1 gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            className="flex min-w-0 flex-1 gap-0.5 overflow-x-auto pr-6 [mask-image:linear-gradient(to_right,#000_calc(100%_-_2rem),transparent)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
           >
             <TypeChip
+              id=""
               selected={typeId === null}
               disabled={!open}
               onSelect={() => onTypeChange(null)}
@@ -95,6 +109,7 @@ export function ContextPicker({
             {types.map((type) => (
               <TypeChip
                 key={type.id}
+                id={type.id}
                 selected={typeId === type.id}
                 disabled={!open}
                 onSelect={() => onTypeChange(type.id)}
@@ -104,7 +119,7 @@ export function ContextPicker({
             ))}
           </div>
         ) : (
-          <div className="flex min-w-0 flex-1 items-center gap-2 pl-1.5 text-sm">
+          <div className="flex min-w-0 flex-1 items-center gap-2 pl-2 text-sm">
             <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
             <span className={cn("min-w-0 flex-1 truncate", !query && "text-muted-foreground")}>
               {query || messages.search}
@@ -120,7 +135,7 @@ export function ContextPicker({
         ref={listRef}
         role="listbox"
         aria-label={messages.add}
-        className="max-h-64 overflow-y-auto p-1.5 empty:hidden"
+        className="max-h-72 overflow-y-auto px-1.5 pt-0.5 pb-1.5 empty:hidden"
       >
         {results.map((result, index) => {
           const heading =
@@ -134,7 +149,7 @@ export function ContextPicker({
               {heading ? (
                 <p
                   role="presentation"
-                  className="px-2.5 pt-2 pb-1 text-[11px] font-medium text-muted-foreground first:pt-1"
+                  className="px-2 pt-2 pb-1 text-[11px] font-semibold text-muted-foreground"
                 >
                   {heading}
                 </p>
@@ -151,32 +166,30 @@ export function ContextPicker({
                 }}
                 onClick={() => onSelect(result)}
                 className={cn(
-                  "flex w-full items-center gap-3 rounded-xl px-2.5 py-2 text-left text-sm transition-colors duration-100",
-                  index === active ? "bg-accent text-accent-foreground" : "hover:bg-muted"
+                  "flex w-full items-center gap-2.5 rounded-[9px] px-2 py-1.5 text-left",
+                  index === active && "bg-[#007aff] text-white dark:bg-[#0a84ff]"
                 )}
               >
                 <span
                   aria-hidden="true"
-                  className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-xs font-medium text-muted-foreground uppercase"
-                >
-                  {result.context.kind === "object" ? (
-                    initial(result.title)
-                  ) : (
-                    <FileText className="size-4" />
+                  className={cn(
+                    "flex size-[26px] shrink-0 items-center justify-center rounded-[7px] text-[11.5px] font-semibold uppercase",
+                    index === active ? "bg-white/20 text-white" : typeTint(result.context, types)
                   )}
+                >
+                  {initial(result.title)}
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate">
+                  <span className="block truncate text-[13.5px] leading-[18px]">
                     <Highlighted text={result.title} terms={terms} />
                   </span>
-                  {result.detail ? (
-                    <span className="block truncate text-xs text-muted-foreground">
-                      <Highlighted text={result.detail} terms={terms} />
-                    </span>
-                  ) : null}
-                </span>
-                <span className="max-w-[40%] shrink-0 truncate rounded-md bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                  {result.kind}
+                  <ResultDetail
+                    // With one type kept to, every row would name it.
+                    kind={typeId === null ? result.kind : null}
+                    detail={result.detail}
+                    terms={terms}
+                    active={index === active}
+                  />
                 </span>
               </button>
             </Fragment>
@@ -194,11 +207,14 @@ export function ContextPicker({
 }
 
 function TypeChip({
+  id,
   selected,
   disabled,
   onSelect,
   children,
 }: {
+  /** The type's id, empty for every type. */
+  readonly id: string
   readonly selected: boolean
   readonly disabled: boolean
   readonly onSelect: () => void
@@ -208,19 +224,73 @@ function TypeChip({
     <button
       type="button"
       aria-pressed={selected}
+      data-type-id={id}
       disabled={disabled}
       onMouseDown={(event) => event.preventDefault()}
       onClick={onSelect}
       className={cn(
-        "h-7 shrink-0 rounded-full px-2.5 text-xs whitespace-nowrap transition-colors duration-100",
+        "h-6 shrink-0 rounded-[7px] px-2 text-xs whitespace-nowrap transition-colors duration-100",
         selected
-          ? "bg-foreground text-background"
-          : "text-muted-foreground hover:bg-muted hover:text-foreground"
+          ? "bg-foreground/[0.07] font-medium text-foreground dark:bg-foreground/10"
+          : "text-muted-foreground hover:text-foreground"
       )}
     >
       {children}
     </button>
   )
+}
+
+/** The row's second line: its type, then the field that tells it from others of that name. */
+function ResultDetail({
+  kind,
+  detail,
+  terms,
+  active,
+}: {
+  readonly kind: string | null
+  readonly detail: string | undefined
+  readonly terms: readonly string[]
+  readonly active: boolean
+}) {
+  if (!kind && !detail) return null
+  return (
+    <span
+      className={cn(
+        "block truncate text-xs leading-4",
+        active ? "text-white/80" : "text-muted-foreground"
+      )}
+    >
+      {kind}
+      {kind && detail ? " · " : null}
+      {detail ? <Highlighted text={detail} terms={terms} /> : null}
+    </span>
+  )
+}
+
+/** One tint per object type, so a type is known by its color before its name is read. */
+const TYPE_TINTS = [
+  "bg-blue-500/12 text-blue-600 dark:bg-blue-400/15 dark:text-blue-300",
+  "bg-amber-500/14 text-amber-700 dark:bg-amber-400/15 dark:text-amber-300",
+  "bg-emerald-500/12 text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300",
+  "bg-violet-500/12 text-violet-600 dark:bg-violet-400/15 dark:text-violet-300",
+  "bg-rose-500/12 text-rose-600 dark:bg-rose-400/15 dark:text-rose-300",
+  "bg-cyan-500/14 text-cyan-700 dark:bg-cyan-400/15 dark:text-cyan-300",
+  "bg-orange-500/12 text-orange-600 dark:bg-orange-400/15 dark:text-orange-300",
+  "bg-indigo-500/12 text-indigo-600 dark:bg-indigo-400/15 dark:text-indigo-300",
+] as const
+
+/** By the type's place among those offered, so the first eight never share a color. */
+function typeTint(context: AgentContextInput, types: readonly ContextPickerType[]): string {
+  const key = context.kind === "object" ? context.ref.objectTypeId : context.kind
+  const listed = types.findIndex((type) => type.id === key)
+  return TYPE_TINTS[(listed === -1 ? hashed(key) : listed) % TYPE_TINTS.length] ?? TYPE_TINTS[0]
+}
+
+/** FNV-1a: a type not offered as a filter still keeps one color. */
+function hashed(key: string): number {
+  let hash = 0x811c9dc5
+  for (const char of key) hash = Math.imul(hash ^ (char.codePointAt(0) ?? 0), 0x01000193)
+  return hash >>> 0
 }
 
 /** The words typed, each matched on its own: "dana rey" finds "Dana Reyes". */

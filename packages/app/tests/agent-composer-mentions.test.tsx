@@ -219,6 +219,17 @@ describe("@ mentions", () => {
     expect(view.sent.map((message) => message.text)).toEqual(["Ping @dana about this"])
   })
 
+  // Guard proof: drop the `written` check from `offered` in the composer's contextResults; Dana
+  // Reyes is offered a second time.
+  test("not offer an object the text already names", async () => {
+    const view = renderComposer()
+    await pick(view, "Ask @Dana Re", "Dana Reyes")
+
+    type(view.input(), "Ask @Dana Reyes and @Dana")
+
+    await waitFor(() => expect(optionTexts(view)).toEqual([expect.stringContaining("Dana Okafor")]))
+  })
+
   test("offer what the reader picked lately before they type", async () => {
     const view = renderComposer()
 

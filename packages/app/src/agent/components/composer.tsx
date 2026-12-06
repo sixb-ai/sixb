@@ -308,7 +308,6 @@ export const Composer = memo(function Composer({
   const agentMessages = useAgentMessages()
   const messages = agentMessages.composer
   const unnamedContext = agentMessages.context.unnamed
-  const pageContext = agentMessages.context.page
   const queryClient = useQueryClient()
   const threadState = useThreadStateStore(queryClient)
   const [loadedDraftKey, setLoadedDraftKey] = useState(draftKey)
@@ -395,26 +394,34 @@ export const Composer = memo(function Composer({
         .map((type) => ({ id: type.id, name: type.name })),
     [objectTypesQuery.data]
   )
+  // Objects picked with `@` are written in the text; the chips show the rest.
+  const mentions = useMemo(() => inlineMentions(value, contextEntries), [value, contextEntries])
+  const chipEntries = useMemo(
+    () => entriesBesideText(contextEntries, mentions),
+    [contextEntries, mentions]
+  )
   // Read once each time the picker opens: what the reader picked in another conversation shows.
   const recentContext = useMemo(() => (mentionOpen ? readRecentContext() : []), [mentionOpen])
   const contextResults = useMemo((): readonly ContextPickerResult[] => {
     if (!mentionOpen) return []
-    const kindOf = (context: AgentContextInput) =>
-      context.kind === "object"
-        ? (typeNames.get(context.ref.objectTypeId) ?? context.ref.objectTypeId)
-        : pageContext
-    const ofType = (context: AgentContextInput) =>
-      mentionType === null ||
-      (context.kind === "object" && context.ref.objectTypeId === mentionType)
+    type ObjectContext = Extract<AgentContextInput, { kind: "object" }>
+    const kindOf = (context: ObjectContext) =>
+      typeNames.get(context.ref.objectTypeId) ?? context.ref.objectTypeId
+    // Only objects can be written in the text, and one written there already is not offered again.
+    const written = new Set(mentions.map((mention) => mention.identity))
+    const offered = (context: AgentContextInput): context is ObjectContext =>
+      context.kind === "object" &&
+      !written.has(agentContextIdentity(context)) &&
+      (mentionType === null || context.ref.objectTypeId === mentionType)
     const terms = searchTerms(mentionQuery)
     const named = (text: string) => terms.every((term) => text.toLowerCase().includes(term))
 
-    const fromPage = ambientContext.filter(ofType).map((context): ContextPickerResult => {
+    const fromPage = ambientContext.filter(offered).map((context): ContextPickerResult => {
       const label = agentContextLabel(context, unnamedContext)
       return { context, label, title: label, kind: kindOf(context), section: "page" }
     })
     const recent = recentContext
-      .filter((entry) => ofType(entry.context))
+      .filter((entry) => offered(entry.context))
       .map(
         (entry): ContextPickerResult => ({
           ...entry,
@@ -453,10 +460,11 @@ export const Composer = memo(function Composer({
       const identity = agentContextIdentity(result.context)
       if (seen.has(identity)) return false
       seen.add(identity)
-      return true
+      return offered(result.context)
     })
   }, [
     mentionOpen,
+    mentions,
     mentionQuery,
     mentionType,
     searching,
@@ -465,7 +473,6 @@ export const Composer = memo(function Composer({
     contextSearch.data?.items,
     typeNames,
     unnamedContext,
-    pageContext,
   ])
   // The list answers the words in the input, not ones typed before.
   const mentionSettled =
@@ -508,12 +515,6 @@ export const Composer = memo(function Composer({
   const uploading = attachments.some((attachment) => attachment.status === "uploading")
   const readyAttachments = useMemo(() => readyAttachmentFiles(attachments), [attachments])
   const explicitContext = useMemo(() => explicitEntries(contextEntries), [contextEntries])
-  // Objects picked with `@` are written in the text; the chips show the rest.
-  const mentions = useMemo(() => inlineMentions(value, contextEntries), [value, contextEntries])
-  const chipEntries = useMemo(
-    () => entriesBesideText(contextEntries, mentions),
-    [contextEntries, mentions]
-  )
   // Drawn under the text, which turns clear above it: the tokens show as mentions while the input
   // stays a plain text field, with its typing, pasting, undo and dictation.
   const drawsMentions = mentions.length > 0 && !voice.isActive
