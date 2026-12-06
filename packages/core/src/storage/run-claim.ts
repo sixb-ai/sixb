@@ -331,9 +331,13 @@ interface LeasedRun {
   readonly availableAt?: Date
 }
 
-/** `renew` over a run held in memory, which the caller found held by the token. */
+/**
+ * `renew` over a run held in memory, which the caller found held by the token: the run with its
+ * lease extended, or undefined once the lease has ended. A hand-back ends it, so a renewal that
+ * lands after one finds nothing to hold.
+ */
 export function renewedRun<TRun extends LeasedRun>(run: TRun, now = Date.now()): TRun | undefined {
-  if (!run.execution) return undefined
+  if (!run.execution || run.execution.leaseExpiresAt.getTime() <= now) return undefined
   return { ...run, execution: { ...run.execution, leaseExpiresAt: new Date(now + RUN_LEASE_MS) } }
 }
 

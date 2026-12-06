@@ -32,8 +32,9 @@ For agent execution, `sixb` must provide `storage.agents`, `storage.aiUsage`, `s
 - Turns and workflow agent nodes share the worker's slots (8 by default), and its claims alternate
   between the two tables, so neither starves the other.
 - A workflow agent node that did not finish is handed back: one that failed is claimed again after
-  5 seconds, and one whose worker stopped spent nothing. Once it succeeded, the worker queues its
-  workflow's resume, in place, until it lands.
+  a backoff, 1 second doubling to 60, and one whose worker stopped spent nothing. Past its fifth
+  attempt it ends failed, and its workflow run with it. The node's success wakes its workflow run
+  in the same transaction.
 - The worker transitions the durable run from `queued` to `running` when it claims it, through
   core's run session (`claimAgentRun` in `@sixb/core/internal/agents`; see its
   [README](../core/src/agents/README.md)). A turn, a child and a workflow step reach shared state

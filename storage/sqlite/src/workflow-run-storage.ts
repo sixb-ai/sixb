@@ -1727,16 +1727,19 @@ export class SqliteWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunSt
   }
 
   async renew(input: RenewWorkflowAgentNodeRunInput): Promise<boolean> {
+    const now = Date.now()
     const { changes } = this.db
       .query(`
         UPDATE workflow_agent_node_runs SET execution_lease_expires_at = ?
         WHERE project_id = ? AND node_run_id = ? AND status = 'running' AND execution_token = ?
+          AND execution_lease_expires_at > ?
       `)
       .run(
-        new Date(Date.now() + RUN_LEASE_MS).toISOString(),
+        new Date(now + RUN_LEASE_MS).toISOString(),
         input.projectId,
         input.nodeRunId,
-        input.executionToken
+        input.executionToken,
+        new Date(now).toISOString()
       )
     return changes > 0
   }

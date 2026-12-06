@@ -217,6 +217,36 @@ describe("JobWorker", () => {
     }
   })
 
+  // Reproduce: drop the `stopped.aborted` hand-back from `giveUp` to watch a stop fail the job
+  // for good while its kind never kept why.
+  test("hands back a given-up job when a stop cuts its kind short", async () => {
+    const job = { ...testJob("a", 6), givenUp: "Its worker stopped 5 times." }
+    const jobs = new TestJobs(job)
+    let keeping: AbortSignal | undefined
+    const worker = new JobWorker({
+      projectId,
+      jobs,
+      kinds: {
+        "test.index": {
+          run: new TestHandler().handle,
+          giveUp: (_claimed, _reason, signal) =>
+            new Promise<void>((_resolve, reject) => {
+              keeping = signal
+              signal.addEventListener("abort", () => reject(signal.reason), { once: true })
+            }),
+        },
+      },
+    })
+
+    await worker.start()
+    await waitForTurns()
+    expect(keeping?.aborted).toBe(false)
+    await worker.stop()
+
+    expect(jobs.handedBack).toEqual([lease(job)])
+    expect(jobs.retried).toEqual([])
+  })
+
   // Retry on a stop to watch every deploy use up an attempt of each job.
   test("hands back a job it was stopped in", async () => {
     const job = testJob("a")

@@ -202,9 +202,11 @@ export class InMemoryProjectionRunStorage implements ProjectionRunStorage {
   async renew(input: RenewRunInput): Promise<boolean> {
     return this.runRootOperation(() => {
       const existing = this.heldRow(input)
-      if (!existing) return false
+      const now = Date.now()
+      // A live lease only: a hand-back ends it, so a renewal that lands after finds nothing.
+      if (!existing?.leaseExpiresAt || existing.leaseExpiresAt.getTime() <= now) return false
 
-      const leaseExpiresAt = new Date(Date.now() + RUN_LEASE_MS)
+      const leaseExpiresAt = new Date(now + RUN_LEASE_MS)
       this.rows.set(
         projectionRunKey(input.projectId, input.id),
         structuredClone({ ...existing, leaseExpiresAt })

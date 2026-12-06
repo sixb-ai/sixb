@@ -56,8 +56,10 @@ const RENEW_EVERY_MS = RUN_LEASE_MS / 3
  * claim never overlaps it.
  */
 const LEASE_MARGIN_MS = 10_000
-const DEFAULT_MAX_ATTEMPTS = 5
-const RETRY_BACKOFF: BackoffPolicy = { initialMs: 1_000, maxMs: 60_000 }
+/** Executions a run gets by default; a claim past them gives it up. */
+const RUN_MAX_ATTEMPTS = 5
+/** How long a run whose execution failed waits: one second, doubling, at most a minute. */
+const RUN_RETRY_BACKOFF: BackoffPolicy = { initialMs: 1_000, maxMs: 60_000 }
 
 /**
  * A worker whose runs survive it: it claims runs straight from their table, holds each under a
@@ -77,7 +79,7 @@ export abstract class RunClaimWorker<TRun extends ClaimedRun> extends Worker {
     this.runs = config.runs
     this.executions = config.executions
     this.slots = normalizeSlots(config.concurrency)
-    this.maxAttempts = config.maxAttempts ?? DEFAULT_MAX_ATTEMPTS
+    this.maxAttempts = config.maxAttempts ?? RUN_MAX_ATTEMPTS
   }
 
   /** Runs this worker executes at once. */
@@ -101,7 +103,7 @@ export abstract class RunClaimWorker<TRun extends ClaimedRun> extends Worker {
 
   /** How long a run whose execution failed with `error` waits before a claim may take it again. */
   protected retryAfterMs(run: TRun, _error: unknown): number {
-    return backoffDelay(run.attempt - 1, RETRY_BACKOFF)
+    return backoffDelay(run.attempt - 1, RUN_RETRY_BACKOFF)
   }
 
   /**
@@ -137,59 +139,124 @@ export abstract class RunClaimWorker<TRun extends ClaimedRun> extends Worker {
 
   private async hold(taken: TakenRun<TRun>, claimedAt: number, signal: AbortSignal): Promise<void> {
     const { run } = taken
-    if (!run.execution) {
+    const { execution } = run
+    if (!execution) {
       throw new Error(`[SixbWorker] Run '${run.id}' was claimed without an execution.`)
     }
 
-    const held = { projectId: this.projectId, id: run.id, executionToken: run.execution.token }
-    const lease = keepLease({
+    const held = { projectId: this.projectId, id: run.id, executionToken: execution.token }
+    return holdClaim({
       name: `run '${run.id}'`,
       claimedAt,
       signal,
+      attempt: run.attempt,
+      maxAttempts: this.maxAttempts,
       renew: () => this.runs.renew(held),
+      handBack: (outcome) => this.runs.handBack({ ...held, ...outcome }),
+      retryAfterMs: (error) => this.retryAfterMs(run, error),
+      spendsAttempt: (error) => this.spendsAttempt(error),
+      execute: (leased, { givenUp }) =>
+        this.executeRun({ ...taken, execution, ...(givenUp ? { givenUp } : {}) }, leased),
     })
-
-    try {
-      await this.executeRun(
-        {
-          ...taken,
-          execution: run.execution,
-          ...(run.attempt > this.maxAttempts
-            ? { givenUp: runAttemptsSpent(run.id, this.maxAttempts) }
-            : {}),
-        },
-        lease.signal
-      )
-    } catch (error) {
-      // Another claim may hold the run by now, and this execution's writes are fenced from it.
-      if (lease.lost) return
-
-      // A worker that was stopped spent nothing.
-      const stopped = signal.aborted
-      const spent = !stopped && this.spendsAttempt(error)
-
-      try {
-        const handedBack = await this.runs.handBack({
-          ...held,
-          spentAttempt: spent,
-          ...(stopped ? {} : { retryAfterMs: this.retryAfterMs(run, error) }),
-        })
-
-        // A run the execution ended, as failed, has said all there is to say about its error.
-        if (handedBack && spent) {
-          console.error(
-            `[SixbWorker] Run '${run.id}' did not finish; it will be tried again.`,
-            error
-          )
-        }
-      } catch (handBackError) {
-        // Its lease runs out instead.
-        console.error(`[SixbWorker] Could not hand back run '${run.id}'.`, handBackError, error)
-      }
-    } finally {
-      lease.stop()
-    }
   }
+}
+
+/** How a claim's attempts stand, as its execution is told. */
+export interface ClaimAttempts {
+  /** Set past the last attempt: the execution ends what it holds with this, doing nothing new. */
+  readonly givenUp?: Error
+  /** This is the last attempt: an execution that fails now is not tried again. */
+  readonly last: boolean
+}
+
+export interface HoldClaimInput {
+  /** What the claim holds, as messages name it: "run 'r1'". */
+  readonly name: string
+  /** When the claim was sent, on this process's clock. */
+  readonly claimedAt: number
+  /** The worker's stop. */
+  readonly signal: AbortSignal
+  /** The attempt the claim made. */
+  readonly attempt: number
+  /** Executions it gets. Defaults to five. */
+  readonly maxAttempts?: number
+  /** Extends the lease. False once another claim holds it. */
+  renew(): Promise<boolean>
+  /** Lets go of the claim: spent when its execution failed, unspent when the worker stopped. */
+  handBack(outcome: {
+    readonly spentAttempt: boolean
+    readonly retryAfterMs?: number
+  }): Promise<boolean>
+  /** How long a failed execution waits. Defaults to one second, doubling, at most a minute. */
+  retryAfterMs?(error: unknown): number
+  /** Whether a failed execution spent its attempt. Defaults to true. */
+  spendsAttempt?(error: unknown): boolean
+  /** Why the execution aborts once the lease is gone. */
+  lostReason?(): Error
+  /** Runs what the claim holds, under the lease's signal, and records how it ended. */
+  execute(signal: AbortSignal, attempts: ClaimAttempts): Promise<void>
+}
+
+/**
+ * Holds a claim while its execution runs: renews its lease, tells the execution when its attempts
+ * are spent, and hands it back when the execution throws. A failed execution spends its attempt,
+ * unless `spendsAttempt` says it was never the claim's to count, and waits its backoff; one the
+ * worker stopped spends nothing. A lost lease hands back nothing: the
+ * claim is another worker's by then, and this execution's writes are fenced from it.
+ */
+export async function holdClaim(input: HoldClaimInput): Promise<void> {
+  const { name, attempt, signal } = input
+  const maxAttempts = input.maxAttempts ?? RUN_MAX_ATTEMPTS
+  const lease = keepLease({
+    name,
+    claimedAt: input.claimedAt,
+    signal,
+    renew: input.renew,
+    ...(input.lostReason ? { lostReason: input.lostReason } : {}),
+  })
+
+  try {
+    await input.execute(lease.signal, {
+      ...(attempt > maxAttempts ? { givenUp: attemptsSpent(name, maxAttempts) } : {}),
+      last: attempt >= maxAttempts,
+    })
+  } catch (error) {
+    // No renewal goes out once the claim is handed back, and storage refuses one already sent.
+    lease.stop()
+    if (lease.lost) return
+
+    // A worker that was stopped spent nothing.
+    const stopped = signal.aborted
+    const spent = !stopped && (input.spendsAttempt?.(error) ?? true)
+    try {
+      const handedBack = await input.handBack(
+        stopped
+          ? { spentAttempt: false }
+          : {
+              spentAttempt: spent,
+              retryAfterMs:
+                input.retryAfterMs?.(error) ?? backoffDelay(attempt - 1, RUN_RETRY_BACKOFF),
+            }
+      )
+
+      // A claim the execution ended, as failed, has said all there is to say about its error.
+      if (handedBack && spent) {
+        console.error(
+          `[SixbWorker] ${capitalized(name)} did not finish; it will be tried again.`,
+          error
+        )
+      }
+    } catch (handBackError) {
+      // Its lease runs out instead.
+      console.error(`[SixbWorker] Could not hand back ${name}.`, handBackError, error)
+    }
+  } finally {
+    lease.stop()
+  }
+}
+
+function capitalized(name: string): string {
+  return name.charAt(0).toUpperCase() + name.slice(1)
 }
 
 export interface RunLease {
@@ -263,18 +330,18 @@ export function keepLease(input: KeepLeaseInput): RunLease {
   }
 }
 
-/** A run that resumed this many times without ending is not going to end by resuming. */
+/** A claim that resumed this many times without ending is not going to end by resuming. */
 class RunAttemptsSpentError extends Error {
   readonly name = "RunAttemptsSpentError"
 
-  constructor(runId: string, attempts: number) {
-    super(`[SixbWorker] Run '${runId}' was given up after ${attempts} attempts.`)
+  constructor(name: string, attempts: number) {
+    super(`[SixbWorker] ${capitalized(name)} was given up after ${attempts} attempts.`)
   }
 }
 
-export function runAttemptsSpent(runId: string, attempts: number): Error {
+function attemptsSpent(name: string, attempts: number): Error {
   return withFailureMessage(
-    new RunAttemptsSpentError(runId, attempts),
+    new RunAttemptsSpentError(name, attempts),
     `Its worker stopped ${attempts} times before it could finish.`
   )
 }

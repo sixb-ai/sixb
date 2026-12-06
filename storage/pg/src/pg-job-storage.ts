@@ -98,6 +98,7 @@ export class PgJobStorage implements JobStorage {
       `UPDATE jobs SET execution_lease_expires_at = now() + $1 * interval '1 millisecond'
        WHERE project_id = $2 AND kind = $3 AND key = $4
          AND state = 'running' AND execution_token = $5
+         AND execution_lease_expires_at > clock_timestamp()
        RETURNING 1`,
       [RUN_LEASE_MS, input.projectId, input.kind, input.key, input.executionToken]
     )
