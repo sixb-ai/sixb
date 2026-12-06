@@ -23,6 +23,7 @@ import {
   InMemoryFileDownloadGrantStorage,
 } from "../file-download-grants"
 import { type FileUploadSessionStore, InMemoryFileUploadSessions } from "../file-upload-sessions"
+import { InMemoryJobStorage, type JobStorage } from "../jobs"
 import {
   InMemoryLakeRetentionRunStorage,
   type LakeRetentionRunStorage,
@@ -156,6 +157,7 @@ export class InMemoryStorage implements Storage {
   private readonly branchStorage = new InMemoryHostedBranchStorage()
   private readonly maintenanceHeartbeatStorage = new InMemoryMaintenanceHeartbeatStorage()
   private readonly lakeRetentionRunStorage = new InMemoryLakeRetentionRunStorage()
+  private readonly jobStorage = new InMemoryJobStorage()
   private readonly connectorConnectionStorage: InMemoryConnectorConnectionStorage
   private readonly activityStorage = new InMemoryActivityStorage()
   readonly auth: AuthStorage
@@ -179,6 +181,7 @@ export class InMemoryStorage implements Storage {
   readonly hostedBranches: HostedBranchStorage
   readonly maintenanceHeartbeats: MaintenanceHeartbeatStorage
   readonly lakeRetentionRuns: LakeRetentionRunStorage
+  readonly jobs: JobStorage
   readonly connectorConnections: ConnectorConnectionStorage
   readonly activity: ActivityStorage
 
@@ -229,6 +232,7 @@ export class InMemoryStorage implements Storage {
       scope
     )
     this.lakeRetentionRuns = createOperationScopedFacade(this.lakeRetentionRunStorage, scope)
+    this.jobs = createOperationScopedFacade(this.jobStorage, scope)
     this.connectorConnections = createOperationScopedFacade(this.connectorConnectionStorage, scope)
     this.activity = createOperationScopedFacade(this.activityStorage, scope)
     this.ontologyStorage = new InMemoryOntologyStorage(this.objectStorage, this.timeseriesStorage, {
@@ -461,6 +465,7 @@ export class InMemoryStorage implements Storage {
       hostedBranches: this.branchStorage,
       maintenanceHeartbeats: this.maintenanceHeartbeatStorage,
       lakeRetentionRuns: this.lakeRetentionRunStorage,
+      jobs: this.jobStorage,
       connectorConnections: this.connectorConnectionStorage,
       activity: this.activityStorage,
       ping: async () => undefined,
@@ -496,6 +501,7 @@ export class InMemoryStorage implements Storage {
       hostedBranches: this.branchStorage.snapshot(),
       maintenanceHeartbeats: this.maintenanceHeartbeatStorage.snapshot(),
       lakeRetentionRuns: this.lakeRetentionRunStorage.snapshot(),
+      jobs: this.jobStorage.snapshot(),
       connectorConnections: this.connectorConnectionStorage.snapshot(),
       activity: this.activityStorage.snapshot(),
     }
@@ -526,6 +532,7 @@ export class InMemoryStorage implements Storage {
     this.branchStorage.restore(snapshot.hostedBranches)
     this.maintenanceHeartbeatStorage.restore(snapshot.maintenanceHeartbeats)
     this.lakeRetentionRunStorage.restore(snapshot.lakeRetentionRuns)
+    this.jobStorage.restore(snapshot.jobs)
     this.connectorConnectionStorage.restore(snapshot.connectorConnections)
     this.activityStorage.restore(snapshot.activity)
   }
@@ -556,6 +563,7 @@ export interface InMemoryStorageSnapshot {
   readonly hostedBranches: ReturnType<InMemoryHostedBranchStorage["snapshot"]>
   readonly maintenanceHeartbeats: ReturnType<InMemoryMaintenanceHeartbeatStorage["snapshot"]>
   readonly lakeRetentionRuns: ReturnType<InMemoryLakeRetentionRunStorage["snapshot"]>
+  readonly jobs: ReturnType<InMemoryJobStorage["snapshot"]>
   readonly connectorConnections: ReturnType<InMemoryConnectorConnectionStorage["snapshot"]>
   readonly activity: ReturnType<InMemoryActivityStorage["snapshot"]>
 }

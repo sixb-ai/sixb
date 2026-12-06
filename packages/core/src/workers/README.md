@@ -2,7 +2,8 @@
 
 `Worker` supervises a loop, and `QueueWorker` claims and settles queue jobs. `RunClaimWorker` adds
 what a durable run needs on top, with no queue: it claims runs straight from their table, and the run
-survives the process that runs it. This file describes how.
+survives the process that runs it. `JobWorker` does the same for work that belongs to no run, from
+the `jobs` table. This file describes how.
 
 ## Run recovery
 
@@ -57,7 +58,8 @@ as above, so a run taken twice is impossible rather than a duplicate to detect.
 | Hand-back after a failure | `available_at`, attempt stays spent | 1 s, doubling to 60 s (a projection's to 5 min, jittered) |
 | Hand-back after a stop | lease ends now, attempt given back | none |
 
-`keepLease` is the renewal and the giving up, shared by `RunClaimWorker` and the agent worker. A
+`keepLease` is the renewal and the giving up, shared by `RunClaimWorker`, `JobWorker` and the agent
+worker, and `claimLoop` the slots and the idle look, shared by the first two. A
 renewal that finds another token on the run means the run was lost: the execution aborts and hands
 nothing back. A worker with nothing to take looks again a second later, or as soon as a run it held
 ends, since that may leave the next run of the same sync ready. Runs of one pipeline or projection
@@ -266,3 +268,42 @@ step that is not done yet is never lost: it waits for as long as it takes.
 clean shutdown, a second worker looking while the first holds the run, and a stale execution. `packages/cli/tests/run-recovery.e2e.ts`
 kills real workers at each commit boundary, and `run-recovery-infra.e2e.ts` does it on BullMQ,
 PostgreSQL and a DuckLake PostgreSQL catalog, with a real lease running out.
+
+## Jobs
+
+Work that belongs to no run, such as an index to refresh or a file to render, is a row of `jobs`:
+one per project, kind and key, with a JSON payload. `JobStorage` claims it as a run is claimed, and
+every decision it makes over a locked row is one of `@sixb/core`'s job plans (`storage/jobs/plan.ts`),
+so the stores differ only in SQL.
+
+| `put` when the key holds | Without `replace` | With `replace` |
+| --- | --- | --- |
+| nothing, or a job finished a day ago | inserts it | inserts it |
+| a waiting job | no-op | updates it, at attempt 0 |
+| a running job | no-op | stores it as the job's `replacement` |
+| a job finished within a day | no-op | waits again, at attempt 0 |
+
+A key keeps one job, the latest asked for: a replacement waits in the job's place once its claim
+lets go, however it does (`complete`, `retry`, `handBack`, or a lease that lapses). A handler that
+wants to run again later puts its own job with `replace` and a delay, and returns.
+
+| | Value |
+| --- | --- |
+| Lease | `RUN_LEASE_MS`, 60 s, on the store's clock, renewed by `keepLease` |
+| A failed attempt (`retry`) | waits 1 s, doubling, at most 60 s; the fifth fails the job, with its error |
+| A lapsed lease | the next claim takes the job, one attempt further; past the fifth it fails instead |
+| A stop (`handBack`) | ready at once, its attempt given back |
+| A finished job | kept 24 h (`JOB_RETENTION_MS`), so a repeat put is a no-op; then purged |
+
+The claim reads one candidate at a time: PostgreSQL locks it with `FOR UPDATE SKIP LOCKED`, so
+concurrent claims take different jobs, and SQLite holds its write lock from the first read
+(`BEGIN IMMEDIATE`). Every write after the claim names its token and answers `false` once the token
+no longer holds the job; nothing is fenced beyond that, so a handler's effects must bear running
+twice.
+
+`JobWorker` runs a handler per kind on `claimLoop`. A handler that returns completes the job; one
+that throws retries it; a stop hands it back; a lost lease lets go of nothing. A job it could not
+complete is left to its lease, and runs again. The orchestrator's maintenance loop purges finished
+jobs once an hour (`jobsPass`).
+
+`runJobStorageContractSuite` in `packages/core/src/testing` holds the three stores to this.

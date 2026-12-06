@@ -63,6 +63,7 @@ import { PgDatasetIngestStorage } from "./pg-dataset-ingest-storage"
 import { PgExecutionStorage } from "./pg-execution-storage"
 import { PgFileDownloadGrantStorage } from "./pg-file-download-grant-storage"
 import { PgFileUploadSessionStorage } from "./pg-file-upload-session-storage"
+import { PgJobStorage } from "./pg-job-storage"
 import { PgLakeRetentionRunStorage } from "./pg-lake-retention-run-storage"
 import { PgMaintenanceHeartbeatStorage } from "./pg-maintenance-heartbeat-storage"
 import { PgPipelineRunStorage } from "./pg-pipeline-run-storage"
@@ -194,6 +195,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
   readonly activity: PgActivityStorage
   readonly maintenanceHeartbeats: PgMaintenanceHeartbeatStorage
   readonly lakeRetentionRuns: PgLakeRetentionRunStorage
+  readonly jobs: PgJobStorage
   readonly migrators: readonly StorageMigrator[]
 
   private readonly sql: SQL
@@ -346,6 +348,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
     this.activity = createOperationScopedFacade(stores.activity, scope)
     this.maintenanceHeartbeats = createOperationScopedFacade(stores.maintenanceHeartbeats, scope)
     this.lakeRetentionRuns = createOperationScopedFacade(stores.lakeRetentionRuns, scope)
+    this.jobs = createOperationScopedFacade(stores.jobs, scope)
 
     registerPostgresStorageTestingAdapter(
       this,
@@ -549,6 +552,7 @@ function createPostgresStores(
     activity: new PgActivityStorage(sql),
     maintenanceHeartbeats: new PgMaintenanceHeartbeatStorage(sql),
     lakeRetentionRuns: new PgLakeRetentionRunStorage(sql),
+    jobs: new PgJobStorage(sql),
   }
 }
 
@@ -579,6 +583,7 @@ interface PostgresStoreSet {
   readonly activity: PgActivityStorage
   readonly maintenanceHeartbeats: PgMaintenanceHeartbeatStorage
   readonly lakeRetentionRuns: PgLakeRetentionRunStorage
+  readonly jobs: PgJobStorage
 }
 
 function resolveTimeoutMillis(value: number | undefined, label: string): number | undefined {

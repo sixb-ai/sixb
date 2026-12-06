@@ -12,6 +12,7 @@ import type { DatasetIngestStorage } from "./dataset-ingest"
 import type { ExecutionStorage } from "./executions"
 import type { FileDownloadGrantStorage } from "./file-download-grants"
 import type { FileUploadSessionStore } from "./file-upload-sessions"
+import type { JobStorage } from "./jobs"
 import type { LakeRetentionRunStorage } from "./lake-retention-runs"
 import type { MaintenanceHeartbeatStorage } from "./maintenance-heartbeats"
 import type { ObjectStorage } from "./objects/types"
@@ -403,6 +404,8 @@ export interface Storage {
   hostedBranches?: HostedBranchStorage
   maintenanceHeartbeats?: MaintenanceHeartbeatStorage
   lakeRetentionRuns?: LakeRetentionRunStorage
+  /** Work that belongs to no run, claimed and leased as runs are. */
+  jobs?: JobStorage
   connectorConnections?: ConnectorConnectionStorage
   activity?: ActivityStorage
 

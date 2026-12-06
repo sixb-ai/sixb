@@ -178,6 +178,7 @@ export function branchSnapshot(
     hostedBranches: empty.hostedBranches,
     maintenanceHeartbeats: empty.maintenanceHeartbeats,
     lakeRetentionRuns: empty.lakeRetentionRuns,
+    jobs: empty.jobs,
     connectorConnections: empty.connectorConnections,
     activity: empty.activity,
   }

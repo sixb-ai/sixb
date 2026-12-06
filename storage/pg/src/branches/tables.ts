@@ -177,6 +177,7 @@ export const PG_BRANCH_EMPTY_TABLES: readonly string[] = [
   "dataset_ingest_deliveries",
   "dataset_ingest_state",
   "maintenance_heartbeats",
+  "jobs",
 
   // The branch prepares its own query indexes, which the copy leaves out.
   "object_query_preparation",

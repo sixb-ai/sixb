@@ -48,6 +48,7 @@ import { SqliteDatasetIngestStorage } from "./dataset-ingest-storage"
 import { SqliteExecutionStorage } from "./execution-storage"
 import { SqliteFileDownloadGrantStorage } from "./file-download-grant-storage"
 import { SqliteFileUploadSessionStorage } from "./file-upload-session-storage"
+import { SqliteJobStorage } from "./job-storage"
 import { SqliteLakeRetentionRunStorage } from "./lake-retention-run-storage"
 import { SqliteMaintenanceHeartbeatStorage } from "./maintenance-heartbeat-storage"
 import { createSqliteStorageMigrators, sqliteStoragePath } from "./migrations"
@@ -115,6 +116,7 @@ export class SqliteStorage implements MigrationCapableStorage {
   readonly fileDownloadGrants: SqliteFileDownloadGrantStorage
   readonly maintenanceHeartbeats: SqliteMaintenanceHeartbeatStorage
   readonly lakeRetentionRuns: SqliteLakeRetentionRunStorage
+  readonly jobs: SqliteJobStorage
   readonly activity: SqliteActivityStorage
   readonly migrators: readonly StorageMigrator[]
 
@@ -208,6 +210,7 @@ export class SqliteStorage implements MigrationCapableStorage {
     this.fileDownloadGrants = createOperationScopedFacade(stores.fileDownloadGrants, scope)
     this.maintenanceHeartbeats = createOperationScopedFacade(stores.maintenanceHeartbeats, scope)
     this.lakeRetentionRuns = createOperationScopedFacade(stores.lakeRetentionRuns, scope)
+    this.jobs = createOperationScopedFacade(stores.jobs, scope)
     this.activity = createOperationScopedFacade(stores.activity, scope)
     this.migrators = options.path ? createSqliteStorageMigrators(options.path) : []
 
@@ -420,6 +423,7 @@ function createSqliteStores(
     fileDownloadGrants: new SqliteFileDownloadGrantStorage(connection),
     maintenanceHeartbeats: new SqliteMaintenanceHeartbeatStorage(connection),
     lakeRetentionRuns: new SqliteLakeRetentionRunStorage(connection),
+    jobs: new SqliteJobStorage(connection),
     activity: new SqliteActivityStorage(connection),
   }
 }
@@ -449,6 +453,7 @@ interface SqliteStoreSet {
   readonly fileDownloadGrants: SqliteFileDownloadGrantStorage
   readonly maintenanceHeartbeats: SqliteMaintenanceHeartbeatStorage
   readonly lakeRetentionRuns: SqliteLakeRetentionRunStorage
+  readonly jobs: SqliteJobStorage
   readonly activity: SqliteActivityStorage
 }
 

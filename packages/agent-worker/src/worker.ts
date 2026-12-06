@@ -338,7 +338,7 @@ export class AgentWorker extends Worker {
     const { run } = session
     const children = new Set<AgentRunSession>()
     const lease = keepLease({
-      runId: run.id,
+      name: `run '${run.id}'`,
       claimedAt,
       signal,
       renew: () => {
@@ -445,7 +445,7 @@ export class AgentWorker extends Worker {
     }
     const held = { projectId: context.id, nodeRunId: node.nodeRunId, executionToken }
     const lease = keepLease({
-      runId: node.nodeRunId,
+      name: `workflow node '${node.nodeRunId}'`,
       claimedAt,
       signal,
       renew: () => agentNodes.renew(held),

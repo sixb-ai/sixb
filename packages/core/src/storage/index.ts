@@ -637,6 +637,19 @@ export {
 } from "./file-upload-sessions"
 export type { InMemoryStorageOptions } from "./in-memory"
 export { InMemoryStorage } from "./in-memory"
+export type {
+  ClaimedJob,
+  ClaimNextJobInput,
+  JobExecution,
+  JobLeaseInput,
+  JobRecord,
+  JobRef,
+  JobReplacement,
+  JobState,
+  JobStorage,
+  PutJobInput,
+  RetryJobInput,
+} from "./jobs"
 export type { LakeRetentionRunRecord, LakeRetentionRunStorage } from "./lake-retention-runs"
 export type {
   MaintenanceHeartbeatRecord,
