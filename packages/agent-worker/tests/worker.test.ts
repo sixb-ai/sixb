@@ -7796,7 +7796,7 @@ describe("AgentWorker", () => {
   })
 
   // Removal proof: hand a failed node back without `retryAfterMs` in AgentWorker.holdNode; the
-  // next claim takes it at once.
+  // next claim takes it at once. A run's backoff: its first failed attempt waits a second.
   test("hands back a workflow agent node that failed, to be claimed again after a backoff", async () => {
     const { sixb, runs, nodeRunId } = await queueWorkflowAgentNode({
       model: structuredAnswerModel(),
@@ -7818,13 +7818,60 @@ describe("AgentWorker", () => {
       const node = await underFakeTime(() => terminalAgentNode(runs, nodeRunId), "node ended")
 
       expect(node).toMatchObject({ status: "succeeded", attempt: 2 })
-      // The 5s backoff, and at most the poll after it.
-      expect(Date.now() - start).toBeGreaterThanOrEqual(5_000)
-      expect(Date.now() - start).toBeLessThan(6_500)
+      // The 1s backoff, and at most the poll after it.
+      expect(Date.now() - start).toBeGreaterThanOrEqual(1_000)
+      expect(Date.now() - start).toBeLessThan(2_500)
     } finally {
       await stopUnderFakeTime(worker)
       jest.useRealTimers()
       logged.mockRestore()
+    }
+  })
+
+  // Removal proof: drop `givenUp` from AgentWorker.holdNode; the node's prompt runs a sixth time,
+  // and a node that crashes its worker is claimed again every lease, for good. Leave `totalNodes`
+  // unset on the give-up path of `executeWorkflowAgentNode`, and the node ends unannounced.
+  test("gives up a workflow agent node past its attempts, and fails its workflow run", async () => {
+    let modelCalls = 0
+    const { sixb, runs, nodeRunId } = await queueWorkflowAgentNode({
+      model: answerModel(() => {
+        modelCalls++
+      }),
+      runId: "workflow-node-given-up",
+    })
+    const emitted: string[] = []
+    const emit = sixb.events.emit.bind(sixb.events)
+    sixb.events.emit = async (input, options) => {
+      emitted.push(...input.events.map((event) => event.type))
+      return emit(input, options)
+    }
+    // Five attempts that never finished, as five workers that failed it.
+    for (let attempt = 1; attempt <= 5; attempt += 1) {
+      const taken = await runs.agentNodes.claimNext({ projectId: PROJECT_ID })
+      const executionToken = taken?.run.execution?.token
+      if (taken?.run.attempt !== attempt || !executionToken) throw new Error("Expected the node.")
+      await runs.agentNodes.handBack({
+        projectId: PROJECT_ID,
+        nodeRunId,
+        executionToken,
+        spentAttempt: true,
+      })
+    }
+    const worker = new AgentWorker(sixb, workerOptions())
+    await worker.start()
+    try {
+      const node = await waitFor(() => terminalAgentNode(runs, nodeRunId), { label: "node ended" })
+
+      expect(modelCalls).toBe(0)
+      expect(node).toMatchObject({ status: "failed", attempt: 6 })
+      expect(node.error?.message).toContain("Its worker stopped 5 times before it could finish.")
+      expect(
+        await runs.getById({ projectId: PROJECT_ID, id: "workflow-node-given-up" })
+      ).toMatchObject({ status: "failed" })
+      // Announced as any failed node is, and its run ends once.
+      expect(emitted).toEqual(["workflow.run.node.finished", "workflow.run.finished"])
+    } finally {
+      await worker.stop()
     }
   })
 

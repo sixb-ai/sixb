@@ -246,23 +246,27 @@ function heldStatusSql(table: Pick<SqliteRunTable<never, never>, "wakes">): stri
   return table.wakes ? "status IN ('running', 'waiting')" : "status = 'running'"
 }
 
+/** Extends a live lease only: a hand-back ends it, so a renewal that lands after finds nothing. */
 export function renewSqliteRun(
   db: Database,
   table: Pick<SqliteRunTable<never, never>, "name" | "wakes">,
   input: RenewRunInput
 ): boolean {
+  const now = Date.now()
   const { changes } = db
     .query(
       `
       UPDATE ${table.name} SET execution_lease_expires_at = ?
       WHERE project_id = ? AND id = ? AND ${heldStatusSql(table)} AND execution_token = ?
+        AND execution_lease_expires_at > ?
     `
     )
     .run(
-      new Date(Date.now() + RUN_LEASE_MS).toISOString(),
+      new Date(now + RUN_LEASE_MS).toISOString(),
       input.projectId,
       input.id,
-      input.executionToken
+      input.executionToken,
+      new Date(now).toISOString()
     )
 
   return changes > 0

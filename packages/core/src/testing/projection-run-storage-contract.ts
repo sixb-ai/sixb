@@ -520,6 +520,15 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
           retryAfterMs: 60_000,
         })
         expect(await storage.claimNext({ projectId })).toBeNull()
+        // A renewal sent before the hand-back that lands after it holds nothing. Reproduce: drop
+        // the live-lease bound from `renew`; this renews the lease the hand-back ended.
+        await expect(
+          storage.renew({
+            projectId,
+            id: input.id,
+            executionToken: resumed?.run.execution.token as string,
+          })
+        ).resolves.toBe(false)
         await expect(storage.getById({ projectId, id: input.id })).resolves.toMatchObject({
           status: "running",
           attempt: 1,

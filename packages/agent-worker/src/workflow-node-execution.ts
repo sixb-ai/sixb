@@ -57,7 +57,7 @@ import type {
   WorkflowRunStorage,
 } from "@sixb/core/storage"
 import { AGENT_RUN_FAILURE_CODES, WORKFLOW_RUN_FAILURE_CODES } from "@sixb/core/storage"
-import { shouldRetryAgentPreparation } from "./delivery-policy"
+import { isPermanentAgentPreparationError } from "./delivery-policy"
 import { createAgentExecutionContext } from "./execution-context"
 import { resolveWorkflowAgentStepPlan } from "./run-plan"
 import { workflowStepSandbox } from "./run-sandboxes"
@@ -71,6 +71,10 @@ export interface ExecuteWorkflowAgentNodeInput {
   /** The worker's stop, or its lease on the node lost. */
   readonly signal: AbortSignal
   readonly onDetachedTeardown: (teardown: Promise<void>) => void
+  /** Set past the node's attempts: it runs nothing, and ends failed with this. */
+  readonly givenUp?: Error
+  /** The node's last attempt: a preparation that fails now ends it, as it is not tried again. */
+  readonly lastAttempt: boolean
 }
 
 interface WorkflowAgentNodeRecords {
@@ -125,6 +129,11 @@ export async function executeWorkflowAgentNode(
   const ended = new AbortController()
 
   try {
+    if (input.givenUp) {
+      // Ends as any failed node does, announced with its place in the workflow.
+      totalNodes = input.host.definitions.workflows.getById(nodeRun.workflowId)?.nodes.length
+      throw input.givenUp
+    }
     const { workflow, node, actorId, durableExecution, valueTypesById } =
       await resolveWorkflowAgentNodeExecution(input, loaded, session)
     usageRecorder = await session.modelCalls()
@@ -279,8 +288,10 @@ export async function executeWorkflowAgentNode(
     if (signal.aborted) throw executionError
     if (
       !preparationComplete &&
+      !input.givenUp &&
+      !input.lastAttempt &&
       !session.cancelled.aborted &&
-      shouldRetryAgentPreparation(executionError, reserved.attempt)
+      !isPermanentAgentPreparationError(executionError)
     ) {
       throw executionError
     }

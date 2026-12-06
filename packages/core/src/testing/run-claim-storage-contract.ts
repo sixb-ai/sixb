@@ -1222,6 +1222,26 @@ function describeTableClaims<
     })
   })
 
+  // Reproduce: drop the live-lease bound from `renew` (`execution_lease_expires_at >
+  // clock_timestamp()`, or `renewedRun`'s check); a renewal sent before the hand-back that lands
+  // after it holds the run again, idle, for a whole lease.
+  test(`${name}: a renewal that lands after a hand-back holds nothing`, async () => {
+    await withStorage(async (storage) => {
+      const runs = primitiveOf(storage)
+      await runs.queue("run")
+      const first = await runs.claimNext({ projectId })
+      const executionToken = first?.run.execution?.token as string
+
+      await runs.handBack({ projectId, id: "run", executionToken, spentAttempt: true })
+
+      await expect(runs.renew({ projectId, id: "run", executionToken })).resolves.toBe(false)
+      await expect(runs.claimNext({ projectId })).resolves.toMatchObject({
+        outcome: "resumed",
+        run: { id: "run", attempt: 2 },
+      })
+    })
+  })
+
   test(`${name}: a hand-back lets the next claim resume the run, once any delay ends`, async () => {
     await withStorage(async (storage) => {
       const runs = primitiveOf(storage)
