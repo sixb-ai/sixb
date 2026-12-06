@@ -44,7 +44,12 @@ export interface LinkShape {
   readonly unknown?: true
 }
 
-/** The shape of one concrete object type: its own and its inherited properties and links. */
+/**
+ * The shape of one concrete object type: its own and its inherited properties and links.
+ *
+ * Stored rows are compared with `typeShape`'s output, so changing what it writes (beyond a flag
+ * written only when set) needs a storage migration rewriting `shape` and `previous_shape`.
+ */
 export interface TypeShape {
   readonly properties: Readonly<Record<string, PropertyShape>>
   readonly links: Readonly<Record<string, LinkShape>>

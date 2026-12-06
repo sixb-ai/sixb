@@ -252,10 +252,7 @@ export class SqliteOntologyMigrationStorage implements OntologyMigrationStorage 
       this.writeSettled({
         projectId: run.projectId,
         migrations: run.plan.types.flatMap((type) =>
-          type.steps.map((step) => ({
-            objectTypeId: type.objectTypeId,
-            migrationId: step.migrationId,
-          }))
+          type.settles.map((migrationId) => ({ objectTypeId: type.objectTypeId, migrationId }))
         ),
         settledAt: input.appliedAt,
       })

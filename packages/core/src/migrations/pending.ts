@@ -117,8 +117,9 @@ export function planPendingSteps(input: {
 
 /**
  * The migrations with a step that concerns the type, settled once its shape is recorded while
- * none of them is pending. A migration whose steps the type declares again is left out: it may
- * concern a later version of the code.
+ * none of them is pending. A migration whose steps the type declares again is left out, and so is
+ * one with a step the code's shape doesn't lead to yet (`settledBy`): both may concern a later
+ * version of the code.
  */
 export function concerningMigrations(input: {
   readonly objectTypeId: string
@@ -128,8 +129,13 @@ export function concerningMigrations(input: {
   const { objectTypeId, ontology, migrations } = input
   const code = typeShape(ontology.resolveObjectType(objectTypeId), ontology)
   const steps = candidateSteps(objectTypeId, code, ontology, migrations)
+  const later = new Set(
+    steps
+      .filter((planned) => stepKindOf(planned.step).settledBy?.(planned.step, code) === false)
+      .map((planned) => planned.migrationId)
+  )
 
-  return [...new Set(steps.map((planned) => planned.migrationId))]
+  return [...new Set(steps.map((planned) => planned.migrationId))].filter((id) => !later.has(id))
 }
 
 /**

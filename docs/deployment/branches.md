@@ -222,6 +222,8 @@ preview, checks its copy against its code as a deploy does, and runs the migrati
 - A change no migration covers is a warning, as in `sixb dev`: the branch starts, and the migration
   runs once you add it.
 - A migration run production left open goes with the copy, and the branch finishes it on its own.
+- A run that stops on the branch resumes at the branch's next start. `sixb db migrate` doesn't
+  reach the branch.
 
 ## Limits
 

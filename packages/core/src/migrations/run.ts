@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { hostBranch, type SixbBranch } from "../branch-mode/mode"
 import { ensureExecutionRecord, executionRecordInputFromRuntime } from "../execution/durable"
 import { createKernelScope } from "../execution/scopes"
 import { sha256Canonical } from "../materialization/identity"
@@ -85,8 +86,10 @@ export async function applyOntologyMigrations(input: {
     }).catch(discard)
   }
 
-  // The shapes the check read are still the stored ones, or another deploy moved them; then the
-  // run's execution and the run itself, in one transaction.
+  // The shapes the check read, every type's and not only the planned ones', are still the stored
+  // ones, or another deploy moved them; then the run's execution and the run itself, in one
+  // transaction. Another run that started meanwhile moved some shape, and its start dropped this
+  // run's staging, so the comparison covers every type.
   const starting = storage.transaction(async (tx) => {
     await tx.ontology.typeShapes.lock({ projectId })
     const current = new Map(
@@ -94,7 +97,6 @@ export async function applyOntologyMigrations(input: {
     )
 
     for (const type of check.types) {
-      if (!plan.types.some((planned) => planned.objectTypeId === type.objectTypeId)) continue
       if (sameShape(current.get(type.objectTypeId)?.shape ?? null, type.stored?.shape ?? null)) {
         continue
       }
@@ -118,8 +120,7 @@ export async function applyOntologyMigrations(input: {
 
   console.info(
     `[Sixb] Applying migrations to ${plan.types.map((type) => type.objectTypeId).join(", ")} ` +
-      `(run ${runId}). The deploy only goes forward from here: if it stops, ` +
-      "`sixb db migrate` finishes it."
+      `(run ${runId}). ${resumeHint(hostBranch()).started}`
   )
   await input.onStarted?.(run.id)
   const finished = await finish(migrations, run, input.batchRows)
@@ -197,7 +198,7 @@ async function finish(
       errors,
       `[Sixb] Migration run ${run.id} stopped after ${applied} more batches:\n` +
         `${[...new Set(reasons)].map((reason) => `  ${reason}`).join("\n")}\n` +
-        "Nothing of a batch in flight was written. Run `sixb db migrate` to resume it."
+        `Nothing of a batch in flight was written. ${resumeHint(hostBranch()).stopped}`
     )
   }
 
@@ -212,6 +213,27 @@ async function finish(
       `${counts.objects} objects, ${counts.edits} edits and ${counts.sources} source rows rewritten.`
   )
   return finished
+}
+
+/**
+ * What finishes a run that stops, as the run says when it starts and when it stops. A branch's
+ * next start resumes it: `sixb db migrate` without the branch doesn't reach it.
+ */
+export function resumeHint(branch: SixbBranch | null): {
+  readonly started: string
+  readonly stopped: string
+} {
+  if (branch) {
+    return {
+      started: "If it stops, the branch's next start finishes it.",
+      stopped: "Start the branch again to resume it.",
+    }
+  }
+
+  return {
+    started: "The deploy only goes forward from here: if it stops, `sixb db migrate` finishes it.",
+    stopped: "Run `sixb db migrate` to resume it.",
+  }
 }
 
 /** The properties `check` runs a fill or a convert of, per type. */
@@ -325,6 +347,7 @@ function runPlan(input: {
       fromShape,
       toShape: type.next.shape,
       steps,
+      settles: type.settles,
       ...(vectors.length > 0 ? { vectors } : {}),
     }
     if (definitions.some((step) => stepKindOf(step).stagesValues)) {

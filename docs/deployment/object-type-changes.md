@@ -60,7 +60,8 @@ of the deploy's pause.
 Once a migration run has started, the SSH target never restarts it: the old code would write back
 what the run removed. The migrating command says so as the run starts, whatever happens to it next,
 so a later failure, or a kill, leaves the services stopped until you deploy a fix; `sixb db migrate`
-finishes a run that stopped.
+finishes a run that stopped. Before that point, a failed deploy restarts the old release and checks
+it stays up, and says so when its roles refuse the stored objects.
 
 ## Roles and `sixb dev`
 
@@ -68,11 +69,12 @@ finishes a run that stopped.
   `--no-migrate` included. It never reads objects, nor runs migrations:
   - code that only adds or widens starts, and records the change;
   - the previous release starts again after a deploy, a failed one included, unless the deploy ran
-    a migration. What the deploy added stays recorded, so the next deploy still checks its
-    removal. It can't edit an object holding what the newer release added: the edit fails with
-    `Unknown property`;
-  - anything else stops it, a property made unique included, and so does a migration run under
-    way: run `sixb db migrate` first.
+    a migration, made a property unique, or changed a property's schema so that neither accepts
+    all of the other's values (`string` to `double`): the stored objects may then hold values the
+    previous release refuses. What the deploy added stays recorded, so the next deploy still
+    checks its removal. It can't edit an object holding what the newer release added: the edit
+    fails with `Unknown property`;
+  - anything else stops it, and so does a migration run under way: run `sixb db migrate` first.
 - A role that finds a type holding objects and no recorded shape starts as before and says so:
   `sixb db migrate` records it.
 - `sixb dev` runs the migrations that cover a change, and warns about the rest instead of refusing,

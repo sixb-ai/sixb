@@ -43,7 +43,8 @@ need it, so:
   removals, so a fill can read a property its migration removes.
 - Two branches that migrate different properties of one type merge without conflict.
 - One fill and one convert of a property may be pending together. Two of the same kind can't.
-- Fills and converts run at most once per database. A removal or a rename runs again only if the
+- Fills and converts run at most once per database. A fill written before its property is
+  required waits for that change, and runs with it. A removal or a rename runs again only if the
   stored objects hold the old key again, say after a rollback. Delete a migration once every
   database has applied it; `sixb check` says when the code has moved past one, which then does
   nothing.
@@ -158,7 +159,8 @@ Nothing of a batch in flight was written. Run `sixb db migrate` to resume it.
 ```
 
 - `sixb db migrate`, `sixb check --migrate` and `sixb dev` resume it at the next batch, from the
-  steps it started with, whatever the code now declares.
+  steps it started with, whatever the code now declares. On a branch, the branch's next start
+  resumes it.
 - Until it ends, roles refuse to start, and a deploy keeps the previous release stopped
   ([During a deploy](../deployment/object-type-changes.md#during-a-deploy)).
 

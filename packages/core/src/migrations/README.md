@@ -215,7 +215,9 @@ claimed, so two objects may swap values across batches.
 
 The staging is a plain table in PostgreSQL, not unlogged: after the point of no return it is the
 only copy of what the functions returned. `startRun` drops other runs' staging (a plan that never
-started); `finishRun` drops the run's.
+started); `finishRun` drops the run's. A deploy still planning when another run starts loses its
+staging that way, and stops at its start: that run moved a stored shape, and the start compares
+every type's.
 
 ## Settled migrations
 
@@ -228,5 +230,8 @@ A migration settles for a type when a run applies it there (`finishRun`), or whe
 is recorded for the type, or found recorded, while the migration has a step that concerns it
 (`recordTypeShapes`, from the check's `settles`): a new database, a role's first shapes, or a deploy
 where no data needed it. A migration whose steps
-the type declares again concerns a later version of the code and stays unsettled. Pending is still
+the type declares again concerns a later version of the code and stays unsettled, and so does one
+with a fill whose property the code still leaves optional (`settledBy`): it was written ahead of
+the change that makes the property required, and runs with it. A run settles the same list
+(`OntologyMigrationRunType.settles`), not every migration it applied a step of. Pending is still
 decided by shape, so branches compose; the settled set only stops value steps re-arming.

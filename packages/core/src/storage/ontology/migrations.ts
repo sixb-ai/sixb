@@ -58,6 +58,11 @@ export interface OntologyMigrationRunType {
   readonly toShape: TypeShape
   /** In the order they apply. */
   readonly steps: readonly (OntologyMigrationStoreStep & { readonly migrationId: string })[]
+  /**
+   * The migrations settled for the type when the run finishes: those with a step that concerns it,
+   * except one whose fill is for a later version of the code (`concerningMigrations`).
+   */
+  readonly settles: readonly string[]
   /** The vector profiles the type's renames move, if any. */
   readonly vectors?: readonly OntologyMigrationVectorMove[]
 }

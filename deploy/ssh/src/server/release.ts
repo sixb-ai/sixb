@@ -143,6 +143,8 @@ export async function runRelease(
   let committed = false
   /** An ontology migration got past its point of no return: the previous release can't come back. */
   let rolledForward = false
+  /** The previous release, stopped for the migrations, started again and stayed up. */
+  let restarted = false
 
   if (release.steps.env) {
     const pull = release.steps.env
@@ -187,7 +189,10 @@ export async function runRelease(
         }
 
         const stopped = serving
-        const restart: Undo = () => startLive(layout, stopped, host)
+        const restart: Undo = async () => {
+          await startLive(layout, stopped, host)
+          restarted = true
+        }
         host.print("Stopping the services while the storage schema migrates.")
         undo.push(restart)
         await stopLive(layout, stopped, host)
@@ -296,17 +301,32 @@ export async function runRelease(
     for (const back of undo.reverse()) {
       await back().catch((failure: unknown) => host.print(errorMessage(failure)))
     }
-    throw new Error(`${errorMessage(error)}${afterRollback(live, serving, rolledForward)}`)
+    throw new Error(
+      `${errorMessage(error)}${afterRollback({ live, serving, forwardOnly: rolledForward, restarted })}`
+    )
   }
 }
 
 /** What serves once a failed deploy has been undone. */
-function afterRollback(live: Live | null, serving: Live | null, forwardOnly: boolean): string {
+function afterRollback(input: {
+  readonly live: Live | null
+  readonly serving: Live | null
+  readonly forwardOnly: boolean
+  /** Whether the previous release, stopped for the migration, started again and stayed up. */
+  readonly restarted: boolean
+}): string {
+  const { live, serving, forwardOnly, restarted } = input
   if (serving) return "\nThe previous release is still serving."
   if (live && forwardOnly) {
     return (
       "\nThe previous release stays stopped: an ontology migration ran on its objects. Fix this " +
       "release and deploy again."
+    )
+  }
+  if (live && !restarted) {
+    return (
+      "\nThe previous release, stopped for the migration, didn't start again: see why above. Fix " +
+      "this release and deploy again."
     )
   }
   if (live) return "\nThe previous release, stopped for the migration, has started again."
@@ -509,13 +529,21 @@ async function stopLive(layout: DeploymentLayout, live: Live, host: ReleaseHost)
   await host.systemctl("stop", slot.unit)
 }
 
-/** Undoes `stopLive` when the deploy fails after it. */
+/**
+ * Undoes `stopLive` when the deploy fails after it, and checks a slot stays up as `Check services`
+ * does: its roles refuse to start on stored objects they no longer fit, as after a deploy that
+ * retyped a property both ways.
+ */
 async function startLive(layout: DeploymentLayout, live: Live, host: ReleaseHost): Promise<void> {
   const unit =
     live.kind === "legacy" ? legacyLayout(layout).unit : slotLayout(layout, live.slot).unit
   if ((await host.systemctl("start", unit)) !== 0) {
     throw new Error(`[SshTarget] systemd did not start the previous release, ${unit}.`)
   }
+  if (live.kind === "legacy") return
+
+  await host.sleep(QUIET_MS)
+  await assertHealthy(slotLayout(layout, live.slot), host, false)
 }
 
 /**
