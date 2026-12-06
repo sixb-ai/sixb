@@ -5,7 +5,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -23,7 +22,6 @@ afterEach(async () => {
 
 function fixture() {
   const storage = new InMemoryStorage()
-  const queues = new InMemoryQueues()
   const embed = mock(
     async (input: { readonly texts: readonly string[] }): Promise<EmbeddingModelResult> => ({
       vectors: input.texts.map(() => [1, 0]),
@@ -41,7 +39,6 @@ function fixture() {
     ontology: [],
     models: { embedding: [model] },
     storage,
-    queues,
     broker: new InMemoryBroker(),
     blobStorage: new InMemoryBlobStorage(),
     lakeStorage: new InMemoryLakeStorage(),
@@ -90,7 +87,7 @@ function fixture() {
     await agents.runs.start({
       id: "run_1",
       projectId: host.id,
-      execution: { token: "exec_1", queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+      execution: { token: "exec_1", leaseExpiresAt: new Date(Date.now() + 60_000) },
     })
     await agents.messages.append({
       id: "msg_a",

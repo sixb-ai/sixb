@@ -5,8 +5,8 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
 // A run its process left behind comes back in `sixb dev`, as a project created from the template
-// has it: persistent storage, and a queue that dies with its process. Nothing publishes a job for
-// it: its worker claims it from its table.
+// has it: persistent storage, and nothing else that outlives the process. Its worker claims it from
+// its table.
 //
 // To see what this proves, stop `sixb dev` from starting its sync and pipeline workers: each run
 // stays as it was until `RECOVERY_BOUND_MS`.
@@ -46,7 +46,7 @@ function ageRuns(stateDir: string): void {
   const database = new Database(join(stateDir, "storage", "storage.sqlite"))
   const past = new Date(Date.now() - 60 * 60_000).toISOString()
 
-  database.run("UPDATE sync_runs SET execution_queue_lease_expires_at = ?", [past])
+  database.run("UPDATE sync_runs SET execution_lease_expires_at = ?", [past])
   database.close()
 }
 
@@ -136,7 +136,7 @@ async function createStateDir(): Promise<string> {
 }
 
 test(
-  "`sixb dev` resumes a run whose worker was killed with its queue",
+  "`sixb dev` resumes a run whose worker was killed",
   async () => {
     const stateDir = await createStateDir()
 

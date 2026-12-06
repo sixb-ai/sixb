@@ -8,7 +8,7 @@ You need:
 
 - **A server** that meets the [host requirements](host-requirements.md): Ubuntu or Debian with systemd, Caddy, and an account you can reach over SSH. The page has a cloud-init script that sets a new server up.
 - **A domain** whose DNS you control. Each service gets its own name under it, so one wildcard record such as `*.example.com` pointing at the server covers them all. Ports 80 and 443 must be open; the server gets an HTTPS certificate for each name automatically.
-- **Production providers.** The services run as separate processes, so they need storage, a broker, and queues they can share, such as PostgreSQL and Redis, and [authentication](../auth/authentication.md) configured for production. See [Prepare your configuration](overview.md#prepare-your-configuration). The databases can run on the server or anywhere it can reach.
+- **Production providers.** The services run as separate processes, so they need storage and a broker they can share, such as PostgreSQL and Redis, and [authentication](../auth/authentication.md) configured for production. See [Prepare your configuration](overview.md#prepare-your-configuration). The databases can run on the server or anywhere it can reach.
 
 Add the SSH target to the project:
 

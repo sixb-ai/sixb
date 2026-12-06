@@ -5,7 +5,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -39,7 +38,6 @@ describe("webhooks on a branch", () => {
         storage,
         lakeStorage: new InMemoryLakeStorage(),
         blobStorage: new InMemoryBlobStorage(),
-        queues: new InMemoryQueues(),
         connectors: [connector],
       })
     )

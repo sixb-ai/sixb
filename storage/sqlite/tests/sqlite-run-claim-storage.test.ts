@@ -8,7 +8,7 @@ runRunClaimStorageContractSuite("SqliteStorage run claims", {
   forgetExecution(storage, table, id) {
     getSqliteStorageTestingAdapter(storage)
       .db.query(
-        `UPDATE ${table} SET execution_token = NULL, execution_queue_lease_expires_at = NULL WHERE id = ?`
+        `UPDATE ${table} SET execution_token = NULL, execution_lease_expires_at = NULL WHERE id = ?`
       )
       .run(id)
   },

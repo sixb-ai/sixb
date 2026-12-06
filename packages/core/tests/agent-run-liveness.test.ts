@@ -60,7 +60,7 @@ function setup() {
     return storage.agents.runs.start({
       projectId: PROJECT_ID,
       id,
-      execution: { token: createAgentRunExecutionToken(), queueLeaseExpiresAt: leaseExpiresAt },
+      execution: { token: createAgentRunExecutionToken(), leaseExpiresAt },
     })
   }
   const read = async (id: string) => {

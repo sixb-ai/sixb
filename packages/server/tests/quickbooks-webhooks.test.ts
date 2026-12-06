@@ -5,7 +5,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -60,7 +59,6 @@ test("QuickBooks signed batches resolve selected realms and refresh encrypted ma
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
   })
   const app = createSixbApi(
     new SixbServer({

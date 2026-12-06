@@ -8,7 +8,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   SixbHost,
@@ -36,7 +35,6 @@ function createApp() {
     broker: new InMemoryBroker(),
     blobStorage: new InMemoryBlobStorage(),
     lakeStorage: new InMemoryLakeStorage(),
-    queues: new InMemoryQueues(),
   })
   const app = createSixbApi(
     new SixbServer({ host, quiet: true, browser: createTestBrowserPolicy() })
@@ -126,7 +124,6 @@ describe("getObjectByUniqueProperty authorization", () => {
       broker: new InMemoryBroker(),
       blobStorage: new InMemoryBlobStorage(),
       lakeStorage: new InMemoryLakeStorage(),
-      queues: new InMemoryQueues(),
     })
     const trusted = createTestSixb(host)
     await trusted.objects(Customer).upsert({

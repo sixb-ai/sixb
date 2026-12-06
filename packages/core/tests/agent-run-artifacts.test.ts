@@ -88,7 +88,7 @@ async function setup() {
   const started = await storage.agents.runs.start({
     projectId,
     id: "run_bob",
-    execution: { token: "exec_bob", queueLeaseExpiresAt: new Date("2099-01-01") },
+    execution: { token: "exec_bob", leaseExpiresAt: new Date("2099-01-01") },
   })
 
   // Signed in with a session, as a person asking in the app is.
@@ -419,7 +419,7 @@ describe("a run's artifacts", () => {
     const startedChild = await storage.agents.runs.start({
       projectId,
       id: "run_bob_child",
-      execution: { token: "exec_child", queueLeaseExpiresAt: new Date("2099-01-01") },
+      execution: { token: "exec_child", leaseExpiresAt: new Date("2099-01-01") },
     })
     const child = agentRunArtifacts(
       { projectId, storage, domainEvents: { emit: async () => {} }, broker: new InMemoryBroker() },

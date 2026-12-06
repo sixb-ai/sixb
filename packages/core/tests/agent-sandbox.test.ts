@@ -380,7 +380,7 @@ describe("Agent sandbox binding", () => {
     await storage.agents.runs.start({
       projectId: host.id,
       id: admitted.run.id,
-      execution: { token: "owner", queueLeaseExpiresAt: new Date("2099-01-01") },
+      execution: { token: "owner", leaseExpiresAt: new Date("2099-01-01") },
     })
     await storage.agents.threads.transitionSandbox({
       projectId: host.id,
@@ -439,7 +439,7 @@ describe("Agent sandbox binding", () => {
     await storage.agents.runs.start({
       projectId: host.id,
       id: admitted.run.id,
-      execution: { token: "owner", queueLeaseExpiresAt: new Date("2099-01-01") },
+      execution: { token: "owner", leaseExpiresAt: new Date("2099-01-01") },
     })
     await storage.agents.threads.transitionSandbox({
       projectId: host.id,

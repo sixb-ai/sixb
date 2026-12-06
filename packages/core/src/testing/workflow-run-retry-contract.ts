@@ -50,7 +50,7 @@ interface RetryContext {
 }
 
 function held(token: string): RunExecution {
-  return { token, queueLeaseExpiresAt: later }
+  return { token, leaseExpiresAt: later }
 }
 
 function childId(parent: string, item: number, attempt = 1): string {

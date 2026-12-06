@@ -14,7 +14,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   type SixbErrorContext,
@@ -242,7 +241,8 @@ class DispatchedRuns {
   }
 }
 
-class TestQueues extends InMemoryQueues {
+/** What each test's dispatchers queued, by kind of run. */
+class TestRuns {
   readonly syncRuns = new DispatchedRuns()
   readonly pipelineRuns = new DispatchedRuns()
   readonly workflowRuns = new DispatchedRuns()
@@ -254,7 +254,7 @@ class TestQueues extends InMemoryQueues {
 // The broker delivers retained events in pages of 100, so 150 events make two batches.
 test("retained event schedules catch up with backpressure and replay a failed dispatch", async () => {
   const broker = new InMemoryBroker()
-  const queues = new TestQueues()
+  const dispatched = new TestRuns()
   const eventRuntime = createEvents(PROJECT_ID, broker)
   const host = new SixbHost({
     id: PROJECT_ID,
@@ -262,7 +262,6 @@ test("retained event schedules catch up with backpressure and replay a failed di
     workflows: [highValueInvoiceWorkflow],
     schedules: [highValueInvoice],
     broker,
-    queues,
     storage: new InMemoryStorage(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
@@ -299,7 +298,7 @@ test("retained event schedules catch up with backpressure and replay a failed di
     await quietly(async () => {
       await startWorker(
         eventRuntime,
-        queues,
+        dispatched,
         eventWorkflowRoutes(),
         PROJECT_ID,
         undefined,
@@ -336,22 +335,21 @@ afterEach(async () => {
 
 async function startWorker(
   eventRuntime: DomainEventService,
-  queues: TestQueues,
+  dispatched: TestRuns,
   routes: OrchestratorRoutes,
   projectId = PROJECT_ID,
   projectionDispatcher?: ProjectionDispatcherPort,
-  workflowDispatcher = createTestWorkflowRunDispatcher(queues),
+  workflowDispatcher = createTestWorkflowRunDispatcher(dispatched),
   reporter: object = {},
-  syncDispatcher = createTestSyncRunDispatcher(queues)
+  syncDispatcher = createTestSyncRunDispatcher(dispatched)
 ): Promise<OrchestratorWorker> {
   const worker = new OrchestratorWorker({
     projectId,
     events: eventRuntime,
-    queues,
     routes,
     dispatchers: {
       syncs: syncDispatcher,
-      pipelines: createTestPipelineRunDispatcher(queues),
+      pipelines: createTestPipelineRunDispatcher(dispatched),
       workflows: workflowDispatcher,
       ...(projectionDispatcher === undefined ? {} : { projections: projectionDispatcher }),
     },
@@ -363,13 +361,13 @@ async function startWorker(
 }
 
 function createTestSyncRunDispatcher(
-  queues: TestQueues,
+  dispatched: TestRuns,
   dispatches?: Parameters<SyncDispatcherPort["dispatch"]>[0][]
 ): SyncDispatcherPort {
   return {
     async dispatch(input) {
       dispatches?.push(input)
-      await queues.syncRuns.queue(input.runId)
+      await dispatched.syncRuns.queue(input.runId)
       return [
         {
           syncId: input.syncId,
@@ -382,10 +380,10 @@ function createTestSyncRunDispatcher(
   }
 }
 
-function createTestPipelineRunDispatcher(queues: TestQueues): PipelineDispatcherPort {
+function createTestPipelineRunDispatcher(dispatched: TestRuns): PipelineDispatcherPort {
   return {
     async dispatch(input) {
-      await queues.pipelineRuns.queue(input.runId)
+      await dispatched.pipelineRuns.queue(input.runId)
       return {
         pipelineId: input.pipelineId,
         runId: input.runId,
@@ -397,13 +395,13 @@ function createTestPipelineRunDispatcher(queues: TestQueues): PipelineDispatcher
 }
 
 function createTestWorkflowRunDispatcher(
-  queues: TestQueues,
+  dispatched: TestRuns,
   calls?: WorkflowDispatchInput[]
 ): WorkflowDispatcherPort {
   return {
     async dispatch(input) {
       calls?.push(structuredClone(input))
-      await queues.workflowRuns.queue(input.runId)
+      await dispatched.workflowRuns.queue(input.runId)
       return {
         workflowId: input.workflowId,
         runId: input.runId,
@@ -467,7 +465,7 @@ async function commitInvoiceDatasetVersion(lakeStorage: InMemoryLakeStorage) {
 }
 
 describe("OrchestratorWorker", () => {
-  test("cron schedule enqueues deterministic sync and workflow jobs with provenance", async () => {
+  test("cron schedule queues deterministic sync and workflow runs with provenance", async () => {
     const daily = defineSchedule("daily").cron("0 2 * * *")
     const sync = defineSync("sync-invoices")
       .when(daily)
@@ -482,15 +480,15 @@ describe("OrchestratorWorker", () => {
       workflows: [workflow],
     })
     const eventRuntime = createEvents()
-    const queues = new TestQueues()
+    const dispatched = new TestRuns()
     const dispatches: WorkflowDispatchInput[] = []
     await startWorker(
       eventRuntime,
-      queues,
+      dispatched,
       routes,
       PROJECT_ID,
       undefined,
-      createTestWorkflowRunDispatcher(queues, dispatches)
+      createTestWorkflowRunDispatcher(dispatched, dispatches)
     )
 
     const [sourceEvent] = await eventRuntime.append({
@@ -498,8 +496,8 @@ describe("OrchestratorWorker", () => {
     })
 
     await waitFor(() => dispatches.length === 1)
-    const [syncRunId] = queues.syncRuns.take()
-    const [workflowRunId] = queues.workflowRuns.take()
+    const [syncRunId] = dispatched.syncRuns.take()
+    const [workflowRunId] = dispatched.workflowRuns.take()
 
     expect(syncRunId).toBe(`sync:${sync.id}:schedule:${daily.id}:event:${sourceEvent!.id}`)
     expect(workflowRunId).toBe(
@@ -522,15 +520,15 @@ describe("OrchestratorWorker", () => {
     const broker = new InMemoryBroker()
     const eventRuntime = createEvents(PROJECT_ID, broker)
     const otherEvents = createEvents("other-project", broker)
-    const queues = new TestQueues()
+    const dispatched = new TestRuns()
     const dispatches: WorkflowDispatchInput[] = []
     await startWorker(
       eventRuntime,
-      queues,
+      dispatched,
       eventWorkflowRoutes(),
       PROJECT_ID,
       undefined,
-      createTestWorkflowRunDispatcher(queues, dispatches)
+      createTestWorkflowRunDispatcher(dispatched, dispatches)
     )
 
     await otherEvents.publishEnvelopes([makeInvoiceUpdatedEvent(400, 700, "other-project")])
@@ -547,12 +545,12 @@ describe("OrchestratorWorker", () => {
         correlationId: sourceEvent!.correlationId ?? sourceEvent!.id,
       }),
     ])
-    expect(queues.workflowRuns.take()).toEqual([
+    expect(dispatched.workflowRuns.take()).toEqual([
       `workflow:${highValueInvoiceWorkflow.id}:schedule:${highValueInvoice.id}:event:${sourceEvent!.id}`,
     ])
   })
 
-  test("one dataset event schedule fans out to all three consumer queues", async () => {
+  test("one dataset event schedule fans out to all three kinds of run", async () => {
     const datasetSchedule = defineSchedule("raw-invoices-updated").on(
       events.dataset(rawInvoices).updated()
     )
@@ -580,8 +578,8 @@ describe("OrchestratorWorker", () => {
       workflows: [workflow],
     })
     const eventRuntime = createEvents()
-    const queues = new TestQueues()
-    await startWorker(eventRuntime, queues, routes)
+    const dispatched = new TestRuns()
+    await startWorker(eventRuntime, dispatched, routes)
 
     const [sourceEvent] = await eventRuntime.append({
       events: [makeDatasetVersionCommittedEvent()],
@@ -590,9 +588,9 @@ describe("OrchestratorWorker", () => {
     const runIds: string[] = []
     await waitFor(() => {
       runIds.push(
-        ...queues.syncRuns.take(),
-        ...queues.pipelineRuns.take(),
-        ...queues.workflowRuns.take()
+        ...dispatched.syncRuns.take(),
+        ...dispatched.pipelineRuns.take(),
+        ...dispatched.workflowRuns.take()
       )
       return runIds.length === 3
     })
@@ -632,11 +630,11 @@ describe("OrchestratorWorker", () => {
       projections: [invoiceProjectionDescriptor()],
     })
     const eventRuntime = createEvents()
-    const queues = new TestQueues()
+    const dispatched = new TestRuns()
     const projectionDispatches: ProjectionDispatchInput[] = []
     await startWorker(
       eventRuntime,
-      queues,
+      dispatched,
       routes,
       PROJECT_ID,
       createTestProjectionDispatcher(projectionDispatches)
@@ -653,9 +651,9 @@ describe("OrchestratorWorker", () => {
 
     const claimed = { sync: [] as string[], pipeline: [] as string[], workflow: [] as string[] }
     await waitFor(() => {
-      claimed.sync.push(...queues.syncRuns.take())
-      claimed.pipeline.push(...queues.pipelineRuns.take())
-      claimed.workflow.push(...queues.workflowRuns.take())
+      claimed.sync.push(...dispatched.syncRuns.take())
+      claimed.pipeline.push(...dispatched.pipelineRuns.take())
+      claimed.workflow.push(...dispatched.workflowRuns.take())
 
       return Object.values(claimed).every((runIds) => runIds.length >= 2)
     })
@@ -690,15 +688,15 @@ describe("OrchestratorWorker", () => {
       workflows: [workflow],
     })
     const eventRuntime = createEvents()
-    const queues = new TestQueues()
+    const dispatched = new TestRuns()
     const dispatches: WorkflowDispatchInput[] = []
     await startWorker(
       eventRuntime,
-      queues,
+      dispatched,
       routes,
       PROJECT_ID,
       undefined,
-      createTestWorkflowRunDispatcher(queues, dispatches)
+      createTestWorkflowRunDispatcher(dispatched, dispatches)
     )
 
     await eventRuntime.append({
@@ -722,7 +720,7 @@ describe("OrchestratorWorker", () => {
     await waitFor(() => dispatches.length > 0)
     expect(dispatches).toHaveLength(1)
     expect(dispatches[0]?.correlationId).toBe("upstream-correlation")
-    expect(queues.workflowRuns.take()).toHaveLength(1)
+    expect(dispatched.workflowRuns.take()).toHaveLength(1)
   })
 
   test("a member's first sign-in starts a workflow with input mapped from the event", async () => {
@@ -743,15 +741,15 @@ describe("OrchestratorWorker", () => {
       workflows: [welcome],
     })
     const eventRuntime = createEvents()
-    const queues = new TestQueues()
+    const dispatched = new TestRuns()
     const dispatches: WorkflowDispatchInput[] = []
     await startWorker(
       eventRuntime,
-      queues,
+      dispatched,
       routes,
       PROJECT_ID,
       undefined,
-      createTestWorkflowRunDispatcher(queues, dispatches)
+      createTestWorkflowRunDispatcher(dispatched, dispatches)
     )
 
     const user = { id: "usr_ava", email: "ava@acme.com", status: "active" } as const
@@ -796,15 +794,15 @@ describe("OrchestratorWorker", () => {
       workflows: [subscribe],
     })
     const eventRuntime = createEvents()
-    const queues = new TestQueues()
+    const dispatched = new TestRuns()
     const dispatches: WorkflowDispatchInput[] = []
     await startWorker(
       eventRuntime,
-      queues,
+      dispatched,
       routes,
       PROJECT_ID,
       undefined,
-      createTestWorkflowRunDispatcher(queues, dispatches)
+      createTestWorkflowRunDispatcher(dispatched, dispatches)
     )
 
     const connection = (connectorId: string) => ({
@@ -849,7 +847,7 @@ describe("OrchestratorWorker", () => {
     })
   })
 
-  // Drop the connection from the Sync dispatch in `enqueueEventScheduleTarget` to watch this fail.
+  // Drop the connection from the Sync dispatch in `dispatchEventScheduleTarget` to watch this fail.
   test("someone connecting starts the sync of that connection alone", async () => {
     const outlook = defineConnector("outlook", {
       type: "test-oauth",
@@ -877,17 +875,17 @@ describe("OrchestratorWorker", () => {
       workflows: [],
     })
     const eventRuntime = createEvents()
-    const queues = new TestQueues()
+    const dispatched = new TestRuns()
     const dispatches: Parameters<SyncDispatcherPort["dispatch"]>[0][] = []
     await startWorker(
       eventRuntime,
-      queues,
+      dispatched,
       routes,
       PROJECT_ID,
       undefined,
       undefined,
       {},
-      createTestSyncRunDispatcher(queues, dispatches)
+      createTestSyncRunDispatcher(dispatched, dispatches)
     )
 
     await eventRuntime.append({
@@ -925,11 +923,11 @@ describe("OrchestratorWorker", () => {
       projections: [descriptor],
     })
     const eventRuntime = createEvents()
-    const queues = new TestQueues()
+    const dispatched = new TestRuns()
     const dispatches: ProjectionDispatchInput[] = []
     await startWorker(
       eventRuntime,
-      queues,
+      dispatched,
       routes,
       PROJECT_ID,
       createTestProjectionDispatcher(dispatches)
@@ -1107,16 +1105,16 @@ describe("OrchestratorWorker", () => {
       pipelines: [pipeline],
     })
     const eventRuntime = createEvents()
-    const queues = new TestQueues()
-    const queueSync = queues.syncRuns.queue.bind(queues.syncRuns)
+    const dispatched = new TestRuns()
+    const queueSync = dispatched.syncRuns.queue.bind(dispatched.syncRuns)
     let syncAttempts = 0
-    queues.syncRuns.queue = async (runId) => {
+    dispatched.syncRuns.queue = async (runId) => {
       if (++syncAttempts === 1) throw new Error("Unavailable")
       return queueSync(runId)
     }
-    const queuePipeline = queues.pipelineRuns.queue.bind(queues.pipelineRuns)
+    const queuePipeline = dispatched.pipelineRuns.queue.bind(dispatched.pipelineRuns)
     let pipelineDispatches = 0
-    queues.pipelineRuns.queue = async (runId) => {
+    dispatched.pipelineRuns.queue = async (runId) => {
       await queuePipeline(runId)
       pipelineDispatches += 1
     }
@@ -1124,7 +1122,7 @@ describe("OrchestratorWorker", () => {
     jest.useFakeTimers()
     try {
       await quietly(async () => {
-        await startWorker(eventRuntime, queues, routes)
+        await startWorker(eventRuntime, dispatched, routes)
         await eventRuntime.append({ events: [makeScheduleTriggeredEvent(daily.id)] })
         // Only the sync sibling failed, and only it waits out a 250ms retry backoff.
         await waitFor(() => pipelineDispatches === 1 && jest.getTimerCount() === 1)
@@ -1134,8 +1132,8 @@ describe("OrchestratorWorker", () => {
 
       // Claimed on the faked clock: the retried job is stamped with it.
       expect(pipelineDispatches).toBe(1)
-      expect(queues.syncRuns.take()).toHaveLength(1)
-      expect(queues.pipelineRuns.take()).toHaveLength(1)
+      expect(dispatched.syncRuns.take()).toHaveLength(1)
+      expect(dispatched.pipelineRuns.take()).toHaveLength(1)
     } finally {
       jest.useRealTimers()
     }
@@ -1165,19 +1163,19 @@ describe("OrchestratorWorker", () => {
       pipelines: [pipeline],
     })
     const eventRuntime = createEvents()
-    const queues = new TestQueues()
-    queues.syncRuns.queue = async () => {
+    const dispatched = new TestRuns()
+    dispatched.syncRuns.queue = async () => {
       throw new Error("Unavailable")
     }
 
     jest.useFakeTimers()
     try {
       await quietly(async () => {
-        await startWorker(eventRuntime, queues, routes)
+        await startWorker(eventRuntime, dispatched, routes)
         await eventRuntime.append({ events: [makeScheduleTriggeredEvent(broken.id)] })
         await eventRuntime.append({ events: [makeScheduleTriggeredEvent(healthy.id)] })
 
-        await waitFor(() => queues.pipelineRuns.take().length === 1)
+        await waitFor(() => dispatched.pipelineRuns.take().length === 1)
       })
     } finally {
       jest.useRealTimers()
@@ -1200,7 +1198,7 @@ describe("OrchestratorWorker", () => {
       projections: [invoiceProjectionDescriptor()],
     })
     const eventRuntime = createEvents()
-    const queues = new TestQueues()
+    const dispatched = new TestRuns()
     const failingProjections = createTestProjectionDispatcher([], async () => {
       throw new Error("Unavailable")
     })
@@ -1208,7 +1206,7 @@ describe("OrchestratorWorker", () => {
     jest.useFakeTimers()
     try {
       await quietly(async () => {
-        await startWorker(eventRuntime, queues, routes, PROJECT_ID, failingProjections)
+        await startWorker(eventRuntime, dispatched, routes, PROJECT_ID, failingProjections)
         await eventRuntime.append({
           events: Array.from({ length: 80 }, (_, index) =>
             makeDatasetVersionCommittedEvent(`v-${index}`)
@@ -1217,14 +1215,14 @@ describe("OrchestratorWorker", () => {
         await waitForTurns(20)
         await eventRuntime.append({ events: [makeScheduleTriggeredEvent(daily.id)] })
 
-        await waitFor(() => queues.syncRuns.take().length === 1)
+        await waitFor(() => dispatched.syncRuns.take().length === 1)
       })
     } finally {
       jest.useRealTimers()
     }
   })
 
-  // Reproduce: return the mapper's call in `enqueueEventScheduleTarget` unwrapped; its TypeError
+  // Reproduce: return the mapper's call in `dispatchEventScheduleTarget` unwrapped; its TypeError
   // reads as an outage and the job retries forever.
   test("a mapper that throws loses that event alone, reported at once", async () => {
     const reported: SixbErrorContext[] = []
@@ -1255,10 +1253,10 @@ describe("OrchestratorWorker", () => {
       pipelines: [],
       workflows: [mapped],
     })
-    const queues = new TestQueues()
+    const dispatched = new TestRuns()
     const eventRuntime = createEvents()
 
-    await startWorker(eventRuntime, queues, routes, PROJECT_ID, undefined, undefined, reporter)
+    await startWorker(eventRuntime, dispatched, routes, PROJECT_ID, undefined, undefined, reporter)
     await eventRuntime.publishEnvelopes([
       makeInvoiceUpdatedEvent(0, 700),
       {
@@ -1267,7 +1265,7 @@ describe("OrchestratorWorker", () => {
       } as StableEventEnvelope,
     ])
 
-    await waitFor(() => queues.workflowRuns.take().length === 1)
+    await waitFor(() => dispatched.workflowRuns.take().length === 1)
     await flushSixbErrors(reporter)
 
     expect(reported).toHaveLength(1)
@@ -1290,10 +1288,10 @@ describe("OrchestratorWorker", () => {
       .intoDataset(rawInvoices)
     const routes = compileRoutes({ schedules: [daily], syncs: [sync], pipelines: [] })
     const eventRuntime = createEvents()
-    const queues = new TestQueues()
+    const dispatched = new TestRuns()
     await eventRuntime.append({ events: [makeScheduleTriggeredEvent(daily.id)] })
 
-    await startWorker(eventRuntime, queues, routes)
+    await startWorker(eventRuntime, dispatched, routes)
     const later = "2026-04-19T02:00:00.000Z"
     const [after] = await eventRuntime.append({
       events: [makeScheduleTriggeredEvent(daily.id, later)],
@@ -1301,7 +1299,7 @@ describe("OrchestratorWorker", () => {
 
     const runIds: string[] = []
     await waitFor(() => {
-      runIds.push(...queues.syncRuns.take())
+      runIds.push(...dispatched.syncRuns.take())
       return runIds.length > 0
     })
     expect(runIds).toHaveLength(1)
@@ -1323,7 +1321,7 @@ describe("OrchestratorWorker", () => {
 
     await startWorker(
       eventRuntime,
-      new TestQueues(),
+      new TestRuns(),
       routes,
       PROJECT_ID,
       createTestProjectionDispatcher(dispatches)
@@ -1355,7 +1353,6 @@ describe("OrchestratorWorker", () => {
       )
     const broker = new InMemoryBroker()
     const eventRuntime = createEvents(PROJECT_ID, broker)
-    const queues = new InMemoryQueues()
     const storage = new InMemoryStorage()
     const host = new SixbHost({
       id: PROJECT_ID,
@@ -1366,7 +1363,6 @@ describe("OrchestratorWorker", () => {
       pipelines: [pipeline],
       schedules: [changed],
       broker,
-      queues,
       storage,
       lakeStorage: new InMemoryLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
@@ -1379,14 +1375,13 @@ describe("OrchestratorWorker", () => {
       const worker = new OrchestratorWorker({
         projectId: PROJECT_ID,
         events: eventRuntime,
-        queues,
         routes: compileRoutes({ schedules: [changed], syncs: [sync], pipelines: [pipeline] }),
         dispatchers: {
           syncs: { dispatch: (input) => syncs.dispatch(input).finally(() => dispatched++) },
           pipelines: {
             dispatch: (input) => pipelines.dispatch(input).finally(() => dispatched++),
           },
-          workflows: createTestWorkflowRunDispatcher(new TestQueues()),
+          workflows: createTestWorkflowRunDispatcher(new TestRuns()),
         },
         reporter: {},
       })
@@ -1438,13 +1433,13 @@ describe("OrchestratorWorker", () => {
       .intoDataset(rawInvoices)
     const routes = compileRoutes({ schedules: [daily], syncs: [sync], pipelines: [] })
     const eventRuntime = createEvents()
-    const queues = new TestQueues()
-    const worker = await startWorker(eventRuntime, queues, routes)
+    const dispatched = new TestRuns()
+    const worker = await startWorker(eventRuntime, dispatched, routes)
 
     await eventRuntime.append({ events: [makeScheduleTriggeredEvent(daily.id)] })
     await worker.stop()
 
-    expect(queues.syncRuns.take()).toHaveLength(1)
+    expect(dispatched.syncRuns.take()).toHaveLength(1)
   })
 
   const invoiceProjectionRoutes = (...descriptors: ProjectionDispatchDescriptor[]) =>
@@ -1473,7 +1468,6 @@ describe("OrchestratorWorker", () => {
           new OrchestratorWorker({
             projectId,
             events: createEvents(),
-            queues: new TestQueues(),
             routes,
             dispatchers: {},
             reporter: {},
@@ -1540,7 +1534,7 @@ describe("OrchestratorWorker", () => {
       }),
       dispatchers: {
         projections: createTestProjectionDispatcher([]),
-        pipelines: createTestPipelineRunDispatcher(new TestQueues()),
+        pipelines: createTestPipelineRunDispatcher(new TestRuns()),
       },
       lakeStorage,
       projectionRuns: storage.projectionRuns,

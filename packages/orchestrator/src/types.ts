@@ -3,7 +3,6 @@ import type {
   DomainEvent,
   DomainEventLog,
   PipelineDefinition,
-  Queues,
   ScheduleDefinition,
   ScheduleTriggeredEvent,
   SyncDefinition,
@@ -40,12 +39,12 @@ export type OrchestratorRouteKey =
   | DatasetVersionCommittedRouteKey
   | EventScheduleRouteKey
 
-export interface ProjectionDispatchJobTemplate {
+export interface ProjectionDispatchRequest {
   readonly type: "projection.dispatch"
   readonly payload: ProjectionDispatchDescriptor
 }
 
-export interface WorkflowRunDispatchJobTemplate {
+export interface WorkflowRunRequest {
   readonly type: "workflow.run.requested"
   readonly payload: {
     readonly workflowId: string
@@ -53,27 +52,27 @@ export interface WorkflowRunDispatchJobTemplate {
   }
 }
 
-export interface SyncRunDispatchJobTemplate {
+export interface SyncRunRequest {
   readonly type: "sync.run.requested"
   readonly payload: { readonly syncId: string }
 }
 
-export interface PipelineRunDispatchJobTemplate {
+export interface PipelineRunRequest {
   readonly type: "pipeline.run.requested"
   readonly payload: { readonly pipelineId: string }
 }
 
-export type OrchestratorJob =
-  | { readonly queue: "syncRuns"; readonly job: SyncRunDispatchJobTemplate }
-  | { readonly queue: "pipelines"; readonly job: PipelineRunDispatchJobTemplate }
-  | { readonly queue: "projections"; readonly job: ProjectionDispatchJobTemplate }
-  | { readonly queue: "workflows"; readonly job: WorkflowRunDispatchJobTemplate }
+export type OrchestratorDispatch =
+  | { readonly dispatcher: "syncs"; readonly request: SyncRunRequest }
+  | { readonly dispatcher: "pipelines"; readonly request: PipelineRunRequest }
+  | { readonly dispatcher: "projections"; readonly request: ProjectionDispatchRequest }
+  | { readonly dispatcher: "workflows"; readonly request: WorkflowRunRequest }
 
 export type OrchestratorEventScheduleTarget =
-  | { readonly queue: "syncRuns"; readonly syncId: string }
-  | { readonly queue: "pipelines"; readonly pipelineId: string }
+  | { readonly dispatcher: "syncs"; readonly syncId: string }
+  | { readonly dispatcher: "pipelines"; readonly pipelineId: string }
   | {
-      readonly queue: "workflows"
+      readonly dispatcher: "workflows"
       readonly workflowId: string
       readonly mapper?: WorkflowScheduleTriggerDefinition["mapper"]
     }
@@ -85,7 +84,7 @@ export interface OrchestratorEventScheduleBinding {
 
 export interface OrchestratorRoute {
   readonly eventType: DomainEvent["type"]
-  readonly jobs: readonly OrchestratorJob[]
+  readonly dispatches: readonly OrchestratorDispatch[]
   readonly eventSchedules?: readonly OrchestratorEventScheduleBinding[]
 }
 
@@ -143,7 +142,6 @@ export interface OrchestratorDispatchers {
 export interface OrchestratorRuntimeOptions {
   readonly projectId: string
   readonly events: DomainEventLog
-  readonly queues: Queues
   readonly routes: OrchestratorRoutes
   readonly dispatchers: OrchestratorDispatchers
   /** Where a job that keeps failing is reported: the host. */

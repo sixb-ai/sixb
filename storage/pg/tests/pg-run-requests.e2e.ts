@@ -13,7 +13,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   prop,
   SixbHost,
 } from "@sixb/core"
@@ -106,7 +105,6 @@ async function project(options: { readonly defaultIsolation?: "repeatable read" 
   const storage = new PostgresStorage({ connectionString, schemaName, max: CONCURRENT + 2 })
   disposables.push(() => storage.close())
 
-  const queues = new InMemoryQueues()
   const lakeStorage = new InMemoryLakeStorage()
   const host = new SixbHost({
     id: "requests",
@@ -118,7 +116,6 @@ async function project(options: { readonly defaultIsolation?: "repeatable read" 
     pipelines: [prepareThreads],
     workflows: [classifyThread],
     storage,
-    queues,
     broker: new InMemoryBroker(),
     lakeStorage,
     blobStorage: new InMemoryBlobStorage(),

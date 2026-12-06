@@ -14,9 +14,9 @@ import {
   assertWorkerInputs,
   createWorkerForType,
   omittedWorkerWarnings,
-  type QueueWorkerProcess,
   resolveRegisteredWorkerTypes,
   resolveWorkerTypeToStart,
+  type WorkerProcess,
 } from "../lib/worker-registry"
 import {
   printStopping,
@@ -53,7 +53,7 @@ export async function runWorkerGroup(options: WorkerGroupOptions = {}) {
   const app = startTask("worker-group", "Loading runtime")
 
   let sixb: LoadedSixbHost | null = null
-  let workers: QueueWorkerProcess[] = []
+  let workers: WorkerProcess[] = []
 
   async function stopWorkersAndProviders(drainTimeoutMs?: number) {
     await Promise.all(

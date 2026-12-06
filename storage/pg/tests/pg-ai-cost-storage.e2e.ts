@@ -77,7 +77,7 @@ test("PgAiCostStorage returns direct and child-agent attribution with each model
       projectId: "project_1",
       execution: {
         token: "parent-token",
-        queueLeaseExpiresAt: new Date("2100-01-01T00:00:00.000Z"),
+        leaseExpiresAt: new Date("2100-01-01T00:00:00.000Z"),
       },
     })
     const childExecutionId = await createTestAgentExecution(storage, {

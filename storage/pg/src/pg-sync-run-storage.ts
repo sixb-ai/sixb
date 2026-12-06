@@ -209,7 +209,7 @@ export class PgSyncRunStorage implements SyncRunStorage {
               SET
                 status = ${input.status},
                 execution_token = ${null},
-                execution_queue_lease_expires_at = ${null},
+                execution_lease_expires_at = ${null},
                 finished_at = ${input.finishedAt ?? new Date()},
                 rows_read = ${input.rowsRead},
                 output_version_id = ${input.output?.versionId ?? null},
@@ -223,7 +223,7 @@ export class PgSyncRunStorage implements SyncRunStorage {
               SET
                 status = ${input.status},
                 execution_token = ${null},
-                execution_queue_lease_expires_at = ${null},
+                execution_lease_expires_at = ${null},
                 finished_at = ${input.finishedAt ?? new Date()},
                 rows_read = ${input.rowsRead ?? record.rowsRead ?? null},
                 output_version_id = ${null},

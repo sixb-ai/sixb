@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto"
  */
 export interface RunExecution {
   readonly token: string
-  readonly queueLeaseExpiresAt: Date
+  readonly leaseExpiresAt: Date
 }
 
 /**
@@ -110,7 +110,7 @@ export function isDueRun(run: Pick<ClaimableRun, "status" | "wait">, now: Date):
 
 /** The execution a claim made at `now`, on the store's clock, gives the run it takes. */
 export function newRunExecution(now: Date): RunExecution {
-  return { token: randomUUID(), queueLeaseExpiresAt: new Date(now.getTime() + RUN_LEASE_MS) }
+  return { token: randomUUID(), leaseExpiresAt: new Date(now.getTime() + RUN_LEASE_MS) }
 }
 
 type ClaimCandidate = ClaimableRun & {
@@ -136,7 +136,7 @@ export function selectClaimCandidates<TRun extends ClaimCandidate>(
         (run.status === "queued" ||
           (run.status === "running" &&
             run.execution !== undefined &&
-            run.execution.queueLeaseExpiresAt.getTime() <= now.getTime()))
+            run.execution.leaseExpiresAt.getTime() <= now.getTime()))
     )
     .sort(
       (left, right) =>
@@ -161,7 +161,7 @@ export type TakeRunPlan = Extract<RunClaimPlan<ClaimableRun>, { readonly take: t
 
 /** Until when an execution may be holding a running run. */
 function runHeldUntil(run: ClaimableRun): Date | undefined {
-  if (run.execution) return run.execution.queueLeaseExpiresAt
+  if (run.execution) return run.execution.leaseExpiresAt
   return run.startedAt && new Date(run.startedAt.getTime() + ORPHANED_RUN_AFTER_MS)
 }
 
@@ -231,7 +231,7 @@ function planWokenRunClaim<TRun extends ClaimableRun>(
   execution: RunExecution,
   now: Date
 ): RunClaimPlan<TRun> {
-  const heldUntil = run.execution?.queueLeaseExpiresAt
+  const heldUntil = run.execution?.leaseExpiresAt
   if (heldUntil && heldUntil.getTime() > now.getTime()) {
     return { take: false, claim: { outcome: "held", run, ownedUntil: heldUntil } }
   }
@@ -282,7 +282,7 @@ function isLostRun(run: LostRunCandidate, input: ListLostRunsInput): boolean {
   }
   if (run.status !== "running") return false
 
-  if (run.execution) return run.execution.queueLeaseExpiresAt.getTime() <= input.lapsedBy.getTime()
+  if (run.execution) return run.execution.leaseExpiresAt.getTime() <= input.lapsedBy.getTime()
 
   return run.startedAt !== undefined && run.startedAt.getTime() <= input.orphanedBefore.getTime()
 }
@@ -290,7 +290,7 @@ function isLostRun(run: LostRunCandidate, input: ListLostRunsInput): boolean {
 function lostSince(run: Omit<LostRunCandidate, "projectId">): number {
   if (run.status === "queued" && run.roomSince) return run.roomSince.valueOf()
 
-  return (run.execution?.queueLeaseExpiresAt ?? run.startedAt ?? run.queuedAt ?? 0).valueOf()
+  return (run.execution?.leaseExpiresAt ?? run.startedAt ?? run.queuedAt ?? 0).valueOf()
 }
 
 /**
@@ -303,7 +303,7 @@ export function holdsRun(
   now: Date = new Date()
 ): boolean {
   if (token !== undefined) return run.execution?.token === token
-  return !run.execution || run.execution.queueLeaseExpiresAt.getTime() <= now.getTime()
+  return !run.execution || run.execution.leaseExpiresAt.getTime() <= now.getTime()
 }
 
 /** A cancel with no token comes from outside, and ends the run for whichever execution holds it. */

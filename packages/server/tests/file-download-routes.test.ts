@@ -3,7 +3,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -26,7 +25,6 @@ async function createDownloadApi() {
       storage,
       lakeStorage: new InMemoryLakeStorage(),
       blobStorage,
-      queues: new InMemoryQueues(),
       // Auth is on, and no request below carries a session: the token alone must suffice.
       auth: { id: "test", kind: "dev" },
     })

@@ -13,7 +13,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   type RunCommandOptions,
@@ -417,7 +416,6 @@ function setup(scripts: {
     storage,
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     sandboxes: factory,
     models: { language: [parentModel, childModel] },
   })

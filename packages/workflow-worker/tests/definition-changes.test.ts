@@ -7,7 +7,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   ref,
@@ -96,21 +95,18 @@ function release(workflows: readonly WorkflowDefinition[], shared: SharedService
     storage: shared.storage,
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: shared.queues,
     workflows,
   })
 }
 
 interface SharedServices {
   readonly storage: InMemoryStorage
-  readonly queues: InMemoryQueues
   readonly broker: InMemoryBroker
 }
 
 function sharedServices(): SharedServices {
   return {
     storage: new InMemoryStorage(),
-    queues: new InMemoryQueues(),
     broker: new InMemoryBroker(),
   }
 }

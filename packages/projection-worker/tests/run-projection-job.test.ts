@@ -11,7 +11,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   integerEnum,
   type LakeStorage,
@@ -259,7 +258,6 @@ interface TestRuntimeDeps {
   readonly storage: InMemoryStorage
   readonly lakeStorage: InMemoryLakeStorage
   readonly blobStorage: InMemoryBlobStorage
-  readonly queues: InMemoryQueues
 }
 
 function createDeps(): TestRuntimeDeps {
@@ -268,7 +266,6 @@ function createDeps(): TestRuntimeDeps {
     storage: new InMemoryStorage(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
   }
 }
 

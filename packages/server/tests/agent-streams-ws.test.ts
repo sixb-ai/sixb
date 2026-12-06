@@ -4,7 +4,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type JsonValue,
   type Principal,
@@ -328,7 +327,6 @@ describe("canAccessAgentRunStream", () => {
       storage: new InMemoryStorage(),
       lakeStorage: new InMemoryLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
       auth: { id: "test", kind: "dev" },
     })
     const owner: Principal = { type: "user", id: "usr_owner" }
@@ -383,7 +381,6 @@ describe("a shared thread's live stream", () => {
       storage: new InMemoryStorage(),
       lakeStorage: new InMemoryLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
       auth: { id: "test", kind: "dev" },
     })
     const owner: Principal = { type: "user", id: "usr_owner" }
@@ -580,7 +577,6 @@ describe("canAccessAgentThreadActivity", () => {
       storage: new InMemoryStorage(),
       lakeStorage: new InMemoryLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
       auth: { id: "test", kind: "dev" },
     })
     const owner: Principal = { type: "user", id: "usr_owner" }
@@ -680,7 +676,7 @@ async function spawnStartedChild(sixb: SixbHost): Promise<string> {
   await agents.runs.start({
     projectId,
     id: childId,
-    execution: { token: `exec_${childId}`, queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+    execution: { token: `exec_${childId}`, leaseExpiresAt: new Date(Date.now() + 60_000) },
   })
   return childId
 }
@@ -753,7 +749,6 @@ async function withAgentWsServer(
     storage: new InMemoryStorage(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     ...(options.auth ? { auth: { id: "test", kind: "dev" as const } } : {}),
   })
   const server = new SixbServer({
@@ -838,7 +833,7 @@ async function advanceDurableRun(
       projectId,
       execution: {
         token: executionToken,
-        queueLeaseExpiresAt: new Date(Date.now() + 60_000),
+        leaseExpiresAt: new Date(Date.now() + 60_000),
       },
       modelId: "test-model",
     })

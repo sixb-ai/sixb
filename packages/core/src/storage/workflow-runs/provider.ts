@@ -112,7 +112,7 @@ export function workflowRunReadyAt(run: WorkflowRunRecord, now: Date): Date | un
 
   if (run.status === "queued") return isInLine(run) ? (run.queuedAt ?? run.startedAt) : undefined
 
-  const lease = run.execution?.queueLeaseExpiresAt
+  const lease = run.execution?.leaseExpiresAt
   const lapsed = lease === undefined || lease.getTime() <= now.getTime()
   if (run.status === "running") return lease && lapsed ? lease : undefined
 

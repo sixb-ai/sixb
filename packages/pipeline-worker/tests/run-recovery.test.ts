@@ -8,7 +8,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type PipelineDefinition,
   SixbHost,
@@ -48,7 +47,6 @@ async function createHost(pipeline: PipelineDefinition) {
     storage: new InMemoryStorage(),
     lakeStorage,
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     datasets: [raw, cleaned, published],
     pipelines: [pipeline],
   })
@@ -70,7 +68,6 @@ function createDeployedHost(host: SixbHost, pipeline: PipelineDefinition) {
     storage: host.storage,
     lakeStorage: host.lakeStorage,
     blobStorage: new InMemoryBlobStorage(),
-    queues: host.queues,
     datasets: [raw, cleaned, published, audited],
     pipelines: [pipeline],
   })
@@ -309,7 +306,7 @@ describe("PipelineWorker recovery", () => {
       await host.storage.pipelineRuns!.startOrReclaim({
         projectId,
         id: runId,
-        execution: { token: `crash-${crash}`, queueLeaseExpiresAt: new Date(0) },
+        execution: { token: `crash-${crash}`, leaseExpiresAt: new Date(0) },
       })
     }
 
@@ -464,7 +461,7 @@ describe("PipelineWorker recovery", () => {
     await queueRun(host)
 
     const pipelineRuns = host.storage.pipelineRuns!
-    const expired = { token: "dead", queueLeaseExpiresAt: new Date(0) }
+    const expired = { token: "dead", leaseExpiresAt: new Date(0) }
     await pipelineRuns.startOrReclaim({ projectId, id: runId, execution: expired })
     await pipelineRuns.startStep({
       projectId,
@@ -506,7 +503,7 @@ describe("PipelineWorker recovery", () => {
       await pipelineRuns.startOrReclaim({
         projectId,
         id: runId,
-        execution: { token: `crash-${crash}`, queueLeaseExpiresAt: new Date(0) },
+        execution: { token: `crash-${crash}`, leaseExpiresAt: new Date(0) },
       })
     }
     await pipelineRuns.startStep({

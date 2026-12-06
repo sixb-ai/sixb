@@ -75,10 +75,10 @@ to do instead (`refusals.ts`). Nothing turned off is a silent no-op. The HTTP AP
 ## Keeping to itself
 
 - `onError` contexts carry `branch`, the branch's name (`SixbErrorReporter`).
-- The broker and the queues get a transport id, `<project>--branch-<slug>-<hash>`, instead of the
-  project id (`transport.ts`), so on infrastructure shared with production, plain `sixb dev` or
-  another branch, no consumer reads what the branch publishes or enqueues. Storage and events keep
-  the project id: the branch's providers hold its data apart already.
+- The broker gets a transport id, `<project>--branch-<slug>-<hash>`, instead of the project id
+  (`transport.ts`), so on a broker shared with production, plain `sixb dev` or another branch, no
+  subscriber reads what the branch publishes. Storage and events keep the project id: the branch's
+  providers hold its data apart already, and its work waits in its own storage's rows.
 - Projection run ids are production's (`createProjectionRunId`): the copy holds production's applied
   sources, so a branch dispatching a version production applied finds the run done
   (`ProjectionRunDispatcher.dispatch`) and projects nothing again.

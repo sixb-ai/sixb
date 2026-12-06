@@ -153,7 +153,7 @@ export interface AgentRunSession<TRun extends AgentRunRecord = AgentRunRecord> {
   ): Promise<AgentRunRecord>
   /**
    * Throws {@link AgentExecutionLostError} unless the run still runs under this session, within
-   * its lease. Run it right before a side effect the run must not make once another delivery owns
+   * its lease. Run it right before a side effect the run must not make once another worker holds
    * it.
    */
   assertOwned(): Promise<void>
@@ -596,7 +596,7 @@ export async function openAgentRunSession<TRun extends AgentRunRecord>(
             () =>
               host.storage.agents.runs.confirmExecutionOwnership({
                 ...fence,
-                queueLeaseExpiresAt: new Date(leaseExpiresAt),
+                leaseExpiresAt: new Date(leaseExpiresAt),
               }),
             { ended: true }
           )
@@ -896,7 +896,7 @@ async function startOrReclaim<TRun extends AgentRunRecord>(
   const { run } = input
   const execution = {
     token: createAgentRunExecutionToken(),
-    queueLeaseExpiresAt: new Date(input.leaseExpiresAt),
+    leaseExpiresAt: new Date(input.leaseExpiresAt),
   }
   if (run.status !== "queued" && run.status !== "running") return null
   // The read the caller made is already old: a run that ended since, or that another worker

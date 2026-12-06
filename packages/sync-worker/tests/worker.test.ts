@@ -9,7 +9,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   type SixbErrorContext,
@@ -90,7 +89,6 @@ function createSixbForSync(sync: SyncDefinition, onError?: SixbErrorHandler) {
     storage,
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     datasets: [sync.target.dataset],
     syncs: [sync],
     onError,
@@ -289,7 +287,7 @@ describe("SyncWorker", () => {
 
     const stopped = await sixb.storage.syncRuns!.getById({ projectId: sixb.id, id: "run-retry" })
     expect(stopped).toMatchObject({ status: "running", attempt: 0 })
-    expect(stopped?.execution?.queueLeaseExpiresAt.getTime()).toBeLessThanOrEqual(Date.now())
+    expect(stopped?.execution?.leaseExpiresAt.getTime()).toBeLessThanOrEqual(Date.now())
 
     // Handed back at no cost: the next claim resumes it as its first attempt.
     expect(await sixb.storage.syncRuns!.claimNext({ projectId: sixb.id })).toMatchObject({

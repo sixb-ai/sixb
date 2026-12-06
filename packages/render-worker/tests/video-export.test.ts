@@ -6,7 +6,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type Sandbox,
   type SandboxFactory,
@@ -161,13 +160,11 @@ const LAUNCH: Readonly<Record<string, string>> = {
 async function setup(sandboxes = new VideoSandboxes()) {
   const storage = new InMemoryStorage()
   const blobStorage = new InMemoryBlobStorage()
-  const queues = new InMemoryQueues()
   const sixbHost = new SixbHost({
     id: projectId,
     ontology: [],
     storage,
     blobStorage,
-    queues,
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),
     sandboxes,

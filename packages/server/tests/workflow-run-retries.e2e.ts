@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test"
 import { randomUUID } from "node:crypto"
-import { InMemoryQueues, migrateStorage, type SixbHost } from "@sixb/core"
+import { migrateStorage, type SixbHost } from "@sixb/core"
 import type { WorkflowRunRecord } from "@sixb/core/storage"
 import { createTestSixb } from "@sixb/core/testing"
 import { SQL } from "bun"
@@ -71,7 +71,6 @@ async function createSchema(): Promise<string> {
 /** A process of the deployment, on one version of the code: its host, its worker and its API. */
 async function startProcess(options: {
   readonly schemaName: string
-  readonly queues: InMemoryQueues
   readonly version?: "v1" | "v2"
 }) {
   const { host, storage } = createProjectHost({ connectionString, ...options })
@@ -132,16 +131,15 @@ function post(baseUrl: string, path: string) {
 describe("retrying a failed run on PostgreSQL", () => {
   test("a step that failed on every attempt, fixed by a deploy, restarts where it failed", async () => {
     const schemaName = await createSchema()
-    const queues = new InMemoryQueues()
 
-    const v1 = await startProcess({ schemaName, queues, version: "v1" })
+    const v1 = await startProcess({ schemaName, version: "v1" })
     await request(v1.host, "classify-email", "email-417", { thread })
     await waitForRun(v1.storage, "email-417", failed)
     expect(world.classifications).toBe(2)
     await v1.stop()
 
     // The deploy: v2 fixes the step, in the same shape.
-    const v2 = await startProcess({ schemaName, queues, version: "v2" })
+    const v2 = await startProcess({ schemaName, version: "v2" })
     const detail = await fetch(new URL("api/workflow-runs/email-417", v2.baseUrl))
     expect((await detail.json()).run.retry).toEqual({
       retryable: true,
@@ -184,7 +182,7 @@ describe("retrying a failed run on PostgreSQL", () => {
 
   test("a nightly pass with 3 of 100 child runs failed starts only those 3 again", async () => {
     const schemaName = await createSchema()
-    const { host, storage } = await startProcess({ schemaName, queues: new InMemoryQueues() })
+    const { host, storage } = await startProcess({ schemaName })
     for (const id of ["t3", "t50", "t99"]) world.brokenThreads.add(id)
 
     await request(host, classifyHistory.id, "nightly", { count: 100 })
@@ -226,7 +224,6 @@ describe("retrying a failed run on PostgreSQL", () => {
     const schemaName = await createSchema()
     const { host, storage, baseUrl } = await startProcess({
       schemaName,
-      queues: new InMemoryQueues(),
     })
     for (const id of ["t1", "t3"]) world.brokenThreads.add(id)
 
@@ -289,7 +286,7 @@ describe("retrying a failed run on PostgreSQL", () => {
 
   test("a filing the ledger refused asks the action afresh once retried", async () => {
     const schemaName = await createSchema()
-    const { host, storage } = await startProcess({ schemaName, queues: new InMemoryQueues() })
+    const { host, storage } = await startProcess({ schemaName })
     world.ledgerReadOnly = true
 
     await request(host, classifyEmail("v2").id, "email-418", {

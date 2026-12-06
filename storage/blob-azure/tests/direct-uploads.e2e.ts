@@ -3,13 +3,7 @@ import { randomUUID } from "node:crypto"
 import { Readable } from "node:stream"
 import { BlobServiceClient, BlockBlobClient } from "@azure/storage-blob"
 import { createSixbClient, uploadFile } from "@sixb/client"
-import {
-  InMemoryBroker,
-  InMemoryLakeStorage,
-  InMemoryQueues,
-  InMemoryStorage,
-  SixbHost,
-} from "@sixb/core"
+import { InMemoryBroker, InMemoryLakeStorage, InMemoryStorage, SixbHost } from "@sixb/core"
 import {
   blobIdFromDigest,
   computeBlobDigest,
@@ -306,7 +300,6 @@ describe("Azure SAS uploads", () => {
       storage: new InMemoryStorage(),
       lakeStorage: new InMemoryLakeStorage(),
       blobStorage: storage,
-      queues: new InMemoryQueues(),
     })
     const server = new SixbServer({
       host,

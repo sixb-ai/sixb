@@ -23,7 +23,6 @@ import { reportMaintenancePassFailure } from "../../src/error-reporting/capabili
 import { isSixbError } from "../../src/errors/internal"
 import { EVENTS_STREAM } from "../../src/events/service"
 import { InMemoryLakeStorage, type LakeMaintenance } from "../../src/lake-storage"
-import { InMemoryQueues } from "../../src/queues"
 import { SyncRunDispatcher } from "../../src/syncs/run-dispatch"
 import { createTestSixb } from "../../src/testing"
 import { rejectionOf } from "../connector-connections.fixture"
@@ -421,27 +420,6 @@ describe("what a branch tells and shares", () => {
       (reported) => reported.length === 1
     )
     expect(contexts[0]?.branch).toBe(ON_BRANCH)
-  })
-
-  // Production's workers claim the project's own lanes of the shared queues: the branch's jobs are
-  // never there. Guard check: hand `options.queues` to the branch host unwrapped
-  // (`runtime/host.ts`).
-  test("keeps its jobs from production's workers on shared queues", async () => {
-    const queues = new InMemoryQueues()
-    const host = await branchHost({ queues, ontology: [Invoice] })
-    const job = {
-      id: "branch-check",
-      type: "agent.model-call.check.requested" as const,
-      payload: { callId: "branch-call" },
-    }
-
-    await host.queues.agents.enqueue({ projectId: PROJECT_ID, jobs: [job] })
-
-    const claim = { projectId: PROJECT_ID, workerId: "worker", limit: 10 }
-    expect(await queues.agents.claim(claim)).toEqual([])
-    expect(
-      (await host.queues.agents.claim(claim)).map(({ job }) => [job.id, job.projectId])
-    ).toEqual([["branch-check", PROJECT_ID]])
   })
 
   // Production's subscribers read the project's own stream of the shared broker: the branch's

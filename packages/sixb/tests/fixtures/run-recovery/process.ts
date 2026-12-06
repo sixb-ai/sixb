@@ -10,13 +10,7 @@
  */
 import { mkdirSync } from "node:fs"
 import { join } from "node:path"
-import {
-  type DatasetRow,
-  InMemoryBlobStorage,
-  InMemoryBroker,
-  InMemoryQueues,
-  SixbHost,
-} from "@sixb/core"
+import { type DatasetRow, InMemoryBlobStorage, InMemoryBroker, SixbHost } from "@sixb/core"
 import { DuckLakeStorage } from "@sixb/ducklake"
 import { PipelineWorker } from "@sixb/pipeline-worker"
 import { migrateSqliteStorage, SqliteStorage } from "@sixb/sqlite"
@@ -89,7 +83,6 @@ const host = new SixbHost({
   storage,
   lakeStorage,
   blobStorage: new InMemoryBlobStorage(),
-  queues: new InMemoryQueues(),
   datasets: [source, orders, published],
   syncs: [ordersSync],
   pipelines: [pipeline],

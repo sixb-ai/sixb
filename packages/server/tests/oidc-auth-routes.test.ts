@@ -12,7 +12,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   SixbHost,
@@ -96,7 +95,6 @@ function createRuntime(options: { readonly failInvitationDelivery?: boolean } = 
     storage,
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     groups: [securityAdmins, commercial],
     membershipPolicies: [
       defineMembershipPolicy("default-membership", {

@@ -7,7 +7,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   prop,
   SixbHost,
 } from "@sixb/core"
@@ -128,7 +127,6 @@ async function createJob(
     ontology: [Job],
     storage,
     broker: new InMemoryBroker(),
-    queues: new InMemoryQueues(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
     auth: { id: "test", kind: "dev" },
@@ -171,7 +169,6 @@ async function withRenamedJobs(
     ontology: [RenamedJob],
     storage,
     broker: new InMemoryBroker(),
-    queues: new InMemoryQueues(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
     auth: { id: "test", kind: "dev" },
@@ -506,7 +503,7 @@ describe("the deploy step", () => {
       const before = await storedShape(schema)
 
       const deployed = await sixb(schema, "withoutGate", ["check", "--migrate"], {
-        SIXB_SHAPES_QUEUES_DOWN: "1",
+        SIXB_SHAPES_BROKER_DOWN: "1",
       })
       expect(deployed.exitCode).toBe(1)
       expect(await storedShape(schema)).toEqual(before)

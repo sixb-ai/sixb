@@ -27,7 +27,6 @@ import {
   ProjectionRegistry,
   type ProjectionSourceEntry,
 } from "../materializer"
-import { InMemoryQueues } from "../queues"
 import { migrateStorage } from "../storage/migrations"
 import { createTestSixb } from "./execution"
 import { startTestProjectionRun } from "./projection-execution"
@@ -288,7 +287,6 @@ export function firstRelease(
     blobStorage: new InMemoryBlobStorage(),
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),
-    queues: new InMemoryQueues(),
     storage,
   })
   hosts.set(storage, [...(hosts.get(storage) ?? []), host])

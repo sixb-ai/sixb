@@ -6,7 +6,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type LakeMaintenanceOptions,
   prop,
@@ -209,7 +208,6 @@ export function sixb(): SixbHost {
     lakeStorage: lakeFixture.maintenance ? new MaintenanceLakeStorage() : new FixtureLakeStorage(),
     lakeMaintenance: lakeFixture.lakeMaintenance,
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     datasets: [things],
   })
 }

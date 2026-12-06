@@ -422,7 +422,7 @@ function requireRuns(storage: WorkflowRunStorageContractStorage): WorkflowRunSto
 }
 
 function held(token: string): RunExecution {
-  return { token, queueLeaseExpiresAt: lease }
+  return { token, leaseExpiresAt: lease }
 }
 
 async function startRun(

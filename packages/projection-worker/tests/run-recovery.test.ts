@@ -7,7 +7,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   SixbHost,
@@ -90,7 +89,6 @@ function createHost(lakeStorage: InMemoryLakeStorage) {
     storage: new InMemoryStorage(),
     lakeStorage,
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     datasets: [rooms],
     projections: [roomProjection],
   })

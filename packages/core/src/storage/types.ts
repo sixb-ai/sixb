@@ -368,6 +368,7 @@ export {
 } from "./workflow-runs"
 
 import type { Branches } from "../provider-branches"
+import type { ProviderScope } from "../provider-scope"
 
 export interface StorageTransactionOptions {
   /**
@@ -379,6 +380,12 @@ export interface StorageTransactionOptions {
 }
 
 export interface Storage {
+  /**
+   * `"process"` when no other process can read these rows. Work waits in them, so production roles
+   * refuse to start on such a storage: a worker there would claim only what its own process wrote.
+   * A storage that leaves it out is taken to reach every process that opens it.
+   */
+  readonly scope?: ProviderScope
   objects: ObjectStorage
   timeseries: TimeseriesStorage
   ontology: OntologyStorage

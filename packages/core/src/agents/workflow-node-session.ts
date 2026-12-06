@@ -148,13 +148,11 @@ export async function openWorkflowAgentNodeSession(
     executionToken,
     cancelled: cancel.signal,
     renew: () => agentNodes.renew(fence),
+    // The token is the fence: a lease ends on the store's clock, which this process's may not
+    // match, and the worker's lease aborts the step on this process's clock before it ends.
     async assertOwned() {
       const current = await agentNodes.getByNodeRunId({ projectId, nodeRunId: nodeRun.id })
-      if (
-        current?.status !== "running" ||
-        current.execution?.token !== executionToken ||
-        current.execution.queueLeaseExpiresAt.getTime() <= Date.now()
-      ) {
+      if (current?.status !== "running" || current.execution?.token !== executionToken) {
         throw new AgentExecutionLostError(nodeRun.id)
       }
     },

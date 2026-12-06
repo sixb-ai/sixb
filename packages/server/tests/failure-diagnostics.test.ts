@@ -3,7 +3,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -24,7 +23,6 @@ test("stores and serves recognized causes without credentials", async () => {
     ontology: [],
     storage,
     broker: new InMemoryBroker(),
-    queues: new InMemoryQueues(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
   })

@@ -27,7 +27,7 @@ export const WORKER_TYPES = [
 export type WorkerType = (typeof WORKER_TYPES)[number]
 
 export type WorkerConcurrency = Readonly<Partial<Record<WorkerType, number>>>
-export type QueueWorkerProcess = Worker & {
+export type WorkerProcess = Worker & {
   readonly concurrency: number
   drain(timeoutMs?: number): Promise<boolean>
 }
@@ -40,7 +40,7 @@ export interface WorkerCreationOptions {
 }
 
 interface WorkerFactory {
-  readonly create: (sixb: LoadedSixbHost, options: WorkerCreationOptions) => QueueWorkerProcess
+  readonly create: (sixb: LoadedSixbHost, options: WorkerCreationOptions) => WorkerProcess
   /**
    * Why this worker cannot be constructed with the given options, or `null` when it can.
    * Asked before anything is constructed, so a group names every reason at once.
@@ -123,7 +123,7 @@ export function createWorkerForType(
   sixb: LoadedSixbHost,
   workerType: string,
   options: WorkerCreationOptions = {}
-): QueueWorkerProcess {
+): WorkerProcess {
   const factory = isWorkerType(workerType) ? workerFactories[workerType] : undefined
   if (!factory) {
     throw new Error(`[SixbWorker] Unknown worker '${workerType}'. Available: ${knownWorkers()}`)

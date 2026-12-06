@@ -64,10 +64,10 @@ export function resolveHostBranch(providers: BranchedProviders): SixbBranch | nu
 }
 
 /**
- * The project id the branch's broker streams and queue lanes go by, so that nothing it publishes
- * or enqueues reaches a consumer of production, or of another branch, on shared infrastructure.
+ * The project id the branch's broker streams go by, so that nothing it publishes reaches a
+ * subscriber of production, or of another branch, on a shared broker.
  *
- * It keeps to `[a-zA-Z0-9_-]`, which every provider accepts. A git branch name may hold `/` or `.`,
+ * It keeps to `[a-zA-Z0-9_-]`, which every broker accepts. A git branch name may hold `/` or `.`,
  * so the readable part is a slug, and the hash of the exact name keeps `feature/a` and `feature-a`
  * apart. One runtime runs a branch at a time, so the name is all it takes.
  */

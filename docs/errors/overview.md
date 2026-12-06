@@ -72,9 +72,9 @@ To send failures to a monitoring service, configure [onError](../logging/overvie
 | `projection.definition_invalid` | No | Projection definition is invalid for its ontology or dataset. | Fix the definition and request a new run. |
 | `projection.execution_failed` | No | Projection materialization failed permanently. | Inspect the projection, pinned dataset version, and `onError` report. |
 | `projection.not_found` | No | Projection is not registered. | Check its ID and deployment. |
-| `projection.run_already_terminal` | No | Delivery targets a run that is already terminal. | Use a new run ID for new work. |
-| `projection.run_identity_mismatch` | No | Delivery does not match the run's pinned identity. | Discard it and dispatch from the current definition. |
-| `queue.enqueue_failed` | Yes | A job could not be handed to its queue. | Retry the unchanged request while the durable run remains in its enqueue phase. |
+| `projection.run_already_terminal` | No | The run had already ended when a worker took it up. | Use a new run ID for new work. |
+| `projection.run_identity_mismatch` | No | The run no longer matches its pinned identity. | Request a new run from the current definition. |
+| `queue.enqueue_failed` | Yes | Recorded by earlier versions on a run whose job never reached its queue. | Request a new run. |
 | `runtime.cancelled` | No | Work was cancelled before completion. | Confirm the cancellation before requesting another run. |
 | `runtime.stopping` | Yes | The process is shutting down and refused the request before starting anything. | Retry the unchanged request; another process, or this one once restarted, accepts it. |
 | `storage.unavailable` | Yes | The storage connection was lost or could not be opened. | Let the run retry; check the database's availability and connection limits if it persists. |

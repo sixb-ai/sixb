@@ -2,11 +2,10 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { join } from "node:path"
 
 // Deploys that change a workflow while its runs wait on an agent step, on the infrastructure
-// production runs on: PostgreSQL storage and BullMQ on Redis. Each release is a process of its own,
-// which knows only its own definitions and what it finds in those services, as two deployments of
-// one project.
+// production runs on: PostgreSQL storage. Each release is a process of its own, which knows only its
+// own definitions and what it finds in the database, as two deployments of one project.
 //
-// The services are throwaway containers of this test's own Compose project.
+// The database is a throwaway container of this test's own Compose project.
 //
 // To see what a guard proves, remove it and run this file:
 // - `assertStartedNodesUnchanged` in `createForAgentNodeResume`: the reordered release fails the
@@ -23,7 +22,7 @@ const PROCESS_BUDGET_MS = 60_000
 
 const compose = ["docker", "compose", "-p", COMPOSE_PROJECT, "-f", COMPOSE_FILE]
 
-const services = { postgresPort: 0, redisPort: 0 }
+const services = { postgresPort: 0 }
 let databases = 0
 
 async function runBounded(command: string[], env: Record<string, string>, budgetMs: number) {
@@ -59,24 +58,21 @@ async function publishedPort(service: string, port: number): Promise<number> {
 beforeAll(async () => {
   await dockerCompose(["up", "-d", "--wait"])
   services.postgresPort = await publishedPort("postgres", 5432)
-  services.redisPort = await publishedPort("redis", 6379)
 }, CONTAINERS_BUDGET_MS)
 
 afterAll(async () => {
   await dockerCompose(["down", "-v", "--remove-orphans"])
 }, CONTAINERS_BUDGET_MS)
 
-/** One project's worth of state: its own database and Redis key space. */
+/** One project's worth of state: its own database. */
 async function createEnvironment(): Promise<Record<string, string>> {
   databases += 1
   const database = `deploys_${databases}`
 
   await dockerCompose(["exec", "-T", "postgres", "createdb", "-U", "postgres", database])
-  await dockerCompose(["exec", "-T", "redis", "redis-cli", "flushall"])
 
   return {
     E2E_POSTGRES_URL: `postgresql://postgres:test@127.0.0.1:${services.postgresPort}/${database}`,
-    E2E_REDIS_URL: `redis://127.0.0.1:${services.redisPort}`,
   }
 }
 

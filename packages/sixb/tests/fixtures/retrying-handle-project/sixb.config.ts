@@ -3,7 +3,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   SixbHost,
@@ -23,16 +22,11 @@ const Room = defineObjectType({
 // `close()`.
 setInterval(() => {}, 1_000)
 
-const queues = Object.assign(new InMemoryQueues(), {
-  async close() {},
-})
-
 export const sixb = new SixbHost({
   id: "cli-check-retrying",
   ontology: [Room],
   broker: new InMemoryBroker(),
-  storage: new InMemoryStorage(),
+  storage: Object.assign(new InMemoryStorage(), { async close() {} }),
   lakeStorage: new InMemoryLakeStorage(),
   blobStorage: new InMemoryBlobStorage(),
-  queues,
 })

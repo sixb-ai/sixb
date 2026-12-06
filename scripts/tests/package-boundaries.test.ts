@@ -147,14 +147,14 @@ describe("findUndeclaredImports", () => {
         "dist/index.d.ts": [
           'import type { Core } from "@sixb/core"',
           'export type { Database } from "@sixb/sqlite"',
-          'export type Queue = import("@sixb/queues-bullmq").Queue',
+          'export type Broker = import("@sixb/broker-redis").RedisBroker',
           "export type Example = Core",
           "",
         ].join("\n"),
       },
       scope: declarationScope,
       undeclared: [
-        { specifier: "@sixb/queues-bullmq", file: "index.d.ts" },
+        { specifier: "@sixb/broker-redis", file: "index.d.ts" },
         { specifier: "@sixb/sqlite", file: "index.d.ts" },
       ],
     },

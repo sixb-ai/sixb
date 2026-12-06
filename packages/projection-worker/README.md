@@ -34,7 +34,7 @@ await worker.start()
 - Replacement staging remains invisible until one atomic activation commit succeeds.
 - Telemetry resumes from its durable physical row offset and batch ordinal; terminal success
   requires a separately persisted EOF observation.
-- `QueueDelivery` owns liveness; the opaque execution token fences every durable write.
+- The run's lease owns liveness; the opaque execution token fences every durable write.
 - Retryable failures use capped exponential backoff and remain retryable without an attempt limit.
 - Semantic outcomes live in `ontology_commits`; run records contain lifecycle and physical progress.
 - A projection that maps `userRef.fromEmail` or `userRef.fromId` reads the member directory once

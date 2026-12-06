@@ -509,12 +509,6 @@
       "import": "./dist/query.js",
       "default": "./dist/query.js"
     },
-    "./queues": {
-      "types": "./dist/queues/index.d.ts",
-      "bun": "./src/queues/index.ts",
-      "import": "./dist/queues/index.js",
-      "default": "./dist/queues/index.js"
-    },
     "./sandboxes": {
       "types": "./dist/sandboxes/index.d.ts",
       "bun": "./src/sandboxes/index.ts",

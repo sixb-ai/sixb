@@ -118,7 +118,6 @@ describe("sixb db", () => {
     expect(result.stdout).toContain("cli-prod-roles")
     const logEntries = await readLogEntries(logPath)
     expect(logEntries).toContainEqual({ type: "storage:migrate" })
-    expect(logEntries).toContainEqual({ type: "queues:close" })
     expect(logEntries).toContainEqual({ type: "lake-storage:close" })
   })
 })

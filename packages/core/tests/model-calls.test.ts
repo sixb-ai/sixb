@@ -71,7 +71,7 @@ async function seed() {
   await storage.agents.runs.start({
     id: "parent",
     projectId,
-    execution: { token: "parent", queueLeaseExpiresAt: new Date("2100-01-01T00:00:00Z") },
+    execution: { token: "parent", leaseExpiresAt: new Date("2100-01-01T00:00:00Z") },
   })
   const childExecution = await createTestAgentExecution(storage, {
     projectId,

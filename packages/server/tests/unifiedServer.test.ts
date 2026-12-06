@@ -11,7 +11,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type LakeStorageWithSql,
   prop,
@@ -32,7 +31,6 @@ describe("SixbServer start", () => {
         storage: new InMemoryStorage(),
         lakeStorage: new InMemoryLakeStorage(),
         blobStorage: new InMemoryBlobStorage(),
-        queues: new InMemoryQueues(),
       }),
       hostname: "127.0.0.1",
       port: 0,
@@ -70,7 +68,6 @@ describe("SixbServer start", () => {
       storage: new InMemoryStorage(),
       lakeStorage: new InMemoryLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
     })
     const maintenance = spyOn(host, "startOntologyMaintenance")
     const server = new SixbServer({
@@ -111,7 +108,6 @@ describe("SixbServer start", () => {
       storage,
       lakeStorage,
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
     })
     const server = new SixbServer({
       host,
@@ -207,7 +203,6 @@ describe("SixbServer start", () => {
         storage: new InMemoryStorage(),
         lakeStorage,
         blobStorage: new InMemoryBlobStorage(),
-        queues: new InMemoryQueues(),
       }),
       hostname: "127.0.0.1",
       port,
@@ -233,7 +228,6 @@ describe("SixbServer start", () => {
         storage: new InMemoryStorage(),
         lakeStorage: new InMemoryLakeStorage(),
         blobStorage: new InMemoryBlobStorage(),
-        queues: new InMemoryQueues(),
       }),
       hostname: "127.0.0.1",
       port: 0,
@@ -273,7 +267,6 @@ describe("SixbServer start", () => {
       storage,
       lakeStorage: new InMemoryLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
     })
     const originalStatus = host.getOntologyOperationalStatus.bind(host)
     spyOn(host, "getOntologyOperationalStatus").mockImplementation(async () => {
@@ -325,7 +318,6 @@ describe("SixbServer start", () => {
       storage: new InMemoryStorage(),
       lakeStorage: new InMemoryLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
     })
     spyOn(host, "getOntologyOperationalStatus").mockImplementation(async () => {
       started.resolve()

@@ -17,7 +17,7 @@ runRunClaimStorageContractSuite("PostgresStorage run claims", {
     const sql = createPgClient({ connectionString, schemaName, max: 1 })
 
     await sql.unsafe(
-      `UPDATE ${table} SET execution_token = NULL, execution_queue_lease_expires_at = NULL WHERE id = $1`,
+      `UPDATE ${table} SET execution_token = NULL, execution_lease_expires_at = NULL WHERE id = $1`,
       [id]
     )
     await sql.end()

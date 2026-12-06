@@ -160,7 +160,7 @@ async function holdCall(
   await agents.runs.start({
     projectId,
     id: runId,
-    execution: { token: "token", queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+    execution: { token: "token", leaseExpiresAt: new Date(Date.now() + 60_000) },
   })
   const { approval } = await agents.approvals.request({
     id: `apr_${runId}`,
@@ -656,7 +656,7 @@ async function pausedTurn(
   await agents.runs.start({
     projectId,
     id: run.id,
-    execution: { token: "token", queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+    execution: { token: "token", leaseExpiresAt: new Date(Date.now() + 60_000) },
     // Before any turn that follows, so the thread's runs list in order.
     startedAt: new Date(Date.now() - 60_000),
   })

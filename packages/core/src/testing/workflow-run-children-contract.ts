@@ -39,7 +39,7 @@ interface ChildrenContext {
 }
 
 function held(token: string): RunExecution {
-  return { token, queueLeaseExpiresAt: later }
+  return { token, leaseExpiresAt: later }
 }
 
 function childId(item: number): string {

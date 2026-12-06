@@ -8,7 +8,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -71,7 +70,6 @@ for (const reused of [false, true]) {
       broker: new InMemoryBroker(),
       lakeStorage: new InMemoryLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
     })
     const credential = createSessionCredential("ses_manager")
     await storage.auth.users.create({

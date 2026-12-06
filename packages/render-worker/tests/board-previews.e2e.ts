@@ -5,7 +5,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -56,7 +55,6 @@ describe.skipIf(!playwright)("a canvas's boards pictured in a browser", () => {
             ...(process.env.SIXB_CHROMIUM ? { SIXB_CHROMIUM: process.env.SIXB_CHROMIUM } : {}),
           },
         }),
-        queues: new InMemoryQueues(),
         broker: new InMemoryBroker(),
         lakeStorage: new InMemoryLakeStorage(),
       })

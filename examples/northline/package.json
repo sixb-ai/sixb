@@ -26,7 +26,6 @@
     "@sixb/core": "workspace:*",
     "@sixb/ducklake": "workspace:*",
     "@sixb/pg": "workspace:*",
-    "@sixb/queues-bullmq": "workspace:*",
     "@sixb/vercel-ai-gateway": "workspace:*",
     "@sixb/sandboxes-local": "workspace:*",
     "@sixb/sandboxes-smolvm": "workspace:*",

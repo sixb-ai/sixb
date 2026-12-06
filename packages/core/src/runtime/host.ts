@@ -27,7 +27,6 @@ import type { BlobStorage } from "../blob-storage"
 import {
   branchTransportId,
   namespaceBroker,
-  namespaceQueues,
   resolveHostBranch,
   type SixbBranch,
 } from "../branch-mode"
@@ -109,7 +108,6 @@ import { registerVectorIndexingRuntime } from "../objects/vectors/indexing-runti
 import type { PipelineDefinition } from "../pipelines/types"
 import { registerProjectionRegistry } from "../projections/internal"
 import type { ProjectionDefinition } from "../projections/types"
-import type { Queues } from "../queues"
 import type { SandboxFactory } from "../sandboxes"
 import {
   createSandboxDefinition,
@@ -169,7 +167,6 @@ export interface SixbHostOptions<in out TParams extends ParamsConfig = ParamsCon
   /** Automatic retention of replaced dataset versions and their files. On by default. */
   lakeMaintenance?: LakeMaintenanceOptions
   blobStorage: BlobStorage
-  queues: Queues
   sandboxes?: SandboxFactory<TParams>
   /** Optional process-level output provider. Omit for broker-only logging. */
   logger?: LoggerProvider
@@ -247,7 +244,6 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
   readonly storage: Storage
   readonly lakeStorage: LakeStorage
   readonly blobStorage: BlobStorage
-  readonly queues: Queues
   readonly sandboxes?: Pick<
     SandboxFactory,
     | "create"
@@ -270,8 +266,7 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
   private readonly cron: MaintenancePass
   private readonly errorReporter: ErrorReporter
   /** What every execution in this process runs on once it has bound a script; see `withScope`. */
-  private scriptProcess: { readonly context: SixbHostContext; readonly enqueues: boolean } | null =
-    null
+  private scriptProcess: { readonly context: SixbHostContext } | null = null
   readonly auth: AuthRuntime
 
   constructor(options: SixbHostOptions<TParams>) {
@@ -303,9 +298,6 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
     this.storageReadiness = new StorageReadiness(this.storage)
     this.lakeStorage = options.lakeStorage
     this.blobStorage = options.blobStorage
-    this.queues = transportId
-      ? namespaceQueues(options.queues, this.projectId, transportId)
-      : options.queues
     this.sandboxes = options.sandboxes
     this.sandboxRecipeEnv = Object.keys(options.sandboxes?.configuration?.env ?? {})
     this.projectRoot = resolve(options.projectRoot ?? process.cwd())
@@ -435,7 +427,6 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
       actionRegistry: definitions.actions,
       events: this.eventService,
       storage: this.storage,
-      queues: this.queues,
     }
     registerProjectionRegistry(this.hostContext, definitions.projections)
     shareSixbErrorReporter(this, this.hostContext)
@@ -497,7 +488,6 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
 
     if (capturedScope.execution.executor.type === "script") this.enterScriptProcess()
     const hostContext = this.scriptProcess?.context ?? this.hostContext
-    const enqueues = this.scriptProcess?.enqueues ?? true
 
     const modelExecution = new ModelExecutionSession(
       { ...hostContext, runtimeAuthorization: capturedScope.authorization },
@@ -531,7 +521,7 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
         notifyCommittedFacts: () => {
           this.committedFacts.notify()
           // Pending indexing waits for the instance's maintenance pass to dispatch it.
-          if (enqueues) this.vectorIndexing?.notify()
+          this.vectorIndexing?.notify()
         },
         // A projection this process applies is visible to its next read.
         onProjectionApplied: () => this.appliedMarkings.invalidate(),
@@ -550,22 +540,18 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
    *
    * With a process-scoped broker, the instance holds the subscribers: ontology changes stay in the
    * outbox for it to publish, and appending any other event is refused rather than delivered to
-   * nobody. With process-scoped queues, nothing here would ever claim a job, so enqueueing is
-   * refused.
+   * nobody.
    */
   private enterScriptProcess(): void {
     if (this.scriptProcess) return
     const publishes = this.broker.scope !== "process"
-    const enqueues = this.queues.scope !== "process"
     if (!publishes) this.committedFacts.relinquish()
     this.scriptProcess = {
-      enqueues,
       context: {
         ...this.hostContext,
         ...(publishes
           ? {}
           : { events: refuseScriptEvents(this.eventService, this.projectId, this.errorReporter) }),
-        ...(enqueues ? {} : { queues: refuseScriptEnqueues(this.queues) }),
       },
     }
   }
@@ -812,13 +798,6 @@ function assertSandboxCredentials<TParams extends ParamsConfig>(
   if (issue) throw new SandboxError(`[Sixb] ${issue}`)
 }
 
-const QUEUE_LANES = [
-  "vectorIndexing",
-  "turnIndexing",
-  "lake",
-  "agents",
-] as const satisfies readonly Exclude<keyof Queues, "scope" | "health" | "close">[]
-
 /** The event log with appends refused, for a script whose broker nobody else here listens to. */
 function refuseScriptEvents(
   events: DomainEventService,
@@ -847,23 +826,6 @@ function refuseScriptEvents(
     }
     return undefined
   })
-}
-
-/** The project's queues with every `enqueue` refused, for a script that cannot reach their workers. */
-function refuseScriptEnqueues(queues: Queues): Queues {
-  const refused = async (): Promise<never> => {
-    throw new Error(
-      "[Sixb] A script cannot start work on this project's queues: they only work inside one " +
-        "process. Start it from the app or the API, or configure shared queues."
-    )
-  }
-  const lanes = new Map<PropertyKey, unknown>(
-    QUEUE_LANES.map((lane) => [
-      lane,
-      delegate(queues[lane], (property) => (property === "enqueue" ? refused : undefined)),
-    ])
-  )
-  return delegate(queues, (property) => lanes.get(property))
 }
 
 /** `target`, with the members `override` returns replaced and every other method bound to it. */

@@ -184,7 +184,7 @@ export class SqlitePipelineRunStorage implements PipelineRunStorage {
           SET
             status = ?,
             execution_token = NULL,
-            execution_queue_lease_expires_at = NULL,
+            execution_lease_expires_at = NULL,
             finished_at = ?,
             output_dataset_id = ?,
             output_version_id = ?,

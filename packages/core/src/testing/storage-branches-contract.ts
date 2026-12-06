@@ -15,7 +15,6 @@ import { InMemoryBlobStorage } from "../blob-storage"
 import { InMemoryBroker } from "../broker"
 import { InMemoryLakeStorage } from "../lake-storage"
 import type { Branches } from "../provider-branches"
-import { InMemoryQueues } from "../queues"
 import { migrateStorage } from "../storage/migrations"
 import type { OntologyMigrationStorage } from "../storage/ontology/migrations"
 import type { Storage } from "../storage/types"
@@ -567,7 +566,6 @@ function host(storage: Storage): SixbHost {
     blobStorage: new InMemoryBlobStorage(),
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),
-    queues: new InMemoryQueues(),
     storage,
   })
 }

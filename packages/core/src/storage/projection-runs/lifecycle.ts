@@ -56,7 +56,7 @@ export interface PersistedProjectionRunRecord {
   readonly finishedAt?: Date
   readonly attempt: number
   readonly executionToken?: string
-  readonly queueLeaseExpiresAt?: Date
+  readonly leaseExpiresAt?: Date
   readonly availableAt?: Date
   readonly fixedBatchSize?: number
   readonly nextBatchOrdinal?: number
@@ -205,7 +205,7 @@ export function planProjectionRunReclaim(
     )
   }
 
-  const ownedUntil = record.status === "running" ? record.queueLeaseExpiresAt : undefined
+  const ownedUntil = record.status === "running" ? record.leaseExpiresAt : undefined
   if (ownedUntil && ownedUntil.getTime() > (input.startedAt ?? new Date()).getTime()) {
     throw new ProjectionRunHeldError(record.id, ownedUntil)
   }
@@ -512,7 +512,7 @@ export function restoreProjectionRun(row: PersistedProjectionRunRecord): StoredP
         ? undefined
         : parseSixbFailure(row.error, PROJECTION_RUN_FAILURE_CODES),
     executionToken: row.executionToken,
-    queueLeaseExpiresAt: row.queueLeaseExpiresAt,
+    leaseExpiresAt: row.leaseExpiresAt,
     availableAt: row.availableAt,
   }
 
@@ -567,8 +567,8 @@ export function publicProjectionRunRecord(record: StoredProjectionRunRecord): Pr
 export function projectionRunExecution(
   record: StoredProjectionRunRecord
 ): RunExecution | undefined {
-  return record.executionToken && record.queueLeaseExpiresAt
-    ? { token: record.executionToken, queueLeaseExpiresAt: record.queueLeaseExpiresAt }
+  return record.executionToken && record.leaseExpiresAt
+    ? { token: record.executionToken, leaseExpiresAt: record.leaseExpiresAt }
     : undefined
 }
 

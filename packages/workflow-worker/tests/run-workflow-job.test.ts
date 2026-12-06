@@ -12,7 +12,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   param,
   prop,
@@ -221,7 +220,6 @@ function createSixb(options: {
     storage: new InMemoryStorage(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     actions: options.actions ?? [],
     groups: options.groups ?? [],
     workflows: options.workflows ?? [],
@@ -534,7 +532,7 @@ describe("runWorkflowJob", () => {
       projectId: sixb.id,
       execution: {
         token: "workflow-exec-old",
-        queueLeaseExpiresAt: new Date("2026-05-08T10:05:00.000Z"),
+        leaseExpiresAt: new Date("2026-05-08T10:05:00.000Z"),
       },
     })
     await runs.nodes.start({
@@ -577,7 +575,7 @@ describe("runWorkflowJob", () => {
         input,
         execution: {
           token: "workflow-exec-new",
-          queueLeaseExpiresAt: new Date("2026-05-08T10:10:00.000Z"),
+          leaseExpiresAt: new Date("2026-05-08T10:10:00.000Z"),
         },
       },
     })

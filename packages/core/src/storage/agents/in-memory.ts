@@ -952,7 +952,7 @@ class InMemoryAgentRunStore implements AgentRunStore {
     if (
       input.ifLapsedBy &&
       run.execution &&
-      run.execution.queueLeaseExpiresAt.getTime() > input.ifLapsedBy.getTime()
+      run.execution.leaseExpiresAt.getTime() > input.ifLapsedBy.getTime()
     ) {
       throw leaseStillHeld(input.id)
     }
@@ -980,8 +980,8 @@ class InMemoryAgentRunStore implements AgentRunStore {
       ...run,
       execution: {
         ...run.execution,
-        queueLeaseExpiresAt: new Date(
-          Math.max(run.execution.queueLeaseExpiresAt.getTime(), input.queueLeaseExpiresAt.getTime())
+        leaseExpiresAt: new Date(
+          Math.max(run.execution.leaseExpiresAt.getTime(), input.leaseExpiresAt.getTime())
         ),
       },
     }

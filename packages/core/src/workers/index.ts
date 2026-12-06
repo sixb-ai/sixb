@@ -3,7 +3,7 @@ export {
   backoffDelay,
   waitUnlessAborted,
 } from "../shared/backoff"
-export { WorkerAbortError, WorkerUnhealthyError } from "./errors"
+export { isAbortError, WorkerAbortError, WorkerUnhealthyError } from "./errors"
 export type {
   AgentModelCallCheckJob,
   AgentThreadIndexJob,
@@ -27,10 +27,6 @@ export { jobHandlers, jobName, putJob, putJobAgain } from "./job-kinds"
 export type { JobHandler, JobWorkerConfig } from "./job-worker"
 export { JobWorker, RetryLater } from "./job-worker"
 export { countLostRuns, endLostRuns } from "./lost-runs"
-export type { QueueDelivery, QueueDeliveryState, QueueSettlementResult } from "./queue-delivery"
-export { QueueDeliveryLeaseLostError } from "./queue-delivery"
-export type { QueueWorkerConfig, QueueWorkerFailureDecision } from "./queue-worker"
-export { isAbortError, QueueWorker } from "./queue-worker"
 export type {
   HeldRun,
   KeepLeaseInput,

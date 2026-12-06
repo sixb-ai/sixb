@@ -7,7 +7,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type ProjectionDefinition,
   prop,
@@ -56,7 +55,6 @@ function createDependencies(
 ) {
   const storage = new InMemoryStorage()
   const lakeStorage = new InMemoryLakeStorage()
-  const queues = new InMemoryQueues()
   const host = new SixbHost({
     id: "projection-dispatch-tests",
     ontology: [Device],
@@ -64,12 +62,11 @@ function createDependencies(
     blobStorage: new InMemoryBlobStorage(),
     storage,
     lakeStorage,
-    queues,
     datasets: [devices],
     projections: [projection],
     ...(onError ? { onError } : {}),
   })
-  return { host, lakeStorage, queues, storage }
+  return { host, lakeStorage, storage }
 }
 
 async function commitDevicesVersion(
@@ -279,7 +276,6 @@ describe("ProjectionRunDispatcher", () => {
       blobStorage: dependencies.host.blobStorage,
       storage: dependencies.storage,
       lakeStorage: dependencies.lakeStorage,
-      queues: dependencies.queues,
       datasets: [devices],
       projections: [revisedProjection],
     })

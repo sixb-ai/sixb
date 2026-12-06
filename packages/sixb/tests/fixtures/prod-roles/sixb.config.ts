@@ -9,10 +9,8 @@ import {
   defineSync,
   InMemoryBlobStorage,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
-  type Queues,
   SixbHost,
   type StorageMigrator,
 } from "@sixb/core"
@@ -73,35 +71,6 @@ class TrackingLakeStorage extends InMemoryLakeStorage {
   }
 }
 
-class SharedQueues implements Queues {
-  readonly scope = "shared" as const
-  private readonly inner = new InMemoryQueues()
-
-  health(): Promise<void> {
-    return this.inner.health()
-  }
-
-  get vectorIndexing() {
-    return this.inner.vectorIndexing
-  }
-  get turnIndexing() {
-    return this.inner.turnIndexing
-  }
-  get lake() {
-    return this.inner.lake
-  }
-  get renders() {
-    return this.inner.renders
-  }
-  get agents() {
-    return this.inner.agents
-  }
-
-  async close(): Promise<void> {
-    logFixtureEvent({ type: "queues:close" })
-  }
-}
-
 function loggingStorage() {
   const migrator: StorageMigrator = {
     adapterId: "FixtureStorage",
@@ -134,7 +103,9 @@ function loggingStorage() {
   // `close` is logged so the role tests can assert the shutdown ORDER, not just that
   // shutdown happened: storage must close after the broker has drained the outbox it
   // reads from, or the final publication loses rows.
+  // Declared shared, as the broker is: the role tests read only what each process starts.
   return Object.assign(new InMemoryStorage(), {
+    scope: "shared" as const,
     migrators: [migrator],
     close() {
       logFixtureEvent({ type: "storage:close" })
@@ -152,7 +123,6 @@ export const sixb = new SixbHost({
   storage: loggingStorage(),
   lakeStorage: new TrackingLakeStorage(),
   blobStorage: new InMemoryBlobStorage(),
-  queues: new SharedQueues(),
   datasets: [rawOrders],
   syncs: [ordersSync],
   schedules: [daily],

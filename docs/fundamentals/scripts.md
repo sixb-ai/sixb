@@ -48,18 +48,16 @@ made stay made.
 
 Flags for `sixb` go before the script's path; everything after it goes to the script.
 
-With the in-memory broker and queues of a local setup, a script runs beside `sixb dev`, not inside
-it:
+With the in-memory broker of a local setup, a script runs beside `sixb dev`, not inside it:
 
 - Its changes are saved at once, but live updates and other event subscribers see them only
   when `sixb dev` next picks up pending events, within a minute, or when it next starts.
 - It cannot append events of its own with `sixb.events`, which no other process would receive.
-- It cannot start workflows, syncs or pipelines, nor can an action it applies, since they would
-  wait in a queue nothing reads.
+  This fails with an error that says so. Append them from the app or the API, or use a shared
+  broker such as `@sixb/broker-redis`.
 
-Each of these fails with an error that says so. Do that work from the app or the API, or use a
-shared broker and queues, such as `@sixb/broker-redis` and `@sixb/queues-bullmq`. Changes the script
-ingests into a dataset are stored, with a warning, and `sixb dev` writes them.
+Work the script starts, such as a workflow, a sync, or writing the changes it ingests into a
+dataset, waits in storage, and the workers of `sixb dev` take it.
 
 ## Run it on your deployment
 

@@ -9,7 +9,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -108,7 +107,6 @@ async function setup() {
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     groups: [runners],
     roles: [defineRole("runner", { grantedTo: [runners], grants: [can.run(agent)] })],
     auth: { id: "test", kind: "dev" },
@@ -1181,7 +1179,7 @@ describe("a runner outside the worker", () => {
     )
     expect(stop.status).toBe(202)
     const leased = async () =>
-      (await storage.agents.runs.getById({ projectId, id: runId }))?.execution?.queueLeaseExpiresAt
+      (await storage.agents.runs.getById({ projectId, id: runId }))?.execution?.leaseExpiresAt
     const lease = await leased()
 
     const paid = await session
@@ -1464,7 +1462,7 @@ async function workspaceToRecover(storage: InMemoryStorage): Promise<string> {
     triggerMessageId: "msg_bob",
     spec: { model: { provider: "test", modelId: "test-model" } },
   })
-  const execution = { token: "bob", queueLeaseExpiresAt: new Date(Date.now() + 60_000) }
+  const execution = { token: "bob", leaseExpiresAt: new Date(Date.now() + 60_000) }
   await storage.agents.runs.start({ projectId, id: "run_bob", execution })
 
   await storage.agents.threads.transitionSandbox({

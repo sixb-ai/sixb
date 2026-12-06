@@ -22,7 +22,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type JsonValue,
   link,
@@ -198,7 +197,7 @@ async function startRun(threadId: string, threadOwner: Principal) {
   await storage.agents.runs.start({
     projectId,
     id: started.id,
-    execution: { token: started.executionToken, queueLeaseExpiresAt: new Date("2099-01-01") },
+    execution: { token: started.executionToken, leaseExpiresAt: new Date("2099-01-01") },
   })
   return started
 }
@@ -216,7 +215,6 @@ beforeEach(async () => {
     blobStorage,
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),
-    queues: new InMemoryQueues(),
   })
   await storage.agents.threads.create({ id: run.threadId, projectId, ownerPrincipal: owner })
   const executionId = await createTestAgentExecution(storage, { projectId, runId: run.id })
@@ -231,7 +229,7 @@ beforeEach(async () => {
   await storage.agents.runs.start({
     projectId,
     id: run.id,
-    execution: { token: run.executionToken, queueLeaseExpiresAt: new Date("2099-01-01") },
+    execution: { token: run.executionToken, leaseExpiresAt: new Date("2099-01-01") },
   })
 })
 

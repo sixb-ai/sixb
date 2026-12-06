@@ -159,7 +159,7 @@ export class SqliteProjectionRunStorage implements ProjectionRunStorage {
           `
             UPDATE projection_runs
             SET status = 'running', started_at = COALESCE(started_at, ?), finished_at = NULL,
-              attempt = ?, execution_token = ?, execution_queue_lease_expires_at = ?,
+              attempt = ?, execution_token = ?, execution_lease_expires_at = ?,
               available_at = NULL
             WHERE project_id = ? AND id = ?
               AND (
@@ -172,7 +172,7 @@ export class SqliteProjectionRunStorage implements ProjectionRunStorage {
           (input.startedAt ?? new Date()).toISOString(),
           attempt,
           executionToken,
-          input.execution?.queueLeaseExpiresAt.toISOString() ?? null,
+          input.execution?.leaseExpiresAt.toISOString() ?? null,
           input.projectId,
           input.id,
           existing.execution_token
@@ -255,7 +255,7 @@ export class SqliteProjectionRunStorage implements ProjectionRunStorage {
             status = ?,
             finished_at = ?,
             execution_token = NULL,
-            execution_queue_lease_expires_at = NULL,
+            execution_lease_expires_at = NULL,
             source_rows_read = ?,
             source_rows_skipped = ?,
             source_changes_read = ?,
@@ -707,8 +707,8 @@ function restoreProjectionRunRow(row: DatabaseRow): StoredProjectionRunRecord {
     finishedAt: row.finished_at ? new Date(row.finished_at) : undefined,
     attempt: databaseSafeInteger(row.attempt, "attempt"),
     executionToken: row.execution_token ?? undefined,
-    queueLeaseExpiresAt: row.execution_queue_lease_expires_at
-      ? new Date(row.execution_queue_lease_expires_at)
+    leaseExpiresAt: row.execution_lease_expires_at
+      ? new Date(row.execution_lease_expires_at)
       : undefined,
     availableAt: row.available_at ? new Date(row.available_at) : undefined,
     fixedBatchSize: optionalDatabaseSafeInteger(row.fixed_batch_size, "fixedBatchSize"),
@@ -783,7 +783,7 @@ interface DatabaseRow {
   finished_at: string | null
   attempt: number
   execution_token: string | null
-  execution_queue_lease_expires_at: string | null
+  execution_lease_expires_at: string | null
   available_at: string | null
   fixed_batch_size: number | null
   next_batch_ordinal: number | null

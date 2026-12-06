@@ -12,7 +12,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   migrateStorage,
   OntologyRegistry,
   prop,
@@ -74,7 +73,6 @@ async function runtime(storage: SqliteStorage, embedding = model, id = projectId
     broker: new InMemoryBroker(),
     blobStorage: new InMemoryBlobStorage(),
     lakeStorage: new InMemoryLakeStorage(),
-    queues: new InMemoryQueues(),
   })
   // Exercise durable persistence without background outbox writers on the test connections.
   await host.closeBroker()
@@ -367,7 +365,6 @@ describe("SQLite vector storage", () => {
         broker: new InMemoryBroker(),
         blobStorage: new InMemoryBlobStorage(),
         lakeStorage: new InMemoryLakeStorage(),
-        queues: new InMemoryQueues(),
       })
       await host.closeBroker()
       const objects = createTestSixb(host).objects(Product)

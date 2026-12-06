@@ -1,5 +1,5 @@
 /**
- * One process of `run-recovery-infra.e2e.ts`: real workers on PostgreSQL, Redis and DuckLake with a
+ * One process of `run-recovery-infra.e2e.ts`: real workers on PostgreSQL and DuckLake with a
  * PostgreSQL catalog. Nothing here is told about any other process: what it finds, it finds in
  * those services.
  *
@@ -24,7 +24,6 @@ import { endLostRuns } from "@sixb/core/internal/workers"
 import { DuckLakeStorage } from "@sixb/ducklake"
 import { PostgresStorage } from "@sixb/pg"
 import { PipelineWorker } from "@sixb/pipeline-worker"
-import { BullMqQueues } from "@sixb/queues-bullmq"
 import { SyncWorker } from "@sixb/sync-worker"
 
 const [primitive, phase] = process.argv.slice(2) as ["sync" | "pipeline", string]
@@ -76,11 +75,6 @@ const storage = new PostgresStorage({
   max: 5,
 })
 
-const queues = new BullMqQueues({
-  connection: requireEnv("RECOVERY_REDIS_URL"),
-  stalledInterval: 500,
-})
-
 const lakeStorage = new DuckLakeStorage({
   catalog: {
     type: "postgres",
@@ -102,7 +96,6 @@ const host = new SixbHost({
   storage,
   lakeStorage,
   blobStorage: new InMemoryBlobStorage(),
-  queues,
   datasets: [source, orders],
   syncs: [ordersSync],
   pipelines: [pipeline],
@@ -181,7 +174,7 @@ const table = primitive === "sync" ? "sync_runs" : "pipeline_runs"
 async function letTheLeaseRunOut(): Promise<void> {
   const sql = new Bun.SQL(requireEnv("RECOVERY_POSTGRES_URL"))
   await sql.unsafe(
-    `UPDATE sixb.${table} SET execution_queue_lease_expires_at = now() WHERE id = '${runId}'`
+    `UPDATE sixb.${table} SET execution_lease_expires_at = now() WHERE id = '${runId}'`
   )
   await sql.close()
 }

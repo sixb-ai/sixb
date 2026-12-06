@@ -8,6 +8,11 @@ export class WorkerAbortError extends Error {
   readonly name = "AbortError"
 }
 
+/** True for a standard abort (`AbortController`/`AbortSignal.timeout`) error. */
+export function isAbortError(error: unknown): boolean {
+  return error instanceof Error && error.name === "AbortError"
+}
+
 /** Raised after a worker exhausts its bounded restart budget. */
 export class WorkerUnhealthyError extends Error {
   readonly name = "WorkerUnhealthyError"

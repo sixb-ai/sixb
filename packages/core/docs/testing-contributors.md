@@ -28,10 +28,10 @@ bun test examples/northline/tests/
 
 ## Provider contract suites
 
-If you author a backend provider (storage, broker, queue, lake, blob storage,
+If you author a backend provider (storage, broker, lake, blob storage,
 sandbox, or agent/auth storage), `@sixb/core/testing` exports conformance suites —
 `runObjectQueryProviderContractSuite`, `runBrokerContractSuite`,
-`runQueueContractSuite`, `runLakeStorageContractSuite`,
+`runLakeStorageContractSuite`,
 `runLakeMergeStorageContractSuite`,
 `runBlobStorageContractSuite`, `runAgentStorageContractSuite`,
 `runAiUsageStorageContractSuite`, `runAuthStorageContractSuite`, and

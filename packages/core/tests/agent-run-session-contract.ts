@@ -5,7 +5,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type SecurityDefinitionCatalog,
   SixbHost,
@@ -194,7 +193,6 @@ function projectOver(storage: InMemoryStorage, broker: InMemoryBroker) {
     blobStorage: blobs,
     broker,
     lakeStorage: new InMemoryLakeStorage(),
-    queues: new InMemoryQueues(),
   })
   return { session: { sdk, definitions: sdk.definitions, domainEvents: sdk.events }, blobs }
 }

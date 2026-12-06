@@ -4,7 +4,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   SixbHost,
@@ -334,7 +333,6 @@ describe("in a project", () => {
       models: { embedding: [embedding], reranking: [reranker] },
       storage: new InMemoryStorage(),
       broker: new InMemoryBroker(),
-      queues: new InMemoryQueues(),
       blobStorage: new InMemoryBlobStorage(),
       lakeStorage: new InMemoryLakeStorage(),
     })

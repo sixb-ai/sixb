@@ -156,7 +156,7 @@ export class PgPipelineRunStorage implements PipelineRunStorage {
               SET
                 status = ${input.status},
                 execution_token = ${null},
-                execution_queue_lease_expires_at = ${null},
+                execution_lease_expires_at = ${null},
                 finished_at = ${input.finishedAt ?? new Date()},
                 output_dataset_id = ${input.output?.datasetId ?? null},
                 output_version_id = ${input.output?.versionId ?? null},
@@ -169,7 +169,7 @@ export class PgPipelineRunStorage implements PipelineRunStorage {
               SET
                 status = ${input.status},
                 execution_token = ${null},
-                execution_queue_lease_expires_at = ${null},
+                execution_lease_expires_at = ${null},
                 finished_at = ${input.finishedAt ?? new Date()},
                 output_dataset_id = ${null},
                 output_version_id = ${null},

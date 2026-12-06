@@ -314,7 +314,7 @@ describe("DuckLakeStorage retention", () => {
     await runs.syncRuns.startOrReclaim({
       projectId: "project",
       id: "sync-run",
-      execution: { token: "token", queueLeaseExpiresAt: preparedAt },
+      execution: { token: "token", leaseExpiresAt: preparedAt },
       claimedAt: preparedAt,
     })
     await runs.syncRuns.prepareCommit({

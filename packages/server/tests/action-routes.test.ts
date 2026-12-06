@@ -6,7 +6,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   type SixbErrorContext,
@@ -45,7 +44,6 @@ async function withActionServer(
     storage,
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     onError: (_error, context) => {
       reports.push(context)
     },
@@ -311,7 +309,6 @@ describe("POST /api/actions/:actionId", () => {
       storage: new InMemoryStorage(),
       lakeStorage: new InMemoryLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
     })
     const app = createSixbApi(
       new SixbServer({ host, quiet: true, browser: createTestBrowserPolicy() })

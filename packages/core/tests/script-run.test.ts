@@ -10,7 +10,6 @@ import {
 import type { Broker } from "../src/broker"
 import { createScriptScope } from "../src/execution/scopes"
 import type { VideoModel } from "../src/models"
-import type { Queues } from "../src/queues"
 import { bindScript } from "../src/runtime/script"
 import { InMemoryStorage } from "../src/storage"
 import { createTestSixb } from "../src/testing"
@@ -33,7 +32,7 @@ const noop = defineWorkflowStep("noop")
   .run(async () => ({}))
 const reindex = defineWorkflow("reindex").input({}).then(noop)
 
-/** A video model that only counts its starts: each start queues a check on the agents lane first. */
+/** A video model that only counts its starts: each start puts a check job first. */
 function createVideoModel() {
   const starts: string[] = []
   const model: VideoModel = {
@@ -62,7 +61,6 @@ function createVideoModel() {
 function createHost(
   input: {
     readonly broker?: (broker: Broker) => Broker
-    readonly queues?: Queues
     readonly storage?: InMemoryStorage
     readonly onError?: (error: unknown) => void
     readonly video?: VideoModel
@@ -76,14 +74,13 @@ function createHost(
     ...deps,
     ...(input.video ? { models: { video: [input.video] } } : {}),
     broker: input.broker ? input.broker(deps.broker) : deps.broker,
-    queues: input.queues ?? deps.queues,
     storage: input.storage ?? deps.storage,
     ...(input.onError ? { onError: input.onError } : {}),
   })
 }
 
-/** The same provider, declared as reaching every process, as Redis or BullMQ would. */
-function shared<T extends Broker | Queues>(provider: T): T {
+/** The same broker, declared as reaching every process, as Redis or NATS would. */
+function shared(provider: Broker): Broker {
   return new Proxy(provider, {
     get(target, property) {
       if (property === "scope") return "shared"
@@ -213,8 +210,8 @@ describe("bindScript", () => {
     expect(await pendingEvents(host)).toBe(0)
   })
 
-  // Reproduce: queue the video's check on a queue lane again; the script is refused.
-  test("starts a video on process queues: its check is a row the workers claim", async () => {
+  // A script's work waits in the project's storage, which its workers claim from.
+  test("starts a video: its check is a row the workers claim", async () => {
     const video = createVideoModel()
     const host = createHost({ video: video.model })
     bindScript(host, "scripts/fix-customers.ts")
@@ -224,8 +221,7 @@ describe("bindScript", () => {
     expect(video.starts).toHaveLength(1)
   })
 
-  // Reproduce: queue the run's job on the workflows lane again; the script is refused.
-  test("requests a workflow on process queues: its run is a row the workers claim", async () => {
+  test("requests a workflow: its run is a row the workers claim", async () => {
     const storage = new InMemoryStorage()
     const host = createHost({ broker: shared, storage })
 

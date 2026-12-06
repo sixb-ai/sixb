@@ -6,7 +6,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -175,7 +174,6 @@ describe("dataset rows route", () => {
       storage: new InMemoryStorage(),
       lakeStorage,
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
     })
     return createSixbApi(new SixbServer({ host, quiet: true, browser: createTestBrowserPolicy() }))
   }

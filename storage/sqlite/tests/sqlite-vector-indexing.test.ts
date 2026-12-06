@@ -6,7 +6,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   prop,
   SixbHost,
 } from "@sixb/core"
@@ -47,7 +46,6 @@ test("durable indexing intent and ready results survive SQLite reopening", async
       broker: new InMemoryBroker(),
       blobStorage: new InMemoryBlobStorage(),
       lakeStorage: new InMemoryLakeStorage(),
-      queues: new InMemoryQueues(),
     })
   let host: (TestExecutionHost & { closeBroker(): Promise<void> }) | undefined
   try {

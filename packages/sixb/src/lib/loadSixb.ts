@@ -15,7 +15,6 @@ const REQUIRED_HOST_PROPERTIES = [
   "storage",
   "lakeStorage",
   "blobStorage",
-  "queues",
   "auth",
 ] as const
 

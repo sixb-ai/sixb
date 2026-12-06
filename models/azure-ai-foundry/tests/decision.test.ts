@@ -3,7 +3,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   question,
   SixbHost,
@@ -380,7 +379,6 @@ function host(models: ConstructorParameters<typeof SixbHost>[0]["models"]) {
     models,
     storage: new InMemoryStorage(),
     broker: new InMemoryBroker(),
-    queues: new InMemoryQueues(),
     blobStorage: new InMemoryBlobStorage(),
     lakeStorage: new InMemoryLakeStorage(),
   })

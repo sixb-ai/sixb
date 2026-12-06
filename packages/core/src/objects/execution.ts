@@ -173,7 +173,6 @@ export function createObjectsRuntime(
     actionRegistry: runtime.actionRegistry,
     events: runtime.events,
     storage: runtime.storage,
-    queues: runtime.queues,
     runtimeAuthorization,
     objectReader,
     ...(authorization === undefined ? {} : { authorization }),

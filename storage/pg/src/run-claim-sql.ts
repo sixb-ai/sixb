@@ -21,7 +21,7 @@ import { type PgStoreClient, runPgTransaction, tryLockAdvisoryKey } from "./tran
 export interface PgRunExecutionColumns {
   readonly attempt: number | string
   readonly execution_token: string | null
-  readonly execution_queue_lease_expires_at: Date | string | null
+  readonly execution_lease_expires_at: Date | string | null
 }
 
 /** One table of recoverable runs. Only its name, and how a row reads, differ between primitives. */
@@ -60,10 +60,10 @@ export function pgRunExecutionFields(row: PgRunExecutionColumns): {
   return {
     attempt: Number(row.attempt),
     execution:
-      row.execution_token && row.execution_queue_lease_expires_at
+      row.execution_token && row.execution_lease_expires_at
         ? {
             token: row.execution_token,
-            queueLeaseExpiresAt: new Date(row.execution_queue_lease_expires_at),
+            leaseExpiresAt: new Date(row.execution_lease_expires_at),
           }
         : undefined,
   }
@@ -122,7 +122,7 @@ export function claimNextPgRun<TRow extends PgRunExecutionColumns, TRun extends 
          WHERE project_id = $1
            AND status IN ('queued', 'running')
            AND (available_at IS NULL OR available_at <= now())
-           AND (status = 'queued' OR execution_queue_lease_expires_at <= now())
+           AND (status = 'queued' OR execution_lease_expires_at <= now())
            ${group ? `AND (status = 'running' OR NOT EXISTS (${groupRunningSql(table, group)}))` : ""}
            AND id <> ALL($2::text[])
          ORDER BY queued_at, id
@@ -158,7 +158,7 @@ function groupRunningSql<TRun>(
 ): string {
   return `SELECT 1 FROM ${table.name} s
     WHERE s.project_id = r.project_id AND s.${group.column} = r.${group.column}
-      AND s.status = 'running' AND s.execution_queue_lease_expires_at IS NOT NULL`
+      AND s.status = 'running' AND s.execution_lease_expires_at IS NOT NULL`
 }
 
 /**
@@ -180,7 +180,7 @@ export async function readRunningPgSibling<
   const [row] = await tx.unsafe<TRow[]>(
     `SELECT ${table.returning} FROM ${table.name}
      WHERE project_id = $1 AND ${group.column} = $2 AND id <> $3
-       AND status = 'running' AND execution_queue_lease_expires_at IS NOT NULL
+       AND status = 'running' AND execution_lease_expires_at IS NOT NULL
      LIMIT 1`,
     [projectId, group.of(run), run.id]
   )
@@ -214,7 +214,7 @@ export async function takePgRun<TRow extends PgRunExecutionColumns, TRun>(
   const [updated] = await tx.unsafe<TRow[]>(
     `UPDATE ${table.name}
      SET status = $7, started_at = $1, attempt = $2, execution_token = $3,
-         execution_queue_lease_expires_at = $4, available_at = NULL
+         execution_lease_expires_at = $4, available_at = NULL
          ${table.keepsAttemptError ? "" : ", error = NULL"}${recordedSet}
      WHERE project_id = $5 AND id = $6
      RETURNING ${table.returning}`,
@@ -222,7 +222,7 @@ export async function takePgRun<TRow extends PgRunExecutionColumns, TRun>(
       plan.startedAt,
       plan.attempt,
       plan.execution.token,
-      plan.execution.queueLeaseExpiresAt,
+      plan.execution.leaseExpiresAt,
       input.projectId,
       input.id,
       plan.status,
@@ -246,7 +246,7 @@ export async function renewPgRun(
 ): Promise<boolean> {
   const rows = await sql.unsafe(
     `UPDATE ${table.name}
-     SET execution_queue_lease_expires_at = now() + $1 * interval '1 millisecond'
+     SET execution_lease_expires_at = now() + $1 * interval '1 millisecond'
      WHERE project_id = $2 AND id = $3 AND ${heldStatusSql(table)} AND execution_token = $4
      RETURNING id`,
     [RUN_LEASE_MS, input.projectId, input.id, input.executionToken]
@@ -262,7 +262,7 @@ export async function handBackPgRun(
 ): Promise<boolean> {
   const rows = await sql.unsafe(
     `UPDATE ${table.name}
-     SET execution_queue_lease_expires_at = now(),
+     SET execution_lease_expires_at = now(),
          available_at = now() + $1 * interval '1 millisecond',
          attempt = attempt - $2
      WHERE project_id = $3 AND id = $4 AND ${heldStatusSql(table)} AND execution_token = $5
@@ -335,11 +335,11 @@ export async function listLostPgRuns<TRow extends PgRunExecutionColumns, TRun>(
        AND status IN ('queued', 'running')
        AND (
          (status = 'queued' AND queued_at <= $2)
-         OR (status = 'running' AND execution_queue_lease_expires_at <= $3)
-         OR (status = 'running' AND execution_queue_lease_expires_at IS NULL AND started_at <= $4)
+         OR (status = 'running' AND execution_lease_expires_at <= $3)
+         OR (status = 'running' AND execution_lease_expires_at IS NULL AND started_at <= $4)
        )
      ORDER BY status = 'running' DESC,
-       COALESCE(execution_queue_lease_expires_at, started_at, queued_at)
+       COALESCE(execution_lease_expires_at, started_at, queued_at)
      LIMIT $5`,
     [input.projectId, input.queuedBefore, input.lapsedBy, input.orphanedBefore, input.limit]
   )

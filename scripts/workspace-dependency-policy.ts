@@ -54,7 +54,6 @@ const extensionRoots = new Set([
   "deploy",
   "env",
   "loggers",
-  "queues",
   "sandboxes",
   "storage",
 ])

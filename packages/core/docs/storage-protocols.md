@@ -3,28 +3,22 @@
 For contributors working on Sixb internals. Application setup and usage are documented in the
 [public documentation](../../../docs/README.md).
 
-## Broker vs queues
+## Events and work
 
-The two messaging slots are **not** the same thing — keep them distinct.
+Events and background work live in different places — keep them distinct.
 
-| | Broker | Queues |
+| | Broker | Storage |
 | --- | --- | --- |
-| Shape | Append-only event log | Lease-based work lanes |
-| Purpose | Records what happened, fans out to subscribers | Dispatches and retries background jobs |
-| Operations | `append`, `read`, `latestCursor`, `subscribe` | `enqueue`, `claim`, `complete`, `retry`, `fail`, `renewLease` |
-| Carries | Domain [events](../../../docs/websockets/overview.md#domain-events) (`object.created`, `object.updated`, `telemetry.appended`, `link.created`, `sync.run.finished`, …) | Background jobs, one lane per kind of work |
-| Replayable | Yes — retained, ordered history | No — jobs are consumed |
+| Shape | Append-only event log | Rows a worker claims with a lease |
+| Purpose | Records what happened, fans out to subscribers | Holds requested work until it ends |
+| Operations | `append`, `read`, `latestCursor`, `subscribe` | `claimNext`, `renew`, `handBack`, then the run's own ending |
+| Carries | Domain [events](../../../docs/websockets/overview.md#domain-events) (`object.created`, `object.updated`, `telemetry.appended`, `link.created`, `sync.run.finished`, …) | Runs in their own tables, and every other kind of work in `jobs` |
+| Replayable | Yes — retained, ordered history | No — a row ends once |
 
 For ontology facts, the operational database is authoritative: the Materializer writes
 `ontology_commits` and `ontology_outbox` atomically before best-effort broker publication. The
-broker is the retained delivery/read surface, while queues turn requested work into running work
-with leases and retries. The `queues` provider
-exposes one lane per kind of background work:
-
-```ts
-sixb.queues.agents
-sixb.queues.lake
-```
+broker is the retained delivery/read surface. Requested work is a row in the same database, written
+in the transaction that asks for it, so it never waits on a second system.
 
 Storage providers must preserve bounded outbox claims, lease-fenced settlement, retry summaries,
 published-row retention, and child-first cleanup of terminal source materializations. Pending rows,
@@ -66,7 +60,8 @@ runs leaves it. Nothing purges a row: a project that stops using an orchestrator
 
 `lake_retention_runs` holds one row per project: when the last automatic run started and ended, and
 whether it failed. The worker rewrites it at both moments, and it is the only proof that one runs:
-`Queue` has no read path. A write that fails loses that account of the run, never the run.
+a job's row is gone once it is purged. A write that fails loses that account of the run, never the
+run.
 
 ## Sequenced dataset writes
 

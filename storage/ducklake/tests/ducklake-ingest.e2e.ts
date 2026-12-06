@@ -10,7 +10,6 @@ import {
   defineDataset,
   InMemoryBlobStorage,
   InMemoryBroker,
-  InMemoryQueues,
   InMemoryStorage,
   type SixbErrorContext,
   SixbHost,
@@ -57,7 +56,6 @@ async function setup() {
     lakeStorage,
     broker: new InMemoryBroker(),
     storage: new InMemoryStorage(),
-    queues: new InMemoryQueues(),
     blobStorage: new InMemoryBlobStorage(),
     lakeMaintenance: { enabled: false },
     onError: (_error, context) => {
@@ -98,7 +96,6 @@ test("a worker older than the API keeps the delivery, and the rollout writes it"
       lakeStorage,
       broker: new InMemoryBroker(),
       storage,
-      queues: new InMemoryQueues(),
       blobStorage: new InMemoryBlobStorage(),
       lakeMaintenance: { enabled: false },
       onError: (_error, context) => {

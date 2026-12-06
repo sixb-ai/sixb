@@ -10,7 +10,7 @@ A turn runs the same way whichever runner runs it: `runConversationTurn`
 The runner keeps what is its own, as a `ConversationTurnRunner`:
 
 ```text
-the worker               a queue delivery holds the run; preparation retries a blip in place; a
+the worker               its lease on the run's row holds it; preparation retries a blip in place; a
                          thread's workspace comes from the project's sandbox factory and recipe
 a runner over HTTP       its own lease renewals hold the run; its sandbox is its own; its session
                          is createHttpAgentRunSession

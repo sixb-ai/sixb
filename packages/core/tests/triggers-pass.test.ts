@@ -9,7 +9,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -67,7 +66,6 @@ afterEach(() => {
 function createScene() {
   const storage = new InMemoryStorage()
   const lakeStorage = new InMemoryLakeStorage()
-  const queues = new InMemoryQueues()
   const host = new SixbHost({
     id: "project",
     ontology: [],
@@ -75,7 +73,6 @@ function createScene() {
     pipelines: [buildReport],
     schedules: [ordersUpdated, daily],
     broker: new InMemoryBroker(),
-    queues,
     storage,
     lakeStorage,
     blobStorage: new InMemoryBlobStorage(),

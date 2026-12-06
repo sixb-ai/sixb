@@ -602,7 +602,7 @@ describe("PgWorkflowRunStorage", () => {
       input: {},
       execution: {
         token: "workflow-exec-old",
-        queueLeaseExpiresAt: new Date("2026-05-08T10:05:00.000Z"),
+        leaseExpiresAt: new Date("2026-05-08T10:05:00.000Z"),
       },
     })
     await storage.workflowRuns.nodes.start({
@@ -623,7 +623,7 @@ describe("PgWorkflowRunStorage", () => {
       projectId: "my-app",
       execution: {
         token: "workflow-exec-new",
-        queueLeaseExpiresAt: new Date("2026-05-08T10:10:00.000Z"),
+        leaseExpiresAt: new Date("2026-05-08T10:10:00.000Z"),
       },
     })
     expect(reclaimed.attempt).toBe(2)
@@ -797,7 +797,7 @@ describe("PgWorkflowRunStorage cancel", () => {
         workflowId: "review-workflow",
         input: {},
       })
-      const execution = { token: "worker", queueLeaseExpiresAt: new Date(Date.now() + 60_000) }
+      const execution = { token: "worker", leaseExpiresAt: new Date(Date.now() + 60_000) }
       await storage.workflowRuns.startOrReclaim({ projectId, id: runId, execution })
       await storage.workflowRuns.nodes.start({
         id: nodeRunId,
@@ -862,7 +862,7 @@ describe("PgWorkflowRunStorage cancel of a run whose node starts meanwhile", () 
         workflowId: "review-workflow",
         input: {},
       })
-      const execution = { token: "worker", queueLeaseExpiresAt: new Date(Date.now() + 60_000) }
+      const execution = { token: "worker", leaseExpiresAt: new Date(Date.now() + 60_000) }
       await storage.workflowRuns.startOrReclaim({ projectId, id: runId, execution })
 
       // The worker's node start holds the run while it inserts the node.
@@ -923,7 +923,7 @@ describe("PgWorkflowRunStorage resume of a parked run", () => {
         input: {},
       })
       const later = new Date(Date.now() + 60_000)
-      const parked = { token: "parked", queueLeaseExpiresAt: later }
+      const parked = { token: "parked", leaseExpiresAt: later }
       await storage.workflowRuns.startOrReclaim({ projectId, id: runId, execution: parked })
       await storage.workflowRuns.nodes.start({
         id: nodeRunId,
@@ -952,7 +952,7 @@ describe("PgWorkflowRunStorage resume of a parked run", () => {
       await cancel.unsafe("SELECT id FROM workflow_node_runs WHERE id = $1 FOR UPDATE", [nodeRunId])
 
       // The worker's wake: the run, and its node, in one transaction.
-      const execution = { token: "woken", queueLeaseExpiresAt: later }
+      const execution = { token: "woken", leaseExpiresAt: later }
       const resuming = storage.transaction(async (tx) => {
         await tx.workflowRuns!.resume({ projectId, id: runId, nodeRunId, execution })
         return tx.workflowRuns!.nodes.resume({ projectId, id: nodeRunId, executionToken: "woken" })

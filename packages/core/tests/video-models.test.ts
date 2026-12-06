@@ -130,7 +130,6 @@ function restartedHost(deps: ReturnType<typeof createTestRuntimeDeps>, model: Vi
   return {
     projectId: "videos",
     storage: deps.storage,
-    queues: deps.queues,
     catalog: createModelCatalog({ video: [model] }),
     blobs: deps.blobStorage,
   }

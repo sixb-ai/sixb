@@ -64,7 +64,7 @@ async function parentWithTwoChildren(storage: PostgresStorage) {
   await runs.startOrReclaim({
     projectId,
     id: "p",
-    execution: { token: "pt", queueLeaseExpiresAt: later },
+    execution: { token: "pt", leaseExpiresAt: later },
     claimedAt,
   })
   await runs.nodes.start({
@@ -101,7 +101,7 @@ async function parentWithTwoChildren(storage: PostgresStorage) {
   await runs.startOrReclaim({
     projectId,
     id: "p:workflow:0:0",
-    execution: { token: "c0", queueLeaseExpiresAt: later },
+    execution: { token: "c0", leaseExpiresAt: later },
     claimedAt,
   })
 
@@ -197,7 +197,7 @@ test("the last of 4 children ending together wakes each of 25 parents at REPEATA
     await runs.startOrReclaim({
       projectId,
       id: parentId,
-      execution: { token: parentId, queueLeaseExpiresAt: later },
+      execution: { token: parentId, leaseExpiresAt: later },
       claimedAt,
     })
     await runs.nodes.start({
@@ -230,7 +230,7 @@ test("the last of 4 children ending together wakes each of 25 parents at REPEATA
       await runs.startOrReclaim({
         projectId,
         id: child.id,
-        execution: { token: child.id, queueLeaseExpiresAt: later },
+        execution: { token: child.id, leaseExpiresAt: later },
         claimedAt,
       })
       children.push(child.id)

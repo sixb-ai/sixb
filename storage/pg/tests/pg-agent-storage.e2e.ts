@@ -39,7 +39,7 @@ async function prepareCheckpointCandidate(storage: TestStorage): Promise<void> {
     projectId: "p",
     execution: {
       token: "execution_1",
-      queueLeaseExpiresAt: new Date("2026-08-27T12:05:00.000Z"),
+      leaseExpiresAt: new Date("2026-08-27T12:05:00.000Z"),
     },
   })
   await agents.messages.append({
@@ -82,7 +82,7 @@ async function prepareCheckpointCandidate(storage: TestStorage): Promise<void> {
     projectId: "p",
     execution: {
       token: "execution_2",
-      queueLeaseExpiresAt: new Date("2026-08-27T12:10:00.000Z"),
+      leaseExpiresAt: new Date("2026-08-27T12:10:00.000Z"),
     },
   })
 }

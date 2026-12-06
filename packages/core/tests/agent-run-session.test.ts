@@ -157,7 +157,7 @@ async function workspaceToRecover(storage: InMemoryStorage, projectId: string): 
     triggerMessageId: "message-other",
     spec: { model: { provider: "test", modelId: "test-model" } },
   })
-  const execution = { token: "other", queueLeaseExpiresAt: new Date(LEASE) }
+  const execution = { token: "other", leaseExpiresAt: new Date(LEASE) }
   await storage.agents.runs.start({ projectId, id: "run-other", execution })
 
   await storage.agents.threads.transitionSandbox({

@@ -17,7 +17,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   link,
   param,
   prop,
@@ -185,7 +184,6 @@ describe("SixbServer HTTP contract", () => {
       storage,
       lakeStorage,
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
       connectors: [githubConnector],
       schedules: [nightlyGithub, deviceUpdated, githubEventsUpdated],
       datasets: [githubEventsDataset, auditLogDataset, cleanGithubEventsDataset],
@@ -1846,7 +1844,7 @@ describe("SixbServer HTTP contract", () => {
       await runs.startOrReclaim({
         projectId: sixb.id,
         id: runId,
-        execution: { token: "old-release", queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+        execution: { token: "old-release", leaseExpiresAt: new Date(Date.now() + 60_000) },
         definitionHashes: new Map([["removed-workflow", "removed-hash"]]),
       })
       await runs.nodes.start({

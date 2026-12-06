@@ -39,7 +39,7 @@ next depends on the failure:
 | Failure | Examples | Then |
 | --- | --- | --- |
 | About this event | A mapper that throws or returns no object, a workflow input that fails validation, a run that exists with another payload | Reported and dropped at once. The same event would fail the same way |
-| Anything else | PostgreSQL, the queue, the broker, a hung call, `storage.unavailable` | Retries beside the line, from 250 ms doubling to 10 s, for as long as it takes |
+| Anything else | PostgreSQL, the broker, a hung call, `storage.unavailable` | Retries beside the line, from 250 ms doubling to 10 s, for as long as it takes |
 
 The dispatchers decide what counts as the first kind: a framework error that is not retryable, or
 their own validation errors. Mapper and selector code is wrapped so that whatever it throws counts
@@ -194,8 +194,8 @@ workers, so no manual wiring is needed there.
   projected dataset before it tails the feed.
 - Broker progress is process-local. Retention can still overtake a slow consumer; backpressure
   does not extend retention or guarantee that every event survives an outage.
-- Batches are bounded in record count, not a process-wide byte budget. Downstream queue growth
-  and the memory used to execute jobs are separate from broker consumption.
+- Batches are bounded in record count, not a process-wide byte budget. The runs a batch queues
+  and the memory used to execute them are separate from broker consumption.
 - Workflow lifecycle notifications remain best-effort. Reconfirming a queued run does not emit
   another `workflow.run.queued` event; a crash or failed initial publication can leave that
   notification absent even when replay later repairs job delivery.

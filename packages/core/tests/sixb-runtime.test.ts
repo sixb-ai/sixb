@@ -314,7 +314,6 @@ describe("SixbHost runtime", () => {
 
     expect(sixb.lakeStorage).toBe(deps.lakeStorage)
     expect(sixb.blobStorage).toBe(deps.blobStorage)
-    expect(sixb.queues).toBe(deps.queues)
   })
 
   // Each caller boundary checks the media type itself, because the shared validator also

@@ -8,7 +8,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type OAuthConnectorAdapter,
   SixbHost,
@@ -109,7 +108,6 @@ async function createHarness() {
     storage,
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
   })
   const app = createSixbApi(
     new SixbServer({
@@ -145,7 +143,6 @@ async function createStaticHarness() {
     storage,
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
   })
   const app = createSixbApi(
     new SixbServer({

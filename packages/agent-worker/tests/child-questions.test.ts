@@ -11,7 +11,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   type RunCommandOptions,
@@ -241,7 +240,6 @@ function setup(scripts: {
     storage: new InMemoryStorage(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     sandboxes: {
       supportsRequestCredentials: true,
       create: async () => new TestSandbox(`sandbox-${++sandboxes}`, host, scripts.onListOut),

@@ -141,7 +141,7 @@ export function runAgentTurnVectorStorageContractSuite<
     await storage.agents.runs.start({
       id: "run_busy",
       projectId,
-      execution: { token: "exec_busy", queueLeaseExpiresAt: at(900) },
+      execution: { token: "exec_busy", leaseExpiresAt: at(900) },
     })
     const childExecution = await createTestAgentExecution(storage, {
       projectId,
@@ -444,7 +444,7 @@ export function runAgentTurnVectorStorageContractSuite<
         await storage.agents.runs.start({
           id: "run_1",
           projectId,
-          execution: { token: "exec_1", queueLeaseExpiresAt: at(600) },
+          execution: { token: "exec_1", leaseExpiresAt: at(600) },
         })
         await storage.agents.messages.append({
           id: "thr_1_a1",

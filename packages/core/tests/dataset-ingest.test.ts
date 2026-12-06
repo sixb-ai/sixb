@@ -6,7 +6,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "../src"
@@ -35,7 +34,6 @@ function setup() {
   const lakeStorage = new InMemoryLakeStorage()
   const storage = new InMemoryStorage()
   const broker = new InMemoryBroker()
-  const queues = new InMemoryQueues()
   const failures: Error[] = []
 
   const asked: PutJobInput[] = []
@@ -52,7 +50,6 @@ function setup() {
     lakeStorage,
     broker,
     storage,
-    queues,
     blobStorage: new InMemoryBlobStorage(),
     onError: (error) => {
       failures.push(error)
@@ -237,7 +234,6 @@ test("ingestion refuses unkeyed datasets and unsupported providers before storin
     lakeStorage,
     broker: new InMemoryBroker(),
     storage,
-    queues: new InMemoryQueues(),
     blobStorage: new InMemoryBlobStorage(),
   })
   const sixb = host.withScope(createTestingScope({ projectId: host.id }))

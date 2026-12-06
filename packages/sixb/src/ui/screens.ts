@@ -221,7 +221,6 @@ export function checkView({
   storage,
   timeseries,
   broker,
-  queues,
   projectValidation,
   markings,
   ontology,
@@ -232,7 +231,6 @@ export function checkView({
   storage: Probe
   timeseries: Probe
   broker: Probe
-  queues: Probe
   projectValidation?: Probe
   /** Whether the stored objects fit the code's object types, when storage could be read. */
   shapes?: Probe & { readonly findings?: TypeShapeSummary["findings"] }
@@ -249,9 +247,8 @@ export function checkView({
   const markingsCheck = markings ?? { ok: true }
   const shapesCheck = shapes ?? { ok: true }
   const healthy =
-    [storage, timeseries, broker, queues, validation, markingsCheck, shapesCheck].every(
-      (row) => row.ok
-    ) && ontologyOk
+    [storage, timeseries, broker, validation, markingsCheck, shapesCheck].every((row) => row.ok) &&
+    ontologyOk
 
   // The message wins when there is one, pass or fail: a probe that succeeded still says which
   // provider answered and whether its schema is current. A bare "ok" the mark already says.
@@ -267,7 +264,6 @@ export function checkView({
       probe("Storage", storage),
       probe("Timeseries", timeseries),
       probe("Broker", broker),
-      probe("Queues", queues),
       probe("Project", validation),
       probe("Markings", markingsCheck),
       ...(shapes ? [probe("Stored objects", shapes)] : []),

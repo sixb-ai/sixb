@@ -266,12 +266,12 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
                   AND active.status IN ('running', 'waiting')
               ) < COALESCE((${limits}::jsonb ->> head.workflow_id)::integer, 2147483647)
             UNION ALL
-            SELECT run.id, run.execution_queue_lease_expires_at, 0
+            SELECT run.id, run.execution_lease_expires_at, 0
             FROM workflow_runs AS run
             WHERE run.project_id = ${input.projectId}
               AND run.workflow_id = ANY(${workflowIds}::text[])
               AND run.status = 'running'
-              AND run.execution_queue_lease_expires_at <= now()
+              AND run.execution_lease_expires_at <= now()
               AND (run.available_at IS NULL OR run.available_at <= now())
             UNION ALL
             SELECT run.id, run.wake_at, 0
@@ -281,8 +281,8 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
               AND run.status = 'waiting'
               AND run.wake_at <= now()
               AND run.wait_reason = ANY(${[...WORKFLOW_WAIT_REASONS]}::text[])
-              AND (run.execution_queue_lease_expires_at IS NULL
-                OR run.execution_queue_lease_expires_at <= now())
+              AND (run.execution_lease_expires_at IS NULL
+                OR run.execution_lease_expires_at <= now())
               AND (run.available_at IS NULL OR run.available_at <= now())
           )
           SELECT id, now() AS now FROM ready ORDER BY ready_at, item, id LIMIT ${CLAIM_CANDIDATES}
@@ -337,8 +337,8 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
             (run.status = 'queued' AND run.concurrency_key IS NULL AND run.sibling_limit IS NULL
               AND run.queued_at <= ${input.queuedBefore})
             OR (run.status = 'running'
-              AND run.execution_queue_lease_expires_at <= ${input.lapsedBy})
-            OR (run.status = 'running' AND run.execution_queue_lease_expires_at IS NULL
+              AND run.execution_lease_expires_at <= ${input.lapsedBy})
+            OR (run.status = 'running' AND run.execution_lease_expires_at IS NULL
               AND run.started_at <= ${input.orphanedBefore})
           )
         UNION ALL
@@ -380,7 +380,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
       )
       SELECT * FROM lost
       ORDER BY status = 'running' DESC,
-        COALESCE(execution_queue_lease_expires_at, room_since, started_at, queued_at)
+        COALESCE(execution_lease_expires_at, room_since, started_at, queued_at)
       LIMIT ${input.limit}
     `
 
@@ -517,7 +517,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
                 output = ${serializeRecord(input.output)}::text::jsonb,
                 error = ${null},
                 execution_token = ${null},
-                execution_queue_lease_expires_at = ${null},
+                execution_lease_expires_at = ${null},
                 wait_reason = ${null},
                 wait_node_run_id = ${null},
                 wake_at = ${null}
@@ -532,7 +532,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
                 output = ${null},
                 error = ${input.error === undefined ? null : serializeSixbFailure(input.error, WORKFLOW_RUN_FAILURE_CODES)}::text::jsonb,
                 execution_token = ${null},
-                execution_queue_lease_expires_at = ${null},
+                execution_lease_expires_at = ${null},
                 wait_reason = ${null},
                 wait_node_run_id = ${null},
                 wake_at = ${null}
@@ -587,7 +587,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
           finished_at = ${null},
           error = ${null},
           execution_token = ${null},
-          execution_queue_lease_expires_at = ${null},
+          execution_lease_expires_at = ${null},
           available_at = ${null},
           wait_reason = ${input.reason},
           wait_node_run_id = ${input.nodeRunId},
@@ -656,7 +656,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
           output = ${null},
           error = ${error}::text::jsonb,
           execution_token = ${null},
-          execution_queue_lease_expires_at = ${null},
+          execution_lease_expires_at = ${null},
           wait_reason = ${null},
           wait_node_run_id = ${null},
           wake_at = ${null}
@@ -749,7 +749,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
             error = ${null},
             attempt = ${0},
             execution_token = ${null},
-            execution_queue_lease_expires_at = ${null},
+            execution_lease_expires_at = ${null},
             wait_reason = ${null},
             wait_node_run_id = ${null},
             wake_at = ${null},
@@ -826,7 +826,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
           error = ${null},
           attempt = ${1},
           execution_token = ${input.execution?.token ?? null},
-          execution_queue_lease_expires_at = ${input.execution?.queueLeaseExpiresAt ?? null},
+          execution_lease_expires_at = ${input.execution?.leaseExpiresAt ?? null},
           available_at = ${null},
           wait_reason = ${null},
           wait_node_run_id = ${null},
@@ -1341,7 +1341,7 @@ export class PgWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunStorag
         WHERE project_id = ${input.projectId}
           AND status IN ('queued', 'running')
           AND (available_at IS NULL OR available_at <= now())
-          AND (status = 'queued' OR execution_queue_lease_expires_at <= now())
+          AND (status = 'queued' OR execution_lease_expires_at <= now())
         ORDER BY created_at, node_run_id
         LIMIT 1
         FOR UPDATE SKIP LOCKED
@@ -1355,7 +1355,7 @@ export class PgWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunStorag
           status = ${"running"},
           attempt = attempt + 1,
           execution_token = ${execution.token},
-          execution_queue_lease_expires_at = ${execution.queueLeaseExpiresAt},
+          execution_lease_expires_at = ${execution.leaseExpiresAt},
           available_at = NULL,
           started_at = COALESCE(started_at, ${now})
         WHERE project_id = ${ready.project_id} AND node_run_id = ${ready.node_run_id}
@@ -1371,7 +1371,7 @@ export class PgWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunStorag
   async renew(input: RenewWorkflowAgentNodeRunInput): Promise<boolean> {
     const rows = await this.sql`
       UPDATE workflow_agent_node_runs
-      SET execution_queue_lease_expires_at = now() + ${RUN_LEASE_MS} * interval '1 millisecond'
+      SET execution_lease_expires_at = now() + ${RUN_LEASE_MS} * interval '1 millisecond'
       WHERE project_id = ${input.projectId} AND node_run_id = ${input.nodeRunId}
         AND status = 'running' AND execution_token = ${input.executionToken}
       RETURNING node_run_id
@@ -1382,7 +1382,7 @@ export class PgWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunStorag
   async handBack(input: HandBackWorkflowAgentNodeRunInput): Promise<boolean> {
     const rows = await this.sql`
       UPDATE workflow_agent_node_runs
-      SET execution_queue_lease_expires_at = now(),
+      SET execution_lease_expires_at = now(),
         available_at = now() + ${input.retryAfterMs ?? 0} * interval '1 millisecond',
         attempt = attempt - ${input.spentAttempt ? 0 : 1}
       WHERE project_id = ${input.projectId} AND node_run_id = ${input.nodeRunId}
@@ -1405,7 +1405,7 @@ export class PgWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunStorag
           diagnostics = ${input.diagnostics ? JSON.stringify(input.diagnostics) : null}::text::jsonb,
           error = ${input.status === "succeeded" || input.error === undefined ? null : serializeSixbFailure(input.error, AGENT_RUN_FAILURE_CODES)}::text::jsonb,
           execution_token = ${null},
-          execution_queue_lease_expires_at = ${null},
+          execution_lease_expires_at = ${null},
           available_at = NULL,
           completed_at = ${input.completedAt ?? new Date()}
         WHERE project_id = ${input.projectId} AND node_run_id = ${input.nodeRunId}
@@ -1436,7 +1436,7 @@ export class PgWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunStorag
           status = ${"cancelled"},
           error = ${input.error === undefined ? null : serializeSixbFailure(input.error, AGENT_RUN_FAILURE_CODES)}::text::jsonb,
           execution_token = ${null},
-          execution_queue_lease_expires_at = ${null},
+          execution_lease_expires_at = ${null},
           available_at = NULL,
           completed_at = ${input.completedAt ?? new Date()}
         WHERE project_id = ${input.projectId} AND node_run_id = ${input.nodeRunId}
@@ -2291,7 +2291,7 @@ interface WorkflowAgentNodeRunDatabaseRow {
   error: JsonValue | null
   attempt: number | string
   execution_token: string | null
-  execution_queue_lease_expires_at: Date | string | null
+  execution_lease_expires_at: Date | string | null
   available_at: Date | string | null
   created_at: Date | string
   started_at: Date | string | null
@@ -2349,11 +2349,11 @@ function rowToWorkflowAgentNodeRunRecord(
     ...(row.diagnostics ? { diagnostics: parseJson(row.diagnostics) } : {}),
     ...(row.error ? { error: parseSixbFailure(row.error, AGENT_RUN_FAILURE_CODES) } : {}),
     attempt: Number(row.attempt),
-    ...(row.execution_token && row.execution_queue_lease_expires_at
+    ...(row.execution_token && row.execution_lease_expires_at
       ? {
           execution: {
             token: row.execution_token,
-            queueLeaseExpiresAt: new Date(row.execution_queue_lease_expires_at),
+            leaseExpiresAt: new Date(row.execution_lease_expires_at),
           },
         }
       : {}),

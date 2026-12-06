@@ -6,6 +6,17 @@ ALTER TABLE pipeline_runs ADD COLUMN available_at TEXT;
 ALTER TABLE workflow_runs ADD COLUMN available_at TEXT;
 ALTER TABLE workflow_agent_node_runs ADD COLUMN available_at TEXT;
 
+-- A workflow claim reads queued runs in queue order, and running ones whose lease ended. Waiting runs
+-- are most of what is open: a claim reads the due ones from `idx_workflow_runs_project_wake`. It is
+-- in the claim's order, runs with no queue time last, so the claim stops at the first ready ones.
+CREATE INDEX idx_workflow_runs_project_claimable
+  ON workflow_runs(project_id, queued_at IS NULL, queued_at, id)
+  WHERE status IN ('queued', 'running');
+
+-- A sync claim skips a source whose run is running; each candidate looks that run up.
+CREATE INDEX idx_sync_runs_project_sync_running ON sync_runs(project_id, sync_id)
+  WHERE status = 'running';
+
 -- A worker that stops gives its attempt back, so a running projection run may wait at attempt 0,
 -- and may end there. Older versions marked a run that never reached its queue `failed` at attempt
 -- 0 with `queue.enqueue_failed`; those rows stay valid. SQLite cannot alter a CHECK constraint, so
@@ -50,7 +61,7 @@ CREATE TABLE projection_runs_v3 (
   source_rows_skipped INTEGER NOT NULL DEFAULT 0 CHECK (source_rows_skipped >= 0),
   source_changes_read INTEGER CHECK (source_changes_read IS NULL OR source_changes_read >= 0),
   error TEXT CHECK (error IS NULL OR json_valid(error)),
-  execution_queue_lease_expires_at TEXT,
+  execution_lease_expires_at TEXT,
   available_at TEXT,
   PRIMARY KEY (project_id, id),
   UNIQUE (project_id, execution_id),
@@ -109,7 +120,7 @@ INSERT INTO projection_runs_v3 (
   fixed_batch_size, next_batch_ordinal, next_row_offset, input_exhausted,
   missing_target_object_type_id, missing_target_object_id, missing_target_batch_ordinal,
   missing_target_first_seen_at, source_rows_read, source_rows_skipped, source_changes_read, error,
-  execution_queue_lease_expires_at
+  execution_lease_expires_at
 )
 SELECT
   project_id, id, execution_id, projection_id, projection_kind, materialization_protocol,
@@ -137,3 +148,11 @@ CREATE INDEX idx_projection_runs_project_status_started
   ON projection_runs(project_id, status, COALESCE(started_at, queued_at) DESC);
 CREATE INDEX idx_projection_runs_project_object_type_started
   ON projection_runs(project_id, object_type_id, COALESCE(started_at, queued_at) DESC);
+
+-- A run's lease is its own, not a queue's.
+ALTER TABLE sync_runs RENAME COLUMN execution_queue_lease_expires_at TO execution_lease_expires_at;
+ALTER TABLE pipeline_runs RENAME COLUMN execution_queue_lease_expires_at TO execution_lease_expires_at;
+ALTER TABLE workflow_runs RENAME COLUMN execution_queue_lease_expires_at TO execution_lease_expires_at;
+ALTER TABLE workflow_agent_node_runs
+  RENAME COLUMN execution_queue_lease_expires_at TO execution_lease_expires_at;
+ALTER TABLE agent_runs RENAME COLUMN execution_queue_lease_expires_at TO execution_lease_expires_at;

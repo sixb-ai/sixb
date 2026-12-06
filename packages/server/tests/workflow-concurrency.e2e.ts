@@ -320,7 +320,7 @@ describe("on a database that defaults to REPEATABLE READ", () => {
       storage.workflowRuns.startOrReclaim({
         projectId,
         id,
-        execution: { token: id, queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+        execution: { token: id, leaseExpiresAt: new Date(Date.now() + 60_000) },
         concurrencyLimits: new Map([[classifyThread.id, 1]]),
       })
 
@@ -483,7 +483,7 @@ describe("a thread's run", () => {
     // Its lease lapses; the next claim takes it back, and its end lets the next one start.
     await withSql(schemaName, (sql) =>
       sql.unsafe(
-        "UPDATE workflow_runs SET execution_queue_lease_expires_at = now() - interval '1 hour' WHERE id = $1",
+        "UPDATE workflow_runs SET execution_lease_expires_at = now() - interval '1 hour' WHERE id = $1",
         [runId]
       )
     )
