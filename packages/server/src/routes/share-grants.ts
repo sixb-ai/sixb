@@ -167,8 +167,12 @@ function serializeSharedAccessGrant(grant: SharedAccessGrant) {
   })
 }
 
-/** The app opens a link under `/s/`, beside its own pages. Without a known app origin, a path. */
+/**
+ * A share domain opens a link at its root. The app opens one under `/s/`, beside its own pages;
+ * without a known app origin, the link is that path.
+ */
 function shareLinkUrl(browser: ResolvedSixbApiBrowserPolicy, secret: string): string {
+  if (browser.shareOrigin) return `${browser.shareOrigin}/${secret}`
   return `${browser.allowedOrigins[0] ?? ""}/s/${secret}`
 }
 

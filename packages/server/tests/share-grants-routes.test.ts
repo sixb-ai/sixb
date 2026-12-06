@@ -213,6 +213,18 @@ describe("shared-access grant routes", () => {
       error: "[SixbServer] Shared-access grant storage is not configured on this runtime.",
     })
   })
+
+  test("issues a link at the share domain's root when the deployment has one", async () => {
+    const app = createTestApp(
+      { issueById: async () => ({ grant: activeGrant, secret: "share_secret" }) },
+      { allowedOrigins: ["https://app.example.test"], shareOrigin: "https://share.example.test" }
+    )
+
+    const issued = await app.handle(validIssueRequest())
+    expect(((await issued.json()) as { url: string }).url).toBe(
+      "https://share.example.test/share_secret"
+    )
+  })
 })
 
 function createTestApp(

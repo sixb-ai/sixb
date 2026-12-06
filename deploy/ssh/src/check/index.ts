@@ -47,38 +47,38 @@ export function renderProbe(input: {
 export async function checkDns(release: DeployRelease, hostname: string): Promise<DeployCheck[]> {
   const server = isIP(hostname) ? [hostname] : await lookup(hostname)
   const comparable = server.length > 0 && server.every((address) => !isPrivateAddress(address))
+  const domains = [
+    ...release.services.flatMap((service) =>
+      service.http ? [{ name: service.name, domain: service.http.domain }] : []
+    ),
+    ...(release.shares ? [{ name: "shares", domain: release.shares.domain }] : []),
+  ]
   return Promise.all(
-    release.services.flatMap((service) => {
-      const domain = service.http?.domain
-      if (!domain) return []
-      return [
-        (async (): Promise<DeployCheck> => {
-          const found = await lookup(domain)
-          const id = `dns.${service.name}`
-          const label = `${service.name} DNS`
-          const detail = `${domain} → ${found.join(", ")}`
-          if (found.length === 0) {
-            return {
-              id,
-              label,
-              status: "warning",
-              detail: `${domain} does not resolve`,
-              remedy: `Point ${domain} at the server. Until then, Caddy cannot get it a certificate.`,
-            }
-          }
-          if (!comparable || found.some((address) => server.includes(address))) {
-            return { id, label, status: "ok", detail }
-          }
-          const target = server[0] ?? hostname
-          return {
-            id,
-            label,
-            status: "warning",
-            detail,
-            remedy: `Point ${domain} at ${target} with an ${isIP(target) === 6 ? "AAAA" : "A"} record. Until then, Caddy cannot get it a certificate.`,
-          }
-        })(),
-      ]
+    domains.map(async ({ name, domain }): Promise<DeployCheck> => {
+      const found = await lookup(domain)
+      const id = `dns.${name}`
+      const label = `${name} DNS`
+      const detail = `${domain} → ${found.join(", ")}`
+      if (found.length === 0) {
+        return {
+          id,
+          label,
+          status: "warning",
+          detail: `${domain} does not resolve`,
+          remedy: `Point ${domain} at the server. Until then, Caddy cannot get it a certificate.`,
+        }
+      }
+      if (!comparable || found.some((address) => server.includes(address))) {
+        return { id, label, status: "ok", detail }
+      }
+      const target = server[0] ?? hostname
+      return {
+        id,
+        label,
+        status: "warning",
+        detail,
+        remedy: `Point ${domain} at ${target} with an ${isIP(target) === 6 ? "AAAA" : "A"} record. Until then, Caddy cannot get it a certificate.`,
+      }
     })
   )
 }

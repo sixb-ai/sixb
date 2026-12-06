@@ -28,6 +28,8 @@ export interface BrowserTopology {
   readonly apiPublicOrigin: string
   /** `null` outside `sixb dev` when nobody said where the app is published. */
   readonly appPublicOrigin: string | null
+  /** Where shared links open, from `SIXB_SHARE_PUBLIC_ORIGIN`; `null` opens them on the app's. */
+  readonly sharePublicOrigin: string | null
   readonly allowedBrowserOrigins: readonly string[]
 }
 
@@ -44,6 +46,7 @@ interface BrowserPorts {
 interface BrowserPublicOrigins {
   readonly apiPublicOrigin: string
   readonly appPublicOrigin: string | null
+  readonly sharePublicOrigin: string | null
 }
 
 /**
@@ -116,7 +119,13 @@ function resolveBrowserPublicOrigins(
     configuredOrigin(options.appPublicOrigin, "SIXB_APP_PUBLIC_ORIGIN", "app public origin") ??
     localOrigin(options.role, ports.appPort)
 
-  return { apiPublicOrigin, appPublicOrigin }
+  // Only a deployment has a share domain: `sixb dev` opens links on the app it serves.
+  const sharePublicOrigin =
+    options.role === "dev"
+      ? null
+      : configuredOrigin(undefined, "SIXB_SHARE_PUBLIC_ORIGIN", "share public origin")
+
+  return { apiPublicOrigin, appPublicOrigin, sharePublicOrigin }
 }
 
 function createAllowedBrowserOrigins(origins: BrowserPublicOrigins): readonly string[] {

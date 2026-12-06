@@ -25,6 +25,7 @@ export type {
   DeployScript,
   DeployServiceName,
   DeployServicesConfig,
+  DeploySharesConfig,
   DeploySingletonServiceConfig,
   DeploySingletonServiceName,
   DeploySource,

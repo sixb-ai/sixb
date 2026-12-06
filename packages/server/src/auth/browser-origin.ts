@@ -2,11 +2,17 @@ export interface SixbApiBrowserPolicy {
   readonly publicOrigin?: string
   /** The browser origins that may call the API with a session: the project's app. */
   readonly allowedOrigins: readonly string[]
+  /**
+   * Where shared links open, apart from the app: it serves the API's `/api` and `/ws` itself, and
+   * its requests may only speak for a shared link.
+   */
+  readonly shareOrigin?: string
 }
 
 export interface ResolvedSixbApiBrowserPolicy {
   readonly publicOrigin?: string
   readonly allowedOrigins: readonly string[]
+  readonly shareOrigin?: string
 }
 
 export interface RequestAuthContext {
@@ -60,7 +66,22 @@ export function resolveApiBrowserPolicy(
       ? normalizeHttpOrigin(policy.publicOrigin, "API public origin")
       : undefined,
     allowedOrigins,
+    ...(policy.shareOrigin
+      ? { shareOrigin: normalizeHttpOrigin(policy.shareOrigin, "share origin") }
+      : {}),
   }
+}
+
+/** Whether the request came through the share domain: sent to it, or from a page on it. */
+export function arrivesThroughShareDomain(
+  policy: ResolvedSixbApiBrowserPolicy,
+  request: Request
+): boolean {
+  if (!policy.shareOrigin) return false
+  return (
+    new URL(request.url).host === new URL(policy.shareOrigin).host ||
+    request.headers.get("origin") === policy.shareOrigin
+  )
 }
 
 export function createApiBrowserAuthContextResolver(
@@ -93,9 +114,10 @@ export function resolveApiBrowserAuthContext(
 }
 
 /**
- * Whether the request's Origin may call the API with a session. An Origin that is not an http(s)
- * origin, such as a sandboxed frame's `null`, is not allowed, never an error: the CORS plugin asks
- * this of every request, and a throw there replaces the route's response with the error's.
+ * Whether the request's Origin may call the API: the app's, with a session, or the share domain's,
+ * for a shared link. An Origin that is not an http(s) origin, such as a sandboxed frame's `null`,
+ * is not allowed, never an error: the CORS plugin asks this of every request, and a throw there
+ * replaces the route's response with the error's.
  */
 export function isAllowedApiBrowserOrigin(
   policy: ResolvedSixbApiBrowserPolicy,
@@ -103,7 +125,9 @@ export function isAllowedApiBrowserOrigin(
 ): boolean {
   try {
     const origin = normalizeRequestOrigin(request)
-    return origin !== null && isAllowedOrigin(policy, request, origin)
+    return (
+      origin !== null && (origin === policy.shareOrigin || isAllowedOrigin(policy, request, origin))
+    )
   } catch (error) {
     if (error instanceof BrowserOriginError) return false
     throw error
@@ -141,14 +165,16 @@ export function resolveApiBrowserPublicOrigin(
   return policy.publicOrigin ?? new URL(request.url).origin
 }
 
+/** A session, a sign-in or its return: never the share domain's, whose pages only hold links. */
 function isAllowedOrigin(
   policy: ResolvedSixbApiBrowserPolicy,
   request: Request,
   origin: string
 ): boolean {
   return (
-    policy.allowedOrigins.includes(origin) ||
-    origin === resolveApiBrowserPublicOrigin(policy, request)
+    origin !== policy.shareOrigin &&
+    (policy.allowedOrigins.includes(origin) ||
+      origin === resolveApiBrowserPublicOrigin(policy, request))
   )
 }
 

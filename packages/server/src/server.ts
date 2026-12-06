@@ -16,6 +16,7 @@ import { websocket as elysiaWebSocket } from "elysia/ws"
 import {
   type AuthInvitationRedirectContext,
   type AuthInvitationRedirectInput,
+  arrivesThroughShareDomain,
   createApiBrowserAuthContextResolver,
   createApiBrowserAuthRedirectContextResolver,
   isAllowedApiBrowserOrigin,
@@ -351,14 +352,16 @@ export function createSixbApi(server: SixbServer) {
     host,
     resolveAuthContext: (request) => server.resolveAuthContext(request),
   })
-  const sharedAccess = new SharedAccessBoundary(host, server.getSharedAccessOptions())
+  const apiBrowserPolicy = server.getApiBrowserPolicy()
+  const sharedAccess = new SharedAccessBoundary(host, server.getSharedAccessOptions(), (request) =>
+    arrivesThroughShareDomain(apiBrowserPolicy, request)
+  )
   const preparedSharedAccess = new WeakMap<
     Request,
     Awaited<ReturnType<SharedAccessBoundary["resolveRequest"]>>
   >()
   const preparedRunToken = new WeakMap<Request, RunTokenDecision>()
   guard.assertCanServeHttp({ production: process.env.NODE_ENV === "production" })
-  const apiBrowserPolicy = server.getApiBrowserPolicy()
 
   const app = new Elysia()
 

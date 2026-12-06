@@ -3,6 +3,7 @@ import {
   FRAME_CDN_ALLOWLIST,
 } from "@sixb/core/internal/artifacts/frames"
 import {
+  arrivesThroughShareDomain,
   type ResolvedSixbApiBrowserPolicy,
   resolveApiBrowserPublicOrigin,
 } from "../auth/browser-origin"
@@ -23,7 +24,11 @@ export function frameContentSecurityPolicy(input: {
   readonly request: Request
   readonly token: string
 }): string {
-  const origin = resolveApiBrowserPublicOrigin(input.policy, input.request)
+  // A shared page on the share domain loads its frames through it.
+  const origin =
+    input.policy.shareOrigin && arrivesThroughShareDomain(input.policy, input.request)
+      ? input.policy.shareOrigin
+      : resolveApiBrowserPublicOrigin(input.policy, input.request)
   const base = `${origin}${ARTIFACT_FRAME_ROUTE_PREFIX}${input.token}/`
   const cdn = FRAME_CDN_ALLOWLIST.join(" ")
   return [

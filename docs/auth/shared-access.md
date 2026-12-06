@@ -71,6 +71,21 @@ const url = data.url
 
 `data.url` is the link to send: your app's origin, `/s/`, and the link's secret, such as `https://northline.example.com/s/Xk3f9aB2qLm7Rt4vW8yZ1c`. Opening it lands on the destination page. The URL is returned only when issued. Anyone holding it can use its permitted access until it expires or is revoked. Your app keeps `/s` for shared links, so it can have no `app/s/` pages. The destination is a normal [app page](../apps/overview.md); its queries and action buttons use the shared session automatically. So do images, videos, and download links whose URL comes from [`objectFileContentUrl`](../client/overview.md#display-files), and file content and board preview URLs passed through `withSharedAccess(url)` from `@sixb/client`, as the artifact viewer does for its files and board pictures. No other URL reads the link from its query, and a file URL built by hand is not part of the shared session.
 
+## Open links on a domain of their own
+
+Your app's domain may be one recipients shouldn't see, such as an internal one. Give links a short domain of their own, and they open at its root: `https://share.northline.com/Xk3f9aB2qLm7Rt4vW8yZ1c`. With `sixb deploy`, set it in `sixb.deploy.ts` and point its DNS at the server:
+
+```ts
+export default defineDeploy({
+  name: "northline",
+  domain: "northline.com",
+  target: new SshTarget({ host: "203.0.113.10" }),
+  shares: { domain: "share.northline.com" },
+})
+```
+
+Links issued after the deploy use it. Links issued before keep opening on the app's domain. The share domain only opens links: nobody signs in there, and a team member's session doesn't work on it. To run it without `sixb deploy`, see [Configure public origins](../deployment/overview.md#configure-public-origins).
+
 ## Share an object's artifacts
 
 When the shared object holds an [artifact](../artifacts/overview.md#hold-an-artifact-in-an-object),

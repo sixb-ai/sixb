@@ -152,6 +152,31 @@ describe("deployment files", () => {
     expect(snippet.match(/\tencode /g)?.length).toBe(1)
   })
 
+  test("route the share domain's API to the API, and every other path to the app", () => {
+    const snippet = renderCaddySnippet({ ...release, shares: { domain: "share.example.com" } })
+    const site = snippet.slice(snippet.indexOf("share.example.com {"))
+
+    expect(site).toStartWith(
+      ["share.example.com {", "\thandle /api/* /ws/* {", "\t\tencode {"].join("\n")
+    )
+    expect(site).toContain(
+      [
+        "\t\treverse_proxy 127.0.0.1:3002 {",
+        "\t\t\tlb_try_duration 5s",
+        "\t\t\tstream_close_delay 300s",
+        "\t\t}",
+        "\t}",
+        "\thandle {",
+        "\t\treverse_proxy 127.0.0.1:3001 {",
+        "\t\t\tlb_try_duration 5s",
+        "\t\t}",
+        "\t}",
+        "\thandle_errors 502 503 504 {",
+      ].join("\n")
+    )
+    expect(renderCaddySnippet(release)).not.toContain("share.example.com")
+  })
+
   // Reproduce: leave `stream_close_delay` out of the API's site; Caddy's reload then closes every
   // open WebSocket with 1001 before the retiring API can send 1012, and each page shows a drop.
   test("keep the API's WebSockets on the retiring release through Caddy's reload", () => {

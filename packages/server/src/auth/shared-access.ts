@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import type { SixbHostView } from "@sixb/core"
 import { ARTIFACT_LIVE_ROUTE } from "@sixb/core/artifacts/live"
+import { ARTIFACT_FRAME_ROUTE_PREFIX } from "@sixb/core/internal/artifacts/frames"
 import {
   generateCsrfToken,
   getCookie,
@@ -8,6 +9,7 @@ import {
   isLoopbackHostname,
   verifyDoubleSubmitCsrf,
 } from "@sixb/core/internal/auth"
+import { FILE_DOWNLOAD_ROUTE_PREFIX } from "@sixb/core/internal/blob-storage"
 import { matchesPathPattern, normalizeRoutePath, SIXB_API_ROUTES } from "@sixb/core/internal/http"
 import {
   guestName,
@@ -103,19 +105,32 @@ export type SharedAccessGuestNameResult =
 export class SharedAccessBoundary {
   private readonly host: SixbHostView
   private readonly options: SixbSharedAccessOptions
+  private readonly throughShareDomain: (request: Request) => boolean
   private protocol: SharedSessionProtocol | undefined
   private readonly guestNamed = new Set<(sessionId: string) => void>()
 
-  constructor(host: SixbHostView, options: SixbSharedAccessOptions = {}) {
+  constructor(
+    host: SixbHostView,
+    options: SixbSharedAccessOptions = {},
+    throughShareDomain: (request: Request) => boolean = () => false
+  ) {
     this.host = host
     this.options = options
+    this.throughShareDomain = throughShareDomain
   }
 
-  /** Fail closed before route parsing can emit a route-specific validation response. */
+  /**
+   * Fail closed before route parsing can emit a route-specific validation response. The share
+   * domain's pages hold shared links only: what comes through it opens a link or speaks for one.
+   */
   preflightResponse(request: Request): Response | undefined {
     if (isSharedAccessPublicRoute(request)) return
     const selection = selectSharedAccessGrant(request)
-    if (selection.kind === "absent") return
+    if (selection.kind === "absent") {
+      return this.throughShareDomain(request) && !carriesItsOwnToken(request)
+        ? sharedAccessForbiddenResponse()
+        : undefined
+    }
     if (
       selection.kind === "conflict" ||
       request.headers.has("authorization") ||
@@ -127,16 +142,12 @@ export class SharedAccessBoundary {
   }
 
   async resolveRequest(request: Request): Promise<SharedAccessRequestDecision> {
+    const preflight = this.preflightResponse(request)
+    if (preflight) return { kind: "deny", response: preflight }
     if (isSharedAccessPublicRoute(request)) return { kind: "absent" }
 
     const selection = selectSharedAccessGrant(request)
-    if (selection.kind === "absent") return { kind: "absent" }
-    if (selection.kind === "conflict") {
-      return { kind: "deny", response: sharedAccessForbiddenResponse() }
-    }
-
-    const preflight = this.preflightResponse(request)
-    if (preflight) return { kind: "deny", response: preflight }
+    if (selection.kind !== "selected") return { kind: "absent" }
     const selectedGrantId = selection.grantId
 
     let resolved: ResolvedSharedAccess | null
@@ -364,6 +375,17 @@ export class SharedAccessBoundary {
     })
     return this.protocol
   }
+}
+
+/** A frame's page and a signed download: the token in the path is the credential, on any domain. */
+function carriesItsOwnToken(request: Request): boolean {
+  const method = request.method.toUpperCase()
+  if (method !== "GET" && method !== "HEAD") return false
+  const { pathname } = new URL(request.url)
+  return (
+    pathname.startsWith(ARTIFACT_FRAME_ROUTE_PREFIX) ||
+    pathname.startsWith(FILE_DOWNLOAD_ROUTE_PREFIX)
+  )
 }
 
 export function isSharedAccessPublicRoute(request: Request): boolean {

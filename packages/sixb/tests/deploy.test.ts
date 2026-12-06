@@ -273,6 +273,22 @@ describe("deploy release", () => {
     })
   })
 
+  test("opens shared links on the share domain, beside both HTTP services", () => {
+    const built = release({ shares: { domain: "share.example.com" } })
+
+    expect(built.shares).toEqual({ domain: "share.example.com" })
+    expect(built.env.SIXB_SHARE_PUBLIC_ORIGIN).toBe("https://share.example.com")
+    expect(service(built, "app").env.SIXB_SHARE_PUBLIC_ORIGIN).toBe("https://share.example.com")
+
+    // It proxies to both, under a name of its own.
+    expect(() =>
+      release({ shares: { domain: "share.example.com" }, services: { app: false } })
+    ).toThrow("shares.domain needs both the API and the app")
+    expect(() => release({ shares: { domain: "Northline-App.example.com" } })).toThrow(
+      "shares.domain and services.app both use"
+    )
+  })
+
   test("refuses what would collide or never resolve", () => {
     expect(() => release({ domain: undefined })).toThrow("services.api has no domain")
     expect(() => release({ services: { app: { domain: "northline-api.example.com" } } })).toThrow(

@@ -223,6 +223,54 @@ describe("createCustomApp.start", () => {
     }
   })
 
+  // Reproduce: drop the share-host branch from start(), and the share domain serves the member app.
+  test("serves the share domain the shared shell and its files, never the member app", async () => {
+    const app = await createCustomApp({ rootDir: tempRoot })
+    const server = await app.start({
+      host: "127.0.0.1",
+      port: 0,
+      apiBaseUrl: "https://api.test",
+      shareOrigin: "https://share.test",
+    })
+    const get = (path: string) =>
+      fetch(`http://127.0.0.1:${server.port}${path}`, { headers: { host: "share.test" } })
+
+    try {
+      for (const path of [
+        "/",
+        "/Xk3f9aB2qLm7Rt4vW8yZ1c",
+        "/shr_1/reports/report-1",
+        "/index.html",
+      ]) {
+        const response = await get(path)
+        const html = await response.text()
+        expect(response.status, path).toBe(200)
+        expect(html, path).toContain("shared-ab12cd34.js")
+        expect(html, path).not.toContain("Fixture App")
+        // Its pages call the API through the share domain, the only site its cookies reach.
+        expect(html, path).toContain('"api":{"baseUrl":"https://share.test"}')
+        expect(response.headers.get("content-security-policy"), path).toContain(
+          "connect-src 'self' https://share.test wss://share.test"
+        )
+      }
+
+      expect((await get("/shared-ab12cd34.js")).status).toBe(200)
+      await writeFile(
+        join(tempRoot, ".sixb/dist/app/sixb-service-worker.js"),
+        "self.skipWaiting()\n"
+      )
+      for (const path of ["/shared-index.html", "/sixb-service-worker.js", "/missing.js"]) {
+        expect((await get(path)).status, path).toBe(404)
+      }
+
+      // The app's own domain is unchanged.
+      const member = await fetch(`http://127.0.0.1:${server.port}/`)
+      expect(await member.text()).toContain("Fixture App")
+    } finally {
+      await server.stop()
+    }
+  })
+
   // Reproduce: pass [] for frameOrigins to htmlResponse or sharedHtmlResponse in start().
   test("frames the sites SIXB_APP_FRAME_ORIGINS lists, on app and shared pages", async () => {
     const app = await createCustomApp({ rootDir: tempRoot })

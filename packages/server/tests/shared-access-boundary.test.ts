@@ -365,6 +365,51 @@ describe("shared-access request boundary", () => {
     }
   })
 
+  // Regression proof: return `undefined` for an absent selector in `preflightResponse` and the
+  // member read through the share domain answers 200.
+  test("lets the share domain speak only for a link, never for a member", async () => {
+    const share = "https://share.example.test"
+    const fixture = await createFixture({ ...createTestBrowserPolicy(), shareOrigin: share })
+    const invitation = await issueGrant(fixture, "report-1")
+    const memberRead = (url: string, headers: Record<string, string> = {}) =>
+      fixture.app.fetch(
+        new Request(url, { headers: { cookie: fixture.ambient.cookie, ...headers } })
+      )
+    const reportPath = `/api/objects/${Report.id}/report-1`
+
+    const exchanged = await fixture.app.fetch(
+      new Request(`${share}/api/shared-access/exchange`, {
+        method: "POST",
+        headers: { origin: share, "content-type": "application/json" },
+        body: JSON.stringify({ secret: invitation.secret }),
+      })
+    )
+    expect(exchanged.status).toBe(200)
+    const cookies = requestCookieHeader(getSetCookies(exchanged))
+    const sharedRead = await fixture.app.fetch(
+      new Request(`${share}${reportPath}`, {
+        headers: {
+          origin: share,
+          cookie: cookies,
+          [SHARED_ACCESS_GRANT_HEADER_NAME]: invitation.grant.id,
+        },
+      })
+    )
+    expect(sharedRead.status).toBe(200)
+
+    // A member's own session, sent to the share domain or from a page on it, is refused.
+    expect((await memberRead(`${share}${reportPath}`)).status).toBe(403)
+    expect((await memberRead(`http://api.localhost${reportPath}`, { origin: share })).status).toBe(
+      403
+    )
+    expect((await memberRead(`http://api.localhost${reportPath}`)).status).toBe(200)
+
+    // A signed download's token is its credential on any domain: refused only as unknown.
+    expect((await fixture.app.fetch(new Request(`${share}/api/files/downloads/x`))).status).toBe(
+      404
+    )
+  })
+
   test("isolates concurrent grants with grant-derived cookie names", async () => {
     const fixture = await createFixture()
     const first = await issueGrant(fixture, "report-1")
@@ -666,7 +711,7 @@ describe("shared-access request boundary", () => {
   })
 })
 
-async function createFixture() {
+async function createFixture(browser = createTestBrowserPolicy()) {
   const storage = new InMemoryStorage()
   const blobStorage = new InMemoryBlobStorage()
   const host = new SixbHost({
@@ -705,9 +750,7 @@ async function createFixture() {
     }),
   })
   const ambient = await seedAmbientSession(storage)
-  const app = createSixbApi(
-    new SixbServer({ host, quiet: true, browser: createTestBrowserPolicy() })
-  )
+  const app = createSixbApi(new SixbServer({ host, quiet: true, browser }))
   return { app, host, storage, issuer, ambient }
 }
 

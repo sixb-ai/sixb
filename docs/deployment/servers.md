@@ -52,6 +52,7 @@ It lists every process with its command, address, and environment.
 | `env` | Environment variables for every service. This file is committed, so keep secrets in the [project's settings](#add-the-projects-settings). |
 | `services` | Turn services off or adjust them. |
 | `processes` | Long-running scripts of your own, supervised alongside the services. |
+| `shares` | `{ domain }`: a domain of its own where [shared links](../auth/shared-access.md#open-links-on-a-domain-of-their-own) open. Point it at the server too. |
 
 Every service gets `NODE_ENV=production` and the [public origins](overview.md#configure-public-origins) of the API and the app, so you do not set those yourself.
 

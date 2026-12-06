@@ -113,9 +113,12 @@ export function deployCompleteView({
   keptEnv?: boolean
   warnings?: readonly string[]
 }): string {
-  const urls = release.services.flatMap((service) =>
-    service.http ? [{ label: service.name, value: service.http.publicOrigin }] : []
-  )
+  const urls = [
+    ...release.services.flatMap((service) =>
+      service.http ? [{ label: service.name, value: service.http.publicOrigin }] : []
+    ),
+    ...(release.shares ? [{ label: "shares", value: `https://${release.shares.domain}` }] : []),
+  ]
   return screen(
     headline(
       "ok",

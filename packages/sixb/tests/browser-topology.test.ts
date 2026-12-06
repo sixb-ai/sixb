@@ -7,7 +7,11 @@ import {
   servedUrl,
 } from "../src/lib/browser-topology"
 
-const PUBLIC_ORIGIN_ENV = ["SIXB_API_PUBLIC_ORIGIN", "SIXB_APP_PUBLIC_ORIGIN"] as const
+const PUBLIC_ORIGIN_ENV = [
+  "SIXB_API_PUBLIC_ORIGIN",
+  "SIXB_APP_PUBLIC_ORIGIN",
+  "SIXB_SHARE_PUBLIC_ORIGIN",
+] as const
 const originalEnv = Object.fromEntries(PUBLIC_ORIGIN_ENV.map((name) => [name, process.env[name]]))
 
 describe("browser topology", () => {
@@ -81,6 +85,24 @@ describe("browser topology", () => {
     })
     expect(topology.allowedBrowserOrigins).toEqual(["https://app.example.com"])
     expect(apiEventsUrl(topology)).toBe("wss://api.example.com/ws/events")
+  })
+
+  test("opens shared links on a deployment's share domain, and on the app in development", () => {
+    process.env.SIXB_API_PUBLIC_ORIGIN = "https://api.example.com"
+    process.env.SIXB_SHARE_PUBLIC_ORIGIN = "https://share.example.com/"
+
+    expect(resolveBrowserTopology({ role: "api" }).sharePublicOrigin).toBe(
+      "https://share.example.com"
+    )
+    expect(resolveBrowserTopology({ role: "app" }).sharePublicOrigin).toBe(
+      "https://share.example.com"
+    )
+    expect(resolveBrowserTopology({ role: "dev" }).sharePublicOrigin).toBeNull()
+    // Not a browser origin of the API's: the share domain's pages never hold a member's session.
+    expect(resolveBrowserTopology({ role: "api" }).allowedBrowserOrigins).toEqual([])
+
+    process.env.SIXB_SHARE_PUBLIC_ORIGIN = "https://share.example.com/s"
+    expect(() => resolveBrowserTopology({ role: "api" })).toThrow("must be an origin")
   })
 
   // A deploy with `services: { app: false }` runs the API alone and never sets the app's origin.

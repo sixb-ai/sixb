@@ -62,6 +62,11 @@ export interface CustomAppStartOptions {
   outdir?: string
   apiBaseUrl?: string
   authEnabled?: boolean
+  /**
+   * The deployment's share domain. Requests arriving on it open shared links at its root, and its
+   * own `/api` reaches the API, so a shared session never needs a cookie on another site.
+   */
+  shareOrigin?: string
 }
 
 export interface CustomAppStopOptions {
@@ -622,6 +627,14 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
         publicEnv,
       })
       const runtimeApiBaseUrl = startOptions.apiBaseUrl ?? apiBaseUrl
+      const shareHost = startOptions.shareOrigin ? new URL(startOptions.shareOrigin).host : null
+      const shareIndexHtml = startOptions.shareOrigin
+        ? injectRuntimeConfig(await Bun.file(sharedIndexPath).text(), {
+            apiBaseUrl: startOptions.shareOrigin,
+            authEnabled: false,
+            publicEnv,
+          })
+        : null
       const server = Bun.serve({
         port,
         hostname: host,
@@ -642,6 +655,18 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
 
           if (url.pathname.startsWith(`${frameworkAssetsRoute}/`)) {
             return frameworkAssetResponse(req, url.pathname)
+          }
+
+          // The share domain serves the shared shell and the files it loads, never the member
+          // app: every page is the shell, and the service worker that installs the app is absent.
+          if (shareIndexHtml && url.host === shareHost) {
+            if (!isAssetRequest(url.pathname)) {
+              return sharedHtmlResponse(req, shareIndexHtml, startOptions.shareOrigin, frameOrigins)
+            }
+            const resolvedPath = resolveStaticPath(outdir, url.pathname)
+            if (!resolvedPath || url.pathname === SERVICE_WORKER_PATH) return notFoundResponse()
+            if (!(await Bun.file(resolvedPath).exists())) return notFoundResponse()
+            return staticFileResponse(req, resolvedPath, staticAssetHeaders(url.pathname))
           }
 
           if (isSharedAppRoute(url.pathname)) {

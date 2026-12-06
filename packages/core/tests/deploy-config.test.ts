@@ -45,6 +45,7 @@ describe("deploy config validation", () => {
           process: { restartDelayMs: 5_000, maxMemory: "256M" },
         },
       },
+      shares: { domain: "share.example.com" },
     })
 
     expect(validateDeployConfig(full)).toBe(full as DeployConfig)
@@ -94,6 +95,8 @@ describe("deploy config validation", () => {
       config({ services: { app: { domain: "bad_host.example.com" } } }),
       "services.app.domain must be a valid hostname"
     )
+    rejects(config({ shares: { domain: "https://share.example.com" } }), "shares.domain must be")
+    rejects(config({ shares: {} }), "shares.domain must be a non-empty string")
   })
 
   test("checks worker types and concurrency", () => {
