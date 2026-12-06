@@ -2,6 +2,7 @@ import type { SixbErrorCode, SixbFailure } from "../../errors/types"
 import type { JsonValue } from "../../json"
 import type { DatasetVersionRef, DatasetWriteMode } from "../../lake-storage"
 import type {
+  CancelLostRunInput,
   ClaimNextRunInput,
   ClaimRunInput,
   HandBackRunInput,
@@ -182,9 +183,14 @@ export interface SyncRunStorage {
    * running run: the run ended, or another claim took it.
    */
   handBack(input: HandBackRunInput): Promise<boolean>
-  /** Takes this run for one execution, or says why it cannot, by the rules `claimNext` keeps. */
+  /**
+   * Takes this run for one execution, or says why it cannot. Fixtures use it to hold a run of their
+   * choosing without a worker: it keeps `claimNext`'s rules but the sweeper's bound.
+   */
   startOrReclaim(input: ClaimRunInput): Promise<RunClaim<SyncRunRecord>>
   listLost(input: ListLostRunsInput): Promise<readonly SyncRunRecord[]>
+  /** Null when a claim took the run since `listLost` returned it. */
+  cancelLost(input: CancelLostRunInput): Promise<SyncRunRecord | null>
   prepareCommit(input: PrepareSyncRunCommitInput): Promise<SyncRunRecord>
   finish(input: FinishSyncRunInput): Promise<SyncRunRecord>
   getById(params: { projectId: string; id: string }): Promise<SyncRunRecord | null>
@@ -216,4 +222,6 @@ export interface OldestQueuedSyncRunInput {
   readonly syncId: string
   /** The connection the run reads. Omitted, a run that reads no single connection. */
   readonly connectionId?: string
+  /** Leaves out the runs queued by this: the sweeper ends them, so no claim ever starts one. */
+  readonly queuedAfter: Date
 }

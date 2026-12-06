@@ -4,6 +4,7 @@ import { assertPipelineRunExecution } from "@sixb/core/internal/pipeline-run-sto
 import { canFinishPipelineRun } from "@sixb/core/internal/storage"
 import type { DatasetVersionRef } from "@sixb/core/lake-storage"
 import type {
+  CancelLostRunInput,
   ClaimNextRunInput,
   ClaimRunInput,
   ExecutionStorage,
@@ -32,6 +33,7 @@ import { PIPELINE_RUN_FAILURE_CODES, PipelineRunError } from "@sixb/core/storage
 import { queryLatestRunsByOwnerId } from "./latest-run-query"
 import type { SqlParameter } from "./pg-client"
 import {
+  cancelLostPgRun,
   claimNextPgRun,
   claimPgRun,
   handBackPgRun,
@@ -138,7 +140,31 @@ export class PgPipelineRunStorage implements PipelineRunStorage {
   }
 
   async finish(input: FinishPipelineRunInput): Promise<PipelineRunRecord> {
-    return runPgTransaction(this.sql, async (tx) => {
+    return this.finishOn(this.sql, input)
+  }
+
+  async cancelLost(input: CancelLostRunInput): Promise<PipelineRunRecord | null> {
+    const { projectId, id, error } = input
+    const finishedAt = new Date()
+    return cancelLostPgRun(this.sql, PIPELINE_RUNS, input, async (tx) => {
+      // Its running steps end in the run's transaction: a sweep that fails ends neither, so the
+      // next pass still finds the run lost.
+      await tx`
+        UPDATE pipeline_step_runs
+        SET status = 'cancelled', finished_at = ${finishedAt}, output_version_id = ${null},
+          error = ${serializeSixbFailure(error, PIPELINE_RUN_FAILURE_CODES)}::text::jsonb
+        WHERE project_id = ${projectId} AND pipeline_run_id = ${id} AND status = 'running'
+      `
+      return this.finishOn(tx, { projectId, id, status: "cancelled", error, finishedAt })
+    })
+  }
+
+  /** `finish`, in the caller's transaction when `client` is one. */
+  private finishOn(
+    client: PgStoreClient,
+    input: FinishPipelineRunInput
+  ): Promise<PipelineRunRecord> {
+    return runPgTransaction(client, async (tx) => {
       const existing = await lockPgRun(tx, PIPELINE_RUNS, input.projectId, input.id)
 
       if (!canFinishPipelineRun(existing.status, input)) {
@@ -404,7 +430,7 @@ export class PgPipelineRunStorage implements PipelineRunStorage {
     const [row] = await this.sql<PipelineRunDatabaseRow[]>`
       SELECT * FROM pipeline_runs
       WHERE project_id = ${input.projectId} AND pipeline_id = ${input.pipelineId}
-        AND status = 'queued'
+        AND status = 'queued' AND queued_at > ${input.queuedAfter}
       ORDER BY queued_at, id
       LIMIT 1
     `

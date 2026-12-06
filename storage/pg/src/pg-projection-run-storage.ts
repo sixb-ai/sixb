@@ -557,6 +557,7 @@ const PROJECTION_RUNS: PgRunTable<
   name: "projection_runs",
   returning: "*",
   keepsAttemptError: true,
+  resumesLapsedRuns: true,
   toRun: (row) => {
     const record = restoreProjectionRunRow(row)
     return { ...publicProjectionRunRecord(record), execution: projectionRunExecution(record) }

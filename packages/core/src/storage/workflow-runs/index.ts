@@ -5,6 +5,7 @@ export {
   InMemoryWorkflowRunStorage,
 } from "./in-memory"
 export type {
+  CancelLostWorkflowRunInput,
   CancelledWorkflowRun,
   CancelQueuedWorkflowChildRunsInput,
   CancelWorkflowAgentNodeRunInput,

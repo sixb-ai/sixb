@@ -2,12 +2,14 @@ import type { JsonValue } from "@sixb/core"
 import { parseSixbFailure, serializeSixbFailure } from "@sixb/core/internal/errors"
 import {
   assertCancelSawNodes,
+  isLostRun,
   LEGACY_WAIT_REASON,
   newRunExecution,
   parkWakeAt,
   planWake,
   planWorkflowRunResume,
   RUN_LEASE_MS,
+  STALE_RUN_AFTER_MS,
   WORKFLOW_NODE_EARLIER_ERRORS_LIMIT,
   WORKFLOW_WAIT_REASONS,
   withEarlierError,
@@ -19,11 +21,13 @@ import {
   assertWorkflowRunExecution,
   countWorkflowChildren,
   isInLine,
+  lostWorkflowRunCandidate,
   planWorkflowRunClaim,
   workflowRunConcurrencyLimit,
 } from "@sixb/core/internal/workflow-run-storage-provider"
 import type { WorkflowIOSnapshot } from "@sixb/core/internal/workflows"
 import type {
+  CancelLostWorkflowRunInput,
   CancelledWorkflowRun,
   CancelQueuedWorkflowChildRunsInput,
   CancelWorkflowAgentNodeRunInput,
@@ -213,7 +217,8 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
    * may take: a queued run its parent lets start, the head of each key with room under its limit, a
    * running run whose lease ended, and a due waiting run of a reason this version knows. Each is then
    * locked alone, skipping one another claim holds, and decided as `startOrReclaim` decides. A full
-   * key, or the queued children of a parent that ended, never take a candidate's place.
+   * key, or the queued children of a parent that ended, never take a candidate's place, nor does a
+   * run the sweeper ends: lost for `STALE_RUN_AFTER_MS` as `listLost` counts it, or due that long.
    */
   async claimNext(input: ClaimNextWorkflowRunInput): Promise<TakenRun<WorkflowRunRecord> | null> {
     const workflowIds = [...input.definitionHashes.keys()]
@@ -225,7 +230,11 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
       this.sql,
       async (tx) => {
         const candidates = await tx<{ id: string; now: Date | string }[]>`
-          WITH ready AS (
+          WITH bound AS (
+            SELECT now() - ${STALE_RUN_AFTER_MS}::double precision * interval '1 millisecond'
+              AS stale
+          ),
+          ready AS (
             SELECT run.id, run.queued_at AS ready_at, COALESCE(run.item_index, 0) AS item
             FROM workflow_runs AS run
             WHERE run.project_id = ${input.projectId}
@@ -234,6 +243,11 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
               AND run.concurrency_key IS NULL
               AND (run.sibling_limit IS NULL OR run.admitted_at IS NOT NULL)
               AND (run.available_at IS NULL OR run.available_at <= now())
+              AND COALESCE(
+                CASE WHEN run.sibling_limit IS NULL THEN run.queued_at ELSE run.admitted_at END
+                  > (SELECT stale FROM bound),
+                true
+              )
               AND (run.parent_run_id IS NULL OR EXISTS (
                 SELECT 1 FROM workflow_runs AS parent
                 WHERE parent.project_id = run.project_id AND parent.id = run.parent_run_id
@@ -265,6 +279,17 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
                   AND active.concurrency_key = head.concurrency_key
                   AND active.status IN ('running', 'waiting')
               ) < COALESCE((${limits}::jsonb ->> head.workflow_id)::integer, 2147483647)
+              -- Counted from when its key last had room, as the sweeper counts a keyed run lost.
+              AND COALESCE(
+                GREATEST(head.queued_at, head.admitted_at, (
+                  SELECT max(ended.finished_at) FROM workflow_runs AS ended
+                  WHERE ended.project_id = head.project_id
+                    AND ended.workflow_id = head.workflow_id
+                    AND ended.concurrency_key = head.concurrency_key
+                    AND ended.finished_at IS NOT NULL
+                )) > (SELECT stale FROM bound),
+                true
+              )
             UNION ALL
             SELECT run.id, run.execution_lease_expires_at, 0
             FROM workflow_runs AS run
@@ -272,6 +297,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
               AND run.workflow_id = ANY(${workflowIds}::text[])
               AND run.status = 'running'
               AND run.execution_lease_expires_at <= now()
+              AND run.execution_lease_expires_at > (SELECT stale FROM bound)
               AND (run.available_at IS NULL OR run.available_at <= now())
             UNION ALL
             SELECT run.id, run.wake_at, 0
@@ -280,6 +306,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
               AND run.workflow_id = ANY(${workflowIds}::text[])
               AND run.status = 'waiting'
               AND run.wake_at <= now()
+              AND run.wake_at > (SELECT stale FROM bound)
               AND run.wait_reason = ANY(${[...WORKFLOW_WAIT_REASONS]}::text[])
               AND (run.execution_lease_expires_at IS NULL
                 OR run.execution_lease_expires_at <= now())
@@ -477,14 +504,46 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
 
   /** A deadlock's victim says so as a transaction would: its worker writes the end again. */
   async finish(input: FinishWorkflowRunInput): Promise<WorkflowRunRecord> {
-    return this.finishOnce(input).catch((error: unknown) => {
+    return this.finishOnce(this.sql, input).catch((error: unknown) => {
       throw asStorageTransactionConflict(error)
     })
   }
 
-  private async finishOnce(input: FinishWorkflowRunInput): Promise<WorkflowRunRecord> {
+  /**
+   * Locks the run, then a queued run's key, as a claim does, and ends the run with its running
+   * nodes only while `listLost` would still list it.
+   */
+  async cancelLost(input: CancelLostWorkflowRunInput): Promise<WorkflowRunRecord | null> {
+    const { projectId, id, error } = input
+
     return runPgTransaction(
       this.sql,
+      async (tx) => {
+        const run = rowToWorkflowRunRecord(await lockWorkflowRun(tx, projectId, id))
+        const candidate = lostWorkflowRunCandidate(run, await readLostKey(tx, run, input))
+
+        if (!candidate || !isLostRun(candidate, input.lost)) return null
+
+        const finishedAt = new Date()
+        await tx`
+          UPDATE workflow_node_runs
+          SET status = 'cancelled', finished_at = ${finishedAt}, output = ${null},
+            error = ${serializeSixbFailure(error, WORKFLOW_RUN_FAILURE_CODES)}::text::jsonb
+          WHERE project_id = ${projectId} AND workflow_run_id = ${id} AND status = 'running'
+        `
+        return this.finishOnce(tx, { projectId, id, status: "cancelled", error, finishedAt })
+      },
+      { isolation: "readCommitted" }
+    )
+  }
+
+  /** `finish`, in the caller's transaction when `client` is one. */
+  private async finishOnce(
+    client: PgStoreClient,
+    input: FinishWorkflowRunInput
+  ): Promise<WorkflowRunRecord> {
+    return runPgTransaction(
+      client,
       async (tx) => {
         const [existing] = await tx<WorkflowRunDatabaseRow[]>`
         SELECT * FROM workflow_runs
@@ -754,7 +813,8 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
             wait_node_run_id = ${null},
             wake_at = ${null},
             current_node_index = ${input.nodeIndex},
-            admitted_at = ${null}
+            admitted_at = ${null},
+            available_at = ${null}
           WHERE project_id = ${input.projectId} AND id = ${input.id}
           RETURNING *
         `
@@ -1840,6 +1900,35 @@ async function readRunsAhead(
   `
 
   return rows.map(rowToWorkflowRunRecord)
+}
+
+/**
+ * What `lostWorkflowRunCandidate` needs of a queued run's key, under the key's lock: the runs ahead
+ * of it, one past its limit, and the latest end of a run of its key.
+ */
+async function readLostKey(
+  tx: PgStoreClient,
+  run: WorkflowRunRecord,
+  input: Pick<CancelLostWorkflowRunInput, "concurrencyLimits">
+): Promise<Parameters<typeof lostWorkflowRunCandidate>[1]> {
+  const { concurrencyKey } = run
+  if (run.status !== "queued" || concurrencyKey === undefined || !isInLine(run)) return undefined
+
+  const limit = input.concurrencyLimits?.get(run.workflowId) ?? 1
+  const ahead = await readRunsAhead(tx, run, limit + 1)
+  const [ended] = await tx<{ last_end: Date | string | null }[]>`
+    SELECT max(finished_at) AS last_end FROM workflow_runs
+    WHERE project_id = ${run.projectId}
+      AND workflow_id = ${run.workflowId}
+      AND concurrency_key = ${concurrencyKey}
+      AND finished_at IS NOT NULL
+  `
+
+  return {
+    limit,
+    ahead,
+    ...(ended?.last_end ? { lastEnd: new Date(ended.last_end) } : {}),
+  }
 }
 
 function rowToWorkflowRunRecord(row: WorkflowRunDatabaseRow): WorkflowRunRecord {

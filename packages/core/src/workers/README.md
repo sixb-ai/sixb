@@ -234,14 +234,17 @@ the orchestrator starts.
 No run needs anything to come back to it: the next claim takes a queued run, a running one whose
 lease lapsed, and a waiting workflow run that is due. The orchestrator's `runs` pass is the one
 sweeper (`endLostRuns`, every 30 seconds on its maintenance loop). It ends what SQL can decide, and
-leaves the rest to the claim:
+leaves the rest to the claim. Claims and the sweeper read one rule (`isLostRun`, and for a workflow
+run with a key, from when its key had room): a claim takes no run the sweeper would end, so workers
+back from a week-long outage do not start week-old runs before the sweeper's first pass. Nor does a
+trigger join one: a join is kept for good, and that run never reads what the trigger was about.
 
 | Run | Ends `cancelled` once | Left to |
 | --- | --- | --- |
-| Sync, pipeline, workflow | queued, or its lease lapsed, 7 days ago (`STALE_RUN_AFTER_MS`); running with no lease 24 h after its start (`ORPHANED_RUN_AFTER_MS`) | the next claim, before then |
-| Waiting workflow run | due 7 days ago (`listDue`), with what it waits for | the next claim of a worker that can resume it |
+| Sync, pipeline, workflow | queued, or its lease lapsed, 7 days ago (`STALE_RUN_AFTER_MS`); running with no lease 24 h after its start (`ORPHANED_RUN_AFTER_MS`). `cancelLost` ends it only if it is still lost, with the row locked, and its running steps or nodes in the same transaction | the next claim, before then |
+| Waiting workflow run | due 7 days ago (`listDue`), with what it waits for | the next claim of a worker that can resume it, before then |
 | Workflow child | its parent ended and its cascade did not reach it (`children.listOrphaned`) | the parent's cascade (`endWorkflowRunChildren`, a bounded batch inline) |
-| Projection | queued 7 days ago (`cancelQueued`, which leaves a run a claim took) | its claim, once running: only the token releases its candidate, and a run whose commit landed must not fail |
+| Projection | queued 7 days ago (`cancelQueued`, which leaves a run a claim took) | its claim, once running, however long ago its lease lapsed: only the token releases its candidate, and a run whose commit landed must not fail |
 | Agent turn | never here | the agent worker's repair pass, which ends a lapsed turn `cancelled` (`interrupted`) with its children and held approvals, through a run session the orchestrator does not have |
 
 It asks each store for those runs alone (`listLost`, `listDue`, `listQueued`), from the

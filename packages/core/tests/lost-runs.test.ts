@@ -27,7 +27,7 @@ function createFixture() {
   return {
     storage,
     emitted,
-    pass: (limit?: number) => endLostRuns({ projectId, storage, events, now, limit }),
+    pass: (limit?: number, at = now) => endLostRuns({ projectId, storage, events, now: at, limit }),
     count: () => countLostRuns({ projectId, storage, events, now }),
     queueSync: (id: string, queuedAt = longAgo) =>
       queueTestSyncRun(storage, {
@@ -436,10 +436,10 @@ describe("endLostRuns", () => {
   // Reproduce: count every listed run as ended; this pass says it ended a run a claim took.
   test("leaves a queued projection run a claim takes first", async () => {
     const fixture = createFixture()
-    await fixture.queueProjection(
-      "projection-stale",
-      new Date(now.getTime() - 8 * 24 * 60 * 60_000)
-    )
+    // Lost to a sweeper a week on, still fresh to the claim, which reads the real clock.
+    const queuedAt = new Date()
+    const weekOn = new Date(queuedAt.getTime() + 8 * 24 * 60 * 60_000)
+    await fixture.queueProjection("projection-stale", queuedAt)
     const listQueued = fixture.storage.projectionRuns.listQueued.bind(
       fixture.storage.projectionRuns
     )
@@ -449,7 +449,7 @@ describe("endLostRuns", () => {
       return queued
     }
 
-    await expect(fixture.pass()).resolves.toEqual({ ended: 0 })
+    await expect(fixture.pass(undefined, weekOn)).resolves.toEqual({ ended: 0 })
 
     await expect(
       fixture.storage.projectionRuns.getById({ projectId, id: "projection-stale" })

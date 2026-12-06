@@ -3,6 +3,7 @@ import { parseSixbFailure, serializeSixbFailure } from "@sixb/core/internal/erro
 import { canFinishSyncRun } from "@sixb/core/internal/storage"
 import { assertSyncRunExecution } from "@sixb/core/internal/sync-run-storage-provider"
 import type {
+  CancelLostRunInput,
   ClaimNextRunInput,
   ClaimRunInput,
   ExecutionStorage,
@@ -28,6 +29,7 @@ import { SYNC_RUN_FAILURE_CODES, SyncRunError } from "@sixb/core/storage"
 import { queryLatestRunsByOwnerId } from "./latest-run-query"
 import type { SqlParameter } from "./pg-client"
 import {
+  cancelLostPgRun,
   claimNextPgRun,
   claimPgRun,
   handBackPgRun,
@@ -178,7 +180,19 @@ export class PgSyncRunStorage implements SyncRunStorage {
   }
 
   async finish(input: FinishSyncRunInput): Promise<SyncRunRecord> {
-    return runPgTransaction(this.sql, async (tx) => {
+    return this.finishOn(this.sql, input)
+  }
+
+  async cancelLost(input: CancelLostRunInput): Promise<SyncRunRecord | null> {
+    const { projectId, id, error } = input
+    return cancelLostPgRun(this.sql, SYNC_RUNS, input, (tx) =>
+      this.finishOn(tx, { projectId, id, status: "cancelled", error })
+    )
+  }
+
+  /** `finish`, in the caller's transaction when `client` is one. */
+  private finishOn(client: PgStoreClient, input: FinishSyncRunInput): Promise<SyncRunRecord> {
+    return runPgTransaction(client, async (tx) => {
       const record = await lockPgRun(tx, SYNC_RUNS, input.projectId, input.id)
 
       if (!canFinishSyncRun(record.status, input)) {
@@ -330,6 +344,7 @@ export class PgSyncRunStorage implements SyncRunStorage {
             SELECT *, checkpoint IS NOT NULL AS checkpoint_present FROM sync_runs
             WHERE project_id = ${input.projectId} AND sync_id = ${input.syncId}
               AND connection_id IS NULL AND status = 'queued'
+              AND queued_at > ${input.queuedAfter}
             ORDER BY queued_at, id
             LIMIT 1
           `
@@ -337,6 +352,7 @@ export class PgSyncRunStorage implements SyncRunStorage {
             SELECT *, checkpoint IS NOT NULL AS checkpoint_present FROM sync_runs
             WHERE project_id = ${input.projectId} AND sync_id = ${input.syncId}
               AND connection_id = ${input.connectionId} AND status = 'queued'
+              AND queued_at > ${input.queuedAfter}
             ORDER BY queued_at, id
             LIMIT 1
           `

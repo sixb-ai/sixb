@@ -671,6 +671,7 @@ const PROJECTION_RUNS: SqliteRunTable<
   ProjectionRunRecord & { readonly execution?: RunExecution }
 > = {
   name: "projection_runs",
+  resumesLapsedRuns: true,
   keepsAttemptError: true,
   toRun: (row) => {
     const record = restoreProjectionRunRow(row)

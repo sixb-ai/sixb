@@ -985,10 +985,12 @@ export {
   ProjectionRunHeldError,
 } from "./projection-runs"
 export type {
+  CancelLostRunInput,
   ClaimNextRunInput,
   ClaimRunInput,
   HandBackRunInput,
   ListLostRunsInput,
+  LostRunBounds,
   RenewRunInput,
   RunClaim,
   RunExecution,
@@ -1076,6 +1078,7 @@ export {
   WebhookRunError,
 } from "./webhook-runs"
 export type {
+  CancelLostWorkflowRunInput,
   CancelledWorkflowRun,
   CancelQueuedWorkflowChildRunsInput,
   CancelWorkflowAgentNodeRunInput,

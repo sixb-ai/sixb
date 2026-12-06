@@ -134,7 +134,8 @@ function pipelineRunStore(
     getRequested: (params) => runs.getRequested(params),
     lockRunId: (params) => runs.lockRunId(params),
     joins: runs.joins,
-    oldestQueued: () => runs.oldestQueued({ projectId, pipelineId: pipeline.id }),
+    oldestQueued: ({ queuedAfter }) =>
+      runs.oldestQueued({ projectId, pipelineId: pipeline.id, queuedAfter }),
 
     queue: (run) =>
       runs.queue({
