@@ -4,6 +4,8 @@ export {
   waitUnlessAborted,
 } from "../shared/backoff"
 export { WorkerAbortError, WorkerUnhealthyError } from "./errors"
+export type { JobHandler, JobWorkerConfig } from "./job-worker"
+export { JobWorker } from "./job-worker"
 export { countLostRuns, endLostRuns } from "./lost-runs"
 export type { QueueDelivery, QueueDeliveryState, QueueSettlementResult } from "./queue-delivery"
 export { QueueDeliveryLeaseLostError } from "./queue-delivery"

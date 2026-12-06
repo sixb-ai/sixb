@@ -94,6 +94,7 @@ import { type MaintenanceFailure, MaintenanceLoop, type MaintenancePass } from "
 import { OntologyMaintenance } from "../maintenance/ontology-maintenance"
 import { cronPass } from "../maintenance/passes/cron-pass"
 import { directoryPass } from "../maintenance/passes/directory-pass"
+import { jobsPass } from "../maintenance/passes/jobs-pass"
 import { lakeRetentionPass } from "../maintenance/passes/lake-retention-pass"
 import { ontologyPass } from "../maintenance/passes/ontology-pass"
 import { createOntologyMaterializer, type OntologyMaterializerContract } from "../materializer"
@@ -585,7 +586,8 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
 
   /**
    * Run the project's upkeep on one loop: ontology maintenance, cron schedules, lake retention, the
-   * auth strategy's directory check, and `passes`. The orchestrator is what hosts it.
+   * auth strategy's directory check, the purge of finished jobs, and `passes`. The orchestrator is
+   * what hosts it.
    *
    * A branch runs no cron schedule and no directory check: nothing on it starts on its own clock
    * or suspends people. `sixb schedules run <id>` runs one now. Its lake's retention runs, on the
@@ -600,6 +602,7 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
         ...(this.branch ? [] : [this.cron]),
         ...this.lakeRetentionPasses(),
         ...this.directoryPasses(),
+        ...this.jobPasses(),
         ...passes,
       ],
       heartbeat: storageHeartbeat(this.projectId, "orchestrator", this.storage),
@@ -608,6 +611,11 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
     loop.start()
 
     return { stop: () => loop.stop() }
+  }
+
+  private jobPasses(): readonly MaintenancePass[] {
+    const { jobs } = this.storage
+    return jobs ? [jobsPass({ projectId: this.projectId, jobs })] : []
   }
 
   private directoryPasses(): readonly MaintenancePass[] {
