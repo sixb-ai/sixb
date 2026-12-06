@@ -173,7 +173,7 @@ export function registerObservedAgentThreadRoutes(app: Elysia, host: SixbHostVie
         detail: {
           summary: "List another user's agent thread runs",
           description: OBSERVED,
-          tags: [OPENAPI_TAGS.agentRuns.name],
+          tags: [OPENAPI_TAGS.agentThreads.name],
           operationId: "listObservedAgentThreadRuns",
         },
       }

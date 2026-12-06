@@ -1120,7 +1120,7 @@ export function registerAgentRoutes(app: Elysia, host: SixbHostView) {
         query: FileContentQuerySchema,
         detail: {
           summary: "Get agent message file content",
-          tags: ["Agents"],
+          tags: [OPENAPI_TAGS.agentThreads.name],
           operationId: "getAgentMessageFileContent",
           security: accessTokenSecurityRequirement("getAgentMessageFileContent"),
           responses: fileContentGetResponses({ optionalStorage: true }),
@@ -1135,7 +1135,7 @@ export function registerAgentRoutes(app: Elysia, host: SixbHostView) {
         query: FileContentQuerySchema,
         detail: {
           summary: "Head agent message file content",
-          tags: ["Agents"],
+          tags: [OPENAPI_TAGS.agentThreads.name],
           operationId: "headAgentMessageFileContent",
           security: accessTokenSecurityRequirement("headAgentMessageFileContent"),
           responses: fileContentHeadResponses({ optionalStorage: true }),

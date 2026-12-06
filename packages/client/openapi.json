@@ -12635,7 +12635,7 @@
     "/api/ai/model-calls/{callId}/files": {
       "get": {
         "summary": "Get the files a model call produced",
-        "tags": ["Models"],
+        "tags": ["AI Accounting"],
         "operationId": "getAiModelCallFiles",
         "security": [
           {
@@ -12730,7 +12730,7 @@
     "/api/ai/model-calls/{callId}/files/content": {
       "get": {
         "summary": "Get model call file content",
-        "tags": ["Models"],
+        "tags": ["AI Accounting"],
         "operationId": "getAiModelCallFileContent",
         "security": [
           {
@@ -12832,7 +12832,7 @@
       },
       "head": {
         "summary": "Head model call file content",
-        "tags": ["Models"],
+        "tags": ["AI Accounting"],
         "operationId": "headAiModelCallFileContent",
         "security": [
           {
@@ -31669,7 +31669,7 @@
     "/api/workflow-runs/{runId}/files/content": {
       "get": {
         "summary": "Get workflow run file content",
-        "tags": ["Workflows"],
+        "tags": ["Workflow Runs"],
         "operationId": "getWorkflowRunFileContent",
         "security": [
           {
@@ -31781,7 +31781,7 @@
       },
       "head": {
         "summary": "Head workflow run file content",
-        "tags": ["Workflows"],
+        "tags": ["Workflow Runs"],
         "operationId": "headWorkflowRunFileContent",
         "security": [
           {
@@ -31879,7 +31879,7 @@
     "/api/workflow-runs/{runId}/nodes/{nodeKey}/files/content": {
       "get": {
         "summary": "Get workflow node run file content",
-        "tags": ["Workflows"],
+        "tags": ["Workflow Runs"],
         "operationId": "getWorkflowNodeRunFileContent",
         "security": [
           {
@@ -32000,7 +32000,7 @@
       },
       "head": {
         "summary": "Head workflow node run file content",
-        "tags": ["Workflows"],
+        "tags": ["Workflow Runs"],
         "operationId": "headWorkflowNodeRunFileContent",
         "security": [
           {
@@ -39321,7 +39321,7 @@
     "/api/action-runs/{runId}/files/content": {
       "get": {
         "summary": "Get action run file content",
-        "tags": ["Actions"],
+        "tags": ["Action Runs"],
         "operationId": "getActionRunFileContent",
         "security": [
           {
@@ -39433,7 +39433,7 @@
       },
       "head": {
         "summary": "Head action run file content",
-        "tags": ["Actions"],
+        "tags": ["Action Runs"],
         "operationId": "headActionRunFileContent",
         "security": [
           {
@@ -47162,7 +47162,7 @@
     "/api/agent-threads/{threadId}/messages/{messageId}/files/content": {
       "get": {
         "summary": "Get agent message file content",
-        "tags": ["Agents"],
+        "tags": ["Agent Threads"],
         "operationId": "getAgentMessageFileContent",
         "security": [
           {
@@ -47282,7 +47282,7 @@
       },
       "head": {
         "summary": "Head agent message file content",
-        "tags": ["Agents"],
+        "tags": ["Agent Threads"],
         "operationId": "headAgentMessageFileContent",
         "security": [
           {
@@ -62061,7 +62061,7 @@
       "get": {
         "summary": "List another user's agent thread runs",
         "description": "Read-only, whoever owns the thread. Takes can.observe(agent.threads); the response matches the owner's route.",
-        "tags": ["Agent Runs"],
+        "tags": ["Agent Threads"],
         "operationId": "listObservedAgentThreadRuns",
         "parameters": [
           {

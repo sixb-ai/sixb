@@ -768,7 +768,7 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
         error: handleFileContentQueryValidationError,
         detail: {
           summary: "Get workflow run file content",
-          tags: ["Workflows"],
+          tags: [OPENAPI_TAGS.workflowRuns.name],
           operationId: "getWorkflowRunFileContent",
           security: accessTokenSecurityRequirement("getWorkflowRunFileContent"),
           responses: fileContentGetResponses({ optionalStorage: true }),
@@ -784,7 +784,7 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
         error: handleFileContentQueryValidationError,
         detail: {
           summary: "Head workflow run file content",
-          tags: ["Workflows"],
+          tags: [OPENAPI_TAGS.workflowRuns.name],
           operationId: "headWorkflowRunFileContent",
           security: accessTokenSecurityRequirement("headWorkflowRunFileContent"),
           responses: fileContentHeadResponses({ optionalStorage: true }),
@@ -800,7 +800,7 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
         error: handleFileContentQueryValidationError,
         detail: {
           summary: "Get workflow node run file content",
-          tags: ["Workflows"],
+          tags: [OPENAPI_TAGS.workflowRuns.name],
           operationId: "getWorkflowNodeRunFileContent",
           security: accessTokenSecurityRequirement("getWorkflowNodeRunFileContent"),
           responses: fileContentGetResponses({ optionalStorage: true }),
@@ -816,7 +816,7 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
         error: handleFileContentQueryValidationError,
         detail: {
           summary: "Head workflow node run file content",
-          tags: ["Workflows"],
+          tags: [OPENAPI_TAGS.workflowRuns.name],
           operationId: "headWorkflowNodeRunFileContent",
           security: accessTokenSecurityRequirement("headWorkflowNodeRunFileContent"),
           responses: fileContentHeadResponses({ optionalStorage: true }),
