@@ -57,7 +57,6 @@ export async function runChildren(input: {
       projectId: runtime.projectId,
       storage: runtime.storage,
       events: runtime.events,
-      queue: runtime.queues.workflows,
       parent: {
         runId: job.id,
         nodeRunId: nodeRun.id,

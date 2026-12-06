@@ -1,7 +1,6 @@
-import { randomUUID } from "node:crypto"
 import { captureSixbFailure } from "../errors/internal"
 import type { SixbFailure } from "../errors/types"
-import type { Storage } from "../storage"
+import type { RunExecution, Storage } from "../storage"
 import { AGENT_RUN_FAILURE_CODES } from "../storage/agents/types"
 import type {
   WorkflowNodeRunRecord,
@@ -15,6 +14,8 @@ export interface FailWaitingWorkflowRunInput {
   readonly runId: string
   /** The node the run waits on. */
   readonly nodeRunId: string
+  /** The claim that took the run as it waits: the run ends under it, and only while it holds it. */
+  readonly execution: RunExecution
   /** Why it ends: what its agent step, if it waited on one, ends with too. */
   readonly error: unknown
   /** The run's failure, from the run and the node it waited on, as read under their locks. */
@@ -33,22 +34,16 @@ export interface FailedWaitingWorkflowRun {
 
 /**
  * Ends `failed` a waiting run that cannot go on, with what it waited on: its agent step ends, and
- * its node fails. Null when the run no longer waits on that node: another delivery moved it on,
- * and it is theirs.
+ * its node fails. Null when the run no longer waits on that node, or another claim holds it now.
  *
- * The run is taken as a resume takes it, with a token of its own, so it ends only while nothing
- * holds it. The locks are taken in the order every writer takes them: the agent step's row, the
- * node, then the run.
+ * The run is taken as a resume takes it, under the claim's token. The locks are taken in the order
+ * every writer takes them: the agent step's row, the node, then the run.
  */
 export async function failWaitingWorkflowRun(
   storage: Pick<Storage, "transaction">,
   input: FailWaitingWorkflowRunInput
 ): Promise<FailedWaitingWorkflowRun | null> {
-  const { projectId, runId } = input
-  const execution = {
-    token: `runx_${randomUUID()}`,
-    queueLeaseExpiresAt: new Date(Date.now() + 60_000),
-  }
+  const { projectId, runId, execution } = input
 
   return storage
     .transaction(async (tx) => {
@@ -62,14 +57,19 @@ export async function failWaitingWorkflowRun(
       const failure = input.failure(waiting, nodeRun)
       if (nodeRun) await endWaitOf(tx, nodeRun, input.error)
 
-      // Nothing holds a waiting run, so its node ends without a token.
       const node =
         nodeRun?.status === "waiting" || nodeRun?.status === "running"
-          ? await runs.nodes.finish({ projectId, id: nodeRun.id, status: "failed", error: failure })
+          ? await runs.nodes.finish({
+              projectId,
+              id: nodeRun.id,
+              status: "failed",
+              error: failure,
+              executionToken: execution.token,
+            })
           : null
 
       // Taken as a resume takes it, under the run's lock: it ends only if it still waits on the
-      // node. A run another delivery moved on is that delivery's.
+      // node, under this claim.
       const taken = await runs.resume({
         projectId,
         id: runId,

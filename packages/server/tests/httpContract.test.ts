@@ -2263,13 +2263,12 @@ describe("SixbServer HTTP contract", () => {
       expect(requestWorkflowRunResponse.status).toBe(202)
       const requestWorkflowRunBody = (await requestWorkflowRunResponse.json()) as {
         runId: string
-        jobId: string
         workflowId: string
         created: boolean
       }
       expect(requestWorkflowRunBody.runId).toStartWith("run_")
       expect(requestWorkflowRunBody.created).toBe(true)
-      expect(requestWorkflowRunBody.jobId).toBeTruthy()
+      expect(requestWorkflowRunBody).not.toHaveProperty("jobId")
       expect(requestWorkflowRunBody.workflowId).toBe("inspect-device-workflow")
 
       const queuedWorkflowRunRecord = await sixb.storage.workflowRuns!.getById({
@@ -2283,12 +2282,6 @@ describe("SixbServer HTTP contract", () => {
         input: { deviceId: "fan-2" },
       })
 
-      const [queuedWorkflowRun] = await sixb.queues.workflows.claim({
-        projectId: sixb.id,
-        workerId: "contract-test",
-      })
-      expect(queuedWorkflowRun?.job.payload).toEqual({ runId: requestWorkflowRunBody.runId })
-
       const workflowEvents = await events.read({
         topics: ["workflows"],
         types: ["workflow.run.queued"],
@@ -2300,7 +2293,6 @@ describe("SixbServer HTTP contract", () => {
           payload: expect.objectContaining({
             workflowId: "inspect-device-workflow",
             runId: requestWorkflowRunBody.runId,
-            jobId: requestWorkflowRunBody.jobId,
             source: { type: "manual" },
           }),
         }),
@@ -2325,8 +2317,10 @@ describe("SixbServer HTTP contract", () => {
         created: false,
       })
       expect(
-        await sixb.queues.workflows.claim({ projectId: sixb.id, workerId: "contract-test" })
-      ).toEqual([])
+        (
+          await sixb.storage.workflowRuns!.list({ projectId: sixb.id, statuses: ["queued"] })
+        ).runs.map((run) => run.id)
+      ).toEqual([requestWorkflowRunBody.runId])
     })
   })
 

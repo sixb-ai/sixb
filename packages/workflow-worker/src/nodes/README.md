@@ -106,7 +106,7 @@ Both start child runs, park with `reason: "children"`, and finish once every chi
   they keep its requester) and their runs. `children.queue` locks the node's row, then the parent's,
   and checks its token: a parent cancelled or taken over meanwhile starts nothing more. Batches
   commit in order, so after a crash the children that exist are the first ones, and the count says
-  where to go on. Each batch's startable children get their jobs once it commits.
+  where to go on. A claim takes each startable child as soon as its batch commits.
 - **Items.** A `forEach` node records `{ items, itemsHash }`. Its items are computed in `prepare`,
   and again only by a run recovered mid-dispatch, which fails with `workflow.definition_changed`
   unless they hash the same.
@@ -114,9 +114,9 @@ Both start child runs, park with `reason: "children"`, and finish once every chi
 - **Concurrency is admission.** A `forEach` child records its node's `concurrency` as
   `siblingLimit`, and starts only once its node admits it (`admittedAt`). The batch that queues
   children admits the first window; each child that ends admits the next ones its slot frees, in
-  item order, in the transaction that ends it, and asks for exactly their jobs after commit
-  (`enqueueAdmittedChildren`). A claim takes an admitted child without reading its siblings, and
-  settles one not admitted, or whose parent has ended. A child not admitted holds no place in its
+  item order, in the transaction that ends it, and a claim can take them from its commit on. A claim
+  takes an admitted child without reading its siblings, and never one not admitted, or whose parent
+  has ended. A child not admitted holds no place in its
   key's line, and a key's line is ordered `(queued_at, item_index, id)`, so a child with its own
   `.concurrency()` key never waits on a sibling that waits on it.
 - **Waking the parent.** In pg, the node's row counts its children not ended and its admitted ones
@@ -127,8 +127,7 @@ Both start child runs, park with `reason: "children"`, and finish once every chi
   lock (`alongside`). A parent also parks with a wake time 15 minutes out, a last resort.
 - **Resuming.** A resume takes the node back to running, as for a step's attempt, and the node runs
   again: it reads the count, never the items, and finishes or parks again.
-- **Cancel.** A run that fails or is cancelled with children still active asks for its resume job
-  (`wakeAfterWorkflowRunEnded`). Its delivery ends a batch of them (`cancelWorkflowChildren`,
-  1,000 at a time) and asks again while some are left; each child it ends asks for its own, so a
-  tree ends a level at a time, on workers, never in a request. The runs pass ends what a crash left
-  (`children.listOrphaned`), and re-asks for admitted children without a job.
+- **Cancel.** Whatever ends a run `failed` or `cancelled` ends its children right after
+  (`endWorkflowRunChildren`): a level at a time, breadth first, within a budget (1,000 runs on a
+  worker or the runs pass, 100 in a cancel request), and tells the agent steps it cancels to stop.
+  The runs pass ends what the budget or a crash left (`children.listOrphaned`).

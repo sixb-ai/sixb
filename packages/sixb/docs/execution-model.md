@@ -40,16 +40,17 @@ half of the model.
 
 ### Queues and workers
 
-Sync, pipeline and projection workers claim queued runs straight from their run records in
-`storage`, and agent workers claim queued turns and workflow agent nodes from theirs; the workflow
-worker has a queue of its own.
+Sync, pipeline, workflow and projection workers claim queued runs straight from their run records
+in `storage`, and agent workers claim queued turns and workflow agent nodes from theirs. A waiting
+workflow run is claimed again once it is due: its agent step or its children answered, or its sleep
+or a step's next attempt came round.
 
 | Worker       | Claims from                                   | Queued by                                                             |
 | ------------ | --------------------------------------------- | --------------------------------------------------------------------- |
 | `sync`       | sync run records (storage)                    | orchestrator (sync triggers), or API run-request                      |
 | `pipeline`   | pipeline run records (storage)                | orchestrator (pipeline triggers), or API run-request                  |
 | `projection` | projection run records (storage)              | orchestrator, on `dataset.version.committed`                          |
-| `workflow`   | `queues.workflows`                            | orchestrator (scheduled), or API run-request                          |
+| `workflow`   | workflow run records (storage)                | orchestrator (scheduled), or API run-request                          |
 | `agent`      | agent runs and workflow agent nodes (storage) | a posted agent-thread message; the workflow worker, for an agent step |
 
 Actions have no queue and no worker.

@@ -1,5 +1,3 @@
-import type { Queue, WorkflowQueueJob } from "../queues"
-import type { WorkflowRunRecord, WorkflowRunStorage } from "../storage/workflow-runs"
 import { WorkflowDefinitionError, WorkflowValidationError } from "./errors"
 import type { WorkflowConcurrencyDefinition, WorkflowDefinition, WorkflowIOSnapshot } from "./types"
 
@@ -104,49 +102,6 @@ export function workflowConcurrencyLimits(
       workflow.concurrency ? [[workflow.id, workflow.concurrency.limit] as const] : []
     )
   )
-}
-
-/**
- * A run that ended, or one that started with room left for another, lets the run next in line for
- * its key start now instead of at its next look. Its job goes again under its own id with
- * `replace`, so one waiting out its backoff is delivered at once, and one lost is asked for again.
- * The run decides at its claim whether it may start, so waking one too many costs one claim.
- *
- * A lost wake costs a wait, never the run: the held run's own job looks again, with backoff.
- */
-export async function wakeNextWorkflowRun(
-  queue: Pick<Queue<WorkflowQueueJob>, "enqueue">,
-  runs: Pick<WorkflowRunStorage, "oldestQueued">,
-  run: Pick<WorkflowRunRecord, "projectId" | "id" | "workflowId" | "concurrencyKey">
-): Promise<void> {
-  const { concurrencyKey } = run
-  if (concurrencyKey === undefined) return
-
-  try {
-    const next = await runs.oldestQueued({
-      projectId: run.projectId,
-      workflowId: run.workflowId,
-      concurrencyKey,
-    })
-    if (!next) return
-
-    await queue.enqueue({
-      projectId: run.projectId,
-      jobs: [
-        {
-          id: next.id,
-          type: "workflow.run.requested",
-          payload: { runId: next.id },
-          replace: true,
-        },
-      ],
-    })
-  } catch (error) {
-    console.error(
-      `[Sixb] Could not wake the run next in line after workflow run '${run.id}'.`,
-      error
-    )
-  }
 }
 
 function describeError(error: unknown): string {

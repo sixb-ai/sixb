@@ -1,6 +1,5 @@
 import type { Storage } from "@sixb/core"
 import { createSixbError } from "@sixb/core/internal/errors"
-import { enqueueWorkflowResume } from "@sixb/core/internal/workflows"
 import type {
   ParkedWorkflowRun,
   WorkflowNodeRunRecord,
@@ -36,7 +35,7 @@ export interface WorkflowPark extends ParkedWorkflowRun {
  * Parks the run on its running node, with what the wait needs, in one transaction the execution's
  * token fences: a run never waits without what it waits for, and a stale execution parks nothing.
  * The park comes first, so the transaction holds the run before `alongside` reads or writes. A
- * wait due at a known time asks for its resume once that commits.
+ * wait due at a known time is due from that commit on: a claim takes the run up then.
  */
 export async function parkWorkflowRun(input: WorkflowParkInput): Promise<WorkflowPark> {
   const { context, nodeRun } = input
@@ -80,17 +79,6 @@ export async function parkWorkflowRun(input: WorkflowParkInput): Promise<Workflo
     })
 
     return { ...parked, run: woken?.run ?? parked.run }
-  })
-
-  // A lost enqueue costs a wait, not the run: the `runs` pass finds the wake time.
-  await enqueueWorkflowResume(runtime.queues.workflows, {
-    projectId: runtime.projectId,
-    run: parked.run,
-  }).catch((error: unknown) => {
-    console.error(
-      `[SixbWorkflowWorker] Could not queue the resume of workflow run '${job.id}'; the runs pass will.`,
-      error
-    )
   })
 
   return { ...parked, reason: input.reason, waitingAt: input.waitingAt }

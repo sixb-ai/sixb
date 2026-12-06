@@ -134,9 +134,6 @@ async function project(options: { readonly defaultIsolation?: "repeatable read" 
     return row
   }
 
-  const jobs = async (queue: "workflows") =>
-    (await queues[queue].claim({ projectId: host.id, workerId: "test", limit: 100 })).length
-
   const joins = async (table: "sync_run_joins" | "pipeline_run_joins") => {
     const [row] = await sql.unsafe<{ joins: number }[]>(
       `SELECT count(*)::int AS joins FROM "${schemaName}".${table}`
@@ -157,7 +154,6 @@ async function project(options: { readonly defaultIsolation?: "repeatable read" 
     storage,
     lakeStorage,
     count,
-    jobs,
     joins,
     isolation,
   }
@@ -174,7 +170,6 @@ function triggers(kind: "sync" | "pipeline", { host, storage }: Project) {
     id: host.id,
     definitions: host.definitions,
     storage,
-    queues: host.queues,
     branch: null,
   }
   const syncs = new SyncRunDispatcher(dependencies)
@@ -268,7 +263,7 @@ function createdCounts(results: readonly ({ readonly created: boolean } | string
 
 describe("Run requests on PostgreSQL", () => {
   test("concurrent workflow requests for neighbouring run ids all queue their run", async () => {
-    const { sixb, count, jobs } = await project()
+    const { sixb, count } = await project()
 
     const results = await settle(
       Array.from({ length: CONCURRENT }, (_, index) =>
@@ -285,11 +280,10 @@ describe("Run requests on PostgreSQL", () => {
       runs: CONCURRENT,
       executions: CONCURRENT,
     })
-    expect(await jobs("workflows")).toBe(CONCURRENT)
   })
 
   test("one workflow run id requested at once is created once, and the others find it", async () => {
-    const { sixb, count, jobs } = await project()
+    const { sixb, count } = await project()
     const request = (threadId: string) =>
       sixb.workflows.requestById({
         workflowId: "classify-thread",
@@ -305,7 +299,6 @@ describe("Run requests on PostgreSQL", () => {
 
     // A request that lost the race wrote nothing: its execution rolled back with its run.
     expect(await count("workflow_runs", "workflow")).toEqual({ runs: 1, executions: 1 })
-    expect(await jobs("workflows")).toBe(1)
   })
 
   test("concurrent sync and pipeline requests for neighbouring run ids all queue their run", async () => {

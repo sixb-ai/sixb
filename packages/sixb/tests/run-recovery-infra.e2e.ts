@@ -157,7 +157,7 @@ describe("a rolling deploy", () => {
     expect(result.exitCode, result.stderr).toBe(0)
 
     const { result: pass, run } = parseReport(result.stdout)
-    expect(pass).toEqual({ republished: 0, settled: 1 })
+    expect(pass).toEqual({ settled: 1 })
     expect(run).toMatchObject({ status: "cancelled", error: { code: "runtime.cancelled" } })
   }, 150_000)
 })

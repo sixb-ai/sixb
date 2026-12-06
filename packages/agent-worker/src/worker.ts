@@ -13,13 +13,11 @@ import {
   claimNextAgentRun,
   createBrokerStreamSink,
   endLapsedAgentRuns,
-  enqueueWorkflowAgentNodeResume,
   getAgentTurnIndexing,
   isolateStreamSink,
   repairAgentInboxes,
   sandboxCredentialIssue,
   stopAgentRunChild,
-  WorkflowResumeDispatchError,
   withAgentActivityStream,
 } from "@sixb/core/internal/agents"
 import { subscribeQueuedAgentTurns } from "@sixb/core/internal/agents/streams"
@@ -463,12 +461,6 @@ export class AgentWorker extends Worker {
         onDetachedTeardown: (teardown) => this.trackTeardown(teardown),
       })
     } catch (error) {
-      // The node's result is durable; only its workflow resume is not queued yet.
-      if (error instanceof WorkflowResumeDispatchError) {
-        lease.stop()
-        await this.queueResume(context, error, signal)
-        return
-      }
       if (lease.lost) return
 
       const stopped = signal.aborted
@@ -495,35 +487,6 @@ export class AgentWorker extends Worker {
     } finally {
       lease.stop()
     }
-  }
-
-  /** Queue the workflow's resume after its agent node succeeded, until it is or the worker stops. */
-  private async queueResume(
-    context: AgentWorkerContext,
-    failed: WorkflowResumeDispatchError,
-    signal: AbortSignal
-  ): Promise<void> {
-    let error: unknown = failed
-    while (!signal.aborted) {
-      console.error(`${failed.message} Retrying.`, error instanceof Error ? error.cause : error)
-      await waitForAbort(RETRY_BACKOFF_MS, signal)
-      if (signal.aborted) break
-      try {
-        await enqueueWorkflowAgentNodeResume(
-          {
-            projectId: context.id,
-            storage: context.storage,
-            workflowQueue: this.host.queues.workflows,
-          },
-          failed.node,
-          "settled"
-        )
-        return
-      } catch (retryError) {
-        error = retryError
-      }
-    }
-    console.error(`${failed.message} The worker stopped before it could.`)
   }
 
   /**

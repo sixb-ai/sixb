@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test"
 import { InMemoryQueues } from "../src"
-import type { ClaimedQueueJob, WorkflowQueueJob } from "../src/queues"
+import type { AgentQueueJob, ClaimedQueueJob } from "../src/queues"
 import { createQueueDelivery } from "../src/workers/queue-delivery"
 
 const PROJECT_ID = "queue-delivery-tests"
@@ -26,12 +26,12 @@ async function advance(ms: number): Promise<void> {
 async function claimOne(
   queues: InMemoryQueues,
   leaseMs: number
-): Promise<ClaimedQueueJob<WorkflowQueueJob>> {
-  await queues.workflows.enqueue({
+): Promise<ClaimedQueueJob<AgentQueueJob>> {
+  await queues.agents.enqueue({
     projectId: PROJECT_ID,
-    jobs: [{ type: "workflow.run.requested", payload: { runId: "run" } }],
+    jobs: [{ type: "agent.model-call.check.requested", payload: { callId: "run" } }],
   })
-  const [claimed] = await queues.workflows.claim({
+  const [claimed] = await queues.agents.claim({
     projectId: PROJECT_ID,
     workerId: "worker",
     leaseMs,
@@ -45,16 +45,16 @@ describe("QueueDelivery", () => {
     const queues = new InMemoryQueues()
     const leaseMs = 60
     const claimed = await claimOne(queues, leaseMs)
-    const originalRenew = queues.workflows.renewLease?.bind(queues.workflows)
+    const originalRenew = queues.agents.renewLease?.bind(queues.agents)
     if (!originalRenew) throw new Error("Expected queue renewal support.")
     let renewals = 0
-    queues.workflows.renewLease = async (params) => {
+    queues.agents.renewLease = async (params) => {
       renewals += 1
       return originalRenew(params)
     }
 
     const delivery = createQueueDelivery({
-      queue: queues.workflows,
+      queue: queues.agents,
       claimed,
       leaseMs,
       signal: new AbortController().signal,
@@ -79,7 +79,7 @@ describe("QueueDelivery", () => {
       await delivery.close()
     }
 
-    const redelivered = await queues.workflows.claim({
+    const redelivered = await queues.agents.claim({
       projectId: PROJECT_ID,
       workerId: "observer",
     })
@@ -91,13 +91,13 @@ describe("QueueDelivery", () => {
     const leaseMs = 45
     const claimed = await claimOne(queues, leaseMs)
     let completeCalls = 0
-    queues.workflows.renewLease = async () => null
-    queues.workflows.complete = async () => {
+    queues.agents.renewLease = async () => null
+    queues.agents.complete = async () => {
       completeCalls += 1
     }
 
     const delivery = createQueueDelivery({
-      queue: queues.workflows,
+      queue: queues.agents,
       claimed,
       leaseMs,
       signal: new AbortController().signal,
@@ -117,18 +117,18 @@ describe("QueueDelivery", () => {
     const queues = new InMemoryQueues()
     const leaseMs = 90
     const claimed = await claimOne(queues, leaseMs)
-    const originalRenew = queues.workflows.renewLease?.bind(queues.workflows)
+    const originalRenew = queues.agents.renewLease?.bind(queues.agents)
     if (!originalRenew) throw new Error("Expected queue renewal support.")
     let attempts = 0
     let reportedErrors = 0
-    queues.workflows.renewLease = async (params) => {
+    queues.agents.renewLease = async (params) => {
       attempts += 1
       if (attempts === 1) throw new Error("temporary queue outage")
       return originalRenew(params)
     }
 
     const delivery = createQueueDelivery({
-      queue: queues.workflows,
+      queue: queues.agents,
       claimed,
       leaseMs,
       signal: new AbortController().signal,
@@ -155,10 +155,10 @@ describe("QueueDelivery", () => {
     const queues = new InMemoryQueues()
     const leaseMs = 45
     const claimed = await claimOne(queues, leaseMs)
-    queues.workflows.renewLease = () => new Promise(() => {})
+    queues.agents.renewLease = () => new Promise(() => {})
 
     const delivery = createQueueDelivery({
-      queue: queues.workflows,
+      queue: queues.agents,
       claimed,
       leaseMs,
       signal: new AbortController().signal,

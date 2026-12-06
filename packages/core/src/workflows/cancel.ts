@@ -1,6 +1,8 @@
+import { publishAgentRunCancel } from "../agents/streams/protocol"
+import type { Broker } from "../broker"
+import { captureSixbFailure } from "../errors/internal"
 import type { SixbFailure } from "../errors/types"
 import type { DomainEventLog } from "../events"
-import type { Queue, WorkflowQueueJob } from "../queues"
 import type { Storage } from "../storage"
 import type { AgentRunFailureCode } from "../storage/agents"
 import { isStorageSerializationFailure } from "../storage/errors"
@@ -10,8 +12,6 @@ import type {
   WorkflowRunFailureCode,
   WorkflowRunRecord,
 } from "../storage/workflow-runs"
-import { wakeAfterWorkflowRunEnded } from "./children"
-import { wakeNextWorkflowRun } from "./concurrency"
 
 export interface CancelWorkflowRunWithWaitsInput {
   readonly projectId: string
@@ -97,7 +97,6 @@ export interface CancelWorkflowChildrenInput
   readonly parentRunId: string
   /** About how many runs one call ends: the rest is for the next call, `more` says so. */
   readonly budget: number
-  readonly queue: Pick<Queue<WorkflowQueueJob>, "enqueue">
   readonly events: Pick<DomainEventLog, "emit">
   readonly source: string
 }
@@ -112,14 +111,45 @@ export interface CancelledWorkflowChildren {
 }
 
 /**
- * Ends what an ended run started, and what those started, `cancelled`, up to about `budget` runs:
- * queued children in batches of one write, those in progress one at a time with what they wait
- * for. The parent ended first, so it starts none meanwhile, and a claim refuses its queued ones.
- * The caller goes on while `more` (a worker, with the parent's resume job); a child that cannot be
- * ended now is left to the runs pass, which finishes a cascade a crash cut short
- * (`children.listOrphaned`).
+ * Ends what an ended run started, and what those started, `cancelled`, up to about `budget` runs,
+ * a level at a time: queued children in batches of one write, those in progress one at a time with
+ * what they wait for. The parent ended first, so it starts none meanwhile, and a claim takes none
+ * of its queued ones. What is left past the budget, and a child that cannot be ended now, is the
+ * runs pass's, which finishes a cascade a crash cut short (`children.listOrphaned`).
  */
 export async function cancelWorkflowChildren(
+  storage: Pick<Storage, "transaction" | "workflowRuns" | "executions">,
+  input: CancelWorkflowChildrenInput
+): Promise<CancelledWorkflowChildren> {
+  const ended: WorkflowRunRecord[] = []
+  const nodes: WorkflowNodeRunRecord[] = []
+  const parents = [input.parentRunId]
+  let more = false
+
+  while (parents.length > 0) {
+    if (ended.length >= input.budget) return { runs: ended, nodes, more: true }
+
+    const parentRunId = parents.shift() as string
+    const level = await cancelChildrenOf(storage, {
+      ...input,
+      parentRunId,
+      budget: input.budget - ended.length,
+    })
+    ended.push(...level.runs)
+    nodes.push(...level.nodes)
+    more ||= level.more
+
+    // A child that started a node may have started children of its own.
+    parents.push(
+      ...level.runs.filter((run) => run.currentNodeIndex !== undefined).map((run) => run.id)
+    )
+  }
+
+  return { runs: ended, nodes, more }
+}
+
+/** One level of {@link cancelWorkflowChildren}: the children of `parentRunId`, not theirs. */
+async function cancelChildrenOf(
   storage: Pick<Storage, "transaction" | "workflowRuns" | "executions">,
   input: CancelWorkflowChildrenInput
 ): Promise<CancelledWorkflowChildren> {
@@ -146,9 +176,8 @@ export async function cancelWorkflowChildren(
     if (queued.length < batch) break
   }
 
-  // Then those in progress, with what they wait for. Each that ended asks for its own children's
-  // cascade, as any run that ends does: a tree ends a level at a time, never in one call. A child
-  // that could not be ended stays active, and is tried once per call: a page reads past them.
+  // Then those in progress, with what they wait for. A child that could not be ended stays
+  // active, and is tried once per call: a page reads past them.
   const tried = new Set<string>()
   const untried = async (statuses: WorkflowRunRecord["status"][], limit: number) => {
     const { runs: listed } = await runs.list({
@@ -182,7 +211,6 @@ export async function cancelWorkflowChildren(
       ended.push(cancelled.run)
       nodes.push(...cancelled.nodes)
       await announceCancelled(storage, input, [cancelled.run])
-      await wakeAfterWorkflowRunEnded(input.queue, runs, cancelled.run)
     }
   }
 
@@ -192,7 +220,7 @@ export async function cancelWorkflowChildren(
   return { runs: ended, nodes, more: left.length > 0 }
 }
 
-/** The finished events of children a cascade ended, and the next run of a queued one's key. */
+/** The finished events of children a cascade ended. */
 async function announceCancelled(
   storage: Pick<Storage, "workflowRuns" | "executions">,
   input: CancelWorkflowChildrenInput,
@@ -223,11 +251,80 @@ async function announceCancelled(
     },
     { source: input.source }
   )
+}
 
-  for (const run of cancelled) {
-    // A queued child that ends lets the next run of its key go; one in progress did, as it ended.
-    if (run.concurrencyKey !== undefined && run.attempt === 0) {
-      await wakeNextWorkflowRun(input.queue, storage.workflowRuns, run)
-    }
+/** Children one call to {@link endWorkflowRunChildren} ends, by default. */
+const END_CHILDREN_BUDGET = 1_000
+
+export interface EndWorkflowRunChildrenHost {
+  readonly storage: Pick<Storage, "transaction" | "workflowRuns" | "executions">
+  readonly events: Pick<DomainEventLog, "emit">
+  /** Tells the agent steps the cascade ends to stop, when the host has one. */
+  readonly broker?: Broker
+}
+
+/**
+ * Ends what a run that failed or was cancelled started, once its end committed, up to `budget`
+ * runs (1,000 by default). A run that succeeded waited for all of its children. What is left past
+ * the budget, or after a crash, the runs pass ends: those children's parent has ended by then.
+ * Never throws: the runs pass is where a cascade that failed goes on.
+ */
+export async function endWorkflowRunChildren(
+  host: EndWorkflowRunChildrenHost,
+  run: WorkflowRunRecord,
+  options: { readonly source: string; readonly budget?: number }
+): Promise<void> {
+  if (run.status !== "failed" && run.status !== "cancelled") return
+
+  try {
+    const cancelledAt = new Date()
+    const error = captureSixbFailure(
+      new Error(`[Sixb] Workflow run '${run.id}' ended before its children did.`),
+      {
+        allowedCodes: ["runtime.cancelled"],
+        defaultCode: "runtime.cancelled",
+        details: { workflowId: run.workflowId, runId: run.id },
+        at: cancelledAt,
+      }
+    )
+
+    const ended = await cancelWorkflowChildren(host.storage, {
+      projectId: run.projectId,
+      parentRunId: run.id,
+      cancelledAt,
+      error,
+      agentError: () => error,
+      budget: options.budget ?? END_CHILDREN_BUDGET,
+      events: host.events,
+      source: options.source,
+    })
+
+    await signalAgentNodes(host.broker, run.projectId, ended.nodes)
+  } catch (error) {
+    console.error(
+      `[Sixb] Could not end the children of workflow run '${run.id}'; the runs pass will.`,
+      error
+    )
+  }
+}
+
+/**
+ * Tells each agent step among `nodes`, which a cancel ended, to stop: its stream carries the
+ * cancel to the worker running it. One that is not told stops at its next write, which its ended
+ * node refuses.
+ */
+export async function signalAgentNodes(
+  broker: Broker | undefined,
+  projectId: string,
+  nodes: readonly WorkflowNodeRunRecord[]
+): Promise<void> {
+  if (!broker) return
+
+  for (const node of nodes) {
+    if (node.nodeType !== "agent") continue
+
+    await publishAgentRunCancel(broker, { projectId, runId: node.id }).catch((error: unknown) =>
+      console.error(`[Sixb] Could not signal agent node '${node.id}'.`, error)
+    )
   }
 }

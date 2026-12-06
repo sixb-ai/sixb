@@ -429,18 +429,18 @@ describe("what a branch tells and shares", () => {
     const queues = new InMemoryQueues()
     const host = await branchHost({ queues, ontology: [Invoice] })
     const job = {
-      id: "branch-run",
-      type: "workflow.run.requested" as const,
-      payload: { runId: "branch-run" },
+      id: "branch-check",
+      type: "agent.model-call.check.requested" as const,
+      payload: { callId: "branch-call" },
     }
 
-    await host.queues.workflows.enqueue({ projectId: PROJECT_ID, jobs: [job] })
+    await host.queues.agents.enqueue({ projectId: PROJECT_ID, jobs: [job] })
 
     const claim = { projectId: PROJECT_ID, workerId: "worker", limit: 10 }
-    expect(await queues.workflows.claim(claim)).toEqual([])
+    expect(await queues.agents.claim(claim)).toEqual([])
     expect(
-      (await host.queues.workflows.claim(claim)).map(({ job }) => [job.id, job.projectId])
-    ).toEqual([["branch-run", PROJECT_ID]])
+      (await host.queues.agents.claim(claim)).map(({ job }) => [job.id, job.projectId])
+    ).toEqual([["branch-check", PROJECT_ID]])
   })
 
   // Production's subscribers read the project's own stream of the shared broker: the branch's

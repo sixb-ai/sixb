@@ -1,7 +1,6 @@
 import {
   type ClaimableRun,
   holdsRun,
-  laterLease,
   newRunExecution,
   planRunClaim,
   RUN_LEASE_MS,
@@ -9,10 +8,8 @@ import {
 } from "@sixb/core/internal/storage"
 import type {
   ClaimRunInput,
-  ConfirmRunExecutionInput,
   HandBackRunInput,
   ListLostRunsInput,
-  ReleaseRunExecutionInput,
   RenewRunInput,
   RunClaim,
   RunExecution,
@@ -38,6 +35,11 @@ export interface PgRunTable<TRow extends PgRunExecutionColumns, TRun> {
    * claim then keeps it, and only the run's end replaces it.
    */
   readonly keepsAttemptError?: boolean
+  /**
+   * Set for workflow runs: a claim takes a due waiting run as it waits, so a token holds a run that
+   * waits as well as one that runs. Workflow runs are claimed by their own query, not this one.
+   */
+  readonly wakes?: boolean
   toRun(row: TRow): TRun
   notFound(projectId: string, id: string): Error
   staleExecution(id: string): Error
@@ -207,11 +209,11 @@ export async function takePgRun<TRow extends PgRunExecutionColumns, TRun>(
   const recorded = Object.entries(set).filter(
     (entry): entry is [string, string | number] => entry[1] !== undefined
   )
-  const recordedSet = recorded.map(([column], index) => `, ${column} = $${index + 7}`).join("")
+  const recordedSet = recorded.map(([column], index) => `, ${column} = $${index + 8}`).join("")
 
   const [updated] = await tx.unsafe<TRow[]>(
     `UPDATE ${table.name}
-     SET status = 'running', started_at = $1, attempt = $2, execution_token = $3,
+     SET status = $7, started_at = $1, attempt = $2, execution_token = $3,
          execution_queue_lease_expires_at = $4, available_at = NULL
          ${table.keepsAttemptError ? "" : ", error = NULL"}${recordedSet}
      WHERE project_id = $5 AND id = $6
@@ -223,6 +225,7 @@ export async function takePgRun<TRow extends PgRunExecutionColumns, TRun>(
       plan.execution.queueLeaseExpiresAt,
       input.projectId,
       input.id,
+      plan.status,
       ...recorded.map(([, value]) => value),
     ]
   )
@@ -231,15 +234,20 @@ export async function takePgRun<TRow extends PgRunExecutionColumns, TRun>(
   return { outcome: plan.outcome, run: table.toRun(updated) }
 }
 
+/** The statuses a claim's token can hold a run in. */
+function heldStatusSql(table: Pick<PgRunTable<never, never>, "wakes">): string {
+  return table.wakes ? "status IN ('running', 'waiting')" : "status = 'running'"
+}
+
 export async function renewPgRun(
   sql: PgStoreClient,
-  table: Pick<PgRunTable<never, never>, "name">,
+  table: Pick<PgRunTable<never, never>, "name" | "wakes">,
   input: RenewRunInput
 ): Promise<boolean> {
   const rows = await sql.unsafe(
     `UPDATE ${table.name}
      SET execution_queue_lease_expires_at = now() + $1 * interval '1 millisecond'
-     WHERE project_id = $2 AND id = $3 AND status = 'running' AND execution_token = $4
+     WHERE project_id = $2 AND id = $3 AND ${heldStatusSql(table)} AND execution_token = $4
      RETURNING id`,
     [RUN_LEASE_MS, input.projectId, input.id, input.executionToken]
   )
@@ -249,7 +257,7 @@ export async function renewPgRun(
 
 export async function handBackPgRun(
   sql: PgStoreClient,
-  table: Pick<PgRunTable<never, never>, "name">,
+  table: Pick<PgRunTable<never, never>, "name" | "wakes">,
   input: HandBackRunInput
 ): Promise<boolean> {
   const rows = await sql.unsafe(
@@ -257,7 +265,7 @@ export async function handBackPgRun(
      SET execution_queue_lease_expires_at = now(),
          available_at = now() + $1 * interval '1 millisecond',
          attempt = attempt - $2
-     WHERE project_id = $3 AND id = $4 AND status = 'running' AND execution_token = $5
+     WHERE project_id = $3 AND id = $4 AND ${heldStatusSql(table)} AND execution_token = $5
      RETURNING id`,
     [
       input.retryAfterMs ?? 0,
@@ -312,31 +320,6 @@ export async function lockHeldPgRun<TRow extends PgRunExecutionColumns, TRun ext
   return run
 }
 
-export async function confirmPgRunExecution<
-  TRow extends PgRunExecutionColumns,
-  TRun extends ClaimableRun,
->(
-  tx: PgStoreClient,
-  table: PgRunTable<TRow, TRun>,
-  input: ConfirmRunExecutionInput
-): Promise<TRun> {
-  const existing = await lockHeldPgRun(tx, table, input)
-
-  const [updated] = await tx.unsafe<TRow[]>(
-    `UPDATE ${table.name} SET execution_queue_lease_expires_at = $1
-     WHERE project_id = $2 AND id = $3
-     RETURNING ${table.returning}`,
-    [
-      laterLease(existing.execution?.queueLeaseExpiresAt, input.queueLeaseExpiresAt),
-      input.projectId,
-      input.id,
-    ]
-  )
-  if (!updated) throw table.notFound(input.projectId, input.id)
-
-  return table.toRun(updated)
-}
-
 /**
  * Starts from `(project_id, status, ...)`, where queued and running rows are few however long the
  * table's history. Running runs come first, so queued ones waiting for a sibling starve nothing.
@@ -362,23 +345,4 @@ export async function listLostPgRuns<TRow extends PgRunExecutionColumns, TRun>(
   )
 
   return rows.map(table.toRun)
-}
-
-export async function releasePgRun(
-  sql: PgStoreClient,
-  table: Pick<PgRunTable<never, never>, "name">,
-  input: ReleaseRunExecutionInput
-): Promise<void> {
-  await sql.unsafe(
-    `UPDATE ${table.name}
-     SET execution_queue_lease_expires_at = $1, attempt = attempt - $2
-     WHERE project_id = $3 AND id = $4 AND status = 'running' AND execution_token = $5`,
-    [
-      input.releasedAt ?? new Date(),
-      input.spentAttempt ? 0 : 1,
-      input.projectId,
-      input.id,
-      input.executionToken,
-    ]
-  )
 }

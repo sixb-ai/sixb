@@ -1,7 +1,7 @@
 import { agentServiceAccountId } from "../../agents/authority"
 import type { ExecutionStorage } from "../executions"
 import { findAgentRunExecution, findPrimitiveRunExecution } from "../executions/run-link"
-import { planRunClaim, type RunClaimPlan, selectLostRuns } from "../run-claim"
+import { isDueRun, planRunClaim, type RunClaimPlan, selectLostRuns } from "../run-claim"
 import { WorkflowRunError } from "./errors"
 import type {
   ClaimWorkflowRunInput,
@@ -13,6 +13,7 @@ import type {
   WorkflowRunClaim,
   WorkflowRunRecord,
 } from "./types"
+import { isKnownWaitReason } from "./wait"
 
 /** What a delivery does with a workflow run, and the shape it records when it starts the run. */
 export type WorkflowRunClaimPlan =
@@ -96,6 +97,27 @@ export function planWorkflowRunClaim(
   if (run.currentNodeIndex !== undefined) return plan
 
   return definitionHash === undefined ? plan : { ...plan, definitionHash }
+}
+
+/**
+ * Since when a run has been ready for `claimNext`, on the store's clock, or `undefined` while it is
+ * not: a queued run in line from when it was requested, a running one from when its lease ended,
+ * and a waiting one this version knows how to resume from when it became due, once no lease holds
+ * it. A hand-back holds any of them back until `availableAt`. Whether a queued run's parent and
+ * key let it start is read under its lock (`planWorkflowRunClaim`). Stores that query say the same
+ * in SQL, and claim the earliest first.
+ */
+export function workflowRunReadyAt(run: WorkflowRunRecord, now: Date): Date | undefined {
+  if (run.availableAt && run.availableAt.getTime() > now.getTime()) return undefined
+
+  if (run.status === "queued") return isInLine(run) ? (run.queuedAt ?? run.startedAt) : undefined
+
+  const lease = run.execution?.queueLeaseExpiresAt
+  const lapsed = lease === undefined || lease.getTime() <= now.getTime()
+  if (run.status === "running") return lease && lapsed ? lease : undefined
+
+  if (!run.wait || !isKnownWaitReason(run.wait.reason) || !isDueRun(run, now)) return undefined
+  return lapsed ? run.wait.wakeAt : undefined
 }
 
 /** A node's children by status, from the records or from counts a store grouped by status. */

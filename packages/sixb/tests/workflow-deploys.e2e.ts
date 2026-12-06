@@ -11,8 +11,8 @@ import { join } from "node:path"
 // To see what a guard proves, remove it and run this file:
 // - `assertStartedNodesUnchanged` in `createForAgentNodeResume`: the reordered release fails the
 //   run as `workflow.node_failed`, with no word of the node that moved.
-// - `definitionHashes` in `WorkflowWorker.claimRun`: the release that dropped the workflow fails the
-//   run instead of putting it back.
+// - the `definitionHashes` a `WorkflowWorker` claims with: the release that dropped the workflow
+//   takes the run and fails it, instead of leaving it queued.
 
 const COMPOSE_FILE = join(import.meta.dir, "fixtures/workflow-deploys/docker-compose.yml")
 const COMPOSE_PROJECT = `sixb-workflow-deploys-${process.pid}`
@@ -137,23 +137,20 @@ describe("a deploy while a run waits on its agent step", () => {
 })
 
 describe("a deploy that drops a workflow", () => {
-  test("puts its runs back, and a release that defines it runs them", async () => {
+  test("leaves its runs queued, and a release that defines it runs them", async () => {
     const env = await createEnvironment()
 
     const requested = await inRelease(env, "v1", "request")
     expect(requested.run).toMatchObject({ status: "queued" })
 
-    // A worker of the release without the workflow meets the run first.
+    // A worker of the release without the workflow looks first, and its claim takes nothing.
     const met = await inRelease(env, "drops-the-workflow", "meet-the-run")
-    const [putBack] = met.decisions
-    expect(putBack.kind).toBe("retry")
-    // Five seconds, where a delivery that failed comes back after one.
-    expect(Date.parse(putBack.availableAt) - Date.parse(putBack.at)).toBeGreaterThan(4_000)
-    expect(met.decisions.map((decision: { kind: string }) => decision.kind)).not.toContain("fail")
+    expect(met.claims[0]).toBeNull()
+    expect(met.claims).not.toContain("thread-1")
     expect(met.run).toMatchObject({ status: "queued", attempt: 0 })
     expect(met.run.error).toBeUndefined()
 
-    // A rollback, or a newer worker that defines it, takes the run once its job comes back.
+    // A rollback, or a newer worker that defines it, takes the run.
     const taken = await inRelease(env, "v1", "take-the-run")
     expect(taken.run).toMatchObject({ status: "waiting", attempt: 1 })
     expect(taken.nodes).toEqual(["classify:succeeded", "confirm-classification:waiting"])

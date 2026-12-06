@@ -24,7 +24,6 @@ import {
 import { drainActionRuns } from "@sixb/core/internal/actions"
 import { agentServiceAccountId } from "@sixb/core/internal/agents"
 import { bindDurablePrimitiveExecution } from "@sixb/core/internal/primitive-execution"
-import { RunOwnedElsewhereError } from "@sixb/core/internal/workers"
 import { snapshotWorkflowInput, workflowAgentStepActorId } from "@sixb/core/internal/workflows"
 import type { LanguageModel } from "@sixb/core/models"
 import type { ActionRunRecord, QueueWorkflowRunInput, WorkflowRunStorage } from "@sixb/core/storage"
@@ -247,8 +246,8 @@ async function getActionRun(host: SixbHost, runId: string): Promise<ActionRunRec
 
 function createRuntime(host: WorkflowWorkerHost): WorkflowWorkerContext {
   const workflowId = host.definitions.workflows.list()[0]?.id ?? "missing-workflow"
-  // Direct handler tests use one explicit trusted execution. Queue-worker tests exercise the real
-  // per-delivery workflow id and run id binding in WorkflowWorker.execute.
+  // Direct handler tests use one explicit trusted execution. Worker tests exercise the real per-run
+  // workflow id and run id binding in WorkflowWorker.executeRun.
   const primitive = {
     kind: "workflow" as const,
     id: workflowId,
@@ -272,7 +271,6 @@ function createRuntime(host: WorkflowWorkerHost): WorkflowWorkerContext {
       projectId: host.id,
       ontology: host.definitions.ontology,
       storage: host.storage,
-      queues: host.queues,
       workflowRuns: requireWorkflowRunsStorage(host),
       events: host.events,
       logging: host.logging,
@@ -768,7 +766,7 @@ describe("runWorkflowJob", () => {
 
   // Regression proof: remove the later-node check in createForAgentNodeResume. The stale resume
   // then takes the run out of `waiting` and re-runs the confirming agent node after it.
-  test("treats a repeated agent resume as handled once the run waits on a later node", async () => {
+  test("a resume from a node the run no longer waits on changes nothing", async () => {
     const confirmInvoice = defineAgentStep("confirm-resolved-invoice", {
       model: agentStepModel,
       instructions: "Confirm the resolved invoice.",
@@ -820,9 +818,10 @@ describe("runWorkflowJob", () => {
       runs.nodes.list({ projectId: sixb.id, workflowRunId: parked.id, order: "asc" })
     const nodesWaitingOnConfirmation = await listNodes()
 
-    const repeated = await runWorkflowResumeJob(resume)
+    // Nothing to resume from it: the claim hands the run back, as it found it.
+    const repeated = await runWorkflowResumeJob(resume).catch((error: unknown) => error)
 
-    expect(repeated.status).toBe("waiting")
+    expect(repeated).toMatchObject({ message: expect.stringContaining("nothing to resume") })
     expect(await runs.getById({ projectId: sixb.id, id: parked.id })).toMatchObject({
       status: "waiting",
     })
@@ -964,7 +963,7 @@ describe("runWorkflowJob", () => {
 
     gate.resolve()
     expect((await first).status).toBe("succeeded")
-    expect(second).toBeInstanceOf(RunOwnedElsewhereError)
+    expect(second).toMatchObject({ name: "WorkflowRunHeldElsewhereError" })
     expect(attached).toBe(1)
   })
 

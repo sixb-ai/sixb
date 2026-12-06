@@ -8,22 +8,18 @@ also hosts all of a project's upkeep, on one [maintenance loop](#maintenance-loo
 Schedule, dataset, sync, pipeline, and workflow routes consume runtime events. Their delivery
 guarantee follows the event source and route-specific retry policy.
 
-Each routed primitive uses its Core-owned dispatcher to persist the execution and run before queue
-publication. Automatic dispatch leaves a run queued when publication fails or its acknowledgement
-is lost. Replaying the same dispatch republishes a queued run using the same job and execution
-identities; it does not restart a running or terminal run. Queue providers must honor their stable
-job-ID idempotency contract.
+Each routed primitive uses its Core-owned dispatcher to persist the execution and its queued run in
+one transaction. The run is the work: a worker claims it from the run table. Replaying the same
+dispatch finds the run it created, under the same identity; it does not restart a running or
+terminal run.
 
 A Sync or Pipeline dispatch whose own run does not exist yet joins a run of the same Sync or
 Pipeline that is still queued; it queues its own run only when none waits. A queued run reads the
-latest inputs when it starts, so it covers the trigger. Joining triggers share one more job for
-that run, `<joined run id>:join`, because the run's own job may be settled and its id ignored by
-the provider; once a job has started the run, the others complete without work. Replaying a joining
-trigger publishes the same job, but once the joined run has started the replay finds no run of its
-own and queues one more. Workflow dispatch never joins: each run carries its trigger's input.
+latest inputs when it starts, so it covers the trigger. Once the joined run has started, a replay
+finds no run of its own and queues one more. Workflow dispatch never joins: each run carries its
+trigger's input.
 
-The workers keep `queued` meaning "a job will start it": a job that fails before starting its run
-retries with the run still queued, and the `runs` pass brings a job to a run that has none.
+A `queued` run is ready: the next claim takes it, however long ago it was queued.
 
 ## Dispatching
 
@@ -165,7 +161,7 @@ own failure count. See `packages/core/docs/runtime-lifecycle.md`.
 | `projections` | 30 s, with projection routes | See above |
 | `triggers` | 30 s, with dataset-triggered pipelines | See above |
 | `ingest` | 30 s, when a dataset can be ingested | The only part of ingestion here, and a safety net: `ingest` queues its own flush, and asks again when a request stays open for 30 s. Queues the flush of every dataset whose deliveries wait with no flush holding it, under the request the inbox holds, so a request that has a job queues nothing more. Reports a dataset nothing wrote for 10 minutes, once per stall, as `dataset.ingest.flush.failed`, and purges refused deliveries after a week |
-| `runs` | 30 s, with syncs, pipelines, workflows or projections | `republishLostRuns`: see [run recovery](../core/src/workers/README.md#jobs-that-never-come-back). A run whose job is on its way stays out for 30 s. Idle, that is one query per primitive through its status index, reading no finished run |
+| `runs` | 30 s, with syncs, pipelines, workflows or projections | `republishLostRuns`: ends the runs no claim should take, see [run recovery](../core/src/workers/README.md#runs-no-claim-should-take). A run stays out for its first 30 s. Idle, that is one query per primitive through its status index, reading no finished run |
 | `lake-retention` | Each `cleanupEvery` from the epoch, when retention runs on its own | Enqueues `lake.retention.requested` on the `lake` queue, under the interval as job id. A lake worker runs it: one slow catalog write here would stall the project's other upkeep |
 
 Outbox rows are claimed under a lease, so passes in two processes never claim the same row together.

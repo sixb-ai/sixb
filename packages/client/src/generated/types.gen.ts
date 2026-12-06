@@ -11841,7 +11841,6 @@ export type RequestWorkflowRunResponses = {
    */
   202: {
     runId: string
-    jobId: string
     workflowId: string
     queuedAt: string
     created: boolean

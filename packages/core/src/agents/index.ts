@@ -428,8 +428,4 @@ export type {
   WorkflowAgentNodeSession,
   WorkflowAgentNodeSessionHost,
 } from "./workflow-node-session"
-export {
-  enqueueWorkflowAgentNodeResume,
-  openWorkflowAgentNodeSession,
-  WorkflowResumeDispatchError,
-} from "./workflow-node-session"
+export { openWorkflowAgentNodeSession } from "./workflow-node-session"

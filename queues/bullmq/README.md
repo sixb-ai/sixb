@@ -19,8 +19,8 @@ const sixb = await createSixb({
 })
 ```
 
-The rest of your code keeps calling `sixb.queues.workflows.enqueue(...)`,
-`sixb.queues.workflows.claim(...)`, or `sixb.queues.agents.claim(...)` exactly as before — the adapter translates Sixb's lease-based
+The rest of your code keeps calling `sixb.queues.agents.enqueue(...)`,
+`sixb.queues.agents.claim(...)`, or `sixb.queues.renders.claim(...)` exactly as before — the adapter translates Sixb's lease-based
 `claim`/`complete`/`retry`/`fail`/`renewLease` onto BullMQ's manual-fetch primitives.
 
 ## Options

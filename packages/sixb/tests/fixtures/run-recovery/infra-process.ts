@@ -299,7 +299,6 @@ if (phase === "orphan") {
   const result = await republishLostRuns({
     projectId,
     storage,
-    queues,
     events: host.events,
     now: new Date(),
   })

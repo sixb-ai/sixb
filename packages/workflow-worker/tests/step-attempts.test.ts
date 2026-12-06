@@ -124,7 +124,6 @@ async function runtimeFor(target: Project, run: WorkflowRunRecord): Promise<Work
     events: target.host.events,
     ontology: target.host.definitions.ontology,
     storage: target.host.storage,
-    queues: target.host.queues,
     workflowRuns: target.runs,
     logging: target.host.logging,
     sixb: bound.sixb,

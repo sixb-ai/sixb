@@ -39,7 +39,6 @@ describe("workflow runtime events", () => {
           payload: {
             ...RUN,
             queuedAt: "2026-05-08T09:59:00.000Z",
-            jobId: "job_1",
             source: { type: "manual" },
           },
         },

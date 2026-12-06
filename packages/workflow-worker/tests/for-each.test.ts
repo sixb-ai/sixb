@@ -1,9 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { defineWorkflow, defineWorkflowStep, type JsonValue } from "@sixb/core"
-import {
-  cancelWorkflowRunWithWaits,
-  wakeAfterWorkflowRunEnded,
-} from "@sixb/core/internal/workflows"
+import { cancelWorkflowRunWithWaits, endWorkflowRunChildren } from "@sixb/core/internal/workflows"
 import type { WorkflowNodeRunRecord } from "@sixb/core/storage"
 import { createTestSixb } from "@sixb/core/testing"
 import {
@@ -158,14 +155,13 @@ describe(".forEach(childWorkflow, items)", () => {
         retryable: false,
         at: cancelledAt.toISOString(),
       }
-      const { run } = await cancelWorkflowRunWithWaits(host.storage, {
+      await cancelWorkflowRunWithWaits(host.storage, {
         projectId: host.id,
         runId: child,
         cancelledAt,
         error,
         agentError: () => error,
       })
-      await wakeAfterWorkflowRunEnded(host.queues.workflows, runs(host), run)
       open()
 
       const parent = await ended(host, "history")
@@ -279,7 +275,7 @@ describe("a node recovered while it started its children", () => {
       executionToken: execution.token,
     })
     await node(1, "classify-thread", { items: 2, itemsHash: "the items of the release before" })
-    await storage.releaseExecution({
+    await storage.handBack({
       projectId: host.id,
       id: "history",
       executionToken: execution.token,
@@ -333,9 +329,9 @@ describe("cancelling a parent", () => {
       error,
       agentError: () => error,
     })
-    await wakeAfterWorkflowRunEnded(host.queues.workflows, runs(host), run)
+    await endWorkflowRunChildren(host, run, { source: "test" })
 
-    // Its resume job ends the children on a worker; the held ones stay held meanwhile.
+    // Its children end; the held ones stay held meanwhile.
     await announced(
       host,
       "workflow.run.finished",
