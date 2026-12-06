@@ -8350,7 +8350,6 @@ export type RequestPipelineRunResponses = {
    */
   202: {
     runId: string
-    jobId: string
     pipelineId: string
     queuedAt: string
     created: boolean

@@ -22,9 +22,9 @@ with leases and retries. The `queues` provider
 exposes one lane per kind of background work:
 
 ```ts
-sixb.queues.pipelines
 sixb.queues.projections
 sixb.queues.workflows
+sixb.queues.agents
 ```
 
 Storage providers must preserve bounded outbox claims, lease-fenced settlement, retry summaries,

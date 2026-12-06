@@ -1,5 +1,4 @@
 export { PipelineRunError } from "./errors"
-export { canRequeuePipelineRunAfterEnqueueFailure } from "./idempotency"
 export { InMemoryPipelineRunStorage } from "./in-memory"
 export type {
   FinishPipelineRunInput,

@@ -8,8 +8,6 @@ import type {
   ClaimedQueueJob,
   LakeQueueJob,
   NewQueueJob,
-  PipelineQueueJobFailureCode,
-  PipelineRunRequestedQueueJob,
   ProjectionQueueJobFailureCode,
   ProjectionRunRequestedQueueJob,
   Queue,
@@ -494,10 +492,6 @@ export class InMemoryQueues implements Queues {
   readonly renders = new InMemoryQueue<RenderQueueJob, "internal.unexpected" | "runtime.cancelled">(
     this.store,
     "renders"
-  )
-  readonly pipelines = new InMemoryQueue<PipelineRunRequestedQueueJob, PipelineQueueJobFailureCode>(
-    this.store,
-    "pipeline.runs"
   )
   readonly projections = new InMemoryQueue<
     ProjectionRunRequestedQueueJob,

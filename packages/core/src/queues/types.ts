@@ -11,7 +11,6 @@ import type { ProjectionRunFailureCode } from "../projections/types"
 import type { ProviderScope } from "../provider-scope"
 import type { AgentRunFailureCode } from "../storage/agents/types"
 import type { ArtifactFile, ArtifactReference } from "../storage/artifacts/types"
-import type { PipelineRunFailureCode } from "../storage/pipeline-runs/types"
 import type { WorkflowRunFailureCode } from "../storage/workflow-runs/types"
 
 export interface QueueJobEnvelope {
@@ -62,7 +61,6 @@ export type NewQueueJob<TQueueJob extends QueueJob> =
 export type QueueJobFailure<TCode extends SixbErrorCode = SixbErrorCode> = SixbFailure<TCode>
 
 /** Lane-specific aliases keep each primitive free to evolve its failure vocabulary independently. */
-export type PipelineQueueJobFailureCode = PipelineRunFailureCode
 export type ProjectionQueueJobFailureCode = ProjectionRunFailureCode
 export type WorkflowQueueJobFailureCode = WorkflowRunFailureCode
 export type AgentQueueJobFailureCode = AgentRunFailureCode
@@ -148,14 +146,6 @@ export interface Queue<
     leaseMs: number
   }): Promise<ClaimedQueueJob<TQueueJob> | null>
 }
-
-export interface PipelineRunRequestedQueueJob
-  extends QueueJob<
-    "pipeline.run.requested",
-    {
-      readonly runId: string
-    }
-  > {}
 
 export interface ProjectionRunRequestedQueueJob
   extends QueueJob<
@@ -448,7 +438,6 @@ export interface Queues {
    * consumes this lane, so a render never waits behind an agent's run or takes its slot.
    */
   readonly renders: Queue<RenderQueueJob, "internal.unexpected" | "runtime.cancelled">
-  readonly pipelines: Queue<PipelineRunRequestedQueueJob, PipelineQueueJobFailureCode>
   readonly projections: Queue<ProjectionRunRequestedQueueJob, ProjectionQueueJobFailureCode>
   readonly workflows: Queue<WorkflowQueueJob, WorkflowQueueJobFailureCode>
   readonly agents: Queue<AgentQueueJob, AgentQueueJobFailureCode>

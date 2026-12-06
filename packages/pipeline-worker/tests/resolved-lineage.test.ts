@@ -130,10 +130,6 @@ async function run(host: SixbHost): Promise<Record<string, DatasetVersion>> {
     executionId,
     pipelineId: "invoices",
   })
-  await host.queues.pipelines.enqueue({
-    projectId: host.id,
-    jobs: [{ id: runId, type: "pipeline.run.requested", payload: { runId } }],
-  })
 
   const worker = new PipelineWorker(host)
   await worker.start()

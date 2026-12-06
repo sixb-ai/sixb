@@ -8,7 +8,7 @@ records the run in `storage.syncRuns`. You normally do not import it: `sixb serv
 
 ## A run
 
-- `RunWorker` claims the run: a job only says which run to look at. See
+- `RunClaimWorker` claims the run from its table. See
   [`packages/core/src/workers/README.md`](../core/src/workers/README.md).
 - `runSyncJob` reads the source from the checkpoint of the last succeeded run, staging rows in a lake
   session, and validates them as they pass.
@@ -54,7 +54,7 @@ that resumes has two cases, and one that never prepared a commit has only the se
   checkpoint and row count it prepared, without reading the source, and announces the version.
 - It did not. It reads again from the same checkpoint, and nothing is written twice.
 
-A stopped worker writes nothing: the run stays `running` and the next delivery takes it up.
+A stopped worker writes nothing: the run stays `running` and the next claim takes it up once its lease ends.
 
 ## Development
 

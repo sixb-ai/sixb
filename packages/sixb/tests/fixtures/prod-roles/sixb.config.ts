@@ -93,9 +93,6 @@ class SharedQueues implements Queues {
   get renders() {
     return this.inner.renders
   }
-  get pipelines() {
-    return this.inner.pipelines
-  }
   get projections() {
     return this.inner.projections
   }

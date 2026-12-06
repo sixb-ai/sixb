@@ -1,18 +1,14 @@
-import { reportRunFailure } from "../error-reporting/capability"
-import { toSixbFailure } from "../errors/internal"
 import type { RunDispatcher } from "../execution/dispatch"
 import { createPrimitiveExecutionRecord } from "../execution/durable"
-import type { Queues } from "../queues"
 import type { SixbDefinitions } from "../runtime/definitions"
 import type { CreateExecutionInput, PipelineRunRecord, RunJoinRecord, Storage } from "../storage"
-import { PIPELINE_RUN_FAILURE_CODES, PipelineRunError } from "../storage"
+import { PipelineRunError } from "../storage"
 import {
-  dispatchQueuedRun,
+  type AdmissionRunStore,
+  admitRun,
   hasAutomaticRunProvenance,
-  type QueuedRunPrimitive,
-  type QueuedRunStore,
-  type RunPublication,
-} from "../workers/queued-run-dispatch"
+  type RunAdmissionPrimitive,
+} from "../workers/run-admission"
 import { PipelineError } from "./errors"
 import type { PipelineRunRequestOptions, PipelineRunRequestResult } from "./request"
 import type { PipelineDefinition } from "./types"
@@ -27,7 +23,6 @@ export interface AutomaticPipelineRunDispatchInput extends PipelineRunRequestOpt
   readonly runId: string
   readonly source: AutomaticPipelineExecutionSource
   readonly correlationId: string
-  readonly metadata?: Readonly<Record<string, string>>
 }
 
 export type PipelineRunDispatchPort = RunDispatcher<
@@ -39,20 +34,16 @@ export interface PipelineRunDispatcherDependencies {
   readonly id: string
   readonly definitions: Pick<SixbDefinitions, "pipelines">
   readonly storage: Storage
-  readonly queues: Pick<Queues, "pipelines">
 }
 
 interface DispatchPipelineRunInput extends PipelineRunRequestOptions {
-  readonly errorReporterHost: object
   readonly projectId: string
   readonly pipeline: PipelineDefinition
   readonly storage: Storage
-  readonly queue: Queues["pipelines"]
-  readonly metadata?: Readonly<Record<string, string>>
   readonly createExecution: (executionId: string, runId: string) => Promise<CreateExecutionInput>
   readonly validateExistingRun?: (run: PipelineRunRecord, storage: Storage) => Promise<void>
   readonly validateExistingJoin?: (join: RunJoinRecord) => void
-  /** A trigger, not a caller (see `dispatchQueuedRun`). */
+  /** A trigger, not a caller (see `AdmitRunInput`). */
   readonly automatic?: boolean
   /** Return a run of this Pipeline that has not started yet instead of queueing another one. */
   readonly joinQueuedRun?: boolean
@@ -68,13 +59,10 @@ export class PipelineRunDispatcher implements PipelineRunDispatchPort {
     if (!pipeline) throw new PipelineError(`[Sixb] Unknown pipeline '${input.pipelineId}'`)
 
     return dispatchPipelineRun({
-      errorReporterHost: this.dependencies,
       projectId: this.dependencies.id,
       pipeline,
       storage: this.dependencies.storage,
-      queue: this.dependencies.queues.pipelines,
       runId: input.runId,
-      metadata: input.metadata,
       automatic: true,
       validateExistingRun: (run, storage) =>
         assertAutomaticExecutionIdentity(storage, this.dependencies.id, input, run),
@@ -95,77 +83,41 @@ export class PipelineRunDispatcher implements PipelineRunDispatchPort {
   }
 }
 
-/** Persist a Pipeline execution and queued run before publishing its queue job. */
+/** Persist a Pipeline execution and queued run, which a pipeline worker claims. */
 export async function dispatchPipelineRun(
   input: DispatchPipelineRunInput
 ): Promise<PipelineRunRequestResult> {
-  return dispatchQueuedRun({
-    primitive: pipelineRunPrimitive(input),
+  const { run, created } = await admitRun({
+    primitive: pipelineRunAdmission(input),
     projectId: input.projectId,
     storage: input.storage,
     runId: input.runId,
-    metadata: input.metadata,
     createExecution: input.createExecution,
     validateExistingRun: input.validateExistingRun,
     validateExistingJoin: input.validateExistingJoin,
     automatic: input.automatic,
     joinQueuedRun: input.joinQueuedRun,
   })
+
+  return {
+    pipelineId: run.pipelineId,
+    runId: run.id,
+    queuedAt: run.queuedAt.toISOString(),
+    created,
+  }
 }
 
 /**
  * A run that has not started reads each input's latest version when its steps start, so any queued
  * run of this Pipeline already covers a trigger that arrives now.
  */
-function pipelineRunPrimitive(
+function pipelineRunAdmission(
   input: DispatchPipelineRunInput
-): QueuedRunPrimitive<PipelineRunRecord, PipelineRunRequestResult> {
-  const { projectId, pipeline } = input
-
+): RunAdmissionPrimitive<PipelineRunRecord> {
   return {
     label: "Pipeline",
-    failureDetails: (run) => ({ pipelineId: run.pipelineId }),
-
     store: (storage) => pipelineRunStore(input, requirePipelineRunStorage(storage)),
-    matches: (run) => run.pipelineId === pipeline.id,
-
-    async enqueue(job) {
-      const [enqueued] = await input.queue.enqueue({
-        projectId,
-        jobs: [
-          {
-            id: job.id,
-            type: "pipeline.run.requested",
-            payload: { runId: job.runId },
-            ...(job.metadata === undefined ? {} : { metadata: job.metadata }),
-          },
-        ],
-      })
-      return enqueued
-    },
-
-    async failPublication(run, failure, cause, at) {
-      const pipelineFailure = toSixbFailure(failure, {
-        allowedCodes: PIPELINE_RUN_FAILURE_CODES,
-        at,
-      })
-      const failed = await requirePipelineRunStorage(input.storage).finish({
-        projectId,
-        id: run.id,
-        status: "failed",
-        finishedAt: at,
-        error: pipelineFailure,
-      })
-      reportRunFailure(input.errorReporterHost, cause, {
-        projectId,
-        runKind: "pipeline",
-        run: { runId: failed.id, pipelineId: failed.pipelineId },
-        failure: pipelineFailure,
-      })
-    },
-
-    result: toRequestResult,
-
+    matches: (run) => run.pipelineId === input.pipeline.id,
     RunError: PipelineRunError,
     RequestError: PipelineError,
   }
@@ -174,7 +126,7 @@ function pipelineRunPrimitive(
 function pipelineRunStore(
   input: DispatchPipelineRunInput,
   runs: NonNullable<Storage["pipelineRuns"]>
-): QueuedRunStore<PipelineRunRecord> {
+): AdmissionRunStore<PipelineRunRecord> {
   const { projectId, pipeline } = input
 
   return {
@@ -192,28 +144,6 @@ function pipelineRunStore(
         pipelineId: pipeline.id,
         queuedAt: run.queuedAt,
       }),
-
-    requeue: (run, queuedAt) =>
-      runs.queue({
-        projectId,
-        id: run.id,
-        executionId: run.executionId,
-        pipelineId: run.pipelineId,
-        queuedAt,
-      }),
-  }
-}
-
-function toRequestResult(
-  run: PipelineRunRecord,
-  publication?: RunPublication
-): PipelineRunRequestResult {
-  return {
-    pipelineId: run.pipelineId,
-    runId: run.id,
-    queuedAt: (publication?.queuedAt ?? run.queuedAt).toISOString(),
-    ...(publication ? { jobId: publication.jobId } : {}),
-    created: publication?.created ?? false,
   }
 }
 

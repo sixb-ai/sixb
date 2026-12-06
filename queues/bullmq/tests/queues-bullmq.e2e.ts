@@ -1,8 +1,8 @@
 import { afterAll, describe, expect, mock, test } from "bun:test"
 import { randomUUID } from "node:crypto"
 import { QueueWorker } from "@sixb/core/internal/workers"
-import type { ClaimedQueueJob, PipelineRunRequestedQueueJob } from "@sixb/core/queues"
-import { PIPELINE_RUN_FAILURE_CODES } from "@sixb/core/storage"
+import type { ClaimedQueueJob, WorkflowQueueJob } from "@sixb/core/queues"
+import { WORKFLOW_RUN_FAILURE_CODES } from "@sixb/core/storage"
 import { runQueueContractSuite } from "@sixb/core/testing"
 import { Job as BullJob, Queue as BullQueue } from "bullmq"
 import IORedis from "ioredis"
@@ -45,7 +45,7 @@ describe("BullMqQueues (Redis-specific)", () => {
     const id = "workflow:run-1:resume"
     const asked = (runId: string, replace: true | "settled") => ({
       id,
-      type: "pipeline.run.requested" as const,
+      type: "workflow.run.requested" as const,
       payload: { runId },
       replace,
     })
@@ -53,13 +53,13 @@ describe("BullMqQueues (Redis-specific)", () => {
     const remove = BullJob.prototype.remove
 
     try {
-      await queues.pipelines.enqueue({ projectId: "p", jobs: [asked("first", "settled")] })
-      const [claimed] = await queues.pipelines.claim({ projectId: "p", workerId: "w" })
-      await queues.pipelines.complete({ projectId: "p", jobId: id, leaseId: claimed!.leaseId })
+      await queues.workflows.enqueue({ projectId: "p", jobs: [asked("first", "settled")] })
+      const [claimed] = await queues.workflows.claim({ projectId: "p", workerId: "w" })
+      await queues.workflows.complete({ projectId: "p", jobId: id, leaseId: claimed!.leaseId })
 
       let replaced: Promise<unknown> | null = null
       const replace = () => {
-        replaced ??= queues.pipelines.enqueue({ projectId: "p", jobs: [asked("replace", true)] })
+        replaced ??= queues.workflows.enqueue({ projectId: "p", jobs: [asked("replace", true)] })
         return replaced
       }
       BullJob.prototype.remove = async function (this: BullJob, ...args) {
@@ -68,11 +68,11 @@ describe("BullMqQueues (Redis-specific)", () => {
         return remove.apply(this, args)
       }
 
-      await queues.pipelines.enqueue({ projectId: "p", jobs: [asked("settled", "settled")] })
+      await queues.workflows.enqueue({ projectId: "p", jobs: [asked("settled", "settled")] })
       BullJob.prototype.remove = remove
       await replace()
 
-      const claims = await queues.pipelines.claim({ projectId: "p", workerId: "w", limit: 5 })
+      const claims = await queues.workflows.claim({ projectId: "p", workerId: "w", limit: 5 })
       expect(claims.map((claim) => claim.job.payload.runId)).toEqual(["replace"])
     } finally {
       BullJob.prototype.remove = remove
@@ -86,17 +86,17 @@ describe("BullMqQueues (Redis-specific)", () => {
       const providerB = createTestQueues()
 
       try {
-        await providerA.pipelines.enqueue({
+        await providerA.workflows.enqueue({
           projectId: "shared-project",
-          jobs: [{ type: "pipeline.run.requested", payload: { runId: "run-a-1" } }],
+          jobs: [{ type: "workflow.run.requested", payload: { runId: "run-a-1" } }],
         })
 
-        const claimedByB = await providerB.pipelines.claim({
+        const claimedByB = await providerB.workflows.claim({
           projectId: "shared-project",
           workerId: "worker-b",
           limit: 10,
         })
-        const claimedByA = await providerA.pipelines.claim({
+        const claimedByA = await providerA.workflows.claim({
           projectId: "shared-project",
           workerId: "worker-a",
           limit: 10,
@@ -150,9 +150,9 @@ describe("BullMqQueues (Redis-specific)", () => {
       const provider = new BullMqQueues({ connection: borrowed, prefix: "sixb-test-borrowed" })
 
       try {
-        await provider.pipelines.enqueue({
+        await provider.workflows.enqueue({
           projectId: "project-a",
-          jobs: [{ type: "pipeline.run.requested", payload: { runId: "run-s-1" } }],
+          jobs: [{ type: "workflow.run.requested", payload: { runId: "run-s-1" } }],
         })
 
         expect(duplicateSpy).not.toHaveBeenCalled()
@@ -167,9 +167,9 @@ describe("BullMqQueues (Redis-specific)", () => {
       const provider = new BullMqQueues({ connection: borrowed, prefix: "sixb-test-borrowed" })
 
       try {
-        await provider.pipelines.enqueue({
+        await provider.workflows.enqueue({
           projectId: "project-a",
-          jobs: [{ type: "pipeline.run.requested", payload: { runId: "run-s-1" } }],
+          jobs: [{ type: "workflow.run.requested", payload: { runId: "run-s-1" } }],
         })
         await provider.close()
 
@@ -233,17 +233,17 @@ describe("BullMqQueues (Redis-specific)", () => {
       const provider = createTestQueues({ defaultLeaseMs: 100, stalledInterval: 50 })
 
       try {
-        const [job] = await provider.pipelines.enqueue({
+        const [job] = await provider.workflows.enqueue({
           projectId: "project-a",
-          jobs: [{ type: "pipeline.run.requested", payload: { runId: "run-s-1" } }],
+          jobs: [{ type: "workflow.run.requested", payload: { runId: "run-s-1" } }],
         })
-        const [firstClaim] = await provider.pipelines.claim({
+        const [firstClaim] = await provider.workflows.claim({
           projectId: "project-a",
           workerId: "worker-1",
         })
 
         await Bun.sleep(300)
-        const [secondClaim] = await provider.pipelines.claim({
+        const [secondClaim] = await provider.workflows.claim({
           projectId: "project-a",
           workerId: "worker-2",
         })
@@ -267,26 +267,24 @@ describe("BullMqQueues (Redis-specific)", () => {
         const projectId = "project-a"
         const provider = createTestQueues({ prefix })
         const redis = createBorrowedConnection()
-        const nativeQueue = new BullQueue("pipeline.runs", {
+        const nativeQueue = new BullQueue("workflow.runs", {
           connection: redis,
           prefix: `${prefix}:${projectId}`,
         })
         const executed: string[] = []
 
         class RecordingWorker extends QueueWorker<
-          PipelineRunRequestedQueueJob,
-          typeof PIPELINE_RUN_FAILURE_CODES
+          WorkflowQueueJob,
+          typeof WORKFLOW_RUN_FAILURE_CODES
         > {
-          protected async execute(
-            claimed: ClaimedQueueJob<PipelineRunRequestedQueueJob>
-          ): Promise<void> {
+          protected async execute(claimed: ClaimedQueueJob<WorkflowQueueJob>): Promise<void> {
             executed.push(claimed.job.id)
           }
         }
         const worker = new RecordingWorker({
           projectId,
-          queue: provider.pipelines,
-          failureCodes: PIPELINE_RUN_FAILURE_CODES,
+          queue: provider.workflows,
+          failureCodes: WORKFLOW_RUN_FAILURE_CODES,
           workerId: "worker-1",
         })
 
@@ -295,9 +293,9 @@ describe("BullMqQueues (Redis-specific)", () => {
           await blockedReadUnder(redis, prefix)
 
           const stopping = shutdown === "drain" ? worker.drain() : worker.stop()
-          const [queued] = await provider.pipelines.enqueue({
+          const [queued] = await provider.workflows.enqueue({
             projectId,
-            jobs: [{ type: "pipeline.run.requested", payload: { runId: "run-s-1" } }],
+            jobs: [{ type: "workflow.run.requested", payload: { runId: "run-s-1" } }],
           })
           await stopping
 
@@ -325,35 +323,35 @@ describe("BullMqQueues (Redis-specific)", () => {
       const prefix = "sixb-test-terminal-failure"
       const projectId = "project-a"
       const provider = new BullMqQueues({ connection, prefix, removeOnFail: { count: 10 } })
-      const nativeQueue = new BullQueue("pipeline.runs", {
+      const nativeQueue = new BullQueue("workflow.runs", {
         connection,
         prefix: `${prefix}:${projectId}`,
       })
 
       try {
-        const [job] = await provider.pipelines.enqueue({
+        const [job] = await provider.workflows.enqueue({
           projectId,
-          jobs: [{ type: "pipeline.run.requested", payload: { runId: "pipeline-run-a" } }],
+          jobs: [{ type: "workflow.run.requested", payload: { runId: "workflow-run-a" } }],
         })
-        const [claimed] = await provider.pipelines.claim({ projectId, workerId: "worker-a" })
+        const [claimed] = await provider.workflows.claim({ projectId, workerId: "worker-a" })
 
-        await provider.pipelines.fail({
+        await provider.workflows.fail({
           projectId,
           jobId: job!.id,
           leaseId: claimed!.leaseId,
           failure: {
             code: "internal.unexpected",
             retryable: false,
-            message: "Pipeline execution failed.",
+            message: "Workflow execution failed.",
             at: "2026-01-01T00:00:00.000Z",
-            details: { pipelineId: "pipeline-a" },
+            details: { workflowId: "workflow-a" },
           },
         })
 
         const nativeJob = await nativeQueue.getJob(toBullMqJobId(job!.id))
-        expect(nativeJob?.failedReason).toBe("Pipeline execution failed.")
+        expect(nativeJob?.failedReason).toBe("Workflow execution failed.")
         expect(nativeJob?.stacktrace?.[0]).toContain(
-          "internal.unexpected: Pipeline execution failed."
+          "internal.unexpected: Workflow execution failed."
         )
       } finally {
         await nativeQueue.close()
@@ -370,9 +368,9 @@ describe("BullMqQueues (Redis-specific)", () => {
       await provider.close()
 
       await expect(
-        provider.pipelines.enqueue({
+        provider.workflows.enqueue({
           projectId: "project-a",
-          jobs: [{ type: "pipeline.run.requested", payload: { runId: "run-s-1" } }],
+          jobs: [{ type: "workflow.run.requested", payload: { runId: "run-s-1" } }],
         })
       ).rejects.toThrow(/closed/i)
     })

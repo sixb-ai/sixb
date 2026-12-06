@@ -34,9 +34,6 @@ const stateDir = requireEnv("RECOVERY_STATE_DIR")
 const projectId = "recovery-infra"
 const runId = "run-1"
 
-/** Short enough for a real lease to run out while the test waits, in the process that dies. */
-const CRASHING_LEASE_MS = 1_500
-
 function requireEnv(name: string): string {
   const value = process.env[name]
   if (!value) throw new Error(`[Test] ${name} is not set.`)
@@ -152,16 +149,6 @@ async function queueRun(): Promise<void> {
   })
 }
 
-/** A sync worker claims the run from its table: only a pipeline run needs a job. */
-async function publishJob(id = runId): Promise<void> {
-  if (primitive === "sync") return
-
-  await queues.pipelines.enqueue({
-    projectId,
-    jobs: [{ id, type: "pipeline.run.requested", payload: { runId } }],
-  })
-}
-
 async function seedSource(): Promise<void> {
   await lakeStorage.createDataset(source)
   const seed = await lakeStorage.beginWrite({ dataset: source, mode: "snapshot" })
@@ -185,24 +172,16 @@ function killRightAfterCommit(): void {
   }
 }
 
-/** A pipeline worker takes a real, short queue lease here. It never gets to renew it. */
-function shortenTheQueueLease(): void {
-  if (primitive === "sync") return
-
-  const claim = queues.pipelines.claim.bind(queues.pipelines)
-  queues.pipelines.claim = (input) => claim({ ...input, leaseMs: CRASHING_LEASE_MS })
-}
+const table = primitive === "sync" ? "sync_runs" : "pipeline_runs"
 
 /**
- * A sync run's lease lasts a minute on the database's clock, too long for this test to wait out.
- * It ends here, as it would have by then.
+ * A run's lease lasts a minute on the database's clock, too long for this test to wait out. It ends
+ * here, as it would have by then.
  */
-async function letTheSyncLeaseRunOut(): Promise<void> {
-  if (primitive !== "sync") return
-
+async function letTheLeaseRunOut(): Promise<void> {
   const sql = new Bun.SQL(requireEnv("RECOVERY_POSTGRES_URL"))
   await sql.unsafe(
-    `UPDATE sixb.sync_runs SET execution_queue_lease_expires_at = now() WHERE id = '${runId}'`
+    `UPDATE sixb.${table} SET execution_queue_lease_expires_at = now() WHERE id = '${runId}'`
   )
   await sql.close()
 }
@@ -210,7 +189,6 @@ async function letTheSyncLeaseRunOut(): Promise<void> {
 /** What a worker of the previous version wrote when it started a run: no token, and no lease. */
 async function writeAsAnOldWorker(startedAt: string): Promise<void> {
   const sql = new Bun.SQL(requireEnv("RECOVERY_POSTGRES_URL"))
-  const table = primitive === "sync" ? "sync_runs" : "pipeline_runs"
 
   await sql.unsafe(
     `UPDATE sixb.${table} SET status = 'running', started_at = ${startedAt}, attempt = 1
@@ -253,10 +231,8 @@ if (phase === "crash") {
   await seedSource()
 
   killRightAfterCommit()
-  shortenTheQueueLease()
 
   await queueRun()
-  await publishJob()
   await createWorker().start()
   await settled()
 
@@ -264,45 +240,39 @@ if (phase === "crash") {
 }
 
 if (phase === "resume") {
-  await letTheSyncLeaseRunOut()
+  await letTheLeaseRunOut()
   await createWorker().start()
   await settled()
 
   report({ run: await readRun(), orders: await readOrders() })
 }
 
-/** Counts how often a worker of this version looked at the run and left it alone. */
+/** Counts how often a worker of this version looked for a run and left this one alone. */
 function countPassesOver(): () => number {
   let passes = 0
-
-  if (primitive === "sync") {
-    const claimNext = syncRuns.claimNext.bind(syncRuns)
-    syncRuns.claimNext = async (input) => {
+  const counted =
+    <TInput, TTaken>(claimNext: (input: TInput) => Promise<TTaken | null>) =>
+    async (input: TInput) => {
       const taken = await claimNext(input)
       if (!taken) passes += 1
       return taken
     }
-  } else {
-    const retry = queues.pipelines.retry.bind(queues.pipelines)
-    queues.pipelines.retry = async (input) => {
-      passes += 1
-      return retry(input)
-    }
-  }
+
+  if (primitive === "sync") syncRuns.claimNext = counted(syncRuns.claimNext.bind(syncRuns))
+  else pipelineRuns.claimNext = counted(pipelineRuns.claimNext.bind(pipelineRuns))
 
   return () => passes
 }
 
 /**
  * A rolling deploy: a worker of the previous version holds this run, and wrote what it knew how to
- * write. A worker of this version comes to the run, by a job or by a claim, and must leave it alone.
+ * write. A worker of this version claims from the run's table, and must leave it alone.
  */
 if (phase === "old-worker") {
   await queueRun()
   await writeAsAnOldWorker("now()")
 
   const passes = countPassesOver()
-  await publishJob(`${runId}:from-the-old-dispatcher`)
 
   const worker = createWorker()
   await worker.start()

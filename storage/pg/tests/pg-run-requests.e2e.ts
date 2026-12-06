@@ -28,7 +28,7 @@ import { createTestStorage, disposeTestStorage } from "./helpers"
 // Run requests on PostgreSQL, many at once, as a step requesting a run per thread sends them.
 //
 // Reproduce the conflicts these tests guard against: pass `{ isolation: "serializable" }` again in
-// `runAdmissionTransaction` (packages/core/src/workers/queued-run-dispatch.ts) for a request that
+// `runAdmissionTransaction` (packages/core/src/workers/run-admission.ts) for a request that
 // does not join. Reading a run id that does not exist yet then locks the B-tree page it would sit
 // on, neighbouring ids share that page, and requests fail with `serialization_failure`; requests
 // for one id fail the same way instead of finding the run.
@@ -134,7 +134,7 @@ async function project(options: { readonly defaultIsolation?: "repeatable read" 
     return row
   }
 
-  const jobs = async (queue: "workflows" | "pipelines" | "projections") =>
+  const jobs = async (queue: "workflows" | "projections") =>
     (await queues[queue].claim({ projectId: host.id, workerId: "test", limit: 100 })).length
 
   const joins = async (table: "sync_run_joins" | "pipeline_run_joins") => {
@@ -309,7 +309,7 @@ describe("Run requests on PostgreSQL", () => {
   })
 
   test("concurrent sync and pipeline requests for neighbouring run ids all queue their run", async () => {
-    const { sixb, count, jobs } = await project()
+    const { sixb, count } = await project()
 
     const syncs = await settle(
       Array.from({ length: CONCURRENT }, (_, index) =>
@@ -331,14 +331,12 @@ describe("Run requests on PostgreSQL", () => {
       runs: CONCURRENT,
       executions: CONCURRENT,
     })
-    expect(await jobs("pipelines")).toBe(CONCURRENT)
   })
 
-  // Reproduce the second guard here: drop `ON CONFLICT (project_id, id) DO NOTHING` from the
-  // pipeline queue insert (storage/pg/src/pg-pipeline-run-storage.ts). The losing insert then aborts
-  // its transaction before the queue can read the run that won, and the request fails.
+  // The losing insert aborts its transaction, and the request reads the run that won outside it.
+  // Reproduce: rethrow from the `catch` in `admitRun` without reading the run again.
   test("one sync or pipeline run id requested at once is created once, and the others find it", async () => {
-    const { sixb, count, jobs } = await project()
+    const { sixb, count } = await project()
 
     const syncs = await settle(
       Array.from({ length: CONCURRENT }, () =>
@@ -357,7 +355,6 @@ describe("Run requests on PostgreSQL", () => {
     expect(createdCounts(pipelines)).toEqual({ created: 1, existing: CONCURRENT - 1, errors: [] })
     expect(await count("sync_runs", "sync")).toEqual({ runs: 1, executions: 1 })
     expect(await count("pipeline_runs", "pipeline")).toEqual({ runs: 1, executions: 1 })
-    expect(await jobs("pipelines")).toBe(1)
   })
 
   // Reproduce: pass `{ isolation: "serializable" }` again for the transaction in
@@ -463,7 +460,7 @@ describe.each(["sync", "pipeline"] as const)("Triggers of a %s on PostgreSQL", (
   })
 
   // The orchestrator reads retained events again from the start on every deploy. Reproduce: make
-  // `findRequestedRun` (packages/core/src/workers/queued-run-dispatch.ts) ignore a join. The
+  // `findRequestedRun` (packages/core/src/workers/run-admission.ts) ignore a join. The
   // triggers that joined then find no run under their ids, nothing queued, and queue a new one.
   test("triggers replayed after the run they joined ended queue nothing", async () => {
     const target = await project()
