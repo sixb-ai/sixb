@@ -13,9 +13,11 @@ import { createKernelScope } from "../src/execution/scopes"
 import { createOntologyMaterializer } from "../src/materializer/materializer"
 import { EmbeddingModelResponseError } from "../src/models/embedding-model"
 import { VectorIndexingDeferred } from "../src/objects/vectors/indexing"
+import { VectorIndexingDispatcher } from "../src/objects/vectors/indexing-dispatch"
 import { getVectorIndexingRuntime } from "../src/objects/vectors/indexing-runtime"
 import { vectorSources } from "../src/objects/vectors/profile"
 import { ProjectionRegistry } from "../src/projections/registry"
+import { type ClaimedJob, InMemoryJobStorage, JOB_MAX_ATTEMPTS } from "../src/storage/jobs"
 import { getInMemoryOntologyStorageTestingAdapter } from "../src/storage/ontology/in-memory/testing"
 import { createTestSixb } from "../src/testing"
 import { createTestRuntimeDeps, waitFor } from "./test-runtime-deps"
@@ -440,11 +442,18 @@ test("automatic indexing rejects catalog representation drift before inference",
 })
 
 describe("vector indexing dispatch", () => {
-  const claim = (f: ReturnType<typeof fixture>) =>
-    f.queues.vectorIndexing.claim({ projectId: f.host.id, workerId: "test", limit: 10 })
+  /** Every `vector.index` job ready now. */
+  const claim = async (f: ReturnType<typeof fixture>) => {
+    const claimed: ClaimedJob[] = []
+    for (;;) {
+      const job = await f.storage.jobs.claimNext({ projectId: f.host.id, kinds: ["vector.index"] })
+      if (!job) return claimed
+      claimed.push(job)
+    }
+  }
 
-  test("a commit hands its intent to the queue without a poll", async () => {
-    // Removal proof: drop `this.vectorIndexing?.notify()` from SixbHost; nothing is ever enqueued.
+  test("a commit hands its intent to a job without a poll", async () => {
+    // Removal proof: drop `this.vectorIndexing?.notify()` from SixbHost; nothing is ever put.
     const f = fixture()
     await f.write("source")
     const [work] = await f.due()
@@ -452,25 +461,24 @@ describe("vector indexing dispatch", () => {
       () => claim(f),
       (jobs) => jobs.length > 0
     )
-    expect(claimed.map(({ job }) => job.payload.indexingId)).toEqual([work!.id])
+    expect(claimed.map((job) => job.payload)).toEqual([{ indexingId: work!.id }])
   })
 
   test("maintenance dispatches intent that its commit could not hand off", async () => {
-    // Removal proof: drop the vector drain from OntologyMaintenance.runPass; nothing is enqueued.
+    // Removal proof: drop the vector drain from OntologyMaintenance.runPass; nothing is put.
     const f = fixture()
-    const queue = f.queues.vectorIndexing
-    const enqueue = queue.enqueue.bind(queue)
     const logged = spyOn(console, "error").mockImplementation(() => {})
+    // Storage hands out a proxy of its job store, so the store's own method is replaced.
+    const put = spyOn(InMemoryJobStorage.prototype, "put").mockRejectedValue(
+      new Error("jobs unavailable")
+    )
     try {
-      queue.enqueue = async () => {
-        throw new Error("queue unavailable")
-      }
       await f.write("source")
       await waitFor(
         () => logged.mock.calls.length,
         (calls) => calls > 0
       )
-      queue.enqueue = enqueue
+      put.mockRestore()
       expect(await claim(f)).toEqual([])
       const maintenance = await f.host.startOntologyMaintenance()
       try {
@@ -483,7 +491,37 @@ describe("vector indexing dispatch", () => {
         await maintenance.stop()
       }
     } finally {
+      put.mockRestore()
       logged.mockRestore()
     }
+  })
+
+  test("intent whose job's workers were all lost is asked for again", async () => {
+    // Removal proof: drop `replace` from the dispatcher's put; the failed job holds the key and
+    // nothing is claimed.
+    const f = fixture()
+    await f.write("source")
+    const [work] = await f.due()
+    const projectId = f.host.id
+
+    let now = Date.now()
+    const jobs = new InMemoryJobStorage({ now: () => new Date(now) })
+    const take = () => jobs.claimNext({ projectId, kinds: ["vector.index"] })
+    // Due again whenever it is asked for, as intent no job has completed is.
+    const indexing = { ...f.indexing, listDue: async () => [work!], dispatched: async () => {} }
+    const dispatcher = new VectorIndexingDispatcher(projectId, indexing, jobs)
+    await dispatcher.drain()
+
+    for (let attempt = 1; attempt <= JOB_MAX_ATTEMPTS; attempt += 1) {
+      const job = await take()
+      if (!job) throw new Error("The indexing was not claimed.")
+      now = job.execution.leaseExpiresAt.getTime()
+    }
+    const lost = await take()
+    await jobs.retry({ ...lost!, executionToken: lost!.execution.token, error: lost!.givenUp! })
+    expect(await take()).toBeNull()
+
+    await dispatcher.drain()
+    expect(await take()).toMatchObject({ payload: { indexingId: work!.id }, attempt: 1 })
   })
 })

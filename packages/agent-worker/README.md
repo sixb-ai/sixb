@@ -22,8 +22,8 @@ await worker.start()
 ```
 
 For agent execution, `sixb` must provide `storage.agents`, `storage.aiUsage`, `storage.aiCosts`, `storage.auth`,
-`queues.agents` (model-call recovery), `queues.turnIndexing`, `definitions.models` (or workflow
-agent steps), `broker`, and `sandboxes`.
+`queues.agents` (model-call recovery), `definitions.models` (or workflow agent steps), `broker`,
+and `sandboxes`.
 
 Embedding-only projects can start `new AgentWorker(sixb, {})` for accounting recovery without a
 sandbox or API origin. See [recovery-only operation](./docs/usage-accounting.md#recovery-only-operation).
@@ -64,10 +64,11 @@ sandbox or API origin. See [recovery-only operation](./docs/usage-accounting.md#
   billed already, so the repair pass ends it `cancelled` with `finishReason: "interrupted"` once
   its lease lapsed, children and held approvals with it, and the user chooses whether to run it
   again.
-- Each conversation's turn vectors, which the Agent searches earlier conversations by, are kept
-  current on their own lane, `queues.turnIndexing`: the worker consumes it beside its own, two jobs
-  at a time, so indexing never takes a turn's slot. See
-  [turn vectors](../core/src/agents/turn-vectors/README.md).
+- The jobs an agent's work leaves that need no sandbox, `agent.thread.index` and
+  `agent.model-call.check`, are not this worker's: `agentJobHandlers(sixb)` hands them to the
+  orchestrator's job worker, so they never take a turn's slot. See
+  [turn vectors](../core/src/agents/turn-vectors/README.md) and
+  [model execution](../core/src/models/execution/README.md).
 - Every completed provider call from Sixb's owned model loop is appended to `storage.aiUsage` with
   an immutable valuation in `storage.aiCosts`; API conversation and workflow-agent summaries are
   derived from that ledger. A conversation turn's usage and cost cover everything below its

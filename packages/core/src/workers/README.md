@@ -283,6 +283,10 @@ so the stores differ only in SQL.
 | a running job | no-op | stores it as the job's `replacement` |
 | a job finished within a day | no-op | waits again, at attempt 0 |
 
+`replace: "failed"` replaces only a job that failed for good. Ingest flushes and vector indexing ask
+that way: their work stays in storage until it is done and is asked for on a rhythm, so a job whose
+workers were all lost starts over at the next ask, not a day later.
+
 A key keeps one job, the latest asked for: a replacement waits in the job's place once its claim
 lets go, however it does (`complete`, `retry`, `handBack`, or a lease that lapses). A handler that
 wants to run again later puts its own job with `replace` and a delay, and returns.
@@ -290,8 +294,8 @@ wants to run again later puts its own job with `replace` and a delay, and return
 | | Value |
 | --- | --- |
 | Lease | `RUN_LEASE_MS`, 60 s, on the store's clock, renewed by `keepLease` |
-| A failed attempt (`retry`) | waits 1 s, doubling, at most 60 s; the fifth fails the job, with its error |
-| A lapsed lease | the next claim takes the job, one attempt further; past the fifth it fails instead |
+| A failed attempt (`retry`) | waits 1 s, doubling, at most 60 s, or the `delayMs` it names; the fifth fails the job, with its error |
+| A lapsed lease | the next claim takes the job, one attempt further; past the fifth it comes back `givenUp`, and its worker fails it, after the kind's `giveUp` keeps why |
 | A stop (`handBack`) | ready at once, its attempt given back |
 | A finished job | kept 24 h (`JOB_RETENTION_MS`), so a repeat put is a no-op; then purged |
 
@@ -302,8 +306,21 @@ no longer holds the job; nothing is fenced beyond that, so a handler's effects m
 twice.
 
 `JobWorker` runs a handler per kind on `claimLoop`. A handler that returns completes the job; one
-that throws retries it; a stop hands it back; a lost lease lets go of nothing. A job it could not
-complete is left to its lease, and runs again. The orchestrator's maintenance loop purges finished
-jobs once an hour (`jobsPass`).
+that throws retries it, after its own delay when it throws `RetryLater`; a stop hands it back; a
+lost lease lets go of nothing. A job it could not complete is left to its lease, and runs again.
+The orchestrator's maintenance loop purges finished jobs once an hour (`jobsPass`).
+
+Every kind the framework puts, with its payload, is in `job-kinds.ts`; `putJob` and `jobHandlers`
+type both ends by it. A job that must never fail, because its intent lives elsewhere in storage,
+puts itself again with `replace` (`putJobAgain`), which starts its attempts over: one whose wait
+should grow counts its failures in its payload.
+
+| Kind | Key | Claimed by | Asked for again by |
+| --- | --- | --- | --- |
+| `dataset.ingest.flush` | `<dataset>:<request>` | lake worker | the next `ingest`, and the orchestrator's `ingest` pass |
+| `lake.retention` | the interval's start | lake worker | the next interval |
+| `vector.index` | the batch, or the work item | orchestrator | the ontology pass |
+| `agent.thread.index` | the thread | orchestrator | the agent worker's turn-indexing repair |
+| `agent.model-call.check` | the call | orchestrator | each look while pending; upgrading seeds pending generations |
 
 `runJobStorageContractSuite` in `packages/core/src/testing` holds the three stores to this.

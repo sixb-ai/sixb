@@ -15,6 +15,7 @@ import {
   SixbHost,
 } from "@sixb/core"
 import type { LakeMaintenance, LakeRetentionReport } from "@sixb/core/lake-storage"
+import type { PutJobInput } from "@sixb/core/storage"
 import { createTestingScope } from "../../core/src/execution/scopes"
 import { LakeWorker, type LakeWorkerOptions } from "../src"
 
@@ -80,23 +81,22 @@ function createHost(
 ) {
   const lakeStorage = new ControlledLakeStorage()
   lakes.push(lakeStorage)
-  const queues = new InMemoryQueues()
   const sixb = new SixbHost({
     id: PROJECT_ID,
     ontology: [Room],
     datasets: input.ingest ? [rooms, people] : [rooms],
     broker: new InMemoryBroker(),
     storage: new InMemoryStorage(),
+    queues: new InMemoryQueues(),
     lakeStorage,
     lakeMaintenance: input.lakeMaintenance,
     blobStorage: new InMemoryBlobStorage(),
-    queues,
     onError: (_error, context) => {
       input.errors?.push(context)
     },
   })
 
-  return { sixb, lakeStorage, queues }
+  return { sixb, lakeStorage, jobs: sixb.storage.jobs }
 }
 
 async function start(sixb: SixbHost, options?: LakeWorkerOptions) {
@@ -122,39 +122,50 @@ function person(id: string) {
   return { id, name: `Person ${id}` }
 }
 
-/** Queues a flush for what waits, as the orchestrator's `ingest` pass does. */
-async function askLikeTheIngestPass(sixb: SixbHost, queues: InMemoryQueues) {
+/** Asks for a flush for what waits, as the orchestrator's `ingest` pass does. */
+async function askLikeTheIngestPass(sixb: SixbHost) {
   const summaries = await sixb.storage.datasetIngest!.summarize({ projectId: PROJECT_ID })
 
   for (const { request, pendingDeliveries, leaseExpiresAt } of summaries) {
-    if (pendingDeliveries > 0 && leaseExpiresAt === null) await enqueueFlush(queues, request)
+    if (pendingDeliveries > 0 && leaseExpiresAt === null) await putFlush(sixb, request)
   }
 }
 
-async function enqueueFlush(queues: InMemoryQueues, request: number) {
-  await queues.lake.enqueue({
-    projectId: PROJECT_ID,
-    jobs: [
-      {
-        id: `ingest-flush:${people.id}:${request}`,
-        type: "dataset.ingest.flush.requested",
-        payload: { datasetId: people.id },
-      },
-    ],
-  })
+const flushRef = (request: number) => ({
+  projectId: PROJECT_ID,
+  kind: "dataset.ingest.flush",
+  key: `${people.id}:${request}`,
+})
+
+async function putFlush(sixb: SixbHost, request: number) {
+  await sixb.storage.jobs.put({ ...flushRef(request), payload: { datasetId: people.id } })
 }
 
-async function enqueueRetention(queues: InMemoryQueues, intervalStart: string) {
-  await queues.lake.enqueue({
-    projectId: PROJECT_ID,
-    jobs: [
-      {
-        id: `lake-retention:${intervalStart}`,
-        type: "lake.retention.requested",
-        payload: { intervalStart },
-      },
-    ],
-  })
+const retentionRef = (intervalStart: string) => ({
+  projectId: PROJECT_ID,
+  kind: "lake.retention",
+  key: intervalStart,
+})
+
+async function putRetention(sixb: SixbHost, intervalStart: string) {
+  await sixb.storage.jobs.put({ ...retentionRef(intervalStart), payload: { intervalStart } })
+}
+
+/** The jobs the worker asks for again, with `replace`, as it asks. */
+function recordAgain(sixb: SixbHost): PutJobInput[] {
+  const again: PutJobInput[] = []
+  const put = sixb.storage.jobs.put.bind(sixb.storage.jobs)
+  sixb.storage.jobs.put = async (input) => {
+    if (input.replace) again.push(input)
+    await put(input)
+  }
+  return again
+}
+
+/** Lets the worker's idle look pass: with nothing ready, it looks again a second later. */
+async function nextLook(): Promise<void> {
+  jest.advanceTimersByTime(1_000)
+  await settle()
 }
 
 /** Waits a bounded number of event-loop turns: fake timers freeze the clock a timeout would use. */
@@ -193,7 +204,7 @@ async function quietly<T>(run: () => Promise<T>): Promise<T> {
 }
 
 describe("LakeWorker", () => {
-  // Reproduce: drop DEFAULT_CONCURRENCY from `claimLimit` in worker.ts.
+  // Reproduce: drop DEFAULT_CONCURRENCY from `slots` in worker.ts.
   test("runs four jobs at once unless told otherwise", () => {
     const { sixb } = createHost()
 
@@ -204,56 +215,48 @@ describe("LakeWorker", () => {
   // Reproduce: set DEFAULT_CONCURRENCY to 1 in worker.ts, and the flush waits behind the run; or
   // drop the `retentionRunning` check, and each request takes a slot and runs beside the first.
   test("flushes ingested changes beside a retention run, and runs one retention at a time", async () => {
-    const { sixb, lakeStorage, queues } = createHost({ ingest: true })
-    await start(sixb)
+    jest.useFakeTimers()
+    const { sixb, lakeStorage } = createHost({ ingest: true })
     const now = Date.now()
 
     // More requests than slots: one runs, the others find it running and leave it the work.
     for (let minutes = 4; minutes >= 0; minutes -= 1) {
-      await enqueueRetention(queues, new Date(now - minutes * MINUTE).toISOString())
+      await putRetention(sixb, new Date(now - minutes * MINUTE).toISOString())
     }
+    await start(sixb)
     await eventually(() => lakeStorage.passes.length === 1)
 
     await ingestPerson(sixb, "1")
-    await enqueueFlush(queues, 0)
+    await putFlush(sixb, 0)
+    await nextLook()
     await eventuallyAsync(async () => (await lakeStorage.listVersions(people.id)).length === 1)
 
     lakeStorage.passes[0]!.resolve()
-    await eventually(() => false, 50).catch(() => {})
+    await settle(50)
     expect(lakeStorage.passes).toHaveLength(1)
   })
 
   // Reproduce: read the retention runtime alone, and refuse a host that does not run it.
   test("flushes a dataset that can be ingested, without retention", async () => {
-    const { sixb, lakeStorage, queues } = createHost({
+    const { sixb, lakeStorage } = createHost({
       ingest: true,
       lakeMaintenance: { enabled: false },
     })
-    await start(sixb)
 
     await ingestPerson(sixb, "1")
-    await enqueueFlush(queues, 0)
+    await putFlush(sixb, 0)
+    await start(sixb)
 
     await eventuallyAsync(async () => (await lakeStorage.listVersions(people.id)).length === 1)
   })
 
-  // Reproduce: return `{ kind: "fail" }` from `retryFlush` in worker.ts.
+  // Reproduce: throw from the flush handler's catch in worker.ts; the store fails the job at its
+  // fifth attempt, and a request whose key it keeps is never asked for again.
   test("retries a failing flush sooner at first, and never fails its job", async () => {
     jest.useFakeTimers()
     const errors: SixbErrorContext[] = []
-    const { sixb, lakeStorage, queues } = createHost({ ingest: true, errors })
-    const retried: string[] = []
-    const retry = queues.lake.retry.bind(queues.lake)
-    queues.lake.retry = async (input) => {
-      retried.push(input.availableAt ?? "now")
-      await retry(input)
-    }
-    const fail = queues.lake.fail.bind(queues.lake)
-    let failed = 0
-    queues.lake.fail = async (input) => {
-      failed += 1
-      await fail(input)
-    }
+    const { sixb, lakeStorage, jobs } = createHost({ ingest: true, errors })
+    const again = recordAgain(sixb)
 
     const beginMerge = lakeStorage.beginMerge.bind(lakeStorage)
     let offline = true
@@ -262,35 +265,70 @@ describe("LakeWorker", () => {
       return beginMerge(input)
     }
 
-    await start(sixb)
     await ingestPerson(sixb, "1")
+    await putFlush(sixb, 0)
+    await start(sixb)
 
     await quietly(async () => {
-      await enqueueFlush(queues, 0)
-      await eventually(() => retried.length === 1)
-      expect(Date.parse(retried[0]!) - Date.now()).toBe(1_000)
+      await eventually(() => again.length === 1)
+      expect(again[0]).toMatchObject({ ...flushRef(0), delayMs: 1_000 })
 
       jest.advanceTimersByTime(1_000)
-      await eventually(() => retried.length === 2)
-      expect(Date.parse(retried[1]!) - Date.now()).toBe(2_000)
+      await settle()
+      await nextLook()
+      await eventually(() => again.length === 2)
+      expect(again[1]).toMatchObject({ ...flushRef(0), delayMs: 2_000 })
 
       offline = false
       jest.advanceTimersByTime(2_000)
+      await settle()
+      await nextLook()
       await eventuallyAsync(async () => (await lakeStorage.listVersions(people.id)).length === 1)
     })
 
-    expect(failed).toBe(0)
+    expect(await jobs.get(flushRef(0))).toMatchObject({ state: "done" })
     expect(errors).toEqual([])
   })
 
+  // Reproduce: count the failures from `job.attempt` in the flush handler's catch; each try is a
+  // new job at its first attempt, and a refused lease is tried again every second, for good.
+  test("backs off a flush that storage refuses before it can hold the dataset", async () => {
+    jest.useFakeTimers()
+    const { sixb, lakeStorage } = createHost({ ingest: true })
+    const again = recordAgain(sixb)
+    const inbox = sixb.storage.datasetIngest!
+    const acquire = inbox.acquire.bind(inbox)
+    let offline = true
+    inbox.acquire = async (input) => {
+      if (offline) throw new Error("storage offline")
+      return acquire(input)
+    }
+
+    await ingestPerson(sixb, "1")
+    await putFlush(sixb, 0)
+    await start(sixb)
+
+    await quietly(async () => {
+      for (const [index, delayMs] of [1_000, 2_000, 4_000].entries()) {
+        await eventually(() => again.length === index + 1)
+        expect(again[index]).toMatchObject({ delayMs, payload: { failures: index + 1 } })
+        if (index === 2) offline = false
+        jest.advanceTimersByTime(delayMs)
+        await settle()
+        await nextLook()
+      }
+      await eventuallyAsync(async () => (await lakeStorage.listVersions(people.id)).length === 1)
+    })
+  })
+
   // The job that resumes a dead flush's batch runs under the open request, which only a new batch
-  // moves. Past its budget, asking again under that request names the job itself, and a queue
-  // ignores an id it remembers: the delivery joins the request, the `ingest` pass asks under the
-  // same id, and nothing flushes the dataset until the queue forgets the job.
+  // moves. Past its budget, asking again under that request names the job itself, which storage
+  // keeps a day: the delivery joins the request, the `ingest` pass asks under the same key, and
+  // nothing flushes the dataset until storage forgets the job.
   // Reproduce: leave `request` as it is in `handOver` (provider.ts).
   test("a job that resumes a batch and spends its budget leaves a job for what came after", async () => {
     jest.useFakeTimers()
-    const { sixb, lakeStorage, queues } = createHost({ ingest: true })
+    const { sixb, lakeStorage } = createHost({ ingest: true })
     const inbox = sixb.storage.datasetIngest!
 
     await ingestPerson(sixb, "1")
@@ -314,11 +352,12 @@ describe("LakeWorker", () => {
       return beginMerge(input)
     }
 
+    await askLikeTheIngestPass(sixb)
     await start(sixb)
-    await askLikeTheIngestPass(sixb, queues)
 
     await eventuallyAsync(async () => (await lakeStorage.listVersions(people.id)).length >= 1)
-    await askLikeTheIngestPass(sixb, queues)
+    await askLikeTheIngestPass(sixb)
+    await nextLook()
 
     await eventuallyAsync(async () => (await lakeStorage.listVersions(people.id)).length === 2)
     expect(await inbox.summarize({ projectId: PROJECT_ID })).toEqual([])
@@ -326,42 +365,38 @@ describe("LakeWorker", () => {
 
   // No orchestrator runs here: the worker and the deliveries are all there is.
   // Reproduce: join any open request in `requestFlushIn` (provider.ts).
-  test("a later delivery restarts ingestion after the queue lost a request", async () => {
+  test("a later delivery restarts ingestion after storage refused a request's job", async () => {
     jest.useFakeTimers()
-    const { sixb, lakeStorage, queues } = createHost({ ingest: true })
+    const { sixb, lakeStorage, jobs } = createHost({ ingest: true })
     const handler = sixb.withScope(createTestingScope({ projectId: PROJECT_ID }))
     const ingest = (id: string) =>
       handler.datasets.ingest(people, { changes: [change.upsert(person(id))] })
 
     await start(sixb)
 
-    const enqueue = queues.lake.enqueue.bind(queues.lake)
-    queues.lake.enqueue = async () => {
-      throw new Error("queue offline")
+    const put = jobs.put.bind(jobs)
+    jobs.put = async () => {
+      throw new Error("storage offline")
     }
     await quietly(() => ingest("1"))
-    queues.lake.enqueue = enqueue
+    jobs.put = put
 
     jest.advanceTimersByTime(30_000)
     await ingest("2")
+    await nextLook()
 
     await eventuallyAsync(async () => (await lakeStorage.listVersions(people.id)).length === 1)
     expect(await sixb.storage.datasetIngest!.summarize({ projectId: PROJECT_ID })).toEqual([])
   })
 
-  // Reproduce: complete the job when the flush answers "busy", and the delivery waits for a
-  // request no job serves; or retry it when the other lease expires, and it waits up to a minute
-  // after that flush has finished.
+  // Reproduce: complete the job without asking again when the flush answers "busy", and the
+  // delivery waits for a request no job serves; or wait for the other lease to expire, and it
+  // waits up to a minute after that flush has finished.
   test("tries again within a second when another flush holds the dataset", async () => {
     jest.useFakeTimers()
     const errors: SixbErrorContext[] = []
-    const { sixb, lakeStorage, queues } = createHost({ ingest: true, errors })
-    const retried: string[] = []
-    const retry = queues.lake.retry.bind(queues.lake)
-    queues.lake.retry = async (input) => {
-      retried.push(input.availableAt ?? "now")
-      await retry(input)
-    }
+    const { sixb, lakeStorage } = createHost({ ingest: true, errors })
+    const again = recordAgain(sixb)
 
     await ingestPerson(sixb, "1")
     const inbox = sixb.storage.datasetIngest!
@@ -373,26 +408,28 @@ describe("LakeWorker", () => {
     })
     if (!held.acquired) throw new Error("expected the test to hold the lease")
 
+    await putFlush(sixb, 0)
     await start(sixb)
-    await enqueueFlush(queues, 0)
 
-    await eventually(() => retried.length === 1)
-    expect(Date.parse(retried[0]!) - Date.now()).toBe(1_000)
+    await eventually(() => again.length === 1)
+    expect(again[0]).toMatchObject({ ...flushRef(0), delayMs: 1_000 })
     expect(await lakeStorage.listVersions(people.id)).toEqual([])
 
     // The other flush finishes long before its lease would expire.
     await inbox.release({ lease: held.lease })
     jest.advanceTimersByTime(1_000)
+    await settle()
+    await nextLook()
 
     await eventuallyAsync(async () => (await lakeStorage.listVersions(people.id)).length === 1)
     expect(errors).toEqual([])
   })
 
   test("runs a retention request", async () => {
-    const { sixb, lakeStorage, queues } = createHost()
-    await start(sixb)
+    const { sixb, lakeStorage } = createHost()
 
-    await enqueueRetention(queues, new Date().toISOString())
+    await putRetention(sixb, new Date().toISOString())
+    await start(sixb)
 
     await eventually(() => lakeStorage.passes.length === 1)
     lakeStorage.passes[0]!.resolve()
@@ -401,35 +438,34 @@ describe("LakeWorker", () => {
   // Listing `lake` is what the docs ask of a deployment, and `enabled: false` what they offer as
   // the way out: the two together must not take the worker group down.
   test("idles when lake retention does not run on its own", async () => {
-    const { sixb, queues } = createHost({ lakeMaintenance: { enabled: false } })
-    const worker = await start(sixb)
+    const { sixb, jobs } = createHost({ lakeMaintenance: { enabled: false } })
+    const intervalStart = new Date().toISOString()
 
-    await enqueueRetention(queues, new Date().toISOString())
-    await eventually(() => false, 20).catch(() => {})
+    await putRetention(sixb, intervalStart)
+    const worker = await start(sixb)
+    await eventuallyAsync(
+      async () => (await jobs.get(retentionRef(intervalStart)))?.state === "done"
+    )
 
     await worker.stop()
     expect(await sixb.storage.lakeRetentionRuns?.getLast({ projectId: PROJECT_ID })).toBeNull()
   })
 
-  // Reproduce: return `{ kind: "retry" }` from onExecutionError in worker.ts.
+  // Reproduce: rethrow from the retention handler's catch in worker.ts; the job runs again.
   test("reports a failed run once and leaves the next interval to try again", async () => {
     const errors: SixbErrorContext[] = []
-    const { sixb, lakeStorage, queues } = createHost({ errors })
-    const failed: string[] = []
-    const fail = queues.lake.fail.bind(queues.lake)
-    queues.lake.fail = async (input) => {
-      await fail(input)
-      failed.push(input.jobId)
-    }
-    await start(sixb)
+    const { sixb, lakeStorage, jobs } = createHost({ errors })
     const intervalStart = new Date().toISOString()
 
-    await enqueueRetention(queues, intervalStart)
+    await putRetention(sixb, intervalStart)
+    await start(sixb)
     await eventually(() => lakeStorage.passes.length === 1)
     lakeStorage.passes[0]!.reject(new Error("catalog unreachable"))
-    await eventually(() => failed.length === 1)
+    await eventuallyAsync(
+      async () => (await jobs.get(retentionRef(intervalStart)))?.state === "done"
+    )
 
-    expect(failed).toEqual([`lake-retention:${intervalStart}`])
+    expect(await jobs.get(retentionRef(intervalStart))).toMatchObject({ attempt: 1 })
     expect(errors).toEqual([
       expect.objectContaining({
         type: "lake.retention.failed",
@@ -442,17 +478,17 @@ describe("LakeWorker", () => {
   })
 
   // On a short interval the run after a failure can land past the interval, which used to complete
-  // the job without a report. Reproduce: retry in onExecutionError and skip past the interval.
+  // the job without a report. Reproduce: retry the run instead, and skip past the interval.
   test("reports the failure of a run that outlasted its interval", async () => {
     jest.useFakeTimers()
     const errors: SixbErrorContext[] = []
-    const { sixb, lakeStorage, queues } = createHost({
+    const { sixb, lakeStorage } = createHost({
       errors,
       lakeMaintenance: { cleanupEvery: "2m" },
     })
-    await start(sixb)
 
-    await enqueueRetention(queues, new Date().toISOString())
+    await putRetention(sixb, new Date().toISOString())
+    await start(sixb)
     await eventually(() => lakeStorage.passes.length === 1)
 
     // In steps, as a clock moves: the job's one-minute lease renews on the way.
@@ -467,23 +503,24 @@ describe("LakeWorker", () => {
     expect(errors[0]?.type).toBe("lake.retention.failed")
   })
 
-  // Reproduce: return `{ kind: "fail" }` from an `onAbortError` override in worker.ts.
-  test("returns the job to the queue on shutdown, and reports nothing", async () => {
+  // Reproduce: report the error before the `signal.aborted` check in the retention handler.
+  test("hands the job back on shutdown, and reports nothing", async () => {
     const errors: SixbErrorContext[] = []
-    const { sixb, lakeStorage, queues } = createHost({ errors })
-    const worker = await start(sixb)
+    const { sixb, lakeStorage, jobs } = createHost({ errors })
     const intervalStart = new Date().toISOString()
 
-    await enqueueRetention(queues, intervalStart)
+    await putRetention(sixb, intervalStart)
+    const worker = await start(sixb)
     await eventually(() => lakeStorage.passes.length === 1)
 
     const stopping = worker.stop()
     lakeStorage.passes[0]!.resolve({ hasMore: true })
     await stopping
 
-    const [redelivered] = await queues.lake.claim({ projectId: PROJECT_ID, workerId: "next" })
-
-    expect(redelivered?.job).toMatchObject({ id: `lake-retention:${intervalStart}`, attempt: 2 })
+    expect(await jobs.get(retentionRef(intervalStart))).toMatchObject({
+      state: "waiting",
+      attempt: 0,
+    })
     expect(errors).toEqual([])
   })
 })

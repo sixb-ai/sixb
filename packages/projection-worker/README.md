@@ -43,14 +43,14 @@ await worker.start()
 
 ## Vector indexing
 
-When vector profiles are declared, the same process hosts a separate `queues.vectorIndexing`
-consumer. `vectorConcurrency` bounds its concurrent calls (default 4), independently of projection
-`concurrency`. No extra worker command is needed. Both consumers participate in start/stop/wait.
+Vector profiles are indexed by `vector.index` jobs, which this worker does not run: model latency
+and AI limits would hold a projection's slot. `vectorIndexingJobHandlers(sixb)` hands them to the
+orchestrator's job worker, which runs up to 8 jobs at once.
 
 The Materializer records coalesced intent with each effective source change. The process that
-commits it enqueues the projection group id (or individual generation id) right after the commit;
-the orchestrator's maintenance pass re-dispatches whatever a crash left behind. This worker only
-consumes the queue. See the [internal indexing contract](../core/src/objects/vectors/README.md).
+commits it asks for a job keyed by the projection group id (or individual generation id) right
+after the commit; the orchestrator's maintenance pass asks again for whatever a crash left behind.
+See the [internal indexing contract](../core/src/objects/vectors/README.md).
 
 ## Development
 

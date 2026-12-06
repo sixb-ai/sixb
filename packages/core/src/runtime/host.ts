@@ -410,7 +410,7 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
       this.vectorIndexing = new VectorIndexingDispatcher(
         this.projectId,
         vectorIndexing,
-        this.queues.vectorIndexing
+        this.storage.jobs
       )
     }
     this.onMaintenanceFailure = (error, failure) =>
@@ -474,7 +474,7 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
       lakeStorage: this.lakeStorage,
       blobStorage: this.blobStorage,
       events: this.eventService,
-      queue: this.queues.lake,
+      jobs: this.storage.jobs,
       datasets: definitions.datasets,
       reporter: this,
     })
@@ -614,8 +614,7 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
   }
 
   private jobPasses(): readonly MaintenancePass[] {
-    const { jobs } = this.storage
-    return jobs ? [jobsPass({ projectId: this.projectId, jobs })] : []
+    return [jobsPass({ projectId: this.projectId, jobs: this.storage.jobs })]
   }
 
   private directoryPasses(): readonly MaintenancePass[] {
@@ -635,7 +634,7 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
       lakeRetentionPass({
         projectId: this.projectId,
         cleanupEveryMs: retention.settings.cleanupEveryMs,
-        queue: this.queues.lake,
+        jobs: this.storage.jobs,
         status: () => retention.status(),
       }),
     ]

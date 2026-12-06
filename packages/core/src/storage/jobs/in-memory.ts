@@ -82,7 +82,7 @@ export class InMemoryJobStorage implements JobStorage {
   }
 
   retry(input: RetryJobInput): Promise<boolean> {
-    return this.release(input, { type: "retry", error: input.error })
+    return this.release(input, { type: "retry", error: input.error, delayMs: input.delayMs })
   }
 
   handBack(input: JobLeaseInput): Promise<boolean> {

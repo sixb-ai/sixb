@@ -1,8 +1,10 @@
 import { afterEach, expect, jest, test } from "bun:test"
-import { InMemoryQueues, type SixbErrorContext } from "@sixb/core"
+import type { SixbErrorContext } from "@sixb/core"
 import { attachSixbErrorReporter, flushSixbErrors } from "@sixb/core/internal/error-reporting"
 import type { DatasetIngestSummary } from "@sixb/core/storage"
 import { ingestPass } from "../src/maintenance/passes/ingest-pass"
+import { InMemoryJobStorage, JOB_MAX_ATTEMPTS } from "../src/storage/jobs"
+import { RUN_LEASE_MS } from "../src/storage/run-claim"
 
 const PROJECT_ID = "ingest-pass"
 const MINUTE = 60_000
@@ -34,14 +36,19 @@ function inboxOf(summaries: readonly DatasetIngestSummary[]) {
   return { summarize: async () => summaries, purgeRejected: async () => {} }
 }
 
-async function queuedFlushes(queues: InMemoryQueues): Promise<string[]> {
-  const claimed = await queues.lake.claim({ projectId: PROJECT_ID, workerId: "test", limit: 10 })
-  return claimed.map(({ job }) => job.id)
+/** The keys of the flushes that wait, each claimed once. */
+async function waitingFlushes(jobs: InMemoryJobStorage): Promise<string[]> {
+  const keys: string[] = []
+  for (;;) {
+    const job = await jobs.claimNext({ projectId: PROJECT_ID, kinds: ["dataset.ingest.flush"] })
+    if (!job) return keys
+    keys.push(job.key)
+  }
 }
 
-// Reproduce: skip the enqueue in `run` (ingest-pass.ts); the waiting dataset gets no job.
-test("queues a flush for each dataset whose deliveries wait with no flush holding it", async () => {
-  const queues = new InMemoryQueues()
+// Reproduce: skip the put in `run` (ingest-pass.ts); the waiting dataset gets no job.
+test("asks for a flush for each dataset whose deliveries wait with no flush holding it", async () => {
+  const jobs = new InMemoryJobStorage()
   const inbox = inboxOf([
     summary({ datasetId: "crm.people", request: 4 }),
     // A flush holds this one: it writes the deliveries itself.
@@ -52,21 +59,21 @@ test("queues a flush for each dataset whose deliveries wait with no flush holdin
 
   const pass = ingestPass({
     projectId: PROJECT_ID,
-    queue: queues.lake,
+    jobs,
     inbox,
     reporter: {},
   })
   await pass.run(signal)
 
-  expect(await queuedFlushes(queues)).toEqual(["ingest-flush:crm.people:4"])
+  expect(await waitingFlushes(jobs)).toEqual(["crm.people:4"])
 })
 
-// Reproduce: name the job anything but the request in `enqueueIngestFlush`; each pass then adds one.
-test("asks for a request's flush again without queueing a second job", async () => {
-  const queues = new InMemoryQueues()
+// Reproduce: key the job by anything but the request in `putIngestFlush`; each pass then adds one.
+test("asks for a request's flush again without a second job", async () => {
+  const jobs = new InMemoryJobStorage()
   const pass = ingestPass({
     projectId: PROJECT_ID,
-    queue: queues.lake,
+    jobs,
     inbox: inboxOf([summary({ datasetId: "crm.people", request: 4 })]),
     reporter: {},
   })
@@ -74,17 +81,47 @@ test("asks for a request's flush again without queueing a second job", async () 
   await pass.run(signal)
   await pass.run(signal)
 
-  expect(await queuedFlushes(queues)).toEqual(["ingest-flush:crm.people:4"])
+  expect(await waitingFlushes(jobs)).toEqual(["crm.people:4"])
 })
 
-// Reproduce: wrap the enqueue in `run` in a catch; the loop then counts a queue that is down as a
-// pass that worked, and nothing says so.
-test("fails the pass when the queue refuses, for the loop to count and report", async () => {
+// Reproduce: drop `replace` from `putIngestFlush`; the failed job holds the request's key, so every
+// pass asks for nothing and the changes wait a day for it to be purged.
+test("asks again for a flush whose workers were all lost, once its job failed", async () => {
+  let now = Date.now()
+  const jobs = new InMemoryJobStorage({ now: () => new Date(now) })
+  const claim = () => jobs.claimNext({ projectId: PROJECT_ID, kinds: ["dataset.ingest.flush"] })
   const pass = ingestPass({
     projectId: PROJECT_ID,
-    queue: {
-      enqueue: async () => {
-        throw new Error("queue offline")
+    jobs,
+    inbox: inboxOf([summary({ datasetId: "crm.people", request: 4 })]),
+    reporter: {},
+  })
+  await pass.run(signal)
+
+  // Each worker dies holding the job. A pass that finds one on it asks for nothing.
+  for (let attempt = 1; attempt <= JOB_MAX_ATTEMPTS; attempt += 1) {
+    const job = await claim()
+    expect(job?.attempt).toBe(attempt)
+    await pass.run(signal)
+    now += RUN_LEASE_MS
+  }
+  // The claim past its attempts gives it up.
+  const lost = await claim()
+  await jobs.retry({ ...lost!, executionToken: lost!.execution.token, error: lost!.givenUp! })
+  expect(await claim()).toBeNull()
+
+  await pass.run(signal)
+  expect(await claim()).toMatchObject({ key: "crm.people:4", attempt: 1 })
+})
+
+// Reproduce: wrap the put in `run` in a catch; the loop then counts storage that refuses the job
+// as a pass that worked, and nothing says so.
+test("fails the pass when storage refuses the job, for the loop to count and report", async () => {
+  const pass = ingestPass({
+    projectId: PROJECT_ID,
+    jobs: {
+      put: async () => {
+        throw new Error("storage offline")
       },
     },
     inbox: inboxOf([summary({ datasetId: "crm.people" })]),
@@ -93,7 +130,7 @@ test("fails the pass when the queue refuses, for the loop to count and report", 
 
   const failure = await pass.run(signal).catch((error) => error)
 
-  expect(failure).toEqual(new Error("queue offline"))
+  expect(failure).toEqual(new Error("storage offline"))
 })
 
 // Reproduce: drop `purgeRejected` from `run`; refused deliveries then stay for good.
@@ -101,7 +138,7 @@ test("purges the refused deliveries past a week", async () => {
   const purged: number[] = []
   const pass = ingestPass({
     projectId: PROJECT_ID,
-    queue: new InMemoryQueues().lake,
+    jobs: new InMemoryJobStorage(),
     inbox: {
       summarize: async () => [],
       purgeRejected: async ({ olderThanMs }) => {
@@ -116,8 +153,8 @@ test("purges the refused deliveries past a week", async () => {
   expect(purged).toEqual([7 * 24 * 60 * MINUTE])
 })
 
-// Reproduce: report after queueing in `run`; a queue that is down then silences the report.
-test("reports a stall even when the queue refuses", async () => {
+// Reproduce: report after asking in `run`; storage that refuses the job then silences the report.
+test("reports a stall even when storage refuses the job", async () => {
   const host = {}
   const reports: SixbErrorContext[] = []
   attachSixbErrorReporter(
@@ -129,9 +166,9 @@ test("reports a stall even when the queue refuses", async () => {
   )
   const pass = ingestPass({
     projectId: PROJECT_ID,
-    queue: {
-      enqueue: async () => {
-        throw new Error("queue offline")
+    jobs: {
+      put: async () => {
+        throw new Error("storage offline")
       },
     },
     inbox: inboxOf([
@@ -192,7 +229,7 @@ test("reports a dataset whose changes nothing wrote for 10 minutes, once per sta
   }
   const pass = ingestPass({
     projectId: PROJECT_ID,
-    queue: new InMemoryQueues().lake,
+    jobs: new InMemoryJobStorage(),
     inbox,
     reporter: host,
   })

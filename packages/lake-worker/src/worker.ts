@@ -10,17 +10,13 @@ import {
 import {
   type BackoffPolicy,
   backoffDelay,
-  QueueWorker,
-  type QueueWorkerFailureDecision,
+  type Job,
+  JobWorker,
+  jobHandlers,
+  putJobAgain,
 } from "@sixb/core/internal/workers"
 import type { LakeRetentionReport } from "@sixb/core/lake-storage"
-import type {
-  ClaimedQueueJob,
-  DatasetIngestFlushRequestedQueueJob,
-  LakeQueueJob,
-  LakeRetentionRequestedQueueJob,
-  Queues,
-} from "@sixb/core/queues"
+import type { JobStorage } from "@sixb/core/storage"
 
 const FAILURE_CODES = ["internal.unexpected", "runtime.cancelled"] as const
 
@@ -41,7 +37,7 @@ const BUSY_RETRY_MS = 1_000
 
 export interface LakeWorkerHost {
   readonly id: string
-  readonly queues: Pick<Queues, "lake">
+  readonly storage: { readonly jobs: JobStorage }
 }
 
 export interface LakeWorkerOptions {
@@ -49,15 +45,11 @@ export interface LakeWorkerOptions {
   readonly concurrency?: number
 }
 
-/** Another flush holds the dataset, at most until `until`, when its lease would expire. */
-class DatasetIngestFlushBusy extends Error {
-  constructor(readonly until: Date) {
-    super("[SixbLakeWorker] Another flush holds the dataset.")
-  }
-}
-
-/** Consumes the `lake` queue, so lake work never takes a slot from the runs that write the lake. */
-export class LakeWorker extends QueueWorker<LakeQueueJob, typeof FAILURE_CODES> {
+/**
+ * Runs the lake's jobs, so lake work never takes a slot from the runs that write the lake: a
+ * dataset's ingested changes, and the retention of replaced dataset versions and their files.
+ */
+export class LakeWorker extends JobWorker {
   private readonly host: LakeWorkerHost
   private readonly retention: LakeRetention
   private readonly ingest: DatasetIngestRuntime
@@ -66,10 +58,12 @@ export class LakeWorker extends QueueWorker<LakeQueueJob, typeof FAILURE_CODES> 
   constructor(host: LakeWorkerHost, options: LakeWorkerOptions = {}) {
     super({
       projectId: host.id,
-      queue: host.queues.lake,
-      failureCodes: FAILURE_CODES,
-      workerId: `lake-worker-${host.id}`,
-      claimLimit: options.concurrency ?? DEFAULT_CONCURRENCY,
+      jobs: host.storage.jobs,
+      kinds: jobHandlers({
+        "lake.retention": { run: (job, signal) => this.runRetention(job, signal) },
+        "dataset.ingest.flush": { run: (job, signal) => this.flush(job, signal) },
+      }),
+      slots: options.concurrency ?? DEFAULT_CONCURRENCY,
     })
 
     this.host = host
@@ -77,24 +71,12 @@ export class LakeWorker extends QueueWorker<LakeQueueJob, typeof FAILURE_CODES> 
     this.ingest = getDatasetIngestRuntime(host)
   }
 
-  protected async execute(claimed: ClaimedQueueJob<LakeQueueJob>, signal: AbortSignal) {
-    const { job } = claimed
-
-    switch (job.type) {
-      case "lake.retention.requested":
-        await this.runRetention(job, signal)
-        return
-      case "dataset.ingest.flush.requested":
-        await this.flush(job, signal)
-        return
-    }
-  }
-
   /**
    * Runs one interval's request, unless a run is going: the slots are for flushes, and the next
-   * interval's request takes what that run leaves.
+   * interval's request takes what that run leaves. The next interval's request is also the retry,
+   * so a run that fails is reported once and ends.
    */
-  private async runRetention(job: LakeRetentionRequestedQueueJob, signal: AbortSignal) {
+  private async runRetention(job: Job<"lake.retention">, signal: AbortSignal) {
     if (this.retentionRunning) return
 
     this.retentionRunning = true
@@ -108,67 +90,56 @@ export class LakeWorker extends QueueWorker<LakeQueueJob, typeof FAILURE_CODES> 
             (report.hasMore ? "; the next run continues." : ".")
         )
       }
+    } catch (error) {
+      if (signal.aborted) throw error
+      this.reportRetention(job, error)
     } finally {
       this.retentionRunning = false
     }
   }
 
-  private async flush(job: DatasetIngestFlushRequestedQueueJob, signal: AbortSignal) {
-    const outcome = await this.ingest.flush(job.payload.datasetId, signal)
-    if (outcome.kind === "busy") throw new DatasetIngestFlushBusy(outcome.until)
-  }
-
-  protected override onExecutionError(
-    claimed: ClaimedQueueJob<LakeQueueJob>,
-    error: unknown
-  ): QueueWorkerFailureDecision<(typeof FAILURE_CODES)[number]> {
-    const { job } = claimed
-
-    switch (job.type) {
-      case "lake.retention.requested":
-        return this.failRetention(job, error)
-      case "dataset.ingest.flush.requested":
-        return this.retryFlush(job, error)
-    }
-  }
-
-  /** The next interval's request is the retry, so a run that fails is reported once and ends. */
-  private failRetention(
-    job: LakeRetentionRequestedQueueJob,
-    error: unknown
-  ): QueueWorkerFailureDecision<(typeof FAILURE_CODES)[number]> {
-    const failure = captureSixbFailure(error, {
-      allowedCodes: FAILURE_CODES,
-      defaultCode: "internal.unexpected",
-    })
-
+  private reportRetention(job: Job<"lake.retention">, error: unknown): void {
     reportLakeRetentionFailure(this.host, error, {
       projectId: this.host.id,
       intervalStart: job.payload.intervalStart,
-      failure,
+      failure: captureSixbFailure(error, {
+        allowedCodes: FAILURE_CODES,
+        defaultCode: "internal.unexpected",
+      }),
     })
-
-    return { kind: "fail", failure }
   }
 
-  /** A flush job is never failed: the next attempt resumes the batch where this one stopped. */
-  private retryFlush(
-    job: DatasetIngestFlushRequestedQueueJob,
-    error: unknown
-  ): QueueWorkerFailureDecision<(typeof FAILURE_CODES)[number]> {
-    if (error instanceof DatasetIngestFlushBusy) {
-      const soon = Math.min(error.until.getTime(), Date.now() + BUSY_RETRY_MS)
-      return { kind: "retry", availableAt: new Date(soon).toISOString() }
+  /**
+   * A flush job never fails: it asks for itself again, and the next attempt resumes the batch
+   * where this one stopped.
+   */
+  private async flush(job: Job<"dataset.ingest.flush">, signal: AbortSignal) {
+    const { datasetId } = job.payload
+    const jobs = this.host.storage.jobs
+
+    try {
+      const outcome = await this.ingest.flush(datasetId, signal)
+      if (outcome.kind !== "busy") return
+
+      const soon = Math.min(outcome.until.getTime() - Date.now(), BUSY_RETRY_MS)
+      await putJobAgain(jobs, job, { delayMs: soon })
+    } catch (error) {
+      if (signal.aborted) throw error
+
+      // The inbox counts the failures of a flush that held the dataset; the job counts the rest, as
+      // each try is a new job.
+      const failures =
+        error instanceof DatasetIngestFlushError
+          ? error.failureStreak
+          : (job.payload.failures ?? 0) + 1
+      const delayMs = backoffDelay(Math.max(failures - 1, 0), FLUSH_RETRY)
+
+      console.warn(
+        `[SixbLakeWorker] Flushing the ingested changes of dataset '${datasetId}' failed; retrying in ${delayMs / 1_000} s.`,
+        error
+      )
+      await putJobAgain(jobs, job, { payload: { datasetId, failures }, delayMs })
     }
-
-    const failures = error instanceof DatasetIngestFlushError ? error.failureStreak : job.attempt
-    const delayMs = backoffDelay(Math.max(failures - 1, 0), FLUSH_RETRY)
-
-    console.warn(
-      `[SixbLakeWorker] Flushing the ingested changes of dataset '${job.payload.datasetId}' failed; retrying in ${delayMs / 1_000} s.`,
-      error
-    )
-    return { kind: "retry", availableAt: new Date(Date.now() + delayMs).toISOString() }
   }
 }
 

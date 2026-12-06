@@ -110,12 +110,10 @@ import type {
   ModelRateCard,
   ModelTool,
   ModelUsage,
-  VideoModel,
   WebSearchModel,
   WebSearchModelRequest,
 } from "@sixb/core/models"
 import { ModelProviderError, UnsupportedModelFeatureError } from "@sixb/core/models"
-import type { AgentQueueJob, ClaimedQueueJob } from "@sixb/core/queues"
 import {
   exec,
   initializeSandboxEnvironment,
@@ -190,10 +188,9 @@ import { createTestBrowserPolicy } from "../../server/tests/helpers"
 import { AgentWorker, type AgentWorkerOptions } from "../src"
 import { normalizeApiBaseUrl } from "../src/api-url"
 import { workerChildren } from "../src/child-runner"
-import { MAX_AGENT_DELIVERY_ATTEMPTS, MAX_VIDEO_CHECK_ATTEMPTS } from "../src/delivery-policy"
+import { MAX_AGENT_DELIVERY_ATTEMPTS } from "../src/delivery-policy"
 import { ephemeralRunSandbox } from "../src/ephemeral-run-sandbox"
 import { runnerContext } from "../src/execution-context"
-import { ModelCallWorker } from "../src/model-call-worker"
 import { isTerminalRun } from "../src/run-fate"
 import { childSandbox, conversationSandbox, workflowStepSandbox } from "../src/run-sandboxes"
 import type {
@@ -1048,12 +1045,6 @@ const echoAgentTool = defineAgentTool("echo")
 type TestSixb = AgentWorkerHost & { readonly blobStorage: BlobStorage }
 type TestSecurity = Pick<SixbHostOptions, "ontology" | "markings" | "groups" | "roles">
 type TestUser = { readonly type: "user"; readonly id: string }
-
-class InspectableModelCallWorker extends ModelCallWorker {
-  decideExecutionError(claimed: ClaimedQueueJob<AgentQueueJob>, error: unknown) {
-    return this.onExecutionError(claimed, error)
-  }
-}
 
 /** Fail the worker's durable execution reads while `failing(read)` says so. */
 function withFailingExecutionReads(sixb: TestSixb, failing: (read: number) => boolean) {
@@ -18331,103 +18322,6 @@ runRunRecoveryContractSuite("Agent", async () => {
     },
     dispose: () => first.stop(),
   }
-})
-
-describe("AgentWorker video generation checks", () => {
-  // Removal proof: drop the model-call check branch from AgentWorker.execute; the job never
-  // checks the generation, which stays pending.
-  test("settles a generation nobody reads again, in a process that did not start it", async () => {
-    let checks = 0
-    const video: VideoModel = {
-      providerId: "test",
-      modelId: "director",
-      definition: { kind: "video", providerId: "test", modelId: "director" },
-      start: async () => ({ operation: "job_1" }),
-      status: async () =>
-        checks++ === 0
-          ? { status: "pending" }
-          : {
-              status: "completed",
-              output: { videos: [{ data: new Uint8Array([0, 0, 0, 8]), mediaType: "video/mp4" }] },
-            },
-    }
-    const storage = new InMemoryStorage()
-    const blobStorage = new InMemoryBlobStorage()
-    const queues = new InMemoryQueues()
-    const host = () =>
-      new SixbHost({
-        id: PROJECT_ID,
-        ontology: [],
-        groups: [AGENT_RUNTIME_GROUP],
-        broker: new InMemoryBroker(),
-        storage,
-        lakeStorage: new InMemoryLakeStorage(),
-        blobStorage,
-        queues,
-        sandboxes: new RecordingSandboxFactory(),
-        models: { video: [video] },
-      })
-    jest.useFakeTimers()
-    const requester = bindRequestExecution(host(), {
-      request: new Request("http://localhost/videos"),
-      authorization: { type: "disabled" },
-    })
-    const { callId } = await requester.models.video.start({ prompt: "a fox", duration: 4 })
-
-    // The process that started it is gone; only storage and the queue carry on.
-    const worker = new AgentWorker(host(), workerOptions())
-    await worker.start()
-    try {
-      const settled = await underFakeTime(
-        async () => {
-          const record = await storage.aiUsage.getModelCallOperation({
-            projectId: PROJECT_ID,
-            callId,
-          })
-          return record?.status === "completed" ? record : null
-        },
-        "scheduled video check",
-        1_000
-      )
-
-      expect(settled.result).toMatchObject({ usage: { outputVideoMs: 4_000 } })
-      expect(checks).toBe(2)
-      expect(
-        await storage.aiUsage.getModelCallFiles({ projectId: PROJECT_ID, callId })
-      ).toMatchObject({ files: [{ mediaType: "video/mp4" }] })
-    } finally {
-      await worker.stop()
-    }
-  })
-
-  // Removal proof: drop the MAX_VIDEO_CHECK_ATTEMPTS bound from ModelCallWorker.onExecutionError; a
-  // check that fails on every look is retried forever.
-  test("gives up on a check that keeps failing past the generation's ceiling", async () => {
-    const worker = new InspectableModelCallWorker(buildSixb(toolThenAnswerModel()))
-    const now = new Date().toISOString()
-    const check = (attempt: number): ClaimedQueueJob<AgentQueueJob> => ({
-      leaseId: "lease-1",
-      claimedAt: now,
-      leaseExpiresAt: now,
-      job: {
-        id: "agt_model_call_check_call_1",
-        projectId: PROJECT_ID,
-        createdAt: now,
-        availableAt: now,
-        attempt,
-        type: "agent.model-call.check.requested",
-        payload: { callId: "call_1" },
-      },
-    })
-    const unavailable = new Error("storage unavailable")
-
-    expect(
-      worker.decideExecutionError(check(MAX_VIDEO_CHECK_ATTEMPTS - 1), unavailable)
-    ).toMatchObject({ kind: "retry", availableAt: expect.any(String) })
-    expect(worker.decideExecutionError(check(MAX_VIDEO_CHECK_ATTEMPTS), unavailable)).toEqual({
-      kind: "fail",
-    })
-  })
 })
 
 /** Whether a run wrote the sixb-models skill, which its prompt names only for media models. */

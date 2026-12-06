@@ -14,6 +14,9 @@ export const JOB_MAX_ATTEMPTS = 5
 /** How long a finished job is kept: a put without `replace` leaves it alone until then. */
 export const JOB_RETENTION_MS = 24 * 60 * 60_000
 
+/** Finished jobs a purge deletes per statement. */
+export const JOB_PURGE_BATCH = 1_000
+
 /** How long a failed attempt waits, from its first: one second, doubling, at most a minute. */
 const JOB_RETRY_BACKOFF: BackoffPolicy = { initialMs: 1_000, maxMs: 60_000 }
 
@@ -56,18 +59,14 @@ export interface JobClaimPlan {
 /**
  * What a claim writes for a job `isClaimableJob` allowed: the job under a new token, or the row it
  * leaves instead. A lapsed job with a replacement waits as the replacement, which a later claim
- * takes once its time comes; a job that has used its attempts fails.
+ * takes once its time comes. A job that has used its attempts is taken past them, given up: its
+ * worker runs nothing, lets its kind say why, and fails it.
  */
 export function planJobClaim(job: JobRecord, now: Date): JobClaimPlan {
   if (job.replacement) {
     const replaced = waitAsReplacement(job)
     if (!isClaimableJob(replaced, now)) return { take: false, job: replaced }
     return planJobClaim(replaced, now)
-  }
-
-  if (job.attempt >= JOB_MAX_ATTEMPTS) {
-    const error = `Its worker stopped ${JOB_MAX_ATTEMPTS} times before it could finish.`
-    return { take: false, job: finished(job, "failed", now, error) }
   }
 
   return {
@@ -84,7 +83,17 @@ export function planJobClaim(job: JobRecord, now: Date): JobClaimPlan {
 export function claimedJob(job: JobRecord): ClaimedJob {
   const { projectId, kind, key, payload, attempt, execution } = job
   if (!execution) throw new Error(`[Sixb] Job '${kind}' '${key}' was claimed without a lease.`)
-  return { projectId, kind, key, payload, attempt, execution }
+  return {
+    projectId,
+    kind,
+    key,
+    payload,
+    attempt,
+    execution,
+    ...(attempt > JOB_MAX_ATTEMPTS
+      ? { givenUp: `Its worker stopped ${JOB_MAX_ATTEMPTS} times before it could finish.` }
+      : {}),
+  }
 }
 
 /** When a lease taken or renewed at `now` ends: a job's lease is a run's. */
@@ -99,7 +108,7 @@ export function holdsJob(job: JobRecord, token: string): boolean {
 
 export type JobRelease =
   | { readonly type: "complete" }
-  | { readonly type: "retry"; readonly error: string }
+  | { readonly type: "retry"; readonly error: string; readonly delayMs?: number }
   | { readonly type: "handBack" }
 
 /** The row a holder's release writes. A replacement waits in the job's place, however it ends. */
@@ -114,7 +123,7 @@ export function planJobRelease(job: JobRecord, release: JobRelease, now: Date): 
     case "retry": {
       if (job.attempt >= JOB_MAX_ATTEMPTS) return finished(job, "failed", now, release.error)
 
-      const delayMs = backoffDelay(job.attempt - 1, JOB_RETRY_BACKOFF)
+      const delayMs = release.delayMs ?? backoffDelay(job.attempt - 1, JOB_RETRY_BACKOFF)
       return {
         ...withoutClaim(job),
         state: "waiting",

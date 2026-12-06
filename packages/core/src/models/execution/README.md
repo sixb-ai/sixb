@@ -184,13 +184,13 @@ Settling is first-wins: two looks that see the end at once record the same ledge
 the first files, and both answer with the first settlement. A look that fails to ask, such as a
 network error, leaves the job pending. `generate` is `start`, then `get` every five seconds.
 
-No client has to come back. The `agent.model-call.check.requested` job `start` queued on the
-agent lane looks at the job with the same code (`../video/check.ts`) in the agent worker, then
-queues the next look, a quarter of the generation's age later, between one and five minutes. Since
-the handle lives in storage and the check in the queue, a process that stops between start and
-end loses nothing: whichever worker claims the check finishes it. A check that cannot ask is
-retried by the worker with backoff, twenty times in a row at most: about seventy minutes, past the
-ceiling below, after which a check that still fails stops, and the next `get` settles it.
+No client has to come back. The `agent.model-call.check` job `start` puts, keyed by the call, looks
+at the job with the same code (`../video/check.ts`) in the orchestrator, then asks for the next
+look, a quarter of the generation's age later, between one and five minutes. Since the handle and
+the check both live in storage, a process that stops between start and end loses nothing: whichever
+orchestrator claims the check finishes it. A check that cannot ask is asked for again with backoff,
+twenty times in a row at most: about seventy minutes, past the ceiling below, after which a check
+that still fails stops, and the next `get` settles it.
 
 A generation is checked with the catalog entry its model has in `models.video`, so `start` takes
 only a listed model. Past `VIDEO_GENERATION_CEILING_MS`, one hour, a look settles a generation

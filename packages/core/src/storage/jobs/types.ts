@@ -64,6 +64,11 @@ export interface ClaimedJob extends JobRef {
   /** This claim's attempt, from 1. */
   readonly attempt: number
   readonly execution: JobExecution
+  /**
+   * Set when the job has used its attempts, its workers lost before any could finish it: the claim
+   * runs nothing, and its release fails the job with this.
+   */
+  readonly givenUp?: string
 }
 
 export interface JobLeaseInput extends JobRef {
@@ -73,6 +78,8 @@ export interface JobLeaseInput extends JobRef {
 export interface RetryJobInput extends JobLeaseInput {
   /** Why the attempt failed: what the job keeps once it has failed for good. */
   readonly error: string
+  /** How long it waits before its next attempt, instead of its backoff. */
+  readonly delayMs?: number
 }
 
 /**
@@ -99,7 +106,7 @@ export interface JobStorage {
   get(input: JobRef): Promise<JobRecord | null>
   /**
    * Takes the oldest ready job of these kinds: a waiting job whose time has come, or a running job
-   * whose lease ended. A job that has used its attempts fails instead, and the claim looks on.
+   * whose lease ended. A job that has used its attempts comes back `givenUp`, for its worker to fail.
    */
   claimNext(input: ClaimNextJobInput): Promise<ClaimedJob | null>
   /** Extends the lease by `RUN_LEASE_MS`. */
@@ -107,8 +114,8 @@ export interface JobStorage {
   /** The job is done, or waits as its replacement. */
   complete(input: JobLeaseInput): Promise<boolean>
   /**
-   * The attempt failed: the job waits its backoff (one second, doubling, at most a minute), or
-   * fails for good at its last attempt. A replacement waits in its place instead.
+   * The attempt failed: the job waits `delayMs`, or its backoff (one second, doubling, at most a
+   * minute), or fails for good at its last attempt. A replacement waits in its place instead.
    */
   retry(input: RetryJobInput): Promise<boolean>
   /** A worker that stopped lets go of the job at no cost: it is ready at once, its attempt unspent. */

@@ -213,35 +213,15 @@ describe("bindScript", () => {
     expect(await pendingEvents(host)).toBe(0)
   })
 
-  // A script cannot call a model itself, but an action it applies can, under the action's own
-  // scope. Guard proof: drop the `queues` override in `SixbHost.withScope`, or decide it per
-  // execution again, and the video's check is queued in this process's memory, where nothing will
-  // ever claim it.
-  test("refuses to start work on queues only one process can claim, to all the process runs", async () => {
+  // Reproduce: queue the video's check on a queue lane again; the script is refused.
+  test("starts a video on process queues: its check is a row the workers claim", async () => {
     const video = createVideoModel()
     const host = createHost({ video: video.model })
     bindScript(host, "scripts/fix-customers.ts")
 
-    const error = await createTestSixb(host)
-      .models.video.start({ prompt: "a fox" })
-      .catch((caught: unknown) => caught)
-
-    expect(String(error)).toContain("A script cannot start work on this project's queues")
-    expect(video.starts).toEqual([])
-  })
-
-  test("starts work on shared queues, and processes without a script keep process queues", async () => {
-    // Production: Redis and BullMQ reach every process.
-    const video = createVideoModel()
-    const deps = createTestRuntimeDeps()
-    const host = createHost({ broker: shared, queues: shared(deps.queues), video: video.model })
-    bindScript(host, "scripts/fix-customers.ts")
     await createTestSixb(host).models.video.start({ prompt: "a fox" })
-    expect(video.starts).toHaveLength(1)
 
-    const local = createVideoModel()
-    await createTestSixb(createHost({ video: local.model })).models.video.start({ prompt: "a fox" })
-    expect(local.starts).toHaveLength(1)
+    expect(video.starts).toHaveLength(1)
   })
 
   // Reproduce: queue the run's job on the workflows lane again; the script is refused.

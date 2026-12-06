@@ -12,6 +12,7 @@ import {
 import { runScheduledVideoCheck, VIDEO_GENERATION_CEILING_MS } from "../src/models/video/check"
 import { setApiPublicOrigin } from "../src/runtime/public-origin"
 import { InMemoryAiUsageStorage } from "../src/storage"
+import { InMemoryJobStorage } from "../src/storage/jobs"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
 const MP4 = new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 105, 115, 111, 109])
@@ -119,13 +120,12 @@ afterEach(() => {
   mock.restore()
 })
 
-/** The scheduled check the agent worker would run next, claimed once it is due. */
-async function dueCheck(deps: ReturnType<typeof createTestRuntimeDeps>) {
-  const [claimed] = await deps.queues.agents.claim({ projectId: "videos", workerId: "test" })
-  return claimed
+/** The scheduled check the orchestrator would run next, claimed once it is due. */
+function dueCheck(deps: ReturnType<typeof createTestRuntimeDeps>) {
+  return deps.storage.jobs.claimNext({ projectId: "videos", kinds: ["agent.model-call.check"] })
 }
 
-/** What a fresh process, sharing only durable storage and queues, checks a generation with. */
+/** What a fresh process, sharing only durable storage, checks a generation with. */
 function restartedHost(deps: ReturnType<typeof createTestRuntimeDeps>, model: VideoModel) {
   return {
     projectId: "videos",
@@ -359,14 +359,15 @@ describe("video generation", () => {
     })
   })
 
-  // Removal proof: queue the check after model.start() in start(), catching its failure; the
+  // Removal proof: put the check after model.start() in start(), catching its failure; the
   // provider starts a job nothing will check on.
-  test("a start whose check cannot be queued fails before the provider sees it", async () => {
+  test("a start whose check cannot be asked for fails before the provider sees it", async () => {
     const { model, calls } = createVideoModel()
     const deps = await setup(model)
-    spyOn(deps.queues.agents, "enqueue").mockRejectedValueOnce(new Error("queue down"))
+    // Storage hands out a proxy of its job store, so the store's own method is replaced.
+    spyOn(InMemoryJobStorage.prototype, "put").mockRejectedValueOnce(new Error("jobs down"))
 
-    await expect(deps.sixb.models.video.start({ prompt: "a fox" })).rejects.toThrow("queue down")
+    await expect(deps.sixb.models.video.start({ prompt: "a fox" })).rejects.toThrow("jobs down")
     expect(calls.starts).toHaveLength(0)
   })
 
@@ -498,8 +499,8 @@ describe("video generation", () => {
     ).toThrow("maxVideosPerCall")
   })
 
-  // Removal proof: drop scheduleVideoCheck from start(); no check is queued and nothing settles.
-  test("a generation nobody reads again settles from the queue, even after a restart", async () => {
+  // Removal proof: drop scheduleVideoCheck from start(); no check is asked for and nothing settles.
+  test("a generation nobody reads again settles from its job, even after a restart", async () => {
     const { model, calls } = createVideoModel([{ status: "pending" }, COMPLETED], {
       costEstimator: {
         estimateReservation: () => ({ currency: "USD", amountNanos: "800000000" }),
@@ -512,26 +513,28 @@ describe("video generation", () => {
     setSystemTime(startedAt)
 
     const { callId } = await deps.sixb.models.video.start({ prompt: "a fox", duration: 4 })
-    expect(await dueCheck(deps)).toBeUndefined()
+    expect(await dueCheck(deps)).toBeNull()
 
     // The first look is a minute later, from another process: the job is still running.
     setSystemTime(new Date(startedAt.getTime() + 60_000))
     const first = await dueCheck(deps)
-    expect(first?.job).toMatchObject({
-      type: "agent.model-call.check.requested",
+    expect(first).toMatchObject({
+      kind: "agent.model-call.check",
+      key: callId,
       payload: { callId },
     })
     await runScheduledVideoCheck(restartedHost(deps, model), callId, AbortSignal.timeout(5_000))
-    await deps.queues.agents.complete({
+    await deps.storage.jobs.complete({
       projectId: "videos",
-      jobId: first!.job.id,
-      leaseId: first!.leaseId,
+      kind: first!.kind,
+      key: first!.key,
+      executionToken: first!.execution.token,
     })
 
     // Removal proof: skip the rescheduling in runScheduledVideoCheck; no second look comes.
     setSystemTime(new Date(startedAt.getTime() + 120_000))
     const second = await dueCheck(deps)
-    expect(second?.job.payload).toEqual({ callId })
+    expect(second?.payload).toEqual({ callId })
     await runScheduledVideoCheck(restartedHost(deps, model), callId, AbortSignal.timeout(5_000))
 
     expect(calls.checks).toBe(2)

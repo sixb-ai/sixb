@@ -1,4 +1,4 @@
-import { AgentWorker } from "@sixb/agent-worker"
+import { AgentWorker, agentJobHandlers } from "@sixb/agent-worker"
 import { migrateStorage } from "@sixb/core"
 import { ACTION_RUN_DRAIN_TIMEOUT_MS, drainActionRuns } from "@sixb/core/internal/actions"
 import { flushSixbErrors } from "@sixb/core/internal/error-reporting"
@@ -10,7 +10,7 @@ import {
 import { getDatasetIngestRuntime, setApiPublicOrigin } from "@sixb/core/internal/runtime"
 import { checkPipelineMarkings, getAppliedMarkings } from "@sixb/core/internal/security"
 import { SyncRunDispatcher } from "@sixb/core/internal/syncs"
-import type { Worker } from "@sixb/core/internal/workers"
+import { JobWorker, type Worker } from "@sixb/core/internal/workers"
 import { WorkflowRunDispatcher, workflowConcurrencyLimits } from "@sixb/core/internal/workflows"
 import { assertLakeDatasetDefinitionsCompatible } from "@sixb/core/lake-storage"
 import { LakeWorker } from "@sixb/lake-worker"
@@ -21,7 +21,7 @@ import {
   OrchestratorWorker,
 } from "@sixb/orchestrator"
 import { PipelineWorker } from "@sixb/pipeline-worker"
-import { ProjectionWorker } from "@sixb/projection-worker"
+import { ProjectionWorker, vectorIndexingJobHandlers } from "@sixb/projection-worker"
 import { RenderWorker } from "@sixb/render-worker"
 import { SyncWorker } from "@sixb/sync-worker"
 import { WorkflowWorker } from "@sixb/workflow-worker"
@@ -69,7 +69,6 @@ export interface StartSixbRuntimeOptions {
   readonly api?: RuntimeApiServer
   readonly agentApiBaseUrl?: string
   readonly workerConcurrency?: WorkerConcurrency
-  readonly vectorConcurrency?: number
   readonly subagentConcurrency?: number
   readonly subagentConcurrencyPerRun?: number
 }
@@ -81,9 +80,18 @@ export interface RuntimeApiServer {
 
 export interface RunningOrchestratorRuntime {
   readonly orchestratorWorker: OrchestratorWorker | null
+  /** Runs the jobs an agent's work and vector profiles leave, which need no worker of their own. */
+  readonly jobWorker: JobWorker | null
   readonly warnings: readonly string[]
+  waitForWorkerFailure(): Promise<never>
   stop(): Promise<void>
 }
+
+/**
+ * The orchestrator's jobs at once: embedding calls and video checks wait on the network, so they
+ * overlap cheaply, well below a provider's rate limit.
+ */
+const ORCHESTRATOR_JOB_SLOTS = 8
 
 /**
  * Tell a worker process's host where the API is reachable, so the code it runs can hand out URLs
@@ -189,6 +197,18 @@ export async function startOrchestratorRuntime(
     await orchestratorWorker.start()
   }
 
+  const kinds = { ...agentJobHandlers(sixb), ...vectorIndexingJobHandlers(sixb) }
+  const jobWorker =
+    Object.keys(kinds).length > 0
+      ? new JobWorker({
+          projectId: sixb.id,
+          jobs: sixb.storage.jobs,
+          kinds,
+          slots: ORCHESTRATOR_JOB_SLOTS,
+        })
+      : null
+  await jobWorker?.start()
+
   // Runs with or without routes: every project commits events, and cron emits what routes consume.
   const maintenance = sixb.startMaintenance(
     createMaintenancePasses({
@@ -199,7 +219,7 @@ export async function startOrchestratorRuntime(
       ...(projectionRuns ? { projectionRuns } : {}),
       ...(pipelineRuns ? { pipelineRuns } : {}),
       ...(datasetIngest && getDatasetIngestRuntime(sixb).enabled
-        ? { ingest: { inbox: datasetIngest, queue: sixb.queues.lake, reporter: sixb } }
+        ? { ingest: { inbox: datasetIngest, jobs: sixb.storage.jobs, reporter: sixb } }
         : {}),
       ...(hasRecoverableRuns(sixb)
         ? {
@@ -217,9 +237,17 @@ export async function startOrchestratorRuntime(
 
   return {
     orchestratorWorker,
+    jobWorker,
     warnings,
+    waitForWorkerFailure() {
+      return Promise.race([
+        waitForWorkerFailure(orchestratorWorker),
+        waitForWorkerFailure(jobWorker),
+      ])
+    },
     async stop() {
       await stopQuietly(() => maintenance.stop())
+      await stopQuietly(() => jobWorker?.stop() ?? Promise.resolve())
       await stopQuietly(() => orchestratorWorker?.stop() ?? Promise.resolve())
     },
   }
@@ -244,7 +272,8 @@ function hasRecoverableRuns({ definitions }: LoadedSixbHost): boolean {
  *   3. WorkflowWorker (claims from queues)
  *   4. SyncWorker (claims from queues)
  *   5. LakeWorker and RenderWorker (claim from queues)
- *   6. Orchestrator (subscribes to events, enqueues jobs, runs cron and the maintenance loop)
+ *   6. Orchestrator (subscribes to events, enqueues jobs, runs cron and the maintenance loop, and
+ *      runs the jobs of agents and vector profiles)
  *   7. API server, when this process serves it
  *   8. AgentWorker (claims turns and workflow agent nodes from storage; its turns call the API)
  *
@@ -271,6 +300,7 @@ export async function startSixbRuntime(
   let pipelineWorker: PipelineWorker | null = null
   let workflowWorker: WorkflowWorker | null = null
   let orchestratorWorker: OrchestratorWorker | null = null
+  let jobWorker: JobWorker | null = null
   let projectionWorker: ProjectionWorker | null = null
   const warnings: string[] = []
 
@@ -310,7 +340,6 @@ export async function startSixbRuntime(
       if (projectionCount > 0) {
         projectionWorker = new ProjectionWorker(sixb, {
           concurrency: options.workerConcurrency?.projection,
-          vectorConcurrency: options.vectorConcurrency,
         })
         await projectionWorker.start()
       }
@@ -346,6 +375,7 @@ export async function startSixbRuntime(
 
       orchestratorRuntime = await startOrchestratorRuntime(sixb)
       orchestratorWorker = orchestratorRuntime.orchestratorWorker
+      jobWorker = orchestratorRuntime.jobWorker
       warnings.push(...orchestratorRuntime.warnings)
     }
 
@@ -366,6 +396,7 @@ export async function startSixbRuntime(
     if (pipelineWorker) workers.push(pipelineWorker)
     if (workflowWorker) workers.push(workflowWorker)
     if (orchestratorWorker) workers.push(orchestratorWorker)
+    if (jobWorker) workers.push(jobWorker)
     return workers
   }
 

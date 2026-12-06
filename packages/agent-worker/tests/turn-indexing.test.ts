@@ -10,11 +10,12 @@ import {
   SixbHost,
 } from "@sixb/core"
 import { getAgentTurnIndexing } from "@sixb/core/internal/agents"
+import { JobWorker } from "@sixb/core/internal/workers"
 import { createTestAgentExecution } from "@sixb/core/testing"
-import { TurnIndexingWorker } from "../src/turn-indexing-worker"
+import { agentJobHandlers } from "../src/jobs"
 
 const alice = { type: "user", id: "usr_alice" } as const
-const workers: TurnIndexingWorker[] = []
+const workers: JobWorker[] = []
 
 afterEach(async () => {
   await Promise.all(workers.splice(0).map((worker) => worker.stop()))
@@ -46,29 +47,20 @@ function fixture() {
     lakeStorage: new InMemoryLakeStorage(),
   })
 
-  /** Each delivery's outcome, as the worker settles it with the queue. */
-  const settled: { readonly outcome: "completed" | "retried"; readonly availableAt?: string }[] = []
+  /** Each claim the worker lets go of, and the job the thread's key holds after it. */
   let next: (() => void) | undefined
-  const lane = queues.turnIndexing
-  const complete = lane.complete.bind(lane)
-  const retry = lane.retry.bind(lane)
-  lane.complete = async (params) => {
-    await complete(params)
-    settled.push({ outcome: "completed" })
+  const jobs = storage.jobs
+  const complete = jobs.complete.bind(jobs)
+  jobs.complete = async (input) => {
+    const completed = await complete(input)
     next?.()
-  }
-  lane.retry = async (params) => {
-    await retry(params)
-    settled.push({
-      outcome: "retried",
-      ...(params.availableAt ? { availableAt: params.availableAt } : {}),
-    })
-    next?.()
+    return completed
   }
   const settlement = () =>
     new Promise<void>((resolve) => {
       next = resolve
     })
+  const job = () => jobs.get({ projectId: host.id, kind: "agent.thread.index", key: "thr_1" })
 
   const conversation = async () => {
     const agents = storage.agents
@@ -117,15 +109,19 @@ function fixture() {
   }
 
   const start = async () => {
-    const worker = new TurnIndexingWorker(host, getAgentTurnIndexing(host)!)
+    const worker = new JobWorker({
+      projectId: host.id,
+      jobs: storage.jobs,
+      kinds: agentJobHandlers(host),
+    })
     workers.push(worker)
     await worker.start()
   }
 
-  return { host, storage, embed, settled, settlement, conversation, start }
+  return { host, storage, embed, settlement, job, conversation, start }
 }
 
-describe("TurnIndexingWorker", () => {
+describe("agent.thread.index", () => {
   test("indexes the conversation a job names", async () => {
     const f = fixture()
     await f.conversation()
@@ -135,7 +131,7 @@ describe("TurnIndexingWorker", () => {
     await f.start()
     await settled
 
-    expect(f.settled).toEqual([{ outcome: "completed" }])
+    expect(await f.job()).toMatchObject({ state: "done" })
     const vectors = await f.storage.agents.turnVectors.list({
       projectId: f.host.id,
       threadId: "thr_1",
@@ -146,8 +142,8 @@ describe("TurnIndexingWorker", () => {
   })
 
   test("comes back when the project's AI limit resets, not before", async () => {
-    // Guard proof: drop the AgentTurnIndexingDeferred branch from onExecutionError; the job comes
-    // back after the first backoff, a minute from now, instead of at the limit's reset.
+    // Guard proof: drop the AgentTurnIndexingDeferred branch from the handler; the job comes back
+    // a minute from now, instead of at the limit's reset.
     const f = fixture()
     await f.conversation()
     await f.storage.aiLimits.createPolicy({
@@ -163,10 +159,9 @@ describe("TurnIndexingWorker", () => {
     await settled
 
     expect(f.embed).not.toHaveBeenCalled()
-    expect(f.settled).toMatchObject([{ outcome: "retried" }])
+    const waiting = await f.job()
+    expect(waiting).toMatchObject({ state: "waiting" })
     const [status] = await f.storage.aiLimits.listPolicyStatuses({ projectId: f.host.id })
-    expect(Date.parse(f.settled[0]!.availableAt!)).toBeGreaterThanOrEqual(
-      status!.period.resetAt.getTime()
-    )
+    expect(waiting!.availableAt.getTime()).toBeGreaterThanOrEqual(status!.period.resetAt.getTime())
   })
 })

@@ -2431,6 +2431,45 @@ describe("Postgres storage migrations", () => {
     })
   })
 
+  test("asks for a check of each video generation still pending at the upgrade", async () => {
+    // Removal proof: drop the INSERT from 138; a pending generation waits on a queue job that no
+    // longer runs, and its budget stays reserved.
+    const index = indexOf("139-jobs")
+    await withDatabase({ migrateThrough: index }, async ({ sql, context }) => {
+      await sql.unsafe(`
+        INSERT INTO executions (
+          project_id, id, executor_kind, executor_id, source_kind, source_id,
+          correlation_id, authority_kind, authority_primitive_kind, authority_primitive_id,
+          created_at
+        ) VALUES
+          ('project-a', 'execution-1', 'workflow', 'videos', 'event', 'event-1', 'videos', 'trustedPrimitive', 'workflow', 'videos', '2026-11-01T12:00:00.000Z');
+
+        INSERT INTO ai_model_call_operations (
+          project_id, call_id, execution_id, attempt, model_kind, provider_id, model_id,
+          request, reserved, status, error, result, created_at, settled_at
+        ) VALUES
+          ('project-a', 'call-pending', 'execution-1', 1, 'video', 'test', 'director', '{}', true, 'pending', NULL, NULL, '2026-11-01T12:00:00.000Z', NULL),
+          ('project-a', 'call-failed', 'execution-1', 1, 'video', 'test', 'director', '{}', true, 'failed', 'gone', '{}', '2026-11-01T12:00:00.000Z', '2026-11-01T12:05:00.000Z');
+      `)
+
+      await steps[index]!.up(context)
+
+      const rows = await sql`
+        SELECT project_id, kind, key, payload, state, attempt FROM jobs ORDER BY key
+      `
+      expect([...rows]).toEqual([
+        {
+          project_id: "project-a",
+          kind: "agent.model-call.check",
+          key: "call-pending",
+          payload: { callId: "call-pending" },
+          state: "waiting",
+          attempt: 0,
+        },
+      ])
+    })
+  })
+
   test("dirty migration history blocks storage migrations", async () => {
     // A started row above the applied ones: a dirty history has to block a schema that is
     // otherwise current, which is the case an operator actually meets after a migration was
