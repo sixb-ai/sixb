@@ -1,26 +1,20 @@
 import { posix } from "node:path"
-import type { ArtifactFile, Queues } from "@sixb/core"
+import type { ArtifactFile, Storage } from "@sixb/core"
 import {
   readVideoVersion,
   VIDEO_EXPORT_JOB,
   type VideoExportPlan,
   type VideoMediaFile,
   type VideoVersionRead,
-  videoExportJobId,
   videoExportKeys,
   videoExportPlan,
   videoExportStatus,
   videoSceneFiles,
   videoSegmentIndex,
-  videoSegmentJobId,
   videoSegmentRender,
   videoSoundProject,
 } from "@sixb/core/internal/artifacts/publish"
-import type {
-  ArtifactVideoExportRequestedQueueJob,
-  ArtifactVideoSegmentRequestedQueueJob,
-  NewQueueJob,
-} from "@sixb/core/queues"
+import { type Job, type JobPayloads, jobName, putJob } from "@sixb/core/internal/workers"
 import type { ArtifactVideoRenderLack, ArtifactVideoRenderRecord } from "@sixb/core/storage"
 import type { RenderHost } from "./host"
 import {
@@ -40,7 +34,7 @@ import { runVideoScript, type VideoHost } from "./video-project"
 // export's key. A segment that failed fails the export, saying which.
 
 /** What assembling an export reads, opens, keeps, and asks for. */
-export type VideoExportHost = VideoHost & { readonly queues: Pick<Queues, "renders"> }
+export type VideoExportHost = VideoHost & { readonly storage: Pick<Storage, "jobs"> }
 
 /** Where the segments are fetched to in the sandbox, and the MP4 written. */
 const PARTS = "export"
@@ -54,7 +48,7 @@ const JOIN_SHARE = 0.5
  */
 export async function assembleVideoExport(input: {
   readonly host: VideoExportHost
-  readonly job: ArtifactVideoExportRequestedQueueJob
+  readonly job: Job<"artifact.video.export">
   readonly signal: AbortSignal
 }): Promise<void> {
   const { host, job } = input
@@ -136,7 +130,7 @@ export async function assembleVideoExport(input: {
       await downloadIntoSandbox(host, sandbox, placed, {
         timeoutMs: left(),
         signal,
-        executionId: job.id,
+        executionId: jobName(job),
       })
 
       const mp4 = posix.resolve(sandbox.workingDirectory, MP4)
@@ -185,7 +179,7 @@ export async function assembleVideoExport(input: {
  */
 export async function failVideoExport(input: {
   readonly host: Pick<RenderHost, "id" | "storage">
-  readonly job: ArtifactVideoExportRequestedQueueJob
+  readonly job: Job<"artifact.video.export">
 }): Promise<void> {
   const { payload } = input.job
   const matches = videoExportPlan(payload).key === payload.key
@@ -206,21 +200,17 @@ export async function failVideoExport(input: {
  * runs in a job of its own, which this never replaces.
  */
 export async function nudgeVideoExport(
-  host: Pick<VideoExportHost, "id" | "queues">,
-  waiting: ArtifactVideoExportRequestedQueueJob["payload"] | undefined
+  host: Pick<VideoExportHost, "id" | "storage">,
+  waiting: JobPayloads["artifact.video.export"] | undefined
 ): Promise<void> {
   if (!waiting) return
 
-  await host.queues.renders.enqueue({
+  await putJob(host.storage.jobs, {
     projectId: host.id,
-    jobs: [
-      {
-        id: videoExportJobId(waiting.key),
-        replace: true,
-        type: "artifact.video.export.requested",
-        payload: waiting,
-      },
-    ],
+    kind: "artifact.video.export",
+    key: waiting.key,
+    payload: waiting,
+    replace: true,
   })
 }
 
@@ -231,7 +221,7 @@ export async function nudgeVideoExport(
  */
 async function askForSegments(
   host: VideoExportHost,
-  job: ArtifactVideoExportRequestedQueueJob,
+  job: Job<"artifact.video.export">,
   plan: VideoExportPlan,
   kept: readonly ArtifactVideoRenderRecord[]
 ): Promise<void> {
@@ -254,7 +244,6 @@ async function askForSegments(
   const { retry: _retry, ...asked } = payload
   const waitingExport = { ...asked, waiting: true }
 
-  const jobs: NewQueueJob<ArtifactVideoSegmentRequestedQueueJob>[] = []
   for (const { key, ...segment } of missing) {
     const common = {
       artifactId: payload.artifactId,
@@ -268,15 +257,14 @@ async function askForSegments(
       segment.kind === "scene" && read
         ? await sceneProject(host, read, payload, segment)
         : await soundProject(host, payload)
-    jobs.push({
-      id: videoSegmentJobId(key),
-      ...(payload.retry ? { replace: true } : {}),
-      type: "artifact.video.segment.requested",
+    await putJob(host.storage.jobs, {
+      projectId: host.id,
+      kind: "artifact.video.segment",
+      key,
       payload: { ...common, ...project },
+      ...(payload.retry ? { replace: true } : {}),
     })
   }
-
-  await host.queues.renders.enqueue({ projectId: host.id, jobs })
 }
 
 /**
@@ -286,22 +274,18 @@ async function askForSegments(
  */
 async function lookAgain(
   host: VideoExportHost,
-  job: ArtifactVideoExportRequestedQueueJob,
+  job: Job<"artifact.video.export">,
   plan: VideoExportPlan,
   inMs: number = VIDEO_EXPORT_JOB.recheckMs
 ): Promise<void> {
   const { retry: _retry, ...payload } = job.payload
-  await host.queues.renders.enqueue({
+  await putJob(host.storage.jobs, {
     projectId: host.id,
-    jobs: [
-      {
-        id: videoExportJobId(plan.key),
-        replace: true,
-        type: "artifact.video.export.requested",
-        payload: { ...payload, waiting: true },
-        availableAt: new Date(Date.now() + inMs).toISOString(),
-      },
-    ],
+    kind: "artifact.video.export",
+    key: plan.key,
+    payload: { ...payload, waiting: true },
+    delayMs: inMs,
+    replace: true,
   })
 }
 
@@ -313,7 +297,7 @@ async function lookAgain(
 async function sceneProject(
   host: VideoExportHost,
   read: VideoVersionRead,
-  payload: ArtifactVideoExportRequestedQueueJob["payload"],
+  payload: JobPayloads["artifact.video.export"],
   segment: { readonly scene: string; readonly startFrame: number; readonly endFrame: number }
 ): Promise<{
   readonly files: readonly ArtifactFile[]
@@ -355,7 +339,7 @@ async function sceneProject(
  */
 async function soundProject(
   host: VideoExportHost,
-  payload: ArtifactVideoExportRequestedQueueJob["payload"]
+  payload: JobPayloads["artifact.video.export"]
 ): Promise<{ readonly files: readonly ArtifactFile[]; readonly media: readonly VideoMediaFile[] }> {
   const html = payload.files.filter((entry) => /\.html?$/i.test(entry.path))
   const read = async (entry: ArtifactFile) =>
@@ -384,6 +368,6 @@ async function soundProject(
 }
 
 /** How logs name an export: its artifact and version. */
-function exportName(job: ArtifactVideoExportRequestedQueueJob): string {
+function exportName(job: Job<"artifact.video.export">): string {
   return `'${job.payload.artifactId}' version ${job.payload.version}`
 }

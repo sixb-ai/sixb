@@ -7,7 +7,7 @@ deleting one keeps them.
 
 ```text
 publish (create, update, restore, the Agent's publish)
-  → requestArtifactMedia: one artifact.media.requested job per digest with nothing kept,
+  → requestArtifactMedia: one artifact.media job per digest with nothing kept,
     refreshArtifactMedia for one kept; a video's own media and those it plays from other artifacts
 render worker (packages/render-worker/src/media.ts)
   → putMedia: the attempt, counted before it starts
@@ -27,8 +27,8 @@ readers
 
 ## Invariants
 
-- One job id per digest (`mediaJobId`), enqueued with `replace`: asking while a job waits takes
-  its place, asking while one runs waits behind it, and that one finds nothing left to derive.
+- One job per digest, its key, put with `replace`: asking while a job waits takes its place,
+  asking while one runs waits behind it, and that one finds nothing left to derive.
 - A job derives only the parts still `pending` in what is kept, so an attempt cut short between its
   writes transcribes without deriving the proxy again. It keeps only the parts it made, over what
   is kept by then: a part a retry made pending while it ran stays so for the job behind it.
@@ -38,8 +38,9 @@ readers
 - Each attempt has the time `mediaJobBudget` gives the probe: the proxy by the pixels it decodes,
   twice for HEVC, ProRes, AV1 or VP9, every other part by the media's length, at most
   `MEDIA_JOB.maxTimeoutMs`. Before the probe, the most.
-- A job lost with its queue: nothing is written for longer than an attempt and its backoff take
-  (`isMediaLost`), so the next publish or read asks for it again, its attempts kept.
+- A job that ended without settling what is pending: nothing is written for longer than an attempt
+  and its backoff take (`isMediaLost`), so the next publish or read asks for it again, its attempts
+  kept.
 - A part that fails is kept `failed` with a reason a reader can hear; FFmpeg's own words go to the
   logs. `unavailable` is no failure. Without `lacks`, the media is why: a sound has no poster, a
   sound browsers play needs no proxy, the media is longer than `MAX_MEDIA_DURATION_MS`, or its

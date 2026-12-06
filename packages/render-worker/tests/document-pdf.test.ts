@@ -132,12 +132,10 @@ function setup(options: { readonly sandboxes?: PrintingSandboxes } = {}) {
     renderKey = documentPdfKey(version) ?? "",
     document?: ArtifactFile["file"]
   ) => ({
-    id: "job",
+    key: "job",
     projectId,
-    createdAt: new Date().toISOString(),
-    availableAt: new Date().toISOString(),
     attempt: 1,
-    type: "artifact.pdf.requested" as const,
+    kind: "artifact.pdf" as const,
     payload: {
       artifactId: version.artifactId,
       version: version.version,
@@ -282,6 +280,36 @@ describe("a designed document's PDF, printed by the render worker", () => {
       status: "failed",
       reason: "Printing it failed. Try again in a moment.",
     })
+  })
+
+  // Reproduce by dropping `giveUp` from `renderKind`: a PDF whose printers kept crashing before
+  // any finished reads "printing" for good.
+  test("keeps why it was given up when its workers kept stopping before any printed it", async () => {
+    const { host, sixb, proposal } = setup({ sandboxes: new PrintingSandboxes(2) })
+    const { artifact } = await proposal()
+    expect(await sixb.artifacts.pdf(artifact.id)).toEqual({ status: "printing" })
+    // The store hands the PDF's job out past its attempts, as after five lapsed leases.
+    const { jobs } = host.storage
+    const claimNext = jobs.claimNext.bind(jobs)
+    jobs.claimNext = async (input) => {
+      const job = await claimNext(input)
+      return job && { ...job, attempt: 6, givenUp: "Its worker stopped 5 times." }
+    }
+    const logged = spyOn(console, "error").mockImplementation(() => {})
+
+    try {
+      const worker = new RenderWorker(host)
+      workers.push(worker)
+      await worker.start()
+
+      await eventually(async () => (await sixb.artifacts.pdf(artifact.id))?.status === "failed")
+      expect(await sixb.artifacts.pdf(artifact.id)).toEqual({
+        status: "failed",
+        reason: "Printing it failed. Try again in a moment.",
+      })
+    } finally {
+      logged.mockRestore()
+    }
   })
 
   // Reproduce by keeping what print.cjs printed whatever it says did not load: a font the CDN

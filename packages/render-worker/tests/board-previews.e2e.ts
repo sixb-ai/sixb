@@ -103,12 +103,10 @@ describe.skipIf(!playwright)("a canvas's boards pictured in a browser", () => {
       await renderBoardPreviews({
         host,
         job: {
-          id: "job",
+          key: "job",
           projectId: "previews",
-          createdAt: new Date().toISOString(),
-          availableAt: new Date().toISOString(),
           attempt: 1,
-          type: "artifact.previews.requested",
+          kind: "artifact.previews" as const,
           payload: {
             artifactId: version.artifactId,
             version: version.version,

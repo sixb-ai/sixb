@@ -6,7 +6,7 @@ import {
   videoFrameCount,
   videoSegmentTimeoutMs,
 } from "@sixb/core/internal/artifacts/publish"
-import type { ArtifactVideoSegmentRequestedQueueJob } from "@sixb/core/queues"
+import { type Job, jobName } from "@sixb/core/internal/workers"
 import { inRenderSandbox, renderApiOrigin, storeSandboxFile } from "./sandbox"
 import { nudgeVideoExport, type VideoExportHost } from "./video-export"
 import {
@@ -35,7 +35,7 @@ const RENDER_SHARE = 0.85
  */
 export async function renderVideoSegment(input: {
   readonly host: VideoExportHost
-  readonly job: ArtifactVideoSegmentRequestedQueueJob
+  readonly job: Job<"artifact.video.segment">
   readonly signal: AbortSignal
 }): Promise<void> {
   const { host, job } = input
@@ -83,7 +83,7 @@ export async function renderVideoSegment(input: {
         media: job.payload.media,
         timeoutMs: left(),
         signal,
-        executionId: job.id,
+        executionId: jobName(job),
       })
 
       const { fps, durationMs } = job.payload.video
@@ -155,8 +155,8 @@ export async function renderVideoSegment(input: {
  * waits for it hears so, until someone asks again.
  */
 export async function failVideoSegment(input: {
-  readonly host: Pick<VideoExportHost, "id" | "storage" | "queues">
-  readonly job: ArtifactVideoSegmentRequestedQueueJob
+  readonly host: Pick<VideoExportHost, "id" | "storage">
+  readonly job: Job<"artifact.video.segment">
 }): Promise<void> {
   const { segment, waitingExport } = input.job.payload
   const artifacts = input.host.storage.artifacts
@@ -175,7 +175,7 @@ export async function failVideoSegment(input: {
 }
 
 /** How logs name a segment: its scene, or the sound, and the version it was asked for. */
-export function segmentName(job: ArtifactVideoSegmentRequestedQueueJob): string {
+export function segmentName(job: Job<"artifact.video.segment">): string {
   const { artifactId, version, segment } = job.payload
   const what = segment.kind === "sound" ? "the sound" : `scene '${segment.scene}'`
   return `${what} of '${artifactId}' version ${version}`

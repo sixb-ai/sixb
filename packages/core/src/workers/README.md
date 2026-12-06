@@ -322,5 +322,6 @@ should grow counts its failures in its payload.
 | `vector.index` | the batch, or the work item | orchestrator | the ontology pass |
 | `agent.thread.index` | the thread | orchestrator | the agent worker's turn-indexing repair |
 | `agent.model-call.check` | the call | orchestrator | each look while pending; upgrading seeds pending generations |
+| `artifact.*` | see the [render worker](../../../render-worker/README.md) | render worker | the artifact's next write or read, or the asker's next look |
 
 `runJobStorageContractSuite` in `packages/core/src/testing` holds the three stores to this.
