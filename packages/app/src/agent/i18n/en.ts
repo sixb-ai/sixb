@@ -137,8 +137,14 @@ export const en = {
   },
   context: {
     add: "Add context",
-    results: (query: string) => `Search results for “${query}”`,
-    hint: "Type after @ to search objects…",
+    /** The `@` picker before anything is typed, without object types to choose from. */
+    search: "Search objects",
+    /** The `@` picker's object types, and the choice of all of them. */
+    types: "Object types",
+    allTypes: "All",
+    /** Before anything is typed: what the page shows, and what the reader picked lately. */
+    onThisPage: "On this page",
+    recent: "Recent",
     page: "Page",
     searching: "Searching…",
     empty: (query: string) => `No objects found for “${query}”`,

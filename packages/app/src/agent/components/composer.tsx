@@ -1,4 +1,4 @@
-import { searchObjectsOptions, useUploadFile } from "@sixb/client/hooks"
+import { listObjectTypesOptions, searchObjectsOptions, useUploadFile } from "@sixb/client/hooks"
 import {
   type AgentContextEntryInput,
   type AgentContextInput,
@@ -16,10 +16,10 @@ import {
   Spinner,
   Textarea,
 } from "@sixb/ui/components"
-import { useDictation } from "@sixb/ui/hooks"
+import { useDebouncedValue, useDictation } from "@sixb/ui/hooks"
 import type { SpeechRecognizer } from "@sixb/ui/lib/speech"
 import { cn } from "@sixb/ui/lib/utils"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   AlertTriangle,
   ArrowUp,
@@ -49,12 +49,14 @@ import type { NewThreadPlace } from "../hooks/use-new-thread-place"
 import { useAgentMessages } from "../i18n"
 import { type ThreadStateStore, useThreadStateStore } from "../thread-state"
 import type { AgentFileRef, AgentMessageDelivery, LanguageModel } from "../types"
-import { agentContextLabel, mergeAgentContext } from "../utils/context-display"
+import { agentContextLabel } from "../utils/context-display"
 import {
   type AgentContextMention,
   findAgentContextMention,
+  mentionSpansWords,
   removeAgentContextMention,
 } from "../utils/context-mention"
+import { readRecentContext, rememberContext } from "../utils/recent-context"
 import { ComposerAddMenu } from "./composer-add-menu"
 import {
   builtInCommands,
@@ -72,7 +74,12 @@ import {
   ContextChips,
 } from "./context-chips"
 import { ContextMeter, type ContextMeterProps } from "./context-meter"
-import { ContextPicker } from "./context-picker"
+import {
+  ContextPicker,
+  type ContextPickerResult,
+  type ContextPickerType,
+  searchTerms,
+} from "./context-picker"
 import { DictationBar } from "./dictation-bar"
 
 export interface ComposerProps {
@@ -214,6 +221,12 @@ interface UnlandedAttachment {
 }
 
 const MAX_HEIGHT_PX = 200
+/** How long typing pauses before `@` searches: a search per word, not per key. */
+const MENTION_SEARCH_DEBOUNCE_MS = 120
+const MENTION_RESULT_LIMIT = 20
+/** A search typed again, as after Backspace, shows what it found a moment ago. */
+const MENTION_SEARCH_FRESH_MS = 30_000
+const OBJECT_TYPES_FRESH_MS = 5 * 60_000
 const EMPTY_AMBIENT_CONTEXT: readonly AgentContextInput[] = []
 
 /** The width as laid out, to the fraction of a pixel where the text breaks. */
@@ -286,6 +299,7 @@ export const Composer = memo(function Composer({
   const agentMessages = useAgentMessages()
   const messages = agentMessages.composer
   const unnamedContext = agentMessages.context.unnamed
+  const pageContext = agentMessages.context.page
   const queryClient = useQueryClient()
   const threadState = useThreadStateStore(queryClient)
   const [loadedDraftKey, setLoadedDraftKey] = useState(draftKey)
@@ -298,6 +312,8 @@ export const Composer = memo(function Composer({
   )
   const [mention, setMention] = useState<AgentContextMention | null>(null)
   const [dismissedMention, setDismissedMention] = useState<string | null>(null)
+  // The object type the `@` picker keeps to, or null for every type.
+  const [mentionType, setMentionType] = useState<string | null>(null)
   const [activeContextResult, setActiveContextResult] = useState(0)
   const [activeCommand, setActiveCommand] = useState(0)
   // A command list the reader closed with Escape stays closed for that text.
@@ -334,32 +350,136 @@ export const Composer = memo(function Composer({
   const dismissedAmbientRef = useRef(new Set<string>())
   const ambientKey = JSON.stringify(ambientContext.map(agentContextFingerprint))
 
-  const mentionQuery = mention?.query.trim() ?? ""
+  const mentionOpen = mention !== null
+  const mentionQuery = mention ? searchTerms(mention.query).join(" ") : ""
+  // Searched once the typing pauses; the results for the words before stay until the next arrive,
+  // so the list never empties between keys.
+  const searchedQuery = useDebouncedValue(mentionQuery, MENTION_SEARCH_DEBOUNCE_MS)
+  const searching = mentionOpen && (searchedQuery.length > 0 || mentionType !== null)
   const contextSearch = useQuery({
-    ...searchObjectsOptions({ query: { q: mentionQuery || "_", limit: "20" } }),
-    enabled: mention !== null && mentionQuery.length > 0,
+    ...searchObjectsOptions({
+      query: {
+        ...(searchedQuery ? { q: searchedQuery } : {}),
+        ...(mentionType ? { objectTypeId: mentionType } : {}),
+        limit: String(MENTION_RESULT_LIMIT),
+      },
+    }),
+    enabled: searching,
+    placeholderData: keepPreviousData,
+    staleTime: MENTION_SEARCH_FRESH_MS,
   })
-  const contextResults = useMemo(() => {
-    if (!mention || mention.query.trim().length === 0) return []
-    const normalizedQuery = mention.query.trim().toLowerCase()
-    const local = ambientContext.filter((context) =>
-      agentContextLabel(context, unnamedContext).toLowerCase().includes(normalizedQuery)
-    )
+  // The types offered to keep to: those a search reads text from.
+  const objectTypesQuery = useQuery({
+    ...listObjectTypesOptions(),
+    enabled: mentionOpen,
+    staleTime: OBJECT_TYPES_FRESH_MS,
+    retry: false,
+  })
+  const typeNames = useMemo(
+    () => new Map((objectTypesQuery.data ?? []).map((type) => [type.id, type.name])),
+    [objectTypesQuery.data]
+  )
+  const mentionTypes = useMemo(
+    (): readonly ContextPickerType[] =>
+      (objectTypesQuery.data ?? [])
+        .filter((type) => (type.search?.defaultText?.length ?? 0) > 0)
+        .map((type) => ({ id: type.id, name: type.name })),
+    [objectTypesQuery.data]
+  )
+  // Read once each time the picker opens: what the reader picked in another conversation shows.
+  const recentContext = useMemo(() => (mentionOpen ? readRecentContext() : []), [mentionOpen])
+  const contextResults = useMemo((): readonly ContextPickerResult[] => {
+    if (!mentionOpen) return []
+    const kindOf = (context: AgentContextInput) =>
+      context.kind === "object"
+        ? (typeNames.get(context.ref.objectTypeId) ?? context.ref.objectTypeId)
+        : pageContext
+    const ofType = (context: AgentContextInput) =>
+      mentionType === null ||
+      (context.kind === "object" && context.ref.objectTypeId === mentionType)
+    const terms = searchTerms(mentionQuery)
+    const named = (text: string) => terms.every((term) => text.toLowerCase().includes(term))
+
+    const fromPage = ambientContext.filter(ofType).map((context): ContextPickerResult => {
+      const label = agentContextLabel(context, unnamedContext)
+      return { context, label, title: label, kind: kindOf(context), section: "page" }
+    })
+    const recent = recentContext
+      .filter((entry) => ofType(entry.context))
+      .map(
+        (entry): ContextPickerResult => ({
+          ...entry,
+          label: agentContextLabel(entry.context, unnamedContext),
+          kind: kindOf(entry.context),
+          section: "recent",
+        })
+      )
     // A picked result keeps the label it was listed with, so its chip and its history entry show
     // what the user chose.
-    const remote = (contextSearch.data?.items ?? []).map(
-      (item) =>
-        ({
-          kind: "object",
-          ref: item.ref,
-          ...contextLabel(item.label),
-        }) as const satisfies AgentContextInput
-    )
-    return mergeAgentContext(local, remote).map((context) => ({
-      context,
-      label: agentContextLabel(context, unnamedContext),
-    }))
-  }, [ambientContext, contextSearch.data?.items, mention, unnamedContext])
+    const found = searching
+      ? (contextSearch.data?.items ?? []).map((item): ContextPickerResult => {
+          const context = { kind: "object", ref: item.ref, ...contextLabel(item.label) } as const
+          return {
+            context,
+            label: agentContextLabel(context, unnamedContext),
+            title: item.title,
+            ...(item.detail ? { detail: item.detail } : {}),
+            kind: kindOf(context),
+          }
+        })
+      : []
+
+    // Before anything is typed: the page's context and the recent picks, then a type's objects.
+    const listed =
+      mentionQuery.length === 0
+        ? [...fromPage, ...recent, ...found]
+        : [
+            ...fromPage
+              .filter((result) => named(result.label))
+              .map(({ section: _section, ...result }) => result),
+            ...found,
+          ]
+    const seen = new Set<string>()
+    return listed.filter((result) => {
+      const identity = agentContextIdentity(result.context)
+      if (seen.has(identity)) return false
+      seen.add(identity)
+      return true
+    })
+  }, [
+    mentionOpen,
+    mentionQuery,
+    mentionType,
+    searching,
+    ambientContext,
+    recentContext,
+    contextSearch.data?.items,
+    typeNames,
+    unnamedContext,
+    pageContext,
+  ])
+  // The list answers the words in the input, not ones typed before.
+  const mentionSettled =
+    searchedQuery === mentionQuery && !contextSearch.isFetching && !contextSearch.isPlaceholderData
+  const mentionEmpty =
+    mentionOpen && mentionQuery.length > 0 && mentionSettled && contextResults.length === 0
+  // A query of a few words that names nothing is the sentence going on after an `@`: the picker
+  // steps aside and Enter sends it as typed.
+  const pickerOpen =
+    mentionOpen && !(mentionEmpty && mention !== null && mentionSpansWords(mention))
+  const activeContext =
+    contextResults.length > 0 ? contextResults[activeContextResult % contextResults.length] : null
+  // Enter picks the highlighted result while it still answers what is typed, even before the
+  // search for the last keys comes back.
+  const canPickActive =
+    activeContext !== null &&
+    (mentionSettled ||
+      searchTerms(mentionQuery).every((term) =>
+        [activeContext.title, activeContext.detail, activeContext.label]
+          .join(" ")
+          .toLowerCase()
+          .includes(term)
+      ))
 
   if (loadedDraftKey !== draftKey) {
     setLoadedDraftKey(draftKey)
@@ -371,6 +491,7 @@ export const Composer = memo(function Composer({
     setContextEntries(readInitialDraftContext(threadState, draftKey, ambientContext))
     setMention(null)
     setDismissedMention(null)
+    setMentionType(null)
     setDismissedCommand(null)
     setActiveCommand(0)
   }
@@ -433,7 +554,7 @@ export const Composer = memo(function Composer({
   // answer they are watching rather than waiting for it.
   const canSend =
     (value.trim().length > 0 || readyAttachments.length > 0) &&
-    mention === null &&
+    !pickerOpen &&
     !commandsOpen &&
     !disabled &&
     !pending &&
@@ -840,13 +961,22 @@ export const Composer = memo(function Composer({
 
   const updateMention = (nextValue: string, caret: number | null) => {
     const candidate = findAgentContextMention(nextValue, caret ?? nextValue.length)
+    const next = candidate && mentionKey(candidate) !== dismissedMention ? candidate : null
     setActiveContextResult(0)
-    setMention(candidate && mentionKey(candidate) !== dismissedMention ? candidate : null)
+    // A type chosen keeps while the same mention is typed; a new one starts on every type.
+    if (next?.start !== mention?.start) setMentionType(null)
+    setMention(next)
   }
 
   const dismissMention = () => {
     if (mention) setDismissedMention(mentionKey(mention))
     setMention(null)
+    setMentionType(null)
+  }
+
+  const changeMentionType = (typeId: string | null) => {
+    setMentionType(typeId)
+    setActiveContextResult(0)
   }
 
   useEffect(() => {
@@ -856,13 +986,22 @@ export const Composer = memo(function Composer({
       if (rootRef.current?.contains(event.target as Node)) return
       setDismissedMention(dismissedKey)
       setMention(null)
+      setMentionType(null)
     }
     document.addEventListener("pointerdown", handlePointerDown)
     return () => document.removeEventListener("pointerdown", handlePointerDown)
   }, [mention])
 
-  const selectContextResult = (context: AgentContextInput) => {
+  const selectContextResult = (result: ContextPickerResult) => {
     if (!mention) return
+    const { context } = result
+    if (context.kind === "object") {
+      rememberContext({
+        context,
+        title: result.title,
+        ...(result.detail ? { detail: result.detail } : {}),
+      })
+    }
     const identity = agentContextIdentity(context)
     setContextEntries((current) => {
       const withoutDuplicate = current.filter(
@@ -876,6 +1015,7 @@ export const Composer = memo(function Composer({
     setValue(next.value)
     setMention(null)
     setDismissedMention(null)
+    setMentionType(null)
     requestAnimationFrame(() => {
       const textarea = textareaRef.current
       if (!textarea) return
@@ -930,7 +1070,7 @@ export const Composer = memo(function Composer({
       !event.ctrlKey &&
       !event.altKey &&
       value.length === 0 &&
-      mention === null &&
+      !pickerOpen &&
       approvalMode !== undefined &&
       onApprovalModeChange
     ) {
@@ -964,10 +1104,19 @@ export const Composer = memo(function Composer({
         return
       }
     }
-    if (mention) {
+    if (pickerOpen) {
       if (event.key === "Escape") {
         event.preventDefault()
         dismissMention()
+        return
+      }
+      // Tab and Shift+Tab move through the object types the picker can keep to.
+      if (event.key === "Tab" && mentionTypes.length > 0 && !event.metaKey && !event.ctrlKey) {
+        event.preventDefault()
+        const choices = [null, ...mentionTypes.map((type) => type.id)]
+        const at = choices.indexOf(mentionType)
+        const direction = event.shiftKey ? -1 : 1
+        changeMentionType(choices[(at + direction + choices.length) % choices.length] ?? null)
         return
       }
       if (contextResults.length > 0 && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
@@ -979,15 +1128,15 @@ export const Composer = memo(function Composer({
         return
       }
       if (
-        contextResults.length > 0 &&
+        canPickActive &&
+        activeContext &&
         (event.key === "Enter" || event.key === "Tab") &&
         !event.shiftKey &&
         !event.metaKey &&
         !event.ctrlKey
       ) {
         event.preventDefault()
-        const result = contextResults[activeContextResult % contextResults.length]
-        if (result) selectContextResult(result.context)
+        selectContextResult(activeContext)
         return
       }
       if (
@@ -1067,13 +1216,17 @@ export const Composer = memo(function Composer({
         ) : null}
         <div className="relative">
           <ContextPicker
-            open={mention !== null}
+            open={pickerOpen}
             query={mentionQuery}
-            loading={contextSearch.isFetching}
+            loading={searching && (contextSearch.isFetching || searchedQuery !== mentionQuery)}
+            empty={mentionEmpty}
             results={contextResults}
             activeIndex={activeContextResult}
             onActiveIndexChange={setActiveContextResult}
             onSelect={selectContextResult}
+            types={mentionTypes}
+            typeId={mentionType}
+            onTypeChange={changeMentionType}
           />
           <ComposerCommandList
             open={commandsOpen}
