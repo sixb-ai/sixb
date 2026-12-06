@@ -24,7 +24,6 @@ import { subscribeQueuedAgentTurns } from "@sixb/core/internal/agents/streams"
 import { getSandboxConnectionTokenAccess } from "@sixb/core/internal/connector-connections"
 import { reportRunFailure } from "@sixb/core/internal/error-reporting"
 import { createSixbError } from "@sixb/core/internal/errors"
-import { enqueueAiModelCallRecovery } from "@sixb/core/internal/model-execution"
 import { RUN_LEASE_MS } from "@sixb/core/internal/storage"
 import { keepLease, Worker, waitUnlessAborted } from "@sixb/core/internal/workers"
 import type {
@@ -37,7 +36,6 @@ import { normalizeApiBaseUrl } from "./api-url"
 import { repairAgentApprovals } from "./approval-repair"
 import { workerChildren } from "./child-runner"
 import { runnerContext } from "./execution-context"
-import { ModelCallWorker } from "./model-call-worker"
 import { keepsSubagentWorkspace } from "./persistent-run-sandbox"
 import { isTerminalRun, retryPreparationInPlace, waitForAbort } from "./run-fate"
 import { conversationSandbox } from "./run-sandboxes"
@@ -89,8 +87,6 @@ export class AgentWorker extends Worker {
   private readonly slots: number
   /** Keeps each conversation's turn vectors current, when the host has search by meaning. */
   private readonly turnIndexing: AgentTurnIndexing | undefined
-  /** Consumes the `agents` lane: usage records storage refused, recorded again. */
-  private readonly modelCalls: ModelCallWorker
   /**
    * Sandbox teardowns that outlived their run's dispose() (boot still in flight when the turn
    * ended). stop() drains these so a graceful shutdown does not leave machines mid-teardown.
@@ -108,7 +104,6 @@ export class AgentWorker extends Worker {
       options.concurrency ?? DEFAULT_AGENT_CONCURRENCY
     )
     this.turnIndexing = getAgentTurnIndexing(host)
-    this.modelCalls = new ModelCallWorker(host)
     const hasAgentWork =
       host.definitions.models?.language !== undefined ||
       host.definitions.workflows
@@ -159,10 +154,6 @@ export class AgentWorker extends Worker {
     }
   }
 
-  override async start(): Promise<void> {
-    await Promise.all([super.start(), this.modelCalls.start()])
-  }
-
   /**
    * Stops claiming and waits for the work in flight to finish. When `timeoutMs` elapses first, it
    * stops it, and returns `false`.
@@ -171,24 +162,16 @@ export class AgentWorker extends Worker {
     if (timeoutMs !== undefined && (!Number.isFinite(timeoutMs) || timeoutMs < 0)) {
       throw new Error("[SixbAgentWorker] Drain timeout must be a non-negative finite number.")
     }
-    const drained = await Promise.all([
-      this.drainRunning(timeoutMs),
-      this.modelCalls.drain(timeoutMs),
-    ])
-    return drained.every(Boolean)
+    return this.drainRunning(timeoutMs)
   }
 
   override async stop(): Promise<void> {
     // super.stop() awaits every turn and node in flight (and thus its dispose()); draining
     // afterwards catches the detached teardowns dispose() left running so we never report stopped
     // while a sandbox machine is still being reaped.
-    await Promise.all([super.stop(), this.modelCalls.stop()])
+    await super.stop()
     await this.children?.drain()
     await Promise.allSettled([...this.pendingTeardowns])
-  }
-
-  override async wait(): Promise<void> {
-    await Promise.all([super.wait(), this.modelCalls.wait()])
   }
 
   /** Register a detached sandbox teardown so stop() can drain it; self-removes when it settles. */
@@ -567,7 +550,6 @@ export class AgentWorker extends Worker {
       projectId: context.id,
       storage: context.storage,
       broker: this.host.broker,
-      recoverAiModelCall: context.recoverAiModelCall,
       events: context.streamSink,
       domainEvents: this.host.events,
       security: this.host.definitions.security,
@@ -635,7 +617,6 @@ function buildAgentContext(host: AgentWorkerHost, options: AgentWorkerOptions): 
         host.broker
       )
     ),
-    recoverAiModelCall: (input) => enqueueAiModelCallRecovery(host.queues.agents, input),
     subagentConcurrencyPerRun: normalizeConcurrency(
       "subagentConcurrencyPerRun",
       options.subagentConcurrencyPerRun ?? DEFAULT_SUBAGENT_CONCURRENCY_PER_RUN

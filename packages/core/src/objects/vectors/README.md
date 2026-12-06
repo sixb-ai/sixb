@@ -72,4 +72,4 @@ token estimate; they do not reject or truncate a text that can still be sent ind
 Terminal failures persist a canonical `SixbFailure` before `onError`: `vector.model_unavailable`,
 `vector.response_invalid`, or `vector.outcome_unknown` for interrupted calls. Unclassified failures
 use `internal.unexpected`. These codes never authorize automatic inference retries. Accounting uses
-`ModelExecutionSession`; its existing recovery consumer can replay accounting without inference.
+`ModelExecutionSession`.

@@ -892,7 +892,7 @@ export function runAiLimitStorageContractSuite<TStorage extends AiLimitStorageCo
             ).rejects.toThrow("roll back accounting repair")
             expect((await statuses())[0]?.accountingStatus).toBe("unavailable")
 
-            // Recovery appends the missing valuation, but replays an existing usage record:
+            // The repair appends the missing valuation, but replays an existing usage record:
             // recordModelCallActuals must not be called again or tokens would be double-counted.
             await storage.aiCosts.recordModelCallCost(ratedCost("missing-b", "50"))
             if (via === "admission") {

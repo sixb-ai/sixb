@@ -1,7 +1,6 @@
 # @sixb/agent-worker
 
-Runs conversation turns, headless workflow agent nodes and model-accounting recovery jobs for a Sixb
-project. It is the cloud runner of the agent harness, [@sixb/agent](../agent/README.md): it claims
+Runs conversation turns and headless workflow agent nodes for a Sixb project. It is the cloud runner of the agent harness, [@sixb/agent](../agent/README.md): it claims
 turns and nodes from their tables, opens their sessions and sandboxes, and hands them to the
 harness.
 
@@ -21,12 +20,8 @@ const worker = new AgentWorker(sixb, {
 await worker.start()
 ```
 
-For agent execution, `sixb` must provide `storage.agents`, `storage.aiUsage`, `storage.aiCosts`, `storage.auth`,
-`queues.agents` (model-call recovery), `definitions.models` (or workflow agent steps), `broker`,
-and `sandboxes`.
-
-Embedding-only projects can start `new AgentWorker(sixb, {})` for accounting recovery without a
-sandbox or API origin. See [recovery-only operation](./docs/usage-accounting.md#recovery-only-operation).
+For agent execution, `sixb` must provide `storage.agents`, `storage.aiUsage`, `storage.aiCosts`,
+`storage.auth`, `definitions.models` (or workflow agent steps), `broker`, and `sandboxes`.
 
 ## Execution Model
 

@@ -103,7 +103,6 @@ export async function executeWorkflowAgentNode(
       projectId: context.id,
       storage: context.storage,
       broker: input.host.broker,
-      recoverAiModelCall: context.recoverAiModelCall,
       events: input.host.events,
       security: input.host.definitions.security,
     },

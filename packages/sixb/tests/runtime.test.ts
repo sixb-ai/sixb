@@ -241,7 +241,7 @@ describe("startSixbRuntime", () => {
     await runtime.stop()
   })
 
-  test("co-hosts only accounting recovery when no definitions are registered", async () => {
+  test("co-hosts no workers when no definitions are registered", async () => {
     const sixb = new SixbHost({
       id: "cli-no-workers",
       ontology: [Zone],
@@ -254,7 +254,7 @@ describe("startSixbRuntime", () => {
 
     const runtime = await startSixbRuntime(sixb, { cohostWorkers: true })
 
-    expect(runtime.agentWorker).not.toBeNull()
+    expect(runtime.agentWorker).toBeNull()
     expect(runtime.syncWorker).toBeNull()
     expect(runtime.projectionWorker).toBeNull()
     expect(runtime.pipelineWorker).toBeNull()
@@ -271,6 +271,30 @@ describe("startSixbRuntime", () => {
     const sixb = new SixbHost({
       id: "cli-agent-api-order",
       ontology: [Zone],
+      // A language model is what gives the project an agent worker.
+      models: {
+        language: [
+          {
+            providerId: "test",
+            modelId: "language",
+            definition: {
+              kind: "language",
+              providerId: "test",
+              modelId: "language",
+              capabilities: {},
+            },
+            stream: async () => {
+              throw new Error("Not called here.")
+            },
+          },
+        ],
+      },
+      sandboxes: {
+        supportsRequestCredentials: true,
+        create: async () => {
+          throw new Error("Not opened here.")
+        },
+      },
       broker: new InMemoryBroker(),
       storage: new InMemoryStorage(),
       lakeStorage: createLakeStorage(),
@@ -290,6 +314,7 @@ describe("startSixbRuntime", () => {
     try {
       const runtime = await startSixbRuntime(sixb, {
         cohostWorkers: true,
+        agentApiBaseUrl: "http://localhost:3001",
         api: {
           start: async () => {
             calls.push("api:start")

@@ -7,7 +7,6 @@ import {
   AiModelCallRecorder,
   createAiModelCallLimitController,
   type ModelCallAccountingStorage,
-  type RecoverAiModelCall,
 } from "../models/execution/index"
 import type { SecurityDefinitionCatalog } from "../security"
 import type { Storage } from "../storage"
@@ -84,7 +83,6 @@ export interface WorkflowAgentNodeSessionHost {
   readonly projectId: string
   readonly storage: Storage & { readonly auth: AuthStorage } & ModelCallAccountingStorage
   readonly broker: Broker
-  readonly recoverAiModelCall: RecoverAiModelCall
   readonly events: DomainEventLog
   readonly security: SecurityDefinitionCatalog
 }
@@ -310,7 +308,6 @@ async function openNodeModelCalls(
       requestedBy: execution.requestedBy,
       requesterGroupIds: execution.requesterGroupIds,
     }),
-    recoverAiModelCall: host.recoverAiModelCall,
   })
 }
 

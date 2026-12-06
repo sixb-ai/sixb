@@ -31,9 +31,6 @@ async function setup(events: () => AsyncIterable<LanguageModelStreamEvent>) {
     attempt: 1,
     requesterGroupIds: [],
     limits: controller,
-    recoverAiModelCall: async () => {
-      throw new Error("Unexpected recovery")
-    },
   })
   let providerCalls = 0
   let reservedAtCall: readonly AiLimitPolicyStatus[] = []

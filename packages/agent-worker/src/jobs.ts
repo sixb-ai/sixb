@@ -17,10 +17,7 @@ const INDEX_RETRY_MS = 60_000
 const CHECK_INITIAL_BACKOFF_MS = 5_000
 const CHECK_MAX_BACKOFF_MS = 5 * 60_000
 
-export type AgentJobHost = Pick<
-  AgentWorkerHost,
-  "id" | "storage" | "queues" | "definitions" | "blobStorage"
->
+export type AgentJobHost = Pick<AgentWorkerHost, "id" | "storage" | "definitions" | "blobStorage">
 
 /**
  * The jobs an agent's work leaves that need no sandbox and no API, which the orchestrator runs:
@@ -53,7 +50,6 @@ function videoCheck(host: AgentJobHost) {
         {
           projectId: host.id,
           storage: host.storage,
-          queues: host.queues,
           catalog: host.definitions.models,
           blobs: host.blobStorage,
         },

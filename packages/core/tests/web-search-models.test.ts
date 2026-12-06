@@ -109,9 +109,6 @@ async function setup(model: WebSearchModel) {
     attempt: 1,
     requesterGroupIds: [],
     limits: createAiModelCallLimitController({ storage, projectId, requesterGroupIds: [] }),
-    recoverAiModelCall: async () => {
-      throw new Error("Unexpected recovery")
-    },
   })
 
   const controller = new AbortController()

@@ -139,8 +139,7 @@ export function storedVideoResult(record: AiModelCallOperationRecord): StoredVid
 // ── The scheduled check ─────────────────────────────────────
 
 /** The host a job checks a generation with, outside any request. */
-/** `queues` carries the recovery of a check's usage that storage could not record. */
-export type VideoCheckHost = Pick<SixbHostContext, "projectId" | "storage" | "queues"> & {
+export type VideoCheckHost = Pick<SixbHostContext, "projectId" | "storage"> & {
   readonly catalog: ModelCatalog | undefined
   readonly blobs: BlobStorage | undefined
 }
