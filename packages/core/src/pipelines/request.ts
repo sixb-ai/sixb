@@ -25,7 +25,6 @@ export interface PipelineRunRequestResult {
   readonly runId: string
   /** Durable time at which the run entered the queue. */
   readonly queuedAt: string
-  readonly jobId?: string
   readonly created: boolean
 }
 
@@ -35,7 +34,8 @@ export interface PipelineRunRequestResult {
  * Operates on an already-resolved definition and the shared runtime context, so the HTTP route and
  * the runtime verb cannot drift apart.
  *
- * The immutable child execution and queued run are persisted before queue publication.
+ * The immutable child execution and the queued run are persisted together, and a pipeline worker
+ * claims the run.
  */
 export async function requestPipelineRun(
   runtime: SixbRuntimeContext,
@@ -52,17 +52,10 @@ export async function requestPipelineRun(
     throw new PipelineError("[Sixb] Pipeline run storage is not configured.")
   }
 
-  const queue = runtime.queues.pipelines
-  if (!queue) {
-    throw new PipelineError("[Sixb] Pipeline run queue is not configured.")
-  }
-
   return dispatchPipelineRun({
-    errorReporterHost: runtime,
     projectId: runtime.projectId,
     pipeline,
     storage: runtime.storage,
-    queue,
     ...options,
     createExecution: async (executionId, runId) => {
       const caller = await ensureExecutionRecord(

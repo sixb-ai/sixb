@@ -25183,9 +25183,6 @@
                     "runId": {
                       "type": "string"
                     },
-                    "jobId": {
-                      "type": "string"
-                    },
                     "pipelineId": {
                       "type": "string"
                     },
@@ -25196,7 +25193,7 @@
                       "type": "boolean"
                     }
                   },
-                  "required": ["runId", "jobId", "pipelineId", "queuedAt", "created"],
+                  "required": ["runId", "pipelineId", "queuedAt", "created"],
                   "additionalProperties": false
                 }
               }

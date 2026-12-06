@@ -287,7 +287,6 @@ export function registerPipelineRoutes(app: Elysia, host: SixbHostView) {
           set.status = 202
           return {
             runId: result.runId,
-            jobId: result.jobId ?? "",
             pipelineId: result.pipelineId,
             queuedAt: result.queuedAt,
             created: result.created,

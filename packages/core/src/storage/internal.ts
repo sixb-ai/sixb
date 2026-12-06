@@ -88,7 +88,6 @@ export {
   rootKeyEnd,
   rootKeyPrefix,
 } from "./ontology/migrations"
-export { canRequeuePipelineRunAfterEnqueueFailure } from "./pipeline-runs/idempotency"
 export { canFinishPipelineRun } from "./pipeline-runs/transitions"
 export { projectionRunObjectTypesVisible, zeroProjectionRunProgress } from "./projection-runs/types"
 export {

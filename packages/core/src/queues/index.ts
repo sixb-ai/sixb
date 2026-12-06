@@ -32,8 +32,6 @@ export type {
   LakeQueueJob,
   LakeRetentionRequestedQueueJob,
   NewQueueJob,
-  PipelineQueueJobFailureCode,
-  PipelineRunRequestedQueueJob,
   ProjectionQueueJobFailureCode,
   ProjectionRunRequestedQueueJob,
   Queue,

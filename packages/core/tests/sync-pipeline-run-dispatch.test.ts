@@ -7,7 +7,6 @@ import {
   definePipeline,
   definePipelineStep,
   defineSync,
-  InMemoryQueues,
   InMemoryStorage,
 } from "../src"
 import { createPrimitiveExecutionRecord } from "../src/execution/durable"
@@ -33,116 +32,6 @@ const step = definePipelineStep("clean-orders")
 const pipeline = definePipeline("pipeline-orders").then(step)
 
 describe("Sync and Pipeline durable dispatch", () => {
-  // Revert queued-run republication / keep-queued handling to lose or terminalize the accepted job.
-  test.each([
-    false,
-    true,
-  ])("automatic Pipeline delivery recovers uncertain enqueue (%s)", async (accepted) => {
-    const storage = new InMemoryStorage()
-    const queues = new InMemoryQueues()
-    const dispatcher = new PipelineRunDispatcher({
-      id: "test",
-      storage,
-      queues,
-      definitions: { pipelines: createDefinitionCatalog(new Map([[pipeline.id, pipeline]])) },
-    })
-    const enqueue = queues.pipelines.enqueue.bind(queues.pipelines)
-    let first = true
-    queues.pipelines.enqueue = async (input) => {
-      if (first) {
-        first = false
-        if (accepted) await enqueue(input)
-        throw new Error("queue unavailable")
-      }
-      return enqueue(input)
-    }
-    const dispatch = () =>
-      dispatcher.dispatch({
-        pipelineId: pipeline.id,
-        runId: "pipeline",
-        source: { type: "event", eventId: "event" },
-        correlationId: "correlation",
-      })
-    const read = () => storage.pipelineRuns.getById({ projectId: "test", id: "pipeline" })
-
-    await expect(dispatch()).rejects.toThrow("queue unavailable")
-    const before = await read()
-    expect(before?.status).toBe("queued")
-    await dispatch()
-    await dispatch()
-    expect((await read())?.executionId).toBe(before?.executionId)
-    expect(
-      await queues.pipelines.claim({ projectId: "test", workerId: "test", limit: 10 })
-    ).toHaveLength(1)
-  })
-
-  test("requeues a Pipeline enqueue failure with the same run and execution identities", async () => {
-    const storage = new InMemoryStorage()
-    const queues = new InMemoryQueues()
-    const enqueue = queues.pipelines.enqueue.bind(queues.pipelines)
-    let failPublication = true
-    queues.pipelines.enqueue = async (input) => {
-      if (failPublication) {
-        failPublication = false
-        throw new Error("queue unavailable")
-      }
-      return enqueue(input)
-    }
-    const dispatch = () =>
-      dispatchPipelineRun({
-        errorReporterHost: {},
-        projectId: "project-1",
-        pipeline,
-        storage,
-        queue: queues.pipelines,
-        runId: "pipeline-run-1",
-        createExecution: async (executionId, runId) =>
-          createPrimitiveExecutionRecord({
-            id: executionId,
-            primitive: { kind: "pipeline", id: pipeline.id, runId },
-            origin: {
-              type: "automatic",
-              projectId: "project-1",
-              source: { type: "schedule", eventId: "event-1" },
-              correlationId: "correlation-1",
-            },
-          }),
-      })
-
-    await expect(dispatch()).rejects.toThrow("queue unavailable")
-    const failed = await storage.pipelineRuns.getById({
-      projectId: "project-1",
-      id: "pipeline-run-1",
-    })
-    expect(failed).toMatchObject({
-      status: "failed",
-      error: {
-        code: "queue.enqueue_failed",
-        retryable: true,
-        details: { pipelineId: pipeline.id, runId: "pipeline-run-1", phase: "enqueue" },
-      },
-    })
-
-    const retried = await dispatch()
-    const queued = await storage.pipelineRuns.getById({
-      projectId: "project-1",
-      id: "pipeline-run-1",
-    })
-    expect(retried).toMatchObject({ runId: "pipeline-run-1", created: false })
-    expect(queued).toMatchObject({
-      executionId: failed!.executionId,
-      status: "queued",
-      startedAt: undefined,
-      finishedAt: undefined,
-      error: undefined,
-    })
-    const [job] = await queues.pipelines.claim({ projectId: "project-1", workerId: "worker-1" })
-    expect(job?.job).toMatchObject({
-      id: `pipeline-run-1:queued:${queued!.queuedAt.getTime()}`,
-      payload: { runId: "pipeline-run-1" },
-    })
-  })
-
   // Drop `validateExistingRun` from `SyncRunDispatcher` to watch another trigger take this run.
   test("rejects a Sync trigger whose run id names a run of different automatic provenance", async () => {
     const storage = new InMemoryStorage()
@@ -174,30 +63,22 @@ describe("Sync and Pipeline durable dispatch", () => {
     ).toMatchObject({ status: "queued" })
   })
 
-  test("rejects a Pipeline retry with different automatic provenance before republication", async () => {
+  // Drop `validateExistingRun` from `PipelineRunDispatcher` to watch another trigger take this run.
+  test("rejects a Pipeline trigger whose run id names a run of different automatic provenance", async () => {
     const storage = new InMemoryStorage()
-    const queues = new InMemoryQueues()
-    const enqueue = queues.pipelines.enqueue.bind(queues.pipelines)
-    queues.pipelines.enqueue = () => Promise.reject(new Error("queue unavailable"))
     const dispatcher = new PipelineRunDispatcher({
       id: "project-1",
-      definitions: {
-        pipelines: createDefinitionCatalog(new Map([[pipeline.id, pipeline]])),
-      },
+      definitions: { pipelines: createDefinitionCatalog(new Map([[pipeline.id, pipeline]])) },
       storage,
-      queues,
     })
 
-    await expect(
-      dispatcher.dispatch({
-        pipelineId: pipeline.id,
-        runId: "pipeline-run-provenance",
-        source: { type: "schedule", eventId: "event-1" },
-        correlationId: "correlation-1",
-      })
-    ).rejects.toThrow("queue unavailable")
+    await dispatcher.dispatch({
+      pipelineId: pipeline.id,
+      runId: "pipeline-run-provenance",
+      source: { type: "schedule", eventId: "event-1" },
+      correlationId: "correlation-1",
+    })
 
-    queues.pipelines.enqueue = enqueue
     await expect(
       dispatcher.dispatch({
         pipelineId: pipeline.id,
@@ -208,14 +89,8 @@ describe("Sync and Pipeline durable dispatch", () => {
     ).rejects.toThrow("different automatic provenance")
 
     expect(
-      await storage.pipelineRuns.getById({
-        projectId: "project-1",
-        id: "pipeline-run-provenance",
-      })
+      await storage.pipelineRuns.getById({ projectId: "project-1", id: "pipeline-run-provenance" })
     ).toMatchObject({ status: "queued" })
-    expect(await queues.pipelines.claim({ projectId: "project-1", workerId: "worker-1" })).toEqual(
-      []
-    )
   })
 })
 
@@ -224,12 +99,6 @@ type AutomaticSourceType = "event" | "schedule"
 interface DispatchResult {
   readonly runId: string
   readonly created: boolean
-}
-
-interface ClaimedRunJob {
-  readonly id: string
-  readonly runId: string
-  complete(): Promise<void>
 }
 
 interface AutomaticTarget {
@@ -243,31 +112,17 @@ interface AutomaticTarget {
   finish(runId: string): Promise<void>
 }
 
-/** A pipeline worker takes its runs from a queue, which dispatch publishes jobs to. */
-interface PipelineTarget extends AutomaticTarget {
-  readonly queue: InMemoryQueues["pipelines"]
-  claimJobs(): Promise<readonly ClaimedRunJob[]>
-}
-
 function automaticRunId(kind: "pipeline" | "sync", eventId: string): string {
   return `${kind}:schedule:on-change:event:${eventId}`
 }
 
-function jobsOf(jobs: readonly ClaimedRunJob[]) {
-  return jobs.map(({ id, runId }) => ({ id, runId }))
-}
-
-function createAutomaticTarget(kind: "pipeline"): PipelineTarget
-function createAutomaticTarget(kind: "pipeline" | "sync"): AutomaticTarget
-function createAutomaticTarget(kind: "pipeline" | "sync"): AutomaticTarget | PipelineTarget {
+function createAutomaticTarget(kind: "pipeline" | "sync"): AutomaticTarget {
   const projectId = "test"
   const storage = new InMemoryStorage()
-  const queues = new InMemoryQueues()
   const dependencies = {
     branch: null,
     id: projectId,
     storage,
-    queues,
     definitions: {
       syncs: createDefinitionCatalog(new Map([[sync.id, sync]])),
       pipelines: createDefinitionCatalog(new Map([[pipeline.id, pipeline]])),
@@ -291,7 +146,6 @@ function createAutomaticTarget(kind: "pipeline" | "sync"): AutomaticTarget | Pip
     const dispatcher = new PipelineRunDispatcher(dependencies)
 
     return {
-      queue: queues.pipelines,
       dispatch: (eventId, sourceType = "event") =>
         dispatcher.dispatch({
           pipelineId: pipeline.id,
@@ -301,11 +155,9 @@ function createAutomaticTarget(kind: "pipeline" | "sync"): AutomaticTarget | Pip
         }),
       request: (runId) =>
         dispatchPipelineRun({
-          errorReporterHost: {},
           projectId,
           pipeline,
           storage,
-          queue: queues.pipelines,
           runId,
           createExecution: requestExecution({ kind, id: pipeline.id }),
         }),
@@ -318,14 +170,6 @@ function createAutomaticTarget(kind: "pipeline" | "sync"): AutomaticTarget | Pip
       },
       finish: async (runId) => {
         await storage.pipelineRuns.finish({ projectId, id: runId, status: "cancelled" })
-      },
-      claimJobs: async () => {
-        const claimed = await queues.pipelines.claim({ projectId, workerId: "test", limit: 50 })
-        return claimed.map(({ job, leaseId }) => ({
-          id: job.id,
-          runId: job.payload.runId,
-          complete: () => queues.pipelines.complete({ projectId, jobId: job.id, leaseId }),
-        }))
       },
     }
   }
@@ -458,91 +302,6 @@ describe.each(["pipeline", "sync"] as const)("automatic %s dispatch", (kind) => 
   })
 })
 
-describe("automatic Pipeline dispatch publishes", () => {
-  const firstRunId = automaticRunId("pipeline", "event-1")
-  const joinJobId = `${firstRunId}:join`
-
-  // However many triggers join, the run gets one more job: a busy trigger costs nothing per event.
-  test("one more job for the run a burst of triggers joins", async () => {
-    const target = createAutomaticTarget("pipeline")
-
-    for (const eventId of ["event-1", "event-2", "event-3"]) await target.dispatch(eventId)
-
-    expect(jobsOf(await target.claimJobs())).toEqual([
-      { id: firstRunId, runId: firstRunId },
-      { id: joinJobId, runId: firstRunId },
-    ])
-  })
-
-  // Publish the joining trigger's job under the run id again (drop `jobId` from the join) to watch
-  // this fail: the queue keeps the settled job and ignores the new one, so the run never starts.
-  test.each([
-    "was never published",
-    "settled without starting it",
-  ] as const)("a job for the run it joins when the run's own job %s", async (loss) => {
-    const target = createAutomaticTarget("pipeline")
-
-    if (loss === "was never published") {
-      const enqueue = target.queue.enqueue.bind(target.queue)
-      target.queue.enqueue = () => Promise.reject(new Error("queue unavailable"))
-
-      const failed = await target.dispatch("event-1").catch((error: unknown) => error)
-      expect(failed).toMatchObject({ message: "queue unavailable" })
-      target.queue.enqueue = enqueue
-    } else {
-      await target.dispatch("event-1")
-      for (const job of await target.claimJobs()) await job.complete()
-    }
-    expect(await target.runIds("queued")).toEqual([firstRunId])
-
-    expect(await target.dispatch("event-2")).toMatchObject({ runId: firstRunId, created: false })
-    expect(jobsOf(await target.claimJobs())).toEqual([{ id: joinJobId, runId: firstRunId }])
-  })
-
-  test("no new job for triggers replayed after the run they joined ended", async () => {
-    const target = createAutomaticTarget("pipeline")
-
-    await target.dispatch("event-1")
-    await target.dispatch("event-2")
-    await target.start(firstRunId)
-    await target.finish(firstRunId)
-    for (const job of await target.claimJobs()) await job.complete()
-
-    await target.dispatch("event-1")
-    await target.dispatch("event-2")
-
-    expect(await target.claimJobs()).toEqual([])
-  })
-
-  test("the join of a replayed trigger again while the run it joined waits", async () => {
-    const target = createAutomaticTarget("pipeline")
-
-    await target.dispatch("event-1")
-    await target.dispatch("event-2")
-    for (const job of await target.claimJobs()) await job.complete()
-
-    expect(await target.dispatch("event-2")).toMatchObject({
-      runId: firstRunId,
-      created: false,
-      jobId: joinJobId,
-    })
-    expect(jobsOf(await target.claimJobs())).toEqual([])
-  })
-
-  test("one job for a redelivered trigger that joined a run", async () => {
-    const target = createAutomaticTarget("pipeline")
-
-    await target.dispatch("event-1")
-    await target.dispatch("event-2")
-    await target.dispatch("event-2")
-
-    expect(jobsOf(await target.claimJobs())).toEqual([
-      { id: firstRunId, runId: firstRunId },
-      { id: joinJobId, runId: firstRunId },
-    ])
-  })
-})
-
 describe("automatic Sync dispatch", () => {
   // Drop the request match in `findQueuedSyncRun` to watch this join the manual run.
   test("does not join a waiting run queued with another request payload", async () => {
@@ -556,7 +315,7 @@ describe("automatic Sync dispatch", () => {
     })
   })
 
-  // Drop `!input.automatic` from `assertReusable` in `src/workers/queued-run-dispatch.ts`, or skip
+  // Drop `!input.automatic` from `assertReusable` in `src/workers/run-admission.ts`, or skip
   // the check for every caller, to watch one of these fail.
   describe("after a deploy changes the Sync's mode", () => {
     const projectId = "test"
@@ -655,64 +414,6 @@ describe("automatic Sync dispatch", () => {
       })
     })
   })
-})
-
-// A request that joined a run, and whose join's publication was lost after the queue took it,
-// fails that run. Its jobs are delivered and settle on the failed run; the request, retried, queues
-// the run again. Publish that under the join's id again (`republishFound`) to watch this fail: the queue
-// ignores the settled id, the run stays queued with no job, and every later trigger joins it.
-test("a run queued again by a retried join gets a job its earlier ones did not spend", async () => {
-  const projectId = "test"
-  const storage = new InMemoryStorage()
-  const queues = new InMemoryQueues()
-  const enqueue = queues.pipelines.enqueue.bind(queues.pipelines)
-  const request = (runId: string) =>
-    dispatchPipelineRun({
-      errorReporterHost: {},
-      projectId,
-      pipeline,
-      storage,
-      queue: queues.pipelines,
-      runId,
-      joinQueuedRun: true,
-      createExecution: async (executionId, queuedRunId) =>
-        createPrimitiveExecutionRecord({
-          id: executionId,
-          primitive: { kind: "pipeline", id: pipeline.id, runId: queuedRunId },
-          origin: {
-            type: "automatic",
-            projectId,
-            source: { type: "event", eventId: runId },
-            correlationId: runId,
-          },
-        }),
-    })
-  const settleJobs = async () => {
-    const claimed = await queues.pipelines.claim({ projectId, workerId: "test", limit: 10 })
-    for (const { job, leaseId } of claimed) {
-      await queues.pipelines.complete({ projectId, jobId: job.id, leaseId })
-    }
-    return claimed.map(({ job }) => job.id)
-  }
-
-  await request("first")
-  queues.pipelines.enqueue = async (input) => {
-    await enqueue(input)
-    throw new Error("reply lost")
-  }
-  expect(await request("joined").catch((error: Error) => error.message)).toBe("reply lost")
-  queues.pipelines.enqueue = enqueue
-
-  expect(await storage.pipelineRuns.getById({ projectId, id: "first" })).toMatchObject({
-    status: "failed",
-    error: { code: "queue.enqueue_failed", retryable: true },
-  })
-  expect(await settleJobs()).toEqual(["first", "first:join"])
-
-  expect(await request("joined")).toMatchObject({ runId: "first", created: false })
-  const requeued = await storage.pipelineRuns.getById({ projectId, id: "first" })
-  expect(requeued?.status).toBe("queued")
-  expect(await settleJobs()).toEqual([`first:queued:${requeued!.queuedAt.getTime()}`])
 })
 
 describe("automatic dispatch of a Sync on an OAuth connector", () => {

@@ -2,16 +2,21 @@ import { parseSixbFailure } from "../../errors/internal"
 import type { SixbFailure } from "../../errors/types"
 import type { ExecutionStorage } from "../executions"
 import {
+  type ClaimNextRunInput,
   type ClaimRunInput,
-  type ConfirmRunExecutionInput,
+  type HandBackRunInput,
   holdsRun,
   type ListLostRunsInput,
-  laterLease,
   mayFinishRun,
+  newRunExecution,
   planRunClaim,
-  type ReleaseRunExecutionInput,
+  type RenewRunInput,
+  RUN_LEASE_MS,
   type RunClaim,
+  selectClaimCandidates,
   selectLostRuns,
+  type TakenRun,
+  type TakeRunPlan,
 } from "../run-claim"
 import { InMemoryRunJoins, type RequestedRun, type RunJoinRecord } from "../run-joins"
 import {
@@ -25,7 +30,6 @@ import {
   toStatusSet,
 } from "../run-listing"
 import { PipelineRunError } from "./errors"
-import { canRequeuePipelineRunAfterEnqueueFailure } from "./idempotency"
 import { assertPipelineRunExecution } from "./provider"
 import { canFinishPipelineRun } from "./transitions"
 import type {
@@ -90,18 +94,14 @@ export class InMemoryPipelineRunStorage implements PipelineRunStorage {
 
   async queue(input: QueuePipelineRunInput): Promise<PipelineRunRecord> {
     const key = storageKey(input.projectId, input.id)
-    const existing = this.runs.get(key)
-    if (existing && !canRequeuePipelineRunAfterEnqueueFailure(existing, input)) {
+    if (this.runs.has(key)) {
       throw new PipelineRunError(
         `[Sixb] Pipeline run '${input.id}' already exists for project '${input.projectId}'.`
       )
     }
     if (
       [...this.runs.values()].some(
-        (run) =>
-          run.projectId === input.projectId &&
-          run.id !== input.id &&
-          run.executionId === input.executionId
+        (run) => run.projectId === input.projectId && run.executionId === input.executionId
       )
     ) {
       throw new PipelineRunError(
@@ -117,22 +117,6 @@ export class InMemoryPipelineRunStorage implements PipelineRunStorage {
     })
 
     const queuedAt = new Date(input.queuedAt ?? new Date())
-    if (existing) {
-      const next: PipelineRunRecord = {
-        ...existing,
-        status: "queued",
-        attempt: 0,
-        execution: undefined,
-        queuedAt,
-        startedAt: undefined,
-        finishedAt: undefined,
-        output: undefined,
-        error: undefined,
-      }
-      this.runs.set(key, cloneRecord(next))
-      return cloneRecord(next)
-    }
-
     const record: PipelineRunRecord = {
       id: input.id,
       projectId: input.projectId,
@@ -147,55 +131,61 @@ export class InMemoryPipelineRunStorage implements PipelineRunStorage {
     return cloneRecord(record)
   }
 
+  async claimNext(input: ClaimNextRunInput): Promise<TakenRun<PipelineRunRecord> | null> {
+    const now = new Date()
+
+    for (const candidate of selectClaimCandidates(this.runs.values(), input.projectId, now)) {
+      const plan = planRunClaim(cloneRecord(candidate), {
+        execution: newRunExecution(now),
+        claimedAt: now,
+      })
+      if (plan.take) return this.take(candidate, plan)
+    }
+
+    return null
+  }
+
   async startOrReclaim(input: ClaimRunInput): Promise<RunClaim<PipelineRunRecord>> {
     const existing = this.requireExistingPipelineRun(input.projectId, input.id)
 
     const plan = planRunClaim(cloneRecord(existing), input)
-    if (!plan.take) return plan.claim
-
-    const { outcome, startedAt, attempt, execution } = plan
-    const run = this.writeRun({
-      ...existing,
-      status: "running",
-      startedAt,
-      attempt,
-      execution,
-      error: undefined,
-    })
-    return { outcome, run }
+    return plan.take ? this.take(existing, plan) : plan.claim
   }
 
-  async confirmExecutionOwnership(input: ConfirmRunExecutionInput): Promise<PipelineRunRecord> {
-    const existing = this.requireHeldPipelineRun(input.projectId, input.id, input.executionToken)
-
-    return this.writeRun({
-      ...existing,
-      execution: {
-        token: input.executionToken,
-        queueLeaseExpiresAt: laterLease(
-          existing.execution?.queueLeaseExpiresAt,
-          input.queueLeaseExpiresAt
-        ),
-      },
-    })
-  }
-
-  async listLost(input: ListLostRunsInput): Promise<readonly PipelineRunRecord[]> {
-    return selectLostRuns(this.runs.values(), input).map((run) => cloneRecord(run))
-  }
-
-  async releaseExecution(input: ReleaseRunExecutionInput): Promise<void> {
+  async renew(input: RenewRunInput): Promise<boolean> {
     const existing = this.runs.get(storageKey(input.projectId, input.id))
-    if (existing?.status !== "running" || existing.execution?.token !== input.executionToken) return
+    if (existing?.status !== "running" || existing.execution?.token !== input.executionToken) {
+      return false
+    }
 
     this.writeRun({
       ...existing,
       execution: {
         token: input.executionToken,
-        queueLeaseExpiresAt: new Date(input.releasedAt ?? new Date()),
+        queueLeaseExpiresAt: new Date(Date.now() + RUN_LEASE_MS),
       },
+    })
+    return true
+  }
+
+  async handBack(input: HandBackRunInput): Promise<boolean> {
+    const existing = this.runs.get(storageKey(input.projectId, input.id))
+    if (existing?.status !== "running" || existing.execution?.token !== input.executionToken) {
+      return false
+    }
+
+    const now = Date.now()
+    this.writeRun({
+      ...existing,
+      execution: { token: input.executionToken, queueLeaseExpiresAt: new Date(now) },
+      availableAt: new Date(now + (input.retryAfterMs ?? 0)),
       attempt: input.spentAttempt ? existing.attempt : existing.attempt - 1,
     })
+    return true
+  }
+
+  async listLost(input: ListLostRunsInput): Promise<readonly PipelineRunRecord[]> {
+    return selectLostRuns(this.runs.values(), input).map((run) => cloneRecord(run))
   }
 
   async finish(input: FinishPipelineRunInput): Promise<PipelineRunRecord> {
@@ -435,12 +425,21 @@ export class InMemoryPipelineRunStorage implements PipelineRunStorage {
     return record
   }
 
-  private requireHeldPipelineRun(projectId: string, id: string, token: string): PipelineRunRecord {
-    const existing = this.requireExistingPipelineRun(projectId, id)
-    if (existing.status !== "running" || existing.execution?.token !== token) {
-      throw staleExecution(id)
+  private take(run: PipelineRunRecord, plan: TakeRunPlan): TakenRun<PipelineRunRecord> {
+    const { outcome, startedAt, attempt, execution } = plan
+
+    return {
+      outcome,
+      run: this.writeRun({
+        ...run,
+        status: "running",
+        startedAt,
+        attempt,
+        execution,
+        availableAt: undefined,
+        error: undefined,
+      }),
     }
-    return existing
   }
 
   private writeRun(run: PipelineRunRecord): PipelineRunRecord {

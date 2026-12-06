@@ -178,9 +178,6 @@ function createScene() {
     await storage.pipelineRuns.finish({ id, projectId: "project", status })
   }
 
-  const publishedJobs = async () =>
-    queues.pipelines.claim({ projectId: "project", workerId: "test", limit: 100 })
-
   /** What an older version leaves behind: a running run that holds no lease. */
   function forgetExecution(id: string): void {
     const { runs } = storage.pipelineRuns as unknown as { runs: Map<string, object> }
@@ -201,7 +198,6 @@ function createScene() {
     commit,
     commitSameRows,
     run,
-    publishedJobs,
   }
 }
 
@@ -222,11 +218,11 @@ describe("beside the `runs` pass", () => {
   }
 
   // Have the `triggers` pass treat a lost run as not active to watch it start a second run.
-  test("a queued run that lost its job gets its job back, and no second run", async () => {
+  test("a queued run long past its grace waits for the next claim, and gets no second run", async () => {
     const scene = createScene()
     const first = await scene.commit("order-1")
     await scene.run("last", "succeeded", [first])
-    const lost = await queueTestPipelineRun(scene.storage, {
+    await queueTestPipelineRun(scene.storage, {
       id: "lost",
       projectId: "project",
       pipelineId: buildReport.id,
@@ -235,13 +231,10 @@ describe("beside the `runs` pass", () => {
     const pass = scene.createPass()
 
     await pass.run(signal, scene.later())
-    await expect(runsPass(scene)).resolves.toMatchObject({ republished: 1 })
+    await expect(runsPass(scene)).resolves.toEqual({ republished: 0, settled: 0 })
     await pass.run(signal, scene.later())
 
     expect((await queuedRuns(scene.storage)).map((run) => run.id)).toEqual(["lost"])
-    expect((await scene.publishedJobs()).map((claimed) => claimed.job.id)).toEqual([
-      `lost:queued:${lost.queuedAt.getTime()}`,
-    ])
   })
 
   // Have the `triggers` pass count a cancelled run as having read to watch this change be lost.
@@ -293,7 +286,6 @@ describe("triggersPass", () => {
       datasetId: orders.id,
       versionId: second.versionId,
     })
-    expect(await scene.publishedJobs()).toHaveLength(1)
   })
 
   test("a commit that lands after the first pass reaches the feed", async () => {

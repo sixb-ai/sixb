@@ -430,16 +430,16 @@ describe("what a branch tells and shares", () => {
     const host = await branchHost({ queues, ontology: [Invoice] })
     const job = {
       id: "branch-run",
-      type: "pipeline.run.requested" as const,
+      type: "workflow.run.requested" as const,
       payload: { runId: "branch-run" },
     }
 
-    await host.queues.pipelines.enqueue({ projectId: PROJECT_ID, jobs: [job] })
+    await host.queues.workflows.enqueue({ projectId: PROJECT_ID, jobs: [job] })
 
     const claim = { projectId: PROJECT_ID, workerId: "worker", limit: 10 }
-    expect(await queues.pipelines.claim(claim)).toEqual([])
+    expect(await queues.workflows.claim(claim)).toEqual([])
     expect(
-      (await host.queues.pipelines.claim(claim)).map(({ job }) => [job.id, job.projectId])
+      (await host.queues.workflows.claim(claim)).map(({ job }) => [job.id, job.projectId])
     ).toEqual([["branch-run", PROJECT_ID]])
   })
 
