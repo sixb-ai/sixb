@@ -13,7 +13,6 @@ import {
   serveAgentRunSession,
   withAgentActivityStream,
 } from "@sixb/core/internal/agents"
-import { enqueueAiModelCallRecovery } from "@sixb/core/internal/model-execution"
 import type { Elysia } from "elysia"
 import { requestActor, requireRequestSixb } from "../auth/scope"
 import { liftRequestBodyCap } from "../utils/request-body"
@@ -32,7 +31,6 @@ export function agentRunSessionHost(host: SixbHostView): AgentRunSessionHost | n
     projectId: host.id,
     storage: storage as AgentRunSessionHost["storage"],
     broker: host.broker,
-    recoverAiModelCall: (input) => enqueueAiModelCallRecovery(host.queues.agents, input),
     events: isolateStreamSink(
       withAgentActivityStream(
         createBrokerStreamSink({ broker: host.broker, projectId: host.id }),

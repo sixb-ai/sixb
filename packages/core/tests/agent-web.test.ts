@@ -133,9 +133,6 @@ describe("a run's web search", () => {
       attempt: 1,
       requesterGroupIds: [],
       limits: createAiModelCallLimitController({ storage, projectId, requesterGroupIds: [] }),
-      recoverAiModelCall: async () => {
-        throw new Error("Unexpected recovery")
-      },
     })
     return async () => recorder
   }

@@ -150,8 +150,8 @@ describe("agent.model-call.check", () => {
 })
 
 function hostParts(host: SixbHost): Omit<AgentJobHost, "storage"> {
-  const { id, queues, definitions, blobStorage } = host
-  return { id, queues, definitions, blobStorage }
+  const { id, definitions, blobStorage } = host
+  return { id, definitions, blobStorage }
 }
 
 /** The object, with one method answered otherwise. */

@@ -97,7 +97,6 @@ import { FRAME_CDN_TARGETS } from "@sixb/core/internal/artifacts/frames"
 import { emptyGrantIndex } from "@sixb/core/internal/authorization"
 import { attachSixbErrorReporter, flushSixbErrors } from "@sixb/core/internal/error-reporting"
 import { createSixbError } from "@sixb/core/internal/errors"
-import { enqueueAiModelCallRecovery } from "@sixb/core/internal/model-execution"
 import { renderOntologyDocs } from "@sixb/core/internal/ontology"
 import { bindRequestExecution } from "@sixb/core/internal/request-execution"
 import { workflowAgentStepActorId } from "@sixb/core/internal/workflows"
@@ -2250,7 +2249,6 @@ function runSessionOf<TRun extends AgentRunRecord>(sixb: TestSixb, run: TRun) {
       projectId: PROJECT_ID,
       storage: workerStorageOf(sixb.storage),
       broker: sixb.broker,
-      recoverAiModelCall: recoverAiModelCall(sixb),
       events: NOOP_STREAM_SINK,
       domainEvents: sixb.events,
       security: sixb.definitions.security,
@@ -2305,7 +2303,6 @@ function childRunnerOf(sixb: TestSixb, capacity = 4): ChildRunner {
       projectId: PROJECT_ID,
       storage: context.storage,
       broker: sixb.broker,
-      recoverAiModelCall: context.recoverAiModelCall,
       events: context.streamSink,
       domainEvents: sixb.events,
       security: sixb.definitions.security,
@@ -2374,11 +2371,6 @@ function withRefusedClaims(sixb: TestSixb, refusal: () => Error, times: number) 
   return { sixb: flaky, refusals: () => refusals }
 }
 
-function recoverAiModelCall(sixb: TestSixb) {
-  return (record: Parameters<typeof enqueueAiModelCallRecovery>[1]) =>
-    enqueueAiModelCallRecovery(sixb.queues.agents, record)
-}
-
 function workerStorageOf(storage: Storage): AgentWorkerStorage {
   if (!storage.agents) {
     throw new Error("expected agent storage")
@@ -2426,7 +2418,6 @@ function workerContextOf(
     // Mirror the production boundary (worker.ts buildAgentContext): normalize the server base once.
     apiBaseUrl: normalizeApiBaseUrl(input.apiBaseUrl ?? TEST_AGENT_API_BASE_URL),
     streamSink: NOOP_STREAM_SINK,
-    recoverAiModelCall: recoverAiModelCall(sixb),
     subagentConcurrencyPerRun: 4,
     locale: sixb.locale,
     timeZone: sixb.timeZone,
@@ -2436,9 +2427,7 @@ function workerContextOf(
 async function buildAgentWorkerContext(
   sixb: TestSixb,
   input: { readonly apiBaseUrl?: string } = {}
-): Promise<
-  AgentRunnerContext & Pick<AgentWorkerContext, "storage" | "recoverAiModelCall" | "streamSink">
-> {
+): Promise<AgentRunnerContext & Pick<AgentWorkerContext, "storage" | "streamSink">> {
   const context = workerContextOf(sixb, input)
   const runId = "direct-agent-worker-test"
   const executionId = await createTestAgentExecution(context.storage, {
@@ -7998,7 +7987,6 @@ describe("AgentWorker", () => {
       projectId: PROJECT_ID,
       storage: workerStorageOf(sixb.storage),
       broker: sixb.broker,
-      recoverAiModelCall: async () => {},
       events: sixb.events,
       security: sixb.definitions.security,
     }
@@ -8482,7 +8470,7 @@ describe("AgentWorker", () => {
     }
   })
 
-  test("hands failed workflow usage to durable recovery and fails closed", async () => {
+  test("fails a workflow agent node whose usage cannot be recorded", async () => {
     let modelCalls = 0
     const model = structuredToolThenAnswerModel(() => {
       modelCalls += 1
@@ -8497,30 +8485,14 @@ describe("AgentWorker", () => {
       runId: "workflow-accounting-failure",
     })
     const aiUsage = aiUsageStorageOf(sixb)
-    const queue = sixb.queues.agents
-    const enqueue = queue.enqueue.bind(queue)
-    let storageAvailable = false
     let appendAttempts = 0
-    let recoveryJobs = 0
     const workerHost = withStorage(
       sixb,
-      withAiUsageRecordInterceptor(sixb.storage, async (_input, record) => {
-        if (storageAvailable) return record()
+      withAiUsageRecordInterceptor(sixb.storage, async () => {
         appendAttempts += 1
         throw new Error("usage storage unavailable")
       })
     )
-    queue.enqueue = async (params) => {
-      const jobs = await enqueue(params)
-      const handedOff = params.jobs.filter(
-        (job) => job.type === "agent.ai-usage.record.requested"
-      ).length
-      if (handedOff > 0) {
-        recoveryJobs += handedOff
-        storageAvailable = true
-      }
-      return jobs
-    }
     // Fake timers stand in for the recorder's storage retry backoff.
     jest.useFakeTimers()
     const start = Date.now()
@@ -8550,17 +8522,11 @@ describe("AgentWorker", () => {
       await expect(
         runs.getById({ projectId: PROJECT_ID, id: "workflow-accounting-failure" })
       ).resolves.toMatchObject({ status: "failed" })
-      const summary = await underFakeTime(async () => {
-        const value = await aiUsage.summarizeExecution({
-          projectId: PROJECT_ID,
-          executionId: agentExecutionId,
-        })
-        return value.modelCallCount === 1 ? value : null
-      }, "queued workflow AI usage recovery")
-      expect(summary.modelCallCount).toBe(1)
+      await expect(
+        aiUsage.summarizeExecution({ projectId: PROJECT_ID, executionId: agentExecutionId })
+      ).resolves.toMatchObject({ modelCallCount: 0 })
       expect(modelCalls).toBe(1)
       expect(appendAttempts).toBe(4)
-      expect(recoveryJobs).toBe(1)
     } finally {
       await stopUnderFakeTime(worker)
       jest.useRealTimers()
@@ -12343,7 +12309,7 @@ describe("AgentWorker", () => {
     }
   })
 
-  test("hands a failed usage append to the queue and fails closed before another provider call", async () => {
+  test("fails a turn whose usage cannot be recorded before another provider call", async () => {
     let modelCalls = 0
     const model = new WorkerTestModel({
       modelId: "mock-model",
@@ -12373,30 +12339,14 @@ describe("AgentWorker", () => {
     const sixb = buildSixbWithEchoTool(model)
     const storage = agentStorageOf(sixb)
     const aiUsage = aiUsageStorageOf(sixb)
-    const queue = sixb.queues.agents
-    const enqueue = queue.enqueue.bind(queue)
-    let storageAvailable = false
     let appendAttempts = 0
-    let recoveryJobs = 0
     const workerHost = withStorage(
       sixb,
-      withAiUsageRecordInterceptor(sixb.storage, async (_input, record) => {
-        if (storageAvailable) return record()
+      withAiUsageRecordInterceptor(sixb.storage, async () => {
         appendAttempts += 1
         throw new Error("usage storage unavailable")
       })
     )
-    queue.enqueue = async (params) => {
-      const jobs = await enqueue(params)
-      const handedOff = params.jobs.filter(
-        (job) => job.type === "agent.ai-usage.record.requested"
-      ).length
-      if (handedOff > 0) {
-        recoveryJobs += handedOff
-        storageAvailable = true
-      }
-      return jobs
-    }
 
     const request = await requestAgent(sixb, { text: "echo hi" })
 
@@ -12408,7 +12358,7 @@ describe("AgentWorker", () => {
       await worker.start()
       const run = await underFakeTime(
         () => terminalRun(storage, request.run.id),
-        "usage recovery run terminal"
+        "unrecorded usage run terminal"
       )
       // The recorder's storage retries: 50 + 200 + 600ms.
       expectBackoffSpent(start, 850)
@@ -12423,89 +12373,14 @@ describe("AgentWorker", () => {
           threadId: request.run.threadId,
         },
       })
-      const summary = await underFakeTime(async () => {
-        const value = await aiUsage.summarizeExecution({
-          projectId: PROJECT_ID,
-          executionId: run.executionId,
-        })
-        return value.modelCallCount === 1 ? value : null
-      }, "queued AI usage recovery")
-      expect(summary.modelCallCount).toBe(1)
+      await expect(
+        aiUsage.summarizeExecution({ projectId: PROJECT_ID, executionId: run.executionId })
+      ).resolves.toMatchObject({ modelCallCount: 0 })
       expect(modelCalls).toBe(1)
       expect(appendAttempts).toBe(4)
-      expect(recoveryJobs).toBe(1)
     } finally {
       await stopUnderFakeTime(worker)
       jest.useRealTimers()
-    }
-  })
-
-  test("redelivers a recovery job until its idempotent ledger append succeeds", async () => {
-    // A project without Agent work recovers accounting with no sandbox or agent API origin.
-    // Removal proof: restore the eager agent context in AgentWorker's constructor; it throws.
-    const storage = new InMemoryStorage()
-    let appendAttempts = 0
-    const host = new SixbHost({
-      id: PROJECT_ID,
-      ontology: [],
-      storage: withAiUsageRecordInterceptor(storage, async (_input, record) => {
-        appendAttempts += 1
-        if (appendAttempts === 1) throw new Error("temporary usage storage failure")
-        return record()
-      }),
-      broker: new InMemoryBroker(),
-      queues: new InMemoryQueues(),
-      lakeStorage: new InMemoryLakeStorage(),
-      blobStorage: new InMemoryBlobStorage(),
-    })
-    const executionId = await createTestAgentExecution(storage, {
-      projectId: PROJECT_ID,
-      runId: "usage-recovery",
-    })
-    const queue = host.queues.agents
-    const retry = queue.retry.bind(queue)
-    const deferredByMs: number[] = []
-    queue.retry = async (params) => {
-      deferredByMs.push(Date.parse(params.availableAt ?? "") - Date.now())
-      return retry({ ...params, availableAt: new Date(0).toISOString() })
-    }
-    await enqueueAiModelCallRecovery(queue, {
-      usage: {
-        id: "usage_recovery_1",
-        projectId: PROJECT_ID,
-        executionId,
-        attempt: 1,
-        callId: "call_recovery_1",
-        requesterGroupIds: ["support"],
-        providerId: "gateway",
-        requestedModelId: "mock-model",
-        responseId: "response_recovery_1",
-        usage: { inputTokens: 12, outputTokens: 8 },
-        occurredAt: new Date("2026-07-01T12:00:00.000Z"),
-      },
-      cost: { status: "unpriceable", reason: "missing-rate-card" },
-      ratedAt: new Date("2026-07-01T12:00:00.000Z"),
-    })
-
-    const worker = new AgentWorker(host, {})
-    await worker.start()
-    try {
-      const summary = await waitFor(
-        async () => {
-          const value = await storage.aiUsage.summarizeExecution({
-            projectId: PROJECT_ID,
-            executionId,
-          })
-          return value.modelCallCount === 1 ? value : null
-        },
-        { label: "redelivered AI usage recovery" }
-      )
-      expect(summary.usage.inputTokens).toBe(12)
-      expect(appendAttempts).toBe(2)
-      expect(deferredByMs).toHaveLength(1)
-      expect(deferredByMs[0]).toBeGreaterThan(0)
-    } finally {
-      await worker.stop()
     }
   })
 
@@ -13398,7 +13273,6 @@ describe("AgentWorker", () => {
           projectId: PROJECT_ID,
           storage: context.storage,
           broker: host.broker,
-          recoverAiModelCall: context.recoverAiModelCall,
           events: context.streamSink,
           domainEvents: host.events,
           security: host.definitions.security,
@@ -14192,7 +14066,6 @@ describe("AgentWorker", () => {
     const abort = new AbortController()
     const result = await runTurnInSession({
       storage: workerStorageOf(sixb.storage),
-      recoverAiModelCall: recoverAiModelCall(sixb),
       context: {
         id: PROJECT_ID,
         authorPrincipal: AGENT_PRINCIPAL,
@@ -14677,7 +14550,6 @@ describe("AgentWorker", () => {
 
     const promise = runTurnInSession({
       storage: workerStorageOf(sixb.storage),
-      recoverAiModelCall: recoverAiModelCall(sixb),
       context: {
         id: PROJECT_ID,
         authorPrincipal: AGENT_PRINCIPAL,
@@ -14943,7 +14815,6 @@ describe("AgentWorker", () => {
           broker: sixb.broker,
           projectId: PROJECT_ID,
         }),
-        recoverAiModelCall: recoverAiModelCall(sixb),
         context: {
           id: PROJECT_ID,
           authorPrincipal: AGENT_PRINCIPAL,
@@ -14992,7 +14863,6 @@ describe("AgentWorker", () => {
         broker: sixb.broker,
         projectId: PROJECT_ID,
       }),
-      recoverAiModelCall: recoverAiModelCall(sixb),
       context: {
         id: PROJECT_ID,
         authorPrincipal: AGENT_PRINCIPAL,
@@ -16063,22 +15933,14 @@ describe("agent tools act as the requester", () => {
       sixb,
       withAiUsageRecordInterceptor(sixb.storage, async (usage, record) => {
         if (!callIds.includes(usage.callId)) callIds.push(usage.callId)
-        // The second call is the tool's: neither the ledger nor its durable recovery takes it.
+        // The second call is the tool's, which the ledger refuses.
         if (usage.callId === callIds[1]) throw new Error("usage storage unavailable")
         return record()
       })
     )
-    const queue = sixb.queues.agents
-    const enqueue = queue.enqueue.bind(queue)
-    queue.enqueue = async (params) => {
-      if (params.jobs.some((job) => job.type === "agent.ai-usage.record.requested")) {
-        throw new Error("agent queue unavailable")
-      }
-      return enqueue(params)
-    }
     const request = await requestAgentAs(sixb, REQUESTER, { text: "Summarize inv-1." })
 
-    // Fake timers stand in for the recorder's storage and recovery retry backoff.
+    // Fake timers stand in for the recorder's storage retry backoff.
     jest.useFakeTimers()
     const start = Date.now()
     const worker = new AgentWorker(workerHost, workerOptions())
@@ -16088,8 +15950,8 @@ describe("agent tools act as the requester", () => {
         () => terminalRun(agentStorageOf(sixb), request.run.id),
         "unaccounted tool call run terminal"
       )
-      // The recorder's storage retries, then its recovery retries: 2 × (50 + 200 + 600)ms.
-      expectBackoffSpent(start, 1_700)
+      // The recorder's storage retries: 50 + 200 + 600ms.
+      expectBackoffSpent(start, 850)
       expect(run.status).toBe("failed")
       expect(run.error?.code).toBe("agent.execution_failed")
       expect(callIds).toHaveLength(2)

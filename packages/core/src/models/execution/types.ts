@@ -15,7 +15,8 @@ export interface ModelCallAccountingStorage extends Pick<Storage, "transaction">
   readonly aiLimits: AiLimitStorage
 }
 
-export interface RecoverAiModelCallInput {
+/** One model call's usage, cost and limit reconciliation, recorded in one transaction. */
+export interface ModelCallAccountingInput {
   readonly usage: RecordAiModelCallInput
   readonly cost: ModelCallCost
   readonly estimate?: ModelCostEstimate
@@ -23,36 +24,4 @@ export interface RecoverAiModelCallInput {
   readonly ratedAt: Date
   /** True only when admission created an aggregate-budget reservation for this provider attempt. */
   readonly reconcileLimitReservation?: boolean
-}
-
-export type RecoverAiModelCall = (input: RecoverAiModelCallInput) => Promise<void>
-
-/** JSON-safe ledger input shared by durable recovery transports. */
-export type AiModelCallRecordPayload = Omit<
-  RecordAiModelCallInput,
-  "projectId" | "usage" | "occurredAt" | "recordedAt"
-> & {
-  readonly usage: {
-    readonly [Field in keyof RecordAiModelCallInput["usage"]]: RecordAiModelCallInput["usage"][Field]
-  }
-  readonly occurredAt: string
-}
-
-export interface AiModelCallAccountingPayload {
-  readonly estimate?: ModelCostEstimate
-  readonly cost: ModelCallCost
-  readonly route?: ModelRoute
-  readonly ratedAt: string
-  /** True when admission created a reservation that recovery must reconcile. */
-  readonly reconcileLimitReservation?: boolean
-}
-
-/** Transport identity is used only for recovery diagnostics, not accounting identity. */
-export interface AiModelCallRecoveryRecord {
-  readonly id: string
-  readonly projectId: string
-  readonly payload: {
-    readonly record: AiModelCallRecordPayload
-    readonly accounting: AiModelCallAccountingPayload
-  }
 }

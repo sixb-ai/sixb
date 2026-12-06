@@ -15,7 +15,6 @@ import {
   openAgentRunSession,
   type StreamSink,
 } from "@sixb/core/internal/agents"
-import type { RecoverAiModelCall } from "@sixb/core/internal/model-execution"
 import { createModelCatalog } from "@sixb/core/models"
 import { type RunAgentTurnInput, runAgentTurn } from "../src/run-agent-turn"
 import { agentThreadModelContext } from "../src/thread-context"
@@ -116,21 +115,18 @@ export async function runTurnInSession(
   input: Omit<RunAgentTurnInput, "session" | "threadContext"> & {
     /** The history the turn runs on; read through its session, as the worker does, when omitted. */
     readonly threadContext?: RunAgentTurnInput["threadContext"]
-    /** Where a model call's record goes when storage cannot take it; dropped when omitted. */
-    readonly recoverAiModelCall?: RecoverAiModelCall
     /** Where the turn's live records go; nowhere when omitted. */
     readonly events?: StreamSink
     /** The storage the test seeded, which the turn's session reads and writes. */
     readonly storage: AgentRunSessionHost["storage"]
   }
 ) {
-  const { recoverAiModelCall = async () => {}, events = NOOP_STREAM_SINK, storage, ...turn } = input
+  const { events = NOOP_STREAM_SINK, storage, ...turn } = input
   const session = await openAgentRunSession(
     {
       projectId: turn.context.id,
       storage,
       broker: new InMemoryBroker(),
-      recoverAiModelCall,
       events,
       security: EMPTY_SECURITY,
       // A turn run directly writes no artifact.

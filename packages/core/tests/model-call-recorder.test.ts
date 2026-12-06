@@ -12,9 +12,8 @@ import { recordAiModelCallAccounting } from "../src/models/execution/model-call-
 import { createAiModelCallLimitController } from "../src/models/execution/model-call-limits"
 import { AiModelCallRecorder } from "../src/models/execution/model-call-recorder"
 import type {
+  ModelCallAccountingInput,
   ModelCallAccountingStorage,
-  RecoverAiModelCall,
-  RecoverAiModelCallInput,
 } from "../src/models/execution/types"
 
 const occurredAt = new Date("2026-07-01T12:00:00.000Z")
@@ -54,10 +53,7 @@ function callEndEvent(): ModelCallEndEvent {
 
 function recorder(
   storage: ModelCallAccountingStorage,
-  internals: ConstructorParameters<typeof AiModelCallRecorder>[1] = {},
-  recoverAiModelCall: RecoverAiModelCall = async () => {
-    throw new Error("Unexpected AI usage recovery handoff.")
-  }
+  internals: ConstructorParameters<typeof AiModelCallRecorder>[1] = {}
 ): AiModelCallRecorder {
   return new AiModelCallRecorder(
     {
@@ -71,7 +67,6 @@ function recorder(
         projectId: "project_1",
         requesterGroupIds: ["support", "engineering"],
       }),
-      recoverAiModelCall,
     },
     internals
   )
@@ -170,35 +165,27 @@ describe("AiModelCallRecorder", () => {
       )
     }
   })
-  test("sanitizes optional estimates before a durable recovery handoff", async () => {
-    // Removal proof: construct recoveryInput without normalizeModelCallAccounting in the recorder.
-    let recovered: RecoverAiModelCallInput | undefined
-    const usage = recorder(
-      await seededStorage(),
-      {
-        retryDelaysMs: [],
-        recordAccounting: async () => {
-          throw new Error("storage unavailable")
-        },
+  test("sanitizes optional estimates before it records the call", async () => {
+    // Removal proof: build the accounting input without normalizeModelCallAccounting in the
+    // recorder; the estimate it records is the inconsistent one it was given.
+    let recorded: ModelCallAccountingInput | undefined
+    const usage = recorder(await seededStorage(), {
+      recordAccounting: async (input) => {
+        recorded = input
       },
-      async (input) => {
-        recovered = input
-      }
-    )
+    })
     const event = callEndEvent()
-    await expect(
-      usage.onModelCallEnd({
-        ...event,
-        estimate: { status: "rated", money: { currency: "USD", amountNanos: "2" }, components: [] },
-      })
-    ).rejects.toMatchObject({ recoveryScheduled: true })
-    expect(recovered?.estimate).toMatchObject({ status: "unpriceable" })
-    expect(recovered?.cost).toEqual(event.cost)
-    expect(recovered?.usage.usage.inputTokens).toBe(12)
+    await usage.onModelCallEnd({
+      ...event,
+      estimate: { status: "rated", money: { currency: "USD", amountNanos: "2" }, components: [] },
+    })
+    expect(recorded?.estimate).toMatchObject({ status: "unpriceable" })
+    expect(recorded?.cost).toEqual(event.cost)
+    expect(recorded?.usage.usage.inputTokens).toBe(12)
   })
   test("retries and records one complete provider call with stable identity", async () => {
     // Removal proof: omit providerIds in the recorder's usage input.
-    const inputs: RecoverAiModelCallInput[] = []
+    const inputs: ModelCallAccountingInput[] = []
     const delays: number[] = []
     let attempts = 0
     const usage = recorder(new InMemoryStorage(), {
@@ -305,7 +292,7 @@ describe("AiModelCallRecorder", () => {
   })
 
   test("preserves missing usage without inventing zeroes", async () => {
-    const inputs: RecoverAiModelCallInput[] = []
+    const inputs: ModelCallAccountingInput[] = []
     const usage = recorder(new InMemoryStorage(), {
       generateId: () => "usage_missing",
       now: () => occurredAt,
@@ -323,87 +310,58 @@ describe("AiModelCallRecorder", () => {
     expect(inputs[0]?.usage.rawUsage).toBeUndefined()
   })
 
+  // Removal proof: retry every failure in onModelCallEnd, without isPermanentAccountingError; the
+  // invalid append is tried three times.
   test.each([
     {
-      name: "hands a persistent accounting failure to durable recovery",
+      name: "fails a call storage keeps refusing, after its retries",
       accountingError: () => new Error("storage unavailable"),
-      recoveryFails: false,
       accountingAttempts: 3,
-      recoveryAttempts: 1,
-      recoveryScheduled: true,
     },
     {
-      name: "reports an unscheduled failure when accounting and durable recovery both fail",
-      accountingError: () => new Error("storage unavailable"),
-      recoveryFails: true,
-      accountingAttempts: 3,
-      recoveryAttempts: 3,
-      recoveryScheduled: false,
-    },
-    {
-      name: "neither retries nor enqueues a permanently invalid ledger append",
+      name: "fails a permanently invalid append without retrying it",
       accountingError: () => new AiUsageStorageError("missing_execution", "missing execution"),
-      recoveryFails: false,
       accountingAttempts: 1,
-      recoveryAttempts: 0,
-      recoveryScheduled: false,
     },
   ])("$name, then blocks the next model step", async (row) => {
     let accountingAttempts = 0
-    const recovered: RecoverAiModelCallInput[] = []
-    const usage = recorder(
-      new InMemoryStorage(),
-      {
-        retryDelaysMs: [10, 20],
-        sleep: async () => undefined,
-        recordAccounting: async () => {
-          accountingAttempts += 1
-          throw row.accountingError()
-        },
+    const accountingError = row.accountingError()
+    const usage = recorder(new InMemoryStorage(), {
+      retryDelaysMs: [10, 20],
+      sleep: async () => undefined,
+      recordAccounting: async () => {
+        accountingAttempts += 1
+        throw accountingError
       },
-      async (input) => {
-        recovered.push(structuredClone(input))
-        if (row.recoveryFails) throw new Error("queue unavailable")
-      }
-    )
+    })
 
     const failure = await usage.onModelCallEnd(callEndEvent()).catch((error: unknown) => error)
 
     expect(accountingAttempts).toBe(row.accountingAttempts)
-    expect(recovered.map((input) => [input.usage.executionId, input.usage.callId])).toEqual(
-      Array.from({ length: row.recoveryAttempts }, () => [executionId, "call_1"])
-    )
     expect(failure).toBeInstanceOf(ModelUsageRecordingError)
-    expect(failure).toMatchObject({ recoveryScheduled: row.recoveryScheduled })
+    expect(failure).toMatchObject({ executionId, callId: "call_1", cause: accountingError })
     expect(() => usage.assertHealthy()).toThrow(ModelUsageRecordingError)
   })
 
   test.each([
     false,
     true,
-  ])("accounts for in-flight calls after another call fails (second recovery: %s)", async (recoverSecond) => {
+  ])("accounts for in-flight calls after another call fails (second fails too: %s)", async (secondFails) => {
     // Removal proof: restore the early recordingError throw in onModelCallEnd.
     // Also fails if a later error overwrites the execution's first accounting failure.
     const storage = await seededStorage()
-    const recovered: string[] = []
     const attempts: string[] = []
-    const usage = recorder(
-      storage,
-      {
-        now: () => occurredAt,
-        retryDelaysMs: [],
-        recordAccounting: async (input) => {
-          attempts.push(input.usage.callId)
-          if (input.usage.callId === "first" || recoverSecond) {
-            throw new Error("storage unavailable")
-          }
-          await recordAiModelCallAccounting({ storage, ...input })
-        },
+    const usage = recorder(storage, {
+      now: () => occurredAt,
+      retryDelaysMs: [],
+      recordAccounting: async (input) => {
+        attempts.push(input.usage.callId)
+        if (input.usage.callId === "first" || secondFails) {
+          throw new Error("storage unavailable")
+        }
+        await recordAiModelCallAccounting({ storage, ...input })
       },
-      async (input) => {
-        recovered.push(input.usage.callId)
-      }
-    )
+    })
     let providerCalls = 0
     const model = usage.wrapModel({
       providerId: "gateway",
@@ -430,11 +388,14 @@ describe("AiModelCallRecorder", () => {
     await Promise.all([start("first"), start("second")])
     await expect(
       usage.onModelCallEnd({ ...callEndEvent(), callId: "first" })
-    ).rejects.toMatchObject({ callId: "first", recoveryScheduled: true })
+    ).rejects.toMatchObject({ name: "ModelUsageRecordingError", callId: "first" })
 
     const second = usage.onModelCallEnd({ ...callEndEvent(), callId: "second" })
-    if (recoverSecond) {
-      await expect(second).rejects.toMatchObject({ callId: "second", recoveryScheduled: true })
+    if (secondFails) {
+      await expect(second).rejects.toMatchObject({
+        name: "ModelUsageRecordingError",
+        callId: "second",
+      })
     } else {
       await second
       await expect(
@@ -442,7 +403,6 @@ describe("AiModelCallRecorder", () => {
       ).resolves.toMatchObject({ modelCallCount: 1 })
     }
     expect(attempts).toEqual(["first", "second"])
-    expect(recovered).toEqual(recoverSecond ? ["first", "second"] : ["first"])
     await expect(start("third")).rejects.toMatchObject({ callId: "first" })
     expect(providerCalls).toBe(2)
   })
@@ -547,21 +507,14 @@ describe("a model the recorder wraps", () => {
 
   // Removal proof: record the call after yielding its finish; the reader finishes the call while
   // its record failed, and the failure surfaces only at the next call's admission.
-  test("fails its call when the record cannot be written, and hands it to recovery", async () => {
+  test("fails its call when the record cannot be written", async () => {
     const storage = await seededStorage()
-    const recovered: RecoverAiModelCallInput[] = []
-    const wrapped = recorder(
-      storage,
-      {
-        retryDelaysMs: [],
-        recordAccounting: async () => {
-          throw new Error("storage unavailable")
-        },
+    const wrapped = recorder(storage, {
+      retryDelaysMs: [],
+      recordAccounting: async () => {
+        throw new Error("storage unavailable")
       },
-      async (input) => {
-        recovered.push(input)
-      }
-    ).wrapModel(
+    }).wrapModel(
       model(async function* () {
         yield { type: "stream-start" }
         yield finished
@@ -575,6 +528,5 @@ describe("a model the recorder wraps", () => {
 
     expect(failure).toBeInstanceOf(ModelUsageRecordingError)
     expect(seen).toEqual(["stream-start"])
-    expect(recovered).toHaveLength(1)
   })
 })
