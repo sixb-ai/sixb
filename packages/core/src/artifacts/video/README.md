@@ -152,9 +152,9 @@ scene on screen during it (`scenesOnScreen`).
 ```text
 sixb.artifacts.video()   keys from the outline alone: what is kept, or ask, keeping the ask
                          (`render: false` answers idle without one: segments may be another's)
-  → artifact.video.export.requested   one job per export, carrying the version as it was asked for
+  → artifact.video.export   one job per export, carrying the version as it was asked for
       asks for each missing segment, then for itself again, VIDEO_EXPORT_JOB.recheckMs later
-  → artifact.video.segment.requested  one job per segment key, shared by exports
+  → artifact.video.segment  one job per segment key, shared by exports
       a scene: `index.html` keeping the scenes on screen during it (project.ts), in a sandbox
       once kept, asks the export that asked for it to look again at once
       the sound: HyperFrames' own mix, through its distributed plan, which captures no frame,

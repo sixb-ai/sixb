@@ -854,7 +854,7 @@ export function createArtifactsRuntime(
   }
   const mediaContext = (storage: ArtifactStorage) => ({
     storage,
-    queue: runtime.queues.renders,
+    jobs: runtime.storage.jobs,
     transcribes: options.transcribesMedia === true,
   })
   const requestPreviews: BoardPreviewRequester = async (version, requestOptions) => {
@@ -874,7 +874,7 @@ export function createArtifactsRuntime(
     await requestVideoStills(
       {
         storage,
-        queue: runtime.queues.renders,
+        jobs: runtime.storage.jobs,
         read: (id, number) => artifacts.getVersion(id, number),
       },
       version
@@ -884,7 +884,7 @@ export function createArtifactsRuntime(
     await requestBoardPreviews(
       {
         storage,
-        queue: runtime.queues.renders,
+        jobs: runtime.storage.jobs,
         blobStorage,
         query: (name) => artifacts.query(version.artifactId, name, { version: version.version }),
       },
@@ -1438,7 +1438,7 @@ export function createArtifactsRuntime(
             mediaType: "text/html",
           })
         : undefined
-      await requestDocumentPdf({ storage, queue: runtime.queues.renders }, version, {
+      await requestDocumentPdf({ storage, jobs: runtime.storage.jobs }, version, {
         ...(document ? { document } : {}),
         retry: pdfOptions.retry === true,
       })
@@ -1535,7 +1535,7 @@ export function createArtifactsRuntime(
       }
 
       const retry = status.status === "failed"
-      await requestVideoExport({ storage, queue: runtime.queues.renders }, version, source, {
+      await requestVideoExport({ storage, jobs: runtime.storage.jobs }, version, source, {
         plan,
         retry,
       })

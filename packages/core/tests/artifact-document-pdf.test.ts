@@ -4,9 +4,10 @@ import { SixbHost } from "../src"
 import { documentPdfKey } from "../src/artifacts/publish/pdf"
 import { emptyGrantIndex } from "../src/authorization/types"
 import { createTestSixb } from "../src/testing"
+import { takeJobs } from "./ready-jobs"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
-// A designed document prints to PDF when someone asks: the agent worker prints it in a sandbox and
+// A designed document prints to PDF when someone asks: the render worker prints it in a sandbox and
 // keeps it under what it prints, its render key, which the version's next ask finds.
 
 const alice: Principal = { type: "user", id: "alice" }
@@ -44,18 +45,8 @@ function setup(options: { readonly sandboxes?: boolean } = {}) {
       fileName: "Proposal.pdf",
       mediaType: "application/pdf",
     })
-  /** The jobs the agent worker would claim now, each done once claimed. */
-  const claimable = async () => {
-    const claims = await deps.queues.renders.claim({
-      projectId: "pdfs",
-      workerId: "test",
-      limit: 10,
-    })
-    for (const { job, leaseId } of claims) {
-      await deps.queues.renders.complete({ projectId: "pdfs", jobId: job.id, leaseId })
-    }
-    return claims.map(({ job }) => ({ id: job.id, type: job.type, payload: job.payload }))
-  }
+  /** The jobs the render worker would claim now, each done once claimed. */
+  const claimable = () => takeJobs(deps.storage.jobs, "pdfs")
   const storage = () => {
     const artifacts = deps.storage.artifacts
     if (!artifacts) throw new Error("Expected artifact storage.")
@@ -65,8 +56,8 @@ function setup(options: { readonly sandboxes?: boolean } = {}) {
 }
 
 describe("a designed document's PDF", () => {
-  // Reproduce by returning `printing` without enqueueing in ArtifactsRuntime.pdf: nobody prints it.
-  test("is asked of the agent worker, then found under what it prints", async () => {
+  // Reproduce by returning `printing` without asking in ArtifactsRuntime.pdf: nobody prints it.
+  test("is asked of the render worker, then found under what it prints", async () => {
     const { sixb, put, pdfFile, claimable, storage } = setup()
     const { artifact, version } = await sixb.artifacts.create({
       kind: "document",
@@ -79,8 +70,8 @@ describe("a designed document's PDF", () => {
     expect(await sixb.artifacts.pdf(artifact.id)).toEqual({ status: "printing" })
     expect(await claimable()).toEqual([
       {
-        id: `art_pdf_${renderKey}`,
-        type: "artifact.pdf.requested",
+        kind: "artifact.pdf",
+        key: renderKey,
         payload: { artifactId: artifact.id, version: 1, renderKey },
       },
     ])
@@ -126,7 +117,7 @@ describe("a designed document's PDF", () => {
     expect(await claimable()).toEqual([])
 
     expect(await sixb.artifacts.pdf(artifact.id, { retry: true })).toEqual({ status: "printing" })
-    expect(await claimable()).toMatchObject([{ type: "artifact.pdf.requested" }])
+    expect(await claimable()).toMatchObject([{ kind: "artifact.pdf" }])
     expect(await sixb.artifacts.pdf(artifact.id)).toEqual({ status: "printing" })
   })
 

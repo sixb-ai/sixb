@@ -11,7 +11,7 @@ import {
   videoSceneFiles,
   videoSegmentIndex,
 } from "@sixb/core/internal/artifacts/publish"
-import type { ArtifactVideoStillsRequestedQueueJob } from "@sixb/core/queues"
+import { type Job, jobName } from "@sixb/core/internal/workers"
 import type { RenderHost } from "./host"
 import { inRenderSandbox, renderApiOrigin, storeSandboxFile } from "./sandbox"
 import {
@@ -40,7 +40,7 @@ const SNAPSHOT_SHARE = 0.8
  */
 export async function renderVideoStills(input: {
   readonly host: VideoHost
-  readonly job: ArtifactVideoStillsRequestedQueueJob
+  readonly job: Job<"artifact.video.stills">
   readonly signal: AbortSignal
 }): Promise<void> {
   const { host, job } = input
@@ -103,7 +103,7 @@ export async function renderVideoStills(input: {
         media,
         timeoutMs: left(),
         signal,
-        executionId: job.id,
+        executionId: jobName(job),
       })
 
       // HyperFrames snapshots an instant once: a poster may fall on a scene's middle.
@@ -162,7 +162,7 @@ export async function renderVideoStills(input: {
  */
 export async function failVideoStills(input: {
   readonly host: Pick<RenderHost, "id" | "storage">
-  readonly job: ArtifactVideoStillsRequestedQueueJob
+  readonly job: Job<"artifact.video.stills">
 }): Promise<void> {
   const artifacts = input.host.storage.artifacts
   if (!artifacts) return

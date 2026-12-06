@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto"
 import type { FileRef } from "../../blob-storage/types"
-import type { Queue, RenderQueueJob } from "../../queues"
 import type {
   ArtifactStorage,
   ArtifactVersionRecord,
   ArtifactVideoRenderLack,
   ArtifactVideoRenderRecord,
 } from "../../storage/artifacts/types"
+import { type JobPut, putJob } from "../../workers/job-kinds"
 import { parseArtifactAddress } from "../address"
 import { HYPERFRAMES_VERSION } from "../frames/hyperframes"
 import type { VideoOutline } from "../outline"
@@ -157,22 +157,12 @@ export function videoExportPlan(source: VideoExportSource): VideoExportPlan {
   return { key: hash([EXPORT_FORMAT, segments.map((each) => each.key)]), frames, segments }
 }
 
-/** Where the render worker assembles an export: one job per export, by its key. */
-export function videoExportJobId(key: string): string {
-  return `art_vexp_${key}`
-}
-
 /**
- * Where a retry asks anew for an export's segments: apart from the export's own job, which a
- * segment that finishes takes the place of with the payload it was asked with.
+ * The job a retry asks anew for an export's segments in: apart from the export's own, keyed by the
+ * export, which a segment that finishes takes the place of with the payload it was asked with.
  */
-function videoExportRetryJobId(key: string): string {
-  return `art_vexp_retry_${key}`
-}
-
-/** Where it renders a segment: one job per segment, by its key. */
-export function videoSegmentJobId(key: string): string {
-  return `art_vseg_${key}`
+export function videoExportRetryKey(key: string): string {
+  return `${key}:retry`
 }
 
 /** How far an export that is not kept yet has come. */
@@ -245,7 +235,7 @@ export function videoExportKeys(plan: VideoExportPlan): string[] {
 export async function requestVideoExport(
   context: {
     readonly storage: Pick<ArtifactStorage, "clearVideoRenderFailures" | "putVideoExportAsk">
-    readonly queue: Pick<Queue<RenderQueueJob>, "enqueue">
+    readonly jobs: JobPut
   },
   version: Pick<ArtifactVersionRecord, "projectId" | "artifactId" | "version">,
   source: VideoExportSource,
@@ -259,32 +249,26 @@ export async function requestVideoExport(
     })
   }
 
-  await context.queue.enqueue({
+  await putJob(context.jobs, {
     projectId: version.projectId,
-    jobs: [
-      {
-        // One job per export: one asked for answers asking again. A retry, in its own, replaces
-        // the retry before it.
-        ...(options.retry
-          ? { id: videoExportRetryJobId(plan.key), replace: true }
-          : { id: videoExportJobId(plan.key) }),
-        type: "artifact.video.export.requested",
-        payload: {
-          artifactId: version.artifactId,
-          version: version.version,
-          key: plan.key,
-          outline: source.outline,
-          files: source.files,
-          references: source.references,
-          media: source.media,
-          askedAt: new Date().toISOString(),
-          ...(options.retry ? { retry: true } : {}),
-        },
-      },
-    ],
+    kind: "artifact.video.export",
+    // One job per export: one asked for answers asking again. A retry, in its own, replaces the
+    // retry before it.
+    ...(options.retry ? { key: videoExportRetryKey(plan.key), replace: true } : { key: plan.key }),
+    payload: {
+      artifactId: version.artifactId,
+      version: version.version,
+      key: plan.key,
+      outline: source.outline,
+      files: source.files,
+      references: source.references,
+      media: source.media,
+      askedAt: new Date().toISOString(),
+      ...(options.retry ? { retry: true } : {}),
+    },
   })
 
-  // Kept once its job is: an ask that never reached the queue leaves the export idle, to ask
+  // Kept once its job is: an ask that never reached storage leaves the export idle, to ask
   // again. One whose job is lost later is asked again by whoever watches it render.
   await context.storage.putVideoExportAsk({
     projectId: version.projectId,

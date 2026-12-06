@@ -13,6 +13,7 @@ import { emptyGrantIndex } from "../src/authorization/types"
 import type { TranscriptionModel } from "../src/models"
 import type { ArtifactMediaRecord } from "../src/storage"
 import { createTestSixb } from "../src/testing"
+import { takeJobs } from "./ready-jobs"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
 // What Sixb derives of a video or a sound is asked for when a version holding it is published,
@@ -52,17 +53,7 @@ function setup(
     }),
   })
   /** The jobs the render worker would claim now, each done once claimed. */
-  const claimable = async () => {
-    const claims = await deps.queues.renders.claim({
-      projectId: "media",
-      workerId: "test",
-      limit: 10,
-    })
-    for (const { job, leaseId } of claims) {
-      await deps.queues.renders.complete({ projectId: "media", jobId: job.id, leaseId })
-    }
-    return claims.map(({ job }) => ({ id: job.id, type: job.type, payload: job.payload }))
-  }
+  const claimable = () => takeJobs(deps.storage.jobs, "media")
   const artifacts = () => {
     const kept = deps.storage.artifacts
     if (!kept) throw new Error("Expected artifact storage.")
@@ -158,13 +149,13 @@ describe("what is derived of a media", () => {
 
     expect(await claimable()).toEqual([
       {
-        id: `art_media_${clip.file.digest.slice(7)}`,
-        type: "artifact.media.requested",
+        kind: "artifact.media",
+        key: clip.file.digest,
         payload: { file: clip.file },
       },
       {
-        id: `art_media_${voice.file.digest.slice(7)}`,
-        type: "artifact.media.requested",
+        kind: "artifact.media",
+        key: voice.file.digest,
         payload: { file: voice.file },
       },
     ])
@@ -217,8 +208,8 @@ describe("what is derived of a media", () => {
 
     expect(await claimable()).toEqual([
       {
-        id: `art_media_${clip.file.digest.slice(7)}`,
-        type: "artifact.media.requested",
+        kind: "artifact.media",
+        key: clip.file.digest,
         payload: { file: clip.file },
       },
     ])
@@ -252,8 +243,8 @@ describe("what is derived of a media", () => {
 
     expect(await claimable()).toEqual([
       {
-        id: `art_media_${clip.file.digest.slice(7)}`,
-        type: "artifact.media.requested",
+        kind: "artifact.media",
+        key: clip.file.digest,
         payload: { file: clip.file },
       },
     ])
@@ -368,9 +359,7 @@ describe("what is derived of a media", () => {
     })
     // A new ask: its attempts start over.
     expect(stored).toMatchObject({ attempts: 0, parts: { proxy: pending } })
-    expect((await claimable()).map(({ id }) => id)).toEqual([
-      `art_media_${clip.file.digest.slice(7)}`,
-    ])
+    expect((await claimable()).map(({ key }) => key)).toEqual([clip.file.digest])
 
     // Nothing failed any more: asking again with retry asks nothing more of the worker.
     await artifacts().putMedia({
@@ -417,8 +406,8 @@ describe("what is derived of a media", () => {
     expect(await claimable()).toHaveLength(1)
   })
 
-  // Reproduce by leaving isMediaLost out of refreshArtifactMedia: a job its queue lost leaves what
-  // is pending pending for good.
+  // Reproduce by leaving isMediaLost out of refreshArtifactMedia: a job that ended without settling
+  // the media leaves what is pending pending for good.
   test("asks again for what is pending once its job is lost, its attempts kept", async () => {
     const { sixb, put, claimable, artifacts } = setup()
     const clip = await put("clip.mp4", "clip", "video/mp4")

@@ -1,6 +1,5 @@
 import { inferFileMediaType } from "../../blob-storage/media-type"
 import type { FileRef } from "../../blob-storage/types"
-import type { Queue, RenderQueueJob } from "../../queues"
 import type {
   ArtifactFile,
   ArtifactMediaPart,
@@ -11,6 +10,7 @@ import type {
   ArtifactStorage,
   ArtifactVersionRecord,
 } from "../../storage/artifacts/types"
+import { type JobPut, putJob } from "../../workers/job-kinds"
 
 // What Sixb derives from a video or a sound of any artifact version, once: what it holds, a proxy,
 // a poster, a filmstrip, its peaks, its cuts and its transcript, kept under the digest of its
@@ -82,8 +82,9 @@ export function mediaJobBudget(probe: ArtifactMediaProbe | undefined): MediaJobB
 
 /**
  * Whether what is pending of a media will not come: no write for longer than an attempt and its
- * backoff take, as the job asked for it was lost with its queue. Asked for again, its job counts
- * the attempts already made.
+ * backoff take. Its job ended without settling it, as when its last attempt could not keep why it
+ * failed, or it was asked for before an upgrade, by a job its queue dropped. Asked for again, its
+ * job counts the attempts already made.
  */
 export function isMediaLost(media: ArtifactMediaRecord, now: Date): boolean {
   if (!MEDIA_PARTS.some((name) => media.parts[name].status === "pending")) return false
@@ -108,11 +109,6 @@ export const MEDIA_PARTS: readonly ArtifactMediaPartName[] = [
 export function isMediaFile(file: ArtifactFile): boolean {
   const type = file.file.mediaType ?? inferFileMediaType(file.path)
   return type.startsWith("video/") || type.startsWith("audio/")
-}
-
-/** One job per media, by its bytes. */
-export function mediaJobId(digest: string): string {
-  return `art_media_${digest.replace(/^sha256:/, "")}`
 }
 
 /** Every part, none made yet: each pending, or saying why it will not come, as `part` says. */
@@ -149,7 +145,7 @@ export function mapMediaParts(
 /** What reads and asks for what is derived of a project's media. */
 export interface MediaContext {
   readonly storage: Pick<ArtifactStorage, "listMedia" | "putMedia">
-  readonly queue: Pick<Queue<RenderQueueJob>, "enqueue">
+  readonly jobs: JobPut
   /** The project has a transcription model now. */
   readonly transcribes: boolean
 }
@@ -184,7 +180,7 @@ export async function requestArtifactMedia(
       media.delete(each.digest)
       if (file) await refreshArtifactMedia(context, each, file)
     }
-    await enqueueMedia(context.queue, version.projectId, [...media.values()])
+    await askForMedia(context.jobs, version.projectId, [...media.values()])
   } catch (error) {
     console.error(
       `[Sixb] Could not ask for what is derived of the media in version ${version.version} of '${version.artifactId}'; they play as they are.`,
@@ -214,11 +210,11 @@ export async function refreshArtifactMedia(
   ) {
     const parts = { ...media.parts, transcript: { status: "pending" } as const }
     await context.storage.putMedia({ ...media, parts, attempts: 0, updatedAt: new Date() })
-    await enqueueMedia(context.queue, media.projectId, [file])
+    await askForMedia(context.jobs, media.projectId, [file])
     return parts
   }
 
-  if (isMediaLost(media, new Date())) await enqueueMedia(context.queue, media.projectId, [file])
+  if (isMediaLost(media, new Date())) await askForMedia(context.jobs, media.projectId, [file])
   return media.parts
 }
 
@@ -229,7 +225,7 @@ export async function refreshArtifactMedia(
  * is, stays. Returns the parts as they stand now: as they were when nothing is to be asked for.
  */
 export async function retryArtifactMedia(
-  context: Pick<MediaContext, "storage" | "queue">,
+  context: Pick<MediaContext, "storage" | "jobs">,
   media: ArtifactMediaRecord,
   file: FileRef
 ): Promise<ArtifactMediaParts> {
@@ -241,7 +237,7 @@ export async function retryArtifactMedia(
   if (MEDIA_PARTS.every((name) => parts[name].status !== "pending")) return media.parts
 
   await context.storage.putMedia({ ...media, parts, attempts: 0, updatedAt: new Date() })
-  await enqueueMedia(context.queue, media.projectId, [file])
+  await askForMedia(context.jobs, media.projectId, [file])
   return parts
 }
 
@@ -294,23 +290,21 @@ function proxyName(proxy: FileRef): string {
 }
 
 /**
- * One job per media, enqueued with `replace`: asking while a job waits takes its place, asking
- * while one runs waits behind it.
+ * One job per media, by its digest, put with `replace`: asking while a job waits takes its place,
+ * asking while one runs waits behind it.
  */
-async function enqueueMedia(
-  queue: Pick<Queue<RenderQueueJob>, "enqueue">,
+async function askForMedia(
+  jobs: JobPut,
   projectId: string,
   files: readonly FileRef[]
 ): Promise<void> {
-  if (files.length === 0) return
-
-  await queue.enqueue({
-    projectId,
-    jobs: files.map((file) => ({
-      id: mediaJobId(file.digest),
-      replace: true,
-      type: "artifact.media.requested" as const,
+  for (const file of files) {
+    await putJob(jobs, {
+      projectId,
+      kind: "artifact.media",
+      key: file.digest,
       payload: { file },
-    })),
-  })
+      replace: true,
+    })
+  }
 }

@@ -7,7 +7,7 @@ import {
   MAX_DOCUMENT_PDF_BYTES,
   titleFileName,
 } from "@sixb/core/internal/artifacts/publish"
-import type { ArtifactPdfRequestedQueueJob } from "@sixb/core/queues"
+import type { Job } from "@sixb/core/internal/workers"
 import type { ArtifactVersionRecord } from "@sixb/core/storage"
 import type { RenderHost } from "./host"
 import printScript from "./print.cjs" with { type: "text" }
@@ -44,7 +44,7 @@ const KIT = ["__sixb/document.css", "__sixb/runtime.js"]
  */
 export async function printDocumentPdf(input: {
   readonly host: RenderHost
-  readonly job: ArtifactPdfRequestedQueueJob
+  readonly job: Job<"artifact.pdf">
   readonly signal: AbortSignal
 }): Promise<void> {
   const { host, job } = input
@@ -81,7 +81,7 @@ export async function printDocumentPdf(input: {
  */
 export async function failDocumentPdf(input: {
   readonly host: Pick<RenderHost, "id" | "storage">
-  readonly job: ArtifactPdfRequestedQueueJob
+  readonly job: Job<"artifact.pdf">
 }): Promise<void> {
   await input.host.storage.artifacts?.putPdf({
     projectId: input.host.id,
