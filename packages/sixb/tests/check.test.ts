@@ -88,13 +88,13 @@ describe("sixb check", () => {
   })
 
   // What an upgrade picks up. Reproduce: drop `lostRunWarnings` from commands/check.ts.
-  test("counts the runs the orchestrator will take up, and those it will end", async () => {
+  test("counts the runs the orchestrator will end", async () => {
     lakeFixture.lostRuns = true
 
     const output = (await check("lake-project")).output.replace(/[\s│]+/g, " ")
 
-    // A lost sync run needs no job: the next claim takes it.
-    expect(output).not.toContain("sync run(s) lost their job")
+    // Of a run lost for an hour and one lost for a week, only the second ends; a claim takes the
+    // first.
     expect(output).toContain("1 sync run(s) are too old to go on and will end cancelled.")
   })
 
