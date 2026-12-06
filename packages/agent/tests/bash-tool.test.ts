@@ -95,8 +95,8 @@ describe("bash tool timeout", () => {
   })
 
   test("tells the model its default and its maximum", () => {
-    expect(BASH_TOOL_SPEC.description).toContain("2 minutes (120000 ms)")
-    expect(BASH_TOOL_SPEC.description).toContain("up to 10 minutes (600000 ms)")
+    expect(BASH_TOOL_SPEC.description).toContain("stopped after 2 minutes")
+    expect(BASH_TOOL_SPEC.description).toContain("up to 10 minutes")
     expect(BASH_TOOL_SPEC.description).toContain("timedOut: true")
     expect(BASH_TOOL_SPEC.inputSchema.properties.timeoutMs.description).toContain("600000")
   })
@@ -119,6 +119,19 @@ describe("bash tool timeout", () => {
 
     const finished = harness({ exitCode: 1, stdout: "", stderr: "error" })
     expect((await finished.bash({ command: "false" })).stderr).toBe("error")
+  })
+})
+
+describe("a command's cwd", () => {
+  // Reproduce: return input.cwd as given in parseBashToolInput; the command runs in `<workspace>/null`.
+  test("is the workspace when a model fills it with an empty string or the string null", () => {
+    const tool = createBashTool(async () => {
+      throw new Error("Not called.")
+    }, new BackgroundCommands())
+
+    expect(tool.parseInput({ command: "pwd", cwd: "null" })).toEqual({ command: "pwd" })
+    expect(tool.parseInput({ command: "pwd", cwd: "" })).toEqual({ command: "pwd" })
+    expect(tool.parseInput({ command: "pwd", cwd: "src" })).toEqual({ command: "pwd", cwd: "src" })
   })
 })
 

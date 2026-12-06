@@ -250,7 +250,7 @@ describe("workspace instructions", () => {
     test("carries a described workspace's files in its prompt context", async () => {
       // Regression proof: acquire with sandbox.acquire() again in run-environment's
       // createConversationAgentEnvironment; the computer's turn in worker.test.ts then has no
-      // <workspace_instructions>.
+      // <repository_instructions>.
       const root = await tempRoot()
       await writeFile(join(root, "AGENTS.md"), "Use Bun.\n")
       const sandbox = new FolderSandbox(root)

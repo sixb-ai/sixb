@@ -2277,7 +2277,7 @@ describe("agent approval gate", () => {
         subject: { kind: "object", objectTypeId: "device", primaryId: "fan-1" },
       },
       message:
-        "The user approves or denies this in the conversation. Do not retry it or ask in text; end your turn.",
+        "It has not run. The user approves or denies it in the conversation, and you resume with a <sixb_approval> block. Do not retry it, work around it, or continue steps that depend on it; end your turn.",
     }
     expect(await first.json()).toEqual(body)
     expect(await again.json()).toEqual(body)

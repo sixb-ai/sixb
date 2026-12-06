@@ -51,6 +51,12 @@ End every edit with the save of the repo you edited, in the same command:
 echo '- Report invoice amounts excluding VAT (added 2026-10-21)' >> "$SIXB_MEMORY_DIR/user/MEMORY.md" && sixb memory save user -m "Invoice amounts excluding VAT"
 ```
 
+To change or remove an entry in place, edit and save in one command:
+
+```sh
+perl -pi -e 's/^- Prefers a weekly summary.*/- Prefers a monthly summary (added 2026-10-21)/' "$SIXB_MEMORY_DIR/user/MEMORY.md" && sixb memory save user -m "Monthly summary instead of weekly"
+```
+
 Only the files are remembered. The chat shows the message under your reply, so keep it to a few
 words saying what you learned. Save once per thing learned, after all of its edits.
 

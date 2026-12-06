@@ -187,7 +187,6 @@ import {
   WorkerTestModel,
   type WorkerTestStreamEvent,
 } from "../../agent/tests/worker-model-fixture"
-import { AGENT_CONTEXT_DEFAULT_BYTES_PER_TOKEN } from "../../core/src/agents/context-token-rate"
 import { createSixbApi, SixbServer } from "../../server/src/server"
 import { createTestBrowserPolicy } from "../../server/tests/helpers"
 import { AgentWorker, type AgentWorkerOptions } from "../src"
@@ -3477,7 +3476,7 @@ describe("AgentWorker", () => {
       // Regression proof: omit workspace in renderAgentSystemPrompt's call; these fail.
       expect(prompts).toHaveLength(2)
       for (const prompt of prompts) {
-        expect(prompt).toContain("<workspace>")
+        expect(prompt).toContain("Working directory:")
         expect(prompt).toContain(
           withSource ? `${sandbox.workingDirectory}/repository` : sandbox.workingDirectory
         )
@@ -3653,12 +3652,12 @@ describe("AgentWorker", () => {
         expect(state?.status).toBe("ready")
         if (i === 0) {
           expect(state?.resetAt).toBeUndefined()
-          expect(prompts[i]).not.toContain("<sandbox_state>")
+          expect(prompts[i]).not.toContain("sandbox was reset")
         } else {
           expect(state?.resetAt).toEqual(expect.any(String))
           if (i === 1) resetAt = state?.resetAt
           expect(state?.resetAt).toBe(resetAt)
-          expect(prompts[i]).toContain("<sandbox_state>")
+          expect(prompts[i]).toContain("The sandbox was reset at")
           expect(prompts[i]).toContain("from before that time are not in it")
         }
       } finally {
@@ -5437,10 +5436,19 @@ describe("AgentWorker", () => {
       const finished = await storage.runs.getById({ projectId: PROJECT_ID, id: childRunId })
       expect(finished?.kind === "subagent" && finished.result?.files).toBeFalsy()
 
-      // The parent is told its children work there; the child that it works in its parent's.
+      // spawn_agent tells the parent its children work there; the child is told it works in its
+      // parent's.
       const systemOf = (request: LanguageModelRequest | undefined) =>
         JSON.stringify(request?.messages.find((message) => message.role === "system")?.content)
-      expect(systemOf(parentCalls[0])).toContain("The agents you start with spawn_agent work in")
+      const spawnTool = parentCalls[0]?.tools?.find((tool) => tool.name === "spawn_agent")
+      expect(spawnTool?.description).toContain("Start a child agent in this workspace")
+      expect(spawnTool?.description).not.toContain("Pass files to copy")
+      expect(
+        Object.keys(
+          (spawnTool?.inputSchema as { readonly properties?: Record<string, unknown> })
+            ?.properties ?? {}
+        )
+      ).not.toContain("files")
       expect(systemOf(childCalls[0])).toContain("You work in your parent's workspace")
       expect(systemOf(childCalls[0])).toContain(
         `Working directory: \\"${workspace?.workingDirectory}\\"`
@@ -5729,14 +5737,12 @@ describe("AgentWorker", () => {
       expect(turns.map((turn) => turn.modelId)).toEqual([deepseek.modelId, kimi.modelId])
       const [onDeepseek, onKimi] = turns.map((turn) => turn.system)
 
-      expect(onDeepseek).toContain(
-        "You are running on DeepSeek V4.1 Flash (mock/deepseek-v4.1-flash)."
-      )
+      expect(onDeepseek).toContain("Model: DeepSeek V4.1 Flash (mock/deepseek-v4.1-flash)\n")
       expect(onDeepseek).toContain(
         ["- kimi-k3.1 Kimi K3.1 Pro", "- deepseek-v4.1-flash DeepSeek V4.1 Flash (you)"].join("\n")
       )
 
-      expect(onKimi).toContain("You are running on Kimi K3.1 Pro (mock/kimi-k3.1).")
+      expect(onKimi).toContain("Model: Kimi K3.1 Pro (mock/kimi-k3.1)\n")
       expect(onKimi).toContain(
         ["- kimi-k3.1 Kimi K3.1 Pro (you)", "- deepseek-v4.1-flash DeepSeek V4.1 Flash"].join("\n")
       )
@@ -6325,13 +6331,13 @@ describe("AgentWorker", () => {
       // Regression proof: drop `asOf` in loadConversationMemory and the prompt shows "# After".
       const system = systemPromptOf(answerPrompts[0])
       expect(system).toContain(
-        '<memory repo="user">\n# Before\n</memory>\n\n<memory repo="project">\n# Shared\n</memory>\n</sixb_memory>'
+        '<file path="user/MEMORY.md">\n# Before\n</file>\n\n<file path="project/MEMORY.md">\n# Shared\n</file>\n</memory>'
       )
       // Everyone who can run the agent reads and adds to the project's memory.
-      expect(system).toContain("- project/: what everyone in this project should know")
+      expect(system).toContain("project/ holds what everyone in this project should know")
       expect(system).not.toContain("# After")
       expect(system).toContain(
-        "To organize entries into topic files or merge a conflict, read .sixb/agent/skills/sixb-memory/SKILL.md."
+        "For in-place edits, topic files or merge conflicts, read .sixb/agent/skills/sixb-memory/SKILL.md."
       )
 
       const sandbox = await waitFor(
@@ -6412,7 +6418,7 @@ describe("AgentWorker", () => {
         await agentStorageOf(sixb).checkpoints.getLatest({ projectId: PROJECT_ID, threadId })
       ).toMatchObject({ createdByRunId: request.run.id })
       const system = systemPromptOf(answerPrompts[0])
-      expect(system).toContain('<memory repo="user">\n# After\n</memory>')
+      expect(system).toContain('<file path="user/MEMORY.md">\n# After\n</file>')
       expect(system).not.toContain("# Before")
     } finally {
       await worker.stop()
@@ -6696,7 +6702,8 @@ describe("AgentWorker", () => {
   test("compacts a small window once, then grows into the room it left", async () => {
     // Reproduce: select the boundary with budget.keepRecentTokens alone in
     // prepareAgentConversationContext, with no aim under the limit; each compaction then keeps
-    // half the limit as it is, and the turns after it compact again one after another.
+    // half the limit as it is, past what a checkpoint may leave, and the next one comes a turn or
+    // two later.
     const requests: LanguageModelRequest[] = []
     // The window sits just above what every request carries (the system prompt, the built-in
     // tools' schemas and one turn), so a compaction has history to drop.
@@ -6719,7 +6726,9 @@ describe("AgentWorker", () => {
       let threadId: string | undefined
       const runIds: string[] = []
       const compacted: boolean[] = []
-      for (let turn = 0; turn < 18; turn += 1) {
+      // Turns go on until the second compaction: what the prompt and the tools weigh moves which
+      // turns compact, never whether there are two to compare.
+      for (let turn = 0; turn < 40 && compacted.filter(Boolean).length < 2; turn += 1) {
         const requested = await requestAgent(sixb, {
           ...(threadId === undefined ? {} : { threadId }),
           text: `Turn ${turn}. ${"u".repeat(3_000)}`,
@@ -7338,13 +7347,17 @@ describe("AgentWorker", () => {
           },
         })
       )
-      expect(capturedSystem).toContain("headless workflow agent")
-      expect(capturedSystem).toContain("never ask a user for approval or a follow-up question")
+      expect(capturedSystem).toContain("You do one step of a workflow")
+      expect(capturedSystem).toContain("Complete it on your own, and never start another workflow.")
       // The task works for whoever started the workflow.
-      expect(capturedSystem).toContain('they mean the user {"type":"user","id":"usr_requester"}.')
+      expect(capturedSystem).toContain(
+        '{"type":"user","id":"usr_requester"}. "I", "me" and "my" mean this user.'
+      )
       // Regression proof: give workflow plans every project skill, or the conversation's
       // project instructions, and these fail.
-      expect(capturedSystem).toContain("- project-matching: Use for project-matching.")
+      expect(capturedSystem).toContain(
+        "- project-matching (.sixb/agent/skills/project-matching/SKILL.md): Use for project-matching."
+      )
       expect(capturedSystem).not.toContain("customer-replies")
       expect(capturedSystem).not.toContain("Always answer in French.")
       const installedSkills = sandboxes.sandboxes[0]?.writtenFiles
@@ -7422,9 +7435,10 @@ describe("AgentWorker", () => {
   const STEP_REPOSITORY = "https://example.com/repository.git"
 
   // Removal proof: drop sandboxModels from resolveWorkflowAgentStepExecutionPlan's call; the step's
-  // prompt no longer names the image command.
-  test("tells an agent step which of the project's media models it can call", async () => {
+  // prompt no longer names the image command, and the sixb-models skill it points to is missing.
+  test("tells an agent step which of the project's media models it can call, with their skill", async () => {
     let system: string | undefined
+    const sandboxes = new RecordingSandboxFactory()
     const painter: ImageModel = {
       providerId: "test",
       modelId: "painter",
@@ -7437,6 +7451,7 @@ describe("AgentWorker", () => {
     const { sixb, runs, nodeRunId } = await queueWorkflowAgentNode({
       model,
       models: { language: [model], image: [painter] },
+      sandboxes,
       runId: "workflow-media-models",
     })
     const worker = new AgentWorker(sixb, workerOptions())
@@ -7446,6 +7461,7 @@ describe("AgentWorker", () => {
       expect(system).toContain("`sixb models image")
       expect(system).toContain("- painter\n")
       expect(system).not.toContain("sixb models speech")
+      expect(installedModelsSkill(sandboxes)).toBe(true)
     } finally {
       await worker.stop()
     }
@@ -7454,6 +7470,8 @@ describe("AgentWorker", () => {
   test("gives a workflow step without its own sandbox the project's blank sandbox", async () => {
     // Regression proof: give every workflow node's ephemeralRunSandbox the project factory's
     // static recipe; creation then receives a recipe and the prompt describes a workspace.
+    // Install MODELS_SKILL unconditionally in run-environment.ts; this step, with no media
+    // models, then gets a skill its prompt never names.
     let system: string | undefined
     const sandboxes = new RecordingSandboxFactory()
     const { sixb, runs, nodeRunId } = await queueWorkflowAgentNode({
@@ -7487,7 +7505,8 @@ describe("AgentWorker", () => {
           signal: expect.any(AbortSignal),
         },
       ])
-      expect(system).not.toContain("<workspace>")
+      expect(system).not.toContain("Working directory:")
+      expect(installedModelsSkill(sandboxes)).toBe(false)
     } finally {
       await worker.stop()
     }
@@ -7565,7 +7584,7 @@ describe("AgentWorker", () => {
         "/tmp/sixb-recording-sandbox/step-sandbox-1/repository",
       ])
       expect(system).toContain(
-        '<workspace_file path="AGENTS.md">\n# Acme\n\nRun `bun test` before you finish.\n</workspace_file>'
+        '<file path="AGENTS.md">\n# Acme\n\nRun `bun test` before you finish.\n</file>'
       )
     } finally {
       await worker.stop()
@@ -9167,17 +9186,14 @@ describe("AgentWorker", () => {
         stdoutValue(secondBash.stdout, "bashEnv")
       )
       const systemPrompt = firstEnvironment.turnContext.systemPrompt
-      expect(systemPrompt).toContain("<sixb_mode_rules>")
-      expect(systemPrompt).toContain("use relative paths from this prompt or sandboxPath values")
-      expect(systemPrompt).toContain("inside a live Sixb project modeled as an ontology")
-      expect(systemPrompt).toContain(
-        "Use the `sixb` CLI only for the live project data or capability needed by the task"
-      )
-      expect(systemPrompt).toContain("Do not run `sixb --help`")
-      expect(systemPrompt).toContain("sixb objects inspect <type> <id>")
+      expect(systemPrompt).toContain("<rules>")
+      expect(systemPrompt).toContain("The project is an ontology of object types")
+      expect(systemPrompt).toContain("Read and change its live data with `sixb`")
+      expect(systemPrompt).toContain("| inspect <type> <id> |")
       // The project has no skills; the catalog holds only the built-in one.
-      expect(systemPrompt).toContain("Available Agent Skills:\n- sixb-artifacts: ")
-      expect(systemPrompt).not.toContain("<agent_instructions>")
+      expect(systemPrompt).toContain("<skills>\nRead a skill's SKILL.md")
+      expect(systemPrompt).toContain("\n- sixb-artifacts (")
+      expect(systemPrompt).not.toContain("<project_instructions>")
       expect(systemPrompt).not.toContain("/tmp/sixb-recording-sandbox")
 
       await firstEnvironment.dispose()
@@ -9436,7 +9452,7 @@ describe("AgentWorker", () => {
         run,
       })
     )
-    expect(environment.turnContext.systemPrompt).toContain("<sixb_runtime_context>")
+    expect(environment.turnContext.systemPrompt).toContain("<sixb_cli>")
     expect(recording.sandboxes).toHaveLength(0)
 
     try {
@@ -10159,7 +10175,7 @@ describe("AgentWorker", () => {
       expect(childToolNames).not.toContain("spawn_agent")
       expect(childToolNames).not.toContain("message_agent")
       const childPrompt = JSON.stringify(childCalls[0]?.messages)
-      expect(childPrompt).toContain("headless child agent")
+      expect(childPrompt).toContain("You do a task your parent Agent delegated to you")
       expect(childPrompt).toContain("Research the exact delegated fact.")
 
       expect(sandboxes.sandboxes).toHaveLength(2)
@@ -10449,16 +10465,16 @@ describe("AgentWorker", () => {
 
     const system = systemPromptOf(request?.messages)
     expect(system).toContain(
-      "<agent_instructions>\nRevenue means netRevenue.\n</agent_instructions>"
+      '<project_instructions>\n<file path="SIXB.md">\nRevenue means netRevenue.\n</file>\n</project_instructions>'
     )
     expect(system).toContain(
       ["└── rooms/", "    └── meeting-room.md  MeetingRoom: A bookable meeting room."].join("\n")
     )
     expect(system).not.toContain("Europe/Paris")
     expect(system).toContain(
-      '<memory repo="project">\n# Ours\n- Quarters start in February\n</memory>'
+      '<file path="project/MEMORY.md">\n# Ours\n- Quarters start in February\n</file>'
     )
-    expect(system).toContain("It is read-only for you: only the parent Agent saves to it.")
+    expect(system).toContain("Read-only for you: only the parent Agent saves memory.")
     expect(system).not.toContain("Never ask for confirmation in text")
     expect(system).not.toContain("sixb memory save")
     // The task is dated as its requester reads the time, in their settings.
@@ -11515,8 +11531,13 @@ describe("AgentWorker", () => {
       result: { text: "" },
     })
 
-    const { results } = await coordinator.wait({ runIds: [child.id] }, new AbortController().signal)
+    const { results, next } = await coordinator.wait(
+      { runIds: [child.id] },
+      new AbortController().signal
+    )
 
+    // What to do with a held call arrives with it, not in the prompt.
+    expect(next).toContain("Write a one-line preview of each held call for the user")
     expect(results).toEqual([
       {
         runId: child.id,
@@ -13631,10 +13652,10 @@ describe("AgentWorker", () => {
       })
       const run = await waitForTerminalRun(storage, runId)
       expect(run.status).toBe("succeeded")
-      expect(capturedSystem).toContain("Path: .sixb/agent/skills/acme-style/SKILL.md")
+      expect(capturedSystem).toContain("(.sixb/agent/skills/acme-style/SKILL.md):")
       expect(capturedSystem).toContain("Use when drafting Acme customer-facing messages.")
       expect(capturedSystem).toContain(
-        "<agent_instructions>\nAlways answer in French.\n</agent_instructions>"
+        '<project_instructions>\n<file path="SIXB.md">\nAlways answer in French.\n</file>\n</project_instructions>'
       )
       expect(capturedSystem).toContain(
         [
@@ -13757,7 +13778,7 @@ describe("AgentWorker", () => {
 
       expect(run.status).toBe("succeeded")
       expect(capturedSystem).toContain(
-        'This request comes from "Rachel Quinn", a project member. When they refer to themselves ("I", "me", "my"), they mean the user {"type":"user","id":"usr_requester"}.'
+        'User: "Rachel Quinn", {"type":"user","id":"usr_requester"}. "I", "me" and "my" mean this user.'
       )
     } finally {
       await worker.stop()
@@ -13932,7 +13953,7 @@ describe("AgentWorker", () => {
 
       const text = (request: LanguageModelRequest) => JSON.stringify(request.messages)
       expect(text(alone)).not.toContain("sixb_author")
-      expect(text(alone)).not.toContain("sixb_conversation")
+      expect(text(alone)).not.toContain("This conversation is shared")
       // Alone in the thread, Alice's own memory is shown next to the project's.
       expect(systemPromptOf(alone.messages)).toContain("- Alice prefers tables")
 
@@ -13957,7 +13978,7 @@ describe("AgentWorker", () => {
       })
       expect(next.caching).toEqual(shared.caching)
       expect(alone.caching).toEqual(shared.caching)
-      expect(JSON.stringify(shared.messages[0])).not.toContain("This request comes from")
+      expect(JSON.stringify(shared.messages[0])).not.toContain("User: ")
 
       // So is its memory: the project's alone, never the sender's own.
       // Guard proof: pass `shared: false` to loadConversationMemory; Bob's turn shows his memory.
@@ -13965,7 +13986,7 @@ describe("AgentWorker", () => {
       expect(system).toContain("- Churn is 60 days without renewal")
       expect(system).not.toContain("prefers")
       expect(system).not.toContain("user/")
-      expect(system).toContain("This conversation is shared, so no one's own memory is loaded")
+      expect(system).toContain("This conversation is shared and no one's own memory is loaded")
       // Nor is it installed for the turn to read. Alice's first turn, alone and before the role
       // lets her run the agent, installs her own memory alone.
       const manifests = sandboxes.sandboxes.flatMap((sandbox) =>
@@ -13981,12 +14002,12 @@ describe("AgentWorker", () => {
           const last = message.content.at(-1)
           return last?.type === "text" ? last.text : ""
         })
-      expect(closings[0]).not.toContain("sixb_conversation")
+      expect(closings[0]).not.toContain("This conversation is shared")
       expect(closings[0]).toEndWith('<sixb_author id="usr_alice">usr_alice</sixb_author>')
 
       // The system prompt says who takes part; each message when it was sent, then who sent it.
       expect(system).toMatch(
-        /<\/sixb_runtime_facts>\n\n<sixb_conversation>\nThis conversation is shared\. Its owner: usr_alice\.\nAlso taking part: usr_bob\.[\s\S]*<\/sixb_conversation>/
+        /<environment>\n[^<]*<sixb_current_time>[^\n]*\n\nThis conversation is shared\. Its owner: usr_alice\.\nAlso taking part: usr_bob\.[\s\S]*<\/environment>/
       )
       expect(closings[1]).toMatch(
         /^\n\n<sixb_current_time time_zone="America\/New_York" locale="en-US">[^<]*<\/sixb_current_time>\n<sixb_author id="usr_bob">usr_bob<\/sixb_author>$/
@@ -14028,16 +14049,14 @@ describe("AgentWorker", () => {
       expect(run.status).toBe("succeeded")
       // The requester's settings are their message's, never the prompt's (see the replay test).
       expect(capturedSystem).not.toContain("Asia/Kolkata")
-      expect(capturedSystem).toContain("<sixb_mode_rules>")
-      expect(capturedSystem).toContain("<sixb_runtime_context>")
-      expect(capturedSystem).toContain("inside a live Sixb project modeled as an ontology")
-      expect(capturedSystem).toContain(
-        "Use the `sixb` CLI only for the live project data or capability needed by the task"
-      )
-      expect(capturedSystem).toContain("Do not run `sixb --help`")
-      expect(capturedSystem).toContain("Sixb CLI")
-      expect(capturedSystem).not.toContain("<agent_instructions>")
-      expect(capturedSystem).toContain("Available Agent Skills:\n- sixb-artifacts: ")
+      expect(capturedSystem).toContain("<rules>")
+      expect(capturedSystem).toContain("<sixb_cli>")
+      expect(capturedSystem).toContain("The project is an ontology of object types")
+      expect(capturedSystem).toContain("Read and change its live data with `sixb`")
+      expect(capturedSystem).toContain("sixb objects search <text> [--type <type>]")
+      expect(capturedSystem).not.toContain("<project_instructions>")
+      expect(capturedSystem).toContain("<skills>\nRead a skill's SKILL.md")
+      expect(capturedSystem).toContain("\n- sixb-artifacts (")
       const createOptions = sandboxes.createOptions[0]
       expect(createOptions?.network).toMatchObject({
         mode: "restricted",
@@ -16081,7 +16100,7 @@ describe("agent tools act as the requester", () => {
       expect(readdirSync(runFilesRoot)).toEqual([])
       // Its prompt describes the folder, and says the parent sees what it changes there.
       expect(childSystem).toContain(`Working directory: ${JSON.stringify(folder)}`)
-      expect(childSystem).toContain("You work in your parent's workspace, on the same files")
+      expect(childSystem).toContain("You work in your parent's workspace on the same files")
       expect(childSystem).not.toContain("out/")
     } finally {
       jest.useRealTimers()
@@ -16274,7 +16293,7 @@ describe("agent tools act as the requester", () => {
       expect(systemPromptOf(one.messages)).toContain(join(runFiles, "skills"))
       // The folder's own instructions, read on the computer, as each turn starts.
       expect(systemPromptOf(one.messages)).toContain(
-        '<workspace_file path="AGENTS.md">\n# Acme\n\nRun `bun test` before you finish.\n</workspace_file>'
+        '<file path="AGENTS.md">\n# Acme\n\nRun `bun test` before you finish.\n</file>'
       )
       expect(two.messages[0]).toEqual(one.messages[0])
       expect(two.messages.slice(0, one.messages.length)).toEqual([...one.messages])
@@ -16991,7 +17010,9 @@ describe("context within a turn", () => {
       const prompt = sent.messages[0]?.role === "system" ? sent.messages[0].content : ""
       const system = steps[0]?.system ?? {}
       expect(system.instructions).toBe(
-        bytes("<agent_instructions>\nAnswer in euros.\n</agent_instructions>")
+        bytes(
+          '<project_instructions>\n<file path="SIXB.md">\nAnswer in euros.\n</file>\n</project_instructions>'
+        )
       )
       expect(Object.values(system).reduce((sum, part) => sum + (part ?? 0), 0)).toBe(bytes(prompt))
       expect(steps[0]?.tools.count).toBe(sent.tools.length)
@@ -18799,3 +18820,10 @@ describe("AgentWorker video generation checks", () => {
     ).resolves.toEqual({ kind: "fail" })
   })
 })
+
+/** Whether a run wrote the sixb-models skill, which its prompt names only for media models. */
+function installedModelsSkill(sandboxes: RecordingSandboxFactory): boolean {
+  return sandboxes.sandboxes.some((sandbox) =>
+    sandbox.writtenFiles.some((file) => file.path.endsWith("/skills/sixb-models/SKILL.md"))
+  )
+}

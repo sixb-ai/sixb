@@ -20,9 +20,6 @@ const DISCOVERY_COMMANDS = `Discovery:
   sixb ontology list                  Compact visible type and relationship catalog
   sixb ontology get <type>            Inspect one object type, properties, links, and actions`
 
-const ONTOLOGY_DIR_NOTE = `When you do not know a type's properties or links, read its file under $SIXB_ONTOLOGY_DIR. Use
-\`sixb ontology get\` for a type that has no file there.`
-
 const API_COMMANDS = `Objects:
   sixb objects inspect <type> <id>    Inspect an object and its related graph in one command
   sixb objects list [options]         Browse materialized objects
@@ -132,17 +129,56 @@ const PROJECT_COMMANDS_HELP = `Project commands, in a Sixb project:
 Agent on this computer:
   sixb connect                        Run messages from the web in folders on this computer`
 
-/** What the agent reads in its prompt: the API commands, and how to work with them in a sandbox. */
-export function renderInstanceHelp(): string {
+/** Options shaping the compact CLI command map embedded in agent system prompts. */
+export interface AgentCliCatalogOptions {
+  /** Name the `sixb artifacts` group (conversations and subagents). Defaults to `true`. */
+  readonly artifacts?: boolean
+  /** Include checked-out project commands (`sixb dev`, `env pull`, `check`, `typegen`). */
+  readonly workspace?: boolean
+}
+
+/**
+ * Compact command map for agent system prompts: one line per command, `|` only between
+ * alternatives, the groups an agent reaches for spelled out and the rest named, so every group
+ * stays discoverable without the full help page on every turn. Skills name the commands they use.
+ */
+export function renderAgentCliCatalog(options: AgentCliCatalogOptions = {}): string {
+  const otherGroups = [
+    "schedules",
+    "memory",
+    ...(options.artifacts === false ? [] : ["artifacts"]),
+    "logs",
+    "activity",
+    "connectors",
+    "tokens",
+    "service-accounts",
+    "shares",
+  ]
   return [
-    HELP_INTRO,
-    `${DISCOVERY_COMMANDS}\n\n${ONTOLOGY_DIR_NOTE}`,
-    API_COMMANDS,
-    USER_REFERENCE_NOTE,
-    `In a Sixb project checked out here, project commands (\`sixb dev\`, \`sixb env pull\`,
-\`sixb check\`, \`sixb typegen\`) run on the project's own \`sixb\`, at the version it pins.`,
-    HELP_FOOTER,
-  ].join("\n\n")
+    "sixb status",
+    "sixb project show",
+    "sixb ontology list | get <type>",
+    "sixb objects get <type> <id>... | get-by <type> <prop> <value> | inspect <type> <id> | list | links <type> <id>",
+    "sixb objects search <text> [--type <type>]",
+    "sixb objects query | count | exists | facets --file <file|->",
+    "sixb telemetry latest <type> <id> <prop> | history <type> <id> <prop>",
+    "sixb telemetry query --file <file|->",
+    "sixb actions list | get <id> | request <id> [--subject-type <type> --subject-id <id>] --file -",
+    "sixb workflows list | get <id> | start <id> [--file -]",
+    "sixb action-runs, workflow-runs, datasets, syncs, sync-runs, pipelines, pipeline-runs, files, users, threads",
+    `sixb ${otherGroups.join(", ")}`,
+    "",
+    "A query is JSON such as:",
+    "",
+    '{"kind":"filter","input":{"kind":"start","objectTypeId":"Customer"},"predicate":{"op":"and","items":[{"op":"eq","propertyId":"status","value":"active"},{"op":"in","propertyId":"region","values":["east","west"]}]}}',
+    "",
+    "Run `sixb objects query --example list` for its other forms, and `sixb <group> --help` for a group's commands and flags. API commands print JSON.",
+    ...(options.workspace === true
+      ? [
+          "In a checked-out Sixb project, `sixb dev`, `env pull`, `check` and `typegen` run the project's own pinned `sixb`.",
+        ]
+      : []),
+  ].join("\n")
 }
 
 /** What `sixb --help` prints: every command, signing in and running a project included. */
@@ -162,8 +198,8 @@ export function renderHelp(): string {
 
 const SEARCH_DETAILS = `Without --type, search matches primary-id prefixes and full-text fields across visible types.
 With --type, the server embeds the text with the profile's model and ranks results by score,
-a cosine similarity where higher is closer. \`sixb ontology list\` shows each type's
-vectorProfiles. To combine semantic search with filters, run
+a cosine similarity where higher is closer; a type with no vector profile is searched by its
+full-text fields instead. \`sixb ontology list\` shows each type's vectorProfiles. To combine semantic search with filters, run
 \`sixb objects query --example vector\`.`
 
 export const SEARCH_HELP = `Usage:
@@ -586,6 +622,7 @@ export const QUERY_EXAMPLES: Readonly<Record<string, string>> = {
   exact:
     '{"kind":"refs","refs":[{"objectTypeId":"RepositoryIssue","primaryId":"github:issue:owner/repo#297"}]}',
   filter: `{"kind":"limit","input":{"kind":"filter","input":{"kind":"start","objectTypeId":"Customer"},"predicate":{"op":"eq","propertyId":"status","value":"active"}},"limit":${CLI_LIMITS.list.default}}`,
+  text: `{"kind":"limit","input":{"kind":"text","input":{"kind":"start","objectTypeId":"Customer"},"query":"acme","fields":["name"]},"limit":${CLI_LIMITS.list.default}}`,
   and: `{"kind":"limit","input":{"kind":"filter","input":{"kind":"start","objectTypeId":"Customer"},"predicate":{"op":"and","items":[{"op":"eq","propertyId":"status","value":"active"},{"op":"gte","propertyId":"createdAt","value":"2026-01-01T00:00:00Z"}]}},"limit":${CLI_LIMITS.list.default}}`,
   not: `{"kind":"limit","input":{"kind":"filter","input":{"kind":"start","objectTypeId":"Customer"},"predicate":{"op":"not","item":{"op":"eq","propertyId":"status","value":"churned"}}},"limit":${CLI_LIMITS.list.default}}`,
   in: `{"kind":"limit","input":{"kind":"filter","input":{"kind":"start","objectTypeId":"Customer"},"predicate":{"op":"in","propertyId":"status","values":["active","trial"]}},"limit":${CLI_LIMITS.list.default}}`,

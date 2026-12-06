@@ -9,7 +9,7 @@ export const EDIT_TOOL_SPEC = {
   name: "edit",
   strict: true,
   description:
-    "Replace text in a file. old_string must match the file as it is now, exactly and once, unless replace_all is true. Returns the change as a diff, so there is no need to read the file again to check it.",
+    "Replace text in a file. old_string must match the file as it is now, exactly and once, unless replace_all is true. Returns the change as a diff, so there is no need to read the file again to check it. Prefer this over editing with bash.",
   inputSchema: {
     type: "object",
     properties: {

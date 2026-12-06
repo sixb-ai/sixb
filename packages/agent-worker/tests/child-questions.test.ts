@@ -422,6 +422,8 @@ describe("a child's question", () => {
       expect(toolOutput(harness.parentRequests[2], "wait")).toEqual({
         results: [{ runId: west.id, status: "running", question }],
         questions: [{ key: WEST.key, runId: west.id, ...question }],
+        // How to answer arrives with the question, not in message_agent's description.
+        next: expect.stringContaining("Answer each question with message_agent and its key"),
       })
       expect(toolOutput(harness.parentRequests[3], "answer")).toEqual({
         runId: west.id,

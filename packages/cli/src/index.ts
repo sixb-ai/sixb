@@ -1,7 +1,8 @@
 export { HERE_SIGN_IN_SECRET_HEADER, markBranchHere } from "./branch-here"
 export { age, machineName } from "./branches"
 export { runApiCommand } from "./cli"
-export { renderHelp, renderInstanceHelp } from "./commands/metadata"
+export type { AgentCliCatalogOptions } from "./commands/metadata"
+export { renderAgentCliCatalog, renderHelp } from "./commands/metadata"
 export { currentGitBranch } from "./git-branch"
 export type { AgentMemoryManifest, AgentMemoryManifestRepo, AgentMemoryRepo } from "./memory"
 export {
