@@ -25,7 +25,7 @@ export type HolderAccess = "update" | "read" | null
 
 /**
  * How the caller reaches an artifact its owner shared with them, one of their groups, or the
- * project: as an editor, a viewer, or not at all.
+ * project, or with anyone holding a link to it: as an editor, a viewer, or not at all.
  */
 export type DirectAccess = "update" | "read" | null
 
@@ -45,9 +45,10 @@ export type DirectAccess = "update" | "read" | null
  *   artifact, and may update it when they may also edit the object's type. Every credential
  *   reaches what objects hold, an access token included.
  *
- * A shared link's visitor, a guest, reaches only what the objects their link shares hold, and only
- * reads it: their link shows objects, it never lets them change one. The artifact is shared whole,
- * at every version, whatever published each one. A caller that reaches no artifact gets `none`.
+ * A shared link's visitor, a guest, reaches the artifact their link opens, or what the objects
+ * their link shares hold, and only reads it: a link never lets them change anything. The artifact
+ * is shared whole, at every version, whatever published each one, except through a link to the
+ * artifact itself, which shows only its latest. A caller that reaches no artifact gets `none`.
  *
  * A rule reads how the caller reaches each conversation, and each artifact's direct shares and
  * holders, once, so it lives for one operation.
@@ -79,7 +80,7 @@ export function createArtifactAccessRule(input: {
   readonly sharing: boolean
   /** How the caller reads a conversation, by the thread-access rule. */
   readonly conversation: (threadId: string) => Promise<ConversationAccess>
-  /** How the caller reaches the artifact its owner shared directly. */
+  /** How the caller reaches the artifact its owner shared directly, or a guest's link opens. */
   readonly direct: (artifact: ArtifactRecord) => Promise<DirectAccess>
   /** How the caller reaches the artifact through the objects that hold it. */
   readonly holders: (artifact: ArtifactRecord) => Promise<HolderAccess>
@@ -101,11 +102,14 @@ export function createArtifactAccessRule(input: {
   }
 
   const shared = (artifact: ArtifactRecord): Promise<DirectAccess> => {
-    if (caller === null || caller === "guest") return Promise.resolve(null)
+    if (caller === null) return Promise.resolve(null)
 
     let reaches = shares.get(artifact.id)
     if (!reaches) {
-      reaches = input.direct(artifact)
+      // A guest only reads, whatever a link might claim.
+      reaches = input
+        .direct(artifact)
+        .then((access) => (caller === "guest" && access !== null ? "read" : access))
       shares.set(artifact.id, reaches)
     }
     return reaches

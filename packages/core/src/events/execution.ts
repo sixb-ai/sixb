@@ -87,8 +87,8 @@ export function createEventsRuntime(
       case "denied":
         return []
       case "delegated": {
-        // A shared link's session follows the artifacts its objects hold, and nothing else: of
-        // their comments, only the threads its link's guests started.
+        // A shared link's session follows the artifact its link opens, or those its objects hold,
+        // and nothing else: of their comments, only the threads its link's guests started.
         const readable = await readableArtifactEvents(runtime, events)
         const link = authority.delegation?.grantId
         return events.filter(

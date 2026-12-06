@@ -1001,6 +1001,7 @@ export type {
   ArtifactContentInput,
   ArtifactHolderObject,
   ArtifactHolders,
+  ArtifactLinksRuntime,
   ArtifactMedia,
   ArtifactPdf,
   ArtifactQueryInput,
@@ -1014,6 +1015,7 @@ export type {
   UpdateArtifactRuntimeInput,
 } from "./artifacts/execution"
 export type { ArtifactKind } from "./artifacts/kinds"
+export type { ArtifactLink } from "./artifacts/links"
 export type { ArtifactOutline } from "./artifacts/outline"
 export type { PublishedArtifact } from "./artifacts/publish/publish"
 export type {

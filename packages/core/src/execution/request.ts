@@ -3,6 +3,7 @@ import type { AuthorizationContext } from "../authorization"
 import { bindModelExecutionAttempt } from "../models/execution/binding"
 import { isBoundSixb, type Sixb } from "../runtime/sixb"
 import {
+  artifactReadsForAccessPlan,
   objectReadScopeForAccessPlan,
   type ShareAccessPlan,
   snapshotShareAccessPlan,
@@ -145,6 +146,7 @@ function createRequestScope(
             ? grant.subjects.map((subject) => ({ actionId: grant.actionId, subject }))
             : []
         ),
+        artifactRead: artifactReadsForAccessPlan(access),
         delegation: authorization.delegation,
       })
     }

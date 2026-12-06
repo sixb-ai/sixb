@@ -187,7 +187,8 @@ export async function readActivityConnection(
 
 function connectionStatus(
   session: {
-    readonly expiresAt: Date
+    /** Absent for a link that lasts until it is revoked. */
+    readonly expiresAt?: Date
     readonly absoluteExpiresAt?: Date
     readonly revokedAt?: Date
   },
@@ -198,7 +199,7 @@ function connectionStatus(
   }
 
   const expired =
-    session.expiresAt <= now ||
+    (session.expiresAt !== undefined && session.expiresAt <= now) ||
     (session.absoluteExpiresAt !== undefined && session.absoluteExpiresAt <= now)
   return expired ? "expired" : "active"
 }

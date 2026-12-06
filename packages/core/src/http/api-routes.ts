@@ -625,6 +625,20 @@ export const SIXB_API_ROUTES: readonly SixbApiRoute[] = [
     agentApi: false,
   },
   {
+    operationId: "createArtifactLink",
+    method: "POST",
+    path: "/api/artifacts/:artifactId/links",
+    accessToken: true,
+    agentApi: false,
+  },
+  {
+    operationId: "revokeArtifactLink",
+    method: "POST",
+    path: "/api/artifacts/links/:linkId/revoke",
+    accessToken: true,
+    agentApi: false,
+  },
+  {
     operationId: "deleteArtifact",
     method: "DELETE",
     path: "/api/artifacts/:artifactId",

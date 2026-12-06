@@ -242,6 +242,7 @@ const shippedMigrationIds = [
   "120-drop-rule-states",
   "121-drop-workflow-interventions",
   "122-artifact-access",
+  "123-artifact-links",
 ]
 
 afterEach(async () => {
@@ -662,6 +663,82 @@ describe("SQLite storage migrations", () => {
           )
           .get()
       ).toEqual({ count: 6 })
+    } finally {
+      db.close()
+    }
+  })
+
+  // Removal proof: drop the INSERT from 121 and the link and its session are gone; drop the RENAME
+  // and nothing holds `share_grants` any more.
+  test("rebuilds share grants for links to artifacts, keeping each link and its sessions", async () => {
+    const db = new Database(":memory:")
+    try {
+      const steps = sqliteStorageMigrations.steps
+      const index = steps.findIndex((step) => step.id === "123-artifact-links")
+      for (const step of steps.slice(0, index)) await step.up(db)
+      const at = "2026-01-01T00:00:00.000Z"
+      const later = "2026-02-01T00:00:00.000Z"
+      const snapshot = JSON.stringify({ version: 1, access: { grants: [] } })
+      db.run(
+        `INSERT INTO share_grants (
+          project_id, id, definition_id, target_object_type_id, target_primary_id, issued_by_type,
+          issued_by_id, authority_version, authority_snapshot, authority_digest, token_hash,
+          destination_path, created_at, expires_at
+        ) VALUES ('p', 'shr_report', 'report', 'Report', 'r1', 'user', 'u', 1, ?, ?, ?, '/r', ?, ?)`,
+        [snapshot, "a".repeat(64), "b".repeat(64), at, later]
+      )
+      db.run(
+        `INSERT INTO share_sessions (
+          project_id, id, grant_id, token_hash, created_at, expires_at, absolute_expires_at
+        ) VALUES ('p', 'shs_1', 'shr_report', ?, ?, ?, ?)`,
+        ["c".repeat(64), at, later, later]
+      )
+      for (const step of steps.slice(index, index + 1)) await step.up(db)
+
+      expect(
+        db
+          .query(
+            "SELECT id, target_object_type_id, target_artifact_id, expires_at FROM share_grants"
+          )
+          .all()
+      ).toEqual([
+        {
+          id: "shr_report",
+          target_object_type_id: "Report",
+          target_artifact_id: null,
+          expires_at: later,
+        },
+      ])
+      // A link to an artifact names it alone, keeps its secret, and lasts until it is revoked.
+      const link = (
+        id: string,
+        objectTypeId: string | null,
+        tokenHash: string,
+        secret: string | null = "S".repeat(22)
+      ) =>
+        db.run(
+          `INSERT INTO share_grants (
+            project_id, id, definition_id, target_object_type_id, target_primary_id,
+            target_artifact_id, issued_by_type, issued_by_id, authority_version,
+            authority_snapshot, authority_digest, token_hash, link_secret, destination_path,
+            created_at
+          ) VALUES ('p', ?, 'sixb:artifact', ?, ?, 'art_1', 'user', 'u', 1, ?, ?, ?, ?,
+            '/artifacts/art_1', ?)`,
+          [id, objectTypeId, objectTypeId && "r1", snapshot, "a".repeat(64), tokenHash, secret, at]
+        )
+      link("shr_artifact", null, "d".repeat(64))
+      expect(() => link("shr_both", "Report", "e".repeat(64))).toThrow()
+      expect(() => link("shr_no_secret", null, "f".repeat(64), null)).toThrow()
+      expect(() => link("shr_short", null, "f".repeat(64), "S".repeat(21))).toThrow()
+      expect(() => link("shr_symbol", null, "f".repeat(64), `${"S".repeat(21)}-`)).toThrow()
+      expect(() =>
+        db.run("UPDATE share_grants SET link_secret = ? WHERE id = 'shr_report'", ["S".repeat(22)])
+      ).toThrow()
+
+      // The session still belongs to its grant in the rebuilt table.
+      db.run("PRAGMA foreign_keys = ON")
+      expect(db.query("PRAGMA foreign_key_check").all()).toEqual([])
+      expect(() => db.run("DELETE FROM share_grants WHERE id = 'shr_report'")).toThrow()
     } finally {
       db.close()
     }

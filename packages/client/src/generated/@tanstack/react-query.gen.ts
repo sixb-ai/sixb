@@ -26,6 +26,7 @@ import {
   createAiLimitPolicy,
   createArtifact,
   createArtifactFrame,
+  createArtifactLink,
   createAuthInvitation,
   createAuthPersonalAccessToken,
   createAuthServiceAccount,
@@ -209,6 +210,7 @@ import {
   restoreAgentThreadSandbox,
   restoreArtifact,
   retryAgentRun,
+  revokeArtifactLink,
   revokeAuthAccessToken,
   revokeAuthInvitation,
   revokeAuthServiceAccountAccessToken,
@@ -296,6 +298,9 @@ import type {
   CreateArtifactFrameData,
   CreateArtifactFrameError,
   CreateArtifactFrameResponse,
+  CreateArtifactLinkData,
+  CreateArtifactLinkError,
+  CreateArtifactLinkResponse,
   CreateArtifactResponse,
   CreateAuthInvitationData,
   CreateAuthInvitationError,
@@ -827,6 +832,9 @@ import type {
   RetryAgentRunData,
   RetryAgentRunError,
   RetryAgentRunResponse,
+  RevokeArtifactLinkData,
+  RevokeArtifactLinkError,
+  RevokeArtifactLinkResponse,
   RevokeAuthAccessTokenData,
   RevokeAuthAccessTokenError,
   RevokeAuthAccessTokenResponse,
@@ -6797,6 +6805,64 @@ export const shareArtifactMutation = (
   > = {
     mutationFn: async (fnOptions) => {
       const { data } = await shareArtifact({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
+/**
+ * Create a link to an artifact
+ *
+ * Creates a link that lets anyone holding it read the artifact's latest version, and follow it as it changes, until the link is revoked or the artifact's owner leaves the project. Only its owner can; whoever may change the artifact can copy the link again from its sharing.
+ */
+export const createArtifactLinkMutation = (
+  options?: Partial<Options<CreateArtifactLinkData>>
+): UseMutationOptions<
+  CreateArtifactLinkResponse,
+  CreateArtifactLinkError,
+  Options<CreateArtifactLinkData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    CreateArtifactLinkResponse,
+    CreateArtifactLinkError,
+    Options<CreateArtifactLinkData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await createArtifactLink({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
+/**
+ * Revoke a link to an artifact
+ *
+ * Revokes the link: whoever opened it reads nothing more from their next request on, and their live connection closes within seconds. Revoking it again returns its first revocation. Only the artifact's owner can; for anyone else it is not found.
+ */
+export const revokeArtifactLinkMutation = (
+  options?: Partial<Options<RevokeArtifactLinkData>>
+): UseMutationOptions<
+  RevokeArtifactLinkResponse,
+  RevokeArtifactLinkError,
+  Options<RevokeArtifactLinkData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    RevokeArtifactLinkResponse,
+    RevokeArtifactLinkError,
+    Options<RevokeArtifactLinkData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await revokeArtifactLink({
         ...options,
         ...fnOptions,
         throwOnError: true,

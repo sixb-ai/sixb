@@ -403,8 +403,9 @@ async function written(host: SixbHost, cursor: string | undefined) {
 }
 
 describe("the access rule, for a guest", () => {
-  // Guard proof: drop the guest's cap in `throughObjects` (artifacts/access.ts), or its check in
-  // `conversation`; a guest then updates what an object holds, or reads a conversation's artifact.
+  // Guard proof: drop the guest's cap in `throughObjects` or `shared` (artifacts/access.ts), or its
+  // check in `conversation`; a guest then updates what an object holds or its link opens, or reads
+  // a conversation's artifact.
   test("only reads, and never through a conversation", async () => {
     const { deps, document } = await setup()
     const plan = await document("Plan")
@@ -424,14 +425,14 @@ describe("the access rule, for a guest", () => {
       version: { ...version, origin: { threadId: "thr_plan", runId: "run_plan" } },
     })
 
-    const rule = (holders: "update" | "read" | null) =>
+    const rule = (holders: "update" | "read" | null, direct: "update" | "read" | null = null) =>
       createArtifactAccessRule({
         storage: deps.storage.artifacts,
         projectId: PROJECT,
         caller: "guest",
         sharing: true,
         conversation: async () => "update",
-        direct: async () => "update",
+        direct: async () => direct,
         holders: async () => holders,
       })
 
@@ -440,5 +441,8 @@ describe("the access rule, for a guest", () => {
     expect(await rule("update").publishAccess(artifact, "thr_plan")).toBe("none")
     expect(await rule(null).accessTo(artifact)).toBe("none")
     expect(await rule(null).conversation("thr_plan")).toBeNull()
+    // A link to the artifact itself gives no more.
+    expect(await rule(null, "update").accessTo(artifact)).toBe("read")
+    expect(await rule(null, "update").publishAccess(artifact, "thr_plan")).toBe("read")
   })
 })

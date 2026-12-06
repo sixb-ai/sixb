@@ -55,6 +55,9 @@ import type {
   CreateArtifactFrameData,
   CreateArtifactFrameErrors,
   CreateArtifactFrameResponses,
+  CreateArtifactLinkData,
+  CreateArtifactLinkErrors,
+  CreateArtifactLinkResponses,
   CreateArtifactResponses,
   CreateAuthInvitationData,
   CreateAuthInvitationErrors,
@@ -615,6 +618,9 @@ import type {
   RetryAgentRunData,
   RetryAgentRunErrors,
   RetryAgentRunResponses,
+  RevokeArtifactLinkData,
+  RevokeArtifactLinkErrors,
+  RevokeArtifactLinkResponses,
   RevokeAuthAccessTokenData,
   RevokeAuthAccessTokenErrors,
   RevokeAuthAccessTokenResponses,
@@ -4409,6 +4415,50 @@ export const shareArtifact = <ThrowOnError extends boolean = false>(
       "Content-Type": "application/json",
       ...options.headers,
     },
+  })
+
+/**
+ * Create a link to an artifact
+ *
+ * Creates a link that lets anyone holding it read the artifact's latest version, and follow it as it changes, until the link is revoked or the artifact's owner leaves the project. Only its owner can; whoever may change the artifact can copy the link again from its sharing.
+ */
+export const createArtifactLink = <ThrowOnError extends boolean = false>(
+  options: Options<CreateArtifactLinkData, ThrowOnError>
+) =>
+  (options.client ?? client).post<
+    CreateArtifactLinkResponses,
+    CreateArtifactLinkErrors,
+    ThrowOnError
+  >({
+    security: [
+      { name: "x-sixb-csrf", type: "apiKey" },
+      { scheme: "bearer", type: "http" },
+      { scheme: "bearer", type: "http" },
+    ],
+    url: "/api/artifacts/{artifactId}/links",
+    ...options,
+  })
+
+/**
+ * Revoke a link to an artifact
+ *
+ * Revokes the link: whoever opened it reads nothing more from their next request on, and their live connection closes within seconds. Revoking it again returns its first revocation. Only the artifact's owner can; for anyone else it is not found.
+ */
+export const revokeArtifactLink = <ThrowOnError extends boolean = false>(
+  options: Options<RevokeArtifactLinkData, ThrowOnError>
+) =>
+  (options.client ?? client).post<
+    RevokeArtifactLinkResponses,
+    RevokeArtifactLinkErrors,
+    ThrowOnError
+  >({
+    security: [
+      { name: "x-sixb-csrf", type: "apiKey" },
+      { scheme: "bearer", type: "http" },
+      { scheme: "bearer", type: "http" },
+    ],
+    url: "/api/artifacts/links/{linkId}/revoke",
+    ...options,
   })
 
 /**

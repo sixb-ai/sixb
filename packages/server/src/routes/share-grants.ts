@@ -171,7 +171,7 @@ function serializeSharedAccessGrant(grant: SharedAccessGrant) {
  * A share domain opens a link at its root. The app opens one under `/s/`, beside its own pages;
  * without a known app origin, the link is that path.
  */
-function shareLinkUrl(browser: ResolvedSixbApiBrowserPolicy, secret: string): string {
+export function shareLinkUrl(browser: ResolvedSixbApiBrowserPolicy, secret: string): string {
   if (browser.shareOrigin) return `${browser.shareOrigin}/${secret}`
   return `${browser.allowedOrigins[0] ?? ""}/s/${secret}`
 }
@@ -232,7 +232,8 @@ function sharedAccessValidationError(message: string) {
   }
 }
 
-function setNoStore(set: { headers?: unknown }): void {
+/** A link's secret is in the response: no cache keeps it. */
+export function setNoStore(set: { headers?: unknown }): void {
   if (set.headers instanceof Headers) {
     set.headers.set("cache-control", "no-store")
     return

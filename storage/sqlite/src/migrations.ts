@@ -354,6 +354,7 @@ export const sqliteStorageMigrations = defineStorageMigrations({
     sqliteSql("120-drop-rule-states", dropRuleStatesSql),
     sqliteSql("121-drop-workflow-interventions", dropWorkflowInterventionsSql),
     sqliteSql("122-artifact-access", artifactAccessSql),
+    sqliteSql("123-artifact-links", artifactLinksSql),
   ],
 })
 
@@ -831,3 +832,4 @@ import dropWorkflowInterventionsSql from "./migrations/121-drop-workflow-interve
   type: "text",
 }
 import artifactAccessSql from "./migrations/122-artifact-access.sql" with { type: "text" }
+import artifactLinksSql from "./migrations/123-artifact-links.sql" with { type: "text" }

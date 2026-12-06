@@ -5,6 +5,7 @@ import {
   normalizeRevokeShareGrantInput,
   normalizeShareGrantCreate,
   parseShareGrantRecord,
+  shareGrantTargetFromColumns,
 } from "@sixb/core/internal/share-grant-storage-provider"
 import type {
   CreateShareGrantInput,
@@ -27,6 +28,7 @@ export class PgShareGrantStorage implements ShareGrantStorage {
 
   async create(input: CreateShareGrantInput): Promise<ShareGrantRecord> {
     const record = normalizeShareGrantCreate(input)
+    const { target } = record
     try {
       const [row] = await this.sql<PgShareGrantRow[]>`
         INSERT INTO share_grants (
@@ -35,12 +37,14 @@ export class PgShareGrantStorage implements ShareGrantStorage {
           definition_id,
           target_object_type_id,
           target_primary_id,
+          target_artifact_id,
           issued_by_type,
           issued_by_id,
           authority_version,
           authority_snapshot,
           authority_digest,
           token_hash,
+          link_secret,
           destination_path,
           created_at,
           expires_at
@@ -48,17 +52,19 @@ export class PgShareGrantStorage implements ShareGrantStorage {
           ${record.projectId},
           ${record.id},
           ${record.definitionId},
-          ${record.target.objectTypeId},
-          ${record.target.primaryId},
+          ${"artifactId" in target ? null : target.objectTypeId},
+          ${"artifactId" in target ? null : target.primaryId},
+          ${"artifactId" in target ? target.artifactId : null},
           ${record.issuedBy.type},
           ${record.issuedBy.id},
           ${record.authoritySnapshot.version},
           ${JSON.stringify(record.authoritySnapshot)}::text::jsonb,
           ${record.authorityDigest},
           ${record.tokenHash},
+          ${record.linkSecret ?? null},
           ${record.destinationPath},
           ${record.createdAt},
-          ${record.expiresAt}
+          ${record.expiresAt ?? null}
         )
         RETURNING *
       `
@@ -123,18 +129,22 @@ export class PgShareGrantStorage implements ShareGrantStorage {
     const where = ["project_id = $1"]
     const params: SqlParameter[] = [normalized.projectId]
     let parameter = 2
+    const { target } = normalized
 
     if (normalized.definitionId !== undefined) {
       where.push(`definition_id = $${parameter++}`)
       params.push(normalized.definitionId)
     }
-    if (normalized.target !== undefined) {
+    if (target !== undefined && "artifactId" in target) {
+      where.push(`target_artifact_id = $${parameter++}`)
+      params.push(target.artifactId)
+    } else if (target !== undefined) {
       where.push(`target_object_type_id = $${parameter++}`, `target_primary_id = $${parameter++}`)
-      params.push(normalized.target.objectTypeId, normalized.target.primaryId)
+      params.push(target.objectTypeId, target.primaryId)
     }
     if (!normalized.includeRevoked) where.push("revoked_at IS NULL")
     if (!normalized.includeExpired) {
-      where.push(`expires_at > $${parameter++}`)
+      where.push(`(expires_at IS NULL OR expires_at > $${parameter++})`)
       params.push(normalized.now)
     }
 
@@ -193,12 +203,14 @@ interface PgShareGrantRow {
   readonly definition_id: unknown
   readonly target_object_type_id: unknown
   readonly target_primary_id: unknown
+  readonly target_artifact_id: unknown
   readonly issued_by_type: unknown
   readonly issued_by_id: unknown
   readonly authority_version: unknown
   readonly authority_snapshot: unknown
   readonly authority_digest: unknown
   readonly token_hash: unknown
+  readonly link_secret: unknown
   readonly destination_path: unknown
   readonly created_at: unknown
   readonly expires_at: unknown
@@ -225,17 +237,19 @@ function recordFromRow(row: PgShareGrantRow): ShareGrantRecord {
     id: row.id,
     projectId: row.project_id,
     definitionId: row.definition_id,
-    target: {
+    target: shareGrantTargetFromColumns({
       objectTypeId: row.target_object_type_id,
       primaryId: row.target_primary_id,
-    },
+      artifactId: row.target_artifact_id,
+    }),
     issuedBy: { type: row.issued_by_type, id: row.issued_by_id },
     authoritySnapshot,
     authorityDigest: row.authority_digest,
     tokenHash: row.token_hash,
+    ...(row.link_secret === null ? {} : { linkSecret: row.link_secret }),
     destinationPath: row.destination_path,
     createdAt: row.created_at,
-    expiresAt: row.expires_at,
+    ...(row.expires_at === null ? {} : { expiresAt: row.expires_at }),
     ...(row.revoked_at === null ? {} : { revokedAt: row.revoked_at }),
     ...(row.revoked_by_type === null && row.revoked_by_id === null
       ? {}

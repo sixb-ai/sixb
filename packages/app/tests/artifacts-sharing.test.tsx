@@ -746,6 +746,7 @@ describe("an artifact shared from its page", () => {
       ],
       conversations: [{ threadId: "thr_q3", title: "Q3 numbers" }],
       holders: { holders: [], hasMore: false },
+      links: [],
     } satisfies GetArtifactSharingResponse)
     return queries
   }

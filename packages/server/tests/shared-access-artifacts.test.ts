@@ -209,12 +209,14 @@ async function setup() {
     return { grantId, invitation, cookie, guestId: session.guestId, request, name, nameLive }
   }
 
+  // Her browser sends its CSRF token with every request, as it must with a change.
   const asMarie = (method: string, path: string, body?: unknown) =>
     app.fetch(
       new Request(`http://api.localhost${path}`, {
         method,
         headers: {
-          cookie: marieCookie,
+          cookie: `${marieCookie}; sixb_csrf_app=csrf_1`,
+          "x-sixb-csrf": "csrf_1",
           ...(body === undefined ? {} : { "content-type": "application/json" }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -870,3 +872,54 @@ function guestStateOf(
   }
   return undefined
 }
+
+describe("a link to an artifact", () => {
+  // Guard proof: drop `readsLatestOnly` from the getArtifact route (routes/artifacts.ts); the
+  // guest is then listed both versions.
+  test("lets its guest read the artifact's latest version until its owner revokes it", async () => {
+    const { marie, asMarie, visit, put, canvasId, otherId } = await setup()
+    await marie.artifacts.freeze(otherId)
+    await marie.artifacts.update(otherId, {
+      kind: "document",
+      title: "Budget, final",
+      files: await put({ "document.md": "# Budget, final\n" }),
+    })
+
+    const created = await asMarie("POST", `/api/artifacts/${otherId}/links`)
+    expect(created.status).toBe(201)
+    expect(created.headers.get("cache-control")).toBe("no-store")
+    const { link } = (await created.json()) as {
+      link: { id: string; artifactId: string; url: string }
+    }
+    expect(link.artifactId).toBe(otherId)
+    const secret = link.url.slice(link.url.lastIndexOf("/") + 1)
+    expect(link.url).toEndWith(`/s/${secret}`)
+
+    // Whoever may change the artifact can copy the link again.
+    const sharing = await asMarie("GET", `/api/artifacts/${otherId}/sharing`)
+    expect(await sharing.json()).toMatchObject({
+      links: [{ id: link.id, artifactId: otherId, url: link.url }],
+    })
+
+    const guest = await visit({ grant: { id: link.id }, secret } as Parameters<typeof visit>[0])
+    const read = await guest.request("GET", `/api/artifacts/${otherId}`)
+    expect(read.status).toBe(200)
+    const body = (await read.json()) as { access: string; versions: { version: number }[] }
+    expect(body.access).toBe("read")
+    expect(body.versions.map((version) => version.version)).toEqual([2])
+    expect((await guest.request("GET", `/api/artifacts/${otherId}/versions/1`)).status).toBe(404)
+    expect((await guest.request("GET", `/api/artifacts/${otherId}/versions/2`)).status).toBe(200)
+    // The canvas the meeting holds is not what this link opens.
+    expect((await guest.request("GET", `/api/artifacts/${canvasId}`)).status).toBe(403)
+    // A guest makes no link of their own.
+    expect((await guest.request("POST", `/api/artifacts/${otherId}/links`)).status).toBe(403)
+
+    const revoked = await asMarie("POST", `/api/artifacts/links/${link.id}/revoke`)
+    expect(revoked.status).toBe(200)
+    const gone = (await revoked.json()) as { link: { id: string; revokedAt?: string } }
+    expect(gone.link).toMatchObject({ id: link.id, revokedAt: expect.any(String) })
+    expect(gone.link).not.toHaveProperty("url")
+    expect((await guest.request("GET", `/api/artifacts/${otherId}`)).status).toBe(401)
+    expect((await asMarie("POST", "/api/artifacts/links/shr_missing/revoke")).status).toBe(404)
+  })
+})

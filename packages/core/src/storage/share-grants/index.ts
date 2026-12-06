@@ -9,8 +9,10 @@ export type {
   ListShareGrantsInput,
   ListShareGrantsResult,
   RevokeShareGrantInput,
+  ShareArtifactTarget,
   ShareAuthoritySnapshot,
   ShareAuthoritySnapshotV1,
   ShareGrantRecord,
   ShareGrantStorage,
+  ShareGrantTarget,
 } from "./types"

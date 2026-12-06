@@ -3,12 +3,16 @@ import { formatSessionCookieValue, parseSessionCookieValue } from "../auth/sessi
 import type { SixbHostView } from "../runtime"
 import type { ShareGrantRecord, ShareSessionRecord, Storage } from "../storage"
 import { ShareSessionStorageError } from "../storage"
+import { shareGrantExpired } from "../storage/share-grants/record"
 import { type ShareAccessPlan, snapshotShareAccessPlan } from "./access-plan"
 import { compileShareAccessPlan } from "./compiler"
 import { intersectShareAccessPlans } from "./intersection"
 import { SHARE_LINK_SECRET_PATTERN } from "./link"
 
 export const DEFAULT_SHARED_SESSION_INACTIVITY_TTL_MS = 15 * 60_000
+
+/** How long a session lasts at most under a link that lasts until it is revoked. */
+const UNTIL_REVOKED_SESSION_MS = 30 * 24 * 60 * 60_000
 
 const MAX_CREATE_ATTEMPTS = 5
 const SESSION_SECRET_PATTERN = /^[A-Za-z0-9_-]{43}$/
@@ -74,13 +78,16 @@ export class SharedSessionProtocol {
       const sessionId = `shs_${randomUUID()}`
       try {
         const result = await this.host.storage.transaction(async (tx) => {
-          const grant = active(
+          const grant = await active(
+            tx,
             await tx.shareGrants?.getByTokenHash({ projectId: this.host.projectId, tokenHash }),
             now
           )
           if (!grant) return null
           const sessions = requireSessions(tx)
-          const absoluteExpiresAt = new Date(grant.expiresAt)
+          const absoluteExpiresAt = new Date(
+            grant.expiresAt ?? now.getTime() + UNTIL_REVOKED_SESSION_MS
+          )
           const session = await sessions.create({
             id: sessionId,
             projectId: this.host.projectId,
@@ -148,9 +155,7 @@ export class SharedSessionProtocol {
       }
 
       const grant = await activeGrant(tx, this.host.projectId, grantId, now)
-      if (!grant || current.absoluteExpiresAt.getTime() !== grant.expiresAt.getTime()) {
-        return null
-      }
+      if (!grant || !lastsWith(current, grant)) return null
 
       if (options.activity !== "foreground") return { grant, session: current }
 
@@ -194,7 +199,7 @@ export class SharedSessionProtocol {
       }
 
       const grant = await activeGrant(tx, this.host.projectId, context.grantId, now)
-      if (!grant || session.absoluteExpiresAt.getTime() !== grant.expiresAt.getTime()) return null
+      if (!grant || !lastsWith(session, grant)) return null
       return { grant, session }
     })
 
@@ -266,6 +271,9 @@ export class SharedSessionProtocol {
 }
 
 function effectiveAccess(host: SixbHostView, grant: ShareGrantRecord): ShareAccessPlan {
+  // A link to an artifact is defined by the framework: what it was issued with is what it gives.
+  if ("artifactId" in grant.target) return grant.authoritySnapshot.access
+
   const definition = host.definitions.shares.getById(grant.definitionId)
   if (!definition || definition.target.objectTypeId !== grant.target.objectTypeId) {
     return snapshotShareAccessPlan({ grants: [] })
@@ -285,13 +293,35 @@ async function activeGrant(
   grantId: string,
   now: Date
 ): Promise<ShareGrantRecord | null> {
-  return active(await storage.shareGrants?.getById({ projectId, id: grantId }), now)
+  return active(storage, await storage.shareGrants?.getById({ projectId, id: grantId }), now)
 }
 
-function active(grant: ShareGrantRecord | null | undefined, now: Date): ShareGrantRecord | null {
-  return !grant || grant.revokedAt !== undefined || grant.expiresAt.getTime() <= now.getTime()
-    ? null
-    : grant
+/**
+ * The grant while it holds: not revoked, not expired, and for a link to an artifact, while the
+ * artifact's owner, whose link it is, is still an active member of the project.
+ */
+async function active(
+  storage: Storage,
+  grant: ShareGrantRecord | null | undefined,
+  now: Date
+): Promise<ShareGrantRecord | null> {
+  if (!grant || grant.revokedAt !== undefined || shareGrantExpired(grant, now)) return null
+  if (!("artifactId" in grant.target) || !storage.auth) return grant
+
+  const at = { projectId: grant.projectId, id: grant.issuedBy.id }
+  const owner =
+    grant.issuedBy.type === "user"
+      ? await storage.auth.users.getById(at)
+      : await storage.auth.serviceAccounts.getById(at)
+  return owner?.status === "active" ? grant : null
+}
+
+/** A session ends with its link: at the link's expiry, when it has one. */
+function lastsWith(session: ShareSessionRecord, grant: ShareGrantRecord): boolean {
+  return (
+    grant.expiresAt === undefined ||
+    session.absoluteExpiresAt.getTime() === grant.expiresAt.getTime()
+  )
 }
 
 function requireSessions(storage: Storage): NonNullable<Storage["shareSessions"]> {

@@ -12,22 +12,38 @@ export interface ShareAuthoritySnapshotV1 {
 /** Versioned so persisted grants can fail closed when a future encoding is introduced. */
 export type ShareAuthoritySnapshot = ShareAuthoritySnapshotV1
 
+/** The artifact a link opens, read at its latest version. */
+export interface ShareArtifactTarget {
+  readonly artifactId: string
+}
+
+/** What a link opens: an object a project's Share definition shows, or an artifact. */
+export type ShareGrantTarget = ObjectRef | ShareArtifactTarget
+
 /** Durable audit and authority record for one issued Share link. */
 export interface ShareGrantRecord {
   readonly id: string
   readonly projectId: string
+  /** A project's Share definition, or `sixb:artifact` for a link to an artifact. */
   readonly definitionId: string
-  readonly target: ObjectRef
+  readonly target: ShareGrantTarget
   /** Audit attribution only. The issuer never contributes ambient authority to the Share. */
   readonly issuedBy: AuthorizablePrincipal
   readonly authoritySnapshot: ShareAuthoritySnapshot
   /** SHA-256 of the canonical authority snapshot. */
   readonly authorityDigest: string
-  /** SHA-256 of the link's secret, which finds the grant. The plaintext secret is never durable. */
+  /** SHA-256 of the link's secret, which finds the grant. */
   readonly tokenHash: string
+  /**
+   * The secret itself, kept only for a link to an artifact, so whoever may change the artifact can
+   * copy its link again. It opens nothing a reader of this row could not already read: the
+   * artifact. A link to an object keeps its hash alone.
+   */
+  readonly linkSecret?: string
   readonly destinationPath: string
   readonly createdAt: Date
-  readonly expiresAt: Date
+  /** Absent for a link that lasts until it is revoked. */
+  readonly expiresAt?: Date
   readonly revokedAt?: Date
   readonly revokedBy?: Principal
 }
@@ -56,7 +72,7 @@ export interface GetShareGrantsByIdsInput {
 export interface ListShareGrantsInput {
   readonly projectId: string
   readonly definitionId?: string
-  readonly target?: ObjectRef
+  readonly target?: ShareGrantTarget
   readonly includeRevoked?: boolean
   readonly includeExpired?: boolean
   /** Explicit clock keeps expiry semantics deterministic across providers. */
@@ -68,7 +84,7 @@ export interface ListShareGrantsInput {
 export interface NormalizedListShareGrantsInput {
   readonly projectId: string
   readonly definitionId?: string
-  readonly target?: ObjectRef
+  readonly target?: ShareGrantTarget
   readonly includeRevoked: boolean
   readonly includeExpired: boolean
   readonly now: Date

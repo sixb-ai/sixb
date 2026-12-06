@@ -985,11 +985,13 @@ export type {
   ListShareGrantsInput,
   ListShareGrantsResult,
   RevokeShareGrantInput,
+  ShareArtifactTarget,
   ShareAuthoritySnapshot,
   ShareAuthoritySnapshotV1,
   ShareGrantRecord,
   ShareGrantStorage,
   ShareGrantStorageErrorCode,
+  ShareGrantTarget,
 } from "./share-grants"
 export { InMemoryShareGrantStorage, ShareGrantStorageError } from "./share-grants"
 export type {

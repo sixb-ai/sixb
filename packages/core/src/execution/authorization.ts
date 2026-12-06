@@ -52,6 +52,8 @@ export type ResolvedRuntimeAuthorization =
       readonly projectId: string
       readonly objectRead: DelegatedObjectReadAuthorization
       readonly actionApply: readonly DelegatedActionApplyTarget[]
+      /** The artifacts a link to an artifact lets its guest read, by id. */
+      readonly artifactRead: readonly string[]
       readonly delegation?: Extract<AuthorizationRef, { readonly type: "delegated" }>["delegation"]
     }
   | { readonly type: "denied" }
@@ -175,6 +177,7 @@ export function createDelegatedRuntimeAuthorization(input: {
     readonly limits: ObjectReadExecutionLimits
   }
   readonly actionApply?: readonly DelegatedActionApplyTarget[]
+  readonly artifactRead?: readonly string[]
   readonly delegation?: Extract<AuthorizationRef, { readonly type: "delegated" }>["delegation"]
 }): RuntimeAuthorization {
   const execution = input.execution
@@ -198,6 +201,7 @@ export function createDelegatedRuntimeAuthorization(input: {
     projectId: execution.projectId,
     objectRead,
     actionApply: snapshotDelegatedActionApply(actionApplyInput ?? []),
+    artifactRead: snapshotDelegatedArtifactRead(input.artifactRead ?? []),
     ...(delegation === undefined ? {} : { delegation }),
   })
 }
@@ -836,6 +840,21 @@ function snapshotKernelOperation(operation: KernelOperation): KernelOperation {
   }
   assertNonEmpty(kernelOperationId(operation), "Kernel operation id")
   return Object.freeze(kernelOperationFromId(operation.type, kernelOperationId(operation)))
+}
+
+/** Validate and detach the artifact ids delegated authority reads. */
+function snapshotDelegatedArtifactRead(input: readonly string[]): readonly string[] {
+  if (!Array.isArray(input)) {
+    throw new Error("[Sixb] Delegated artifact reads must be an array of artifact ids.")
+  }
+  const ids = new Set<string>()
+  for (const id of input) {
+    if (typeof id !== "string" || !id.trim()) {
+      throw new Error("[Sixb] Delegated artifact reads must be an array of artifact ids.")
+    }
+    ids.add(id)
+  }
+  return Object.freeze([...ids])
 }
 
 /** Validate, bound, and detach exact delegated Action targets before registering authority. */
