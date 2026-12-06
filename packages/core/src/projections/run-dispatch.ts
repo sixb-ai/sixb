@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto"
 import type { RunDispatcher } from "../execution/dispatch"
 import { createPrimitiveExecutionRecord } from "../execution/durable"
 import type { DatasetProducer, LakeStorage } from "../lake-storage"
-import type { Queues } from "../queues"
 import type { SixbDefinitions } from "../runtime/definitions"
 import type { ExecutionRecord, ProjectionRunRecord, Storage } from "../storage"
 import { ProjectionRunError } from "../storage"
@@ -27,14 +26,12 @@ export interface ProjectionRunDispatchInput {
     readonly versionId: string
     readonly createdAt: string
   }
-  readonly metadata?: Readonly<Record<string, string>>
 }
 
 export interface ProjectionRunDispatchResult {
   readonly projectionId: string
   readonly runId: string
   readonly queuedAt: string
-  readonly jobId?: string
   readonly created: boolean
 }
 
@@ -48,19 +45,17 @@ export interface ProjectionRunDispatcherDependencies {
   readonly definitions: Pick<SixbDefinitions, "projections">
   readonly lakeStorage: Pick<LakeStorage, "getVersion">
   readonly storage: Storage
-  readonly queues: Pick<Queues, "projections">
 }
 
-type PersistedProjectionRun =
-  | { readonly publish: false; readonly run: ProjectionRunRecord }
-  | {
-      readonly publish: true
-      readonly run: ProjectionRunRecord
-      readonly queuedAt: Date
-      readonly created: boolean
-    }
+interface PersistedProjectionRun {
+  readonly run: ProjectionRunRecord
+  readonly created: boolean
+}
 
-/** Core-owned durable dispatch boundary for immutable dataset-version materialization. */
+/**
+ * Core-owned durable dispatch boundary for immutable dataset-version materialization. It only
+ * persists the run: a projection worker claims it from the run table.
+ */
 export class ProjectionRunDispatcher implements ProjectionRunDispatchPort {
   constructor(private readonly dependencies: ProjectionRunDispatcherDependencies) {}
 
@@ -106,15 +101,14 @@ export class ProjectionRunDispatcher implements ProjectionRunDispatchPort {
     // version, and the run id hashes that version's dataset, id and creation time. An existing run
     // therefore needs no lake read.
     const existing = await projectionRuns.getById({ projectId: this.dependencies.id, id: runId })
-    let persisted = existing
-      ? await reuseProjectionRun(this.dependencies, existing, identity)
-      : await admitProjectionRun(this.dependencies, input, { runId, identity, projection })
-
-    if (!persisted.publish && persisted.run.status === "queued") {
-      persisted = await reuseProjectionRun(this.dependencies, persisted.run, identity)
+    if (existing) {
+      await assertExistingRun(this.dependencies.storage, existing, identity)
+      return dispatchResult({ run: existing, created: false })
     }
-    if (!persisted.publish) return existingResult(persisted.run)
-    return publishProjectionRun(this.dependencies, input.metadata, persisted)
+
+    return dispatchResult(
+      await admitProjectionRun(this.dependencies, input, { runId, identity, projection })
+    )
   }
 }
 
@@ -195,7 +189,7 @@ async function persistProjectionRun(input: {
         })
         if (raced) {
           await assertExistingRun(tx, raced, input.identity)
-          return { publish: false, run: raced }
+          return { run: raced, created: false }
         }
         await tx.executions.create(execution)
         const run = await queueProjectionRun(projectionRuns, {
@@ -206,7 +200,7 @@ async function persistProjectionRun(input: {
           projection: input.projection,
           queuedAt,
         })
-        return { publish: true, run, queuedAt, created: true }
+        return { run, created: true }
       }
     )
   } catch (error) {
@@ -217,75 +211,7 @@ async function persistProjectionRun(input: {
     })
     if (!raced) throw error
     await assertExistingRun(input.dependencies.storage, raced, input.identity)
-    return { publish: false, run: raced }
-  }
-}
-
-async function reuseProjectionRun(
-  dependencies: ProjectionRunDispatcherDependencies,
-  existing: ProjectionRunRecord,
-  identity: ProjectionRunRecord["identity"]
-): Promise<PersistedProjectionRun> {
-  await assertExistingRun(dependencies.storage, existing, identity)
-  if (existing.status === "queued") {
-    return { publish: true, run: existing, queuedAt: existing.queuedAt, created: false }
-  }
-  if (
-    existing.status !== "failed" ||
-    existing.error?.code !== "queue.enqueue_failed" ||
-    !existing.error.retryable
-  ) {
-    return { publish: false, run: existing }
-  }
-  const queuedAt = new Date()
-  const projectionRuns = requireProjectionRunStorage(dependencies.storage)
-  try {
-    const run = await requeueProjectionRun(projectionRuns, existing, queuedAt)
-    return { publish: true, run, queuedAt, created: false }
-  } catch (error) {
-    if (!(error instanceof ProjectionRunError)) throw error
-    const raced = await projectionRuns.getById({ projectId: existing.projectId, id: existing.id })
-    if (
-      !raced ||
-      (raced.status === "failed" &&
-        raced.error?.code === "queue.enqueue_failed" &&
-        raced.error.retryable)
-    ) {
-      throw error
-    }
-    await assertExistingRun(dependencies.storage, raced, identity)
-    return { publish: false, run: raced }
-  }
-}
-
-async function publishProjectionRun(
-  dependencies: ProjectionRunDispatcherDependencies,
-  metadata: Readonly<Record<string, string>> | undefined,
-  persisted: Extract<PersistedProjectionRun, { readonly publish: true }>
-): Promise<ProjectionRunDispatchResult> {
-  // Keep the run queued on uncertain publication; the caller retries the same identity.
-  const [job] = await dependencies.queues.projections.enqueue({
-    projectId: dependencies.id,
-    jobs: [
-      {
-        id: persisted.run.id,
-        type: "projection.run.requested",
-        payload: { runId: persisted.run.id },
-        ...(metadata === undefined ? {} : { metadata }),
-      },
-    ],
-  })
-  if (!job || job.id !== persisted.run.id) {
-    throw new ProjectionRunError(
-      `[Sixb] Queue did not acknowledge Projection run '${persisted.run.id}'.`
-    )
-  }
-  return {
-    projectionId: persisted.run.identity.projectionId,
-    runId: persisted.run.id,
-    queuedAt: persisted.queuedAt.toISOString(),
-    ...(job?.id ? { jobId: job.id } : {}),
-    created: persisted.created,
+    return { run: raced, created: false }
   }
 }
 
@@ -431,52 +357,18 @@ function telemetryProjectionBatchRowCount(
   return Math.max(1, Math.floor(PROJECTION_TELEMETRY_BATCH_SIZE / mappedPropertyCount))
 }
 
-function requeueProjectionRun(
-  storage: NonNullable<Storage["projectionRuns"]>,
-  run: ProjectionRunRecord,
-  queuedAt: Date
-): Promise<ProjectionRunRecord> {
-  const common = {
-    id: run.id,
-    projectId: run.projectId,
-    executionId: run.executionId,
-    queuedAt,
-  }
-  switch (run.identity.projectionKind) {
-    case "object": {
-      if (!("objectTypeId" in run.target)) throw invalidProjectionDefinition(run.id)
-      return storage.queue({ ...common, identity: run.identity, target: run.target })
-    }
-    case "link": {
-      if (!("sourceObjectTypeId" in run.target)) throw invalidProjectionDefinition(run.id)
-      return storage.queue({ ...common, identity: run.identity, target: run.target })
-    }
-    case "telemetry": {
-      if (!("objectTypeId" in run.target) || !run.telemetryCheckpoint) {
-        throw invalidProjectionDefinition(run.id)
-      }
-      return storage.queue({
-        ...common,
-        identity: run.identity,
-        target: run.target,
-        fixedBatchSize: run.telemetryCheckpoint.fixedBatchSize,
-      })
-    }
-  }
-}
-
 function invalidProjectionDefinition(runId: string): ProjectionValidationError {
   return new ProjectionValidationError(
     `[Sixb] Projection run '${runId}' has inconsistent definition metadata.`
   )
 }
 
-function existingResult(run: ProjectionRunRecord): ProjectionRunDispatchResult {
+function dispatchResult({ run, created }: PersistedProjectionRun): ProjectionRunDispatchResult {
   return {
     projectionId: run.identity.projectionId,
     runId: run.id,
     queuedAt: run.queuedAt.toISOString(),
-    created: false,
+    created,
   }
 }
 

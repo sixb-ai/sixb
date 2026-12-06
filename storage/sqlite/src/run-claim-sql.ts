@@ -28,9 +28,14 @@ export interface SqliteRunExecutionColumns {
 
 /** One table of recoverable runs. Only its name, and how a row reads, differ between primitives. */
 export interface SqliteRunTable<TRow extends SqliteRunExecutionColumns, TRun> {
-  readonly name: "sync_runs" | "pipeline_runs" | "workflow_runs"
+  readonly name: "sync_runs" | "pipeline_runs" | "workflow_runs" | "projection_runs"
   /** Runs of one group run one at a time. */
   readonly group?: SqliteRunGroup<TRun>
+  /**
+   * Set when a running run's `error` says why its last attempt failed, as a projection's does: a
+   * claim then keeps it, and only the run's end replaces it.
+   */
+  readonly keepsAttemptError?: boolean
   toRun(row: TRow): TRun
   notFound(projectId: string, id: string): Error
   staleExecution(id: string): Error
@@ -191,7 +196,8 @@ export function takeSqliteRun<TRow extends SqliteRunExecutionColumns, TRun>(
     `
     UPDATE ${table.name}
     SET status = 'running', started_at = ?, attempt = ?, execution_token = ?,
-        execution_queue_lease_expires_at = ?, available_at = NULL, error = NULL${recordedSet}
+        execution_queue_lease_expires_at = ?, available_at = NULL
+        ${table.keepsAttemptError ? "" : ", error = NULL"}${recordedSet}
     WHERE project_id = ? AND id = ?
   `
   ).run(

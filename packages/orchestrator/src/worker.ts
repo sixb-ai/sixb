@@ -312,7 +312,6 @@ async function enqueueDirectJob(
           versionId: sourceEvent.payload.versionId,
           createdAt: sourceEvent.payload.createdAt,
         },
-        metadata,
       })
       return
     }

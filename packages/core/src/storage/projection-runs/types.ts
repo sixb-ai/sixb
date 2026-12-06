@@ -12,7 +12,13 @@ import type {
   ProjectionRunFailureCode,
   ProjectionTarget,
 } from "../../projections/types"
-import type { ConfirmRunExecutionInput, ReleaseRunExecutionInput, RunExecution } from "../run-claim"
+import type {
+  ClaimNextRunInput,
+  HandBackRunInput,
+  RenewRunInput,
+  RunExecution,
+  TakenRun,
+} from "../run-claim"
 
 export type { ProjectionRunFailureCode } from "../../projections/types"
 export { PROJECTION_RUN_FAILURE_CODES } from "../../projections/types"
@@ -92,7 +98,7 @@ interface ProjectionRunRecordBase {
   readonly finishedAt?: Date
   /**
    * The run's most recent failure, read with its status: on a `running` run, why its last attempt
-   * failed while the queue retries it; on a `failed` or `cancelled` run, why it ended. Cleared when
+   * failed while it waits to be tried again; on a `failed` or `cancelled` run, why it ended. Cleared when
    * the run succeeds or is superseded, so a present error always describes something current.
    */
   readonly error?: SixbFailure<ProjectionRunFailureCode>
@@ -179,17 +185,13 @@ export type StartOrReclaimProjectionRunInput = QueueProjectionRunInput extends i
     : never
   : never
 
-export interface FailProjectionRunEnqueueInput {
-  readonly id: string
-  readonly projectId: string
-  readonly finishedAt?: Date
-  readonly error: SixbFailure<ProjectionRunFailureCode>
-}
-
 export interface ProjectionRunClaim {
   readonly run: ProjectionRunRecord
   readonly execution: ProjectionExecution
 }
+
+/** A run `claimNext` took, with the execution that now holds it. Only a claim shows the token. */
+export type ClaimedProjectionRun = ProjectionRunRecord & { readonly execution: RunExecution }
 
 export interface LockProjectionRunForMaterializationInput {
   readonly id: string
@@ -272,22 +274,23 @@ export interface ListLatestProjectionRunsResult {
   readonly runs: readonly ProjectionRunRecord[]
 }
 
-export interface ListLapsedProjectionRunsInput {
-  readonly projectId: string
-  readonly lapsedBy: Date
-  readonly limit: number
-}
-
 export interface ProjectionRunStorage {
   queue(input: QueueProjectionRunInput): Promise<ProjectionRunRecord>
+  /**
+   * Takes the oldest ready run: a queued one, or a running one whose lease ended, once any delay
+   * its hand-back set has passed. Runs of one projection may run side by side: each replaces its
+   * source against its own dataset version, and a stale one is superseded when it is taken.
+   */
+  claimNext(input: ClaimNextRunInput): Promise<TakenRun<ClaimedProjectionRun> | null>
+  /** Extends the lease by `RUN_LEASE_MS`. False once the token no longer holds a running run. */
+  renew(input: RenewRunInput): Promise<boolean>
+  /**
+   * Lets the next claim take the run, which resumes from its progress. False, and nothing changes,
+   * once the token no longer holds a running run: the run ended, or another claim took it.
+   */
+  handBack(input: HandBackRunInput): Promise<boolean>
+  /** Takes this run for one execution. Fixtures use it to hold a run without a worker. */
   startOrReclaim(input: StartOrReclaimProjectionRunInput): Promise<ProjectionRunClaim>
-  /** Projects a renewed queue lease onto the run. */
-  confirmExecutionOwnership(input: ConfirmRunExecutionInput): Promise<ProjectionRunRecord>
-  /** Lets the lease lapse, so the next delivery need not wait. Attempts here are not limited. */
-  releaseExecution(input: ReleaseRunExecutionInput): Promise<void>
-  /** Running runs whose lease ended by `lapsedBy`, longest lost first. */
-  listLapsed(input: ListLapsedProjectionRunsInput): Promise<readonly ProjectionRunRecord[]>
-  failEnqueue(input: FailProjectionRunEnqueueInput): Promise<ProjectionRunRecord>
   /** Transactionally fences the current execution before ontology materialization writes. */
   lockForMaterialization(
     input: LockProjectionRunForMaterializationInput
@@ -308,8 +311,8 @@ export interface ProjectionRunStorage {
   ): Promise<TelemetryProjectionRunRecord>
   /**
    * Records the failure of the current attempt as the `error` of a run that stays `running` to be
-   * retried. Fenced like every other write: a delivery that lost the run cannot overwrite the
-   * failure of the one that holds it now. A reclaim keeps it until the run ends.
+   * retried. Fenced like every other write: an execution that lost the run cannot overwrite the
+   * failure of the one that holds it now. A later claim keeps it until the run ends.
    */
   recordAttemptFailure(input: RecordProjectionAttemptFailureInput): Promise<ProjectionRunRecord>
   /** Telemetry success also records the worker's EOF observation atomically. */

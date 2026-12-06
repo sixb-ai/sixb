@@ -955,9 +955,7 @@ describe("OrchestratorWorker", () => {
       createTestProjectionDispatcher(dispatches)
     )
 
-    const [sourceEvent] = await eventRuntime.append({
-      events: [makeDatasetVersionCommittedEvent("version-42")],
-    })
+    await eventRuntime.append({ events: [makeDatasetVersionCommittedEvent("version-42")] })
     await waitFor(() => dispatches.length === 1)
     expect(dispatches[0]).toMatchObject({
       projectionId: descriptor.projectionId,
@@ -965,10 +963,6 @@ describe("OrchestratorWorker", () => {
         datasetId: rawInvoices.id,
         versionId: "version-42",
         createdAt: "2026-04-18T02:00:00.000Z",
-      },
-      metadata: {
-        sourceEventId: sourceEvent!.id,
-        sourceEventType: "dataset.version.committed",
       },
     })
   })
@@ -992,7 +986,6 @@ describe("OrchestratorWorker", () => {
         versionId: version.versionId,
         createdAt: version.createdAt.toISOString(),
       },
-      metadata: { dispatchSource: "lake-reconciliation" },
     })
   })
 

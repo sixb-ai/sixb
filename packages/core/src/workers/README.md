@@ -24,9 +24,9 @@ Three things make that safe:
   the store refuses a stale one. A worker that was only slow cannot write over the one that took its
   run.
 - **The lease.** A run's `execution` copies the queue lease of the delivery holding it, renewed with
-  it (`projectRunLease`). The queue stays the only source of timing. Sync and pipeline runs have no
-  queue, and their lease is their own (see "Claiming from the run table"). A duplicate can tell a
-  live holder from a dead one, so a second job never fences out a healthy run.
+  it (`projectRunLease`). The queue stays the only source of timing. Sync, pipeline and projection
+  runs have no queue, and their lease is their own (see "Claiming from the run table"). A duplicate
+  can tell a live holder from a dead one, so a second job never fences out a healthy run.
 - **The hand-back.** A worker that stops, or an attempt that fails, expires its lease
   (`releaseExecution`), so the job that comes back does not wait one out that nobody holds. If that
   write is lost, the lease runs out by itself. A worker stopped by a deploy hands the attempt back
@@ -44,35 +44,36 @@ running. It announces its `*.run.finished` like any other: schedules and the Con
 
 ### Claiming from the run table
 
-Sync and pipeline workers have no queue. Each asks its store for the next run (`claimNext`), which
-takes the oldest ready run of the project in one transaction: queued, or running with a lapsed lease,
-and not held back by a hand-back's delay (`available_at`). Taking it is the same `planRunClaim` as
-above, so a run taken twice is impossible rather than a duplicate to detect.
+Sync, pipeline and projection workers have no queue. Each asks its store for the next run
+(`claimNext`), which takes the oldest ready run of the project in one transaction: queued, or running
+with a lapsed lease, and not held back by a hand-back's delay (`available_at`). Taking it is the same
+`planRunClaim` as above, so a run taken twice is impossible rather than a duplicate to detect.
 
 | | Where | Value |
 | --- | --- | --- |
 | Lease | the run row, on the store's clock | `RUN_LEASE_MS`, 60 s |
 | Renewal | `renew`, from the worker | every 20 s |
 | Giving up | the worker's own clock, from before the request that set the lease | 10 s before it ends |
-| Hand-back after a failure | `available_at`, attempt stays spent | 1 s, doubling to 60 s |
+| Hand-back after a failure | `available_at`, attempt stays spent | 1 s, doubling to 60 s (a projection's to 5 min, jittered) |
 | Hand-back after a stop | lease ends now, attempt given back | none |
 
 A renewal that finds another token on the run means the run was lost: the execution aborts and hands
 nothing back. A worker with nothing to take looks again a second later, or as soon as a run it held
-ends, since that may leave the next run of the same sync ready. Runs of one pipeline have no such
-rule: they run side by side, and each step commits against the version it read.
+ends, since that may leave the next run of the same sync ready. Runs of one pipeline or projection
+have no such rule: a pipeline's run side by side, each step committing against the version it read,
+and a projection's each replace against their own dataset version.
 
 ### What each primitive supplies
 
-`RunWorker` is the mechanism for workflows and projections, and `RunClaimWorker` for syncs and
-pipelines: claim, lease, hand-back, attempts.
+`RunWorker` is the mechanism for workflows, and `RunClaimWorker` for syncs, pipelines and
+projections: claim, lease, hand-back, attempts.
 
 | Primitive | Worker | Resume point | Lives in |
 | --- | --- | --- | --- |
 | Sync | `RunClaimWorker` | Its one commit: recorded if it landed, otherwise read again from the last checkpoint | `packages/sync-worker/src/run-sync-job.ts` |
 | Pipeline | `RunClaimWorker` | The steps not on record as succeeded, found by step id | `packages/pipeline-worker/src/run-pipeline-job.ts`, `run-step.ts` |
 | Workflow | `RunWorker` | The first node not on record as finished | `recoverRunning`, `packages/workflow-worker` |
-| Projection | `RunWorker` | Adopts its candidate; telemetry from its checkpoint | `startOrReclaim`, `packages/projection-worker` |
+| Projection | `RunClaimWorker` | Adopts its candidate; telemetry from its checkpoint | `packages/projection-worker` |
 | Agent | `QueueWorker` | None: ends `cancelled` with `finishReason: "interrupted"`, since a replay would repeat tools and bill the turn again | `endInterruptedAgentRun` |
 | Webhook | None | Runs the handler again on the provider's retry, once its own lease lapsed | `canRetryWebhookRun`, `packages/core/src/webhooks/delivery-lease.ts` |
 | Action | None | None: runs inline, and writes its record once, when it ends | |
@@ -96,12 +97,10 @@ What stays specific, and why:
   and leaves it. A resume that cannot succeed ends the run `failed`, naming the node, but only
   while the run still waits on that node. Everything that ends a wait, the resume included, takes
   its locks in one order: the agent step's row, the node, then the run.
-- **Projections** run on `RunWorker`, but the job takes the run, under the token `RunWorker` made:
-  the materializer fences its commits with that token, a claim also asserts the run's immutable
-  identity, and a replay answers from the run's outcome. A run that fails transiently retries without
-  a cap, because each attempt keeps its candidate and its progress, so a hand-back spends nothing. A
-  queued projection run is republished through its dispatcher, which knows whether its revision still
-  applies (`republishQueuedProjectionRuns`).
+- **Projections** fence every materializer commit with the token their claim made. A run that fails
+  transiently retries without a cap, because each attempt keeps its candidate and its progress. A run
+  whose projection changed since it was queued fails on its claim, with the identity it no longer
+  matches; the projections pass admits a run for the current revision from the lake.
 - **Agents** share `RunOwnedElsewhereError`, and end a lost run instead of claiming it. Their repair
   loop stays in the agent worker: a lost run ends, children and held approvals with it, so it holds
   no lane's shape, and republishing queued runs alone would save the `runs` pass nothing.
@@ -244,11 +243,11 @@ stopped for longer has its runs end. A job still in such a queue can reach its r
 
 A delivery can only recover a run it reaches. `republishLostRuns` is the orchestrator's `runs` pass,
 every 30 seconds on its maintenance loop. It brings a job to workflows that have none: queued runs
-whose job was lost, and running runs whose lease lapsed, which covers one handed back. Projections
-join it, queued and lapsed. A job on its way gets 30 seconds first, so a clean shutdown publishes
+whose job was lost, and running runs whose lease lapsed, which covers one handed back. A job on its
+way gets 30 seconds first, so a clean shutdown publishes
 nothing beside the job that came back. It is the only way back for them, so a deployment with no
-orchestrator leaves a lost one where it is. Sync and pipeline runs need no job: the next claim takes
-them, and the pass only ends the ones that are stale or orphaned.
+orchestrator leaves a lost one where it is. Sync, pipeline and projection runs need no job: the next
+claim takes them, and the pass only ends the sync and pipeline runs that are stale or orphaned.
 
 It asks each store for those runs alone (`listLost`), from the `(project_id, status, ...)` index:
 queued and running rows are few however long the history, so a project with nothing lost reads no

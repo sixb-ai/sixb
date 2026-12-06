@@ -40,16 +40,16 @@ half of the model.
 
 ### Queues and workers
 
-Each worker claims from exactly one place. Sync and pipeline workers claim queued runs straight
-from their run records in `storage`; every other worker has a queue of its own.
+Each worker claims from exactly one place. Sync, pipeline and projection workers claim queued runs
+straight from their run records in `storage`; every other worker has a queue of its own.
 
-| Worker       | Claims from                    | Queued by                                            |
-| ------------ | ------------------------------ | ---------------------------------------------------- |
-| `sync`       | sync run records (storage)     | orchestrator (sync triggers), or API run-request     |
-| `pipeline`   | pipeline run records (storage) | orchestrator (pipeline triggers), or API run-request |
-| `projection` | `queues.projections`           | orchestrator, on `dataset.version.committed`         |
-| `workflow`   | `queues.workflows`             | orchestrator (scheduled), or API run-request         |
-| `agent`      | `queues.agents`                | a posted agent-thread message, enqueued directly     |
+| Worker       | Claims from                      | Queued by                                            |
+| ------------ | -------------------------------- | ---------------------------------------------------- |
+| `sync`       | sync run records (storage)       | orchestrator (sync triggers), or API run-request     |
+| `pipeline`   | pipeline run records (storage)   | orchestrator (pipeline triggers), or API run-request |
+| `projection` | projection run records (storage) | orchestrator, on `dataset.version.committed`         |
+| `workflow`   | `queues.workflows`               | orchestrator (scheduled), or API run-request         |
+| `agent`      | `queues.agents`                  | a posted agent-thread message, enqueued directly     |
 
 Actions have no queue and no worker.
 

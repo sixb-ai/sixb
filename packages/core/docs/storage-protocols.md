@@ -22,7 +22,6 @@ with leases and retries. The `queues` provider
 exposes one lane per kind of background work:
 
 ```ts
-sixb.queues.projections
 sixb.queues.workflows
 sixb.queues.agents
 ```

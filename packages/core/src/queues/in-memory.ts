@@ -8,8 +8,6 @@ import type {
   ClaimedQueueJob,
   LakeQueueJob,
   NewQueueJob,
-  ProjectionQueueJobFailureCode,
-  ProjectionRunRequestedQueueJob,
   Queue,
   QueueJob,
   QueueJobFailure,
@@ -493,10 +491,6 @@ export class InMemoryQueues implements Queues {
     this.store,
     "renders"
   )
-  readonly projections = new InMemoryQueue<
-    ProjectionRunRequestedQueueJob,
-    ProjectionQueueJobFailureCode
-  >(this.store, "projection.runs")
   readonly workflows = new InMemoryQueue<WorkflowQueueJob, WorkflowQueueJobFailureCode>(
     this.store,
     "workflow.runs"

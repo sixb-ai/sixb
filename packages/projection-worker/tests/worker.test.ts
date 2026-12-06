@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import {
   col,
   type DatasetDefinition,
@@ -25,6 +25,7 @@ import {
 } from "@sixb/core/internal/projections"
 import type { ProjectionRunStorage } from "@sixb/core/storage"
 import { ProjectionWorker } from "../src"
+import { projectionRetryDelayMs } from "../src/retry-backoff"
 
 const Room = defineObjectType({
   id: "Room",
@@ -129,14 +130,14 @@ async function waitFor<T>(
 }
 
 describe("ProjectionWorker", () => {
-  test("defaults to one concurrent job and accepts an explicit limit", () => {
+  test("defaults to one run at a time and accepts an explicit limit", () => {
     const sixb = createSixb({ datasets: [roomsDataset], projections: [roomProjection] })
 
     expect(new ProjectionWorker(sixb).concurrency).toBe(1)
     expect(new ProjectionWorker(sixb, { concurrency: 3 }).concurrency).toBe(3)
   })
 
-  test("processes queued projection jobs end-to-end", async () => {
+  test("takes a dispatched run from the run table and materializes it", async () => {
     const sixb = createSixb({
       datasets: [roomsDataset],
       projections: [roomProjection],
@@ -151,7 +152,6 @@ describe("ProjectionWorker", () => {
     await worker.start()
 
     try {
-      expect(dispatched.jobId).toBe(runId)
       const projectionRunsStorage = requireProjectionRunsStorage(sixb)
       const run = await waitFor(
         () => projectionRunsStorage.getById({ projectId: sixb.id, id: runId }),
@@ -165,18 +165,14 @@ describe("ProjectionWorker", () => {
         primaryId: "r1",
       })
       expect(room?.properties.name).toBe("Kitchen")
-
-      const claimed = await sixb.queues.projections.claim({
-        projectId: sixb.id,
-        workerId: "observer",
-      })
-      expect(claimed).toHaveLength(0)
+      expect(await projectionRunsStorage.claimNext({ projectId: sixb.id })).toBeNull()
     } finally {
       await worker.stop()
     }
   })
 
-  test("reports once and fails the queue job without retrying when a claimed run fails", async () => {
+  // Leave the run running on a permanent failure to watch the worker hand it back to be retried.
+  test("reports once and retries nothing when a claimed run fails", async () => {
     const reports: { error: Error; context: SixbErrorContext }[] = []
     const sixb = createSixb({
       datasets: [roomsDataset],
@@ -195,33 +191,22 @@ describe("ProjectionWorker", () => {
       },
     })
     const { runId } = await dispatchProjectionRun(sixb, roomProjection.id, version)
-    const queue = { failed: 0, retried: 0 }
-    const retry = sixb.queues.projections.retry.bind(sixb.queues.projections)
-    const fail = sixb.queues.projections.fail.bind(sixb.queues.projections)
-    sixb.queues.projections.retry = async (input) => {
-      queue.retried += 1
-      return retry(input)
-    }
-    sixb.queues.projections.fail = async (input) => {
-      queue.failed += 1
-      return fail(input)
-    }
+    const logged = spyOn(console, "error").mockImplementation(() => {})
 
     const worker = new ProjectionWorker(sixb)
     await worker.start()
 
     try {
-      // The queue settles the job last, after the run failed and was reported.
-      await waitFor(
-        async () => queue.failed,
-        (count) => count === 1
+      const run = await waitFor(
+        () => requireProjectionRunsStorage(sixb).getById({ projectId: sixb.id, id: runId }),
+        (value) => value?.status === "failed"
       )
-      expect(queue.retried).toBe(0)
-      const run = await requireProjectionRunsStorage(sixb).getById({
-        projectId: sixb.id,
-        id: runId,
-      })
-      expect(run?.status).toBe("failed")
+      // The execution that failed the run has ended, and handed nothing back.
+      await worker.stop()
+      expect(logged).not.toHaveBeenCalledWith(
+        `[SixbWorker] Run '${runId}' did not finish; it will be tried again.`,
+        expect.anything()
+      )
       expect(run?.error).toMatchObject({
         code: "projection.execution_failed",
         message: "Projection execution failed.",
@@ -251,6 +236,7 @@ describe("ProjectionWorker", () => {
         failure: run!.error!,
       })
     } finally {
+      logged.mockRestore()
       await worker.stop()
     }
   })
@@ -296,36 +282,41 @@ describe("ProjectionWorker", () => {
     }
   })
 
-  test("delays retryable infrastructure failures", async () => {
+  // Drop the worker's `retryAfterMs` to watch the run wait the shared backoff instead.
+  test("hands back a run that failed transiently, to wait its own backoff", async () => {
     const sixb = createSixb({ datasets: [roomsDataset], projections: [roomProjection] })
     const version = await commitDatasetVersion(sixb.lakeStorage, roomsDataset, [
       { room_id: "r1", room_name: "Kitchen" },
     ])
-    await dispatchProjectionRun(sixb, roomProjection.id, version)
+    const { runId } = await dispatchProjectionRun(sixb, roomProjection.id, version)
 
     sixb.lakeStorage.getDataset = async () => {
       throw new Error("temporary lake outage")
     }
-    const retry = sixb.queues.projections.retry.bind(sixb.queues.projections)
-    let retryAvailableAt: string | undefined
-    sixb.queues.projections.retry = async (input) => {
-      retryAvailableAt = input.availableAt
-      return retry(input)
+    const runs = requireProjectionRunsStorage(sixb)
+    const handBack = runs.handBack.bind(runs)
+    let retryAfterMs: number | undefined
+    runs.handBack = async (input) => {
+      retryAfterMs = input.retryAfterMs
+      return handBack(input)
     }
+    const logged = spyOn(console, "error").mockImplementation(() => {})
 
-    const startedAt = Date.now()
     const worker = new ProjectionWorker(sixb)
     await worker.start()
     try {
       await waitFor(
-        async () => retryAvailableAt,
-        (availableAt) => availableAt !== undefined
+        async () => retryAfterMs,
+        (delay) => delay !== undefined
       )
-      const delay = Date.parse(retryAvailableAt!) - startedAt
-      expect(delay).toBeGreaterThanOrEqual(400)
-      expect(delay).toBeLessThanOrEqual(1_500)
+      expect(retryAfterMs).toBe(projectionRetryDelayMs({ runId, attempt: 1 }))
+      await expect(runs.getById({ projectId: sixb.id, id: runId })).resolves.toMatchObject({
+        status: "running",
+        error: { code: "projection.execution_failed" },
+      })
     } finally {
       await worker.stop()
+      logged.mockRestore()
     }
   })
 

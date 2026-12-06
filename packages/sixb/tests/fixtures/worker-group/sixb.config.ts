@@ -143,7 +143,6 @@ class SharedQueues implements Queues {
   readonly turnIndexing = this.inner.turnIndexing
   readonly lake = this.inner.lake
   readonly renders = this.inner.renders
-  readonly projections = claimLoggingQueue(this.inner.projections, "projection")
   readonly workflows = claimLoggingQueue(this.inner.workflows, "workflow")
   readonly agents = claimLoggingQueue(this.inner.agents, "agent")
 
@@ -176,13 +175,18 @@ function loggingStorage() {
     },
   }
 
-  // Sync and pipeline workers claim their runs from storage, not from a queue.
+  // Sync, pipeline and projection workers claim their runs from storage, not from a queue.
   const storage = new InMemoryStorage()
   storage.syncRuns.claimNext = claimLogging(storage.syncRuns.claimNext, storage.syncRuns, "sync")
   storage.pipelineRuns.claimNext = claimLogging(
     storage.pipelineRuns.claimNext,
     storage.pipelineRuns,
     "pipeline"
+  )
+  storage.projectionRuns.claimNext = claimLogging(
+    storage.projectionRuns.claimNext,
+    storage.projectionRuns,
+    "projection"
   )
 
   return Object.assign(storage, { migrators: [migrator] })

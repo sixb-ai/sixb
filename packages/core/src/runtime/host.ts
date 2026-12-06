@@ -809,7 +809,6 @@ const QUEUE_LANES = [
   "vectorIndexing",
   "turnIndexing",
   "lake",
-  "projections",
   "workflows",
   "agents",
 ] as const satisfies readonly Exclude<keyof Queues, "scope" | "health" | "close">[]

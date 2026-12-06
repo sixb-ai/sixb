@@ -201,6 +201,7 @@ export {
   claimTestProjectionRun,
   queueTestProjectionRun,
   startTestProjectionRun,
+  takeTestProjectionRun,
 } from "./projection-execution"
 export {
   type ProjectionRunStorageContractSuiteOptions,

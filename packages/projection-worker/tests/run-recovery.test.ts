@@ -1,4 +1,3 @@
-import { expect, setSystemTime, test } from "bun:test"
 import {
   col,
   type DatasetRow,
@@ -14,15 +13,10 @@ import {
   SixbHost,
 } from "@sixb/core"
 import { ProjectionRunDispatcher } from "@sixb/core/internal/projections"
-import { republishLostRuns } from "@sixb/core/internal/workers"
+import { RUN_LEASE_MS } from "@sixb/core/internal/storage"
 import type { ReadDatasetRowsInput } from "@sixb/core/lake-storage"
-import type { Storage } from "@sixb/core/storage"
 import { RecoveryGate, runRunRecoveryContractSuite } from "@sixb/core/testing"
 import { ProjectionWorker } from "../src"
-
-const LEASE_MS = 15 * 60_000
-const LONGEST_RETRY_BACKOFF_MS = 5 * 60_000
-const JOB_ON_ITS_WAY_MS = 30_000
 
 const Room = defineObjectType({
   id: "Room",
@@ -38,18 +32,34 @@ const roomProjection = defineProjection("rooms-projection", Room)
   .fromDataset(rooms)
   .properties({ id: "room_id", name: "room_name" })
 
-/** Tells a test when a delivery has nothing left to do, which `stop` would otherwise decide for it. */
+/** Tells a test when an execution has nothing left to do, which `stop` would otherwise decide. */
 class WatchedProjectionWorker extends ProjectionWorker {
   ended: Promise<void> = Promise.resolve()
 
-  protected override execute(...args: Parameters<ProjectionWorker["execute"]>): Promise<void> {
-    const execution = super.execute(...args)
+  protected override executeRun(
+    ...args: Parameters<ProjectionWorker["executeRun"]>
+  ): Promise<void> {
+    const execution = super.executeRun(...args)
     this.ended = execution.then(
       () => {},
       () => {}
     )
     return execution
   }
+}
+
+/** Counts the claims that found nothing ready: a worker that looked, and left every run alone. */
+function countEmptyClaims(host: SixbHost): () => number {
+  const projectionRuns = host.storage.projectionRuns!
+  const claimNext = projectionRuns.claimNext.bind(projectionRuns)
+  let empty = 0
+
+  projectionRuns.claimNext = async (input) => {
+    const taken = await claimNext(input)
+    if (!taken) empty += 1
+    return taken
+  }
+  return () => empty
 }
 
 async function waitFor(condition: () => boolean | Promise<boolean>): Promise<void> {
@@ -72,12 +82,12 @@ class BlockingLakeStorage extends InMemoryLakeStorage {
   }
 }
 
-function createHost(lakeStorage: InMemoryLakeStorage, storage: Storage = new InMemoryStorage()) {
+function createHost(lakeStorage: InMemoryLakeStorage) {
   return new SixbHost({
     id: "projection-recovery",
     ontology: [Room],
     broker: new InMemoryBroker(),
-    storage,
+    storage: new InMemoryStorage(),
     lakeStorage,
     blobStorage: new InMemoryBlobStorage(),
     queues: new InMemoryQueues(),
@@ -118,6 +128,7 @@ runRunRecoveryContractSuite("Projection", async () => {
   const readRun = () => projectionRuns.getById({ projectId: host.id, id: runId })
 
   const first = new WatchedProjectionWorker(host)
+  const emptyClaims = countEmptyClaims(host)
 
   const runWorkerUntilOver = async () => {
     const worker = new ProjectionWorker(host)
@@ -132,7 +143,7 @@ runRunRecoveryContractSuite("Projection", async () => {
   return {
     afterCrash: "resumes",
     afterShutdown: "resumes",
-    leaseMs: LEASE_MS,
+    leaseMs: RUN_LEASE_MS,
 
     async begin() {
       runId = await dispatchRooms(host, lakeStorage)
@@ -144,34 +155,18 @@ runRunRecoveryContractSuite("Projection", async () => {
     firstExecutionEnded: () => first.ended,
     stop: () => first.stop(),
 
-    async redeliver() {
-      setSystemTime(new Date(Date.now() + LONGEST_RETRY_BACKOFF_MS))
-      await runWorkerUntilOver()
-    },
+    redeliver: runWorkerUntilOver,
 
+    // A second worker looks for work while the first holds the run.
     async deliverDuplicate() {
-      const held = new Promise<void>((resolve) => {
-        const retry = host.queues.projections.retry.bind(host.queues.projections)
-        host.queues.projections.retry = async (input) => {
-          await retry(input)
-          resolve()
-        }
-      })
-      await host.queues.projections.enqueue({
-        projectId: host.id,
-        jobs: [
-          {
-            id: `${runId}:duplicate`,
-            type: "projection.run.requested",
-            payload: { runId },
-          },
-        ],
-      })
-
+      const before = emptyClaims()
       const worker = new ProjectionWorker(host)
       await worker.start()
-      await held
-      await worker.stop()
+      try {
+        await waitFor(() => emptyClaims() > before)
+      } finally {
+        await worker.stop()
+      }
     },
 
     status: async () => String((await readRun())?.status),
@@ -186,37 +181,4 @@ runRunRecoveryContractSuite("Projection", async () => {
     },
     dispose: () => first.stop(),
   }
-})
-
-// Drop `republishLapsedProjections` to watch this run sit `running` with nothing left to take it.
-test("a run whose job is gone comes back through the recovery pass", async () => {
-  const lakeStorage = new BlockingLakeStorage()
-  const host = createHost(lakeStorage)
-  const id = await dispatchRooms(host, lakeStorage)
-
-  const stopped = new ProjectionWorker(host)
-  await stopped.start()
-  await lakeStorage.gate.reached
-  await stopped.stop()
-
-  // The queue died with its process. Storage and the lake did not.
-  lakeStorage.gate.open()
-  const restarted = createHost(lakeStorage, host.storage)
-
-  const pass = await republishLostRuns({
-    projectId: restarted.id,
-    storage: restarted.storage,
-    queues: restarted.queues,
-    events: restarted.events,
-    now: new Date(Date.now() + JOB_ON_ITS_WAY_MS),
-  })
-  expect(pass).toEqual({ republished: 1, settled: 0 })
-
-  const worker = new ProjectionWorker(restarted)
-  await worker.start()
-  await waitFor(async () => {
-    const run = await restarted.storage.projectionRuns!.getById({ projectId: restarted.id, id })
-    return run?.status === "succeeded"
-  })
-  await worker.stop()
 })

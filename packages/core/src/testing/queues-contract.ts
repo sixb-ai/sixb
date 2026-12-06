@@ -72,7 +72,7 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
         await queues.vectorIndexing.enqueue({ projectId: "project-a", jobs })
         await queues.vectorIndexing.enqueue({ projectId: "project-a", jobs })
         expect(
-          await queues.projections.claim({ projectId: "project-a", workerId: "projection" })
+          await queues.workflows.claim({ projectId: "project-a", workerId: "workflow" })
         ).toHaveLength(0)
         const claimed = await queues.vectorIndexing.claim({
           projectId: "project-a",
@@ -663,15 +663,6 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
 
       test("keeps every worker lane independent", async () => {
         await withQueues(async (queues) => {
-          await queues.projections.enqueue({
-            projectId: "project-a",
-            jobs: [
-              {
-                type: "projection.run.requested",
-                payload: { runId: "projection-run-1" },
-              },
-            ],
-          })
           await queues.workflows.enqueue({
             projectId: "project-a",
             jobs: [
@@ -691,11 +682,6 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
             ],
           })
 
-          const projectionLane = await queues.projections.claim({
-            projectId: "project-a",
-            workerId: "projection-worker-1",
-            limit: 10,
-          })
           const workflowLane = await queues.workflows.claim({
             projectId: "project-a",
             workerId: "workflow-worker-1",
@@ -707,8 +693,6 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
             limit: 10,
           })
 
-          expect(projectionLane).toHaveLength(1)
-          expect(projectionLane[0]?.job.payload.runId).toBe("projection-run-1")
           expect(workflowLane).toHaveLength(1)
           expect(workflowLane[0]?.job.payload.runId).toBe("workflow-run-1")
           expect(agentLane).toHaveLength(1)

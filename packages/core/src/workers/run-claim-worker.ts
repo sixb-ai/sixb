@@ -103,6 +103,11 @@ export abstract class RunClaimWorker<TRun extends ClaimedRun> extends Worker {
   /** Run what is left of a run this worker holds, and record how it ended. */
   protected abstract executeRun(held: HeldRun<TRun>, signal: AbortSignal): Promise<void>
 
+  /** How long a run whose execution failed waits before a claim may take it again. */
+  protected retryAfterMs(run: TRun): number {
+    return backoffDelay(run.attempt - 1, RETRY_BACKOFF)
+  }
+
   /** The durable execution behind a run: a run with none has nothing to run under. */
   protected async requireExecution(run: TRun): Promise<ExecutionRecord> {
     const execution = await this.executions.getById({
@@ -198,7 +203,7 @@ export abstract class RunClaimWorker<TRun extends ClaimedRun> extends Worker {
         const handedBack = await this.runs.handBack({
           ...held,
           spentAttempt: !stopped,
-          ...(stopped ? {} : { retryAfterMs: backoffDelay(run.attempt - 1, RETRY_BACKOFF) }),
+          ...(stopped ? {} : { retryAfterMs: this.retryAfterMs(run) }),
         })
 
         // A run the execution ended, as failed, has said all there is to say about its error.

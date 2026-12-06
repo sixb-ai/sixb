@@ -30,7 +30,12 @@ import type {
   ReadDatasetChangesInput,
   ReadDatasetRowsInput,
 } from "@sixb/core/lake-storage"
-import { createTestSixb, queueTestProjectionRun, startTestSyncRun } from "@sixb/core/testing"
+import {
+  createTestSixb,
+  queueTestProjectionRun,
+  startTestSyncRun,
+  takeTestProjectionRun,
+} from "@sixb/core/testing"
 import { runProjectionJob } from "../src/run-projection-job"
 
 const Device = defineObjectType({
@@ -162,6 +167,10 @@ function fixture(
       } else throw new Error("Unexpected projection target")
       run = await storage.projectionRuns.getById({ projectId: host.id, id })
     }
+    // A version that did not change dispatches the run that already ended: nothing claims it.
+    if (run?.status !== "queued" && run?.status !== "running") {
+      return { run: run!, replayedTerminal: true }
+    }
     const execution = await storage.executions.getById({ projectId: host.id, id: run!.executionId })
     const bound = bindDurablePrimitiveExecution(host, {
       execution: execution!,
@@ -182,7 +191,8 @@ function fixture(
       ...bound.ontologyMutations,
       ...(forceFull ? { getProjectionSource: undefined } : {}),
     })
-    return runProjectionJob({ runtime, job: { id, ...identity } })
+    const claim = await takeTestProjectionRun(storage.projectionRuns, { projectId: host.id, id })
+    return runProjectionJob({ runtime, claim })
   }
   return {
     lake,

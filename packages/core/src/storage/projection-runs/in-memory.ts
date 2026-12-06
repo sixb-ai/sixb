@@ -2,9 +2,14 @@ import { randomUUID } from "node:crypto"
 import type { ExecutionStorage } from "../executions"
 import type { AssertSourceMaterializationExecutionInput } from "../ontology/sources"
 import {
-  type ConfirmRunExecutionInput,
-  laterLease,
-  type ReleaseRunExecutionInput,
+  type ClaimNextRunInput,
+  type HandBackRunInput,
+  newRunExecution,
+  planRunClaim,
+  type RenewRunInput,
+  RUN_LEASE_MS,
+  selectClaimCandidates,
+  type TakenRun,
 } from "../run-claim"
 import {
   compareStartedAt,
@@ -24,10 +29,10 @@ import {
   assertProjectionRunQueueInput,
   assertProjectionRunRunning,
   assertProjectionRunStartInput,
-  canRequeueProjectionRunAfterEnqueueFailure,
+  claimableProjectionRun,
+  claimedProjectionRun,
   createProjectionRunClaim,
   createProjectionRunRecord,
-  failProjectionRunEnqueue,
   finishProjectionRunRecord,
   immutableDatasetVersionConflict,
   mergeProjectionRunProgress,
@@ -42,10 +47,9 @@ import {
 } from "./provider"
 import {
   type AdvanceProjectionTelemetryCheckpointInput,
-  type FailProjectionRunEnqueueInput,
+  type ClaimedProjectionRun,
   type FindSupersedingProjectionRunInput,
   type FinishProjectionRunInput,
-  type ListLapsedProjectionRunsInput,
   type ListLatestProjectionRunsInput,
   type ListLatestProjectionRunsResult,
   type ListProjectionRunsInput,
@@ -107,7 +111,7 @@ export class InMemoryProjectionRunStorage implements ProjectionRunStorage {
       this.assertDatasetVersionIsImmutable(input)
       const key = projectionRunKey(input.projectId, input.id)
       const existing = this.rows.get(key)
-      if (existing && !canRequeueProjectionRunAfterEnqueueFailure(existing, input)) {
+      if (existing) {
         throw new ProjectionRunError(
           `[Sixb] Projection run '${input.id}' already exists for project '${input.projectId}'.`
         )
@@ -153,6 +157,7 @@ export class InMemoryProjectionRunStorage implements ProjectionRunStorage {
         // A fresh token per claim fences every earlier execution of this run.
         executionToken: input.execution?.token ?? randomUUID(),
         queueLeaseExpiresAt: input.execution?.queueLeaseExpiresAt,
+        availableAt: undefined,
         startedAt: existing.startedAt ?? new Date(input.startedAt ?? new Date()),
         finishedAt: undefined,
       }
@@ -162,63 +167,75 @@ export class InMemoryProjectionRunStorage implements ProjectionRunStorage {
     })
   }
 
-  async confirmExecutionOwnership(input: ConfirmRunExecutionInput): Promise<ProjectionRunRecord> {
+  async claimNext(input: ClaimNextRunInput): Promise<TakenRun<ClaimedProjectionRun> | null> {
     return this.runRootOperation(() => {
-      const key = projectionRunKey(input.projectId, input.id)
-      const existing = this.rows.get(key)
-      if (!existing) throw projectionRunNotFound(input.projectId, input.id)
-      if (existing.status !== "running" || existing.executionToken !== input.executionToken) {
-        throw staleProjectionRunExecution(input.id)
+      const now = new Date()
+      const candidates = [...this.rows.values()].map(claimableProjectionRun)
+
+      for (const candidate of selectClaimCandidates(candidates, input.projectId, now)) {
+        const plan = planRunClaim(candidate, { execution: newRunExecution(now), claimedAt: now })
+        if (!plan.take) continue
+
+        const record: StoredProjectionRunRecord = {
+          ...this.requireRow(input.projectId, candidate.id),
+          status: "running",
+          attempt: plan.attempt,
+          executionToken: plan.execution.token,
+          queueLeaseExpiresAt: plan.execution.queueLeaseExpiresAt,
+          availableAt: undefined,
+          startedAt: plan.startedAt,
+          finishedAt: undefined,
+        }
+        this.rows.set(projectionRunKey(input.projectId, candidate.id), structuredClone(record))
+        return { outcome: plan.outcome, run: claimedProjectionRun(record) }
       }
 
+      return null
+    })
+  }
+
+  async renew(input: RenewRunInput): Promise<boolean> {
+    return this.runRootOperation(() => {
+      const existing = this.heldRow(input)
+      if (!existing) return false
+
+      const queueLeaseExpiresAt = new Date(Date.now() + RUN_LEASE_MS)
+      this.rows.set(
+        projectionRunKey(input.projectId, input.id),
+        structuredClone({ ...existing, queueLeaseExpiresAt })
+      )
+      return true
+    })
+  }
+
+  async handBack(input: HandBackRunInput): Promise<boolean> {
+    return this.runRootOperation(() => {
+      const existing = this.heldRow(input)
+      if (!existing) return false
+
+      const now = Date.now()
       const record: StoredProjectionRunRecord = {
         ...existing,
-        queueLeaseExpiresAt: laterLease(existing.queueLeaseExpiresAt, input.queueLeaseExpiresAt),
+        queueLeaseExpiresAt: new Date(now),
+        availableAt: new Date(now + (input.retryAfterMs ?? 0)),
+        attempt: input.spentAttempt ? existing.attempt : existing.attempt - 1,
       }
-      this.rows.set(key, structuredClone(record))
-      return publicProjectionRunRecord(record)
+      this.rows.set(projectionRunKey(input.projectId, input.id), structuredClone(record))
+      return true
     })
   }
 
-  async listLapsed(input: ListLapsedProjectionRunsInput): Promise<readonly ProjectionRunRecord[]> {
-    return this.runRootOperation(() =>
-      [...this.rows.values()]
-        .filter(
-          (run) =>
-            run.projectId === input.projectId &&
-            run.status === "running" &&
-            run.queueLeaseExpiresAt !== undefined &&
-            run.queueLeaseExpiresAt.getTime() <= input.lapsedBy.getTime()
-        )
-        .sort(
-          (left, right) =>
-            (left.queueLeaseExpiresAt?.getTime() ?? 0) - (right.queueLeaseExpiresAt?.getTime() ?? 0)
-        )
-        .slice(0, input.limit)
-        .map((run) => structuredClone(run))
-    )
+  private heldRow(input: RenewRunInput): StoredProjectionRunRecord | undefined {
+    const existing = this.rows.get(projectionRunKey(input.projectId, input.id))
+    return existing?.status === "running" && existing.executionToken === input.executionToken
+      ? existing
+      : undefined
   }
 
-  async releaseExecution(input: ReleaseRunExecutionInput): Promise<void> {
-    return this.runRootOperation(() => {
-      const key = projectionRunKey(input.projectId, input.id)
-      const existing = this.rows.get(key)
-      if (existing?.status !== "running" || existing.executionToken !== input.executionToken) return
-
-      const queueLeaseExpiresAt = new Date(input.releasedAt ?? new Date())
-      this.rows.set(key, structuredClone({ ...existing, queueLeaseExpiresAt }))
-    })
-  }
-
-  async failEnqueue(input: FailProjectionRunEnqueueInput): Promise<ProjectionRunRecord> {
-    return this.runRootOperation(() => {
-      const key = projectionRunKey(input.projectId, input.id)
-      const existing = this.rows.get(key)
-      if (!existing) throw projectionRunNotFound(input.projectId, input.id)
-      const next = failProjectionRunEnqueue(existing, input)
-      this.rows.set(key, structuredClone(next))
-      return publicProjectionRunRecord(next)
-    })
+  private requireRow(projectId: string, id: string): StoredProjectionRunRecord {
+    const existing = this.rows.get(projectionRunKey(projectId, id))
+    if (!existing) throw projectionRunNotFound(projectId, id)
+    return existing
   }
 
   async lockForMaterialization(

@@ -2,6 +2,7 @@ import type { TrustedPrimitiveRef } from "../execution"
 import type {
   ProjectionRunClaim,
   ProjectionRunRecord,
+  ProjectionRunStorage,
   QueueProjectionRunInput,
   StartOrReclaimProjectionRunInput,
   Storage,
@@ -95,4 +96,44 @@ export async function claimTestProjectionRun(
     await queueTestProjectionRun(storage, { ...queuedRun, queuedAt: startedAt })
   }
   return storage.projectionRuns.startOrReclaim(input)
+}
+
+/**
+ * Take a queued or lapsed run the way a worker's claim does, from what the run itself records, and
+ * hold it under a token with no lease.
+ */
+export async function takeTestProjectionRun(
+  projectionRuns: Pick<ProjectionRunStorage, "getById" | "startOrReclaim">,
+  input: { readonly projectId: string; readonly id: string; readonly startedAt?: Date }
+): Promise<ProjectionRunClaim> {
+  const run = await projectionRuns.getById(input)
+  if (!run) throw new Error(`[Test] Projection run '${input.id}' was not found.`)
+
+  const common = { projectId: run.projectId, id: run.id, startedAt: input.startedAt }
+  switch (run.identity.projectionKind) {
+    case "object":
+      if (!("objectTypeId" in run.target)) break
+      return projectionRuns.startOrReclaim({
+        ...common,
+        identity: run.identity,
+        target: run.target,
+      })
+    case "link":
+      if (!("sourceObjectTypeId" in run.target)) break
+      return projectionRuns.startOrReclaim({
+        ...common,
+        identity: run.identity,
+        target: run.target,
+      })
+    case "telemetry":
+      if (!("objectTypeId" in run.target) || !run.telemetryCheckpoint) break
+      return projectionRuns.startOrReclaim({
+        ...common,
+        identity: run.identity,
+        target: run.target,
+        fixedBatchSize: run.telemetryCheckpoint.fixedBatchSize,
+      })
+  }
+
+  throw new Error(`[Test] Projection run '${run.id}' has inconsistent target metadata.`)
 }
