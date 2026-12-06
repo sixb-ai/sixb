@@ -188,7 +188,6 @@ function createScene() {
 
   return {
     storage,
-    queues,
     lakeStorage,
     dispatcher,
     forgetExecution,
@@ -211,7 +210,6 @@ describe("beside the `runs` pass", () => {
     return republishLostRuns({
       projectId: "project",
       storage: scene.storage,
-      queues: scene.queues,
       events: { emit: async () => {} },
       now: new Date(Date.now() + 2 * INTERVAL_MS),
     })
@@ -231,7 +229,7 @@ describe("beside the `runs` pass", () => {
     const pass = scene.createPass()
 
     await pass.run(signal, scene.later())
-    await expect(runsPass(scene)).resolves.toEqual({ republished: 0, settled: 0 })
+    await expect(runsPass(scene)).resolves.toEqual({ settled: 0 })
     await pass.run(signal, scene.later())
 
     expect((await queuedRuns(scene.storage)).map((run) => run.id)).toEqual(["lost"])

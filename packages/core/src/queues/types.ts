@@ -10,7 +10,6 @@ import type {
 import type { ProviderScope } from "../provider-scope"
 import type { AgentRunFailureCode } from "../storage/agents/types"
 import type { ArtifactFile, ArtifactReference } from "../storage/artifacts/types"
-import type { WorkflowRunFailureCode } from "../storage/workflow-runs/types"
 
 export interface QueueJobEnvelope {
   readonly id: string
@@ -47,12 +46,8 @@ export type NewQueueJob<TQueueJob extends QueueJob> =
          *   the id waits as this job.
          *
          * Either way the job starts again at attempt 0.
-         *
-         * `"settled"` takes the place of a settled job only: one waiting or claimed is left as it
-         * is, its place, `availableAt` and attempt included. It asks for a job to exist without
-         * disturbing one that does.
          */
-        readonly replace?: boolean | "settled"
+        readonly replace?: boolean
       }
     : never
 
@@ -60,7 +55,6 @@ export type NewQueueJob<TQueueJob extends QueueJob> =
 export type QueueJobFailure<TCode extends SixbErrorCode = SixbErrorCode> = SixbFailure<TCode>
 
 /** Lane-specific aliases keep each primitive free to evolve its failure vocabulary independently. */
-export type WorkflowQueueJobFailureCode = WorkflowRunFailureCode
 export type AgentQueueJobFailureCode = AgentRunFailureCode
 
 export interface ClaimedQueueJob<TQueueJob extends QueueJob = QueueJob> {
@@ -144,26 +138,6 @@ export interface Queue<
     leaseMs: number
   }): Promise<ClaimedQueueJob<TQueueJob> | null>
 }
-
-export interface WorkflowRunRequestedQueueJob
-  extends QueueJob<
-    "workflow.run.requested",
-    {
-      readonly runId: string
-    }
-  > {}
-
-/** Wake a durable wait edge; the worker resolves its type and current state from storage. */
-export interface WorkflowRunResumeRequestedQueueJob
-  extends QueueJob<
-    "workflow.run.resume.requested",
-    {
-      readonly runId: string
-      readonly nodeRunId: string
-    }
-  > {}
-
-export type WorkflowQueueJob = WorkflowRunRequestedQueueJob | WorkflowRunResumeRequestedQueueJob
 
 export interface AgentAiUsageRecordRequestedQueueJob
   extends QueueJob<
@@ -409,7 +383,6 @@ export interface Queues {
    * consumes this lane, so a render never waits behind an agent's run or takes its slot.
    */
   readonly renders: Queue<RenderQueueJob, "internal.unexpected" | "runtime.cancelled">
-  readonly workflows: Queue<WorkflowQueueJob, WorkflowQueueJobFailureCode>
   readonly agents: Queue<AgentQueueJob, AgentQueueJobFailureCode>
 
   /**

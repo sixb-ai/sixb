@@ -13,6 +13,7 @@ import {
 } from "@sixb/core/internal/workflows"
 import type {
   WorkflowNodeRunRecord,
+  WorkflowRunExecution,
   WorkflowRunFailureCode,
   WorkflowRunRecord,
 } from "@sixb/core/storage"
@@ -68,6 +69,11 @@ export async function runWorkflowJob(input: RunWorkflowJobInput): Promise<Workfl
   }
 }
 
+/**
+ * Resume a due run this claim took as it waits: check the node it waits on, move it on, and run
+ * what is left. A run that ended meanwhile is left as it is. One that still waits, with nothing to
+ * resume it from, is handed back, and tried again with backoff until its attempts run out.
+ */
 export async function runWorkflowResumeJob(
   input: RunWorkflowResumeJobInput
 ): Promise<WorkflowRunResult> {
@@ -85,6 +91,7 @@ export async function runWorkflowResumeJob(
           workflow: input.runtime.sixb.workflows.getById(input.job.workflowId),
           runId: input.job.id,
           nodeRunId: input.job.nodeRunId,
+          execution: input.job.execution,
           observer: input.observer,
           onRunFailed: input.onRunFailed,
         },
@@ -95,7 +102,11 @@ export async function runWorkflowResumeJob(
   }
 
   if (!(sessionOrResult instanceof WorkflowRunSession)) {
-    return sessionOrResult
+    if (sessionOrResult.run.status !== "waiting") return sessionOrResult
+
+    throw new Error(
+      `[SixbWorkflowWorker] Workflow run '${input.job.id}' is due, but has nothing to resume from node '${input.job.nodeRunId}'.`
+    )
   }
 
   const session = sessionOrResult
@@ -180,23 +191,25 @@ export interface FailRunThatCannotResumeInput {
   /** Absent when the run's workflow is gone: its node event is then left out. */
   readonly workflow: WorkflowDefinition | null
   readonly runId: string
-  /** The node the resume job names, for a run an older version parked without one. */
+  /** The node the run waits on. */
   readonly nodeRunId: string
+  /** The claim that took the run as it waits. */
+  readonly execution: WorkflowRunExecution
   readonly observer?: WorkflowRunObserver
   readonly onRunFailed?: WorkflowRunFailureReporter
 }
 
 /**
  * Ends a waiting run whose resume cannot succeed, naming the node it waited on, instead of leaving
- * it waiting on a wake that fails every time. The writes carry no token, so they only land while
- * nothing holds the run: a run another delivery took up meanwhile is left to that delivery.
+ * it due for a resume that fails every time. The writes carry the claim's token, so a run another
+ * claim took up meanwhile is left to it.
  */
 export async function failRunThatCannotResume(
   input: FailRunThatCannotResumeInput,
   error: unknown
 ): Promise<void> {
   await endRunThatCannotResume(input, error).catch((endError: unknown) => {
-    // Another delivery took the run up meanwhile, or storage failed: the run is left as it is.
+    // Another claim took the run up meanwhile, or storage failed: the run is left as it is.
     console.error(
       `[SixbWorkflowWorker] Could not end workflow run '${input.runId}', which cannot resume.`,
       endError
@@ -214,6 +227,7 @@ async function endRunThatCannotResume(
     projectId: input.projectId,
     runId: input.runId,
     nodeRunId: input.nodeRunId,
+    execution: input.execution,
     error,
     failure: (run, nodeRun) => resumeFailure(run, nodeRun, error),
   })

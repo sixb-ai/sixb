@@ -11,6 +11,7 @@ import {
   planWorkflowRunResume,
   RUN_LEASE_MS,
   WORKFLOW_NODE_EARLIER_ERRORS_LIMIT,
+  WORKFLOW_WAIT_REASONS,
   withEarlierError,
 } from "@sixb/core/internal/storage"
 import {
@@ -29,13 +30,14 @@ import type {
   CancelWorkflowAgentNodeRunInput,
   CancelWorkflowRunInput,
   ClaimNextRunInput,
+  ClaimNextWorkflowRunInput,
   ClaimWorkflowRunInput,
-  ConfirmWorkflowRunExecutionOwnershipInput,
   CreateWorkflowAgentNodeRunInput,
   ExecutionStorage,
   FinishWorkflowAgentNodeRunInput,
   FinishWorkflowNodeRunInput,
   FinishWorkflowRunInput,
+  HandBackRunInput,
   HandBackWorkflowAgentNodeRunInput,
   ListDueWorkflowRunsInput,
   ListLatestWorkflowRunsInput,
@@ -55,7 +57,7 @@ import type {
   RecordWorkflowRunDefinitionInput,
   RecordWorkflowRunJoinInput,
   RegisterWorkflowDefinitionsInput,
-  ReleaseRunExecutionInput,
+  RenewRunInput,
   RenewWorkflowAgentNodeRunInput,
   RestartWorkflowNodeRunInput,
   ResumedWorkflowRun,
@@ -91,8 +93,8 @@ import {
 } from "@sixb/core/storage"
 import { queryLatestRunsByOwnerId } from "./latest-run-query"
 import {
-  confirmSqliteRunExecution,
-  releaseSqliteRun,
+  handBackSqliteRun,
+  renewSqliteRun,
   requireSqliteRun,
   type SqliteRunExecutionColumns,
   type SqliteRunTable,
@@ -121,8 +123,12 @@ export interface SqliteWorkflowRunStorageOptions {
   connection?: SqliteStoreConnection
 }
 
+/** How many ready runs one claim looks at before it gives up. */
+const CLAIM_CANDIDATES = 8
+
 const WORKFLOW_RUNS: SqliteRunTable<WorkflowRunDatabaseRow, WorkflowRunRecord> = {
   name: "workflow_runs",
+  wakes: true,
   toRun: rowToWorkflowRunRecord,
   notFound: (projectId, id) =>
     new WorkflowRunError(`[SixbSqlite] Workflow run '${id}' not found for project '${projectId}'.`),
@@ -216,29 +222,144 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
   async startOrReclaim(input: ClaimWorkflowRunInput): Promise<WorkflowRunClaim> {
     return this.db.transaction((): WorkflowRunClaim => {
       const existing = requireSqliteRun(this.db, WORKFLOW_RUNS, input.projectId, input.id)
-
-      // SQLite runs one write transaction at a time: the runs ahead cannot change under it.
-      const limit = workflowRunConcurrencyLimit(existing, input)
-      const ahead = limit === undefined ? [] : this.readRunsAhead(existing, limit)
-
-      // A child starts only while its parent is active.
-      const parent =
-        existing.status === "queued" && existing.parentRunId !== undefined
-          ? (this.db
-              .query("SELECT status FROM workflow_runs WHERE project_id = ? AND id = ?")
-              .get(existing.projectId, existing.parentRunId) as Pick<
-              WorkflowRunRecord,
-              "status"
-            > | null)
-          : undefined
-
-      const plan = planWorkflowRunClaim(existing, input, ahead, parent)
-      if (!plan.take) return plan.claim
-
-      return takeSqliteRun(this.db, WORKFLOW_RUNS, input, plan, {
-        definition_hash: plan.definitionHash,
-      })
+      return this.claimRow(existing, input)
     })()
+  }
+
+  /**
+   * The candidates `PgWorkflowRunStorage.claimNext` reads, in the same order, read and taken in one
+   * write transaction: SQLite runs one at a time, so no other claim takes them meanwhile.
+   */
+  async claimNext(input: ClaimNextWorkflowRunInput): Promise<TakenRun<WorkflowRunRecord> | null> {
+    const workflowIds = JSON.stringify([...input.definitionHashes.keys()])
+    const limits = JSON.stringify(Object.fromEntries(input.concurrencyLimits ?? []))
+    const reasons = JSON.stringify(WORKFLOW_WAIT_REASONS)
+
+    return this.db
+      .transaction((): TakenRun<WorkflowRunRecord> | null => {
+        const now = new Date()
+        const candidates = this.db
+          .query(
+            `
+            WITH ready AS (
+              SELECT run.id, run.queued_at AS ready_at, coalesce(run.item_index, 0) AS item
+              FROM workflow_runs AS run
+              WHERE run.project_id = ?1
+                AND run.workflow_id IN (SELECT value FROM json_each(?2))
+                AND run.status = 'queued'
+                AND run.concurrency_key IS NULL
+                AND (run.sibling_limit IS NULL OR run.admitted_at IS NOT NULL)
+                AND (run.available_at IS NULL OR run.available_at <= ?3)
+                AND (run.parent_run_id IS NULL OR EXISTS (
+                  SELECT 1 FROM workflow_runs AS parent
+                  WHERE parent.project_id = run.project_id AND parent.id = run.parent_run_id
+                    AND parent.status IN ('running', 'waiting')
+                ))
+              UNION ALL
+              SELECT head.id, head.queued_at, coalesce(head.item_index, 0)
+              FROM workflow_runs AS head
+              WHERE head.project_id = ?1
+                AND head.workflow_id IN (SELECT value FROM json_each(?2))
+                AND head.concurrency_key IS NOT NULL
+                AND (head.sibling_limit IS NULL OR head.admitted_at IS NOT NULL)
+                AND head.status = 'queued'
+                AND NOT EXISTS (
+                  SELECT 1 FROM workflow_runs AS older
+                  WHERE older.project_id = head.project_id
+                    AND older.workflow_id = head.workflow_id
+                    AND older.concurrency_key = head.concurrency_key
+                    AND older.status = 'queued'
+                    AND (older.sibling_limit IS NULL OR older.admitted_at IS NOT NULL)
+                    AND (older.queued_at, coalesce(older.item_index, 0), older.id)
+                      < (head.queued_at, coalesce(head.item_index, 0), head.id)
+                )
+                AND (head.available_at IS NULL OR head.available_at <= ?3)
+                AND (head.parent_run_id IS NULL OR EXISTS (
+                  SELECT 1 FROM workflow_runs AS parent
+                  WHERE parent.project_id = head.project_id AND parent.id = head.parent_run_id
+                    AND parent.status IN ('running', 'waiting')
+                ))
+                AND (
+                  SELECT count(*) FROM workflow_runs AS active
+                  WHERE active.project_id = head.project_id
+                    AND active.workflow_id = head.workflow_id
+                    AND active.concurrency_key = head.concurrency_key
+                    AND active.status IN ('running', 'waiting')
+                ) < coalesce(json_extract(?4, '$."' || head.workflow_id || '"'), 2147483647)
+              UNION ALL
+              SELECT run.id, run.execution_queue_lease_expires_at, 0
+              FROM workflow_runs AS run
+              WHERE run.project_id = ?1
+                AND run.workflow_id IN (SELECT value FROM json_each(?2))
+                AND run.status = 'running'
+                AND run.execution_queue_lease_expires_at <= ?3
+                AND (run.available_at IS NULL OR run.available_at <= ?3)
+              UNION ALL
+              SELECT run.id, run.wake_at, 0
+              FROM workflow_runs AS run
+              WHERE run.project_id = ?1
+                AND run.workflow_id IN (SELECT value FROM json_each(?2))
+                AND run.status = 'waiting'
+                AND run.wake_at <= ?3
+                AND run.wait_reason IN (SELECT value FROM json_each(?5))
+                AND (run.execution_queue_lease_expires_at IS NULL
+                  OR run.execution_queue_lease_expires_at <= ?3)
+                AND (run.available_at IS NULL OR run.available_at <= ?3)
+            )
+            SELECT id FROM ready ORDER BY ready_at, item, id LIMIT ${CLAIM_CANDIDATES}
+          `
+          )
+          .all(input.projectId, workflowIds, now.toISOString(), limits, reasons) as {
+          id: string
+        }[]
+
+        for (const candidate of candidates) {
+          const existing = requireSqliteRun(this.db, WORKFLOW_RUNS, input.projectId, candidate.id)
+          const claim = this.claimRow(existing, {
+            ...input,
+            id: candidate.id,
+            execution: newRunExecution(now),
+            claimedAt: now,
+          })
+          if (claim.outcome === "started" || claim.outcome === "resumed") return claim
+        }
+
+        return null
+      })
+      .immediate()
+  }
+
+  async renew(input: RenewRunInput): Promise<boolean> {
+    return renewSqliteRun(this.db, WORKFLOW_RUNS, input)
+  }
+
+  async handBack(input: HandBackRunInput): Promise<boolean> {
+    return handBackSqliteRun(this.db, WORKFLOW_RUNS, input)
+  }
+
+  /** Decides a claim of a run, inside the write transaction that read it, and writes it. */
+  private claimRow(existing: WorkflowRunRecord, input: ClaimWorkflowRunInput): WorkflowRunClaim {
+    // SQLite runs one write transaction at a time: the runs ahead cannot change under it.
+    const limit = workflowRunConcurrencyLimit(existing, input)
+    const ahead = limit === undefined ? [] : this.readRunsAhead(existing, limit)
+
+    // A child starts only while its parent is active.
+    const parent =
+      existing.status === "queued" && existing.parentRunId !== undefined
+        ? (this.db
+            .query("SELECT status FROM workflow_runs WHERE project_id = ? AND id = ?")
+            .get(existing.projectId, existing.parentRunId) as Pick<
+            WorkflowRunRecord,
+            "status"
+          > | null)
+        : undefined
+
+    const plan = planWorkflowRunClaim(existing, input, ahead, parent)
+    if (!plan.take) return plan.claim
+
+    return takeSqliteRun(this.db, WORKFLOW_RUNS, input, plan, {
+      definition_hash: plan.definitionHash,
+    })
   }
 
   /**
@@ -688,16 +809,6 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
     return rows.map(rowToWorkflowRunRecord)
   }
 
-  async releaseExecution(input: ReleaseRunExecutionInput): Promise<void> {
-    releaseSqliteRun(this.db, WORKFLOW_RUNS, input)
-  }
-
-  async confirmExecutionOwnership(
-    input: ConfirmWorkflowRunExecutionOwnershipInput
-  ): Promise<WorkflowRunRecord> {
-    return this.db.transaction(() => confirmSqliteRunExecution(this.db, WORKFLOW_RUNS, input))()
-  }
-
   async recordDefinition(input: RecordWorkflowRunDefinitionInput): Promise<WorkflowRunRecord> {
     const updated = this.db
       .query(
@@ -813,6 +924,7 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
             error = NULL,
             execution_token = NULL,
             execution_queue_lease_expires_at = NULL,
+            available_at = NULL,
             wait_reason = ?,
             wait_node_run_id = ?,
             wake_at = ?
@@ -1102,6 +1214,7 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
             attempt = 1,
             execution_token = ?,
             execution_queue_lease_expires_at = ?,
+            available_at = NULL,
             wait_reason = NULL,
             wait_node_run_id = NULL,
             wake_at = NULL,
@@ -2016,6 +2129,7 @@ function rowToWorkflowRunRecord(row: WorkflowRunDatabaseRow): WorkflowRunRecord 
     ...(row.item_index === null ? {} : { itemIndex: row.item_index }),
     ...(row.sibling_limit === null ? {} : { siblingLimit: row.sibling_limit }),
     ...(row.admitted_at === null ? {} : { admittedAt: new Date(row.admitted_at) }),
+    ...(row.available_at ? { availableAt: new Date(row.available_at) } : {}),
   }
 }
 
@@ -2135,6 +2249,7 @@ interface WorkflowRunDatabaseRow extends SqliteRunExecutionColumns {
   item_index: number | null
   sibling_limit: number | null
   admitted_at: string | null
+  available_at: string | null
 }
 
 interface WorkflowNodeRunDatabaseRow {

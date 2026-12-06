@@ -9,9 +9,9 @@ import type { DurableExecutionSource } from "../executions/types"
 import type {
   ClaimNextRunInput,
   ClaimRunInput,
-  ConfirmRunExecutionInput,
+  HandBackRunInput,
   ListLostRunsInput,
-  ReleaseRunExecutionInput,
+  RenewRunInput,
   RunClaim,
   RunExecution,
   TakenRun,
@@ -52,7 +52,7 @@ export type WorkflowWaitReason = (typeof WORKFLOW_WAIT_REASONS)[number]
 
 /**
  * Why a run waits, on which node, and when it is due. Whatever makes it due sets `wakeAt` in the
- * transaction that does so, so a run whose resume job is lost is still found and woken.
+ * transaction that does so, and a claim takes the run once that time has come.
  */
 export interface WorkflowRunWait {
   /**
@@ -190,6 +190,8 @@ export interface WorkflowRunRecord {
   /** Executions this stretch of the run has used up: a resume from `waiting` starts over at 1. */
   readonly attempt: number
   readonly execution?: WorkflowRunExecution
+  /** Until when a hand-back holds the run back from the next claim. */
+  readonly availableAt?: Date
   /** Set while the run is `waiting`. A run parked by an older version may have none. */
   readonly wait?: WorkflowRunWait
   /**
@@ -280,9 +282,8 @@ export interface QueueWorkflowRunInput {
   readonly concurrencyKey?: string
 }
 
-export type ConfirmWorkflowRunExecutionOwnershipInput = ConfirmRunExecutionInput
-
-export interface ClaimWorkflowRunInput extends ClaimRunInput {
+/** What a claiming worker knows of the workflows it runs. */
+export interface WorkflowClaimScope {
   /**
    * The shape hash of every workflow the claiming worker defines, by workflow id. A run it starts
    * records its workflow's; one it takes back records it once checked (`recordDefinition`). A run
@@ -293,9 +294,20 @@ export interface ClaimWorkflowRunInput extends ClaimRunInput {
   /**
    * How many runs of each workflow may be in progress per concurrency key, by workflow id. A queued
    * run with a key starts only while fewer than that many runs of its key are running or waiting,
-   * or queued before it; otherwise it is `waiting`, and keeps its job. Without it, nothing waits.
+   * or queued before it; otherwise it stays queued, and the run that ends makes room for it.
+   * Without it, nothing waits.
    */
   readonly concurrencyLimits?: ReadonlyMap<string, number>
+}
+
+export interface ClaimWorkflowRunInput extends ClaimRunInput, WorkflowClaimScope {}
+
+/**
+ * `claimNext` for workflow runs. `definitionHashes` is required: a worker takes no run of a workflow
+ * it doesn't define, so an older worker leaves a newer workflow's runs to a newer one.
+ */
+export interface ClaimNextWorkflowRunInput extends ClaimNextRunInput, WorkflowClaimScope {
+  readonly definitionHashes: ReadonlyMap<string, string>
 }
 
 export interface ListLostWorkflowRunsInput extends ListLostRunsInput {
@@ -733,7 +745,7 @@ export interface WorkflowChildRunStorage {
   }): Promise<WorkflowChildRunCounts>
   /**
    * The children of a node admitted at `admittedAt` and still queued: the ones a batch queued, or
-   * a child's end, admitted. Their jobs are asked for after that commit, and only theirs.
+   * a child's end, admitted.
    */
   admitted(params: {
     readonly projectId: string
@@ -757,22 +769,31 @@ export interface WorkflowRunStorage {
   readonly joins: WorkflowRunJoinStorage
 
   queue(input: QueueWorkflowRunInput): Promise<WorkflowRunRecord>
-  /** Takes the run for one execution, or says why this delivery cannot. */
+  /** Takes this run for one execution, or says why it cannot. */
   startOrReclaim(input: ClaimWorkflowRunInput): Promise<WorkflowRunClaim>
-  /** Projects a renewed queue lease onto the run. */
-  confirmExecutionOwnership(
-    input: ConfirmWorkflowRunExecutionOwnershipInput
-  ): Promise<WorkflowRunRecord>
-  /** Hands the run back. Does nothing once the token no longer holds a running run. */
-  releaseExecution(input: ReleaseRunExecutionInput): Promise<void>
+  /**
+   * Takes the oldest run of the project that is ready, on the store's clock, of a workflow the
+   * worker defines: a queued run its parent and its concurrency key let start, a running one whose
+   * lease ended, or a waiting one that is due (`wait.wakeAt`), which it takes as it waits, for its
+   * resume to check what woke it. The claim holds it for `RUN_LEASE_MS`. A hand-back
+   * (`availableAt`) holds a run back until its time. Concurrent claims take different runs.
+   */
+  claimNext(input: ClaimNextWorkflowRunInput): Promise<TakenRun<WorkflowRunRecord> | null>
+  /** Extends the lease by `RUN_LEASE_MS` from now. False once the token no longer holds the run. */
+  renew(input: RenewRunInput): Promise<boolean>
+  /**
+   * Ends the lease now, so the next claim takes the run, running or waiting, after `retryAfterMs`.
+   * False once it is not the token's.
+   */
+  handBack(input: HandBackRunInput): Promise<boolean>
   /**
    * `ListLostRuns`, with one rule of its own: a queued run with a concurrency key is lost only
    * when it is the oldest queued run of its key, fewer runs of its key than its workflow's limit
    * are running or waiting, and that has been so since before `queuedBefore` (`roomSince`). A run
-   * held behind others is not lost, however long it waits: the run that ends wakes it.
+   * held behind others is not lost, however long it waits: the run that ends makes room for it.
    */
   listLost(input: ListLostWorkflowRunsInput): Promise<readonly LostWorkflowRunRecord[]>
-  /** Runs left waiting past their wake time: the ones whose resume job may have been lost. */
+  /** Runs left waiting past their wake time: the runs pass ends those due for a week. */
   listDue(input: ListDueWorkflowRunsInput): Promise<readonly WorkflowRunRecord[]>
   /** Parks the run on a running node, fenced by the execution's token. */
   park(input: ParkWorkflowRunInput): Promise<ParkedWorkflowRun>
@@ -789,8 +810,7 @@ export interface WorkflowRunStorage {
   /** Takes a waiting run back to `running` for the execution that resumes it. */
   resume(input: ResumeWorkflowRunInput): Promise<ResumedWorkflowRun>
   /**
-   * The queued run of a key that starts next, oldest requested first: the one a run that ends
-   * wakes, and the one a request joins. In a transaction it locks the key first, until the
+   * The queued run of a key that starts next, oldest requested first: the one a request joins. In a transaction it locks the key first, until the
    * transaction ends, as a claim of a run of that key does: two requests that both find nothing
    * cannot both queue a run, and a run cannot start between a request joining it and its commit.
    *

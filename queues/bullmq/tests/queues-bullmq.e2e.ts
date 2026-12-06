@@ -1,10 +1,10 @@
 import { afterAll, describe, expect, mock, test } from "bun:test"
 import { randomUUID } from "node:crypto"
 import { QueueWorker } from "@sixb/core/internal/workers"
-import type { ClaimedQueueJob, WorkflowQueueJob } from "@sixb/core/queues"
-import { WORKFLOW_RUN_FAILURE_CODES } from "@sixb/core/storage"
+import type { AgentQueueJob, ClaimedQueueJob } from "@sixb/core/queues"
+import { AGENT_RUN_FAILURE_CODES } from "@sixb/core/storage"
 import { runQueueContractSuite } from "@sixb/core/testing"
-import { Job as BullJob, Queue as BullQueue } from "bullmq"
+import { Queue as BullQueue } from "bullmq"
 import IORedis from "ioredis"
 import { BullMqQueues } from "../src"
 import { toBullMqJobId } from "../src/adapter"
@@ -37,66 +37,23 @@ describe("BullMqQueues (Redis-specific)", () => {
     await closeSharedConnection()
   })
 
-  // A settled ask once read the job's state, then removed the job by id: a replace landing between
-  // the two lost its job to the ask. The replace here lands at that point, just before any removal
-  // of the job read as settled, so the test does not depend on timing. Reproduce by replacing the
-  // script in `replaceSettledJob` with `getJob`, `getState`, then `remove()` when settled.
-  test("a settled ask never removes a job a replace put under the id", async () => {
-    const id = "workflow:run-1:resume"
-    const asked = (runId: string, replace: true | "settled") => ({
-      id,
-      type: "workflow.run.requested" as const,
-      payload: { runId },
-      replace,
-    })
-    const queues = createTestQueues()
-    const remove = BullJob.prototype.remove
-
-    try {
-      await queues.workflows.enqueue({ projectId: "p", jobs: [asked("first", "settled")] })
-      const [claimed] = await queues.workflows.claim({ projectId: "p", workerId: "w" })
-      await queues.workflows.complete({ projectId: "p", jobId: id, leaseId: claimed!.leaseId })
-
-      let replaced: Promise<unknown> | null = null
-      const replace = () => {
-        replaced ??= queues.workflows.enqueue({ projectId: "p", jobs: [asked("replace", true)] })
-        return replaced
-      }
-      BullJob.prototype.remove = async function (this: BullJob, ...args) {
-        // The settled ask's removal: the replace goes first, as it would in the window.
-        if (!replaced) await replace()
-        return remove.apply(this, args)
-      }
-
-      await queues.workflows.enqueue({ projectId: "p", jobs: [asked("settled", "settled")] })
-      BullJob.prototype.remove = remove
-      await replace()
-
-      const claims = await queues.workflows.claim({ projectId: "p", workerId: "w", limit: 5 })
-      expect(claims.map((claim) => claim.job.payload.runId)).toEqual(["replace"])
-    } finally {
-      BullJob.prototype.remove = remove
-      await queues.close()
-    }
-  })
-
   describe("prefix isolation", () => {
     test("two providers with different prefixes do not see each other's jobs", async () => {
       const providerA = createTestQueues()
       const providerB = createTestQueues()
 
       try {
-        await providerA.workflows.enqueue({
+        await providerA.agents.enqueue({
           projectId: "shared-project",
-          jobs: [{ type: "workflow.run.requested", payload: { runId: "run-a-1" } }],
+          jobs: [{ type: "agent.model-call.check.requested", payload: { callId: "call-a-1" } }],
         })
 
-        const claimedByB = await providerB.workflows.claim({
+        const claimedByB = await providerB.agents.claim({
           projectId: "shared-project",
           workerId: "worker-b",
           limit: 10,
         })
-        const claimedByA = await providerA.workflows.claim({
+        const claimedByA = await providerA.agents.claim({
           projectId: "shared-project",
           workerId: "worker-a",
           limit: 10,
@@ -104,7 +61,7 @@ describe("BullMqQueues (Redis-specific)", () => {
 
         expect(claimedByB).toHaveLength(0)
         expect(claimedByA).toHaveLength(1)
-        expect(claimedByA[0]?.job.payload.runId).toBe("run-a-1")
+        expect(claimedByA[0]?.job.payload).toEqual({ callId: "call-a-1" })
       } finally {
         await providerA.close()
         await providerB.close()
@@ -150,9 +107,9 @@ describe("BullMqQueues (Redis-specific)", () => {
       const provider = new BullMqQueues({ connection: borrowed, prefix: "sixb-test-borrowed" })
 
       try {
-        await provider.workflows.enqueue({
+        await provider.agents.enqueue({
           projectId: "project-a",
-          jobs: [{ type: "workflow.run.requested", payload: { runId: "run-s-1" } }],
+          jobs: [{ type: "agent.model-call.check.requested", payload: { callId: "run-s-1" } }],
         })
 
         expect(duplicateSpy).not.toHaveBeenCalled()
@@ -167,9 +124,9 @@ describe("BullMqQueues (Redis-specific)", () => {
       const provider = new BullMqQueues({ connection: borrowed, prefix: "sixb-test-borrowed" })
 
       try {
-        await provider.workflows.enqueue({
+        await provider.agents.enqueue({
           projectId: "project-a",
-          jobs: [{ type: "workflow.run.requested", payload: { runId: "run-s-1" } }],
+          jobs: [{ type: "agent.model-call.check.requested", payload: { callId: "run-s-1" } }],
         })
         await provider.close()
 
@@ -233,17 +190,17 @@ describe("BullMqQueues (Redis-specific)", () => {
       const provider = createTestQueues({ defaultLeaseMs: 100, stalledInterval: 50 })
 
       try {
-        const [job] = await provider.workflows.enqueue({
+        const [job] = await provider.agents.enqueue({
           projectId: "project-a",
-          jobs: [{ type: "workflow.run.requested", payload: { runId: "run-s-1" } }],
+          jobs: [{ type: "agent.model-call.check.requested", payload: { callId: "run-s-1" } }],
         })
-        const [firstClaim] = await provider.workflows.claim({
+        const [firstClaim] = await provider.agents.claim({
           projectId: "project-a",
           workerId: "worker-1",
         })
 
         await Bun.sleep(300)
-        const [secondClaim] = await provider.workflows.claim({
+        const [secondClaim] = await provider.agents.claim({
           projectId: "project-a",
           workerId: "worker-2",
         })
@@ -267,24 +224,21 @@ describe("BullMqQueues (Redis-specific)", () => {
         const projectId = "project-a"
         const provider = createTestQueues({ prefix })
         const redis = createBorrowedConnection()
-        const nativeQueue = new BullQueue("workflow.runs", {
+        const nativeQueue = new BullQueue("agent.runs", {
           connection: redis,
           prefix: `${prefix}:${projectId}`,
         })
         const executed: string[] = []
 
-        class RecordingWorker extends QueueWorker<
-          WorkflowQueueJob,
-          typeof WORKFLOW_RUN_FAILURE_CODES
-        > {
-          protected async execute(claimed: ClaimedQueueJob<WorkflowQueueJob>): Promise<void> {
+        class RecordingWorker extends QueueWorker<AgentQueueJob, typeof AGENT_RUN_FAILURE_CODES> {
+          protected async execute(claimed: ClaimedQueueJob<AgentQueueJob>): Promise<void> {
             executed.push(claimed.job.id)
           }
         }
         const worker = new RecordingWorker({
           projectId,
-          queue: provider.workflows,
-          failureCodes: WORKFLOW_RUN_FAILURE_CODES,
+          queue: provider.agents,
+          failureCodes: AGENT_RUN_FAILURE_CODES,
           workerId: "worker-1",
         })
 
@@ -293,9 +247,9 @@ describe("BullMqQueues (Redis-specific)", () => {
           await blockedReadUnder(redis, prefix)
 
           const stopping = shutdown === "drain" ? worker.drain() : worker.stop()
-          const [queued] = await provider.workflows.enqueue({
+          const [queued] = await provider.agents.enqueue({
             projectId,
-            jobs: [{ type: "workflow.run.requested", payload: { runId: "run-s-1" } }],
+            jobs: [{ type: "agent.model-call.check.requested", payload: { callId: "call-s-1" } }],
           })
           await stopping
 
@@ -323,35 +277,35 @@ describe("BullMqQueues (Redis-specific)", () => {
       const prefix = "sixb-test-terminal-failure"
       const projectId = "project-a"
       const provider = new BullMqQueues({ connection, prefix, removeOnFail: { count: 10 } })
-      const nativeQueue = new BullQueue("workflow.runs", {
+      const nativeQueue = new BullQueue("agent.runs", {
         connection,
         prefix: `${prefix}:${projectId}`,
       })
 
       try {
-        const [job] = await provider.workflows.enqueue({
+        const [job] = await provider.agents.enqueue({
           projectId,
-          jobs: [{ type: "workflow.run.requested", payload: { runId: "workflow-run-a" } }],
+          jobs: [{ type: "agent.model-call.check.requested", payload: { callId: "call-a" } }],
         })
-        const [claimed] = await provider.workflows.claim({ projectId, workerId: "worker-a" })
+        const [claimed] = await provider.agents.claim({ projectId, workerId: "worker-a" })
 
-        await provider.workflows.fail({
+        await provider.agents.fail({
           projectId,
           jobId: job!.id,
           leaseId: claimed!.leaseId,
           failure: {
             code: "internal.unexpected",
             retryable: false,
-            message: "Workflow execution failed.",
+            message: "The model call check failed.",
             at: "2026-01-01T00:00:00.000Z",
-            details: { workflowId: "workflow-a" },
+            details: { callId: "call-a" },
           },
         })
 
         const nativeJob = await nativeQueue.getJob(toBullMqJobId(job!.id))
-        expect(nativeJob?.failedReason).toBe("Workflow execution failed.")
+        expect(nativeJob?.failedReason).toBe("The model call check failed.")
         expect(nativeJob?.stacktrace?.[0]).toContain(
-          "internal.unexpected: Workflow execution failed."
+          "internal.unexpected: The model call check failed."
         )
       } finally {
         await nativeQueue.close()
@@ -368,9 +322,9 @@ describe("BullMqQueues (Redis-specific)", () => {
       await provider.close()
 
       await expect(
-        provider.workflows.enqueue({
+        provider.agents.enqueue({
           projectId: "project-a",
-          jobs: [{ type: "workflow.run.requested", payload: { runId: "run-s-1" } }],
+          jobs: [{ type: "agent.model-call.check.requested", payload: { callId: "run-s-1" } }],
         })
       ).rejects.toThrow(/closed/i)
     })

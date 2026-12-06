@@ -1,7 +1,6 @@
 import { captureSixbFailure, withFailureMessage } from "../errors/internal"
 import type { SixbFailure } from "../errors/types"
 import type { DomainEventLog, EventsAppendInput } from "../events/service"
-import type { Queues } from "../queues"
 import type { ListLostRunsInput, Storage } from "../storage"
 import {
   type ClaimableRun,
@@ -10,17 +9,18 @@ import {
   isStaleSince,
   ORPHANED_RUN_AFTER_MS,
 } from "../storage/run-claim"
-import { cancelWorkflowChildren, cancelWorkflowRunWithWaits } from "../workflows/cancel"
-import { wakeAfterWorkflowRunEnded } from "../workflows/children"
-import { workflowResumeJob } from "../workflows/wake"
-import { queuedJobId, recoverJobId } from "./job-ids"
+import {
+  cancelWorkflowChildren,
+  cancelWorkflowRunWithWaits,
+  endWorkflowRunChildren,
+} from "../workflows/cancel"
 
-/**
- * A job may still be on its way for this long: a queued run may be in its first publication, and a
- * run handed back has its job back in the queue.
- */
-const JOB_ON_ITS_WAY_MS = 30_000
+/** A run is only looked at once it has been lost, or due, for this long. */
+const LOST_FOR_MS = 30_000
 const DEFAULT_LIMIT = 100
+
+/** Children ended per orphaned parent each pass: the batch a run's own cascade ends inline. */
+const ORPHANS_BUDGET = 1000
 
 /** Most runs of each primitive `countLostRuns` says it found. */
 const COUNT_LIMIT = 1_000
@@ -40,7 +40,6 @@ export interface RepublishLostRunsInput {
     Storage,
     "executions" | "syncRuns" | "pipelineRuns" | "workflowRuns" | "transaction"
   >
-  readonly queues: Pick<Queues, "workflows">
   readonly events: Pick<DomainEventLog, "emit">
   readonly now: Date
   /** Most runs of each primitive one call looks at, longest lost first. */
@@ -53,8 +52,6 @@ export interface RepublishLostRunsInput {
 }
 
 interface RepublishLostRunsResult {
-  /** Jobs published for runs that had none. */
-  readonly republished: number
   /** Runs given up on, which end `cancelled`. */
   readonly settled: number
 }
@@ -62,11 +59,6 @@ interface RepublishLostRunsResult {
 /** What the next `runs` pass would do with one primitive's lost runs. */
 export interface LostRunCount {
   readonly primitive: "sync" | "pipeline" | "workflow"
-  /**
-   * They get a job, and run: a workflow's side effects with them. Always 0 for syncs and pipelines,
-   * whose next claim takes them.
-   */
-  readonly goOn: number
   /** They end `cancelled`. */
   readonly end: number
 }
@@ -82,16 +74,12 @@ type LostRunFailure = SixbFailure<"runtime.cancelled">
 interface RunLane<TRun extends LostRunCandidate> {
   readonly primitive: LostRunCount["primitive"]
   listLost(input: Omit<ListLostRunsInput, "projectId">): Promise<readonly TRun[]>
-  /** Absent where workers claim runs from their table: a lost run there is just ready. */
-  enqueue?(jobs: readonly RecoveryJob[]): Promise<unknown>
   /** End what the run left running, its steps or its nodes. */
   cancelChildren?(run: TRun, failure: LostRunFailure): Promise<void>
-  /** Waiting runs left past their wake time, oldest first: their resume job may be lost. */
+  /** Waiting runs left past their wake time, oldest first: a claim takes them, if one can. */
   listDue?(input: { readonly dueBy: Date; readonly limit: number }): Promise<readonly TRun[]>
   /** When a due run became due, for the stale rule. */
   dueSince?(run: TRun): Date
-  /** Ask again for the resume of each, under the one job id each run keeps. */
-  wake?(runs: readonly TRun[]): Promise<unknown>
   /** End a run due so long ago it should not go on, with what it waits for. */
   cancelDue?(run: TRun, failure: LostRunFailure): Promise<EventsAppendInput["events"][number]>
   cancel(run: TRun, failure: LostRunFailure): Promise<EventsAppendInput["events"][number]>
@@ -99,32 +87,22 @@ interface RunLane<TRun extends LostRunCandidate> {
   settleOrphans?(failure: (run: TRun) => LostRunFailure): Promise<number>
 }
 
-interface RecoveryJob {
-  readonly id: string
-  readonly runId: string
-}
-
 /**
- * What keeps a run from staying unfinished for good, for syncs, pipelines and workflows:
+ * What keeps a run from staying unfinished for good, for syncs, pipelines and workflows. Their
+ * workers claim runs from their table, so a queued run, a running one whose lease lapsed and a
+ * waiting workflow run that is due need nothing: the next claim takes them. This ends what no
+ * claim should take:
  *
- * - A queued workflow run whose job never made it, or was lost with the queue, gets a job. Sync and
- *   pipeline workers claim their runs from their table, so their runs need none: the next claim
- *   takes them.
- * - A running workflow run whose lease lapsed, which covers one handed back, gets a job. A sync or
- *   pipeline run is resumed by the next claim.
  * - A running run with no lease, from a version that held none, is given time to end on its old
  *   worker, then ends `cancelled`. A cancelled run does not count as having read its inputs, so
  *   the triggers that were waiting on it fire again.
  * - A run lost for a week ends `cancelled` too, whatever it was: nothing it was asked for should
- *   happen by surprise that late, least of all a workflow's side effects.
- * - A waiting workflow run past its wake time gets its resume job again, unless one is still
- *   waiting or running: that one keeps its place and its tries. Whatever made the run due recorded
- *   the time before asking for the job, so a lost job never strands it. A run due for a week ends
- *   `cancelled`, with what it waits for, as a lost run that old does.
+ *   happen by surprise that late, least of all a workflow's side effects. A waiting workflow run
+ *   due for a week, which no worker of this version could resume, ends `cancelled` with what it
+ *   waits for.
+ * - The children of a workflow run that ended before they did, which its cascade did not reach.
  *
- * A delivery that finds the run held or finished does nothing, so this can be wrong about a job
- * being lost without doing harm. Projection workers claim from their table too, and their runs have
- * no older version to settle, so they need nothing here.
+ * Projection runs have no older version to settle, so they need nothing here.
  */
 export async function republishLostRuns(
   input: RepublishLostRunsInput
@@ -143,13 +121,8 @@ export async function republishLostRuns(
 
   return settled.reduce<RepublishLostRunsResult>(
     (total, result) =>
-      result.status === "fulfilled"
-        ? {
-            republished: total.republished + result.value.republished,
-            settled: total.settled + result.value.settled,
-          }
-        : total,
-    { republished: 0, settled: 0 }
+      result.status === "fulfilled" ? { settled: total.settled + result.value.settled } : total,
+    { settled: 0 }
   )
 }
 
@@ -177,11 +150,7 @@ async function countLane<TRun extends LostRunCandidate>(
   const due = await listDueRuns(input, lane, COUNT_LIMIT)
   const stale = due.filter((run) => isStaleDue(lane, run, input.now)).length
 
-  return {
-    primitive: lane.primitive,
-    goOn: (lane.enqueue ? lost.length - end : 0) + due.length - stale,
-    end: end + stale,
-  }
+  return { primitive: lane.primitive, end: end + stale }
 }
 
 function listLostRuns<TRun extends LostRunCandidate>(
@@ -189,11 +158,11 @@ function listLostRuns<TRun extends LostRunCandidate>(
   lane: RunLane<TRun>,
   limit: number
 ): Promise<readonly TRun[]> {
-  const jobOnItsWay = new Date(now.getTime() - JOB_ON_ITS_WAY_MS)
+  const lostSince = new Date(now.getTime() - LOST_FOR_MS)
 
   return lane.listLost({
-    queuedBefore: jobOnItsWay,
-    lapsedBy: jobOnItsWay,
+    queuedBefore: lostSince,
+    lapsedBy: lostSince,
     orphanedBefore: new Date(now.getTime() - ORPHANED_RUN_AFTER_MS),
     limit,
   })
@@ -206,7 +175,7 @@ function listDueRuns<TRun extends LostRunCandidate>(
 ): Promise<readonly TRun[]> {
   if (!lane.listDue) return Promise.resolve([])
 
-  return lane.listDue({ dueBy: new Date(now.getTime() - JOB_ON_ITS_WAY_MS), limit })
+  return lane.listDue({ dueBy: new Date(now.getTime() - LOST_FOR_MS), limit })
 }
 
 function isStaleDue<TRun extends LostRunCandidate>(
@@ -226,7 +195,7 @@ async function recoverLane<TRun extends LostRunCandidate>(
   input: RepublishLostRunsInput,
   lane: RunLane<TRun> | undefined
 ): Promise<RepublishLostRunsResult> {
-  if (!lane) return { republished: 0, settled: 0 }
+  if (!lane) return { settled: 0 }
 
   const { now } = input
   const lost = await listLostRuns(input, lane, input.limit ?? DEFAULT_LIMIT)
@@ -239,18 +208,12 @@ async function recoverLane<TRun extends LostRunCandidate>(
     await settleRun(input, lane, run).catch((error) => failures.push(error))
   }
 
-  // A run of a lane with no jobs goes on without one: the next claim takes it.
-  const goOn = lane.enqueue ? lost.filter((run) => !isBeyondRecovery(run, now)) : []
-  if (lane.enqueue && goOn.length > 0) await lane.enqueue(goOn.map(recoveryJob))
-
   const due = await listDueRuns(input, lane, input.limit ?? DEFAULT_LIMIT)
   const staleDue = due.filter((run) => isStaleDue(lane, run, now))
-  const wakes = due.filter((run) => !isStaleDue(lane, run, now))
 
   for (const run of staleDue) {
     await settleDueRun(input, lane, run).catch((error) => failures.push(error))
   }
-  if (wakes.length > 0) await lane.wake?.(wakes)
 
   const orphans = await lane
     .settleOrphans?.((run) => runFailure(input, run, orphanedCause(run), ORPHANED_CHILD))
@@ -264,7 +227,6 @@ async function recoverLane<TRun extends LostRunCandidate>(
   }
 
   return {
-    republished: goOn.length + wakes.length,
     settled: beyondRecovery.length + staleDue.length + (orphans ?? 0) - failures.length,
   }
 }
@@ -302,26 +264,9 @@ async function settleDueRun<TRun extends LostRunCandidate>(
   )
 }
 
-/**
- * Neither job id a run was published under is safe to bring it back: a queued run's own job may be
- * settled, from before it was queued again, and so may a running run's. Each gets one that names
- * what it is waiting for, stable while it waits, so the next pass's job is absorbed by this one.
- */
-function recoveryJob(run: LostRunCandidate): RecoveryJob {
-  if (run.status !== "queued") return { id: recoverJobId(run.id, run.attempt), runId: run.id }
-
-  const id = run.queuedAt ? queuedJobId(run.id, run.queuedAt) : run.id
-
-  return { id, runId: run.id }
-}
-
-function queueJobs<TType extends string>(type: TType, jobs: readonly RecoveryJob[]) {
-  return jobs.map(({ id, runId }) => ({ id, type, payload: { runId } }))
-}
-
 type LaneInput = Pick<
   RepublishLostRunsInput,
-  "projectId" | "storage" | "queues" | "events" | "now" | "workflowConcurrencyLimits"
+  "projectId" | "storage" | "events" | "now" | "workflowConcurrencyLimits"
 >
 
 function syncLane({ projectId, storage }: LaneInput) {
@@ -386,14 +331,7 @@ function pipelineLane({ projectId, storage }: LaneInput) {
   } satisfies RunLane<NonNullable<Awaited<ReturnType<typeof runs.getById>>>>
 }
 
-function workflowLane({
-  projectId,
-  storage,
-  queues,
-  events,
-  now,
-  workflowConcurrencyLimits,
-}: LaneInput) {
+function workflowLane({ projectId, storage, events, now, workflowConcurrencyLimits }: LaneInput) {
   const runs = storage.workflowRuns
   if (!runs) return undefined
 
@@ -406,19 +344,9 @@ function workflowLane({
         ...(workflowConcurrencyLimits ? { concurrencyLimits: workflowConcurrencyLimits } : {}),
       }),
 
-    enqueue: (jobs) =>
-      queues.workflows.enqueue({ projectId, jobs: queueJobs("workflow.run.requested", jobs) }),
-
     listDue: (filter) => runs.listDue({ ...filter, projectId }),
 
     dueSince: (run) => run.wait?.wakeAt ?? now,
-
-    // A job still waiting or running keeps its place, its backoff and its tries.
-    wake: (due) =>
-      queues.workflows.enqueue({
-        projectId,
-        jobs: due.flatMap((run) => workflowResumeJob(run, "settled") ?? []),
-      }),
 
     async cancelDue(run, failure) {
       const { run: cancelled } = await cancelWorkflowRunWithWaits(storage, {
@@ -428,7 +356,7 @@ function workflowLane({
         error: failure,
         agentError: () => failure,
       })
-      await wakeAfterWorkflowRunEnded(queues.workflows, runs, cancelled)
+      await endWorkflowRunChildren({ storage, events }, cancelled, { source: SOURCE })
 
       return {
         type: "workflow.run.finished",
@@ -462,7 +390,7 @@ function workflowLane({
         status: "cancelled",
         error: failure,
       })
-      await wakeAfterWorkflowRunEnded(queues.workflows, runs, finished)
+      await endWorkflowRunChildren({ storage, events }, finished, { source: SOURCE })
 
       return {
         type: "workflow.run.finished",
@@ -493,8 +421,7 @@ function workflowLane({
           cancelledAt: now,
           error,
           agentError: () => error,
-          budget: DEFAULT_LIMIT,
-          queue: queues.workflows,
+          budget: ORPHANS_BUDGET,
           events,
           source: SOURCE,
         })

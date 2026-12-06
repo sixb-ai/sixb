@@ -143,7 +143,6 @@ class SharedQueues implements Queues {
   readonly turnIndexing = this.inner.turnIndexing
   readonly lake = this.inner.lake
   readonly renders = this.inner.renders
-  readonly workflows = claimLoggingQueue(this.inner.workflows, "workflow")
   readonly agents = claimLoggingQueue(this.inner.agents, "agent")
 
   async close(): Promise<void> {

@@ -3,12 +3,10 @@ import type { SixbFailure } from "../errors/types"
 import type {
   ClaimNextRunInput,
   ClaimRunInput,
-  ConfirmRunExecutionInput,
   HandBackRunInput,
   ListLostRunsInput,
   PipelineRunRecord,
   PipelineRunStorage,
-  ReleaseRunExecutionInput,
   RenewRunInput,
   RunClaim,
   RunExecution,
@@ -100,12 +98,6 @@ interface TableClaims<TRun extends ClaimableRecord> {
   handBack(input: HandBackRunInput): Promise<boolean>
 }
 
-/** How a worker that takes its runs from a queue's jobs keeps and gives up the run it holds. */
-interface QueuedDeliveries<TRun extends ClaimableRecord> {
-  confirmExecutionOwnership(input: ConfirmRunExecutionInput): Promise<TRun>
-  releaseExecution(input: ReleaseRunExecutionInput): Promise<void>
-}
-
 function syncPrimitive(
   storage: RunClaimStorageContractStorage
 ): RunClaimContractPrimitive<SyncRunRecord> & TableClaims<SyncRunRecord> {
@@ -157,17 +149,25 @@ function pipelinePrimitive(
 
 function workflowPrimitive(
   storage: RunClaimStorageContractStorage
-): RunClaimContractPrimitive<WorkflowRunRecord> & QueuedDeliveries<WorkflowRunRecord> {
+): RunClaimContractPrimitive<WorkflowRunRecord> & TableClaims<WorkflowRunRecord> {
   const runs = requireRuns(storage.workflowRuns)
 
   return {
-    async queue(id) {
+    async queue(id, _sync, options = {}) {
+      const project = options.projectId ?? projectId
       const executionId = await createTestWorkflowExecution(storage.executions, {
-        projectId,
+        projectId: project,
         workflowId: "review",
         runId: id,
       })
-      return runs.queue({ id, projectId, executionId, workflowId: "review", input: {} })
+      return runs.queue({
+        id,
+        projectId: project,
+        executionId,
+        workflowId: "review",
+        input: {},
+        ...(options.queuedAt ? { queuedAt: options.queuedAt } : {}),
+      })
     },
     async startOrReclaim(input) {
       // Asked without the worker's shape hashes, a store knows every workflow.
@@ -176,8 +176,9 @@ function workflowPrimitive(
 
       return claim
     },
-    confirmExecutionOwnership: (input) => runs.confirmExecutionOwnership(input),
-    releaseExecution: (input) => runs.releaseExecution(input),
+    claimNext: (input) => runs.claimNext({ ...input, definitionHashes: REVIEW_HASHES }),
+    renew: (input) => runs.renew(input),
+    handBack: (input) => runs.handBack(input),
     listLost: (input) => runs.listLost({ ...input, projectId }),
     getById: (params) => runs.getById(params),
     succeed: (id, executionToken) =>
@@ -318,8 +319,9 @@ export function runRunClaimStorageContractSuite<TStorage extends RunClaimStorage
     )
     describeTableClaims("Sync", withStorage, syncPrimitive)
     describeTableClaims("Pipeline", withStorage, pipelinePrimitive)
+    describeTableClaims("Workflow", withStorage, workflowPrimitive)
     describeTableClaims("Workflow agent node", withStorage, agentNodePrimitive)
-    describeQueuedDeliveries("Workflow", withStorage, workflowPrimitive)
+    describeWorkflowClaims(withStorage)
 
     test("Sync: a commit is prepared by the execution that holds the run, and survives it", async () => {
       await withStorage(async (storage) => {
@@ -1070,134 +1072,173 @@ function describeTableClaims<
   })
 }
 
-/** The claims of a worker that takes its runs from a queue's jobs: what it confirms and releases. */
-function describeQueuedDeliveries<
-  TRun extends ClaimableRecord,
-  TStorage extends RunClaimStorageContractStorage,
->(
-  name: string,
-  withStorage: (body: (storage: TStorage) => Promise<void>) => Promise<void>,
-  primitiveOf: (
-    storage: RunClaimStorageContractStorage
-  ) => RunClaimContractPrimitive<TRun> & QueuedDeliveries<TRun>
+/** The workflows a claiming worker defines, by id: the contract's runs are all of `review`. */
+const REVIEW_HASHES: ReadonlyMap<string, string> = new Map([["review", "review-shape"]])
+
+/**
+ * What a workflow claim takes beyond a queued or lapsed run: a waiting run once it is due, as it
+ * waits, which only its resume, under the claim's token, moves on; and of the runs of a key, only
+ * the next one, while its key has room.
+ */
+function describeWorkflowClaims<TStorage extends RunClaimStorageContractStorage>(
+  withStorage: (body: (storage: TStorage) => Promise<void>) => Promise<void>
 ): void {
-  const withRun = (
-    body: (primitive: RunClaimContractPrimitive<TRun> & QueuedDeliveries<TRun>) => Promise<void>
+  const claimNext = (runs: WorkflowRunStorage, limits?: ReadonlyMap<string, number>) =>
+    runs.claimNext({
+      projectId,
+      definitionHashes: REVIEW_HASHES,
+      ...(limits ? { concurrencyLimits: limits } : {}),
+    })
+
+  /** A run the first claim started, parked on its first node as a workflow worker parks it. */
+  const withWaitingRun = (
+    wait: { readonly reason: "agent" | "sleep"; readonly wakeAt?: Date },
+    body: (runs: WorkflowRunStorage, nodeRunId: string) => Promise<void>
   ): Promise<void> =>
     withStorage(async (storage) => {
-      const primitive = primitiveOf(storage)
-      await primitive.queue("run")
-      await body(primitive)
+      const runs = requireRuns(storage.workflowRuns)
+      await workflowPrimitive(storage).queue("run")
+      const started = await claimNext(runs)
+      const executionToken = started?.run.execution?.token as string
+      const nodeRunId = "run:node:0"
+
+      await runs.nodes.start({
+        id: nodeRunId,
+        projectId,
+        workflowRunId: "run",
+        workflowId: "review",
+        nodeIndex: 0,
+        nodeType: wait.reason,
+        nodeId: "wait",
+        nodeKey: "wait",
+        input: {},
+        executionToken,
+      })
+      await runs.park({
+        projectId,
+        id: "run",
+        nodeRunId,
+        reason: wait.reason,
+        executionToken,
+        ...(wait.wakeAt ? { wakeAt: wait.wakeAt } : {}),
+      })
+      await body(runs, nodeRunId)
     })
 
-  test(`${name}: a run is lost once its lease lapsed, and a handed-back one with it`, async () => {
+  // Reproduce: leave due waiting runs out of `claimNext`; a woken run is never taken up.
+  test("Workflow: a claim takes a due run as it waits, and only its resume moves it on", async () => {
+    await withWaitingRun({ reason: "agent" }, async (runs, nodeRunId) => {
+      expect(await claimNext(runs)).toBeNull()
+
+      await runs.wake({ projectId, id: "run", nodeRunId })
+      const woken = await claimNext(runs)
+      expect(woken).toMatchObject({
+        outcome: "resumed",
+        run: { id: "run", status: "waiting", attempt: 1, wait: { nodeRunId } },
+      })
+      const execution = woken?.run.execution as RunExecution
+      expect(await claimNext(runs)).toBeNull()
+      await expect(
+        runs.renew({ projectId, id: "run", executionToken: execution.token })
+      ).resolves.toBe(true)
+
+      // Reproduce: let `planWorkflowRunResume` resume a run another execution holds.
+      const stale = { token: "stale", queueLeaseExpiresAt: execution.queueLeaseExpiresAt }
+      await expect(
+        runs.resume({ projectId, id: "run", nodeRunId, execution: stale })
+      ).resolves.toMatchObject({ outcome: "held" })
+
+      const resumed = await runs.resume({ projectId, id: "run", nodeRunId, execution })
+      expect(resumed).toMatchObject({ outcome: "resumed", run: { status: "running", attempt: 1 } })
+      expect(resumed.run.wait).toBeUndefined()
+      expect(resumed.run.execution?.token).toBe(execution.token)
+    })
+  })
+
+  // Reproduce: start a due run at attempt 1 on every claim; its failed resumes are never counted.
+  test("Workflow: a due run handed back is claimed again, still waiting, its attempt counted", async () => {
+    await withWaitingRun({ reason: "agent" }, async (runs, nodeRunId) => {
+      await runs.wake({ projectId, id: "run", nodeRunId })
+      const first = await claimNext(runs)
+
+      await expect(
+        runs.handBack({
+          projectId,
+          id: "run",
+          executionToken: first?.run.execution?.token as string,
+          spentAttempt: true,
+        })
+      ).resolves.toBe(true)
+
+      const second = await claimNext(runs)
+      expect(second).toMatchObject({ run: { status: "waiting", attempt: 2, wait: { nodeRunId } } })
+      expect(second?.run.execution?.token).not.toBe(first?.run.execution?.token)
+    })
+  })
+
+  // Reproduce: drop the wake time from the waiting branch of `claimNext`; a sleep ends at once.
+  test("Workflow: a run due later is not taken before its time", async () => {
+    const wakeAt = new Date(Date.now() + 60 * 60_000)
+    await withWaitingRun({ reason: "sleep", wakeAt }, async (runs) => {
+      expect(await claimNext(runs)).toBeNull()
+      await expect(runs.getById({ projectId, id: "run" })).resolves.toMatchObject({
+        status: "waiting",
+        wait: { reason: "sleep", wakeAt },
+      })
+    })
+  })
+
+  // Reproduce: drop the workflow filter from `claimNext`; an older worker takes a newer workflow's
+  // run, and puts it back on every claim.
+  test("Workflow: a claim takes no run of a workflow its worker doesn't define", async () => {
     await withStorage(async (storage) => {
-      const runs = primitiveOf(storage)
-      await runs.queue("lapsed", "lapsed")
-      await runs.queue("handed-back", "handed-back")
-      await runs.startOrReclaim({ projectId, id: "lapsed", execution: held("a", later), claimedAt })
-      await runs.startOrReclaim({ projectId, id: "handed-back", execution: held("b"), claimedAt })
-      await runs.releaseExecution({
-        projectId,
-        id: "handed-back",
-        executionToken: "b",
-        spentAttempt: false,
-        releasedAt: claimedAt,
-      })
+      const runs = requireRuns(storage.workflowRuns)
+      await workflowPrimitive(storage).queue("run")
 
-      const lost = await runs.listLost(lostBy)
-      expect(lost.map((run) => run.id)).toEqual(["handed-back", "lapsed"])
+      const other = await runs.claimNext({ projectId, definitionHashes: new Map([["other", "x"]]) })
+      expect(other).toBeNull()
+      await expect(claimNext(runs)).resolves.toMatchObject({ outcome: "started" })
     })
   })
 
-  test(`${name}: a stale token writes nothing`, async () => {
-    await withRun(async (runs) => {
-      await runs.startOrReclaim({ projectId, id: "run", execution: held("first"), claimedAt })
-      await runs.startOrReclaim({
-        projectId,
-        id: "run",
-        execution: held("second", stillLater),
-        claimedAt: later,
-      })
-
-      await expect(runs.succeed("run", "first")).rejects.toThrow("no longer current")
-      await expect(runs.succeed("run")).rejects.toThrow("no longer current")
-      await expect(
-        runs.confirmExecutionOwnership({
+  // Reproduce: drop the room check from the keyed heads of `claimNext`; the second run of a key
+  // with a limit of 1 starts beside the first.
+  test("Workflow: of a key's runs, a claim takes the next one only while its key has room", async () => {
+    await withStorage(async (storage) => {
+      const runs = requireRuns(storage.workflowRuns)
+      const limits = new Map([["review", 1]])
+      for (const [id, at] of [
+        ["first", 1_000],
+        ["second", 2_000],
+      ] as const) {
+        const executionId = await createTestWorkflowExecution(storage.executions, {
           projectId,
-          id: "run",
-          executionToken: "first",
-          queueLeaseExpiresAt: stillLater,
+          workflowId: "review",
+          runId: id,
         })
-      ).rejects.toThrow("no longer current")
-      await runs.releaseExecution({
-        projectId,
-        id: "run",
-        executionToken: "first",
-        spentAttempt: false,
-      })
-
-      const stored = await runs.getById({ projectId, id: "run" })
-      expect(stored).toMatchObject({ status: "running", attempt: 2 })
-      expect(stored?.execution?.token).toBe("second")
-    })
-  })
-
-  test(`${name}: a renewal only moves the lease forward`, async () => {
-    await withRun(async (runs) => {
-      await runs.startOrReclaim({ projectId, id: "run", execution: held("first"), claimedAt })
-
-      const renew = (queueLeaseExpiresAt: Date) =>
-        runs.confirmExecutionOwnership({
+        await runs.queue({
+          id,
           projectId,
-          id: "run",
-          executionToken: "first",
-          queueLeaseExpiresAt,
+          executionId,
+          workflowId: "review",
+          input: {},
+          queuedAt: new Date(at),
+          concurrencyKey: "thread-1",
         })
+      }
 
-      expect((await renew(stillLater)).execution?.queueLeaseExpiresAt).toEqual(stillLater)
-      expect((await renew(later)).execution?.queueLeaseExpiresAt).toEqual(stillLater)
-    })
-  })
+      const first = await claimNext(runs, limits)
+      expect(first).toMatchObject({ outcome: "started", run: { id: "first" } })
+      expect(await claimNext(runs, limits)).toBeNull()
 
-  test(`${name}: a stopped worker hands the run back at no cost`, async () => {
-    await withRun(async (runs) => {
-      await runs.startOrReclaim({ projectId, id: "run", execution: held("first"), claimedAt })
-
-      await runs.releaseExecution({
+      await runs.finish({
         projectId,
-        id: "run",
-        executionToken: "first",
-        spentAttempt: false,
-        releasedAt: claimedAt,
+        id: "first",
+        status: "succeeded",
+        output: {},
+        executionToken: first?.run.execution?.token,
       })
-
-      // The lease is over, and the next delivery does not wait for it.
-      const released = await runs.getById({ projectId, id: "run" })
-      expect(released).toMatchObject({ status: "running", attempt: 0 })
-      expect(released?.execution?.queueLeaseExpiresAt).toEqual(claimedAt)
-
-      await expect(
-        runs.startOrReclaim({ projectId, id: "run", execution: held("second"), claimedAt })
-      ).resolves.toMatchObject({ outcome: "resumed", run: { attempt: 1, startedAt: claimedAt } })
-    })
-  })
-
-  test(`${name}: an attempt that failed stays spent when it hands the run back`, async () => {
-    await withRun(async (runs) => {
-      await runs.startOrReclaim({ projectId, id: "run", execution: held("first"), claimedAt })
-
-      await runs.releaseExecution({
-        projectId,
-        id: "run",
-        executionToken: "first",
-        spentAttempt: true,
-        releasedAt: claimedAt,
-      })
-
-      await expect(
-        runs.startOrReclaim({ projectId, id: "run", execution: held("second"), claimedAt })
-      ).resolves.toMatchObject({ outcome: "resumed", run: { attempt: 2 } })
+      await expect(claimNext(runs, limits)).resolves.toMatchObject({ run: { id: "second" } })
     })
   })
 }

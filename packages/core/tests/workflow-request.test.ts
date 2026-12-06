@@ -5,14 +5,12 @@ import {
   defineWorkflow,
   defineWorkflowStep,
   prop,
-  type Queues,
   ref,
   SixbHost,
   type WorkflowDefinition,
   WorkflowValidationError,
 } from "../src"
 import { emptyGrantIndex } from "../src/authorization"
-import { flushSixbErrors } from "../src/error-reporting/internal"
 import { WorkflowRunError } from "../src/storage"
 import { createTestSixb } from "../src/testing"
 import { WorkflowRunDispatcher } from "../src/workflows/run-dispatch"
@@ -59,12 +57,16 @@ function validInput() {
   return { transaction: { objectTypeId: "Transaction" as const, primaryId: "txn_1" } }
 }
 
-async function claimAll(host: { queues: Queues; id: string }) {
-  return host.queues.workflows.claim({ projectId: host.id, workerId: "test", limit: 50 })
+async function queuedRuns(host: Pick<SixbHost, "id" | "storage">) {
+  const { runs } = await host.storage.workflowRuns!.list({
+    projectId: host.id,
+    statuses: ["queued"],
+  })
+  return runs
 }
 
 describe("sixb.workflows.request", () => {
-  test("queues a run, enqueues a job, and emits workflow.run.queued with the request source", async () => {
+  test("queues a run and emits workflow.run.queued with the request source", async () => {
     const { host, sixb } = createSixb()
     const source = {
       type: "webhook" as const,
@@ -78,7 +80,6 @@ describe("sixb.workflows.request", () => {
     expect(result.created).toBe(true)
     expect(result.workflowId).toBe("draft-invoice")
     expect(result.runId).toMatch(/^run_/)
-    expect(result.jobId).toBeDefined()
 
     const run = await host.storage.workflowRuns?.getById({
       projectId: sixb.execution.projectId,
@@ -106,62 +107,14 @@ describe("sixb.workflows.request", () => {
       },
     })
 
-    const jobs = await claimAll(host)
-    expect(jobs).toHaveLength(1)
-    expect(jobs[0]?.job.payload).toEqual({ runId: result.runId })
-
     const events = await sixb.events.read({ types: ["workflow.run.queued"] })
     expect(events).toHaveLength(1)
     expect(events[0]?.payload).toMatchObject({
       workflowId: "draft-invoice",
       runId: result.runId,
       queuedAt: result.queuedAt,
-      jobId: result.jobId,
       source,
     })
-  })
-
-  test("marks and reports a run failed when queue dispatch fails", async () => {
-    const runtimeDeps = createTestRuntimeDeps()
-    runtimeDeps.queues.workflows.enqueue = async () => {
-      throw new Error("workflow queue unavailable")
-    }
-    const reports: string[] = []
-    const host = new SixbHost({
-      id: "workflow-enqueue-failure",
-      ontology: [Transaction, Invoice],
-      workflows: [draftInvoice],
-      onError(error, context) {
-        reports.push(`${context.notificationId}:${error.message}`)
-      },
-      ...runtimeDeps,
-    })
-    const sixb = createTestSixb(host)
-
-    await expect(
-      sixb.workflows.request(draftInvoice, {
-        runId: "run_enqueue_failure",
-        input: validInput(),
-      })
-    ).rejects.toThrow("workflow queue unavailable")
-
-    const run = await host.storage.workflowRuns?.getById({
-      projectId: sixb.execution.projectId,
-      id: "run_enqueue_failure",
-    })
-    expect(run).toMatchObject({
-      status: "failed",
-      error: {
-        code: "internal.unexpected",
-        message: "An unexpected internal error occurred.",
-        retryable: false,
-        details: { workflowId: draftInvoice.id, runId: "run_enqueue_failure" },
-      },
-    })
-    await flushSixbErrors(host)
-    expect(reports).toEqual([
-      `project:workflow-enqueue-failure:run:workflow:run_enqueue_failure:failed:${run?.error?.at}:workflow queue unavailable`,
-    ])
   })
 
   test("rolls back the workflow execution when run persistence fails", async () => {
@@ -209,7 +162,7 @@ describe("sixb.workflows.request", () => {
     ).toBeNull()
   })
 
-  test("rejects invalid input before any storage or queue write", async () => {
+  test("rejects invalid input before any storage write", async () => {
     const { host, sixb } = createSixb()
 
     for (const input of [{}, { ...validInput(), bogus: true }]) {
@@ -223,7 +176,7 @@ describe("sixb.workflows.request", () => {
       id: "run_fixed",
     })
     expect(run).toBeNull()
-    expect(await claimAll(host)).toHaveLength(0)
+    expect(await queuedRuns(host)).toHaveLength(0)
     expect(await sixb.events.read({ types: ["workflow.run.queued"] })).toHaveLength(0)
   })
 
@@ -235,7 +188,7 @@ describe("sixb.workflows.request", () => {
     )
   })
 
-  test("deterministic runId returns the existing run without enqueuing twice", async () => {
+  test("deterministic runId returns the existing run without queueing twice", async () => {
     const { host, sixb } = createSixb()
 
     const first = await sixb.workflows.request(draftInvoice, {
@@ -251,9 +204,8 @@ describe("sixb.workflows.request", () => {
     expect(second.created).toBe(false)
     expect(second.runId).toBe("run_dedupe")
     expect(second.queuedAt).toBe(first.queuedAt)
-    expect(second.jobId).toBeUndefined()
 
-    expect(await claimAll(host)).toHaveLength(1)
+    expect(await queuedRuns(host)).toHaveLength(1)
     expect(await sixb.events.read({ types: ["workflow.run.queued"] })).toHaveLength(1)
   })
 
@@ -334,40 +286,6 @@ describe("sixb.workflows.request", () => {
 })
 
 describe("automatic workflow dispatch", () => {
-  // Revert automatic publication recovery in run-dispatch.ts: replay leaves no job.
-  test.each([
-    false,
-    true,
-  ])("recovers queued publication (reply lost after enqueue: %s)", async (accepted) => {
-    const { host } = createSixb()
-    const dispatcher = new WorkflowRunDispatcher(host)
-    const enqueue = host.queues.workflows.enqueue.bind(host.queues.workflows)
-    let attempts = 0
-    host.queues.workflows.enqueue = async (params) => {
-      if (++attempts === 1) {
-        if (accepted) await enqueue(params)
-        throw new Error("queue unavailable")
-      }
-      return enqueue(params)
-    }
-    const input = {
-      workflowId: draftInvoice.id,
-      runId: "retry-publication",
-      input: validInput(),
-      scheduleId: "daily",
-      source: { type: "event" as const, eventId: "event-retry" },
-      correlationId: "retry",
-    }
-    await expect(dispatcher.dispatch(input)).rejects.toThrow("queue unavailable")
-    const before = await host.storage.workflowRuns!.getById({ projectId: host.id, id: input.runId })
-    await dispatcher.dispatch(input)
-    await dispatcher.dispatch(input)
-    const after = await host.storage.workflowRuns!.getById({ projectId: host.id, id: input.runId })
-    expect(before?.executionId).toBe(after?.executionId)
-    expect(after?.status).toBe("queued")
-    expect(await claimAll(host)).toHaveLength(1)
-  })
-
   // Pipelines and Syncs join a waiting run; a workflow run carries its own trigger's input.
   test("queues a run per trigger while an earlier run waits", async () => {
     const { host } = createSixb()
@@ -384,10 +302,10 @@ describe("automatic workflow dispatch", () => {
 
     expect(await dispatch("event-1")).toMatchObject({ created: true })
     expect(await dispatch("event-2")).toMatchObject({ created: true })
-    expect(await claimAll(host)).toHaveLength(2)
+    expect(await queuedRuns(host)).toHaveLength(2)
   })
 
-  test("persists an honest root execution before publishing the job, and deduplicates replay", async () => {
+  test("persists an honest root execution with its run, and deduplicates replay", async () => {
     const { host } = createSixb()
     const dispatcher = new WorkflowRunDispatcher(host)
     const input = {
@@ -397,7 +315,6 @@ describe("automatic workflow dispatch", () => {
       scheduleId: "on-update",
       source: { type: "event" as const, eventId: "event-2" },
       correlationId: "upstream-correlation",
-      metadata: { sourceEventId: "event-2" },
     }
 
     const first = await dispatcher.dispatch(input)
@@ -420,13 +337,7 @@ describe("automatic workflow dispatch", () => {
       },
     })
     expect(execution?.requestedBy).toBeUndefined()
-    const claimed = await claimAll(host)
-    expect(claimed).toHaveLength(1)
-    expect(claimed[0]?.job).toMatchObject({
-      id: input.runId,
-      payload: { runId: input.runId },
-      metadata: { sourceEventId: "event-2" },
-    })
+    expect((await queuedRuns(host)).map((queued) => queued.id)).toEqual([input.runId])
     const [queuedEvent] = await host.events.read({ types: ["workflow.run.queued"] })
     expect(
       queuedEvent && "correlationId" in queuedEvent ? queuedEvent.correlationId : undefined

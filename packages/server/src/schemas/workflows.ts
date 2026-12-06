@@ -371,7 +371,6 @@ export const RetryWorkflowRunRefusedSchema = z.object({
 
 export const RequestWorkflowRunResponseSchema = z.object({
   runId: z.string(),
-  jobId: z.string(),
   workflowId: z.string(),
   queuedAt: z.string(),
   /** `false` when the request joined a run that had not started, or named a run that exists. */

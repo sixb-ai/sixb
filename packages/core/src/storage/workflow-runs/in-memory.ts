@@ -5,10 +5,11 @@ import { AGENT_RUN_FAILURE_CODES } from "../agents"
 import type { ExecutionStorage } from "../executions"
 import {
   type ClaimNextRunInput,
+  type HandBackRunInput,
   holdsRun,
   mayFinishRun,
   newRunExecution,
-  type ReleaseRunExecutionInput,
+  type RenewRunInput,
   RUN_LEASE_MS,
   type TakenRun,
 } from "../run-claim"
@@ -36,14 +37,15 @@ import {
   planWorkflowRunClaim,
   selectLostWorkflowRuns,
   workflowRunConcurrencyLimit,
+  workflowRunReadyAt,
 } from "./provider"
 import type {
   CancelledWorkflowRun,
   CancelQueuedWorkflowChildRunsInput,
   CancelWorkflowAgentNodeRunInput,
   CancelWorkflowRunInput,
+  ClaimNextWorkflowRunInput,
   ClaimWorkflowRunInput,
-  ConfirmWorkflowRunExecutionOwnershipInput,
   CreateWorkflowAgentNodeRunInput,
   FinishWorkflowAgentNodeRunInput,
   FinishWorkflowNodeRunInput,
@@ -232,8 +234,80 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
   }
 
   async startOrReclaim(input: ClaimWorkflowRunInput): Promise<WorkflowRunClaim> {
-    const existing = this.requireExistingWorkflowRun(input.projectId, input.id)
+    return this.claim(this.requireExistingWorkflowRun(input.projectId, input.id), input)
+  }
 
+  async claimNext(input: ClaimNextWorkflowRunInput): Promise<TakenRun<WorkflowRunRecord> | null> {
+    const now = new Date()
+    const ready = [...this.runs.values()]
+      .flatMap((run) => {
+        if (run.projectId !== input.projectId || !input.definitionHashes.has(run.workflowId)) {
+          return []
+        }
+        const readyAt = workflowRunReadyAt(run, now)
+        return readyAt ? [{ run, readyAt }] : []
+      })
+      .sort(
+        (left, right) =>
+          left.readyAt.getTime() - right.readyAt.getTime() || compareQueued(left.run, right.run)
+      )
+
+    for (const { run } of ready) {
+      const claim = this.claim(run, {
+        ...input,
+        id: run.id,
+        execution: newRunExecution(now),
+        claimedAt: now,
+      })
+      if (claim.outcome === "started" || claim.outcome === "resumed") return claim
+    }
+
+    return null
+  }
+
+  async renew(input: RenewRunInput): Promise<boolean> {
+    const run = this.heldBy(input)
+    if (!run) return false
+
+    this.runs.set(
+      storageKey(input.projectId, input.id),
+      cloneRecord({
+        ...run,
+        execution: {
+          token: input.executionToken,
+          queueLeaseExpiresAt: new Date(Date.now() + RUN_LEASE_MS),
+        },
+      })
+    )
+    return true
+  }
+
+  async handBack(input: HandBackRunInput): Promise<boolean> {
+    const run = this.heldBy(input)
+    if (!run) return false
+
+    const now = Date.now()
+    this.runs.set(
+      storageKey(input.projectId, input.id),
+      cloneRecord({
+        ...run,
+        execution: { token: input.executionToken, queueLeaseExpiresAt: new Date(now) },
+        availableAt: new Date(now + (input.retryAfterMs ?? 0)),
+        attempt: input.spentAttempt ? run.attempt : run.attempt - 1,
+      })
+    )
+    return true
+  }
+
+  /** The run a claim's token holds: running, or taken as it waits. */
+  private heldBy(input: RenewRunInput): WorkflowRunRecord | undefined {
+    const run = this.runs.get(storageKey(input.projectId, input.id))
+    if (run?.status !== "running" && run?.status !== "waiting") return undefined
+
+    return run.execution?.token === input.executionToken ? run : undefined
+  }
+
+  private claim(existing: WorkflowRunRecord, input: ClaimWorkflowRunInput): WorkflowRunClaim {
     const limit = workflowRunConcurrencyLimit(existing, input)
     const ahead = limit === undefined ? [] : this.runsAhead(existing).slice(0, limit)
 
@@ -245,14 +319,15 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
     const plan = planWorkflowRunClaim(cloneRecord(existing), input, ahead, parent)
     if (!plan.take) return plan.claim
 
-    const { outcome, startedAt, attempt, execution, definitionHash } = plan
+    const { outcome, status, startedAt, attempt, execution, definitionHash } = plan
     const run: WorkflowRunRecord = {
       ...existing,
-      status: "running",
+      status,
       startedAt,
       finishedAt: undefined,
       attempt,
       execution: cloneRecord(execution),
+      availableAt: undefined,
       error: undefined,
       ...(definitionHash === undefined ? {} : { definitionHash }),
     }
@@ -495,21 +570,6 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
     await this.wake({ projectId: run.projectId, id: parentRunId, nodeRunId: parentNodeRunId })
   }
 
-  async releaseExecution(input: ReleaseRunExecutionInput): Promise<void> {
-    const existing = this.runs.get(storageKey(input.projectId, input.id))
-    if (existing?.status !== "running" || existing.execution?.token !== input.executionToken) return
-
-    const next: WorkflowRunRecord = {
-      ...existing,
-      execution: {
-        token: input.executionToken,
-        queueLeaseExpiresAt: new Date(input.releasedAt ?? new Date()),
-      },
-      attempt: input.spentAttempt ? existing.attempt : existing.attempt - 1,
-    }
-    this.runs.set(storageKey(input.projectId, input.id), cloneRecord(next))
-  }
-
   async finish(input: FinishWorkflowRunInput): Promise<WorkflowRunRecord> {
     const existing = this.requireFinishableWorkflowRun(input)
     if (!mayFinishRun(existing, input)) throw this.staleExecution(existing.id)
@@ -728,27 +788,6 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
     }
 
     const next: WorkflowRunRecord = { ...existing, definitionHash: input.definitionHash }
-    this.runs.set(storageKey(input.projectId, input.id), cloneRecord(next))
-    return cloneRecord(next)
-  }
-
-  async confirmExecutionOwnership(
-    input: ConfirmWorkflowRunExecutionOwnershipInput
-  ): Promise<WorkflowRunRecord> {
-    const existing = this.requireRunningWorkflowRun(input.projectId, input.id)
-    this.assertRecordExecutionOwnership(existing, input.executionToken)
-    const next: WorkflowRunRecord = {
-      ...existing,
-      execution: {
-        token: input.executionToken,
-        queueLeaseExpiresAt: new Date(
-          Math.max(
-            existing.execution!.queueLeaseExpiresAt.getTime(),
-            input.queueLeaseExpiresAt.getTime()
-          )
-        ),
-      },
-    }
     this.runs.set(storageKey(input.projectId, input.id), cloneRecord(next))
     return cloneRecord(next)
   }

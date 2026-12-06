@@ -9,6 +9,7 @@ import {
   planWorkflowRunResume,
   RUN_LEASE_MS,
   WORKFLOW_NODE_EARLIER_ERRORS_LIMIT,
+  WORKFLOW_WAIT_REASONS,
   withEarlierError,
 } from "@sixb/core/internal/storage"
 import {
@@ -28,13 +29,14 @@ import type {
   CancelWorkflowAgentNodeRunInput,
   CancelWorkflowRunInput,
   ClaimNextRunInput,
+  ClaimNextWorkflowRunInput,
   ClaimWorkflowRunInput,
-  ConfirmWorkflowRunExecutionOwnershipInput,
   CreateWorkflowAgentNodeRunInput,
   ExecutionStorage,
   FinishWorkflowAgentNodeRunInput,
   FinishWorkflowNodeRunInput,
   FinishWorkflowRunInput,
+  HandBackRunInput,
   HandBackWorkflowAgentNodeRunInput,
   ListDueWorkflowRunsInput,
   ListLatestWorkflowRunsInput,
@@ -54,7 +56,7 @@ import type {
   RecordWorkflowRunDefinitionInput,
   RecordWorkflowRunJoinInput,
   RegisterWorkflowDefinitionsInput,
-  ReleaseRunExecutionInput,
+  RenewRunInput,
   RenewWorkflowAgentNodeRunInput,
   RestartWorkflowNodeRunInput,
   ResumedWorkflowRun,
@@ -92,14 +94,14 @@ import {
 import { queryLatestRunsByOwnerId } from "./latest-run-query"
 import type { SqlParameter } from "./pg-client"
 import {
-  confirmPgRunExecution,
+  handBackPgRun,
   holdsPgRun,
   lockPgRun,
   mayFinishPgRun,
   type PgRunExecutionColumns,
   type PgRunTable,
   pgRunExecutionFields,
-  releasePgRun,
+  renewPgRun,
   takePgRun,
 } from "./run-claim-sql"
 import { appendRunListFilters, hasEmptyStatuses, queryRunList } from "./run-list-query"
@@ -114,6 +116,7 @@ import {
 const WORKFLOW_RUNS: PgRunTable<WorkflowRunDatabaseRow, WorkflowRunRecord> = {
   name: "workflow_runs",
   returning: "*",
+  wakes: true,
   toRun: rowToWorkflowRunRecord,
   notFound: (projectId, id) =>
     new WorkflowRunError(`[SixbPg] Workflow run '${id}' not found for project '${projectId}'.`),
@@ -199,30 +202,122 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
       this.sql,
       async (tx) => {
         const existing = await lockPgRun(tx, WORKFLOW_RUNS, input.projectId, input.id)
-
-        const limit = workflowRunConcurrencyLimit(existing, input)
-        const ahead = limit === undefined ? [] : await readRunsAhead(tx, existing, limit)
-
-        // A child starts only while its parent is active: one read, by primary key. An admitted
-        // child shares the parent's row until it starts, so a cancel that ends the parent waits,
-        // and no child starts after its parent ended. One not admitted never starts here.
-        const parent =
-          existing.status === "queued" && existing.parentRunId !== undefined
-            ? await readParentStatus(
-                tx,
-                existing.projectId,
-                existing.parentRunId,
-                isInLine(existing)
-              )
-            : undefined
-
-        const plan = planWorkflowRunClaim(existing, input, ahead, parent)
-        if (!plan.take) return plan.claim
-
-        return takePgRun(tx, WORKFLOW_RUNS, input, plan, { definition_hash: plan.definitionHash })
+        return claimLockedWorkflowRun(tx, existing, input)
       },
       { isolation: "readCommitted" }
     )
+  }
+
+  /**
+   * Candidates come from one read, in the order `workflowRunReadyAt` gives, each of them one a claim
+   * may take: a queued run its parent lets start, the head of each key with room under its limit, a
+   * running run whose lease ended, and a due waiting run of a reason this version knows. Each is then
+   * locked alone, skipping one another claim holds, and decided as `startOrReclaim` decides. A full
+   * key, or the queued children of a parent that ended, never take a candidate's place.
+   */
+  async claimNext(input: ClaimNextWorkflowRunInput): Promise<TakenRun<WorkflowRunRecord> | null> {
+    const workflowIds = [...input.definitionHashes.keys()]
+    if (workflowIds.length === 0) return null
+
+    const limits = JSON.stringify(Object.fromEntries(input.concurrencyLimits ?? []))
+
+    return runPgTransaction(
+      this.sql,
+      async (tx) => {
+        const candidates = await tx<{ id: string; now: Date | string }[]>`
+          WITH ready AS (
+            SELECT run.id, run.queued_at AS ready_at, COALESCE(run.item_index, 0) AS item
+            FROM workflow_runs AS run
+            WHERE run.project_id = ${input.projectId}
+              AND run.workflow_id = ANY(${workflowIds}::text[])
+              AND run.status = 'queued'
+              AND run.concurrency_key IS NULL
+              AND (run.sibling_limit IS NULL OR run.admitted_at IS NOT NULL)
+              AND (run.available_at IS NULL OR run.available_at <= now())
+              AND (run.parent_run_id IS NULL OR EXISTS (
+                SELECT 1 FROM workflow_runs AS parent
+                WHERE parent.project_id = run.project_id AND parent.id = run.parent_run_id
+                  AND parent.status IN ('running', 'waiting')
+              ))
+            UNION ALL
+            SELECT head.id, head.queued_at, COALESCE(head.item_index, 0)
+            FROM (
+              SELECT DISTINCT ON (queued.workflow_id, queued.concurrency_key) queued.*
+              FROM workflow_runs AS queued
+              WHERE queued.project_id = ${input.projectId}
+                AND queued.workflow_id = ANY(${workflowIds}::text[])
+                AND queued.concurrency_key IS NOT NULL
+                AND (queued.sibling_limit IS NULL OR queued.admitted_at IS NOT NULL)
+                AND queued.status = 'queued'
+              ORDER BY queued.workflow_id, queued.concurrency_key, queued.queued_at,
+                COALESCE(queued.item_index, 0), queued.id
+            ) AS head
+            WHERE (head.available_at IS NULL OR head.available_at <= now())
+              AND (head.parent_run_id IS NULL OR EXISTS (
+                SELECT 1 FROM workflow_runs AS parent
+                WHERE parent.project_id = head.project_id AND parent.id = head.parent_run_id
+                  AND parent.status IN ('running', 'waiting')
+              ))
+              AND (
+                SELECT count(*) FROM workflow_runs AS active
+                WHERE active.project_id = head.project_id
+                  AND active.workflow_id = head.workflow_id
+                  AND active.concurrency_key = head.concurrency_key
+                  AND active.status IN ('running', 'waiting')
+              ) < COALESCE((${limits}::jsonb ->> head.workflow_id)::integer, 2147483647)
+            UNION ALL
+            SELECT run.id, run.execution_queue_lease_expires_at, 0
+            FROM workflow_runs AS run
+            WHERE run.project_id = ${input.projectId}
+              AND run.workflow_id = ANY(${workflowIds}::text[])
+              AND run.status = 'running'
+              AND run.execution_queue_lease_expires_at <= now()
+              AND (run.available_at IS NULL OR run.available_at <= now())
+            UNION ALL
+            SELECT run.id, run.wake_at, 0
+            FROM workflow_runs AS run
+            WHERE run.project_id = ${input.projectId}
+              AND run.workflow_id = ANY(${workflowIds}::text[])
+              AND run.status = 'waiting'
+              AND run.wake_at <= now()
+              AND run.wait_reason = ANY(${[...WORKFLOW_WAIT_REASONS]}::text[])
+              AND (run.execution_queue_lease_expires_at IS NULL
+                OR run.execution_queue_lease_expires_at <= now())
+              AND (run.available_at IS NULL OR run.available_at <= now())
+          )
+          SELECT id, now() AS now FROM ready ORDER BY ready_at, item, id LIMIT ${CLAIM_CANDIDATES}
+        `
+
+        for (const candidate of candidates) {
+          const [row] = await tx<WorkflowRunDatabaseRow[]>`
+            SELECT * FROM workflow_runs
+            WHERE project_id = ${input.projectId} AND id = ${candidate.id}
+            FOR UPDATE SKIP LOCKED
+          `
+          if (!row) continue
+
+          const now = new Date(candidate.now)
+          const claim = await claimLockedWorkflowRun(tx, rowToWorkflowRunRecord(row), {
+            ...input,
+            id: candidate.id,
+            execution: newRunExecution(now),
+            claimedAt: now,
+          })
+          if (claim.outcome === "started" || claim.outcome === "resumed") return claim
+        }
+
+        return null
+      },
+      { isolation: "readCommitted" }
+    )
+  }
+
+  async renew(input: RenewRunInput): Promise<boolean> {
+    return renewPgRun(this.sql, WORKFLOW_RUNS, input)
+  }
+
+  async handBack(input: HandBackRunInput): Promise<boolean> {
+    return handBackPgRun(this.sql, WORKFLOW_RUNS, input)
   }
 
   /**
@@ -366,16 +461,6 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
     return Number(row?.ahead ?? 0)
   }
 
-  async releaseExecution(input: ReleaseRunExecutionInput): Promise<void> {
-    await releasePgRun(this.sql, WORKFLOW_RUNS, input)
-  }
-
-  async confirmExecutionOwnership(
-    input: ConfirmWorkflowRunExecutionOwnershipInput
-  ): Promise<WorkflowRunRecord> {
-    return runPgTransaction(this.sql, (tx) => confirmPgRunExecution(tx, WORKFLOW_RUNS, input))
-  }
-
   async recordDefinition(input: RecordWorkflowRunDefinitionInput): Promise<WorkflowRunRecord> {
     const [updated] = await this.sql<WorkflowRunDatabaseRow[]>`
       UPDATE workflow_runs SET definition_hash = ${input.definitionHash}
@@ -503,6 +588,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
           error = ${null},
           execution_token = ${null},
           execution_queue_lease_expires_at = ${null},
+          available_at = ${null},
           wait_reason = ${input.reason},
           wait_node_run_id = ${input.nodeRunId},
           wake_at = ${wakeAt ?? null}
@@ -741,6 +827,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
           attempt = ${1},
           execution_token = ${input.execution?.token ?? null},
           execution_queue_lease_expires_at = ${input.execution?.queueLeaseExpiresAt ?? null},
+          available_at = ${null},
           wait_reason = ${null},
           wait_node_run_id = ${null},
           wake_at = ${null},
@@ -1686,6 +1773,40 @@ async function lockConcurrencyKey(
   ])
 }
 
+async function readStoreNow(tx: PgStoreClient): Promise<Date> {
+  const [row] = await tx<{ now: Date | string }[]>`SELECT now() AS now`
+  return new Date(row?.now ?? Date.now())
+}
+
+/** How many ready runs one claim looks at before it gives up. */
+const CLAIM_CANDIDATES = 8
+
+/**
+ * Decides a claim of a run this transaction holds, and writes it: the runs ahead of a queued run in
+ * its key are read under the key's lock, and a queued child's parent under a share lock.
+ */
+async function claimLockedWorkflowRun(
+  tx: PgStoreClient,
+  existing: WorkflowRunRecord,
+  input: ClaimWorkflowRunInput
+): Promise<WorkflowRunClaim> {
+  const limit = workflowRunConcurrencyLimit(existing, input)
+  const ahead = limit === undefined ? [] : await readRunsAhead(tx, existing, limit)
+
+  // A child starts only while its parent is active: one read, by primary key. An admitted child
+  // shares the parent's row until it starts, so a cancel that ends the parent waits, and no child
+  // starts after its parent ended. One not admitted never starts here.
+  const parent =
+    existing.status === "queued" && existing.parentRunId !== undefined
+      ? await readParentStatus(tx, existing.projectId, existing.parentRunId, isInLine(existing))
+      : undefined
+
+  const plan = planWorkflowRunClaim(existing, input, ahead, parent)
+  if (!plan.take) return plan.claim
+
+  return takePgRun(tx, WORKFLOW_RUNS, input, plan, { definition_hash: plan.definitionHash })
+}
+
 /**
  * The runs of a queued run's key that come before it, under the key's lock: in progress first,
  * then queued before it, at most `limit`. Two runs of a key claimed at once would each see the
@@ -1735,6 +1856,7 @@ function rowToWorkflowRunRecord(row: WorkflowRunDatabaseRow): WorkflowRunRecord 
     finishedAt: row.finished_at ? new Date(row.finished_at) : undefined,
     error: row.error === null ? undefined : parseSixbFailure(row.error, WORKFLOW_RUN_FAILURE_CODES),
     ...pgRunExecutionFields(row),
+    ...(row.available_at ? { availableAt: new Date(row.available_at) } : {}),
     ...rowToWorkflowRunWait(row),
     ...(row.definition_hash === null ? {} : { definitionHash: row.definition_hash }),
     ...(row.current_node_index === null
@@ -1788,13 +1910,17 @@ async function lockWorkflowRun(
   return row
 }
 
-/** `wake`, on a run this transaction holds. */
+/**
+ * `wake`, on a run this transaction holds. A wake with no time is due now on the store's clock, the
+ * one a claim reads it with: a waker's clock ahead of the store's would leave it not yet due.
+ */
 async function wakeLockedRun(
   tx: PgStoreClient,
   existing: WorkflowRunDatabaseRow,
   input: WakeWorkflowRunInput
 ): Promise<WokenWorkflowRun | null> {
-  const plan = planWake({ status: existing.status, ...keptWake(existing) }, input)
+  const wakeAt = input.wakeAt ?? (await readStoreNow(tx))
+  const plan = planWake({ status: existing.status, ...keptWake(existing) }, { ...input, wakeAt })
   if (!plan) return null
 
   // A running run keeps the wake with no reason: it is not waiting yet.
@@ -2116,6 +2242,7 @@ interface WorkflowRunDatabaseRow extends PgRunExecutionColumns {
   started_at: Date | string
   finished_at: Date | string | null
   error: JsonValue | null
+  available_at: Date | string | null
   wait_reason: string | null
   wait_node_run_id: string | null
   wake_at: Date | string | null

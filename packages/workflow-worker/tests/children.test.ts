@@ -1,9 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { defineWorkflow, ref } from "@sixb/core"
-import {
-  cancelWorkflowRunWithWaits,
-  wakeAfterWorkflowRunEnded,
-} from "@sixb/core/internal/workflows"
+import { cancelWorkflowRunWithWaits, endWorkflowRunChildren } from "@sixb/core/internal/workflows"
 import { createTestSixb } from "@sixb/core/testing"
 import {
   announced,
@@ -147,9 +144,9 @@ describe(".then(childWorkflow)", () => {
       error,
       agentError: () => error,
     })
-    await wakeAfterWorkflowRunEnded(host.queues.workflows, runs(host), run)
+    await endWorkflowRunChildren(host, run, { source: "test" })
 
-    // Its resume job ends the child on a worker, while the child's step is still held.
+    // The child ends while its step is still held.
     await announced(
       host,
       "workflow.run.finished",

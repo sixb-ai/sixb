@@ -284,8 +284,8 @@ async function stalledIngestDatasets(sixb: LoadedSixbHost): Promise<readonly str
 }
 
 /**
- * What the orchestrator's `runs` pass will do once it starts: runs that lost their job go on, with
- * their side effects, so whoever is upgrading can look at them first.
+ * What the orchestrator's `runs` pass will do once it starts: runs too old to go on end cancelled,
+ * so whoever is upgrading can look at them first.
  */
 async function lostRunWarnings(
   sixb: LoadedSixbHost,
@@ -296,18 +296,14 @@ async function lostRunWarnings(
   const counts = await countLostRuns({
     projectId: sixb.id,
     storage: sixb.storage,
-    queues: sixb.queues,
     events: sixb.events,
     now: new Date(),
     workflowConcurrencyLimits: workflowConcurrencyLimits(sixb.definitions.workflows.list()),
   }).catch(() => [])
 
-  return counts.flatMap(({ primitive, goOn, end }) => [
-    ...(goOn > 0
-      ? [`${goOn} ${primitive} run(s) lost their job and will go on when the orchestrator starts.`]
-      : []),
-    ...(end > 0 ? [`${end} ${primitive} run(s) are too old to go on and will end cancelled.`] : []),
-  ])
+  return counts.flatMap(({ primitive, end }) =>
+    end > 0 ? [`${end} ${primitive} run(s) are too old to go on and will end cancelled.`] : []
+  )
 }
 
 interface MarkingsCheck {

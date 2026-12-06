@@ -15,8 +15,6 @@ import type {
   RenderQueueJob,
   TurnIndexingQueueJob,
   VectorIndexingQueueJob,
-  WorkflowQueueJob,
-  WorkflowQueueJobFailureCode,
 } from "./types"
 
 type QueueRecordState = "queued" | "completed" | "failed"
@@ -284,7 +282,6 @@ class InMemoryQueue<TQueueJob extends QueueJob, TFailureCode extends SixbErrorCo
         ? this.store.find<TQueueJob>(params.projectId, this.queueId, job.id)
         : null
       if (existing && !job.replace) return existing.job
-      if (existing?.state === "queued" && job.replace === "settled") return existing.job
 
       const created = createQueueJob(params.projectId, job)
 
@@ -490,10 +487,6 @@ export class InMemoryQueues implements Queues {
   readonly renders = new InMemoryQueue<RenderQueueJob, "internal.unexpected" | "runtime.cancelled">(
     this.store,
     "renders"
-  )
-  readonly workflows = new InMemoryQueue<WorkflowQueueJob, WorkflowQueueJobFailureCode>(
-    this.store,
-    "workflow.runs"
   )
   readonly agents = new InMemoryQueue<AgentQueueJob, AgentQueueJobFailureCode>(
     this.store,

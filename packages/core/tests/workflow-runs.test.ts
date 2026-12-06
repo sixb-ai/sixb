@@ -747,13 +747,12 @@ describe("InMemoryWorkflowRunStorage", () => {
       input: {},
     })
     await expect(
-      storage.confirmExecutionOwnership({
+      storage.renew({
         id: "wf-run-unowned",
         projectId: "my-app",
         executionToken: "workflow-exec-invented",
-        queueLeaseExpiresAt: new Date("2026-05-08T10:05:00.000Z"),
       })
-    ).rejects.toThrow("Execution token is no longer current")
+    ).resolves.toBe(false)
 
     await storage.start({
       id: "wf-run-fenced",

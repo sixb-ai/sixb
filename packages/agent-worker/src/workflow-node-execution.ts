@@ -30,7 +30,6 @@ import {
   resolveAgentPropertyClearance,
   runAgentTool,
   type WorkflowAgentNodeSession,
-  WorkflowResumeDispatchError,
 } from "@sixb/core/internal/agents"
 import { reportRunFailure } from "@sixb/core/internal/error-reporting"
 import {
@@ -106,7 +105,6 @@ export async function executeWorkflowAgentNode(
       broker: input.host.broker,
       recoverAiModelCall: context.recoverAiModelCall,
       events: input.host.events,
-      workflowQueue: input.host.queues.workflows,
       security: input.host.definitions.security,
     },
     { node: executionRecord, nodeRun }
@@ -252,7 +250,6 @@ export async function executeWorkflowAgentNode(
       totalNodes: workflow.nodes.length,
     })
   } catch (error) {
-    if (error instanceof WorkflowResumeDispatchError) throw error
     // The worker's lease or the node's execution token was lost: whoever holds it now records the
     // fate.
     if (isLostExecution(error, signal)) return

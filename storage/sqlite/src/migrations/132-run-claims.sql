@@ -1,6 +1,6 @@
 -- Workers claim runs and workflow agent nodes from their table instead of from a queue's jobs. A
 -- queued row, or a running one whose lease ended, is ready unless a hand-back holds it back until
--- `available_at`.
+-- `available_at`. A waiting workflow run is ready once it is due (`wake_at`).
 ALTER TABLE sync_runs ADD COLUMN available_at TEXT;
 ALTER TABLE pipeline_runs ADD COLUMN available_at TEXT;
 ALTER TABLE workflow_runs ADD COLUMN available_at TEXT;

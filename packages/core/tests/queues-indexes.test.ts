@@ -42,13 +42,13 @@ function watchRecordReads(value: unknown): () => number {
 
 test("claim and settlement do not revisit the retained job population", async () => {
   const queues = new InMemoryQueues()
-  const queue = queues.workflows
+  const queue = queues.agents
   await queue.enqueue({
     projectId: "test",
     jobs: Array.from({ length: 5000 }, (_, i) => ({
       id: String(i),
-      type: "workflow.run.requested" as const,
-      payload: { runId: String(i) },
+      type: "agent.model-call.check.requested" as const,
+      payload: { callId: String(i) },
     })),
   })
   const reads = watchRecordReads(Reflect.get(queues, "store"))
@@ -61,23 +61,23 @@ test("claim and settlement do not revisit the retained job population", async ()
   // Terminal history remains authoritative for deduplication, including its attempt count.
   const [same] = await queue.enqueue({
     projectId: "test",
-    jobs: [{ id: "0", type: "workflow.run.requested", payload: { runId: "different" } }],
+    jobs: [{ id: "0", type: "agent.model-call.check.requested", payload: { callId: "different" } }],
   })
-  expect(same).toMatchObject({ id: "0", attempt: 1, payload: { runId: "0" } })
+  expect(same).toMatchObject({ id: "0", attempt: 1, payload: { callId: "0" } })
 })
 
 test("renewal replaces the wake-up time and retry reorders a delayed job", async () => {
   let now = origin
   clock = nowSpy().mockImplementation(() => now)
-  const queue = new InMemoryQueues().workflows
+  const queue = new InMemoryQueues().agents
   await queue.enqueue({
     projectId: "test",
     jobs: [
       {
         id: "a",
-        type: "workflow.run.requested",
+        type: "agent.model-call.check.requested",
         availableAt: iso(origin),
-        payload: { runId: "a" },
+        payload: { callId: "a" },
       },
     ],
   })
@@ -110,15 +110,15 @@ test("renewal replaces the wake-up time and retry reorders a delayed job", async
 test("ready jobs respect a backwards clock adjustment", async () => {
   let now = origin
   clock = nowSpy().mockImplementation(() => now)
-  const queue = new InMemoryQueues().workflows
+  const queue = new InMemoryQueues().agents
   await queue.enqueue({
     projectId: "test",
     jobs: [
       {
         id: "a",
-        type: "workflow.run.requested",
+        type: "agent.model-call.check.requested",
         availableAt: iso(origin),
-        payload: { runId: "a" },
+        payload: { callId: "a" },
       },
     ],
   })
@@ -132,15 +132,15 @@ test("ready jobs respect a backwards clock adjustment", async () => {
 // Cache `now + leaseMs` instead of Date.getTime() to reproduce this regression.
 test("fractional leases expire at the timestamp returned to the worker", async () => {
   clock = nowSpy().mockReturnValue(origin)
-  const queue = new InMemoryQueues().workflows
+  const queue = new InMemoryQueues().agents
   await queue.enqueue({
     projectId: "test",
     jobs: [
       {
         id: "a",
-        type: "workflow.run.requested",
+        type: "agent.model-call.check.requested",
         availableAt: iso(origin),
-        payload: { runId: "a" },
+        payload: { callId: "a" },
       },
     ],
   })
@@ -161,14 +161,14 @@ test("fractional leases expire at the timestamp returned to the worker", async (
 // Move timestamp construction after takeReady() to reproduce: the rejected batch disappears.
 test("an unrepresentable lease cannot remove jobs from the delivery index", async () => {
   clock = nowSpy().mockReturnValue(origin)
-  const queue = new InMemoryQueues().workflows
+  const queue = new InMemoryQueues().agents
   await queue.enqueue({
     projectId: "test",
     jobs: ["a", "b"].map((id) => ({
       id,
-      type: "workflow.run.requested" as const,
+      type: "agent.model-call.check.requested" as const,
       availableAt: iso(origin),
-      payload: { runId: id },
+      payload: { callId: id },
     })),
   })
   await expect(
@@ -193,14 +193,14 @@ test("mixed retries, renewals and settlements agree with a reference scheduler",
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
     return seed % limit
   }
-  const queue = new InMemoryQueues().workflows
+  const queue = new InMemoryQueues().agents
   const jobs = await queue.enqueue({
     projectId: "test",
     jobs: Array.from({ length: 200 }, (_, i) => ({
       id: String(i),
-      type: "workflow.run.requested" as const,
+      type: "agent.model-call.check.requested" as const,
       availableAt: iso(origin + random(100)),
-      payload: { runId: String(i) },
+      payload: { callId: String(i) },
     })),
   })
   const records = jobs.map((job, sequence) => ({

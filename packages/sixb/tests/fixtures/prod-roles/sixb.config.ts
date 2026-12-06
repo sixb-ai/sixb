@@ -93,9 +93,6 @@ class SharedQueues implements Queues {
   get renders() {
     return this.inner.renders
   }
-  get workflows() {
-    return this.inner.workflows
-  }
   get agents() {
     return this.inner.agents
   }
