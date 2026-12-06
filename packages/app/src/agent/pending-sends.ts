@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react"
 import type { PendingUserMessage } from "./conversation"
-import type { AgentRun } from "./types"
+import type { AgentInboxItem, AgentRun } from "./types"
 
 /** A turn the API accepted, shown as answering before the thread's reads say so. */
 export interface PendingSend {
@@ -20,9 +20,12 @@ const MAX_SENT_KEYS = 500
 /** Where a message for a conversation that does not exist yet waits. */
 const NEW_CONVERSATION = ""
 
+const NOTHING_WAITING: readonly AgentInboxItem[] = []
+
 /**
  * What the reader sent that the thread's reads do not show yet: the message, the turn it started,
- * and the key each sent message keeps once saved.
+ * the messages waiting beside a running turn, a Stop pressed before the turn existed, and the key
+ * each sent message keeps once saved. It also puts each thread's sends in order.
  *
  * It lives beside the query cache, not in one conversation, because a message sent from Home
  * continues on the thread's own page, which mounts a conversation of its own. Reading it here,
@@ -34,6 +37,9 @@ export class PendingSendStore {
   private users = new Map<string, PendingUserMessage>()
   private sends = new Map<string, PendingSend>()
   private keys: ReadonlyMap<string, string> = new Map()
+  private waiting = new Map<string, readonly AgentInboxItem[]>()
+  private stops = new Set<string>()
+  private readonly tails = new Map<string, Promise<unknown>>()
   private readonly listeners = new Set<() => void>()
 
   readonly subscribe = (listener: () => void): (() => void) => {
@@ -84,6 +90,61 @@ export class PendingSendStore {
     this.notify()
   }
 
+  /**
+   * The messages sent beside a running turn, as the tray shows them until its inbox read does: on
+   * their way, then accepted, by the item's own `messageId` once the API answers.
+   */
+  waitingItems(threadId: string | null): readonly AgentInboxItem[] {
+    return threadId === null ? NOTHING_WAITING : (this.waiting.get(threadId) ?? NOTHING_WAITING)
+  }
+
+  setWaitingItems(
+    threadId: string,
+    update: (current: readonly AgentInboxItem[]) => readonly AgentInboxItem[]
+  ): void {
+    const current = this.waitingItems(threadId)
+    const next = update(current)
+    if (next === current) return
+    const copy = new Map(this.waiting)
+    if (next.length === 0) copy.delete(threadId)
+    else copy.set(threadId, next)
+    this.waiting = copy
+    this.notify()
+  }
+
+  /**
+   * Runs a thread's sends one after another, in the order the reader sent them, so a message sent
+   * while the one before is on its way reaches the turn that one starts, not a turn of its own.
+   */
+  inOrder<T>(threadId: string, task: () => Promise<T>): Promise<T> {
+    const before = this.tails.get(threadId) ?? Promise.resolve()
+    const result = before.then(task)
+    const tail = result.then(
+      () => {},
+      () => {}
+    )
+    this.tails.set(threadId, tail)
+    void tail.then(() => {
+      if (this.tails.get(threadId) === tail) this.tails.delete(threadId)
+    })
+    return result
+  }
+
+  /** Stop was pressed before the API accepted the turn: it stops the turn once it exists. */
+  stopRequested(threadId: string | null): boolean {
+    return this.stops.has(threadId ?? NEW_CONVERSATION)
+  }
+
+  requestStop(threadId: string | null, requested: boolean): void {
+    const key = threadId ?? NEW_CONVERSATION
+    if (this.stops.has(key) === requested) return
+    const copy = new Set(this.stops)
+    if (requested) copy.add(key)
+    else copy.delete(key)
+    this.stops = copy
+    this.notify()
+  }
+
   private notify(): void {
     for (const listener of this.listeners) listener()
   }
@@ -116,7 +177,8 @@ export function pendingSendStoreFor(owner: object): PendingSendStore {
 }
 
 /**
- * A thread's pending message and turn, and the sent keys, as they change. `handedOff` is the
+ * A thread's pending message and turn, the messages waiting beside it, whether Stop waits for the
+ * turn to exist, and the sent keys, as they change. `handedOff` is the
  * message a new conversation sent: once the thread exists it names it, and the conversation that
  * sent it keeps showing it until that thread's page takes over, so the page never flashes empty
  * between the two.
@@ -126,11 +188,15 @@ export function usePendingSends(store: PendingSendStore, threadId: string | null
   const readSend = useCallback(() => store.send(threadId), [store, threadId])
   const readHandedOff = useCallback(() => store.user(null), [store])
   const readSentKeys = useCallback(() => store.sentKeys(), [store])
+  const readWaiting = useCallback(() => store.waitingItems(threadId), [store, threadId])
+  const readStop = useCallback(() => store.stopRequested(threadId), [store, threadId])
   // Rendered on a server, the store reads the same: what this page sent, which is nothing yet.
   return {
     user: useSyncExternalStore(store.subscribe, readUser, readUser),
     send: useSyncExternalStore(store.subscribe, readSend, readSend),
     handedOff: useSyncExternalStore(store.subscribe, readHandedOff, readHandedOff),
     sentKeys: useSyncExternalStore(store.subscribe, readSentKeys, readSentKeys),
+    waitingItems: useSyncExternalStore(store.subscribe, readWaiting, readWaiting),
+    stopRequested: useSyncExternalStore(store.subscribe, readStop, readStop),
   }
 }
