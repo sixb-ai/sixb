@@ -34701,11 +34701,19 @@
           {
             "name": "q",
             "in": "query",
-            "required": true,
+            "required": false,
             "schema": {
               "type": "string",
-              "minLength": 1,
               "maxLength": 200
+            }
+          },
+          {
+            "name": "objectTypeId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "minLength": 1
             }
           },
           {
@@ -34746,9 +34754,15 @@
                           },
                           "label": {
                             "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "detail": {
+                            "type": "string"
                           }
                         },
-                        "required": ["ref", "label"],
+                        "required": ["ref", "label", "title"],
                         "additionalProperties": false
                       }
                     }

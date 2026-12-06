@@ -4156,13 +4156,13 @@ export const getObjectTypeOptions = (options: Options<GetObjectTypeData>) =>
     queryKey: getObjectTypeQueryKey(options),
   })
 
-export const searchObjectsQueryKey = (options: Options<SearchObjectsData>) =>
+export const searchObjectsQueryKey = (options?: Options<SearchObjectsData>) =>
   createQueryKey("searchObjects", options)
 
 /**
  * Search objects
  */
-export const searchObjectsOptions = (options: Options<SearchObjectsData>) =>
+export const searchObjectsOptions = (options?: Options<SearchObjectsData>) =>
   queryOptions<
     SearchObjectsResponse,
     SearchObjectsError,

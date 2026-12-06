@@ -166,7 +166,11 @@ describe("object routes with markings", () => {
     expect(staffSearch.status).toBe(200)
     expect(await staffSearch.json()).toEqual({
       items: [
-        { ref: { objectTypeId: "Invoice", primaryId: "inv-1" }, label: "Invoice: July (inv-1)" },
+        {
+          ref: { objectTypeId: "Invoice", primaryId: "inv-1" },
+          label: "Invoice: July (inv-1)",
+          title: "July",
+        },
       ],
     })
 
@@ -176,6 +180,7 @@ describe("object routes with markings", () => {
     expect((await financeSearch.json()).items).toContainEqual({
       ref: { objectTypeId: "Payslip", primaryId: "pay-1" },
       label: "Payslip: July (pay-1)",
+      title: "July",
     })
 
     // A primary id match on a type with a marked title falls back to the id.
@@ -183,7 +188,13 @@ describe("object routes with markings", () => {
       new Request("http://localhost/api/objects/search?q=pay-", { headers: staffHeaders })
     )
     expect(await byId.json()).toEqual({
-      items: [{ ref: { objectTypeId: "Payslip", primaryId: "pay-1" }, label: "Payslip pay-1" }],
+      items: [
+        {
+          ref: { objectTypeId: "Payslip", primaryId: "pay-1" },
+          label: "Payslip pay-1",
+          title: "pay-1",
+        },
+      ],
     })
   })
 })

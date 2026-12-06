@@ -2765,9 +2765,9 @@ export const getObjectType = <ThrowOnError extends boolean = false>(
  * Search objects
  */
 export const searchObjects = <ThrowOnError extends boolean = false>(
-  options: Options<SearchObjectsData, ThrowOnError>
+  options?: Options<SearchObjectsData, ThrowOnError>
 ) =>
-  (options.client ?? client).get<SearchObjectsResponses, SearchObjectsErrors, ThrowOnError>({
+  (options?.client ?? client).get<SearchObjectsResponses, SearchObjectsErrors, ThrowOnError>({
     security: [
       { scheme: "bearer", type: "http" },
       { scheme: "bearer", type: "http" },

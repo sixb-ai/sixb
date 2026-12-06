@@ -25,7 +25,10 @@ export const ObjectParamsSchema = z.object({
 })
 
 export const ObjectSearchQuerySchema = z.object({
-  q: z.string().trim().min(1).max(200),
+  /** Left out or empty, it lists `objectTypeId`'s objects, the most recently changed first. */
+  q: z.string().trim().max(200).optional(),
+  /** Only objects of this type. */
+  objectTypeId: z.string().min(1).optional(),
   limit: z.string().regex(/^\d+$/).optional(),
 })
 
@@ -37,6 +40,10 @@ export const ObjectSearchResponseSchema = z.object({
         primaryId: z.string(),
       }),
       label: z.string(),
+      /** The object's search title, or its primary id without one. */
+      title: z.string(),
+      /** Another of its text fields, such as an email beside a name, to tell matches apart. */
+      detail: z.string().optional(),
     })
   ),
 })

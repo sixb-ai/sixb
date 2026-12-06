@@ -172,17 +172,42 @@ async function getObjectRow(
 interface ObjectSearchItem {
   readonly ref: ObjectRef
   readonly label: string
+  readonly title: string
+  readonly detail?: string
 }
+
+/** The longest detail a result shows: one line beside its title. */
+const SEARCH_DETAIL_MAX_LENGTH = 120
 
 async function searchObjects(
   host: SixbHostView,
   sixb: ReturnType<typeof requireRequestSixb>,
   query: string,
+  objectTypeId: string | undefined,
   limit: number
 ): Promise<readonly ObjectSearchItem[]> {
+  // listTypes() holds only the types the caller reads: a type filter outside them matches nothing,
+  // as a type that does not exist does.
+  const types = sixb.objects
+    .listTypes()
+    .filter((objectType) => objectTypeId === undefined || objectType.id === objectTypeId)
+  if (types.length === 0) return []
+  const objectTypeIds = objectTypeId === undefined ? undefined : [objectTypeId]
+
+  // Without words, a type's objects, the most recently changed first: what browsing a type lists.
+  if (query.length === 0) {
+    const listed = await sixb.objects.list({
+      objectTypeIds,
+      limit,
+      orderBy: "updatedAt",
+      order: "desc",
+    })
+    return listed.objects.map((row) => objectSearchItem(sixb, row))
+  }
+
   // Primary ids are available on every object store and form the reliable fallback. Scoped.list()
   // narrows broad searches to viewable types before storage, rather than filtering rows afterwards.
-  const primaryMatches = await sixb.objects.list({ idPrefix: query, limit })
+  const primaryMatches = await sixb.objects.list({ objectTypeIds, idPrefix: query, limit })
 
   const capabilities = host.storage.objects.queryCapabilities()
   const supportsTextSearch =
@@ -193,9 +218,7 @@ async function searchObjects(
     typeof host.storage.objects.queryObjects === "function"
 
   const searchableTypes = supportsTextSearch
-    ? sixb.objects
-        .listTypes()
-        .filter((objectType) => Boolean(objectType.search?.defaultText?.length))
+    ? types.filter((objectType) => Boolean(objectType.search?.defaultText?.length))
     : []
 
   const textMatches = await Promise.all(
@@ -221,26 +244,72 @@ async function searchObjects(
     })
   )
 
-  const items = new Map<string, ObjectSearchItem>()
+  // Every type answers with up to `limit` matches: they are ranked together, and the best kept.
+  const items = new Map<string, { item: ObjectSearchItem; rank: number }>()
   for (const row of [...primaryMatches.objects, ...textMatches.flat()]) {
     const ref = { objectTypeId: row.objectTypeId, primaryId: row.primaryId }
     const identity = objectRefIdentity(ref)
     if (items.has(identity)) continue
-    items.set(identity, { ref, label: objectSearchLabel(sixb, row) })
-    if (items.size === limit) break
+    const item = objectSearchItem(sixb, row)
+    items.set(identity, { item, rank: searchRank(query, item.title, row.primaryId) })
   }
   return [...items.values()]
+    .sort((a, b) => a.rank - b.rank || a.item.title.localeCompare(b.item.title))
+    .slice(0, limit)
+    .map(({ item }) => item)
 }
 
-function objectSearchLabel(sixb: ReturnType<typeof requireRequestSixb>, row: ObjectRow): string {
+/**
+ * How well a match's title answers the words typed, best first: the whole title, its start, the
+ * start of a word in it for every word typed, anywhere in it, then the primary id, then another
+ * text field. So "dan" finds Dana before a work order whose scope mentions an abundance of fans.
+ */
+function searchRank(query: string, title: string, primaryId: string): number {
+  const typed = query.toLowerCase()
+  const name = title.toLowerCase()
+  const id = primaryId.toLowerCase()
+  if (name === typed || id === typed) return 0
+  if (name.startsWith(typed)) return 1
+
+  const terms = typed.split(/\s+/).filter(Boolean)
+  const words = name.split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+  if (terms.every((term) => words.some((word) => word.startsWith(term)))) return 2
+  if (terms.every((term) => name.includes(term))) return 3
+  if (id.startsWith(typed)) return 4
+  return 5
+}
+
+function objectSearchItem(
+  sixb: ReturnType<typeof requireRequestSixb>,
+  row: ObjectRow
+): ObjectSearchItem {
   const objectType = sixb.objects.resolveType(row.objectTypeId)
   const titlePropertyId = objectType.search?.title
-  const title = titlePropertyId ? row.properties[titlePropertyId] : undefined
-  const displayTitle =
-    typeof title === "string" || typeof title === "number" ? String(title).trim() : ""
-  return displayTitle && displayTitle !== row.primaryId
-    ? `${objectType.name}: ${displayTitle} (${row.primaryId})`
-    : `${objectType.name} ${row.primaryId}`
+  const displayTitle = titlePropertyId ? searchText(row.properties[titlePropertyId]) : ""
+  const named = displayTitle !== "" && displayTitle !== row.primaryId
+  const detail = (objectType.search?.defaultText ?? [])
+    .filter((propertyId) => propertyId !== titlePropertyId)
+    .map((propertyId) => searchText(row.properties[propertyId]))
+    .find((text) => text !== "" && text !== displayTitle)
+
+  return {
+    ref: { objectTypeId: row.objectTypeId, primaryId: row.primaryId },
+    label: named
+      ? `${objectType.name}: ${displayTitle} (${row.primaryId})`
+      : `${objectType.name} ${row.primaryId}`,
+    title: named ? displayTitle : row.primaryId,
+    ...(detail ? { detail: truncate(detail, SEARCH_DETAIL_MAX_LENGTH) } : {}),
+  }
+}
+
+/** A property as one line of text, or empty when it is not text or a number. */
+function searchText(value: unknown): string {
+  if (typeof value !== "string" && typeof value !== "number") return ""
+  return String(value).replace(/\s+/g, " ").trim()
+}
+
+function truncate(text: string, maxLength: number): string {
+  return text.length <= maxLength ? text : `${text.slice(0, maxLength - 1).trimEnd()}…`
 }
 
 function objectRefIdentity(ref: ObjectRef): string {
@@ -291,7 +360,18 @@ export function registerObjectRoutes(app: Elysia, host: SixbHostView) {
             set.status = 400
             return { error: "Object search limit must be positive" }
           }
-          const items = await searchObjects(host, requireRequestSixb(context), parsed.q, limit)
+          const q = parsed.q ?? ""
+          if (q.length === 0 && parsed.objectTypeId === undefined) {
+            set.status = 400
+            return { error: "Object search needs words to search for, an object type, or both" }
+          }
+          const items = await searchObjects(
+            host,
+            requireRequestSixb(context),
+            q,
+            parsed.objectTypeId,
+            limit
+          )
           return ObjectSearchResponseSchema.parse({ items })
         } catch (error) {
           return handleObjectQueryError(error, set)
