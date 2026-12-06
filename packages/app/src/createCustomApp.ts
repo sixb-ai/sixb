@@ -659,13 +659,13 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
           }
 
           // The share domain serves the shared shell and the files it loads, never the member
-          // app: every page is the shell, and the service worker that installs the app is absent.
+          // app: every page is the shell, and what installs the app is absent.
           if (shareIndexHtml && url.host === shareHost) {
             if (!isAssetRequest(url.pathname)) {
               return sharedHtmlResponse(req, shareIndexHtml, startOptions.shareOrigin, frameOrigins)
             }
             const resolvedPath = resolveStaticPath(outdir, url.pathname)
-            if (!resolvedPath || url.pathname === SERVICE_WORKER_PATH) return notFoundResponse()
+            if (!resolvedPath || installsMemberApp(url.pathname)) return notFoundResponse()
             if (!(await Bun.file(resolvedPath).exists())) return notFoundResponse()
             return staticFileResponse(req, resolvedPath, staticAssetHeaders(url.pathname))
           }
@@ -1005,6 +1005,10 @@ function sharedAppDevRoutes(
 /** A link's page, and `/s/` alone: where the shell leaves the address bar once it took the secret. */
 function isSharedAppRoute(pathname: string): boolean {
   return /^\/s\/(?:[^/]+(?:\/.*)?)?$/.test(pathname)
+}
+
+function installsMemberApp(pathname: string): boolean {
+  return pathname === SERVICE_WORKER_PATH || pathname === customAppManifestRoute
 }
 
 function isSharedNamespace(pathname: string): boolean {

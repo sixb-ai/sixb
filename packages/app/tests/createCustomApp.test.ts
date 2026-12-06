@@ -259,7 +259,12 @@ describe("createCustomApp.start", () => {
         join(tempRoot, ".sixb/dist/app/sixb-service-worker.js"),
         "self.skipWaiting()\n"
       )
-      for (const path of ["/shared-index.html", "/sixb-service-worker.js", "/missing.js"]) {
+      for (const path of [
+        "/shared-index.html",
+        "/sixb-service-worker.js",
+        "/app.webmanifest",
+        "/missing.js",
+      ]) {
         expect((await get(path)).status, path).toBe(404)
       }
 
