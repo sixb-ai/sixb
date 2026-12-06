@@ -1574,11 +1574,13 @@ ${renderSharedMetadataHead(metadata)}
       // beside the app's own pages and empty on a share domain. A secret is 22 base62 characters
       // and never holds the "_" every grant id does.
       function consumeBootstrap() {
-        const match = /^(\\/s)?\\/([^/]+)(\\/.*)?$/.exec(window.location.pathname)
+        // The app opens links under /s/, a share domain at its root.
+        const pathname = window.location.pathname
+        const prefix = pathname.startsWith("/s/") ? "/s" : ""
+        const match = /^\\/([^/]+)(\\/.*)?$/.exec(pathname.slice(prefix.length))
         if (!match) return null
-        const prefix = match[1] || ""
-        const segment = match[2]
-        if (match[3] === undefined && /^[0-9A-Za-z]{22}$/.test(segment)) {
+        const segment = match[1]
+        if (match[2] === undefined && /^[0-9A-Za-z]{22}$/.test(segment)) {
           // The secret leaves the address bar and its history entry before any other code loads.
           try {
             window.history.replaceState(window.history.state, "", prefix + "/")

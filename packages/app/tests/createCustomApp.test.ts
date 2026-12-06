@@ -474,9 +474,12 @@ describe("createCustomApp.start", () => {
       expect(root.status).toBe(200)
       expect(root.headers.get("cache-control")).toBe("no-store")
 
+      // A reload after the shell took the secret out of the address bar shows the shell, which says
+      // the link opens nothing.
+      expect((await fetch(`http://127.0.0.1:${port}/s/`)).status).toBe(200)
+
       for (const pathname of [
         "/s",
-        "/s/",
         "/s/shr_1/missing.js",
         "/s%2Fshr_1%2Freports%2Freport-1",
         "/shared-index.html",

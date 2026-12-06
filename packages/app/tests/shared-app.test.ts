@@ -74,6 +74,12 @@ describe("generated shared application bootstrap", () => {
       bootstrap: { prefix: "/s", grantId: "shr_1" },
     },
     {
+      name: "opens nothing once reloaded where the secret was taken out of the address bar",
+      pathname: "/s/",
+      events: [],
+      bootstrap: undefined,
+    },
+    {
       name: "opens a link on a share domain, where nothing comes before the secret",
       pathname: `/${SECRET}`,
       events: ["scrub /", "import", "start"],

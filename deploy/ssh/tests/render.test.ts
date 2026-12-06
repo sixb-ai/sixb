@@ -156,8 +156,11 @@ describe("deployment files", () => {
     const snippet = renderCaddySnippet({ ...release, shares: { domain: "share.example.com" } })
     const site = snippet.slice(snippet.indexOf("share.example.com {"))
 
+    // One path per inline matcher: Caddy refuses `handle /api/* /ws/*`, so the paths are named.
     expect(site).toStartWith(
-      ["share.example.com {", "\thandle /api/* /ws/* {", "\t\tencode {"].join("\n")
+      ["share.example.com {", "\t@api path /api/* /ws/*", "\thandle @api {", "\t\tencode {"].join(
+        "\n"
+      )
     )
     expect(site).toContain(
       [

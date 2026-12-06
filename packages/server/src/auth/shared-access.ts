@@ -32,8 +32,6 @@ const SHARED_CSRF_COOKIE_PREFIX = "sixb_share_csrf_"
  */
 const SHARED_SESSION_COOKIE_PATH = "/"
 const SHARED_CSRF_COOKIE_PATH = "/api"
-/** Where session cookies were set before they reached sockets: cleared with the current ones. */
-const LEGACY_SHARED_SESSION_COOKIE_PATH = "/api"
 const STORED_IDENTIFIER_MAX_LENGTH = 128
 
 const SHARED_SESSION_ROUTES = SIXB_API_ROUTES.filter((route) => route.sharedSession)
@@ -119,34 +117,12 @@ export class SharedAccessBoundary {
     this.throughShareDomain = throughShareDomain
   }
 
-  /**
-   * Fail closed before route parsing can emit a route-specific validation response. The share
-   * domain's pages hold shared links only: what comes through it opens a link or speaks for one.
-   */
-  preflightResponse(request: Request): Response | undefined {
-    if (isSharedAccessPublicRoute(request)) return
-    const selection = selectSharedAccessGrant(request)
-    if (selection.kind === "absent") {
-      return this.throughShareDomain(request) && !carriesItsOwnToken(request)
-        ? sharedAccessForbiddenResponse()
-        : undefined
-    }
-    if (
-      selection.kind === "conflict" ||
-      request.headers.has("authorization") ||
-      !isSharedSessionRoute(request)
-    ) {
-      return sharedAccessForbiddenResponse()
-    }
-    if (!isStoredIdentifier(selection.grantId)) return sharedAccessUnauthenticatedResponse()
-  }
-
   async resolveRequest(request: Request): Promise<SharedAccessRequestDecision> {
-    const preflight = this.preflightResponse(request)
-    if (preflight) return { kind: "deny", response: preflight }
     if (isSharedAccessPublicRoute(request)) return { kind: "absent" }
 
     const selection = selectSharedAccessGrant(request)
+    const refusal = this.refusal(request, selection)
+    if (refusal) return { kind: "deny", response: refusal }
     if (selection.kind !== "selected") return { kind: "absent" }
     const selectedGrantId = selection.grantId
 
@@ -170,6 +146,26 @@ export class SharedAccessBoundary {
     }
 
     return { kind: "allow", ...resolved }
+  }
+
+  /**
+   * Fails closed before route parsing can emit a route-specific validation response. The share
+   * domain's pages hold shared links only: what comes through it opens a link or speaks for one.
+   */
+  private refusal(request: Request, selection: SharedAccessGrantSelection): Response | undefined {
+    if (selection.kind === "absent") {
+      return this.throughShareDomain(request) && !carriesItsOwnToken(request)
+        ? sharedAccessForbiddenResponse()
+        : undefined
+    }
+    if (
+      selection.kind === "conflict" ||
+      request.headers.has("authorization") ||
+      !isSharedSessionRoute(request)
+    ) {
+      return sharedAccessForbiddenResponse()
+    }
+    if (!isStoredIdentifier(selection.grantId)) return sharedAccessUnauthenticatedResponse()
   }
 
   async exchange(request: Request, secret: string): Promise<ResolvedSharedAccess | null> {
@@ -303,15 +299,6 @@ export class SharedAccessBoundary {
         request,
         name: names.session,
         path: SHARED_SESSION_COOKIE_PATH,
-        value: "",
-        expiresAt: new Date(0),
-        maxAge: 0,
-        httpOnly: true,
-      }),
-      serializeSharedCookie({
-        request,
-        name: names.session,
-        path: LEGACY_SHARED_SESSION_COOKIE_PATH,
         value: "",
         expiresAt: new Date(0),
         maxAge: 0,

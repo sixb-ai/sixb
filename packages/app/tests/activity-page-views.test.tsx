@@ -23,7 +23,7 @@ installDom(["document", "navigator", "Node", "Element", "HTMLElement", "Event", 
  */
 test.each([
   "",
-  "/shared/shr_1",
+  "/s/shr_1",
 ])("page views report route patterns, never URL values (basename '%s')", async (basename) => {
   const root = await mkdtemp(join(tmpdir(), "sixb-activity-route-"))
   try {

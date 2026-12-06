@@ -42,7 +42,7 @@ afterEach(async () => {
 describe("generated nested layouts", () => {
   test.each([
     "",
-    "/shared/shr_1",
+    "/s/shr_1",
   ])("preserves nested layout state and params with basename '%s'", async (basename) => {
     const projectRoot = await mkdtemp(join(tmpdir(), "sixb-app-layout-runtime-"))
     const appDir = join(projectRoot, "app")

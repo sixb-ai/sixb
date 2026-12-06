@@ -60,28 +60,34 @@ export function resolveApiBrowserPolicy(
     ),
   ]
 
-  // Empty is an API serving no browser app: only its own origin is admitted.
-  return {
-    publicOrigin: policy.publicOrigin
-      ? normalizeHttpOrigin(policy.publicOrigin, "API public origin")
-      : undefined,
-    allowedOrigins,
-    ...(policy.shareOrigin
-      ? { shareOrigin: normalizeHttpOrigin(policy.shareOrigin, "share origin") }
-      : {}),
+  const publicOrigin = policy.publicOrigin
+    ? normalizeHttpOrigin(policy.publicOrigin, "API public origin")
+    : undefined
+  const shareOrigin = policy.shareOrigin
+    ? normalizeHttpOrigin(policy.shareOrigin, "share origin")
+    : undefined
+  // Everything arriving through the share domain speaks only for a link.
+  if (shareOrigin && (shareOrigin === publicOrigin || allowedOrigins.includes(shareOrigin))) {
+    throw new Error(
+      `[SixbServer] The share origin ${shareOrigin} must differ from the app's and the API's.`
+    )
   }
+
+  // Empty is an API serving no browser app: only its own origin is admitted.
+  return { publicOrigin, allowedOrigins, ...(shareOrigin ? { shareOrigin } : {}) }
 }
 
-/** Whether the request came through the share domain: sent to it, or from a page on it. */
-export function arrivesThroughShareDomain(
+/** The share origin when the request came through it, sent to it or from a page on it. */
+export function shareOriginOf(
   policy: ResolvedSixbApiBrowserPolicy,
   request: Request
-): boolean {
-  if (!policy.shareOrigin) return false
-  return (
-    new URL(request.url).host === new URL(policy.shareOrigin).host ||
-    request.headers.get("origin") === policy.shareOrigin
-  )
+): string | undefined {
+  const { shareOrigin } = policy
+  if (!shareOrigin) return undefined
+  const through =
+    new URL(request.url).host === new URL(shareOrigin).host ||
+    request.headers.get("origin") === shareOrigin
+  return through ? shareOrigin : undefined
 }
 
 export function createApiBrowserAuthContextResolver(

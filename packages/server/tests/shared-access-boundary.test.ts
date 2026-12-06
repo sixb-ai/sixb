@@ -365,7 +365,7 @@ describe("shared-access request boundary", () => {
     }
   })
 
-  // Regression proof: return `undefined` for an absent selector in `preflightResponse` and the
+  // Regression proof: return `undefined` for an absent selector in `refusal` and the
   // member read through the share domain answers 200.
   test("lets the share domain speak only for a link, never for a member", async () => {
     const share = "https://share.example.test"
@@ -633,10 +633,9 @@ describe("shared-access request boundary", () => {
     expect(signedOut.status).toBe(200)
     expect(await signedOut.json()).toEqual({ signedOut: true })
     expect(getSetCookies(signedOut).every((cookie) => cookie.includes("Max-Age=0"))).toBe(true)
-    // The session cookie a link set before it reached the sockets goes too.
+    // The session cookie, which reaches the sockets, and the CSRF cookie, which only the API needs.
     expect(getSetCookies(signedOut).map((cookie) => cookie.match(/Path=[^;]+/)?.[0])).toEqual([
       "Path=/",
-      "Path=/api",
       "Path=/api",
     ])
 

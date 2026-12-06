@@ -1001,8 +1001,9 @@ function sharedAppDevRoutes(
   }
 }
 
+/** A link's page, and `/s/` alone: where the shell leaves the address bar once it took the secret. */
 function isSharedAppRoute(pathname: string): boolean {
-  return /^\/s\/[^/]+(?:\/.*)?$/.test(pathname)
+  return /^\/s\/(?:[^/]+(?:\/.*)?)?$/.test(pathname)
 }
 
 function isSharedNamespace(pathname: string): boolean {

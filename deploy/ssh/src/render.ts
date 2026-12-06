@@ -198,7 +198,8 @@ function shareSite(release: DeployRelease): string[] {
   return [
     [
       `${release.shares.domain} {`,
-      "\thandle /api/* /ws/* {",
+      "\t@api path /api/* /ws/*",
+      "\thandle @api {",
       ...compressJson().map((line) => `\t${line}`),
       `\t\treverse_proxy ${api.http.host}:${api.http.port} {`,
       "\t\t\tlb_try_duration 5s",

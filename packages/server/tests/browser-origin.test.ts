@@ -42,6 +42,18 @@ describe("API browser policy", () => {
     })
   })
 
+  test("refuses a share origin that is the app's or the API's", () => {
+    for (const shareOrigin of ["https://api.example.com", "https://app.example.com/"]) {
+      expect(() =>
+        resolveApiBrowserPolicy({
+          publicOrigin: "https://api.example.com",
+          allowedOrigins: ["https://app.example.com"],
+          shareOrigin,
+        })
+      ).toThrow("must differ from the app's and the API's")
+    }
+  })
+
   test("bases a frame on the domain it was opened through", () => {
     const policy = resolveApiBrowserPolicy({
       publicOrigin: "https://api.example.com",
