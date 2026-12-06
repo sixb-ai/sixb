@@ -64,7 +64,7 @@ describe("generated shared application bootstrap", () => {
     {
       name: "removes a link's secret from the address bar before importing any shared code",
       pathname: `/s/${SECRET}`,
-      events: ["scrub /s/", "import", "start"],
+      events: ["scrub /s/?utm_source=newsletter", "import", "start"],
       bootstrap: { prefix: "/s", secret: SECRET },
     },
     {
@@ -82,7 +82,7 @@ describe("generated shared application bootstrap", () => {
     {
       name: "opens a link on a share domain, where nothing comes before the secret",
       pathname: `/${SECRET}`,
-      events: ["scrub /", "import", "start"],
+      events: ["scrub /?utm_source=newsletter", "import", "start"],
       bootstrap: { prefix: "", secret: SECRET },
     },
     {
@@ -379,7 +379,8 @@ async function executeSharedShellBootstrap(
     location: {
       hash: "#section",
       pathname: options.pathname,
-      search: "?caller=discarded",
+      // A link's UTM parameters: the visit's arrival reads them once the session opens.
+      search: "?utm_source=newsletter",
     },
     history: {
       state: null,

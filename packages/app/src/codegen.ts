@@ -1582,8 +1582,13 @@ ${renderSharedMetadataHead(metadata)}
         const segment = match[1]
         if (match[2] === undefined && /^[0-9A-Za-z]{22}$/.test(segment)) {
           // The secret leaves the address bar and its history entry before any other code loads.
+          // The query stays: its UTM parameters are how the visit arrived, read once it opens.
           try {
-            window.history.replaceState(window.history.state, "", prefix + "/")
+            window.history.replaceState(
+              window.history.state,
+              "",
+              prefix + "/" + window.location.search
+            )
           } catch {
             return null
           }
