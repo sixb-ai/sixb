@@ -649,6 +649,23 @@ describe("more of what a reader does mid-answer", () => {
     expect(root.textContent).toContain("Sent once this answer ends")
   })
 
+  // Guard proof: rethrow every refusal in send()'s `inOrder` task; the server's "someone else's
+  // turn" refusal sends the words back to the input with an error.
+  test("a steer the server says is someone else's turn waits after it instead", async () => {
+    const server = new FakeAgentServer()
+    const { app, root } = await answering(server)
+    server.hold("postMessage", { status: 403, code: "not_run_requester" })
+
+    await send(app, STEER)
+    await settle()
+
+    expect(shown(root, STEER)).toBe(1)
+    expect(composerText(app)).toBe("")
+    expect(app.view.queryByText("Couldn't send your message. Please try again.")).toBeNull()
+    expect(server.thread("thr_1").inbox.map((item) => item.mode)).toEqual(["queue"])
+    expect(root.textContent).toContain("Sent once this answer ends")
+  })
+
   test("a refused steer leaves the tray and comes back to the input", async () => {
     const server = new FakeAgentServer()
     const { app, root } = await answering(server)

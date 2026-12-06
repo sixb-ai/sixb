@@ -797,19 +797,32 @@ export function useAgentConversation({
             waitingItem({ key, threadId: targetThreadId, text, attachments, where, user }),
           ])
         }
-        // After the message before it, so it reaches the turn that one starts.
-        const response = await pendingSends.inOrder(targetThreadId, () =>
+        const post = (delivery: AgentMessageDelivery) =>
           sendWithRequesterSettings((settings) =>
             postMessage.mutateAsync({
               path: { threadId: targetThreadId },
               body: {
                 ...messageBody(text, attachments, context, selection, settings),
                 ...turnApprovalMode,
-                ...(where === "auto" ? {} : { delivery: where }),
+                ...(delivery === "auto" ? {} : { delivery }),
               },
             })
           )
-        )
+        // After the message before it, so it reaches the turn that one starts.
+        const response = await pendingSends.inOrder(targetThreadId, async () => {
+          try {
+            return await post(where)
+          } catch (error) {
+            // Only whoever asked for the running turn steers it. One the API says is someone
+            // else's takes the message after it instead, so a wrong guess never loses it.
+            const notTheirs = isSixbApiError(error) && error.code === "not_run_requester"
+            if (where !== "steer" || !notTheirs) throw error
+            pendingSends.setWaitingItems(targetThreadId, (current) =>
+              current.map((item) => (item.id === key ? { ...item, mode: "queue" } : item))
+            )
+            return post("queue")
+          }
+        })
         const { item } = response
         if (item) {
           // The tray's line keeps its key, and stays until the inbox read holds the message.
