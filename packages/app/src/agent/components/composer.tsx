@@ -1268,7 +1268,10 @@ export const Composer = memo(function Composer({
               </span>
             </span>
             {contextEntries.length > 0 || attachments.length > 0 ? (
-              <div className="order-first flex basis-full flex-wrap gap-1.5 px-0.5 pt-0.5 pb-1">
+              // Its least width is no chip's whole name: a chip keeps to its share of the row
+              // only once the row has a width, so without `min-w-0` a long name widens the row
+              // past the composer instead of wrapping.
+              <div className="order-first flex min-w-0 basis-full flex-wrap gap-1.5 px-0.5 pt-0.5 pb-1">
                 <ContextChips
                   entries={contextEntries}
                   onRemove={removeContext}

@@ -33,7 +33,9 @@ export interface ContextChipsProps {
 export function ContextChips({ entries, onRemove, className }: ContextChipsProps) {
   if (entries.length === 0) return null
   return (
-    <div className={cn("flex flex-wrap gap-1.5", className)}>
+    // Never wider than where it sits: a chip's 100% share means nothing until the row has a width,
+    // and a long name would otherwise set it.
+    <div className={cn("flex max-w-full min-w-0 flex-wrap gap-1.5", className)}>
       {entries.map((entry, index) => (
         <ContextChip
           key={`${agentContextIdentity(entry.context)}:${entry.origin}:${index}`}
