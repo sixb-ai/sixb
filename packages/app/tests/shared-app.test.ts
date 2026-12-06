@@ -28,6 +28,8 @@ async function createFixture(): Promise<SharedAppFixture> {
   return { root, appDir, generatedDir }
 }
 
+const SECRET = "S".repeat(22)
+
 describe("generated shared application bootstrap", () => {
   const roots: string[] = []
 
@@ -35,7 +37,7 @@ describe("generated shared application bootstrap", () => {
     await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
   })
 
-  test("aborts the executable bootstrap when the fragment cannot be scrubbed", async () => {
+  test("aborts the executable bootstrap when the secret cannot leave the address bar", async () => {
     const fixture = await createFixture()
     roots.push(fixture.root)
     const { sharedHtmlPath } = await generateAppEntry(fixture.root, fixture.generatedDir)
@@ -43,6 +45,7 @@ describe("generated shared application bootstrap", () => {
     let sharedImports = 0
 
     await executeSharedShellBootstrap(shell, {
+      pathname: `/s/${SECRET}`,
       replaceState() {
         throw new DOMException("history unavailable", "SecurityError")
       },
@@ -56,28 +59,33 @@ describe("generated shared application bootstrap", () => {
   })
 
   // The shell's inline bootstrap runs here with the browser stubbed. Removing or moving the scrub
-  // reorders the events; scrubbing every fragment strips an ordinary page anchor on reload.
+  // reorders the events; reading a grant id as a secret, or the reverse, changes the bootstrap.
   test.each([
     {
-      name: "scrubs a canonical link secret before importing any shared code",
-      hash: `#${"S".repeat(43)}`,
-      pathname: "/shared/shr_1/reports/report-1",
-      events: ["scrub", "import", "start"],
-      bootstrap: {
-        basename: "/shared/shr_1",
-        grantId: "shr_1",
-        requestedPath: "/reports/report-1",
-        secret: "S".repeat(43),
-      },
+      name: "removes a link's secret from the address bar before importing any shared code",
+      pathname: `/s/${SECRET}`,
+      events: ["scrub /s/", "import", "start"],
+      bootstrap: { prefix: "/s", secret: SECRET },
     },
     {
-      name: "leaves an ordinary page anchor on the URL and restores the session without a secret",
-      hash: "#section",
-      pathname: "/shared/shr_1",
+      name: "resumes an open link by the grant in its path, page and anchor left as they are",
+      pathname: "/s/shr_1/reports/report-1",
       events: ["import", "start"],
-      bootstrap: { basename: "/shared/shr_1", grantId: "shr_1", requestedPath: "/", secret: null },
+      bootstrap: { prefix: "/s", grantId: "shr_1" },
     },
-  ])("$name", async ({ hash, pathname, events: expectedEvents, bootstrap }) => {
+    {
+      name: "opens a link on a share domain, where nothing comes before the secret",
+      pathname: `/${SECRET}`,
+      events: ["scrub /", "import", "start"],
+      bootstrap: { prefix: "", secret: SECRET },
+    },
+    {
+      name: "resumes an open link on a share domain",
+      pathname: "/shr_1",
+      events: ["import", "start"],
+      bootstrap: { prefix: "", grantId: "shr_1" },
+    },
+  ])("$name", async ({ pathname, events: expectedEvents, bootstrap }) => {
     const fixture = await createFixture()
     roots.push(fixture.root)
     const { sharedHtmlPath } = await generateAppEntry(fixture.root, fixture.generatedDir)
@@ -86,10 +94,9 @@ describe("generated shared application bootstrap", () => {
     let receivedBootstrap: unknown
 
     await executeSharedShellBootstrap(shell, {
-      hash,
       pathname,
-      replaceState() {
-        events.push("scrub")
+      replaceState(_state, _title, url) {
+        events.push(`scrub ${url}`)
       },
       async loadSharedMain() {
         events.push("import")
@@ -106,101 +113,46 @@ describe("generated shared application bootstrap", () => {
     expect(receivedBootstrap).toEqual(bootstrap)
   })
 
-  test("preserves ordinary anchors on restore and trusts the server destination after exchange", async () => {
+  test("exchanges a secret once, then shows the grant's page before any app code loads", async () => {
     const fixture = await createFixture()
     roots.push(fixture.root)
     const { sharedMainPath } = await generateAppEntry(fixture.root, fixture.generatedDir)
     const sharedMain = await readFile(sharedMainPath, "utf-8")
 
-    // A #section fragment reaches this bootstrap as a null secret (see the bootstrap cases above),
-    // and the controller restores the HttpOnly session through the same establish(null) path.
-    expect(sharedMain).toContain("const session = await controller.establish(secret)")
-
-    // Only a successful one-time exchange replaces the caller-supplied destination. A restore
-    // keeps its current suffix, search, and ordinary hash for normal page navigation/reloads.
-    const establish = sharedMain.indexOf("const session = await controller.establish(secret)")
-    const forgetSecret = sharedMain.indexOf("secret = null", establish)
-    const rememberDestination = sharedMain.indexOf(
-      "if (exchangedSecret) canonicalDestinationPath = session.destinationPath",
-      forgetSecret
+    const exchange = sharedMain.indexOf("await exchangeSixbSharedLink(config, secret)")
+    const forgetSecret = sharedMain.indexOf("secret = null", exchange)
+    const connect = sharedMain.indexOf("controller = connect(grantId)", forgetSecret)
+    const accept = sharedMain.indexOf("session = controller.accept(exchanged)", connect)
+    const showPage = sharedMain.indexOf(
+      "if (!showPage(basenameOf(grantId) + session.destinationPath)) return",
+      accept
     )
-    const canonicalize = sharedMain.indexOf(
-      "if (!canonicalizeInitialDestination(basename, canonicalDestinationPath)) return",
-      rememberDestination
-    )
-    const retireSession = sharedMain.indexOf(
-      "await controller.signOut().catch(() => undefined)",
-      canonicalize
-    )
-    const clearDestination = sharedMain.indexOf("canonicalDestinationPath = null", canonicalize)
-    const loadStyles = sharedMain.indexOf("await loadAppStyles?.()", clearDestination)
+    const resume = sharedMain.indexOf("session = await controller.getSession()", showPage)
+    const loadStyles = sharedMain.indexOf("await loadAppStyles?.()", resume)
     const importApp = sharedMain.indexOf('await import("./app-runtime")', loadStyles)
-
-    // A successful exchange is never replayed: retries call establish(null). The destination is
-    // kept pending across a failed second replaceState, so no app module can load under the
-    // caller-controlled path before canonicalization eventually succeeds.
-    expect(forgetSecret).toBeGreaterThan(establish)
-    expect(rememberDestination).toBeGreaterThan(forgetSecret)
-    expect(canonicalize).toBeGreaterThan(rememberDestination)
-    // Regression proof: remove the fail-closed sign-out after a canonicalization failure and this
-    // ordering contract fails. A reload must not restore the new session on the caller's path.
-    expect(retireSession).toBeGreaterThan(canonicalize)
-    expect(clearDestination).toBeGreaterThan(retireSession)
-    expect(loadStyles).toBeGreaterThan(clearDestination)
-    expect(importApp).toBeGreaterThan(loadStyles)
-    expect(sharedMain).toContain("let canonicalDestinationPath: string | null = null")
-    expect(sharedMain).toContain("if (canonicalDestinationPath !== null) {")
-    expect(sharedMain).toContain("if (!appStylesLoaded) {")
-    expect(sharedMain).toContain("loadAppStyles = undefined")
-    const secretCapture = "let secret = bootstrap.secret"
-    expect(
-      sharedMain.slice(sharedMain.indexOf(secretCapture) + secretCapture.length)
-    ).not.toContain("bootstrap.")
-    expect(sharedMain).toContain("const canonicalPath = basename + destinationPath")
-    expect(sharedMain).toContain('window.location.search !== ""')
-    expect(sharedMain).toContain('window.location.hash !== ""')
-    expect(sharedMain).toContain("window.location.replace(canonicalPath)")
-    expect(sharedMain).toContain("return false")
-    expect(sharedMain).toContain("if (activeController === controller) activeController = null")
-  })
-
-  test("establishes delegated authority before importing the ordinary app runtime", async () => {
-    const fixture = await createFixture()
-    roots.push(fixture.root)
-    const { mainPath, runtimePath, sharedMainPath } = await generateAppEntry(
-      fixture.root,
-      fixture.generatedDir
+    const start = sharedMain.indexOf(
+      "startApp({ basename: basenameOf(grantId), sharedSession: session })",
+      importApp
     )
-    const main = await readFile(mainPath, "utf-8")
-    const runtime = await readFile(runtimePath, "utf-8")
-    const sharedMain = await readFile(sharedMainPath, "utf-8")
 
-    const configure = sharedMain.indexOf("configureSixbSharedBrowserClient(runtimeConfig")
-    const establish = sharedMain.indexOf("await controller.establish(secret)")
-    const appImport = sharedMain.indexOf('await import("./app-runtime")')
-    const start = sharedMain.indexOf("startApp({ basename, sharedSession: session })")
+    // A retry after a successful exchange resumes the session: the secret is never sent twice.
+    // The page the grant names is in the address bar before the app runtime is imported.
+    expect(exchange).toBeGreaterThan(-1)
+    expect(forgetSecret).toBeGreaterThan(exchange)
+    expect(connect).toBeGreaterThan(forgetSecret)
+    expect(accept).toBeGreaterThan(connect)
+    expect(showPage).toBeGreaterThan(accept)
+    expect(resume).toBeGreaterThan(showPage)
+    expect(loadStyles).toBeGreaterThan(resume)
+    expect(importApp).toBeGreaterThan(loadStyles)
+    expect(start).toBeGreaterThan(importApp)
+    expect(sharedMain).toContain('window.history.replaceState(window.history.state, "", path)')
+    expect(sharedMain).toContain("window.location.replace(path)")
 
-    expect(configure).toBeGreaterThan(-1)
-    expect(establish).toBeGreaterThan(configure)
-    expect(appImport).toBeGreaterThan(establish)
-    expect(start).toBeGreaterThan(appImport)
     expect(sharedMain).not.toContain('from "./app-runtime"')
     expect(sharedMain).not.toContain('from "./routes"')
     expect(sharedMain).not.toContain("RootLayout")
-    expect(sharedMain).not.toContain("useSharedAccess")
     expect(sharedMain).toContain("readonly loadAppStyles?: () => Promise<void>")
-
-    expect(main).toContain('from "./app-runtime"')
-    expect(runtime).toContain('import { activityRoutePaths, routePaths, routes } from "./routes"')
-    expect(runtime).toContain("return useRoutes(appRoutes)")
-    expect(runtime).toContain("matchPath(path, appPath)")
-    expect(runtime).toContain('import "../../app/globals.css"')
-    expect(runtime).toContain(
-      'import RootLayout, * as rootLayoutModule from "../../app/layout.tsx"'
-    )
-    expect(runtime).toContain("<QueryClientProvider client={queryClient}>")
-    expect(runtime).toContain("<BrowserRouter basename={basename}>")
-    expect(runtime).toContain("startApp(options: StartAppOptions = {})")
   })
 
   test("hands the session the bootstrap loaded to the app instead of fetching it again", async () => {
@@ -220,7 +172,9 @@ describe("generated shared application bootstrap", () => {
     )
     // A shared link has no member session to hand over: the guest's session goes instead, and
     // nothing asks for a member's.
-    expect(sharedMain).toContain("startApp({ basename, sharedSession: session })")
+    expect(sharedMain).toContain(
+      "startApp({ basename: basenameOf(grantId), sharedSession: session })"
+    )
     expect(runtime).toContain(
       "if (options.sharedSession) keepSharedSession(queryClient, options.sharedSession)"
     )
@@ -260,14 +214,12 @@ describe("generated shared application bootstrap", () => {
     expect(sharedMain).toContain("document.documentElement.lang = browserAppLocale()")
     expect(shell).toContain('document.documentElement.lang = language || "en"')
     expect(shell).toContain("Ce lien de partage est invalide")
-    expect(sharedMain).not.toContain("bootstrap.grantId +")
-    expect(sharedMain).not.toContain("bootstrap.requestedPath +")
     expect(sharedMain).not.toContain('", error)')
 
-    // Shared anchors are captured before React Router can put their fragment in the OIDC document;
+    // Shared links are captured before React Router can open them in a member's document;
     // programmatic navigation gates the page tree while forcing the document boundary.
     expect(runtime).toContain(
-      'const RESERVED_PATH_PREFIXES = ["/api", "/auth", "/ws", "/docs", "/shared"]'
+      'const RESERVED_PATH_PREFIXES = ["/api", "/auth", "/ws", "/docs", "/s"]'
     )
     expect(runtime).toContain("if (isReservedPath(appPath)) return")
     expect(runtime).toContain("<SharedDocumentLinkInterceptor basename={basename} />")
@@ -314,7 +266,7 @@ describe("generated shared application bootstrap", () => {
     // the live session keeps Sixb's own screen.
     const established = sharedMain.indexOf("} else if (established) {")
     const builtIn = sharedMain.indexOf('renderSharedFallback("unavailable")', established)
-    const dispose = sharedMain.indexOf("controller.dispose()", established)
+    const dispose = sharedMain.indexOf("controller?.dispose()", established)
     const custom = sharedMain.indexOf("renderUnavailable(loadAppStyles)", established)
     expect(established).toBeGreaterThan(-1)
     expect(builtIn).toBeGreaterThan(established)
@@ -336,7 +288,7 @@ describe("generated shared application bootstrap", () => {
     )
   })
 
-  test("rejects app/shared pages because shared links reuse ordinary pages", async () => {
+  test("rejects app/s pages because shared links open there and reuse ordinary pages", async () => {
     const fixture = await createFixture()
     roots.push(fixture.root)
 
@@ -344,22 +296,22 @@ describe("generated shared application bootstrap", () => {
       generateRouteManifest(
         [
           {
-            path: "/shared/:grantId",
-            filePath: join(fixture.appDir, "shared", "[grantId]", "page.tsx"),
-            relativePath: "shared/[grantId]/page.tsx",
+            path: "/s/:grantId",
+            filePath: join(fixture.appDir, "s", "[grantId]", "page.tsx"),
+            relativePath: "s/[grantId]/page.tsx",
           },
         ],
         fixture.generatedDir
       )
-    ).rejects.toThrow('shared/[grantId]/page.tsx maps to the reserved "/shared/:grantId" route')
+    ).rejects.toThrow('s/[grantId]/page.tsx maps to the reserved "/s/:grantId" route')
 
     await expect(
       generateRouteManifest(
         [
           {
-            path: "/shares",
-            filePath: join(fixture.appDir, "shares", "page.tsx"),
-            relativePath: "shares/page.tsx",
+            path: "/shared",
+            filePath: join(fixture.appDir, "shared", "page.tsx"),
+            relativePath: "shared/page.tsx",
           },
         ],
         fixture.generatedDir
@@ -369,9 +321,8 @@ describe("generated shared application bootstrap", () => {
 })
 
 interface SharedShellHarnessOptions {
-  readonly hash?: string
-  readonly pathname?: string
-  readonly replaceState: () => void
+  readonly pathname: string
+  readonly replaceState: (state: unknown, title: string, url: string) => void
   readonly loadSharedMain: () => Promise<{
     readonly startSharedApp: (bootstrap: unknown) => void
   }>
@@ -420,8 +371,8 @@ async function executeSharedShellBootstrap(
   }
   const windowStub = {
     location: {
-      hash: options.hash ?? `#${"S".repeat(43)}`,
-      pathname: options.pathname ?? "/shared/shr_1/reports/report-1",
+      hash: "#section",
+      pathname: options.pathname,
       search: "?caller=discarded",
     },
     history: {

@@ -381,7 +381,7 @@ describe("shared-access request boundary", () => {
     expect(secondCookies[0]).toContain(`${secondNames.session}=`)
 
     const secureExchange = await fixture.app.fetch(
-      new Request(`https://api.example.test/api/shared-access/${first.grant.id}/exchange`, {
+      new Request("https://api.example.test/api/shared-access/exchange", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ secret: first.secret }),
@@ -602,24 +602,19 @@ describe("shared-access request boundary", () => {
   test("keeps invalid, unknown, revoked, and malformed link credentials indistinguishable", async () => {
     const fixture = await createFixture()
     const invitation = await issueGrant(fixture, "report-1")
-    const wrongSecret = "A".repeat(43)
-    const invalid = await exchange(fixture, { ...invitation, secret: wrongSecret })
-    const unknown = await exchange(fixture, {
-      ...invitation,
-      grant: { ...invitation.grant, id: "shr_unknown" },
-      secret: wrongSecret,
-    })
+    const unknown = await exchange(fixture, { ...invitation, secret: "A".repeat(22) })
+    const longer = await exchange(fixture, { ...invitation, secret: "A".repeat(43) })
     await fixture.issuer.shares.revoke(invitation.grant.id)
     const revoked = await exchange(fixture, invitation)
     const malformed = await fixture.app.fetch(
-      new Request(`http://api.localhost/api/shared-access/${invitation.grant.id}/exchange`, {
+      new Request("http://api.localhost/api/shared-access/exchange", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ secret: "must-not-be-reflected" }),
       })
     )
 
-    for (const response of [invalid, unknown, revoked, malformed]) {
+    for (const response of [unknown, longer, revoked, malformed]) {
       const text = await response.text()
       expect(response.status).toBe(401)
       expect(JSON.parse(text)).toEqual({ error: "Shared access session is invalid" })
@@ -760,7 +755,7 @@ function exchange(
   headers: Record<string, string> = {}
 ) {
   return fixture.app.fetch(
-    new Request(`http://api.localhost/api/shared-access/${invitation.grant.id}/exchange`, {
+    new Request("http://api.localhost/api/shared-access/exchange", {
       method: "POST",
       headers: { ...headers, "content-type": "application/json" },
       body: JSON.stringify({ secret: invitation.secret }),

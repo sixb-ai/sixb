@@ -8,6 +8,7 @@ import { ShareGrantStorageError } from "./errors"
 import type {
   CreateShareGrantInput,
   GetShareGrantByIdInput,
+  GetShareGrantByTokenHashInput,
   ListShareGrantsInput,
   NormalizedListShareGrantsInput,
   RevokeShareGrantInput,
@@ -19,7 +20,7 @@ const DEFAULT_LIST_LIMIT = 50
 const MAX_LIST_LIMIT = 200
 const MAX_DESTINATION_PATH_LENGTH = 4_096
 const SHA256_HEX = /^[0-9a-f]{64}$/
-const SHARED_APP_PATH_PREFIX = "/shared"
+const SHARED_APP_PATH_PREFIX = "/s"
 
 /** Normalize, detach, and derive every persisted field owned by Share grant storage. */
 export function normalizeShareGrantCreate(input: CreateShareGrantInput): ShareGrantRecord {
@@ -128,6 +129,16 @@ export function normalizeGetShareGrantByIdInput(
   return {
     projectId: identifier(input.projectId, "Project id"),
     id: identifier(input.id, "Share grant id"),
+  }
+}
+
+export function normalizeGetShareGrantByTokenHashInput(
+  input: GetShareGrantByTokenHashInput
+): GetShareGrantByTokenHashInput {
+  if (!isRecord(input)) throw invalidInput("Share grant lookup input must be an object.")
+  return {
+    projectId: identifier(input.projectId, "Project id"),
+    tokenHash: sha256(input.tokenHash, "Share token hash"),
   }
 }
 
@@ -282,9 +293,7 @@ function normalizeDestinationPath(value: unknown): string {
     throw invalidInput("Share destination path must contain valid percent-encoding.")
   }
   if (decoded === SHARED_APP_PATH_PREFIX || decoded.startsWith(`${SHARED_APP_PATH_PREFIX}/`)) {
-    throw invalidInput(
-      "Share destination path must not use the framework-owned '/shared' namespace."
-    )
+    throw invalidInput("Share destination path must not use the framework-owned '/s' namespace.")
   }
   return value
 }

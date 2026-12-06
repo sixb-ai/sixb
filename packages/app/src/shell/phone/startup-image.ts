@@ -7,11 +7,11 @@ import { LAUNCH_ICON_SIZE } from "./launch"
  * image per screen size and orientation, exactly sized. In Safari on an iPhone or iPad this draws
  * the two for the screen in hand, so whatever device adds the app has its own: the app's background
  * with its icon in the middle, matching the loading shell it hands over to. They follow the app's
- * theme until the app is added. Nothing runs once installed, on a shared link, elsewhere, or
- * without canvas.
+ * theme until the app is added. Nothing runs once installed, elsewhere, or without canvas; a
+ * shared link never asks for it.
  */
 export function watchStartupImages(): () => void {
-  if (!isIOS() || isInstalledApp() || window.location.pathname.startsWith("/shared/")) {
+  if (!isIOS() || isInstalledApp()) {
     return () => undefined
   }
 

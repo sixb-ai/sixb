@@ -2671,7 +2671,7 @@ export const exchangeSharedAccess = <ThrowOnError extends boolean = false>(
     ExchangeSharedAccessErrors,
     ThrowOnError
   >({
-    url: "/api/shared-access/{grantId}/exchange",
+    url: "/api/shared-access/exchange",
     ...options,
     headers: {
       "Content-Type": "application/json",

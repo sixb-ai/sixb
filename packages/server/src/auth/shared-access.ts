@@ -18,6 +18,7 @@ import { hasForegroundSessionActivity } from "./session-activity"
 
 export const SHARED_ACCESS_GRANT_HEADER_NAME = "x-sixb-share-grant"
 const SHARED_ACCESS_GRANT_QUERY_PARAM = "shareGrant"
+export const SHARED_ACCESS_EXCHANGE_PATH = "/api/shared-access/exchange"
 
 const SHARED_SESSION_COOKIE_PREFIX = "sixb_share_session_"
 const SHARED_CSRF_COOKIE_PREFIX = "sixb_share_csrf_"
@@ -160,15 +161,8 @@ export class SharedAccessBoundary {
     return { kind: "allow", ...resolved }
   }
 
-  async exchange(
-    request: Request,
-    grantId: string,
-    secret: string
-  ): Promise<ResolvedSharedAccess | null> {
-    if (!isStoredIdentifier(grantId)) return null
-    const protocol = this.getProtocol()
-
-    const credential = await protocol.exchange(grantId, secret)
+  async exchange(request: Request, secret: string): Promise<ResolvedSharedAccess | null> {
+    const credential = await this.getProtocol().exchange(secret)
     if (!credential) return null
 
     const csrfToken = generateCsrfToken()
@@ -176,7 +170,7 @@ export class SharedAccessBoundary {
       context: credential.context,
       cookies: this.createCookieHeaders({
         request,
-        grantId,
+        grantId: credential.context.grantId,
         sessionValue: credential.cookieValue,
         csrfToken,
         expiresAt: credential.context.expiresAt,
@@ -379,16 +373,15 @@ export function isSharedAccessPublicRoute(request: Request): boolean {
 export function isSharedAccessPublicPath(pathname: string, requestMethod: string): boolean {
   const method = requestMethod.toUpperCase()
   const normalizedPathname = normalizeRoutePath(pathname)
+  if (method === "POST" && normalizedPathname === SHARED_ACCESS_EXCHANGE_PATH) return true
   const suffix =
-    method === "POST" && normalizedPathname.endsWith("/exchange")
-      ? "exchange"
-      : method === "GET" && normalizedPathname.endsWith("/session")
-        ? "session"
-        : method === "POST" && normalizedPathname.endsWith("/sign-out")
-          ? "sign-out"
-          : method === "PUT" && normalizedPathname.endsWith("/name")
-            ? "name"
-            : null
+    method === "GET" && normalizedPathname.endsWith("/session")
+      ? "session"
+      : method === "POST" && normalizedPathname.endsWith("/sign-out")
+        ? "sign-out"
+        : method === "PUT" && normalizedPathname.endsWith("/name")
+          ? "name"
+          : null
   if (!suffix) return false
   return matchesPathPattern(normalizedPathname, `/api/shared-access/:grantId/${suffix}`)
 }

@@ -280,7 +280,7 @@ describe("the app's service worker", () => {
     for (const url of [
       "/api/v1/objects",
       "/auth/sign-in",
-      "/shared/abc",
+      "/s/abc",
       "https://api.example.com/v1",
     ]) {
       expect(await worker.fetch(url, "navigate")).toBeUndefined()

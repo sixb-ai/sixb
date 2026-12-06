@@ -1,4 +1,5 @@
 export { GUEST_NAME_MAX_LENGTH, guestName } from "./guest-name"
+export { SHARE_LINK_SECRET_PATTERN } from "./link"
 export type {
   SharedSessionContext,
   SharedSessionCredential,

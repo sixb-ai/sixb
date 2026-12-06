@@ -23,7 +23,7 @@ export interface ShareGrantRecord {
   readonly authoritySnapshot: ShareAuthoritySnapshot
   /** SHA-256 of the canonical authority snapshot. */
   readonly authorityDigest: string
-  /** SHA-256 of the one-time link secret. The plaintext secret is never durable. */
+  /** SHA-256 of the link's secret, which finds the grant. The plaintext secret is never durable. */
   readonly tokenHash: string
   readonly destinationPath: string
   readonly createdAt: Date
@@ -41,6 +41,11 @@ export type CreateShareGrantInput = Omit<
 export interface GetShareGrantByIdInput {
   readonly projectId: string
   readonly id: string
+}
+
+export interface GetShareGrantByTokenHashInput {
+  readonly projectId: string
+  readonly tokenHash: string
 }
 
 export interface GetShareGrantsByIdsInput {
@@ -100,6 +105,9 @@ export interface ShareGrantStorage {
 
   /** Load one project-scoped grant, including expired or revoked grants, or return null. */
   getById(input: GetShareGrantByIdInput): Promise<ShareGrantRecord | null>
+
+  /** Load the project's grant whose link secret hashes to `tokenHash`, or return null. */
+  getByTokenHash(input: GetShareGrantByTokenHashInput): Promise<ShareGrantRecord | null>
 
   /** The grants found, revoked and expired ones included, in first-occurrence input order. */
   getByIds(input: GetShareGrantsByIdsInput): Promise<readonly ShareGrantRecord[]>

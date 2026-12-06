@@ -2,7 +2,7 @@ import { readdir } from "node:fs/promises"
 import { join, relative } from "node:path"
 
 const dynamicSegmentPattern = /^\[([\w-]+)\]$/
-const reservedRoutePrefixes = ["/api", "/auth", "/ws", "/docs", "/__sixb", "/shared"] as const
+const reservedRoutePrefixes = ["/api", "/auth", "/ws", "/docs", "/__sixb", "/s"] as const
 const reservedRoutePaths = new Set(["/app.webmanifest"])
 
 export interface PageRoute {
@@ -134,9 +134,9 @@ function validateChildDirectories(
 
   for (const entry of entries) {
     if (!entry.isDirectory()) continue
-    if (!relativeDir && entry.name.toLowerCase() === "shared") {
+    if (!relativeDir && entry.name.toLowerCase() === "s") {
       throw new Error(
-        "[SixbCustomApp] app/shared is reserved for framework-managed shared links. " +
+        "[SixbCustomApp] app/s is reserved: shared links open under /s. " +
           "Move this page to another route."
       )
     }
@@ -194,7 +194,7 @@ function assertRouteIsAvailable(path: string, relativePath: string): void {
   if (!reserved) return
 
   throw new Error(
-    `[SixbCustomApp] Page ${displayAppPath(relativePath)} resolves to reserved framework path '${path}'. Choose a route outside /api, /auth, /ws, /docs, /__sixb, /shared, and /app.webmanifest.`
+    `[SixbCustomApp] Page ${displayAppPath(relativePath)} resolves to reserved framework path '${path}'. Choose a route outside /api, /auth, /ws, /docs, /__sixb, /s, and /app.webmanifest.`
   )
 }
 

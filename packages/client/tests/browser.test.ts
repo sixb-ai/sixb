@@ -8,6 +8,7 @@ import { SIXB_CSRF_TOKEN_RESPONSE_HEADER_NAME } from "../src/api"
 import {
   configureSixbBrowserClient,
   configureSixbSharedBrowserClient,
+  exchangeSixbSharedLink,
   isSixbApiError,
   requireSixbBrowserAuthSession,
   type SixbBrowserClientController,
@@ -243,35 +244,42 @@ describe("shared browser client", () => {
       },
       { preconnect: fetch.preconnect }
     ) satisfies typeof fetch
+    // The link names no grant: its exchange opens the session that names it.
+    const exchanged = await exchangeSixbSharedLink(runtimeConfig, "S".repeat(22), {
+      fetch: fetchMock,
+    })
     const controller = configureSixbSharedBrowserClient(runtimeConfig, {
-      grantId: "shr_1",
+      grantId: exchanged.grantId,
       fetch: fetchMock,
     })
     controllers.push(controller)
 
-    await controller.establish("S".repeat(43))
-    await controller.getSession()
+    controller.accept(exchanged)
     await requestAction({
       path: { actionId: "approve" },
       body: { subject: { kind: "none" } },
     })
+    await controller.getSession()
     await controller.signOut()
 
-    expect(requests.map((request) => request.method)).toEqual(["POST", "GET", "POST", "POST"])
-    expect(new URL(requests[0]?.url ?? "").pathname).toBe("/api/shared-access/shr_1/exchange")
-    expect(await requests[0]?.json()).toEqual({ secret: "S".repeat(43) })
-    expect(new URL(requests[1]?.url ?? "").pathname).toBe("/api/shared-access/shr_1/session")
-    expect(new URL(requests[2]?.url ?? "").pathname).toBe("/api/actions/approve")
+    expect(requests.map((request) => request.method)).toEqual(["POST", "POST", "GET", "POST"])
+    const [exchange, ...granted] = requests
+    expect(new URL(exchange?.url ?? "").pathname).toBe("/api/shared-access/exchange")
+    expect(await exchange?.json()).toEqual({ secret: "S".repeat(22) })
+    expect(exchange?.credentials).toBe("include")
+    expect(exchange?.headers.get("x-sixb-share-grant")).toBeNull()
+    expect(new URL(requests[1]?.url ?? "").pathname).toBe("/api/actions/approve")
+    expect(new URL(requests[2]?.url ?? "").pathname).toBe("/api/shared-access/shr_1/session")
     expect(new URL(requests[3]?.url ?? "").pathname).toBe("/api/shared-access/shr_1/sign-out")
-    for (const request of requests) {
+    for (const request of granted) {
       expect(request.credentials).toBe("include")
       expect(request.headers.get("authorization")).toBeNull()
       expect(request.headers.get("x-sixb-share-grant")).toBe("shr_1")
       expect(request.headers.get("x-sixb-session-activity")).toBe("1")
     }
-    expect(requests[0]?.headers.get("x-sixb-csrf")).toBeNull()
-    expect(requests[1]?.headers.get("x-sixb-csrf")).toBeNull()
-    expect(requests[2]?.headers.get("x-sixb-csrf")).toBe(csrfToken)
+    // The accepted session's CSRF token reaches the first mutation.
+    expect(requests[1]?.headers.get("x-sixb-csrf")).toBe(csrfToken)
+    expect(requests[2]?.headers.get("x-sixb-csrf")).toBeNull()
     expect(requests[3]?.headers.get("x-sixb-csrf")).toBe(csrfToken)
     expect(controller.getCsrfToken()).toBeNull()
 
@@ -356,7 +364,7 @@ describe("shared browser client", () => {
     jest.advanceTimersByTime(2 * 60_000)
     expect(renewals).toHaveLength(0)
 
-    await controller.establish("S".repeat(43))
+    await controller.getSession()
     renewals.length = 0
 
     // An hour of watching, without a pointer moving: each renewal counts as activity.
@@ -379,19 +387,20 @@ describe("shared browser client", () => {
 
   test("rejects malformed secrets before making a request", async () => {
     let fetchCalled = false
-    const controller = configureSixbSharedBrowserClient(runtimeConfig, {
-      grantId: "shr_1",
-      fetch: Object.assign(
-        async () => {
-          fetchCalled = true
-          return Response.json({})
-        },
-        { preconnect: fetch.preconnect }
-      ),
-    })
-    controllers.push(controller)
+    const fetchMock = Object.assign(
+      async () => {
+        fetchCalled = true
+        return Response.json({})
+      },
+      { preconnect: fetch.preconnect }
+    )
 
-    await expect(controller.exchange("short")).rejects.toThrow("Shared access secret is invalid")
+    for (const secret of ["short", "S".repeat(43), `${"S".repeat(21)}_`]) {
+      const error = await exchangeSixbSharedLink(runtimeConfig, secret, { fetch: fetchMock }).catch(
+        (caught: unknown) => caught
+      )
+      expect(String(error)).toContain("Shared link secret is invalid")
+    }
     expect(fetchCalled).toBe(false)
   })
 
@@ -419,10 +428,10 @@ describe("shared browser client", () => {
   })
 
   test.each([
-    "/shared/proposal-1",
-    "/shared%2Fproposal-1",
-    "/shared%5Cproposal-1",
-    "/%73hared/proposal-1",
+    "/s/proposal-1",
+    "/s%2Fproposal-1",
+    "/s%5Cproposal-1",
+    "/%73/proposal-1",
   ])("rejects the framework-owned shared destination %s", async (destinationPath) => {
     const controller = configureSixbSharedBrowserClient(runtimeConfig, {
       grantId: "shr_1",

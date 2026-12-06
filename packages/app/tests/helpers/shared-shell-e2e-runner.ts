@@ -36,8 +36,8 @@ async function runDev(root: string): Promise<void> {
       "ordinary dev startup must not build the shared graph"
     )
     const [shared, concurrentShared] = await Promise.all([
-      fetch(`${origin}/shared/shr_1/reports/report-1`),
-      fetch(`${origin}/shared/shr_1`),
+      fetch(`${origin}/s/shr_1/reports/report-1`),
+      fetch(`${origin}/s/shr_1`),
     ])
     assertEqual(normal.status, 200, "dev normal shell status")
     assertEqual(shared.status, 200, "dev shared shell status")
@@ -118,10 +118,10 @@ async function runProduction(root: string): Promise<void> {
   const scrub = sharedHtml.indexOf("history.replaceState")
   const sharedImport = sharedHtml.indexOf('await import("/shared-')
   const stylesheetLoader = sharedHtml.indexOf('link.rel = "stylesheet"')
-  assert(scrub >= 0, "production shared shell must scrub its fragment")
-  assert(sharedImport > scrub, "production shared JS starts after fragment scrub")
+  assert(scrub >= 0, "production shared shell must scrub the link's secret")
+  assert(sharedImport > scrub, "production shared JS starts after the secret scrub")
   if (stylesheetLoader >= 0) {
-    assert(stylesheetLoader > scrub, "production shared CSS starts after fragment scrub")
+    assert(stylesheetLoader > scrub, "production shared CSS starts after the secret scrub")
   }
   assert(!sharedHtml.includes("shared-main.tsx"), "shared TypeScript path must be rewritten")
 
@@ -159,7 +159,7 @@ async function runProduction(root: string): Promise<void> {
   })
   try {
     const origin = server.url
-    const shared = await fetch(`${origin}/shared/shr_1/reports/report-1`)
+    const shared = await fetch(`${origin}/s/shr_1/reports/report-1`)
     assertEqual(shared.status, 200, "production shared shell status")
     assertSafeSharedDocument(shared, await shared.text(), false)
     await assertSharedRoutes(origin)
@@ -180,7 +180,7 @@ async function runProduction(root: string): Promise<void> {
 }
 
 async function assertSharedRoutes(origin: string): Promise<void> {
-  for (const pathname of ["/shared/shr_1", "/shared/shr_1/", "/shared/shr_1/reports/report-1"]) {
+  for (const pathname of ["/s/shr_1", "/s/shr_1/", "/s/shr_1/reports/report-1"]) {
     const response = await fetch(`${origin}${pathname}`, { method: "HEAD" })
     assertEqual(response.status, 200, `HEAD ${pathname}`)
     assertEqual(response.headers.get("cache-control"), "no-store", `cache ${pathname}`)
@@ -188,10 +188,10 @@ async function assertSharedRoutes(origin: string): Promise<void> {
   }
 
   for (const pathname of [
-    "/shared",
-    "/shared/",
-    "/shared/shr_1/missing.js",
-    "/shared%2Fshr_1%2Freports%2Freport-1",
+    "/s",
+    "/s/",
+    "/s/shr_1/missing.js",
+    "/s%2Fshr_1%2Freports%2Freport-1",
     "/shared-index.html",
     "/%73hared-index.html",
     "/__sixb/generated/app-shell",
@@ -203,7 +203,7 @@ async function assertSharedRoutes(origin: string): Promise<void> {
   }
 
   for (const method of ["POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
-    const response = await fetch(`${origin}/shared/shr_1/reports/report-1`, { method })
+    const response = await fetch(`${origin}/s/shr_1/reports/report-1`, { method })
     assertEqual(response.status, 404, `${method} shared route`)
     assertEqual(response.headers.get("cache-control"), "no-store", `${method} cache policy`)
   }
@@ -248,7 +248,7 @@ function assertSafeSharedDocument(response: Response, html: string, development:
 
   const scrub = html.indexOf("history.replaceState")
   const firstImport = html.indexOf("import(")
-  assert(scrub >= 0, "shared response must contain the fragment scrub")
+  assert(scrub >= 0, "shared response must contain the secret scrub")
   assert(firstImport > scrub, "shared response must scrub before importing code")
 }
 
@@ -290,7 +290,7 @@ async function waitForChangedSharedEntry(origin: string, previousUrl: string): P
   const deadline = Date.now() + 5_000
   while (Date.now() < deadline) {
     await Bun.sleep(25)
-    const html = await (await fetch(`${origin}/shared/shr_1/reports/report-1`)).text()
+    const html = await (await fetch(`${origin}/s/shr_1/reports/report-1`)).text()
     const currentUrl = html.match(/await import\(["']([^"']*shared-dev-[^"']+\.js)["']\)/)?.[1]
     if (currentUrl && currentUrl !== previousUrl) return currentUrl
   }

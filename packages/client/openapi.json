@@ -32695,7 +32695,7 @@
                     },
                     "url": {
                       "type": "string",
-                      "pattern": "^\\/shared\\/"
+                      "description": "The link to send. Returned once: whoever holds it may use it until it expires or is revoked"
                     }
                   },
                   "required": ["grant", "url"],
@@ -33340,24 +33340,12 @@
         }
       }
     },
-    "/api/shared-access/{grantId}/exchange": {
+    "/api/shared-access/exchange": {
       "post": {
         "summary": "Exchange a shared link for a short-lived session",
         "tags": ["Shared Access"],
         "operationId": "exchangeSharedAccess",
         "security": [],
-        "parameters": [
-          {
-            "name": "grantId",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 128
-            }
-          }
-        ],
         "requestBody": {
           "required": true,
           "content": {
@@ -33367,7 +33355,8 @@
                 "properties": {
                   "secret": {
                     "type": "string",
-                    "pattern": "^[A-Za-z0-9_-]{43}$"
+                    "pattern": "^[0-9A-Za-z]{22}$",
+                    "description": "The link's secret: the last segment of its path"
                   }
                 },
                 "required": ["secret"],
@@ -33380,7 +33369,8 @@
                 "properties": {
                   "secret": {
                     "type": "string",
-                    "pattern": "^[A-Za-z0-9_-]{43}$"
+                    "pattern": "^[0-9A-Za-z]{22}$",
+                    "description": "The link's secret: the last segment of its path"
                   }
                 },
                 "required": ["secret"],
@@ -33393,7 +33383,8 @@
                 "properties": {
                   "secret": {
                     "type": "string",
-                    "pattern": "^[A-Za-z0-9_-]{43}$"
+                    "pattern": "^[0-9A-Za-z]{22}$",
+                    "description": "The link's secret: the last segment of its path"
                   }
                 },
                 "required": ["secret"],

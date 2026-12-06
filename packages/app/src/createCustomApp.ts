@@ -963,8 +963,8 @@ function sharedAppDevRoutes(
   }
 
   return {
-    "/shared": allMethodsRoute(reject),
-    "/shared/*": {
+    "/s": allMethodsRoute(reject),
+    "/s/*": {
       GET: guardedHandler,
       HEAD: guardedHandler,
       POST: reject,
@@ -977,12 +977,12 @@ function sharedAppDevRoutes(
 }
 
 function isSharedAppRoute(pathname: string): boolean {
-  return /^\/shared\/[^/]+(?:\/.*)?$/.test(pathname)
+  return /^\/s\/[^/]+(?:\/.*)?$/.test(pathname)
 }
 
 function isSharedNamespace(pathname: string): boolean {
   const decoded = decodeRoutePathname(pathname)
-  return decoded === "/shared" || decoded?.startsWith("/shared/") === true
+  return decoded === "/s" || decoded?.startsWith("/s/") === true
 }
 
 function isFrameworkPrivateRoute(pathname: string): boolean {

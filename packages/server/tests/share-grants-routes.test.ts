@@ -6,9 +6,9 @@ import {
   type SharedAccessGrant,
   ShareError,
   type SharesRuntime,
-  type SixbHostView,
 } from "@sixb/core"
 import { Elysia } from "elysia"
+import type { ResolvedSixbApiBrowserPolicy } from "../src/auth/browser-origin"
 import { registerShareGrantRoutes } from "../src/routes/share-grants"
 
 const createdAt = new Date("2026-08-28T12:00:00.000Z")
@@ -71,7 +71,7 @@ describe("shared-access grant routes", () => {
     const issuedBody = (await issued.json()) as Record<string, unknown>
     expect(issuedBody).toEqual({
       grant: serializedGrant(activeGrant),
-      url: "/shared/shr_1/reports/report-1#share_secret",
+      url: "https://app.example.test/s/share_secret",
     })
     expect(issuedBody).not.toHaveProperty("secret")
     expect(issuedBody).not.toHaveProperty("authoritySnapshot")
@@ -215,11 +215,14 @@ describe("shared-access grant routes", () => {
   })
 })
 
-function createTestApp(overrides: Partial<SharesRuntime>) {
+function createTestApp(
+  overrides: Partial<SharesRuntime>,
+  browser: ResolvedSixbApiBrowserPolicy = { allowedOrigins: ["https://app.example.test"] }
+) {
   const shares = overrides as SharesRuntime
   const app = new Elysia()
   app.derive(() => ({ sixb: { shares } }))
-  return registerShareGrantRoutes(app, {} as SixbHostView)
+  return registerShareGrantRoutes(app, browser)
 }
 
 function validIssueRequest(): Request {

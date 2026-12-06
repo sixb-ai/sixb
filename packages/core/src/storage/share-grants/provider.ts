@@ -2,6 +2,7 @@
 export {
   cloneShareGrantRecord,
   normalizeGetShareGrantByIdInput,
+  normalizeGetShareGrantByTokenHashInput,
   normalizeListShareGrantsInput,
   normalizeRevokeShareGrantInput,
   normalizeShareGrantCreate,

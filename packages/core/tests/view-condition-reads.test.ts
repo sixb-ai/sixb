@@ -538,10 +538,7 @@ type Deployed = Awaited<ReturnType<typeof deploy>>
 
 /** The Sixb a link's recipient reads through, in the session its secret opens. */
 async function recipientOf(host: Deployed["host"], invitation: SharedAccessInvitation) {
-  const credential = await new SharedSessionProtocol({ host }).exchange(
-    invitation.grant.id,
-    invitation.secret
-  )
+  const credential = await new SharedSessionProtocol({ host }).exchange(invitation.secret)
   if (!credential) throw new Error("The link's secret opened no session.")
 
   const { grantId, sessionId, access } = credential.context

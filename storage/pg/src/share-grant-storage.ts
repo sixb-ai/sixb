@@ -1,5 +1,6 @@
 import {
   normalizeGetShareGrantByIdInput,
+  normalizeGetShareGrantByTokenHashInput,
   normalizeListShareGrantsInput,
   normalizeRevokeShareGrantInput,
   normalizeShareGrantCreate,
@@ -8,6 +9,7 @@ import {
 import type {
   CreateShareGrantInput,
   GetShareGrantByIdInput,
+  GetShareGrantByTokenHashInput,
   GetShareGrantsByIdsInput,
   ListShareGrantsInput,
   ListShareGrantsResult,
@@ -82,6 +84,16 @@ export class PgShareGrantStorage implements ShareGrantStorage {
       SELECT *
       FROM share_grants
       WHERE project_id = ${normalized.projectId} AND id = ${normalized.id}
+    `
+    return row ? recordFromRow(row) : null
+  }
+
+  async getByTokenHash(input: GetShareGrantByTokenHashInput): Promise<ShareGrantRecord | null> {
+    const normalized = normalizeGetShareGrantByTokenHashInput(input)
+    const [row] = await this.sql<PgShareGrantRow[]>`
+      SELECT *
+      FROM share_grants
+      WHERE project_id = ${normalized.projectId} AND token_hash = ${normalized.tokenHash}
     `
     return row ? recordFromRow(row) : null
   }

@@ -72,7 +72,7 @@ export function registerHttpRoutes(app: Elysia, host: SixbHostView, options: Htt
   registerScheduleRoutes(app, host)
   registerHostedBranchRoutes(app, host)
   registerWorkflowRoutes(app, host)
-  registerShareGrantRoutes(app, host)
+  registerShareGrantRoutes(app, options.browserPolicy)
   registerSharedAccessRoutes(app, options.sharedAccess)
   registerOntologyRoutes(app, host)
   registerObjectRoutes(app, host)

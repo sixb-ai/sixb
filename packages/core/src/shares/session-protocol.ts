@@ -6,11 +6,12 @@ import { ShareSessionStorageError } from "../storage"
 import { type ShareAccessPlan, snapshotShareAccessPlan } from "./access-plan"
 import { compileShareAccessPlan } from "./compiler"
 import { intersectShareAccessPlans } from "./intersection"
+import { SHARE_LINK_SECRET_PATTERN } from "./link"
 
 export const DEFAULT_SHARED_SESSION_INACTIVITY_TTL_MS = 15 * 60_000
 
 const MAX_CREATE_ATTEMPTS = 5
-const SECRET_PATTERN = /^[A-Za-z0-9_-]{43}$/
+const SESSION_SECRET_PATTERN = /^[A-Za-z0-9_-]{43}$/
 
 export interface SharedSessionContext {
   readonly grantId: string
@@ -59,8 +60,13 @@ export class SharedSessionProtocol {
     this.now = options.now ?? (() => new Date())
   }
 
-  async exchange(grantId: string, secret: string): Promise<SharedSessionCredential | null> {
-    if (!validIdentifier(grantId) || !validSecret(secret)) return null
+  /**
+   * Opens a session for a link's secret. The secret finds its grant by its SHA-256: a lookup by
+   * the digest of a 131-bit secret reveals nothing a constant-time comparison would hide.
+   */
+  async exchange(secret: string): Promise<SharedSessionCredential | null> {
+    if (typeof secret !== "string" || !SHARE_LINK_SECRET_PATTERN.test(secret)) return null
+    const tokenHash = sha256(secret)
     const now = this.currentTime()
 
     for (let attempt = 0; attempt < MAX_CREATE_ATTEMPTS; attempt += 1) {
@@ -68,9 +74,11 @@ export class SharedSessionProtocol {
       const sessionId = `shs_${randomUUID()}`
       try {
         const result = await this.host.storage.transaction(async (tx) => {
-          const grant = await activeGrant(tx, this.host.projectId, grantId, now)
-          const secretMatches = secretMatchesHash(secret, grant?.tokenHash ?? "")
-          if (!grant || !secretMatches) return null
+          const grant = active(
+            await tx.shareGrants?.getByTokenHash({ projectId: this.host.projectId, tokenHash }),
+            now
+          )
+          if (!grant) return null
           const sessions = requireSessions(tx)
           const absoluteExpiresAt = new Date(grant.expiresAt)
           const session = await sessions.create({
@@ -114,7 +122,7 @@ export class SharedSessionProtocol {
     if (
       !credential ||
       !validIdentifier(credential.sessionId) ||
-      !validSecret(credential.sessionSecret)
+      !validSessionSecret(credential.sessionSecret)
     ) {
       return null
     }
@@ -277,7 +285,10 @@ async function activeGrant(
   grantId: string,
   now: Date
 ): Promise<ShareGrantRecord | null> {
-  const grant = await storage.shareGrants?.getById({ projectId, id: grantId })
+  return active(await storage.shareGrants?.getById({ projectId, id: grantId }), now)
+}
+
+function active(grant: ShareGrantRecord | null | undefined, now: Date): ShareGrantRecord | null {
   return !grant || grant.revokedAt !== undefined || grant.expiresAt.getTime() <= now.getTime()
     ? null
     : grant
@@ -312,8 +323,8 @@ function validIdentifier(value: unknown): value is string {
   )
 }
 
-function validSecret(value: unknown): value is string {
-  return typeof value === "string" && SECRET_PATTERN.test(value)
+function validSessionSecret(value: unknown): value is string {
+  return typeof value === "string" && SESSION_SECRET_PATTERN.test(value)
 }
 
 function validCookieValue(value: unknown): value is string {

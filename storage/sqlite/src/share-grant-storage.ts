@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite"
 import {
   normalizeGetShareGrantByIdInput,
+  normalizeGetShareGrantByTokenHashInput,
   normalizeListShareGrantsInput,
   normalizeRevokeShareGrantInput,
   normalizeShareGrantCreate,
@@ -9,6 +10,7 @@ import {
 import type {
   CreateShareGrantInput,
   GetShareGrantByIdInput,
+  GetShareGrantByTokenHashInput,
   GetShareGrantsByIdsInput,
   ListShareGrantsInput,
   ListShareGrantsResult,
@@ -84,6 +86,14 @@ export class SqliteShareGrantStorage implements ShareGrantStorage {
   async getById(input: GetShareGrantByIdInput): Promise<ShareGrantRecord | null> {
     const normalized = normalizeGetShareGrantByIdInput(input)
     return this.getRow(normalized.projectId, normalized.id)
+  }
+
+  async getByTokenHash(input: GetShareGrantByTokenHashInput): Promise<ShareGrantRecord | null> {
+    const normalized = normalizeGetShareGrantByTokenHashInput(input)
+    const row = this.db
+      .query("SELECT * FROM share_grants WHERE project_id = ? AND token_hash = ?")
+      .get(normalized.projectId, normalized.tokenHash) as SqliteShareGrantRow | null
+    return row ? rowToRecord(row) : null
   }
 
   async getByIds(input: GetShareGrantsByIdsInput): Promise<readonly ShareGrantRecord[]> {

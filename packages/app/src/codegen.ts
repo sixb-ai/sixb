@@ -28,13 +28,11 @@ function sharedUnavailableTranslations(): Record<string, string> {
 export const AUTH_EXPERIENCE_BOOTSTRAP_PLACEHOLDER = "__SIXB_AUTH_BOOTSTRAP__"
 
 function assertNoReservedSharedRoutes(routes: readonly PageRoute[]): void {
-  const reservedRoute = routes.find(
-    (route) => route.path === "/shared" || route.path.startsWith("/shared/")
-  )
+  const reservedRoute = routes.find((route) => route.path === "/s" || route.path.startsWith("/s/"))
   if (!reservedRoute) return
 
   throw new Error(
-    `[SixbCustomApp] ${reservedRoute.relativePath} maps to the reserved ${JSON.stringify(reservedRoute.path)} route. Shared links reuse ordinary app pages; move this page outside app/shared/.`
+    `[SixbCustomApp] ${reservedRoute.relativePath} maps to the reserved ${JSON.stringify(reservedRoute.path)} route. Shared links open under it and reuse ordinary app pages; move this page outside app/s/.`
   )
 }
 
@@ -634,8 +632,8 @@ function isReservedPath(pathname: string) {
   )
 }
 
-function isSharedTransportPath(pathname: string): boolean {
-  return pathname === "/shared" || pathname.startsWith("/shared/")
+function isSharedLinkPath(pathname: string): boolean {
+  return pathname === "/s" || pathname.startsWith("/s/")
 }
 
 function primaryNavigationAnchor(event: MouseEvent): HTMLAnchorElement | null {
@@ -655,7 +653,7 @@ function primaryNavigationAnchor(event: MouseEvent): HTMLAnchorElement | null {
 }
 
 // A React Router <Link> mutates the current document before effects can reload it. Capture shared
-// transport clicks first so an OIDC document never acquires a bearer fragment.
+// link clicks first, so a member's document never opens a link's session in place.
 function SharedDocumentLinkInterceptor({ basename }: { readonly basename?: string }) {
   React.useLayoutEffect(() => {
     function onClick(event: MouseEvent) {
@@ -665,11 +663,11 @@ function SharedDocumentLinkInterceptor({ basename }: { readonly basename?: strin
       const url = new URL(anchor.href, window.location.href)
       if (url.origin !== window.location.origin) return
       const appPath = pathInsideApp(url.pathname, basename)
-      if (!isSharedTransportPath(appPath)) return
+      if (!isSharedLinkPath(appPath)) return
 
-      // React Router prefixes an absolute <Link to="/shared/..."> with the current basename.
-      // Rebuild the transport URL from the path inside the app so switching grants does not nest
-      // the new link beneath /shared/:currentGrantId.
+      // React Router prefixes an absolute <Link to="/s/..."> with the current basename.
+      // Rebuild the link from the path inside the app so switching grants does not nest the new
+      // link beneath /s/:currentGrantId.
       const documentUrl = new URL(appPath + url.search + url.hash, url.origin)
 
       event.preventDefault()
@@ -779,7 +777,7 @@ function pathInsideApp(pathname: string, basename: string | undefined): string {
 // tree while forcing the new document so no route can run under the previous OIDC authority.
 function SharedDocumentBoundary({ children }: { readonly children: React.ReactNode }) {
   const location = useLocation()
-  const crossingBoundary = isSharedTransportPath(location.pathname)
+  const crossingBoundary = isSharedLinkPath(location.pathname)
 
   React.useLayoutEffect(() => {
     if (crossingBoundary) window.location.reload()
@@ -1243,19 +1241,23 @@ if (authSession === "unavailable") {
   const sharedMainContent = `import { browserAppLocale, browserAppMessages } from "@sixb/app/locale"
 import {
   configureSixbSharedBrowserClient,
+  exchangeSixbSharedLink,
   isSixbApiError,
   preserveSixbActivityArrival,
   readSixbBrowserRuntimeConfig,
+  type SixbBrowserRuntimeConfig,
+  type SixbSharedAccessSession,
   type SixbSharedBrowserClientController,
   startSixbActivityCapture,
 } from "@sixb/client/browser"
 
-export interface SharedAppBootstrap {
-  readonly basename: string
-  readonly grantId: string
-  readonly requestedPath: string
-  readonly secret: string | null
-}
+/**
+ * What the address bar names: a link's secret, opened now, or the grant of a link already open,
+ * on a reload. \`prefix\` is what comes before either.
+ */
+export type SharedAppBootstrap =
+  | { readonly prefix: string; readonly secret: string }
+  | { readonly prefix: string; readonly grantId: string }
 
 export interface SharedAppStartOptions {
   readonly loadAppStyles?: () => Promise<void>
@@ -1291,35 +1293,37 @@ export function startSharedApp(
   // A shared link speaks the reader's language: the grant cannot read the project's.
   document.documentElement.lang = browserAppLocale()
   let loadAppStyles = options.loadAppStyles
-  if (!isValidBootstrap(bootstrap)) {
+  activeController?.dispose()
+  activeController = null
+
+  let config: SixbBrowserRuntimeConfig
+  try {
+    config = readSixbBrowserRuntimeConfig({ authEnabled: false })
+  } catch {
     renderUnavailable(loadAppStyles)
     return
   }
-  const { basename, grantId } = bootstrap
 
-  activeController?.dispose()
-  let controller: SixbSharedBrowserClientController
-  try {
-    const runtimeConfig = readSixbBrowserRuntimeConfig({ authEnabled: false })
-    controller = configureSixbSharedBrowserClient(runtimeConfig, {
-      grantId,
+  const basenameOf = (id: string) => bootstrap.prefix + "/" + encodeURIComponent(id)
+  let secret = "secret" in bootstrap ? bootstrap.secret : null
+  let grantId = "grantId" in bootstrap ? bootstrap.grantId : ""
+  let controller: SixbSharedBrowserClientController | null = null
+  let established = false
+  let appStylesLoaded = false
+  let pending = false
+
+  const connect = (id: string): SixbSharedBrowserClientController => {
+    const connected = configureSixbSharedBrowserClient(config, {
+      grantId: id,
       // A link revoked or a session expired while the page is open: loading it again finds no
       // session, and shows the unavailable screen.
       onEnded: () => {
         if (established) window.location.reload()
       },
     })
-    activeController = controller
-  } catch {
-    renderUnavailable(loadAppStyles)
-    return
+    activeController = connected
+    return connected
   }
-
-  let secret = bootstrap.secret
-  let canonicalDestinationPath: string | null = null
-  let appStylesLoaded = false
-  let established = false
-  let pending = false
 
   const open = async () => {
     if (pending) return
@@ -1327,28 +1331,23 @@ export function startSharedApp(
     renderSharedFallback("loading")
 
     try {
-      const exchangedSecret = secret !== null
-      const session = await controller.establish(secret)
-      established = true
-      // Once a server session exists the one-time link credential must not survive a retry.
-      secret = null
-      if (exchangedSecret) canonicalDestinationPath = session.destinationPath
-      // Keep the trusted destination pending until this document is canonical or a hard
-      // navigation to it has started. Application code never imports under the caller's path.
-      if (canonicalDestinationPath !== null) {
-        try {
-          if (!canonicalizeInitialDestination(basename, canonicalDestinationPath)) return
-        } catch (error) {
-          // Both same-document canonicalization and the hard-navigation fallback failed. Retire
-          // the newly established session before showing a terminal error so a reload cannot
-          // restore it under the caller-controlled path.
-          await controller.signOut().catch(() => undefined)
-          controller.dispose()
-          if (activeController === controller) activeController = null
-          throw error
-        }
-        canonicalDestinationPath = null
+      let session: SixbSharedAccessSession
+      if (secret !== null) {
+        const exchanged = await exchangeSixbSharedLink(config, secret)
+        // A session now exists: a retry resumes it and never sends the secret again.
+        secret = null
+        grantId = exchanged.grantId
+        controller = connect(grantId)
+        session = controller.accept(exchanged)
+        established = true
+        // The link opens its grant's page: the address bar moves there before any page loads.
+        if (!showPage(basenameOf(grantId) + session.destinationPath)) return
+      } else {
+        controller ??= connect(grantId)
+        session = await controller.getSession()
+        established = true
       }
+
       if (!appStylesLoaded) {
         await loadAppStyles?.()
         loadAppStyles = undefined
@@ -1356,7 +1355,7 @@ export function startSharedApp(
       }
 
       const { startApp } = await import("./app-runtime")
-      startApp({ basename, sharedSession: session })
+      startApp({ basename: basenameOf(grantId), sharedSession: session })
       // After a start that held: a failed one is retried, and must still find the arrival.
       startSixbActivityCapture()
     } catch (error) {
@@ -1367,7 +1366,7 @@ export function startSharedApp(
         // The link opened a session that is still live: project code does not run beside it.
         renderSharedFallback("unavailable")
       } else {
-        controller.dispose()
+        controller?.dispose()
         if (activeController === controller) activeController = null
         renderUnavailable(loadAppStyles)
       }
@@ -1413,33 +1412,16 @@ function renderUnavailable(loadAppStyles?: () => Promise<void>): void {
   })
 }
 
-function isValidBootstrap(value: SharedAppBootstrap): boolean {
-  return (
-    typeof value.grantId === "string" &&
-    value.basename === "/shared/" + encodeURIComponent(value.grantId) &&
-    value.requestedPath.startsWith("/") &&
-    (value.secret === null || typeof value.secret === "string")
-  )
-}
-
-function canonicalizeInitialDestination(basename: string, destinationPath: string): boolean {
-  const canonicalPath = basename + destinationPath
-  if (
-    window.location.pathname !== canonicalPath ||
-    window.location.search !== "" ||
-    window.location.hash !== ""
-  ) {
-    try {
-      window.history.replaceState(window.history.state, "", canonicalPath)
-    } catch {
-      // Preserve the authority boundary even when a browser or embedding policy denies History
-      // mutation: a fresh document at the trusted server destination is still safe.
-      preserveSixbActivityArrival()
-      window.location.replace(canonicalPath)
-      return false
-    }
+/** False when it takes a new document: one a browser or an embedding page keeps History from. */
+function showPage(path: string): boolean {
+  try {
+    window.history.replaceState(window.history.state, "", path)
+    return true
+  } catch {
+    preserveSixbActivityArrival()
+    window.location.replace(path)
+    return false
   }
-  return true
 }
 
 function isRetryableSharedFailure(error: unknown): boolean {
@@ -1588,40 +1570,32 @@ ${renderSharedMetadataHead(metadata)}
         root.replaceChildren(main)
       }
 
+      // A link is <prefix>/<secret>; an open link is <prefix>/<grant id><page>. The prefix is /s
+      // beside the app's own pages and empty on a share domain. A secret is 22 base62 characters
+      // and never holds the "_" every grant id does.
       function consumeBootstrap() {
-        const rawFragment = window.location.hash.startsWith("#")
-          ? window.location.hash.slice(1)
-          : window.location.hash
-        // Only the canonical 32-byte bearer belongs to the transport. Ordinary page anchors must
-        // remain intact when an established shared session is reloaded.
-        const secret = /^[A-Za-z0-9_-]{43}$/.test(rawFragment) ? rawFragment : null
-        if (secret !== null) {
+        const match = /^(\\/s)?\\/([^/]+)(\\/.*)?$/.exec(window.location.pathname)
+        if (!match) return null
+        const prefix = match[1] || ""
+        const segment = match[2]
+        if (match[3] === undefined && /^[0-9A-Za-z]{22}$/.test(segment)) {
+          // The secret leaves the address bar and its history entry before any other code loads.
           try {
-            window.history.replaceState(
-              window.history.state,
-              "",
-              window.location.pathname + window.location.search
-            )
+            window.history.replaceState(window.history.state, "", prefix + "/")
           } catch {
             return null
           }
+          return { prefix, secret: segment }
         }
 
-        const match = /^\\/shared\\/([^/]+)(\\/.*)?$/.exec(window.location.pathname)
-        if (!match) return null
         let grantId
         try {
-          grantId = decodeURIComponent(match[1])
+          grantId = decodeURIComponent(segment)
         } catch {
           return null
         }
-        if (encodeURIComponent(grantId) !== match[1]) return null
-        return {
-          basename: "/shared/" + match[1],
-          grantId,
-          requestedPath: match[2] ?? "/",
-          secret,
-        }
+        if (encodeURIComponent(grantId) !== segment) return null
+        return { prefix, grantId }
       }
 
       async function bootstrapSharedApp() {
