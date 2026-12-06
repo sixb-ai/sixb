@@ -194,6 +194,20 @@ Run a workflow from its page in your app's [Console](../apps/overview.md#console
 [Client SDK](../client/typed-queries.md#react-hooks). Use `requestWorkflowRunMutation()` from
 `@sixb/client/hooks` to submit its input from a React component.
 
+From server code, such as a step that starts a run per thread, call `sixb.workflows.request`. Name
+the run after its work so that the same work requested twice runs once:
+
+```ts
+const { created } = await sixb.workflows.request(classifyThread, {
+  runId: `classify-thread-${thread.id}`,
+  input: { threadId: thread.id },
+})
+```
+
+- A request whose `runId` already exists returns that run with `created: false`, and queues nothing.
+- The same `runId` with a different input is refused.
+- Requests can be sent many at once; none of them needs retrying.
+
 To start automatically, attach a [schedule](../schedules/overview.md) with `.when()` before the first
 step. For an event schedule, map the event into the workflow's input. Using the `highValueInvoice`
 schedule from the [Schedules guide](../schedules/overview.md#run-on-an-event):
