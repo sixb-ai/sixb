@@ -2,17 +2,20 @@ import { parseSixbFailure } from "../../errors/internal"
 import type { SixbFailure } from "../../errors/types"
 import type { ExecutionStorage } from "../executions"
 import {
+  type CancelLostRunInput,
   type ClaimNextRunInput,
   type ClaimRunInput,
+  cancelLostRun,
   type HandBackRunInput,
+  handedBackRun,
   holdsRun,
   type ListLostRunsInput,
   mayFinishRun,
   newRunExecution,
   planRunClaim,
   type RenewRunInput,
-  RUN_LEASE_MS,
   type RunClaim,
+  renewedRun,
   selectClaimCandidates,
   selectLostRuns,
   type TakenRun,
@@ -153,39 +156,54 @@ export class InMemoryPipelineRunStorage implements PipelineRunStorage {
   }
 
   async renew(input: RenewRunInput): Promise<boolean> {
-    const existing = this.runs.get(storageKey(input.projectId, input.id))
-    if (existing?.status !== "running" || existing.execution?.token !== input.executionToken) {
-      return false
-    }
+    const existing = this.heldRun(input)
+    const renewed = existing && renewedRun(existing)
+    if (!renewed) return false
 
-    this.writeRun({
-      ...existing,
-      execution: {
-        token: input.executionToken,
-        leaseExpiresAt: new Date(Date.now() + RUN_LEASE_MS),
-      },
-    })
+    this.writeRun(renewed)
     return true
   }
 
   async handBack(input: HandBackRunInput): Promise<boolean> {
-    const existing = this.runs.get(storageKey(input.projectId, input.id))
-    if (existing?.status !== "running" || existing.execution?.token !== input.executionToken) {
-      return false
-    }
+    const existing = this.heldRun(input)
+    if (!existing) return false
 
-    const now = Date.now()
-    this.writeRun({
-      ...existing,
-      execution: { token: input.executionToken, leaseExpiresAt: new Date(now) },
-      availableAt: new Date(now + (input.retryAfterMs ?? 0)),
-      attempt: input.spentAttempt ? existing.attempt : existing.attempt - 1,
-    })
+    this.writeRun(handedBackRun(existing, input))
     return true
   }
 
   async listLost(input: ListLostRunsInput): Promise<readonly PipelineRunRecord[]> {
     return selectLostRuns(this.runs.values(), input).map((run) => cloneRecord(run))
+  }
+
+  async cancelLost(input: CancelLostRunInput): Promise<PipelineRunRecord | null> {
+    const { projectId, id, error } = input
+    return cancelLostRun(this.runs.get(storageKey(projectId, id)), input.lost, () => {
+      // Its running steps end with it, as one write.
+      const finishedAt = new Date()
+      for (const step of this.steps.values()) {
+        if (step.projectId !== projectId || step.pipelineRunId !== id) continue
+        if (step.status !== "running") continue
+
+        const cancelled: PipelineStepRunRecord = {
+          ...step,
+          status: "cancelled",
+          finishedAt,
+          output: undefined,
+          error: normalizeError(error),
+        }
+        this.steps.set(storageKey(projectId, step.id), cloneRecord(cancelled))
+      }
+
+      return this.finish({ projectId, id, status: "cancelled", error, finishedAt })
+    })
+  }
+
+  private heldRun(input: RenewRunInput): PipelineRunRecord | undefined {
+    const existing = this.runs.get(storageKey(input.projectId, input.id))
+    return existing?.status === "running" && existing.execution?.token === input.executionToken
+      ? existing
+      : undefined
   }
 
   async finish(input: FinishPipelineRunInput): Promise<PipelineRunRecord> {
@@ -394,7 +412,8 @@ export class InMemoryPipelineRunStorage implements PipelineRunStorage {
         (record) =>
           record.projectId === input.projectId &&
           record.pipelineId === input.pipelineId &&
-          record.status === "queued"
+          record.status === "queued" &&
+          record.queuedAt.getTime() > input.queuedAfter.getTime()
       )
       .sort(compareQueuedAt)
 

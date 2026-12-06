@@ -1038,6 +1038,9 @@ describe("runSyncJob", () => {
       listLost(input) {
         return delegate.listLost(input)
       },
+      cancelLost(input) {
+        return delegate.cancelLost(input)
+      },
       prepareCommit(input) {
         return delegate.prepareCommit(input)
       },

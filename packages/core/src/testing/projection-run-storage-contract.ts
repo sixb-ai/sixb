@@ -376,7 +376,7 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
     test("a claim takes the oldest ready run of its project, under a lease", async () => {
       await withStorage(async (context) => {
         const storage = context.projectionRuns
-        const at = (minute: number) => new Date(`2026-01-01T00:0${minute}:00.000Z`)
+        const at = queuedAt
         const newer = versionedReplacementInput("newer-run", "version-2", "2026-01-02")
         const older = versionedReplacementInput("older-run", "version-3", "2026-01-03")
         const elsewhere = { ...replacementInput("elsewhere-run"), projectId: "project-b" } as const
@@ -573,7 +573,7 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
     test("lists the runs no claim took, oldest first, queued by a given time", async () => {
       await withStorage(async (context) => {
         const storage = context.projectionRuns
-        const at = (minute: number) => new Date(`2026-01-01T00:0${minute}:00.000Z`)
+        const at = queuedAt
         await admitProjectionRun(context, replacementInput("claimed-run"), at(0))
         await storage.claimNext({ projectId })
         const runs = [
@@ -969,7 +969,7 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
 async function admitProjectionRun<TStorage extends ProjectionRunStorage>(
   context: ProjectionRunStorageContractContext<TStorage>,
   input: StartOrReclaimProjectionRunInput,
-  queuedAt = new Date("2026-01-01T00:00:01.000Z")
+  at = queuedAt(0)
 ): Promise<QueueProjectionRunInput> {
   const executionId = `execution:${input.projectId}:${input.id}`
   await context.executions.create({
@@ -990,10 +990,20 @@ async function admitProjectionRun<TStorage extends ProjectionRunStorage>(
   const admission = {
     ...input,
     executionId,
-    queuedAt,
+    queuedAt: at,
   } satisfies QueueProjectionRunInput
   await context.projectionRuns.queue(admission)
   return admission
+}
+
+const QUEUED_FROM = Date.now() - 60 * 60_000
+
+/**
+ * A queue time `minute` minutes after an hour ago: recent enough for a claim to take the run, which
+ * it never does once the run was queued `STALE_RUN_AFTER_MS` ago.
+ */
+function queuedAt(minute: number): Date {
+  return new Date(QUEUED_FROM + minute * 60_000)
 }
 
 function replacementInput(id: string) {

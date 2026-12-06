@@ -1,6 +1,7 @@
 import type { SixbErrorCode, SixbFailure } from "../../errors/types"
 import type { DatasetVersionRef, DatasetWriteMode } from "../../lake-storage"
 import type {
+  CancelLostRunInput,
   ClaimNextRunInput,
   ClaimRunInput,
   HandBackRunInput,
@@ -196,9 +197,17 @@ export interface PipelineRunStorage {
    * running run: the run ended, or another claim took it.
    */
   handBack(input: HandBackRunInput): Promise<boolean>
-  /** Takes this run for one execution, or says why it cannot, by the rules `claimNext` keeps. */
+  /**
+   * Takes this run for one execution, or says why it cannot. Fixtures use it to hold a run of their
+   * choosing without a worker: it keeps `claimNext`'s rules but the sweeper's bound.
+   */
   startOrReclaim(input: ClaimRunInput): Promise<RunClaim<PipelineRunRecord>>
   listLost(input: ListLostRunsInput): Promise<readonly PipelineRunRecord[]>
+  /**
+   * Ends the run and its running steps in one transaction. Null when a claim took the run since
+   * `listLost` returned it.
+   */
+  cancelLost(input: CancelLostRunInput): Promise<PipelineRunRecord | null>
   finish(input: FinishPipelineRunInput): Promise<PipelineRunRecord>
   /**
    * Starting a step an earlier execution left running starts it over on the inputs given. It keeps
@@ -230,4 +239,6 @@ export interface PipelineRunStorage {
 export interface OldestQueuedPipelineRunInput {
   readonly projectId: string
   readonly pipelineId: string
+  /** Leaves out the runs queued by this: the sweeper ends them, so no claim ever starts one. */
+  readonly queuedAfter: Date
 }

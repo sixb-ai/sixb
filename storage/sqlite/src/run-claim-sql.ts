@@ -1,12 +1,15 @@
 import type { Database } from "bun:sqlite"
 import {
   type ClaimableRun,
+  isLostRun,
   newRunExecution,
   planRunClaim,
   RUN_LEASE_MS,
   type RunClaimPlan,
+  STALE_RUN_AFTER_MS,
 } from "@sixb/core/internal/storage"
 import type {
+  CancelLostRunInput,
   ClaimRunInput,
   HandBackRunInput,
   ListLostRunsInput,
@@ -38,6 +41,11 @@ export interface SqliteRunTable<TRow extends SqliteRunExecutionColumns, TRun> {
    * waits as well as one that runs. Workflow runs are claimed by their own query, not this one.
    */
   readonly wakes?: boolean
+  /**
+   * Set for projection runs: the sweeper ends only their queued runs, so a claim resumes a running
+   * one however long ago its lease lapsed, and releases what it staged.
+   */
+  readonly resumesLapsedRuns?: boolean
   toRun(row: TRow): TRun
   notFound(projectId: string, id: string): Error
   staleExecution(id: string): Error
@@ -97,7 +105,8 @@ const CLAIM_CANDIDATES = 8
  * Takes the oldest ready run `planRunClaim` allows. The transaction is immediate, so it holds the
  * database's one write lock from its first read and no other claim can interleave. A run whose
  * group has a running run is not ready: its sibling's lease, even a lapsed one, holds the group
- * until the sibling resumes or ends.
+ * until the sibling resumes or ends. A run lost for `STALE_RUN_AFTER_MS` is not: the sweeper ends
+ * it. A run with no queue time sorts last, as PostgreSQL sorts it.
  */
 export function claimNextSqliteRun<
   TRow extends SqliteRunExecutionColumns,
@@ -113,15 +122,18 @@ export function claimNextSqliteRun<
           `
           SELECT * FROM ${table.name} r
           WHERE project_id = ?1
-            AND status IN ('queued', 'running')
+            AND ${readySql(table)}
             AND (available_at IS NULL OR available_at <= ?2)
-            AND (status = 'queued' OR execution_lease_expires_at <= ?2)
             ${group ? `AND (status = 'running' OR NOT EXISTS (${groupRunningSql(table, group)}))` : ""}
-          ORDER BY queued_at, id
+          ORDER BY queued_at IS NULL, queued_at, id
           LIMIT ${CLAIM_CANDIDATES}
           `
         )
-        .all(projectId, now.toISOString()) as TRow[]
+        .all(
+          projectId,
+          now.toISOString(),
+          new Date(now.getTime() - STALE_RUN_AFTER_MS).toISOString()
+        ) as TRow[]
 
       for (const row of rows) {
         const run = table.toRun(row)
@@ -134,6 +146,19 @@ export function claimNextSqliteRun<
       return null
     })
     .immediate()
+}
+
+/**
+ * Queued, or held by a lease that ended, and not lost since before `?3`, as the sweeper's
+ * `isLostRun` counts it.
+ */
+function readySql(table: Pick<SqliteRunTable<never, never>, "resumesLapsedRuns">): string {
+  const leaseEnded = "execution_lease_expires_at <= ?2"
+  const lapsed = table.resumesLapsedRuns
+    ? `(status = 'running' AND ${leaseEnded})`
+    : `(status = 'running' AND ${leaseEnded} AND execution_lease_expires_at > ?3)`
+
+  return `((status = 'queued' AND (queued_at IS NULL OR queued_at > ?3)) OR ${lapsed})`
 }
 
 /** The candidate `r`'s group has a running run that holds a lease. */
@@ -283,6 +308,28 @@ export function requireHeldSqliteRun<
   }
 
   return run
+}
+
+/**
+ * Runs `cancel` in an immediate transaction, only while the sweeper's `isLostRun` still says so: a
+ * claim that took the run since it was listed keeps it, and this returns null.
+ */
+export function cancelLostSqliteRun<
+  TRow extends SqliteRunExecutionColumns,
+  TRun extends ClaimableRun,
+  T,
+>(
+  db: Database,
+  table: SqliteRunTable<TRow, TRun & { readonly queuedAt?: Date }>,
+  input: CancelLostRunInput,
+  cancel: () => T
+): T | null {
+  return db
+    .transaction((): T | null => {
+      const run = requireSqliteRun(db, table, input.projectId, input.id)
+      return isLostRun(run, input.lost) ? cancel() : null
+    })
+    .immediate()
 }
 
 /** Running runs come first, so queued ones waiting for a sibling starve nothing. */

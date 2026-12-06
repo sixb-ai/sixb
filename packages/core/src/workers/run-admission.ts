@@ -8,6 +8,7 @@ import type {
   RunJoinStorage,
   Storage,
 } from "../storage"
+import { STALE_RUN_AFTER_MS } from "../storage/run-claim"
 
 /** A durable run that waits for a worker: the part of a run admission reads. */
 export interface QueuedRun {
@@ -24,10 +25,10 @@ export interface AdmissionRunStore<TRun extends QueuedRun> {
   /** In a transaction, holds the run id until the transaction ends. */
   lockRunId(params: { projectId: string; id: string }): Promise<void>
   /**
-   * The oldest run of this definition that has not started, whatever its request. In a
-   * transaction, also holds the definition's key until the transaction ends.
+   * The oldest run of this definition queued after `queuedAfter` that has not started, whatever
+   * its request. In a transaction, also holds the definition's key until the transaction ends.
    */
-  oldestQueued(): Promise<TRun | null>
+  oldestQueued(params: { readonly queuedAfter: Date }): Promise<TRun | null>
   readonly joins: RunJoinStorage
   queue(run: {
     readonly id: string
@@ -165,8 +166,11 @@ async function admitInTransaction<TRun extends QueuedRun>(
 
   if (input.joinQueuedRun) {
     // Holds the key until this commit: a request that finds nothing queues the run the next one
-    // joins.
-    const waiting = await store.oldestQueued()
+    // joins. A run queued too long ago is the sweeper's to end, and no claim starts it: joined, it
+    // would answer this request for good and never run.
+    const waiting = await store.oldestQueued({
+      queuedAfter: new Date(queuedAt.getTime() - STALE_RUN_AFTER_MS),
+    })
     if (waiting && input.primitive.matches(waiting)) {
       await store.joins.record({
         projectId: input.projectId,

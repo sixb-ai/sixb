@@ -306,7 +306,7 @@ describe("PipelineWorker recovery", () => {
       await host.storage.pipelineRuns!.startOrReclaim({
         projectId,
         id: runId,
-        execution: { token: `crash-${crash}`, leaseExpiresAt: new Date(0) },
+        execution: { token: `crash-${crash}`, leaseExpiresAt: new Date(Date.now() - 1_000) },
       })
     }
 
@@ -461,7 +461,7 @@ describe("PipelineWorker recovery", () => {
     await queueRun(host)
 
     const pipelineRuns = host.storage.pipelineRuns!
-    const expired = { token: "dead", leaseExpiresAt: new Date(0) }
+    const expired = { token: "dead", leaseExpiresAt: new Date(Date.now() - 1_000) }
     await pipelineRuns.startOrReclaim({ projectId, id: runId, execution: expired })
     await pipelineRuns.startStep({
       projectId,
@@ -503,7 +503,7 @@ describe("PipelineWorker recovery", () => {
       await pipelineRuns.startOrReclaim({
         projectId,
         id: runId,
-        execution: { token: `crash-${crash}`, leaseExpiresAt: new Date(0) },
+        execution: { token: `crash-${crash}`, leaseExpiresAt: new Date(Date.now() - 1_000) },
       })
     }
     await pipelineRuns.startStep({

@@ -178,10 +178,11 @@ function syncRunStore(
     lockRunId: (params) => runs.lockRunId(params),
     joins: runs.joins,
 
-    oldestQueued: () =>
+    oldestQueued: ({ queuedAfter }) =>
       runs.oldestQueued({
         projectId,
         syncId: sync.id,
+        queuedAfter,
         ...(input.connectionId === undefined ? {} : { connectionId: input.connectionId }),
       }),
 

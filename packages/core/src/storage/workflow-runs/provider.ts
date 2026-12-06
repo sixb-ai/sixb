@@ -1,7 +1,13 @@
 import { agentServiceAccountId } from "../../agents/authority"
 import type { ExecutionStorage } from "../executions"
 import { findAgentRunExecution, findPrimitiveRunExecution } from "../executions/run-link"
-import { isDueRun, planRunClaim, type RunClaimPlan, selectLostRuns } from "../run-claim"
+import {
+  isDueRun,
+  planRunClaim,
+  type RunClaimPlan,
+  STALE_RUN_AFTER_MS,
+  selectLostRuns,
+} from "../run-claim"
 import { WorkflowRunError } from "./errors"
 import type {
   ClaimWorkflowRunInput,
@@ -106,18 +112,63 @@ export function planWorkflowRunClaim(
  * it. A hand-back holds any of them back until `availableAt`. Whether a queued run's parent and
  * key let it start is read under its lock (`planWorkflowRunClaim`). Stores that query say the same
  * in SQL, and claim the earliest first.
+ *
+ * A run the sweeper ends is never ready: one lost for `STALE_RUN_AFTER_MS`, counted as `listLost`
+ * counts it (`keyLastEnd` is the latest end of a run of a queued run's key), or due that long ago.
  */
-export function workflowRunReadyAt(run: WorkflowRunRecord, now: Date): Date | undefined {
+export function workflowRunReadyAt(
+  run: WorkflowRunRecord,
+  now: Date,
+  keyLastEnd?: Date
+): Date | undefined {
   if (run.availableAt && run.availableAt.getTime() > now.getTime()) return undefined
 
-  if (run.status === "queued") return isInLine(run) ? (run.queuedAt ?? run.startedAt) : undefined
+  const stale = now.getTime() - STALE_RUN_AFTER_MS
+  const isFresh = (since: Date | undefined) => since === undefined || since.getTime() > stale
+
+  if (run.status === "queued") {
+    if (!isInLine(run) || !isFresh(queuedLostSince(run, keyLastEnd))) return undefined
+    return run.queuedAt ?? run.startedAt
+  }
 
   const lease = run.execution?.leaseExpiresAt
   const lapsed = lease === undefined || lease.getTime() <= now.getTime()
-  if (run.status === "running") return lease && lapsed ? lease : undefined
+  if (run.status === "running") return lease && lapsed && isFresh(lease) ? lease : undefined
 
   if (!run.wait || !isKnownWaitReason(run.wait.reason) || !isDueRun(run, now)) return undefined
-  return lapsed ? run.wait.wakeAt : undefined
+  return lapsed && isFresh(run.wait.wakeAt) ? run.wait.wakeAt : undefined
+}
+
+/**
+ * Since when a queued run in line counts as lost, once nothing takes it: an admitted `.forEach()`
+ * child from when it was admitted, a run of a key from when its key last had room (its request,
+ * its admission or the latest end of a run of its key, whichever came last), any other from its
+ * request.
+ */
+function queuedLostSince(run: WorkflowRunRecord, keyLastEnd: Date | undefined): Date | undefined {
+  if (run.concurrencyKey !== undefined) return keyRoomSince(run, keyLastEnd)
+
+  return run.siblingLimit === undefined ? run.queuedAt : run.admittedAt
+}
+
+/** The latest end of `runs`, as a store reads it for a key: `max(finished_at)`. */
+export function lastEnd(runs: Iterable<Pick<WorkflowRunRecord, "finishedAt">>): Date | undefined {
+  let last: Date | undefined
+  for (const run of runs) {
+    if (run.finishedAt && (!last || run.finishedAt.getTime() > last.getTime()))
+      last = run.finishedAt
+  }
+
+  return last
+}
+
+function keyRoomSince(run: WorkflowRunRecord, keyLastEnd: Date | undefined): Date {
+  const since = Math.max(
+    run.queuedAt?.getTime() ?? 0,
+    run.admittedAt?.getTime() ?? 0,
+    keyLastEnd?.getTime() ?? 0
+  )
+  return new Date(since)
 }
 
 /** A node's children by status, from the records or from counts a store grouped by status. */
@@ -270,16 +321,39 @@ export function selectLostWorkflowRuns(
     const limit = input.concurrencyLimits?.get(run.workflowId) ?? 1
     if (head?.id !== run.id || inProgress >= limit) return []
 
-    const ends = key.flatMap((other) => (other.finishedAt ? [other.finishedAt.getTime()] : []))
-    const roomSince = Math.max(
-      run.queuedAt?.getTime() ?? 0,
-      run.admittedAt?.getTime() ?? 0,
-      ...ends
-    )
-    return [{ ...run, roomSince: new Date(roomSince) }]
+    return [{ ...run, roomSince: keyRoomSince(run, lastEnd(key)) }]
   })
 
   return selectLostRuns(candidates, input)
+}
+
+/**
+ * A run as `listLost` would list it, decided under its lock for `cancelLost`, or null while a
+ * queued run is not lost however old: a child its node has not admitted, or a run of a key that is
+ * full or has another queued run before it. For a queued run of a key, `key` holds the runs ahead
+ * of it, read under the key's lock as `planWorkflowRunClaim` reads them but one past the limit, and
+ * the latest end of a run of its key.
+ */
+export function lostWorkflowRunCandidate(
+  run: WorkflowRunRecord,
+  key?: {
+    readonly limit: number
+    readonly ahead: readonly WorkflowRunRecord[]
+    readonly lastEnd?: Date
+  }
+): LostWorkflowRunRecord | null {
+  if (run.status !== "queued") return run
+
+  if (run.siblingLimit !== undefined && run.concurrencyKey === undefined) {
+    return run.admittedAt ? { ...run, roomSince: run.admittedAt } : null
+  }
+  if (run.concurrencyKey === undefined) return run
+  if (!isInLine(run) || !key) return null
+
+  const behind = key.ahead.some((other) => other.status === "queued")
+  if (behind || key.ahead.length >= key.limit) return null
+
+  return { ...run, roomSince: keyRoomSince(run, key.lastEnd) }
 }
 
 /** Validate the semantic link between a durable workflow run and its immutable execution. */

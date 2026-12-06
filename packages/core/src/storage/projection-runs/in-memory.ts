@@ -175,7 +175,9 @@ export class InMemoryProjectionRunStorage implements ProjectionRunStorage {
       const now = new Date()
       const candidates = [...this.rows.values()].map(claimableProjectionRun)
 
-      for (const candidate of selectClaimCandidates(candidates, input.projectId, now)) {
+      for (const candidate of selectClaimCandidates(candidates, input.projectId, now, {
+        resumesLapsedRuns: true,
+      })) {
         const plan = planRunClaim(candidate, { execution: newRunExecution(now), claimedAt: now })
         if (!plan.take) continue
 

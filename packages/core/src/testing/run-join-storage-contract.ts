@@ -19,7 +19,8 @@ export interface RunJoinStorageContractSuiteOptions<
 }
 
 const projectId = "run-join-contract"
-const requestedAt = new Date("2026-11-29T09:00:00.000Z")
+/** Far ahead: no claim starts a run queued more than a week ago. */
+const requestedAt = new Date("2100-01-01T09:00:00.000Z")
 
 /** The part of a sync or pipeline run store a request that joins a run reads and writes. */
 interface JoinablePrimitive {
@@ -30,7 +31,8 @@ interface JoinablePrimitive {
    */
   queue(id: string, options?: { second?: number; key?: string }): Promise<unknown>
   start(id: string): Promise<unknown>
-  oldestId(key?: string): Promise<string | undefined>
+  /** Among the runs queued more than `second` seconds after `requestedAt`, or all of them. */
+  oldestId(options?: { key?: string; second?: number }): Promise<string | undefined>
   runs(storage: RunJoinStorageContractStorage): JoinStore
 }
 
@@ -72,12 +74,13 @@ function syncPrimitive(storage: RunJoinStorageContractStorage): JoinablePrimitiv
         queuedAt: new Date(requestedAt.getTime() + (options.second ?? 0) * 1000),
       }),
     start: (id) => startTestRun(runs(storage), { projectId, id }),
-    oldestId: async (key) =>
+    oldestId: async ({ key, second = -1 } = {}) =>
       (
         await runs(storage).oldestQueued({
           projectId,
           syncId: "import-threads",
           ...(key === undefined ? {} : { connectionId: key }),
+          queuedAfter: new Date(requestedAt.getTime() + second * 1000),
         })
       )?.id,
     runs,
@@ -102,8 +105,14 @@ function pipelinePrimitive(storage: RunJoinStorageContractStorage): JoinablePrim
         queuedAt: new Date(requestedAt.getTime() + (options.second ?? 0) * 1000),
       }),
     start: (id) => startTestRun(runs(storage), { projectId, id }),
-    oldestId: async (key) =>
-      (await runs(storage).oldestQueued({ projectId, pipelineId: key ?? "prepare-threads" }))?.id,
+    oldestId: async ({ key = "prepare-threads", second = -1 } = {}) =>
+      (
+        await runs(storage).oldestQueued({
+          projectId,
+          pipelineId: key,
+          queuedAfter: new Date(requestedAt.getTime() + second * 1000),
+        })
+      )?.id,
     runs,
   }
 }
@@ -137,12 +146,14 @@ export function runRunJoinStorageContractSuite<TStorage extends RunJoinStorageCo
         await primitive.queue("started", { second: 0 })
         await primitive.queue("later", { second: 2 })
         await primitive.queue("oldest-waiting", { second: 1 })
-        await primitive.queue("elsewhere", { second: 0, key: "grace" })
+        await primitive.queue("elsewhere", { second: 1, key: "grace" })
         await primitive.start("started")
 
         await expect(primitive.oldestId()).resolves.toBe("oldest-waiting")
-        await expect(primitive.oldestId("grace")).resolves.toBe("elsewhere")
-        await expect(primitive.oldestId("nobody")).resolves.toBeUndefined()
+        await expect(primitive.oldestId({ second: 1 })).resolves.toBe("later")
+        await expect(primitive.oldestId({ second: 2 })).resolves.toBeUndefined()
+        await expect(primitive.oldestId({ key: "grace" })).resolves.toBe("elsewhere")
+        await expect(primitive.oldestId({ key: "nobody" })).resolves.toBeUndefined()
       })
     })
 

@@ -7,6 +7,7 @@ import type { WorkflowIOSnapshot } from "../../workflows/types"
 import type { AgentExecutionStatus, AgentRunFailureCode, AgentRunFinishReason } from "../agents"
 import type { DurableExecutionSource } from "../executions/types"
 import type {
+  CancelLostRunInput,
   ClaimNextRunInput,
   ClaimRunInput,
   HandBackRunInput,
@@ -316,6 +317,11 @@ export interface ListLostWorkflowRunsInput extends ListLostRunsInput {
    * are in progress. A workflow left out counts as limit 1: its key's next run is looked at once
    * nothing of its key is in progress.
    */
+  readonly concurrencyLimits?: ReadonlyMap<string, number>
+}
+
+/** `cancelLost` of a workflow run, which judges a queued run with a key as `listLost` does. */
+export interface CancelLostWorkflowRunInput extends CancelLostRunInput {
   readonly concurrencyLimits?: ReadonlyMap<string, number>
 }
 
@@ -793,6 +799,11 @@ export interface WorkflowRunStorage {
    * held behind others is not lost, however long it waits: the run that ends makes room for it.
    */
   listLost(input: ListLostWorkflowRunsInput): Promise<readonly LostWorkflowRunRecord[]>
+  /**
+   * Ends the run and its active nodes in one transaction, only while `listLost` would still list it:
+   * null when a claim took it since. Its children are the caller's.
+   */
+  cancelLost(input: CancelLostWorkflowRunInput): Promise<WorkflowRunRecord | null>
   /** Runs left waiting past their wake time: the runs pass ends those due for a week. */
   listDue(input: ListDueWorkflowRunsInput): Promise<readonly WorkflowRunRecord[]>
   /** Parks the run on a running node, fenced by the execution's token. */
