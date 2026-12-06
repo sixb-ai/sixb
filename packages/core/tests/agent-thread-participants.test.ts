@@ -287,7 +287,7 @@ async function childThread(
   await agents.runs.start({
     projectId,
     id: turn.id,
-    execution: { token: "turn-token", queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+    execution: { token: "turn-token", leaseExpiresAt: new Date(Date.now() + 60_000) },
   })
   const executionId = await createTestAgentExecution(host.storage, {
     projectId,

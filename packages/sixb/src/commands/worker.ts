@@ -16,9 +16,9 @@ import {
 import {
   agentRuntimeRequired,
   createWorkerForType,
-  type QueueWorkerProcess,
   resolveWorkerTypeToStart,
   unmetWorkerRequirement,
+  type WorkerProcess,
 } from "../lib/worker-registry"
 import { printStopping, renderCliError, renderStatic, roleView, startTask } from "../ui"
 
@@ -46,7 +46,7 @@ export async function runWorker(options: WorkerOptions = {}) {
   const app = startTask("worker", "Loading runtime")
 
   let sixb: LoadedSixbHost | null = null
-  let worker: QueueWorkerProcess | null = null
+  let worker: WorkerProcess | null = null
 
   try {
     sixb = await loadSixbFromEntry(entry)

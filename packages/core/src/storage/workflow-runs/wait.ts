@@ -101,7 +101,7 @@ export function planWorkflowRunResume(
     run.execution.token !== input.execution?.token &&
     !holdsRun(run, undefined, now)
   if (active && heldElsewhere && run.execution) {
-    return { outcome: "held", run, ownedUntil: run.execution.queueLeaseExpiresAt }
+    return { outcome: "held", run, ownedUntil: run.execution.leaseExpiresAt }
   }
 
   const waits =

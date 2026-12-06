@@ -5,7 +5,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -60,7 +59,6 @@ runRunRecoveryContractSuite("Workflow", async () => {
     storage: new InMemoryStorage(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     workflows: [workflow],
   })
   const workflowRuns = host.storage.workflowRuns!
@@ -152,7 +150,6 @@ test("a run given up on ends failed, with the node it left running", async () =>
     storage: new InMemoryStorage(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     workflows: [workflow],
     onError() {},
   })
@@ -170,7 +167,7 @@ test("a run given up on ends failed, with the node it left running", async () =>
     await workflowRuns.startOrReclaim({
       projectId: host.id,
       id: runId,
-      execution: { token: `crash-${crash}`, queueLeaseExpiresAt: new Date(0) },
+      execution: { token: `crash-${crash}`, leaseExpiresAt: new Date(0) },
     })
   }
 

@@ -34,7 +34,7 @@ async function parentWithChildren(storage: PostgresStorage, items: number, sibli
   await runs.startOrReclaim({
     projectId,
     id: "p",
-    execution: { token: "p", queueLeaseExpiresAt: later },
+    execution: { token: "p", leaseExpiresAt: later },
     claimedAt,
   })
   await runs.nodes.start({
@@ -103,7 +103,7 @@ test("an admitted child's claim waits for a cancel of its parent, and leaves the
   const claim = storage.workflowRuns.startOrReclaim({
     projectId,
     id: "p:workflow:0:0",
-    execution: { token: "child", queueLeaseExpiresAt: later },
+    execution: { token: "child", leaseExpiresAt: later },
     claimedAt,
   })
   await waitForLockWait(connectionString, claim)
@@ -121,7 +121,7 @@ test("a child's end admits past a queued sibling a cancel holds, without waiting
   await storage.workflowRuns.startOrReclaim({
     projectId,
     id: "p:workflow:0:0",
-    execution: { token: "c0", queueLeaseExpiresAt: later },
+    execution: { token: "c0", leaseExpiresAt: later },
     claimedAt,
   })
 
@@ -171,7 +171,7 @@ test("a batch that replaces a child waits for a retry of that child, before it t
   await runs.startOrReclaim({
     projectId,
     id: child,
-    execution: { token: "c0", queueLeaseExpiresAt: later },
+    execution: { token: "c0", leaseExpiresAt: later },
     claimedAt,
   })
   await runs.finish({

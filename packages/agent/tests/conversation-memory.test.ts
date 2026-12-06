@@ -4,7 +4,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -26,7 +25,6 @@ function setup() {
     storage,
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
   })
   const sixbAs = (principal: AuthorizablePrincipal, options: { agent?: boolean } = {}) =>
     createTestSixb(host, {

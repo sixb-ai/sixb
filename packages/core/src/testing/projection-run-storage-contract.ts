@@ -351,22 +351,22 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
         const storage = context.projectionRuns
         const input = replacementInput("held-run")
         const startedAt = new Date("2026-06-01T12:00:00.000Z")
-        const queueLeaseExpiresAt = new Date("2026-06-01T12:15:00.000Z")
+        const leaseExpiresAt = new Date("2026-06-01T12:15:00.000Z")
         await admitProjectionRun(context, input)
 
         const first = await storage.startOrReclaim({
           ...input,
           startedAt,
-          execution: { token: "runx_first", queueLeaseExpiresAt },
+          execution: { token: "runx_first", leaseExpiresAt },
         })
         expect(first.execution.executionToken).toBe("runx_first")
-        expect(first.run.queueLeaseExpiresAt).toEqual(queueLeaseExpiresAt)
+        expect(first.run.leaseExpiresAt).toEqual(leaseExpiresAt)
 
         await expect(storage.startOrReclaim({ ...input, startedAt })).rejects.toBeInstanceOf(
           ProjectionRunHeldError
         )
 
-        const reclaimed = await storage.startOrReclaim({ ...input, startedAt: queueLeaseExpiresAt })
+        const reclaimed = await storage.startOrReclaim({ ...input, startedAt: leaseExpiresAt })
         expect(reclaimed.run.attempt).toBe(2)
         expect(reclaimed.execution.executionToken).not.toBe("runx_first")
       })
@@ -394,7 +394,7 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
           run: { id: "older-run", status: "running", attempt: 1 },
         })
         expect(first?.run.execution.token).toEqual(expect.any(String))
-        expect(first?.run.execution.queueLeaseExpiresAt.getTime()).toBeGreaterThan(before)
+        expect(first?.run.execution.leaseExpiresAt.getTime()).toBeGreaterThan(before)
 
         // Runs of one projection run side by side.
         await expect(storage.claimNext({ projectId })).resolves.toMatchObject({
@@ -455,12 +455,12 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
 
         const taken = await storage.claimNext({ projectId })
         const token = taken?.run.execution.token as string
-        const lease = taken?.run.execution.queueLeaseExpiresAt as Date
+        const lease = taken?.run.execution.leaseExpiresAt as Date
         const held = { projectId, id: input.id, executionToken: token }
 
         await expect(storage.renew(held)).resolves.toBe(true)
         const renewed = await storage.getById({ projectId, id: input.id })
-        expect(renewed?.queueLeaseExpiresAt?.getTime()).toBeGreaterThanOrEqual(lease.getTime())
+        expect(renewed?.leaseExpiresAt?.getTime()).toBeGreaterThanOrEqual(lease.getTime())
         await expect(storage.renew({ ...held, executionToken: "stale" })).resolves.toBe(false)
 
         await storage.finish({

@@ -3,7 +3,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -59,7 +58,6 @@ live()(
       models: { image: models },
       storage: new InMemoryStorage(),
       broker: new InMemoryBroker(),
-      queues: new InMemoryQueues(),
       blobStorage,
       lakeStorage: new InMemoryLakeStorage(),
     })

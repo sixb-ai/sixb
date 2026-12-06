@@ -10,7 +10,6 @@ import {
   SixbHost,
 } from "@sixb/core"
 import { LocalLakeStorage } from "@sixb/lake-local"
-import { BullMqQueues } from "@sixb/queues-bullmq"
 import { SqliteStorage } from "@sixb/sqlite"
 
 const { SIXB_E2E_DIR: directory, SIXB_E2E_REDIS_URL: redisUrl } = process.env
@@ -41,8 +40,6 @@ const crm = defineConnector("crm", {
 // Each test has its own directory, and so its own keys in the Redis the tests share.
 const prefix = `ingest-roles-${basename(directory)}`
 
-const queues = new BullMqQueues({ connection: redisUrl, prefix })
-
 const storage = new SqliteStorage({ path: join(directory, "storage.db") })
 
 // Storage that refuses the flush's job: what `ingest` must survive and the orchestrator's `ingest`
@@ -62,7 +59,6 @@ export const sixb = new SixbHost({
   lakeStorage: new LocalLakeStorage({ path: join(directory, "lake") }),
   blobStorage: new InMemoryBlobStorage(),
   broker: new RedisBroker({ connection: { url: redisUrl }, prefix }),
-  queues,
   lakeMaintenance: { enabled: false },
   auth: { id: "disabled", kind: "disabled", allowDisabledInProduction: true },
 })

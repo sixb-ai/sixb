@@ -21,7 +21,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   link,
   param,
@@ -762,7 +761,7 @@ describe("run tokens", () => {
 
     const execution = {
       token: createAgentRunExecutionToken(),
-      queueLeaseExpiresAt: new Date(Date.now() + 60_000),
+      leaseExpiresAt: new Date(Date.now() + 60_000),
     }
     await storage.agents.runs.reclaim({ projectId: PROJECT_ID, id: "parent-run-1", execution })
     await storage.agents.runs.finish({
@@ -1286,7 +1285,7 @@ describe("run tokens", () => {
       await storage.agents.runs.start({
         id: "run-2",
         projectId: PROJECT_ID,
-        execution: { token: "exec-run-2", queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+        execution: { token: "exec-run-2", leaseExpiresAt: new Date(Date.now() + 60_000) },
       })
       await storage.agents.runs.createSubagent({
         id: "child-of-run-2",
@@ -1488,7 +1487,7 @@ describe("run tokens", () => {
 
   test("rejects a run token after its projected queue ownership expires", async () => {
     const { app, apiBaseUrl } = await createRunTokenRuntime({
-      queueLeaseExpiresAt: new Date(Date.now() - 1),
+      leaseExpiresAt: new Date(Date.now() - 1),
     })
 
     const response = await app.fetch(new Request(`${apiBaseUrl}/api/object-types`))
@@ -2756,7 +2755,7 @@ async function createRunTokenRuntime(
   options: {
     readonly auth?: boolean
     readonly executionKind?: "conversation" | "subagent" | "workflow"
-    readonly queueLeaseExpiresAt?: Date
+    readonly leaseExpiresAt?: Date
     /** A workflow AI task's delivery attempt: above 1, the task was redelivered. */
     readonly attempt?: number
     /** Replaces how the device embedding model embeds, keeping its identity. */
@@ -2810,7 +2809,6 @@ async function createRunTokenRuntime(
     storage,
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: options.blobStorage ?? new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     auth: options.auth === false ? undefined : { id: "test", kind: "dev" as const },
   })
 
@@ -2905,7 +2903,7 @@ async function createRunTokenRuntime(
         : "run-1"
   let execution = {
     token: createAgentRunExecutionToken(),
-    queueLeaseExpiresAt: options.queueLeaseExpiresAt ?? new Date(Date.now() + 60_000),
+    leaseExpiresAt: options.leaseExpiresAt ?? new Date(Date.now() + 60_000),
   }
   let agentExecutionId: string
   if (options.executionKind === "workflow") {
@@ -2987,7 +2985,7 @@ async function createRunTokenRuntime(
     const parentExecutionId = await createMainAgentExecution(storage, parentRunId, options)
     const parentExecution = {
       token: createAgentRunExecutionToken(),
-      queueLeaseExpiresAt: new Date(Date.now() + 60_000),
+      leaseExpiresAt: new Date(Date.now() + 60_000),
     }
     await storage.agents.threads.create({
       id: threadId,

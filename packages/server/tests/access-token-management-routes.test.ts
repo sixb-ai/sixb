@@ -6,7 +6,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   SixbHost,
@@ -48,7 +47,6 @@ function createRuntime(options: { readonly serviceAccountPolicy?: boolean } = {}
     storage,
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     groups: [agents, admins],
     membershipPolicies:
       options.serviceAccountPolicy === false ? [] : [serviceAccountAdministration],

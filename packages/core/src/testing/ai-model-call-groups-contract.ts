@@ -645,7 +645,7 @@ async function seed(storage: AiModelCallGroupsContractStorage) {
     await storage.agents.runs.start({
       id: runId,
       projectId,
-      execution: { token: runId, queueLeaseExpiresAt: new Date("2100-01-01T00:00:00Z") },
+      execution: { token: runId, leaseExpiresAt: new Date("2100-01-01T00:00:00Z") },
     })
     if (runId === "parent") {
       const childExecution = await createTestAgentExecution(storage, {

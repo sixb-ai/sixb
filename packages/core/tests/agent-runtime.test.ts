@@ -491,7 +491,7 @@ describe("moving a conversation between cloud and local computer", () => {
     await storage.agents.runs.start({
       id: "run_sb",
       projectId: host.id,
-      execution: { token: "tok_sb", queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+      execution: { token: "tok_sb", leaseExpiresAt: new Date(Date.now() + 60_000) },
     })
     await storage.agents.threads.transitionSandbox({
       projectId: host.id,
@@ -568,7 +568,7 @@ describe("moving a conversation between cloud and local computer", () => {
     })
 
     // The cloud turn holds a call, then pauses on it.
-    const execution = { token: "tok_cloud", queueLeaseExpiresAt: new Date(Date.now() + 60_000) }
+    const execution = { token: "tok_cloud", leaseExpiresAt: new Date(Date.now() + 60_000) }
     await storage.agents.runs.start({ projectId: host.id, id: run.id, execution })
     await storage.agents.approvals.request({
       id: "apr_clear_build",

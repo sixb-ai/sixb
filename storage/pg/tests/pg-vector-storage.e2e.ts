@@ -8,7 +8,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   migrateStorage,
   OntologyRegistry,
   prop,
@@ -72,7 +71,6 @@ function runtime(storage: PostgresStorage, embedding = model, id = projectId) {
     broker: new InMemoryBroker(),
     blobStorage: new InMemoryBlobStorage(),
     lakeStorage: new InMemoryLakeStorage(),
-    queues: new InMemoryQueues(),
   })
   hosts.push(host)
   return createTestSixb(host)
@@ -400,7 +398,6 @@ describe("PostgreSQL vector storage", () => {
         broker: new InMemoryBroker(),
         blobStorage: new InMemoryBlobStorage(),
         lakeStorage: new InMemoryLakeStorage(),
-        queues: new InMemoryQueues(),
       })
       hosts.push(host)
       const objects = createTestSixb(host).objects(Product)

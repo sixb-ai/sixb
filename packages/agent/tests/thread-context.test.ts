@@ -86,7 +86,7 @@ async function seedThread(withCheckpoint: boolean) {
     projectId,
     execution: {
       token: "execution_1",
-      queueLeaseExpiresAt: new Date("2026-08-27T12:05:00.000Z"),
+      leaseExpiresAt: new Date("2026-08-27T12:05:00.000Z"),
     },
   })
   await agents.messages.append({
@@ -129,7 +129,7 @@ async function seedThread(withCheckpoint: boolean) {
     projectId,
     execution: {
       token: "execution_2",
-      queueLeaseExpiresAt: new Date("2026-08-27T12:10:00.000Z"),
+      leaseExpiresAt: new Date("2026-08-27T12:10:00.000Z"),
     },
   })
   if (started.kind !== "conversation") throw new Error("Expected a conversational Agent run.")
@@ -474,7 +474,7 @@ class MovingConversation {
       id: runId,
       projectId,
       startedAt,
-      execution: { token, queueLeaseExpiresAt: new Date(startedAt.getTime() + 300_000) },
+      execution: { token, leaseExpiresAt: new Date(startedAt.getTime() + 300_000) },
       ...(workspace === "cloud" ? {} : { onComputer: workspace }),
     })
     if (started.kind !== "conversation") throw new Error("Expected a conversation run.")
@@ -906,7 +906,7 @@ test("editing an earlier turn preserves exact prefix bytes, pinned memory, and c
     projectId,
     execution: {
       token: "execution_3",
-      queueLeaseExpiresAt: new Date("2026-08-27T12:20:00.000Z"),
+      leaseExpiresAt: new Date("2026-08-27T12:20:00.000Z"),
     },
   })
   await agents.checkpoints.create({
@@ -960,7 +960,7 @@ test("editing an earlier turn preserves exact prefix bytes, pinned memory, and c
     projectId,
     execution: {
       token: "execution_2_edited",
-      queueLeaseExpiresAt: new Date("2026-08-27T12:25:00.000Z"),
+      leaseExpiresAt: new Date("2026-08-27T12:25:00.000Z"),
     },
   })
   if (startedEdited.kind !== "conversation") throw new Error("Expected conversation run")

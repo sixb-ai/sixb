@@ -250,7 +250,7 @@ describe("a node recovered while it started its children", () => {
     // As a worker of the release before left it: the items it hashed are not today's.
     const execution = {
       token: "release-before",
-      queueLeaseExpiresAt: new Date(Date.now() + 60_000),
+      leaseExpiresAt: new Date(Date.now() + 60_000),
     }
     await storage.startOrReclaim({ projectId: host.id, id: "history", execution })
     const node = (nodeIndex: number, nodeId: string, input: Record<string, JsonValue>) =>

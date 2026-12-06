@@ -9,7 +9,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   objectRef,
   prop,
@@ -83,7 +82,6 @@ describe("trusted code behind a shared link", () => {
       storage,
       lakeStorage: new InMemoryLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
       auth: { id: "test", kind: "dev" as const },
     })
     const server = new SixbServer({

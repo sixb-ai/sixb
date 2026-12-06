@@ -11,7 +11,7 @@ Either way, start by preparing your configuration.
 
 ## Prepare your configuration
 
-Use shared [infrastructure providers](../infrastructure/overview.md) for storage, datasets, files, events, and queues. In-memory providers cannot share state between production processes.
+Use shared [infrastructure providers](../infrastructure/overview.md) for storage, datasets, files, and events. In-memory providers cannot share state between production processes, and production services refuse to start on in-memory storage or an in-memory broker.
 
 Configure [authentication](../auth/authentication.md), and provide the same project ID, credentials, and OAuth encryption key to each service. Keep these settings in your deployment environment.
 
@@ -86,7 +86,7 @@ PostgreSQL serializes concurrent migrations. With SQLite, run migrations separat
 
 ## Scaling and health
 
-API and browser services can run multiple replicas. Queue workers can also scale through replicas or [concurrency settings](../cli/overview.md#worker-options).
+API and browser services can run multiple replicas. Workers can also scale through replicas or [concurrency settings](../cli/overview.md#worker-options).
 
 Run only **one orchestrator** per project. Multiple instances can duplicate work. Two orchestrators overlapping during a rollout are safe: the broker keeps one event per cron occurrence, within its window of two minutes by default.
 

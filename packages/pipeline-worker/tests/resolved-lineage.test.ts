@@ -12,7 +12,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   resolveAuthorizationContext,
   SixbHost,
@@ -90,7 +89,6 @@ function deploy(lakeStorage: LakeStorage, day: Day) {
     storage: new InMemoryStorage(),
     lakeStorage,
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
   })
 }
 

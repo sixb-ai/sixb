@@ -22,7 +22,6 @@ import { InMemoryBroker } from "../broker"
 import { restoreTrustedPrimitiveExecutionScope } from "../execution/durable"
 import { InMemoryLakeStorage } from "../lake-storage"
 import { createOntologyMaterializer, ProjectionRegistry } from "../materializer"
-import { InMemoryQueues } from "../queues"
 import { migrateStorage } from "../storage/migrations"
 import type { Storage } from "../storage/types"
 import { createTestSixb } from "./execution"
@@ -117,7 +116,6 @@ export function runDeclaredPropertiesContractSuite<TStorage extends Storage>(
     const shared = {
       broker: new InMemoryBroker(),
       lakeStorage: new InMemoryLakeStorage(),
-      queues: new InMemoryQueues(),
       blobStorage: new InMemoryBlobStorage(),
       storage,
     }

@@ -149,7 +149,6 @@ export async function stopSixbProviders(sixb: LoadedSixbHost): Promise<void> {
   await stopQuietly(() => drainActionRuns(sixb, ACTION_RUN_DRAIN_TIMEOUT_MS))
   await stopQuietly(() => flushSixbErrors(sixb))
   await stopQuietly(() => sixb.closeConnectors())
-  await stopQuietly(() => closeProvider(sixb.queues))
   // Stop tracked outbox publication before closing the storage it claims from.
   await stopQuietly(() => sixb.closeBroker())
   // The final outbox drain can report delivery failures after the initial error flush.
@@ -189,7 +188,6 @@ export async function startOrchestratorRuntime(
     orchestratorWorker = new OrchestratorWorker({
       projectId: sixb.id,
       events: sixb.events,
-      queues: sixb.queues,
       routes,
       dispatchers,
       reporter: sixb,
@@ -267,13 +265,13 @@ function hasRecoverableRuns({ definitions }: LoadedSixbHost): boolean {
  * Starts the background runtimes owned by the CLI host.
  *
  * Startup order (consumers before producers):
- *   1. ProjectionWorker (claims from queues)
- *   2. PipelineWorker (claims from queues)
- *   3. WorkflowWorker (claims from queues)
- *   4. SyncWorker (claims from queues)
- *   5. LakeWorker and RenderWorker (claim from queues)
- *   6. Orchestrator (subscribes to events, enqueues jobs, runs cron and the maintenance loop, and
- *      runs the jobs of agents and vector profiles)
+ *   1. ProjectionWorker (claims runs from storage)
+ *   2. PipelineWorker (claims runs from storage)
+ *   3. WorkflowWorker (claims runs from storage)
+ *   4. SyncWorker (claims runs from storage)
+ *   5. LakeWorker and RenderWorker (claim jobs from storage)
+ *   6. Orchestrator (subscribes to events, queues runs, runs cron and the maintenance loop, and
+ *      the model-call and indexing jobs)
  *   7. API server, when this process serves it
  *   8. AgentWorker (claims turns and workflow agent nodes from storage; its turns call the API)
  *

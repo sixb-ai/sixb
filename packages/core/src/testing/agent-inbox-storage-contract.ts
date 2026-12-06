@@ -82,7 +82,7 @@ export function runAgentInboxStorageContractSuite<
     await storage.agents.runs.start({
       projectId,
       id: runId,
-      execution: { token, queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+      execution: { token, leaseExpiresAt: new Date(Date.now() + 60_000) },
     })
     return executionId
   }
@@ -554,7 +554,7 @@ export function runAgentInboxStorageContractSuite<
         await storage.agents.runs.reclaim({
           projectId,
           id: "run_r",
-          execution: { token: "tok_second", queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+          execution: { token: "tok_second", leaseExpiresAt: new Date(Date.now() + 60_000) },
         })
         const second = await storage.agents.inbox.takeSteers({
           projectId,

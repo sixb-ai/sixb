@@ -287,12 +287,12 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
                     AND active.status IN ('running', 'waiting')
                 ) < coalesce(json_extract(?4, '$."' || head.workflow_id || '"'), 2147483647)
               UNION ALL
-              SELECT run.id, run.execution_queue_lease_expires_at, 0
+              SELECT run.id, run.execution_lease_expires_at, 0
               FROM workflow_runs AS run
               WHERE run.project_id = ?1
                 AND run.workflow_id IN (SELECT value FROM json_each(?2))
                 AND run.status = 'running'
-                AND run.execution_queue_lease_expires_at <= ?3
+                AND run.execution_lease_expires_at <= ?3
                 AND (run.available_at IS NULL OR run.available_at <= ?3)
               UNION ALL
               SELECT run.id, run.wake_at, 0
@@ -302,8 +302,8 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
                 AND run.status = 'waiting'
                 AND run.wake_at <= ?3
                 AND run.wait_reason IN (SELECT value FROM json_each(?5))
-                AND (run.execution_queue_lease_expires_at IS NULL
-                  OR run.execution_queue_lease_expires_at <= ?3)
+                AND (run.execution_lease_expires_at IS NULL
+                  OR run.execution_lease_expires_at <= ?3)
                 AND (run.available_at IS NULL OR run.available_at <= ?3)
             )
             SELECT id FROM ready ORDER BY ready_at, item, id LIMIT ${CLAIM_CANDIDATES}
@@ -420,8 +420,8 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
             AND (
               (status = 'queued' AND concurrency_key IS NULL AND sibling_limit IS NULL
                 AND queued_at <= ?)
-              OR (status = 'running' AND execution_queue_lease_expires_at <= ?)
-              OR (status = 'running' AND execution_queue_lease_expires_at IS NULL AND started_at <= ?)
+              OR (status = 'running' AND execution_lease_expires_at <= ?)
+              OR (status = 'running' AND execution_lease_expires_at IS NULL AND started_at <= ?)
             )
           UNION ALL
           SELECT * FROM heads WHERE room_since <= ?
@@ -430,7 +430,7 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
         )
         SELECT * FROM lost
         ORDER BY status = 'running' DESC,
-          COALESCE(execution_queue_lease_expires_at, room_since, started_at, queued_at)
+          COALESCE(execution_lease_expires_at, room_since, started_at, queued_at)
         LIMIT ?
       `
       )
@@ -860,7 +860,7 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
             output = ?,
             error = ?,
             execution_token = NULL,
-            execution_queue_lease_expires_at = NULL,
+            execution_lease_expires_at = NULL,
             wait_reason = NULL,
             wait_node_run_id = NULL,
             wake_at = NULL
@@ -923,7 +923,7 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
             finished_at = NULL,
             error = NULL,
             execution_token = NULL,
-            execution_queue_lease_expires_at = NULL,
+            execution_lease_expires_at = NULL,
             available_at = NULL,
             wait_reason = ?,
             wait_node_run_id = ?,
@@ -1044,7 +1044,7 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
             output = NULL,
             error = ?,
             execution_token = NULL,
-            execution_queue_lease_expires_at = NULL,
+            execution_lease_expires_at = NULL,
             wait_reason = NULL,
             wait_node_run_id = NULL,
             wake_at = NULL
@@ -1151,7 +1151,7 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
             error = NULL,
             attempt = 0,
             execution_token = NULL,
-            execution_queue_lease_expires_at = NULL,
+            execution_lease_expires_at = NULL,
             wait_reason = NULL,
             wait_node_run_id = NULL,
             wake_at = NULL,
@@ -1213,7 +1213,7 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
             error = NULL,
             attempt = 1,
             execution_token = ?,
-            execution_queue_lease_expires_at = ?,
+            execution_lease_expires_at = ?,
             available_at = NULL,
             wait_reason = NULL,
             wait_node_run_id = NULL,
@@ -1224,7 +1224,7 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
         )
         .run(
           input.execution?.token ?? null,
-          input.execution?.queueLeaseExpiresAt.toISOString() ?? null,
+          input.execution?.leaseExpiresAt.toISOString() ?? null,
           input.definitionHash ?? null,
           input.projectId,
           input.id
@@ -1585,7 +1585,7 @@ export class SqliteWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunSt
             WHERE project_id = ?1
               AND status IN ('queued', 'running')
               AND (available_at IS NULL OR available_at <= ?2)
-              AND (status = 'queued' OR execution_queue_lease_expires_at <= ?2)
+              AND (status = 'queued' OR execution_lease_expires_at <= ?2)
             ORDER BY created_at, node_run_id
             LIMIT 1
             `
@@ -1598,13 +1598,13 @@ export class SqliteWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunSt
           .query(`
           UPDATE workflow_agent_node_runs SET
             status = 'running', attempt = attempt + 1, execution_token = ?,
-            execution_queue_lease_expires_at = ?, available_at = NULL,
+            execution_lease_expires_at = ?, available_at = NULL,
             started_at = COALESCE(started_at, ?)
           WHERE project_id = ? AND node_run_id = ?
         `)
           .run(
             execution.token,
-            execution.queueLeaseExpiresAt.toISOString(),
+            execution.leaseExpiresAt.toISOString(),
             now.toISOString(),
             ready.project_id,
             ready.node_run_id
@@ -1620,7 +1620,7 @@ export class SqliteWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunSt
   async renew(input: RenewWorkflowAgentNodeRunInput): Promise<boolean> {
     const { changes } = this.db
       .query(`
-        UPDATE workflow_agent_node_runs SET execution_queue_lease_expires_at = ?
+        UPDATE workflow_agent_node_runs SET execution_lease_expires_at = ?
         WHERE project_id = ? AND node_run_id = ? AND status = 'running' AND execution_token = ?
       `)
       .run(
@@ -1637,7 +1637,7 @@ export class SqliteWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunSt
     const { changes } = this.db
       .query(`
         UPDATE workflow_agent_node_runs
-        SET execution_queue_lease_expires_at = ?, available_at = ?, attempt = attempt - ?
+        SET execution_lease_expires_at = ?, available_at = ?, attempt = attempt - ?
         WHERE project_id = ? AND node_run_id = ? AND status = 'running' AND execution_token = ?
       `)
       .run(
@@ -1660,7 +1660,7 @@ export class SqliteWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunSt
         UPDATE workflow_agent_node_runs SET
           status = ?, model_id = COALESCE(?, model_id), finish_reason = ?, trace = ?,
           diagnostics = ?, error = ?, execution_token = NULL,
-          execution_queue_lease_expires_at = NULL, available_at = NULL, completed_at = ?
+          execution_lease_expires_at = NULL, available_at = NULL, completed_at = ?
         WHERE project_id = ? AND node_run_id = ?
       `)
         .run(
@@ -1688,7 +1688,7 @@ export class SqliteWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunSt
       this.db
         .query(
           `UPDATE workflow_agent_node_runs SET status = ?, error = ?, execution_token = NULL,
-            execution_queue_lease_expires_at = NULL, available_at = NULL, completed_at = ?
+            execution_lease_expires_at = NULL, available_at = NULL, completed_at = ?
            WHERE project_id = ? AND node_run_id = ?`
         )
         .run(
@@ -2287,7 +2287,7 @@ interface WorkflowAgentNodeRunDatabaseRow {
   error: string | null
   attempt: number
   execution_token: string | null
-  execution_queue_lease_expires_at: string | null
+  execution_lease_expires_at: string | null
   available_at: string | null
   created_at: string
   started_at: string | null
@@ -2321,11 +2321,11 @@ function rowToWorkflowAgentNodeRunRecord(
     ...(row.diagnostics ? { diagnostics: JSON.parse(row.diagnostics) } : {}),
     ...(row.error ? { error: parseSixbFailure(row.error, AGENT_RUN_FAILURE_CODES) } : {}),
     attempt: row.attempt,
-    ...(row.execution_token && row.execution_queue_lease_expires_at
+    ...(row.execution_token && row.execution_lease_expires_at
       ? {
           execution: {
             token: row.execution_token,
-            queueLeaseExpiresAt: new Date(row.execution_queue_lease_expires_at),
+            leaseExpiresAt: new Date(row.execution_lease_expires_at),
           },
         }
       : {}),

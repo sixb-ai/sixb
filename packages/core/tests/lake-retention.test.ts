@@ -453,7 +453,7 @@ describe("what retention keeps for a commit nobody recorded", () => {
     await storage.syncRuns.startOrReclaim({
       projectId: "project",
       id: "sync-run",
-      execution: { token: "token", queueLeaseExpiresAt: threeDaysAgo },
+      execution: { token: "token", leaseExpiresAt: threeDaysAgo },
       claimedAt: threeDaysAgo,
     })
     await storage.syncRuns.prepareCommit({
@@ -483,7 +483,7 @@ describe("what retention keeps for a commit nobody recorded", () => {
     await storage.syncRuns.startOrReclaim({
       projectId: "project",
       id: "sync-run",
-      execution: { token: "token", queueLeaseExpiresAt: threeDaysAgo },
+      execution: { token: "token", leaseExpiresAt: threeDaysAgo },
       claimedAt: threeDaysAgo,
     })
 
@@ -504,7 +504,7 @@ describe("what retention keeps for a commit nobody recorded", () => {
     await storage.pipelineRuns.startOrReclaim({
       projectId: "project",
       id: "pipeline-run",
-      execution: { token: "token", queueLeaseExpiresAt: threeDaysAgo },
+      execution: { token: "token", leaseExpiresAt: threeDaysAgo },
       claimedAt: threeDaysAgo,
     })
 

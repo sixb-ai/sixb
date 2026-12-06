@@ -492,7 +492,7 @@ async function withSql(schemaName: string, run: (sql: SQL) => Promise<unknown>):
 async function letLeaseRunOut(schemaName: string, runId: string): Promise<void> {
   await withSql(schemaName, (sql) =>
     sql.unsafe(
-      "UPDATE workflow_runs SET execution_queue_lease_expires_at = now() - interval '1 hour' WHERE id = $1",
+      "UPDATE workflow_runs SET execution_lease_expires_at = now() - interval '1 hour' WHERE id = $1",
       [runId]
     )
   )

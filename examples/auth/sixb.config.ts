@@ -6,7 +6,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
 } from "@sixb/core"
 import { migrateSqliteStorage, SqliteStorage } from "@sixb/sqlite"
 import { renderAcmeMagicLinkEmail } from "./lib/magic-link-email"
@@ -36,7 +35,6 @@ async function createAuthExampleSixb() {
     storage: new SqliteStorage({ path: storagePath }),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     auth: createAuthStrategy(),
   })
 }

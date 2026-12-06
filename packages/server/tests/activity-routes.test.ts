@@ -9,7 +9,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   objectRef,
   project,
@@ -63,7 +62,6 @@ async function createFixture(enabled = true) {
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     auth: { id: "test", kind: "dev" },
     activity: { enabled },
   })

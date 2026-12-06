@@ -7,7 +7,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   SixbHost,
@@ -40,7 +39,6 @@ const archiveProjection = defineProjection("invoice-archive-projection", Invoice
 function createScene(projections = [invoiceProjection]) {
   const storage = new InMemoryStorage()
   const lakeStorage = new InMemoryLakeStorage()
-  const queues = new InMemoryQueues()
   const host = new SixbHost({
     id: "projection-reconciliation-tests",
     ontology: [Invoice, InvoiceArchive],
@@ -48,7 +46,6 @@ function createScene(projections = [invoiceProjection]) {
     blobStorage: new InMemoryBlobStorage(),
     storage,
     lakeStorage,
-    queues,
     datasets: [invoices],
     projections,
   })

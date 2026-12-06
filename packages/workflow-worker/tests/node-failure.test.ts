@@ -33,7 +33,7 @@ const context = {
   job: {
     id: "backfill",
     workflowId: classifyHistory.id,
-    execution: { token: "backfill", queueLeaseExpiresAt: new Date("2100-01-01T00:00:00.000Z") },
+    execution: { token: "backfill", leaseExpiresAt: new Date("2100-01-01T00:00:00.000Z") },
   },
 }
 

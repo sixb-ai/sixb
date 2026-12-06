@@ -8,7 +8,7 @@ interface TestRun {
   readonly id: string
   readonly executionId: string
   readonly attempt: number
-  readonly execution?: { readonly token: string; readonly queueLeaseExpiresAt: Date }
+  readonly execution?: { readonly token: string; readonly leaseExpiresAt: Date }
 }
 
 /** Runs ready one by one, and a record of what the worker asked of its store. */
@@ -41,7 +41,7 @@ function testRun(id: string, attempt = 1): TestRun {
     id,
     executionId: `exec:${id}`,
     attempt,
-    execution: { token: "token-1", queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+    execution: { token: "token-1", leaseExpiresAt: new Date(Date.now() + 60_000) },
   }
 }
 

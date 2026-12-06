@@ -84,7 +84,6 @@ async function createFixture() {
     actionRegistry: host.definitions.actions,
     events: createDomainEventService({ projectId: host.id, broker: host.broker }),
     storage: host.storage,
-    queues: host.queues,
   }
   return { runtimeHost, runtimeDeps }
 }
@@ -115,7 +114,6 @@ function createDelegatedRuntime(
     actionRegistry: host.actionRegistry,
     events: host.events,
     storage: host.storage,
-    queues: host.queues,
     runtimeAuthorization: scope.authorization,
     objectReader: createAuthorizedObjectReader({
       scope,

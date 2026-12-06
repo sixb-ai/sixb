@@ -4,7 +4,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -55,7 +54,6 @@ function createFixture() {
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
   })
   const app = createSixbApi(
     new SixbServer({ host, quiet: true, browser: createTestBrowserPolicy() })
@@ -146,7 +144,7 @@ function createFixture() {
     await storage.agents.runs.start({
       projectId,
       id: runId,
-      execution: { token, queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+      execution: { token, leaseExpiresAt: new Date(Date.now() + 60_000) },
     })
 
     if (options.answer !== false) {

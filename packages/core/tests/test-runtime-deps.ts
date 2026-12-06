@@ -1,7 +1,6 @@
 import { InMemoryBlobStorage } from "../src/blob-storage"
 import { InMemoryBroker } from "../src/broker"
 import { InMemoryLakeStorage } from "../src/lake-storage"
-import { InMemoryQueues } from "../src/queues"
 import { InMemoryStorage } from "../src/storage"
 
 /**
@@ -16,7 +15,6 @@ export function createTestRuntimeDeps() {
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),
     storage,
-    queues: new InMemoryQueues(),
   }
 }
 

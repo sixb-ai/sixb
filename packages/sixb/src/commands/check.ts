@@ -61,7 +61,7 @@ export async function runCheck(options: CheckOptions = {}) {
       )
     }
   } finally {
-    // Tear down runtime providers (broker, queues, storage, connectors) so the
+    // Tear down runtime providers (broker, storage, connectors) so the
     // process can exit instead of hanging on open connections. Mirrors lake-check.
     // A provider that cannot reach its server may never finish closing; the report is already
     // out, so a deploy gated on this command gets its answer instead of waiting forever.
@@ -112,7 +112,6 @@ async function probe(
       storage: health.storage,
       timeseries: health.timeseries,
       broker: health.broker,
-      queues: health.queues,
       projectValidation,
       markings,
       ...(shapes ? { shapes } : {}),
@@ -144,7 +143,6 @@ async function probe(
     health.storage,
     health.timeseries,
     health.broker,
-    health.queues,
     markings,
     shapes ?? { ok: true },
   ].some((check) => !check.ok)

@@ -7,7 +7,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   link,
   type OntologySource,
@@ -84,7 +83,6 @@ function createSixb(
     storage: new InMemoryStorage(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
   })
   return { host, sixb: createTestSixb(host) }
 }
@@ -883,7 +881,6 @@ describe("runAction", () => {
       storage,
       lakeStorage: new InMemoryLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
     })
     attachSixbErrorReporter(host, () => {}, null)
     const sixb = createTestSixb(host)

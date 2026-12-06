@@ -6,7 +6,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   ref,
@@ -45,7 +44,6 @@ function createHost(workflows: readonly WorkflowDefinition[]) {
     storage: new InMemoryStorage(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     workflows,
   })
 }
@@ -215,7 +213,7 @@ describe("requesting a run under a concurrency key", () => {
     await runs.startOrReclaim({
       projectId: host.id,
       id: "first",
-      execution: { token: "first", queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+      execution: { token: "first", leaseExpiresAt: new Date(Date.now() + 60_000) },
     })
 
     const next = await sixb.workflows.requestById({ workflowId: workflow.id, input: thread("t") })
@@ -234,7 +232,7 @@ describe("a request that joined, delivered again", () => {
     await runs.startOrReclaim({
       projectId: host.id,
       id: runId,
-      execution: { token: runId, queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+      execution: { token: runId, leaseExpiresAt: new Date(Date.now() + 60_000) },
     })
     await runs.finish({
       projectId: host.id,

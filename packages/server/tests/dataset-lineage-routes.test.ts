@@ -13,7 +13,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -70,7 +69,6 @@ async function createApp() {
     storage,
     lakeStorage,
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     auth: { id: "test", kind: "dev" },
   })
 

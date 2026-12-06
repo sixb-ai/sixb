@@ -1,4 +1,4 @@
-import type { LakeStorage, Queues, SixbDefinitions, Storage } from "@sixb/core"
+import type { LakeStorage, SixbDefinitions, Storage } from "@sixb/core"
 import { reportRunFailure } from "@sixb/core/internal/error-reporting"
 import {
   bindDurablePrimitiveExecution,
@@ -115,6 +115,5 @@ function buildProjectionContext(
 export interface ProjectionWorkerHost extends PrimitiveExecutionHost {
   readonly storage: Storage
   readonly lakeStorage: LakeStorage
-  readonly queues: Queues
   readonly definitions: Pick<SixbDefinitions, "ontology" | "datasets" | "projections">
 }

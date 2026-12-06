@@ -9,7 +9,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   link,
   objectRef,
@@ -723,7 +722,6 @@ async function createFixture(browser = createTestBrowserPolicy()) {
     storage,
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage,
-    queues: new InMemoryQueues(),
     auth: { id: "test", kind: "dev" as const },
   })
   const attachment = await blobStorage.put({

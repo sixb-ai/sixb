@@ -28,7 +28,7 @@ export interface ScriptContext {
 /**
  * Binds a new script execution, recorded under `path` (the script's path relative to the project),
  * and returns what calls the script's default export with it. Call it as soon as the host loads:
- * from then on this process leaves the outbox and queues to the project's instance, which matters
+ * from then on this process leaves the outbox to the project's instance, which matters
  * even when the script never runs, since closing the broker would otherwise publish that
  * instance's events here.
  */

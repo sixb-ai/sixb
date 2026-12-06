@@ -5,7 +5,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   prop,
   SixbHost,
 } from "@sixb/core"
@@ -43,7 +42,6 @@ test("PostgreSQL persists coalesced indexing and project-accounted vector commit
     broker: new InMemoryBroker(),
     blobStorage: new InMemoryBlobStorage(),
     lakeStorage: new InMemoryLakeStorage(),
-    queues: new InMemoryQueues(),
   })
   try {
     await host.closeBroker()

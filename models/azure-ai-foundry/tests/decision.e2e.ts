@@ -3,7 +3,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type ModelCatalogInput,
   question,
@@ -45,7 +44,6 @@ function project(models: ModelCatalogInput) {
     models,
     storage: new InMemoryStorage(),
     broker: new InMemoryBroker(),
-    queues: new InMemoryQueues(),
     blobStorage: new InMemoryBlobStorage(),
     lakeStorage: new InMemoryLakeStorage(),
   })

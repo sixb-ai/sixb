@@ -1,7 +1,6 @@
 import { AgentToolPublicError } from "@sixb/core"
 import type { AgentCompactionFailureCode } from "@sixb/core/agents/streams"
 import { AgentExecutionLostError } from "@sixb/core/internal/agents"
-import { QueueDeliveryLeaseLostError } from "@sixb/core/internal/workers"
 import type { AgentRunDiagnostic } from "@sixb/core/storage"
 
 /** A thread could not complete its required preflight compaction. */
@@ -33,8 +32,8 @@ export class AgentRequesterLeftThreadError extends Error {
 }
 
 /**
- * Whether this delivery lost its run: its execution token, or its queue lease, which `signal` (the
- * delivery's) may carry. The current owner records the run's fate; this delivery touches nothing.
+ * Whether this runner lost its run: its execution token went to another runner, which `signal` may
+ * carry. The current owner records the run's fate; this runner touches nothing.
  */
 export function isLostExecution(error: unknown, signal?: AbortSignal): boolean {
   return isLostExecutionReason(error) || isLostExecutionReason(signal?.reason)
@@ -42,14 +41,14 @@ export function isLostExecution(error: unknown, signal?: AbortSignal): boolean {
 
 /**
  * Throw why a runner lost its run, if that is why `signal` aborted: its execution token went to
- * another runner, or a queue took back its delivery.
+ * another runner.
  */
 export function throwIfExecutionLost(signal: AbortSignal): void {
   if (isLostExecutionReason(signal.reason)) throw signal.reason
 }
 
 function isLostExecutionReason(reason: unknown): boolean {
-  return reason instanceof AgentExecutionLostError || reason instanceof QueueDeliveryLeaseLostError
+  return reason instanceof AgentExecutionLostError
 }
 
 /** Keep an untrusted tool failure as the cause while exposing only a generic message to the model. */

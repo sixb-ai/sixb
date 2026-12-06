@@ -2,7 +2,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   question,
   SixbHost,
@@ -64,7 +63,6 @@ export function decisionRuntime(model: DecisionModel) {
     models: { decision: [model] },
     storage,
     broker: new InMemoryBroker(),
-    queues: new InMemoryQueues(),
     blobStorage: new InMemoryBlobStorage(),
     lakeStorage: new InMemoryLakeStorage(),
   })

@@ -20,7 +20,6 @@ export interface RuntimeCheck {
   readonly storage: ProviderCheck
   readonly timeseries: ProviderCheck
   readonly broker: ProviderCheck
-  readonly queues: ProviderCheck
   readonly warnings: readonly string[]
 }
 
@@ -35,18 +34,16 @@ export async function checkRuntimeHealth(
   options: RuntimeCheckOptions = {}
 ): Promise<RuntimeCheck> {
   const timeoutMs = options.timeoutMs ?? PROBE_TIMEOUT_MS
-  const [storage, timeseries, broker, queues] = await Promise.all([
+  const [storage, timeseries, broker] = await Promise.all([
     probeStorage(sixb, timeoutMs),
     probe(() => probeTimeseries(sixb), providerName(sixb.storage), timeoutMs),
     probe(() => probeBroker(sixb), providerName(sixb.broker), timeoutMs),
-    probeQueues(sixb, timeoutMs),
   ])
 
   return {
     storage,
     timeseries,
     broker,
-    queues,
     warnings: processLocalWarnings(sixb),
   }
 }
@@ -90,12 +87,6 @@ async function probeBroker(sixb: LoadedSixbHost): Promise<void> {
   // `latestCursor` is the only read in the broker contract that neither writes nor
   // requires the stream to exist — it answers `undefined` for a missing one.
   await sixb.events.latestCursor()
-}
-
-function probeQueues(sixb: LoadedSixbHost, timeoutMs: number): Promise<ProviderCheck> {
-  // Bound to the provider: `probe` calls it as a bare function, and a queues provider
-  // that reads its own connection off `this` would see `undefined`.
-  return probe(sixb.queues.health.bind(sixb.queues), providerName(sixb.queues), timeoutMs)
 }
 
 function processLocalWarnings(sixb: LoadedSixbHost): readonly string[] {

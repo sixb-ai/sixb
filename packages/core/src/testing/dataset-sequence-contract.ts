@@ -12,7 +12,6 @@ import {
   datasetSequenceChange,
   type LakeStorage,
 } from "../lake-storage"
-import { InMemoryQueues } from "../queues"
 import { SixbHost } from "../runtime/host"
 import { InMemoryStorage } from "../storage"
 import { createTestSixb } from "./execution"
@@ -186,7 +185,6 @@ export function runDatasetSequenceContract<TStorage extends LakeStorage>(
           lakeStorage: storage,
           broker,
           storage: new InMemoryStorage(),
-          queues: new InMemoryQueues(),
           blobStorage: new InMemoryBlobStorage(),
         })
         const sixb = createTestSixb(host)
@@ -220,7 +218,6 @@ export function runDatasetSequenceContract<TStorage extends LakeStorage>(
           lakeStorage: storage,
           broker: new InMemoryBroker(),
           storage: inbox,
-          queues: new InMemoryQueues(),
           blobStorage: new InMemoryBlobStorage(),
         })
         // Not the test SDK, which writes each call at once: these wait for one flush.

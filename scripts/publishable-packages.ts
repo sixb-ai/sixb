@@ -56,7 +56,6 @@ const workspaceRoots = [
   "env",
   "broker",
   "loggers",
-  "queues",
   "sandboxes",
   "storage",
 ]

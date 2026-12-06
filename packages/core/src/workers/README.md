@@ -1,8 +1,7 @@
 # Workers
 
-`Worker` supervises a loop, and `QueueWorker` claims and settles queue jobs. `RunClaimWorker` adds
-what a durable run needs on top, with no queue: it claims runs straight from their table, and the run
-survives the process that runs it. `JobWorker` does the same for work that belongs to no run, from
+`Worker` supervises a loop. `RunClaimWorker` adds what a durable run needs on top: it claims runs
+straight from their table, and the run survives the process that runs it. `JobWorker` does the same for work that belongs to no run, from
 the `jobs` table. This file describes how.
 
 ## Run recovery
@@ -45,10 +44,10 @@ running. It announces its `*.run.finished` like any other: schedules and the Con
 ### Claiming from the run table
 
 Sync, pipeline, workflow and projection workers, and the agent worker for its workflow agent nodes,
-have no queue. Each asks its store for the next run (`claimNext`), which takes the oldest ready run
-of the project in one transaction: queued, running with a lapsed lease, or a waiting workflow run that
-is due, and not held back by a hand-back's delay (`available_at`). Taking it is the same `planRunClaim`
-as above, so a run taken twice is impossible rather than a duplicate to detect.
+each ask their store for the next run (`claimNext`), which takes the oldest ready run of the project
+in one transaction: queued, running with a lapsed lease, or a waiting workflow run that is due, and
+not held back by a hand-back's delay (`available_at`). Taking it is the same `planRunClaim` as above,
+so a run taken twice is impossible rather than a duplicate to detect.
 
 | | Where | Value |
 | --- | --- | --- |
@@ -104,7 +103,7 @@ What stays specific, and why:
   with it, once its lease lapsed. Turns and workflow agent nodes share the worker's slots, and its
   claims alternate between the two tables. A queued turn's activity on the broker wakes an idle
   worker, so a conversation does not wait for the poll.
-- **Webhooks** have no queue, so the API process renews a lease of its own while the handler runs:
+- **Webhooks** have no worker, so the API process renews a lease of its own while the handler runs:
   60 s, every 15 s, the numbers of a dataset flush. It survives three lost renewals, so a database
   blip does not run a live handler twice, and it ends well before most providers retry. A retry
   during the lease gets `503` with `Retry-After`, never `202`: the handler may still fail, and a
@@ -266,8 +265,8 @@ step that is not done yet is never lost: it waits for as long as it takes.
 
 `runRunRecoveryContractSuite` in `packages/core/src/testing` holds every primitive to this: a crash, a
 clean shutdown, a second worker looking while the first holds the run, and a stale execution. `packages/cli/tests/run-recovery.e2e.ts`
-kills real workers at each commit boundary, and `run-recovery-infra.e2e.ts` does it on BullMQ,
-PostgreSQL and a DuckLake PostgreSQL catalog, with a real lease running out.
+kills real workers at each commit boundary, and `run-recovery-infra.e2e.ts` does it on PostgreSQL
+and a DuckLake PostgreSQL catalog, with a real lease running out.
 
 ## Jobs
 

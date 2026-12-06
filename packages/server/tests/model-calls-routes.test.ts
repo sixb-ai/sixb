@@ -4,7 +4,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   noopLoggerProvider,
   SixbHost,
@@ -72,7 +71,6 @@ async function setup() {
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage,
-    queues: new InMemoryQueues(),
     logger: noopLoggerProvider,
   })
   const as = (userId: string) => {

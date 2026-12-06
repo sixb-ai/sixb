@@ -49,7 +49,7 @@ describe("claimNextAgentRun", () => {
     session?.close()
 
     expect(session?.run).toMatchObject({ id: "older", status: "running", attempt: 1 })
-    expect(session?.run.execution?.queueLeaseExpiresAt).toEqual(new Date(LEASE))
+    expect(session?.run.execution?.leaseExpiresAt).toEqual(new Date(LEASE))
     await expect(
       storage.agents.runs.getById({ projectId: run.projectId, id: "newer" })
     ).resolves.toMatchObject({ status: "queued" })

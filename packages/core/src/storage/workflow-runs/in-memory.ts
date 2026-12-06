@@ -275,7 +275,7 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
         ...run,
         execution: {
           token: input.executionToken,
-          queueLeaseExpiresAt: new Date(Date.now() + RUN_LEASE_MS),
+          leaseExpiresAt: new Date(Date.now() + RUN_LEASE_MS),
         },
       })
     )
@@ -291,7 +291,7 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
       storageKey(input.projectId, input.id),
       cloneRecord({
         ...run,
-        execution: { token: input.executionToken, queueLeaseExpiresAt: new Date(now) },
+        execution: { token: input.executionToken, leaseExpiresAt: new Date(now) },
         availableAt: new Date(now + (input.retryAfterMs ?? 0)),
         attempt: input.spentAttempt ? run.attempt : run.attempt - 1,
       })
@@ -1380,7 +1380,7 @@ export class InMemoryWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRun
       ...run,
       execution: {
         token: input.executionToken,
-        queueLeaseExpiresAt: new Date(Date.now() + RUN_LEASE_MS),
+        leaseExpiresAt: new Date(Date.now() + RUN_LEASE_MS),
       },
     })
     return true
@@ -1393,7 +1393,7 @@ export class InMemoryWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRun
     const now = Date.now()
     this.save({
       ...run,
-      execution: { token: input.executionToken, queueLeaseExpiresAt: new Date(now) },
+      execution: { token: input.executionToken, leaseExpiresAt: new Date(now) },
       availableAt: new Date(now + (input.retryAfterMs ?? 0)),
       attempt: input.spentAttempt ? run.attempt : run.attempt - 1,
     })
@@ -1602,7 +1602,7 @@ function isReadyAgentNode(run: WorkflowAgentNodeRunRecord, now: Date): boolean {
     run.status === "queued" ||
     (run.status === "running" &&
       run.execution !== undefined &&
-      run.execution.queueLeaseExpiresAt.getTime() <= now.getTime())
+      run.execution.leaseExpiresAt.getTime() <= now.getTime())
   )
 }
 

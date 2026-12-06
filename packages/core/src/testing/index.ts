@@ -211,10 +211,6 @@ export {
   type ProjectionRunStorageContractSuiteOptions,
   runProjectionRunStorageContractSuite,
 } from "./projection-run-storage-contract"
-export {
-  type QueueContractSuiteOptions,
-  runQueueContractSuite,
-} from "./queues-contract"
 export { claimTestRun, startTestRun, testRunExecution } from "./run-claim"
 export {
   type RunClaimStorageContractStorage,

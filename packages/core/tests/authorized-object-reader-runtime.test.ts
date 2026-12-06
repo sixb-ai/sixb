@@ -83,7 +83,6 @@ describe("AuthorizedObjectReader runtime binding", () => {
       ontology: host.definitions.ontology as OntologyRegistry,
       actionRegistry: host.definitions.actions,
       events: createDomainEventService({ projectId: host.id, broker: host.broker }),
-      queues: host.queues,
       get storage() {
         return trap()
       },

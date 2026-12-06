@@ -473,7 +473,6 @@ describe("named vector profiles", () => {
           broker: f.broker,
           blobStorage: f.blobStorage,
           lakeStorage: f.lakeStorage,
-          queues: f.queues,
         },
         {
           authorization: {
@@ -598,7 +597,6 @@ describe("named vector profiles", () => {
       broker: f.broker,
       blobStorage: f.blobStorage,
       lakeStorage: f.lakeStorage,
-      queues: f.queues,
     })
     expect(
       (await sixb.objects(next).query().vector("content", "search", { k: 1 }).list()).objects

@@ -8,7 +8,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -49,7 +48,6 @@ function createApp(options: { readonly signIn?: boolean } = {}) {
     storage,
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     ...(options.signIn === false
       ? {}
       : { groups: [users], roles: [runner], auth: { id: "test", kind: "dev" as const } }),
@@ -119,7 +117,7 @@ async function runningThread(
   await storage.agents.runs.start({
     id: runId,
     projectId,
-    execution: { token, queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+    execution: { token, leaseExpiresAt: new Date(Date.now() + 60_000) },
   })
   return { threadId, runId, token }
 }

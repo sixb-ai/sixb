@@ -159,7 +159,7 @@ export class InMemoryProjectionRunStorage implements ProjectionRunStorage {
         attempt,
         // A fresh token per claim fences every earlier execution of this run.
         executionToken: input.execution?.token ?? randomUUID(),
-        queueLeaseExpiresAt: input.execution?.queueLeaseExpiresAt,
+        leaseExpiresAt: input.execution?.leaseExpiresAt,
         availableAt: undefined,
         startedAt: existing.startedAt ?? new Date(input.startedAt ?? new Date()),
         finishedAt: undefined,
@@ -184,7 +184,7 @@ export class InMemoryProjectionRunStorage implements ProjectionRunStorage {
           status: "running",
           attempt: plan.attempt,
           executionToken: plan.execution.token,
-          queueLeaseExpiresAt: plan.execution.queueLeaseExpiresAt,
+          leaseExpiresAt: plan.execution.leaseExpiresAt,
           availableAt: undefined,
           startedAt: plan.startedAt,
           finishedAt: undefined,
@@ -202,10 +202,10 @@ export class InMemoryProjectionRunStorage implements ProjectionRunStorage {
       const existing = this.heldRow(input)
       if (!existing) return false
 
-      const queueLeaseExpiresAt = new Date(Date.now() + RUN_LEASE_MS)
+      const leaseExpiresAt = new Date(Date.now() + RUN_LEASE_MS)
       this.rows.set(
         projectionRunKey(input.projectId, input.id),
-        structuredClone({ ...existing, queueLeaseExpiresAt })
+        structuredClone({ ...existing, leaseExpiresAt })
       )
       return true
     })
@@ -219,7 +219,7 @@ export class InMemoryProjectionRunStorage implements ProjectionRunStorage {
       const now = Date.now()
       const record: StoredProjectionRunRecord = {
         ...existing,
-        queueLeaseExpiresAt: new Date(now),
+        leaseExpiresAt: new Date(now),
         availableAt: new Date(now + (input.retryAfterMs ?? 0)),
         attempt: input.spentAttempt ? existing.attempt : existing.attempt - 1,
       }

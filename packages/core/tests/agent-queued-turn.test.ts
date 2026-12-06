@@ -334,7 +334,7 @@ describe("what a finished turn starts", () => {
     await host.storage.agents!.runs.start({
       projectId: host.id,
       id: "run_lost",
-      execution: { token: "tok_lost", queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+      execution: { token: "tok_lost", leaseExpiresAt: new Date(Date.now() + 60_000) },
     })
     await host.storage.agents!.inbox.takeSteers({
       projectId: host.id,

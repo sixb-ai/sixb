@@ -21,7 +21,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type LakeStorage,
   type LoggerProvider,
@@ -178,16 +177,11 @@ describe("startSixbRuntime", () => {
         lakeStorage,
         broker: new InMemoryBroker(),
         blobStorage: new InMemoryBlobStorage(),
-        queues: Object.assign(new InMemoryQueues(), {
-          async close() {
-            closes.push("queues")
-          },
-        }),
       })
       await expect(startSixbRuntime(sixb, { cohostWorkers: true })).rejects.toThrow(
         `${phase} failed`
       )
-      expect(closes).toEqual(["queues", "storage", "lake"])
+      expect(closes).toEqual(["storage", "lake"])
     })
   }
 
@@ -231,7 +225,6 @@ describe("startSixbRuntime", () => {
       storage,
       lakeStorage: createLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
     })
 
     const runtime = await startSixbRuntime(sixb)
@@ -249,7 +242,6 @@ describe("startSixbRuntime", () => {
       storage: new InMemoryStorage(),
       lakeStorage: createLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
     })
 
     const runtime = await startSixbRuntime(sixb, { cohostWorkers: true })
@@ -299,7 +291,6 @@ describe("startSixbRuntime", () => {
       storage: new InMemoryStorage(),
       lakeStorage: createLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
     })
     sixb.closeConnectors = async () => {
       calls.push("connectors:stop")
@@ -347,14 +338,13 @@ describe("startSixbRuntime", () => {
       id: "cli-agent-api-start-failure",
       ontology: [Zone],
       broker: new InMemoryBroker(),
-      storage: new InMemoryStorage(),
-      lakeStorage: createLakeStorage(),
-      blobStorage: new InMemoryBlobStorage(),
-      queues: Object.assign(new InMemoryQueues(), {
+      storage: Object.assign(new InMemoryStorage(), {
         async close() {
-          calls.push("queues:close")
+          calls.push("storage:close")
         },
       }),
+      lakeStorage: createLakeStorage(),
+      blobStorage: new InMemoryBlobStorage(),
     })
     const agentStart = spyOn(AgentWorker.prototype, "start").mockImplementation(async () => {
       calls.push("agent:start")
@@ -374,7 +364,7 @@ describe("startSixbRuntime", () => {
           },
         })
       ).rejects.toThrow("port in use")
-      expect(calls).toEqual(["api:stop", "queues:close"])
+      expect(calls).toEqual(["api:stop", "storage:close"])
     } finally {
       agentStart.mockRestore()
     }
@@ -397,7 +387,6 @@ describe("startSixbRuntime", () => {
       storage: new InMemoryStorage(),
       lakeStorage: createLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
       datasets: [rawOrdersDataset],
       syncs: [sync],
       projections: [projection],
@@ -431,7 +420,6 @@ describe("startSixbRuntime", () => {
       storage: new InMemoryStorage(),
       lakeStorage,
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
       datasets: [changedDataset],
     })
 
@@ -462,7 +450,6 @@ describe("startSixbRuntime", () => {
       storage: new InMemoryStorage(),
       lakeStorage: createLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
       datasets: [rawOrdersDataset],
       syncs: [sync],
     })
@@ -525,7 +512,6 @@ describe("startSixbRuntime", () => {
       storage: new InMemoryStorage(),
       lakeStorage,
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
       datasets: [rawOrdersDataset],
     })
 
@@ -556,7 +542,6 @@ describe("startSixbRuntime", () => {
       storage: new InMemoryStorage(),
       lakeStorage: new InMemoryLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
       datasets: [people],
       lakeMaintenance: { enabled: false },
     })
@@ -603,7 +588,6 @@ describe("startSixbRuntime", () => {
       storage: new InMemoryStorage(),
       lakeStorage: new InMemoryLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
       datasets: [people],
       lakeMaintenance: { enabled: false },
     })
@@ -621,7 +605,7 @@ describe("startSixbRuntime", () => {
     }
   })
 
-  test("co-hosts projection routes and enqueues projection jobs from dataset commits", async () => {
+  test("co-hosts projection routes and queues projection runs from dataset commits", async () => {
     const projection = defineProjection("zone-proj", Zone)
       .fromDataset(rawOrdersDataset)
       .properties({ id: "orderId" })
@@ -632,7 +616,6 @@ describe("startSixbRuntime", () => {
       storage: new InMemoryStorage(),
       lakeStorage: createLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
       datasets: [rawOrdersDataset],
       projections: [projection],
     })
@@ -717,7 +700,6 @@ describe("startSixbRuntime", () => {
       storage: new InMemoryStorage(),
       lakeStorage,
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
       datasets: [rawOrdersDataset, canonicalOrdersDataset],
       schedules: [rawOrdersUpdated],
       pipelines: [pipeline],
@@ -775,7 +757,6 @@ describe("startSixbRuntime", () => {
       storage: new InMemoryStorage(),
       lakeStorage: createLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
       schedules: [daily],
       workflows: [workflow],
     })
@@ -823,7 +804,6 @@ describe("startSixbRuntime", () => {
       storage: new ClosableStorage(calls),
       lakeStorage: new ClosableLakeStorage(calls),
       blobStorage: new ClosableBlobStorage(calls),
-      queues: new ClosableQueues(calls),
       logger: new ClosableLogger(calls),
     })
     sixb.closeConnectors = async () => {
@@ -834,7 +814,6 @@ describe("startSixbRuntime", () => {
 
     expect(calls).toEqual([
       "connectors:stop",
-      "queues:stop",
       "broker:stop",
       "storage:stop",
       "lake-storage:stop",
@@ -866,7 +845,6 @@ describe("startSixbRuntime", () => {
       storage: new ClosableStorage(calls),
       lakeStorage: createLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
     })
 
     const run = createTestSixb(sixb).actions.request({ actionId: "slow" })
@@ -892,7 +870,6 @@ describe("startSixbRuntime", () => {
       storage: new ClosableStorage(calls),
       lakeStorage: createLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
       onError: async (_error, context) => {
         calls.push(`${context.type}:start`)
         handlerStarted.resolve()
@@ -943,7 +920,6 @@ describe("split production runtime roles", () => {
       storage: new InMemoryStorage(),
       lakeStorage: createLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
       schedules: [daily],
       workflows: [workflow],
     })
@@ -961,7 +937,6 @@ describe("split production runtime roles", () => {
   // Reproduce: drop `this.cron` from `SixbHost.startMaintenance`; the timer has nothing
   // to fire for and no occurrence is emitted.
   test("fires cron occurrences on the second, with no scheduler process", async () => {
-    const queues = new InMemoryQueues()
     const daily = defineSchedule("orchestrator-cron").cron("* * * * *")
     const sixb = new SixbHost({
       id: "cli-orchestrator-cron",
@@ -970,7 +945,6 @@ describe("split production runtime roles", () => {
       storage: new InMemoryStorage(),
       lakeStorage: createLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues,
       schedules: [daily],
       workflows: [
         defineWorkflow("orchestrator-cron-workflow").input({}).when(daily).then(workflowStep),
@@ -1009,7 +983,6 @@ describe("split production runtime roles", () => {
       storage,
       lakeStorage: createLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
     })
 
     // A stopped process delivers nothing, so its commit stays in the outbox as after a crash.
@@ -1071,7 +1044,6 @@ describe("split runtime preparation", () => {
       storage,
       lakeStorage,
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
       datasets: [rawOrdersDataset],
     })
 
@@ -1089,7 +1061,6 @@ describe("split runtime preparation", () => {
       storage: new InMemoryStorage(),
       lakeStorage: new LakeAccessTrackingStorage(calls),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
     })
 
     const orchestrator = await startOrchestratorRuntime(sixb)
@@ -1175,15 +1146,5 @@ class ClosableBlobStorage extends InMemoryBlobStorage {
 
   async close(): Promise<void> {
     this.calls.push("blob-storage:stop")
-  }
-}
-
-class ClosableQueues extends InMemoryQueues {
-  constructor(private readonly calls: string[]) {
-    super()
-  }
-
-  async close(): Promise<void> {
-    this.calls.push("queues:stop")
   }
 }

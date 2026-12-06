@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks"
 import type { Branches } from "../../provider-branches"
+import type { ProviderScope } from "../../provider-scope"
 import { InMemoryActionRunStorage } from "../action-runs"
 import { type ActivityStorage, InMemoryActivityStorage } from "../activity"
 import { type AgentStorage, InMemoryAgentStorage } from "../agents"
@@ -84,6 +85,7 @@ export interface InMemoryStorageOptions {
 }
 
 export class InMemoryStorage implements Storage {
+  readonly scope: ProviderScope = "process"
   readonly objects: ObjectStorage
   readonly timeseries: TimeseriesStorage
   readonly ontology: OntologyStorage

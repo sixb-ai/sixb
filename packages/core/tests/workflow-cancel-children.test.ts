@@ -32,7 +32,7 @@ test("a cascade goes on past a child it could not end, until none it has not tri
   await runs.startOrReclaim({
     projectId,
     id: "p",
-    execution: { token: "p", queueLeaseExpiresAt: later },
+    execution: { token: "p", leaseExpiresAt: later },
     claimedAt,
   })
   await runs.nodes.start({
@@ -63,7 +63,7 @@ test("a cascade goes on past a child it could not end, until none it has not tri
     await runs.startOrReclaim({
       projectId,
       id,
-      execution: { token: id, queueLeaseExpiresAt: later },
+      execution: { token: id, leaseExpiresAt: later },
       claimedAt,
     })
   }

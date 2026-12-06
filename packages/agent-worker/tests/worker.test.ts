@@ -45,7 +45,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type JsonValue,
   type ModelCatalogInput,
@@ -1870,7 +1869,6 @@ function buildSixb(
     storage: new InMemoryStorage(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     sandboxes: {
       configuration: options.sandboxConfig,
       supportsRequestCredentials: sandboxes.supportsRequestCredentials,
@@ -2045,7 +2043,6 @@ async function queueWorkflowAgentNode(input: {
     storage: input.storage ?? new InMemoryStorage(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     sandboxes: input.sandboxes ?? new RecordingSandboxFactory(),
     ...(input.models === undefined ? {} : { models: input.models }),
   })
@@ -2523,7 +2520,7 @@ async function spawnChildOfRunningTurn(
 function freshTestExecution() {
   return {
     token: createAgentRunExecutionToken(),
-    queueLeaseExpiresAt: new Date(Date.now() + 60_000),
+    leaseExpiresAt: new Date(Date.now() + 60_000),
   }
 }
 
@@ -2692,7 +2689,7 @@ async function seedCompletedConversationTurn(input: {
     projectId: PROJECT_ID,
     execution: {
       token: executionToken,
-      queueLeaseExpiresAt: new Date(Date.now() + 60_000),
+      leaseExpiresAt: new Date(Date.now() + 60_000),
     },
   })
   await storage.messages.append({
@@ -7081,7 +7078,6 @@ describe("AgentWorker", () => {
       storage: new InMemoryStorage(),
       lakeStorage: new InMemoryLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
       sandboxes,
     })
     const runs = sixb.storage.workflowRuns!
@@ -8017,6 +8013,40 @@ describe("AgentWorker", () => {
     expect(emitted.filter((type) => type === "workflow.run.node.finished")).toHaveLength(1)
   })
 
+  // Reproduce: compare the node's lease with Date.now() in its session's assertOwned. A lease
+  // ends on the store's clock, and a worker's clock running ahead of it read the step as lost.
+  test("a workflow step whose clock runs ahead of storage's still owns its node", async () => {
+    const { sixb, runs, nodeRunId } = await queueWorkflowAgentNode({
+      model: structuredAnswerModel(),
+      runId: "workflow-clock-ahead",
+    })
+    const node = (await runs.agentNodes.claimNext({ projectId: PROJECT_ID }))?.run
+    const nodeRun = await runs.nodes.getById({ projectId: PROJECT_ID, id: nodeRunId })
+    if (!node || !nodeRun) throw new Error("Expected the agent node.")
+    const session = await openWorkflowAgentNodeSession(
+      {
+        projectId: PROJECT_ID,
+        storage: workerStorageOf(sixb.storage),
+        broker: sixb.broker,
+        events: sixb.events,
+        security: sixb.definitions.security,
+      },
+      { node, nodeRun }
+    )
+
+    setSystemTime(new Date(Date.now() + DEFAULT_AGENT_LEASE_MS + 1_000))
+    try {
+      expect(
+        await session.assertOwned().then(
+          () => "owned",
+          (error: unknown) => error
+        )
+      ).toBe("owned")
+    } finally {
+      setSystemTime()
+    }
+  })
+
   // Regression proof: resolve an explicit step model through the catalog in the execution plan.
   test.each([
     ["the catalog's binding with the same id", "workflow-model"],
@@ -8698,7 +8728,6 @@ describe("AgentWorker", () => {
       storage: new InMemoryStorage(),
       lakeStorage: new InMemoryLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
       sandboxes: new RecordingSandboxFactory(),
     })
     const reports: Array<{ error: Error; context: SixbErrorContext }> = []
@@ -8840,7 +8869,6 @@ describe("AgentWorker", () => {
       storage: new InMemoryStorage(),
       lakeStorage: new InMemoryLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
       sandboxes: new RecordingSandboxFactory(),
     })
     const reporter = attachSixbErrorReporter(sixb, () => {}, null)
@@ -11555,7 +11583,7 @@ describe("AgentWorker", () => {
       await storage.runs.start({
         projectId: PROJECT_ID,
         id: spawned.runId,
-        execution: { token: createAgentRunExecutionToken(), queueLeaseExpiresAt: leaseExpiresAt },
+        execution: { token: createAgentRunExecutionToken(), leaseExpiresAt },
       })
       if (parentEnded) {
         await storage.runs.finish({
@@ -12461,13 +12489,13 @@ describe("AgentWorker", () => {
       await underFakeTime(() => controlled.startedCount() === 1, "model stream started", 0)
       const claimedUntil = (
         await storage.runs.getById({ projectId: PROJECT_ID, id: request.run.id })
-      )?.execution?.queueLeaseExpiresAt.getTime()
+      )?.execution?.leaseExpiresAt.getTime()
       if (claimedUntil === undefined) throw new Error("Expected the claim's lease.")
       await underFakeTime(
         async () => {
           if (Date.now() <= claimedUntil) return null
           const run = await storage.runs.getById({ projectId: PROJECT_ID, id: request.run.id })
-          return (run?.execution?.queueLeaseExpiresAt.getTime() ?? 0) > Date.now()
+          return (run?.execution?.leaseExpiresAt.getTime() ?? 0) > Date.now()
         },
         "lease renewed past the claim's",
         1_000
@@ -14387,7 +14415,7 @@ describe("AgentWorker", () => {
     // Its runner claimed the turn and stopped renewing it.
     const crashedExecution = {
       ...freshTestExecution(),
-      queueLeaseExpiresAt: new Date(Date.now() - 1),
+      leaseExpiresAt: new Date(Date.now() - 1),
     }
     await storage.runs.start({
       id: request.run.id,

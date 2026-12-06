@@ -115,7 +115,7 @@ async function completeTurn(
   await storage.agents.runs.start({
     id: runId,
     projectId,
-    execution: { token, queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+    execution: { token, leaseExpiresAt: new Date(Date.now() + 60_000) },
     ...(onComputer ? { onComputer } : {}),
   })
   await storage.agents.messages.append({
@@ -159,7 +159,7 @@ describe("editing an Agent thread message", () => {
     await storage.agents.runs.start({
       id: t2.run.id,
       projectId: host.id,
-      execution: { token: tok2, queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+      execution: { token: tok2, leaseExpiresAt: new Date(Date.now() + 60_000) },
     })
     await storage.agents.checkpoints.create({
       id: "cp_before_t2",
@@ -202,7 +202,7 @@ describe("editing an Agent thread message", () => {
     await storage.agents.runs.start({
       id: t3.run.id,
       projectId: host.id,
-      execution: { token: tok3, queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+      execution: { token: tok3, leaseExpiresAt: new Date(Date.now() + 60_000) },
     })
     await storage.agents.checkpoints.create({
       id: "cp_before_t3",
@@ -300,7 +300,7 @@ describe("editing an Agent thread message", () => {
     await storage.agents.runs.start({
       id: t1.run.id,
       projectId: host.id,
-      execution: { token: tok1, queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+      execution: { token: tok1, leaseExpiresAt: new Date(Date.now() + 60_000) },
     })
     await storage.agents.approvals.request({
       id: "apr_turn1",
@@ -333,7 +333,7 @@ describe("editing an Agent thread message", () => {
     await storage.agents.runs.start({
       id: t2.run.id,
       projectId: host.id,
-      execution: { token: tok2, queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+      execution: { token: tok2, leaseExpiresAt: new Date(Date.now() + 60_000) },
     })
     await storage.agents.approvals.request({
       id: "apr_turn2",
@@ -507,7 +507,7 @@ describe("editing an Agent thread message", () => {
       await storage.agents.runs.start({
         id: run.id,
         projectId: host.id,
-        execution: { token, queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+        execution: { token, leaseExpiresAt: new Date(Date.now() + 60_000) },
       })
       await write(run.id)
       await storage.agents.runs.finish({
@@ -559,7 +559,7 @@ describe("editing an Agent thread message", () => {
     await storage.agents.runs.start({
       id: turn.run.id,
       projectId: host.id,
-      execution: { token, queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+      execution: { token, leaseExpiresAt: new Date(Date.now() + 60_000) },
     })
     // The turn answers, reads Alice's steer, and answers it: one turn around her message.
     for (const message of [

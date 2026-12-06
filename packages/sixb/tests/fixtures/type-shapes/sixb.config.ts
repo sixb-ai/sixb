@@ -3,9 +3,7 @@ import {
   defineObjectType,
   InMemoryBlobStorage,
   InMemoryLakeStorage,
-  InMemoryQueues,
   prop,
-  type Queues,
   SixbHost,
 } from "@sixb/core"
 import { PostgresStorage } from "@sixb/pg"
@@ -40,13 +38,11 @@ const releases = {
 
 const release = (process.env.SIXB_SHAPES_RELEASE ?? "first") as keyof typeof releases
 
-/** Queues that declare themselves shared, and fail their health check when asked to. */
-const queues = Object.assign(new InMemoryQueues(), {
-  scope: "shared",
-  ...(process.env.SIXB_SHAPES_QUEUES_DOWN === "1"
-    ? { health: () => Promise.reject(new Error("queues are down")) }
-    : {}),
-}) as unknown as Queues
+/** A shared broker, which fails `sixb check`'s probe when asked to. */
+const broker = new SharedBroker()
+if (process.env.SIXB_SHAPES_BROKER_DOWN === "1") {
+  broker.latestCursor = () => Promise.reject(new Error("the broker is down"))
+}
 
 const Job = defineObjectType({
   id: "Job",
@@ -94,8 +90,7 @@ export const sixb = new SixbHost({
   ontology: [Job],
   migrations: migrations[migration],
   // Declared shared, so a production role boots past the shareability guard on one test host.
-  broker: new SharedBroker(),
-  queues,
+  broker,
   storage: new PostgresStorage({
     connectionString: process.env.DATABASE_URL ?? "",
     schemaName: process.env.SIXB_SHAPES_SCHEMA ?? "sixb",

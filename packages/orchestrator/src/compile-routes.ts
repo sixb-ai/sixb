@@ -6,9 +6,9 @@ import type {
   CompileRoutesDiagnostic,
   CompileRoutesParams,
   CompileRoutesResult,
+  OrchestratorDispatch,
   OrchestratorEventScheduleBinding,
   OrchestratorEventScheduleTarget,
-  OrchestratorJob,
   OrchestratorRouteKey,
   OrchestratorRoutes,
   ScheduleConsumerKind,
@@ -16,7 +16,7 @@ import type {
 
 type MutableOrchestratorRoute = {
   eventType: DomainEvent["type"]
-  jobs: OrchestratorJob[]
+  dispatches: OrchestratorDispatch[]
   eventSchedules?: Array<{
     schedule: OrchestratorEventScheduleBinding["schedule"]
     targets: OrchestratorEventScheduleTarget[]
@@ -25,7 +25,7 @@ type MutableOrchestratorRoute = {
 
 type MutableOrchestratorRoutes = Map<OrchestratorRouteKey, MutableOrchestratorRoute>
 
-/** Compiles the declarative schedule graph into event-scoped queue routes. */
+/** Compiles the declarative schedule graph into event-scoped dispatch routes. */
 export function compileRoutes(params: CompileRoutesParams): OrchestratorRoutes {
   return compileRoutesWithDiagnostics(params).routes
 }
@@ -44,7 +44,7 @@ export function compileRoutesWithDiagnostics(params: CompileRoutesParams): Compi
         reference,
         consumerKind: "sync",
         consumerId: sync.id,
-        target: { queue: "syncRuns", syncId: sync.id },
+        target: { dispatcher: "syncs", syncId: sync.id },
       })
     }
   }
@@ -58,7 +58,7 @@ export function compileRoutesWithDiagnostics(params: CompileRoutesParams): Compi
         reference,
         consumerKind: "pipeline",
         consumerId: pipeline.id,
-        target: { queue: "pipelines", pipelineId: pipeline.id },
+        target: { dispatcher: "pipelines", pipelineId: pipeline.id },
       })
     }
   }
@@ -84,7 +84,7 @@ export function compileRoutesWithDiagnostics(params: CompileRoutesParams): Compi
         consumerKind: "workflow",
         consumerId: workflow.id,
         target: {
-          queue: "workflows",
+          dispatcher: "workflows",
           workflowId: workflow.id,
           ...(reference.mapper !== undefined ? { mapper: reference.mapper } : {}),
         },
@@ -93,9 +93,9 @@ export function compileRoutesWithDiagnostics(params: CompileRoutesParams): Compi
   }
 
   for (const projection of params.projections ?? []) {
-    addDatasetVersionCommittedRouteJob(routes, projection.datasetId, {
-      queue: "projections",
-      job: {
+    addDatasetVersionCommittedRouteDispatch(routes, projection.datasetId, {
+      dispatcher: "projections",
+      request: {
         type: "projection.dispatch",
         payload: projection,
       },
@@ -126,7 +126,7 @@ function addScheduleTarget(input: {
   }
 
   if (schedule.trigger.type === "cron") {
-    addScheduleRouteJob(input.routes, schedule.id, eventScheduleTargetToJob(input.target))
+    addScheduleRouteDispatch(input.routes, schedule.id, eventScheduleTargetToDispatch(input.target))
     return
   }
 
@@ -152,22 +152,24 @@ function addScheduleTarget(input: {
   }
 }
 
-function eventScheduleTargetToJob(target: OrchestratorEventScheduleTarget): OrchestratorJob {
-  switch (target.queue) {
-    case "syncRuns":
+function eventScheduleTargetToDispatch(
+  target: OrchestratorEventScheduleTarget
+): OrchestratorDispatch {
+  switch (target.dispatcher) {
+    case "syncs":
       return {
-        queue: "syncRuns",
-        job: { type: "sync.run.requested", payload: { syncId: target.syncId } },
+        dispatcher: "syncs",
+        request: { type: "sync.run.requested", payload: { syncId: target.syncId } },
       }
     case "pipelines":
       return {
-        queue: "pipelines",
-        job: { type: "pipeline.run.requested", payload: { pipelineId: target.pipelineId } },
+        dispatcher: "pipelines",
+        request: { type: "pipeline.run.requested", payload: { pipelineId: target.pipelineId } },
       }
     case "workflows":
       return {
-        queue: "workflows",
-        job: {
+        dispatcher: "workflows",
+        request: {
           type: "workflow.run.requested",
           payload: { workflowId: target.workflowId, input: {} },
         },
@@ -175,29 +177,29 @@ function eventScheduleTargetToJob(target: OrchestratorEventScheduleTarget): Orch
   }
 }
 
-function addScheduleRouteJob(
+function addScheduleRouteDispatch(
   routes: MutableOrchestratorRoutes,
   scheduleId: string,
-  job: OrchestratorJob
+  dispatch: OrchestratorDispatch
 ): void {
-  addCompiledRouteJob(
+  addCompiledRouteDispatch(
     routes,
     { key: `schedule.triggered:${scheduleId}`, eventType: "schedule.triggered" },
-    job
+    dispatch
   )
 }
 
-function addCompiledRouteJob(
+function addCompiledRouteDispatch(
   routes: MutableOrchestratorRoutes,
   route: { key: OrchestratorRouteKey; eventType: DomainEvent["type"] },
-  job: OrchestratorJob
+  dispatch: OrchestratorDispatch
 ): void {
   const existing = routes.get(route.key)
   if (existing) {
-    existing.jobs.push(job)
+    existing.dispatches.push(dispatch)
     return
   }
-  routes.set(route.key, { eventType: route.eventType, jobs: [job] })
+  routes.set(route.key, { eventType: route.eventType, dispatches: [dispatch] })
 }
 
 function addCompiledEventSchedule(
@@ -210,7 +212,7 @@ function addCompiledEventSchedule(
   if (!existing) {
     routes.set(route.key, {
       eventType: route.eventType,
-      jobs: [],
+      dispatches: [],
       eventSchedules: [{ schedule, targets: [target] }],
     })
     return
@@ -225,17 +227,17 @@ function addCompiledEventSchedule(
   existing.eventSchedules.push({ schedule, targets: [target] })
 }
 
-function addDatasetVersionCommittedRouteJob(
+function addDatasetVersionCommittedRouteDispatch(
   routes: MutableOrchestratorRoutes,
   datasetId: string,
-  job: OrchestratorJob
+  dispatch: OrchestratorDispatch
 ): void {
-  addCompiledRouteJob(
+  addCompiledRouteDispatch(
     routes,
     {
       key: `dataset.version.committed:${datasetId}`,
       eventType: "dataset.version.committed",
     },
-    job
+    dispatch
   )
 }

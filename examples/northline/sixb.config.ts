@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs"
 import { magicLink } from "@sixb/auth-magic-link"
 import { LocalBlobStorage } from "@sixb/blob-local"
-import { createSixb, InMemoryBroker, InMemoryQueues } from "@sixb/core"
+import { createSixb, InMemoryBroker } from "@sixb/core"
 import { DuckLakeStorage } from "@sixb/ducklake"
 import { LocalSandboxFactory } from "@sixb/sandboxes-local"
 import { SmolvmSandboxFactory } from "@sixb/sandboxes-smolvm"
@@ -30,7 +30,6 @@ export const sixb = createSixb({
       dataPath: `${localLakePath}/data`,
     }),
   blobStorage: new LocalBlobStorage({ basePath: ".sixb" }),
-  queues: production?.queues ?? new InMemoryQueues(),
   // A public demo: anyone with the link can use it, deployed or not. Local only:
   // NORTHLINE_AUTH=magic-link signs in as you@example.com, a local admin, to see Settings.
   auth:

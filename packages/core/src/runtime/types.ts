@@ -47,7 +47,6 @@ import type {
   PropertyToken,
 } from "../ontology/tokens"
 import type { CurrentUserRef, UserRef } from "../ontology/user-ref"
-import type { Queues } from "../queues"
 import type { ActionRunRecord, ObjectLinkRow, Redactions, Storage } from "../storage"
 import type { UserProfile } from "../users"
 // ── Shared runtime context ──────────────────────────────────
@@ -69,7 +68,6 @@ export interface SixbHostContext {
   readonly actionRegistry: ActionDefinitionCatalog
   readonly events: DomainEventLog & ObjectEventHistory
   readonly storage: Storage
-  readonly queues: Queues
 }
 
 /** Host dependencies paired with the process-local authority of one bound execution. */

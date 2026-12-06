@@ -3,7 +3,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -30,7 +29,6 @@ function setup() {
     blobStorage,
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),
-    queues: new InMemoryQueues(),
     models: {
       image: [gateway.image(imageModel), gateway.image(chatImageModel)],
       audio: { speech: [gateway.speech(speechModel, { voice: "alloy" })] },

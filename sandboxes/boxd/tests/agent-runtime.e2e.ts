@@ -5,7 +5,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   type Sandbox,
@@ -77,7 +76,6 @@ test.skipIf(!enabled)(
       broker: new InMemoryBroker(),
       lakeStorage: new InMemoryLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
       models: { language: [model] },
       sandboxes: {
         supportsRequestCredentials: factory.supportsRequestCredentials,

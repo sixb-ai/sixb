@@ -53,7 +53,7 @@ const providers = () => ({
     new InMemoryBlobStorage()
   ),
 })
-const { broker, queues } = createTestRuntimeDeps()
+const { broker } = createTestRuntimeDeps()
 
 const outcome = async (build: () => unknown) => {
   try {
@@ -65,12 +65,12 @@ const outcome = async (build: () => unknown) => {
 }
 
 const direct = await outcome(
-  () => new SixbHost({ id: "opening", ontology: [Invoice], broker, queues, ...providers() })
+  () => new SixbHost({ id: "opening", ontology: [Invoice], broker, ...providers() })
 )
 
 const projectRoot = await mkdtemp(join(tmpdir(), "sixb-branch-opening-"))
 try {
-  const project = { id: "opening", projectRoot, ontologies: [Invoice], broker, queues }
+  const project = { id: "opening", projectRoot, ontologies: [Invoice], broker }
   const host = await createSixb({ ...project, ...providers() })
   await createTestSixb(host)
     .objects(Invoice)

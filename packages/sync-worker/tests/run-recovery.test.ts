@@ -7,7 +7,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type SixbErrorHandler,
   SixbHost,
@@ -58,7 +57,6 @@ function createHost(
     storage: new InMemoryStorage(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     datasets: [orders],
     syncs: [sync],
     onError,
@@ -183,7 +181,7 @@ async function spendAttempts(host: SixbHost, count: number) {
     await host.storage.syncRuns!.startOrReclaim({
       projectId,
       id: runId,
-      execution: { token: `crash-${crash}`, queueLeaseExpiresAt: new Date(0) },
+      execution: { token: `crash-${crash}`, leaseExpiresAt: new Date(0) },
     })
   }
 }
