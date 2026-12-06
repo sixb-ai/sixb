@@ -99,7 +99,7 @@ describe("sixb serve worker-group (e2e)", () => {
   )
 
   test.concurrent(
-    "starts only the selected worker types, each with its own concurrency limit",
+    "starts only the selected worker types",
     async () => {
       const { ready, logEntries } = await startThenStop(
         ["worker-group", "sync", "agent", "--concurrency", "sync=2", "--concurrency", "agent=6"],
@@ -108,10 +108,12 @@ describe("sixb serve worker-group (e2e)", () => {
       )
 
       expect(ready).toBe(true)
-      expect(logEntries).toContainEqual({ type: "claim", workerType: "sync" })
-      expect(logEntries).toContainEqual({ type: "claim", workerType: "agent", limit: 6 })
-      // Registered, but not named on the command line.
+      // Each worker's concurrency is `worker-registry.test.ts`'s to prove: most claim one run at a
+      // time, so a claim no longer shows it.
       const claimed = claimedWorkerTypes(logEntries)
+      expect(claimed.has("sync")).toBe(true)
+      expect(claimed.has("agent")).toBe(true)
+      // Registered, but not named on the command line.
       expect(claimed.has("pipeline")).toBe(false)
       expect(claimed.has("projection")).toBe(false)
       expect(logEntries).toContainEqual({ type: "queues:close" })

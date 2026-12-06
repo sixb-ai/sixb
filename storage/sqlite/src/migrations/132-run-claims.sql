@@ -1,8 +1,10 @@
--- Workers claim runs from their table instead of from a queue's jobs. A queued run, or a running
--- run whose lease ended, is ready unless a hand-back holds it back until `available_at`.
+-- Workers claim runs and workflow agent nodes from their table instead of from a queue's jobs. A
+-- queued row, or a running one whose lease ended, is ready unless a hand-back holds it back until
+-- `available_at`.
 ALTER TABLE sync_runs ADD COLUMN available_at TEXT;
 ALTER TABLE pipeline_runs ADD COLUMN available_at TEXT;
 ALTER TABLE workflow_runs ADD COLUMN available_at TEXT;
+ALTER TABLE workflow_agent_node_runs ADD COLUMN available_at TEXT;
 
 -- A worker that stops gives its attempt back, so a running projection run may wait at attempt 0,
 -- and may end there. Older versions marked a run that never reached its queue `failed` at attempt

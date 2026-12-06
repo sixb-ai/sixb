@@ -1543,6 +1543,8 @@ describe("a paused child, on a provider that keeps sandboxes", () => {
 
   // Removal proof: drop `startSubagentWorkspaceAgain` from transitionAgentThreadSandbox; the
   // retry's continuation cannot acquire the workspace the failed attempt's run destroyed, and fails.
+  // Skip the trigger check in latestKeptSuccess (run-turn.ts); after a continuation that answers,
+  // that cleared attempt is taken for the paused run, and out/ is not given back.
   for (const attempt of ["answers", "fails"] as const) {
     test(`continues again when its resumed turn is retried, after a continuation that ${attempt}`, async () => {
       const harness = setup({

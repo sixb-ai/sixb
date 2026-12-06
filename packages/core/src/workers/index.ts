@@ -9,8 +9,14 @@ export type { QueueDelivery, QueueDeliveryState, QueueSettlementResult } from ".
 export { QueueDeliveryLeaseLostError } from "./queue-delivery"
 export type { QueueWorkerConfig, QueueWorkerFailureDecision } from "./queue-worker"
 export { isAbortError, QueueWorker } from "./queue-worker"
-export type { HeldRun, RunClaimStorage, RunClaimWorkerConfig } from "./run-claim-worker"
-export { RunClaimWorker } from "./run-claim-worker"
+export type {
+  HeldRun,
+  KeepLeaseInput,
+  RunClaimStorage,
+  RunClaimWorkerConfig,
+  RunLease,
+} from "./run-claim-worker"
+export { keepLease, RunClaimWorker } from "./run-claim-worker"
 export type { HeldRunClaim, RunDelivery } from "./run-worker"
 export { RunOwnedElsewhereError, RunWorker, retryOnceReleased } from "./run-worker"
 export { Worker } from "./worker"

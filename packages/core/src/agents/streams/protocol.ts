@@ -434,6 +434,36 @@ export async function subscribeAgentRunCancel(
   )
 }
 
+/**
+ * Call `onQueued` when a conversation turn is queued for the cloud, as the activity stream tells
+ * it. A worker uses it to look for work at once instead of at its next poll; the run's row stays
+ * what it claims from. Returns the unsubscribe handle.
+ */
+export async function subscribeQueuedAgentTurns(
+  broker: Broker,
+  projectId: string,
+  onQueued: () => void
+): Promise<() => void> {
+  await broker.ensureStream({ projectId, stream: agentActivityStreamDefinition() })
+  return broker.subscribe(
+    {
+      projectId,
+      streamId: AGENT_ACTIVITY_STREAM_ID,
+      from: "latest",
+      names: ["agent.run.activity"],
+    },
+    (records) => {
+      const queued = records.some(
+        ({ payload }) =>
+          isAgentRunActivityEvent(payload) &&
+          payload.status === "queued" &&
+          payload.runsOn !== "computer"
+      )
+      if (queued) onQueued()
+    }
+  )
+}
+
 /** Exact portable failure exposed by a terminal Agent run stream event. */
 export type AgentRunFailure = SixbFailure<AgentRunFailureCode>
 

@@ -179,7 +179,12 @@ export abstract class RunClaimWorker<TRun extends ClaimedRun> extends Worker {
     }
 
     const held = { projectId: this.projectId, id: run.id, executionToken: run.execution.token }
-    const lease = keepLease(this.runs, held, claimedAt, signal)
+    const lease = keepLease({
+      runId: run.id,
+      claimedAt,
+      signal,
+      renew: () => this.runs.renew(held),
+    })
 
     try {
       await this.executeRun(
@@ -223,29 +228,39 @@ export abstract class RunClaimWorker<TRun extends ClaimedRun> extends Worker {
   }
 }
 
-interface RunLease {
+export interface RunLease {
   /** Aborts when the worker stops or the lease is lost. */
   readonly signal: AbortSignal
   readonly lost: boolean
   stop(): void
 }
 
+export interface KeepLeaseInput {
+  readonly runId: string
+  /** When the claim was sent, on this process's clock: the lease it took runs from then. */
+  readonly claimedAt: number
+  /** The worker's stop. */
+  readonly signal: AbortSignal
+  /** Extends the lease by `RUN_LEASE_MS`. False once another claim holds the run. */
+  renew(): Promise<boolean>
+  /** Why the execution aborts once the lease is gone. Defaults to a {@link WorkerAbortError}. */
+  lostReason?(): Error
+}
+
 /**
- * Renews the run's lease every third of it, and aborts the execution once the lease is gone: when a
+ * Renews a run's lease every third of it, and aborts the execution once the lease is gone: when a
  * renewal finds another token on the run, or when renewals have failed until the lease is nearly
  * over. Times are this process's own, measured from before each request, so they err early.
  */
-function keepLease(
-  runs: Pick<RunClaimStorage<unknown>, "renew">,
-  run: RenewRunInput,
-  claimedAt: number,
-  signal: AbortSignal
-): RunLease {
+export function keepLease(input: KeepLeaseInput): RunLease {
+  const { runId, claimedAt, signal } = input
   const lost = new AbortController()
   const stopped = new AbortController()
 
   const lose = () => {
-    lost.abort(new WorkerAbortError(`[SixbWorker] Run '${run.id}' lost its lease.`))
+    lost.abort(
+      input.lostReason?.() ?? new WorkerAbortError(`[SixbWorker] Run '${runId}' lost its lease.`)
+    )
     stopped.abort()
   }
 
@@ -263,10 +278,10 @@ function keepLease(
 
       const sentAt = Date.now()
       try {
-        if (!(await runs.renew(run))) return lose()
+        if (!(await input.renew())) return lose()
         if (!stopped.signal.aborted) expireAfter(sentAt)
       } catch (error) {
-        console.error(`[SixbWorker] Could not renew the lease of run '${run.id}'; retrying.`, error)
+        console.error(`[SixbWorker] Could not renew the lease of run '${runId}'; retrying.`, error)
       }
     }
   })()

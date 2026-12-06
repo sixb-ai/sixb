@@ -88,7 +88,7 @@ export class WorkspaceAuthSession {
     this.halted = true
     clearTimeout(this.timer)
     // Revoking this run's grants is safe even after execution ownership is lost.
-    // Do not touch the sandbox here: cancellation may be a lost queue lease.
+    // Do not touch the sandbox here: cancellation may be a lost lease.
     void this.revokeAll().catch(() => {
       this.failed = true
       console.error("[SixbAgentWorker] Workspace token revocation failed after interruption.")

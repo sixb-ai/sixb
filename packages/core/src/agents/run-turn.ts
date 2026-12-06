@@ -187,6 +187,26 @@ async function readTurnContext(
   }
 }
 
+/**
+ * The latest of a child thread's runs that succeeded and is still in its thread. An attempt a
+ * retry cleared away succeeded too, under the turn that failed, and left the thread with its
+ * trigger.
+ */
+async function latestKeptSuccess(
+  host: AgentRunSessionHost,
+  runs: readonly SubagentRunRecord[]
+): Promise<SubagentRunRecord | undefined> {
+  for (const run of [...runs].reverse()) {
+    if (run.status !== "succeeded") continue
+    const trigger = await host.storage.agents.messages.getById({
+      projectId: host.projectId,
+      id: run.triggerMessageId,
+    })
+    if (trigger) return run
+  }
+  return undefined
+}
+
 async function readChildContext(
   host: AgentRunSessionHost,
   run: SubagentRunRecord,
@@ -210,7 +230,7 @@ async function readChildContext(
   ])
   // A continuation goes on from the latest run that succeeded: only a child paused on its calls
   // succeeds without ending its thread.
-  const previous = runs.filter((each) => each.status === "succeeded").at(-1)
+  const previous = await latestKeptSuccess(host, runs)
   const paused = previous && isPausedSubagentRun(previous) ? previous : undefined
   return {
     kind: "subagent",

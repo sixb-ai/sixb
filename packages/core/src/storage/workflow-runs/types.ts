@@ -7,12 +7,14 @@ import type { WorkflowIOSnapshot } from "../../workflows/types"
 import type { AgentExecutionStatus, AgentRunFailureCode, AgentRunFinishReason } from "../agents"
 import type { DurableExecutionSource } from "../executions/types"
 import type {
+  ClaimNextRunInput,
   ClaimRunInput,
   ConfirmRunExecutionInput,
   ListLostRunsInput,
   ReleaseRunExecutionInput,
   RunClaim,
   RunExecution,
+  TakenRun,
 } from "../run-claim"
 
 export type {
@@ -98,8 +100,12 @@ export interface WorkflowAgentNodeRunRecord {
   readonly trace?: readonly AgentMessagePart[]
   readonly diagnostics?: readonly JsonValue[]
   readonly error?: SixbFailure<AgentRunFailureCode>
+  /** Executions this node has used up. 0 until one takes it. */
   readonly attempt: number
+  /** Absent unless a worker holds the node. */
   readonly execution?: WorkflowAgentNodeRunExecution
+  /** Until when a hand-back holds the node back from the next claim. */
+  readonly availableAt?: Date
   readonly createdAt: Date
   readonly startedAt?: Date
   readonly completedAt?: Date
@@ -114,25 +120,17 @@ export interface CreateWorkflowAgentNodeRunInput {
   readonly createdAt?: Date
 }
 
-export interface StartWorkflowAgentNodeRunInput {
-  readonly projectId: string
-  readonly nodeRunId: string
-  readonly modelId?: string
-  readonly execution: WorkflowAgentNodeRunExecution
-  readonly startedAt?: Date
-}
-
-export interface ReclaimWorkflowAgentNodeRunInput {
-  readonly projectId: string
-  readonly nodeRunId: string
-  readonly execution: WorkflowAgentNodeRunExecution
-}
-
-export interface ConfirmWorkflowAgentNodeRunExecutionOwnershipInput {
+export interface RenewWorkflowAgentNodeRunInput {
   readonly projectId: string
   readonly nodeRunId: string
   readonly executionToken: string
-  readonly queueLeaseExpiresAt: Date
+}
+
+export interface HandBackWorkflowAgentNodeRunInput extends RenewWorkflowAgentNodeRunInput {
+  /** False hands the node back as if this execution had not happened, as a deploy's stop does. */
+  readonly spentAttempt: boolean
+  /** How long the node waits before a claim may take it again. Defaults to 0. */
+  readonly retryAfterMs?: number
 }
 
 interface FinishWorkflowAgentNodeRunBaseInput {
@@ -835,11 +833,16 @@ export interface WorkflowRunStorage {
 
 export interface WorkflowAgentNodeRunStorage {
   create(input: CreateWorkflowAgentNodeRunInput): Promise<WorkflowAgentNodeRunRecord>
-  start(input: StartWorkflowAgentNodeRunInput): Promise<WorkflowAgentNodeRunRecord>
-  reclaim(input: ReclaimWorkflowAgentNodeRunInput): Promise<WorkflowAgentNodeRunRecord>
-  confirmExecutionOwnership(
-    input: ConfirmWorkflowAgentNodeRunExecutionOwnershipInput
-  ): Promise<WorkflowAgentNodeRunRecord>
+  /**
+   * Takes the oldest node of the project that is ready, on the store's clock: a queued node starts,
+   * and a running one whose lease ended resumes under a new token, unless a hand-back holds it back.
+   * The claim holds it for `RUN_LEASE_MS`. Concurrent claims take different nodes.
+   */
+  claimNext(input: ClaimNextRunInput): Promise<TakenRun<WorkflowAgentNodeRunRecord> | null>
+  /** Extends the lease by `RUN_LEASE_MS` from now. False once the token no longer holds the node. */
+  renew(input: RenewWorkflowAgentNodeRunInput): Promise<boolean>
+  /** Ends the lease now, so the next claim takes the node. False once it is not the token's. */
+  handBack(input: HandBackWorkflowAgentNodeRunInput): Promise<boolean>
   cancel(input: CancelWorkflowAgentNodeRunInput): Promise<WorkflowAgentNodeRunRecord>
   finish(input: FinishWorkflowAgentNodeRunInput): Promise<WorkflowAgentNodeRunRecord>
   getByNodeRunId(params: {

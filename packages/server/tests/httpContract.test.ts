@@ -1697,15 +1697,9 @@ describe("SixbServer HTTP contract", () => {
         prompt: "Resolve fan-1.",
       })
       await runs.park({ projectId: sixb.id, id: runId, nodeRunId: nodeRunId, reason: "agent" })
-      await runs.agentNodes.start({
-        projectId: sixb.id,
-        nodeRunId,
-        modelId: "test-model",
-        execution: {
-          token: "secret-execution-token",
-          queueLeaseExpiresAt: new Date(Date.now() + 60_000),
-        },
-      })
+      const executionToken = (await runs.agentNodes.claimNext({ projectId: sixb.id }))?.run
+        .execution?.token
+      if (!executionToken) throw new Error("expected the agent node to be claimed")
       const aiUsage = sixb.storage.aiUsage
       if (!aiUsage) throw new Error("expected AI usage storage")
       await aiUsage.recordModelCall({
@@ -1731,7 +1725,6 @@ describe("SixbServer HTTP contract", () => {
         nodeRunId,
         status: "running",
         prompt: "Resolve fan-1.",
-        modelId: "test-model",
         usage: {
           inputTokens: 15,
           outputTokens: 5,
@@ -1747,7 +1740,7 @@ describe("SixbServer HTTP contract", () => {
         },
       })
       expect("actorId" in detail).toBe(false)
-      expect(JSON.stringify(detail)).not.toContain("secret-execution-token")
+      expect(JSON.stringify(detail)).not.toContain(executionToken)
 
       Object.defineProperty(sixb.storage, "aiCosts", { value: undefined })
       const unavailableResponse = await fetch(
@@ -1930,19 +1923,13 @@ describe("SixbServer HTTP contract", () => {
         prompt: "Resolve fan-1.",
       })
       await runs.park({ projectId: sixb.id, id: runId, nodeRunId: nodeRunId, reason: "agent" })
-      await runs.agentNodes.start({
-        projectId: sixb.id,
-        nodeRunId,
-        modelId: "test-model",
-        execution: {
-          token: "failed-trace-token",
-          queueLeaseExpiresAt: new Date(Date.now() + 60_000),
-        },
-      })
+      const executionToken = (await runs.agentNodes.claimNext({ projectId: sixb.id }))?.run
+        .execution?.token
+      if (!executionToken) throw new Error("expected the agent node to be claimed")
       await runs.agentNodes.finish({
         projectId: sixb.id,
         nodeRunId,
-        executionToken: "failed-trace-token",
+        executionToken,
         status: "failed",
         modelId: "test-model",
         trace: [

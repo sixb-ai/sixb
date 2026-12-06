@@ -973,15 +973,13 @@ describe("WorkflowWorker", () => {
     )
     const agentNodeRunId = "wfrun_worker_resume_failed:node:0"
     const runs = sixb.storage.workflowRuns!
-    await runs.agentNodes.start({
-      projectId: sixb.id,
-      nodeRunId: agentNodeRunId,
-      execution: { token: "agent_execution_1", queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
-    })
+    const agentToken = (await runs.agentNodes.claimNext({ projectId: sixb.id }))?.run.execution
+      ?.token
+    if (!agentToken) throw new Error("[Test] Expected the agent node to be claimed.")
     await runs.agentNodes.finish({
       projectId: sixb.id,
       nodeRunId: agentNodeRunId,
-      executionToken: "agent_execution_1",
+      executionToken: agentToken,
       status: "succeeded",
     })
     await runs.nodes.finish({

@@ -2903,7 +2903,7 @@ async function createRunTokenRuntime(
       : options.executionKind === "subagent"
         ? "child-run-1"
         : "run-1"
-  const execution = {
+  let execution = {
     token: createAgentRunExecutionToken(),
     queueLeaseExpiresAt: options.queueLeaseExpiresAt ?? new Date(Date.now() + 60_000),
   }
@@ -2968,19 +2968,20 @@ async function createRunTokenRuntime(
       prompt: "Inspect devices.",
       createdAt: NOW,
     })
-    await storage.workflowRuns.agentNodes.start({
-      projectId: PROJECT_ID,
-      nodeRunId: runId,
-      execution,
-      startedAt: NOW,
-    })
-    for (let attempt = 1; attempt < (options.attempt ?? 1); attempt += 1) {
-      await storage.workflowRuns.agentNodes.reclaim({
+    // A worker claims the node; each attempt past the first follows a failed one handed back.
+    const agentNodes = storage.workflowRuns.agentNodes
+    let claimed = (await agentNodes.claimNext({ projectId: PROJECT_ID }))?.run.execution
+    for (let attempt = 1; attempt < (options.attempt ?? 1) && claimed; attempt += 1) {
+      await agentNodes.handBack({
         projectId: PROJECT_ID,
         nodeRunId: runId,
-        execution,
+        executionToken: claimed.token,
+        spentAttempt: true,
       })
+      claimed = (await agentNodes.claimNext({ projectId: PROJECT_ID }))?.run.execution
     }
+    if (!claimed) throw new Error("Expected the workflow agent node to be claimed.")
+    execution = claimed
   } else if (options.executionKind === "subagent") {
     const parentRunId = "parent-run-1"
     const parentExecutionId = await createMainAgentExecution(storage, parentRunId, options)

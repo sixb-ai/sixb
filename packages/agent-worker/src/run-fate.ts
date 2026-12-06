@@ -1,35 +1,14 @@
-import { AgentExecutionLostError, type AgentRunSession } from "@sixb/core/internal/agents"
+import { AgentExecutionLostError } from "@sixb/core/internal/agents"
 import type { AgentRunRecord } from "@sixb/core/storage"
 import { shouldRetryAgentPreparation } from "./delivery-policy"
 
-// What every run the worker runs shares, a turn's and a child's: its lease, its fate, and how its
-// preparation retries.
+// What every run the worker runs shares, a turn's and a child's: its fate, and how its preparation
+// retries.
 
-/** How long a run whose preparation keeps failing waits before its delivery comes back. */
+/** How long a run whose preparation keeps failing waits between tries, past the quick ones. */
 export const PRESTART_RETRY_BACKOFF_MS = 5_000
 /** A run's own preparation retries quickly first, so a storage blip does not delay the answer. */
 export const PREPARATION_RETRY_BACKOFF_MS = [250, 1_000, PRESTART_RETRY_BACKOFF_MS] as const
-
-/**
- * Record the queue's renewals on the run: a run token fails closed once the lease last recorded
- * lapses, so it needs no heartbeat of its own. Returns the stop.
- */
-export function projectLease(
-  delivery: { onLeaseRenewed(listener: (renewed: { leaseExpiresAt: string }) => void): () => void },
-  session: AgentRunSession,
-  kind: "agent" | "subagent"
-): () => void {
-  return delivery.onLeaseRenewed((renewed) => {
-    void session.renewLease(renewed.leaseExpiresAt).catch((error: unknown) => {
-      if (!(error instanceof AgentExecutionLostError)) {
-        console.error(
-          `[SixbAgentWorker] Could not project queue ownership for ${kind} run '${session.run.id}'.`,
-          error
-        )
-      }
-    })
-  })
-}
 
 export function isTerminalRun(run: AgentRunRecord): boolean {
   return run.status !== "queued" && run.status !== "running"
@@ -49,8 +28,8 @@ export async function waitForAbort(ms: number, signal: AbortSignal): Promise<voi
 }
 
 /**
- * Preparation calls no model and no tool, so a dependency failure is retried here, within the
- * delivery that owns the run. A redelivery would find the run running and end it as interrupted.
+ * Preparation calls no model and no tool, so a dependency failure is retried here, under the claim
+ * that holds the run. A run left running is ended as interrupted, never claimed again.
  */
 export async function retryPreparationInPlace<T>(
   attempt: number,

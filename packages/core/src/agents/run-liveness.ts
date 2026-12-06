@@ -5,7 +5,7 @@ import { type AgentRunSessionHost, claimAgentRun } from "./run-session"
 
 // A run is held by whoever renews its lease. Once the lease recorded on the run lapses, its run
 // token fails closed and nothing may write to it any more, so the run can be ended here: by a
-// redelivered queue job, by a worker's repair pass, or by a server that runs no queue at all.
+// worker's repair pass, or by a server that runs no agent worker at all.
 
 /**
  * The runner running a turn or child stopped, or died, before finishing it. The run is recorded
@@ -86,9 +86,9 @@ export async function endInterruptedAgentRun(
 }
 
 /**
- * End every running turn and child whose lease lapsed. A queue redelivers a dead runner's turn
- * sooner; this is what ends a run no delivery will come back for: one on a computer, a child, or
- * a turn whose end could not be recorded before its job gave up. Returns how many it ended.
+ * End every running turn and child whose lease lapsed: its runner crashed, lost it, or could not
+ * record its end. Nothing claims a running turn again, so this is what ends it. Returns how many
+ * it ended.
  */
 export async function endLapsedAgentRuns(
   host: AgentRunSessionHost,

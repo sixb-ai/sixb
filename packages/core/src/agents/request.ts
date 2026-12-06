@@ -62,7 +62,6 @@ import {
 import { cancelAgentRun } from "./cancel"
 import type { AgentContextEntryInput } from "./context/entries"
 import { resolveAgentContextParts } from "./context-resolution"
-import { dispatchQueuedAgentRuns } from "./dispatch"
 import { AgentRequestError } from "./errors"
 import {
   createAgentInboxItemId,
@@ -162,8 +161,6 @@ export interface AgentRequestModels {
 export interface RequestAgentRunResult {
   /** The durable queued run exactly as it was created (`status: "queued"`, attempt 0). */
   readonly run: ConversationAgentRunRecord
-  /** The enqueued job id, when the queue returns one. */
-  readonly jobId?: string
   /** Whether this call created the thread. */
   readonly createdThread: boolean
 }
@@ -325,13 +322,7 @@ export async function requestAgentRun(
 
   await announceAgentApprovals(runtime.broker, superseded)
   await publishRunActivity(runtime, run)
-  const jobId = await dispatchAgentRun(runtime, agents, runId)
-
-  return {
-    run,
-    ...(jobId ? { jobId } : {}),
-    createdThread,
-  }
+  return { run, createdThread }
 }
 
 /** Whether a stored message is a user-authored prompt that can be edited in place. */
@@ -516,7 +507,6 @@ export async function editAgentMessage(
 
   await announceAgentThreadRewind(runtime, rewind, superseded)
   await publishRunActivity(runtime, run)
-  await dispatchAgentRun(runtime, agents, runId)
   return { kind: "turn", run, createdThread: false }
 }
 
@@ -1045,8 +1035,7 @@ export async function retryAgentRun(
     (undone?.restored ?? []).map(({ version }) => version)
   )
   await publishRunActivity(runtime, run)
-  const jobId = await dispatchAgentRun(runtime, agents, runId)
-  return { run, ...(jobId ? { jobId } : {}), createdThread: false }
+  return { run, createdThread: false }
 }
 
 /** Where a resume left a paused turn. */
@@ -1578,7 +1567,6 @@ export async function startQueuedAgentTurnFromInbox(
 
   await announceAgentThreadRewind(runtime, rewind, superseded)
   await publishRunActivity(runtime, started)
-  await dispatchAgentRun(runtime, agents, runId)
   return { status: "started", run: started }
 }
 
@@ -1745,7 +1733,6 @@ export async function resumeAgentTurn(
   }
 
   await publishRunActivity(runtime, run)
-  await dispatchAgentRun(runtime, agents, runId)
   return { status: "resumed", run }
 }
 
@@ -2159,34 +2146,6 @@ function assertRequestAuthorityCanRunAgent(runtime: SixbRuntimeContext): void {
       "authority_not_inheritable",
       "[Sixb] The Agent requires an authenticated user request or disabled authorization."
     )
-  }
-}
-
-export async function dispatchAgentRun(
-  runtime: SixbRuntimeContext,
-  agents: AgentStorage,
-  runId: string
-): Promise<string | undefined> {
-  // The queued run is the durable dispatch intent. Publication is best-effort; workers reconcile
-  // it with the same deterministic queue job id if the queue is temporarily unavailable.
-  try {
-    const dispatch = await dispatchQueuedAgentRuns({
-      projectId: runtime.projectId,
-      storage: agents,
-      queue: runtime.queues.agents,
-      runIds: [runId],
-    })
-    const failure = dispatch.failures[0]
-    if (failure) {
-      console.error(
-        `[Sixb] Could not dispatch queued agent run '${runId}'; retrying later.`,
-        failure.error
-      )
-    }
-    return dispatch.dispatched[0]?.jobId
-  } catch (error) {
-    console.error(`[Sixb] Could not dispatch queued agent run '${runId}'; retrying later.`, error)
-    return undefined
   }
 }
 

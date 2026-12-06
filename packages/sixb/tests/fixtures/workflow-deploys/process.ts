@@ -200,13 +200,10 @@ if (phase === "request") {
 /** The agent step ends, as the agent worker ends it, and this release's worker resumes the run. */
 if (phase === "finish-agent-step") {
   const nodeRunId = `${runId}:node:1`
-  const token = `agent-execution:${nodeRunId}`
-
-  await storage.workflowRuns.agentNodes.start({
-    projectId,
-    nodeRunId,
-    execution: { token, queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
-  })
+  // The agent worker's claim, which gives the node its token.
+  const token = (await storage.workflowRuns.agentNodes.claimNext({ projectId }))?.run.execution
+    ?.token
+  if (!token) throw new Error("[Test] Expected the agent node to be claimed.")
 
   const due = await storage.transaction(async (tx) => {
     const runs = tx.workflowRuns
