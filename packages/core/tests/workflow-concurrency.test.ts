@@ -185,7 +185,7 @@ describe("requesting a run under a concurrency key", () => {
     const otherThread = await request("thread-2")
 
     expect(first).toMatchObject({ runId: "first", created: true })
-    expect(second).toMatchObject({ runId: "first", created: false, jobId: "first:join" })
+    expect(second).toMatchObject({ runId: "first", created: false })
     expect(otherThread).toMatchObject({ created: true })
     expect(otherThread.runId).not.toBe("first")
 

@@ -93,7 +93,6 @@ export { projectionRunObjectTypesVisible, zeroProjectionRunProgress } from "./pr
 export {
   type ClaimableRun,
   holdsRun,
-  laterLease,
   mayFinishRun,
   newRunExecution,
   ORPHANED_RUN_AFTER_MS,

@@ -671,10 +671,9 @@ describe("Postgres storage migrations", () => {
           runId,
         })
         await queueOlderWorkflowRun(sql, { projectId: "project-a", runId, executionId })
-        await startTestRun(runs, { projectId: "project-a", id: runId })
 
-        // What the older version's start and its two separate waits wrote: this version's
-        // `nodes.start` also writes a column 130 doesn't have yet.
+        // What the older version's start and its two separate waits wrote: this version's claim and
+        // `nodes.start` also write columns 130 doesn't have yet.
         await sql.unsafe(
           `INSERT INTO workflow_node_runs (project_id, id, workflow_run_id, workflow_id, node_index,
              node_type, node_id, node_key, status, input, started_at)
@@ -683,8 +682,8 @@ describe("Postgres storage migrations", () => {
           [`${runId}:node:0`, runId, nodeType]
         )
         await sql.unsafe(
-          `UPDATE workflow_runs SET status = 'waiting', execution_token = NULL,
-             execution_queue_lease_expires_at = NULL WHERE id = $1`,
+          `UPDATE workflow_runs SET status = 'waiting', attempt = 1, started_at = now(),
+             execution_token = NULL, execution_queue_lease_expires_at = NULL WHERE id = $1`,
           [runId]
         )
       }

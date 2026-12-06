@@ -1,9 +1,8 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test"
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
-import { InMemoryQueues, migrateStorage, type SixbHost, WorkflowValidationError } from "@sixb/core"
+import { migrateStorage, type SixbHost, WorkflowValidationError } from "@sixb/core"
 import { republishLostRuns } from "@sixb/core/internal/workers"
-import { enqueueWorkflowResume } from "@sixb/core/internal/workflows"
 import type { ResumedWorkflowRun, WorkflowRunRecord } from "@sixb/core/storage"
 import { createTestSixb } from "@sixb/core/testing"
 import { SQL } from "bun"
@@ -21,15 +20,18 @@ import {
 } from "./fixtures/workflow-waits/project"
 
 // A waiting workflow run always wakes or ends, on PostgreSQL with real workers: an agent's check
-// whose resume job is lost, a deploy that changes the check while runs wait on it, two workers on
-// one wake, a worker killed in the middle of its park, and recovery of nodes that started together.
+// that ends while no worker runs, a deploy that changes the check while runs wait on it, two
+// workers on one wake, a worker killed in the middle of its park, and recovery of nodes that
+// started together.
 //
 // To see what each guard proves, remove it and run this file:
-// - the due-run lane in `republishLostRuns` (lost-runs.ts): "a lost resume job" stays waiting.
+// - the waiting branch of `PgWorkflowRunStorage.claimNext`: "is resumed by the next claim" stays
+//   waiting.
 // - `failRunThatCannotResume` in `runWorkflowResumeJob`: "a deploy" leaves the run waiting.
 // - the `assertStartedNodesUnchanged` of `createForAgentNodeResume` (workflow-run-session.ts): "a
 //   deploy inserted a step" fails as `workflow.node_failed`, with no word of the node that moved.
-// - the CAS in `planWorkflowRunResume` (storage wait.ts): "two workers" record the check twice.
+// - the `FOR UPDATE SKIP LOCKED` of each candidate in `PgWorkflowRunStorage.claimNext`: "two
+//   workers" both take the woken run.
 // - the `orderColumn: "node_index"` of `PgWorkflowNodeRunStorage.list`: "nodes that started in the
 //   same millisecond" fails the run with `node history has nodeIndex '10' at index 2`.
 
@@ -73,14 +75,12 @@ async function createSchema(): Promise<string> {
 /** A process of the deployment: its host and its worker. */
 async function startProcess(options: {
   readonly schemaName: string
-  readonly queues: InMemoryQueues
   readonly version?: ProjectVersion
   readonly worker?: boolean
 }) {
   const { host, storage } = createProjectHost({
     connectionString,
     schemaName: options.schemaName,
-    queues: options.queues,
     version: options.version,
     extraWorkflows: [reconcileBatch],
   })
@@ -103,7 +103,7 @@ async function requestCheck(host: SixbHost, runId: string): Promise<void> {
 
 /**
  * The agent worker's part, once its step ended: the step's output and the run's wake commit
- * together, and the resume is asked for after that commit.
+ * together, and the next workflow claim resumes the run.
  */
 async function finishCheck(
   { host, storage }: { readonly host: SixbHost; readonly storage: PostgresStorage },
@@ -136,8 +136,6 @@ async function finishCheck(
     return runs.wake({ projectId, id: runId, nodeRunId })
   })
   if (!woken) throw new Error(`[Test] Run '${runId}' was not waiting on its check.`)
-
-  await enqueueWorkflowResume(host.queues.workflows, { projectId, run: woken.run })
 }
 
 async function readRun(storage: PostgresStorage, runId: string): Promise<WorkflowRunRecord | null> {
@@ -176,53 +174,47 @@ async function runRunsPass(host: SixbHost, laterByMs = 31_000) {
   return republishLostRuns({
     projectId: host.id,
     storage: host.storage,
-    queues: host.queues,
     events: host.events,
     now: new Date(Date.now() + laterByMs),
   })
 }
 
 describe("a waiting workflow run", () => {
-  test("whose resume job is lost is woken by the runs pass", async () => {
+  test("whose check ended while no worker ran is resumed by the next claim", async () => {
     const schemaName = await createSchema()
-    const queues = new InMemoryQueues()
-    const first = await startProcess({ schemaName, queues })
-    const { host, storage } = first
-    const runId = "check-lost-resume"
+    const first = await startProcess({ schemaName })
+    const runId = "check-ended-while-stopped"
     const calls = stepCalls.recordCheck
 
-    await requestCheck(host, runId)
-    await waitForRun(storage, runId, (run) => run?.status === "waiting")
+    await requestCheck(first.host, runId)
+    await waitForRun(first.storage, runId, (run) => run?.status === "waiting")
 
-    // The queue loses the job the step's end asks for, as a flushed Redis would.
-    const enqueue = queues.workflows.enqueue.bind(queues.workflows)
-    queues.workflows.enqueue = async (params) => {
-      const kept = params.jobs.filter((job) => job.type !== "workflow.run.resume.requested")
-      return kept.length > 0 ? enqueue({ ...params, jobs: kept }) : []
-    }
-
+    // Nothing is asked for when the check ends: the row is all a worker needs.
+    await first.worker.stop()
     await finishCheck(first, runId)
 
-    const stranded = await readRun(storage, runId)
-    expect(stranded).toMatchObject({
+    const due = await readRun(first.storage, runId)
+    expect(due).toMatchObject({
       status: "waiting",
       wait: { reason: "agent", nodeRunId: `${runId}:node:1` },
     })
-    expect(stranded?.wait?.wakeAt).toBeInstanceOf(Date)
+    expect(due?.wait?.wakeAt).toBeInstanceOf(Date)
 
-    queues.workflows.enqueue = enqueue
-    expect(await runRunsPass(host)).toMatchObject({ republished: 1 })
-
-    const run = await waitForRun(storage, runId, (current) => current?.status === "succeeded")
+    const second = await startProcess({ schemaName })
+    const run = await waitForRun(
+      second.storage,
+      runId,
+      (current) => current?.status === "succeeded"
+    )
     expect(run?.output).toEqual({ recorded: true })
+    expect(run?.attempt).toBe(1)
     expect(stepCalls.recordCheck - calls).toBe(1)
-    expect(await runRunsPass(host)).toMatchObject({ republished: 0 })
+    expect(await runRunsPass(second.host)).toMatchObject({ settled: 0 })
   })
 
   test("after a deploy changed its agent step ends failed, naming the node", async () => {
     const schemaName = await createSchema()
-    const queues = new InMemoryQueues()
-    const before = await startProcess({ schemaName, queues })
+    const before = await startProcess({ schemaName })
     const runId = "check-across-deploy"
 
     await requestCheck(before.host, runId)
@@ -231,7 +223,7 @@ describe("a waiting workflow run", () => {
     // The check ends on the old version, and its resume reaches the new one.
     await before.worker.stop()
     await finishCheck(before, runId)
-    const after = await startProcess({ schemaName, queues, version: "v2" })
+    const after = await startProcess({ schemaName, version: "v2" })
 
     const run = await waitForRun(after.storage, runId, (current) => current?.status === "failed")
 
@@ -242,13 +234,12 @@ describe("a waiting workflow run", () => {
       details: { nodeId: "check-payment", nodeIndex: 1, nodeRunId: `${runId}:node:1` },
     })
     expect(run?.wait).toBeUndefined()
-    expect(await runRunsPass(after.host)).toMatchObject({ republished: 0 })
+    expect(await runRunsPass(after.host)).toMatchObject({ settled: 0 })
   })
 
   test("after a deploy inserted a step before its agent step ends failed, and says why", async () => {
     const schemaName = await createSchema()
-    const queues = new InMemoryQueues()
-    const before = await startProcess({ schemaName, queues })
+    const before = await startProcess({ schemaName })
     const runId = "check-after-inserted-step"
 
     await requestCheck(before.host, runId)
@@ -258,7 +249,7 @@ describe("a waiting workflow run", () => {
     // node further.
     await before.worker.stop()
     await finishCheck(before, runId)
-    const after = await startProcess({ schemaName, queues, version: "v3" })
+    const after = await startProcess({ schemaName, version: "v3" })
 
     const run = await waitForRun(after.storage, runId, (current) => current?.status === "failed")
 
@@ -269,35 +260,27 @@ describe("a waiting workflow run", () => {
       details: { nodeId: "check-payment", nodeIndex: 1, nodeRunId: `${runId}:node:1` },
     })
     expect(run?.wait).toBeUndefined()
-    expect(await runRunsPass(after.host)).toMatchObject({ republished: 0 })
+    expect(await runRunsPass(after.host)).toMatchObject({ settled: 0 })
   })
 
   test("woken under two workers at once is resumed by one", async () => {
     const schemaName = await createSchema()
-    const queues = new InMemoryQueues()
-    const first = await startProcess({ schemaName, queues })
-    // The second worker of the deployment: it takes the other delivery.
-    await startProcess({ schemaName, queues })
+    const first = await startProcess({ schemaName })
+    // The second worker of the deployment, claiming from the same table.
+    await startProcess({ schemaName })
     const runId = "check-two-workers"
     const calls = stepCalls.recordCheck
 
     await requestCheck(first.host, runId)
     await waitForRun(first.storage, runId, (run) => run?.status === "waiting")
 
-    // Both workers reach the resume together, each with a delivery of the wake.
-    const outcomes: ResumedWorkflowRun["outcome"][] = []
-    const arrived = Promise.withResolvers<void>()
-    let arrivals = 0
     // A resume runs on a store made for it: both processes' go through here.
+    const outcomes: ResumedWorkflowRun["outcome"][] = []
     const resume = PgWorkflowRunStorage.prototype.resume
     cleanups.push(async () => {
       PgWorkflowRunStorage.prototype.resume = resume
     })
     PgWorkflowRunStorage.prototype.resume = async function (input) {
-      arrivals += 1
-      if (arrivals === 2) arrived.resolve()
-      await Promise.race([arrived.promise, Bun.sleep(5_000)])
-
       const resumed = await resume.call(this, input)
       outcomes.push(resumed.outcome)
       return resumed
@@ -305,21 +288,9 @@ describe("a waiting workflow run", () => {
 
     await finishCheck(first, runId)
 
-    // A second delivery of the wake, as an older agent worker queued it, with no job id. It goes
-    // after the wake commits: a delivery before it finds nothing due, and settles.
-    await queues.workflows.enqueue({
-      projectId: first.host.id,
-      jobs: [
-        {
-          type: "workflow.run.resume.requested",
-          payload: { runId, nodeRunId: `${runId}:node:1` },
-        },
-      ],
-    })
-
     const run = await waitForRun(first.storage, runId, (current) => current?.status === "succeeded")
 
-    expect([...outcomes].sort()).toEqual(["held", "resumed"])
+    expect(outcomes).toEqual(["resumed"])
     expect(stepCalls.recordCheck - calls).toBe(1)
     expect(run?.attempt).toBe(1)
     expect(await nodeStatuses(first.storage, runId)).toEqual([
@@ -340,10 +311,10 @@ describe("a waiting workflow run", () => {
 
     await killWhen(KILLED_PROCESS, schemaName, runId, "parking")
 
-    // The process is gone, its queue with it, and its park never committed.
-    const queues = new InMemoryQueues()
-    const restarted = await startProcess({ schemaName, queues })
-    const { host, storage } = restarted
+    // The process is gone, and its park never committed. The restarted worker starts once the
+    // run's lease has lapsed.
+    const restarted = await startProcess({ schemaName, worker: false })
+    const { storage } = restarted
     expect(await readRun(storage, runId)).toMatchObject({ status: "running" })
     expect(await nodeStatuses(storage, runId)).toEqual([
       "match-invoice:succeeded",
@@ -352,7 +323,7 @@ describe("a waiting workflow run", () => {
     expect(await agentStep(storage)).toBeNull()
 
     await letLeaseRunOut(schemaName, runId)
-    expect(await runRunsPass(host, 0)).toMatchObject({ republished: 1 })
+    await restarted.worker.start()
     await waitForRun(storage, runId, (run) => run?.status === "waiting")
 
     expect(await agentStep(storage)).toMatchObject({ status: "queued" })
@@ -369,13 +340,21 @@ describe("ending a run that cannot resume", () => {
   // moving the `runs.resume` of `failRunThatCannotResume` (run-workflow-job.ts) before `endWaitOf`.
   test("locks the agent step before the run, as the step's end does", async () => {
     const schemaName = await createSchema()
-    const queues = new InMemoryQueues()
-    const { host, storage, worker } = await startProcess({ schemaName, queues })
+    const { host, storage, worker } = await startProcess({ schemaName })
     const runId = "check-ended-under-its-step"
 
     await requestCheck(host, runId)
-    await waitForRun(storage, runId, (run) => run?.status === "waiting")
+    const waiting = await waitForRun(storage, runId, (run) => run?.status === "waiting")
     await worker.stop()
+
+    // The run comes due, and a claim takes it as it waits: what ends it below is that claim's.
+    await storage.workflowRuns.wake({ projectId: host.id, id: runId, nodeRunId: `${runId}:node:1` })
+    const claim = await storage.workflowRuns.claimNext({
+      projectId: host.id,
+      definitionHashes: new Map([[checkInvoice().id, waiting?.definitionHash ?? ""]]),
+    })
+    const execution = claim?.run.execution
+    if (!execution) throw new Error(`[Test] Run '${runId}' was not claimed.`)
 
     // The step's end has its row, and is about to take the run.
     const sql = new SQL({ url: connectionString, max: 2 })
@@ -395,6 +374,7 @@ describe("ending a run that cannot resume", () => {
           workflow: checkInvoice(),
           runId,
           nodeRunId: `${runId}:node:1`,
+          execution,
         },
         new WorkflowValidationError("[Test] What the run stored no longer fits.")
       )
@@ -420,8 +400,7 @@ describe("ending a run that cannot resume", () => {
 describe("a running workflow run", () => {
   test("whose nodes started in the same millisecond recovers in node order", async () => {
     const schemaName = await createSchema()
-    const queues = new InMemoryQueues()
-    const first = await startProcess({ schemaName, queues })
+    const first = await startProcess({ schemaName })
     const runId = "batch-same-millisecond"
 
     await createTestSixb(first.host).workflows.requestById({
@@ -437,12 +416,9 @@ describe("a running workflow run", () => {
     await stopping
     await sameStartTime(schemaName, runId)
 
-    // The pass looks before the next worker starts. The stopped worker handed its job back, so a
-    // worker started first takes the run up itself, and the pass then finds nothing lapsed: what
-    // this test checks is that the pass brings the run back, and that the resume keeps node order.
-    const second = await startProcess({ schemaName, queues, worker: false })
-    expect(await runRunsPass(second.host)).toMatchObject({ republished: 1 })
-    await second.worker.start()
+    // The stopped worker handed the run back, so the next worker's claim takes it up: what this
+    // test checks is that the resume keeps node order.
+    const second = await startProcess({ schemaName })
 
     const run = await waitForRun(
       second.storage,

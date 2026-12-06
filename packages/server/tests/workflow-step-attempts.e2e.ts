@@ -1,9 +1,7 @@
 import { afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test"
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
-import { InMemoryQueues, migrateStorage } from "@sixb/core"
-import { republishLostRuns } from "@sixb/core/internal/workers"
-import { enqueueWorkflowResume } from "@sixb/core/internal/workflows"
+import { migrateStorage } from "@sixb/core"
 import type { WorkflowNodeRunRecord, WorkflowRunRecord } from "@sixb/core/storage"
 import { createTestSixb } from "@sixb/core/testing"
 import { SQL } from "bun"
@@ -79,21 +77,20 @@ async function createSchema(): Promise<string> {
 /** A process of the deployment: its host and its worker. */
 async function startProcess(options: {
   readonly schemaName: string
-  readonly queues: InMemoryQueues
   readonly version?: "v1" | "v2"
   readonly concurrency?: number
+  readonly worker?: boolean
 }) {
   const { host, storage } = createProjectHost({
     connectionString,
     schemaName: options.schemaName,
-    queues: options.queues,
     version: options.version,
     max: options.concurrency ? options.concurrency + 4 : undefined,
   })
   cleanups.push(() => storage.close())
 
   const worker = new WorkflowWorker(host, { concurrency: options.concurrency })
-  await worker.start()
+  if (options.worker !== false) await worker.start()
   cleanups.push(() => worker.stop())
 
   return { host, storage, worker }
@@ -145,7 +142,7 @@ async function waitForRun(
 describe("a step on PostgreSQL", () => {
   test("whose classifier fails twice succeeds on its third attempt, on one node run", async () => {
     const schemaName = await createSchema()
-    const { host, storage } = await startProcess({ schemaName, queues: new InMemoryQueues() })
+    const { host, storage } = await startProcess({ schemaName })
     provider.failuresLeft = 2
 
     await request(host, classifyThread.id, "thread-417")
@@ -172,7 +169,7 @@ describe("a step on PostgreSQL", () => {
 
   test("a filing the action refuses fails the run at once", async () => {
     const schemaName = await createSchema()
-    const { host, storage } = await startProcess({ schemaName, queues: new InMemoryQueues() })
+    const { host, storage } = await startProcess({ schemaName })
 
     await request(host, classifyThread.id, "refund-88", {
       thread: { objectTypeId: "EmailThread", primaryId: "refund-88" },
@@ -193,18 +190,12 @@ describe("a step on PostgreSQL", () => {
 
     await killWhen(KILLED_PROCESS, schemaName, runId, "attempt 2")
 
-    // The process is gone, its queue with it: the run is left running on its second attempt.
-    const { host, storage } = await startProcess({ schemaName, queues: new InMemoryQueues() })
+    // The process is gone: the run is left running on its second attempt, until its lease lapses
+    // and the next claim takes it.
+    const { storage } = await startProcess({ schemaName })
     expect((await readNodes(storage, runId))[0]).toMatchObject({ status: "running", attempt: 2 })
 
     await letLeaseRunOut(schemaName, runId)
-    await republishLostRuns({
-      projectId,
-      storage: host.storage,
-      queues: host.queues,
-      events: host.events,
-      now: new Date(Date.now() + 31_000),
-    })
     await waitForRun(storage, runId, (run) => run?.status === "succeeded")
 
     expect(provider.attemptKeys).toEqual([`${runId}:classify:attempt:2`])
@@ -218,18 +209,15 @@ describe("a step on PostgreSQL", () => {
     await killWhen(KILLED_WAKE, schemaName, runId, "waking")
 
     // The wake never committed: the run still waits, due, on its sleep, and nothing ran after it.
-    const { host, storage } = await startProcess({ schemaName, queues: new InMemoryQueues() })
+    const { storage, worker } = await startProcess({ schemaName, worker: false })
     const stranded = await readRun(storage, runId)
     expect(stranded).toMatchObject({ status: "waiting", wait: { nodeRunId: `${runId}:node:0` } })
     expect((await readNodes(storage, runId)).map((node) => node.status)).toEqual(["waiting"])
 
-    await republishLostRuns({
-      projectId,
-      storage: host.storage,
-      queues: host.queues,
-      events: host.events,
-      now: new Date(Date.now() + 31_000),
-    })
+    // The killed worker's claim holds it until its lease lapses; then the next claim takes it as it
+    // waits.
+    await letLeaseRunOut(schemaName, runId)
+    await worker.start()
     const run = await waitForRun(storage, runId, (current) => current?.status === "succeeded")
 
     expect(run?.output).toEqual({ reminded: runId })
@@ -243,8 +231,7 @@ describe("a step on PostgreSQL", () => {
 
   test("parked between two attempts runs its next one on the code a deploy brought", async () => {
     const schemaName = await createSchema()
-    const queues = new InMemoryQueues()
-    const before = await startProcess({ schemaName, queues })
+    const before = await startProcess({ schemaName })
     const runId = "ledger-thread-417"
 
     await request(before.host, syncLedger().id, runId)
@@ -259,14 +246,13 @@ describe("a step on PostgreSQL", () => {
 
     // The deploy replaces the worker while the run waits; its next attempt comes due.
     await before.worker.stop()
-    const after = await startProcess({ schemaName, queues, version: "v2" })
-    const due = await after.storage.workflowRuns.wake({
+    const after = await startProcess({ schemaName, version: "v2" })
+    await after.storage.workflowRuns.wake({
       projectId,
       id: runId,
       nodeRunId: `${runId}:node:0`,
       wakeAt: new Date(),
     })
-    if (due?.earlier) await enqueueWorkflowResume(queues.workflows, { projectId, run: due.run })
 
     const run = await waitForRun(after.storage, runId, (current) => current?.status === "succeeded")
 
@@ -280,7 +266,7 @@ describe("a step on PostgreSQL", () => {
   test("that ignores its deadline cannot write once it has passed", async () => {
     const warn = spyOn(console, "warn").mockImplementation(() => {})
     const schemaName = await createSchema()
-    const { host, storage } = await startProcess({ schemaName, queues: new InMemoryQueues() })
+    const { host, storage } = await startProcess({ schemaName })
 
     await request(host, summarizeThread.id, "summary-417")
     const run = await waitForRun(storage, "summary-417", (current) => current?.status === "failed")
@@ -302,7 +288,6 @@ describe("a thousand runs on PostgreSQL", () => {
     const schemaName = await createSchema()
     const { host } = await startProcess({
       schemaName,
-      queues: new InMemoryQueues(),
       concurrency: 8,
     })
     // Far enough off for every run to be requested and asleep first, on a slow runner too.

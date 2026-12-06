@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { InMemoryQueues, InMemoryStorage, type Storage } from "../src"
+import { InMemoryStorage, type Storage } from "../src"
 import { createTestWorkflowExecution } from "../src/testing"
 import { cancelWorkflowChildren } from "../src/workflows/cancel"
 
@@ -100,7 +100,6 @@ test("a cascade goes on past a child it could not end, until none it has not tri
       }, options),
   }
 
-  const queues = new InMemoryQueues()
   const events = { emit: async () => {} }
   let calls = 0
   for (let more = true; more; calls++) {
@@ -112,7 +111,6 @@ test("a cascade goes on past a child it could not end, until none it has not tri
       error,
       agentError: () => error,
       budget: 1,
-      queue: queues.workflows,
       events,
       source: "Test",
     })

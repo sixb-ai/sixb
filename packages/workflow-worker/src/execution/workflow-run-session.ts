@@ -2,7 +2,6 @@ import { type ValueType, type WorkflowDefinition, WorkflowValidationError } from
 import { captureSixbFailure, createSixbError } from "@sixb/core/internal/errors"
 import { resolveLoggingService } from "@sixb/core/internal/logging"
 import { waitsOnNode } from "@sixb/core/internal/storage"
-import { RunOwnedElsewhereError } from "@sixb/core/internal/workers"
 import type {
   WorkflowAgentNodeDefinition,
   WorkflowIOSnapshot,
@@ -740,16 +739,25 @@ export class WorkflowRunSession {
 }
 
 /**
- * A running run is this delivery's to recover only when its own claim took it. Otherwise another
- * delivery resumed it after this one looked, and holds it: this one comes back once it is released.
+ * Another execution holds the run this claim took: this claim's lease lapsed, and a later claim
+ * took the run up. This one stops, and writes nothing more.
  */
+class WorkflowRunHeldElsewhereError extends Error {
+  readonly name = "WorkflowRunHeldElsewhereError"
+
+  constructor(runId: string) {
+    super(`[SixbWorkflowWorker] Workflow run '${runId}' is held by another claim.`)
+  }
+}
+
+/** A running run is this claim's to recover only when this claim holds it. */
 function assertHeldByThisDelivery(
   run: WorkflowRunRecord,
   job: Pick<WorkflowJob, "execution">
 ): void {
   if (run.execution && run.execution.token === job.execution.token) return
 
-  throw new RunOwnedElsewhereError(run.id, run.execution?.queueLeaseExpiresAt ?? new Date())
+  throw new WorkflowRunHeldElsewhereError(run.id)
 }
 
 /** A resume that found the run already taken up: what the run is now, with nothing done. */
@@ -795,10 +803,9 @@ function completedWorkflowResumeResult(
 type NodeOnResume = "finish" | "reopen"
 
 /**
- * Takes the waiting run for this execution, on the shape it was just checked against, and moves
- * the node it waited on as `onResume` says in the same transaction. Two deliveries of one wake
- * both get here: the one that loses finds the run held, and comes back once it is released, or
- * finds it moved on, and stops.
+ * Moves the waiting run this claim took on, under the claim's token and the shape it was just
+ * checked against, and moves the node it waited on as `onResume` says in the same transaction. A
+ * claim whose lease lapsed meanwhile finds the run held by the next one, and stops.
  */
 async function resumeWorkflowRun(
   input: RunWorkflowResumeJobInput,
@@ -824,7 +831,7 @@ async function resumeWorkflowRun(
       execution: job.execution,
       definitionHash: job.definitionHash,
     })
-    if (resumed.outcome === "held") throw new RunOwnedElsewhereError(job.id, resumed.ownedUntil)
+    if (resumed.outcome === "held") throw new WorkflowRunHeldElsewhereError(job.id)
     if (resumed.outcome !== "resumed") return null
     if (onResume === undefined) return { run: resumed.run, resumedAt }
 

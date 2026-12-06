@@ -103,9 +103,17 @@ export abstract class RunClaimWorker<TRun extends ClaimedRun> extends Worker {
   /** Run what is left of a run this worker holds, and record how it ended. */
   protected abstract executeRun(held: HeldRun<TRun>, signal: AbortSignal): Promise<void>
 
-  /** How long a run whose execution failed waits before a claim may take it again. */
-  protected retryAfterMs(run: TRun): number {
+  /** How long a run whose execution failed with `error` waits before a claim may take it again. */
+  protected retryAfterMs(run: TRun, _error: unknown): number {
     return backoffDelay(run.attempt - 1, RETRY_BACKOFF)
+  }
+
+  /**
+   * Whether an execution that failed with `error` used up one of the run's attempts. False for a
+   * failure that was never the run's to count, such as a run this worker leaves to another.
+   */
+  protected spendsAttempt(_error: unknown): boolean {
+    return true
   }
 
   /** The durable execution behind a run: a run with none has nothing to run under. */
@@ -203,16 +211,17 @@ export abstract class RunClaimWorker<TRun extends ClaimedRun> extends Worker {
 
       // A worker that was stopped spent nothing.
       const stopped = signal.aborted
+      const spent = !stopped && this.spendsAttempt(error)
 
       try {
         const handedBack = await this.runs.handBack({
           ...held,
-          spentAttempt: !stopped,
-          ...(stopped ? {} : { retryAfterMs: this.retryAfterMs(run) }),
+          spentAttempt: spent,
+          ...(stopped ? {} : { retryAfterMs: this.retryAfterMs(run, error) }),
         })
 
         // A run the execution ended, as failed, has said all there is to say about its error.
-        if (handedBack && !stopped) {
+        if (handedBack && spent) {
           console.error(
             `[SixbWorker] Run '${run.id}' did not finish; it will be tried again.`,
             error

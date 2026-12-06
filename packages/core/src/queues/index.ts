@@ -38,8 +38,4 @@ export type {
   RenderQueueJob,
   TurnIndexingQueueJob,
   VectorIndexingQueueJob,
-  WorkflowQueueJob,
-  WorkflowQueueJobFailureCode,
-  WorkflowRunRequestedQueueJob,
-  WorkflowRunResumeRequestedQueueJob,
 } from "./types"

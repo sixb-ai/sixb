@@ -9,20 +9,18 @@ import {
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
-import { republishLostRuns } from "@sixb/core/internal/workers"
+import { RUN_LEASE_MS } from "@sixb/core/internal/storage"
 import { createTestSixb, RecoveryGate, runRunRecoveryContractSuite } from "@sixb/core/testing"
 import { WorkflowWorker } from "../src"
 
 const runId = "wfrun_recovery"
-const LEASE_MS = 15 * 60_000
-const RETRY_BACKOFF_MS = 1_000
 
-/** Tells a test when a delivery has nothing left to do, which `stop` would otherwise decide for it. */
+/** Tells a test when an execution has nothing left to do, which `stop` would otherwise decide. */
 class WatchedWorkflowWorker extends WorkflowWorker {
   ended: Promise<void> = Promise.resolve()
 
-  protected override execute(...args: Parameters<WorkflowWorker["execute"]>): Promise<void> {
-    const execution = super.execute(...args)
+  protected override executeRun(...args: Parameters<WorkflowWorker["executeRun"]>): Promise<void> {
+    const execution = super.executeRun(...args)
     this.ended = execution.then(
       () => {},
       () => {}
@@ -70,6 +68,15 @@ runRunRecoveryContractSuite("Workflow", async () => {
 
   const first = new WatchedWorkflowWorker(host)
 
+  /** Counts the claims that found nothing ready: a worker that looked, and left every run alone. */
+  let emptyClaims = 0
+  const claimNext = workflowRuns.claimNext.bind(workflowRuns)
+  workflowRuns.claimNext = async (input) => {
+    const taken = await claimNext(input)
+    if (!taken) emptyClaims += 1
+    return taken
+  }
+
   const runWorkerUntilOver = async () => {
     const worker = new WorkflowWorker(host)
     await worker.start()
@@ -83,7 +90,7 @@ runRunRecoveryContractSuite("Workflow", async () => {
   return {
     afterCrash: "resumes",
     afterShutdown: "resumes",
-    leaseMs: LEASE_MS,
+    leaseMs: RUN_LEASE_MS,
 
     async begin() {
       await createTestSixb(host).workflows.requestById({
@@ -104,33 +111,14 @@ runRunRecoveryContractSuite("Workflow", async () => {
       await stopping
     },
 
-    async redeliver() {
-      setSystemTime(new Date(Date.now() + RETRY_BACKOFF_MS))
-      await runWorkerUntilOver()
-    },
+    redeliver: runWorkerUntilOver,
 
+    // A second worker looks for work while the first holds the run.
     async deliverDuplicate() {
-      const held = new Promise<void>((resolve) => {
-        const retry = host.queues.workflows.retry.bind(host.queues.workflows)
-        host.queues.workflows.retry = async (input) => {
-          await retry(input)
-          resolve()
-        }
-      })
-      await host.queues.workflows.enqueue({
-        projectId: host.id,
-        jobs: [
-          {
-            id: `${runId}:duplicate`,
-            type: "workflow.run.requested",
-            payload: { runId },
-          },
-        ],
-      })
-
+      const before = emptyClaims
       const worker = new WorkflowWorker(host)
       await worker.start()
-      await held
+      await waitFor(() => emptyClaims > before)
       await worker.stop()
     },
 
@@ -147,51 +135,6 @@ runRunRecoveryContractSuite("Workflow", async () => {
     },
     dispose: () => first.stop(),
   }
-})
-
-// A job without a stable id: publish the pass's job with a fresh id each time to watch this claim
-// three. The pass brings its own job, beside the run's: the run's id may be settled, from before the
-// run was queued again.
-test("a manual run gets one job from the runs pass however often it is republished", async () => {
-  const step = defineWorkflowStep("step")
-    .input({})
-    .output({})
-    .run(() => ({}))
-  const workflow = defineWorkflow("manual").input({}).then(step)
-  const host = new SixbHost({
-    id: "workflow-recovery",
-    ontology: [],
-    broker: new InMemoryBroker(),
-    storage: new InMemoryStorage(),
-    lakeStorage: new InMemoryLakeStorage(),
-    blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
-    workflows: [workflow],
-  })
-
-  await createTestSixb(host).workflows.requestById({ workflowId: workflow.id, runId, input: {} })
-
-  const pass = () =>
-    republishLostRuns({
-      projectId: host.id,
-      storage: host.storage,
-      queues: host.queues,
-      events: host.events,
-      now: new Date(Date.now() + 60_000),
-    })
-  expect(await pass()).toEqual({ republished: 1, settled: 0 })
-  expect(await pass()).toEqual({ republished: 1, settled: 0 })
-
-  const jobs = await host.queues.workflows.claim({
-    projectId: host.id,
-    workerId: "observer",
-    limit: 10,
-  })
-  const run = await host.storage.workflowRuns?.getById({ projectId: host.id, id: runId })
-  expect(jobs.map((claimed) => claimed.job.id)).toEqual([
-    runId,
-    `${runId}:queued:${run?.queuedAt?.getTime()}`,
-  ])
 })
 
 // Drop the `givenUp` check from `executeRun` to watch this run resume for good.
@@ -222,7 +165,7 @@ test("a run given up on ends failed, with the node it left running", async () =>
   await dead.start()
   await gate.reached
 
-  setSystemTime(new Date(Date.now() + LEASE_MS + 1))
+  setSystemTime(new Date(Date.now() + RUN_LEASE_MS + 1))
   for (let crash = 1; crash <= 4; crash += 1) {
     await workflowRuns.startOrReclaim({
       projectId: host.id,

@@ -6,8 +6,6 @@ import type {
   RenderQueueJob,
   TurnIndexingQueueJob,
   VectorIndexingQueueJob,
-  WorkflowQueueJob,
-  WorkflowQueueJobFailureCode,
 } from "@sixb/core/queues"
 import type { KeepJobs } from "bullmq"
 import { type BullMqLaneShared, BullMqQueue } from "./bullmq-queue"
@@ -61,7 +59,7 @@ export interface BullMqQueuesOptions {
  *   - `BullMqQueues`      — the provider, holds the lanes (this class)
  *   - `BullMqQueue<T>`    — one lane, typed by its job payload, implements `Queue<T>`
  *
- * The lanes (`workflows`, `agents`, `lake`, ...) have different generic
+ * The lanes (`agents`, `lake`, `renders`, ...) have different generic
  * types, which is why they cannot collapse into a single class: one `BullMqQueue<T>` cannot
  * represent every lane-specific job type at once.
  *
@@ -81,7 +79,6 @@ export class BullMqQueues implements Queues {
   >
   readonly lake: BullMqQueue<LakeQueueJob, "internal.unexpected" | "runtime.cancelled">
   readonly renders: BullMqQueue<RenderQueueJob, "internal.unexpected" | "runtime.cancelled">
-  readonly workflows: BullMqQueue<WorkflowQueueJob, WorkflowQueueJobFailureCode>
   readonly agents: BullMqQueue<AgentQueueJob, AgentQueueJobFailureCode>
 
   private readonly connections: BullMqConnections
@@ -103,10 +100,6 @@ export class BullMqQueues implements Queues {
     this.turnIndexing = new BullMqQueue(shared, "turn.indexing")
     this.lake = new BullMqQueue(shared, "lake")
     this.renders = new BullMqQueue(shared, "renders")
-    this.workflows = new BullMqQueue<WorkflowQueueJob, WorkflowQueueJobFailureCode>(
-      shared,
-      "workflow.runs"
-    )
     this.agents = new BullMqQueue<AgentQueueJob, AgentQueueJobFailureCode>(shared, "agent.runs")
   }
 
@@ -117,7 +110,6 @@ export class BullMqQueues implements Queues {
 
   async close(): Promise<void> {
     await Promise.all([
-      this.workflows.close(),
       this.agents.close(),
       this.vectorIndexing.close(),
       this.turnIndexing.close(),

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { InMemoryQueues, InMemoryStorage } from "../src"
+import { InMemoryStorage } from "../src"
 import type { EventsAppendInput } from "../src/events/service"
 import { ORPHANED_RUN_AFTER_MS } from "../src/storage/run-claim"
 import { claimTestRun, createTestWorkflowExecution, queueTestPipelineRun } from "../src/testing"
@@ -7,16 +7,11 @@ import { queueTestSyncRun } from "../src/testing/sync-execution"
 import { countLostRuns, republishLostRuns } from "../src/workers/lost-runs"
 
 const projectId = "lost-runs"
-const JOB_ON_ITS_WAY_MS = 30_000
 const longAgo = new Date("2026-11-01T00:00:00.000Z")
 const now = new Date("2026-11-01T01:00:00.000Z")
 
-/** The job the pass brings a run queued at `queuedAt`: one of its own, never the run's id. */
-const queuedJob = (runId: string, queuedAt = longAgo) => `${runId}:queued:${queuedAt.getTime()}`
-
 function createFixture() {
   const storage = new InMemoryStorage()
-  const queues = new InMemoryQueues()
   const emitted: EventsAppendInput["events"][number][] = []
   const events = {
     async emit(input: EventsAppendInput) {
@@ -26,10 +21,9 @@ function createFixture() {
 
   return {
     storage,
-    queues,
     emitted,
-    pass: (limit?: number) => republishLostRuns({ projectId, storage, queues, events, now, limit }),
-    count: () => countLostRuns({ projectId, storage, queues, events, now }),
+    pass: (limit?: number) => republishLostRuns({ projectId, storage, events, now, limit }),
+    count: () => countLostRuns({ projectId, storage, events, now }),
     queueSync: (id: string, queuedAt = longAgo) =>
       queueTestSyncRun(storage, {
         id,
@@ -56,194 +50,94 @@ function createFixture() {
         queuedAt,
       })
     },
-    claimWorkflowJobs: () => queues.workflows.claim({ projectId, workerId: "test", limit: 10 }),
     parkWorkflow: (id: string, wakeAt: Date) => parkTestWorkflowRun(storage, id, wakeAt),
   }
 }
 
 describe("republishLostRuns", () => {
-  // Treat every lost run of a lane with no jobs as beyond recovery to watch the waiting runs end.
-  test("publishes a job for a queued workflow run past the grace, and none for a sync or pipeline run", async () => {
+  // Reproduce: treat every lost run as beyond recovery; these end `cancelled` instead of going on.
+  test("leaves a queued or lapsed run of every primitive to the next claim", async () => {
     const fixture = createFixture()
-    await fixture.queueWorkflow("workflow-lost")
-    await fixture.queueWorkflow("workflow-just-queued", new Date(now.getTime() - 1_000))
     await fixture.queueSync("sync-waiting")
     await fixture.queuePipeline("pipeline-waiting")
-
-    await expect(fixture.pass()).resolves.toEqual({ republished: 1, settled: 0 })
-
-    const [workflowJob] = await fixture.claimWorkflowJobs()
-    expect(workflowJob?.job).toMatchObject({
-      id: queuedJob("workflow-lost"),
-      type: "workflow.run.requested",
-      payload: { runId: "workflow-lost" },
+    await fixture.queueWorkflow("workflow-queued")
+    await fixture.queueWorkflow("workflow-lapsed")
+    await fixture.storage.workflowRuns.startOrReclaim({
+      projectId,
+      id: "workflow-lapsed",
+      execution: { token: "lapsed", queueLeaseExpiresAt: new Date(now.getTime() - 60_000) },
+      claimedAt: longAgo,
     })
+
+    await expect(fixture.pass()).resolves.toEqual({ settled: 0 })
+
     await expect(
       fixture.storage.syncRuns.getById({ projectId, id: "sync-waiting" })
     ).resolves.toMatchObject({ status: "queued" })
     await expect(
       fixture.storage.pipelineRuns.getById({ projectId, id: "pipeline-waiting" })
     ).resolves.toMatchObject({ status: "queued" })
-  })
-
-  // A run queued again after its publication failed keeps its id, whose job may be settled. Bring
-  // it back under the run's own id again (`recoveryJob`) to watch this fail: the queue ignores the
-  // job, and the run waits until it is a week old.
-  test("brings a job to a queued run whose own job is settled", async () => {
-    const fixture = createFixture()
-    await fixture.queueWorkflow("workflow-requeued")
-    await fixture.queues.workflows.enqueue({
-      projectId,
-      jobs: [
-        {
-          id: "workflow-requeued",
-          type: "workflow.run.requested",
-          payload: { runId: "workflow-requeued" },
-        },
-      ],
-    })
-    for (const { job, leaseId } of await fixture.claimWorkflowJobs()) {
-      await fixture.queues.workflows.complete({ projectId, jobId: job.id, leaseId })
-    }
-
-    await expect(fixture.pass()).resolves.toEqual({ republished: 1, settled: 0 })
-
-    const jobs = await fixture.claimWorkflowJobs()
-    expect(jobs.map(({ job }) => job.id)).toEqual([queuedJob("workflow-requeued")])
-  })
-
-  // A job still in the queue must absorb this one: republishing is what makes it safe to repeat.
-  test("publishes one job however many passes see the run", async () => {
-    const fixture = createFixture()
-    await fixture.queueWorkflow("workflow-lost")
-
-    await fixture.pass()
-    await fixture.pass()
-
-    await expect(fixture.claimWorkflowJobs()).resolves.toHaveLength(1)
-  })
-
-  // Reuse the run's own job id here to watch this fail: the provider keeps the settled id.
-  test("brings a new job to a running run whose lease lapsed, and none to a live one", async () => {
-    const fixture = createFixture()
-    await fixture.queueWorkflow("workflow-lapsed")
-    await fixture.queueWorkflow("workflow-live")
-
-    const lease = (at: Date) => ({ token: `token:${at.getTime()}`, queueLeaseExpiresAt: at })
-    await fixture.storage.workflowRuns.startOrReclaim({
-      projectId,
-      id: "workflow-lapsed",
-      execution: lease(new Date(now.getTime() - JOB_ON_ITS_WAY_MS)),
-      claimedAt: longAgo,
-    })
-    await fixture.storage.workflowRuns.startOrReclaim({
-      projectId,
-      id: "workflow-live",
-      execution: lease(new Date(now.getTime() + 60_000)),
-      claimedAt: longAgo,
-    })
-
-    await expect(fixture.pass()).resolves.toEqual({ republished: 1, settled: 0 })
-
-    const [job] = await fixture.claimWorkflowJobs()
-    expect(job?.job).toMatchObject({
-      id: "workflow-lapsed:recover:1",
-      payload: { runId: "workflow-lapsed" },
-    })
-  })
-
-  // Pass the lease's end as `lapsedBy` to watch every clean shutdown publish a job beside its own.
-  test("leaves a run just handed back to the job that came back with it", async () => {
-    const fixture = createFixture()
-    await fixture.queueWorkflow("workflow-handed-back")
-
-    const claim = await claimTestRun(fixture.storage.workflowRuns, {
-      projectId,
-      id: "workflow-handed-back",
-    })
-    await fixture.storage.workflowRuns.releaseExecution({
-      projectId,
-      id: "workflow-handed-back",
-      executionToken: claim.execution.token,
-      spentAttempt: false,
-      releasedAt: new Date(now.getTime() - 1),
-    })
-
-    await expect(fixture.pass()).resolves.toEqual({ republished: 0, settled: 0 })
+    await expect(
+      fixture.storage.workflowRuns.getById({ projectId, id: "workflow-queued" })
+    ).resolves.toMatchObject({ status: "queued" })
+    await expect(
+      fixture.storage.workflowRuns.getById({ projectId, id: "workflow-lapsed" })
+    ).resolves.toMatchObject({ status: "running" })
   })
 
   // List running runs oldest first and filter here to watch the live ones use up the limit.
-  test("finds a lapsed run behind more live runs than it looks at", async () => {
+  test("finds a stale lapsed run behind more live runs than it looks at", async () => {
     const fixture = createFixture()
+    const longer = new Date(now.getTime() - 7 * 24 * 60 * 60_000)
 
-    await fixture.queueWorkflow("workflow-live")
+    await fixture.queueWorkflow("workflow-live", longer)
     await fixture.storage.workflowRuns.startOrReclaim({
       projectId,
       id: "workflow-live",
       execution: { token: "live", queueLeaseExpiresAt: new Date(now.getTime() + 60_000) },
-      claimedAt: new Date(longAgo.getTime() - 1_000),
+      claimedAt: new Date(longer.getTime() - 1_000),
     })
-    await fixture.queueWorkflow("workflow-lapsed")
+    await fixture.queueWorkflow("workflow-lapsed", longer)
     await fixture.storage.workflowRuns.startOrReclaim({
       projectId,
       id: "workflow-lapsed",
-      execution: { token: "lapsed", queueLeaseExpiresAt: longAgo },
-      claimedAt: longAgo,
+      execution: { token: "lapsed", queueLeaseExpiresAt: longer },
+      claimedAt: longer,
     })
 
-    await expect(fixture.pass(1)).resolves.toEqual({ republished: 1, settled: 0 })
+    await expect(fixture.pass(1)).resolves.toEqual({ settled: 1 })
 
-    const [job] = await fixture.claimWorkflowJobs()
-    expect(job?.job.id).toBe("workflow-lapsed:recover:1")
-  })
-
-  test("reads no run, and publishes nothing, when nothing is lost", async () => {
-    const fixture = createFixture()
-    await fixture.queueWorkflow("workflow-just-queued", new Date(now.getTime() - 1_000))
-
-    await expect(fixture.pass()).resolves.toEqual({ republished: 0, settled: 0 })
-    await expect(fixture.claimWorkflowJobs()).resolves.toEqual([])
+    await expect(
+      fixture.storage.workflowRuns.getById({ projectId, id: "workflow-lapsed" })
+    ).resolves.toMatchObject({ status: "cancelled" })
   })
 
   test("looks at no more than its limit per lane, oldest first", async () => {
     const fixture = createFixture()
-    await fixture.queueWorkflow("workflow-newer", new Date(longAgo.getTime() + 1_000))
-    await fixture.queueWorkflow("workflow-oldest")
+    const longer = new Date(now.getTime() - 7 * 24 * 60 * 60_000)
+    await fixture.queueWorkflow("workflow-newer", new Date(longer.getTime() - 1_000))
+    await fixture.queueWorkflow("workflow-oldest", new Date(longer.getTime() - 2_000))
 
-    await expect(fixture.pass(1)).resolves.toEqual({ republished: 1, settled: 0 })
+    await expect(fixture.pass(1)).resolves.toEqual({ settled: 1 })
 
-    const [job] = await fixture.claimWorkflowJobs()
-    expect(job?.job.id).toBe(queuedJob("workflow-oldest"))
+    await expect(
+      fixture.storage.workflowRuns.getById({ projectId, id: "workflow-oldest" })
+    ).resolves.toMatchObject({ status: "cancelled" })
+    await expect(
+      fixture.storage.workflowRuns.getById({ projectId, id: "workflow-newer" })
+    ).resolves.toMatchObject({ status: "queued" })
   })
 
   test("a lane that fails does not hold the other, and still reaches the caller", async () => {
     const fixture = createFixture()
-    await fixture.queueWorkflow("workflow-lost")
+    await fixture.queueWorkflow("workflow-stale", new Date(now.getTime() - 7 * 24 * 60 * 60_000))
     fixture.storage.syncRuns.listLost = () => Promise.reject(new Error("sync runs unavailable"))
 
     await expect(fixture.pass()).rejects.toThrow("sync runs unavailable")
 
-    await expect(fixture.claimWorkflowJobs()).resolves.toHaveLength(1)
-  })
-
-  // Lets a run be lost for good: its job never came back, and nothing else would notice.
-  test("brings a job to a run that was handed back", async () => {
-    const fixture = createFixture()
-    await fixture.queueWorkflow("workflow-handed-back")
-
-    const claim = await claimTestRun(fixture.storage.workflowRuns, {
-      projectId,
-      id: "workflow-handed-back",
-    })
-    await fixture.storage.workflowRuns.releaseExecution({
-      projectId,
-      id: "workflow-handed-back",
-      executionToken: claim.execution.token,
-      spentAttempt: true,
-      releasedAt: longAgo,
-    })
-
-    await expect(fixture.pass()).resolves.toEqual({ republished: 1, settled: 0 })
+    await expect(
+      fixture.storage.workflowRuns.getById({ projectId, id: "workflow-stale" })
+    ).resolves.toMatchObject({ status: "cancelled" })
   })
 
   // What an older version leaves: `running`, with neither lease nor hand-back.
@@ -294,7 +188,7 @@ describe("republishLostRuns", () => {
     const fixture = createFixture()
     await leaveRunningWithoutLease(fixture, new Date(now.getTime() - ORPHANED_RUN_AFTER_MS + 1))
 
-    await expect(fixture.pass()).resolves.toEqual({ republished: 0, settled: 0 })
+    await expect(fixture.pass()).resolves.toEqual({ settled: 0 })
 
     await expect(
       fixture.storage.syncRuns.startOrReclaim({
@@ -333,25 +227,26 @@ describe("republishLostRuns", () => {
     ).resolves.toMatchObject({ status: "cancelled" })
   })
 
-  // Drop the settling from `recoverLane` to watch the trigger pass wait on this run for good.
-  // Reproduce: drop `isStaleRun` from `isBeyondRecovery`; the run gets a job and starts, a week late.
+  // Reproduce: drop `isStaleRun` from `isBeyondRecovery`; the runs stay ready, and start a week late.
   test("ends a run lost for a week instead of bringing it back", async () => {
     const fixture = createFixture()
     const longer = new Date(now.getTime() - 7 * 24 * 60 * 60_000)
     await fixture.queueSync("sync-stale", longer)
     await fixture.queuePipeline("pipeline-stale", longer)
     await fixture.queueWorkflow("workflow-stale", longer)
-    const outage = new Date(longer.getTime() + 60_000)
-    await fixture.queueWorkflow("workflow-outage", outage)
+    await fixture.queueWorkflow("workflow-outage", new Date(longer.getTime() + 60_000))
 
-    await expect(fixture.pass()).resolves.toEqual({ republished: 1, settled: 3 })
+    await expect(fixture.pass()).resolves.toEqual({ settled: 3 })
 
     await expect(
       fixture.storage.syncRuns.getById({ projectId, id: "sync-stale" })
     ).resolves.toMatchObject({ status: "cancelled", error: { code: "runtime.cancelled" } })
-    expect((await fixture.claimWorkflowJobs()).map(({ job }) => job.id)).toEqual([
-      queuedJob("workflow-outage", outage),
-    ])
+    await expect(
+      fixture.storage.workflowRuns.getById({ projectId, id: "workflow-stale" })
+    ).resolves.toMatchObject({ status: "cancelled" })
+    await expect(
+      fixture.storage.workflowRuns.getById({ projectId, id: "workflow-outage" })
+    ).resolves.toMatchObject({ status: "queued" })
   })
 
   // Reproduce: return `run` unchanged for a keyed queued run in `selectLostWorkflowRuns` (and the
@@ -362,41 +257,38 @@ describe("republishLostRuns", () => {
     await parkTestWorkflowRun(fixture.storage, "parked-a-week", undefined, "thread-1", weekAgo)
     await queueKeyedWorkflowRun(fixture.storage, "held", "thread-1", weekAgo)
 
-    await expect(fixture.pass()).resolves.toEqual({ republished: 0, settled: 0 })
-    await expect(fixture.count()).resolves.toContainEqual({
-      primitive: "workflow",
-      goOn: 0,
-      end: 0,
-    })
+    await expect(fixture.pass()).resolves.toEqual({ settled: 0 })
+    await expect(fixture.count()).resolves.toContainEqual({ primitive: "workflow", end: 0 })
 
-    // The parked run is cancelled a minute ago: the held run has had room since, and is brought back.
+    // The parked run is cancelled a minute ago: the held run has had room since, and stays ready.
     await fixture.storage.workflowRuns.cancel({
       projectId,
       id: "parked-a-week",
       cancelledAt: new Date(now.getTime() - 60_000),
     })
-    await expect(fixture.pass()).resolves.toEqual({ republished: 1, settled: 0 })
+    await expect(fixture.pass()).resolves.toEqual({ settled: 0 })
     await expect(
       fixture.storage.workflowRuns.getById({ projectId, id: "held" })
     ).resolves.toMatchObject({ status: "queued" })
-    expect((await fixture.claimWorkflowJobs()).map(({ job }) => job.id)).toEqual([
-      queuedJob("held", weekAgo),
-    ])
   })
 
-  // Reproduce: drop `wakeNextWorkflowRun` from the workflow lane's `cancel`. The run behind the one
-  // it ends then gets no job, and waits for its own next look.
-  test("ends a key's next run that has had room for a week, and wakes the one behind it", async () => {
+  // The run behind the one it ends is then the head of the key: the next claim takes it.
+  test("ends a key's next run that has had room for a week, and leaves the one behind it ready", async () => {
     const fixture = createFixture()
     const weekAgo = new Date(now.getTime() - 8 * 24 * 60 * 60_000)
     await queueKeyedWorkflowRun(fixture.storage, "lost-for-a-week", "thread-1", weekAgo)
     await queueKeyedWorkflowRun(fixture.storage, "behind", "thread-1", now)
 
-    await expect(fixture.pass()).resolves.toEqual({ republished: 0, settled: 1 })
+    await expect(fixture.pass()).resolves.toEqual({ settled: 1 })
     await expect(
       fixture.storage.workflowRuns.getById({ projectId, id: "lost-for-a-week" })
     ).resolves.toMatchObject({ status: "cancelled" })
-    expect((await fixture.claimWorkflowJobs()).map(({ job }) => job.id)).toEqual(["behind"])
+    const next = await fixture.storage.workflowRuns.claimNext({
+      projectId,
+      definitionHashes: new Map([["resolve-invoice", "resolve-invoice-shape"]]),
+      concurrencyLimits: new Map([["resolve-invoice", 1]]),
+    })
+    expect(next?.run.id).toBe("behind")
   })
 
   // Reproduce: drop `settleOrphans` from the workflow lane. The child its parent's cancel left
@@ -406,7 +298,7 @@ describe("republishLostRuns", () => {
     const runs = fixture.storage.workflowRuns
     const limits = new Map([["classify-thread", 1]])
 
-    // A parent runs a child that holds thread-1; the parent is cancelled, and its cascade job lost.
+    // A parent runs a child that holds thread-1; the parent is cancelled, and its cascade lost.
     await queueKeyedWorkflowRun(fixture.storage, "pass", "nightly", longAgo)
     const parent = await claimTestRun(runs, { projectId, id: "pass" })
     await runs.nodes.start({
@@ -463,41 +355,14 @@ describe("republishLostRuns", () => {
     ).resolves.toMatchObject({ outcome: "started" })
   })
 
-  // Before the fix the pass replaced the job: reproduce by passing `replace: true` from the
-  // workflow lane's `wake`, and the job waiting out its backoff is due at once, its tries reset.
-  test("asks again for a due run's resume, and leaves a job still waiting its turn", async () => {
-    const fixture = createFixture()
-    const later = new Date(Date.now() + 60 * 60_000).toISOString()
-    await fixture.parkWorkflow("wf-backing-off", new Date(now.getTime() - 60_000))
-    await fixture.parkWorkflow("wf-lost-job", new Date(now.getTime() - 60_000))
-
-    // One resume is waiting out a backoff after a failed try; the other's job was lost.
-    await fixture.queues.workflows.enqueue({
-      projectId,
-      jobs: [
-        {
-          id: "wf-backing-off:resume",
-          type: "workflow.run.resume.requested",
-          payload: { runId: "wf-backing-off", nodeRunId: "wf-backing-off:node:0" },
-          availableAt: later,
-        },
-      ],
-    })
-
-    await expect(fixture.pass()).resolves.toEqual({ republished: 2, settled: 0 })
-
-    const claimed = await fixture.claimWorkflowJobs()
-    expect(claimed.map(({ job }) => job.id)).toEqual(["wf-lost-job:resume"])
-  })
-
   // Before the fix a run due weeks ago resumed on upgrade day: reproduce by making the workflow
-  // lane's `dueSince` return `now`, and the run below gets a resume job instead.
+  // lane's `dueSince` return `now`, and the run below stays due for a claim to resume.
   test("ends a waiting run due for a week instead of resuming it", async () => {
     const fixture = createFixture()
     const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60_000)
     await fixture.parkWorkflow("wf-stale", weekAgo)
 
-    await expect(fixture.pass()).resolves.toEqual({ republished: 0, settled: 1 })
+    await expect(fixture.pass()).resolves.toEqual({ settled: 1 })
 
     const run = await fixture.storage.workflowRuns.getById({ projectId, id: "wf-stale" })
     const nodes = await fixture.storage.workflowRuns.nodes.list({
@@ -510,7 +375,6 @@ describe("republishLostRuns", () => {
     expect(fixture.emitted).toMatchObject([
       { type: "workflow.run.finished", payload: { runId: "wf-stale", status: "cancelled" } },
     ])
-    expect(await fixture.claimWorkflowJobs()).toEqual([])
   })
 
   test("counts what the next pass would do, and moves nothing", async () => {
@@ -521,14 +385,13 @@ describe("republishLostRuns", () => {
     await fixture.queuePipeline("pipeline-lost")
     await fixture.queueWorkflow("workflow-lost")
 
-    // A sync or pipeline run that is not beyond recovery is only ready: the next claim takes it.
+    // A run that is not beyond recovery is only ready: the next claim takes it.
     await expect(fixture.count()).resolves.toEqual([
-      { primitive: "sync", goOn: 0, end: 1 },
-      { primitive: "pipeline", goOn: 0, end: 0 },
-      { primitive: "workflow", goOn: 1, end: 0 },
+      { primitive: "sync", end: 1 },
+      { primitive: "pipeline", end: 0 },
+      { primitive: "workflow", end: 0 },
     ])
 
-    expect(await fixture.claimWorkflowJobs()).toEqual([])
     await expect(
       fixture.storage.syncRuns.getById({ projectId, id: "sync-stale" })
     ).resolves.toMatchObject({ status: "queued" })
@@ -538,7 +401,7 @@ describe("republishLostRuns", () => {
     const fixture = createFixture()
     await leaveRunningWithoutLease(fixture, new Date(now.getTime() - ORPHANED_RUN_AFTER_MS))
 
-    await expect(fixture.pass()).resolves.toEqual({ republished: 0, settled: 2 })
+    await expect(fixture.pass()).resolves.toEqual({ settled: 2 })
 
     await expect(
       fixture.storage.syncRuns.getById({ projectId, id: "sync-old" })

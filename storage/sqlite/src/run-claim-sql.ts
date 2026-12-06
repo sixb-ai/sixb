@@ -1,7 +1,6 @@
 import type { Database } from "bun:sqlite"
 import {
   type ClaimableRun,
-  laterLease,
   newRunExecution,
   planRunClaim,
   RUN_LEASE_MS,
@@ -9,10 +8,8 @@ import {
 } from "@sixb/core/internal/storage"
 import type {
   ClaimRunInput,
-  ConfirmRunExecutionInput,
   HandBackRunInput,
   ListLostRunsInput,
-  ReleaseRunExecutionInput,
   RenewRunInput,
   RunClaim,
   RunExecution,
@@ -36,6 +33,11 @@ export interface SqliteRunTable<TRow extends SqliteRunExecutionColumns, TRun> {
    * claim then keeps it, and only the run's end replaces it.
    */
   readonly keepsAttemptError?: boolean
+  /**
+   * Set for workflow runs: a claim takes a due waiting run as it waits, so a token holds a run that
+   * waits as well as one that runs. Workflow runs are claimed by their own query, not this one.
+   */
+  readonly wakes?: boolean
   toRun(row: TRow): TRun
   notFound(projectId: string, id: string): Error
   staleExecution(id: string): Error
@@ -195,12 +197,13 @@ export function takeSqliteRun<TRow extends SqliteRunExecutionColumns, TRun>(
   db.query(
     `
     UPDATE ${table.name}
-    SET status = 'running', started_at = ?, attempt = ?, execution_token = ?,
+    SET status = ?, started_at = ?, attempt = ?, execution_token = ?,
         execution_queue_lease_expires_at = ?, available_at = NULL
         ${table.keepsAttemptError ? "" : ", error = NULL"}${recordedSet}
     WHERE project_id = ? AND id = ?
   `
   ).run(
+    plan.status,
     plan.startedAt.toISOString(),
     plan.attempt,
     plan.execution.token,
@@ -213,16 +216,21 @@ export function takeSqliteRun<TRow extends SqliteRunExecutionColumns, TRun>(
   return { outcome: plan.outcome, run: requireSqliteRun(db, table, input.projectId, input.id) }
 }
 
+/** The statuses a claim's token can hold a run in. */
+function heldStatusSql(table: Pick<SqliteRunTable<never, never>, "wakes">): string {
+  return table.wakes ? "status IN ('running', 'waiting')" : "status = 'running'"
+}
+
 export function renewSqliteRun(
   db: Database,
-  table: Pick<SqliteRunTable<never, never>, "name">,
+  table: Pick<SqliteRunTable<never, never>, "name" | "wakes">,
   input: RenewRunInput
 ): boolean {
   const { changes } = db
     .query(
       `
       UPDATE ${table.name} SET execution_queue_lease_expires_at = ?
-      WHERE project_id = ? AND id = ? AND status = 'running' AND execution_token = ?
+      WHERE project_id = ? AND id = ? AND ${heldStatusSql(table)} AND execution_token = ?
     `
     )
     .run(
@@ -237,7 +245,7 @@ export function renewSqliteRun(
 
 export function handBackSqliteRun(
   db: Database,
-  table: Pick<SqliteRunTable<never, never>, "name">,
+  table: Pick<SqliteRunTable<never, never>, "name" | "wakes">,
   input: HandBackRunInput
 ): boolean {
   const now = Date.now()
@@ -246,7 +254,7 @@ export function handBackSqliteRun(
       `
     UPDATE ${table.name}
     SET execution_queue_lease_expires_at = ?, available_at = ?, attempt = attempt - ?
-    WHERE project_id = ? AND id = ? AND status = 'running' AND execution_token = ?
+    WHERE project_id = ? AND id = ? AND ${heldStatusSql(table)} AND execution_token = ?
   `
     )
     .run(
@@ -275,23 +283,6 @@ export function requireHeldSqliteRun<
   }
 
   return run
-}
-
-export function confirmSqliteRunExecution<
-  TRow extends SqliteRunExecutionColumns,
-  TRun extends ClaimableRun,
->(db: Database, table: SqliteRunTable<TRow, TRun>, input: ConfirmRunExecutionInput): TRun {
-  const existing = requireHeldSqliteRun(db, table, input)
-
-  db.query(
-    `UPDATE ${table.name} SET execution_queue_lease_expires_at = ? WHERE project_id = ? AND id = ?`
-  ).run(
-    laterLease(existing.execution?.queueLeaseExpiresAt, input.queueLeaseExpiresAt).toISOString(),
-    input.projectId,
-    input.id
-  )
-
-  return requireSqliteRun(db, table, input.projectId, input.id)
 }
 
 /** Running runs come first, so queued ones waiting for a sibling starve nothing. */
@@ -325,24 +316,4 @@ export function listLostSqliteRuns<TRow extends SqliteRunExecutionColumns, TRun>
     ) as TRow[]
 
   return rows.map(table.toRun)
-}
-
-export function releaseSqliteRun(
-  db: Database,
-  table: Pick<SqliteRunTable<never, never>, "name">,
-  input: ReleaseRunExecutionInput
-): void {
-  db.query(
-    `
-    UPDATE ${table.name}
-    SET execution_queue_lease_expires_at = ?, attempt = attempt - ?
-    WHERE project_id = ? AND id = ? AND status = 'running' AND execution_token = ?
-  `
-  ).run(
-    (input.releasedAt ?? new Date()).toISOString(),
-    input.spentAttempt ? 0 : 1,
-    input.projectId,
-    input.id,
-    input.executionToken
-  )
 }

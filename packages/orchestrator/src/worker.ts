@@ -233,7 +233,6 @@ async function enqueueDirectJob(
   sourceEvent: StoredDomainEvent,
   item: OrchestratorJob
 ): Promise<void> {
-  const metadata = buildMetadata(sourceEvent)
   switch (item.queue) {
     case "syncRuns": {
       if (sourceEvent.type !== "schedule.triggered") {
@@ -343,7 +342,6 @@ async function enqueueDirectJob(
         scheduleId,
         source: { type: "schedule", eventId: sourceEvent.id },
         correlationId: correlationIdForEvent(sourceEvent),
-        metadata,
       })
       return
     }
@@ -357,7 +355,6 @@ async function enqueueEventScheduleTarget(
   event: unknown,
   target: OrchestratorEventScheduleTarget
 ): Promise<void> {
-  const metadata = { ...buildMetadata(sourceEvent), scheduleId }
   switch (target.queue) {
     case "syncRuns":
       await requireDispatcher(options, "syncs").dispatch({
@@ -410,7 +407,6 @@ async function enqueueEventScheduleTarget(
         scheduleId,
         source: { type: "event", eventId: sourceEvent.id },
         correlationId: correlationIdForEvent(sourceEvent),
-        metadata,
       })
       return
     }
@@ -424,48 +420,6 @@ function scheduleConsumerRunId(
   eventId: string
 ): string {
   return `${kind}:${consumerId}:schedule:${scheduleId}:event:${eventId}`
-}
-
-function buildMetadata(event: StoredDomainEvent): Record<string, string> {
-  const base = { sourceEventId: event.id, sourceEventType: event.type }
-  switch (event.type) {
-    case "schedule.triggered":
-      return {
-        ...base,
-        scheduleId: event.payload.scheduleId,
-        occurrenceKey: event.payload.occurrenceKey,
-      }
-    case "sync.run.finished":
-      return {
-        ...base,
-        syncId: event.payload.syncId,
-        runId: event.payload.runId,
-        status: event.payload.status,
-      }
-    case "pipeline.run.finished":
-      return {
-        ...base,
-        pipelineId: event.payload.pipelineId,
-        runId: event.payload.runId,
-        status: event.payload.status,
-      }
-    case "dataset.version.committed": {
-      const metadata: Record<string, string> = {
-        ...base,
-        datasetId: event.payload.datasetId,
-        versionId: event.payload.versionId,
-        datasetVersionCreatedAt: event.payload.createdAt,
-        producerKind: event.payload.producer.kind,
-      }
-      if (event.payload.producer.id !== undefined) metadata.producerId = event.payload.producer.id
-      if (event.payload.producer.runId !== undefined) {
-        metadata.producerRunId = event.payload.producer.runId
-      }
-      return metadata
-    }
-    default:
-      return base
-  }
 }
 
 function correlationIdForEvent(event: StoredDomainEvent): string {

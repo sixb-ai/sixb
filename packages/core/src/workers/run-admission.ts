@@ -9,7 +9,7 @@ import type {
   Storage,
 } from "../storage"
 
-/** A durable run that waits for a worker: the part of a Sync or Pipeline run admission reads. */
+/** A durable run that waits for a worker: the part of a run admission reads. */
 export interface QueuedRun {
   readonly id: string
   readonly executionId: string

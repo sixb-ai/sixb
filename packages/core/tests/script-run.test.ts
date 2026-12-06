@@ -9,6 +9,7 @@ import {
 } from "../src"
 import type { Broker } from "../src/broker"
 import { createScriptScope } from "../src/execution/scopes"
+import type { VideoModel } from "../src/models"
 import type { Queues } from "../src/queues"
 import { bindScript } from "../src/runtime/script"
 import { InMemoryStorage } from "../src/storage"
@@ -32,12 +33,39 @@ const noop = defineWorkflowStep("noop")
   .run(async () => ({}))
 const reindex = defineWorkflow("reindex").input({}).then(noop)
 
+/** A video model that only counts its starts: each start queues a check on the agents lane first. */
+function createVideoModel() {
+  const starts: string[] = []
+  const model: VideoModel = {
+    providerId: "test",
+    modelId: "director",
+    definition: {
+      kind: "video",
+      providerId: "test",
+      modelId: "director",
+      maxVideosPerCall: 1,
+      resolutions: ["1280x720"],
+      durations: [4],
+      audio: false,
+    },
+    async start(request) {
+      starts.push(request.callId)
+      return { operation: { job: request.callId } }
+    },
+    async status() {
+      return { status: "pending" }
+    },
+  }
+  return { model, starts }
+}
+
 function createHost(
   input: {
     readonly broker?: (broker: Broker) => Broker
     readonly queues?: Queues
     readonly storage?: InMemoryStorage
     readonly onError?: (error: unknown) => void
+    readonly video?: VideoModel
   } = {}
 ) {
   const deps = createTestRuntimeDeps()
@@ -46,6 +74,7 @@ function createHost(
     ontology: [Customer],
     workflows: [reindex],
     ...deps,
+    ...(input.video ? { models: { video: [input.video] } } : {}),
     broker: input.broker ? input.broker(deps.broker) : deps.broker,
     queues: input.queues ?? deps.queues,
     storage: input.storage ?? deps.storage,
@@ -184,43 +213,49 @@ describe("bindScript", () => {
     expect(await pendingEvents(host)).toBe(0)
   })
 
-  // Guard proof: drop the `queues` override in `SixbHost.withScope`, and the workflow is queued in
-  // this process's memory, where nothing will ever claim it.
-  test("refuses to start work on queues only one process can claim", async () => {
-    const host = createHost()
-
-    const error = await run(host, ({ sixb }: ScriptContext) =>
-      sixb.workflows.request(reindex, { input: {} })
-    ).catch((caught: unknown) => caught)
-
-    expect(String(error)).toContain("A script cannot start work on this project's queues")
-  })
-
-  // Guard proof: decide the override per execution again, and the action's own scope queues the
-  // workflow in this process's memory.
-  test("refuses those queues to everything the script process runs, not only the script", async () => {
-    const host = createHost()
+  // A script cannot call a model itself, but an action it applies can, under the action's own
+  // scope. Guard proof: drop the `queues` override in `SixbHost.withScope`, or decide it per
+  // execution again, and the video's check is queued in this process's memory, where nothing will
+  // ever claim it.
+  test("refuses to start work on queues only one process can claim, to all the process runs", async () => {
+    const video = createVideoModel()
+    const host = createHost({ video: video.model })
     bindScript(host, "scripts/fix-customers.ts")
 
     const error = await createTestSixb(host)
-      .workflows.request(reindex, { input: {} })
+      .models.video.start({ prompt: "a fox" })
       .catch((caught: unknown) => caught)
 
     expect(String(error)).toContain("A script cannot start work on this project's queues")
+    expect(video.starts).toEqual([])
   })
 
   test("starts work on shared queues, and processes without a script keep process queues", async () => {
-    const queued = async (queues: Queues) =>
-      (await queues.workflows.claim({ projectId, workerId: "test" })).length
-
     // Production: Redis and BullMQ reach every process.
+    const video = createVideoModel()
     const deps = createTestRuntimeDeps()
-    const host = createHost({ broker: shared, queues: shared(deps.queues) })
-    await run(host, ({ sixb }: ScriptContext) => sixb.workflows.request(reindex, { input: {} }))
-    expect(await queued(deps.queues)).toBe(1)
+    const host = createHost({ broker: shared, queues: shared(deps.queues), video: video.model })
+    bindScript(host, "scripts/fix-customers.ts")
+    await createTestSixb(host).models.video.start({ prompt: "a fox" })
+    expect(video.starts).toHaveLength(1)
 
-    const local = createHost()
-    await createTestSixb(local).workflows.request(reindex, { input: {} })
-    expect(await queued(local.queues)).toBe(1)
+    const local = createVideoModel()
+    await createTestSixb(createHost({ video: local.model })).models.video.start({ prompt: "a fox" })
+    expect(local.starts).toHaveLength(1)
+  })
+
+  // Reproduce: queue the run's job on the workflows lane again; the script is refused.
+  test("requests a workflow on process queues: its run is a row the workers claim", async () => {
+    const storage = new InMemoryStorage()
+    const host = createHost({ broker: shared, storage })
+
+    let runId = ""
+    await run(host, async ({ sixb }: ScriptContext) => {
+      runId = (await sixb.workflows.request(reindex, { input: {} })).runId
+    })
+
+    await expect(storage.workflowRuns.getById({ projectId, id: runId })).resolves.toMatchObject({
+      status: "queued",
+    })
   })
 })

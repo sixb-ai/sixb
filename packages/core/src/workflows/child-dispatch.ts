@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto"
 import type { DomainEventLog } from "../events"
 import { createPrimitiveExecutionRecord } from "../execution/durable"
-import type { Queue, WorkflowQueueJob } from "../queues"
 import type { Storage } from "../storage"
 import type { ExecutionRecord } from "../storage/executions"
 import {
@@ -30,7 +29,6 @@ export interface DispatchWorkflowChildrenInput {
   readonly projectId: string
   readonly storage: Pick<Storage, "transaction" | "executions">
   readonly events: Pick<DomainEventLog, "emit">
-  readonly queue: Pick<Queue<WorkflowQueueJob>, "enqueue">
   readonly parent: {
     readonly runId: string
     readonly nodeRunId: string
@@ -51,8 +49,8 @@ export interface DispatchWorkflowChildrenInput {
  * queued run, since their parent waits on them by id.
  *
  * Batches commit in order, so the children that exist after a crash are the first ones: a node
- * that starts again from the count it finds starts each child once. After each batch, the jobs of
- * the children that may start are asked for.
+ * that starts again from the count it finds starts each child once. A claim takes each child as
+ * soon as its batch commits, or, for a `.forEach()`, once its node admits it.
  */
 export async function dispatchWorkflowChildren(
   input: DispatchWorkflowChildrenInput
@@ -97,9 +95,6 @@ export async function dispatchWorkflowChildren(
       { source: "Sixb" }
     )
 
-    // The children that may start now start while the next batch is written: all of them, or a
-    // `.forEach()`'s first window, which the batch admitted.
-    await enqueueChildren(input, runs)
     queued.push(...runs)
   }
 
@@ -174,30 +169,4 @@ async function queueBatch(
   }
 
   return []
-}
-
-/** A lost job costs a wait, not the child: the runs pass finds a child that may start, jobless. */
-async function enqueueChildren(
-  input: DispatchWorkflowChildrenInput,
-  runs: readonly WorkflowRunRecord[]
-): Promise<void> {
-  const ready = runs.filter((run) => input.siblingLimit === undefined || run.admittedAt)
-  if (ready.length === 0) return
-
-  await input.queue
-    .enqueue({
-      projectId: input.projectId,
-      jobs: ready.map((run) => ({
-        id: run.id,
-        type: "workflow.run.requested" as const,
-        payload: { runId: run.id },
-        replace: true as const,
-      })),
-    })
-    .catch((error: unknown) => {
-      console.error(
-        `[Sixb] Could not queue the children of workflow run '${input.parent.runId}'; the runs pass will.`,
-        error
-      )
-    })
 }

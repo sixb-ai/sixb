@@ -174,12 +174,11 @@ export function runWorkflowRunShapeContractSuite<TStorage extends WorkflowRunSha
           run: { status: "running", definitionHash: "hash-v1" },
         })
 
-        await runs.releaseExecution({
+        await runs.handBack({
           projectId,
           id: "run",
           executionToken: "first",
           spentAttempt: true,
-          releasedAt: claimedAt,
         })
 
         // A deploy between the two: the claim keeps the shape the run ran on, until it is checked.
@@ -234,12 +233,11 @@ export function runWorkflowRunShapeContractSuite<TStorage extends WorkflowRunSha
           claimedAt,
           definitionHashes: new Map([["reminder", "hash-v1"]]),
         })
-        await runs.releaseExecution({
+        await runs.handBack({
           projectId,
           id: "recorded",
           executionToken: "first",
           spentAttempt: true,
-          releasedAt: claimedAt,
         })
         const reclaimed = await runs.startOrReclaim({
           projectId,

@@ -1,54 +1,53 @@
 # Workers
 
-`Worker` supervises a loop, `QueueWorker` claims and settles queue jobs, and `RunWorker` adds what a
-durable run needs on top: surviving the process that runs it. `RunClaimWorker` does the same with no
-queue: it claims runs straight from their table. This file describes how runs survive.
+`Worker` supervises a loop, and `QueueWorker` claims and settles queue jobs. `RunClaimWorker` adds
+what a durable run needs on top, with no queue: it claims runs straight from their table, and the run
+survives the process that runs it. This file describes how.
 
 ## Run recovery
 
-A queue delivers jobs at least once, and a run has to come out the same however many deliveries it
-takes. So a job is only a reason to look at a run, and the run decides what happens. Every delivery
-starts with one claim, in the transaction that holds the run (`planRunClaim`):
+A run has to come out the same however many executions it takes. So every execution starts with one
+claim, in the transaction that holds the run, and the run decides what happens (`planRunClaim`):
 
-| Run | Claim | Delivery |
+| Run | Claim | Execution |
 | --- | --- | --- |
 | `queued` | `started` | Starts it, under a new execution token |
 | `running`, nothing holds it | `resumed` | Takes it up under a new token, one attempt further |
-| `running`, held | `held` | Is a duplicate: comes back when the hold ends |
-| `queued`, and a sibling must end first | `waiting` | Waits for the sibling's end to wake the run |
-| anything else | `settled` | Has nothing to do: completes |
+| `waiting` and due, nothing holds it | `resumed` | Takes it as it waits, for its resume (workflows only) |
+| `running` or due, held | `held` | Leaves it to its holder |
+| `queued`, and a sibling must end first | `waiting` | Waits for the sibling's end to free the run |
+| anything else | `settled` | Has nothing to do |
 
 Three things make that safe:
 
 - **The token.** Every write to a run or its steps carries the token of the execution making it, and
   the store refuses a stale one. A worker that was only slow cannot write over the one that took its
   run.
-- **The lease.** A run's `execution` copies the queue lease of the delivery holding it, renewed with
-  it (`projectRunLease`). The queue stays the only source of timing. Sync, pipeline and projection
-  runs have no queue, and their lease is their own (see "Claiming from the run table"). A duplicate
-  can tell a live holder from a dead one, so a second job never fences out a healthy run.
-- **The hand-back.** A worker that stops, or an attempt that fails, expires its lease
-  (`releaseExecution`), so the job that comes back does not wait one out that nobody holds. If that
-  write is lost, the lease runs out by itself. A worker stopped by a deploy hands the attempt back
-  too; an attempt that failed stays spent.
+- **The lease.** A run's `execution` holds a lease on the run row, renewed by its worker (see
+  "Claiming from the run table"). A second claim can tell a live holder from a dead one, so it never
+  fences out a healthy run.
+- **The hand-back.** A worker that stops, or an attempt that fails, hands the run back
+  (`handBack`), so the next claim does not wait out a lease nobody holds. If that write is lost,
+  the lease runs out by itself. A worker stopped by a deploy hands the attempt back too; an attempt
+  that failed stays spent.
 
 A run that loses its worker stays `running`. `cancelled` is not what a stopped worker writes: an
-abort signal means the delivery ended, and says nothing about the run. A cancel is a decision
+abort signal means the execution ended, and says nothing about the run. A cancel is a decision
 recorded on the run, by anyone and without a token, and the execution holding it finds out at its
 next fenced write.
 
-Attempts are counted on the run, never from how often its job came round, so waiting spends nothing.
-The delivery past the fifth attempt still gets the run: it records what already happened, a commit
+Attempts are counted on the run, never from how often a worker looked at it, so waiting spends
+nothing. The claim past the fifth attempt still gets the run: it records what already happened, a commit
 that landed above all, starts nothing new, and ends the run `failed` with the steps or nodes it left
 running. It announces its `*.run.finished` like any other: schedules and the Console read that outcome.
 
 ### Claiming from the run table
 
-Sync, pipeline and projection workers, and the agent worker for its workflow agent nodes, have no
-queue. Each asks its store for the next run (`claimNext`), which takes the oldest ready run of the
-project in one transaction: queued, or running
-with a lapsed lease, and not held back by a hand-back's delay (`available_at`). Taking it is the same
-`planRunClaim` as above, so a run taken twice is impossible rather than a duplicate to detect.
+Sync, pipeline, workflow and projection workers, and the agent worker for its workflow agent nodes,
+have no queue. Each asks its store for the next run (`claimNext`), which takes the oldest ready run
+of the project in one transaction: queued, running with a lapsed lease, or a waiting workflow run that
+is due, and not held back by a hand-back's delay (`available_at`). Taking it is the same `planRunClaim`
+as above, so a run taken twice is impossible rather than a duplicate to detect.
 
 | | Where | Value |
 | --- | --- | --- |
@@ -67,14 +66,14 @@ and a projection's each replace against their own dataset version.
 
 ### What each primitive supplies
 
-`RunWorker` is the mechanism for workflows, and `RunClaimWorker` for syncs, pipelines and
-projections: claim, lease, hand-back, attempts.
+`RunClaimWorker` is the mechanism for syncs, pipelines, workflows and projections: claim, lease,
+hand-back, attempts.
 
 | Primitive | Worker | Resume point | Lives in |
 | --- | --- | --- | --- |
 | Sync | `RunClaimWorker` | Its one commit: recorded if it landed, otherwise read again from the last checkpoint | `packages/sync-worker/src/run-sync-job.ts` |
 | Pipeline | `RunClaimWorker` | The steps not on record as succeeded, found by step id | `packages/pipeline-worker/src/run-pipeline-job.ts`, `run-step.ts` |
-| Workflow | `RunWorker` | The first node not on record as finished | `recoverRunning`, `packages/workflow-worker` |
+| Workflow | `RunClaimWorker` | The first node not on record as finished; a due run, the node it waits on | `recoverRunning`, `createForResume`, `packages/workflow-worker` |
 | Projection | `RunClaimWorker` | Adopts its candidate; telemetry from its checkpoint | `packages/projection-worker` |
 | Agent turn | `AgentWorker` | None: ends `cancelled` with `finishReason: "interrupted"`, since a replay would repeat tools and bill the turn again | `endLapsedAgentRuns` |
 | Workflow agent node | `AgentWorker` | Replayed from its prompt | `packages/agent-worker/src/workflow-node-execution.ts` |
@@ -83,23 +82,16 @@ projections: claim, lease, hand-back, attempts.
 
 What stays specific, and why:
 
-- **Workflows** wake from `waiting` through `resume`, not through a claim: a resume job first checks
-  what woke the run (`claimRun`), and a run's `attempt` starts over at each resume, so a workflow
-  with ten human steps is not ten attempts in. A run parks in one transaction its token fences
-  (`park`), and whatever makes it due records `wake_at` in its own transaction before asking for
-  the resume under the run's one resume job id, with `replace`; a wake that moves nothing asks for
-  nothing. A wake that lands while the run still runs is kept for its park on that node. The park
-  locks the node, then the run, before it writes what the wait needs, so nothing ending the wait
-  meanwhile is missed. The job is only a reason to look, and a delivery that cannot resume the
-  run now completes instead of going back through the queue's retry, so a resume's tries count
-  only resumes that ran: one for a run nothing has woken settles, one that comes early leaves a
-  fresh job at `wake_at`, and one for a wait a newer version recorded leaves the run to the `runs`
-  pass. That pass asks again for a run still waiting 30 s past its wake time, without disturbing
-  a job still waiting or running (`replace: "settled"`), and ends one due for a week. Of two
-  deliveries of one wake, `resume` lets one take the run; the other finds it held, or moved on,
-  and leaves it. A resume that cannot succeed ends the run `failed`, naming the node, but only
-  while the run still waits on that node. Everything that ends a wait, the resume included, takes
-  its locks in one order: the agent step's row, the node, then the run.
+- **Workflows** wait on an agent step, a sleep, a step's next attempt or their children. A run parks
+  in one transaction its token fences (`park`), which ends its execution, and whatever makes it due
+  records `wake_at` in its own transaction (`wake`); a wake that lands while the run still runs is
+  kept for its park on that node. A due run is ready: the claim takes it as it waits, and its
+  resume checks the node it waits on before it moves the run on under the claim's token (`resume`).
+  A resume that finds the run moved on hands it back. One that cannot succeed ends the run `failed`,
+  naming the node. One that fails in a way a retry may fix is handed back with backoff, and after as
+  many tries as a run gets the run ends `failed`. A run's `attempt` starts over at each park, so a
+  workflow with ten agent steps is not ten attempts in. Everything that ends a wait, the resume
+  included, takes its locks in one order: the agent step's row, the node, then the run.
 - **Projections** fence every materializer commit with the token their claim made. A run that fails
   transiently retries without a cap, because each attempt keeps its candidate and its progress. A run
   whose projection changed since it was queued fails on its claim, with the identity it no longer
@@ -131,7 +123,7 @@ would miss its own commit, and write it twice.
 
 A commit can also land and answer with an error: a connection lost during `COMMIT`, or a query after
 it. So any error once a run has reached its commit goes through the same lookup before anything calls
-the run failed, and if the lake cannot say, the run stays open for the next delivery to ask.
+the run failed, and if the lake cannot say, the run stays open for the next claim to ask.
 
 - A **sync** first stores what the commit will have read (`prepareCommit`). Otherwise a crash right
   after the commit would keep the rows and lose the checkpoint they advance, and the next run would
@@ -176,24 +168,20 @@ decided the same way, in the claim:
   worker's definitions, so a deploy that changes it applies to runs not started yet.
 - **Claimed under the key's lock.** A queued run with a key starts only while fewer than `limit`
   runs of its key are `running` or `waiting`, or `queued` before it (oldest requested first, then by
-  id). Otherwise the claim says `waiting` and the run keeps its job, retried with the backoff above.
-  Counting the older queued ones is what keeps two runs claimed at once from both starting, and a
-  younger run's recheck from overtaking an older one; the advisory lock on `(project, workflow,
-  key)` serializes claims of one key with requests joining it.
-- **Woken by the run that ends.** Every place a run ends (the worker's observer, the agent worker,
-  cancel routes, the `runs` pass, a failed publication) calls `wakeNextWorkflowRun`, after its
-  commit: the oldest queued run of the key gets its job again under its own id with `replace`, so
-  a job waiting out its backoff is delivered now and a lost one is asked for again. Under a limit
-  above 1, a run that starts wakes the next one as well, since two runs ending together wake the
-  same one. A wake too many costs one claim that says `waiting`; a lost wake costs a backoff.
+  id). Counting the older queued ones is what keeps two runs claimed at once from both starting, and a
+  younger run from overtaking an older one; the advisory lock on `(project, workflow, key)`
+  serializes claims of one key with requests joining it.
+- **Only a head with room is a candidate.** `claimNext` reads, for each key, the oldest queued run,
+  and only while its key has room under the worker's limit. A full key's runs never take the place of
+  a run that could start, and a run that ends frees its key for the next claim: nothing has to wake
+  the next run.
 - **Joined at request.** With `join`, the request's transaction calls `oldestQueued`, which takes the
   same lock first: a request that finds nothing queues the run the next request joins, and no claim
   starts that run in between. Such a request runs at READ COMMITTED, asked for explicitly: the lock
   is the arbiter, and each read after it must see what the request before committed, where a
   snapshot (a server defaulting to REPEATABLE READ) would hide it and a serializable predicate
-  read would conflict with the requests of other keys. It publishes `joinJobId`, as a joining
-  sync trigger does. It joins only a run no other run started: a parent's cancel takes its queued
-  children, and a change that joined one would go with them.
+  read would conflict with the requests of other keys. It joins only a run no other run started: a
+  parent's cancel takes its queued children, and a change that joined one would go with them.
 - **Joins are recorded.** A request that joins records its run id, input and provenance in
   `workflow_run_joins` in the same transaction. Its run id answers with the joined run from then
   on, so a trigger the orchestrator replays from its retained events, or a retried request, starts
@@ -227,39 +215,34 @@ in-memory store run one write transaction at a time and hold nothing.
 Limitation: a caller that reuses a trigger's deterministic run id without joining can create a run
 under an id a join already names; the later trigger is refused on provenance.
 
-The jobs a workflow run was published under may be settled already: its own, or a join's. The queue
-ignores a new job under a settled id, so the `runs` pass brings a queued run back under one that
-names that queuing (`queuedJobId`).
-
 ### Runs of an older version
 
 A running run with no lease was started by a version that recorded none. A worker of that version may
 still hold it during a rolling deploy, and nothing can tell. For `ORPHANED_RUN_AFTER_MS` (24 h from
 its start) such a run counts as held: new workers leave it alone, and its old worker finishes it
-without a token. After that a delivery finds it settled, and only `republishLostRuns` ends it:
+without a token. After that a claim finds it settled, and only `republishLostRuns` ends it:
 `cancelled`, with an error saying the worker was lost, so the trigger rule fires again.
 
 Rows an older version left can be months old, since nothing swept them. Any run lost for a week ends
-the same way instead of going on, so a queued workflow does not fire its side effects by surprise.
-`sixb check` counts both what will go on and what will end before the orchestrator starts. A lost job
-cannot be told from a stopped queue, so a week is past any outage we mean to survive, and a queue
-stopped for longer has its runs end. A job still in such a queue can reach its run first.
+the same way instead of going on, so a queued workflow does not fire its side effects by surprise. A
+week is past any outage of the workers we mean to survive. `sixb check` counts what will end before
+the orchestrator starts.
 
-### Jobs that never come back
+### Runs no claim should take
 
-A delivery can only recover a run it reaches. `republishLostRuns` is the orchestrator's `runs` pass,
-every 30 seconds on its maintenance loop. It brings a job to workflows that have none: queued runs
-whose job was lost, and running runs whose lease lapsed, which covers one handed back. A job on its
-way gets 30 seconds first, so a clean shutdown publishes
-nothing beside the job that came back. It is the only way back for them, so a deployment with no
-orchestrator leaves a lost one where it is. Sync, pipeline and projection runs need no job: the next
-claim takes them, and the pass only ends the sync and pipeline runs that are stale or orphaned.
+No run needs anything to come back to it: the next claim takes a queued run, a running one whose
+lease lapsed, and a waiting workflow run that is due. `republishLostRuns` is the orchestrator's
+`runs` pass, every 30 seconds on its maintenance loop, and it only ends the sync, pipeline and
+workflow runs that are stale or orphaned.
+A run gets 30 seconds before the pass looks at it at all.
 
 It asks each store for those runs alone (`listLost`), from the `(project_id, status, ...)` index:
 queued and running rows are few however long the history, so a project with nothing lost reads no
 row, and live runs cannot use up its limit. Running runs come first, because queued ones may only be
-waiting for a sibling. Being wrong about a job being lost costs a delivery that
-finds the run held or finished.
+waiting for a sibling. A waiting workflow run is not lost until it has been due for a week with no
+worker of this version able to resume it (`listDue`): it then ends `cancelled`, with what it waits
+for. The pass also ends the children of a workflow run that ended before them, which the run's own
+cascade (`endWorkflowRunChildren`, a bounded batch inline) did not reach.
 
 ### Limits
 
@@ -275,6 +258,6 @@ finds the run held or finished.
   before its own commit is readable.
 
 `runRunRecoveryContractSuite` in `packages/core/src/testing` holds every primitive to this: a crash, a
-clean shutdown, a duplicate delivery, and a stale execution. `packages/cli/tests/run-recovery.e2e.ts`
+clean shutdown, a second worker looking while the first holds the run, and a stale execution. `packages/cli/tests/run-recovery.e2e.ts`
 kills real workers at each commit boundary, and `run-recovery-infra.e2e.ts` does it on BullMQ,
 PostgreSQL and a DuckLake PostgreSQL catalog, with a real lease running out.

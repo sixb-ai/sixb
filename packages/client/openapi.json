@@ -36129,9 +36129,6 @@
                     "runId": {
                       "type": "string"
                     },
-                    "jobId": {
-                      "type": "string"
-                    },
                     "workflowId": {
                       "type": "string"
                     },
@@ -36142,7 +36139,7 @@
                       "type": "boolean"
                     }
                   },
-                  "required": ["runId", "jobId", "workflowId", "queuedAt", "created"],
+                  "required": ["runId", "workflowId", "queuedAt", "created"],
                   "additionalProperties": false
                 }
               }

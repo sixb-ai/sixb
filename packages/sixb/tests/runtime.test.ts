@@ -784,12 +784,6 @@ describe("startSixbRuntime", () => {
         correlationId: sourceEvent.id,
       })
       expect(workflowExecution?.requestedBy).toBeUndefined()
-
-      const workflowJobs = await sixb.queues.workflows.claim({
-        projectId: sixb.id,
-        workerId: "observer",
-      })
-      expect(workflowJobs).toHaveLength(0)
     } finally {
       await runtime?.stop()
     }

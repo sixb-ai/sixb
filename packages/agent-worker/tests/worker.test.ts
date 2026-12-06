@@ -2089,27 +2089,6 @@ async function queueWorkflowAgentNode(input: {
   return { sixb, runs, workflow, agentStep, nodeRunId, agentExecutionId }
 }
 
-/** Record a workflow agent node's success the way the worker does, without running a model. */
-async function succeedWorkflowAgentNode(runs: WorkflowRunStorage, nodeRunId: string) {
-  const claimed = await runs.agentNodes.claimNext({ projectId: PROJECT_ID })
-  const token = claimed?.run.execution?.token
-  if (claimed?.run.nodeRunId !== nodeRunId || !token) throw new Error("Expected to claim the node.")
-  await runs.agentNodes.finish({
-    projectId: PROJECT_ID,
-    nodeRunId,
-    executionToken: token,
-    status: "succeeded",
-  })
-  const node = await runs.nodes.finish({
-    projectId: PROJECT_ID,
-    id: nodeRunId,
-    status: "succeeded",
-    output: { answer: "Project Alpha", confidence: 0.96 },
-  })
-  // As the agent session's finish does, in the same transaction: the run is due from here.
-  await runs.wake({ projectId: PROJECT_ID, id: node.workflowRunId, nodeRunId })
-}
-
 /**
  * Another worker takes a workflow agent node once its lease lapsed: its claim installs a token of
  * its own, which fences the writes of the worker that held it.
@@ -7302,13 +7281,10 @@ describe("AgentWorker", () => {
         status: "succeeded",
         output: { answer: "Project Alpha", confidence: 0.96 },
       })
-      const [resume] = await sixb.queues.workflows.claim({
-        projectId: PROJECT_ID,
-        workerId: "workflow-test-worker",
-      })
-      expect(resume?.job).toMatchObject({
-        type: "workflow.run.resume.requested",
-        payload: { runId, nodeRunId },
+      // The node's success made its run due: the next workflow claim resumes it from this node.
+      expect(await runs.getById({ projectId: PROJECT_ID, id: runId })).toMatchObject({
+        status: "waiting",
+        wait: { nodeRunId, wakeAt: expect.any(Date) },
       })
     } finally {
       await worker.stop()
@@ -7904,47 +7880,52 @@ describe("AgentWorker", () => {
     expect(node?.availableAt?.getTime() ?? 0).toBeLessThanOrEqual(Date.now())
   })
 
-  // Regression proof: return without queueResume on a WorkflowResumeDispatchError in
-  // AgentWorker.holdNode; the node succeeded, its resume is never queued, and the workflow waits
-  // forever.
-  test("keeps queueing a workflow agent node's resume until it lands", async () => {
+  // Reproduce: wake the run after `finishSucceeded`'s transaction instead of inside it; the retry
+  // finds the node already succeeded, and the run is never woken.
+  test("a workflow agent node's success and its run's wake land together", async () => {
+    const runId = "workflow-wake-refused"
     const { sixb, runs, nodeRunId } = await queueWorkflowAgentNode({
       model: structuredAnswerModel(),
-      runId: "workflow-resume-unqueued",
+      runId,
     })
-    const workflows = sixb.queues.workflows
-    const enqueue = workflows.enqueue.bind(workflows)
-    let queueUp = false
+    // The first wake fails inside the transaction that finishes the node, as a lost row would.
+    const storage = sixb.storage
+    const transaction = storage.transaction.bind(storage)
     let refusals = 0
-    workflows.enqueue = (input) => {
-      if (queueUp) return enqueue(input)
-      refusals += 1
-      return Promise.reject(new Error("queue unavailable"))
-    }
+    storage.transaction = ((write, options) =>
+      transaction((tx) => {
+        const workflowRuns = tx.workflowRuns!
+        const refusing = new Proxy(workflowRuns, {
+          get(target, property) {
+            if (property !== "wake" || refusals > 0) {
+              const value: unknown = Reflect.get(target, property, target)
+              return typeof value === "function" ? value.bind(target) : value
+            }
+            return async () => {
+              refusals += 1
+              throw new Error("storage unavailable")
+            }
+          },
+        })
+        return write({ ...tx, workflowRuns: refusing })
+      }, options)) as typeof storage.transaction
     const logged = spyOn(console, "error").mockImplementation(() => {})
     jest.useFakeTimers()
     const worker = new AgentWorker(sixb, workerOptions())
     try {
       await worker.start()
-      await underFakeTime(
-        async () =>
-          refusals > 0 &&
-          (await runs.nodes.getById({ projectId: PROJECT_ID, id: nodeRunId }))?.status ===
-            "succeeded",
-        "resume refused",
-        0
-      )
+      const run = await underFakeTime(async () => {
+        const value = await runs.getById({ projectId: PROJECT_ID, id: runId })
+        return value?.wait?.wakeAt ? value : null
+      }, "run woken")
 
-      queueUp = true
-      const [resume] = await underFakeTime(async () => {
-        const claimed = await workflows.claim({ projectId: PROJECT_ID, workerId: "workflows" })
-        return claimed.length > 0 ? claimed : null
-      }, "resume queued")
-      expect(resume?.job).toMatchObject({
-        type: "workflow.run.resume.requested",
-        payload: { runId: "workflow-resume-unqueued", nodeRunId },
+      expect(refusals).toBe(1)
+      expect(run).toMatchObject({ status: "waiting", wait: { nodeRunId } })
+      expect(await runs.nodes.getById({ projectId: PROJECT_ID, id: nodeRunId })).toMatchObject({
+        status: "succeeded",
       })
     } finally {
+      storage.transaction = transaction
       await stopUnderFakeTime(worker)
       jest.useRealTimers()
       logged.mockRestore()
@@ -7973,21 +7954,15 @@ describe("AgentWorker", () => {
     const worker = new AgentWorker(sixb, workerOptions())
     await worker.start()
     try {
-      const [resume] = await waitFor(
+      const run = await waitFor(
         async () => {
-          const claimed = await sixb.queues.workflows.claim({
-            projectId: PROJECT_ID,
-            workerId: "workflow-test-worker",
-          })
-          return claimed.length > 0 ? claimed : null
+          const value = await runs.getById({ projectId: PROJECT_ID, id: "workflow-finish-blip" })
+          return value?.wait?.wakeAt ? value : null
         },
-        { label: "resume queued" }
+        { label: "run woken" }
       )
       expect(blipped).toBe(true)
-      expect(resume?.job.type).toBe("workflow.run.resume.requested")
-      expect(
-        await runs.getById({ projectId: PROJECT_ID, id: "workflow-finish-blip" })
-      ).not.toMatchObject({ status: "failed" })
+      expect(run).toMatchObject({ status: "waiting", wait: { nodeRunId } })
     } finally {
       storage.transaction = transaction
       await worker.stop()
@@ -8013,7 +7988,6 @@ describe("AgentWorker", () => {
       broker: sixb.broker,
       recoverAiModelCall: async () => {},
       events: sixb.events,
-      workflowQueue: sixb.queues.workflows,
       security: sixb.definitions.security,
     }
     const open = async () => {
@@ -8041,50 +8015,6 @@ describe("AgentWorker", () => {
 
     expect(error).toBeInstanceOf(AgentExecutionLostError)
     expect(emitted.filter((type) => type === "workflow.run.node.finished")).toHaveLength(1)
-  })
-
-  // Regression proof: have the repair pass list `succeeded` agent nodes and re-send a resume for
-  // every one whose run is waiting. It resumes this run from the step after node 0.
-  test("never re-sends the resume of an agent step the workflow has moved past", async () => {
-    const runId = "workflow-moved-past-agent"
-    const { sixb, runs, workflow, nodeRunId } = await queueWorkflowAgentNode({
-      model: structuredAnswerModel(),
-      runId,
-    })
-    await succeedWorkflowAgentNode(runs, nodeRunId)
-    await runs.resume({ projectId: PROJECT_ID, id: runId })
-    const approvalRunId = `${runId}:node:1`
-    await runs.nodes.start({
-      id: approvalRunId,
-      projectId: PROJECT_ID,
-      workflowRunId: runId,
-      workflowId: workflow.id,
-      nodeIndex: 1,
-      nodeType: "agent",
-      nodeId: "approve",
-      nodeKey: "approve",
-      input: {},
-    })
-    await runs.park({
-      projectId: PROJECT_ID,
-      id: runId,
-      nodeRunId: approvalRunId,
-      reason: "agent",
-    })
-
-    const enqueued: string[] = []
-    sixb.queues.workflows.enqueue = async (params) => {
-      enqueued.push(...params.jobs.map((job) => job.type))
-      return []
-    }
-    // A claim that finds no node: stop() then awaits the repair pass in flight.
-    const emptyClaims = countEmptyNodeClaims(sixb)
-    const worker = new AgentWorker(sixb, workerOptions())
-    await worker.start()
-    await waitFor(() => emptyClaims() > 0, { label: "a claim that found nothing" })
-    await worker.stop()
-
-    expect(enqueued).toEqual([])
   })
 
   // Regression proof: resolve an explicit step model through the catalog in the execution plan.
@@ -8619,12 +8549,6 @@ describe("AgentWorker", () => {
       expect(modelCalls).toBe(1)
       expect(appendAttempts).toBe(4)
       expect(recoveryJobs).toBe(1)
-      await expect(
-        sixb.queues.workflows.claim({
-          projectId: PROJECT_ID,
-          workerId: "workflow-accounting-failure-test",
-        })
-      ).resolves.toHaveLength(0)
     } finally {
       await stopUnderFakeTime(worker)
       jest.useRealTimers()

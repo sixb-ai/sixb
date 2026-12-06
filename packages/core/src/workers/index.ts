@@ -17,6 +17,4 @@ export type {
   RunLease,
 } from "./run-claim-worker"
 export { keepLease, RunClaimWorker } from "./run-claim-worker"
-export type { HeldRunClaim, RunDelivery } from "./run-worker"
-export { RunOwnedElsewhereError, RunWorker, retryOnceReleased } from "./run-worker"
 export { Worker } from "./worker"

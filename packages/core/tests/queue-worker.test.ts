@@ -2,12 +2,12 @@ import { afterEach, describe, expect, jest, spyOn, test } from "bun:test"
 import { InMemoryQueues } from "../src"
 import { createSixbError } from "../src/errors/internal"
 import type {
+  AgentQueueJob,
+  AgentQueueJobFailureCode,
   ClaimedQueueJob,
   QueueJobFailure,
-  WorkflowQueueJob,
-  WorkflowQueueJobFailureCode,
 } from "../src/queues"
-import { WORKFLOW_RUN_FAILURE_CODES } from "../src/storage"
+import { AGENT_RUN_FAILURE_CODES } from "../src/storage"
 import { QueueWorker, type QueueWorkerFailureDecision } from "../src/workers"
 
 const PROJECT_ID = "queue-worker-tests"
@@ -32,24 +32,24 @@ async function runTimersUntil(done: () => boolean): Promise<void> {
 function workerConfig(queues: InMemoryQueues) {
   return {
     projectId: PROJECT_ID,
-    queue: queues.workflows,
-    failureCodes: WORKFLOW_RUN_FAILURE_CODES,
+    queue: queues.agents,
+    failureCodes: AGENT_RUN_FAILURE_CODES,
     workerId: "w",
   }
 }
 
-function enqueue(queues: InMemoryQueues, runId = "s") {
-  return queues.workflows.enqueue({
+function enqueue(queues: InMemoryQueues, callId = "s") {
+  return queues.agents.enqueue({
     projectId: PROJECT_ID,
-    jobs: [{ type: "workflow.run.requested", payload: { runId } }],
+    jobs: [{ type: "agent.model-call.check.requested", payload: { callId } }],
   })
 }
 
 /** Records the failure each settlement persists and signals the first one. */
 function recordFailures(queues: InMemoryQueues) {
-  const settled = Promise.withResolvers<QueueJobFailure<WorkflowQueueJobFailureCode>>()
-  const originalFail = queues.workflows.fail.bind(queues.workflows)
-  queues.workflows.fail = async (params) => {
+  const settled = Promise.withResolvers<QueueJobFailure<AgentQueueJobFailureCode>>()
+  const originalFail = queues.agents.fail.bind(queues.agents)
+  queues.agents.fail = async (params) => {
     await originalFail(params)
     settled.resolve(params.failure)
   }
@@ -59,10 +59,7 @@ function recordFailures(queues: InMemoryQueues) {
 describe("QueueWorker", () => {
   test("defaults to one concurrent job and rejects invalid claim limits", () => {
     const queues = new InMemoryQueues()
-    class InspectableWorker extends QueueWorker<
-      WorkflowQueueJob,
-      typeof WORKFLOW_RUN_FAILURE_CODES
-    > {
+    class InspectableWorker extends QueueWorker<AgentQueueJob, typeof AGENT_RUN_FAILURE_CODES> {
       protected async execute(): Promise<void> {}
     }
 
@@ -82,8 +79,8 @@ describe("QueueWorker", () => {
     const processed: string[] = []
     const executed = Promise.withResolvers<void>()
 
-    class TestWorker extends QueueWorker<WorkflowQueueJob, typeof WORKFLOW_RUN_FAILURE_CODES> {
-      protected async execute(claimed: ClaimedQueueJob<WorkflowQueueJob>): Promise<void> {
+    class TestWorker extends QueueWorker<AgentQueueJob, typeof AGENT_RUN_FAILURE_CODES> {
+      protected async execute(claimed: ClaimedQueueJob<AgentQueueJob>): Promise<void> {
         processed.push(claimed.job.id)
         executed.resolve()
       }
@@ -97,7 +94,7 @@ describe("QueueWorker", () => {
     await worker.stop()
 
     expect(processed).toEqual([queued!.id])
-    const claimed = await queues.workflows.claim({ projectId: PROJECT_ID, workerId: "observer" })
+    const claimed = await queues.agents.claim({ projectId: PROJECT_ID, workerId: "observer" })
     expect(claimed).toHaveLength(0)
   })
 
@@ -107,7 +104,7 @@ describe("QueueWorker", () => {
     jest.useFakeTimers()
     const queues = new InMemoryQueues()
     let processed = false
-    class TestWorker extends QueueWorker<WorkflowQueueJob, typeof WORKFLOW_RUN_FAILURE_CODES> {
+    class TestWorker extends QueueWorker<AgentQueueJob, typeof AGENT_RUN_FAILURE_CODES> {
       protected async execute(): Promise<void> {
         processed = true
       }
@@ -130,12 +127,12 @@ describe("QueueWorker", () => {
     const queues = new InMemoryQueues()
     let claimCalls = 0
     // Answers at once whatever the signal, like a plain non-blocking claim.
-    queues.workflows.claim = async () => {
+    queues.agents.claim = async () => {
       claimCalls += 1
       await new Promise((resolve) => setImmediate(resolve))
       return []
     }
-    class TestWorker extends QueueWorker<WorkflowQueueJob, typeof WORKFLOW_RUN_FAILURE_CODES> {
+    class TestWorker extends QueueWorker<AgentQueueJob, typeof AGENT_RUN_FAILURE_CODES> {
       protected async execute(): Promise<void> {}
     }
     const worker = new TestWorker(workerConfig(queues))
@@ -162,9 +159,9 @@ describe("QueueWorker", () => {
   test("restarts the loop after repeated queue claim failures", async () => {
     jest.useFakeTimers()
     const queues = new InMemoryQueues()
-    const originalClaim = queues.workflows.claim.bind(queues.workflows)
+    const originalClaim = queues.agents.claim.bind(queues.agents)
     let claimCalls = 0
-    queues.workflows.claim = (params) => {
+    queues.agents.claim = (params) => {
       claimCalls += 1
       if (claimCalls <= 5) return Promise.reject(new Error("queue unavailable"))
       return originalClaim(params)
@@ -172,7 +169,7 @@ describe("QueueWorker", () => {
 
     let runs = 0
     let claimedOnCall: number | undefined
-    class TestWorker extends QueueWorker<WorkflowQueueJob, typeof WORKFLOW_RUN_FAILURE_CODES> {
+    class TestWorker extends QueueWorker<AgentQueueJob, typeof AGENT_RUN_FAILURE_CODES> {
       protected override run(signal: AbortSignal): Promise<void> {
         runs += 1
         return super.run(signal)
@@ -208,7 +205,7 @@ describe("QueueWorker", () => {
     const queues = new InMemoryQueues()
     const settled = recordFailures(queues)
 
-    class FailingWorker extends QueueWorker<WorkflowQueueJob, typeof WORKFLOW_RUN_FAILURE_CODES> {
+    class FailingWorker extends QueueWorker<AgentQueueJob, typeof AGENT_RUN_FAILURE_CODES> {
       protected async execute(): Promise<void> {
         throw createSixbError("internal.unexpected", "execute failed", {
           cause: new Error("storage unavailable"),
@@ -235,24 +232,21 @@ describe("QueueWorker", () => {
 
   test("settles with the exact durable failure supplied by a worker", async () => {
     const queues = new InMemoryQueues()
-    const failure: QueueJobFailure<WorkflowQueueJobFailureCode> = {
-      code: "workflow.node_failed",
-      message: "Workflow execution failed.",
+    const failure: QueueJobFailure<AgentQueueJobFailureCode> = {
+      code: "agent.execution_failed",
+      message: "The agent's execution failed.",
       retryable: false,
       at: "2026-08-21T12:00:00.000Z",
       details: { syncId: "s", runId: "run-s" },
     }
     const settled = recordFailures(queues)
 
-    class DurableFailingWorker extends QueueWorker<
-      WorkflowQueueJob,
-      typeof WORKFLOW_RUN_FAILURE_CODES
-    > {
+    class DurableFailingWorker extends QueueWorker<AgentQueueJob, typeof AGENT_RUN_FAILURE_CODES> {
       protected async execute(): Promise<void> {
         throw new Error("private provider diagnostic")
       }
 
-      protected onExecutionError(): QueueWorkerFailureDecision<WorkflowQueueJobFailureCode> {
+      protected onExecutionError(): QueueWorkerFailureDecision<AgentQueueJobFailureCode> {
         return { kind: "fail", failure }
       }
     }
@@ -270,7 +264,7 @@ describe("QueueWorker", () => {
     let executeCalls = 0
     const retried = Promise.withResolvers<void>()
 
-    class RetryingWorker extends QueueWorker<WorkflowQueueJob, typeof WORKFLOW_RUN_FAILURE_CODES> {
+    class RetryingWorker extends QueueWorker<AgentQueueJob, typeof AGENT_RUN_FAILURE_CODES> {
       protected async execute(): Promise<void> {
         executeCalls += 1
         if (executeCalls === 1) {
@@ -280,7 +274,7 @@ describe("QueueWorker", () => {
       }
 
       protected onExecutionError(
-        claimed: ClaimedQueueJob<WorkflowQueueJob>
+        claimed: ClaimedQueueJob<AgentQueueJob>
       ): QueueWorkerFailureDecision {
         if (claimed.job.attempt < 3) {
           return { kind: "retry", availableAt: new Date(Date.now() - 1).toISOString() }
@@ -303,10 +297,7 @@ describe("QueueWorker", () => {
     const queues = new InMemoryQueues()
     const settled = recordFailures(queues)
 
-    class AbortFailingWorker extends QueueWorker<
-      WorkflowQueueJob,
-      typeof WORKFLOW_RUN_FAILURE_CODES
-    > {
+    class AbortFailingWorker extends QueueWorker<AgentQueueJob, typeof AGENT_RUN_FAILURE_CODES> {
       protected async execute(): Promise<void> {
         const error = new Error("aborted")
         error.name = "AbortError"
@@ -335,24 +326,24 @@ describe("QueueWorker", () => {
   test("renews leases while jobs remain in flight", async () => {
     jest.useFakeTimers()
     const queues = new InMemoryQueues()
-    const originalRenew = queues.workflows.renewLease?.bind(queues.workflows)
+    const originalRenew = queues.agents.renewLease?.bind(queues.agents)
     if (!originalRenew) throw new Error("Expected in-memory queue lease renewal support.")
     let renewals = 0
-    queues.workflows.renewLease = async (params) => {
+    queues.agents.renewLease = async (params) => {
       renewals += 1
       return originalRenew(params)
     }
 
-    const originalComplete = queues.workflows.complete.bind(queues.workflows)
+    const originalComplete = queues.agents.complete.bind(queues.agents)
     const completed = Promise.withResolvers<void>()
-    queues.workflows.complete = async (params) => {
+    queues.agents.complete = async (params) => {
       await originalComplete(params)
       completed.resolve()
     }
 
     const executing = Promise.withResolvers<void>()
     const release = Promise.withResolvers<void>()
-    class SlowWorker extends QueueWorker<WorkflowQueueJob, typeof WORKFLOW_RUN_FAILURE_CODES> {
+    class SlowWorker extends QueueWorker<AgentQueueJob, typeof AGENT_RUN_FAILURE_CODES> {
       protected async execute(): Promise<void> {
         executing.resolve()
         await release.promise
@@ -381,10 +372,10 @@ describe("QueueWorker", () => {
 
   test("continues processing after a completion acknowledgement error", async () => {
     const queues = new InMemoryQueues()
-    const originalComplete = queues.workflows.complete.bind(queues.workflows)
+    const originalComplete = queues.agents.complete.bind(queues.agents)
     const firstCompletion = Promise.withResolvers<void>()
     let completionCalls = 0
-    queues.workflows.complete = async (params) => {
+    queues.agents.complete = async (params) => {
       await originalComplete(params)
       completionCalls += 1
       if (completionCalls === 1) {
@@ -394,9 +385,11 @@ describe("QueueWorker", () => {
     }
 
     const secondProcessed = Promise.withResolvers<void>()
-    class ResilientWorker extends QueueWorker<WorkflowQueueJob, typeof WORKFLOW_RUN_FAILURE_CODES> {
-      protected async execute(claimed: ClaimedQueueJob<WorkflowQueueJob>): Promise<void> {
-        if (claimed.job.payload.runId === "second") secondProcessed.resolve()
+    class ResilientWorker extends QueueWorker<AgentQueueJob, typeof AGENT_RUN_FAILURE_CODES> {
+      protected async execute(claimed: ClaimedQueueJob<AgentQueueJob>): Promise<void> {
+        if ("callId" in claimed.job.payload && claimed.job.payload.callId === "second") {
+          secondProcessed.resolve()
+        }
       }
     }
 
@@ -420,8 +413,8 @@ describe("QueueWorker", () => {
   test("claimLimit batches and executes multiple jobs concurrently", async () => {
     const queues = new InMemoryQueues()
     const claimSizes: number[] = []
-    const originalClaim = queues.workflows.claim.bind(queues.workflows)
-    queues.workflows.claim = async (params) => {
+    const originalClaim = queues.agents.claim.bind(queues.agents)
+    queues.agents.claim = async (params) => {
       const result = await originalClaim(params)
       if (result.length > 0) claimSizes.push(result.length)
       return result
@@ -434,8 +427,8 @@ describe("QueueWorker", () => {
     const allCompleted = Promise.withResolvers<void>()
     const release = Promise.withResolvers<void>()
 
-    class BatchWorker extends QueueWorker<WorkflowQueueJob, typeof WORKFLOW_RUN_FAILURE_CODES> {
-      protected async execute(claimed: ClaimedQueueJob<WorkflowQueueJob>): Promise<void> {
+    class BatchWorker extends QueueWorker<AgentQueueJob, typeof AGENT_RUN_FAILURE_CODES> {
+      protected async execute(claimed: ClaimedQueueJob<AgentQueueJob>): Promise<void> {
         processed.push(claimed.job.id)
         if (processed.length === 1) firstStarted.resolve()
         if (processed.length === 3) allStarted.resolve()
@@ -451,11 +444,11 @@ describe("QueueWorker", () => {
     await worker.start()
     try {
       await firstStarted.promise
-      await queues.workflows.enqueue({
+      await queues.agents.enqueue({
         projectId: PROJECT_ID,
         jobs: [
-          { type: "workflow.run.requested", payload: { runId: "b" } },
-          { type: "workflow.run.requested", payload: { runId: "c" } },
+          { type: "agent.model-call.check.requested", payload: { callId: "b" } },
+          { type: "agent.model-call.check.requested", payload: { callId: "c" } },
         ],
       })
       await allStarted.promise
@@ -479,9 +472,9 @@ describe("QueueWorker", () => {
     const completed: string[] = []
     let aborted = false
 
-    class DrainingWorker extends QueueWorker<WorkflowQueueJob, typeof WORKFLOW_RUN_FAILURE_CODES> {
+    class DrainingWorker extends QueueWorker<AgentQueueJob, typeof AGENT_RUN_FAILURE_CODES> {
       protected async execute(
-        claimed: ClaimedQueueJob<WorkflowQueueJob>,
+        claimed: ClaimedQueueJob<AgentQueueJob>,
         signal: AbortSignal
       ): Promise<void> {
         started.resolve()
@@ -509,7 +502,7 @@ describe("QueueWorker", () => {
     expect(aborted).toBe(false)
     expect(completed).toEqual([first!.id])
 
-    const remaining = await queues.workflows.claim({ projectId: PROJECT_ID, workerId: "next" })
+    const remaining = await queues.agents.claim({ projectId: PROJECT_ID, workerId: "next" })
     expect(remaining.map((entry) => entry.job.id)).toEqual([second!.id])
   })
 
@@ -521,9 +514,9 @@ describe("QueueWorker", () => {
     let started = false
     let aborted = false
 
-    class StuckWorker extends QueueWorker<WorkflowQueueJob, typeof WORKFLOW_RUN_FAILURE_CODES> {
+    class StuckWorker extends QueueWorker<AgentQueueJob, typeof AGENT_RUN_FAILURE_CODES> {
       protected async execute(
-        _claimed: ClaimedQueueJob<WorkflowQueueJob>,
+        _claimed: ClaimedQueueJob<AgentQueueJob>,
         signal: AbortSignal
       ): Promise<void> {
         started = true
