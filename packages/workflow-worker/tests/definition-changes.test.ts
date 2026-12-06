@@ -182,13 +182,10 @@ async function waitForAgentStep(
 
   const projectId = host.id
   const nodeRunId = `${runId}:node:${stepIndex}`
-  const token = `agent-execution:${nodeRunId}`
-
-  await host.storage.workflowRuns!.agentNodes.start({
-    projectId,
-    nodeRunId,
-    execution: { token, queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
-  })
+  // The agent worker's claim, which gives the node its token.
+  const token = (await host.storage.workflowRuns!.agentNodes.claimNext({ projectId }))?.run
+    .execution?.token
+  if (!token) throw new Error("[Test] Expected the agent node to be claimed.")
 
   await host.storage.transaction(async (tx) => {
     const runs = tx.workflowRuns!

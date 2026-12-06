@@ -3,7 +3,15 @@ import type { SixbFailure } from "../../errors/types"
 import type { AgentRunFailureCode } from "../agents"
 import { AGENT_RUN_FAILURE_CODES } from "../agents"
 import type { ExecutionStorage } from "../executions"
-import { holdsRun, mayFinishRun, type ReleaseRunExecutionInput } from "../run-claim"
+import {
+  type ClaimNextRunInput,
+  holdsRun,
+  mayFinishRun,
+  newRunExecution,
+  type ReleaseRunExecutionInput,
+  RUN_LEASE_MS,
+  type TakenRun,
+} from "../run-claim"
 import {
   cloneRecord,
   compareStartedAt,
@@ -35,12 +43,12 @@ import type {
   CancelWorkflowAgentNodeRunInput,
   CancelWorkflowRunInput,
   ClaimWorkflowRunInput,
-  ConfirmWorkflowAgentNodeRunExecutionOwnershipInput,
   ConfirmWorkflowRunExecutionOwnershipInput,
   CreateWorkflowAgentNodeRunInput,
   FinishWorkflowAgentNodeRunInput,
   FinishWorkflowNodeRunInput,
   FinishWorkflowRunInput,
+  HandBackWorkflowAgentNodeRunInput,
   ListDueWorkflowRunsInput,
   ListLatestWorkflowRunsInput,
   ListLatestWorkflowRunsResult,
@@ -56,17 +64,16 @@ import type {
   ParkWorkflowRunInput,
   QueueWorkflowChildRunsInput,
   QueueWorkflowRunInput,
-  ReclaimWorkflowAgentNodeRunInput,
   RecordWorkflowRunDefinitionInput,
   RecordWorkflowRunJoinInput,
   RegisterWorkflowDefinitionsInput,
+  RenewWorkflowAgentNodeRunInput,
   RestartWorkflowNodeRunInput,
   ResumedWorkflowRun,
   ResumeWorkflowNodeRunInput,
   ResumeWorkflowRunInput,
   RetryWorkflowNodeRunInput,
   RetryWorkflowRunInput,
-  StartWorkflowAgentNodeRunInput,
   StartWorkflowNodeRunInput,
   WakeWorkflowRunInput,
   WokenWorkflowRun,
@@ -1303,40 +1310,55 @@ export class InMemoryWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRun
     return cloneRecord(record)
   }
 
-  async start(input: StartWorkflowAgentNodeRunInput): Promise<WorkflowAgentNodeRunRecord> {
-    const run = this.requireStatus(input.projectId, input.nodeRunId, "queued")
-    const next: WorkflowAgentNodeRunRecord = {
-      ...run,
+  async claimNext(input: ClaimNextRunInput): Promise<TakenRun<WorkflowAgentNodeRunRecord> | null> {
+    const now = new Date()
+    const [ready] = [...this.runs.values()]
+      .filter((run) => run.projectId === input.projectId && isReadyAgentNode(run, now))
+      .sort(
+        (left, right) =>
+          left.createdAt.getTime() - right.createdAt.getTime() ||
+          left.nodeRunId.localeCompare(right.nodeRunId)
+      )
+    if (!ready) return null
+
+    const outcome = ready.status === "queued" ? "started" : "resumed"
+    const taken = this.save({
+      ...ready,
       status: "running",
-      ...(input.modelId ? { modelId: input.modelId } : {}),
-      attempt: 1,
-      execution: cloneRecord(input.execution),
-      startedAt: new Date(input.startedAt ?? new Date()),
-    }
-    return this.save(next)
+      attempt: ready.attempt + 1,
+      execution: newRunExecution(now),
+      availableAt: undefined,
+      startedAt: ready.startedAt ?? now,
+    })
+    return { outcome, run: taken }
   }
 
-  async reclaim(input: ReclaimWorkflowAgentNodeRunInput): Promise<WorkflowAgentNodeRunRecord> {
-    const run = this.requireStatus(input.projectId, input.nodeRunId, "running")
-    return this.save({ ...run, attempt: run.attempt + 1, execution: cloneRecord(input.execution) })
-  }
+  async renew(input: RenewWorkflowAgentNodeRunInput): Promise<boolean> {
+    const run = this.runs.get(storageKey(input.projectId, input.nodeRunId))
+    if (run?.status !== "running" || run.execution?.token !== input.executionToken) return false
 
-  async confirmExecutionOwnership(
-    input: ConfirmWorkflowAgentNodeRunExecutionOwnershipInput
-  ): Promise<WorkflowAgentNodeRunRecord> {
-    const run = this.requireOwned(input.projectId, input.nodeRunId, input.executionToken)
-    return this.save({
+    this.save({
       ...run,
       execution: {
         token: input.executionToken,
-        queueLeaseExpiresAt: new Date(
-          Math.max(
-            run.execution!.queueLeaseExpiresAt.getTime(),
-            input.queueLeaseExpiresAt.getTime()
-          )
-        ),
+        queueLeaseExpiresAt: new Date(Date.now() + RUN_LEASE_MS),
       },
     })
+    return true
+  }
+
+  async handBack(input: HandBackWorkflowAgentNodeRunInput): Promise<boolean> {
+    const run = this.runs.get(storageKey(input.projectId, input.nodeRunId))
+    if (run?.status !== "running" || run.execution?.token !== input.executionToken) return false
+
+    const now = Date.now()
+    this.save({
+      ...run,
+      execution: { token: input.executionToken, queueLeaseExpiresAt: new Date(now) },
+      availableAt: new Date(now + (input.retryAfterMs ?? 0)),
+      attempt: input.spentAttempt ? run.attempt : run.attempt - 1,
+    })
+    return true
   }
 
   async finish(input: FinishWorkflowAgentNodeRunInput): Promise<WorkflowAgentNodeRunRecord> {
@@ -1352,6 +1374,7 @@ export class InMemoryWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRun
         ? {}
         : { error: normalizeAgentFailure(input.error) }),
       execution: undefined,
+      availableAt: undefined,
       completedAt: new Date(input.completedAt ?? new Date()),
     })
   }
@@ -1364,6 +1387,7 @@ export class InMemoryWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRun
       ...run,
       status: "cancelled",
       execution: undefined,
+      availableAt: undefined,
       error: normalizeAgentFailure(input.error),
       completedAt: new Date(input.completedAt ?? new Date()),
     })
@@ -1531,6 +1555,17 @@ class InMemoryWorkflowRunJoinStorage implements WorkflowRunJoinStorage {
 }
 
 type InMemoryWorkflowRunJoinStorageSnapshot = Map<string, WorkflowRunJoinRecord>
+
+/** A queued node, or a running one whose lease ended, unless a hand-back holds it back. */
+function isReadyAgentNode(run: WorkflowAgentNodeRunRecord, now: Date): boolean {
+  if (run.availableAt && run.availableAt.getTime() > now.getTime()) return false
+  return (
+    run.status === "queued" ||
+    (run.status === "running" &&
+      run.execution !== undefined &&
+      run.execution.queueLeaseExpiresAt.getTime() <= now.getTime())
+  )
+}
 
 export interface InMemoryWorkflowRunStorageSnapshot {
   readonly runs: Map<string, WorkflowRunRecord>

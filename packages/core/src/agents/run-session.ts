@@ -103,7 +103,7 @@ import { bindAgentWebSearch } from "./web"
 /**
  * A run's session: the one way its runner reads and writes shared state for it. Claiming the run
  * creates it, with a fresh execution token, and every write it makes is fenced by that token: once
- * another delivery reclaims the run, this session's writes fail with
+ * another execution reclaims the run, this session's writes fail with
  * {@link AgentExecutionLostError} and the runner stops touching the run.
  *
  * The worker uses an in-process session. A runner elsewhere will reach the same operations over
@@ -139,7 +139,7 @@ export interface AgentRunSession<TRun extends AgentRunRecord = AgentRunRecord> {
   readonly children: AgentRunChildren
   /**
    * Record that the runner still holds the run until `leaseExpiresAt`. A run token fails closed
-   * once the last lease recorded lapses, so the session renews it as the queue does. A renewal that
+   * once the last lease recorded lapses, so its runner renews it well before then. A renewal that
    * reads a recorded cancel aborts `cancelled`.
    */
   renewLease(leaseExpiresAt: string): Promise<void>
@@ -320,17 +320,17 @@ export interface AgentRunSessionHost extends AgentRunChildrenHost {
 }
 
 export interface ClaimAgentRunInput<TRun extends AgentRunRecord> {
-  /** A queued run, or a running one whose last delivery's lease lapsed. */
+  /** A queued run, or a running one whose last lease lapsed. */
   readonly run: TRun
   readonly modelId?: string
-  /** When the queue delivery that claims the run expires unless renewed. */
+  /** When the claim's lease ends unless its runner renews it. */
   readonly leaseExpiresAt: string
   /** Other runs whose cancellation cancels this one: a child's parent. */
   readonly cancelWith?: readonly string[]
   /** Start it only as a computer's turn: see `StartAgentRunInput.onComputer`. */
   readonly onComputer?: StartAgentRunInput["onComputer"]
   /**
-   * The runner's own stop: its process shutting down, or its delivery lost. The calls its project
+   * The runner's own stop: its process shutting down, or its lease lost. The calls its project
    * tools make stop with it, as the run's own do.
    */
   readonly stop?: AbortSignal
@@ -347,6 +347,42 @@ export async function claimAgentRun<TRun extends AgentRunRecord>(
   const run = await startOrReclaim(host.storage.agents, host.projectId, input)
   if (!run) return null
   return openAgentRunSession(host, run, input.cancelWith, input.stop)
+}
+
+/** How many queued turns one claim reads, oldest first. */
+const CLAIM_CANDIDATES = 8
+
+/**
+ * Start the oldest queued turn a worker may run, and open its session. A turn on a computer is its
+ * owner's computer's to claim. Each candidate's `start` decides between concurrent claims, so a
+ * turn another worker took meanwhile is passed over. Returns null when no turn is ready.
+ */
+export async function claimNextAgentRun(
+  host: AgentRunSessionHost,
+  input: Pick<ClaimAgentRunInput<ConversationAgentRunRecord>, "leaseExpiresAt" | "stop">
+): Promise<AgentRunSession<ConversationAgentRunRecord> | null> {
+  const queued = await host.storage.agents.runs.list({
+    projectId: host.projectId,
+    kinds: ["conversation"],
+    statuses: ["queued"],
+    order: "asc",
+    limit: CLAIM_CANDIDATES,
+    // Left out here, not below: those waiting for a closed computer would fill the limit.
+    excludeComputerTurns: true,
+  })
+
+  for (const run of queued.runs) {
+    if (run.kind !== "conversation" || run.spec?.runsOn === "computer") continue
+
+    const session = await claimAgentRun(host, {
+      ...input,
+      run,
+      modelId: run.spec?.model.modelId,
+    })
+    if (session) return session
+  }
+
+  return null
 }
 
 /**
@@ -575,7 +611,7 @@ export async function openAgentRunSession<TRun extends AgentRunRecord>(
         }
       } catch (error) {
         // A repair pass ended the run, or another runner took it over: this one stops now rather
-        // than at its next write, as it does when its queue lease is lost.
+        // than at its next write.
         if (error instanceof AgentExecutionLostError) cancel.abort(error)
         throw error
       }
@@ -843,8 +879,8 @@ export async function watchAgentRunCancel(
 }
 
 /**
- * The run's end could not be recorded: storage stayed unavailable across the retries. The runner
- * leaves the delivery for another attempt rather than acknowledging a run that never ended.
+ * The run's end could not be recorded: storage stayed unavailable across the retries. A turn is
+ * then ended interrupted once its lease lapses; a workflow agent node is handed back.
  */
 export class AgentFinalizationError extends Error {
   readonly name = "AgentFinalizationError"

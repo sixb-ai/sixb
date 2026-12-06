@@ -3,7 +3,7 @@ import { AgentDefinitionError } from "@sixb/core"
 import { isSixbError } from "@sixb/core/internal/errors"
 import { ModelProviderError, UnsupportedModelFeatureError } from "@sixb/core/models"
 
-/** Bound infrastructure retries before any model or tool has been called. */
+/** How many times a run's preparation is tried, before any model or tool has been called. */
 export const MAX_AGENT_DELIVERY_ATTEMPTS = 10
 
 /**

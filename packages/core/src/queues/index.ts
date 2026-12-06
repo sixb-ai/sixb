@@ -19,8 +19,6 @@ export type {
   AgentModelCallCheckRequestedQueueJob,
   AgentQueueJob,
   AgentQueueJobFailureCode,
-  AgentRunRequestedQueueJob,
-  AgentWorkflowNodeRequestedQueueJob,
   ArtifactMediaRequestedQueueJob,
   ArtifactPdfRequestedQueueJob,
   ArtifactPreviewsRequestedQueueJob,

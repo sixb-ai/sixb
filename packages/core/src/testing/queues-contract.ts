@@ -676,8 +676,8 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
             projectId: "project-a",
             jobs: [
               {
-                type: "agent.run.requested",
-                payload: { runId: "agent-run-1" },
+                type: "agent.model-call.check.requested",
+                payload: { callId: "agent-call-1" },
               },
             ],
           })
@@ -697,8 +697,8 @@ export function runQueueContractSuite(label: string, options: QueueContractSuite
           expect(workflowLane[0]?.job.payload.runId).toBe("workflow-run-1")
           expect(agentLane).toHaveLength(1)
           expect(agentLane[0]?.job).toMatchObject({
-            type: "agent.run.requested",
-            payload: { runId: "agent-run-1" },
+            type: "agent.model-call.check.requested",
+            payload: { callId: "agent-call-1" },
           })
         })
       })

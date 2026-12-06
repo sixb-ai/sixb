@@ -5,9 +5,11 @@ import {
   holdsRun,
   LEGACY_WAIT_REASON,
   mayFinishRun,
+  newRunExecution,
   parkWakeAt,
   planWake,
   planWorkflowRunResume,
+  RUN_LEASE_MS,
   WORKFLOW_NODE_EARLIER_ERRORS_LIMIT,
   withEarlierError,
 } from "@sixb/core/internal/storage"
@@ -26,14 +28,15 @@ import type {
   CancelQueuedWorkflowChildRunsInput,
   CancelWorkflowAgentNodeRunInput,
   CancelWorkflowRunInput,
+  ClaimNextRunInput,
   ClaimWorkflowRunInput,
-  ConfirmWorkflowAgentNodeRunExecutionOwnershipInput,
   ConfirmWorkflowRunExecutionOwnershipInput,
   CreateWorkflowAgentNodeRunInput,
   ExecutionStorage,
   FinishWorkflowAgentNodeRunInput,
   FinishWorkflowNodeRunInput,
   FinishWorkflowRunInput,
+  HandBackWorkflowAgentNodeRunInput,
   ListDueWorkflowRunsInput,
   ListLatestWorkflowRunsInput,
   ListLatestWorkflowRunsResult,
@@ -49,19 +52,19 @@ import type {
   ParkWorkflowRunInput,
   QueueWorkflowChildRunsInput,
   QueueWorkflowRunInput,
-  ReclaimWorkflowAgentNodeRunInput,
   RecordWorkflowRunDefinitionInput,
   RecordWorkflowRunJoinInput,
   RegisterWorkflowDefinitionsInput,
   ReleaseRunExecutionInput,
+  RenewWorkflowAgentNodeRunInput,
   RestartWorkflowNodeRunInput,
   ResumedWorkflowRun,
   ResumeWorkflowNodeRunInput,
   ResumeWorkflowRunInput,
   RetryWorkflowNodeRunInput,
   RetryWorkflowRunInput,
-  StartWorkflowAgentNodeRunInput,
   StartWorkflowNodeRunInput,
+  TakenRun,
   WakeWorkflowRunInput,
   WokenWorkflowRun,
   WorkflowAgentNodeRunRecord,
@@ -1457,70 +1460,82 @@ export class SqliteWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunSt
     return this.require(input.projectId, input.nodeRunId)
   }
 
-  async start(input: StartWorkflowAgentNodeRunInput): Promise<WorkflowAgentNodeRunRecord> {
-    return this.db.transaction(() => {
-      this.requireStatus(input.projectId, input.nodeRunId, "queued")
-      this.db
-        .query(`
-        UPDATE workflow_agent_node_runs SET
-          status = ?, model_id = ?, attempt = 1, execution_token = ?,
-          execution_queue_lease_expires_at = ?, started_at = ?
-        WHERE project_id = ? AND node_run_id = ?
-      `)
-        .run(
-          "running",
-          input.modelId ?? null,
-          input.execution.token,
-          input.execution.queueLeaseExpiresAt.toISOString(),
-          (input.startedAt ?? new Date()).toISOString(),
-          input.projectId,
-          input.nodeRunId
-        )
-      return this.require(input.projectId, input.nodeRunId)
-    })()
+  async claimNext(input: ClaimNextRunInput): Promise<TakenRun<WorkflowAgentNodeRunRecord> | null> {
+    // Immediate: the claim holds the one write lock from its first read, so no claim interleaves.
+    return this.db
+      .transaction((): TakenRun<WorkflowAgentNodeRunRecord> | null => {
+        const now = new Date()
+        const ready = this.db
+          .query(
+            `
+            SELECT * FROM workflow_agent_node_runs
+            WHERE project_id = ?1
+              AND status IN ('queued', 'running')
+              AND (available_at IS NULL OR available_at <= ?2)
+              AND (status = 'queued' OR execution_queue_lease_expires_at <= ?2)
+            ORDER BY created_at, node_run_id
+            LIMIT 1
+            `
+          )
+          .get(input.projectId, now.toISOString()) as WorkflowAgentNodeRunDatabaseRow | null
+        if (!ready) return null
+
+        const execution = newRunExecution(now)
+        this.db
+          .query(`
+          UPDATE workflow_agent_node_runs SET
+            status = 'running', attempt = attempt + 1, execution_token = ?,
+            execution_queue_lease_expires_at = ?, available_at = NULL,
+            started_at = COALESCE(started_at, ?)
+          WHERE project_id = ? AND node_run_id = ?
+        `)
+          .run(
+            execution.token,
+            execution.queueLeaseExpiresAt.toISOString(),
+            now.toISOString(),
+            ready.project_id,
+            ready.node_run_id
+          )
+        return {
+          outcome: ready.status === "queued" ? "started" : "resumed",
+          run: this.require(ready.project_id, ready.node_run_id),
+        }
+      })
+      .immediate()
   }
 
-  async reclaim(input: ReclaimWorkflowAgentNodeRunInput): Promise<WorkflowAgentNodeRunRecord> {
-    return this.db.transaction(() => {
-      const row = this.requireStatus(input.projectId, input.nodeRunId, "running")
-      this.db
-        .query(`
-        UPDATE workflow_agent_node_runs SET
-          attempt = ?, execution_token = ?, execution_queue_lease_expires_at = ?
-        WHERE project_id = ? AND node_run_id = ?
-      `)
-        .run(
-          Number(row.attempt) + 1,
-          input.execution.token,
-          input.execution.queueLeaseExpiresAt.toISOString(),
-          input.projectId,
-          input.nodeRunId
-        )
-      return this.require(input.projectId, input.nodeRunId)
-    })()
-  }
-
-  async confirmExecutionOwnership(
-    input: ConfirmWorkflowAgentNodeRunExecutionOwnershipInput
-  ): Promise<WorkflowAgentNodeRunRecord> {
-    return this.db.transaction(() => {
-      const row = this.requireStatus(input.projectId, input.nodeRunId, "running")
-      assertSqliteWorkflowAgentNodeOwnership(row, input.executionToken)
-      const current = row.execution_queue_lease_expires_at
-        ? new Date(row.execution_queue_lease_expires_at)
-        : input.queueLeaseExpiresAt
-      this.db
-        .query(`
+  async renew(input: RenewWorkflowAgentNodeRunInput): Promise<boolean> {
+    const { changes } = this.db
+      .query(`
         UPDATE workflow_agent_node_runs SET execution_queue_lease_expires_at = ?
-        WHERE project_id = ? AND node_run_id = ?
+        WHERE project_id = ? AND node_run_id = ? AND status = 'running' AND execution_token = ?
       `)
-        .run(
-          new Date(Math.max(current.getTime(), input.queueLeaseExpiresAt.getTime())).toISOString(),
-          input.projectId,
-          input.nodeRunId
-        )
-      return this.require(input.projectId, input.nodeRunId)
-    })()
+      .run(
+        new Date(Date.now() + RUN_LEASE_MS).toISOString(),
+        input.projectId,
+        input.nodeRunId,
+        input.executionToken
+      )
+    return changes > 0
+  }
+
+  async handBack(input: HandBackWorkflowAgentNodeRunInput): Promise<boolean> {
+    const now = Date.now()
+    const { changes } = this.db
+      .query(`
+        UPDATE workflow_agent_node_runs
+        SET execution_queue_lease_expires_at = ?, available_at = ?, attempt = attempt - ?
+        WHERE project_id = ? AND node_run_id = ? AND status = 'running' AND execution_token = ?
+      `)
+      .run(
+        new Date(now).toISOString(),
+        new Date(now + (input.retryAfterMs ?? 0)).toISOString(),
+        input.spentAttempt ? 0 : 1,
+        input.projectId,
+        input.nodeRunId,
+        input.executionToken
+      )
+    return changes > 0
   }
 
   async finish(input: FinishWorkflowAgentNodeRunInput): Promise<WorkflowAgentNodeRunRecord> {
@@ -1532,7 +1547,7 @@ export class SqliteWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunSt
         UPDATE workflow_agent_node_runs SET
           status = ?, model_id = COALESCE(?, model_id), finish_reason = ?, trace = ?,
           diagnostics = ?, error = ?, execution_token = NULL,
-          execution_queue_lease_expires_at = NULL, completed_at = ?
+          execution_queue_lease_expires_at = NULL, available_at = NULL, completed_at = ?
         WHERE project_id = ? AND node_run_id = ?
       `)
         .run(
@@ -1560,7 +1575,7 @@ export class SqliteWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunSt
       this.db
         .query(
           `UPDATE workflow_agent_node_runs SET status = ?, error = ?, execution_token = NULL,
-            execution_queue_lease_expires_at = NULL, completed_at = ?
+            execution_queue_lease_expires_at = NULL, available_at = NULL, completed_at = ?
            WHERE project_id = ? AND node_run_id = ?`
         )
         .run(
@@ -2158,6 +2173,7 @@ interface WorkflowAgentNodeRunDatabaseRow {
   attempt: number
   execution_token: string | null
   execution_queue_lease_expires_at: string | null
+  available_at: string | null
   created_at: string
   started_at: string | null
   completed_at: string | null
@@ -2198,6 +2214,7 @@ function rowToWorkflowAgentNodeRunRecord(
           },
         }
       : {}),
+    ...(row.available_at ? { availableAt: new Date(row.available_at) } : {}),
     createdAt: new Date(row.created_at),
     ...(row.started_at ? { startedAt: new Date(row.started_at) } : {}),
     ...(row.completed_at ? { completedAt: new Date(row.completed_at) } : {}),

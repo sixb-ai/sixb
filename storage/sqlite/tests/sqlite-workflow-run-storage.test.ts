@@ -637,24 +637,17 @@ describe("SqliteWorkflowRunStorage", () => {
       actorId: "resolver-agent",
       prompt: "Resolve tr_1.",
     })
-    const running = await storage.agentNodes.start({
-      projectId: "my-app",
-      nodeRunId: "wf-run-agent:node:0",
-      modelId: "test-model",
-      execution: {
-        token: "agent-exec-1",
-        queueLeaseExpiresAt: new Date("2026-05-08T10:15:00.000Z"),
-      },
-    })
-    expect(running).toMatchObject({ status: "running", attempt: 1, modelId: "test-model" })
-    await expect(
-      storage.agentNodes.confirmExecutionOwnership({
+    const taken = await storage.agentNodes.claimNext({ projectId: "my-app" })
+    const running = taken?.run
+    if (!running) throw new Error("Expected the agent node to be claimed.")
+    expect(running).toMatchObject({ status: "running", attempt: 1 })
+    expect(
+      await storage.agentNodes.renew({
         projectId: "my-app",
         nodeRunId: running.nodeRunId,
         executionToken: "stale-agent-exec",
-        queueLeaseExpiresAt: new Date("2026-05-08T10:20:00.000Z"),
       })
-    ).rejects.toThrow("Execution token is no longer current")
+    ).toBe(false)
     const cancelled = await storage.agentNodes.cancel({
       projectId: "my-app",
       nodeRunId: running.nodeRunId,

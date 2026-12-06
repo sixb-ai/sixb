@@ -3,9 +3,11 @@ import { parseSixbFailure, serializeSixbFailure } from "@sixb/core/internal/erro
 import {
   assertCancelSawNodes,
   LEGACY_WAIT_REASON,
+  newRunExecution,
   parkWakeAt,
   planWake,
   planWorkflowRunResume,
+  RUN_LEASE_MS,
   WORKFLOW_NODE_EARLIER_ERRORS_LIMIT,
   withEarlierError,
 } from "@sixb/core/internal/storage"
@@ -25,14 +27,15 @@ import type {
   CancelQueuedWorkflowChildRunsInput,
   CancelWorkflowAgentNodeRunInput,
   CancelWorkflowRunInput,
+  ClaimNextRunInput,
   ClaimWorkflowRunInput,
-  ConfirmWorkflowAgentNodeRunExecutionOwnershipInput,
   ConfirmWorkflowRunExecutionOwnershipInput,
   CreateWorkflowAgentNodeRunInput,
   ExecutionStorage,
   FinishWorkflowAgentNodeRunInput,
   FinishWorkflowNodeRunInput,
   FinishWorkflowRunInput,
+  HandBackWorkflowAgentNodeRunInput,
   ListDueWorkflowRunsInput,
   ListLatestWorkflowRunsInput,
   ListLatestWorkflowRunsResult,
@@ -48,19 +51,19 @@ import type {
   ParkWorkflowRunInput,
   QueueWorkflowChildRunsInput,
   QueueWorkflowRunInput,
-  ReclaimWorkflowAgentNodeRunInput,
   RecordWorkflowRunDefinitionInput,
   RecordWorkflowRunJoinInput,
   RegisterWorkflowDefinitionsInput,
   ReleaseRunExecutionInput,
+  RenewWorkflowAgentNodeRunInput,
   RestartWorkflowNodeRunInput,
   ResumedWorkflowRun,
   ResumeWorkflowNodeRunInput,
   ResumeWorkflowRunInput,
   RetryWorkflowNodeRunInput,
   RetryWorkflowRunInput,
-  StartWorkflowAgentNodeRunInput,
   StartWorkflowNodeRunInput,
+  TakenRun,
   WakeWorkflowRunInput,
   WokenWorkflowRun,
   WorkflowAgentNodeRunRecord,
@@ -1242,58 +1245,64 @@ export class PgWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunStorag
     }
   }
 
-  async start(input: StartWorkflowAgentNodeRunInput): Promise<WorkflowAgentNodeRunRecord> {
+  async claimNext(input: ClaimNextRunInput): Promise<TakenRun<WorkflowAgentNodeRunRecord> | null> {
     return runPgTransaction(this.sql, async (tx) => {
-      const row = await lockWorkflowAgentNodeRun(tx, input.projectId, input.nodeRunId, "queued")
-      const [updated] = await tx<WorkflowAgentNodeRunDatabaseRow[]>`
+      const [ready] = await tx<
+        (WorkflowAgentNodeRunDatabaseRow & { readonly claimed_at: Date | string })[]
+      >`
+        SELECT *, now() AS claimed_at FROM workflow_agent_node_runs
+        WHERE project_id = ${input.projectId}
+          AND status IN ('queued', 'running')
+          AND (available_at IS NULL OR available_at <= now())
+          AND (status = 'queued' OR execution_queue_lease_expires_at <= now())
+        ORDER BY created_at, node_run_id
+        LIMIT 1
+        FOR UPDATE SKIP LOCKED
+      `
+      if (!ready) return null
+
+      const now = new Date(ready.claimed_at)
+      const execution = newRunExecution(now)
+      const [taken] = await tx<WorkflowAgentNodeRunDatabaseRow[]>`
         UPDATE workflow_agent_node_runs SET
           status = ${"running"},
-          model_id = ${input.modelId ?? null},
-          attempt = ${1},
-          execution_token = ${input.execution.token},
-          execution_queue_lease_expires_at = ${input.execution.queueLeaseExpiresAt},
-          started_at = ${input.startedAt ?? new Date()}
-        WHERE project_id = ${row.project_id} AND node_run_id = ${row.node_run_id}
+          attempt = attempt + 1,
+          execution_token = ${execution.token},
+          execution_queue_lease_expires_at = ${execution.queueLeaseExpiresAt},
+          available_at = NULL,
+          started_at = COALESCE(started_at, ${now})
+        WHERE project_id = ${ready.project_id} AND node_run_id = ${ready.node_run_id}
         RETURNING *
       `
-      return rowToWorkflowAgentNodeRunRecord(updated)
+      return {
+        outcome: ready.status === "queued" ? "started" : "resumed",
+        run: rowToWorkflowAgentNodeRunRecord(taken),
+      }
     })
   }
 
-  async reclaim(input: ReclaimWorkflowAgentNodeRunInput): Promise<WorkflowAgentNodeRunRecord> {
-    return runPgTransaction(this.sql, async (tx) => {
-      const row = await lockWorkflowAgentNodeRun(tx, input.projectId, input.nodeRunId, "running")
-      const [updated] = await tx<WorkflowAgentNodeRunDatabaseRow[]>`
-        UPDATE workflow_agent_node_runs SET
-          attempt = ${Number(row.attempt) + 1},
-          execution_token = ${input.execution.token},
-          execution_queue_lease_expires_at = ${input.execution.queueLeaseExpiresAt}
-        WHERE project_id = ${input.projectId} AND node_run_id = ${input.nodeRunId}
-        RETURNING *
-      `
-      return rowToWorkflowAgentNodeRunRecord(updated)
-    })
+  async renew(input: RenewWorkflowAgentNodeRunInput): Promise<boolean> {
+    const rows = await this.sql`
+      UPDATE workflow_agent_node_runs
+      SET execution_queue_lease_expires_at = now() + ${RUN_LEASE_MS} * interval '1 millisecond'
+      WHERE project_id = ${input.projectId} AND node_run_id = ${input.nodeRunId}
+        AND status = 'running' AND execution_token = ${input.executionToken}
+      RETURNING node_run_id
+    `
+    return rows.length > 0
   }
 
-  async confirmExecutionOwnership(
-    input: ConfirmWorkflowAgentNodeRunExecutionOwnershipInput
-  ): Promise<WorkflowAgentNodeRunRecord> {
-    return runPgTransaction(this.sql, async (tx) => {
-      const row = await lockWorkflowAgentNodeRun(tx, input.projectId, input.nodeRunId, "running")
-      assertWorkflowAgentNodeOwnership(row, input.executionToken)
-      const currentLease = row.execution_queue_lease_expires_at
-        ? new Date(row.execution_queue_lease_expires_at)
-        : input.queueLeaseExpiresAt
-      const [updated] = await tx<WorkflowAgentNodeRunDatabaseRow[]>`
-        UPDATE workflow_agent_node_runs SET
-          execution_queue_lease_expires_at = ${new Date(
-            Math.max(currentLease.getTime(), input.queueLeaseExpiresAt.getTime())
-          )}
-        WHERE project_id = ${input.projectId} AND node_run_id = ${input.nodeRunId}
-        RETURNING *
-      `
-      return rowToWorkflowAgentNodeRunRecord(updated)
-    })
+  async handBack(input: HandBackWorkflowAgentNodeRunInput): Promise<boolean> {
+    const rows = await this.sql`
+      UPDATE workflow_agent_node_runs
+      SET execution_queue_lease_expires_at = now(),
+        available_at = now() + ${input.retryAfterMs ?? 0} * interval '1 millisecond',
+        attempt = attempt - ${input.spentAttempt ? 0 : 1}
+      WHERE project_id = ${input.projectId} AND node_run_id = ${input.nodeRunId}
+        AND status = 'running' AND execution_token = ${input.executionToken}
+      RETURNING node_run_id
+    `
+    return rows.length > 0
   }
 
   async finish(input: FinishWorkflowAgentNodeRunInput): Promise<WorkflowAgentNodeRunRecord> {
@@ -1310,6 +1319,7 @@ export class PgWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunStorag
           error = ${input.status === "succeeded" || input.error === undefined ? null : serializeSixbFailure(input.error, AGENT_RUN_FAILURE_CODES)}::text::jsonb,
           execution_token = ${null},
           execution_queue_lease_expires_at = ${null},
+          available_at = NULL,
           completed_at = ${input.completedAt ?? new Date()}
         WHERE project_id = ${input.projectId} AND node_run_id = ${input.nodeRunId}
         RETURNING *
@@ -1340,6 +1350,7 @@ export class PgWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunStorag
           error = ${input.error === undefined ? null : serializeSixbFailure(input.error, AGENT_RUN_FAILURE_CODES)}::text::jsonb,
           execution_token = ${null},
           execution_queue_lease_expires_at = ${null},
+          available_at = NULL,
           completed_at = ${input.completedAt ?? new Date()}
         WHERE project_id = ${input.projectId} AND node_run_id = ${input.nodeRunId}
         RETURNING *
@@ -2154,6 +2165,7 @@ interface WorkflowAgentNodeRunDatabaseRow {
   attempt: number | string
   execution_token: string | null
   execution_queue_lease_expires_at: Date | string | null
+  available_at: Date | string | null
   created_at: Date | string
   started_at: Date | string | null
   completed_at: Date | string | null
@@ -2218,6 +2230,7 @@ function rowToWorkflowAgentNodeRunRecord(
           },
         }
       : {}),
+    ...(row.available_at ? { availableAt: new Date(row.available_at) } : {}),
     createdAt: new Date(row.created_at),
     ...(row.started_at ? { startedAt: new Date(row.started_at) } : {}),
     ...(row.completed_at ? { completedAt: new Date(row.completed_at) } : {}),

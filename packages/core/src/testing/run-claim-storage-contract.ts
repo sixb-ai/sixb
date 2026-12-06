@@ -16,17 +16,19 @@ import type {
   SyncRunRecord,
   SyncRunStorage,
   TakenRun,
+  WorkflowAgentNodeRunRecord,
   WorkflowRunRecord,
   WorkflowRunStorage,
 } from "../storage"
 import { ORPHANED_RUN_AFTER_MS, planRunClaim } from "../storage/run-claim"
+import { createTestAgentExecution } from "./agent-execution"
 import { queueTestPipelineRun } from "./pipeline-execution"
 import { queueTestSyncRun } from "./sync-execution"
 import { createTestWorkflowExecution } from "./workflow-execution"
 
 export type RunClaimStorageContractStorage = Pick<
   Storage,
-  "executions" | "syncRuns" | "pipelineRuns" | "workflowRuns" | "transaction"
+  "auth" | "executions" | "syncRuns" | "pipelineRuns" | "workflowRuns" | "transaction"
 >
 
 export interface RunClaimStorageContractSuiteOptions<
@@ -185,6 +187,96 @@ function workflowPrimitive(
   }
 }
 
+/** A workflow agent node, read as a run: its node run's id is its own. */
+type AgentNodeRun = WorkflowAgentNodeRunRecord & { readonly id: string }
+
+/**
+ * Workflow agent nodes, which a worker claims from their table as it does runs. Each is queued
+ * under a workflow run of its own, waiting on it, as a workflow worker leaves it.
+ */
+function agentNodePrimitive(
+  storage: RunClaimStorageContractStorage
+): Pick<RunClaimContractPrimitive<AgentNodeRun>, "queue" | "getById" | "succeed" | "cancel"> &
+  TableClaims<AgentNodeRun> {
+  const runs = requireRuns(storage.workflowRuns)
+  const asRun = (node: WorkflowAgentNodeRunRecord): AgentNodeRun => ({
+    ...node,
+    id: node.nodeRunId,
+  })
+  const asTaken = (
+    taken: TakenRun<WorkflowAgentNodeRunRecord> | null
+  ): TakenRun<AgentNodeRun> | null => taken && { outcome: taken.outcome, run: asRun(taken.run) }
+
+  return {
+    async queue(id, _sync, options = {}) {
+      const project = options.projectId ?? projectId
+      const workflowRunId = `${id}:workflow`
+      const workflowExecutionId = await createTestWorkflowExecution(storage.executions, {
+        projectId: project,
+        workflowId: "review",
+        runId: workflowRunId,
+      })
+      await runs.queue({
+        id: workflowRunId,
+        projectId: project,
+        executionId: workflowExecutionId,
+        workflowId: "review",
+        input: {},
+      })
+      await runs.startOrReclaim({
+        projectId: project,
+        id: workflowRunId,
+        execution: held(`${id}:workflow`),
+      })
+      await runs.nodes.start({
+        id,
+        projectId: project,
+        workflowRunId,
+        workflowId: "review",
+        nodeIndex: 0,
+        nodeType: "agent",
+        nodeId: "triage",
+        nodeKey: "triage",
+        input: {},
+        executionToken: `${id}:workflow`,
+      })
+      const executionId = await createTestAgentExecution(storage, {
+        projectId: project,
+        actorId: "triage-agent",
+        runId: id,
+        sourceExecutionId: workflowExecutionId,
+      })
+      return asRun(
+        await runs.agentNodes.create({
+          projectId: project,
+          nodeRunId: id,
+          executionId,
+          actorId: "triage-agent",
+          prompt: "Triage.",
+          ...(options.queuedAt ? { createdAt: options.queuedAt } : {}),
+        })
+      )
+    },
+    claimNext: async (input) => asTaken(await runs.agentNodes.claimNext(input)),
+    renew: ({ id, ...input }) => runs.agentNodes.renew({ ...input, nodeRunId: id }),
+    handBack: ({ id, ...input }) => runs.agentNodes.handBack({ ...input, nodeRunId: id }),
+    async getById({ id, ...params }) {
+      const node = await runs.agentNodes.getByNodeRunId({ ...params, nodeRunId: id })
+      return node && asRun(node)
+    },
+    succeed: async (id, executionToken = "") =>
+      asRun(
+        await runs.agentNodes.finish({
+          projectId,
+          nodeRunId: id,
+          executionToken,
+          status: "succeeded",
+        })
+      ),
+    cancel: async (id) => asRun(await runs.agentNodes.cancel({ projectId, nodeRunId: id })),
+  }
+}
+
 function requireRuns<TRuns>(runs: TRuns | undefined): TRuns {
   if (!runs) throw new Error("Run storage is not configured for this suite.")
   return runs
@@ -226,6 +318,7 @@ export function runRunClaimStorageContractSuite<TStorage extends RunClaimStorage
     )
     describeTableClaims("Sync", withStorage, syncPrimitive)
     describeTableClaims("Pipeline", withStorage, pipelinePrimitive)
+    describeTableClaims("Workflow agent node", withStorage, agentNodePrimitive)
     describeQueuedDeliveries("Workflow", withStorage, workflowPrimitive)
 
     test("Sync: a commit is prepared by the execution that holds the run, and survives it", async () => {
@@ -868,7 +961,8 @@ function describeTableClaims<
   withStorage: (body: (storage: TStorage) => Promise<void>) => Promise<void>,
   primitiveOf: (
     storage: RunClaimStorageContractStorage
-  ) => RunClaimContractPrimitive<TRun> & TableClaims<TRun>
+  ) => Pick<RunClaimContractPrimitive<TRun>, "queue" | "getById" | "succeed" | "cancel"> &
+    TableClaims<TRun>
 ): void {
   // Reproduce: drop the `ORDER BY` from the claim, or the project filter; another run comes first.
   test(`${name}: a claim takes the oldest ready run of its project, under a lease`, async () => {

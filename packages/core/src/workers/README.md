@@ -44,8 +44,9 @@ running. It announces its `*.run.finished` like any other: schedules and the Con
 
 ### Claiming from the run table
 
-Sync, pipeline and projection workers have no queue. Each asks its store for the next run
-(`claimNext`), which takes the oldest ready run of the project in one transaction: queued, or running
+Sync, pipeline and projection workers, and the agent worker for its workflow agent nodes, have no
+queue. Each asks its store for the next run (`claimNext`), which takes the oldest ready run of the
+project in one transaction: queued, or running
 with a lapsed lease, and not held back by a hand-back's delay (`available_at`). Taking it is the same
 `planRunClaim` as above, so a run taken twice is impossible rather than a duplicate to detect.
 
@@ -57,7 +58,8 @@ with a lapsed lease, and not held back by a hand-back's delay (`available_at`). 
 | Hand-back after a failure | `available_at`, attempt stays spent | 1 s, doubling to 60 s (a projection's to 5 min, jittered) |
 | Hand-back after a stop | lease ends now, attempt given back | none |
 
-A renewal that finds another token on the run means the run was lost: the execution aborts and hands
+`keepLease` is the renewal and the giving up, shared by `RunClaimWorker` and the agent worker. A
+renewal that finds another token on the run means the run was lost: the execution aborts and hands
 nothing back. A worker with nothing to take looks again a second later, or as soon as a run it held
 ends, since that may leave the next run of the same sync ready. Runs of one pipeline or projection
 have no such rule: a pipeline's run side by side, each step committing against the version it read,
@@ -74,7 +76,8 @@ projections: claim, lease, hand-back, attempts.
 | Pipeline | `RunClaimWorker` | The steps not on record as succeeded, found by step id | `packages/pipeline-worker/src/run-pipeline-job.ts`, `run-step.ts` |
 | Workflow | `RunWorker` | The first node not on record as finished | `recoverRunning`, `packages/workflow-worker` |
 | Projection | `RunClaimWorker` | Adopts its candidate; telemetry from its checkpoint | `packages/projection-worker` |
-| Agent | `QueueWorker` | None: ends `cancelled` with `finishReason: "interrupted"`, since a replay would repeat tools and bill the turn again | `endInterruptedAgentRun` |
+| Agent turn | `AgentWorker` | None: ends `cancelled` with `finishReason: "interrupted"`, since a replay would repeat tools and bill the turn again | `endLapsedAgentRuns` |
+| Workflow agent node | `AgentWorker` | Replayed from its prompt | `packages/agent-worker/src/workflow-node-execution.ts` |
 | Webhook | None | Runs the handler again on the provider's retry, once its own lease lapsed | `canRetryWebhookRun`, `packages/core/src/webhooks/delivery-lease.ts` |
 | Action | None | None: runs inline, and writes its record once, when it ends | |
 
@@ -101,9 +104,12 @@ What stays specific, and why:
   transiently retries without a cap, because each attempt keeps its candidate and its progress. A run
   whose projection changed since it was queued fails on its claim, with the identity it no longer
   matches; the projections pass admits a run for the current revision from the lake.
-- **Agents** share `RunOwnedElsewhereError`, and end a lost run instead of claiming it. Their repair
-  loop stays in the agent worker: a lost run ends, children and held approvals with it, so it holds
-  no lane's shape, and republishing queued runs alone would save the `runs` pass nothing.
+- **Agents** claim queued conversation turns with `claimNextAgentRun`, which starts the oldest one
+  the cloud runs through the run session, under a lease on the run's own clock. A running turn is
+  never claimed again: the agent worker's repair pass ends a lost one, children and held approvals
+  with it, once its lease lapsed. Turns and workflow agent nodes share the worker's slots, and its
+  claims alternate between the two tables. A queued turn's activity on the broker wakes an idle
+  worker, so a conversation does not wait for the poll.
 - **Webhooks** have no queue, so the API process renews a lease of its own while the handler runs:
   60 s, every 15 s, the numbers of a dataset flush. It survives three lost renewals, so a database
   blip does not run a live handler twice, and it ends well before most providers retry. A retry

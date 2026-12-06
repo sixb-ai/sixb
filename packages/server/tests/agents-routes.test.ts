@@ -831,12 +831,6 @@ describe("agent routes", () => {
       total: 1,
     })
 
-    const [queuedRun] = await sixb.queues.agents.claim({
-      projectId: sixb.id,
-      workerId: "agent-route-test",
-    })
-    expect(queuedRun?.job.payload).toEqual({ runId: postMessageBody.run.id })
-
     const messagesResponse = await app.fetch(
       new Request(`http://localhost/api/agent-threads/${createThreadBody.thread.id}/messages`)
     )
@@ -1801,12 +1795,6 @@ describe("agent routes", () => {
     const postMessageBody = (await postMessageResponse.json()) as {
       run: { id: string; triggerMessageId: string }
     }
-
-    const [queuedRun] = await sixb.queues.agents.claim({
-      projectId: sixb.id,
-      workerId: "agent-route-auth-test",
-    })
-    expect(queuedRun?.job.payload).toEqual({ runId: postMessageBody.run.id })
 
     await storage.agents.runs.start({
       id: postMessageBody.run.id,

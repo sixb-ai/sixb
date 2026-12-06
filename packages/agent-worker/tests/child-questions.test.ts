@@ -1079,6 +1079,7 @@ describe("the Agent's question to the user", () => {
         call === 1 ? toolCalls(["ask", "ask", { questions }]) : answer("2026 it is."),
       west: () => answer(RESULT),
     })
+    jest.useFakeTimers()
     await harness.worker.start()
     try {
       const first = await requestTurn(harness, "How did the west do?")

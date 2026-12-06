@@ -76,7 +76,6 @@ import { registerAgentQueuedTurn } from "./queued-turn"
 import {
   type AgentQueuedTurnStart,
   assertComputerPlaceRequest,
-  dispatchAgentRun,
   type EditAgentMessageInput,
   editAgentMessage,
   type PromoteAgentInboxItemInput,
@@ -1031,10 +1030,9 @@ export function createAgentRuntime<
             `[Sixb] Agent thread '${threadId}' runs in the cloud, on no computer.`
           )
         }
-        const { thread: moved, queued } = await moveThread(thread, true, (agents) =>
+        const { thread: moved } = await moveThread(thread, true, (agents) =>
           agents.threads.moveToCloud({ projectId: runtime.projectId, id: threadId })
         )
-        if (queued) await dispatchAgentRun(runtime, requireAgents(), queued.id)
         await announceThreadMoved(thread)
         const [view] = await withThreadState(await agentThreadViews(runtime, [moved]), readViewer())
         return view ?? moved

@@ -23,9 +23,8 @@ import {
 import { bindAgentModelExecution } from "@sixb/core/internal/agent-execution"
 import {
   bindAgentWebSearch,
-  claimWorkflowAgentNode,
-  enqueueWorkflowAgentNodeResume,
   measuringAgentContextTokenRates,
+  openWorkflowAgentNodeSession,
   readAgentContextTokenRates,
   renderAgentRunOntologyDocs,
   resolveAgentPropertyClearance,
@@ -46,14 +45,8 @@ import {
   ModelUsageRecordingError,
   resolveLanguageModel,
 } from "@sixb/core/internal/model-execution"
-import type { QueueDelivery } from "@sixb/core/internal/workers"
 import type { WorkflowAgentNodeDefinition, WorkflowIOSnapshot } from "@sixb/core/internal/workflows"
 import { createWorkflowNodeFailure, workflowAgentStepActorId } from "@sixb/core/internal/workflows"
-import type {
-  AgentQueueJob,
-  AgentQueueJobFailureCode,
-  AgentWorkflowNodeRequestedQueueJob,
-} from "@sixb/core/queues"
 import type {
   AgentRunFinishReason,
   ExecutionRecord,
@@ -74,9 +67,10 @@ import type { AgentRunnerContext, AgentWorkerContext, AgentWorkerHost } from "./
 export interface ExecuteWorkflowAgentNodeInput {
   readonly context: AgentWorkerContext
   readonly host: AgentWorkerHost
-  readonly job: AgentWorkflowNodeRequestedQueueJob
+  /** The node as the worker's claim took it, running under the claim's token. */
+  readonly node: WorkflowAgentNodeRunRecord
+  /** The worker's stop, or its lease on the node lost. */
   readonly signal: AbortSignal
-  readonly delivery: QueueDelivery<AgentQueueJob, AgentQueueJobFailureCode>
   readonly onDetachedTeardown: (teardown: Promise<void>) => void
 }
 
@@ -101,11 +95,11 @@ export async function executeWorkflowAgentNode(
   const loaded = await loadWorkflowAgentNodeExecution(input)
   if (!loaded) return
 
-  const { context, job, signal, delivery } = input
+  const { context, signal } = input
   const { executionRecord, nodeRun } = loaded
-  // Preparation belongs to the owned attempt too, so failures can durably finish the task and
-  // its workflow without claiming a second token in the failure handler.
-  const session = await claimWorkflowAgentNode(
+  // Preparation belongs to the claimed attempt too, so its failures durably finish the step and
+  // its workflow under the claim's token.
+  const session = await openWorkflowAgentNodeSession(
     {
       projectId: context.id,
       storage: context.storage,
@@ -115,7 +109,7 @@ export async function executeWorkflowAgentNode(
       workflowQueue: input.host.queues.workflows,
       security: input.host.definitions.security,
     },
-    { node: executionRecord, nodeRun, leaseExpiresAt: delivery.leaseExpiresAt }
+    { node: executionRecord, nodeRun }
   )
   const reserved = session.node
   let usageRecorder: AiModelCallRecorder | undefined
@@ -132,12 +126,8 @@ export async function executeWorkflowAgentNode(
   })
   // Fires when the node ends, however it ends: its tools' model calls must not outlive it.
   const ended = new AbortController()
-  const stopOwnershipProjection = delivery.onLeaseRenewed((renewed) => {
-    void session.renewLease(renewed.leaseExpiresAt).catch(() => {})
-  })
 
   try {
-    await session.renewLease(delivery.leaseExpiresAt)
     const { workflow, node, actorId, durableExecution, valueTypesById } =
       await resolveWorkflowAgentNodeExecution(input, loaded, session)
     usageRecorder = await session.modelCalls()
@@ -263,7 +253,8 @@ export async function executeWorkflowAgentNode(
     })
   } catch (error) {
     if (error instanceof WorkflowResumeDispatchError) throw error
-    // Queue ownership or the node's execution token was lost: the current owner records the fate.
+    // The worker's lease or the node's execution token was lost: whoever holds it now records the
+    // fate.
     if (isLostExecution(error, signal)) return
 
     const debug =
@@ -293,7 +284,7 @@ export async function executeWorkflowAgentNode(
     if (
       !preparationComplete &&
       !session.cancelled.aborted &&
-      shouldRetryAgentPreparation(executionError, job.attempt)
+      shouldRetryAgentPreparation(executionError, reserved.attempt)
     ) {
       throw executionError
     }
@@ -324,7 +315,7 @@ export async function executeWorkflowAgentNode(
     if (status === "failed") {
       reportRunFailure(input.host, executionError, {
         projectId: context.id,
-        attempt: job.attempt,
+        attempt: reserved.attempt,
         runKind: "workflow",
         run: {
           runId: failed.run.id,
@@ -336,7 +327,6 @@ export async function executeWorkflowAgentNode(
   } finally {
     ended.abort()
     await logs.flush().catch(() => {})
-    stopOwnershipProjection()
     await session.close()
     await environment?.dispose()
   }
@@ -345,44 +335,25 @@ export async function executeWorkflowAgentNode(
 async function loadWorkflowAgentNodeExecution(
   input: ExecuteWorkflowAgentNodeInput
 ): Promise<WorkflowAgentNodeRecords | null> {
-  const { context, job } = input
+  const { context, node: executionRecord } = input
+  const { nodeRunId } = executionRecord
   const runs = context.storage.workflowRuns
   if (!runs) {
     throw createSixbError(
       "internal.unexpected",
       "[SixbAgentWorker] Workflow agent nodes require workflow storage.",
-      { details: { nodeRunId: job.payload.nodeRunId } }
+      { details: { nodeRunId } }
     )
   }
 
-  const [executionRecord, nodeRun] = await Promise.all([
-    runs.agentNodes.getByNodeRunId({
-      projectId: context.id,
-      nodeRunId: job.payload.nodeRunId,
-    }),
-    runs.nodes.getById({ projectId: context.id, id: job.payload.nodeRunId }),
-  ])
-  if (!executionRecord || !nodeRun || nodeRun.nodeType !== "agent") {
+  const nodeRun = await runs.nodes.getById({ projectId: context.id, id: nodeRunId })
+  if (!nodeRun || nodeRun.nodeType !== "agent") {
     throw createSixbError(
       "internal.unexpected",
-      `[SixbAgentWorker] Agent workflow node '${job.payload.nodeRunId}' was not found.`,
-      { details: { nodeRunId: job.payload.nodeRunId } }
+      `[SixbAgentWorker] Agent workflow node '${nodeRunId}' was not found.`,
+      { details: { nodeRunId } }
     )
   }
-  // A delivery that outlived the node's success only owes the workflow its resume.
-  if (executionRecord.status === "succeeded") {
-    await enqueueWorkflowAgentNodeResume(
-      {
-        projectId: context.id,
-        storage: context.storage,
-        workflowQueue: input.host.queues.workflows,
-      },
-      nodeRun,
-      "settled"
-    )
-    return null
-  }
-  if (executionRecord.status !== "queued" && executionRecord.status !== "running") return null
 
   const workflowRun = await runs.getById({ projectId: context.id, id: nodeRun.workflowRunId })
   if (!workflowRun || workflowRun.status !== "waiting" || nodeRun.status !== "waiting") {
@@ -420,7 +391,7 @@ async function resolveWorkflowAgentNodeExecution(
   loaded: WorkflowAgentNodeRecords,
   session: Pick<WorkflowAgentNodeSession, "execution">
 ): Promise<WorkflowAgentNodeExecutionContext> {
-  const { host, job } = input
+  const { host } = input
   const { runs, executionRecord, nodeRun, workflowRun } = loaded
   const durableExecution = await session.execution()
   if (!durableExecution) {
@@ -456,7 +427,7 @@ async function resolveWorkflowAgentNodeExecution(
   if (!workflow || !node || node.type !== "agent" || node.id !== nodeRun.nodeId) {
     throw createSixbError(
       "internal.unexpected",
-      `[SixbAgentWorker] Workflow definition for agent node '${job.payload.nodeRunId}' is no longer available.`,
+      `[SixbAgentWorker] Workflow definition for agent node '${nodeRun.id}' is no longer available.`,
       { details: workflowAgentErrorDetails(nodeRun) }
     )
   }
