@@ -149,6 +149,7 @@ async function removeUniqueValues(
               fromShape: shape,
               toShape: shape,
               steps: [{ ...step, migrationId: "job-gate" }],
+              settles: ["job-gate"],
             },
           ],
         },

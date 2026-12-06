@@ -200,8 +200,8 @@ export class InMemoryOntologyMigrationStorage implements OntologyMigrationStorag
           updatedAt: input.appliedAt,
           state: "current",
         })
-        for (const step of type.steps) {
-          const key = JSON.stringify([run.projectId, type.objectTypeId, step.migrationId])
+        for (const migrationId of type.settles) {
+          const key = JSON.stringify([run.projectId, type.objectTypeId, migrationId])
           if (!this.state.settledMigrations.has(key)) {
             this.state.settledMigrations.set(key, input.appliedAt)
           }

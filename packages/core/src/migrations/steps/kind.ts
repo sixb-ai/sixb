@@ -45,6 +45,13 @@ export interface StepKind<S extends OntologyMigrationStep> {
   /** The shape the stored objects fit once the step has run. */
   apply(step: S, stored: TypeShape, code: TypeShape): TypeShape
 
+  /**
+   * Whether `code`, once recorded, is a shape the step leads to, so its migration settles. Absent,
+   * it is. A fill whose property the code still leaves optional isn't: it was written for a later
+   * version, and has to run once the property is required.
+   */
+  settledBy?(step: S, code: TypeShape): boolean
+
   /** Why a step that would resolve a change can't run on `stored`, or `null`. */
   blocked(step: S, stored: TypeShape, typeName: string): string | null
 

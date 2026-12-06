@@ -31,6 +31,8 @@ export const fillProperty: StepKind<FillProperty> = {
     code.properties[step.propertyId]?.required === true &&
     stored.properties[step.propertyId]?.required !== true,
 
+  settledBy: (step, code) => code.properties[step.propertyId]?.required === true,
+
   apply(step, stored, code) {
     const property = stored.properties[step.propertyId]
     const filled = property

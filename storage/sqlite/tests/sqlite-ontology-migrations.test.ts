@@ -103,6 +103,7 @@ test("SQLite storage removes a link's source rows in batches that each start aft
             fromShape: shape,
             toShape: shape,
             steps: [{ kind: "removeLink", linkId: "lead", migrationId: "job-lead" }],
+            settles: ["job-lead"],
           },
         ],
       },

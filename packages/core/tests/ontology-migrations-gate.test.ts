@@ -20,6 +20,7 @@ import {
   type OntologyEditOperation,
   ProjectionRegistry,
 } from "../src/materializer"
+import { resumeHint } from "../src/migrations/run"
 import type { ObjectLink } from "../src/ontology/types"
 import { TypeShapeMismatchError } from "../src/storage/internal"
 import { prepareUniqueProperties } from "../src/storage/migrations/prepare-unique-properties"
@@ -524,6 +525,66 @@ describe("a migration settles once the code's shape is recorded", () => {
     expect(message).toContain("Convert them in a migration:")
     expect(message).not.toContain("'job-status' is pending")
   })
+
+  // A fill written before its property is required is for the next version of the code. Guard
+  // removal: drop `settledBy` from `fillProperty`; the first deploy settles the fill, and the
+  // second asks for the migration it already has.
+  test("but not while a fill's property is still optional", async () => {
+    const optional = release([prop("crewLead", "string")])
+    const storage = await deployed([create("J-1")], optional)
+    const early = defineMigration("job-crew-lead", optional.Job).fillProperty(
+      "crewLead",
+      () => "Ann"
+    )
+    await deploy(storage, optional, [early])
+
+    const required = release([prop("crewLead", "string", { required: true })])
+    const fill = defineMigration("job-crew-lead", required.Job).fillProperty(
+      "crewLead",
+      () => "Ann"
+    )
+    await deploy(storage, required, [fill])
+
+    const job = await storage.objects.getByPrimaryId({
+      projectId: PROJECT,
+      objectTypeId: "Job",
+      primaryId: "J-1",
+    })
+    expect(job?.properties.crewLead).toBe("Ann")
+  })
+
+  // The run settles what it applied, but not a migration whose fill waits for a later version.
+  // Guard removal: settle every migration of `type.steps` in the in-memory `finishRun`.
+  test("nor when a run applies the migration's other steps", async () => {
+    const storage = await deployed(
+      [create("J-1", { hours: "3" })],
+      release([prop("hours", "string"), prop("crewLead", "string")])
+    )
+
+    const optional = release([prop("hours", "double"), prop("crewLead", "string")])
+    const early = defineMigration("job-hours", optional.Job)
+      .convertProperty("hours", ({ value }) => Number(value))
+      .fillProperty("crewLead", () => "Ann")
+    const first = await deploy(storage, optional, [early])
+    // Only the convert (step 0) runs: `crewLead` is still optional.
+    expect(first.shapes?.types.flatMap((type) => type.run.map((step) => step.index))).toEqual([0])
+
+    const required = release([
+      prop("hours", "double"),
+      prop("crewLead", "string", { required: true }),
+    ])
+    const migration = defineMigration("job-hours", required.Job)
+      .convertProperty("hours", ({ value }) => Number(value))
+      .fillProperty("crewLead", () => "Ann")
+    await deploy(storage, required, [migration])
+
+    const job = await storage.objects.getByPrimaryId({
+      projectId: PROJECT,
+      objectTypeId: "Job",
+      primaryId: "J-1",
+    })
+    expect(job?.properties).toMatchObject({ hours: 3, crewLead: "Ann" })
+  })
 })
 
 describe("a role", () => {
@@ -658,5 +719,97 @@ describe("a migration run", () => {
         expect(holder?.primaryId).toBe("J-2")
       })
     }
+  })
+})
+
+describe("two deploys at once", () => {
+  function sites(siteGate: boolean, crewLead: { readonly required?: true } = {}) {
+    const Job = defineObjectType({
+      id: "Job",
+      name: "Job",
+      properties: [
+        prop("ref", "string", { primary: true, required: true }),
+        prop("crewLead", "string", crewLead),
+      ],
+    })
+    const Site = defineObjectType({
+      id: "Site",
+      name: "Site",
+      properties: [
+        prop("ref", "string", { primary: true, required: true }),
+        ...(siteGate ? [prop("gate", "string")] : []),
+      ],
+    })
+    return { Job, Site, ontology: new OntologyRegistry({ sources: [Job, Site] }) }
+  }
+
+  function migrate(
+    storage: Storage,
+    ontology: OntologyRegistry,
+    migrations: MigrationDefinition[]
+  ) {
+    return migrateStorage(storage, {
+      projectId: PROJECT,
+      ontology,
+      migrations,
+      ontologyShapes: "deploy",
+    })
+  }
+
+  // A run's start drops the staging of every run but its own, so a deploy still planning when
+  // another one starts loses what it set aside. Guard removal: compare only the planned types'
+  // shapes at the run's start; this deploy then starts without its fill, and records `crewLead`
+  // required over a job that has none.
+  test("a deploy whose staging another run's start dropped stops before its own start", async () => {
+    const storage = new InMemoryStorage()
+    const v1 = sites(true)
+    await migrate(storage, v1.ontology, [])
+    await commit(storage, v1.ontology, [create("J-1"), create("S-1", { gate: "B12" }, "Site")])
+
+    const fills = sites(true, { required: true })
+    const fill = defineMigration("job-crew-lead", fills.Job).fillProperty("crewLead", () => "Ann")
+    const removes = sites(false)
+    const removeGate = defineMigration("site-gate", removes.Site).removeProperty("gate")
+
+    // The other deploy starts, and finishes, once this one has staged its values.
+    const values = storage.ontology.migrations!.values
+    const stageValues = values.stageValues.bind(values)
+    let other: Promise<unknown> | undefined
+    values.stageValues = async (input) => {
+      await stageValues(input)
+      other ??= migrate(storage, removes.ontology, [removeGate])
+      await other
+    }
+
+    const error = await migrate(storage, fills.ontology, [fill]).catch((caught: unknown) => caught)
+    expect((error as Error).message).toContain(
+      "[Sixb] The stored shape of 'Site' changed while it was being checked"
+    )
+
+    const job = await storage.objects.getByPrimaryId({
+      projectId: PROJECT,
+      objectTypeId: "Job",
+      primaryId: "J-1",
+    })
+    expect(job?.properties).not.toHaveProperty("crewLead")
+    expect((await storedJob(storage))?.shape.properties.crewLead).toEqual({ schema: "string" })
+
+    // The other deploy's run went through.
+    const site = await storage.objects.getByPrimaryId({
+      projectId: PROJECT,
+      objectTypeId: "Site",
+      primaryId: "S-1",
+    })
+    expect(site?.properties).not.toHaveProperty("gate")
+  })
+})
+
+describe("a run on a branch", () => {
+  // `sixb db migrate` without the branch doesn't reach it. Guard removal: word a branch's hint as
+  // production's in `resumeHint`.
+  test("says the branch's next start finishes it, never `sixb db migrate`", () => {
+    const branch = resumeHint({ name: "feature/invoices" })
+    expect(`${branch.started} ${branch.stopped}`).not.toContain("sixb db migrate")
+    expect(resumeHint(null).stopped).toBe("Run `sixb db migrate` to resume it.")
   })
 })

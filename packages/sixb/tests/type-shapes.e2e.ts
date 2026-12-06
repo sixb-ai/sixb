@@ -236,6 +236,7 @@ async function openRun(schema: string): Promise<void> {
               fromShape: stored!.shape,
               toShape: { ...stored!.shape, properties },
               steps: [{ kind: "removeProperty", propertyId: "gate", migrationId: "job-gate" }],
+              settles: ["job-gate"],
             },
           ],
         },

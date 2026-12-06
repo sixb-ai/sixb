@@ -290,10 +290,7 @@ export class PgOntologyMigrationStorage implements OntologyMigrationStorage {
       await settle(sql, {
         projectId: row.project_id,
         migrations: row.plan.types.flatMap((type) =>
-          type.steps.map((step) => ({
-            objectTypeId: type.objectTypeId,
-            migrationId: step.migrationId,
-          }))
+          type.settles.map((migrationId) => ({ objectTypeId: type.objectTypeId, migrationId }))
         ),
         settledAt: input.appliedAt,
       })

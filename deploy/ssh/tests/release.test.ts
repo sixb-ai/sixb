@@ -619,6 +619,26 @@ describe("a release with storage migrations", () => {
     expect(server.routedPort()).toBe("3001")
   })
 
+  // A deploy that retyped a property both ways (string to double) and failed after recording it:
+  // blue's roles refuse the recorded shape and exit. Reproduce: drop the health check from
+  // `startLive`; the deploy then says blue started again over services that never stayed up.
+  test("says blue didn't start again when its services don't stay up", async () => {
+    const server = new FakeServer()
+    await liveInBlue(server)
+    server.pendingMigrations = true
+    server.crashes.add("api")
+
+    const error = await runRelease(plan(), server, { home, user: "deploy" }).catch(
+      (failure: unknown) => failure
+    )
+
+    expect(String(error)).toContain(
+      "The previous release, stopped for the migration, didn't start again: see why above."
+    )
+    expect(String(error)).not.toContain("has started again")
+    expect(server.printed.join("\n")).toContain("[SshTarget] api did not stay up.")
+  })
+
   // Reproduce: drop the marker read in `runRelease`; blue then starts again on objects a run has
   // half rewritten, whatever the failed command's exit code says.
   test("keeps blue stopped when the migrating command fails after a run started", async () => {
