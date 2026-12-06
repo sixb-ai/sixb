@@ -180,7 +180,7 @@ const responses = {
 function detail(operationId: string, summary: string) {
   return {
     summary,
-    tags: [OPENAPI_TAGS.models.name],
+    tags: [OPENAPI_TAGS.generations.name],
     operationId,
     security: accessTokenSecurityRequirement(operationId),
   }

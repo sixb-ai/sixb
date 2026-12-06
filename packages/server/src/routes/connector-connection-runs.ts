@@ -74,7 +74,7 @@ export function registerConnectorConnectionRunRoutes(
         },
         detail: {
           summary: "List the initiating user's pending connector connection runs",
-          tags: [OPENAPI_TAGS.connectorConnectionRuns.name],
+          tags: [OPENAPI_TAGS.connectionRuns.name],
           operationId: "listPendingConnectorConnectionRuns",
         },
       }
@@ -128,7 +128,7 @@ export function registerConnectorConnectionRunRoutes(
         },
         detail: {
           summary: "Start a connector connection run",
-          tags: [OPENAPI_TAGS.connectorConnectionRuns.name],
+          tags: [OPENAPI_TAGS.connectionRuns.name],
           operationId: "startConnectorConnectionRun",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
@@ -165,7 +165,7 @@ export function registerConnectorConnectionRunRoutes(
         },
         detail: {
           summary: "Get a connector connection run",
-          tags: [OPENAPI_TAGS.connectorConnectionRuns.name],
+          tags: [OPENAPI_TAGS.connectionRuns.name],
           operationId: "getConnectorConnectionRun",
         },
       }
@@ -202,7 +202,7 @@ export function registerConnectorConnectionRunRoutes(
         },
         detail: {
           summary: "Add a connector connection from an existing authorization",
-          tags: [OPENAPI_TAGS.connectorConnectionRuns.name],
+          tags: [OPENAPI_TAGS.connectionRuns.name],
           operationId: "addConnectorConnection",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
@@ -242,7 +242,7 @@ export function registerConnectorConnectionRunRoutes(
         },
         detail: {
           summary: "Select a connector account",
-          tags: [OPENAPI_TAGS.connectorConnectionRuns.name],
+          tags: [OPENAPI_TAGS.connectionRuns.name],
           operationId: "selectConnectorConnectionRunAccount",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
@@ -302,7 +302,7 @@ export function registerConnectorConnectionRunRoutes(
         },
         detail: {
           summary: "Reauthorize a connector connection",
-          tags: [OPENAPI_TAGS.connectorConnectionRuns.name],
+          tags: [OPENAPI_TAGS.connectionRuns.name],
           operationId: "reauthorizeConnectorConnection",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },

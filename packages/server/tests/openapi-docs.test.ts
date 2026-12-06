@@ -43,7 +43,8 @@ interface OpenApiDocument {
   }
   readonly paths?: Record<string, Record<string, OpenApiOperation>>
   readonly security?: unknown
-  readonly tags?: readonly { readonly name?: string; readonly description?: string }[]
+  readonly tags?: readonly { readonly name: string; readonly description?: string }[]
+  readonly "x-tagGroups"?: readonly { readonly name: string; readonly tags: readonly string[] }[]
 }
 
 function createDocsApi() {
@@ -118,28 +119,21 @@ describe("OpenAPI docs", () => {
         "Selects the shared grant whose grant-specific HttpOnly session cookie must authenticate the request.",
     })
 
-    const declaredTags = new Set((spec.tags ?? []).map((tag) => tag.name).filter(Boolean))
+    const declaredTags = (spec.tags ?? []).map((tag) => tag.name)
+    const usedTags = new Set<string>()
     const httpMethods = new Set(["get", "post", "put", "patch", "delete", "head", "options"])
     for (const [path, operations] of Object.entries(spec.paths ?? {})) {
       for (const [method, operation] of Object.entries(operations)) {
         if (!httpMethods.has(method)) continue
+        const [tag = ""] = operation.tags ?? []
         expect(operation.tags, `${method} ${path}`).toHaveLength(1)
-        expect(declaredTags.has(operation.tags?.[0] ?? ""), `${method} ${path}`).toBe(true)
+        expect(declaredTags, `${method} ${path}`).toContain(tag)
+        usedTags.add(tag)
       }
     }
-    expect(spec.paths?.["/api/auth/session"]?.get?.tags).toEqual(["Auth Sessions"])
-    expect(spec.paths?.["/api/auth/members"]?.get?.tags).toEqual(["Auth Members"])
-    expect(spec.paths?.["/api/auth/invitations"]?.post?.tags).toEqual(["Auth Invitations"])
-    expect(spec.paths?.["/api/auth/access-tokens"]?.get?.tags).toEqual(["Auth Access Tokens"])
-    expect(spec.paths?.["/api/auth/service-accounts"]?.get?.tags).toEqual(["Auth Service Accounts"])
-    expect(spec.paths?.["/api/workflow-runs"]?.get?.tags).toEqual(["Workflow Runs"])
-    expect(spec.paths?.["/api/agent-threads"]?.get?.tags).toEqual(["Agent Threads"])
-    expect(spec.paths?.["/api/connectors/{connectorId}/connections"]?.get?.tags).toEqual([
-      "Connector Connections",
-    ])
-    expect(spec.paths?.["/api/connectors/{connectorId}/connection-runs"]?.post?.tags).toEqual([
-      "Connector Connection Runs",
-    ])
+    expect(declaredTags.filter((tag) => !usedTags.has(tag))).toEqual([])
+    // The sidebar shows each tag once, in the document's order.
+    expect(spec["x-tagGroups"]?.flatMap((group) => group.tags)).toEqual(declaredTags)
 
     const sessionMutationRoutes = [
       ["post", "/api/auth/access-tokens"],

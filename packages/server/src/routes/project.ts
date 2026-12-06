@@ -34,7 +34,7 @@ export function registerProjectRoutes(app: Elysia, host: SixbHostView) {
     response: { 200: ProjectInfoResponseSchema },
     detail: {
       summary: "Get current project metadata",
-      tags: [OPENAPI_TAGS.project.name],
+      tags: [OPENAPI_TAGS.overview.name],
       operationId: "getProjectInfo",
       security: accessTokenSecurityRequirement("getProjectInfo"),
     },

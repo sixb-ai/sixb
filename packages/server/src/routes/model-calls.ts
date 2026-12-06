@@ -79,7 +79,7 @@ export function registerModelCallRoutes(app: Elysia, host: SixbHostView) {
         response: { 200: ModelCallFilesSchema, 404: ErrorResponseSchema },
         detail: {
           summary: "Get the files a model call produced",
-          tags: [OPENAPI_TAGS.aiAccounting.name],
+          tags: [OPENAPI_TAGS.aiUsage.name],
           operationId: "getAiModelCallFiles",
           security: accessTokenSecurityRequirement("getAiModelCallFiles"),
         },
@@ -94,7 +94,7 @@ export function registerModelCallRoutes(app: Elysia, host: SixbHostView) {
         error: handleFileContentQueryValidationError,
         detail: {
           summary: "Get model call file content",
-          tags: [OPENAPI_TAGS.aiAccounting.name],
+          tags: [OPENAPI_TAGS.aiUsage.name],
           operationId: "getAiModelCallFileContent",
           security: accessTokenSecurityRequirement("getAiModelCallFileContent"),
           responses: fileContentGetResponses(),
@@ -110,7 +110,7 @@ export function registerModelCallRoutes(app: Elysia, host: SixbHostView) {
         error: handleFileContentQueryValidationError,
         detail: {
           summary: "Head model call file content",
-          tags: [OPENAPI_TAGS.aiAccounting.name],
+          tags: [OPENAPI_TAGS.aiUsage.name],
           operationId: "headAiModelCallFileContent",
           security: accessTokenSecurityRequirement("headAiModelCallFileContent"),
           responses: fileContentHeadResponses(),

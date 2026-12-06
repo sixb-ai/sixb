@@ -57,7 +57,7 @@ import {
   SIXB_SHARED_GRANT_SECURITY_SCHEME,
   SIXB_SHARED_GRANT_SECURITY_SCHEME_ID,
 } from "./openapi/security"
-import { OPENAPI_TAG_METADATA } from "./openapi/tags"
+import { OPENAPI_DOCUMENT_TAGS } from "./openapi/tags"
 import { registerHttpRoutes } from "./registerRoutes"
 import { agentRunSessionHandler, startLapsedRunSweeper } from "./routes/agent-runners"
 import { registerAuthRoutes } from "./routes/auth"
@@ -554,7 +554,15 @@ export function createSixbApi(server: SixbServer) {
   app.use(
     openapi({
       path: "/docs",
-      provider: "swagger-ui",
+      provider: "scalar",
+      scalar: {
+        cdn: "https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.82.1/dist/browser/standalone.js",
+        // Scalar's own toolbar, and its hosted assistant, which would receive the document.
+        showDeveloperTools: "never",
+        agent: { disabled: true },
+        // Its default, "Models", reads as the AI group's Models tag.
+        modelsSectionLabel: "Schemas",
+      },
       // openApiJsonSchema below emits OpenAPI 3.0 nullable schemas.
       openapiVersion: "3.0.3",
       documentation: {
@@ -574,10 +582,7 @@ export function createSixbApi(server: SixbServer) {
         },
         // Every operation needs a session unless it says otherwise; public ones declare `[]`.
         security: SIXB_SESSION_SECURITY_REQUIREMENT,
-        tags: OPENAPI_TAG_METADATA,
-      },
-      swagger: {
-        withCredentials: true,
+        ...OPENAPI_DOCUMENT_TAGS,
       },
       mapJsonSchema: {
         zod: openApiJsonSchema,

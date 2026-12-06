@@ -426,7 +426,7 @@ export function registerDatasetRoutes(app: Elysia, host: SixbHostView) {
         },
         detail: {
           summary: "Preview dataset rows",
-          tags: [OPENAPI_TAGS.datasetRows.name],
+          tags: [OPENAPI_TAGS.datasets.name],
           operationId: "listDatasetRows",
           security: accessTokenSecurityRequirement("listDatasetRows"),
         },

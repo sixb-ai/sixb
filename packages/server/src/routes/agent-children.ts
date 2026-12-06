@@ -168,7 +168,7 @@ export function registerAgentChildRoutes(app: Elysia, host: SixbHostView) {
         detail: {
           summary: "List the sub-agents of an agent conversation",
           description: `${VISIBILITY} \`runId\` keeps those one turn spawned. Each lists every run it took, the one at work by \`activeRunId\`.`,
-          tags: [OPENAPI_TAGS.agentThreads.name],
+          tags: [OPENAPI_TAGS.subAgents.name],
           operationId: "listAgentThreadChildren",
         },
       }
@@ -183,7 +183,7 @@ export function registerAgentChildRoutes(app: Elysia, host: SixbHostView) {
         detail: {
           summary: "Get a file of a sub-agent",
           description: `${VISIBILITY} \`threadId\` is the sub-agent's thread, \`run\` one of its runs, and \`path\` points into it: \`/handedFiles/0/fileRef\`, or \`/files/0/fileRef\` for what the run returned.`,
-          tags: [OPENAPI_TAGS.agentThreads.name],
+          tags: [OPENAPI_TAGS.subAgents.name],
           operationId: "getAgentChildFileContent",
           security: accessTokenSecurityRequirement("getAgentChildFileContent"),
           responses: fileContentGetResponses({ optionalStorage: true }),
@@ -199,7 +199,7 @@ export function registerAgentChildRoutes(app: Elysia, host: SixbHostView) {
         error: handleFileContentQueryValidationError,
         detail: {
           summary: "Head a file of a sub-agent",
-          tags: [OPENAPI_TAGS.agentThreads.name],
+          tags: [OPENAPI_TAGS.subAgents.name],
           operationId: "headAgentChildFileContent",
           security: accessTokenSecurityRequirement("headAgentChildFileContent"),
           responses: fileContentHeadResponses({ optionalStorage: true }),

@@ -21,7 +21,7 @@ export function registerStatusRoutes(
     detail: {
       hide: true,
       summary: "Check process liveness",
-      tags: [OPENAPI_TAGS.status.name],
+      tags: [OPENAPI_TAGS.overview.name],
       operationId: "getHealth",
     },
   })
@@ -46,7 +46,7 @@ export function registerStatusRoutes(
       detail: {
         hide: true,
         summary: "Check runtime readiness",
-        tags: [OPENAPI_TAGS.status.name],
+        tags: [OPENAPI_TAGS.overview.name],
         operationId: "getReadiness",
       },
     }
@@ -67,7 +67,7 @@ export function registerStatusRoutes(
       response: { 200: StatusResponseSchema },
       detail: {
         summary: "Get runtime status",
-        tags: [OPENAPI_TAGS.status.name],
+        tags: [OPENAPI_TAGS.overview.name],
         operationId: "getStatus",
       },
     }

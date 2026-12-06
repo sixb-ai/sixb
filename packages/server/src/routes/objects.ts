@@ -797,7 +797,7 @@ export function registerObjectRoutes(app: Elysia, host: SixbHostView) {
         // `detail.responses` keeps the binary content in the spec.
         detail: {
           summary: "Get object file content",
-          tags: [OPENAPI_TAGS.objectFiles.name],
+          tags: [OPENAPI_TAGS.objects.name],
           operationId: "getObjectFileContent",
           security: accessTokenSecurityRequirement("getObjectFileContent"),
           responses: fileContentGetResponses(),
@@ -816,7 +816,7 @@ export function registerObjectRoutes(app: Elysia, host: SixbHostView) {
         // declared in `detail.responses` survive into the spec.
         detail: {
           summary: "Head object file content",
-          tags: [OPENAPI_TAGS.objectFiles.name],
+          tags: [OPENAPI_TAGS.objects.name],
           operationId: "headObjectFileContent",
           security: accessTokenSecurityRequirement("headObjectFileContent"),
           responses: fileContentHeadResponses(),
