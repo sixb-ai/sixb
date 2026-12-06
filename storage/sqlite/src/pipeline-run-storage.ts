@@ -4,6 +4,7 @@ import { assertPipelineRunExecution } from "@sixb/core/internal/pipeline-run-sto
 import { canFinishPipelineRun, holdsRun, mayFinishRun } from "@sixb/core/internal/storage"
 import type { DatasetVersionRef } from "@sixb/core/lake-storage"
 import type {
+  CancelLostRunInput,
   ClaimNextRunInput,
   ClaimRunInput,
   ExecutionStorage,
@@ -31,6 +32,7 @@ import type {
 import { PIPELINE_RUN_FAILURE_CODES, PipelineRunError } from "@sixb/core/storage"
 import { queryLatestRunsByOwnerId } from "./latest-run-query"
 import {
+  cancelLostSqliteRun,
   claimNextSqliteRun,
   claimSqliteRun,
   handBackSqliteRun,
@@ -146,7 +148,7 @@ export class SqlitePipelineRunStorage implements PipelineRunStorage {
   }
 
   async startOrReclaim(input: ClaimRunInput): Promise<RunClaim<PipelineRunRecord>> {
-    return this.db.transaction(() => claimSqliteRun(this.db, PIPELINE_RUNS, input))()
+    return this.db.transaction(() => claimSqliteRun(this.db, PIPELINE_RUNS, input)).immediate()
   }
 
   async claimNext(input: ClaimNextRunInput): Promise<TakenRun<PipelineRunRecord> | null> {
@@ -166,20 +168,48 @@ export class SqlitePipelineRunStorage implements PipelineRunStorage {
   }
 
   async finish(input: FinishPipelineRunInput): Promise<PipelineRunRecord> {
-    return this.db.transaction(() => {
-      const existing = requireSqliteRun(this.db, PIPELINE_RUNS, input.projectId, input.id)
+    return this.finishNow(input)
+  }
 
-      if (!canFinishPipelineRun(existing.status, input)) {
-        throw new PipelineRunError(
-          `[SixbSqlite] Pipeline run '${input.id}' cannot finish from status '${existing.status}'.`
-        )
-      }
-
-      if (!mayFinishRun(existing, input)) throw staleExecution(input.id)
-
+  async cancelLost(input: CancelLostRunInput): Promise<PipelineRunRecord | null> {
+    const { projectId, id, error } = input
+    const finishedAt = new Date()
+    return cancelLostSqliteRun(this.db, PIPELINE_RUNS, input, () => {
+      // Its running steps end in the run's transaction: a sweep that fails ends neither, so the
+      // next pass still finds the run lost.
       this.db
         .query(
-          `
+          `UPDATE pipeline_step_runs
+           SET status = 'cancelled', finished_at = ?, output_version_id = NULL, error = ?
+           WHERE project_id = ? AND pipeline_run_id = ? AND status = 'running'`
+        )
+        .run(
+          finishedAt.toISOString(),
+          serializeSixbFailure(error, PIPELINE_RUN_FAILURE_CODES),
+          projectId,
+          id
+        )
+      return this.finishNow({ projectId, id, status: "cancelled", error, finishedAt })
+    })
+  }
+
+  /** `finish`, inside the caller's transaction when there is one. */
+  private finishNow(input: FinishPipelineRunInput): PipelineRunRecord {
+    return this.db
+      .transaction(() => {
+        const existing = requireSqliteRun(this.db, PIPELINE_RUNS, input.projectId, input.id)
+
+        if (!canFinishPipelineRun(existing.status, input)) {
+          throw new PipelineRunError(
+            `[SixbSqlite] Pipeline run '${input.id}' cannot finish from status '${existing.status}'.`
+          )
+        }
+
+        if (!mayFinishRun(existing, input)) throw staleExecution(input.id)
+
+        this.db
+          .query(
+            `
           UPDATE pipeline_runs
           SET
             status = ?,
@@ -191,81 +221,84 @@ export class SqlitePipelineRunStorage implements PipelineRunStorage {
             error = ?
           WHERE project_id = ? AND id = ?
         `
-        )
-        .run(
-          input.status,
-          (input.finishedAt ?? new Date()).toISOString(),
-          input.status === "succeeded" ? (input.output?.datasetId ?? null) : null,
-          input.status === "succeeded" ? (input.output?.versionId ?? null) : null,
-          input.status === "succeeded" || input.error === undefined
-            ? null
-            : serializeSixbFailure(input.error, PIPELINE_RUN_FAILURE_CODES),
-          input.projectId,
-          input.id
-        )
+          )
+          .run(
+            input.status,
+            (input.finishedAt ?? new Date()).toISOString(),
+            input.status === "succeeded" ? (input.output?.datasetId ?? null) : null,
+            input.status === "succeeded" ? (input.output?.versionId ?? null) : null,
+            input.status === "succeeded" || input.error === undefined
+              ? null
+              : serializeSixbFailure(input.error, PIPELINE_RUN_FAILURE_CODES),
+            input.projectId,
+            input.id
+          )
 
-      return requireSqliteRun(this.db, PIPELINE_RUNS, input.projectId, input.id)
-    })()
+        return requireSqliteRun(this.db, PIPELINE_RUNS, input.projectId, input.id)
+      })
+      .immediate()
   }
 
   async startStep(input: StartPipelineStepRunInput): Promise<PipelineStepRunRecord> {
-    return this.db.transaction(() => {
-      const pipelineRun = requireSqliteRun(
-        this.db,
-        PIPELINE_RUNS,
-        input.projectId,
-        input.pipelineRunId
-      )
-
-      if (pipelineRun.status !== "running") {
-        throw new PipelineRunError(
-          `[SixbSqlite] Pipeline run '${input.pipelineRunId}' for project '${input.projectId}' is already terminal.`
+    return this.db
+      .transaction(() => {
+        const pipelineRun = requireSqliteRun(
+          this.db,
+          PIPELINE_RUNS,
+          input.projectId,
+          input.pipelineRunId
         )
-      }
 
-      if (!holdsRun(pipelineRun, input.executionToken)) throw staleExecution(input.pipelineRunId)
-
-      if (pipelineRun.pipelineId !== input.pipelineId) {
-        throw new PipelineRunError(
-          `[SixbSqlite] Pipeline step run '${input.id}' pipeline '${input.pipelineId}' does not match pipeline run '${input.pipelineRunId}' pipeline '${pipelineRun.pipelineId}'.`
-        )
-      }
-
-      const startedAt = input.startedAt ?? new Date()
-
-      const restarted = this.db
-        .query(
-          `
-          UPDATE pipeline_step_runs SET inputs = ?
-          WHERE project_id = ? AND id = ? AND status = ?
-        `
-        )
-        .run(serializeDatasetVersionRefs(input.inputs), input.projectId, input.id, "running")
-
-      try {
-        if (restarted.changes === 0) this.insertStep(input, startedAt)
-      } catch (error) {
-        if (isUniqueConstraintError(error)) {
+        if (pipelineRun.status !== "running") {
           throw new PipelineRunError(
-            `[SixbSqlite] Pipeline step run '${input.id}' already exists for project '${input.projectId}'.`
+            `[SixbSqlite] Pipeline run '${input.pipelineRunId}' for project '${input.projectId}' is already terminal.`
           )
         }
 
-        throw error
-      }
+        if (!holdsRun(pipelineRun, input.executionToken)) throw staleExecution(input.pipelineRunId)
 
-      const row = this.db
-        .query("SELECT * FROM pipeline_step_runs WHERE project_id = ? AND id = ?")
-        .get(input.projectId, input.id) as PipelineStepRunDatabaseRow | null
+        if (pipelineRun.pipelineId !== input.pipelineId) {
+          throw new PipelineRunError(
+            `[SixbSqlite] Pipeline step run '${input.id}' pipeline '${input.pipelineId}' does not match pipeline run '${input.pipelineRunId}' pipeline '${pipelineRun.pipelineId}'.`
+          )
+        }
 
-      if (!row) {
-        throw new PipelineRunError(
-          `[SixbSqlite] Failed to load pipeline step run '${input.id}' for project '${input.projectId}'.`
-        )
-      }
+        const startedAt = input.startedAt ?? new Date()
 
-      return rowToPipelineStepRunRecord(row)
-    })()
+        const restarted = this.db
+          .query(
+            `
+          UPDATE pipeline_step_runs SET inputs = ?
+          WHERE project_id = ? AND id = ? AND status = ?
+        `
+          )
+          .run(serializeDatasetVersionRefs(input.inputs), input.projectId, input.id, "running")
+
+        try {
+          if (restarted.changes === 0) this.insertStep(input, startedAt)
+        } catch (error) {
+          if (isUniqueConstraintError(error)) {
+            throw new PipelineRunError(
+              `[SixbSqlite] Pipeline step run '${input.id}' already exists for project '${input.projectId}'.`
+            )
+          }
+
+          throw error
+        }
+
+        const row = this.db
+          .query("SELECT * FROM pipeline_step_runs WHERE project_id = ? AND id = ?")
+          .get(input.projectId, input.id) as PipelineStepRunDatabaseRow | null
+
+        if (!row) {
+          throw new PipelineRunError(
+            `[SixbSqlite] Failed to load pipeline step run '${input.id}' for project '${input.projectId}'.`
+          )
+        }
+
+        return rowToPipelineStepRunRecord(row)
+      })
+      .immediate()
   }
 
   private insertStep(input: StartPipelineStepRunInput, startedAt: Date): void {
@@ -303,42 +336,43 @@ export class SqlitePipelineRunStorage implements PipelineRunStorage {
   async finishStep(input: FinishPipelineStepRunInput): Promise<PipelineStepRunRecord> {
     assertOptionalNonNegativeInteger(input.rowsWritten, "rowsWritten")
 
-    return this.db.transaction(() => {
-      const existing = this.db
-        .query("SELECT * FROM pipeline_step_runs WHERE project_id = ? AND id = ?")
-        .get(input.projectId, input.id) as PipelineStepRunDatabaseRow | null
+    return this.db
+      .transaction(() => {
+        const existing = this.db
+          .query("SELECT * FROM pipeline_step_runs WHERE project_id = ? AND id = ?")
+          .get(input.projectId, input.id) as PipelineStepRunDatabaseRow | null
 
-      if (!existing) {
-        throw new PipelineRunError(
-          `[SixbSqlite] Pipeline step run '${input.id}' not found for project '${input.projectId}'.`
+        if (!existing) {
+          throw new PipelineRunError(
+            `[SixbSqlite] Pipeline step run '${input.id}' not found for project '${input.projectId}'.`
+          )
+        }
+
+        if (existing.status !== "running") {
+          throw new PipelineRunError(
+            `[SixbSqlite] Pipeline step run '${input.id}' for project '${input.projectId}' is already terminal.`
+          )
+        }
+
+        const pipelineRun = requireSqliteRun(
+          this.db,
+          PIPELINE_RUNS,
+          input.projectId,
+          existing.pipeline_run_id
         )
-      }
+        if (!holdsRun(pipelineRun, input.executionToken)) {
+          throw staleExecution(existing.pipeline_run_id)
+        }
 
-      if (existing.status !== "running") {
-        throw new PipelineRunError(
-          `[SixbSqlite] Pipeline step run '${input.id}' for project '${input.projectId}' is already terminal.`
-        )
-      }
+        if (input.status === "succeeded" && input.output.datasetId !== existing.dataset_id) {
+          throw new PipelineRunError(
+            `[SixbSqlite] Pipeline step run '${input.id}' output dataset '${input.output.datasetId}' does not match '${existing.dataset_id}'.`
+          )
+        }
 
-      const pipelineRun = requireSqliteRun(
-        this.db,
-        PIPELINE_RUNS,
-        input.projectId,
-        existing.pipeline_run_id
-      )
-      if (!holdsRun(pipelineRun, input.executionToken)) {
-        throw staleExecution(existing.pipeline_run_id)
-      }
-
-      if (input.status === "succeeded" && input.output.datasetId !== existing.dataset_id) {
-        throw new PipelineRunError(
-          `[SixbSqlite] Pipeline step run '${input.id}' output dataset '${input.output.datasetId}' does not match '${existing.dataset_id}'.`
-        )
-      }
-
-      this.db
-        .query(
-          `
+        this.db
+          .query(
+            `
           UPDATE pipeline_step_runs
           SET
             status = ?,
@@ -348,25 +382,26 @@ export class SqlitePipelineRunStorage implements PipelineRunStorage {
             error = ?
           WHERE project_id = ? AND id = ?
         `
-        )
-        .run(
-          input.status,
-          (input.finishedAt ?? new Date()).toISOString(),
-          input.status === "succeeded" ? input.output.versionId : null,
-          input.rowsWritten ?? existing.rows_written ?? null,
-          input.status === "succeeded" || input.error === undefined
-            ? null
-            : serializeSixbFailure(input.error, PIPELINE_RUN_FAILURE_CODES),
-          input.projectId,
-          input.id
-        )
+          )
+          .run(
+            input.status,
+            (input.finishedAt ?? new Date()).toISOString(),
+            input.status === "succeeded" ? input.output.versionId : null,
+            input.rowsWritten ?? existing.rows_written ?? null,
+            input.status === "succeeded" || input.error === undefined
+              ? null
+              : serializeSixbFailure(input.error, PIPELINE_RUN_FAILURE_CODES),
+            input.projectId,
+            input.id
+          )
 
-      const updated = this.db
-        .query("SELECT * FROM pipeline_step_runs WHERE project_id = ? AND id = ?")
-        .get(input.projectId, input.id) as PipelineStepRunDatabaseRow
+        const updated = this.db
+          .query("SELECT * FROM pipeline_step_runs WHERE project_id = ? AND id = ?")
+          .get(input.projectId, input.id) as PipelineStepRunDatabaseRow
 
-      return rowToPipelineStepRunRecord(updated)
-    })()
+        return rowToPipelineStepRunRecord(updated)
+      })
+      .immediate()
   }
 
   async getById(params: { projectId: string; id: string }): Promise<PipelineRunRecord | null> {
@@ -441,12 +476,16 @@ export class SqlitePipelineRunStorage implements PipelineRunStorage {
       .query(
         `
         SELECT * FROM pipeline_runs
-        WHERE project_id = ? AND pipeline_id = ? AND status = 'queued'
+        WHERE project_id = ? AND pipeline_id = ? AND status = 'queued' AND queued_at > ?
         ORDER BY queued_at, id
         LIMIT 1
       `
       )
-      .get(input.projectId, input.pipelineId) as PipelineRunDatabaseRow | null
+      .get(
+        input.projectId,
+        input.pipelineId,
+        input.queuedAfter.toISOString()
+      ) as PipelineRunDatabaseRow | null
 
     return row ? rowToPipelineRunRecord(row) : null
   }

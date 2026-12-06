@@ -3,16 +3,19 @@ import type { SixbFailure } from "../../errors/types"
 import { cloneJsonValue, type JsonValue } from "../../json"
 import type { ExecutionStorage } from "../executions"
 import {
+  type CancelLostRunInput,
   type ClaimNextRunInput,
   type ClaimRunInput,
+  cancelLostRun,
   type HandBackRunInput,
+  handedBackRun,
   type ListLostRunsInput,
   mayFinishRun,
   newRunExecution,
   planRunClaim,
   type RenewRunInput,
-  RUN_LEASE_MS,
   type RunClaim,
+  renewedRun,
   selectClaimCandidates,
   selectLostRuns,
   type TakenRun,
@@ -151,39 +154,38 @@ export class InMemorySyncRunStorage implements SyncRunStorage {
   }
 
   async renew(input: RenewRunInput): Promise<boolean> {
-    const existing = this.rows.get(syncRunKey(input.projectId, input.id))
-    if (existing?.status !== "running" || existing.execution?.token !== input.executionToken) {
-      return false
-    }
+    const existing = this.heldRun(input)
+    const renewed = existing && renewedRun(existing)
+    if (!renewed) return false
 
-    this.write({
-      ...existing,
-      execution: {
-        token: input.executionToken,
-        leaseExpiresAt: new Date(Date.now() + RUN_LEASE_MS),
-      },
-    })
+    this.write(renewed)
     return true
   }
 
   async handBack(input: HandBackRunInput): Promise<boolean> {
-    const existing = this.rows.get(syncRunKey(input.projectId, input.id))
-    if (existing?.status !== "running" || existing.execution?.token !== input.executionToken) {
-      return false
-    }
+    const existing = this.heldRun(input)
+    if (!existing) return false
 
-    const now = Date.now()
-    this.write({
-      ...existing,
-      execution: { token: input.executionToken, leaseExpiresAt: new Date(now) },
-      availableAt: new Date(now + (input.retryAfterMs ?? 0)),
-      attempt: input.spentAttempt ? existing.attempt : existing.attempt - 1,
-    })
+    this.write(handedBackRun(existing, input))
     return true
   }
 
   async listLost(input: ListLostRunsInput): Promise<readonly SyncRunRecord[]> {
     return selectLostRuns(this.rows.values(), input).map((run) => structuredClone(run))
+  }
+
+  async cancelLost(input: CancelLostRunInput): Promise<SyncRunRecord | null> {
+    const { projectId, id, error } = input
+    return cancelLostRun(this.rows.get(syncRunKey(projectId, id)), input.lost, () =>
+      this.finish({ projectId, id, status: "cancelled", error })
+    )
+  }
+
+  private heldRun(input: RenewRunInput): SyncRunRecord | undefined {
+    const existing = this.rows.get(syncRunKey(input.projectId, input.id))
+    return existing?.status === "running" && existing.execution?.token === input.executionToken
+      ? existing
+      : undefined
   }
 
   async prepareCommit(input: PrepareSyncRunCommitInput): Promise<SyncRunRecord> {
@@ -336,7 +338,8 @@ export class InMemorySyncRunStorage implements SyncRunStorage {
           record.projectId === input.projectId &&
           record.syncId === input.syncId &&
           record.connectionId === input.connectionId &&
-          record.status === "queued"
+          record.status === "queued" &&
+          record.queuedAt.getTime() > input.queuedAfter.getTime()
       )
       .sort(compareQueuedAt)
 

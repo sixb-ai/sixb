@@ -181,7 +181,7 @@ async function spendAttempts(host: SixbHost, count: number) {
     await host.storage.syncRuns!.startOrReclaim({
       projectId,
       id: runId,
-      execution: { token: `crash-${crash}`, leaseExpiresAt: new Date(0) },
+      execution: { token: `crash-${crash}`, leaseExpiresAt: new Date(Date.now() - 1_000) },
     })
   }
 }

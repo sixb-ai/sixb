@@ -1,12 +1,15 @@
 import {
   type ClaimableRun,
   holdsRun,
+  isLostRun,
   newRunExecution,
   planRunClaim,
   RUN_LEASE_MS,
   type RunClaimPlan,
+  STALE_RUN_AFTER_MS,
 } from "@sixb/core/internal/storage"
 import type {
+  CancelLostRunInput,
   ClaimRunInput,
   HandBackRunInput,
   ListLostRunsInput,
@@ -40,6 +43,11 @@ export interface PgRunTable<TRow extends PgRunExecutionColumns, TRun> {
    * waits as well as one that runs. Workflow runs are claimed by their own query, not this one.
    */
   readonly wakes?: boolean
+  /**
+   * Set for projection runs: the sweeper ends only their queued runs, so a claim resumes a running
+   * one however long ago its lease lapsed, and releases what it staged.
+   */
+  readonly resumesLapsedRuns?: boolean
   toRun(row: TRow): TRun
   notFound(projectId: string, id: string): Error
   staleExecution(id: string): Error
@@ -104,7 +112,8 @@ const CLAIM_CANDIDATES = 8
  * Takes the oldest ready run `planRunClaim` allows, on the database's clock. Each candidate is
  * locked alone and locked rows are skipped, so concurrent claims take different runs. A run whose
  * group has a running run is not ready: its sibling's lease, even a lapsed one, holds the group
- * until the sibling resumes or ends.
+ * until the sibling resumes or ends. A run lost for `STALE_RUN_AFTER_MS` is not: the sweeper ends
+ * it.
  */
 export function claimNextPgRun<TRow extends PgRunExecutionColumns, TRun extends ClaimableRun>(
   sql: PgStoreClient,
@@ -120,15 +129,14 @@ export function claimNextPgRun<TRow extends PgRunExecutionColumns, TRun extends 
       const [row] = await tx.unsafe<(TRow & { readonly claimed_at: Date | string })[]>(
         `SELECT ${table.returning}, now() AS claimed_at FROM ${table.name} r
          WHERE project_id = $1
-           AND status IN ('queued', 'running')
+           AND ${readySql(table)}
            AND (available_at IS NULL OR available_at <= now())
-           AND (status = 'queued' OR execution_lease_expires_at <= now())
            ${group ? `AND (status = 'running' OR NOT EXISTS (${groupRunningSql(table, group)}))` : ""}
            AND id <> ALL($2::text[])
          ORDER BY queued_at, id
          LIMIT 1
          FOR UPDATE OF r SKIP LOCKED`,
-        [projectId, passed]
+        [projectId, passed, STALE_RUN_AFTER_MS]
       )
       if (!row) return null
 
@@ -149,6 +157,20 @@ export function claimNextPgRun<TRow extends PgRunExecutionColumns, TRun extends 
 
     return null
   })
+}
+
+/**
+ * Queued, or held by a lease that ended, and not lost for longer than `$3` milliseconds, as the
+ * sweeper's `isLostRun` counts it.
+ */
+function readySql(table: Pick<PgRunTable<never, never>, "resumesLapsedRuns">): string {
+  const stale = "now() - $3 * interval '1 millisecond'"
+  const leaseEnded = "execution_lease_expires_at <= now()"
+  const lapsed = table.resumesLapsedRuns
+    ? `(status = 'running' AND ${leaseEnded})`
+    : `(status = 'running' AND ${leaseEnded} AND execution_lease_expires_at > ${stale})`
+
+  return `((status = 'queued' AND (queued_at IS NULL OR queued_at > ${stale})) OR ${lapsed})`
 }
 
 /** The candidate `r`'s group has a running run that holds a lease. */
@@ -318,6 +340,22 @@ export async function lockHeldPgRun<TRow extends PgRunExecutionColumns, TRun ext
   }
 
   return run
+}
+
+/**
+ * Runs `cancel` in a transaction that holds the run, only while the sweeper's `isLostRun` still
+ * says so: a claim that took the run since it was listed keeps it, and this returns null.
+ */
+export function cancelLostPgRun<TRow extends PgRunExecutionColumns, TRun extends ClaimableRun, T>(
+  sql: PgStoreClient,
+  table: PgRunTable<TRow, TRun & { readonly queuedAt?: Date }>,
+  input: CancelLostRunInput,
+  cancel: (tx: PgStoreClient) => Promise<T>
+): Promise<T | null> {
+  return runPgTransaction(sql, async (tx) => {
+    const run = await lockPgRun(tx, table, input.projectId, input.id)
+    return isLostRun(run, input.lost) ? cancel(tx) : null
+  })
 }
 
 /**

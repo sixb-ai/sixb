@@ -301,6 +301,7 @@ export type {
 } from "./webhook-runs"
 export { WEBHOOK_RUN_FAILURE_CODES, WebhookRunError } from "./webhook-runs"
 export type {
+  CancelLostWorkflowRunInput,
   CancelledWorkflowRun,
   CancelWorkflowAgentNodeRunInput,
   CancelWorkflowRunInput,

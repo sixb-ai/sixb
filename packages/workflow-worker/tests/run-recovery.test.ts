@@ -167,7 +167,7 @@ test("a run given up on ends failed, with the node it left running", async () =>
     await workflowRuns.startOrReclaim({
       projectId: host.id,
       id: runId,
-      execution: { token: `crash-${crash}`, leaseExpiresAt: new Date(0) },
+      execution: { token: `crash-${crash}`, leaseExpiresAt: new Date(Date.now() - 1_000) },
     })
   }
 

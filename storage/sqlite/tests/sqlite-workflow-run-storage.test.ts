@@ -14,6 +14,7 @@ import {
   startTestRun,
 } from "@sixb/core/testing"
 import { SqliteStorage } from "../src"
+import { getSqliteStorageTestingAdapter } from "../src/testing"
 import { SqliteWorkflowRunStorage } from "../src/workflow-run-storage"
 
 function failure(
@@ -150,6 +151,25 @@ describe("SqliteWorkflowRunStorage", () => {
     await expect(
       storage.getById({ projectId: "my-app", id: "wf-run-claim" })
     ).resolves.toMatchObject({ status: "running" })
+  })
+
+  // SQLite sorts NULL first, PostgreSQL last. Reproduce: drop `ready_at IS NULL` from the claim's
+  // ORDER BY; the run with no queue time is claimed first.
+  test("a claim takes a run with no queue time after the queued ones", async () => {
+    const run = { projectId: "my-app", workflowId: "reconcile-transaction", input: {} }
+    await storage.queue({ ...run, id: "a-before-queues" })
+    await storage.queue({ ...run, id: "b-queued" })
+    getSqliteStorageTestingAdapter(root)
+      .db.query("UPDATE workflow_runs SET queued_at = NULL WHERE id = 'a-before-queues'")
+      .run()
+
+    const claim = {
+      projectId: "my-app",
+      definitionHashes: new Map([["reconcile-transaction", "shape"]]),
+    }
+    const first = await storage.claimNext(claim)
+    const second = await storage.claimNext(claim)
+    expect([first?.run.id, second?.run.id]).toEqual(["b-queued", "a-before-queues"])
   })
 
   test("waits and resumes workflow and agent node runs", async () => {

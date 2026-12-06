@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setSystemTime, test } from "bun:test"
 import { startTestRun } from "@sixb/core/testing"
 import {
   col,
@@ -12,6 +12,7 @@ import {
 import { createPrimitiveExecutionRecord } from "../src/execution/durable"
 import { dispatchPipelineRun, PipelineRunDispatcher } from "../src/pipelines/run-dispatch"
 import { createDefinitionCatalog } from "../src/runtime/definitions"
+import { STALE_RUN_AFTER_MS } from "../src/storage/run-claim"
 import { registerSyncConnections } from "../src/syncs/connections"
 import { dispatchSyncRun, SyncRunDispatcher } from "../src/syncs/run-dispatch"
 
@@ -286,6 +287,23 @@ describe.each(["pipeline", "sync"] as const)("automatic %s dispatch", (kind) => 
     expect(refused).toMatchObject({
       message: expect.stringContaining("already exists with different automatic provenance"),
     })
+  })
+
+  // No claim starts a run queued a week ago: the sweeper ends it. Drop `queuedAfter` from
+  // `oldestQueued`'s filter to watch both triggers join it, and be answered for good by a run that
+  // never reads their change.
+  test("joins the new run, not one queued too long ago to start", async () => {
+    const target = createAutomaticTarget(kind)
+
+    setSystemTime(new Date(Date.now() - STALE_RUN_AFTER_MS - 60_000))
+    try {
+      await target.dispatch("event-1")
+    } finally {
+      setSystemTime()
+    }
+
+    expect(await target.dispatch("event-2")).toMatchObject({ runId: secondRunId, created: true })
+    expect(await target.dispatch("event-3")).toMatchObject({ runId: secondRunId, created: false })
   })
 
   // Default `joinQueuedRun` to true in `dispatch*Run` to watch this fail.
