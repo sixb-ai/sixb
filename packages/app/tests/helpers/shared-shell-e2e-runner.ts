@@ -180,7 +180,8 @@ async function runProduction(root: string): Promise<void> {
 }
 
 async function assertSharedRoutes(origin: string): Promise<void> {
-  for (const pathname of ["/s/shr_1", "/s/shr_1/", "/s/shr_1/reports/report-1"]) {
+  // `/s/` is where the shell leaves the address bar once it took a link's secret.
+  for (const pathname of ["/s/", "/s/shr_1", "/s/shr_1/", "/s/shr_1/reports/report-1"]) {
     const response = await fetch(`${origin}${pathname}`, { method: "HEAD" })
     assertEqual(response.status, 200, `HEAD ${pathname}`)
     assertEqual(response.headers.get("cache-control"), "no-store", `cache ${pathname}`)
@@ -189,7 +190,6 @@ async function assertSharedRoutes(origin: string): Promise<void> {
 
   for (const pathname of [
     "/s",
-    "/s/",
     "/s/shr_1/missing.js",
     "/s%2Fshr_1%2Freports%2Freport-1",
     "/shared-index.html",
