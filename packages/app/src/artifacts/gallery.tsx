@@ -10,6 +10,7 @@ import { type ReactNode, useLayoutEffect, useMemo, useRef, useState } from "reac
 import { Link, useSearchParams } from "react-router-dom"
 import { artifactHref } from "../pages/routes"
 import { useFormat } from "../pages/section-ui"
+import { usePageTitle } from "../shell/page-title"
 import { versionSummary } from "./card-details"
 import { ArtifactLabel, ArtifactPreview, SlideFace } from "./card-preview"
 import { ArtifactFrame } from "./frame"
@@ -32,6 +33,7 @@ const ALL = "all"
  */
 export function ArtifactsPage() {
   const { gallery: messages, viewer } = useArtifactMessages()
+  usePageTitle(messages.title)
   const [params, setParams] = useSearchParams()
   const kind = ARTIFACT_KINDS.find((candidate) => candidate === params.get("kind"))
   const list = useInfiniteQuery({

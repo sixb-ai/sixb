@@ -15,6 +15,7 @@ import {
 } from "../sections/sections"
 import { useCurrentUser } from "../session"
 import { isCurrentItem } from "../shell/nav-items"
+import { usePageTitle } from "../shell/page-title"
 import {
   NoAccessPanel,
   Panel,
@@ -92,6 +93,7 @@ export function PageFrame({
   tabs,
   children,
 }: PageFrameProps) {
+  usePageTitle(title)
   return (
     <div
       className={cn(

@@ -1,8 +1,9 @@
-import { getProjectInfoOptions } from "@sixb/client/hooks"
-import { useQueryClient } from "@tanstack/react-query"
+import { getArtifactOptions, getProjectInfoOptions } from "@sixb/client/hooks"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { useCurrentUser } from "../session"
 import { useSharedGuest } from "../shared-session"
+import { usePageTitle } from "../shell/page-title"
 import {
   type ArtifactTarget,
   artifactTargetFromSearch,
@@ -24,6 +25,7 @@ export function ArtifactPage() {
   const queries = useQueryClient()
   const user = useCurrentUser()
   const guest = useSharedGuest()
+  usePageTitle(useArtifactTitle(artifactId ?? null))
   if (!artifactId) return null
 
   // The artifact is the path; the version and part are parameters.
@@ -85,4 +87,14 @@ function canGoBack(): boolean {
     typeof state.idx === "number" &&
     state.idx > 0
   )
+}
+
+/** An artifact's title, from the same read its viewer makes; undefined until it arrives. */
+export function useArtifactTitle(artifactId: string | null): string | undefined {
+  return useQuery({
+    ...getArtifactOptions({ path: { artifactId: artifactId ?? "" } }),
+    enabled: artifactId !== null,
+    retry: false,
+    select: (detail) => detail.artifact.title,
+  }).data
 }

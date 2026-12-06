@@ -70,7 +70,7 @@ function renderInApp(
 }
 
 test("AppShell draws the brand, nav data with the current page marked, and the signed-in person", () => {
-  browser.document.title = "ECIS"
+  browser.document.head.innerHTML = '<meta name="application-name" content="ECIS" />'
 
   const view = renderInApp(
     <AppShell

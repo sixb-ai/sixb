@@ -567,6 +567,7 @@ import {
   PhoneFoundations,
   refreshOnReturn,
   restoreLastScreen,
+  usePageTitle,
 } from "@sixb/app/pages"
 ${sectionsImport}${toolViewsImport}import { activityRoutePaths, routePaths, routes } from "./routes"
 ${globalsCssImport}
@@ -805,6 +806,7 @@ function AppFallback({
   action?: React.ReactNode
 }) {
   const messages = useAppMessages()
+  usePageTitle(title)
   return (
     <div
       role="alert"
@@ -1715,6 +1717,8 @@ function renderSharedMetadataHead(
 ): string {
   return [
     `    <title>${escapeHtmlText(metadata.title)}</title>`,
+    // The app's name stays here while pages name the tab (`usePageTitle`).
+    `    <meta name="application-name" content="${escapeHtmlAttribute(metadata.title)}" />`,
     ...(metadata.description
       ? [`    <meta name="description" content="${escapeHtmlAttribute(metadata.description)}" />`]
       : []),
@@ -1725,6 +1729,8 @@ function renderSharedMetadataHead(
 function renderMetadataHead(metadata: Awaited<ReturnType<typeof resolveAppMetadata>>): string {
   const tags = [
     `    <title>${escapeHtmlText(metadata.title)}</title>`,
+    // The app's name stays here while pages name the tab (`usePageTitle`).
+    `    <meta name="application-name" content="${escapeHtmlAttribute(metadata.title)}" />`,
     ...(metadata.description
       ? [`    <meta name="description" content="${escapeHtmlAttribute(metadata.description)}" />`]
       : []),
