@@ -2177,6 +2177,28 @@ describe("materializeThreadArtifacts", () => {
     })
   })
 
+  test("marks an artifact anyone with a link may view, and keeps it marked as the Agent updates it", async () => {
+    // Reproduce by dropping `linked` from materializeThreadArtifacts: the entry says nothing. Drop
+    // what #replace keeps of it, and the Agent's update unmarks it.
+    write("a/document.md", "# Plan\n\nDraft.\n")
+    const { artifactId } = (await publish({ path: "a", kind: "document", title: "Plan" })) as {
+      artifactId: string
+    }
+    expect(JSON.parse((await install()).manifestJson).artifacts[0]).not.toHaveProperty("linked")
+
+    await readerFor(owner).links.create(artifactId)
+    const installed = install()
+    expect(JSON.parse((await installed).manifestJson).artifacts[0]).toMatchObject({ linked: true })
+    expect(await openArtifact(artifactId, { installed })).toMatchObject({ linked: true })
+
+    write("a/document.md", "# Plan\n\nRevised.\n")
+    await publishVersion({ id: artifactId, path: "a", title: "Plan" }, { installed })
+    expect(JSON.parse((await installed).manifestJson).artifacts[0]).toMatchObject({
+      revision: 2,
+      linked: true,
+    })
+  })
+
   test("marks an artifact another conversation published after this one as edited too", async () => {
     // `edited` means "published outside this conversation", which is what the skill tells the
     // Agent. Reproduce by marking only versions without an origin: this one reads as unchanged.

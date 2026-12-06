@@ -233,6 +233,28 @@ describe("a run's artifacts", () => {
     expect(refused).toMatchObject({ code: "artifact_not_found" })
   })
 
+  // Guard proof: drop the `updatable` check from `linked`; Alice's notes, which the turn cannot
+  // write, are then named. Drop the link check, and the conversation's other plan is named too.
+  test("names what it may write that anyone with a link may view", async () => {
+    const { artifacts, as, document } = await setup()
+    const create = async (title: string) =>
+      (await artifacts.publish({ kind: "document", title, files: await document(`# ${title}\n`) }))
+        .artifact.id
+    const linked = await create("Plan")
+    const unlinked = await create("Other plan")
+    const elsewhere = (
+      await as(alice).artifacts.create({
+        kind: "document",
+        title: "Notes",
+        files: await document("# Notes\n"),
+      })
+    ).artifact.id
+    await as(alice).artifacts.links.create(linked)
+    await as(alice).artifacts.links.create(elsewhere)
+
+    expect(await artifacts.linked([linked, unlinked, elsewhere])).toEqual([linked])
+  })
+
   // Guard proof: drop the holders from publishAccess in createArtifactAccessRule; Bob's turn then
   // cannot revise the brief's document, which no conversation shares.
   test("revises what an object its requester edits holds, and shares it from then on", async () => {

@@ -108,6 +108,23 @@ export async function listArtifactLinks(
   }
 }
 
+/** Whether anyone with a link may view the artifact: a link to it opens. */
+export async function artifactHasLink(
+  storage: ShareGrantStorage | undefined,
+  projectId: string,
+  artifactId: string
+): Promise<boolean> {
+  if (!storage) return false
+  const page = await storage.list({
+    projectId,
+    definitionId: ARTIFACT_LINK_DEFINITION_ID,
+    target: { artifactId },
+    now: new Date(),
+    limit: 1,
+  })
+  return page.grants.length > 0
+}
+
 /** The link to an artifact `linkId` names; `null` for anything else or nothing. */
 export async function getArtifactLink(
   runtime: SixbRuntimeContext,

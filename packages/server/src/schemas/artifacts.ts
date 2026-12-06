@@ -660,7 +660,7 @@ export const ArtifactSharingResponseSchema = ArtifactPeopleResponseSchema.extend
   links: z
     .array(ArtifactLinkSchema)
     .describe(
-      "The links that let anyone holding one read it, newest first; only its owner sees them"
+      "The links that let anyone holding one read it, newest first; only whoever may change it sees them"
     ),
 })
 

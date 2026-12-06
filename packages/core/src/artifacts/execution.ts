@@ -205,7 +205,10 @@ export interface ArtifactSharing {
   readonly conversations: readonly ArtifactSharingConversation[]
   /** The objects the caller reads that hold it, as `holders` lists them. */
   readonly holders: ArtifactHolders
-  /** The links that let anyone holding one read it, newest first; only its owner sees them. */
+  /**
+   * The links that let anyone holding one read it, newest first: whoever may change it sees them,
+   * so they know who reads each change. Only its owner creates or revokes one.
+   */
   readonly links: readonly ArtifactLink[]
 }
 
@@ -1314,7 +1317,7 @@ export function createArtifactsRuntime(
       const [people, holders, links] = await Promise.all([
         requireStorage().listAccess({ projectId: runtime.projectId, id: artifactId }),
         artifacts.holders(artifactId),
-        reaches === "owner" ? listArtifactLinks(runtime, artifactId) : [],
+        reaches === "owner" || reaches === "update" ? listArtifactLinks(runtime, artifactId) : [],
       ])
       return { people, conversations, holders: holders ?? { holders: [], hasMore: false }, links }
     },

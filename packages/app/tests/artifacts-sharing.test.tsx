@@ -23,6 +23,7 @@ import { ArtifactPeopleContext } from "../src/artifacts/people"
 import { ArtifactEmbed } from "../src/artifacts/references/references"
 import type { ViewerChrome } from "../src/artifacts/viewer"
 import { Viewer } from "../src/artifacts/viewer"
+import { keepSharedSession } from "../src/shared-session"
 import { installDom } from "./helpers/dom"
 
 installDom([
@@ -795,7 +796,9 @@ describe("an artifact shared from its page", () => {
     expect(within(dialog).getByText("Q3 numbers")).toBeDefined()
 
     // Everyone in the project, as viewers: what makes the page's link open for every member.
-    await openMenu(within(dialog).getByRole("button", { name: /No access/ }))
+    const everyoneRow = within(dialog).getByText("Everyone in the project").closest("li")
+    if (!everyoneRow) throw new Error("Expected the row for everyone in the project.")
+    await openMenu(within(everyoneRow).getByRole("button", { name: /No access/ }))
     await act(async () => {
       fireEvent.click(await ui.findByRole("menuitem", { name: "Can view" }))
     })
@@ -868,5 +871,166 @@ describe("an artifact shared from its page", () => {
         `POST /api/artifacts/${ARTIFACT_ID}/sharing/people {"entries":[{"principal":{"type":"group","id":"ops"},"role":"viewer"}]}`
       )
     )
+  })
+
+  test("turns on a link anyone may view it with, copies it, resets it after asking, and turns it off", async () => {
+    // Reproduce by dropping the revoke loop from setLink: turning it off asks nothing of the API.
+    // Revoke before creating, and the replace that fails leaves no link at all.
+    const requests: string[] = []
+    let links: GetArtifactSharingResponse["links"] = []
+    let failing = false
+    const written: string[] = []
+    const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard")
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText: async (text: string) => void written.push(text) },
+    })
+    client.setConfig({
+      fetch: Object.assign(
+        async (input: Request) => {
+          const url = new URL(input.url)
+          requests.push(`${input.method} ${url.pathname}`)
+          if (url.pathname === `/api/artifacts/${ARTIFACT_ID}/sharing`) {
+            return Response.json({
+              people: [],
+              conversations: [],
+              holders: { holders: [], hasMore: false },
+              links,
+            } satisfies GetArtifactSharingResponse)
+          }
+          if (url.pathname === `/api/artifacts/${ARTIFACT_ID}/links`) {
+            if (failing) return Response.json({ error: "Unavailable" }, { status: 503 })
+            const n = requests.filter((request) => request.endsWith("/links")).length
+            const link = {
+              id: `shr_link${n}`,
+              artifactId: ARTIFACT_ID,
+              owner: alice,
+              createdAt: at,
+              url: `https://app.sixb.test/s/${n}`,
+            }
+            links = [link, ...links]
+            return Response.json({ link }, { status: 201 })
+          }
+          const revoked = url.pathname.match(/^\/api\/artifacts\/links\/(\w+)\/revoke$/)?.[1]
+          if (revoked) {
+            const link = links.find((each) => each.id === revoked)
+            links = links.filter((each) => each.id !== revoked)
+            return Response.json({ link: { ...link, revokedAt: at, revokedBy: alice } })
+          }
+          return Response.json({ error: "Not found" }, { status: 404 })
+        },
+        { preconnect: globalThis.fetch.preconnect }
+      ) as unknown as typeof fetch,
+    })
+    const queries = owned()
+    // The dialog reads whom it is shared with again after each change.
+    queries.setQueryDefaults(getArtifactSharingQueryKey({ path: { artifactId: ARTIFACT_ID } }), {
+      enabled: true,
+    })
+    const ui = viewer(queries)
+
+    await act(async () => {
+      fireEvent.click(ui.getByRole("button", { name: "Share" }))
+    })
+    const dialog = await ui.findByRole("dialog")
+    const row = within(dialog).getByText("Anyone with the link").closest("li")
+    if (!row) throw new Error("Expected the link's row.")
+    expect(within(row).queryByRole("button", { name: "Copy link" })).toBeNull()
+
+    await openMenu(within(row).getByRole("button", { name: /No access/ }))
+    await act(async () => {
+      fireEvent.click(await ui.findByRole("menuitem", { name: "Can view" }))
+    })
+    await waitFor(() => expect(within(row).queryByText("app.sixb.test/s/1") !== null).toBe(true))
+    await act(async () => {
+      fireEvent.click(within(row).getByRole("button", { name: "Copy link" }))
+    })
+    expect(written).toEqual(["https://app.sixb.test/s/1"])
+
+    // The address people have stops opening, so it is asked first: the dialog's answer, not the
+    // menu's entry, makes the new one. Reproduce by resetting from the menu's onSelect.
+    const reset = async () => {
+      await openMenu(within(row).getByRole("button", { name: /Can view/ }))
+      const asked = requests.length
+      await act(async () => {
+        fireEvent.click(await ui.findByRole("menuitem", { name: "Reset link" }))
+      })
+      const dialog = await ui.findByRole("alertdialog")
+      expect(requests.slice(asked).filter((request) => request.startsWith("POST"))).toEqual([])
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole("button", { name: "Reset link" }))
+      })
+    }
+    // A new link that can't be made leaves the one it would replace opening.
+    failing = true
+    await reset()
+    await waitFor(() => expect(ui.queryByRole("alert") !== null).toBe(true))
+    expect(links.map((link) => link.id)).toEqual(["shr_link1"])
+    expect(within(row).queryByText("app.sixb.test/s/1") !== null).toBe(true)
+
+    failing = false
+    await reset()
+    await waitFor(() => expect(within(row).queryByText("app.sixb.test/s/3") !== null).toBe(true))
+    expect(links.map((link) => link.id)).toEqual(["shr_link3"])
+
+    await openMenu(within(row).getByRole("button", { name: /Can view/ }))
+    await act(async () => {
+      fireEvent.click(await ui.findByRole("menuitem", { name: "No access" }))
+    })
+    await waitFor(() => expect(within(row).queryByText("app.sixb.test/s/3") === null).toBe(true))
+    expect(requests).toContain("POST /api/artifacts/links/shr_link3/revoke")
+    expect(links).toEqual([])
+    expect(within(row).getByRole("button", { name: /No access/ })).toBeDefined()
+    if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard)
+    else Reflect.deleteProperty(navigator, "clipboard")
+  })
+
+  test("tells whoever may change it, in its header, that anyone with the link sees each change", () => {
+    // Reproduce by rendering LinkGlobe whatever the access: the reader sees it too. Its owner
+    // sees it on Share instead.
+    const notice = "Anyone with the link can view"
+    for (const [access, links, onShare, globe] of [
+      ["owner", 1, true, false],
+      ["update", 1, false, true],
+      ["read", 1, false, false],
+      ["owner", 0, false, false],
+      ["update", 0, false, false],
+    ] as const) {
+      const queries = sharedArtifact("sheet", access)
+      queries.setQueryData(getArtifactSharingQueryKey({ path: { artifactId: ARTIFACT_ID } }), {
+        people: [],
+        conversations: [],
+        holders: { holders: [], hasMore: false },
+        links: links
+          ? [{ id: "shr_l1nk", artifactId: ARTIFACT_ID, owner: alice, createdAt: at }]
+          : [],
+      } satisfies GetArtifactSharingResponse)
+      const ui = viewer(queries)
+      const share = ui.queryByRole("button", { name: "Share" })
+      expect(share?.getAttribute("title") === notice, access).toBe(onShare)
+      expect(ui.queryByRole("img", { name: notice }) !== null, access).toBe(globe)
+      ui.unmount()
+    }
+  })
+
+  test("shows a link's guest its latest version alone", async () => {
+    // Reproduce by dropping `latestOnly` from the viewer: the link's guest gets the Versions menu.
+    for (const [destinationPath, versions] of [
+      [`/artifacts/${ARTIFACT_ID}`, false],
+      ["/meetings/m1", true],
+    ] as const) {
+      const queries = sharedArtifact("sheet", "read")
+      keepSharedSession(queries, {
+        grantId: "shr_l1nk",
+        destinationPath,
+        expiresAt: "2099-01-01T00:00:00.000Z",
+        absoluteExpiresAt: "2099-01-01T00:00:00.000Z",
+        csrfToken: "c".repeat(43),
+        guestId: "shs_owen",
+      })
+      const ui = viewer(queries)
+      expect(ui.queryByRole("button", { name: "Current · Versions" }) !== null).toBe(versions)
+      ui.unmount()
+    }
   })
 })

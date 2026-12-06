@@ -1,6 +1,8 @@
 import {
+  createArtifactLink,
   type GetArtifactSharingResponse,
   isSixbApiError,
+  revokeArtifactLink,
   shareArtifact,
   unshareArtifact,
 } from "@sixb/client"
@@ -11,6 +13,14 @@ import {
   getAuthAccessManagementOptionsOptions,
 } from "@sixb/client/hooks"
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
   Button,
   Dialog,
   DialogClose,
@@ -31,7 +41,7 @@ import {
 import { useIsMobile } from "@sixb/ui/hooks"
 import { cn } from "@sixb/ui/lib/utils"
 import { useQuery, useQueryClient } from "@tanstack/react-query"
-import { Box, Check, ChevronDown, Globe, MessagesSquare, Users, X } from "lucide-react"
+import { Box, Check, ChevronDown, Copy, Globe, Link2, MessagesSquare, Users, X } from "lucide-react"
 import { type ReactNode, type RefObject, useRef, useState } from "react"
 import { Link } from "react-router-dom"
 import {
@@ -43,11 +53,13 @@ import {
 import { threadPath } from "../agent/thread-navigation"
 import { objectHref } from "../pages/routes"
 import { useCurrentUser } from "../session"
+import { useCopyFeedback } from "./copy-feedback"
 import { useHolderLabel } from "./holders"
 import { useArtifactMessages } from "./messages"
 import { PersonAvatar } from "./person-avatar"
 
 type Person = GetArtifactSharingResponse["people"][number]
+type ArtifactLink = GetArtifactSharingResponse["links"][number]
 type Principal = Person["principal"]
 type Role = Person["role"]
 
@@ -56,9 +68,9 @@ const GROUPS_STALE_MS = 5 * 60_000
 
 /**
  * Whom an artifact is shared with, from its header: its owner adds people and groups, each as a
- * viewer or an editor, and under General access, turns on everyone in the project; the
- * conversations and objects that also reach it are listed, each opening where it is removed. A
- * dialog, or a drawer on a phone.
+ * viewer or an editor; under General access, turns on everyone in the project and a link anyone
+ * may view it with; the conversations and objects that also reach it are listed, each opening
+ * where it is removed. A dialog, or a drawer on a phone.
  */
 export function ShareDialog({
   artifactId,
@@ -171,6 +183,19 @@ function SharePanel({
   const share = (entries: readonly { readonly principal: SharePrincipal; readonly role: Role }[]) =>
     shareArtifact({ path: { artifactId }, body: { entries: [...entries] }, throwOnError: true })
 
+  const links = sharing.data?.links ?? []
+  /**
+   * Turns the link on with a new address, or off: every link it had stops opening. The new one is
+   * made first, so a link that fails to be made leaves the old one opening.
+   */
+  const setLink = (on: boolean) =>
+    change("link", async () => {
+      if (on) await createArtifactLink({ path: { artifactId }, throwOnError: true })
+      for (const link of links) {
+        await revokeArtifactLink({ path: { linkId: link.id }, throwOnError: true })
+      }
+    })
+
   const setRole = (principal: Principal, role: Role | null) =>
     change(principalKey(principal), () =>
       role
@@ -256,6 +281,11 @@ function SharePanel({
               role={everyone?.role ?? null}
               busy={pending.has("project")}
               onRole={(role) => void setRole({ type: "project" }, role)}
+            />
+            <AnyoneWithLinkRow
+              link={links[0] ?? null}
+              busy={pending.has("link")}
+              onLink={(on) => void setLink(on)}
             />
           </ul>
         </section>
@@ -447,6 +477,126 @@ function EveryoneRow({
   )
 }
 
+/**
+ * The link anyone may view the artifact with, at its latest version: on or off, its address to
+ * copy while it is on, and a new address in place of one that went where it shouldn't.
+ */
+function AnyoneWithLinkRow({
+  link,
+  busy,
+  onLink,
+}: {
+  readonly link: ArtifactLink | null
+  readonly busy: boolean
+  readonly onLink: (on: boolean) => void
+}) {
+  const messages = useArtifactMessages().share
+  const { copied, copy } = useCopyFeedback()
+  const url = link?.url ?? null
+
+  return (
+    <Row
+      icon={
+        <RowIcon>
+          <Link2 />
+        </RowIcon>
+      }
+      name={messages.anyoneWithLink}
+      detail={url ? url.replace(/^https?:\/\//, "") : undefined}
+      action={
+        <span className="flex shrink-0 items-center gap-0.5">
+          {url ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={copied ? messages.linkCopied : messages.copyLink}
+              title={copied ? messages.linkCopied : messages.copyLink}
+              className="text-muted-foreground hover:text-foreground"
+              onClick={() => void copy(url)}
+            >
+              {copied ? <Check /> : <Copy />}
+            </Button>
+          ) : null}
+          <LinkMenu on={link !== null} busy={busy} onLink={onLink} />
+        </span>
+      }
+    />
+  )
+}
+
+/**
+ * Whether anyone with the link may view it, and, while they may, a new address for it: asked
+ * first, since the address people have stops opening.
+ */
+function LinkMenu({
+  on,
+  busy,
+  onLink,
+}: {
+  readonly on: boolean
+  readonly busy: boolean
+  readonly onLink: (on: boolean) => void
+}) {
+  const messages = useArtifactMessages().share
+  const [resetting, setResetting] = useState(false)
+  const options = [
+    { on: false, label: messages.noAccess },
+    { on: true, label: messages.canView },
+  ]
+
+  return (
+    <>
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger
+          disabled={busy}
+          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg px-2 text-xs font-medium text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 data-[state=open]:bg-muted data-[state=open]:text-foreground"
+        >
+          {busy ? <Spinner className="size-3.5" /> : null}
+          {on ? messages.canView : messages.noAccess}
+          <ChevronDown className="size-3" aria-hidden="true" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-44">
+          {options.map((option) => (
+            <DropdownMenuItem
+              key={option.label}
+              className="gap-2"
+              onSelect={() => option.on !== on && onLink(option.on)}
+            >
+              <Check
+                className={cn("size-3.5", option.on === on ? "opacity-100" : "opacity-0")}
+                aria-hidden="true"
+              />
+              {option.label}
+            </DropdownMenuItem>
+          ))}
+          {on ? (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem className="gap-2" onSelect={() => setResetting(true)}>
+                <span className="size-3.5" aria-hidden="true" />
+                {messages.resetLink}
+              </DropdownMenuItem>
+            </>
+          ) : null}
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <AlertDialog open={resetting} onOpenChange={setResetting}>
+        <AlertDialogContent size="sm">
+          <AlertDialogHeader>
+            <AlertDialogTitle>{messages.resetTitle}</AlertDialogTitle>
+            <AlertDialogDescription>{messages.resetDetail}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{messages.cancel}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => onLink(true)}>{messages.resetLink}</AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  )
+}
+
 function Row({
   icon,
   name,
@@ -464,7 +614,7 @@ function Row({
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm font-medium text-foreground">{name}</span>
         {detail ? (
-          <span className="mt-0.5 block text-[11px] text-muted-foreground">{detail}</span>
+          <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">{detail}</span>
         ) : null}
       </span>
       {action}
@@ -606,7 +756,7 @@ function LinkRow({
         <RowIcon>{icon}</RowIcon>
         <span className="min-w-0 flex-1">
           <span className="block truncate text-sm font-medium text-foreground">{name}</span>
-          <span className="mt-0.5 block text-[11px] text-muted-foreground">{detail}</span>
+          <span className="mt-0.5 block truncate text-[11px] text-muted-foreground">{detail}</span>
         </span>
       </Link>
     </li>

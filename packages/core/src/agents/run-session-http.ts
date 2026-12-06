@@ -186,6 +186,7 @@ export function createHttpAgentRunSession<TRun extends AgentRunRecord>(
       query: (...args) => call("artifacts.query", args),
       media: (...args) => call("artifacts.media", args),
       updatable: (artifactId) => call("artifacts.updatable", [artifactId]),
+      linked: (artifactIds) => call("artifacts.linked", [artifactIds]),
       publish: (publish) => call("artifacts.publish", [publish]),
       turnWrites: () => call("artifacts.turnWrites", []),
     },

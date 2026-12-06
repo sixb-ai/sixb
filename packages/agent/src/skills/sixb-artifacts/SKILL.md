@@ -85,6 +85,10 @@ edit in the app, such as a sheet's cells or columns, a canvas's notes and layout
 blocks, designed or not, but also another conversation or the project's code. Start from it as it is, and keep its changes in yours
 unless the user asks you to undo them; say what you built on when you reply.
 
+An entry with `"linked": true` can be viewed by anyone with its link, people outside the project
+among them: each update reaches them as you publish it. Before you add something they should not
+read, such as names, figures or notes meant for the team, ask the user.
+
 When others changed a canvas or a document while you worked, the update merges your changes with
 theirs and writes the merged result into the folder you updated from: keep editing it.
 

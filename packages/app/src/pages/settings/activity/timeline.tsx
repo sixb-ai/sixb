@@ -451,14 +451,18 @@ export function ConnectionStatus({ status }: { readonly status: Connection["stat
   return <Pill tone={tone}>{messages[status]}</Pill>
 }
 
+/** The definition Sixb issues every link to an artifact under. */
+const ARTIFACT_LINK_DEFINITION_ID = "sixb:artifact"
+
 /**
- * A shared link by its share definition, or by the end of its grant id once the grant is gone; the
- * full id is the element's title.
+ * A shared link by its share definition, or as a link to an artifact, or by the end of its grant
+ * id once the grant is gone; the full id is the element's title.
  */
 export function sharedLinkName(
   link: { readonly grantId: string; readonly definitionId?: string },
   messages: ActivityMessages["visits"]
 ): string {
+  if (link.definitionId === ARTIFACT_LINK_DEFINITION_ID) return messages.artifactLink
   return (
     link.definitionId ?? messages.sharedLinkId(link.grantId.replace(/[^a-zA-Z0-9]/g, "").slice(-6))
   )

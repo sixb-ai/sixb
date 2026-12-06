@@ -1,5 +1,9 @@
 import { deleteArtifact, type GetArtifactResponse, isSixbApiError } from "@sixb/client"
-import { getArtifactOptions, getArtifactQueryKey } from "@sixb/client/hooks"
+import {
+  getArtifactOptions,
+  getArtifactQueryKey,
+  getArtifactSharingOptions,
+} from "@sixb/client/hooks"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -28,6 +32,7 @@ import {
   ArrowLeft,
   ArrowUpRight,
   Check,
+  Globe,
   Link2,
   LoaderCircle,
   Maximize2,
@@ -671,8 +676,11 @@ function ArtifactHeader({
 }) {
   const messages = useArtifactMessages()
   // A shared link's guest has no link to pass on: the artifact's page opens nothing for anyone else.
-  const guest = useSharedGuest() !== null
+  const sharedGuest = useSharedGuest()
+  const guest = sharedGuest !== null
   const { artifact } = detail
+  // A link to this artifact shows its guest the latest version alone: there is no other to pick.
+  const latestOnly = sharedGuest?.destinationPath === `/artifacts/${artifact.id}`
   const live = holdsQueries(version)
   // A canvas held live is edited live, not as a draft the header saves: until its document holds
   // it, Edit waits. Only one the server never holds live is edited as a draft.
@@ -785,15 +793,18 @@ function ArtifactHeader({
       title={version.title}
       accessory={
         <>
-          <VersionMenu
-            detail={detail}
-            version={version}
-            onVersionChange={onVersionChange}
-            onRestored={() => onVersionChange(artifact.latestVersion)}
-          />
+          {latestOnly ? null : (
+            <VersionMenu
+              detail={detail}
+              version={version}
+              onVersionChange={onVersionChange}
+              onRestored={() => onVersionChange(artifact.latestVersion)}
+            />
+          )}
           <span className="hidden @sm:contents">
             <ArtifactHolders artifactId={artifact.id} />
           </span>
+          {detail.access === "update" && !guest ? <LinkGlobe artifactId={artifact.id} /> : null}
           {live ? <LiveStatus version={version} /> : null}
           {heldLive && (editsCanvas || liveView.state.connection === "offline") ? (
             <LiveSaveStatus state={liveView.state} />
@@ -918,6 +929,42 @@ function LiveUndo({ liveView }: { readonly liveView: LiveView }) {
         <Redo2 />
       </HeaderButton>
     </div>
+  )
+}
+
+/** Whom a link reaches changes rarely; the Share dialog reads it again when it changes it. */
+/** How long the header trusts whether the artifact's link is on, before reading it again. */
+const LINK_STALE_MS = 60_000
+
+/** Whether anyone with a link may view the artifact, for whoever may change it. */
+function useLinkOn(artifactId: string): boolean {
+  const sharing = useQuery({
+    ...getArtifactSharingOptions({ path: { artifactId } }),
+    staleTime: LINK_STALE_MS,
+    retry: false,
+  })
+  return (sharing.data?.links.length ?? 0) > 0
+}
+
+/**
+ * While anyone with a link may view the artifact, an editor sees a globe beside its title: each
+ * change they make reaches the link's guests too. Its owner sees it on Share.
+ */
+function LinkGlobe({ artifactId }: { readonly artifactId: string }) {
+  const messages = useArtifactMessages().share
+  if (!useLinkOn(artifactId)) return null
+
+  return (
+    <HeaderTooltip label={messages.linkNotice}>
+      <span
+        role="img"
+        tabIndex={0}
+        aria-label={messages.linkNotice}
+        className="inline-flex size-6 shrink-0 items-center justify-center rounded-full text-muted-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <Globe aria-hidden="true" className="size-3.5" />
+      </span>
+    </HeaderTooltip>
   )
 }
 
@@ -1556,7 +1603,10 @@ function HeaderLink({
   )
 }
 
-/** Opens whom the artifact is shared with, for its owner to change. */
+/**
+ * Opens whom the artifact is shared with, for its owner to change: a globe on it while anyone
+ * with the link may view it.
+ */
 function ShareButton({
   artifact,
   title,
@@ -1566,6 +1616,7 @@ function ShareButton({
 }) {
   const messages = useArtifactMessages().share
   const [open, setOpen] = useState(false)
+  const linkOn = useLinkOn(artifact.id)
   return (
     <>
       <Button
@@ -1573,8 +1624,10 @@ function ShareButton({
         size="sm"
         variant="secondary"
         className="ml-1 h-8 gap-1.5 rounded-full px-3.5"
+        title={linkOn ? messages.linkNotice : undefined}
         onClick={() => setOpen(true)}
       >
+        {linkOn ? <Globe aria-hidden="true" className="size-3.5" /> : null}
         {messages.share}
       </Button>
       <ShareDialog

@@ -15,7 +15,7 @@ const DAY_MS = 24 * 60 * 60_000
 async function setup() {
   const deps = createTestRuntimeDeps()
   const host = new SixbHost({ id: PROJECT, ontology: [], ...deps })
-  for (const id of ["usr_alice", "usr_bob"]) {
+  for (const id of ["usr_alice", "usr_bob", "usr_cleo"]) {
     await deps.storage.auth.users.create({ projectId: PROJECT, id, email: `${id}@example.com` })
   }
   const now = new Date("2026-12-01T12:00:00.000Z")
@@ -209,13 +209,17 @@ describe("sixb.artifacts.links", () => {
     expect(await guestOf(another)).toBeNull()
   })
 
-  test("is its owner's alone to create, see, and revoke", async () => {
+  // Guard proof: show links to the owner alone in `sharing` (artifacts/execution.ts); Bob, an
+  // editor, then sees none.
+  test("is its owner's alone to create and revoke; whoever may change it sees it", async () => {
     const { as, alice, document } = await setup()
     const artifactId = await document("Q3 review")
     await alice.artifacts.share(artifactId, [
       { principal: { type: "user", id: "usr_bob" }, role: "editor" },
+      { principal: { type: "project" }, role: "viewer" },
     ])
     const bob = as("usr_bob")
+    const cleo = as("usr_cleo")
 
     expect((await rejection(bob.artifacts.links.create(artifactId))).code).toBe("not_allowed")
     const link = await alice.artifacts.links.create(artifactId)
@@ -223,7 +227,11 @@ describe("sixb.artifacts.links", () => {
     expect((await alice.artifacts.sharing(artifactId))?.links.map((each) => each.id)).toEqual([
       link.id,
     ])
-    expect((await bob.artifacts.sharing(artifactId))?.links).toEqual([])
+    // Bob changes what its guests read, so he knows of it, and can copy it again; Cleo only reads it.
+    expect((await bob.artifacts.sharing(artifactId))?.links).toMatchObject([
+      { id: link.id, secret: link.secret },
+    ])
+    expect((await cleo.artifacts.sharing(artifactId))?.links).toEqual([])
     expect(await bob.artifacts.links.revoke(link.id)).toBeNull()
     expect((await alice.artifacts.sharing(artifactId))?.links).toHaveLength(1)
   })
