@@ -23,8 +23,6 @@ export interface ProjectionsPassInput {
  * looked up directly instead: every projection on the first pass (the cursor starts at the lake's
  * current position, and routes may have changed since the last process), and any projection
  * whose dispatch failed. A restart repeats that first pass, so the cursor needs no storage.
- *
- * Runs that lost their publication are the `runs` pass's (see `republishQueuedProjectionRuns`).
  */
 export function projectionsPass(input: ProjectionsPassInput): MaintenancePass {
   const recovery = new ProjectionRecovery(input)
@@ -164,7 +162,6 @@ class ProjectionRecovery {
         versionId: version.versionId,
         createdAt: version.createdAt.toISOString(),
       },
-      metadata: { dispatchSource: "lake-reconciliation" },
     })
   }
 }

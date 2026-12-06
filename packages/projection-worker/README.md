@@ -1,19 +1,18 @@
 # @sixb/projection-worker
 
-Queue worker for materializing committed dataset versions into the Sixb ontology.
+Worker for materializing committed dataset versions into the Sixb ontology.
 
-One deterministic `projection.run.requested` job carries only a durable `runId`. The worker loads the pinned dataset version, projection identity, and execution from storage, validates their link, then routes replacement or telemetry input through the internal ontology mutation runtime.
+The worker claims a queued projection run straight from its row in storage. The run pins the dataset version and projection identity; the worker validates their link, then routes replacement or telemetry input through the internal ontology mutation runtime.
 
 ## Responsibilities
 
-- replay an existing terminal run before reading registry or lake state
+- settle a claimed run whose projection revision has moved on, before reading lake state
 - validate the pinned projection and dataset-version identity
-- restore the immutable execution linked to the projection-run record
-- claim and fence one materialization attempt independently of that execution identity
+- fence every commit with the token its claim returned
 - read the exact committed dataset version from lake storage
 - stage and atomically activate object/link replacement snapshots through the Materializer
 - append telemetry in resumable fixed physical batches
-- leave transient failures running for queue redelivery; terminalize only confirmed outcomes
+- hand a transiently failed run back with its progress, to be claimed again after a backoff; end the run only on a confirmed outcome
 
 ## Usage
 

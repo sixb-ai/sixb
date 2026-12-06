@@ -42,12 +42,12 @@ function watchRecordReads(value: unknown): () => number {
 
 test("claim and settlement do not revisit the retained job population", async () => {
   const queues = new InMemoryQueues()
-  const queue = queues.projections
+  const queue = queues.workflows
   await queue.enqueue({
     projectId: "test",
     jobs: Array.from({ length: 5000 }, (_, i) => ({
       id: String(i),
-      type: "projection.run.requested" as const,
+      type: "workflow.run.requested" as const,
       payload: { runId: String(i) },
     })),
   })
@@ -61,7 +61,7 @@ test("claim and settlement do not revisit the retained job population", async ()
   // Terminal history remains authoritative for deduplication, including its attempt count.
   const [same] = await queue.enqueue({
     projectId: "test",
-    jobs: [{ id: "0", type: "projection.run.requested", payload: { runId: "different" } }],
+    jobs: [{ id: "0", type: "workflow.run.requested", payload: { runId: "different" } }],
   })
   expect(same).toMatchObject({ id: "0", attempt: 1, payload: { runId: "0" } })
 })
@@ -69,13 +69,13 @@ test("claim and settlement do not revisit the retained job population", async ()
 test("renewal replaces the wake-up time and retry reorders a delayed job", async () => {
   let now = origin
   clock = nowSpy().mockImplementation(() => now)
-  const queue = new InMemoryQueues().projections
+  const queue = new InMemoryQueues().workflows
   await queue.enqueue({
     projectId: "test",
     jobs: [
       {
         id: "a",
-        type: "projection.run.requested",
+        type: "workflow.run.requested",
         availableAt: iso(origin),
         payload: { runId: "a" },
       },
@@ -110,13 +110,13 @@ test("renewal replaces the wake-up time and retry reorders a delayed job", async
 test("ready jobs respect a backwards clock adjustment", async () => {
   let now = origin
   clock = nowSpy().mockImplementation(() => now)
-  const queue = new InMemoryQueues().projections
+  const queue = new InMemoryQueues().workflows
   await queue.enqueue({
     projectId: "test",
     jobs: [
       {
         id: "a",
-        type: "projection.run.requested",
+        type: "workflow.run.requested",
         availableAt: iso(origin),
         payload: { runId: "a" },
       },
@@ -132,13 +132,13 @@ test("ready jobs respect a backwards clock adjustment", async () => {
 // Cache `now + leaseMs` instead of Date.getTime() to reproduce this regression.
 test("fractional leases expire at the timestamp returned to the worker", async () => {
   clock = nowSpy().mockReturnValue(origin)
-  const queue = new InMemoryQueues().projections
+  const queue = new InMemoryQueues().workflows
   await queue.enqueue({
     projectId: "test",
     jobs: [
       {
         id: "a",
-        type: "projection.run.requested",
+        type: "workflow.run.requested",
         availableAt: iso(origin),
         payload: { runId: "a" },
       },
@@ -161,12 +161,12 @@ test("fractional leases expire at the timestamp returned to the worker", async (
 // Move timestamp construction after takeReady() to reproduce: the rejected batch disappears.
 test("an unrepresentable lease cannot remove jobs from the delivery index", async () => {
   clock = nowSpy().mockReturnValue(origin)
-  const queue = new InMemoryQueues().projections
+  const queue = new InMemoryQueues().workflows
   await queue.enqueue({
     projectId: "test",
     jobs: ["a", "b"].map((id) => ({
       id,
-      type: "projection.run.requested" as const,
+      type: "workflow.run.requested" as const,
       availableAt: iso(origin),
       payload: { runId: id },
     })),
@@ -193,12 +193,12 @@ test("mixed retries, renewals and settlements agree with a reference scheduler",
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
     return seed % limit
   }
-  const queue = new InMemoryQueues().projections
+  const queue = new InMemoryQueues().workflows
   const jobs = await queue.enqueue({
     projectId: "test",
     jobs: Array.from({ length: 200 }, (_, i) => ({
       id: String(i),
-      type: "projection.run.requested" as const,
+      type: "workflow.run.requested" as const,
       availableAt: iso(origin + random(100)),
       payload: { runId: String(i) },
     })),

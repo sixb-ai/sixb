@@ -29,10 +29,15 @@ export interface PgRunExecutionColumns {
 
 /** One table of recoverable runs. Only its name, and how a row reads, differ between primitives. */
 export interface PgRunTable<TRow extends PgRunExecutionColumns, TRun> {
-  readonly name: "sync_runs" | "pipeline_runs" | "workflow_runs"
+  readonly name: "sync_runs" | "pipeline_runs" | "workflow_runs" | "projection_runs"
   readonly returning: string
   /** Runs of one group run one at a time. */
   readonly group?: PgRunGroup<TRun>
+  /**
+   * Set when a running run's `error` says why its last attempt failed, as a projection's does: a
+   * claim then keeps it, and only the run's end replaces it.
+   */
+  readonly keepsAttemptError?: boolean
   toRun(row: TRow): TRun
   notFound(projectId: string, id: string): Error
   staleExecution(id: string): Error
@@ -207,7 +212,8 @@ export async function takePgRun<TRow extends PgRunExecutionColumns, TRun>(
   const [updated] = await tx.unsafe<TRow[]>(
     `UPDATE ${table.name}
      SET status = 'running', started_at = $1, attempt = $2, execution_token = $3,
-         execution_queue_lease_expires_at = $4, available_at = NULL, error = NULL${recordedSet}
+         execution_queue_lease_expires_at = $4, available_at = NULL
+         ${table.keepsAttemptError ? "" : ", error = NULL"}${recordedSet}
      WHERE project_id = $5 AND id = $6
      RETURNING ${table.returning}`,
     [

@@ -29,15 +29,13 @@ export interface MaintenancePassesInput {
 export function createMaintenancePasses(input: MaintenancePassesInput): readonly MaintenancePass[] {
   const { projectId, lakeStorage } = input
 
-  const projections = projectionsOf(input)
-
   return recoveryPasses({
     projectId,
     lakeStorage,
-    projections,
+    projections: projectionsOf(input),
     triggers: triggersOf(input),
     ingest: input.ingest,
-    runs: input.runs && { ...input.runs, projections },
+    runs: input.runs,
   })
 }
 

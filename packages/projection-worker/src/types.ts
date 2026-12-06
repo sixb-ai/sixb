@@ -11,7 +11,6 @@ import type {
   ProjectionRunFailureCode,
   ProjectionRunRecord,
   ProjectionRunStorage,
-  RunExecution,
   SyncRunStorage,
 } from "@sixb/core/storage"
 
@@ -29,16 +28,15 @@ export interface ProjectionWorkerContext {
 }
 
 export type ProjectionJob = ProjectionMaterializationIdentity & {
-  /** Stable logical run id; identical to the durable queue job id. */
+  /** The run's id, derived from its identity. */
   readonly id: string
 }
 
 export interface RunProjectionJobInput {
   readonly runtime: ProjectionWorkerContext
-  readonly job: ProjectionJob
+  /** The run, and the token of the execution holding it. */
+  readonly claim: ProjectionRunClaim
   readonly signal?: AbortSignal
-  /** The execution this delivery takes the run under, with the lease behind it. */
-  readonly execution?: RunExecution
   /**
    * Clock for the missing-target grace window, measured from the run's own `startedAt`.
    *
@@ -46,8 +44,6 @@ export interface RunProjectionJobInput {
    * not a general injection point.
    */
   readonly now?: () => number
-  /** Test seam only. Production always uses the protocol constant (500 physical rows). */
-  readonly telemetryBatchSize?: number
   readonly onRunFailed?: ProjectionRunFailedHandler
 }
 
@@ -59,7 +55,7 @@ export type ProjectionRunFailedHandler = (
 
 export interface ProjectionJobResult {
   readonly run: ProjectionRunRecord
-  /** True when a terminal redelivery required no source read. */
+  /** True when the run had already ended by the time this execution failed. */
   readonly replayedTerminal: boolean
 }
 

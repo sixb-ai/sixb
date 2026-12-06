@@ -659,12 +659,6 @@ describe("startSixbRuntime", () => {
         (value) => value.total === 1
       )
       expect(projectionRuns.runs[0]?.progress.sourceRowsRead).toBe(1)
-
-      const projectionJobs = await sixb.queues.projections.claim({
-        projectId: sixb.id,
-        workerId: "observer",
-      })
-      expect(projectionJobs).toHaveLength(0)
       expect(runtime.warnings).toHaveLength(0)
     } finally {
       await runtime?.stop()

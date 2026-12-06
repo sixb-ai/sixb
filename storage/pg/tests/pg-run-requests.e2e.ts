@@ -134,7 +134,7 @@ async function project(options: { readonly defaultIsolation?: "repeatable read" 
     return row
   }
 
-  const jobs = async (queue: "workflows" | "projections") =>
+  const jobs = async (queue: "workflows") =>
     (await queues[queue].claim({ projectId: host.id, workerId: "test", limit: 100 })).length
 
   const joins = async (table: "sync_run_joins" | "pipeline_run_joins") => {
@@ -362,7 +362,7 @@ describe("Run requests on PostgreSQL", () => {
   // neighbouring versions then read and write the same index pages and fail with
   // `serialization_failure`; dispatches of one version fail the same way instead of finding the run.
   test("concurrent projection dispatches for neighbouring dataset versions all queue their run", async () => {
-    const { host, lakeStorage, count, jobs } = await project()
+    const { host, lakeStorage, count } = await project()
     const dispatcher = new ProjectionRunDispatcher(host)
     const versions = await commitThreadVersions(lakeStorage, CONCURRENT)
 
@@ -375,11 +375,10 @@ describe("Run requests on PostgreSQL", () => {
       runs: CONCURRENT,
       executions: CONCURRENT,
     })
-    expect(await jobs("projections")).toBe(CONCURRENT)
   })
 
   test("one dataset version dispatched to a projection at once, live and by the reconciler, is one run", async () => {
-    const { host, lakeStorage, count, jobs } = await project()
+    const { host, lakeStorage, count } = await project()
     const dispatcher = new ProjectionRunDispatcher(host)
     const [version] = await commitThreadVersions(lakeStorage, 1)
     if (!version) throw new Error("No dataset version was committed.")
@@ -394,7 +393,6 @@ describe("Run requests on PostgreSQL", () => {
 
     // A dispatch that lost the race wrote nothing: its execution rolled back with its run.
     expect(await count("projection_runs", "projection")).toEqual({ runs: 1, executions: 1 })
-    expect(await jobs("projections")).toBe(1)
   })
 })
 

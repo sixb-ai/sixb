@@ -3,8 +3,6 @@ import type {
   AgentQueueJob,
   AgentQueueJobFailureCode,
   LakeQueueJob,
-  ProjectionQueueJobFailureCode,
-  ProjectionRunRequestedQueueJob,
   RenderQueueJob,
   TurnIndexingQueueJob,
   VectorIndexingQueueJob,
@@ -63,7 +61,7 @@ export interface BullMqQueuesOptions {
  *   - `BullMqQueues`      — the provider, holds the lanes (this class)
  *   - `BullMqQueue<T>`    — one lane, typed by its job payload, implements `Queue<T>`
  *
- * The lanes (`projections`, `workflows`, `lake`, ...) have different generic
+ * The lanes (`workflows`, `agents`, `lake`, ...) have different generic
  * types, which is why they cannot collapse into a single class: one `BullMqQueue<T>` cannot
  * represent every lane-specific job type at once.
  *
@@ -83,7 +81,6 @@ export class BullMqQueues implements Queues {
   >
   readonly lake: BullMqQueue<LakeQueueJob, "internal.unexpected" | "runtime.cancelled">
   readonly renders: BullMqQueue<RenderQueueJob, "internal.unexpected" | "runtime.cancelled">
-  readonly projections: BullMqQueue<ProjectionRunRequestedQueueJob, ProjectionQueueJobFailureCode>
   readonly workflows: BullMqQueue<WorkflowQueueJob, WorkflowQueueJobFailureCode>
   readonly agents: BullMqQueue<AgentQueueJob, AgentQueueJobFailureCode>
 
@@ -106,10 +103,6 @@ export class BullMqQueues implements Queues {
     this.turnIndexing = new BullMqQueue(shared, "turn.indexing")
     this.lake = new BullMqQueue(shared, "lake")
     this.renders = new BullMqQueue(shared, "renders")
-    this.projections = new BullMqQueue<
-      ProjectionRunRequestedQueueJob,
-      ProjectionQueueJobFailureCode
-    >(shared, "projection.runs")
     this.workflows = new BullMqQueue<WorkflowQueueJob, WorkflowQueueJobFailureCode>(
       shared,
       "workflow.runs"
@@ -124,7 +117,6 @@ export class BullMqQueues implements Queues {
 
   async close(): Promise<void> {
     await Promise.all([
-      this.projections.close(),
       this.workflows.close(),
       this.agents.close(),
       this.vectorIndexing.close(),

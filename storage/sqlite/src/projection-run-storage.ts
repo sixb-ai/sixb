@@ -12,16 +12,15 @@ import {
   assertProjectionRunQueueInput,
   assertProjectionRunRunning,
   assertProjectionRunStartInput,
-  canRequeueProjectionRunAfterEnqueueFailure,
   createProjectionRunClaim,
   createProjectionRunRecord,
-  failProjectionRunEnqueue,
   immutableDatasetVersionConflict,
   mergeProjectionRunProgress,
   type PersistedProjectionRunRecord,
   parseProjectionAttemptFailure,
   planProjectionRunFinish,
   planProjectionRunReclaim,
+  projectionRunExecution,
   projectionRunNotFound,
   publicProjectionRunRecord,
   requireTelemetryProjectionRun,
@@ -30,15 +29,14 @@ import {
   SUPERSEDING_PROJECTION_RUN_STATUSES,
   staleProjectionRunExecution,
 } from "@sixb/core/internal/projection-run-storage-provider"
-import { laterLease } from "@sixb/core/internal/storage"
 import type {
   AdvanceProjectionTelemetryCheckpointInput,
-  ConfirmRunExecutionInput,
+  ClaimedProjectionRun,
+  ClaimNextRunInput,
   ExecutionStorage,
-  FailProjectionRunEnqueueInput,
   FindSupersedingProjectionRunInput,
   FinishProjectionRunInput,
-  ListLapsedProjectionRunsInput,
+  HandBackRunInput,
   ListLatestProjectionRunsInput,
   ListLatestProjectionRunsResult,
   ListProjectionRunsInput,
@@ -53,13 +51,21 @@ import type {
   QueueProjectionRunInput,
   RecordProjectionAttemptFailureInput,
   RecordProjectionMissingTargetInput,
-  ReleaseRunExecutionInput,
+  RenewRunInput,
+  RunExecution,
   StartOrReclaimProjectionRunInput,
+  TakenRun,
   TelemetryProjectionRunRecord,
   UpdateProjectionRunInput,
 } from "@sixb/core/storage"
 import { PROJECTION_RUN_FAILURE_CODES, ProjectionRunError } from "@sixb/core/storage"
 import { queryLatestRunsByOwnerId } from "./latest-run-query"
+import {
+  claimNextSqliteRun,
+  handBackSqliteRun,
+  renewSqliteRun,
+  type SqliteRunTable,
+} from "./run-claim-sql"
 import {
   closeSqliteStoreConnection,
   openSqliteStoreConnection,
@@ -102,37 +108,7 @@ export class SqliteProjectionRunStorage implements ProjectionRunStorage {
     return runImmediateTransaction(this.db, () => {
       this.assertDatasetVersionIsImmutable(input)
       const existing = this.findRow(input.projectId, input.id)
-      if (existing) {
-        const restored = restoreProjectionRunRow(existing)
-        if (!canRequeueProjectionRunAfterEnqueueFailure(restored, input)) {
-          throw duplicateProjectionRun(input)
-        }
-        const queuedAt = input.queuedAt ?? new Date()
-        const result = this.db
-          .query(
-            `
-              UPDATE projection_runs
-              SET status = 'queued', queued_at = ?, started_at = NULL, finished_at = NULL,
-                attempt = 0, execution_token = NULL, next_batch_ordinal = ?, next_row_offset = ?,
-                input_exhausted = ?, missing_target_object_type_id = NULL,
-                missing_target_object_id = NULL, missing_target_batch_ordinal = NULL,
-                missing_target_first_seen_at = NULL, source_rows_read = 0,
-                source_rows_skipped = 0, source_changes_read = NULL, error = NULL
-              WHERE project_id = ? AND id = ? AND status = 'failed'
-                AND json_extract(error, '$.code') = 'queue.enqueue_failed'
-            `
-          )
-          .run(
-            queuedAt.toISOString(),
-            input.fixedBatchSize === undefined ? null : 0,
-            input.fixedBatchSize === undefined ? null : 0,
-            input.fixedBatchSize === undefined ? null : 0,
-            input.projectId,
-            input.id
-          )
-        if (result.changes !== 1) throw duplicateProjectionRun(input)
-        return rowToProjectionRunRecord(this.requireRow(input.projectId, input.id))
-      }
+      if (existing) throw duplicateProjectionRun(input)
 
       const record = createProjectionRunRecord(input)
       try {
@@ -181,7 +157,8 @@ export class SqliteProjectionRunStorage implements ProjectionRunStorage {
           `
             UPDATE projection_runs
             SET status = 'running', started_at = COALESCE(started_at, ?), finished_at = NULL,
-              attempt = ?, execution_token = ?, execution_queue_lease_expires_at = ?
+              attempt = ?, execution_token = ?, execution_queue_lease_expires_at = ?,
+              available_at = NULL
             WHERE project_id = ? AND id = ?
               AND (
                 (status = 'queued' AND execution_token IS NULL)
@@ -204,85 +181,21 @@ export class SqliteProjectionRunStorage implements ProjectionRunStorage {
     })
   }
 
-  async confirmExecutionOwnership(input: ConfirmRunExecutionInput): Promise<ProjectionRunRecord> {
-    return runImmediateTransaction(this.db, () => {
-      const existing = restoreProjectionRunRow(this.requireRow(input.projectId, input.id))
-      if (existing.status !== "running" || existing.executionToken !== input.executionToken) {
-        throw staleProjectionRunExecution(input.id)
-      }
+  async claimNext(input: ClaimNextRunInput): Promise<TakenRun<ClaimedProjectionRun> | null> {
+    const taken = claimNextSqliteRun(this.db, PROJECTION_RUNS, input.projectId)
+    if (!taken) return null
 
-      this.db
-        .query(
-          `
-            UPDATE projection_runs SET execution_queue_lease_expires_at = ?
-            WHERE project_id = ? AND id = ?
-          `
-        )
-        .run(
-          laterLease(existing.queueLeaseExpiresAt, input.queueLeaseExpiresAt).toISOString(),
-          input.projectId,
-          input.id
-        )
-
-      return rowToProjectionRunRecord(this.requireRow(input.projectId, input.id))
-    })
+    const { execution } = taken.run
+    if (!execution) throw staleProjectionRunExecution(taken.run.id)
+    return { outcome: taken.outcome, run: { ...taken.run, execution } }
   }
 
-  async listLapsed(input: ListLapsedProjectionRunsInput): Promise<readonly ProjectionRunRecord[]> {
-    const rows = this.db
-      .query(
-        `
-        SELECT * FROM projection_runs
-        WHERE project_id = ? AND status = 'running' AND execution_queue_lease_expires_at <= ?
-        ORDER BY execution_queue_lease_expires_at
-        LIMIT ?
-        `
-      )
-      .all(input.projectId, input.lapsedBy.toISOString(), input.limit) as DatabaseRow[]
-
-    return rows.map(rowToProjectionRunRecord)
+  async renew(input: RenewRunInput): Promise<boolean> {
+    return renewSqliteRun(this.db, PROJECTION_RUNS, input)
   }
 
-  async releaseExecution(input: ReleaseRunExecutionInput): Promise<void> {
-    this.db
-      .query(
-        `
-          UPDATE projection_runs SET execution_queue_lease_expires_at = ?
-          WHERE project_id = ? AND id = ? AND status = 'running' AND execution_token = ?
-        `
-      )
-      .run(
-        (input.releasedAt ?? new Date()).toISOString(),
-        input.projectId,
-        input.id,
-        input.executionToken
-      )
-  }
-
-  async failEnqueue(input: FailProjectionRunEnqueueInput): Promise<ProjectionRunRecord> {
-    return runImmediateTransaction(this.db, () => {
-      const existing = restoreProjectionRunRow(this.requireRow(input.projectId, input.id))
-      const failed = failProjectionRunEnqueue(existing, input)
-      if (!failed.finishedAt || !failed.error) {
-        throw new ProjectionRunError(`[SixbSqlite] Projection run '${input.id}' did not finish.`)
-      }
-      const result = this.db
-        .query(
-          `
-            UPDATE projection_runs
-            SET status = 'failed', finished_at = ?, error = ?
-            WHERE project_id = ? AND id = ? AND status = 'queued'
-          `
-        )
-        .run(
-          failed.finishedAt.toISOString(),
-          serializeSixbFailure(failed.error, PROJECTION_RUN_FAILURE_CODES),
-          input.projectId,
-          input.id
-        )
-      if (result.changes !== 1) throw duplicateProjectionRun(input)
-      return rowToProjectionRunRecord(this.requireRow(input.projectId, input.id))
-    })
+  async handBack(input: HandBackRunInput): Promise<boolean> {
+    return handBackSqliteRun(this.db, PROJECTION_RUNS, input)
   }
 
   async lockForMaterialization(
@@ -713,6 +626,21 @@ function createFreshExecutionToken(previous: string | null): string {
   return token
 }
 
+/** A projection's runs share the claim every run table has; any number run side by side. */
+const PROJECTION_RUNS: SqliteRunTable<
+  DatabaseRow,
+  ProjectionRunRecord & { readonly execution?: RunExecution }
+> = {
+  name: "projection_runs",
+  keepsAttemptError: true,
+  toRun: (row) => {
+    const record = restoreProjectionRunRow(row)
+    return { ...publicProjectionRunRecord(record), execution: projectionRunExecution(record) }
+  },
+  notFound: projectionRunNotFound,
+  staleExecution: staleProjectionRunExecution,
+}
+
 function rowToProjectionRunRecord(row: DatabaseRow): ProjectionRunRecord {
   return publicProjectionRunRecord(restoreProjectionRunRow(row))
 }
@@ -743,6 +671,7 @@ function restoreProjectionRunRow(row: DatabaseRow): StoredProjectionRunRecord {
     queueLeaseExpiresAt: row.execution_queue_lease_expires_at
       ? new Date(row.execution_queue_lease_expires_at)
       : undefined,
+    availableAt: row.available_at ? new Date(row.available_at) : undefined,
     fixedBatchSize: optionalDatabaseSafeInteger(row.fixed_batch_size, "fixedBatchSize"),
     nextBatchOrdinal: optionalDatabaseSafeInteger(row.next_batch_ordinal, "nextBatchOrdinal"),
     nextRowOffset: optionalDatabaseSafeInteger(row.next_row_offset, "nextRowOffset"),
@@ -816,6 +745,7 @@ interface DatabaseRow {
   attempt: number
   execution_token: string | null
   execution_queue_lease_expires_at: string | null
+  available_at: string | null
   fixed_batch_size: number | null
   next_batch_ordinal: number | null
   next_row_offset: number | null
