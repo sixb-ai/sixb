@@ -1574,7 +1574,6 @@ ${renderSharedMetadataHead(metadata)}
       // beside the app's own pages and empty on a share domain. A secret is 22 base62 characters
       // and never holds the "_" every grant id does.
       function consumeBootstrap() {
-        // The app opens links under /s/, a share domain at its root.
         const pathname = window.location.pathname
         const prefix = pathname.startsWith("/s/") ? "/s" : ""
         const match = /^\\/([^/]+)(\\/.*)?$/.exec(pathname.slice(prefix.length))

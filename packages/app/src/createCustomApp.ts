@@ -621,7 +621,8 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
         authEnabled: startOptions.authEnabled ?? authEnabled,
         publicEnv,
       })
-      const sharedIndexHtml = injectRuntimeConfig(await Bun.file(sharedIndexPath).text(), {
+      const sharedShell = await Bun.file(sharedIndexPath).text()
+      const sharedIndexHtml = injectRuntimeConfig(sharedShell, {
         apiBaseUrl: startOptions.apiBaseUrl ?? apiBaseUrl,
         authEnabled: false,
         publicEnv,
@@ -629,7 +630,7 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
       const runtimeApiBaseUrl = startOptions.apiBaseUrl ?? apiBaseUrl
       const shareHost = startOptions.shareOrigin ? new URL(startOptions.shareOrigin).host : null
       const shareIndexHtml = startOptions.shareOrigin
-        ? injectRuntimeConfig(await Bun.file(sharedIndexPath).text(), {
+        ? injectRuntimeConfig(sharedShell, {
             apiBaseUrl: startOptions.shareOrigin,
             authEnabled: false,
             publicEnv,
