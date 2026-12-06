@@ -73,7 +73,7 @@ afterEach(async () => {
   rmSync(`${root}-bin`, { recursive: true, force: true })
   if (leaked.length > 0) {
     throw new Error(
-      `[test] It left ${leaked.length} command(s) running: ${leaked.map(({ file, group }) => `group ${group} of ${file}`).join(", ")}`
+      `[test] It left ${leaked.length} command(s) running: ${leaked.map(({ file, group, members }) => `group ${group} of ${file}${members ? ` (${members})` : ""}`).join(", ")}`
     )
   }
 })
@@ -93,8 +93,34 @@ function groupRunning(group: number): boolean {
   }
 }
 
-/** The pid files under a directory whose group still runs. */
-function groupsLeftRunning(directory: string): { file: string; group: number }[] {
+/**
+ * Each process of a group, as `pid state ppid: command`, from `/proc`; empty elsewhere. The no-ps
+ * case below has failed here on Linux runners after its own check saw the group end: what is in
+ * the group then says why.
+ */
+function membersOf(group: number): string {
+  if (process.platform !== "linux") return ""
+
+  const members: string[] = []
+  for (const pid of readdirSync("/proc")) {
+    if (!/^\d+$/.test(pid)) continue
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, "utf8")
+      const [state, ppid, pgrp] = stat.slice(stat.lastIndexOf(")") + 2).split(" ")
+      if (Number(pgrp) !== group) continue
+      const command = readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ").trim()
+      members.push(
+        `${pid} ${state} ${ppid}: ${command || stat.slice(stat.indexOf("("), stat.lastIndexOf(")") + 1)}`
+      )
+    } catch {
+      // It ended while being read.
+    }
+  }
+  return members.join("; ")
+}
+
+/** The pid files under a directory whose group still runs, with what still runs in it. */
+function groupsLeftRunning(directory: string): { file: string; group: number; members: string }[] {
   const names = readdirSync(directory, { recursive: true }) as string[]
   return names
     .filter((name) => name.endsWith(".pid"))
@@ -107,7 +133,7 @@ function groupsLeftRunning(directory: string): { file: string; group: number }[]
         return []
       }
       return Number.isSafeInteger(group) && group > 1 && groupRunning(group)
-        ? [{ file, group }]
+        ? [{ file, group, members: membersOf(group) }]
         : []
     })
 }
@@ -406,7 +432,10 @@ describe("background commands", () => {
   // Removal proof: number ids per index (`bg_1`, `bg_2`…); two runs then both start `bg_1`.
   test("give each command an id no other run gives", async () => {
     const first = await commands.start({ handle, command: "true" })
-    const second = await new BackgroundCommands().start({ handle, command: "true" })
+    const others = new BackgroundCommands()
+    const second = await others.start({ handle, command: "true" })
+    // The check after each test stops what the shared instance started, and fails on the rest.
+    await others.stopAll()
 
     expect(first.id).not.toBe(second.id)
   })

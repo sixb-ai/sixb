@@ -450,6 +450,8 @@ describe("SQLite vector storage", () => {
     }
   })
 
+  // Replays every migration against a file: a few hundred ms here, past the default 5s on a
+  // starved runner.
   test("upgrades existing objects without promoting legacy arrays", async () => {
     const f = await fixture(false)
     try {
@@ -467,7 +469,7 @@ describe("SQLite vector storage", () => {
     } finally {
       await f.close()
     }
-  })
+  }, 20_000)
 
   test("malformed model outputs never replace vectors", async () => {
     const f = await fixture()

@@ -108,7 +108,7 @@ export function getSharedProvider(): BullMqQueues {
 /**
  * Clears every key on the dedicated test Redis. Called in the contract suite's per-test
  * `teardown` to give the next case a clean slate — the provider stays alive, only the data
- * goes. Safe because the test Redis container (`docker-compose.yml`, port 46379) is isolated
+ * goes. Safe because the test Redis container (`docker-compose.yml`, port 26379) is isolated
  * and used by this suite only.
  */
 export async function flushSharedRedis(): Promise<void> {

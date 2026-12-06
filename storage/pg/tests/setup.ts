@@ -8,8 +8,9 @@ const composeFile = `${import.meta.dir}/../docker-compose.yml`
 // pulled/started concurrently — a tighter timeout races postgres:17's cold start.
 // The migrations run here too, once, rather than inside the first test's timeout.
 beforeAll(async () => {
-  await Bun.$`docker compose -f ${composeFile} up -d --wait`.quiet()
-  process.env.DATABASE_URL = "postgresql://postgres:test@127.0.0.1:54329/postgres"
+  // Compose gives up before this hook does, and names the service that never became healthy.
+  await Bun.$`docker compose -f ${composeFile} up -d --wait --wait-timeout 50`.quiet()
+  process.env.DATABASE_URL = "postgresql://postgres:test@127.0.0.1:25329/postgres"
   await prepareTestDatabases()
 }, 60_000)
 
