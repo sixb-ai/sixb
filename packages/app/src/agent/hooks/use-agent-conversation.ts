@@ -75,6 +75,7 @@ import {
   resolveModelSelection,
 } from "../model-selection"
 import { transcriptMoves } from "../moves"
+import { pendingSendStoreFor, usePendingSends } from "../pending-sends"
 import { openQuestion } from "../questions/interpret"
 import type { QuestionComposerProps } from "../questions/question-composer"
 import { type RequesterSettings, sendWithRequesterSettings } from "../requester-settings"
@@ -118,15 +119,6 @@ import {
 import { useAgentThreadLists } from "./use-thread-lists"
 import { useThreadPlace } from "./use-thread-place"
 import { useThreadStream } from "./use-thread-stream"
-
-interface PendingSend {
-  readonly run: AgentRun
-  /**
-   * Keep the turn's user message at the top while it answers. A resumed turn has none to show: it
-   * continues under the card that resumed it, where the reader already is.
-   */
-  readonly anchor: boolean
-}
 
 /** Keys of the messages the reader sends, so each keeps its key once it is saved. */
 let sentMessageCount = 0
@@ -453,10 +445,16 @@ export function useAgentConversation({
     return pending.length === 0 ? read : [...read, ...pending]
   }, [threadId, approvalsQuery.data, pendingHereQuery.data])
 
-  const [pendingSend, setPendingSend] = useState<PendingSend | null>(null)
-  const [pendingUser, setPendingUser] = useState<PendingUserMessage | null>(null)
+  // What the reader sent and the turn it started, until the thread's reads show them. Kept beside
+  // the query cache, so the thread page a new conversation continues on opens on both.
+  const pendingSends = pendingSendStoreFor(queryClient)
+  const {
+    user: pendingUser,
+    send: pendingSend,
+    sentKeys,
+    handedOff,
+  } = usePendingSends(pendingSends, threadId)
   const [editingMessage, setEditingMessage] = useState<AgentMessageEditDraft | null>(null)
-  const [sentKeys, setSentKeys] = useState<ReadonlyMap<string, string>>(() => new Map())
   const [sendError, setSendError] = useState<{
     threadId: string | null
     failure: TurnFailure
@@ -522,8 +520,11 @@ export function useAgentConversation({
     if (!terminalFromSnapshot && !terminalFromEvent) return
     if (live.finalizedMessageId && !finalizedMessageInDurable) return
     if (!live.finalizedMessageId && !runs.some((run) => run.id === pendingSend.run.id)) return
-    setPendingSend(null)
+    pendingSends.setSend(pendingSend.run.threadId, (current) =>
+      current === pendingSend ? null : current
+    )
   }, [
+    pendingSends,
     pendingSend,
     activeRunId,
     streamRun,
@@ -535,11 +536,7 @@ export function useAgentConversation({
   ])
 
   useEffect(() => {
-    if (!pendingUser) return
-    if (pendingUser.threadId !== threadId) {
-      setPendingUser(null)
-      return
-    }
+    if (!pendingUser || threadId === null) return
     const replacedGone =
       pendingUser.replacesMessageId === undefined ||
       !savedMessages.some((message) => message.id === pendingUser.replacesMessageId)
@@ -548,28 +545,39 @@ export function useAgentConversation({
       replacedGone &&
       savedMessages.some((message) => message.id === pendingUser.messageId)
     ) {
-      setPendingUser(null)
+      pendingSends.setUser(threadId, (current) => (current === pendingUser ? null : current))
     }
-  }, [pendingUser, threadId, savedMessages])
+  }, [pendingSends, pendingUser, threadId, savedMessages])
+
+  // The thread's page has the message a new conversation handed it: the conversation that sent
+  // it, which showed it meanwhile, is gone or shows this thread now.
+  useEffect(() => {
+    if (threadId === null || handedOff?.threadId !== threadId) return
+    pendingSends.setUser(null, (current) => (current === handedOff ? null : current))
+  }, [pendingSends, handedOff, threadId])
 
   useEffect(() => {
     if (threadId === null || !waitingEdit) return
-    setPendingUser((current) =>
-      current?.threadId === threadId ? current : waitingEditPending(threadId, waitingEdit)
+    pendingSends.setUser(
+      threadId,
+      (current) => current ?? waitingEditPending(threadId, waitingEdit)
     )
-  }, [threadId, waitingEdit])
+  }, [pendingSends, threadId, waitingEdit])
 
   // An edit that waited and never became a message was set aside: withdrawn, or dropped once the
   // message it replaced was gone. The conversation shows what the thread holds again.
   useEffect(() => {
     if (!pendingUser?.replacesMessageId || pendingUser.messageId === null) return
-    if (pendingUser.threadId !== threadId || pendingSend !== null) return
+    if (threadId === null || pendingSend !== null) return
     if (!inboxQuery.isSuccess || inboxQuery.isFetching || messagesQuery.isFetching) return
 
     const waiting = inboxQuery.data.items.some((item) => item.messageId === pendingUser.messageId)
     const saved = savedMessages.some((message) => message.id === pendingUser.messageId)
-    if (!waiting && !saved && activeRunId === null) setPendingUser(null)
+    if (!waiting && !saved && activeRunId === null) {
+      pendingSends.setUser(threadId, (current) => (current === pendingUser ? null : current))
+    }
   }, [
+    pendingSends,
     pendingUser,
     threadId,
     pendingSend,
@@ -616,7 +624,7 @@ export function useAgentConversation({
   const approvalMode: AgentApprovalMode | undefined =
     chosenHere ?? (threadId !== null ? threadQuery.data?.approvalMode : defaultApprovalMode)
 
-  const activePending = pendingUser && pendingUser.threadId === threadId ? pendingUser : null
+  const activePending = pendingUser
   const visibleSavedMessages = useMemo(() => {
     if (!activePending?.replacesMessageId) return savedMessages
     const cut = savedMessages.findIndex((entry) => entry.id === activePending.replacesMessageId)
@@ -635,9 +643,16 @@ export function useAgentConversation({
     messages: visibleSavedMessages,
     messagesLoading: messagesQuery.isFetching,
   })
-  const presentation = editInFlight
-    ? ({ kind: "responding", queuedRun: null } as const)
-    : basePresentation
+  // A message on its way answers at once: the turn shows starting from Enter, not from when the API
+  // accepts it. A new conversation's shows so until its own page opens on the turn.
+  const sendInFlight =
+    activePending !== null &&
+    !editInFlight &&
+    (threadId === null || (activePending.messageId === null && pendingRun === null))
+  const presentation =
+    editInFlight || sendInFlight
+      ? ({ kind: "responding", queuedRun: null } as const)
+      : basePresentation
   const isRunning = presentation.kind === "responding"
   const waitingLonger = useExtendedWaitingStatus(
     presentation.kind === "responding" ? presentation.queuedRun : null
@@ -678,7 +693,7 @@ export function useAgentConversation({
       { path: { threadId: targetThreadId, itemId: item.id } },
       {
         onSuccess: () => {
-          setPendingUser(null)
+          pendingSends.setUser(targetThreadId, null)
           // The turn the edit stopped is still winding down: it shows as stopping.
           if (activeRunId !== null) setStoppingRunId(activeRunId)
           if (edit?.replacesMessageId) {
@@ -727,7 +742,7 @@ export function useAgentConversation({
         // A message for the running turn waits in the inbox, which the tray shows: only one that
         // starts a turn is the transcript's next message.
         if (where === "auto") {
-          setPendingUser({
+          pendingSends.setUser(targetThreadId, {
             key,
             threadId: targetThreadId,
             text,
@@ -762,6 +777,16 @@ export function useAgentConversation({
       }
 
       if (!currentAgent) return
+      // The message shows the moment it is sent, before the conversation exists.
+      const echo: PendingUserMessage = {
+        key,
+        threadId: null,
+        text,
+        attachments,
+        context,
+        messageId: null,
+      }
+      pendingSends.setUser(null, echo)
       // A conversation with a sandbox runs in the cloud: there is no folder to ask for.
       const sandbox = newThreadSandbox
       let place: NewThreadPlaceBody | null = {}
@@ -771,6 +796,7 @@ export function useAgentConversation({
       }
       if (!place) {
         // They cancelled choosing a folder: nothing was sent, and their message goes back.
+        pendingSends.setUser(null, (current) => (current?.key === key ? null : current))
         setDraftReseed((current) => ({
           text,
           attachments,
@@ -785,15 +811,9 @@ export function useAgentConversation({
         body: { ...(title ? { title } : {}), ...place, ...(sandbox ? { sandbox } : {}) },
       })
       createdThreadId = created.thread.id
-      setPendingUser({
-        key,
-        threadId: createdThreadId,
-        text,
-        attachments,
-        context,
-        messageId: null,
-      })
       const newThreadId = createdThreadId
+      // Its page reads the thread from here instead of waiting to read it again.
+      queryClient.setQueryData(threadQueryOptions(newThreadId).thread.queryKey, created.thread)
       // A mode chosen before the thread existed is the reader's choice in it from now on.
       if (chosenHere !== null && chosenHere !== defaultApprovalMode) {
         keepThreadApprovalMode(newThreadId, chosenHere).catch(() =>
@@ -809,15 +829,26 @@ export function useAgentConversation({
           },
         })
       )
+      // The thread's page opens on the message, and on its answer starting. Until it does, the
+      // message stays here too, handed off to the thread, so this page never shows empty between.
+      const accepted = {
+        ...echo,
+        threadId: newThreadId,
+        messageId: response.run?.triggerMessageId ?? null,
+      }
+      pendingSends.setUser(newThreadId, accepted)
+      pendingSends.setUser(null, (current) => (current?.key === key ? accepted : current))
       if (response.run) recordAcceptedSend(response.run, key)
       // The next new conversation starts from the default again.
       setChosenApprovalMode((current) => (current?.threadId === null ? null : current))
-      await queryClient.invalidateQueries({ queryKey: listAgentThreadsQueryKey() })
-      showCreatedThread(createdThreadId, selection)
+      void queryClient.invalidateQueries({ queryKey: listAgentThreadsQueryKey() })
+      showCreatedThread(newThreadId, selection)
     } catch (error) {
       // Restore the exact submitted snapshot. In particular, do not re-read ambient page context:
       // navigation may have changed it while the request was in flight.
-      setPendingUser(null)
+      const unsent = (current: PendingUserMessage | null) => (current?.key === key ? null : current)
+      pendingSends.setUser(targetThreadId, unsent)
+      if (createdThreadId) pendingSends.setUser(createdThreadId, unsent)
       setDraftReseed((current) => ({
         text,
         attachments,
@@ -846,9 +877,9 @@ export function useAgentConversation({
   // The saved message keeps the key the reader's pending copy had.
   const recordAcceptedSend = (run: AgentRun, key: string) => {
     watchRun(run)
-    setPendingSend({ run, anchor: true })
-    setSentKeys((current) => new Map(current).set(run.triggerMessageId, key))
-    setPendingUser((current) =>
+    pendingSends.setSend(run.threadId, { run, anchor: true })
+    pendingSends.keepKey(run.triggerMessageId, key)
+    pendingSends.setUser(run.threadId, (current) =>
       current && current.key === key ? { ...current, messageId: run.triggerMessageId } : current
     )
   }
@@ -869,7 +900,7 @@ export function useAgentConversation({
       {
         onSuccess: (response) => {
           watchRun(response.run)
-          setPendingSend({ run: response.run, anchor: true })
+          pendingSends.setSend(response.run.threadId, { run: response.run, anchor: true })
           void refreshThread(threadId)
         },
         onError: () => {
@@ -983,7 +1014,7 @@ export function useAgentConversation({
       )
       if (response.run) watchRun(response.run)
       if (response.run && response.run.threadId === threadId) {
-        setPendingSend({ run: response.run, anchor: false })
+        pendingSends.setSend(response.run.threadId, { run: response.run, anchor: false })
       }
       // "Always allow" raised the reader's mode here.
       if (decision.always) setChosenApprovalMode(null)
@@ -1009,7 +1040,7 @@ export function useAgentConversation({
       setContinuingThreadId(null)
       if (response.run) {
         watchRun(response.run)
-        setPendingSend({ run: response.run, anchor: true })
+        pendingSends.setSend(response.run.threadId, { run: response.run, anchor: true })
       }
       await refreshThread(threadId)
     } catch (error) {
@@ -1095,9 +1126,7 @@ export function useAgentConversation({
     !listedThreads.some((entry) => entry.id === threadId && entry.activeRunId !== null)
       ? 1
       : 0)
-  const anchorCurrentTurn = Boolean(
-    (pendingUser && pendingUser.threadId === threadId) || (pendingRun && pendingSend?.anchor)
-  )
+  const anchorCurrentTurn = Boolean(pendingUser || (pendingRun && pendingSend?.anchor))
   const composerPending =
     postMessage.isPending || editThreadMessage.isPending || createThread.isPending || resolvingPlace
   const currentSendError: AgentConversationSendError | null =
@@ -1265,7 +1294,7 @@ export function useAgentConversation({
     setEditingMessage(null)
     const key =
       messages.find((entry) => entry.id === messageId)?.key ?? `sent:${++sentMessageCount}`
-    setPendingUser({
+    pendingSends.setUser(targetThreadId, {
       key,
       threadId: targetThreadId,
       text,
@@ -1291,13 +1320,13 @@ export function useAgentConversation({
       } else if (response.item) {
         // It waits for the turn it stopped: its message takes this id once that turn ends.
         const waitingId = response.item.messageId
-        setPendingUser((current) =>
+        pendingSends.setUser(targetThreadId, (current) =>
           current && current.key === key ? { ...current, messageId: waitingId } : current
         )
       }
       await refreshThread(targetThreadId)
     } catch (error) {
-      setPendingUser(null)
+      pendingSends.setUser(targetThreadId, (current) => (current?.key === key ? null : current))
       setEditingMessage((current) => ({
         messageId,
         text,

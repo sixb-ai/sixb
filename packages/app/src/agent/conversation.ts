@@ -108,7 +108,8 @@ export interface AgentConversationMessage {
 /** What the reader sent, shown until the conversation holds the saved message. */
 export interface PendingUserMessage {
   readonly key: string
-  readonly threadId: string
+  /** Null while the conversation it starts is created; then that conversation's. */
+  readonly threadId: string | null
   readonly text: string
   readonly attachments: readonly AgentFileRef[]
   readonly context: readonly AgentContextEntryInput[]
@@ -738,8 +739,12 @@ export type AgentConversationTurn = AgentConversationTurnActions &
     | { readonly kind: "idle" }
     | {
         readonly kind: "responding"
-        /** The run answering. Its reply joins `messages` once it streams content. */
-        readonly runId: string
+        /**
+         * The run answering. Its reply joins `messages` once it streams content. Null from the
+         * moment the reader sends until the API accepts the message: the answer shows starting at
+         * once.
+         */
+        readonly runId: string | null
         /** The answer has waited in the queue longer than usual. */
         readonly waitingLonger: boolean
         /** The computer the answer waits for, while it is offline. */
@@ -791,9 +796,6 @@ export function conversationTurn(input: ConversationTurnInput): AgentConversatio
 
   switch (presentation.kind) {
     case "responding":
-      // A turn responds only while a run is followed.
-      if (input.activeRunId === null) return { ...actions, kind: "idle" }
-
       return {
         ...actions,
         kind: "responding",

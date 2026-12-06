@@ -276,6 +276,7 @@ function TranscriptView({
     turn.kind === "responding" &&
     !liveReply &&
     (justRead ||
+      turn.runId === null ||
       !messages.some((message) => message.role === "assistant" && message.runId === turn.runId))
 
   // A saved thread should open at the newest content, not at the first or last user turn. Only mark
