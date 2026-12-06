@@ -247,7 +247,7 @@ function hasRecoverableRuns({ definitions }: LoadedSixbHost): boolean {
  *   5. LakeWorker and RenderWorker (claim from queues)
  *   6. Orchestrator (subscribes to events, enqueues jobs, runs cron and the maintenance loop)
  *   7. API server, when this process serves it
- *   8. AgentWorker (claims from queues; its turns call the API)
+ *   8. AgentWorker (claims turns and workflow agent nodes from storage; its turns call the API)
  *
  * Shutdown order (producers before consumers):
  *   1. AgentWorker (ends its turns while the API still answers them)

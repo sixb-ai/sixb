@@ -34,22 +34,23 @@ waits up to 65 seconds for those it runs and their effects; one that crashes lea
 of the runs it was executing, with nothing to resume them.
 
 Posting a message to an [agent](../../../docs/models/built-in-agent.md) thread skips the
-orchestrator and enqueues onto `queues.agents` directly, while the API can enqueue a
+orchestrator and writes a queued turn, which an agent worker claims, while the API can queue a
 sync, pipeline, or workflow run on demand. These still flow through the queue/worker
 half of the model.
 
 ### Queues and workers
 
-Each worker claims from exactly one place. Sync, pipeline and projection workers claim queued runs
-straight from their run records in `storage`; every other worker has a queue of its own.
+Sync, pipeline and projection workers claim queued runs straight from their run records in
+`storage`, and agent workers claim queued turns and workflow agent nodes from theirs; the workflow
+worker has a queue of its own.
 
-| Worker       | Claims from                      | Queued by                                            |
-| ------------ | -------------------------------- | ---------------------------------------------------- |
-| `sync`       | sync run records (storage)       | orchestrator (sync triggers), or API run-request     |
-| `pipeline`   | pipeline run records (storage)   | orchestrator (pipeline triggers), or API run-request |
-| `projection` | projection run records (storage) | orchestrator, on `dataset.version.committed`         |
-| `workflow`   | `queues.workflows`               | orchestrator (scheduled), or API run-request         |
-| `agent`      | `queues.agents`                  | a posted agent-thread message, enqueued directly     |
+| Worker       | Claims from                                   | Queued by                                                             |
+| ------------ | --------------------------------------------- | --------------------------------------------------------------------- |
+| `sync`       | sync run records (storage)                    | orchestrator (sync triggers), or API run-request                      |
+| `pipeline`   | pipeline run records (storage)                | orchestrator (pipeline triggers), or API run-request                  |
+| `projection` | projection run records (storage)              | orchestrator, on `dataset.version.committed`                          |
+| `workflow`   | `queues.workflows`                            | orchestrator (scheduled), or API run-request                          |
+| `agent`      | agent runs and workflow agent nodes (storage) | a posted agent-thread message; the workflow worker, for an agent step |
 
 Actions have no queue and no worker.
 

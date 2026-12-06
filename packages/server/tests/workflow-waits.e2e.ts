@@ -111,13 +111,10 @@ async function finishCheck(
 ): Promise<void> {
   const projectId = host.id
   const nodeRunId = `${runId}:node:1`
-  const token = `agent:${runId}`
-
-  await storage.workflowRuns.agentNodes.start({
-    projectId,
-    nodeRunId,
-    execution: { token, queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
-  })
+  // The agent worker's claim, which gives the node its token.
+  const token = (await storage.workflowRuns.agentNodes.claimNext({ projectId }))?.run.execution
+    ?.token
+  if (!token) throw new Error("[Test] Expected the agent node to be claimed.")
 
   const woken = await storage.transaction(async (tx) => {
     const runs = tx.workflowRuns

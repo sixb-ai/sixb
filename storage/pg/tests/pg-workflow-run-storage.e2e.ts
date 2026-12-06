@@ -697,16 +697,10 @@ describe("PgWorkflowRunStorage", () => {
       actorId: "resolver-agent",
       prompt: "Resolve tr_1.",
     })
-    const running = await storage.workflowRuns.agentNodes.start({
-      projectId: "my-app",
-      nodeRunId: "wf-run-agent:node:0",
-      modelId: "test-model",
-      execution: {
-        token: "agent-exec-1",
-        queueLeaseExpiresAt: new Date("2026-05-08T10:15:00.000Z"),
-      },
-    })
-    expect(running).toMatchObject({ status: "running", attempt: 1, modelId: "test-model" })
+    const taken = await storage.workflowRuns.agentNodes.claimNext({ projectId: "my-app" })
+    const running = taken?.run
+    if (!running) throw new Error("Expected the agent node to be claimed.")
+    expect(running).toMatchObject({ status: "running", attempt: 1 })
     await expect(
       storage.workflowRuns.agentNodes.finish({
         projectId: "my-app",

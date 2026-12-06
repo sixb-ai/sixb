@@ -113,7 +113,7 @@ describe("BullMqQueues (Redis-specific)", () => {
   })
 
   describe("agent lane", () => {
-    test("accepts workflow-node jobs through the concrete provider type", async () => {
+    test("accepts model-call jobs through the concrete provider type", async () => {
       const provider = createTestQueues()
 
       try {
@@ -121,8 +121,8 @@ describe("BullMqQueues (Redis-specific)", () => {
           projectId: "project-a",
           jobs: [
             {
-              type: "agent.workflow-node.requested",
-              payload: { nodeRunId: "node-run-a" },
+              type: "agent.model-call.check.requested",
+              payload: { callId: "call-a" },
             },
           ],
         })
@@ -132,8 +132,8 @@ describe("BullMqQueues (Redis-specific)", () => {
           workerId: "agent-worker-a",
         })
         expect(claimed?.job).toMatchObject({
-          type: "agent.workflow-node.requested",
-          payload: { nodeRunId: "node-run-a" },
+          type: "agent.model-call.check.requested",
+          payload: { callId: "call-a" },
         })
       } finally {
         await provider.close()

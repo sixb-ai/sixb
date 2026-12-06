@@ -565,12 +565,8 @@ test("an agent step whose output ends the run leaves a repeated resume nothing t
   // The agent worker's part, which no model runs here: its step ends, and the run is due.
   const thread = { objectTypeId: "EmailThread", primaryId: "thread-417" }
   const nodeRunId = "thread-417:node:0"
-  const token = `agent-execution:${nodeRunId}`
-  await target.runs.agentNodes.start({
-    projectId,
-    nodeRunId,
-    execution: { token, queueLeaseExpiresAt: new Date(NOW.getTime() + 60_000) },
-  })
+  const token = (await target.runs.agentNodes.claimNext({ projectId }))?.run.execution?.token
+  if (!token) throw new Error("[Test] Expected the agent node to be claimed.")
   await target.runs.agentNodes.finish({
     projectId,
     nodeRunId,

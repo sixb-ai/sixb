@@ -298,13 +298,10 @@ async function finishAgentStepAndWake(
   output: Readonly<Record<string, JsonValue>>
 ): Promise<void> {
   const nodeRunId = `${runId}:node:${nodeIndex}`
-  const token = `agent-execution:${nodeRunId}`
-
-  await host.storage.workflowRuns!.agentNodes.start({
-    projectId: host.id,
-    nodeRunId,
-    execution: { token, queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
-  })
+  // The agent worker's claim, which gives the node its token.
+  const token = (await host.storage.workflowRuns!.agentNodes.claimNext({ projectId: host.id }))?.run
+    .execution?.token
+  if (!token) throw new Error("[Test] Expected the agent node to be claimed.")
 
   await host.storage.transaction(async (tx) => {
     const runs = tx.workflowRuns!
@@ -732,24 +729,10 @@ describe("runWorkflowJob", () => {
       nodeRunId: node!.id,
       nodeType: "agent",
     })
-    const [queuedAgentJob] = await sixb.queues.agents.claim({
-      projectId: sixb.id,
-      workerId: "agent-test-worker",
-    })
-    expect(queuedAgentJob?.job).toMatchObject({
-      type: "agent.workflow-node.requested",
-      payload: { nodeRunId: node!.id },
-    })
-
-    const token = "agent_execution_1"
-    await sixb.storage.workflowRuns!.agentNodes.start({
-      projectId: sixb.id,
-      nodeRunId: node!.id,
-      execution: {
-        token,
-        queueLeaseExpiresAt: new Date("2026-05-08T10:15:00.000Z"),
-      },
-    })
+    // The queued agent node is the request: an agent worker claims it from its table.
+    const claimed = await sixb.storage.workflowRuns!.agentNodes.claimNext({ projectId: sixb.id })
+    expect(claimed).toMatchObject({ outcome: "started", run: { nodeRunId: node!.id } })
+    const token = claimed!.run.execution!.token
     const output = {
       invoice: { objectTypeId: "Invoice", primaryId: "inv_1" },
       confidence: 0.97,
@@ -809,12 +792,9 @@ describe("runWorkflowJob", () => {
       },
     })
     const agentNode = parked.nodes[0]!
-    const token = "agent_execution_1"
-    await runs.agentNodes.start({
-      projectId: sixb.id,
-      nodeRunId: agentNode.id,
-      execution: { token, queueLeaseExpiresAt: new Date("2026-05-08T10:15:00.000Z") },
-    })
+    const claimed = await runs.agentNodes.claimNext({ projectId: sixb.id })
+    expect(claimed?.run.nodeRunId).toBe(agentNode.id)
+    const token = claimed!.run.execution!.token
     await runs.agentNodes.finish({
       projectId: sixb.id,
       nodeRunId: agentNode.id,

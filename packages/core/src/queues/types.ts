@@ -165,27 +165,6 @@ export interface WorkflowRunResumeRequestedQueueJob
 
 export type WorkflowQueueJob = WorkflowRunRequestedQueueJob | WorkflowRunResumeRequestedQueueJob
 
-/**
- * An agent turn is requested for a thread. The payload points to the durable queued run created
- * with the user message; the worker transitions it to running and installs the delivery's execution
- * token when this job is claimed.
- */
-export interface AgentRunRequestedQueueJob
-  extends QueueJob<
-    "agent.run.requested",
-    {
-      readonly runId: string
-    }
-  > {}
-
-export interface AgentWorkflowNodeRequestedQueueJob
-  extends QueueJob<
-    "agent.workflow-node.requested",
-    {
-      readonly nodeRunId: string
-    }
-  > {}
-
 export interface AgentAiUsageRecordRequestedQueueJob
   extends QueueJob<
     "agent.ai-usage.record.requested",
@@ -231,9 +210,11 @@ export interface AgentModelCallCheckRequestedQueueJob
     }
   > {}
 
+/**
+ * What the agent worker does beside its turns and workflow agent nodes, which it claims from their
+ * tables: model-call work that outlives the call.
+ */
 export type AgentQueueJob =
-  | AgentRunRequestedQueueJob
-  | AgentWorkflowNodeRequestedQueueJob
   | AgentAiUsageRecordRequestedQueueJob
   | AgentModelCallCheckRequestedQueueJob
 
