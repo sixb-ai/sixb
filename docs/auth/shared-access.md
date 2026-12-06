@@ -2,6 +2,8 @@
 
 Shared access gives someone a link to a specific object without adding them to your team. A Share definition controls what the link lets them read and which actions they may run.
 
+To share one [artifact](../artifacts/overview.md#share-a-link), such as a document or a canvas, its owner turns on its link from the artifact's page. That needs no Share definition.
+
 ## Define shared access
 
 Export a Share definition from `shares/`. This example shares one invoice and allows the recipient to run the project's `approveInvoice` action on it.
