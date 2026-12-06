@@ -23,10 +23,10 @@ export const RUN_LEASE_MS = 60_000
 export const ORPHANED_RUN_AFTER_MS = 24 * 60 * 60_000
 
 /**
- * A run lost for this long is ended rather than brought back: whatever it was asked for is a week
- * old, and a lost job cannot be told from a stopped queue, so the bound sits past a long outage.
+ * A run lost for this long, queued or with a lapsed lease, is ended rather than brought back:
+ * whatever it was asked for is a week old. The bound sits past a long outage of the workers.
  */
-const STALE_RUN_AFTER_MS = 7 * 24 * 60 * 60_000
+export const STALE_RUN_AFTER_MS = 7 * 24 * 60 * 60_000
 
 export interface ClaimRunInput {
   readonly projectId: string
@@ -169,7 +169,7 @@ function runHeldUntil(run: ClaimableRun): Date | undefined {
  * Whether a running run has no execution, and has not for long enough to be lost. Every execution
  * leaves one on the run, and a hand-back only lets its lease lapse, so this is an older version's.
  */
-export function isOrphanedRun(run: ClaimableRun, now: Date): boolean {
+function isOrphanedRun(run: ClaimableRun, now: Date): boolean {
   const heldUntil = runHeldUntil(run)
   return (
     run.status === "running" &&
@@ -254,16 +254,6 @@ type LostRunCandidate = ClaimableRun & {
    * is lost, and goes stale, from then, not from when it was queued.
    */
   readonly roomSince?: Date
-}
-
-/** Whether a lost run has been lost for so long that it should end, not go on. */
-export function isStaleRun(run: Omit<LostRunCandidate, "projectId">, now: Date): boolean {
-  return isStaleSince(lostSince(run), now)
-}
-
-/** Whether what a run was waiting for, since `since`, is too old to happen now. */
-export function isStaleSince(since: Date | number, now: Date): boolean {
-  return now.getTime() - since.valueOf() >= STALE_RUN_AFTER_MS
 }
 
 /**
