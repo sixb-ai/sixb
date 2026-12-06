@@ -15,7 +15,7 @@ import {
   stringEnum,
   type WorkflowDefinition,
 } from "@sixb/core"
-import { republishLostRuns } from "@sixb/core/internal/workers"
+import { endLostRuns } from "@sixb/core/internal/workers"
 import { hashWorkflowShape, workflowShape } from "@sixb/core/internal/workflows"
 import type { LanguageModel } from "@sixb/core/models"
 import type { WorkflowRunRecord } from "@sixb/core/storage"
@@ -589,7 +589,7 @@ describe("a run of a workflow the worker doesn't define", () => {
     const v2 = release([triage], shared)
     const wakeAt = (await readRun(v2, "thread-1"))!.wait!.wakeAt!
     const pass = (now: Date) =>
-      republishLostRuns({
+      endLostRuns({
         projectId: v2.id,
         storage: shared.storage,
         events: v2.events,
@@ -597,10 +597,10 @@ describe("a run of a workflow the worker doesn't define", () => {
       })
 
     // A day on, it is still left for a worker that defines it.
-    await expect(pass(new Date(wakeAt.getTime() + DAY_MS))).resolves.toEqual({ settled: 0 })
+    await expect(pass(new Date(wakeAt.getTime() + DAY_MS))).resolves.toEqual({ ended: 0 })
     await expect(readRun(v2, "thread-1")).resolves.toMatchObject({ status: "waiting" })
 
-    await expect(pass(new Date(wakeAt.getTime() + 7 * DAY_MS))).resolves.toEqual({ settled: 1 })
+    await expect(pass(new Date(wakeAt.getTime() + 7 * DAY_MS))).resolves.toEqual({ ended: 1 })
     await expect(readRun(v2, "thread-1")).resolves.toMatchObject({
       status: "cancelled",
       error: {

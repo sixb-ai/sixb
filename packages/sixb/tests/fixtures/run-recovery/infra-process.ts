@@ -20,7 +20,7 @@ import {
   migrateStorage,
   SixbHost,
 } from "@sixb/core"
-import { republishLostRuns } from "@sixb/core/internal/workers"
+import { endLostRuns } from "@sixb/core/internal/workers"
 import { DuckLakeStorage } from "@sixb/ducklake"
 import { PostgresStorage } from "@sixb/pg"
 import { PipelineWorker } from "@sixb/pipeline-worker"
@@ -296,7 +296,7 @@ if (phase === "orphan") {
   await queueRun()
   await writeAsAnOldWorker("now() - interval '25 hours'")
 
-  const result = await republishLostRuns({
+  const result = await endLostRuns({
     projectId,
     storage,
     events: host.events,

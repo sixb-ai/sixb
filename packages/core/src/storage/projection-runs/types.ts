@@ -265,6 +265,19 @@ export interface ListProjectionRunsResult {
   readonly total: number
 }
 
+export interface ListQueuedProjectionRunsInput {
+  readonly projectId: string
+  /** Runs queued at or before this. */
+  readonly queuedBefore: Date
+  readonly limit: number
+}
+
+export interface CancelQueuedProjectionRunInput {
+  readonly projectId: string
+  readonly id: string
+  readonly error: SixbFailure<ProjectionRunFailureCode>
+}
+
 export interface ListLatestProjectionRunsInput {
   readonly projectId: string
   readonly projectionIds: readonly string[]
@@ -323,6 +336,13 @@ export interface ProjectionRunStorage {
    * nothing, so it supersedes nothing either. Null for a telemetry run.
    */
   findSupersedingRun(input: FindSupersedingProjectionRunInput): Promise<ProjectionRunRecord | null>
+  /** Runs no claim has taken yet, oldest first. */
+  listQueued(input: ListQueuedProjectionRunsInput): Promise<readonly ProjectionRunRecord[]>
+  /**
+   * Ends a run no claim took, `cancelled`. It needs no token: nothing holds a queued run, nor has
+   * staged anything for it. Null, and nothing changes, once a claim took the run or it ended.
+   */
+  cancelQueued(input: CancelQueuedProjectionRunInput): Promise<ProjectionRunRecord | null>
   getById(params: { projectId: string; id: string }): Promise<ProjectionRunRecord | null>
   list(input: ListProjectionRunsInput): Promise<ListProjectionRunsResult>
   /** Superseded runs are skipped: the run that superseded them is the one that matters. */

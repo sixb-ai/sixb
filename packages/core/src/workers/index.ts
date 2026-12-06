@@ -4,7 +4,7 @@ export {
   waitUnlessAborted,
 } from "../shared/backoff"
 export { WorkerAbortError, WorkerUnhealthyError } from "./errors"
-export { countLostRuns, republishLostRuns } from "./lost-runs"
+export { countLostRuns, endLostRuns } from "./lost-runs"
 export type { QueueDelivery, QueueDeliveryState, QueueSettlementResult } from "./queue-delivery"
 export { QueueDeliveryLeaseLostError } from "./queue-delivery"
 export type { QueueWorkerConfig, QueueWorkerFailureDecision } from "./queue-worker"

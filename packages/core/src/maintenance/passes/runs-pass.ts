@@ -1,12 +1,12 @@
-import { type RepublishLostRunsInput, republishLostRuns } from "../../workers/lost-runs"
+import { type EndLostRunsInput, endLostRuns } from "../../workers/lost-runs"
 import type { MaintenancePass } from "../loop"
 import { recoveryPass } from "./recovery-pass"
 
-export type RunsPassInput = Omit<RepublishLostRunsInput, "now" | "limit">
+export type RunsPassInput = Omit<EndLostRunsInput, "now" | "limit">
 
-/** Ends the runs no claim should take up again (see `republishLostRuns`). */
+/** The one sweeper for runs: ends those no claim should take up again (see `endLostRuns`). */
 export function runsPass(input: RunsPassInput): MaintenancePass {
   return recoveryPass("runs", async () => {
-    await republishLostRuns({ ...input, now: new Date() })
+    await endLostRuns({ ...input, now: new Date() })
   })
 }

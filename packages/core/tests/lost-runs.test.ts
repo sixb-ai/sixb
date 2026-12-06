@@ -2,9 +2,14 @@ import { describe, expect, test } from "bun:test"
 import { InMemoryStorage } from "../src"
 import type { EventsAppendInput } from "../src/events/service"
 import { ORPHANED_RUN_AFTER_MS } from "../src/storage/run-claim"
-import { claimTestRun, createTestWorkflowExecution, queueTestPipelineRun } from "../src/testing"
+import {
+  claimTestRun,
+  createTestWorkflowExecution,
+  queueTestPipelineRun,
+  queueTestProjectionRun,
+} from "../src/testing"
 import { queueTestSyncRun } from "../src/testing/sync-execution"
-import { countLostRuns, republishLostRuns } from "../src/workers/lost-runs"
+import { countLostRuns, endLostRuns } from "../src/workers/lost-runs"
 
 const projectId = "lost-runs"
 const longAgo = new Date("2026-11-01T00:00:00.000Z")
@@ -22,7 +27,7 @@ function createFixture() {
   return {
     storage,
     emitted,
-    pass: (limit?: number) => republishLostRuns({ projectId, storage, events, now, limit }),
+    pass: (limit?: number) => endLostRuns({ projectId, storage, events, now, limit }),
     count: () => countLostRuns({ projectId, storage, events, now }),
     queueSync: (id: string, queuedAt = longAgo) =>
       queueTestSyncRun(storage, {
@@ -51,16 +56,37 @@ function createFixture() {
       })
     },
     parkWorkflow: (id: string, wakeAt: Date) => parkTestWorkflowRun(storage, id, wakeAt),
+    queueProjection: (id: string, queuedAt = longAgo) =>
+      queueTestProjectionRun(storage, { ...projectionRun(id, queuedAt), queuedAt }),
   }
 }
 
-describe("republishLostRuns", () => {
-  // Reproduce: treat every lost run as beyond recovery; these end `cancelled` instead of going on.
+/** A replacement run of its own dataset version, created when it is queued. */
+function projectionRun(id: string, createdAt: Date) {
+  return {
+    id,
+    projectId,
+    target: { objectTypeId: "Device" },
+    identity: {
+      projectionId: "devices",
+      projectionKind: "object",
+      protocol: "replacement",
+      datasetVersion: { datasetId: "devices", versionId: id, createdAt: createdAt.toISOString() },
+      ontologyRevision: "ontology-1",
+      projectionRevision: "projection-1",
+      ownershipHash: "ownership-1",
+    },
+  } as const
+}
+
+describe("endLostRuns", () => {
+  // Reproduce: list with `now` minus 30 s as `queuedBefore` and `lapsedBy`; these end `cancelled`.
   test("leaves a queued or lapsed run of every primitive to the next claim", async () => {
     const fixture = createFixture()
     await fixture.queueSync("sync-waiting")
     await fixture.queuePipeline("pipeline-waiting")
     await fixture.queueWorkflow("workflow-queued")
+    await fixture.queueProjection("projection-waiting")
     await fixture.queueWorkflow("workflow-lapsed")
     await fixture.storage.workflowRuns.startOrReclaim({
       projectId,
@@ -69,7 +95,7 @@ describe("republishLostRuns", () => {
       claimedAt: longAgo,
     })
 
-    await expect(fixture.pass()).resolves.toEqual({ settled: 0 })
+    await expect(fixture.pass()).resolves.toEqual({ ended: 0 })
 
     await expect(
       fixture.storage.syncRuns.getById({ projectId, id: "sync-waiting" })
@@ -83,10 +109,13 @@ describe("republishLostRuns", () => {
     await expect(
       fixture.storage.workflowRuns.getById({ projectId, id: "workflow-lapsed" })
     ).resolves.toMatchObject({ status: "running" })
+    await expect(
+      fixture.storage.projectionRuns.getById({ projectId, id: "projection-waiting" })
+    ).resolves.toMatchObject({ status: "queued" })
   })
 
-  // List running runs oldest first and filter here to watch the live ones use up the limit.
-  test("finds a stale lapsed run behind more live runs than it looks at", async () => {
+  // Reproduce: drop the lease from the in-memory `listLost`; the live run ends under its worker.
+  test("ends a run whose lease lapsed a week ago, and leaves a live one", async () => {
     const fixture = createFixture()
     const longer = new Date(now.getTime() - 7 * 24 * 60 * 60_000)
 
@@ -105,11 +134,14 @@ describe("republishLostRuns", () => {
       claimedAt: longer,
     })
 
-    await expect(fixture.pass(1)).resolves.toEqual({ settled: 1 })
+    await expect(fixture.pass()).resolves.toEqual({ ended: 1 })
 
     await expect(
       fixture.storage.workflowRuns.getById({ projectId, id: "workflow-lapsed" })
     ).resolves.toMatchObject({ status: "cancelled" })
+    await expect(
+      fixture.storage.workflowRuns.getById({ projectId, id: "workflow-live" })
+    ).resolves.toMatchObject({ status: "running" })
   })
 
   test("looks at no more than its limit per lane, oldest first", async () => {
@@ -118,7 +150,7 @@ describe("republishLostRuns", () => {
     await fixture.queueWorkflow("workflow-newer", new Date(longer.getTime() - 1_000))
     await fixture.queueWorkflow("workflow-oldest", new Date(longer.getTime() - 2_000))
 
-    await expect(fixture.pass(1)).resolves.toEqual({ settled: 1 })
+    await expect(fixture.pass(1)).resolves.toEqual({ ended: 1 })
 
     await expect(
       fixture.storage.workflowRuns.getById({ projectId, id: "workflow-oldest" })
@@ -188,7 +220,7 @@ describe("republishLostRuns", () => {
     const fixture = createFixture()
     await leaveRunningWithoutLease(fixture, new Date(now.getTime() - ORPHANED_RUN_AFTER_MS + 1))
 
-    await expect(fixture.pass()).resolves.toEqual({ settled: 0 })
+    await expect(fixture.pass()).resolves.toEqual({ ended: 0 })
 
     await expect(
       fixture.storage.syncRuns.startOrReclaim({
@@ -209,7 +241,7 @@ describe("republishLostRuns", () => {
     ).resolves.toMatchObject({ status: "succeeded" })
   })
 
-  // Let the failure leave `recoverLane` at once to watch one bad row hold the lane back for good.
+  // Let the failure leave `endLane` at once to watch one bad row hold the lane back for good.
   test("a run that cannot be ended does not hold back the lane", async () => {
     const fixture = createFixture()
     await leaveRunningWithoutLease(fixture, new Date(now.getTime() - ORPHANED_RUN_AFTER_MS))
@@ -220,23 +252,28 @@ describe("republishLostRuns", () => {
     fixture.storage.pipelineRuns.finish = (input) =>
       input.id === "pipeline-old" ? Promise.reject(new Error("row refused")) : finish(input)
 
-    await expect(fixture.pass()).rejects.toThrow("Could not end every run beyond recovery")
+    await expect(fixture.pass()).rejects.toThrow("Could not end every lost run")
 
     await expect(
       fixture.storage.pipelineRuns.getById({ projectId, id: "pipeline-stale" })
     ).resolves.toMatchObject({ status: "cancelled" })
   })
 
-  // Reproduce: drop `isStaleRun` from `isBeyondRecovery`; the runs stay ready, and start a week late.
+  // Reproduce: list with `orphanedBefore` as `queuedBefore`; the runs stay ready a week too long.
   test("ends a run lost for a week instead of bringing it back", async () => {
     const fixture = createFixture()
     const longer = new Date(now.getTime() - 7 * 24 * 60 * 60_000)
     await fixture.queueSync("sync-stale", longer)
     await fixture.queuePipeline("pipeline-stale", longer)
     await fixture.queueWorkflow("workflow-stale", longer)
+    await fixture.queueProjection("projection-stale", longer)
     await fixture.queueWorkflow("workflow-outage", new Date(longer.getTime() + 60_000))
 
-    await expect(fixture.pass()).resolves.toEqual({ settled: 3 })
+    await expect(fixture.pass()).resolves.toEqual({ ended: 4 })
+
+    await expect(
+      fixture.storage.projectionRuns.getById({ projectId, id: "projection-stale" })
+    ).resolves.toMatchObject({ status: "cancelled", error: { code: "runtime.cancelled" } })
 
     await expect(
       fixture.storage.syncRuns.getById({ projectId, id: "sync-stale" })
@@ -257,7 +294,7 @@ describe("republishLostRuns", () => {
     await parkTestWorkflowRun(fixture.storage, "parked-a-week", undefined, "thread-1", weekAgo)
     await queueKeyedWorkflowRun(fixture.storage, "held", "thread-1", weekAgo)
 
-    await expect(fixture.pass()).resolves.toEqual({ settled: 0 })
+    await expect(fixture.pass()).resolves.toEqual({ ended: 0 })
     await expect(fixture.count()).resolves.toContainEqual({ primitive: "workflow", end: 0 })
 
     // The parked run is cancelled a minute ago: the held run has had room since, and stays ready.
@@ -266,7 +303,7 @@ describe("republishLostRuns", () => {
       id: "parked-a-week",
       cancelledAt: new Date(now.getTime() - 60_000),
     })
-    await expect(fixture.pass()).resolves.toEqual({ settled: 0 })
+    await expect(fixture.pass()).resolves.toEqual({ ended: 0 })
     await expect(
       fixture.storage.workflowRuns.getById({ projectId, id: "held" })
     ).resolves.toMatchObject({ status: "queued" })
@@ -279,7 +316,7 @@ describe("republishLostRuns", () => {
     await queueKeyedWorkflowRun(fixture.storage, "lost-for-a-week", "thread-1", weekAgo)
     await queueKeyedWorkflowRun(fixture.storage, "behind", "thread-1", now)
 
-    await expect(fixture.pass()).resolves.toEqual({ settled: 1 })
+    await expect(fixture.pass()).resolves.toEqual({ ended: 1 })
     await expect(
       fixture.storage.workflowRuns.getById({ projectId, id: "lost-for-a-week" })
     ).resolves.toMatchObject({ status: "cancelled" })
@@ -355,14 +392,14 @@ describe("republishLostRuns", () => {
     ).resolves.toMatchObject({ outcome: "started" })
   })
 
-  // Before the fix a run due weeks ago resumed on upgrade day: reproduce by making the workflow
-  // lane's `dueSince` return `now`, and the run below stays due for a claim to resume.
+  // Before the fix a run due weeks ago resumed on upgrade day. Reproduce: drop the workflow lane's
+  // `listDue`; the run below stays due for a claim to resume.
   test("ends a waiting run due for a week instead of resuming it", async () => {
     const fixture = createFixture()
     const weekAgo = new Date(now.getTime() - 7 * 24 * 60 * 60_000)
     await fixture.parkWorkflow("wf-stale", weekAgo)
 
-    await expect(fixture.pass()).resolves.toEqual({ settled: 1 })
+    await expect(fixture.pass()).resolves.toEqual({ ended: 1 })
 
     const run = await fixture.storage.workflowRuns.getById({ projectId, id: "wf-stale" })
     const nodes = await fixture.storage.workflowRuns.nodes.list({
@@ -377,19 +414,63 @@ describe("republishLostRuns", () => {
     ])
   })
 
-  test("counts what the next pass would do, and moves nothing", async () => {
+  // Reproduce: let the in-memory `listQueued` and `cancelQueued` take a running run; it ends
+  // without releasing what it staged.
+  test("leaves a projection's running run to its claim, however long it was lost", async () => {
+    const fixture = createFixture()
+    const longer = new Date(now.getTime() - 7 * 24 * 60 * 60_000)
+    await fixture.queueProjection("projection-lapsed", longer)
+    await fixture.storage.projectionRuns.startOrReclaim({
+      ...projectionRun("projection-lapsed", longer),
+      startedAt: longer,
+      execution: { token: "lapsed", queueLeaseExpiresAt: longer },
+    })
+
+    await expect(fixture.pass()).resolves.toEqual({ ended: 0 })
+
+    await expect(
+      fixture.storage.projectionRuns.getById({ projectId, id: "projection-lapsed" })
+    ).resolves.toMatchObject({ status: "running" })
+  })
+
+  // Reproduce: count every listed run as ended; this pass says it ended a run a claim took.
+  test("leaves a queued projection run a claim takes first", async () => {
+    const fixture = createFixture()
+    await fixture.queueProjection(
+      "projection-stale",
+      new Date(now.getTime() - 8 * 24 * 60 * 60_000)
+    )
+    const listQueued = fixture.storage.projectionRuns.listQueued.bind(
+      fixture.storage.projectionRuns
+    )
+    fixture.storage.projectionRuns.listQueued = async (input) => {
+      const queued = await listQueued(input)
+      await fixture.storage.projectionRuns.claimNext({ projectId })
+      return queued
+    }
+
+    await expect(fixture.pass()).resolves.toEqual({ ended: 0 })
+
+    await expect(
+      fixture.storage.projectionRuns.getById({ projectId, id: "projection-stale" })
+    ).resolves.toMatchObject({ status: "running" })
+  })
+
+  test("counts what the next pass would end, and moves nothing", async () => {
     const fixture = createFixture()
     const longer = new Date(now.getTime() - 7 * 24 * 60 * 60_000)
     await fixture.queueSync("sync-stale", longer)
     await fixture.queueSync("sync-lost")
     await fixture.queuePipeline("pipeline-lost")
     await fixture.queueWorkflow("workflow-lost")
+    await fixture.queueProjection("projection-stale", longer)
 
-    // A run that is not beyond recovery is only ready: the next claim takes it.
+    // A run lost for less than a week is only ready: the next claim takes it.
     await expect(fixture.count()).resolves.toEqual([
       { primitive: "sync", end: 1 },
       { primitive: "pipeline", end: 0 },
       { primitive: "workflow", end: 0 },
+      { primitive: "projection", end: 1 },
     ])
 
     await expect(
@@ -401,7 +482,7 @@ describe("republishLostRuns", () => {
     const fixture = createFixture()
     await leaveRunningWithoutLease(fixture, new Date(now.getTime() - ORPHANED_RUN_AFTER_MS))
 
-    await expect(fixture.pass()).resolves.toEqual({ settled: 2 })
+    await expect(fixture.pass()).resolves.toEqual({ ended: 2 })
 
     await expect(
       fixture.storage.syncRuns.getById({ projectId, id: "sync-old" })

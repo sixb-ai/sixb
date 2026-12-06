@@ -2,7 +2,7 @@ import { afterEach, beforeAll, describe, expect, test } from "bun:test"
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 import { migrateStorage, type SixbHost, WorkflowValidationError } from "@sixb/core"
-import { republishLostRuns } from "@sixb/core/internal/workers"
+import { endLostRuns } from "@sixb/core/internal/workers"
 import type { ResumedWorkflowRun, WorkflowRunRecord } from "@sixb/core/storage"
 import { createTestSixb } from "@sixb/core/testing"
 import { SQL } from "bun"
@@ -171,7 +171,7 @@ async function nodeStatuses(storage: PostgresStorage, runId: string): Promise<st
 
 /** The maintenance `runs` pass, run now as it would run a minute after the run became due. */
 async function runRunsPass(host: SixbHost, laterByMs = 31_000) {
-  return republishLostRuns({
+  return endLostRuns({
     projectId: host.id,
     storage: host.storage,
     events: host.events,
@@ -209,7 +209,7 @@ describe("a waiting workflow run", () => {
     expect(run?.output).toEqual({ recorded: true })
     expect(run?.attempt).toBe(1)
     expect(stepCalls.recordCheck - calls).toBe(1)
-    expect(await runRunsPass(second.host)).toMatchObject({ settled: 0 })
+    expect(await runRunsPass(second.host)).toMatchObject({ ended: 0 })
   })
 
   test("after a deploy changed its agent step ends failed, naming the node", async () => {
@@ -234,7 +234,7 @@ describe("a waiting workflow run", () => {
       details: { nodeId: "check-payment", nodeIndex: 1, nodeRunId: `${runId}:node:1` },
     })
     expect(run?.wait).toBeUndefined()
-    expect(await runRunsPass(after.host)).toMatchObject({ settled: 0 })
+    expect(await runRunsPass(after.host)).toMatchObject({ ended: 0 })
   })
 
   test("after a deploy inserted a step before its agent step ends failed, and says why", async () => {
@@ -260,7 +260,7 @@ describe("a waiting workflow run", () => {
       details: { nodeId: "check-payment", nodeIndex: 1, nodeRunId: `${runId}:node:1` },
     })
     expect(run?.wait).toBeUndefined()
-    expect(await runRunsPass(after.host)).toMatchObject({ settled: 0 })
+    expect(await runRunsPass(after.host)).toMatchObject({ ended: 0 })
   })
 
   test("woken under two workers at once is resumed by one", async () => {

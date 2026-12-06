@@ -2,7 +2,7 @@ import { afterEach, beforeAll, describe, expect, test } from "bun:test"
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 import { migrateStorage, type SixbHost } from "@sixb/core"
-import { republishLostRuns } from "@sixb/core/internal/workers"
+import { endLostRuns } from "@sixb/core/internal/workers"
 import type { WorkflowRunRecord } from "@sixb/core/storage"
 import { createTestSixb } from "@sixb/core/testing"
 import { SQL } from "bun"
@@ -210,7 +210,7 @@ async function recoverLost(schemaName: string, runIds: readonly string[]) {
 
 /** The maintenance `runs` pass, which ends the children of a parent that ended before them. */
 async function runRunsPass(host: SixbHost) {
-  return republishLostRuns({
+  return endLostRuns({
     projectId,
     storage: host.storage,
     events: host.events,

@@ -84,7 +84,7 @@ export default defineDeploy({
 })
 ```
 
-Keep the orchestrator on: it runs cron schedules, delivers events whose first delivery failed, brings back runs that lost their worker, and requests [storage maintenance](../datasets/overview.md#storage-maintenance), which runs in the `lake` worker. Without it a lost sync run stays `running`, and later runs of that sync wait behind it. `sixb deploy` warns when a deployment leaves either out. The `lake` worker also writes the changes [`ingest`](../datasets/ingestion.md) stores, with or without the orchestrator; without that worker they wait, and Console › Lake health shows them.
+Keep the orchestrator on: it runs cron schedules, delivers events whose first delivery failed, ends runs no worker will take back, and requests [storage maintenance](../datasets/overview.md#storage-maintenance), which runs in the `lake` worker. A worker takes back a run that lost its worker; the orchestrator ends one lost for a week, or left running by an older version. Without it such a sync run stays `running`, and later runs of that sync wait behind it. `sixb deploy` warns when a deployment leaves either out. The `lake` worker also writes the changes [`ingest`](../datasets/ingestion.md) stores, with or without the orchestrator; without that worker they wait, and Console › Lake health shows them.
 
 | Service | Settings |
 | --- | --- |

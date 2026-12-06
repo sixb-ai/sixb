@@ -569,6 +569,65 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
       })
     })
 
+    // Reproduce: drop the status filter from `listQueued`; the claimed and the ended runs show up.
+    test("lists the runs no claim took, oldest first, queued by a given time", async () => {
+      await withStorage(async (context) => {
+        const storage = context.projectionRuns
+        const at = (minute: number) => new Date(`2026-01-01T00:0${minute}:00.000Z`)
+        await admitProjectionRun(context, replacementInput("claimed-run"), at(0))
+        await storage.claimNext({ projectId })
+        const runs = [
+          ["newer-run", 3],
+          ["older-run", 1],
+          ["ended-run", 1],
+          ["later-run", 5],
+        ] as const
+        for (const [id, minute] of runs) {
+          const day = `2026-01-0${minute + 1}`
+          await admitProjectionRun(context, versionedReplacementInput(id, id, day), at(minute))
+        }
+        await finishClaimed(
+          context,
+          versionedReplacementInput("ended-run", "ended-run", "2026-01-02"),
+          "cancelled"
+        )
+        await admitProjectionRun(
+          context,
+          { ...replacementInput("elsewhere-run"), projectId: "project-b" },
+          at(0)
+        )
+
+        const queued = await storage.listQueued({ projectId, queuedBefore: at(4), limit: 10 })
+        expect(queued.map((run) => run.id)).toEqual(["older-run", "newer-run"])
+
+        const first = await storage.listQueued({ projectId, queuedBefore: at(4), limit: 1 })
+        expect(first.map((run) => run.id)).toEqual(["older-run"])
+      })
+    })
+
+    // Reproduce: drop `status = 'queued'` from `cancelQueued`; it ends the run under its claim.
+    test("cancels a run no claim took, and leaves one a claim holds", async () => {
+      await withStorage(async (context) => {
+        const storage = context.projectionRuns
+        await admitProjectionRun(context, replacementInput("held-run"))
+        await storage.claimNext({ projectId })
+        const queued = versionedReplacementInput("queued-run", "version-2", "2026-01-02")
+        await admitProjectionRun(context, queued)
+
+        const cancelled = await storage.cancelQueued({ projectId, id: queued.id, error: failure })
+        expect(cancelled).toMatchObject({ status: "cancelled", attempt: 0, error: failure })
+        // A run that ended has a start: it starts and ends at once.
+        expect(cancelled?.startedAt).toEqual(cancelled?.finishedAt)
+        await expect(storage.getById({ projectId, id: queued.id })).resolves.toEqual(cancelled)
+
+        expect(await storage.cancelQueued({ projectId, id: queued.id, error: failure })).toBeNull()
+        expect(await storage.cancelQueued({ projectId, id: "held-run", error: failure })).toBeNull()
+        await expect(storage.getById({ projectId, id: "held-run" })).resolves.toMatchObject({
+          status: "running",
+        })
+      })
+    })
+
     test("rejects immutable identity and target drift", async () => {
       await withStorage(async (context) => {
         const storage = context.projectionRuns

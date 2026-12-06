@@ -427,6 +427,24 @@ export function finishProjectionRunRecord(
   return { ...record, ...terminal }
 }
 
+/**
+ * Ends a run no claim took. Nothing holds it, so no token is checked. A run that ended has a start,
+ * so it starts and ends at once, with no attempt.
+ */
+export function cancelQueuedProjectionRunRecord(
+  record: StoredProjectionRunRecord,
+  error: SixbFailure<ProjectionRunFailureCode>,
+  now: Date = new Date()
+): StoredProjectionRunRecord {
+  return {
+    ...record,
+    status: "cancelled",
+    startedAt: now,
+    finishedAt: now,
+    error: parseSixbFailure(error, PROJECTION_RUN_FAILURE_CODES),
+  }
+}
+
 /** Validates the failure of an attempt that leaves its run running, before it is stored. */
 export function parseProjectionAttemptFailure(
   record: Pick<ProjectionRunRecord, "id" | "projectId" | "status">,

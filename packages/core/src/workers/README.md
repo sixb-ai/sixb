@@ -220,8 +220,8 @@ under an id a join already names; the later trigger is refused on provenance.
 A running run with no lease was started by a version that recorded none. A worker of that version may
 still hold it during a rolling deploy, and nothing can tell. For `ORPHANED_RUN_AFTER_MS` (24 h from
 its start) such a run counts as held: new workers leave it alone, and its old worker finishes it
-without a token. After that a claim finds it settled, and only `republishLostRuns` ends it:
-`cancelled`, with an error saying the worker was lost, so the trigger rule fires again.
+without a token. After that a claim finds it settled, and only the sweeper ends it: `cancelled`,
+with an error saying the worker was lost, so the trigger rule fires again.
 
 Rows an older version left can be months old, since nothing swept them. Any run lost for a week ends
 the same way instead of going on, so a queued workflow does not fire its side effects by surprise. A
@@ -231,18 +231,23 @@ the orchestrator starts.
 ### Runs no claim should take
 
 No run needs anything to come back to it: the next claim takes a queued run, a running one whose
-lease lapsed, and a waiting workflow run that is due. `republishLostRuns` is the orchestrator's
-`runs` pass, every 30 seconds on its maintenance loop, and it only ends the sync, pipeline and
-workflow runs that are stale or orphaned.
-A run gets 30 seconds before the pass looks at it at all.
+lease lapsed, and a waiting workflow run that is due. The orchestrator's `runs` pass is the one
+sweeper (`endLostRuns`, every 30 seconds on its maintenance loop). It ends what SQL can decide, and
+leaves the rest to the claim:
 
-It asks each store for those runs alone (`listLost`), from the `(project_id, status, ...)` index:
-queued and running rows are few however long the history, so a project with nothing lost reads no
-row, and live runs cannot use up its limit. Running runs come first, because queued ones may only be
-waiting for a sibling. A waiting workflow run is not lost until it has been due for a week with no
-worker of this version able to resume it (`listDue`): it then ends `cancelled`, with what it waits
-for. The pass also ends the children of a workflow run that ended before them, which the run's own
-cascade (`endWorkflowRunChildren`, a bounded batch inline) did not reach.
+| Run | Ends `cancelled` once | Left to |
+| --- | --- | --- |
+| Sync, pipeline, workflow | queued, or its lease lapsed, 7 days ago (`STALE_RUN_AFTER_MS`); running with no lease 24 h after its start (`ORPHANED_RUN_AFTER_MS`) | the next claim, before then |
+| Waiting workflow run | due 7 days ago (`listDue`), with what it waits for | the next claim of a worker that can resume it |
+| Workflow child | its parent ended and its cascade did not reach it (`children.listOrphaned`) | the parent's cascade (`endWorkflowRunChildren`, a bounded batch inline) |
+| Projection | queued 7 days ago (`cancelQueued`, which leaves a run a claim took) | its claim, once running: only the token releases its candidate, and a run whose commit landed must not fail |
+| Agent turn | never here | the agent worker's repair pass, which ends a lapsed turn `cancelled` (`interrupted`) with its children and held approvals, through a run session the orchestrator does not have |
+
+It asks each store for those runs alone (`listLost`, `listDue`, `listQueued`), from the
+`(project_id, status, ...)` index: queued and running rows are few however long the history, so a
+project with nothing lost reads no row, and live runs cannot use up its limit. Running runs come
+first, because queued ones may only be waiting for a sibling. A run waiting on a person or an agent
+step that is not done yet is never lost: it waits for as long as it takes.
 
 ### Limits
 

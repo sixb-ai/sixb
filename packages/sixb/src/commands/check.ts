@@ -284,8 +284,8 @@ async function stalledIngestDatasets(sixb: LoadedSixbHost): Promise<readonly str
 }
 
 /**
- * What the orchestrator's `runs` pass will do once it starts: runs too old to go on end cancelled,
- * so whoever is upgrading can look at them first.
+ * What the orchestrator's sweeper will end once it starts, so whoever is upgrading can look at
+ * those runs first. A lost run it leaves is taken up by the next claim, and needs no warning.
  */
 async function lostRunWarnings(
   sixb: LoadedSixbHost,

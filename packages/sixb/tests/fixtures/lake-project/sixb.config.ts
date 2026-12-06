@@ -155,10 +155,11 @@ function loseRuns(storage: InMemoryStorage): void {
   const lostRun = (id: string, queuedAt: Date) =>
     ({ id, status: "queued", attempt: 0, queuedAt }) as SyncRunRecord
 
-  storage.syncRuns.listLost = async () => [
-    lostRun("lost", ago(60 * 60_000)),
-    lostRun("stale", ago(8 * 24 * 60 * 60_000)),
-  ]
+  // As a store does, it lists only the runs queued by the time it is given.
+  storage.syncRuns.listLost = async ({ queuedBefore }) =>
+    [lostRun("lost", ago(60 * 60_000)), lostRun("stale", ago(8 * 24 * 60 * 60_000))].filter(
+      (run) => run.queuedAt.getTime() <= queuedBefore.getTime()
+    )
 }
 
 function createStorage(): InMemoryStorage {

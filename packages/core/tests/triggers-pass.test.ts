@@ -15,7 +15,7 @@ import {
 } from "@sixb/core"
 import { PipelineRunDispatcher } from "@sixb/core/internal/pipelines"
 import { ORPHANED_RUN_AFTER_MS } from "@sixb/core/internal/storage"
-import { republishLostRuns } from "@sixb/core/internal/workers"
+import { endLostRuns } from "@sixb/core/internal/workers"
 import type { DatasetVersion } from "@sixb/core/lake-storage"
 import { queueTestPipelineRun, startTestPipelineRun, startTestRun } from "@sixb/core/testing"
 import { LakeChangeFeed } from "../src/maintenance/passes/lake-change-feed"
@@ -207,7 +207,7 @@ async function queuedRuns(storage: InMemoryStorage) {
 
 describe("beside the `runs` pass", () => {
   function runsPass(scene: ReturnType<typeof createScene>) {
-    return republishLostRuns({
+    return endLostRuns({
       projectId: "project",
       storage: scene.storage,
       events: { emit: async () => {} },
@@ -229,7 +229,7 @@ describe("beside the `runs` pass", () => {
     const pass = scene.createPass()
 
     await pass.run(signal, scene.later())
-    await expect(runsPass(scene)).resolves.toEqual({ settled: 0 })
+    await expect(runsPass(scene)).resolves.toEqual({ ended: 0 })
     await pass.run(signal, scene.later())
 
     expect((await queuedRuns(scene.storage)).map((run) => run.id)).toEqual(["lost"])
@@ -251,7 +251,7 @@ describe("beside the `runs` pass", () => {
     await pass.run(signal, scene.later())
     expect(await queuedRuns(scene.storage)).toEqual([])
 
-    await expect(runsPass(scene)).resolves.toMatchObject({ settled: 1 })
+    await expect(runsPass(scene)).resolves.toMatchObject({ ended: 1 })
 
     await pass.run(signal, scene.later())
     await pass.run(signal, scene.later())
