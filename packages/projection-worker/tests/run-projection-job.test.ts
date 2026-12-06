@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setSystemTime, test } from "bun:test"
 import {
   col,
   type DatasetDefinition,
@@ -47,10 +47,16 @@ import type {
   AbandonRunSourceMaterializationInput,
   AbandonSourceMaterializationCandidateInput,
   OntologySourceRecord,
+  ProjectionRunClaim,
   ProjectionRunRecord,
   ProjectionRunStorage,
 } from "@sixb/core/storage"
-import { createTestSixb, queueTestProjectionRun, takeTestProjectionRun } from "@sixb/core/testing"
+import {
+  createTestSixb,
+  queueTestProjectionRun,
+  reclaimTestProjectionRun,
+  takeTestProjectionRun,
+} from "@sixb/core/testing"
 import { MISSING_TARGET_GRACE_MS } from "../src/retry-backoff"
 import { runProjectionJob as runCanonicalProjectionJob } from "../src/run-projection-job"
 import type {
@@ -338,6 +344,34 @@ interface LegacyTestProjectionJob {
 
 const canonicalRunIds = new Map<string, string>()
 
+/** Each store's last claim of a run, which the next delivery of that run takes over. */
+const lastClaims = new WeakMap<object, Map<string, ProjectionRunClaim>>()
+
+/**
+ * Claims the run as the next delivery's worker does. A run an earlier delivery left running is
+ * taken over the way a worker does after it: handed back with its attempt spent, then claimed.
+ */
+async function claimForDelivery(
+  runs: ProjectionRunStorage,
+  run: ProjectionRunRecord
+): Promise<ProjectionRunClaim> {
+  let claims = lastClaims.get(runs)
+  if (!claims) {
+    claims = new Map()
+    lastClaims.set(runs, claims)
+  }
+  const earlier = claims.get(run.id)
+  const claim =
+    run.status === "running" && earlier
+      ? await reclaimTestProjectionRun(runs, {
+          projectId: run.projectId,
+          execution: earlier.execution,
+        })
+      : await takeTestProjectionRun(runs, { projectId: run.projectId, id: run.id })
+  claims.set(run.id, claim)
+  return claim
+}
+
 /**
  * Queues the job's run unless it exists, and runs it the way a worker that claimed it does. A run
  * that already ended is not claimed: it is answered as it stands.
@@ -360,10 +394,7 @@ async function runProjectionJob(
   return runCanonicalProjectionJob({
     ...canonicalInput,
     runtime: await bindRuntimeToRun(runtime, run),
-    claim: await takeTestProjectionRun(runtime.projectionRunsStorage, {
-      projectId: runtime.projectId,
-      id,
-    }),
+    claim: await claimForDelivery(runtime.projectionRunsStorage, run),
   })
 }
 
@@ -786,11 +817,9 @@ describe("runProjectionJob", () => {
       identity,
       target: { objectTypeId: Room.id },
     })
-    const earlier = await deps.storage.projectionRuns.startOrReclaim({
-      id: runId,
+    const earlier = await takeTestProjectionRun(deps.storage.projectionRuns, {
       projectId: sixb.id,
-      identity,
-      target: { objectTypeId: Room.id },
+      id: runId,
     })
     await deps.storage.ontology.sources.beginMaterialization({
       projectId: sixb.id,
@@ -808,9 +837,10 @@ describe("runProjectionJob", () => {
 
     const error = await runCanonicalProjectionJob({
       runtime: await bindRuntimeToRun(createRuntime(sixb), run),
-      claim: await takeTestProjectionRun(deps.storage.projectionRuns, {
+      // A later delivery takes the run over from the one that left the candidate.
+      claim: await reclaimTestProjectionRun(deps.storage.projectionRuns, {
         projectId: sixb.id,
-        id: runId,
+        execution: earlier.execution,
       }),
     }).catch((caught: unknown) => caught)
 
@@ -1479,6 +1509,13 @@ describe("runProjectionJob", () => {
       datasetId: roomsDataset.id,
       versionId,
     })
+    // The stale run waits longest, so it is the one a worker claims first.
+    setSystemTime(new Date(Date.now() - 60_000))
+    try {
+      await queueProjectionJob({ runtime, job: job("projrun-stale", stale.versionId) })
+    } finally {
+      setSystemTime()
+    }
     await queueProjectionJob({ runtime, job: job("projrun-latest", latest.versionId) })
 
     const superseded = await runProjectionJob({

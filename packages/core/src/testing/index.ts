@@ -202,8 +202,8 @@ export {
   runPipelineRunReadContractSuite,
 } from "./pipeline-run-read-contract"
 export {
-  claimTestProjectionRun,
   queueTestProjectionRun,
+  reclaimTestProjectionRun,
   startTestProjectionRun,
   takeTestProjectionRun,
 } from "./projection-execution"
@@ -211,10 +211,17 @@ export {
   type ProjectionRunStorageContractSuiteOptions,
   runProjectionRunStorageContractSuite,
 } from "./projection-run-storage-contract"
-export { claimTestRun, startTestRun, testRunExecution } from "./run-claim"
+export {
+  claimTestRun,
+  claimTestWorkflowRun,
+  startTestRun,
+  startTestWorkflowRun,
+  testRunExecution,
+} from "./run-claim"
 export {
   type RunClaimStorageContractStorage,
   type RunClaimStorageContractSuiteOptions,
+  type RunTable,
   runRunClaimStorageContractSuite,
 } from "./run-claim-storage-contract"
 export {

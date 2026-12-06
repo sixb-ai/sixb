@@ -6,6 +6,7 @@ import type {
   WorkflowRunFailureCode,
   WorkflowRunStorage,
 } from "../storage"
+import { claimTestRun } from "./run-claim"
 import { createTestWorkflowExecution } from "./workflow-execution"
 import type {
   WorkflowRunStorageContractStorage,
@@ -14,6 +15,8 @@ import type {
 
 const projectId = "workflow-node-attempts-contract"
 const workflowId = "classify-thread"
+/** The workflows the claiming worker defines. */
+const definitionHashes: ReadonlyMap<string, string> = new Map([[workflowId, `${workflowId}-shape`]])
 
 // In the future: whether a write with no token may pass reads the clock, and these leases are live.
 const at = (time: string) => new Date(`2100-06-01T${time}:00.000Z`)
@@ -39,8 +42,8 @@ export function runWorkflowNodeAttemptsContractSuite<
     test("a node starts on its first attempt, with no earlier errors", async () => {
       await withStorage(async (storage) => {
         const runs = requireRuns(storage)
-        await startRun(storage, "run", "worker")
-        await startNode(runs, "run", 0, "worker")
+        const worker = await startRun(storage, "run")
+        await startNode(runs, "run", 0, worker)
 
         const node = await runs.nodes.getById({ projectId, id: "run:node:0" })
 
@@ -53,16 +56,16 @@ export function runWorkflowNodeAttemptsContractSuite<
     test("a retry moves a running node to its next attempt, fenced by the execution's token", async () => {
       await withStorage(async (storage) => {
         const runs = requireRuns(storage)
-        await startRun(storage, "run", "worker")
-        await startNode(runs, "run", 0, "worker")
+        const worker = await startRun(storage, "run")
+        await startNode(runs, "run", 0, worker)
 
         const stale = await runs.nodes
           .retry({ projectId, id: "run:node:0", error: failure(1), executionToken: "stale" })
           .catch((error) => error)
         expect(stale).toBeInstanceOf(Error)
 
-        await retry(runs, "run", 1)
-        const second = await retry(runs, "run", 2)
+        await retry(runs, worker, "run", 1)
+        const second = await retry(runs, worker, "run", 2)
 
         expect(second).toMatchObject({ status: "running", attempt: 3, error: failure(2) })
         expect(second.earlierErrors).toEqual([failure(1)])
@@ -73,10 +76,10 @@ export function runWorkflowNodeAttemptsContractSuite<
     test("a node keeps its ten most recent earlier errors", async () => {
       await withStorage(async (storage) => {
         const runs = requireRuns(storage)
-        await startRun(storage, "run", "worker")
-        await startNode(runs, "run", 0, "worker")
+        const worker = await startRun(storage, "run")
+        await startNode(runs, "run", 0, worker)
 
-        for (let attempt = 1; attempt <= 12; attempt++) await retry(runs, "run", attempt)
+        for (let attempt = 1; attempt <= 12; attempt++) await retry(runs, worker, "run", attempt)
         const node = await runs.nodes.getById({ projectId, id: "run:node:0" })
 
         expect(node?.attempt).toBe(13)
@@ -90,25 +93,25 @@ export function runWorkflowNodeAttemptsContractSuite<
     test("a node that finishes adds its latest error to the earlier ones", async () => {
       await withStorage(async (storage) => {
         const runs = requireRuns(storage)
-        await startRun(storage, "run", "worker")
-        await startNode(runs, "run", 0, "worker")
-        await startNode(runs, "run", 1, "worker")
-        await retry(runs, "run", 1, 0)
-        await retry(runs, "run", 1, 1)
+        const worker = await startRun(storage, "run")
+        await startNode(runs, "run", 0, worker)
+        await startNode(runs, "run", 1, worker)
+        await retry(runs, worker, "run", 1, 0)
+        await retry(runs, worker, "run", 1, 1)
 
         const succeeded = await runs.nodes.finish({
           projectId,
           id: "run:node:0",
           status: "succeeded",
           output: { kind: "invoice" },
-          executionToken: "worker",
+          executionToken: worker,
         })
         const failed = await runs.nodes.finish({
           projectId,
           id: "run:node:1",
           status: "failed",
           error: failure(2),
-          executionToken: "worker",
+          executionToken: worker,
         })
 
         expect(succeeded).toMatchObject({ status: "succeeded", attempt: 2 })
@@ -124,9 +127,9 @@ export function runWorkflowNodeAttemptsContractSuite<
     test("a cancel keeps the error a node had among its earlier ones, the ten most recent", async () => {
       await withStorage(async (storage) => {
         const runs = requireRuns(storage)
-        await startRun(storage, "run", "worker")
-        await startNode(runs, "run", 0, "worker")
-        for (let attempt = 1; attempt <= 11; attempt++) await retry(runs, "run", attempt)
+        const worker = await startRun(storage, "run")
+        await startNode(runs, "run", 0, worker)
+        for (let attempt = 1; attempt <= 11; attempt++) await retry(runs, worker, "run", attempt)
 
         const cancelled = await runs.cancel({ projectId, id: "run", error: failure(59) })
 
@@ -142,15 +145,15 @@ export function runWorkflowNodeAttemptsContractSuite<
     test("a step parks between attempts with its error, and resumes on the attempt it is due", async () => {
       await withStorage(async (storage) => {
         const runs = requireRuns(storage)
-        await startRun(storage, "run", "worker")
-        await startNode(runs, "run", 0, "worker")
+        const worker = await startRun(storage, "run")
+        await startNode(runs, "run", 0, worker)
 
         await storage.transaction(async (tx) => {
           await tx.workflowRuns?.nodes.retry({
             projectId,
             id: "run:node:0",
             error: failure(1),
-            executionToken: "worker",
+            executionToken: worker,
           })
           await tx.workflowRuns?.park({
             projectId,
@@ -159,7 +162,7 @@ export function runWorkflowNodeAttemptsContractSuite<
             reason: "retry",
             waitingAt: at("12:00"),
             wakeAt: at("12:01"),
-            executionToken: "worker",
+            executionToken: worker,
           })
         })
 
@@ -175,7 +178,7 @@ export function runWorkflowNodeAttemptsContractSuite<
 
         // Nothing takes the node back while the run still waits.
         const early = await runs.nodes
-          .resume({ projectId, id: "run:node:0", executionToken: "worker" })
+          .resume({ projectId, id: "run:node:0", executionToken: worker })
           .catch((error) => error)
         expect(early).toBeInstanceOf(Error)
 
@@ -198,8 +201,8 @@ export function runWorkflowNodeAttemptsContractSuite<
     test("a sleep is a node of its own, which parks until its time", async () => {
       await withStorage(async (storage) => {
         const runs = requireRuns(storage)
-        await startRun(storage, "run", "worker")
-        await startNode(runs, "run", 0, "worker", "sleep")
+        const worker = await startRun(storage, "run")
+        await startNode(runs, "run", 0, worker, "sleep")
 
         const parked = await runs.park({
           projectId,
@@ -208,7 +211,7 @@ export function runWorkflowNodeAttemptsContractSuite<
           reason: "sleep",
           waitingAt: at("12:00"),
           wakeAt: at("14:00"),
-          executionToken: "worker",
+          executionToken: worker,
         })
 
         expect(parked.node).toMatchObject({ nodeType: "sleep", status: "waiting" })
@@ -246,20 +249,23 @@ function failure(attempt: number): SixbFailure<WorkflowRunFailureCode> {
   }
 }
 
-async function retry(runs: WorkflowRunStorage, runId: string, attempt: number, nodeIndex = 0) {
+async function retry(
+  runs: WorkflowRunStorage,
+  token: string,
+  runId: string,
+  attempt: number,
+  nodeIndex = 0
+) {
   return runs.nodes.retry({
     projectId,
     id: `${runId}:node:${nodeIndex}`,
     error: failure(attempt),
-    executionToken: "worker",
+    executionToken: token,
   })
 }
 
-async function startRun(
-  storage: WorkflowRunStorageContractStorage,
-  id: string,
-  token: string
-): Promise<void> {
+/** Queues a run and claims it as a worker does: the token its claim holds it under. */
+async function startRun(storage: WorkflowRunStorageContractStorage, id: string): Promise<string> {
   const runs = requireRuns(storage)
   const executionId = await createTestWorkflowExecution(storage.executions, {
     projectId,
@@ -268,7 +274,8 @@ async function startRun(
   })
 
   await runs.queue({ id, projectId, executionId, workflowId, input: {}, queuedAt: at("12:00") })
-  await runs.startOrReclaim({ projectId, id, execution: held(token), claimedAt: at("12:00") })
+  const { execution } = await claimTestRun(runs, { projectId, id, definitionHashes })
+  return execution.token
 }
 
 async function startNode(

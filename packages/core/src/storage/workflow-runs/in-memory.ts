@@ -39,6 +39,7 @@ import {
   lastEnd,
   planWorkflowRunClaim,
   selectLostWorkflowRuns,
+  type WorkflowRunClaimInput,
   workflowRunConcurrencyLimit,
   workflowRunReadyAt,
 } from "./provider"
@@ -49,7 +50,6 @@ import type {
   CancelWorkflowAgentNodeRunInput,
   CancelWorkflowRunInput,
   ClaimNextWorkflowRunInput,
-  ClaimWorkflowRunInput,
   CreateWorkflowAgentNodeRunInput,
   FinishWorkflowAgentNodeRunInput,
   FinishWorkflowNodeRunInput,
@@ -91,7 +91,6 @@ import type {
   WorkflowDefinitionStorage,
   WorkflowNodeRunRecord,
   WorkflowNodeRunStorage,
-  WorkflowRunClaim,
   WorkflowRunFailureCode,
   WorkflowRunJoinRecord,
   WorkflowRunJoinStorage,
@@ -237,10 +236,6 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
     return cloneRecord(record)
   }
 
-  async startOrReclaim(input: ClaimWorkflowRunInput): Promise<WorkflowRunClaim> {
-    return this.claim(this.requireExistingWorkflowRun(input.projectId, input.id), input)
-  }
-
   async claimNext(input: ClaimNextWorkflowRunInput): Promise<TakenRun<WorkflowRunRecord> | null> {
     const now = new Date()
     const runs = [...this.runs.values()].filter((run) => run.projectId === input.projectId)
@@ -265,13 +260,13 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
       )
 
     for (const { run } of ready) {
-      const claim = this.claim(run, {
+      const taken = this.claim(run, {
         ...input,
         id: run.id,
         execution: newRunExecution(now),
         claimedAt: now,
       })
-      if (claim.outcome === "started" || claim.outcome === "resumed") return claim
+      if (taken) return taken
     }
 
     return null
@@ -302,7 +297,10 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
     return run.execution?.token === input.executionToken ? run : undefined
   }
 
-  private claim(existing: WorkflowRunRecord, input: ClaimWorkflowRunInput): WorkflowRunClaim {
+  private claim(
+    existing: WorkflowRunRecord,
+    input: WorkflowRunClaimInput
+  ): TakenRun<WorkflowRunRecord> | null {
     const limit = workflowRunConcurrencyLimit(existing, input)
     const ahead = limit === undefined ? [] : this.runsAhead(existing).slice(0, limit)
 
@@ -312,7 +310,7 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
         : (this.runs.get(storageKey(input.projectId, existing.parentRunId)) ?? null)
 
     const plan = planWorkflowRunClaim(cloneRecord(existing), input, ahead, parent)
-    if (!plan.take) return plan.claim
+    if (!plan.take) return null
 
     const { outcome, status, startedAt, attempt, execution, definitionHash } = plan
     const run: WorkflowRunRecord = {

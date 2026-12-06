@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setSystemTime, test } from "bun:test"
 import {
   can,
   defineAction,
@@ -20,10 +20,20 @@ import {
   createTestSixb,
   createTestWorkflowExecution,
   recordTestActionRun,
-  startTestRun,
+  startTestWorkflowRun,
 } from "@sixb/core/testing"
 import { createSixbApi, SixbServer } from "../src/server"
 import { createTestBrowserPolicy } from "./helpers"
+
+/** Runs `start` with the clock pinned at `time`, so the run it starts has exact times. */
+async function pinnedAt<T>(time: Date, start: () => Promise<T>): Promise<T> {
+  setSystemTime(time)
+  try {
+    return await start()
+  } finally {
+    setSystemTime()
+  }
+}
 
 const Document = defineObjectType({
   id: "document",
@@ -127,11 +137,12 @@ async function createRunFileApi(options: { readonly auth?: boolean } = {}) {
     },
     queuedAt: new Date("2026-06-30T12:00:59.000Z"),
   })
-  await startTestRun(storage.workflowRuns, {
-    id: "workflow_run_1",
-    projectId: sixb.id,
-    startedAt: new Date("2026-06-30T12:01:00.000Z"),
-  })
+  await pinnedAt(new Date("2026-06-30T12:01:00.000Z"), () =>
+    startTestWorkflowRun(storage.workflowRuns, {
+      id: "workflow_run_1",
+      projectId: sixb.id,
+    })
+  )
   await storage.workflowRuns.nodes.start({
     id: "workflow_node_1",
     projectId: sixb.id,

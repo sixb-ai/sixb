@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test"
 import {
+  type QueueSyncRunInput,
   type SixbFailure,
   SyncRunError,
   type SyncRunFailureCode,
@@ -29,8 +30,24 @@ describe("SqliteSyncRunStorage", () => {
     database.close()
   })
 
+  /**
+   * Starts a run as a worker's claim does. With `startedAt`, the clock is pinned there for the queue
+   * and the claim, so the run's times are exact.
+   */
+  async function startSyncRun(
+    input: Omit<QueueSyncRunInput, "executionId"> & { readonly startedAt?: Date }
+  ) {
+    const { startedAt, ...run } = input
+    if (startedAt) setSystemTime(startedAt)
+    try {
+      return await startTestSyncRun(database, run)
+    } finally {
+      if (startedAt) setSystemTime()
+    }
+  }
+
   test("starts and finishes runs with checkpoints", async () => {
-    await startTestSyncRun(database, {
+    await startSyncRun({
       id: "run-1",
       projectId: "my-app",
       syncId: "sync-orders",
@@ -65,7 +82,7 @@ describe("SqliteSyncRunStorage", () => {
       seenIds: ["evt-1", "evt-2"],
     })
 
-    await startTestSyncRun(database, {
+    await startSyncRun({
       id: "run-null",
       projectId: "my-app",
       syncId: "sync-orders",
@@ -87,7 +104,7 @@ describe("SqliteSyncRunStorage", () => {
     expect(nullFinished.checkpoint).toBeNull()
     expect(storedNull?.checkpoint).toBeNull()
 
-    await startTestSyncRun(database, {
+    await startSyncRun({
       id: "run-empty",
       projectId: "my-app",
       syncId: "sync-orders",
@@ -104,7 +121,7 @@ describe("SqliteSyncRunStorage", () => {
     expect(emptyFinished.output).toBeUndefined()
     expect(emptyFinished.checkpoint).toEqual({ cursor: "cursor-empty" })
 
-    await startTestSyncRun(database, {
+    await startSyncRun({
       id: "run-empty-snapshot",
       projectId: "my-app",
       syncId: "sync-orders",
@@ -119,7 +136,7 @@ describe("SqliteSyncRunStorage", () => {
     })
     expect(emptySnapshotFinished.output).toBeUndefined()
 
-    const mergeStarted = await startTestSyncRun(database, {
+    const mergeStarted = await startSyncRun({
       id: "run-merge-noop",
       projectId: "my-app",
       syncId: "sync-orders",
@@ -142,7 +159,7 @@ describe("SqliteSyncRunStorage", () => {
   })
 
   test("stores failures and supports filtered paging", async () => {
-    await startTestSyncRun(database, {
+    await startSyncRun({
       id: "run-1",
       projectId: "my-app",
       syncId: "sync-orders",
@@ -158,7 +175,7 @@ describe("SqliteSyncRunStorage", () => {
       error: FAILURE,
     })
 
-    await startTestSyncRun(database, {
+    await startSyncRun({
       id: "run-2",
       projectId: "my-app",
       syncId: "sync-orders",
@@ -167,7 +184,7 @@ describe("SqliteSyncRunStorage", () => {
       startedAt: new Date("2026-04-06T16:00:00.000Z"),
     })
 
-    await startTestSyncRun(database, {
+    await startSyncRun({
       id: "run-3",
       projectId: "my-app",
       syncId: "sync-customers",
@@ -208,7 +225,7 @@ describe("SqliteSyncRunStorage", () => {
   })
 
   test("lists the latest run for multiple sync ids", async () => {
-    await startTestSyncRun(database, {
+    await startSyncRun({
       id: "run-orders-a",
       projectId: "my-app",
       syncId: "sync-orders",
@@ -217,7 +234,7 @@ describe("SqliteSyncRunStorage", () => {
       startedAt: new Date("2026-04-06T16:00:00.000Z"),
     })
     await storage.finish({ id: "run-orders-a", projectId: "my-app", status: "cancelled" })
-    await startTestSyncRun(database, {
+    await startSyncRun({
       id: "run-orders-z",
       projectId: "my-app",
       syncId: "sync-orders",
@@ -225,7 +242,7 @@ describe("SqliteSyncRunStorage", () => {
       mode: "snapshot",
       startedAt: new Date("2026-04-06T16:00:00.000Z"),
     })
-    await startTestSyncRun(database, {
+    await startSyncRun({
       id: "run-customers",
       projectId: "my-app",
       syncId: "sync-customers",
@@ -233,7 +250,7 @@ describe("SqliteSyncRunStorage", () => {
       mode: "append",
       startedAt: new Date("2026-04-06T15:00:00.000Z"),
     })
-    await startTestSyncRun(database, {
+    await startSyncRun({
       id: "run-other-project",
       projectId: "other-app",
       syncId: "sync-orders",
@@ -251,7 +268,7 @@ describe("SqliteSyncRunStorage", () => {
   })
 
   test("rejects duplicates, missing runs, and mismatched success outputs", async () => {
-    await startTestSyncRun(database, {
+    await startSyncRun({
       id: "run-1",
       projectId: "my-app",
       syncId: "sync-orders",

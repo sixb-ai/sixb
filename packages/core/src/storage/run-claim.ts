@@ -27,28 +27,12 @@ export const ORPHANED_RUN_AFTER_MS = 24 * 60 * 60_000
  */
 export const STALE_RUN_AFTER_MS = 7 * 24 * 60 * 60_000
 
-export interface ClaimRunInput {
-  readonly projectId: string
-  readonly id: string
-  /** The execution that takes the run, when the run can be taken. */
-  readonly execution: RunExecution
-  /** Defaults to now. */
-  readonly claimedAt?: Date
-}
-
-/**
- * What `startOrReclaim` found. `started` and `resumed` hand it the run. `held` means a live
- * execution has it until `ownedUntil`. `waiting` means the run has not started and cannot until
- * `sibling` ends. `settled` means nothing is left to do.
- */
-export type RunClaim<TRun> =
-  | { readonly outcome: "started" | "resumed"; readonly run: TRun }
-  | { readonly outcome: "held"; readonly run: TRun; readonly ownedUntil: Date }
-  | { readonly outcome: "waiting"; readonly run: TRun; readonly sibling: ClaimableRun }
-  | { readonly outcome: "settled"; readonly run: TRun }
-
 /** A run a claim took: the run as it now is, held by the claim's execution. */
-export type TakenRun<TRun> = Extract<RunClaim<TRun>, { readonly outcome: "started" | "resumed" }>
+export interface TakenRun<TRun> {
+  /** `started` from the queue, or `resumed` after an execution that ended or lost its lease. */
+  readonly outcome: "started" | "resumed"
+  readonly run: TRun
+}
 
 export interface ClaimNextRunInput {
   readonly projectId: string
@@ -174,20 +158,19 @@ export function selectClaimCandidates<TRun extends ClaimCandidate>(
     )
 }
 
-export type RunClaimPlan<TRun> =
-  | {
-      readonly take: true
-      readonly outcome: "started" | "resumed"
-      /** A due run stays `waiting` until its resume has checked what it waits on. */
-      readonly status: "running" | "waiting"
-      readonly startedAt: Date
-      readonly attempt: number
-      readonly execution: RunExecution
-    }
-  | { readonly take: false; readonly claim: RunClaim<TRun> }
-
 /** What a store writes when a claim takes a run. */
-export type TakeRunPlan = Extract<RunClaimPlan<ClaimableRun>, { readonly take: true }>
+export interface TakeRunPlan {
+  readonly take: true
+  readonly outcome: "started" | "resumed"
+  /** A due run stays `waiting` until its resume has checked what it waits on. */
+  readonly status: "running" | "waiting"
+  readonly startedAt: Date
+  readonly attempt: number
+  readonly execution: RunExecution
+}
+
+/** Whether a claim takes the run, and what it writes when it does. */
+export type RunClaimPlan = TakeRunPlan | { readonly take: false }
 
 /** Until when an execution may be holding a running run. */
 function runHeldUntil(run: ClaimableRun): Date | undefined {
@@ -216,30 +199,27 @@ function isOrphanedRun(run: ClaimableRun, now: Date): boolean {
  * orphaned run is not resumed: nothing says what its old worker did, so only the recovery pass
  * ends it.
  *
- * `sibling` is a run this one must not overlap. It waits for that run to end, and a trigger that
- * arrives meanwhile joins it, since it has not started.
+ * `sibling` is a run this one must not overlap: a queued run waits for it to end.
  */
-export function planRunClaim<TRun extends ClaimableRun>(
-  run: TRun,
-  input: Pick<ClaimRunInput, "execution" | "claimedAt">,
+export function planRunClaim(
+  run: ClaimableRun,
+  input: { readonly execution: RunExecution; readonly claimedAt: Date },
   sibling?: ClaimableRun
-): RunClaimPlan<TRun> {
-  const now = input.claimedAt ?? new Date()
+): RunClaimPlan {
+  const now = input.claimedAt
 
   if (isDueRun(run, now)) return planWokenRunClaim(run, input.execution, now)
 
   if ((run.status !== "queued" && run.status !== "running") || isOrphanedRun(run, now)) {
-    return { take: false, claim: { outcome: "settled", run } }
+    return { take: false }
   }
 
   // A sibling with no execution was started by an older version, which never promised this rule.
-  if (run.status === "queued" && sibling?.execution) {
-    return { take: false, claim: { outcome: "waiting", run, sibling } }
-  }
+  if (run.status === "queued" && sibling?.execution) return { take: false }
 
   const heldUntil = runHeldUntil(run)
   if (run.status === "running" && heldUntil && heldUntil.getTime() > now.getTime()) {
-    return { take: false, claim: { outcome: "held", run, ownedUntil: heldUntil } }
+    return { take: false }
   }
 
   return {
@@ -256,15 +236,9 @@ export function planRunClaim<TRun extends ClaimableRun>(
  * A park ends the run's execution, so a due run that has one is held, or was by a claim whose
  * lease ended. Its attempts start over at each park: only the tries at this resume count.
  */
-function planWokenRunClaim<TRun extends ClaimableRun>(
-  run: TRun,
-  execution: RunExecution,
-  now: Date
-): RunClaimPlan<TRun> {
+function planWokenRunClaim(run: ClaimableRun, execution: RunExecution, now: Date): RunClaimPlan {
   const heldUntil = run.execution?.leaseExpiresAt
-  if (heldUntil && heldUntil.getTime() > now.getTime()) {
-    return { take: false, claim: { outcome: "held", run, ownedUntil: heldUntil } }
-  }
+  if (heldUntil && heldUntil.getTime() > now.getTime()) return { take: false }
 
   return {
     take: true,

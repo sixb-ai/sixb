@@ -3,16 +3,16 @@ import {
   type AgentRunFailureCode,
   isStorageSerializationFailure,
   type QueueWorkflowRunInput,
-  type RunExecution,
   type SixbFailure,
   WorkflowRunError,
   type WorkflowRunFailureCode,
 } from "@sixb/core/storage"
 import {
+  claimTestWorkflowRun,
   createTestAgentExecution,
   createTestAutomaticWorkflowExecution,
   createTestWorkflowExecution,
-  startTestRun,
+  startTestWorkflowRun,
 } from "@sixb/core/testing"
 import type { PostgresStorage } from "../src"
 import { createPgClient } from "../src/pg-client"
@@ -53,22 +53,22 @@ describe("PgWorkflowRunStorage", () => {
   })
 
   test("starts and finishes workflow runs with JSON input", async () => {
-    await storage.workflowRuns.start({
+    const started = await storage.workflowRuns.start({
       id: "wf-run-1",
       projectId: "my-app",
       workflowId: "reconcile-transaction",
       input: {
         transaction: { objectTypeId: "Transaction", primaryId: "txn_123" },
       },
-      startedAt: new Date("2026-05-08T10:00:00.000Z"),
     })
 
+    const finishedAt = new Date(started.startedAt.getTime() + 4_500)
     const finished = await storage.workflowRuns.finish({
       id: "wf-run-1",
       projectId: "my-app",
       status: "succeeded",
       output: { reconciled: true },
-      finishedAt: new Date("2026-05-08T10:00:04.500Z"),
+      finishedAt,
     })
 
     const stored = await storage.workflowRuns.getById({
@@ -82,15 +82,11 @@ describe("PgWorkflowRunStorage", () => {
     expect(stored?.input).toEqual({
       transaction: { objectTypeId: "Transaction", primaryId: "txn_123" },
     })
-    expect(stored?.startedAt.toISOString()).toBe("2026-05-08T10:00:00.000Z")
-    expect(stored?.finishedAt?.toISOString()).toBe("2026-05-08T10:00:04.500Z")
+    expect(stored?.startedAt.toISOString()).toBe(started.startedAt.toISOString())
+    expect(stored?.finishedAt?.toISOString()).toBe(finishedAt.toISOString())
   })
 
   test("requires a queued run linked to its matching workflow execution", async () => {
-    await expect(
-      startTestRun(root.workflowRuns, { id: "wf-run-missing", projectId: "my-app" })
-    ).rejects.toBeInstanceOf(WorkflowRunError)
-
     const executionId = await createTestWorkflowExecution(root.executions, {
       projectId: "my-app",
       workflowId: "other-workflow",
@@ -220,7 +216,6 @@ describe("PgWorkflowRunStorage", () => {
       projectId: "my-app",
       workflowId: "reconcile-transaction",
       input: { transactionId: "txn_1" },
-      startedAt: new Date("2026-05-08T10:00:00.000Z"),
     })
     await storage.workflowRuns.finish({
       id: "run-1",
@@ -234,7 +229,6 @@ describe("PgWorkflowRunStorage", () => {
       projectId: "my-app",
       workflowId: "reconcile-transaction",
       input: { transactionId: "txn_2" },
-      startedAt: new Date("2026-05-08T11:00:00.000Z"),
     })
     await storage.workflowRuns.finish({
       id: "run-2",
@@ -248,7 +242,6 @@ describe("PgWorkflowRunStorage", () => {
       projectId: "my-app",
       workflowId: "review-transaction",
       input: { transactionId: "txn_3" },
-      startedAt: new Date("2026-05-08T12:00:00.000Z"),
     })
 
     const page = await storage.workflowRuns.list({
@@ -287,28 +280,24 @@ describe("PgWorkflowRunStorage", () => {
       projectId: "my-app",
       workflowId: "reconcile-transaction",
       input: { transactionId: "txn_1" },
-      startedAt: new Date("2026-05-08T11:00:00.000Z"),
     })
     await storage.workflowRuns.start({
       id: "run-reconcile-z",
       projectId: "my-app",
       workflowId: "reconcile-transaction",
       input: { transactionId: "txn_2" },
-      startedAt: new Date("2026-05-08T11:00:00.000Z"),
     })
     await storage.workflowRuns.start({
       id: "run-review",
       projectId: "my-app",
       workflowId: "review-transaction",
       input: { transactionId: "txn_3" },
-      startedAt: new Date("2026-05-08T10:00:00.000Z"),
     })
     await storage.workflowRuns.start({
       id: "run-other-project",
       projectId: "other-app",
       workflowId: "reconcile-transaction",
       input: { transactionId: "txn_4" },
-      startedAt: new Date("2026-05-08T12:00:00.000Z"),
     })
 
     const latest = await storage.workflowRuns.listLatestByWorkflowIds({
@@ -326,7 +315,6 @@ describe("PgWorkflowRunStorage", () => {
         projectId: "my-app",
         workflowId: "reconcile-transaction",
         input: { transactionId: id },
-        startedAt: new Date("2026-05-08T11:00:00.000Z"),
       })
     const first = await run("run-first")
     const second = await run("run-second")
@@ -594,16 +582,16 @@ describe("PgWorkflowRunStorage", () => {
     ).rejects.toBeInstanceOf(WorkflowRunError)
   })
 
-  test("fences stale workflow deliveries after reclaim", async () => {
-    await storage.workflowRuns.start({
+  test("fences stale workflow work after a reclaim", async () => {
+    await storage.workflowRuns.queue({
       id: "wf-run-fenced",
       projectId: "my-app",
       workflowId: "reconcile-transaction",
       input: {},
-      execution: {
-        token: "workflow-exec-old",
-        leaseExpiresAt: new Date("2026-05-08T10:05:00.000Z"),
-      },
+    })
+    const first = await claimTestWorkflowRun(storage.workflowRuns, {
+      projectId: "my-app",
+      id: "wf-run-fenced",
     })
     await storage.workflowRuns.nodes.start({
       id: "wf-run-fenced:node:0",
@@ -615,25 +603,27 @@ describe("PgWorkflowRunStorage", () => {
       nodeId: "resolve",
       nodeKey: "resolve",
       input: {},
-      executionToken: "workflow-exec-old",
+      executionToken: first.execution.token,
     })
 
-    const { run: reclaimed } = await storage.workflowRuns.startOrReclaim({
-      id: "wf-run-fenced",
+    await storage.workflowRuns.handBack({
       projectId: "my-app",
-      execution: {
-        token: "workflow-exec-new",
-        leaseExpiresAt: new Date("2026-05-08T10:10:00.000Z"),
-      },
+      id: "wf-run-fenced",
+      executionToken: first.execution.token,
+      spentAttempt: true,
     })
-    expect(reclaimed.attempt).toBe(2)
+    const second = await claimTestWorkflowRun(storage.workflowRuns, {
+      projectId: "my-app",
+      id: "wf-run-fenced",
+    })
+    expect(second.run.attempt).toBe(2)
     await expect(
       storage.workflowRuns.nodes.finish({
         id: "wf-run-fenced:node:0",
         projectId: "my-app",
         status: "succeeded",
         output: {},
-        executionToken: "workflow-exec-old",
+        executionToken: first.execution.token,
       })
     ).rejects.toThrow("Execution token is no longer current")
     await storage.workflowRuns.nodes.finish({
@@ -641,7 +631,7 @@ describe("PgWorkflowRunStorage", () => {
       projectId: "my-app",
       status: "succeeded",
       output: {},
-      executionToken: "workflow-exec-new",
+      executionToken: second.execution.token,
     })
   })
 
@@ -731,8 +721,6 @@ type TestQueueWorkflowRunInput = Omit<QueueWorkflowRunInput, "executionId"> & {
 type TestStartWorkflowRunInput = {
   readonly id: string
   readonly projectId: string
-  readonly startedAt?: Date
-  readonly execution?: RunExecution
   readonly workflowId?: string
   readonly input?: QueueWorkflowRunInput["input"]
 }
@@ -740,7 +728,8 @@ type TestStartWorkflowRunInput = {
 function createWorkflowRunStorage(root: PostgresStorage) {
   const workflowRuns = root.workflowRuns
   const queue = workflowRuns.queue.bind(workflowRuns)
-  const start = (input: Parameters<typeof startTestRun>[1]) => startTestRun(workflowRuns, input)
+  const start = (input: { readonly projectId: string; readonly id: string }) =>
+    startTestWorkflowRun(workflowRuns, input)
   const queueFixture = async (input: TestQueueWorkflowRunInput) => {
     const executionId = await createTestWorkflowExecution(root.executions, {
       projectId: input.projectId,
@@ -762,12 +751,7 @@ function createWorkflowRunStorage(root: PostgresStorage) {
           input: input.input,
         })
       }
-      return start({
-        id: input.id,
-        projectId: input.projectId,
-        ...(input.startedAt === undefined ? {} : { startedAt: input.startedAt }),
-        ...(input.execution === undefined ? {} : { execution: input.execution }),
-      })
+      return start({ id: input.id, projectId: input.projectId })
     },
   })
   return Object.assign(root, { workflowRuns: testWorkflowRuns })
@@ -797,8 +781,10 @@ describe("PgWorkflowRunStorage cancel", () => {
         workflowId: "review-workflow",
         input: {},
       })
-      const execution = { token: "worker", leaseExpiresAt: new Date(Date.now() + 60_000) }
-      await storage.workflowRuns.startOrReclaim({ projectId, id: runId, execution })
+      const { execution } = await claimTestWorkflowRun(storage.workflowRuns, {
+        projectId,
+        id: runId,
+      })
       await storage.workflowRuns.nodes.start({
         id: nodeRunId,
         projectId,
@@ -809,7 +795,7 @@ describe("PgWorkflowRunStorage cancel", () => {
         nodeId: "review",
         nodeKey: "review",
         input: {},
-        executionToken: "worker",
+        executionToken: execution.token,
       })
 
       // The worker's finish has its node, and is about to take the run.
@@ -862,8 +848,7 @@ describe("PgWorkflowRunStorage cancel of a run whose node starts meanwhile", () 
         workflowId: "review-workflow",
         input: {},
       })
-      const execution = { token: "worker", leaseExpiresAt: new Date(Date.now() + 60_000) }
-      await storage.workflowRuns.startOrReclaim({ projectId, id: runId, execution })
+      await claimTestWorkflowRun(storage.workflowRuns, { projectId, id: runId })
 
       // The worker's node start holds the run while it inserts the node.
       const worker = await sql.reserve()
@@ -923,8 +908,10 @@ describe("PgWorkflowRunStorage resume of a parked run", () => {
         input: {},
       })
       const later = new Date(Date.now() + 60_000)
-      const parked = { token: "parked", leaseExpiresAt: later }
-      await storage.workflowRuns.startOrReclaim({ projectId, id: runId, execution: parked })
+      const { execution: parked } = await claimTestWorkflowRun(storage.workflowRuns, {
+        projectId,
+        id: runId,
+      })
       await storage.workflowRuns.nodes.start({
         id: nodeRunId,
         projectId,
@@ -935,7 +922,7 @@ describe("PgWorkflowRunStorage resume of a parked run", () => {
         nodeId: "send",
         nodeKey: "send",
         input: {},
-        executionToken: "parked",
+        executionToken: parked.token,
       })
       await storage.workflowRuns.park({
         projectId,
@@ -943,7 +930,7 @@ describe("PgWorkflowRunStorage resume of a parked run", () => {
         nodeRunId,
         reason: "retry",
         wakeAt: new Date(),
-        executionToken: "parked",
+        executionToken: parked.token,
       })
 
       // A cancel has the node, and is about to take the run.

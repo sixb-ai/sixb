@@ -25,6 +25,7 @@ import {
   isInLine,
   lostWorkflowRunCandidate,
   planWorkflowRunClaim,
+  type WorkflowRunClaimInput,
   workflowRunConcurrencyLimit,
 } from "@sixb/core/internal/workflow-run-storage-provider"
 import type { WorkflowIOSnapshot } from "@sixb/core/internal/workflows"
@@ -36,7 +37,6 @@ import type {
   CancelWorkflowRunInput,
   ClaimNextRunInput,
   ClaimNextWorkflowRunInput,
-  ClaimWorkflowRunInput,
   CreateWorkflowAgentNodeRunInput,
   ExecutionStorage,
   FinishWorkflowAgentNodeRunInput,
@@ -83,7 +83,6 @@ import type {
   WorkflowDefinitionStorage,
   WorkflowNodeRunRecord,
   WorkflowNodeRunStorage,
-  WorkflowRunClaim,
   WorkflowRunJoinRecord,
   WorkflowRunJoinStorage,
   WorkflowRunRecord,
@@ -224,15 +223,6 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
     return this.requireWorkflowRun(input.projectId, input.id)
   }
 
-  async startOrReclaim(input: ClaimWorkflowRunInput): Promise<WorkflowRunClaim> {
-    return this.db
-      .transaction((): WorkflowRunClaim => {
-        const existing = requireSqliteRun(this.db, WORKFLOW_RUNS, input.projectId, input.id)
-        return this.claimRow(existing, input)
-      })
-      .immediate()
-  }
-
   /**
    * The candidates `PgWorkflowRunStorage.claimNext` reads, in the same order, read and taken in one
    * write transaction: SQLite runs one at a time, so no other claim takes them meanwhile. Like it,
@@ -347,13 +337,13 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
 
         for (const candidate of candidates) {
           const existing = requireSqliteRun(this.db, WORKFLOW_RUNS, input.projectId, candidate.id)
-          const claim = this.claimRow(existing, {
+          const taken = this.claimRow(existing, {
             ...input,
             id: candidate.id,
             execution: newRunExecution(now),
             claimedAt: now,
           })
-          if (claim.outcome === "started" || claim.outcome === "resumed") return claim
+          if (taken) return taken
         }
 
         return null
@@ -370,7 +360,10 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
   }
 
   /** Decides a claim of a run, inside the write transaction that read it, and writes it. */
-  private claimRow(existing: WorkflowRunRecord, input: ClaimWorkflowRunInput): WorkflowRunClaim {
+  private claimRow(
+    existing: WorkflowRunRecord,
+    input: WorkflowRunClaimInput
+  ): TakenRun<WorkflowRunRecord> | null {
     // SQLite runs one write transaction at a time: the runs ahead cannot change under it.
     const limit = workflowRunConcurrencyLimit(existing, input)
     const ahead = limit === undefined ? [] : this.readRunsAhead(existing, limit)
@@ -387,7 +380,7 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
         : undefined
 
     const plan = planWorkflowRunClaim(existing, input, ahead, parent)
-    if (!plan.take) return plan.claim
+    if (!plan.take) return null
 
     return takeSqliteRun(this.db, WORKFLOW_RUNS, input, plan, {
       definition_hash: plan.definitionHash,

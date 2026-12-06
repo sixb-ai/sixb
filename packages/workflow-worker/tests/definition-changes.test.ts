@@ -493,8 +493,8 @@ describe("a run whose worker was lost before a deploy", () => {
 describe("a run of a workflow the worker doesn't define", () => {
   test("is never taken, and a worker that defines it runs it", async () => {
     // Guard proof: drop the `definitionHashes` filter from the in-memory `claimNext` and the
-    // `unknown` outcome from `planWorkflowRunClaim`; the old worker takes the run first and fails
-    // it as an unknown workflow.
+    // unknown-workflow refusal from `planWorkflowRunClaim`; the old worker takes the run first and
+    // fails it as an unknown workflow.
     const shared = sharedServices()
     const workflow = classifyThreadV1()
     const triage = defineWorkflow("triage")
@@ -537,7 +537,7 @@ describe("a run of a workflow the worker doesn't define", () => {
 
   test("a waiting one is left as it waits, spending none of its tries", async () => {
     // Guard proof: drop the `definitionHashes` filter from the in-memory `claimNext` and the
-    // `unknown` outcome from `planWorkflowRunClaim`; the worker takes the due run first.
+    // unknown-workflow refusal from `planWorkflowRunClaim`; the worker takes the due run first.
     const shared = sharedServices()
     const workflow = classifyThreadV1()
     const v1 = release([workflow], shared)

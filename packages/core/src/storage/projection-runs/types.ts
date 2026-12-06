@@ -175,16 +175,6 @@ export type QueueProjectionRunInput =
       readonly fixedBatchSize: number
     })
 
-export type StartOrReclaimProjectionRunInput = QueueProjectionRunInput extends infer TInput
-  ? TInput extends QueueProjectionRunInput
-    ? Omit<TInput, "executionId" | "queuedAt"> & {
-        readonly startedAt?: Date
-        /** The execution taking the run. Without one, the store makes a token, holding no lease. */
-        readonly execution?: RunExecution
-      }
-    : never
-  : never
-
 export interface ProjectionRunClaim {
   readonly run: ProjectionRunRecord
   readonly execution: ProjectionExecution
@@ -302,8 +292,6 @@ export interface ProjectionRunStorage {
    * once the token no longer holds a running run: the run ended, or another claim took it.
    */
   handBack(input: HandBackRunInput): Promise<boolean>
-  /** Takes this run for one execution. Fixtures use it to hold a run without a worker. */
-  startOrReclaim(input: StartOrReclaimProjectionRunInput): Promise<ProjectionRunClaim>
   /** Transactionally fences the current execution before ontology materialization writes. */
   lockForMaterialization(
     input: LockProjectionRunForMaterializationInput

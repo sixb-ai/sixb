@@ -14,7 +14,7 @@ import {
   type SyncDefinition,
 } from "@sixb/core"
 import { RUN_LEASE_MS } from "@sixb/core/internal/storage"
-import { RecoveryGate, runRunRecoveryContractSuite } from "@sixb/core/testing"
+import { claimTestRun, RecoveryGate, runRunRecoveryContractSuite } from "@sixb/core/testing"
 import { SyncWorker } from "../src"
 
 const projectId = "sync-recovery"
@@ -175,13 +175,15 @@ async function readRuns(host: SixbHost) {
   return runs
 }
 
-/** Executions that died in turn, as each next claim finds them: their leases are long gone. */
+/** Executions that took the run in turn and died: each claim spends an attempt, then lets go. */
 async function spendAttempts(host: SixbHost, count: number) {
   for (let crash = 1; crash <= count; crash += 1) {
-    await host.storage.syncRuns!.startOrReclaim({
+    const { execution } = await claimTestRun(host.storage.syncRuns!, { projectId, id: runId })
+    await host.storage.syncRuns!.handBack({
       projectId,
       id: runId,
-      execution: { token: `crash-${crash}`, leaseExpiresAt: new Date(Date.now() - 1_000) },
+      executionToken: execution.token,
+      spentAttempt: true,
     })
   }
 }

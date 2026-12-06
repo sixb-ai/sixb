@@ -1,5 +1,4 @@
 import type { Database } from "bun:sqlite"
-import { randomUUID } from "node:crypto"
 import { serializeSixbFailure } from "@sixb/core/internal/errors"
 import {
   advanceProjectionTelemetry,
@@ -11,15 +10,12 @@ import {
   assertProjectionRunNonEmpty,
   assertProjectionRunQueueInput,
   assertProjectionRunRunning,
-  assertProjectionRunStartInput,
-  createProjectionRunClaim,
   createProjectionRunRecord,
   immutableDatasetVersionConflict,
   mergeProjectionRunProgress,
   type PersistedProjectionRunRecord,
   parseProjectionAttemptFailure,
   planProjectionRunFinish,
-  planProjectionRunReclaim,
   projectionRunExecution,
   projectionRunNotFound,
   publicProjectionRunRecord,
@@ -45,7 +41,6 @@ import type {
   ListQueuedProjectionRunsInput,
   LockProjectionRunForMaterializationInput,
   ProjectionKind,
-  ProjectionRunClaim,
   ProjectionRunProgress,
   ProjectionRunRecord,
   ProjectionRunStatus,
@@ -55,7 +50,6 @@ import type {
   RecordProjectionMissingTargetInput,
   RenewRunInput,
   RunExecution,
-  StartOrReclaimProjectionRunInput,
   TakenRun,
   TelemetryProjectionRunRecord,
   UpdateProjectionRunInput,
@@ -120,66 +114,6 @@ export class SqliteProjectionRunStorage implements ProjectionRunStorage {
         throw error
       }
       return rowToProjectionRunRecord(this.requireRow(input.projectId, input.id))
-    })
-  }
-
-  async startOrReclaim(input: StartOrReclaimProjectionRunInput): Promise<ProjectionRunClaim> {
-    return runImmediateTransaction(this.db, () => {
-      assertProjectionRunStartInput(input)
-
-      const metadataConflict = this.db
-        .query(
-          `
-            SELECT 1 FROM projection_runs
-            WHERE project_id = ? AND id <> ? AND dataset_id = ? AND dataset_version_id = ?
-              AND dataset_version_created_at IS NOT NULL
-              AND dataset_version_created_at <> ?
-            LIMIT 1
-          `
-        )
-        .get(
-          input.projectId,
-          input.id,
-          input.identity.datasetVersion.datasetId,
-          input.identity.datasetVersion.versionId,
-          input.identity.datasetVersion.createdAt
-        )
-      if (metadataConflict) {
-        throw immutableDatasetVersionConflict(input.identity)
-      }
-
-      const existing = this.requireRow(input.projectId, input.id)
-      const existingRecord = restoreProjectionRunRow(existing)
-      const attempt = planProjectionRunReclaim(existingRecord, input).attempt
-
-      const executionToken =
-        input.execution?.token ?? createFreshExecutionToken(existing.execution_token)
-      const result = this.db
-        .query(
-          `
-            UPDATE projection_runs
-            SET status = 'running', started_at = COALESCE(started_at, ?), finished_at = NULL,
-              attempt = ?, execution_token = ?, execution_lease_expires_at = ?,
-              available_at = NULL
-            WHERE project_id = ? AND id = ?
-              AND (
-                (status = 'queued' AND execution_token IS NULL)
-                OR (status = 'running' AND execution_token = ?)
-              )
-          `
-        )
-        .run(
-          (input.startedAt ?? new Date()).toISOString(),
-          attempt,
-          executionToken,
-          input.execution?.leaseExpiresAt.toISOString() ?? null,
-          input.projectId,
-          input.id,
-          existing.execution_token
-        )
-      if (result.changes !== 1) throw staleProjectionRunExecution(input.id)
-
-      return projectionRunClaim(this.requireRow(input.projectId, input.id))
     })
   }
 
@@ -659,12 +593,6 @@ export class SqliteProjectionRunStorage implements ProjectionRunStorage {
   }
 }
 
-function createFreshExecutionToken(previous: string | null): string {
-  let token = randomUUID()
-  while (token === previous) token = randomUUID()
-  return token
-}
-
 /** A projection's runs share the claim every run table has; any number run side by side. */
 const PROJECTION_RUNS: SqliteRunTable<
   DatabaseRow,
@@ -735,10 +663,6 @@ function restoreProjectionRunRow(row: DatabaseRow): StoredProjectionRunRecord {
     error: row.error ?? undefined,
   }
   return restoreProjectionRun(persisted)
-}
-
-function projectionRunClaim(row: DatabaseRow): ProjectionRunClaim {
-  return createProjectionRunClaim(restoreProjectionRunRow(row))
 }
 
 function rowToTelemetryProjectionRunRecord(row: DatabaseRow): TelemetryProjectionRunRecord {

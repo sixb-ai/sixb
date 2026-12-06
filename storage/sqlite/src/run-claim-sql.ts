@@ -5,16 +5,14 @@ import {
   newRunExecution,
   planRunClaim,
   RUN_LEASE_MS,
-  type RunClaimPlan,
   STALE_RUN_AFTER_MS,
+  type TakeRunPlan,
 } from "@sixb/core/internal/storage"
 import type {
   CancelLostRunInput,
-  ClaimRunInput,
   HandBackRunInput,
   ListLostRunsInput,
   RenewRunInput,
-  RunClaim,
   RunExecution,
   TakenRun,
 } from "@sixb/core/storage"
@@ -85,17 +83,6 @@ export function requireSqliteRun<TRow extends SqliteRunExecutionColumns, TRun>(
   if (!row) throw table.notFound(projectId, id)
 
   return table.toRun(row)
-}
-
-/** `sibling` is a run this one must not overlap. */
-export function claimSqliteRun<TRow extends SqliteRunExecutionColumns, TRun extends ClaimableRun>(
-  db: Database,
-  table: SqliteRunTable<TRow, TRun>,
-  input: ClaimRunInput,
-  sibling?: ClaimableRun
-): RunClaim<TRun> {
-  const plan = planRunClaim(requireSqliteRun(db, table, input.projectId, input.id), input, sibling)
-  return plan.take ? takeSqliteRun(db, table, input, plan) : plan.claim
 }
 
 /** How many ready runs one claim looks at before it gives up. */
@@ -210,8 +197,8 @@ export type SqliteRunClaimSet<TRow> = {
 export function takeSqliteRun<TRow extends SqliteRunExecutionColumns, TRun>(
   db: Database,
   table: SqliteRunTable<TRow, TRun>,
-  input: Pick<ClaimRunInput, "projectId" | "id">,
-  plan: Extract<RunClaimPlan<TRun>, { readonly take: true }>,
+  input: { readonly projectId: string; readonly id: string },
+  plan: TakeRunPlan,
   set: SqliteRunClaimSet<TRow> = {}
 ): TakenRun<TRun> {
   const recorded = Object.entries(set).filter(

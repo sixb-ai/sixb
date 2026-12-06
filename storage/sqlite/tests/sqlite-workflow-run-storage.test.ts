@@ -1,8 +1,7 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test"
 import {
   type AgentRunFailureCode,
   type QueueWorkflowRunInput,
-  type RunExecution,
   type SixbFailure,
   WorkflowRunError,
   type WorkflowRunFailureCode,
@@ -11,7 +10,7 @@ import {
   createTestAgentExecution,
   createTestAutomaticWorkflowExecution,
   createTestWorkflowExecution,
-  startTestRun,
+  startTestWorkflowRun,
 } from "@sixb/core/testing"
 import { SqliteStorage } from "../src"
 import { getSqliteStorageTestingAdapter } from "../src/testing"
@@ -85,10 +84,6 @@ describe("SqliteWorkflowRunStorage", () => {
   })
 
   test("requires a queued run linked to its matching workflow execution", async () => {
-    await expect(
-      startTestRun(root.workflowRuns, { id: "wf-run-missing", projectId: "my-app" })
-    ).rejects.toBeInstanceOf(WorkflowRunError)
-
     const executionId = await createTestWorkflowExecution(root.executions, {
       projectId: "my-app",
       workflowId: "other-workflow",
@@ -689,8 +684,8 @@ type TestQueueWorkflowRunInput = Omit<QueueWorkflowRunInput, "executionId"> & {
 type TestStartWorkflowRunInput = {
   readonly id: string
   readonly projectId: string
+  /** Pins the clock for the queue and the claim, so the run's times are exact. */
   readonly startedAt?: Date
-  readonly execution?: RunExecution
   readonly workflowId?: string
   readonly input?: QueueWorkflowRunInput["input"]
 }
@@ -698,7 +693,6 @@ type TestStartWorkflowRunInput = {
 function createWorkflowRunStorage(root: SqliteStorage) {
   const storage = root.workflowRuns
   const queue = storage.queue.bind(storage)
-  const start = (input: Parameters<typeof startTestRun>[1]) => startTestRun(storage, input)
   const queueFixture = async (input: TestQueueWorkflowRunInput) => {
     const executionId = await createTestWorkflowExecution(root.executions, {
       projectId: input.projectId,
@@ -712,21 +706,21 @@ function createWorkflowRunStorage(root: SqliteStorage) {
   return Object.assign(storage, {
     queue: queueFixture,
     start: async (input: TestStartWorkflowRunInput) => {
-      const existing = await storage.getById({ projectId: input.projectId, id: input.id })
-      if (!existing && input.workflowId && input.input) {
-        await queueFixture({
-          id: input.id,
-          projectId: input.projectId,
-          workflowId: input.workflowId,
-          input: input.input,
-        })
+      if (input.startedAt) setSystemTime(input.startedAt)
+      try {
+        const existing = await storage.getById({ projectId: input.projectId, id: input.id })
+        if (!existing && input.workflowId && input.input) {
+          await queueFixture({
+            id: input.id,
+            projectId: input.projectId,
+            workflowId: input.workflowId,
+            input: input.input,
+          })
+        }
+        return await startTestWorkflowRun(storage, { id: input.id, projectId: input.projectId })
+      } finally {
+        if (input.startedAt) setSystemTime()
       }
-      return start({
-        id: input.id,
-        projectId: input.projectId,
-        ...(input.startedAt === undefined ? {} : { startedAt: input.startedAt }),
-        ...(input.execution === undefined ? {} : { execution: input.execution }),
-      })
     },
   })
 }

@@ -1,8 +1,9 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test"
 import {
   PipelineRunError,
   type PipelineRunFailureCode,
   type PipelineRunStorage,
+  type QueuePipelineRunInput,
   type SixbFailure,
 } from "@sixb/core/storage"
 import { createTestPipelineExecution, startTestPipelineRun } from "@sixb/core/testing"
@@ -35,8 +36,24 @@ describe("SqlitePipelineRunStorage", () => {
     database.close()
   })
 
+  /**
+   * Starts a run as a worker's claim does. With `startedAt`, the clock is pinned there for the queue
+   * and the claim, so the run's times are exact.
+   */
+  async function startPipelineRun(
+    input: Omit<QueuePipelineRunInput, "executionId"> & { readonly startedAt?: Date }
+  ) {
+    const { startedAt, ...run } = input
+    if (startedAt) setSystemTime(startedAt)
+    try {
+      return await startTestPipelineRun(database, run)
+    } finally {
+      if (startedAt) setSystemTime()
+    }
+  }
+
   test("starts and finishes pipeline runs", async () => {
-    await startTestPipelineRun(database, {
+    await startPipelineRun({
       id: "run-1",
       projectId: "my-app",
       pipelineId: "customers",
@@ -69,7 +86,7 @@ describe("SqlitePipelineRunStorage", () => {
   })
 
   test("stores failures and supports filtered pipeline run paging", async () => {
-    await startTestPipelineRun(database, {
+    await startPipelineRun({
       id: "run-1",
       projectId: "my-app",
       pipelineId: "customers",
@@ -82,7 +99,7 @@ describe("SqlitePipelineRunStorage", () => {
       error: { ...FAILURE, message: "No committed source version" },
     })
 
-    await startTestPipelineRun(database, {
+    await startPipelineRun({
       id: "run-2",
       projectId: "my-app",
       pipelineId: "customers",
@@ -98,7 +115,7 @@ describe("SqlitePipelineRunStorage", () => {
       },
     })
 
-    await startTestPipelineRun(database, {
+    await startPipelineRun({
       id: "run-3",
       projectId: "my-app",
       pipelineId: "orders",
@@ -148,25 +165,25 @@ describe("SqlitePipelineRunStorage", () => {
   })
 
   test("lists the latest run for multiple pipeline ids", async () => {
-    await startTestPipelineRun(database, {
+    await startPipelineRun({
       id: "run-customers-a",
       projectId: "my-app",
       pipelineId: "customers",
       startedAt: new Date("2026-05-08T11:00:00.000Z"),
     })
-    await startTestPipelineRun(database, {
+    await startPipelineRun({
       id: "run-customers-z",
       projectId: "my-app",
       pipelineId: "customers",
       startedAt: new Date("2026-05-08T11:00:00.000Z"),
     })
-    await startTestPipelineRun(database, {
+    await startPipelineRun({
       id: "run-orders",
       projectId: "my-app",
       pipelineId: "orders",
       startedAt: new Date("2026-05-08T10:00:00.000Z"),
     })
-    await startTestPipelineRun(database, {
+    await startPipelineRun({
       id: "run-other-project",
       projectId: "other-app",
       pipelineId: "customers",
@@ -182,7 +199,7 @@ describe("SqlitePipelineRunStorage", () => {
   })
 
   test("starts and finishes step runs with pinned inputs", async () => {
-    await startTestPipelineRun(database, {
+    await startPipelineRun({
       id: "piperun_1",
       projectId: "my-app",
       pipelineId: "customers",
@@ -243,7 +260,7 @@ describe("SqlitePipelineRunStorage", () => {
   })
 
   test("stores failed step runs and supports filtered paging", async () => {
-    await startTestPipelineRun(database, {
+    await startPipelineRun({
       id: "piperun_1",
       projectId: "my-app",
       pipelineId: "customers",
@@ -323,7 +340,7 @@ describe("SqlitePipelineRunStorage", () => {
   })
 
   test("rejects duplicates, missing records, terminal rewrites, and mismatched outputs", async () => {
-    await startTestPipelineRun(database, {
+    await startPipelineRun({
       id: "piperun_1",
       projectId: "my-app",
       pipelineId: "customers",

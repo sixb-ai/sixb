@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test"
 import { InMemoryStorage, type Storage } from "../src"
 import type { SixbFailure } from "../src/errors/types"
-import { claimTestRun, createTestAgentExecution, createTestWorkflowExecution } from "../src/testing"
+import {
+  claimTestWorkflowRun,
+  createTestAgentExecution,
+  createTestWorkflowExecution,
+} from "../src/testing"
 import { cancelWorkflowRunWithWaits } from "../src/workflows/cancel"
 
 const projectId = "workflow-cancel"
@@ -88,7 +92,7 @@ async function parkOnAgentStep(storage: InMemoryStorage, id: string): Promise<vo
     runId: id,
   })
   await runs.queue({ id, projectId, executionId, workflowId, input: {} })
-  const { execution } = await claimTestRun(runs, { projectId, id })
+  const { execution } = await claimTestWorkflowRun(runs, { projectId, id })
 
   await runs.nodes.start({
     id: nodeRunId,

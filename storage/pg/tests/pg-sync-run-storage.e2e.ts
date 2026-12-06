@@ -32,14 +32,12 @@ describe("PgSyncRunStorage", () => {
       syncId: "sync-orders",
       datasetId: "raw.erp.orders",
       mode: "snapshot",
-      startedAt: new Date("2026-04-06T15:00:00.000Z"),
     })
 
     const finished = await storage.syncRuns.finish({
       id: "run-1",
       projectId: "my-app",
       status: "succeeded",
-      finishedAt: new Date("2026-04-06T15:00:01.280Z"),
       rowsRead: 1250,
       output: {
         datasetId: "raw.erp.orders",
@@ -144,7 +142,6 @@ describe("PgSyncRunStorage", () => {
       syncId: "sync-orders",
       datasetId: "raw.erp.orders",
       mode: "snapshot",
-      startedAt: new Date("2026-04-06T15:00:00.000Z"),
     })
     await storage.syncRuns.finish({
       id: "run-1",
@@ -154,13 +151,12 @@ describe("PgSyncRunStorage", () => {
       error: FAILURE,
     })
 
-    await startTestSyncRun(storage, {
+    const second = await startTestSyncRun(storage, {
       id: "run-2",
       projectId: "my-app",
       syncId: "sync-orders",
       datasetId: "raw.erp.orders",
       mode: "snapshot",
-      startedAt: new Date("2026-04-06T16:00:00.000Z"),
     })
 
     await startTestSyncRun(storage, {
@@ -169,13 +165,13 @@ describe("PgSyncRunStorage", () => {
       syncId: "sync-customers",
       datasetId: "raw.crm.customers",
       mode: "append",
-      startedAt: new Date("2026-04-06T17:00:00.000Z"),
     })
 
     const page = await storage.syncRuns.list({
       projectId: "my-app",
       statuses: ["running"],
-      startedAfter: new Date("2026-04-06T15:30:00.000Z"),
+      // Runs claimed one after another start in that order: from the second on.
+      startedAfter: second.startedAt,
       limit: 1,
       offset: 0,
     })
@@ -210,7 +206,6 @@ describe("PgSyncRunStorage", () => {
       syncId: "sync-orders",
       datasetId: "raw.erp.orders",
       mode: "snapshot",
-      startedAt: new Date("2026-04-06T16:00:00.000Z"),
     })
     await storage.syncRuns.finish({ id: "run-orders-a", projectId: "my-app", status: "cancelled" })
     await startTestSyncRun(storage, {
@@ -219,7 +214,6 @@ describe("PgSyncRunStorage", () => {
       syncId: "sync-orders",
       datasetId: "raw.erp.orders",
       mode: "snapshot",
-      startedAt: new Date("2026-04-06T16:00:00.000Z"),
     })
     await startTestSyncRun(storage, {
       id: "run-customers",
@@ -227,7 +221,6 @@ describe("PgSyncRunStorage", () => {
       syncId: "sync-customers",
       datasetId: "raw.crm.customers",
       mode: "append",
-      startedAt: new Date("2026-04-06T15:00:00.000Z"),
     })
     await startTestSyncRun(storage, {
       id: "run-other-project",
@@ -235,7 +228,6 @@ describe("PgSyncRunStorage", () => {
       syncId: "sync-orders",
       datasetId: "raw.erp.orders",
       mode: "snapshot",
-      startedAt: new Date("2026-04-06T17:00:00.000Z"),
     })
 
     const latest = await storage.syncRuns.listLatestBySyncIds({
