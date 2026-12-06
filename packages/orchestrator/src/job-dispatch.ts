@@ -9,7 +9,7 @@ import { isSixbError } from "@sixb/core/internal/errors"
 import { backoffDelay, waitUnlessAborted } from "@sixb/core/internal/workers"
 import { RETRY_BACKOFF } from "./retry-backoff"
 
-/** A dispatch writes one run and publishes one job. Past this it hangs: count it as failed. */
+/** A dispatch writes one run. Past this it hangs: count it as failed. */
 const ATTEMPT_TIMEOUT_MS = 30_000
 
 /** About five minutes of backoff: long enough that a retrying job is worth telling someone about. */
@@ -121,7 +121,7 @@ export class JobDispatch {
 /**
  * Whether retrying this job can ever help. The framework's own errors say so themselves. The
  * validation errors of the dispatchers name a definition or a request that cannot change while
- * this process runs. Anything else is what a database, a queue or a driver throws, which carries no
+ * this process runs. Anything else is what a database or a driver throws, which carries no
  * classification: a retry is the only choice that loses nothing, and one that never ends is visible
  * in `onError` where a dropped trigger would not be.
  */

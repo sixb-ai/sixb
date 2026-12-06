@@ -6,7 +6,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   ref,
@@ -57,7 +56,6 @@ function createHost(workflows: readonly WorkflowDefinition[]) {
     storage: new InMemoryStorage(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     workflows,
   })
 }

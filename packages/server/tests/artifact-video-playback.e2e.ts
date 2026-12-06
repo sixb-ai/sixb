@@ -7,7 +7,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -132,7 +131,6 @@ describe.skipIf(!playwright)("a video in a browser", () => {
         storage,
         lakeStorage: new InMemoryLakeStorage(),
         blobStorage,
-        queues: new InMemoryQueues(),
         auth: { id: "test", kind: "dev" as const },
       })
       const app = createSixbApi(

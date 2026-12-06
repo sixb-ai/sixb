@@ -3,7 +3,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   SixbHost,
@@ -32,5 +31,4 @@ export const sixb = new SixbHost({
   storage: new UnreachableStorage(),
   lakeStorage: new InMemoryLakeStorage(),
   blobStorage: new InMemoryBlobStorage(),
-  queues: new InMemoryQueues(),
 })

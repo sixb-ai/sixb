@@ -45,8 +45,8 @@ const reminderV2: WorkflowShape = {
   ],
 }
 
-function held(token: string, queueLeaseExpiresAt: Date = later): RunExecution {
-  return { token, queueLeaseExpiresAt }
+function held(token: string, leaseExpiresAt: Date = later): RunExecution {
+  return { token, leaseExpiresAt }
 }
 
 function startNode(runs: WorkflowRunStorage, runId: string, nodeIndex: number, token: string) {

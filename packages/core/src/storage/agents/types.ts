@@ -466,12 +466,12 @@ export interface AgentRunDiagnostic {
 /**
  * Authorization state for the execution that holds the run.
  *
- * `queueLeaseExpiresAt` is when the run's lease ends unless its runner renews it; renewals never
+ * `leaseExpiresAt` is when the run's lease ends unless its runner renews it; renewals never
  * move it backwards.
  */
 export interface AgentRunExecution {
   readonly token: string
-  readonly queueLeaseExpiresAt: Date
+  readonly leaseExpiresAt: Date
 }
 
 interface AgentRunRecordBase {
@@ -673,7 +673,7 @@ export interface ConfirmAgentRunExecutionOwnershipInput {
   readonly projectId: string
   readonly executionToken: string
   /** Exact expiration returned by the queue claim or its latest successful renewal. */
-  readonly queueLeaseExpiresAt: Date
+  readonly leaseExpiresAt: Date
 }
 
 export interface RequestAgentRunCancelInput {

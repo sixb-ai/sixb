@@ -29,7 +29,6 @@ import { resumeOntologyMigration } from "../migrations/run"
 import { vectorSources } from "../objects/vectors/profile"
 import type { ObjectTypeWithPropertyTokens } from "../ontology/tokens"
 import type { Property } from "../ontology/types"
-import { InMemoryQueues } from "../queues"
 import { migrateStorage } from "../storage/migrations"
 import type { OntologyMigrationRunRecord, OntologyMigrationStorage } from "../storage/ontology"
 import { migrationRunTotals } from "../storage/ontology/migrations"
@@ -930,7 +929,6 @@ function client(
     blobStorage: new InMemoryBlobStorage(),
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),
-    queues: new InMemoryQueues(),
     storage,
   })
   hosts.set(storage, [...(hosts.get(storage) ?? []), host])

@@ -25,7 +25,7 @@ async function tempLogPath(): Promise<string> {
 
 // The long-running "starts workers" cases live in worker-group.e2e.ts.
 describe("sixb serve worker-group", () => {
-  // Rejected before the runtime loads: valid-project uses InMemoryQueues, so validating after
+  // Rejected before the runtime loads: valid-project uses in-memory storage, so validating after
   // loading would end in that refusal and `process.exit(1)` instead of this error.
   test.each([
     ["an unknown worker type", { workerTypes: ["missing"] }, "Unknown worker 'missing'"],
@@ -46,12 +46,12 @@ describe("sixb serve worker-group", () => {
     expect(String(result.error)).toContain(message)
   })
 
-  test("rejects InMemoryQueues like sixb serve worker", async () => {
+  test("rejects in-memory storage like sixb serve worker", async () => {
     const result = await runInProcess(() => runWorkerGroup({ entry: validProject }))
 
     expect(result.exitCode).toBe(1)
-    expect(result.output).toContain("requires a queues provider")
-    expect(result.output).toContain("InMemoryQueues")
+    expect(result.output).toContain("requires a storage provider")
+    expect(result.output).toContain("InMemoryStorage")
   })
 
   test("refuses without migrating, so a bad command leaves no schema behind", async () => {
@@ -104,7 +104,7 @@ describe("sixb serve worker-group", () => {
     expect(result.exitCode).toBe(1)
     expect(result.stdout).toContain("No projection definitions are registered")
     const logEntries = await readLogEntries(logPath)
-    expect(logEntries).toContainEqual({ type: "queues:close" })
+    expect(logEntries).toContainEqual({ type: "storage:close" })
     expect(logEntries).toContainEqual({ type: "lake-storage:close" })
   })
 })

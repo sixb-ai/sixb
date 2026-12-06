@@ -20,7 +20,7 @@ import type {
 export interface SqliteRunExecutionColumns {
   readonly attempt: number
   readonly execution_token: string | null
-  readonly execution_queue_lease_expires_at: string | null
+  readonly execution_lease_expires_at: string | null
 }
 
 /** One table of recoverable runs. Only its name, and how a row reads, differ between primitives. */
@@ -56,10 +56,10 @@ export function sqliteRunExecutionFields(row: SqliteRunExecutionColumns): {
   return {
     attempt: row.attempt,
     execution:
-      row.execution_token && row.execution_queue_lease_expires_at
+      row.execution_token && row.execution_lease_expires_at
         ? {
             token: row.execution_token,
-            queueLeaseExpiresAt: new Date(row.execution_queue_lease_expires_at),
+            leaseExpiresAt: new Date(row.execution_lease_expires_at),
           }
         : undefined,
   }
@@ -115,7 +115,7 @@ export function claimNextSqliteRun<
           WHERE project_id = ?1
             AND status IN ('queued', 'running')
             AND (available_at IS NULL OR available_at <= ?2)
-            AND (status = 'queued' OR execution_queue_lease_expires_at <= ?2)
+            AND (status = 'queued' OR execution_lease_expires_at <= ?2)
             ${group ? `AND (status = 'running' OR NOT EXISTS (${groupRunningSql(table, group)}))` : ""}
           ORDER BY queued_at, id
           LIMIT ${CLAIM_CANDIDATES}
@@ -143,7 +143,7 @@ function groupRunningSql<TRun>(
 ): string {
   return `SELECT 1 FROM ${table.name} s
     WHERE s.project_id = r.project_id AND s.${group.column} = r.${group.column}
-      AND s.status = 'running' AND s.execution_queue_lease_expires_at IS NOT NULL`
+      AND s.status = 'running' AND s.execution_lease_expires_at IS NOT NULL`
 }
 
 /**
@@ -162,7 +162,7 @@ export function readRunningSqliteSibling<
       `
       SELECT * FROM ${table.name}
       WHERE project_id = ? AND ${group.column} = ? AND id <> ?
-        AND status = 'running' AND execution_queue_lease_expires_at IS NOT NULL
+        AND status = 'running' AND execution_lease_expires_at IS NOT NULL
       LIMIT 1
       `
     )
@@ -198,7 +198,7 @@ export function takeSqliteRun<TRow extends SqliteRunExecutionColumns, TRun>(
     `
     UPDATE ${table.name}
     SET status = ?, started_at = ?, attempt = ?, execution_token = ?,
-        execution_queue_lease_expires_at = ?, available_at = NULL
+        execution_lease_expires_at = ?, available_at = NULL
         ${table.keepsAttemptError ? "" : ", error = NULL"}${recordedSet}
     WHERE project_id = ? AND id = ?
   `
@@ -207,7 +207,7 @@ export function takeSqliteRun<TRow extends SqliteRunExecutionColumns, TRun>(
     plan.startedAt.toISOString(),
     plan.attempt,
     plan.execution.token,
-    plan.execution.queueLeaseExpiresAt.toISOString(),
+    plan.execution.leaseExpiresAt.toISOString(),
     ...recorded.map(([, value]) => value),
     input.projectId,
     input.id
@@ -229,7 +229,7 @@ export function renewSqliteRun(
   const { changes } = db
     .query(
       `
-      UPDATE ${table.name} SET execution_queue_lease_expires_at = ?
+      UPDATE ${table.name} SET execution_lease_expires_at = ?
       WHERE project_id = ? AND id = ? AND ${heldStatusSql(table)} AND execution_token = ?
     `
     )
@@ -253,7 +253,7 @@ export function handBackSqliteRun(
     .query(
       `
     UPDATE ${table.name}
-    SET execution_queue_lease_expires_at = ?, available_at = ?, attempt = attempt - ?
+    SET execution_lease_expires_at = ?, available_at = ?, attempt = attempt - ?
     WHERE project_id = ? AND id = ? AND ${heldStatusSql(table)} AND execution_token = ?
   `
     )
@@ -299,11 +299,11 @@ export function listLostSqliteRuns<TRow extends SqliteRunExecutionColumns, TRun>
         AND status IN ('queued', 'running')
         AND (
           (status = 'queued' AND queued_at <= ?)
-          OR (status = 'running' AND execution_queue_lease_expires_at <= ?)
-          OR (status = 'running' AND execution_queue_lease_expires_at IS NULL AND started_at <= ?)
+          OR (status = 'running' AND execution_lease_expires_at <= ?)
+          OR (status = 'running' AND execution_lease_expires_at IS NULL AND started_at <= ?)
         )
       ORDER BY status = 'running' DESC,
-        COALESCE(execution_queue_lease_expires_at, started_at, queued_at)
+        COALESCE(execution_lease_expires_at, started_at, queued_at)
       LIMIT ?
       `
     )

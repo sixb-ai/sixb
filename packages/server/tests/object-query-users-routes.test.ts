@@ -7,7 +7,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   project,
   prop,
@@ -53,7 +52,6 @@ async function createHost(): Promise<SixbHost> {
     roles: [taskReader, directoryReader],
     storage,
     broker: new InMemoryBroker(),
-    queues: new InMemoryQueues(),
     blobStorage: new InMemoryBlobStorage(),
     lakeStorage: new InMemoryLakeStorage(),
   })

@@ -7,7 +7,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type LinkLineage,
   link,
@@ -51,7 +50,6 @@ async function createApp() {
     storage,
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     auth: { id: "test", kind: "dev" },
   })
 

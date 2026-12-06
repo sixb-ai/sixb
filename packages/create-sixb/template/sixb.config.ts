@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs"
 import { LocalBlobStorage } from "@sixb/blob-local"
-import { createSixb, InMemoryBroker, InMemoryQueues } from "@sixb/core"
+import { createSixb, InMemoryBroker } from "@sixb/core"
 import { DuckLakeStorage } from "@sixb/ducklake"
 import { SqliteStorage } from "@sixb/sqlite"
 
@@ -19,5 +19,4 @@ export const sixb = createSixb({
     dataPath: ".sixb/lake/data",
   }),
   blobStorage: new LocalBlobStorage({ basePath: ".sixb/blobs" }),
-  queues: new InMemoryQueues(),
 })

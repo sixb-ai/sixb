@@ -8,7 +8,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -54,7 +53,7 @@ const R1 = "run_spawning"
 const R2 = "run_resumed"
 
 const at = (minute: number) => new Date(Date.UTC(2026, 9, 24, 9, minute))
-const lease = (token: string) => ({ token, queueLeaseExpiresAt: new Date(Date.now() + 600_000) })
+const lease = (token: string) => ({ token, leaseExpiresAt: new Date(Date.now() + 600_000) })
 
 function createFixture() {
   const storage = new InMemoryStorage()
@@ -68,7 +67,6 @@ function createFixture() {
     broker,
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage,
-    queues: new InMemoryQueues(),
     groups: [runners, threadObservers],
     roles,
     auth: { id: "test", kind: "dev" },

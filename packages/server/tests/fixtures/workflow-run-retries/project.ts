@@ -6,7 +6,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   param,
   prop,
   ref,
@@ -110,7 +109,6 @@ export interface ProjectOptions {
   readonly schemaName: string
   readonly version?: "v1" | "v2"
   /** Shared by the hosts that stand for processes of one deployment, as one queue service. */
-  readonly queues?: InMemoryQueues
 }
 
 /** One process of the project: its own pool on the shared database. */
@@ -126,7 +124,6 @@ export function createProjectHost(options: ProjectOptions) {
     actions: [fileInvoice],
     workflows: [classifyEmail(options.version ?? "v2"), classifyHistory, classifyThread],
     storage,
-    queues: options.queues ?? new InMemoryQueues(),
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),

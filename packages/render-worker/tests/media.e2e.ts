@@ -6,7 +6,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -75,7 +74,6 @@ describe.skipIf(!ffmpeg)("a clip derived with FFmpeg", () => {
         storage,
         blobStorage,
         sandboxes: new LocalSandboxFactory({ isolation: "none" }),
-        queues: new InMemoryQueues(),
         broker: new InMemoryBroker(),
         lakeStorage: new InMemoryLakeStorage(),
         models: {

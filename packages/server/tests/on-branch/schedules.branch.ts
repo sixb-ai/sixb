@@ -8,7 +8,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -34,7 +33,6 @@ describe("schedule routes on a branch", () => {
         storage: new InMemoryStorage(),
         lakeStorage: new InMemoryLakeStorage(),
         blobStorage: new InMemoryBlobStorage(),
-        queues: new InMemoryQueues(),
         connectors: [erp],
         datasets: [rawInvoices],
         syncs: [importInvoices],

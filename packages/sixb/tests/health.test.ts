@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import {
   InMemoryBroker,
-  InMemoryQueues,
   InMemoryStorage,
   type MigrationStatus,
   type StorageMigrator,
@@ -19,9 +18,6 @@ describe("checkRuntimeHealth", () => {
     expect(health.storage).toEqual({ ok: true, message: "ok · InMemoryStorage" })
     expect(health.timeseries).toEqual({ ok: true, message: "ok · InMemoryStorage" })
     expect(health.broker).toEqual({ ok: true, message: "ok · InMemoryBroker" })
-    // `Queues.health()` is the only read-only member of that contract; everything else
-    // enqueues, claims or completes. `InMemoryQueues` implements it, so this row is earned.
-    expect(health.queues).toEqual({ ok: true, message: "ok · InMemoryQueues" })
   })
 
   test("reports a verified schema separately from a merely reachable one", async () => {
@@ -87,35 +83,20 @@ describe("checkRuntimeHealth", () => {
     expect(health.storage).toEqual({ ok: false, message: "InMemoryStorage · timed out after 25ms" })
   })
 
-  test("fails the queues row when its health check throws", async () => {
-    const queues = Object.assign(new InMemoryQueues(), {
-      health: async () => {
-        throw new Error("connect ECONNREFUSED 127.0.0.1:6379")
-      },
-    })
-
-    const health = await checkRuntimeHealth(runtime({ queues }))
-
-    expect(health.queues).toEqual({
-      ok: false,
-      message: "InMemoryQueues · connect ECONNREFUSED 127.0.0.1:6379",
-    })
-  })
-
   test("warns before deployment about providers that cannot cross a process", async () => {
     const health = await checkRuntimeHealth(runtime())
 
     // Same detection that makes a production role refuse to start, reported at the point
     // where it is still cheap to change — a role refusing to boot is correct but late.
     expect(health.warnings).toHaveLength(2)
-    expect(health.warnings.join("\n")).toContain("queues is InMemoryQueues")
+    expect(health.warnings.join("\n")).toContain("storage is InMemoryStorage")
     expect(health.warnings.join("\n")).toContain("broker is InMemoryBroker")
-    expect(health.warnings.join("\n")).toContain("@sixb/queues-bullmq")
+    expect(health.warnings.join("\n")).toContain("@sixb/pg")
   })
 
   test("stays quiet when both process-local slots are shareable", async () => {
     const health = await checkRuntimeHealth(
-      runtime({ broker: sharedBroker(), queues: sharedQueues() })
+      runtime({ broker: sharedBroker(), storage: { scope: "shared" } })
     )
 
     expect(health.warnings).toEqual([])
@@ -124,17 +105,21 @@ describe("checkRuntimeHealth", () => {
 })
 
 function runtime(
-  overrides: { migrators?: readonly StorageMigrator[]; broker?: unknown; queues?: unknown } = {}
+  overrides: {
+    migrators?: readonly StorageMigrator[]
+    broker?: unknown
+    storage?: { readonly scope: "shared" }
+  } = {}
 ): LoadedSixbHost {
-  const storage = overrides.migrators
-    ? Object.assign(new InMemoryStorage(), { migrators: overrides.migrators })
-    : new InMemoryStorage()
+  const storage = Object.assign(new InMemoryStorage(), {
+    ...(overrides.migrators ? { migrators: overrides.migrators } : {}),
+    ...overrides.storage,
+  })
 
   return {
     projectId: "cli-health",
     storage,
     broker: overrides.broker ?? new InMemoryBroker(),
-    queues: overrides.queues ?? new InMemoryQueues(),
     events: { latestCursor: async () => undefined },
   } as unknown as LoadedSixbHost
 }
@@ -145,14 +130,6 @@ function sharedBroker() {
   return new (class SharedBroker {
     scope = "shared" as const
     latestCursor = inner.latestCursor.bind(inner)
-  })()
-}
-
-function sharedQueues() {
-  const inner = new InMemoryQueues()
-  return new (class SharedQueues {
-    scope = "shared" as const
-    health = inner.health.bind(inner)
   })()
 }
 

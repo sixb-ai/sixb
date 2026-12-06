@@ -150,7 +150,7 @@ export class PgProjectionRunStorage implements ProjectionRunStorage {
         UPDATE projection_runs
         SET status = ${"running"}, started_at = COALESCE(started_at, ${input.startedAt ?? new Date()}),
           finished_at = ${null}, attempt = ${attempt}, execution_token = ${executionToken},
-          execution_queue_lease_expires_at = ${input.execution?.queueLeaseExpiresAt ?? null},
+          execution_lease_expires_at = ${input.execution?.leaseExpiresAt ?? null},
           available_at = ${null}
         WHERE project_id = ${input.projectId} AND id = ${input.id}
           AND (
@@ -244,7 +244,7 @@ export class PgProjectionRunStorage implements ProjectionRunStorage {
           status = ${input.status},
           finished_at = ${plan.finishedAt},
           execution_token = ${null},
-          execution_queue_lease_expires_at = ${null},
+          execution_lease_expires_at = ${null},
           source_rows_read = ${plan.progress.sourceRowsRead},
           source_rows_skipped = ${plan.progress.sourceRowsSkipped},
           source_changes_read = ${plan.progress.sourceChangesRead ?? null},
@@ -600,8 +600,8 @@ function restoreProjectionRunRow(row: DatabaseRow): StoredProjectionRunRecord {
     finishedAt: row.finished_at ? new Date(row.finished_at) : undefined,
     attempt: databaseSafeInteger(row.attempt, "attempt"),
     executionToken: row.execution_token ?? undefined,
-    queueLeaseExpiresAt: row.execution_queue_lease_expires_at
-      ? new Date(row.execution_queue_lease_expires_at)
+    leaseExpiresAt: row.execution_lease_expires_at
+      ? new Date(row.execution_lease_expires_at)
       : undefined,
     availableAt: row.available_at ? new Date(row.available_at) : undefined,
     fixedBatchSize: optionalDatabaseSafeInteger(row.fixed_batch_size, "fixedBatchSize"),
@@ -663,7 +663,7 @@ interface DatabaseRow {
   finished_at: Date | string | null
   attempt: number | string
   execution_token: string | null
-  execution_queue_lease_expires_at: Date | string | null
+  execution_lease_expires_at: Date | string | null
   available_at: Date | string | null
   materialization_protocol: "replacement" | "telemetry" | null
   dataset_version_created_at: string | null

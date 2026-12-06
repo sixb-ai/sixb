@@ -5,7 +5,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   prop,
   ref,
   SixbHost,
@@ -96,7 +95,6 @@ export interface ProjectOptions {
   readonly connectionString: string
   readonly schemaName: string
   readonly version?: "v1" | "v2"
-  readonly queues?: InMemoryQueues
 }
 
 /** One process of the project: its own pool on the shared database. */
@@ -111,7 +109,6 @@ export function createProjectHost(options: ProjectOptions) {
     ontology: [EmailThread],
     workflows: [routeThread(options.version)],
     storage,
-    queues: options.queues ?? new InMemoryQueues(),
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),

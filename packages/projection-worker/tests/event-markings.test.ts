@@ -16,7 +16,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   resolveAuthorizationContext,
@@ -113,7 +112,6 @@ function deploy(shared: Shared, titleMarked: boolean) {
     storage: shared.storage,
     lakeStorage: shared.lake,
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
   })
 
   const reader = (groupId: string): AuthorizationContext =>

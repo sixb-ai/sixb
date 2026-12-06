@@ -24,7 +24,7 @@ async function tempLogPath(): Promise<string> {
 }
 
 describe("sixb serve worker", () => {
-  // Rejected before the runtime loads: valid-project uses InMemoryQueues, so validating after
+  // Rejected before the runtime loads: valid-project uses in-memory storage, so validating after
   // loading would end in that refusal and `process.exit(1)` instead of this error.
   test.each([
     [
@@ -50,14 +50,14 @@ describe("sixb serve worker", () => {
     expect(String(result.error)).toContain(message)
   })
 
-  test("refuses InMemoryQueues for a known worker type", async () => {
+  test("refuses in-memory storage for a known worker type", async () => {
     const result = await runInProcess(() =>
       runWorker({ entry: validProject, workerType: "workflow" })
     )
 
     expect(result.exitCode).toBe(1)
-    expect(result.output).toContain("requires a queues provider")
-    expect(result.output).toContain("InMemoryQueues")
+    expect(result.output).toContain("requires a storage provider")
+    expect(result.output).toContain("InMemoryStorage")
   })
 
   test("refuses without migrating, so a bad command leaves no schema behind", async () => {
@@ -100,7 +100,7 @@ describe("sixb serve worker", () => {
     expect(result.stdout).toContain("No projection definitions are registered")
     expect(result.stderr).toBe("")
     const logEntries = await readLogEntries(logPath)
-    expect(logEntries).toContainEqual({ type: "queues:close" })
+    expect(logEntries).toContainEqual({ type: "storage:close" })
     expect(logEntries).toContainEqual({ type: "lake-storage:close" })
   })
 })

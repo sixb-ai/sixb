@@ -9,7 +9,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type MergeChange,
   type SixbErrorContext,
@@ -89,7 +88,6 @@ function setup(lakeStorage = new InMemoryLakeStorage()) {
   Object.defineProperty(storage, "datasetIngest", { value: new InMemoryDatasetIngestStorage() })
   const blobStorage = new InMemoryBlobStorage()
   const broker = new InMemoryBroker()
-  const queues = new InMemoryQueues()
   const reports: SixbErrorContext[] = []
   const host = new SixbHost({
     id: "ingest-flush-test",
@@ -98,7 +96,6 @@ function setup(lakeStorage = new InMemoryLakeStorage()) {
     lakeStorage,
     broker,
     storage,
-    queues,
     blobStorage,
     onError: (_error, context) => {
       reports.push(context)
@@ -379,7 +376,6 @@ test("a worker older than the API never refuses what the API stored", async () =
       lakeStorage,
       broker: new InMemoryBroker(),
       storage,
-      queues: new InMemoryQueues(),
       blobStorage: new InMemoryBlobStorage(),
       onError: (_error, context) => {
         reports.push(context)

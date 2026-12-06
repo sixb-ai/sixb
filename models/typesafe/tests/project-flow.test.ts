@@ -3,7 +3,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -48,7 +47,6 @@ function setup(options: { readonly beforeAnswer?: () => Promise<void> } = {}) {
     models: { decision: [jev] },
     storage: new InMemoryStorage(),
     broker: new InMemoryBroker(),
-    queues: new InMemoryQueues(),
     blobStorage: new InMemoryBlobStorage(),
     lakeStorage: new InMemoryLakeStorage(),
     onError: (error) => {

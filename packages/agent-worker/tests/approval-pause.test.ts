@@ -11,7 +11,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   type RunCommandOptions,
@@ -211,7 +210,6 @@ function setup(
     storage,
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     sandboxes: {
       supportsRequestCredentials: true,
       create: async () =>

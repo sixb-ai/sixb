@@ -6,7 +6,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   ref,
@@ -86,7 +85,6 @@ async function setup(options: { readonly sandboxes?: boolean } = {}) {
   const storage = new InMemoryStorage()
   const blobStorage = new InMemoryBlobStorage()
   const broker = new InMemoryBroker()
-  const queues = new InMemoryQueues()
   const reported: SixbErrorContext[] = []
   const host = new SixbHost({
     id: projectId,
@@ -95,7 +93,6 @@ async function setup(options: { readonly sandboxes?: boolean } = {}) {
     blobStorage,
     broker,
     lakeStorage: new InMemoryLakeStorage(),
-    queues,
     ...(options.sandboxes ? { sandboxes: unusedSandboxes } : {}),
     onError: (_error, context) => {
       reported.push(context)
@@ -211,7 +208,6 @@ async function setup(options: { readonly sandboxes?: boolean } = {}) {
     storage,
     blobStorage,
     broker,
-    queues,
     errors,
     artifactId,
     revision: shared.version.revision,
@@ -1456,7 +1452,6 @@ describe("/ws/artifacts", () => {
       blobStorage,
       broker: new InMemoryBroker(),
       lakeStorage: new InMemoryLakeStorage(),
-      queues: new InMemoryQueues(),
     })
     const file = async (path: string, body: string) => ({
       path,

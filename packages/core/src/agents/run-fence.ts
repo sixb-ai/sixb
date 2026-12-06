@@ -64,7 +64,7 @@ export async function assertAgentRunOwned(
   if (
     current?.status !== "running" ||
     current.execution?.token !== fence.executionToken ||
-    current.execution.queueLeaseExpiresAt.getTime() <= Date.now()
+    current.execution.leaseExpiresAt.getTime() <= Date.now()
   ) {
     throw new AgentExecutionLostError(fence.id)
   }

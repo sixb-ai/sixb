@@ -4,7 +4,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
 } from "@sixb/core"
@@ -23,5 +22,4 @@ export const sixb = createSixb({
   storage: new InMemoryStorage(),
   lakeStorage: new InMemoryLakeStorage(),
   blobStorage: new InMemoryBlobStorage(),
-  queues: new InMemoryQueues(),
 })

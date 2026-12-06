@@ -37,7 +37,7 @@ interface ConcurrencyContext {
 }
 
 function held(token: string): RunExecution {
-  return { token, queueLeaseExpiresAt: later }
+  return { token, leaseExpiresAt: later }
 }
 
 /**

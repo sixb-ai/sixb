@@ -15,7 +15,7 @@ Requires NATS server 2.10 or newer for multi-filter consumers.
 ## Usage
 
 ```typescript
-import { createSixb, InMemoryQueues } from "@sixb/core"
+import { createSixb } from "@sixb/core"
 import { NatsBroker } from "@sixb/broker-nats"
 
 export const sixb = createSixb({
@@ -26,7 +26,6 @@ export const sixb = createSixb({
   storage: myStorage,
   lakeStorage: myLakeStorage,
   blobStorage: myBlobStorage,
-  queues: new InMemoryQueues(),
 })
 ```
 

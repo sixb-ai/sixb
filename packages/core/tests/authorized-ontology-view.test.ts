@@ -588,7 +588,6 @@ describe("authorized ontology view", () => {
       actionRegistry: host.definitions.actions,
       events: createDomainEventService({ projectId: host.id, broker: host.broker }),
       storage: host.storage,
-      queues: host.queues,
       runtimeAuthorization: scope.authorization,
       get objectReader() {
         objectReaderReads += 1

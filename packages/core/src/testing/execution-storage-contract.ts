@@ -741,7 +741,7 @@ async function queueChildRuns(
   await runs.startOrReclaim({
     projectId,
     id: parentRunId,
-    execution: { token: parentRunId, queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+    execution: { token: parentRunId, leaseExpiresAt: new Date(Date.now() + 60_000) },
     claimedAt: new Date(),
   })
   await runs.nodes.start({

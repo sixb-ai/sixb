@@ -81,7 +81,7 @@ definitions.
 - `createSixb()` is **async** — `await` it (or export the promise and await it where consumed).
 - Telemetry `semanticType` must be a real quantitative type (e.g. `Temperature`); there is no
   `Currency` type. A telemetry prop without a `semanticType` is fine.
-- The five providers (`broker`, `storage`, `lakeStorage`, `blobStorage`, `queues`) are all required.
+- The four providers (`broker`, `storage`, `lakeStorage`, `blobStorage`) are all required.
 
 ## Docs
 

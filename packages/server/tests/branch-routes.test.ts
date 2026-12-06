@@ -7,7 +7,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   project,
   prop,
@@ -62,7 +61,6 @@ async function createApp({ withSandboxes = false } = {}) {
     storage,
     lakeStorage: branchable(new InMemoryLakeStorage(), new InMemoryLakeStorage()),
     blobStorage: branchable(new InMemoryBlobStorage(), new InMemoryBlobStorage()),
-    queues: new InMemoryQueues(),
     ...(withSandboxes ? { sandboxes } : {}),
   })
   const app = createSixbApi(

@@ -134,10 +134,9 @@ intentionally not fenced: a stale worker cannot finalize the execution, but a pr
 completed remains billable.
 
 The model loop awaits accounting before it can make another billable call. The worker retries the
-idempotent, atomic usage-and-cost transaction and hands any persistent infrastructure failure to a
-durable job in `queues.agents`. Recovery uses bounded backoff and cannot trigger another provider
-call. If the durable handoff also fails, the owning agent run or workflow fails closed rather than
-silently losing usage. This local path cannot close a process-crash window before a completed stream
+idempotent, atomic usage-and-cost transaction, and if storage keeps refusing it, the owning agent
+run or workflow fails closed rather than silently losing usage. A retry never triggers another
+provider call. This local path cannot close a process-crash window before a completed stream
 is observed; provider-side reconciliation is the appropriate later layer for that guarantee.
 
 Recovery also accepts queued jobs from older workers that captured only a pricing context. Their

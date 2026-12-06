@@ -283,8 +283,8 @@ function requireRuns<TRuns>(runs: TRuns | undefined): TRuns {
   return runs
 }
 
-function held(token: string, queueLeaseExpiresAt: Date = later): RunExecution {
-  return { token, queueLeaseExpiresAt }
+function held(token: string, leaseExpiresAt: Date = later): RunExecution {
+  return { token, leaseExpiresAt }
 }
 
 /** The contract every recoverable run keeps, whichever primitive it belongs to. */
@@ -984,7 +984,7 @@ function describeTableClaims<
         run: { id: "older", status: "running", attempt: 1 },
       })
       expect(first?.run.execution?.token).toEqual(expect.any(String))
-      expect(first?.run.execution?.queueLeaseExpiresAt.getTime()).toBeGreaterThan(before)
+      expect(first?.run.execution?.leaseExpiresAt.getTime()).toBeGreaterThan(before)
 
       await expect(runs.claimNext({ projectId })).resolves.toMatchObject({
         run: { id: "newer" },
@@ -1014,13 +1014,11 @@ function describeTableClaims<
 
       const claim = await runs.claimNext({ projectId })
       const token = claim?.run.execution?.token as string
-      const lease = claim?.run.execution?.queueLeaseExpiresAt as Date
+      const lease = claim?.run.execution?.leaseExpiresAt as Date
 
       await expect(runs.renew({ projectId, id: "run", executionToken: token })).resolves.toBe(true)
       const renewed = await runs.getById({ projectId, id: "run" })
-      expect(renewed?.execution?.queueLeaseExpiresAt.getTime()).toBeGreaterThanOrEqual(
-        lease.getTime()
-      )
+      expect(renewed?.execution?.leaseExpiresAt.getTime()).toBeGreaterThanOrEqual(lease.getTime())
       await expect(runs.renew({ projectId, id: "run", executionToken: "stale" })).resolves.toBe(
         false
       )
@@ -1143,7 +1141,7 @@ function describeWorkflowClaims<TStorage extends RunClaimStorageContractStorage>
       ).resolves.toBe(true)
 
       // Reproduce: let `planWorkflowRunResume` resume a run another execution holds.
-      const stale = { token: "stale", queueLeaseExpiresAt: execution.queueLeaseExpiresAt }
+      const stale = { token: "stale", leaseExpiresAt: execution.leaseExpiresAt }
       await expect(
         runs.resume({ projectId, id: "run", nodeRunId, execution: stale })
       ).resolves.toMatchObject({ outcome: "held" })

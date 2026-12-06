@@ -37,7 +37,7 @@ export function agentRunLeaseLapsed(run: AgentRunRecord, now = Date.now()): bool
   return (
     run.status === "running" &&
     run.execution !== undefined &&
-    run.execution.queueLeaseExpiresAt.getTime() <= now
+    run.execution.leaseExpiresAt.getTime() <= now
   )
 }
 

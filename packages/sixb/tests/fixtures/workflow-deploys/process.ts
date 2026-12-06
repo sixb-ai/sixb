@@ -1,6 +1,6 @@
 /**
  * One process of `workflow-deploys.e2e.ts`: one release of a project, with a real workflow worker on
- * PostgreSQL and BullMQ. Each release defines `classify-thread` its own way, as a deploy changes
+ * PostgreSQL. Each release defines `classify-thread` its own way, as a deploy changes
  * it; a run started by one release is resumed by the next, on whatever that one defines.
  *
  * bun process.ts <release> <phase> <runId>
@@ -23,7 +23,6 @@ import {
 import type { LanguageModel } from "@sixb/core/models"
 import { createTestSixb } from "@sixb/core/testing"
 import { PostgresStorage } from "@sixb/pg"
-import { BullMqQueues } from "@sixb/queues-bullmq"
 import { WorkflowWorker } from "@sixb/workflow-worker"
 
 type Release = "v1" | "adds-a-kind" | "checks-the-sender-first" | "drops-the-workflow"
@@ -134,8 +133,6 @@ const storage = new PostgresStorage({
   max: 5,
 })
 
-const queues = new BullMqQueues({ connection: requireEnv("E2E_REDIS_URL") })
-
 const host = new SixbHost({
   id: projectId,
   ontology: [EmailThread],
@@ -143,7 +140,6 @@ const host = new SixbHost({
   storage,
   lakeStorage: new InMemoryLakeStorage(),
   blobStorage: new InMemoryBlobStorage(),
-  queues,
   workflows: workflows(),
 })
 

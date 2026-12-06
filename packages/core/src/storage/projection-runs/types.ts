@@ -91,7 +91,7 @@ interface ProjectionRunRecordBase {
   readonly status: ProjectionRunStatus
   readonly attempt: number
   /** Until when the execution holding the run is known to live. */
-  readonly queueLeaseExpiresAt?: Date
+  readonly leaseExpiresAt?: Date
   readonly progress: ProjectionRunProgress
   readonly queuedAt: Date
   readonly startedAt?: Date

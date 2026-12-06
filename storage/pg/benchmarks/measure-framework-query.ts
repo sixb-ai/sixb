@@ -1,10 +1,4 @@
-import {
-  InMemoryBlobStorage,
-  InMemoryBroker,
-  InMemoryLakeStorage,
-  InMemoryQueues,
-  SixbHost,
-} from "@sixb/core"
+import { InMemoryBlobStorage, InMemoryBroker, InMemoryLakeStorage, SixbHost } from "@sixb/core"
 import { createTestSixb } from "@sixb/core/testing"
 import { PostgresStorage } from "../src"
 import {
@@ -36,7 +30,6 @@ const host = new SixbHost({
   ontology: benchmarkOntology.listObjectTypes(),
   storage,
   broker: new InMemoryBroker(),
-  queues: new InMemoryQueues(),
   lakeStorage: new InMemoryLakeStorage(),
   blobStorage: new InMemoryBlobStorage(),
 })

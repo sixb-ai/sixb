@@ -5,7 +5,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type LakeMaintenanceOptions,
   type ModelCatalogInput,
@@ -57,7 +56,6 @@ describe("assertWorkerInputs", () => {
       broker: new InMemoryBroker(),
       lakeStorage: new InMemoryLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
     })
 
     expect(() =>
@@ -214,7 +212,6 @@ for (const [kind, models] of Object.entries(accountingOnlyModels)) {
       models,
       storage: new InMemoryStorage(),
       broker: new InMemoryBroker(),
-      queues: new InMemoryQueues(),
       blobStorage: new InMemoryBlobStorage(),
       lakeStorage: new InMemoryLakeStorage(),
     })
@@ -252,7 +249,6 @@ describe("lake retention", () => {
       datasets: [rooms],
       storage: new InMemoryStorage(),
       broker: new InMemoryBroker(),
-      queues: new InMemoryQueues(),
       blobStorage: new InMemoryBlobStorage(),
       lakeStorage: new MaintainedLakeStorage(),
       lakeMaintenance,
@@ -305,7 +301,6 @@ describe("dataset ingestion", () => {
       datasets: [people],
       storage: new InMemoryStorage(),
       broker: new InMemoryBroker(),
-      queues: new InMemoryQueues(),
       blobStorage: new InMemoryBlobStorage(),
       lakeStorage: new InMemoryLakeStorage(),
       lakeMaintenance: { enabled: false },
@@ -331,7 +326,6 @@ describe("renders", () => {
       id: "renders",
       ontology: [],
       storage: new InMemoryStorage(),
-      queues: new InMemoryQueues(),
       broker: new InMemoryBroker(),
       blobStorage: new InMemoryBlobStorage(),
       lakeStorage: new InMemoryLakeStorage(),

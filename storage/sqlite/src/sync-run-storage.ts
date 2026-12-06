@@ -235,7 +235,7 @@ export class SqliteSyncRunStorage implements SyncRunStorage {
           SET
             status = ?,
             execution_token = NULL,
-            execution_queue_lease_expires_at = NULL,
+            execution_lease_expires_at = NULL,
             finished_at = ?,
             rows_read = ?,
             output_version_id = ?,

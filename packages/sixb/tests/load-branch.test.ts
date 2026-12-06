@@ -28,7 +28,6 @@ async function projectEntry(): Promise<string> {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from ${JSON.stringify(CORE)}
@@ -40,7 +39,6 @@ export const sixb = new SixbHost({
   storage: new InMemoryStorage(),
   lakeStorage: new InMemoryLakeStorage(),
   blobStorage: new InMemoryBlobStorage(),
-  queues: new InMemoryQueues(),
 })
 `
   )

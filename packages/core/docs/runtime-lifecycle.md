@@ -98,7 +98,7 @@ await maintenance.stop()
 
 `OntologyMaintenance` recovers pending event publication and applies the configured retention policy. It runs once at startup, then every 60 seconds by default, and never removes pending work.
 
-Stopping a worker never ends the runs it holds. A sync or pipeline run stays `running`, its job goes back to the queue, and the next delivery resumes it; `cancelled` is a decision recorded on a run, not something a stopping worker writes. See [`packages/core/src/workers/README.md`](../src/workers/README.md).
+Stopping a worker never ends the runs it holds. A sync or pipeline run stays `running`, is handed back at no cost, and the next claim resumes it; `cancelled` is a decision recorded on a run, not something a stopping worker writes. See [`packages/core/src/workers/README.md`](../src/workers/README.md).
 
 #### The maintenance loop
 

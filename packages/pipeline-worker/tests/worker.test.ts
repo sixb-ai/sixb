@@ -15,7 +15,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   SixbHost,
@@ -81,7 +80,6 @@ function createSixbForPipeline(options: {
     storage: new InMemoryStorage(),
     lakeStorage: options.lakeStorage ?? new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     datasets: options.datasets,
     pipelines: [options.pipeline],
     onError: options.onError,
@@ -172,7 +170,6 @@ describe("PipelineWorker", () => {
       storage: new InMemoryStorage(),
       lakeStorage: new InMemoryLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
       datasets: [rawCustomersDataset],
     })
     expect(() => new PipelineWorker(emptySixb)).toThrow("No pipeline definitions")

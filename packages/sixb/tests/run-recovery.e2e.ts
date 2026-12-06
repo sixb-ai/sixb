@@ -5,8 +5,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 // Runs that survive their process, end to end: a real worker on SQLite and DuckLake files, killed
-// with SIGKILL at a chosen point. Nothing of that process runs afterwards, and its queue goes with
-// it, so a new process finds the run only through what is durable.
+// with SIGKILL at a chosen point. Nothing of that process runs afterwards, so a new process finds
+// the run only through what is durable.
 //
 // To see what each guard proves, remove it and run this file:
 // - the producer lookup in `runSyncJob` or `runStep`: `after-commit` writes the rows twice.
@@ -52,8 +52,8 @@ function letLeaseRunOut(stateDir: string): void {
   const database = new Database(join(stateDir, "storage", "storage.sqlite"))
   const past = new Date(Date.now() - 60 * 60_000).toISOString()
 
-  database.run("UPDATE sync_runs SET execution_queue_lease_expires_at = ?", [past])
-  database.run("UPDATE pipeline_runs SET execution_queue_lease_expires_at = ?", [past])
+  database.run("UPDATE sync_runs SET execution_lease_expires_at = ?", [past])
+  database.run("UPDATE pipeline_runs SET execution_lease_expires_at = ?", [past])
   database.close()
 }
 

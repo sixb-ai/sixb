@@ -9,7 +9,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type LakeStorageWithSql,
   prop,
@@ -83,7 +82,6 @@ export function createMisdeclaredMarkingsSixb(projectId: string) {
     storage: new InMemoryStorage(),
     lakeStorage: createAnalyzingLake(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
   })
 }
 

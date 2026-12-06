@@ -162,7 +162,7 @@ export class InMemoryPipelineRunStorage implements PipelineRunStorage {
       ...existing,
       execution: {
         token: input.executionToken,
-        queueLeaseExpiresAt: new Date(Date.now() + RUN_LEASE_MS),
+        leaseExpiresAt: new Date(Date.now() + RUN_LEASE_MS),
       },
     })
     return true
@@ -177,7 +177,7 @@ export class InMemoryPipelineRunStorage implements PipelineRunStorage {
     const now = Date.now()
     this.writeRun({
       ...existing,
-      execution: { token: input.executionToken, queueLeaseExpiresAt: new Date(now) },
+      execution: { token: input.executionToken, leaseExpiresAt: new Date(now) },
       availableAt: new Date(now + (input.retryAfterMs ?? 0)),
       attempt: input.spentAttempt ? existing.attempt : existing.attempt - 1,
     })

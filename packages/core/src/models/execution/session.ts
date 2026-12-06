@@ -79,7 +79,7 @@ export class ModelExecutionSession {
 }
 
 /**
- * A recorder for one execution attempt, outside any bound request: a queue job that learns how a
+ * A recorder for one execution attempt, outside any bound request: a job that learns how a
  * call ended records it as the attempt that admitted it.
  */
 export function createExecutionRecorder(

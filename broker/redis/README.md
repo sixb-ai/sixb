@@ -16,7 +16,7 @@ This package uses Bun's native Redis client.
 ## Usage
 
 ```typescript
-import { createSixb, InMemoryQueues } from "@sixb/core"
+import { createSixb } from "@sixb/core"
 import { RedisBroker } from "@sixb/broker-redis"
 
 export const sixb = createSixb({
@@ -27,7 +27,6 @@ export const sixb = createSixb({
   storage: myStorage,
   lakeStorage: myLakeStorage,
   blobStorage: myBlobStorage,
-  queues: new InMemoryQueues(),
 })
 ```
 

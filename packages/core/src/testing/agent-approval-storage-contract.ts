@@ -538,7 +538,7 @@ export function runAgentApprovalStorageContractSuite<
             id,
             execution: {
               token: "child_token",
-              queueLeaseExpiresAt: new Date(t1.getTime() + 60_000),
+              leaseExpiresAt: new Date(t1.getTime() + 60_000),
             },
             startedAt: t0,
           })
@@ -566,7 +566,7 @@ export function runAgentApprovalStorageContractSuite<
         await storage.agents.runs.start({
           projectId,
           id: "run_3",
-          execution: { token: "token_3", queueLeaseExpiresAt: new Date(t1.getTime() + 60_000) },
+          execution: { token: "token_3", leaseExpiresAt: new Date(t1.getTime() + 60_000) },
           startedAt: t1,
         })
         await childOf("child_later", "run_3", "token_3", "west")
@@ -1024,7 +1024,7 @@ export function runAgentApprovalStorageContractSuite<
         await storage.agents.runs.start({
           projectId,
           id: "run_later",
-          execution: { token: "tok_later", queueLeaseExpiresAt: new Date(t1.getTime() + 60_000) },
+          execution: { token: "tok_later", leaseExpiresAt: new Date(t1.getTime() + 60_000) },
           startedAt: t1,
         })
         await storage.agents.approvals.request(
@@ -1057,7 +1057,7 @@ export function runAgentApprovalStorageContractSuite<
         await storage.agents.runs.start({
           projectId,
           id: "child_rewound",
-          execution: { token: "tok_c", queueLeaseExpiresAt: new Date(t1.getTime() + 60_000) },
+          execution: { token: "tok_c", leaseExpiresAt: new Date(t1.getTime() + 60_000) },
           startedAt: t1,
         })
         await storage.agents.runs.finish({
@@ -1166,7 +1166,7 @@ async function startTurn(
     id: runId,
     execution: {
       token: options.token ?? "token_1",
-      queueLeaseExpiresAt: new Date(t0.getTime() + 60_000),
+      leaseExpiresAt: new Date(t0.getTime() + 60_000),
     },
     startedAt: t0,
   })
@@ -1208,7 +1208,7 @@ async function startChild(storage: AgentApprovalStorageContractStorage): Promise
   await storage.agents.runs.start({
     projectId,
     id: "child_1",
-    execution: { token: "child_token", queueLeaseExpiresAt: new Date(t0.getTime() + 60_000) },
+    execution: { token: "child_token", leaseExpiresAt: new Date(t0.getTime() + 60_000) },
     startedAt: t0,
   })
 }

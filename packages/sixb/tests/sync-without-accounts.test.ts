@@ -11,7 +11,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -84,7 +83,6 @@ test("a sync of an OAuth connector with no account creates its dataset, and pipe
     connectorConnections: { encryptionKey: Buffer.alloc(32, 7).toString("base64url") },
     lakeStorage: new InMemoryLakeStorage(),
     storage: new InMemoryStorage(),
-    queues: new InMemoryQueues(),
     broker: new InMemoryBroker(),
     blobStorage: new InMemoryBlobStorage(),
     onError: () => {},

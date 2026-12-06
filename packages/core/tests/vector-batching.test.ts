@@ -74,7 +74,6 @@ function fixture(
     actionRegistry: host.definitions.actions,
     broker: host.broker,
     events: createDomainEventService({ projectId: host.id, broker: host.broker }),
-    queues: host.queues,
     storage: f.storage,
   }
   const writer = createOntologyMaterializer({

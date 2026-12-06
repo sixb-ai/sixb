@@ -10,7 +10,7 @@ Export the result of `createSixb()` as `sixb`. This local configuration matches 
 // sixb.config.ts
 import { mkdirSync } from "node:fs"
 import { LocalBlobStorage } from "@sixb/blob-local"
-import { createSixb, InMemoryBroker, InMemoryQueues } from "@sixb/core"
+import { createSixb, InMemoryBroker } from "@sixb/core"
 import { DuckLakeStorage } from "@sixb/ducklake"
 import { SqliteStorage } from "@sixb/sqlite"
 
@@ -25,7 +25,6 @@ export const sixb = createSixb({
   }),
   blobStorage: new LocalBlobStorage({ basePath: ".sixb/blobs" }),
   broker: new InMemoryBroker(),
-  queues: new InMemoryQueues(),
 })
 ```
 
@@ -37,11 +36,10 @@ Each project supplies these five providers:
 
 | Option | Stores or handles |
 | --- | --- |
-| `storage` | Objects, relationships, telemetry, users, and execution history. |
+| `storage` | Objects, relationships, telemetry, users, execution history, and the background work waiting for a worker. |
 | `lakeStorage` | Datasets and their versions. |
 | `blobStorage` | Uploaded files and other binary content. |
 | `broker` | Event delivery between parts of your project. |
-| `queues` | Background jobs such as syncs, pipelines, and workflows. |
 
 Choose implementations from [Infrastructure providers](../infrastructure/overview.md). In-memory messaging works locally because everything shares a process. [Production services](../deployment/overview.md) need persistent providers that they can share.
 

@@ -761,7 +761,7 @@ describe("InMemoryWorkflowRunStorage", () => {
       input: {},
       execution: {
         token: "workflow-exec-old",
-        queueLeaseExpiresAt: new Date("2026-05-08T10:05:00.000Z"),
+        leaseExpiresAt: new Date("2026-05-08T10:05:00.000Z"),
       },
     })
     await storage.nodes.start({
@@ -782,7 +782,7 @@ describe("InMemoryWorkflowRunStorage", () => {
       projectId: "my-app",
       execution: {
         token: "workflow-exec-new",
-        queueLeaseExpiresAt: new Date("2026-05-08T10:10:00.000Z"),
+        leaseExpiresAt: new Date("2026-05-08T10:10:00.000Z"),
       },
     })
     expect(reclaimed.attempt).toBe(2)

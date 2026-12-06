@@ -7,7 +7,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   project,
   SixbHost,
@@ -32,7 +31,6 @@ async function createHost(): Promise<SixbHost> {
     ontology: [],
     storage,
     broker: new InMemoryBroker(),
-    queues: new InMemoryQueues(),
     blobStorage: new InMemoryBlobStorage(),
     lakeStorage: new InMemoryLakeStorage(),
   })
@@ -205,7 +203,6 @@ describe("the member directory with an access token", () => {
       roles: [directoryReaders],
       storage,
       broker: new InMemoryBroker(),
-      queues: new InMemoryQueues(),
       blobStorage: new InMemoryBlobStorage(),
       lakeStorage: new InMemoryLakeStorage(),
       auth: { id: "test", kind: "dev" as const },

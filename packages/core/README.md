@@ -14,7 +14,7 @@ bun add @sixb/core
 
 **Runtime** -- `SixbHost` is the configured composition root; `Sixb` is the typed domain SDK bound to one execution and its authority.
 
-**Storage** -- Pluggable backends for persistence and coordination. A Sixb runtime needs a `Broker`, `Storage`, `LakeStorage`, `BlobStorage`, and `Queues`. In-memory defaults are included for development and testing.
+**Storage** -- Pluggable backends for persistence and coordination. A Sixb runtime needs a `Broker`, `Storage`, `LakeStorage`, and `BlobStorage`. In-memory defaults are included for development and testing.
 
 **Lake Storage** -- Versioned datasets for table-shaped batch assets such as raw sync outputs, projections, and pipeline inputs/outputs. Lake providers store `fileRef` values as row metadata; blob payload bytes live in `BlobStorage`.
 
@@ -28,7 +28,7 @@ bun add @sixb/core
 
 **Syncs** -- Declarative batch sync definitions that read from one connector and write into one raw dataset. OAuth connectors fan out across their connected accounts with isolated checkpoints. V1 supports `snapshot`, `append`, and keyed `merge` modes with optional triggers and typed source checkpoints.
 
-**Queues** -- Typed durable work lanes for executable jobs such as sync runs, pipeline runs, and projection runs. App setup passes one `Queues` provider, while workers claim from lanes like `sixb.queues.syncRuns`.
+**Workers** -- Background work waits in storage. Workers claim sync, pipeline, projection, workflow, and agent runs straight from their tables, and other work, such as renders and lake retention, from the `jobs` table.
 
 ## Quick Start
 
@@ -45,7 +45,6 @@ import {
   prop,
   stringEnum,
   InMemoryBroker,
-  InMemoryQueues,
   InMemoryStorage,
 } from "@sixb/core"
 import { createTestSixb } from "@sixb/core/testing"
@@ -95,7 +94,6 @@ const host = new SixbHost({
   storage: new InMemoryStorage(),
   lakeStorage: new InMemoryLakeStorage(),
   blobStorage: new InMemoryBlobStorage(),
-  queues: new InMemoryQueues(),
 })
 
 // 4. Bind an explicit test execution for this in-memory example
@@ -194,7 +192,6 @@ const host = new SixbHost({
   storage: myStorage,
   lakeStorage: myLakeStorage,
   blobStorage: myBlobStorage,
-  queues: myQueues,
   connectors: [erpDb],
 })
 
@@ -308,7 +305,6 @@ const host = new SixbHost({
   storage: myStorage,
   lakeStorage: myLakeStorage,
   blobStorage: myBlobStorage,
-  queues: myQueues,
   datasets: [rawOrdersDataset, rawOrderEventsDataset, rawInvoicesDataset],
   connectors: [erpDb],
   syncs: [syncOrders, syncOrderEvents, syncInvoices],
@@ -337,7 +333,6 @@ const sixb = await createSixb({
   storage: myStorage,
   lakeStorage: myLakeStorage,
   blobStorage: myBlobStorage,
-  queues: myQueues,
 })
 ```
 
@@ -376,7 +371,7 @@ src/
     timeseries/     -- timeseries storage types and in-memory implementation
   blob-storage/     -- BlobStorage types and in-memory implementation
   lake-storage/     -- LakeStorage types and in-memory implementation
-  queues/           -- Queues, typed queue lanes, and in-memory implementation
+  workers/          -- Worker, RunClaimWorker, JobWorker, and the kinds of job
   connectors/       -- defineConnector, connector types, connector runtime
   syncs/            -- defineSync and sync types
   runtime/         -- SixbHost composition root, execution-bound Sixb, createSixb
@@ -417,7 +412,6 @@ src/
 | `SixbHost` | Configured composition root for providers, definitions, and lifecycle |
 | `Sixb` | Execution-bound domain SDK type |
 | `createSixb(options)` | Convention-based `SixbHost` factory with auto-discovery |
-| `InMemoryQueues` | In-memory `Queues` provider with typed sync and pipeline lanes |
 | `InMemoryBlobStorage` | In-memory `BlobStorage` provider for `fileRef` payloads |
 | `migrateStorage(storage)` | Run configured storage migrations when supported |
 | `defineConnector(id, adapter)` | Define a connector for an external system |
@@ -449,7 +443,7 @@ src/
 | `.telemetry(token)` | Get a telemetry appender for a property |
 | `.requestAction({ actionId, params })` | Run an action and return its finished run |
 
-### Storage And Queue Interfaces
+### Storage Interfaces
 
 | Interface | Description |
 |---|---|
@@ -462,11 +456,9 @@ src/
 | `MigrationHistoryStore` | Provider-owned persistence for migration history records |
 | `StorageMigrator` | Plan and run one adapter's migration set |
 | `MigrationCapableStorage` | Optional storage capability exposing adapter migrators |
-| `Queues` | Queue provider with typed job lanes |
-| `Queue<TQueueJob>` | One typed queue lane with lease-based claim/complete/retry/fail semantics |
 
 In-memory implementations included: `InMemoryBroker`, `InMemoryObjectStorage`,
-`InMemoryTimeseriesStorage`, `InMemoryBlobStorage`, `InMemoryQueues`.
+`InMemoryTimeseriesStorage`, `InMemoryBlobStorage`.
 
 ### Events
 

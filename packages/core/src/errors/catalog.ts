@@ -173,6 +173,8 @@ export const SIXB_ERROR_DEFINITIONS = {
     publicMessage: "An unexpected internal error occurred.",
     retryable: false,
   },
+  // Recorded by earlier versions on a run whose job never reached its queue. Nothing records it
+  // now, but those runs keep it, so it stays readable.
   "queue.enqueue_failed": {
     publicMessage: "The job could not be enqueued.",
     retryable: true,

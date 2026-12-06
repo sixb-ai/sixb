@@ -5,7 +5,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   migrateStorage,
   prepareObjectQueries,
   SixbHost,
@@ -82,7 +81,6 @@ for (const mode of ["baseline", "prepared"] as const) {
     projections: [projection],
     storage,
     broker: new InMemoryBroker(),
-    queues: new InMemoryQueues(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
   })

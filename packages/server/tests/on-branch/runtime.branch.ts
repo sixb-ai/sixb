@@ -7,7 +7,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   project,
   prop,
@@ -56,7 +55,6 @@ function options(storage: InMemoryStorage): SixbHostOptions {
     blobStorage: new InMemoryBlobStorage(),
     lakeStorage: new InMemoryLakeStorage(),
     broker: new InMemoryBroker(),
-    queues: new InMemoryQueues(),
     auth: { id: "test", kind: "dev" },
   }
 }

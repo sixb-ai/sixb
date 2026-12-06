@@ -7,7 +7,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   prop,
   resolveAuthorizationContext,
   SixbHost,
@@ -54,7 +53,6 @@ test("PostgreSQL pages and counts only the objects a role's condition shows", as
     broker: new InMemoryBroker(),
     blobStorage: new InMemoryBlobStorage(),
     lakeStorage: new InMemoryLakeStorage(),
-    queues: new InMemoryQueues(),
   })
 
   try {

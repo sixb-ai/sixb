@@ -114,9 +114,9 @@ function user(id: string): { readonly type: "user"; readonly id: string } {
 
 function execution(
   token: string,
-  queueLeaseExpiresAt = at("2026-06-23T10:05:00.000Z")
+  leaseExpiresAt = at("2026-06-23T10:05:00.000Z")
 ): AgentRunExecution {
-  return { token, queueLeaseExpiresAt }
+  return { token, leaseExpiresAt }
 }
 
 type TestRunInput = CreateAgentRunInput &
@@ -2985,19 +2985,17 @@ export function runAgentStorageContractSuite<TStorage extends AgentStorageContra
           projectId,
           id: "run_1",
           executionToken: "exec_1",
-          queueLeaseExpiresAt: at("2026-06-23T10:03:00.000Z"),
+          leaseExpiresAt: at("2026-06-23T10:03:00.000Z"),
         })
-        expect(confirmed.execution?.queueLeaseExpiresAt.toISOString()).toBe(
-          "2026-06-23T10:03:00.000Z"
-        )
+        expect(confirmed.execution?.leaseExpiresAt.toISOString()).toBe("2026-06-23T10:03:00.000Z")
 
         const older = await storage.runs.confirmExecutionOwnership({
           projectId,
           id: "run_1",
           executionToken: "exec_1",
-          queueLeaseExpiresAt: at("2026-06-23T10:02:30.000Z"),
+          leaseExpiresAt: at("2026-06-23T10:02:30.000Z"),
         })
-        expect(older.execution?.queueLeaseExpiresAt.toISOString()).toBe("2026-06-23T10:03:00.000Z")
+        expect(older.execution?.leaseExpiresAt.toISOString()).toBe("2026-06-23T10:03:00.000Z")
 
         // A takeover conditioned on a lapse that a renewal moved past leaves the run to its runner.
         await expectAgentError(
@@ -3031,7 +3029,7 @@ export function runAgentStorageContractSuite<TStorage extends AgentStorageContra
             projectId,
             id: "run_1",
             executionToken: "exec_1",
-            queueLeaseExpiresAt: at("2026-06-23T10:05:00.000Z"),
+            leaseExpiresAt: at("2026-06-23T10:05:00.000Z"),
           }),
           "execution_lost"
         )
@@ -3074,7 +3072,7 @@ export function runAgentStorageContractSuite<TStorage extends AgentStorageContra
           projectId,
           id: "run_1",
           executionToken: "exec_1",
-          queueLeaseExpiresAt: at("2026-06-23T10:03:00.000Z"),
+          leaseExpiresAt: at("2026-06-23T10:03:00.000Z"),
         })
         expect(renewed.cancelRequestedAt?.toISOString()).toBe("2026-06-23T10:01:00.000Z")
         const reclaimed = await storage.runs.reclaim({
@@ -3097,11 +3095,11 @@ export function runAgentStorageContractSuite<TStorage extends AgentStorageContra
         const run = await createAndStartRun(storage, fixture, runInput({ id: "run_1" }))
 
         const mutableExecution = run.execution as
-          | { token: string; queueLeaseExpiresAt: Date }
+          | { token: string; leaseExpiresAt: Date }
           | undefined
         if (mutableExecution) {
           mutableExecution.token = "mutated"
-          mutableExecution.queueLeaseExpiresAt.setTime(0)
+          mutableExecution.leaseExpiresAt.setTime(0)
         }
         const reread = await storage.runs.getById({ projectId, id: "run_1" })
         expect(reread?.execution?.token).toBe("exec_1")

@@ -39,7 +39,7 @@ export interface VectorIndexingUpdate {
   readonly error?: SixbFailure<VectorIndexingFailureCode>
 }
 
-/** Durable intent belongs to ontology storage; delivery leases belong to Queues. */
+/** Durable intent belongs to ontology storage; the job that delivers it is a `jobs` row. */
 export interface OntologyVectorIndexingStorage {
   /** Called inside the transaction that changes the effective object. */
   schedule(input: {

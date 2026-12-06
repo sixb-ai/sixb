@@ -13,7 +13,6 @@ import {
   every,
   InMemoryBlobStorage,
   InMemoryBroker,
-  InMemoryQueues,
   type InMemoryStorage,
   type LakeStorage,
   link,
@@ -737,7 +736,6 @@ export function createPipelineMarkingsProject(options: PipelineMarkingsProjectOp
     storage: options.storage,
     lakeStorage: options.withoutSqlAnalysis ? withoutSqlAnalysis(lake) : lake,
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     auth: { id: "dev", kind: "dev" },
     ...(options.onError ? { onError: options.onError } : {}),
   })

@@ -91,8 +91,8 @@ describe("sixb serve worker-group (e2e)", () => {
       // workers in one process must not make that process attach the lake catalog at boot,
       // which is what made starting every role at once stampede a shared DuckLake.
       expect(logEntries.some((entry) => entry.type === "lake:assert")).toBe(false)
-      // Clean shutdown stops queues and lake storage.
-      expect(logEntries).toContainEqual({ type: "queues:close" })
+      // Clean shutdown closes storage and lake storage.
+      expect(logEntries).toContainEqual({ type: "storage:close" })
       expect(logEntries).toContainEqual({ type: "lake-storage:close" })
     },
     WORKER_GROUP_TIMEOUT_MS
@@ -116,7 +116,7 @@ describe("sixb serve worker-group (e2e)", () => {
       // Registered, but not named on the command line.
       expect(claimed.has("pipeline")).toBe(false)
       expect(claimed.has("projection")).toBe(false)
-      expect(logEntries).toContainEqual({ type: "queues:close" })
+      expect(logEntries).toContainEqual({ type: "storage:close" })
       expect(logEntries).toContainEqual({ type: "lake-storage:close" })
     },
     WORKER_GROUP_TIMEOUT_MS

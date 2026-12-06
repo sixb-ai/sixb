@@ -13,7 +13,6 @@ import {
   defineRole,
   InMemoryBlobStorage,
   InMemoryLakeStorage,
-  InMemoryQueues,
   project,
   prop,
   resolveAuthorizationContext,
@@ -67,7 +66,6 @@ const config = (weight: "integer" | "string") => `import { RedisBroker } from "@
 import { LocalBlobStorage } from "@sixb/blob-local"
 import {
   can, col, createSixb, defineDataset, defineGroup, defineObjectType, defineRole, project, prop,
-  InMemoryQueues,
 } from "@sixb/core"
 import { DuckLakeStorage } from "@sixb/ducklake"
 import { PostgresStorage } from "@sixb/pg"
@@ -124,7 +122,6 @@ export default createSixb({
     dataPath: process.env.LAKE_DATA,
   }),
   blobStorage: new LocalBlobStorage({ basePath: process.env.FILES_PATH }),
-  queues: new InMemoryQueues(),
 })
 `
 
@@ -240,7 +237,6 @@ beforeAll(async () => {
     broker: new RedisBroker({ connection: { url: process.env.REDIS_URL } }),
     lakeStorage: lake,
     blobStorage: files,
-    queues: new InMemoryQueues(),
   })
   for (const migrator of storage.migrators) await migrator.migrate()
 
@@ -481,7 +477,6 @@ describe("a branch production runs", () => {
         broker: new RedisBroker({ connection: { url: process.env.REDIS_URL } }),
         lakeStorage: new InMemoryLakeStorage(),
         blobStorage: new InMemoryBlobStorage(),
-        queues: new InMemoryQueues(),
       })
       await createTestSixb(onBranch)
         .objects(Order)

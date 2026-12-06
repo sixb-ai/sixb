@@ -9,7 +9,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   param,
   prop,
@@ -59,7 +58,7 @@ type StartedRunInput = Omit<Parameters<AgentStorage["runs"]["create"]>[0], "exec
   }
 
 function testExecution(token = createAgentRunExecutionToken()) {
-  return { token, queueLeaseExpiresAt: new Date(Date.now() + 60_000) }
+  return { token, leaseExpiresAt: new Date(Date.now() + 60_000) }
 }
 
 async function createStartedRun(storage: InMemoryStorage, input: StartedRunInput) {
@@ -122,7 +121,6 @@ const agentOnlyRunner = defineRole("agent-only.runner", {
 
 function createRuntime(options: { readonly auth?: boolean; readonly sandbox?: boolean } = {}) {
   const storage = new InMemoryStorage()
-  const queues = new InMemoryQueues()
   const sixb = new SixbHost({
     id: "agent-route-tests",
     ontology: [Invoice],
@@ -131,7 +129,6 @@ function createRuntime(options: { readonly auth?: boolean; readonly sandbox?: bo
     storage,
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues,
     ...(options.sandbox
       ? {
           sandboxes: {
@@ -156,16 +153,16 @@ function createRuntime(options: { readonly auth?: boolean; readonly sandbox?: bo
     auth: options.auth ? { id: "test", kind: "dev" as const } : undefined,
   })
 
-  return { sixb, storage, queues }
+  return { sixb, storage }
 }
 
 function createApp(options: { readonly auth?: boolean; readonly sandbox?: boolean } = {}) {
-  const { sixb, storage, queues } = createRuntime(options)
+  const { sixb, storage } = createRuntime(options)
   const app = createSixbApi(
     new SixbServer({ host: sixb, quiet: true, browser: createTestBrowserPolicy() })
   )
 
-  return { app, sixb, storage, queues }
+  return { app, sixb, storage }
 }
 
 /** An artifact as the message context names it. */

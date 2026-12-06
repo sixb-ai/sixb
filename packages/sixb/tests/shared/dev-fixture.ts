@@ -32,7 +32,7 @@ export const target = defineDataset("target", { schema: [col("id", "string")] })
     "sixb.config.ts",
     `
 import { appendFileSync } from "node:fs"
-import { createSixb, InMemoryBroker, InMemoryQueues, InMemoryStorage,
+import { createSixb, InMemoryBroker, InMemoryStorage,
   InMemoryLakeStorage, InMemoryBlobStorage } from "@sixb/core"
 import { source } from "./datasets/tables"
 const log = (type: string) => appendFileSync(import.meta.dir + "/.sixb/events.log",
@@ -48,7 +48,7 @@ await write.writeRows([{ id: "seed" }])
 await write.commit({ commitMessage: "seed" })
 export const sixb = await createSixb({
   id: "dev-reload", projectRoot: import.meta.dir,
-  broker: new InMemoryBroker(), queues: new InMemoryQueues(), storage: new Storage(),
+  broker: new InMemoryBroker(), storage: new Storage(),
   lakeStorage, blobStorage: new InMemoryBlobStorage(),
 })
 `

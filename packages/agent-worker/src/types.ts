@@ -3,7 +3,6 @@ import type {
   BlobStorage,
   Broker,
   DomainEventLog,
-  Queues,
   SandboxDefinition,
   SandboxFactory,
   Sixb,
@@ -45,7 +44,6 @@ export interface AgentWorkerHost extends AgentExecutionHost {
   readonly broker: Broker
   readonly events: DomainEventLog
   readonly storage: Storage
-  readonly queues: Queues
   /** Where a video generation's clips are stored once a scheduled check sees it end. */
   readonly blobStorage?: BlobStorage
   readonly definitions: Pick<

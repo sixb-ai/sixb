@@ -201,7 +201,7 @@ async function childrenRecord(schemaName: string, parentRunId: string): Promise<
 async function recoverLost(schemaName: string, runIds: readonly string[]) {
   await withSql(schemaName, (sql) =>
     sql.unsafe(
-      `UPDATE workflow_runs SET execution_queue_lease_expires_at = now() - interval '1 hour'
+      `UPDATE workflow_runs SET execution_lease_expires_at = now() - interval '1 hour'
        WHERE id = ANY($1::text[]) AND status = 'running'`,
       [runIds]
     )

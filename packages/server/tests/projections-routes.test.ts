@@ -9,7 +9,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -119,7 +118,6 @@ function createSixbStub(projectionRuns: Partial<ProjectionRunStorage>): SixbHost
     storage,
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
   })
   const objectProjections = [roomsProjection, sensorsProjection]
   const definitions: ProjectionDefinition[] = [...objectProjections, roomActivityProjection]

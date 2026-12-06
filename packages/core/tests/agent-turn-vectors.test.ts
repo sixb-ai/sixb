@@ -229,7 +229,7 @@ function fixture(batching: EmbeddingModel["batching"] = defaultBatching) {
     await agents.runs.start({
       id: runId,
       projectId,
-      execution: { token: `exec_${runId}`, queueLeaseExpiresAt: new Date(t0 + 3_600_000) },
+      execution: { token: `exec_${runId}`, leaseExpiresAt: new Date(t0 + 3_600_000) },
     })
     await agents.messages.append({
       id: `${threadId}_a${n}`,

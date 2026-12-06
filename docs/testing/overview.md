@@ -15,7 +15,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -38,7 +37,6 @@ export function createFixture() {
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
     broker: new InMemoryBroker(),
-    queues: new InMemoryQueues(),
   })
 
   return { host, sixb: createTestSixb(host) }

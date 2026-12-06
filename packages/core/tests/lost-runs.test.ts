@@ -91,7 +91,7 @@ describe("endLostRuns", () => {
     await fixture.storage.workflowRuns.startOrReclaim({
       projectId,
       id: "workflow-lapsed",
-      execution: { token: "lapsed", queueLeaseExpiresAt: new Date(now.getTime() - 60_000) },
+      execution: { token: "lapsed", leaseExpiresAt: new Date(now.getTime() - 60_000) },
       claimedAt: longAgo,
     })
 
@@ -123,14 +123,14 @@ describe("endLostRuns", () => {
     await fixture.storage.workflowRuns.startOrReclaim({
       projectId,
       id: "workflow-live",
-      execution: { token: "live", queueLeaseExpiresAt: new Date(now.getTime() + 60_000) },
+      execution: { token: "live", leaseExpiresAt: new Date(now.getTime() + 60_000) },
       claimedAt: new Date(longer.getTime() - 1_000),
     })
     await fixture.queueWorkflow("workflow-lapsed", longer)
     await fixture.storage.workflowRuns.startOrReclaim({
       projectId,
       id: "workflow-lapsed",
-      execution: { token: "lapsed", queueLeaseExpiresAt: longer },
+      execution: { token: "lapsed", leaseExpiresAt: longer },
       claimedAt: longer,
     })
 
@@ -182,13 +182,13 @@ describe("endLostRuns", () => {
     await fixture.storage.syncRuns.startOrReclaim({
       projectId,
       id: "sync-old",
-      execution: { token: "old", queueLeaseExpiresAt: new Date(0) },
+      execution: { token: "old", leaseExpiresAt: new Date(0) },
       claimedAt: startedAt,
     })
     await fixture.storage.pipelineRuns.startOrReclaim({
       projectId,
       id: "pipeline-old",
-      execution: { token: "old", queueLeaseExpiresAt: new Date(0) },
+      execution: { token: "old", leaseExpiresAt: new Date(0) },
       claimedAt: startedAt,
     })
     await fixture.storage.pipelineRuns.startStep({
@@ -226,7 +226,7 @@ describe("endLostRuns", () => {
       fixture.storage.syncRuns.startOrReclaim({
         projectId,
         id: "sync-old",
-        execution: { token: "new", queueLeaseExpiresAt: new Date(now.getTime() + 60_000) },
+        execution: { token: "new", leaseExpiresAt: new Date(now.getTime() + 60_000) },
         claimedAt: now,
       })
     ).resolves.toMatchObject({ outcome: "held" })
@@ -372,7 +372,7 @@ describe("endLostRuns", () => {
     const held = await runs.startOrReclaim({
       projectId,
       id: "next",
-      execution: { token: "next", queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+      execution: { token: "next", leaseExpiresAt: new Date(Date.now() + 60_000) },
       concurrencyLimits: limits,
     })
     expect(held.outcome).not.toBe("started")
@@ -386,7 +386,7 @@ describe("endLostRuns", () => {
       runs.startOrReclaim({
         projectId,
         id: "next",
-        execution: { token: "next", queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+        execution: { token: "next", leaseExpiresAt: new Date(Date.now() + 60_000) },
         concurrencyLimits: limits,
       })
     ).resolves.toMatchObject({ outcome: "started" })
@@ -423,7 +423,7 @@ describe("endLostRuns", () => {
     await fixture.storage.projectionRuns.startOrReclaim({
       ...projectionRun("projection-lapsed", longer),
       startedAt: longer,
-      execution: { token: "lapsed", queueLeaseExpiresAt: longer },
+      execution: { token: "lapsed", leaseExpiresAt: longer },
     })
 
     await expect(fixture.pass()).resolves.toEqual({ ended: 0 })

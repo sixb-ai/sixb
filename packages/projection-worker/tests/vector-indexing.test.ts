@@ -8,7 +8,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   SixbHost,
@@ -74,7 +73,6 @@ test("projection completion is independent of inference; vector jobs maintain ve
     lakeStorage,
     broker: new InMemoryBroker(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
   })
   const worker = new ProjectionWorker(host)
   // Storage hands out a proxy of its job store, so the store's own method is watched.

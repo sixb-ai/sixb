@@ -182,9 +182,6 @@
       "path": "packages/workflow-worker/tsconfig.build.json"
     },
     {
-      "path": "queues/bullmq/tsconfig.build.json"
-    },
-    {
       "path": "sandboxes/apple-container/tsconfig.build.json"
     },
     {

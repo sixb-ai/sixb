@@ -1,6 +1,6 @@
 import { LocalBlobStorage } from "@sixb/blob-local"
 import { NatsBroker } from "@sixb/broker-nats"
-import { createSixb, InMemoryQueues } from "@sixb/core"
+import { createSixb } from "@sixb/core"
 import { LocalLakeStorage } from "@sixb/lake-local"
 import { PostgresStorage } from "@sixb/pg"
 
@@ -25,5 +25,4 @@ export const sixb = createSixb({
   storage: pg,
   lakeStorage: new LocalLakeStorage({ path: ".sixb/lake" }),
   blobStorage,
-  queues: new InMemoryQueues(),
 })

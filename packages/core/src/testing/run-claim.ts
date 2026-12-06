@@ -6,7 +6,7 @@ type TestRunClaim<TRun> = RunClaim<TRun> | { readonly outcome: "unknown"; readon
 
 /** An execution that holds a run for as long as a fixture needs it. */
 export function testRunExecution(runId: string, token = `test_token:${runId}`): RunExecution {
-  return { token, queueLeaseExpiresAt: new Date(Date.now() + 60_000) }
+  return { token, leaseExpiresAt: new Date(Date.now() + 60_000) }
 }
 
 /** Claim a run the way a worker's delivery does, and hold it. */

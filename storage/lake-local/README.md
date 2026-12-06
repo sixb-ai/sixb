@@ -31,7 +31,6 @@ const sixb = await createSixb({
   storage: myStorage,
   lakeStorage,
   blobStorage,
-  queues: myQueues,
 })
 ```
 

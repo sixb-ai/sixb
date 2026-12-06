@@ -4,7 +4,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type ModelCatalogInput,
   noopLoggerProvider,
@@ -132,7 +131,6 @@ async function setup(
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage,
-    queues: new InMemoryQueues(),
     logger: noopLoggerProvider,
     models: {
       language: options.language ?? [writer],

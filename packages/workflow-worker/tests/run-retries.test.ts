@@ -6,7 +6,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   param,
   ref,
@@ -82,7 +81,6 @@ function host(workflows: readonly WorkflowDefinition[], actions = [fileInvoice])
     storage: new InMemoryStorage(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     actions,
     workflows,
   })
@@ -273,7 +271,7 @@ describe("retrying a failed run", () => {
     await storage.startOrReclaim({
       projectId,
       id: "run-1",
-      execution: { token: "dead", queueLeaseExpiresAt: new Date(Date.now() - 60_000) },
+      execution: { token: "dead", leaseExpiresAt: new Date(Date.now() - 60_000) },
     })
     await storage.nodes.start({
       projectId,
