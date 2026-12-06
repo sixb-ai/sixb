@@ -56,6 +56,14 @@ import {
   mentionSpansWords,
   removeAgentContextMention,
 } from "../utils/context-mention"
+import {
+  entriesAfterEdit,
+  entriesBesideText,
+  inlineMentions,
+  inlineSegments,
+  mentionAtCaret,
+  mentionToken,
+} from "../utils/inline-mentions"
 import { readRecentContext, rememberContext } from "../utils/recent-context"
 import { ComposerAddMenu } from "./composer-add-menu"
 import {
@@ -72,6 +80,7 @@ import {
   COMPOSER_CHIP_REMOVE_CLASS_NAME,
   COMPOSER_CHIP_THUMB_CLASS_NAME,
   ContextChips,
+  INLINE_MENTION_CLASS_NAME,
 } from "./context-chips"
 import { ContextMeter, type ContextMeterProps } from "./context-meter"
 import {
@@ -499,6 +508,15 @@ export const Composer = memo(function Composer({
   const uploading = attachments.some((attachment) => attachment.status === "uploading")
   const readyAttachments = useMemo(() => readyAttachmentFiles(attachments), [attachments])
   const explicitContext = useMemo(() => explicitEntries(contextEntries), [contextEntries])
+  // Objects picked with `@` are written in the text; the chips show the rest.
+  const mentions = useMemo(() => inlineMentions(value, contextEntries), [value, contextEntries])
+  const chipEntries = useMemo(
+    () => entriesBesideText(contextEntries, mentions),
+    [contextEntries, mentions]
+  )
+  // Drawn under the text, which turns clear above it: the tokens show as mentions while the input
+  // stays a plain text field, with its typing, pasting, undo and dictation.
+  const drawsMentions = mentions.length > 0 && !voice.isActive
 
   useEffect(() => {
     if (!draftKey || loadedDraftKey !== draftKey) return
@@ -709,6 +727,29 @@ export const Composer = memo(function Composer({
     return widthOf(sizerRef.current) > room
   }
 
+  // The mentions layer lies exactly under the text: the field's box, padding, font and scroll,
+  // measured because the field moves within the composer as it folds and unfolds. Beneath the
+  // field, not over it, so a selection still draws its own text on top.
+  const mentionLayerRef = useRef<HTMLDivElement>(null)
+  function syncMentionLayer() {
+    const el = textareaRef.current
+    const layer = mentionLayerRef.current
+    if (!el || !layer) return
+    const style = getComputedStyle(el)
+    layer.style.top = `${el.offsetTop}px`
+    layer.style.left = `${el.offsetLeft}px`
+    layer.style.width = `${el.clientWidth}px`
+    layer.style.height = `${el.clientHeight}px`
+    layer.style.padding = `${style.paddingTop} ${style.paddingRight} ${style.paddingBottom} ${style.paddingLeft}`
+    layer.style.font = style.font
+    layer.style.letterSpacing = style.letterSpacing
+    layer.scrollTop = el.scrollTop
+  }
+  // Placed after every render, any of which may move the field.
+  useLayoutEffect(() => {
+    if (drawsMentions) syncMentionLayer()
+  })
+
   // Grow the textarea to fit its content, up to a max height where it starts scrolling.
   // Keep overflow hidden until the content actually exceeds the cap so an empty input does not
   // render a scrollbar in browsers configured to always show scroll bars.
@@ -721,6 +762,7 @@ export const Composer = memo(function Composer({
     el.style.height = "auto"
     el.style.overflowY = el.scrollHeight > MAX_HEIGHT_PX ? "auto" : "hidden"
     el.style.height = `${Math.min(el.scrollHeight, MAX_HEIGHT_PX)}px`
+    syncMentionLayer()
   }
   const measureRef = useRef(measure)
   measureRef.current = measure
@@ -950,17 +992,27 @@ export const Composer = memo(function Composer({
   }
 
   const removeContext = (index: number) => {
-    setContextEntries((current) => {
-      const entry = current[index]
-      if (entry?.origin === "ambient") {
-        dismissedAmbientRef.current.add(agentContextIdentity(entry.context))
-      }
-      return current.filter((_, candidateIndex) => candidateIndex !== index)
-    })
+    const removed = chipEntries[index]
+    if (!removed) return
+    if (removed.origin === "ambient") {
+      dismissedAmbientRef.current.add(agentContextIdentity(removed.context))
+    }
+    setContextEntries((current) => current.filter((entry) => entry !== removed))
+  }
+
+  // An edit that breaks or removes a token takes its object out of the message.
+  const changeValue = (next: string) => {
+    setContextEntries((current) => [...entriesAfterEdit(current, value, next)])
+    setValue(next)
   }
 
   const updateMention = (nextValue: string, caret: number | null) => {
-    const candidate = findAgentContextMention(nextValue, caret ?? nextValue.length)
+    const found = findAgentContextMention(nextValue, caret ?? nextValue.length)
+    // A token already picked is no mention being typed, though it starts with `@`.
+    const candidate =
+      found && !inlineMentions(nextValue, contextEntries).some((m) => m.start === found.start)
+        ? found
+        : null
     const next = candidate && mentionKey(candidate) !== dismissedMention ? candidate : null
     setActiveContextResult(0)
     // A type chosen keeps while the same mention is typed; a new one starts on every type.
@@ -1003,15 +1055,33 @@ export const Composer = memo(function Composer({
       })
     }
     const identity = agentContextIdentity(context)
-    setContextEntries((current) => {
-      const withoutDuplicate = current.filter(
-        (entry) => agentContextIdentity(entry.context) !== identity
+    const withoutDuplicate = contextEntries.filter(
+      (entry) => agentContextIdentity(entry.context) !== identity
+    )
+    if (withoutDuplicate.length >= MAX_AGENT_CONTEXT_ENTRIES) return
+    // An object is written where it was picked, by its name; another of the same name in the
+    // message takes its id too, so each token names one object.
+    const sameName = (label: string) =>
+      withoutDuplicate.some(
+        (entry) => entry.context.kind === "object" && entry.context.label === label
       )
-      if (withoutDuplicate.length >= MAX_AGENT_CONTEXT_ENTRIES) return current
-      return [...withoutDuplicate, { context, origin: "explicit" }]
-    })
+    const written =
+      context.kind === "object"
+        ? {
+            ...context,
+            label: sameName(result.title)
+              ? `${result.title} (${context.ref.primaryId})`
+              : result.title,
+          }
+        : null
+    setContextEntries([...withoutDuplicate, { context: written ?? context, origin: "explicit" }])
     dismissedAmbientRef.current.delete(identity)
-    const next = removeAgentContextMention(value, mention)
+    const removed = removeAgentContextMention(value, mention)
+    const token = written?.label ? `${mentionToken(written.label)} ` : ""
+    const next = {
+      value: `${removed.value.slice(0, removed.caret)}${token}${removed.value.slice(removed.caret)}`,
+      caret: removed.caret + token.length,
+    }
     setValue(next.value)
     setMention(null)
     setDismissedMention(null)
@@ -1062,6 +1132,27 @@ export const Composer = memo(function Composer({
       else return
       event.preventDefault()
       return
+    }
+    // A token goes whole, with its object: Backspace after it, or Delete before it.
+    if (
+      (event.key === "Backspace" || event.key === "Delete") &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey
+    ) {
+      const el = event.currentTarget
+      const token =
+        el.selectionStart === el.selectionEnd
+          ? mentionAtCaret(mentions, el.selectionStart, event.key)
+          : null
+      if (token) {
+        event.preventDefault()
+        const next = `${value.slice(0, token.start)}${value.slice(token.end)}`
+        changeValue(next)
+        updateMention(next, token.start)
+        requestAnimationFrame(() => el.setSelectionRange(token.start, token.start))
+        return
+      }
     }
     if (
       event.key === "Tab" &&
@@ -1247,7 +1338,7 @@ export const Composer = memo(function Composer({
             // The composer focuses itself on arrival and after each answer; on a phone that raises
             // the keyboard only after a tap on it (TouchViewport).
             data-focus-on-tap=""
-            className="group/composer @container/composer sixb-composer-surface relative flex flex-wrap items-end gap-0.5 rounded-[30px] p-2.5 data-[expanded]:gap-y-1 data-[expanded]:rounded-[26px]"
+            className="group/composer @container/composer sixb-composer-surface relative isolate flex flex-wrap items-end gap-0.5 rounded-[30px] p-2.5 data-[expanded]:gap-y-1 data-[expanded]:rounded-[26px]"
           >
             {/*
               The text on one line, to tell when it stops fitting beside the controls: as wide as
@@ -1267,16 +1358,12 @@ export const Composer = memo(function Composer({
                 <span>{placeholderText}</span>
               </span>
             </span>
-            {contextEntries.length > 0 || attachments.length > 0 ? (
+            {chipEntries.length > 0 || attachments.length > 0 ? (
               // Its least width is no chip's whole name: a chip keeps to its share of the row
               // only once the row has a width, so without `min-w-0` a long name widens the row
               // past the composer instead of wrapping.
               <div className="order-first flex min-w-0 basis-full flex-wrap gap-1.5 px-0.5 pt-0.5 pb-1">
-                <ContextChips
-                  entries={contextEntries}
-                  onRemove={removeContext}
-                  className="contents"
-                />
+                <ContextChips entries={chipEntries} onRemove={removeContext} className="contents" />
                 {attachments.map((attachment) => (
                   <AttachmentChip
                     key={attachment.id}
@@ -1321,7 +1408,7 @@ export const Composer = memo(function Composer({
               autoFocus={composerCanFocus({ disabled, pending })}
               value={value}
               onChange={(event) => {
-                setValue(event.target.value)
+                changeValue(event.target.value)
                 if (voice.error) voice.reset()
                 setDismissedMention(null)
                 setActiveCommand(0)
@@ -1332,6 +1419,7 @@ export const Composer = memo(function Composer({
               }
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
+              onScroll={syncMentionLayer}
               disabled={disabled}
               readOnly={voice.isActive}
               rows={1}
@@ -1342,9 +1430,30 @@ export const Composer = memo(function Composer({
                 "group-data-[expanded]/composer:order-[-1] group-data-[expanded]/composer:basis-full group-data-[expanded]/composer:px-2.5 group-data-[expanded]/composer:pt-1.5 group-data-[expanded]/composer:pb-1",
                 // While dictating, the text being spoken into stays; an empty field makes way.
                 voice.isActive && "read-only:text-muted-foreground",
-                voice.isActive && value.trim().length === 0 && "hidden"
+                voice.isActive && value.trim().length === 0 && "hidden",
+                drawsMentions && "text-transparent [caret-color:var(--foreground)]"
               )}
             />
+            {drawsMentions ? (
+              <div
+                ref={mentionLayerRef}
+                aria-hidden="true"
+                data-composer-mentions=""
+                className="pointer-events-none absolute -z-10 overflow-hidden [overflow-wrap:break-word] whitespace-pre-wrap text-foreground"
+              >
+                {inlineSegments(value, mentions).map((segment) =>
+                  segment.mention ? (
+                    <span key={segment.mention.start} className={INLINE_MENTION_CLASS_NAME}>
+                      {segment.text}
+                    </span>
+                  ) : (
+                    segment.text
+                  )
+                )}
+                {/* A last empty line, which the field shows and a block of text would not. */}
+                {value.endsWith("\n") ? "\u200b" : null}
+              </div>
+            ) : null}
             {voice.isActive ? (
               <DictationBar
                 dictation={voice}

@@ -112,6 +112,19 @@ function optionTexts(view: ReturnType<typeof render>): string[] {
   return view.queryAllByRole("option").map((option) => option.textContent ?? "")
 }
 
+/** The tokens drawn over the text. */
+function mentioned(view: ReturnType<typeof render>): string[] {
+  return [...view.container.querySelectorAll("[data-composer-mentions] span")].map(
+    (token) => token.textContent ?? ""
+  )
+}
+
+async function pick(view: ReturnType<typeof renderComposer>, typed: string, name: string) {
+  type(view.input(), typed)
+  await waitFor(() => expect(optionTexts(view)).toEqual([expect.stringContaining(name)]))
+  fireEvent.keyDown(view.input(), { key: "Enter" })
+}
+
 function sentRefs(context: readonly AgentContextEntryInput[]) {
   return context.flatMap((entry) => (entry.context.kind === "object" ? [entry.context.ref] : []))
 }
@@ -119,7 +132,7 @@ function sentRefs(context: readonly AgentContextEntryInput[]) {
 describe("@ mentions", () => {
   // Guard proof: end the mention at the first space in findAgentContextMention; the picker closes
   // at "Dana", and Enter cannot pick Dana Reyes out of the two.
-  test("find a person by their whole name, and Enter picks them", async () => {
+  test("find a person by their whole name, and Enter writes them into the text", async () => {
     const view = renderComposer()
 
     type(view.input(), "Ask @Dana Re")
@@ -127,13 +140,46 @@ describe("@ mentions", () => {
     await waitFor(() => expect(optionTexts(view)).toEqual([expect.stringContaining("Dana Reyes")]))
     fireEvent.keyDown(view.input(), { key: "Enter" })
 
-    expect(view.input().value).toBe("Ask ")
-    type(view.input(), "Ask about the filters")
+    expect(view.input().value).toBe("Ask @Dana Reyes ")
+    expect(mentioned(view)).toEqual(["@Dana Reyes"])
+    // Written in the text, the person is no chip.
+    expect(view.queryByRole("button", { name: /Remove .*context/ })).toBeNull()
+
+    type(view.input(), "Ask @Dana Reyes about the filters")
     fireEvent.keyDown(view.input(), { key: "Enter" })
-    expect(view.sent).toHaveLength(1)
+    expect(view.sent.map((message) => message.text)).toEqual(["Ask @Dana Reyes about the filters"])
     expect(sentRefs(view.sent[0]?.context ?? [])).toEqual([
       { objectTypeId: "Technician", primaryId: "t-1" },
     ])
+  })
+
+  // Guard proof: drop the Backspace branch from the composer's handleKeyDown; Backspace takes one
+  // letter, and the broken token takes Dana out, leaving "@Dana Reye" behind.
+  test("leave whole with their object on Backspace", async () => {
+    const view = renderComposer()
+    await pick(view, "Ask @Dana Re", "Dana Reyes")
+    type(view.input(), "Ask @Dana Reyes")
+
+    fireEvent.keyDown(view.input(), { key: "Backspace" })
+
+    expect(view.input().value).toBe("Ask ")
+    expect(mentioned(view)).toEqual([])
+    type(view.input(), "Ask anyway")
+    fireEvent.keyDown(view.input(), { key: "Enter" })
+    expect(sentRefs(view.sent[0]?.context ?? [])).toEqual([])
+  })
+
+  // Guard proof: set the value without `entriesAfterEdit` in the composer's changeValue; the
+  // edited token's object is still sent.
+  test("leave with their object when an edit breaks the name", async () => {
+    const view = renderComposer()
+    await pick(view, "Ask @Dana Re", "Dana Reyes")
+
+    type(view.input(), "Ask Dana Reyes about it")
+    fireEvent.keyDown(view.input(), { key: "Enter" })
+
+    expect(view.sent.map((message) => message.text)).toEqual(["Ask Dana Reyes about it"])
+    expect(sentRefs(view.sent[0]?.context ?? [])).toEqual([])
   })
 
   // Guard proof: drop the Tab branch that moves through `mentionTypes` in the composer's
