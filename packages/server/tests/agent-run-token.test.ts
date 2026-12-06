@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setSystemTime, test } from "bun:test"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
@@ -56,13 +56,23 @@ import {
   createTestAgentExecution,
   createTestSixb,
   createTestWorkflowExecution,
-  startTestRun,
+  startTestWorkflowRun,
 } from "@sixb/core/testing"
 import { Elysia } from "elysia"
 import { registerAgentApprovalRoutes } from "../src/routes/agent-approvals"
 import { registerAgentRoutes } from "../src/routes/agents"
 import { createSixbApi, SixbServer } from "../src/server"
 import { createTestBrowserPolicy } from "./helpers"
+
+/** Runs `start` with the clock pinned at `time`, so the run it starts has exact times. */
+async function pinnedAt<T>(time: Date, start: () => Promise<T>): Promise<T> {
+  setSystemTime(time)
+  try {
+    return await start()
+  } finally {
+    setSystemTime()
+  }
+}
 
 const PROJECT_ID = "agent-run-token-tests"
 const NOW = new Date("2026-06-28T12:00:00.000Z")
@@ -2842,11 +2852,12 @@ async function createRunTokenRuntime(
     input: { document: fileRefJson(completedWorkflowOutput) },
     queuedAt: NOW,
   })
-  await startTestRun(storage.workflowRuns, {
-    id: "completed-workflow-run",
-    projectId: PROJECT_ID,
-    startedAt: NOW,
-  })
+  await pinnedAt(NOW, () =>
+    startTestWorkflowRun(storage.workflowRuns, {
+      id: "completed-workflow-run",
+      projectId: PROJECT_ID,
+    })
+  )
   await storage.workflowRuns.nodes.start({
     id: "completed-workflow-node",
     projectId: PROJECT_ID,
@@ -2935,11 +2946,12 @@ async function createRunTokenRuntime(
       input: {},
       queuedAt: NOW,
     })
-    await startTestRun(storage.workflowRuns, {
-      id: "parent-workflow-run",
-      projectId: PROJECT_ID,
-      startedAt: NOW,
-    })
+    await pinnedAt(NOW, () =>
+      startTestWorkflowRun(storage.workflowRuns, {
+        id: "parent-workflow-run",
+        projectId: PROJECT_ID,
+      })
+    )
     await storage.workflowRuns.nodes.start({
       id: runId,
       projectId: PROJECT_ID,

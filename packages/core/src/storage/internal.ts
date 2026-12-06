@@ -111,7 +111,6 @@ export {
   ORPHANED_RUN_AFTER_MS,
   planRunClaim,
   RUN_LEASE_MS,
-  type RunClaimPlan,
   STALE_RUN_AFTER_MS,
   type TakeRunPlan,
 } from "./run-claim"

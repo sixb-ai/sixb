@@ -13,8 +13,6 @@ export interface PipelineRunReadContractSuiteOptions<TStorage extends PipelineRu
 }
 
 const projectId = "pipeline-run-read-contract"
-const hour = 60 * 60 * 1000
-const startedAt = new Date("2026-11-07T08:00:00.000Z")
 
 /** The reads that answer, for many pipelines at once, what each one last read. */
 export function runPipelineRunReadContractSuite<TStorage extends PipelineRunReadStorage>(
@@ -30,19 +28,14 @@ export function runPipelineRunReadContractSuite<TStorage extends PipelineRunRead
     }
   }
 
+  /** Each run starts when it is claimed, so a run started later is the latest of its pipeline. */
   async function finishedRun(
     storage: TStorage,
     id: string,
     pipelineId: string,
-    status: "succeeded" | "cancelled",
-    hoursIn: number
+    status: "succeeded" | "cancelled"
   ): Promise<void> {
-    await startTestPipelineRun(storage, {
-      id,
-      projectId,
-      pipelineId,
-      startedAt: new Date(startedAt.getTime() + hoursIn * hour),
-    })
+    await startTestPipelineRun(storage, { id, projectId, pipelineId })
     await storage.pipelineRuns.finish({ id, projectId, status })
   }
 
@@ -63,9 +56,9 @@ export function runPipelineRunReadContractSuite<TStorage extends PipelineRunRead
   describe(`${label} pipeline run reads`, () => {
     test("the latest run per pipeline can leave a status out", () =>
       withStorage(async (storage) => {
-        await finishedRun(storage, "orders-1", "orders", "succeeded", 0)
-        await finishedRun(storage, "orders-2", "orders", "cancelled", 1)
-        await finishedRun(storage, "customers-1", "customers", "cancelled", 0)
+        await finishedRun(storage, "orders-1", "orders", "succeeded")
+        await finishedRun(storage, "orders-2", "orders", "cancelled")
+        await finishedRun(storage, "customers-1", "customers", "cancelled")
         const pipelineIds = ["orders", "customers"]
 
         const latest = await storage.pipelineRuns.listLatestByPipelineIds({

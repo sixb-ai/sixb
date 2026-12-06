@@ -24,7 +24,11 @@ import {
   type ProjectionSourceReplacement,
   type TelemetryAppend,
 } from "../src/materializer"
-import { claimTestProjectionRun } from "../src/testing"
+import {
+  reclaimTestProjectionRun,
+  startTestProjectionRun,
+  takeTestProjectionRun,
+} from "../src/testing"
 
 export const Device = defineObjectType({
   id: "Device",
@@ -341,7 +345,7 @@ export async function claimProjectionExecution(
   }
   const common = { id: input.runId, projectId: "project" } as const
   if (definition._tag === "TelemetryProjectionDefinition") {
-    const claim = await claimTestProjectionRun(storage, {
+    const claim = await claimFixtureRun(storage, {
       ...common,
       identity: { ...identityBase, projectionKind: "telemetry", protocol: "telemetry" },
       target: { objectTypeId: definition.objectTypeId },
@@ -353,7 +357,7 @@ export async function claimProjectionExecution(
     throw new Error("Telemetry execution requires a telemetry projection")
   }
   if (definition._tag === "LinkProjectionDefinition") {
-    const claim = await claimTestProjectionRun(storage, {
+    const claim = await claimFixtureRun(storage, {
       ...common,
       identity: { ...identityBase, projectionKind: "link", protocol: "replacement" },
       target: {
@@ -363,12 +367,57 @@ export async function claimProjectionExecution(
     })
     return claim.execution
   }
-  const claim = await claimTestProjectionRun(storage, {
+  const claim = await claimFixtureRun(storage, {
     ...common,
     identity: { ...identityBase, projectionKind: "object", protocol: "replacement" },
     target: { objectTypeId: definition.objectTypeId },
   })
   return claim.execution
+}
+
+/**
+ * Hold the fixture's run as a worker's claim would, under a fresh token. A claim takes the oldest
+ * ready run, so the fixture queues its runs a day back, ahead of any the test's dispatch queued. A
+ * run the fixture names again is taken over: handed back under the token it holds, then claimed.
+ */
+async function claimFixtureRun(
+  storage: InMemoryStorage,
+  input: Parameters<typeof startTestProjectionRun>[1]
+): ReturnType<typeof startTestProjectionRun> {
+  const existing = await storage.projectionRuns.getById(input)
+  const claim = !existing
+    ? await startTestProjectionRun(storage, { ...input, queuedAt: new Date(Date.now() - DAY) })
+    : existing.status === "queued"
+      ? await takeTestProjectionRun(storage.projectionRuns, input)
+      : await reclaimTestProjectionRun(storage.projectionRuns, {
+          projectId: input.projectId,
+          execution: { projectionRunId: input.id, executionToken: heldRow(storage, input).token },
+        })
+
+  heldRow(storage, input).holdForTest()
+  return claim
+}
+
+const DAY = 24 * 60 * 60_000
+
+/**
+ * A fixture's run, in the in-memory store's rows: the token it is held under, which no execution
+ * kept, and a lease that outlasts the test however far it moves the clock, so no claim resumes it.
+ */
+function heldRow(storage: InMemoryStorage, run: { projectId: string; id: string }) {
+  const { rows } = storage.projectionRuns as unknown as {
+    rows: Map<string, { executionToken?: string; leaseExpiresAt?: Date }>
+  }
+  const key = JSON.stringify([run.projectId, run.id])
+  const row = rows.get(key)
+  if (!row?.executionToken) {
+    throw new Error(`[SixbTest] Projection run '${run.id}' is held by no execution.`)
+  }
+
+  return {
+    token: row.executionToken,
+    holdForTest: () => rows.set(key, { ...row, leaseExpiresAt: new Date("9999-01-01T00:00:00Z") }),
+  }
 }
 
 async function resolveFixtureExecution(

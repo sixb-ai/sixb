@@ -5,7 +5,6 @@ import { assertSyncRunExecution } from "@sixb/core/internal/sync-run-storage-pro
 import type {
   CancelLostRunInput,
   ClaimNextRunInput,
-  ClaimRunInput,
   ExecutionStorage,
   FinishSyncRunInput,
   HandBackRunInput,
@@ -20,7 +19,6 @@ import type {
   QueueSyncRunInput,
   RenewRunInput,
   RequestedRun,
-  RunClaim,
   SyncRunRecord,
   SyncRunStorage,
   TakenRun,
@@ -31,7 +29,6 @@ import type { SqlParameter } from "./pg-client"
 import {
   cancelLostPgRun,
   claimNextPgRun,
-  claimPgRun,
   handBackPgRun,
   listLostPgRuns,
   lockHeldPgRun,
@@ -41,13 +38,12 @@ import {
   type PgRunGroup,
   type PgRunTable,
   pgRunExecutionFields,
-  readRunningPgSibling,
   renewPgRun,
 } from "./run-claim-sql"
 import { getPgRequestedRun, lockPgJoinKey, lockPgRunId, PgRunJoinStorage } from "./run-joins-sql"
 import { appendRunListFilters, hasEmptyStatuses, queryRunList } from "./run-list-query"
 import { isUniqueViolation } from "./storage-errors"
-import { lockAdvisoryKeys, type PgStoreClient, runPgTransaction } from "./transactions"
+import { type PgStoreClient, runPgTransaction } from "./transactions"
 
 /** One run of a Sync runs at a time (see `SyncRunStorage.claimNext`). */
 const ONE_RUN_PER_SYNC: PgRunGroup<SyncRunRecord> = {
@@ -137,18 +133,6 @@ export class PgSyncRunStorage implements SyncRunStorage {
 
   async claimNext(input: ClaimNextRunInput): Promise<TakenRun<SyncRunRecord> | null> {
     return claimNextPgRun(this.sql, SYNC_RUNS, input.projectId)
-  }
-
-  async startOrReclaim(input: ClaimRunInput): Promise<RunClaim<SyncRunRecord>> {
-    return runPgTransaction(this.sql, async (tx) => {
-      const run = await lockPgRun(tx, SYNC_RUNS, input.projectId, input.id)
-
-      // Two queued runs of one Sync would each see the other not running yet.
-      await lockAdvisoryKeys(tx, [ONE_RUN_PER_SYNC.lockKey(input.projectId, run.syncId)])
-
-      const sibling = await readRunningPgSibling(tx, SYNC_RUNS, input.projectId, run)
-      return claimPgRun(tx, SYNC_RUNS, input, sibling)
-    })
   }
 
   async renew(input: RenewRunInput): Promise<boolean> {

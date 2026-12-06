@@ -47,17 +47,14 @@ export async function queueTestSyncRun(
   return storage.syncRuns.queue({ ...input, executionId })
 }
 
-/** Start a Sync run after creating its durable execution and queued state. */
+/**
+ * Queue a Sync run and start it as a worker's claim does, then hand it back: it is running, held
+ * by nobody. Its start time is the store's clock.
+ */
 export async function startTestSyncRun(
   storage: Pick<Storage, "syncRuns" | "executions">,
-  input: Omit<QueueSyncRunInput, "executionId" | "queuedAt"> & { readonly startedAt?: Date }
+  input: Omit<QueueSyncRunInput, "executionId">
 ): Promise<SyncRunRecord> {
-  const { startedAt, ...queuedRun } = input
-  await queueTestSyncRun(storage, { ...queuedRun, queuedAt: startedAt })
-
-  return startTestRun(storage.syncRuns!, {
-    id: input.id,
-    projectId: input.projectId,
-    startedAt,
-  })
+  await queueTestSyncRun(storage, input)
+  return startTestRun(storage.syncRuns!, { id: input.id, projectId: input.projectId })
 }

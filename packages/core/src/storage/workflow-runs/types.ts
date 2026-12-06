@@ -9,11 +9,9 @@ import type { DurableExecutionSource } from "../executions/types"
 import type {
   CancelLostRunInput,
   ClaimNextRunInput,
-  ClaimRunInput,
   HandBackRunInput,
   ListLostRunsInput,
   RenewRunInput,
-  RunClaim,
   RunExecution,
   TakenRun,
 } from "../run-claim"
@@ -283,15 +281,15 @@ export interface QueueWorkflowRunInput {
   readonly concurrencyKey?: string
 }
 
-/** What a claiming worker knows of the workflows it runs. */
-export interface WorkflowClaimScope {
+/** `claimNext` for workflow runs, with what the claiming worker knows of the workflows it runs. */
+export interface ClaimNextWorkflowRunInput extends ClaimNextRunInput {
   /**
    * The shape hash of every workflow the claiming worker defines, by workflow id. A run it starts
    * records its workflow's; one it takes back records it once checked (`recordDefinition`). A run
-   * of any other workflow is left as it is, `unknown`: the workflow was removed, or is newer than
-   * this worker. Without it, nothing is checked or recorded.
+   * of any other workflow is left as it is, for a worker that defines it: the workflow was removed,
+   * or is newer than this worker.
    */
-  readonly definitionHashes?: ReadonlyMap<string, string>
+  readonly definitionHashes: ReadonlyMap<string, string>
   /**
    * How many runs of each workflow may be in progress per concurrency key, by workflow id. A queued
    * run with a key starts only while fewer than that many runs of its key are running or waiting,
@@ -299,16 +297,6 @@ export interface WorkflowClaimScope {
    * Without it, nothing waits.
    */
   readonly concurrencyLimits?: ReadonlyMap<string, number>
-}
-
-export interface ClaimWorkflowRunInput extends ClaimRunInput, WorkflowClaimScope {}
-
-/**
- * `claimNext` for workflow runs. `definitionHashes` is required: a worker takes no run of a workflow
- * it doesn't define, so an older worker leaves a newer workflow's runs to a newer one.
- */
-export interface ClaimNextWorkflowRunInput extends ClaimNextRunInput, WorkflowClaimScope {
-  readonly definitionHashes: ReadonlyMap<string, string>
 }
 
 export interface ListLostWorkflowRunsInput extends ListLostRunsInput {
@@ -340,11 +328,6 @@ export interface WorkflowConcurrencyKeyInput {
   readonly workflowId: string
   readonly concurrencyKey: string
 }
-
-/** A claim, or `unknown`: the run would have been taken, but its workflow isn't one the worker knows. */
-export type WorkflowRunClaim =
-  | RunClaim<WorkflowRunRecord>
-  | { readonly outcome: "unknown"; readonly run: WorkflowRunRecord }
 
 /**
  * Parks a running run on one of its running nodes. Both become `waiting` in one transaction, which
@@ -775,8 +758,6 @@ export interface WorkflowRunStorage {
   readonly joins: WorkflowRunJoinStorage
 
   queue(input: QueueWorkflowRunInput): Promise<WorkflowRunRecord>
-  /** Takes this run for one execution, or says why it cannot. */
-  startOrReclaim(input: ClaimWorkflowRunInput): Promise<WorkflowRunClaim>
   /**
    * Takes the oldest run of the project that is ready, on the store's clock, of a workflow the
    * worker defines: a queued run its parent and its concurrency key let start, a running one whose

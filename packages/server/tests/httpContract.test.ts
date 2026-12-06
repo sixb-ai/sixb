@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setSystemTime, test } from "bun:test"
 import {
   col,
   type DomainEventLog,
@@ -26,18 +26,29 @@ import {
   type WorkflowDefinition,
 } from "@sixb/core"
 import {
+  claimTestWorkflowRun,
   createTestAgentExecution,
   createTestSixb,
   createTestWorkflowExecution,
   recordTestActionRun,
   startTestPipelineRun,
-  startTestRun,
   startTestSyncRun,
   startTestWebhookRun,
+  startTestWorkflowRun,
 } from "@sixb/core/testing"
 import { SqliteStorage } from "@sixb/sqlite"
 import { SixbServer } from "../src/server"
 import { createTestBrowserPolicy } from "./helpers"
+
+/** Runs `start` with the clock pinned at `time`, so the run it starts has exact times. */
+async function pinnedAt<T>(time: Date, start: () => Promise<T>): Promise<T> {
+  setSystemTime(time)
+  try {
+    return await start()
+  } finally {
+    setSystemTime()
+  }
+}
 
 function createSixbInstance(options: SixbHostOptions): SixbHost {
   return new SixbHost(options)
@@ -230,15 +241,16 @@ describe("SixbServer HTTP contract", () => {
     ])
     const committedVersion = await write.commit({ commitMessage: "previous import" })
 
-    await startTestSyncRun(sixb.storage, {
-      id: "run-previous",
-      projectId: "contract-project",
-      syncId: "sync-github-events",
-      datasetId: "raw.github.events",
-      mode: "append",
-      startedAt: new Date("2026-02-18T09:00:00.000Z"),
-      commitMessage: "previous import",
-    })
+    await pinnedAt(new Date("2026-02-18T09:00:00.000Z"), () =>
+      startTestSyncRun(sixb.storage, {
+        id: "run-previous",
+        projectId: "contract-project",
+        syncId: "sync-github-events",
+        datasetId: "raw.github.events",
+        mode: "append",
+        commitMessage: "previous import",
+      })
+    )
     await sixb.storage.syncRuns!.finish({
       id: "run-previous",
       projectId: "contract-project",
@@ -252,12 +264,13 @@ describe("SixbServer HTTP contract", () => {
       checkpoint: { cursor: "secret-sync-cursor" },
     })
 
-    await startTestPipelineRun(sixb.storage, {
-      id: "pipeline-run-previous",
-      projectId: "contract-project",
-      pipelineId: "github-events-pipeline",
-      startedAt: new Date("2026-02-18T09:05:00.000Z"),
-    })
+    await pinnedAt(new Date("2026-02-18T09:05:00.000Z"), () =>
+      startTestPipelineRun(sixb.storage, {
+        id: "pipeline-run-previous",
+        projectId: "contract-project",
+        pipelineId: "github-events-pipeline",
+      })
+    )
     await sixb.storage.pipelineRuns!.startStep({
       id: "pipeline-step-run-previous",
       projectId: "contract-project",
@@ -304,11 +317,12 @@ describe("SixbServer HTTP contract", () => {
       input: { deviceId: "fan-1" },
       queuedAt: new Date("2026-02-18T09:06:59.000Z"),
     })
-    await startTestRun(sixb.storage.workflowRuns!, {
-      id: "workflow-run-previous",
-      projectId: "contract-project",
-      startedAt: new Date("2026-02-18T09:07:00.000Z"),
-    })
+    await pinnedAt(new Date("2026-02-18T09:07:00.000Z"), () =>
+      startTestWorkflowRun(sixb.storage.workflowRuns!, {
+        id: "workflow-run-previous",
+        projectId: "contract-project",
+      })
+    )
     await sixb.storage.workflowRuns!.nodes.start({
       id: "workflow-node-run-previous",
       projectId: "contract-project",
@@ -1576,7 +1590,7 @@ describe("SixbServer HTTP contract", () => {
         workflowId: "review-device-health-workflow",
         input: { deviceId: "fan-1" },
       })
-      await startTestRun(runs, { id: runId, projectId: sixb.id })
+      await startTestWorkflowRun(runs, { id: runId, projectId: sixb.id })
 
       const executionIds: string[] = []
       for (const index of [0, 1]) {
@@ -1669,7 +1683,7 @@ describe("SixbServer HTTP contract", () => {
         workflowId: "review-device-health-workflow",
         input: { deviceId: "fan-1" },
       })
-      await startTestRun(runs, { id: runId, projectId: sixb.id })
+      await startTestWorkflowRun(runs, { id: runId, projectId: sixb.id })
       await runs.nodes.start({
         id: nodeRunId,
         projectId: sixb.id,
@@ -1841,10 +1855,9 @@ describe("SixbServer HTTP contract", () => {
           },
         ],
       })
-      await runs.startOrReclaim({
+      const { execution } = await claimTestWorkflowRun(runs, {
         projectId: sixb.id,
         id: runId,
-        execution: { token: "old-release", leaseExpiresAt: new Date(Date.now() + 60_000) },
         definitionHashes: new Map([["removed-workflow", "removed-hash"]]),
       })
       await runs.nodes.start({
@@ -1857,7 +1870,7 @@ describe("SixbServer HTTP contract", () => {
         nodeId: "review",
         nodeKey: "review",
         input: {},
-        executionToken: "old-release",
+        executionToken: execution.token,
       })
 
       const response = await fetch(`${baseUrl}/api/workflow-runs/${runId}/cancel`, {
@@ -1895,7 +1908,7 @@ describe("SixbServer HTTP contract", () => {
         workflowId: "review-device-health-workflow",
         input: { deviceId: "fan-1" },
       })
-      await startTestRun(runs, { id: runId, projectId: sixb.id })
+      await startTestWorkflowRun(runs, { id: runId, projectId: sixb.id })
       await runs.nodes.start({
         id: nodeRunId,
         projectId: sixb.id,

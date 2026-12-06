@@ -6,7 +6,6 @@ import type { DatasetVersionRef } from "@sixb/core/lake-storage"
 import type {
   CancelLostRunInput,
   ClaimNextRunInput,
-  ClaimRunInput,
   ExecutionStorage,
   FinishPipelineRunInput,
   FinishPipelineStepRunInput,
@@ -25,7 +24,6 @@ import type {
   QueuePipelineRunInput,
   RenewRunInput,
   RequestedRun,
-  RunClaim,
   StartPipelineStepRunInput,
   TakenRun,
 } from "@sixb/core/storage"
@@ -34,7 +32,6 @@ import { queryLatestRunsByOwnerId } from "./latest-run-query"
 import {
   cancelLostSqliteRun,
   claimNextSqliteRun,
-  claimSqliteRun,
   handBackSqliteRun,
   listLostSqliteRuns,
   renewSqliteRun,
@@ -145,10 +142,6 @@ export class SqlitePipelineRunStorage implements PipelineRunStorage {
     }
 
     return record
-  }
-
-  async startOrReclaim(input: ClaimRunInput): Promise<RunClaim<PipelineRunRecord>> {
-    return this.db.transaction(() => claimSqliteRun(this.db, PIPELINE_RUNS, input)).immediate()
   }
 
   async claimNext(input: ClaimNextRunInput): Promise<TakenRun<PipelineRunRecord> | null> {

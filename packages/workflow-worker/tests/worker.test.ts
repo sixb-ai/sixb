@@ -24,7 +24,7 @@ import { hashWorkflowShape, workflowShape } from "@sixb/core/internal/workflows"
 import { type DecisionModel, decisionOutput, type LanguageModel, question } from "@sixb/core/models"
 import type { WorkflowRunRecord } from "@sixb/core/storage"
 import {
-  claimTestRun,
+  claimTestWorkflowRun,
   createTestSixb,
   createTestWorkflowExecution,
   type TestExecutionHost,
@@ -283,13 +283,18 @@ describe("WorkflowWorker", () => {
     const sixb = createSixb({ workflows: [workflow] })
     const runs = sixb.storage.workflowRuns!
     const worker = new InspectableWorkflowWorker(sixb)
-    for (const runId of ["workflow-run-coded", "workflow-run-blip"]) {
+    // "blip" is requested first, and its id sorts first too: the first claim takes it.
+    for (const runId of ["workflow-run-blip", "workflow-run-coded"]) {
       await requestWorkflowRun(sixb, workflow, runId, {
         transaction: { objectTypeId: "Transaction", primaryId: "txn_1" },
       })
     }
 
-    const coded = await claimTestRun(runs, { projectId: sixb.id, id: "workflow-run-coded" })
+    const blip = await claimTestWorkflowRun(runs, { projectId: sixb.id, id: "workflow-run-blip" })
+    failExecutionWith(worker, new Error("storage unavailable"))
+    const thrown = await worker.execute(blip).catch((error: unknown) => error)
+
+    const coded = await claimTestWorkflowRun(runs, { projectId: sixb.id, id: "workflow-run-coded" })
     failExecutionWith(
       worker,
       createSixbError(
@@ -298,10 +303,6 @@ describe("WorkflowWorker", () => {
       )
     )
     await worker.execute(coded)
-
-    const blip = await claimTestRun(runs, { projectId: sixb.id, id: "workflow-run-blip" })
-    failExecutionWith(worker, new Error("storage unavailable"))
-    const thrown = await worker.execute(blip).catch((error: unknown) => error)
 
     expect(await runs.getById({ projectId: sixb.id, id: "workflow-run-coded" })).toMatchObject({
       status: "failed",
@@ -326,10 +327,9 @@ describe("WorkflowWorker", () => {
     await requestWorkflowRun(sixb, workflow, runId, {
       transaction: { objectTypeId: "Transaction", primaryId: "txn_1" },
     })
-    const live = await claimTestRun(sixb.storage.workflowRuns!, {
+    const live = await claimTestWorkflowRun(sixb.storage.workflowRuns!, {
       projectId: sixb.id,
       id: runId,
-      token: "the-live-claim",
     })
 
     failExecutionWith(
@@ -343,7 +343,7 @@ describe("WorkflowWorker", () => {
     expect(thrown).toMatchObject({ code: "internal.unexpected" })
     expect(
       await sixb.storage.workflowRuns!.getById({ projectId: sixb.id, id: runId })
-    ).toMatchObject({ status: "running", execution: { token: "the-live-claim" } })
+    ).toMatchObject({ status: "running", execution: { token: live.execution.token } })
   })
 
   // Reproduce: drop the waiting branch from `giveUp` in worker.ts, and the run below is not

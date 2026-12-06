@@ -16,7 +16,7 @@ import {
 } from "@sixb/core"
 import { bindDurablePrimitiveExecution } from "@sixb/core/internal/primitive-execution"
 import type { WorkflowNodeRunRecord, WorkflowRunRecord } from "@sixb/core/storage"
-import { claimTestRun, createTestSixb, testRunExecution } from "@sixb/core/testing"
+import { claimTestWorkflowRun, createTestSixb, testRunExecution } from "@sixb/core/testing"
 import { EventsRuntimeWorkflowRunObserver } from "../src/events"
 import { IN_PROCESS_RETRY_MAX_MS } from "../src/nodes/step-node-executor"
 import { runWorkflowJob, runWorkflowResumeJob } from "../src/run-workflow-job"
@@ -132,9 +132,9 @@ async function runtimeFor(target: Project, run: WorkflowRunRecord): Promise<Work
 async function deliver(
   target: Project,
   runId: string,
-  options: { readonly signal?: AbortSignal; readonly token?: string } = {}
+  options: { readonly signal?: AbortSignal } = {}
 ): Promise<WorkflowRunResult> {
-  const claim = await claimTestRun(target.runs, { projectId, id: runId, token: options.token })
+  const claim = await claimTestWorkflowRun(target.runs, { projectId, id: runId })
   const run = claim.run
 
   return runWorkflowJob({
@@ -397,7 +397,7 @@ describe("a step that fails", () => {
     expect((await readNodes(target, "run-1"))[0]).toMatchObject({ status: "running", attempt: 1 })
 
     jest.setSystemTime(new Date(NOW.getTime() + 61_000))
-    const recovered = await deliver(target, "run-1", { token: "recovery" })
+    const recovered = await deliver(target, "run-1")
 
     expect(recovered.status).toBe("succeeded")
     expect(keys).toEqual(["run-1:classify:attempt:1", "run-1:classify:attempt:1"])
@@ -841,7 +841,7 @@ describe(".sleep()", () => {
     const [started] = await readNodes(target, "run-1")
 
     jest.setSystemTime(new Date(NOW.getTime() + 10 * 60_000))
-    await deliver(target, "run-1", { token: "recovery" })
+    await deliver(target, "run-1")
 
     expect(computed).toBe(1)
     expect((await readRun(target, "run-1")).wait?.wakeAt?.toISOString()).toBe(

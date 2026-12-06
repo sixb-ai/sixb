@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto"
 import type { JsonValue } from "@sixb/core"
 import { serializeSixbFailure } from "@sixb/core/internal/errors"
 import {
@@ -11,15 +10,12 @@ import {
   assertProjectionRunNonEmpty,
   assertProjectionRunQueueInput,
   assertProjectionRunRunning,
-  assertProjectionRunStartInput,
-  createProjectionRunClaim,
   createProjectionRunRecord,
   immutableDatasetVersionConflict,
   mergeProjectionRunProgress,
   type PersistedProjectionRunRecord,
   parseProjectionAttemptFailure,
   planProjectionRunFinish,
-  planProjectionRunReclaim,
   projectionRunExecution,
   projectionRunNotFound,
   publicProjectionRunRecord,
@@ -45,7 +41,6 @@ import type {
   ListQueuedProjectionRunsInput,
   LockProjectionRunForMaterializationInput,
   ProjectionKind,
-  ProjectionRunClaim,
   ProjectionRunRecord,
   ProjectionRunStatus,
   ProjectionRunStorage,
@@ -54,7 +49,6 @@ import type {
   RecordProjectionMissingTargetInput,
   RenewRunInput,
   RunExecution,
-  StartOrReclaimProjectionRunInput,
   TakenRun,
   TelemetryProjectionRunRecord,
   UpdateProjectionRunInput,
@@ -128,39 +122,6 @@ export class PgProjectionRunStorage implements ProjectionRunStorage {
         RETURNING *
       `
       return rowToProjectionRunRecord(inserted)
-    })
-  }
-
-  async startOrReclaim(input: StartOrReclaimProjectionRunInput): Promise<ProjectionRunClaim> {
-    assertProjectionRunStartInput(input)
-
-    return runPgTransaction(this.sql, async (tx) => {
-      await lockAdvisoryKeys(tx, [projectionRunLockKey(input.projectId, input.id)])
-      const [existingRow] = await tx<DatabaseRow[]>`
-        SELECT * FROM projection_runs
-        WHERE project_id = ${input.projectId} AND id = ${input.id}
-        FOR UPDATE
-      `
-      if (!existingRow) throw projectionRunNotFound(input.projectId, input.id)
-      const existing = restoreProjectionRunRow(existingRow)
-      const { attempt } = planProjectionRunReclaim(existing, input)
-      const executionToken =
-        input.execution?.token ?? createFreshExecutionToken(existing.executionToken)
-      const [updated] = await tx<DatabaseRow[]>`
-        UPDATE projection_runs
-        SET status = ${"running"}, started_at = COALESCE(started_at, ${input.startedAt ?? new Date()}),
-          finished_at = ${null}, attempt = ${attempt}, execution_token = ${executionToken},
-          execution_lease_expires_at = ${input.execution?.leaseExpiresAt ?? null},
-          available_at = ${null}
-        WHERE project_id = ${input.projectId} AND id = ${input.id}
-          AND (
-            (status = ${"queued"} AND execution_token IS NULL)
-            OR (status = ${"running"} AND execution_token = ${existing.executionToken ?? null})
-          )
-        RETURNING *
-      `
-      if (!updated) throw staleProjectionRunExecution(input.id)
-      return projectionRunClaim(updated)
     })
   }
 
@@ -535,12 +496,6 @@ async function assertDatasetVersionIsImmutable(
   if (conflict) throw immutableDatasetVersionConflict(input.identity)
 }
 
-function createFreshExecutionToken(previous: string | undefined): string {
-  let token = randomUUID()
-  while (token === previous) token = randomUUID()
-  return token
-}
-
 function projectionRunLockKey(projectId: string, id: string): string {
   return `projection-run:${JSON.stringify([projectId, id])}`
 }
@@ -568,10 +523,6 @@ const PROJECTION_RUNS: PgRunTable<
 
 function rowToProjectionRunRecord(row: DatabaseRow): ProjectionRunRecord {
   return publicProjectionRunRecord(restoreProjectionRunRow(row))
-}
-
-function projectionRunClaim(row: DatabaseRow): ProjectionRunClaim {
-  return createProjectionRunClaim(restoreProjectionRunRow(row))
 }
 
 function rowToTelemetryProjectionRunRecord(row: DatabaseRow): TelemetryProjectionRunRecord {

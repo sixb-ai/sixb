@@ -5,16 +5,14 @@ import {
   newRunExecution,
   planRunClaim,
   RUN_LEASE_MS,
-  type RunClaimPlan,
   STALE_RUN_AFTER_MS,
+  type TakeRunPlan,
 } from "@sixb/core/internal/storage"
 import type {
   CancelLostRunInput,
-  ClaimRunInput,
   HandBackRunInput,
   ListLostRunsInput,
   RenewRunInput,
-  RunClaim,
   RunExecution,
   TakenRun,
 } from "@sixb/core/storage"
@@ -90,19 +88,6 @@ export async function lockPgRun<TRow extends PgRunExecutionColumns, TRun>(
   if (!row) throw table.notFound(projectId, id)
 
   return table.toRun(row)
-}
-
-/** `sibling` is a run this one must not overlap, read in the same transaction. */
-export async function claimPgRun<TRow extends PgRunExecutionColumns, TRun extends ClaimableRun>(
-  tx: PgStoreClient,
-  table: PgRunTable<TRow, TRun>,
-  input: ClaimRunInput,
-  sibling?: ClaimableRun
-): Promise<RunClaim<TRun>> {
-  const existing = await lockPgRun(tx, table, input.projectId, input.id)
-
-  const plan = planRunClaim(existing, input, sibling)
-  return plan.take ? takePgRun(tx, table, input, plan) : plan.claim
 }
 
 /** How many ready runs one claim looks at before it gives up. */
@@ -187,10 +172,7 @@ function groupRunningSql<TRun>(
  * The running run of `run`'s group that `run` must not overlap. One with no lease was started by an
  * older version, which never promised the rule, so it is left out.
  */
-export async function readRunningPgSibling<
-  TRow extends PgRunExecutionColumns,
-  TRun extends ClaimableRun,
->(
+async function readRunningPgSibling<TRow extends PgRunExecutionColumns, TRun extends ClaimableRun>(
   tx: PgStoreClient,
   table: PgRunTable<TRow, TRun>,
   projectId: string,
@@ -224,8 +206,8 @@ export type PgRunClaimSet<TRow> = {
 export async function takePgRun<TRow extends PgRunExecutionColumns, TRun>(
   tx: PgStoreClient,
   table: PgRunTable<TRow, TRun>,
-  input: Pick<ClaimRunInput, "projectId" | "id">,
-  plan: Extract<RunClaimPlan<TRun>, { readonly take: true }>,
+  input: { readonly projectId: string; readonly id: string },
+  plan: TakeRunPlan,
   set: PgRunClaimSet<TRow> = {}
 ): Promise<TakenRun<TRun>> {
   const recorded = Object.entries(set).filter(

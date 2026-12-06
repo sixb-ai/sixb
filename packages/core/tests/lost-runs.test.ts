@@ -1,12 +1,15 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test"
 import { InMemoryStorage } from "../src"
 import type { EventsAppendInput } from "../src/events/service"
-import { ORPHANED_RUN_AFTER_MS } from "../src/storage/run-claim"
+import type { PipelineRunRecord, SyncRunRecord, WorkflowRunRecord } from "../src/storage"
+import { ORPHANED_RUN_AFTER_MS, RUN_LEASE_MS } from "../src/storage/run-claim"
 import {
   claimTestRun,
+  claimTestWorkflowRun,
   createTestWorkflowExecution,
   queueTestPipelineRun,
   queueTestProjectionRun,
+  takeTestProjectionRun,
 } from "../src/testing"
 import { queueTestSyncRun } from "../src/testing/sync-execution"
 import { countLostRuns, endLostRuns } from "../src/workers/lost-runs"
@@ -14,6 +17,21 @@ import { countLostRuns, endLostRuns } from "../src/workers/lost-runs"
 const projectId = "lost-runs"
 const longAgo = new Date("2026-11-01T00:00:00.000Z")
 const now = new Date("2026-11-01T01:00:00.000Z")
+
+afterEach(() => setSystemTime())
+
+/** Claims read the process clock: pinned at `at`, a claim takes a run as it would have then. */
+async function at<T>(time: Date, claim: () => Promise<T>): Promise<T> {
+  setSystemTime(time)
+  try {
+    return await claim()
+  } finally {
+    setSystemTime()
+  }
+}
+
+type RunStore = "syncRuns" | "pipelineRuns" | "workflowRuns"
+type ClaimedRun = SyncRunRecord | PipelineRunRecord | WorkflowRunRecord
 
 function createFixture() {
   const storage = new InMemoryStorage()
@@ -58,6 +76,20 @@ function createFixture() {
     parkWorkflow: (id: string, wakeAt: Date) => parkTestWorkflowRun(storage, id, wakeAt),
     queueProjection: (id: string, queuedAt = longAgo) =>
       queueTestProjectionRun(storage, { ...projectionRun(id, queuedAt), queuedAt }),
+    /** Claim the next run of `runs`, which must be `id`, as a worker would at `time`. */
+    claim: (runs: RunStore, id: string, time = now) =>
+      at(time, () =>
+        runs === "workflowRuns"
+          ? claimTestWorkflowRun(storage.workflowRuns, { projectId, id })
+          : claimTestRun<ClaimedRun>(storage[runs], { projectId, id })
+      ),
+    /** Move a claimed run's lease, as time passing would. */
+    setLease(runs: RunStore, id: string, leaseExpiresAt: Date) {
+      const row = runRows(storage, runs)
+      const key = `${projectId}:${id}`
+      const stored = row.get(key) as { execution: object }
+      row.set(key, { ...stored, execution: { ...stored.execution, leaseExpiresAt } })
+    },
   }
 }
 
@@ -88,12 +120,8 @@ describe("endLostRuns", () => {
     await fixture.queueWorkflow("workflow-queued")
     await fixture.queueProjection("projection-waiting")
     await fixture.queueWorkflow("workflow-lapsed")
-    await fixture.storage.workflowRuns.startOrReclaim({
-      projectId,
-      id: "workflow-lapsed",
-      execution: { token: "lapsed", leaseExpiresAt: new Date(now.getTime() - 60_000) },
-      claimedAt: longAgo,
-    })
+    await fixture.claim("workflowRuns", "workflow-lapsed")
+    fixture.setLease("workflowRuns", "workflow-lapsed", new Date(now.getTime() - 60_000))
 
     await expect(fixture.pass()).resolves.toEqual({ ended: 0 })
 
@@ -120,19 +148,11 @@ describe("endLostRuns", () => {
     const longer = new Date(now.getTime() - 7 * 24 * 60 * 60_000)
 
     await fixture.queueWorkflow("workflow-live", longer)
-    await fixture.storage.workflowRuns.startOrReclaim({
-      projectId,
-      id: "workflow-live",
-      execution: { token: "live", leaseExpiresAt: new Date(now.getTime() + 60_000) },
-      claimedAt: new Date(longer.getTime() - 1_000),
-    })
     await fixture.queueWorkflow("workflow-lapsed", longer)
-    await fixture.storage.workflowRuns.startOrReclaim({
-      projectId,
-      id: "workflow-lapsed",
-      execution: { token: "lapsed", leaseExpiresAt: longer },
-      claimedAt: longer,
-    })
+    await fixture.claim("workflowRuns", "workflow-lapsed", longer)
+    await fixture.claim("workflowRuns", "workflow-live", longer)
+    fixture.setLease("workflowRuns", "workflow-lapsed", longer)
+    fixture.setLease("workflowRuns", "workflow-live", new Date(now.getTime() + 60_000))
 
     await expect(fixture.pass()).resolves.toEqual({ ended: 1 })
 
@@ -179,22 +199,12 @@ describe("endLostRuns", () => {
   ) {
     await fixture.queueSync("sync-old")
     await fixture.queuePipeline("pipeline-old")
-    await fixture.storage.syncRuns.startOrReclaim({
-      projectId,
-      id: "sync-old",
-      execution: { token: "old", leaseExpiresAt: new Date(0) },
-      claimedAt: startedAt,
-    })
-    await fixture.storage.pipelineRuns.startOrReclaim({
-      projectId,
-      id: "pipeline-old",
-      execution: { token: "old", leaseExpiresAt: new Date(0) },
-      claimedAt: startedAt,
-    })
+    await fixture.claim("syncRuns", "sync-old", startedAt)
+    const pipeline = await fixture.claim("pipelineRuns", "pipeline-old", startedAt)
     await fixture.storage.pipelineRuns.startStep({
       projectId,
       id: "pipeline-old:step:1:clean",
-      executionToken: "old",
+      executionToken: pipeline.execution.token,
       pipelineRunId: "pipeline-old",
       pipelineId: "customers",
       stepId: "clean",
@@ -203,14 +213,14 @@ describe("endLostRuns", () => {
       inputs: [],
     })
 
-    const syncs = fixture.storage.syncRuns as unknown as ForgetsExecution
-    const pipelines = fixture.storage.pipelineRuns as unknown as ForgetsExecution
-    syncs.rows.set(`${projectId}:sync-old`, {
-      ...syncs.rows.get(`${projectId}:sync-old`),
+    const syncs = runRows(fixture.storage, "syncRuns")
+    const pipelines = runRows(fixture.storage, "pipelineRuns")
+    syncs.set(`${projectId}:sync-old`, {
+      ...syncs.get(`${projectId}:sync-old`),
       execution: undefined,
     })
-    pipelines.runs.set(`${projectId}:pipeline-old`, {
-      ...pipelines.runs.get(`${projectId}:pipeline-old`),
+    pipelines.set(`${projectId}:pipeline-old`, {
+      ...pipelines.get(`${projectId}:pipeline-old`),
       execution: undefined,
     })
   }
@@ -221,15 +231,6 @@ describe("endLostRuns", () => {
     await leaveRunningWithoutLease(fixture, new Date(now.getTime() - ORPHANED_RUN_AFTER_MS + 1))
 
     await expect(fixture.pass()).resolves.toEqual({ ended: 0 })
-
-    await expect(
-      fixture.storage.syncRuns.startOrReclaim({
-        projectId,
-        id: "sync-old",
-        execution: { token: "new", leaseExpiresAt: new Date(now.getTime() + 60_000) },
-        claimedAt: now,
-      })
-    ).resolves.toMatchObject({ outcome: "held" })
 
     await expect(
       fixture.storage.syncRuns.finish({
@@ -337,7 +338,7 @@ describe("endLostRuns", () => {
 
     // A parent runs a child that holds thread-1; the parent is cancelled, and its cascade lost.
     await queueKeyedWorkflowRun(fixture.storage, "pass", "nightly", longAgo)
-    const parent = await claimTestRun(runs, { projectId, id: "pass" })
+    const parent = await at(now, () => claimTestWorkflowRun(runs, { projectId, id: "pass" }))
     await runs.nodes.start({
       id: "pass:node:0",
       projectId,
@@ -365,31 +366,26 @@ describe("endLostRuns", () => {
         },
       ],
     })
-    await claimTestRun(runs, { projectId, id: "pass:workflow:0" })
+    await at(now, () => claimTestWorkflowRun(runs, { projectId, id: "pass:workflow:0" }))
     await runs.cancel({ projectId, id: "pass", nodeRunIds: ["pass:node:0"] })
 
     await queueKeyedWorkflowRun(fixture.storage, "next", "thread-1", now, "classify-thread")
-    const held = await runs.startOrReclaim({
-      projectId,
-      id: "next",
-      execution: { token: "next", leaseExpiresAt: new Date(Date.now() + 60_000) },
-      concurrencyLimits: limits,
-    })
-    expect(held.outcome).not.toBe("started")
+    const claimNext = () =>
+      at(now, () =>
+        runs.claimNext({
+          projectId,
+          definitionHashes: new Map([["classify-thread", "classify-thread-shape"]]),
+          concurrencyLimits: limits,
+        })
+      )
+    expect(await claimNext()).toBeNull()
 
     await fixture.pass()
 
     await expect(runs.getById({ projectId, id: "pass:workflow:0" })).resolves.toMatchObject({
       status: "cancelled",
     })
-    await expect(
-      runs.startOrReclaim({
-        projectId,
-        id: "next",
-        execution: { token: "next", leaseExpiresAt: new Date(Date.now() + 60_000) },
-        concurrencyLimits: limits,
-      })
-    ).resolves.toMatchObject({ outcome: "started" })
+    await expect(claimNext()).resolves.toMatchObject({ outcome: "started", run: { id: "next" } })
   })
 
   // Before the fix a run due weeks ago resumed on upgrade day. Reproduce: drop the workflow lane's
@@ -420,11 +416,10 @@ describe("endLostRuns", () => {
     const fixture = createFixture()
     const longer = new Date(now.getTime() - 7 * 24 * 60 * 60_000)
     await fixture.queueProjection("projection-lapsed", longer)
-    await fixture.storage.projectionRuns.startOrReclaim({
-      ...projectionRun("projection-lapsed", longer),
-      startedAt: longer,
-      execution: { token: "lapsed", leaseExpiresAt: longer },
-    })
+    // Claimed a lease's length before `longer`, so its lease lapsed then.
+    await at(new Date(longer.getTime() - RUN_LEASE_MS), () =>
+      takeTestProjectionRun(fixture.storage.projectionRuns, { projectId, id: "projection-lapsed" })
+    )
 
     await expect(fixture.pass()).resolves.toEqual({ ended: 0 })
 
@@ -504,10 +499,13 @@ describe("endLostRuns", () => {
   })
 })
 
-/** The in-memory stores' rows, reached to leave what only an older version could write. */
-interface ForgetsExecution {
-  readonly rows: Map<string, object>
-  readonly runs: Map<string, object>
+/** The in-memory stores' rows, reached to leave what only time or an older version could write. */
+function runRows(storage: InMemoryStorage, runs: RunStore): Map<string, object> {
+  const store = storage[runs] as unknown as {
+    readonly rows?: Map<string, object>
+    readonly runs?: Map<string, object>
+  }
+  return (store.rows ?? store.runs) as Map<string, object>
 }
 
 /** A workflow run parked on its first node, made due at `wakeAt`. */
@@ -565,7 +563,9 @@ async function parkTestWorkflowRun(
     ...(queuedAt === undefined ? {} : { queuedAt }),
     ...(concurrencyKey === undefined ? {} : { concurrencyKey }),
   })
-  const { execution } = await claimTestRun(runs, { projectId, id })
+  const { execution } = await at(queuedAt ?? now, () =>
+    claimTestWorkflowRun(runs, { projectId, id })
+  )
   await runs.nodes.start({
     id: `${id}:node:0`,
     projectId,

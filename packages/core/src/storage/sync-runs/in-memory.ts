@@ -5,7 +5,6 @@ import type { ExecutionStorage } from "../executions"
 import {
   type CancelLostRunInput,
   type ClaimNextRunInput,
-  type ClaimRunInput,
   cancelLostRun,
   type HandBackRunInput,
   handedBackRun,
@@ -14,7 +13,6 @@ import {
   newRunExecution,
   planRunClaim,
   type RenewRunInput,
-  type RunClaim,
   renewedRun,
   selectClaimCandidates,
   selectLostRuns,
@@ -144,13 +142,6 @@ export class InMemorySyncRunStorage implements SyncRunStorage {
     }
 
     return null
-  }
-
-  async startOrReclaim(input: ClaimRunInput): Promise<RunClaim<SyncRunRecord>> {
-    const existing = this.requireRun(input.projectId, input.id)
-
-    const plan = planRunClaim(cloneSyncRunRecord(existing), input, this.runningSibling(existing))
-    return plan.take ? this.take(existing, plan) : plan.claim
   }
 
   async renew(input: RenewRunInput): Promise<boolean> {

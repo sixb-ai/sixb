@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setSystemTime, test } from "bun:test"
 import { startTestRun } from "@sixb/core/testing"
 import { InMemoryStorage } from "../src"
 import type { QueueSyncRunInput, SixbFailure, SyncRunFailureCode } from "../src/storage"
@@ -25,12 +25,14 @@ async function startSyncRun(storage: InMemoryStorage, input: TestStartSyncRunInp
     })
   }
   const { startedAt, ...run } = input
-  await storage.syncRuns.queue({
-    ...run,
-    executionId,
-    queuedAt: startedAt,
-  })
-  return startTestRun(storage.syncRuns, { id: input.id, projectId: input.projectId, startedAt })
+  // A claim starts a run on the store's clock: pinned, the run is queued and started at `startedAt`.
+  if (startedAt) setSystemTime(startedAt)
+  try {
+    await storage.syncRuns.queue({ ...run, executionId })
+    return await startTestRun(storage.syncRuns, { id: input.id, projectId: input.projectId })
+  } finally {
+    setSystemTime()
+  }
 }
 
 const FAILURE: SixbFailure<SyncRunFailureCode> = {

@@ -123,7 +123,6 @@ describe("dataset triggers on DuckLake", () => {
       id: `read-${versionId}`,
       projectId: "project",
       pipelineId: buildReport.id,
-      startedAt: new Date(clock),
     })
     await storage.pipelineRuns.startStep({
       id: `read-${versionId}:step`,

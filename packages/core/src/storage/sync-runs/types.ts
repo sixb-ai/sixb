@@ -4,11 +4,9 @@ import type { DatasetVersionRef, DatasetWriteMode } from "../../lake-storage"
 import type {
   CancelLostRunInput,
   ClaimNextRunInput,
-  ClaimRunInput,
   HandBackRunInput,
   ListLostRunsInput,
   RenewRunInput,
-  RunClaim,
   RunExecution,
   TakenRun,
 } from "../run-claim"
@@ -183,11 +181,6 @@ export interface SyncRunStorage {
    * running run: the run ended, or another claim took it.
    */
   handBack(input: HandBackRunInput): Promise<boolean>
-  /**
-   * Takes this run for one execution, or says why it cannot. Fixtures use it to hold a run of their
-   * choosing without a worker: it keeps `claimNext`'s rules but the sweeper's bound.
-   */
-  startOrReclaim(input: ClaimRunInput): Promise<RunClaim<SyncRunRecord>>
   listLost(input: ListLostRunsInput): Promise<readonly SyncRunRecord[]>
   /** Null when a claim took the run since `listLost` returned it. */
   cancelLost(input: CancelLostRunInput): Promise<SyncRunRecord | null>

@@ -30,18 +30,18 @@ describe("PgPipelineRunStorage", () => {
   })
 
   test("starts and finishes pipeline runs", async () => {
-    await startTestPipelineRun(storage, {
+    const started = await startTestPipelineRun(storage, {
       id: "run-1",
       projectId: "my-app",
       pipelineId: "customers",
-      startedAt: new Date("2026-05-08T10:00:00.000Z"),
     })
 
+    const finishedAt = new Date((started.startedAt?.getTime() ?? 0) + 4_500)
     const finished = await storage.pipelineRuns.finish({
       id: "run-1",
       projectId: "my-app",
       status: "succeeded",
-      finishedAt: new Date("2026-05-08T10:00:04.500Z"),
+      finishedAt,
       output: {
         datasetId: "insights.customers",
         versionId: "ver_final",
@@ -58,8 +58,8 @@ describe("PgPipelineRunStorage", () => {
       datasetId: "insights.customers",
       versionId: "ver_final",
     })
-    expect(stored?.startedAt?.toISOString()).toBe("2026-05-08T10:00:00.000Z")
-    expect(stored?.finishedAt?.toISOString()).toBe("2026-05-08T10:00:04.500Z")
+    expect(stored?.startedAt?.toISOString()).toBe(started.startedAt?.toISOString())
+    expect(stored?.finishedAt?.toISOString()).toBe(finishedAt.toISOString())
   })
 
   test("stores failures and supports filtered pipeline run paging", async () => {
@@ -67,7 +67,6 @@ describe("PgPipelineRunStorage", () => {
       id: "run-1",
       projectId: "my-app",
       pipelineId: "customers",
-      startedAt: new Date("2026-05-08T10:00:00.000Z"),
     })
     await storage.pipelineRuns.finish({
       id: "run-1",
@@ -76,11 +75,10 @@ describe("PgPipelineRunStorage", () => {
       error: { ...FAILURE, message: "No committed source version" },
     })
 
-    await startTestPipelineRun(storage, {
+    const second = await startTestPipelineRun(storage, {
       id: "run-2",
       projectId: "my-app",
       pipelineId: "customers",
-      startedAt: new Date("2026-05-08T11:00:00.000Z"),
     })
     await storage.pipelineRuns.finish({
       id: "run-2",
@@ -96,14 +94,14 @@ describe("PgPipelineRunStorage", () => {
       id: "run-3",
       projectId: "my-app",
       pipelineId: "orders",
-      startedAt: new Date("2026-05-08T12:00:00.000Z"),
     })
 
     const page = await storage.pipelineRuns.list({
       projectId: "my-app",
       pipelineId: "customers",
       statuses: ["running", "succeeded"],
-      startedAfter: new Date("2026-05-08T10:30:00.000Z"),
+      // Runs claimed one after another start in that order: from the second on.
+      startedAfter: second.startedAt,
       limit: 1,
       offset: 0,
     })
@@ -146,25 +144,21 @@ describe("PgPipelineRunStorage", () => {
       id: "run-customers-a",
       projectId: "my-app",
       pipelineId: "customers",
-      startedAt: new Date("2026-05-08T11:00:00.000Z"),
     })
     await startTestPipelineRun(storage, {
       id: "run-customers-z",
       projectId: "my-app",
       pipelineId: "customers",
-      startedAt: new Date("2026-05-08T11:00:00.000Z"),
     })
     await startTestPipelineRun(storage, {
       id: "run-orders",
       projectId: "my-app",
       pipelineId: "orders",
-      startedAt: new Date("2026-05-08T10:00:00.000Z"),
     })
     await startTestPipelineRun(storage, {
       id: "run-other-project",
       projectId: "other-app",
       pipelineId: "customers",
-      startedAt: new Date("2026-05-08T12:00:00.000Z"),
     })
 
     const latest = await storage.pipelineRuns.listLatestByPipelineIds({

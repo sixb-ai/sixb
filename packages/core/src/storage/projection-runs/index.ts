@@ -1,4 +1,4 @@
-export { ProjectionRunError, ProjectionRunHeldError } from "./errors"
+export { ProjectionRunError } from "./errors"
 export { InMemoryProjectionRunStorage } from "./in-memory"
 export type {
   AdvanceProjectionTelemetryCheckpointInput,
@@ -32,7 +32,6 @@ export type {
   QueueProjectionRunInput,
   RecordProjectionAttemptFailureInput,
   RecordProjectionMissingTargetInput,
-  StartOrReclaimProjectionRunInput,
   TelemetryProjectionRunRecord,
   UpdateProjectionRunInput,
 } from "./types"

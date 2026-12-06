@@ -299,7 +299,7 @@ describe("on a database that defaults to REPEATABLE READ", () => {
     expect(runs).toHaveLength(1)
   })
 
-  // Reproduce: drop `{ isolation: "readCommitted" }` from `PgWorkflowRunStorage.startOrReclaim`.
+  // Reproduce: drop `{ isolation: "readCommitted" }` from `PgWorkflowRunStorage.claimNext`.
   // The first claim's snapshot, taken at its row lock, misses the run requested before it that
   // committed while it waited for the key, and both start.
   test("two claims of one key, one waiting for the other's commit, start one run", async () => {
@@ -316,15 +316,14 @@ describe("on a database that defaults to REPEATABLE READ", () => {
       ),
     ])
 
-    const claim = (id: string) =>
-      storage.workflowRuns.startOrReclaim({
+    const claim = () =>
+      storage.workflowRuns.claimNext({
         projectId,
-        id,
-        execution: { token: id, leaseExpiresAt: new Date(Date.now() + 60_000) },
+        definitionHashes: new Map([[classifyThread.id, "classify-thread-shape"]]),
         concurrencyLimits: new Map([[classifyThread.id, 1]]),
       })
 
-    const later = claim("later")
+    const later = claim()
     await waitForAdvisoryWaiters(url, 1)
 
     // Requested before it, committed after its snapshot: a slow requester, or a clock behind.
@@ -334,14 +333,13 @@ describe("on a database that defaults to REPEATABLE READ", () => {
         "UPDATE workflow_runs SET queued_at = queued_at - interval '1 minute' WHERE id = 'earlier'"
       )
     )
-    const earlier = claim("earlier")
+    const earlier = claim()
     await waitForAdvisoryWaiters(url, 2)
 
     await holder.unsafe("COMMIT")
-    const outcomes = await Promise.all([later, earlier])
+    const taken = await Promise.all([later, earlier])
 
-    expect(outcomes.map((claimed) => claimed.outcome).sort()).toEqual(["started", "waiting"])
-    expect(outcomes.find((claimed) => claimed.outcome === "started")?.run.id).toBe("earlier")
+    expect(taken.flatMap((claimed) => (claimed ? [claimed.run.id] : []))).toEqual(["earlier"])
   })
 })
 

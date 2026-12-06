@@ -1,11 +1,9 @@
 import { expect, test } from "bun:test"
 import { InMemoryStorage, type Storage } from "../src"
-import { createTestWorkflowExecution } from "../src/testing"
+import { claimTestWorkflowRun, createTestWorkflowExecution } from "../src/testing"
 import { cancelWorkflowChildren } from "../src/workflows/cancel"
 
 const projectId = "cancel-children"
-const claimedAt = new Date("2100-06-01T12:00:00.000Z")
-const later = new Date("2100-06-01T12:10:00.000Z")
 const error = {
   code: "runtime.cancelled" as const,
   message: "Its parent was cancelled.",
@@ -29,12 +27,7 @@ test("a cascade goes on past a child it could not end, until none it has not tri
     projectId,
     input: {},
   })
-  await runs.startOrReclaim({
-    projectId,
-    id: "p",
-    execution: { token: "p", leaseExpiresAt: later },
-    claimedAt,
-  })
+  const parent = await claimTestWorkflowRun(runs, { projectId, id: "p" })
   await runs.nodes.start({
     projectId,
     id: "p:node:0",
@@ -45,7 +38,7 @@ test("a cascade goes on past a child it could not end, until none it has not tri
     nodeId: "child",
     nodeKey: "child",
     input: {},
-    executionToken: "p",
+    executionToken: parent.execution.token,
   })
 
   const ids = ["p:workflow:0:a", "p:workflow:0:b", "p:workflow:0:c"]
@@ -56,17 +49,10 @@ test("a cascade goes on past a child it could not end, until none it has not tri
     projectId,
     parentRunId: "p",
     parentNodeRunId: "p:node:0",
-    executionToken: "p",
+    executionToken: parent.execution.token,
     runs: children,
   })
-  for (const id of ids) {
-    await runs.startOrReclaim({
-      projectId,
-      id,
-      execution: { token: id, leaseExpiresAt: later },
-      claimedAt,
-    })
-  }
+  for (const id of ids) await claimTestWorkflowRun(runs, { projectId, id })
   await runs.cancel({ projectId, id: "p" })
 
   // The last child, which a page lists first, cannot be cancelled now: its cancel fails inside the

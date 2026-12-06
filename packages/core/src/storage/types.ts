@@ -232,14 +232,12 @@ export type {
   ProjectionRunStorage,
   ProjectionTarget,
   ProjectionTelemetryCheckpoint,
-  StartOrReclaimProjectionRunInput,
   TelemetryProjectionRunRecord,
   UpdateProjectionRunInput,
 } from "./projection-runs"
 export {
   PROJECTION_RUN_FAILURE_CODES,
   ProjectionRunError,
-  ProjectionRunHeldError,
 } from "./projection-runs"
 export type {
   CreateShareGrantInput,
@@ -306,7 +304,6 @@ export type {
   CancelWorkflowAgentNodeRunInput,
   CancelWorkflowRunInput,
   ClaimNextWorkflowRunInput,
-  ClaimWorkflowRunInput,
   CreateWorkflowAgentNodeRunInput,
   FinishWorkflowAgentNodeRunInput,
   FinishWorkflowNodeRunInput,
@@ -337,7 +334,6 @@ export type {
   WorkflowAgentNodeRunRecord,
   WorkflowAgentNodeRunStatus,
   WorkflowAgentNodeRunStorage,
-  WorkflowClaimScope,
   WorkflowConcurrencyKeyInput,
   WorkflowContractShape,
   WorkflowDefinitionRecord,
@@ -350,7 +346,6 @@ export type {
   WorkflowNodeRunStorage,
   WorkflowNodeRunType,
   WorkflowNodeShape,
-  WorkflowRunClaim,
   WorkflowRunExecution,
   WorkflowRunFailureCode,
   WorkflowRunJoinRecord,

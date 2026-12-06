@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto"
 import type { ExecutionStorage } from "../executions"
 import type { AssertSourceMaterializationExecutionInput } from "../ontology/sources"
 import {
@@ -28,17 +27,14 @@ import {
   assertProjectionRunNonEmpty,
   assertProjectionRunQueueInput,
   assertProjectionRunRunning,
-  assertProjectionRunStartInput,
   cancelQueuedProjectionRunRecord,
   claimableProjectionRun,
   claimedProjectionRun,
-  createProjectionRunClaim,
   createProjectionRunRecord,
   finishProjectionRunRecord,
   immutableDatasetVersionConflict,
   mergeProjectionRunProgress,
   parseProjectionAttemptFailure,
-  planProjectionRunReclaim,
   projectionRunNotFound,
   projectionRunSupersedes,
   publicProjectionRunRecord,
@@ -58,14 +54,12 @@ import {
   type ListProjectionRunsResult,
   type ListQueuedProjectionRunsInput,
   type LockProjectionRunForMaterializationInput,
-  type ProjectionRunClaim,
   type ProjectionRunRecord,
   type ProjectionRunStorage,
   projectionRunObjectTypesVisible,
   type QueueProjectionRunInput,
   type RecordProjectionAttemptFailureInput,
   type RecordProjectionMissingTargetInput,
-  type StartOrReclaimProjectionRunInput,
   type TelemetryProjectionRunRecord,
   type UpdateProjectionRunInput,
 } from "./types"
@@ -143,30 +137,6 @@ export class InMemoryProjectionRunStorage implements ProjectionRunStorage {
       const record = createProjectionRunRecord(input)
       this.rows.set(key, structuredClone(record))
       return publicProjectionRunRecord(record)
-    })
-  }
-
-  async startOrReclaim(input: StartOrReclaimProjectionRunInput): Promise<ProjectionRunClaim> {
-    return this.runRootOperation(() => {
-      assertProjectionRunStartInput(input)
-      const key = projectionRunKey(input.projectId, input.id)
-      const existing = this.rows.get(key)
-      if (!existing) throw projectionRunNotFound(input.projectId, input.id)
-      const attempt = planProjectionRunReclaim(existing, input).attempt
-      const record: StoredProjectionRunRecord = {
-        ...existing,
-        status: "running",
-        attempt,
-        // A fresh token per claim fences every earlier execution of this run.
-        executionToken: input.execution?.token ?? randomUUID(),
-        leaseExpiresAt: input.execution?.leaseExpiresAt,
-        availableAt: undefined,
-        startedAt: existing.startedAt ?? new Date(input.startedAt ?? new Date()),
-        finishedAt: undefined,
-      }
-
-      this.rows.set(key, structuredClone(record))
-      return createProjectionRunClaim(record)
     })
   }
 

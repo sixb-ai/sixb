@@ -19,9 +19,9 @@ import {
   createTestAgentExecution,
   createTestWorkflowExecution,
   startTestProjectionRun,
-  startTestRun,
   startTestSyncRun,
   startTestWebhookRun,
+  startTestWorkflowRun,
 } from "@sixb/core/testing"
 import { PostgresStorage } from "../src"
 import {
@@ -2699,13 +2699,11 @@ async function seedExistingStoreRows(storage: PostgresStorage): Promise<void> {
     syncId: "sync-orders",
     datasetId: "raw.orders",
     mode: "snapshot",
-    startedAt: new Date("2026-04-19T12:00:00.000Z"),
   })
   await storage.syncRuns.finish({
     id: "run-1",
     projectId: "project-a",
     status: "succeeded",
-    finishedAt: new Date("2026-04-19T12:00:01.000Z"),
     rowsRead: 10,
     output: {
       datasetId: "raw.orders",
@@ -2730,7 +2728,6 @@ async function seedExistingStoreRows(storage: PostgresStorage): Promise<void> {
       ownershipHash: "ownership-1",
     },
     target: { objectTypeId: "Room" },
-    startedAt: new Date("2026-04-19T12:00:00.000Z"),
   })
   await storage.projectionRuns.finish({
     id: "proj-run-1",
@@ -2739,7 +2736,6 @@ async function seedExistingStoreRows(storage: PostgresStorage): Promise<void> {
     executionToken: projectionRun.execution.executionToken,
     protocol: "replacement",
     status: "succeeded",
-    finishedAt: new Date("2026-04-19T12:00:01.000Z"),
     progress: { sourceRowsRead: 4 },
   })
   const workflowExecutionId = await createTestWorkflowExecution(storage.executions, {
@@ -2755,19 +2751,16 @@ async function seedExistingStoreRows(storage: PostgresStorage): Promise<void> {
     input: {
       transactionId: "txn-1",
     },
-    queuedAt: new Date("2026-04-19T11:59:59.000Z"),
   })
-  await startTestRun(storage.workflowRuns, {
+  await startTestWorkflowRun(storage.workflowRuns, {
     id: "workflow-run-1",
     projectId: "project-a",
-    startedAt: new Date("2026-04-19T12:00:00.000Z"),
   })
   await storage.workflowRuns.finish({
     id: "workflow-run-1",
     projectId: "project-a",
     status: "succeeded",
     output: { transactionId: "txn-1" },
-    finishedAt: new Date("2026-04-19T12:00:01.000Z"),
   })
   await startTestWebhookRun(storage, {
     id: "webhook-run-1",

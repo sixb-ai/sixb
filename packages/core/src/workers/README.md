@@ -14,9 +14,9 @@ claim, in the transaction that holds the run, and the run decides what happens (
 | `queued` | `started` | Starts it, under a new execution token |
 | `running`, nothing holds it | `resumed` | Takes it up under a new token, one attempt further |
 | `waiting` and due, nothing holds it | `resumed` | Takes it as it waits, for its resume (workflows only) |
-| `running` or due, held | `held` | Leaves it to its holder |
-| `queued`, and a sibling must end first | `waiting` | Waits for the sibling's end to free the run |
-| anything else | `settled` | Has nothing to do |
+| `running` or due, held | not taken | Left to its holder |
+| `queued`, and a sibling must end first | not taken | Ready once the sibling ends |
+| anything else | not taken | Nothing left to do |
 
 Three things make that safe:
 
@@ -222,7 +222,7 @@ under an id a join already names; the later trigger is refused on provenance.
 A running run with no lease was started by a version that recorded none. A worker of that version may
 still hold it during a rolling deploy, and nothing can tell. For `ORPHANED_RUN_AFTER_MS` (24 h from
 its start) such a run counts as held: new workers leave it alone, and its old worker finishes it
-without a token. After that a claim finds it settled, and only the sweeper ends it: `cancelled`,
+without a token. After that no claim takes it, and only the sweeper ends it: `cancelled`,
 with an error saying the worker was lost, so the trigger rule fires again.
 
 Rows an older version left can be months old, since nothing swept them. Any run lost for a week ends

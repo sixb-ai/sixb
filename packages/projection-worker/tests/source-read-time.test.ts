@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, setSystemTime, test } from "bun:test"
 import {
   col,
   type DatasetDefinition,
@@ -39,14 +39,19 @@ function fixture() {
 
   /** Writes a version as the sync run `runId` would, which started at `startedAt`. */
   const sync = async (dataset: DatasetDefinition, runId: string, startedAt: string) => {
-    await startTestSyncRun(storage, {
-      id: runId,
-      projectId: PROJECT,
-      syncId: dataset.id,
-      datasetId: dataset.id,
-      mode: "snapshot",
-      startedAt: new Date(startedAt),
-    })
+    // The claim stamps the run's start with the store's clock.
+    setSystemTime(new Date(startedAt))
+    try {
+      await startTestSyncRun(storage, {
+        id: runId,
+        projectId: PROJECT,
+        syncId: dataset.id,
+        datasetId: dataset.id,
+        mode: "snapshot",
+      })
+    } finally {
+      setSystemTime()
+    }
     return write(dataset, { kind: "sync", id: dataset.id, runId })
   }
 

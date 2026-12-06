@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import type { RunExecution, WorkflowNodeRunType, WorkflowRunStorage } from "../storage"
+import type { WorkflowNodeRunType, WorkflowRunStorage } from "../storage"
+import { claimTestRun } from "./run-claim"
 import { createTestWorkflowExecution } from "./workflow-execution"
 import type {
   WorkflowRunStorageContractStorage,
@@ -8,10 +9,11 @@ import type {
 
 const projectId = "workflow-node-conditions-contract"
 const workflowId = "classify-thread"
+/** The workflows the claiming worker defines. */
+const definitionHashes: ReadonlyMap<string, string> = new Map([[workflowId, `${workflowId}-shape`]])
 
-// In the future: whether a write with no token may pass reads the clock, and these leases are live.
+// In the future: whether a write with no token may pass reads the clock.
 const at = (time: string) => new Date(`2100-06-01T${time}:00.000Z`)
-const lease = at("13:00")
 
 /**
  * How a store records the outcome of a node's condition, whichever store holds it: a node whose
@@ -34,9 +36,9 @@ export function runWorkflowNodeConditionsContractSuite<
     test("a skipped node is recorded finished as it starts, with no output", async () => {
       await withStorage(async (storage) => {
         const runs = requireRuns(storage)
-        await startRun(storage, "run", "worker")
+        const worker = await startRun(storage, "run")
 
-        const skipped = await startNode(runs, { nodeIndex: 0, status: "skipped" })
+        const skipped = await startNode(runs, { nodeIndex: 0, status: "skipped", token: worker })
 
         expect(skipped).toMatchObject({ status: "skipped", attempt: 1, input: {} })
         expect(skipped.startedAt).toEqual(at("12:05"))
@@ -57,7 +59,7 @@ export function runWorkflowNodeConditionsContractSuite<
     test("a skip is fenced by the execution's token, as a start is", async () => {
       await withStorage(async (storage) => {
         const runs = requireRuns(storage)
-        await startRun(storage, "run", "worker")
+        await startRun(storage, "run")
 
         const stale = await startNode(runs, {
           nodeIndex: 0,
@@ -73,12 +75,12 @@ export function runWorkflowNodeConditionsContractSuite<
     test("a skipped node stays skipped: nothing finishes it, and a cancel leaves it", async () => {
       await withStorage(async (storage) => {
         const runs = requireRuns(storage)
-        await startRun(storage, "run", "worker")
-        const skipped = await startNode(runs, { nodeIndex: 0, status: "skipped" })
-        await startNode(runs, { nodeIndex: 1 })
+        const worker = await startRun(storage, "run")
+        const skipped = await startNode(runs, { nodeIndex: 0, status: "skipped", token: worker })
+        await startNode(runs, { nodeIndex: 1, token: worker })
 
         const finished = await runs.nodes
-          .finish({ projectId, id: "run:node:0", status: "succeeded", executionToken: "worker" })
+          .finish({ projectId, id: "run:node:0", status: "succeeded", executionToken: worker })
           .catch((error) => error)
         expect(finished).toBeInstanceOf(Error)
 
@@ -92,22 +94,22 @@ export function runWorkflowNodeConditionsContractSuite<
     test("an end node records the output its run ends with", async () => {
       await withStorage(async (storage) => {
         const runs = requireRuns(storage)
-        await startRun(storage, "run", "worker")
-        await startNode(runs, { nodeIndex: 0, nodeType: "end" })
+        const worker = await startRun(storage, "run")
+        await startNode(runs, { nodeIndex: 0, nodeType: "end", token: worker })
 
         const ended = await runs.nodes.finish({
           projectId,
           id: "run:node:0",
           status: "succeeded",
           output: { kind: "decided" },
-          executionToken: "worker",
+          executionToken: worker,
         })
         const run = await runs.finish({
           projectId,
           id: "run",
           status: "succeeded",
           output: { kind: "decided" },
-          executionToken: "worker",
+          executionToken: worker,
         })
 
         expect(ended).toMatchObject({ nodeType: "end", status: "succeeded" })
@@ -123,15 +125,8 @@ function requireRuns(storage: Pick<WorkflowRunStorageContractStorage, "workflowR
   return storage.workflowRuns
 }
 
-function held(token: string): RunExecution {
-  return { token, leaseExpiresAt: lease }
-}
-
-async function startRun(
-  storage: WorkflowRunStorageContractStorage,
-  id: string,
-  token: string
-): Promise<void> {
+/** Queues a run and claims it as a worker does: the token its claim holds it under. */
+async function startRun(storage: WorkflowRunStorageContractStorage, id: string): Promise<string> {
   const runs = requireRuns(storage)
   const executionId = await createTestWorkflowExecution(storage.executions, {
     projectId,
@@ -140,7 +135,8 @@ async function startRun(
   })
 
   await runs.queue({ id, projectId, executionId, workflowId, input: {}, queuedAt: at("12:00") })
-  await runs.startOrReclaim({ projectId, id, execution: held(token), claimedAt: at("12:00") })
+  const { execution } = await claimTestRun(runs, { projectId, id, definitionHashes })
+  return execution.token
 }
 
 function startNode(
@@ -149,7 +145,7 @@ function startNode(
     readonly nodeIndex: number
     readonly nodeType?: WorkflowNodeRunType
     readonly status?: "running" | "skipped"
-    readonly token?: string
+    readonly token: string
   }
 ) {
   return runs.nodes.start({
@@ -164,6 +160,6 @@ function startNode(
     input: {},
     ...(node.status ? { status: node.status } : {}),
     startedAt: at("12:05"),
-    executionToken: node.token ?? "worker",
+    executionToken: node.token,
   })
 }

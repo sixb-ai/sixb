@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test"
-import type { RunExecution, Storage, WorkflowRunStorage, WorkflowShape } from "../storage"
+import type {
+  RunExecution,
+  Storage,
+  TakenRun,
+  WorkflowRunRecord,
+  WorkflowRunStorage,
+  WorkflowShape,
+} from "../storage"
 import { createTestWorkflowExecution } from "./workflow-execution"
 
 export type WorkflowRunShapeContractStorage = Pick<Storage, "executions" | "workflowRuns">
@@ -13,8 +20,7 @@ export interface WorkflowRunShapeContractSuiteOptions<
 }
 
 const projectId = "workflow-shape-contract"
-// In the future, so the leases these claims take are live whatever the clock says.
-const claimedAt = new Date("2100-06-01T12:00:00.000Z")
+// In the future, so the leases these resumes take are live whatever the clock says.
 const later = new Date("2100-06-01T12:10:00.000Z")
 const registeredAt = new Date("2026-06-01T12:00:00.000Z")
 
@@ -47,6 +53,18 @@ const reminderV2: WorkflowShape = {
 
 function held(token: string, leaseExpiresAt: Date = later): RunExecution {
   return { token, leaseExpiresAt }
+}
+
+/** The next run a worker that defines these workflows claims, if any. */
+function claim(runs: WorkflowRunStorage, definitionHashes: ReadonlyMap<string, string>) {
+  return runs.claimNext({ projectId, definitionHashes })
+}
+
+/** The token a claim took its run under. */
+function tokenOf(taken: TakenRun<WorkflowRunRecord> | null): string {
+  const token = taken?.run.execution?.token
+  if (!token) throw new Error("[Test] The claim took no run.")
+  return token
 }
 
 function startNode(runs: WorkflowRunStorage, runId: string, nodeIndex: number, token: string) {
@@ -162,40 +180,25 @@ export function runWorkflowRunShapeContractSuite<TStorage extends WorkflowRunSha
       await withRuns(async (runs, queue) => {
         await queue("run")
 
-        const started = await runs.startOrReclaim({
-          projectId,
-          id: "run",
-          execution: held("first"),
-          claimedAt,
-          definitionHashes: new Map([["reminder", "hash-v1"]]),
-        })
+        const started = await claim(runs, new Map([["reminder", "hash-v1"]]))
         expect(started).toMatchObject({
           outcome: "started",
-          run: { status: "running", definitionHash: "hash-v1" },
+          run: { id: "run", status: "running", definitionHash: "hash-v1" },
         })
+        const first = tokenOf(started)
 
-        await runs.handBack({
-          projectId,
-          id: "run",
-          executionToken: "first",
-          spentAttempt: true,
-        })
+        await runs.handBack({ projectId, id: "run", executionToken: first, spentAttempt: true })
 
         // A deploy between the two: the claim keeps the shape the run ran on, until it is checked.
-        const reclaimed = await runs.startOrReclaim({
-          projectId,
-          id: "run",
-          execution: held("second"),
-          claimedAt,
-          definitionHashes: new Map([["reminder", "hash-v2"]]),
-        })
+        const reclaimed = await claim(runs, new Map([["reminder", "hash-v2"]]))
         expect(reclaimed).toMatchObject({ outcome: "resumed", run: { definitionHash: "hash-v1" } })
+        const second = tokenOf(reclaimed)
 
         await expect(
           runs.recordDefinition({
             projectId,
             id: "run",
-            executionToken: "first",
+            executionToken: first,
             definitionHash: "hash-v2",
           })
         ).rejects.toThrow("no longer current")
@@ -203,7 +206,7 @@ export function runWorkflowRunShapeContractSuite<TStorage extends WorkflowRunSha
           runs.recordDefinition({
             projectId,
             id: "run",
-            executionToken: "second",
+            executionToken: second,
             definitionHash: "hash-v2",
           })
         ).resolves.toMatchObject({ definitionHash: "hash-v2" })
@@ -213,122 +216,47 @@ export function runWorkflowRunShapeContractSuite<TStorage extends WorkflowRunSha
       })
     })
 
-    test("a claim without hashes records none and keeps the one the run has", async () => {
-      await withRuns(async (runs, queue) => {
-        await queue("unrecorded")
-        await queue("recorded")
-
-        const unrecorded = await runs.startOrReclaim({
-          projectId,
-          id: "unrecorded",
-          execution: held("first"),
-          claimedAt,
-        })
-        expect(unrecorded.run.definitionHash).toBeUndefined()
-
-        await runs.startOrReclaim({
-          projectId,
-          id: "recorded",
-          execution: held("first"),
-          claimedAt,
-          definitionHashes: new Map([["reminder", "hash-v1"]]),
-        })
-        await runs.handBack({
-          projectId,
-          id: "recorded",
-          executionToken: "first",
-          spentAttempt: true,
-        })
-        const reclaimed = await runs.startOrReclaim({
-          projectId,
-          id: "recorded",
-          execution: held("second"),
-          claimedAt,
-        })
-        expect(reclaimed.run.definitionHash).toBe("hash-v1")
-      })
-    })
-
     test("a run of a workflow the claimer doesn't know is left as it is", async () => {
       await withRuns(async (runs, queue) => {
         await queue("run")
         const queued = await runs.getById({ projectId, id: "run" })
 
         // Another workflow is known: this run's isn't, as in a rolling deploy that adds `reminder`.
-        const claim = await runs.startOrReclaim({
-          projectId,
-          id: "run",
-          execution: held("old-worker"),
-          claimedAt,
-          definitionHashes: new Map([["triage", "hash-triage"]]),
-        })
-
-        expect(claim.outcome).toBe("unknown")
-        expect(claim.run).toMatchObject({ status: "queued", attempt: 0 })
+        expect(await claim(runs, new Map([["triage", "hash-triage"]]))).toBeNull()
         await expect(runs.getById({ projectId, id: "run" })).resolves.toEqual(queued)
 
         // The newer worker takes it, as if nothing had asked before.
-        await expect(
-          runs.startOrReclaim({
-            projectId,
-            id: "run",
-            execution: held("new-worker"),
-            claimedAt,
-            definitionHashes: new Map([["reminder", "hash-v1"]]),
-          })
-        ).resolves.toMatchObject({ outcome: "started", run: { attempt: 1 } })
+        await expect(claim(runs, new Map([["reminder", "hash-v1"]]))).resolves.toMatchObject({
+          outcome: "started",
+          run: { id: "run", attempt: 1 },
+        })
       })
     })
 
-    test("a held or finished run of an unknown workflow is held or settled, as any run", async () => {
+    test("a claimer that doesn't know a workflow takes none of its runs, held or handed back", async () => {
       await withRuns(async (runs, queue) => {
-        await queue("held")
-        await queue("finished")
+        await queue("run")
         const known = new Map([["reminder", "hash-v1"]])
         const unknown = new Map([["triage", "hash-triage"]])
 
-        await runs.startOrReclaim({
-          projectId,
-          id: "held",
-          execution: held("first"),
-          claimedAt,
-          definitionHashes: known,
-        })
-        await expect(
-          runs.startOrReclaim({
-            projectId,
-            id: "held",
-            execution: held("second"),
-            claimedAt,
-            definitionHashes: unknown,
-          })
-        ).resolves.toMatchObject({ outcome: "held" })
+        const first = tokenOf(await claim(runs, known))
+        expect(await claim(runs, unknown)).toBeNull()
 
-        await runs.finish({ projectId, id: "finished", status: "cancelled" })
-        await expect(
-          runs.startOrReclaim({
-            projectId,
-            id: "finished",
-            execution: held("second"),
-            claimedAt,
-            definitionHashes: unknown,
-          })
-        ).resolves.toMatchObject({ outcome: "settled" })
+        await runs.handBack({ projectId, id: "run", executionToken: first, spentAttempt: true })
+        expect(await claim(runs, unknown)).toBeNull()
+        await expect(claim(runs, known)).resolves.toMatchObject({
+          outcome: "resumed",
+          run: { id: "run" },
+        })
       })
     })
 
     test("a resume records the shape it was checked against, and keeps the run's without one", async () => {
       await withRuns(async (runs, queue) => {
         await queue("run")
-        await runs.startOrReclaim({
-          projectId,
-          id: "run",
-          execution: held("first"),
-          claimedAt,
-          definitionHashes: new Map([["reminder", "hash-v1"]]),
-        })
+        const first = tokenOf(await claim(runs, new Map([["reminder", "hash-v1"]])))
 
-        await parkOnNewNode(runs, "run", 0, "first")
+        await parkOnNewNode(runs, "run", 0, first)
         await runs.resume({ projectId, id: "run", execution: held("second") })
         await expect(runs.getById({ projectId, id: "run" })).resolves.toMatchObject({
           status: "running",
@@ -349,16 +277,12 @@ export function runWorkflowRunShapeContractSuite<TStorage extends WorkflowRunSha
     test("a run's current node is the last one it started", async () => {
       await withRuns(async (runs, queue) => {
         await queue("run")
-        const claim = await runs.startOrReclaim({
-          projectId,
-          id: "run",
-          execution: held("first"),
-          claimedAt,
-        })
-        expect(claim.run.currentNodeIndex).toBeUndefined()
+        const claimed = await claim(runs, new Map([["reminder", "hash-v1"]]))
+        expect(claimed?.run.currentNodeIndex).toBeUndefined()
+        const first = tokenOf(claimed)
 
-        await startNode(runs, "run", 0, "first")
-        await parkOnNewNode(runs, "run", 1, "first")
+        await startNode(runs, "run", 0, first)
+        await parkOnNewNode(runs, "run", 1, first)
         await expect(runs.getById({ projectId, id: "run" })).resolves.toMatchObject({
           status: "waiting",
           currentNodeIndex: 1,
