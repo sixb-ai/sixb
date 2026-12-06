@@ -1121,11 +1121,9 @@ export async function sendAgentMessage(
   if (delivery === "auto" || activeId === null) return startTurn()
 
   const active = await agents.runs.getById({ projectId, id: activeId })
-  const requester = active
-    ? (await runtime.storage.executions.getById({ projectId, id: active.executionId }))?.requestedBy
-    : undefined
   const principal = messageAuthor(runtime, execution)
-  const requesterOfTurn = requester !== undefined && principalsEqual(requester, principal)
+  const requesterOfTurn =
+    active?.kind === "conversation" && (await askedForTurn(runtime, active, principal))
 
   if (!requesterOfTurn && delivery !== "queue") {
     throw new AgentRequestError(
@@ -1326,16 +1324,22 @@ function messageAuthor(runtime: SixbRuntimeContext, execution: ExecutionContext)
   return authority.type === "principal" ? authority.context.principal : SYSTEM_PRINCIPAL
 }
 
-/** Whether the person asked for this turn, which alone may steer it or send now. */
+/**
+ * Whether the person asked for this turn, which alone may steer it or send now. A turn no one
+ * signed in asked for is the system's: with sign-in off every request runs as the system, so the
+ * reader who started it may steer it.
+ */
 async function askedForTurn(
   runtime: SixbRuntimeContext,
   run: ConversationAgentRunRecord,
   principal: Principal
 ): Promise<boolean> {
-  const requester = (
-    await runtime.storage.executions.getById({ projectId: runtime.projectId, id: run.executionId })
-  )?.requestedBy
-  return requester !== undefined && principalsEqual(requester, principal)
+  const execution = await runtime.storage.executions.getById({
+    projectId: runtime.projectId,
+    id: run.executionId,
+  })
+  if (!execution) return false
+  return principalsEqual(execution.requestedBy ?? SYSTEM_PRINCIPAL, principal)
 }
 
 /**
