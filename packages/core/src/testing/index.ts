@@ -129,6 +129,10 @@ export {
   runFileUploadSessionStorageContractSuite,
 } from "./file-upload-session-storage-contract"
 export {
+  type JobStorageContractSuiteOptions,
+  runJobStorageContractSuite,
+} from "./jobs-storage-contract"
+export {
   type BranchingLakeStorage,
   type LakeBranchesContractSuiteOptions,
   runLakeBranchesContractSuite,

@@ -514,6 +514,7 @@ export const postgresStorageMigrations = defineStorageMigrations<PostgresMigrati
     pgSql("137-sync-pipeline-run-joins", syncPipelineRunJoinsSql),
     pgSql("138-links-full-key-indexes", linksFullKeyIndexesSql),
     pgSql("139-run-claims", runClaimsSql),
+    pgSql("140-jobs", jobsSql),
   ],
 })
 
@@ -685,3 +686,4 @@ import linksFullKeyIndexesSql from "./migrations/138-links-full-key-indexes.sql"
   type: "text",
 }
 import runClaimsSql from "./migrations/139-run-claims.sql" with { type: "text" }
+import jobsSql from "./migrations/140-jobs.sql" with { type: "text" }

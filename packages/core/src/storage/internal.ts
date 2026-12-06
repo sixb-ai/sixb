@@ -65,6 +65,17 @@ export { applyBranchChanges, parseBranchRow, serializeBranch } from "./branches/
 export { parseFileDownloadGrantRow } from "./file-download-grants/record"
 export { createFileUploadId, createUploadExpiresAt } from "./file-upload-sessions/utils"
 export {
+  claimedJob,
+  holdsJob,
+  JOB_RETENTION_MS,
+  type JobRelease,
+  jobLeaseFrom,
+  planJobClaim,
+  planJobPut,
+  planJobRelease,
+} from "./jobs/plan"
+export { JOB_COLUMNS, type JobRow, jobRowValues, parseJobRow } from "./jobs/record"
+export {
   parseMaintenanceHeartbeatRow,
   serializeMaintenancePasses,
 } from "./maintenance-heartbeats/record"

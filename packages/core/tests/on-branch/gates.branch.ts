@@ -305,14 +305,15 @@ describe("upkeep on a branch", () => {
   // Production runs `cron` and `directory` too (`maintenance.test.ts`). Guard check: put
   // `this.cron` back unconditionally in `startMaintenance`, return the directory pass whatever the
   // branch in `directoryPasses` (`runtime/host.ts`). Lake retention runs: on a branch's lake it
-  // never deletes production's files (`storage/ducklake` README, Branches). The notice leaves out
+  // never deletes production's files (`storage/ducklake` README, Branches), and its finished jobs
+  // are purged with the rest of the branch's. The notice leaves out
   // 'nightly-import', which starts a sync: drop the sync filter from `announceBranchMaintenance`
   // and it names it.
   test("runs no cron schedule and no directory check", async () => {
     const notice = spyOn(console, "info").mockImplementation(() => {})
 
     try {
-      expect(await passesOf(await upkeepHost())).toEqual(["lake-retention", "ontology"])
+      expect(await passesOf(await upkeepHost())).toEqual(["jobs", "lake-retention", "ontology"])
       expect(notice).toHaveBeenCalledTimes(1)
       expect(String(notice.mock.calls[0]?.[0])).toContain(
         "cron schedules do not run on their own clock on a branch ('daily-reminders')"

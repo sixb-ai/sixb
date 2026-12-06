@@ -147,6 +147,7 @@ export const SQLITE_BRANCH_EMPTIED_TABLES = [
   "workflow_definitions",
   "lake_retention_runs",
   "maintenance_heartbeats",
+  "jobs",
   "ontology_outbox",
   "object_vector_indexing",
   "dataset_ingest_deliveries",
