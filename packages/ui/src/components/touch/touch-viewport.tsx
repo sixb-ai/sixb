@@ -24,6 +24,12 @@ const KEYBOARD_STORAGE_KEY = "sixb:keyboard-height"
 // How long an expected keyboard may take to be reported before we assume none came, as with a
 // hardware keyboard.
 const KEYBOARD_GRACE_MS = 900
+// A tap on a field is followed by the browser's click, and on an iPhone that click is what raises
+// the keyboard; the focus given as the touch lifts does not always. Until the click arrives, the
+// field stays under the finger: moved by the rise, the click would land on whatever took its
+// place, the keyboard would never come and the field would lose focus. iOS sends the click about
+// a tenth of a second after the touch lifts, or cancels it, so the wait is cut short.
+const TAP_CLICK_MS = 400
 // A field that focuses itself, such as a chat composer after each answer, marks itself with
 // `data-focus-on-tap`: its focus raises the keyboard only after a tap on it, within this long.
 const TAP_FOCUSED = "[data-focus-on-tap]"
@@ -60,7 +66,9 @@ const TYPED_INPUTS = new Set(["text", "search", "email", "url", "tel", "password
  * with the keyboard's first, so the page starts to rise in that frame: `--keyboard-inset` takes the
  * height the keyboard had last time and animates to it on the keyboard's own curve, the shell
  * shrinking in step with it and the focused field scrolling clear of it as it arrives. iOS reports
- * the real height a few frames later, which corrects the rise if the keyboard differs.
+ * the real height a few frames later, which corrects the rise if the keyboard differs. After a
+ * tap, the rise waits for the tap's click: moving the field from under the finger first would send
+ * that click elsewhere and lose the keyboard.
  * `data-keyboard` on <html> marks the time the keyboard is up.
  *
  * Android resizes the layout itself (`interactive-widget=resizes-content`), so there the inset
@@ -226,6 +234,9 @@ export function TouchViewport() {
     let expectedAt = 0
     let touching = false
     let riseFrame = 0
+    let riseHeld = false
+    let tapClickAt = 0
+    let tapClickTimer = 0
     let closeTimer = 0
     let graceTimer = 0
     let stopReveal = () => {}
@@ -240,9 +251,14 @@ export function TouchViewport() {
       stopReveal()
       stopReveal = revealFocusedField(() => appHeight() - inset, rising)
     }
+    const cancelRise = () => {
+      cancelAnimationFrame(riseFrame)
+      window.clearTimeout(tapClickTimer)
+      riseHeld = false
+    }
     const close = () => {
       expectedAt = 0
-      cancelAnimationFrame(riseFrame)
+      cancelRise()
       window.clearTimeout(graceTimer)
       stopReveal()
       setInset(0)
@@ -255,21 +271,46 @@ export function TouchViewport() {
       return covered > threshold ? covered : 0
     }
 
-    // The keyboard is on its way. The next frame iOS lets through is the keyboard's first.
+    const rise = () => {
+      riseHeld = false
+      if (!hasTextFocus() || measured() > 0) return
+      expectedAt = performance.now()
+      setInset(expectedKeyboard())
+      setOpen(true)
+      reveal(true)
+      window.clearTimeout(graceTimer)
+      graceTimer = window.setTimeout(() => {
+        if (measured() === 0) close()
+      }, KEYBOARD_GRACE_MS)
+    }
+
+    // The keyboard is on its way. The next frame iOS lets through is the keyboard's first, unless
+    // the tap that asked for it still has its click to come: then the rise follows the click.
     const expectKeyboard = () => {
       window.clearTimeout(closeTimer)
-      cancelAnimationFrame(riseFrame)
+      cancelRise()
       riseFrame = requestAnimationFrame(() => {
-        if (!hasTextFocus() || measured() > 0) return
-        expectedAt = performance.now()
-        setInset(expectedKeyboard())
-        setOpen(true)
-        reveal(true)
-        window.clearTimeout(graceTimer)
-        graceTimer = window.setTimeout(() => {
-          if (measured() === 0) close()
-        }, KEYBOARD_GRACE_MS)
+        const wait = tapClickAt + TAP_CLICK_MS - performance.now()
+        if (!tapClickAt || wait <= 0) return rise()
+        riseHeld = true
+        tapClickTimer = window.setTimeout(() => {
+          tapClickAt = 0
+          rise()
+        }, wait)
       })
+    }
+
+    // A tap on a field, marked as the touch lifts: its focus's rise waits for the click to come.
+    const onTapEnd = (event: TouchEvent) => {
+      if (event.touches.length > 0 || !tappedField(event.target)) return
+      if (!root.hasAttribute("data-keyboard")) tapClickAt = performance.now()
+    }
+    const onClick = () => {
+      if (!tapClickAt) return
+      tapClickAt = 0
+      if (!riseHeld) return
+      cancelRise()
+      riseFrame = requestAnimationFrame(rise)
     }
 
     // The keyboard's real height, a few frames into its rise, or its leaving.
@@ -280,7 +321,7 @@ export function TouchViewport() {
       const keyboard = hasTextFocus() ? measured() : 0
       if (keyboard > 0) {
         expectedAt = 0
-        cancelAnimationFrame(riseFrame)
+        cancelRise()
         window.clearTimeout(graceTimer)
         const changed = keyboard !== inset
         if (changed) rememberKeyboard(keyboard)
@@ -348,6 +389,8 @@ export function TouchViewport() {
     document.addEventListener("touchstart", onTouchStart, { passive: true })
     document.addEventListener("touchend", onTouchEnd, { passive: true })
     document.addEventListener("touchcancel", onTouchEnd, { passive: true })
+    window.addEventListener("touchend", onTapEnd, { capture: true, passive: true })
+    window.addEventListener("click", onClick, true)
     onViewportChange()
     return () => {
       close()
@@ -361,6 +404,8 @@ export function TouchViewport() {
       viewportProbe?.remove()
       document.removeEventListener("touchend", onTouchEnd)
       document.removeEventListener("touchcancel", onTouchEnd)
+      window.removeEventListener("touchend", onTapEnd, { capture: true })
+      window.removeEventListener("click", onClick, true)
       root.style.removeProperty("--keyboard-inset")
       root.removeAttribute("data-keyboard")
     }
