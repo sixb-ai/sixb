@@ -18,6 +18,7 @@ import {
 } from "../src/artifacts/publish/previews"
 import { emptyGrantIndex } from "../src/authorization/types"
 import { createTestSixb } from "../src/testing"
+import { takeJobs } from "./ready-jobs"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
 const alice: Principal = { type: "user", id: "alice" }
@@ -90,18 +91,8 @@ function setup(options: { readonly sandboxes?: boolean } = {}) {
       )
     ).flat()
 
-  /** The jobs the agent worker would claim now, each done once claimed. */
-  const claimable = async () => {
-    const claims = await deps.queues.renders.claim({
-      projectId: "previews",
-      workerId: "test",
-      limit: 10,
-    })
-    for (const { job, leaseId } of claims) {
-      await deps.queues.renders.complete({ projectId: "previews", jobId: job.id, leaseId })
-    }
-    return claims.map(({ job }) => ({ id: job.id, type: job.type, payload: job.payload }))
-  }
+  /** The jobs the render worker would claim now, each done once claimed. */
+  const claimable = () => takeJobs(deps.storage.jobs, "previews")
 
   return { deps, host, as, put, png, webp, pictures, claimable }
 }
@@ -234,7 +225,7 @@ describe("publishing a canvas", () => {
     expect(published.version.outline).toMatchObject({ themes: ["dark"] })
   })
 
-  test("asks the agent worker for its missing pictures, and for none it already has", async () => {
+  test("asks the render worker for its missing pictures, and for none it already has", async () => {
     const pass = settling()
     const { deps, as, put, pictures, claimable } = setup()
     const first = await as(alice).artifacts.create({
@@ -244,8 +235,8 @@ describe("publishing a canvas", () => {
     })
 
     const job = ({ updatedAt }: { updatedAt: Date }) => ({
-      id: `art_previews_${first.artifact.id}`,
-      type: "artifact.previews.requested" as const,
+      kind: "artifact.previews" as const,
+      key: first.artifact.id,
       payload: { artifactId: first.artifact.id, version: 1, updatedAt: updatedAt.toISOString() },
     })
     pass()
@@ -268,8 +259,8 @@ describe("publishing a canvas", () => {
     expect(await claimable()).toEqual([])
 
     // Writing the open version again with one board changed asks for that board's pictures, in
-    // the artifact's job again, done once already. Reproduce by enqueuing it without `replace`:
-    // the done job keeps its id, and nothing is asked.
+    // the artifact's job again, done once already. Reproduce by putting it without `replace`: the
+    // done job keeps its key, and nothing is asked.
     const changed = await as(alice).artifacts.update(first.artifact.id, {
       kind: "canvas",
       title: "Onboarding",
@@ -285,7 +276,7 @@ describe("publishing a canvas", () => {
   })
 
   test("waits for a canvas edited live to rest, and renders only its latest revision", async () => {
-    // Reproduce by keying the job by revision, or by enqueuing it without `replace`: the first
+    // Reproduce by keying the job by revision, or by putting it without `replace`: the first
     // write's job is due while the canvas is still edited, and renders a state already gone.
     const pass = settling()
     const { as, put, claimable } = setup()
@@ -316,9 +307,9 @@ describe("publishing a canvas", () => {
     expect(await claimable()).toEqual([])
 
     pass(12_000)
-    expect((await claimable()).map(({ id, payload }) => ({ id, payload }))).toEqual([
+    expect((await claimable()).map(({ key, payload }) => ({ key, payload }))).toEqual([
       {
-        id: `art_previews_${artifact.id}`,
+        key: artifact.id,
         payload: {
           artifactId: artifact.id,
           version: 1,

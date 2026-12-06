@@ -2,7 +2,6 @@ import { createHash } from "node:crypto"
 import type { Principal } from "../../auth"
 import type { BlobStorage, FileRef } from "../../blob-storage/types"
 import { isValidFileRef } from "../../blob-storage/validation"
-import type { Queue, RenderQueueJob } from "../../queues"
 import type {
   ArtifactBoardPreviewRecord,
   ArtifactBoardPreviewSize,
@@ -10,6 +9,7 @@ import type {
   ArtifactStorage,
   ArtifactVersionRecord,
 } from "../../storage/artifacts/types"
+import { type JobPut, putJob } from "../../workers/job-kinds"
 import { CANVAS_FILE } from "../canvas"
 import { BOARD_PREVIEW_JOB, BOARD_PREVIEW_WAIT_MS } from "../canvas-display"
 import { FRAME_ASSETS } from "../frames/assets"
@@ -379,15 +379,6 @@ export async function storeBoardPreviews(
 }
 
 /**
- * One job per artifact. Each write that asks replaces the job still waiting, so a canvas edited
- * live, written back every few seconds, waits for one job, which renders its latest revision once
- * it rests, never each state it went through.
- */
-export function boardPreviewsJobId(artifactId: string): string {
-  return `art_previews_${artifactId}`
-}
-
-/**
  * Asks the render worker to render what a stored version's boards still miss, once the canvas
  * rests, `BOARD_PREVIEW_JOB.settleMs` from now, in the artifact's one job: it takes the place of
  * any asked for an earlier revision. Nothing is asked when nothing is missing.
@@ -403,7 +394,7 @@ export function boardPreviewsJobId(artifactId: string): string {
 export async function requestBoardPreviews(
   input: {
     readonly storage: Pick<ArtifactStorage, "listBoardPreviews">
-    readonly queue: Pick<Queue<RenderQueueJob>, "enqueue">
+    readonly jobs: JobPut
     readonly blobStorage: Pick<BlobStorage, "put">
     /** Runs one of the version's queries as its publisher. */
     readonly query: (name: string) => Promise<ArtifactQueryResult | null>
@@ -421,22 +412,18 @@ export async function requestBoardPreviews(
         ? await storeQueryAnswers(input, version)
         : undefined
 
-    await input.queue.enqueue({
+    await putJob(input.jobs, {
       projectId: version.projectId,
-      jobs: [
-        {
-          id: boardPreviewsJobId(version.artifactId),
-          replace: true,
-          type: "artifact.previews.requested",
-          payload: {
-            artifactId: version.artifactId,
-            version: version.version,
-            updatedAt: version.updatedAt.toISOString(),
-            ...(queries ? { queries } : {}),
-          },
-          availableAt: new Date(Date.now() + BOARD_PREVIEW_JOB.settleMs).toISOString(),
-        },
-      ],
+      kind: "artifact.previews",
+      key: version.artifactId,
+      payload: {
+        artifactId: version.artifactId,
+        version: version.version,
+        updatedAt: version.updatedAt.toISOString(),
+        ...(queries ? { queries } : {}),
+      },
+      delayMs: BOARD_PREVIEW_JOB.settleMs,
+      replace: true,
     })
   } catch (error) {
     console.error(

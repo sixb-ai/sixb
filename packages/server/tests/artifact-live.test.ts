@@ -37,6 +37,7 @@ import * as syncProtocol from "y-protocols/sync"
 import * as Y from "yjs"
 import { patchText } from "../../core/src/artifacts/live/document"
 import { LIVE_SYNC_PART_BYTES } from "../../core/src/artifacts/live/protocol"
+import { takeJobs } from "../../core/tests/ready-jobs"
 import {
   ACCESS_RECHECK_MS,
   AWARENESS_SHARE_MS,
@@ -79,7 +80,7 @@ const WELCOME = "<main>\n  <h1>Welcome</h1>\n  <p>Pick a region.</p>\n</main>\n"
 
 /**
  * A project with Marie's canvas, shared in her conversation, which Bob takes part in. With
- * sandboxes, its boards are pictured: the agent worker would claim the jobs in its queue.
+ * sandboxes, its boards are pictured: the render worker would claim their jobs.
  */
 async function setup(options: { readonly sandboxes?: boolean } = {}) {
   const storage = new InMemoryStorage()
@@ -527,9 +528,10 @@ describe("an artifact edited live", () => {
     await marie.settle()
 
     const claimable = async () =>
-      (await context.queues.renders.claim({ projectId, workerId: "worker", limit: 10 })).map(
-        ({ job }) => ({ id: job.id, payload: job.payload })
-      )
+      (await takeJobs(context.storage.jobs, projectId)).map(({ key, payload }) => ({
+        key,
+        payload,
+      }))
 
     // Marie types in the board for half a minute, never pausing long enough to be written back
     // before SAVE_MAX_MS.
@@ -549,7 +551,7 @@ describe("an artifact edited live", () => {
 
     expect(await claimable()).toEqual([
       {
-        id: `art_previews_${context.artifactId}`,
+        key: context.artifactId,
         payload: {
           artifactId: context.artifactId,
           version: written.version,

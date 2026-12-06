@@ -21,6 +21,7 @@ import { parseArtifactQueryAnswers, prepareArtifactVersion } from "../src/artifa
 import { serializeArtifactQueryResult } from "../src/artifacts/serialize-query"
 import { emptyGrantIndex } from "../src/authorization/types"
 import { createTestSixb } from "../src/testing"
+import { takeJobs } from "./ready-jobs"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
 const projectId = "artifact-queries"
@@ -676,13 +677,8 @@ describe("picturing a canvas's boards that read queries", () => {
     /** The answers the job that pictures the version's boards carries, once it is due. */
     const answers = async () => {
       jest.setSystemTime(new Date(Date.now() + BOARD_PREVIEW_JOB.settleMs))
-      const claimed = await context.deps.queues.renders.claim({
-        projectId,
-        workerId: "test",
-        limit: 10,
-      })
-      const job = claimed[0]?.job
-      if (job?.type !== "artifact.previews.requested" || !job.payload.queries) {
+      const [job] = await takeJobs(context.deps.storage.jobs, projectId)
+      if (job?.kind !== "artifact.previews" || !job.payload.queries) {
         throw new Error("Expected a job that carries the version's query answers.")
       }
       const blob = await context.deps.blobStorage.open(job.payload.queries.blobId)

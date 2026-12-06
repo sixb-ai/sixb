@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
-import type { Queue, RenderQueueJob } from "../../queues"
 import type { ArtifactStorage, ArtifactVersionRecord } from "../../storage/artifacts/types"
+import { type JobPut, putJob } from "../../workers/job-kinds"
 import type { VideoOutline } from "../outline"
 import { resolveVideoMedia, VIDEO_ENGINE } from "./export"
 import { videoSegmentFrames, videoSegmentMiddleMs } from "./project"
@@ -111,11 +111,6 @@ export async function missingVideoStills(
   return stills.filter((still) => !done.has(still.key))
 }
 
-/** One job per artifact, which each write that asks replaces. */
-export function videoStillsJobId(artifactId: string): string {
-  return `art_vstills_${artifactId}`
-}
-
 /**
  * Asks the render worker for the stills a stored video version misses, once the video rests,
  * `VIDEO_STILLS_JOB.settleMs` from now, in the artifact's one job: it takes the place of any asked
@@ -128,7 +123,7 @@ export function videoStillsJobId(artifactId: string): string {
 export async function requestVideoStills(
   input: {
     readonly storage: Pick<ArtifactStorage, "listVideoRenders">
-    readonly queue: Pick<Queue<RenderQueueJob>, "enqueue">
+    readonly jobs: JobPut
     readonly read: Parameters<typeof resolveVideoMedia>[1]
   },
   version: ArtifactVersionRecord
@@ -138,22 +133,18 @@ export async function requestVideoStills(
   try {
     if ((await missingVideoStills(input.storage, version)).length === 0) return
 
-    await input.queue.enqueue({
+    await putJob(input.jobs, {
       projectId: version.projectId,
-      jobs: [
-        {
-          id: videoStillsJobId(version.artifactId),
-          replace: true,
-          type: "artifact.video.stills.requested",
-          payload: {
-            artifactId: version.artifactId,
-            version: version.version,
-            updatedAt: version.updatedAt.toISOString(),
-            media: await resolveVideoMedia(version, input.read),
-          },
-          availableAt: new Date(Date.now() + VIDEO_STILLS_JOB.settleMs).toISOString(),
-        },
-      ],
+      kind: "artifact.video.stills",
+      key: version.artifactId,
+      payload: {
+        artifactId: version.artifactId,
+        version: version.version,
+        updatedAt: version.updatedAt.toISOString(),
+        media: await resolveVideoMedia(version, input.read),
+      },
+      delayMs: VIDEO_STILLS_JOB.settleMs,
+      replace: true,
     })
   } catch (error) {
     console.error(

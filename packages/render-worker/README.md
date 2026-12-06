@@ -1,15 +1,15 @@
 # @sixb/render-worker
 
-Queue worker for what Sixb renders in a sandbox: the pictures of a canvas's boards, a designed
-document's PDF, what is derived of a video or a sound, and a video's stills and MP4. It consumes
-the `renders` queue, so a render never waits behind an agent's run or takes its slot.
+Job worker for what Sixb renders in a sandbox: the pictures of a canvas's boards, a designed
+document's PDF, what is derived of a video or a sound, and a video's stills and MP4. It claims the
+`artifact.*` rows of `jobs`, so a render never waits behind an agent's run or takes its slot.
 
 You normally do not import it. `sixb serve worker render` and `sixb serve worker-group` construct it
 for you, and `sixb dev` starts it when the project has a sandbox provider.
 
 ## What it runs
 
-`artifact.previews.requested`: the pictures a canvas version's boards miss, which a reader sees
+`artifact.previews`: the pictures a canvas version's boards miss, which a reader sees
 until they open a board, whoever published it. Each write that asks replaces the artifact's job
 still waiting, and it runs once the canvas has rested 15 seconds. One render:
 
@@ -26,7 +26,7 @@ still waiting, and it runs once the canvas has rested 15 seconds. One render:
   before every board, it tries again for what is still missing; after three attempts the boards it
   could not picture keep their outlines.
 
-`artifact.pdf.requested`: a designed document's version printed to PDF, which
+`artifact.pdf`: a designed document's version printed to PDF, which
 `sixb.artifacts.pdf()` asks for. One print:
 
 - Does nothing when the PDF is kept already, or the version is gone or holds other content since
@@ -41,7 +41,7 @@ still waiting, and it runs once the canvas has rested 15 seconds. One render:
 - Keeps why it could not print instead: at once when the sandbox has no browser, else after its
   second attempt. Whoever waits for the PDF hears it.
 
-`artifact.media.requested`: what is derived of a video or a sound, asked for when a version that
+`artifact.media`: what is derived of a video or a sound, asked for when a version that
 holds one is published, in any kind of artifact, and when `sixb.artifacts.media()` finds nothing
 yet. One job per digest, so a file published again, anywhere, is derived once. One run:
 
@@ -68,7 +68,7 @@ yet. One job per digest, so a file published again, anywhere, is derived once. O
   When the script stops, the job tries again for what is pending; after the third attempt since the
   media was asked for, counted in what is kept, what is still pending is kept as failed.
 
-`artifact.video.export.requested`: a video version's MP4, which `sixb.artifacts.video()` asks
+`artifact.video.export`: a video version's MP4, which `sixb.artifacts.video()` asks
 for. It is joined from segments kept under their own keys, shared by every export that holds them
 (`packages/core/src/artifacts/video/README.md`). One run:
 
@@ -85,7 +85,7 @@ for. It is joined from segments kept under their own keys, shared by every expor
   its index first. Its frame count is checked, and the MP4 is kept, named after the version's
   title. It gives up 12 hours after it was asked for.
 
-`artifact.video.segment.requested`: one segment of an export, by its key. One run:
+`artifact.video.segment`: one segment of an export, by its key. One run:
 
 - Does nothing once the segment, or why it could not be rendered, is kept.
 - Opens a blank sandbox of the project that reaches the API and lays the project out there: its
@@ -106,18 +106,33 @@ for. It is joined from segments kept under their own keys, shared by every expor
 - A sandbox without HyperFrames, FFmpeg or Node.js, or with another HyperFrames than the one every
   key names, keeps why at once. Another failure tries once more, then keeps why.
 
-`artifact.video.stills.requested`: the stills of a version's scenes, asked for when it is
+`artifact.video.stills`: the stills of a version's scenes, asked for when it is
 published, 15 seconds after the last write that asks. One sandbox snapshots each scene missing one
 at the middle of its segment, and the poster at the instant the root's `data-poster` names, with
 `hyperframes snapshot`, from a project that holds those scenes and the ones on screen with them, as
 JPEGs at most 1,280 pixels wide. After three attempts, the scenes keep none.
 
 How many renders run at once is the worker's concurrency, two by default
-(`workerConcurrency.render`), for each worker process. The queue contract has no per-project group
-limit, so a project renders as many segments at once as its render workers claim: four workers of
-one, or two of two, render four. Each job's lease is renewed every 20 seconds while it runs, so a
-render that takes an hour is never claimed twice; one whose worker died is delivered again a
-minute later.
+(`workerConcurrency.render`), for each worker process. There is no per-project limit, so a project
+renders as many segments at once as its render workers claim: four workers of one, or two of two,
+render four. Each job's lease is renewed every 20 seconds while it runs, so a render that takes an
+hour is never claimed twice; one whose worker died is claimed again a minute later.
+
+A render that fails is tried again after its own backoff, by throwing `RetryLater`: the store
+spends the attempt, and a write's newer ask, waiting as the job's replacement, still takes its
+place. Past its attempts, the render keeps why, and its job ends.
+
+| Kind | Key | Attempts | Backoff |
+| --- | --- | --- | --- |
+| `artifact.previews` | the artifact | 3 | 60 s |
+| `artifact.pdf` | the render key | 2 | 15 s |
+| `artifact.media` | the digest | 3, counted in what is kept | 30 s |
+| `artifact.video.export` | the export's key, or `<key>:retry` | 3 | 15 s |
+| `artifact.video.segment` | the segment's key | 2 | 30 s |
+| `artifact.video.stills` | the artifact | 3 | 30 s |
+
+A render waiting at an upgrade from the queue is asked for again: a preview, stills or media by the
+artifact's next write or read, a PDF or an export by the asker's next look, which asks.
 
 A footage-only scene could be cut by FFmpeg without a browser. It is not: measured on a 6-second
 1080p scene at 4 vCPU, it is 1.6 times faster (12.7 s to 7.9 s, the encode dominating), its colours

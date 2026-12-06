@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto"
 import type { FileRef } from "../../blob-storage/types"
-import type { Queue, RenderQueueJob } from "../../queues"
 import type { ArtifactStorage, ArtifactVersionRecord } from "../../storage/artifacts/types"
+import { type JobPut, putJob } from "../../workers/job-kinds"
 import { frameKitDigest } from "./previews"
 import { DOCUMENT_HTML_ENTRY } from "./validate/document-html"
 
@@ -53,7 +53,7 @@ export function documentPdfKey(
 export async function requestDocumentPdf(
   context: {
     readonly storage: Pick<ArtifactStorage, "clearPdfFailure">
-    readonly queue: Pick<Queue<RenderQueueJob>, "enqueue">
+    readonly jobs: JobPut
   },
   version: ArtifactVersionRecord,
   options: { readonly document?: FileRef; readonly retry?: boolean } = {}
@@ -64,21 +64,17 @@ export async function requestDocumentPdf(
   if (options.retry) {
     await context.storage.clearPdfFailure({ projectId: version.projectId, renderKey })
   }
-  await context.queue.enqueue({
+  await putJob(context.jobs, {
     projectId: version.projectId,
-    jobs: [
-      {
-        // One job per PDF: a job still kept answers asking again, unless it is a retry.
-        id: `art_pdf_${renderKey}`,
-        ...(options.retry ? { replace: true } : {}),
-        type: "artifact.pdf.requested",
-        payload: {
-          artifactId: version.artifactId,
-          version: version.version,
-          renderKey,
-          ...(options.document ? { document: options.document } : {}),
-        },
-      },
-    ],
+    kind: "artifact.pdf",
+    // One job per PDF: a job still kept answers asking again, unless it is a retry.
+    key: renderKey,
+    payload: {
+      artifactId: version.artifactId,
+      version: version.version,
+      renderKey,
+      ...(options.document ? { document: options.document } : {}),
+    },
+    ...(options.retry ? { replace: true } : {}),
   })
 }

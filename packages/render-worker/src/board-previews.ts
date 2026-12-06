@@ -25,7 +25,7 @@ import {
   type RefusedBoardPreview,
   storeBoardPreviews,
 } from "@sixb/core/internal/artifacts/publish"
-import type { ArtifactPreviewsRequestedQueueJob } from "@sixb/core/queues"
+import type { Job } from "@sixb/core/internal/workers"
 import type { ArtifactVersionRecord } from "@sixb/core/storage"
 import type { RenderHost } from "./host"
 import pictureScript from "./picture.cjs" with { type: "text" }
@@ -66,7 +66,7 @@ const PUTS_AT_ONCE = 8
  */
 export async function renderBoardPreviews(input: {
   readonly host: RenderHost
-  readonly job: ArtifactPreviewsRequestedQueueJob
+  readonly job: Job<"artifact.previews">
   readonly signal: AbortSignal
 }): Promise<void> {
   const { host, job } = input

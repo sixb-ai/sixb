@@ -81,12 +81,10 @@ describe.skipIf(!playwright)("a designed document printed in a browser", () => {
       await printDocumentPdf({
         host,
         job: {
-          id: "job",
+          key: "job",
           projectId: "pdfs",
-          createdAt: new Date().toISOString(),
-          availableAt: new Date().toISOString(),
           attempt: 1,
-          type: "artifact.pdf.requested",
+          kind: "artifact.pdf" as const,
           payload: {
             artifactId: artifact.id,
             version: version.version,

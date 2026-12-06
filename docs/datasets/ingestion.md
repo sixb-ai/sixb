@@ -84,7 +84,7 @@ Ingestion updates source data. Existing pipelines and projections determine the 
 | Failure | What happens |
 | --- | --- |
 | The lake or blob storage is unavailable | Retried until it succeeds; `dataset.ingest.flush.failed` reaches `onError` at the fifth failure in a row |
-| The queue refuses the write or is down | `ingest` still succeeds, after waiting one second at most: the changes are stored, and the next `ingest` after 30 seconds asks again, as the orchestrator does on its own |
+| Storage refuses the write job or does not answer | `ingest` still succeeds, after waiting one second at most: the changes are stored, and the next `ingest` after 30 seconds asks again, as the orchestrator does on its own |
 | Changes wait 10 minutes and nothing writes them | The orchestrator reports `dataset.ingest.flush.failed` to `onError` |
 | A stored change is refused when written: no longer valid for the schema, a deleted blob, a value the lake cannot hold that `ingest` could not tell, or a source sequence another call holds with other content | That call's changes stay aside for a week, whole, and `dataset.ingest.rejected` names it and the refused change; the other calls' changes are written. `sixb lake rejected` prints them to fix and send again, and Console › Lake health counts them |
 | A rollout runs a lake worker older than the API, and the worker refuses what the API stored | Nothing is refused: the changes stay stored and writing goes on trying until the worker runs the same code |

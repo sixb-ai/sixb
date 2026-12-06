@@ -10,6 +10,7 @@ import { loadArtifactDocument } from "../src/artifacts/live/state"
 import { documentPdfKey } from "../src/artifacts/publish/pdf"
 import { emptyGrantIndex } from "../src/authorization/types"
 import { createTestSixb } from "../src/testing"
+import { takeJobs } from "./ready-jobs"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
 // A designed document shows live data of the object that holds it, of the type its
@@ -87,13 +88,10 @@ function setup() {
   const text = async (file: { readonly blobId: string }) =>
     new Response(await deps.blobStorage.open(file.blobId)).text()
   /** The print jobs the render worker would claim now, each done once claimed. */
-  const printJobs = async () => {
-    const claims = await deps.queues.renders.claim({ projectId, workerId: "test", limit: 10 })
-    for (const { job, leaseId } of claims) {
-      await deps.queues.renders.complete({ projectId, jobId: job.id, leaseId })
-    }
-    return claims.flatMap(({ job }) => (job.type === "artifact.pdf.requested" ? [job] : []))
-  }
+  const printJobs = async () =>
+    (await takeJobs(deps.storage.jobs, projectId)).flatMap((job) =>
+      job.kind === "artifact.pdf" ? [job] : []
+    )
   return { ...deps, host, as, put, proposal, text, printJobs, system: createTestSixb(host) }
 }
 
@@ -407,7 +405,7 @@ describe("a designed document's live data", () => {
     expect(await fixture.printJobs()).toEqual([])
 
     await fixture.storage.artifacts.putPdf({
-      projectId: first.projectId,
+      projectId: artifact.projectId,
       renderKey: first.payload.renderKey,
       file: await fixture.blobStorage.put({
         body: new TextEncoder().encode("%PDF-1.7"),
