@@ -9,6 +9,7 @@ export type ArtifactRequestErrorCode =
   | "holder_not_found"
   | "invalid_artifact"
   | "invalid_comment"
+  | "invalid_share"
   | "invalid_state"
   | "name_required"
   | "state_full"

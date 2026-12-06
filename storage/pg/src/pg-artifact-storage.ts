@@ -2,10 +2,12 @@ import type { FileRef } from "@sixb/core"
 import { ARTIFACT_COMMENT_LIMITS } from "@sixb/core/artifacts"
 import {
   ARTIFACT_RESTORE_POINTS,
+  artifactAccessPrincipalId,
   artifactStateBytes,
   artifactStorageErrors,
   checkArtifactStateWrite,
   othersCommented,
+  parseArtifactAccessRow,
   parseArtifactBoardPreviewRow,
   parseArtifactCommentRow,
   parseArtifactFrameGrantRow,
@@ -22,6 +24,7 @@ import {
   turnUndoable,
 } from "@sixb/core/internal/storage"
 import type {
+  ArtifactAccessEntry,
   ArtifactBoardPreviewRecord,
   ArtifactCommentKey,
   ArtifactCommentRecord,
@@ -46,6 +49,7 @@ import type {
   CopyArtifactInput,
   CreateArtifactCommentInput,
   CreateArtifactInput,
+  DeleteArtifactAccessInput,
   DeleteArtifactInput,
   DeleteExpiredArtifactFrameGrantsInput,
   FindArtifactFrameGrantInput,
@@ -64,6 +68,7 @@ import type {
   ListReferencingVersionsInput,
   PublishArtifactVersionInput,
   PublishedArtifactVersion,
+  PutArtifactAccessInput,
   PutArtifactBoardPreviewsInput,
   ResolveArtifactCommentInput,
   RestoreArtifactInput,
@@ -125,6 +130,10 @@ const COMMENT_COLUMNS = `
 `
 
 const STATE_COLUMNS = `key, value, size_bytes AS "sizeBytes", updated_at AS "updatedAt"`
+
+const ACCESS_COLUMNS = `
+  principal_type AS "principalType", principal_id AS "principalId", role,
+  added_by_type AS "addedByType", added_by_id AS "addedById", added_at AS "addedAt"`
 
 const BOARD_PREVIEW_COLUMNS = `
   project_id AS "projectId", render_key AS "renderKey", theme, size, file,
@@ -449,6 +458,23 @@ export class PgArtifactStorage implements ArtifactStorage {
         )`
       )
       params.push(input.threadId)
+    }
+    if (input.sharedWith !== undefined) {
+      // Someone else's artifact, shared with the user, one of their groups, or the project.
+      const user = `$${params.length + 1}`
+      const groups = `$${params.length + 2}::text[]`
+      where.push(
+        `NOT (a.owner_principal_type = 'user' AND a.owner_principal_id = ${user})
+        AND EXISTS (
+          SELECT 1 FROM artifact_access s
+          WHERE s.project_id = a.project_id AND s.artifact_id = a.id AND (
+            (s.principal_type = 'user' AND s.principal_id = ${user})
+            OR (s.principal_type = 'group' AND s.principal_id = ANY(${groups}))
+            OR s.principal_type = 'project'
+          )
+        )`
+      )
+      params.push(input.sharedWith.user.id, [...input.sharedWith.groupIds])
     }
     if (input.kind !== undefined) {
       where.push(`a.kind = $${params.length + 1}`)
@@ -975,9 +1001,57 @@ export class PgArtifactStorage implements ArtifactStorage {
     return rows.length > 0
   }
 
+  async listAccess(input: GetArtifactInput): Promise<ArtifactAccessEntry[]> {
+    const rows = await this.sql<PgRow[]>`
+      SELECT ${this.sql.unsafe(ACCESS_COLUMNS)} FROM artifact_access
+      WHERE project_id = ${input.projectId} AND artifact_id = ${input.id}
+      ORDER BY CASE principal_type WHEN 'user' THEN 0 WHEN 'group' THEN 1 ELSE 2 END,
+        principal_id COLLATE "C"
+    `
+    return rows.map(parseArtifactAccessRow)
+  }
+
+  async putAccess(input: PutArtifactAccessInput): Promise<void> {
+    await runPgTransaction(this.sql, async (tx) => {
+      // The key share lock keeps the artifact from being deleted under the write.
+      const [artifact] = await tx<PgRow[]>`
+        SELECT 1 FROM artifacts WHERE project_id = ${input.projectId} AND id = ${input.artifactId}
+        FOR KEY SHARE
+      `
+      if (!artifact) throw artifactStorageErrors.notFound(input.artifactId)
+
+      for (const entry of input.entries) {
+        await tx`
+          INSERT INTO artifact_access (
+            project_id, artifact_id, principal_type, principal_id, role, added_by_type,
+            added_by_id, added_at
+          ) VALUES (
+            ${input.projectId}, ${input.artifactId}, ${entry.principal.type},
+            ${artifactAccessPrincipalId(entry.principal)}, ${entry.role}, ${entry.addedBy.type},
+            ${entry.addedBy.id}, ${entry.addedAt}
+          )
+          ON CONFLICT (project_id, artifact_id, principal_type, principal_id) DO UPDATE SET
+            role = EXCLUDED.role, added_by_type = EXCLUDED.added_by_type,
+            added_by_id = EXCLUDED.added_by_id, added_at = EXCLUDED.added_at
+        `
+      }
+    })
+  }
+
+  async deleteAccess(input: DeleteArtifactAccessInput): Promise<boolean> {
+    const rows = await this.sql`
+      DELETE FROM artifact_access
+      WHERE project_id = ${input.projectId} AND artifact_id = ${input.artifactId}
+        AND principal_type = ${input.principal.type}
+        AND principal_id = ${artifactAccessPrincipalId(input.principal)}
+      RETURNING artifact_id
+    `
+    return rows.length > 0
+  }
+
   async delete(input: DeleteArtifactInput): Promise<boolean> {
-    // Versions, restore points, turn writes, thread links, frame grants, and state go with the
-    // artifact through ON DELETE CASCADE.
+    // Versions, restore points, turn writes, thread links, frame grants, whom it is shared with,
+    // and state go with the artifact through ON DELETE CASCADE.
     const rows = await this.sql`
       DELETE FROM artifacts WHERE project_id = ${input.projectId} AND id = ${input.id}
       RETURNING id

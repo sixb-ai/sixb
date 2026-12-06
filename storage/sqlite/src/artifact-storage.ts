@@ -3,10 +3,12 @@ import type { FileRef } from "@sixb/core"
 import { ARTIFACT_COMMENT_LIMITS } from "@sixb/core/artifacts"
 import {
   ARTIFACT_RESTORE_POINTS,
+  artifactAccessPrincipalId,
   artifactStateBytes,
   artifactStorageErrors,
   checkArtifactStateWrite,
   othersCommented,
+  parseArtifactAccessRow,
   parseArtifactBoardPreviewRow,
   parseArtifactCommentRow,
   parseArtifactFrameGrantRow,
@@ -23,6 +25,7 @@ import {
   turnUndoable,
 } from "@sixb/core/internal/storage"
 import type {
+  ArtifactAccessEntry,
   ArtifactBoardPreviewRecord,
   ArtifactCommentKey,
   ArtifactCommentRecord,
@@ -47,6 +50,7 @@ import type {
   CopyArtifactInput,
   CreateArtifactCommentInput,
   CreateArtifactInput,
+  DeleteArtifactAccessInput,
   DeleteArtifactInput,
   DeleteExpiredArtifactFrameGrantsInput,
   FindArtifactFrameGrantInput,
@@ -65,6 +69,7 @@ import type {
   ListReferencingVersionsInput,
   PublishArtifactVersionInput,
   PublishedArtifactVersion,
+  PutArtifactAccessInput,
   PutArtifactBoardPreviewsInput,
   ResolveArtifactCommentInput,
   RestoreArtifactInput,
@@ -109,6 +114,25 @@ const FRAME_GRANT_COLUMNS = `
 `
 
 const STATE_COLUMNS = "key, value, size_bytes AS sizeBytes, updated_at AS updatedAt"
+
+const ACCESS_COLUMNS = `
+  principal_type AS principalType, principal_id AS principalId, role,
+  added_by_type AS addedByType, added_by_id AS addedById, added_at AS addedAt`
+
+/**
+ * Someone else's artifact shared directly with a user: with them (`?`, `?`), with one of their
+ * groups (the `json_each` array), or with the project.
+ */
+const SHARED_WITH = `
+  NOT (a.owner_principal_type = 'user' AND a.owner_principal_id = ?)
+  AND EXISTS (
+    SELECT 1 FROM artifact_access s
+    WHERE s.project_id = a.project_id AND s.artifact_id = a.id AND (
+      (s.principal_type = 'user' AND s.principal_id = ?)
+      OR (s.principal_type = 'group' AND s.principal_id IN (SELECT value FROM json_each(?)))
+      OR s.principal_type = 'project'
+    )
+  )`
 
 const COMMENT_COLUMNS = `
   project_id AS projectId, artifact_id AS artifactId, id, parent_id AS parentId, anchor, body,
@@ -453,6 +477,11 @@ export class SqliteArtifactStorage implements ArtifactStorage {
         )`
       )
       params.push(input.threadId)
+    }
+    if (input.sharedWith !== undefined) {
+      const { user, groupIds } = input.sharedWith
+      where.push(SHARED_WITH)
+      params.push(user.id, user.id, JSON.stringify(groupIds))
     }
     if (input.kind !== undefined) {
       where.push("a.kind = ?")
@@ -1012,9 +1041,68 @@ export class SqliteArtifactStorage implements ArtifactStorage {
     )
   }
 
+  async listAccess(input: GetArtifactInput): Promise<ArtifactAccessEntry[]> {
+    const rows = this.db
+      .query(
+        `SELECT ${ACCESS_COLUMNS} FROM artifact_access
+         WHERE project_id = ? AND artifact_id = ?
+         ORDER BY CASE principal_type WHEN 'user' THEN 0 WHEN 'group' THEN 1 ELSE 2 END,
+           principal_id`
+      )
+      .all(input.projectId, input.id) as Row[]
+    return rows.map(parseArtifactAccessRow)
+  }
+
+  async putAccess(input: PutArtifactAccessInput): Promise<void> {
+    runImmediateTransaction(this.db, () => {
+      const artifact = this.db
+        .query("SELECT 1 FROM artifacts WHERE project_id = ? AND id = ?")
+        .get(input.projectId, input.artifactId)
+      if (!artifact) throw artifactStorageErrors.notFound(input.artifactId)
+
+      const insert = this.db.query(
+        `INSERT INTO artifact_access (
+          project_id, artifact_id, principal_type, principal_id, role, added_by_type, added_by_id,
+          added_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (project_id, artifact_id, principal_type, principal_id) DO UPDATE SET
+          role = excluded.role, added_by_type = excluded.added_by_type,
+          added_by_id = excluded.added_by_id, added_at = excluded.added_at`
+      )
+      for (const entry of input.entries) {
+        insert.run(
+          input.projectId,
+          input.artifactId,
+          entry.principal.type,
+          artifactAccessPrincipalId(entry.principal),
+          entry.role,
+          entry.addedBy.type,
+          entry.addedBy.id,
+          entry.addedAt.toISOString()
+        )
+      }
+    })
+  }
+
+  async deleteAccess(input: DeleteArtifactAccessInput): Promise<boolean> {
+    return (
+      this.db
+        .query(
+          `DELETE FROM artifact_access
+           WHERE project_id = ? AND artifact_id = ? AND principal_type = ? AND principal_id = ?`
+        )
+        .run(
+          input.projectId,
+          input.artifactId,
+          input.principal.type,
+          artifactAccessPrincipalId(input.principal)
+        ).changes > 0
+    )
+  }
+
   async delete(input: DeleteArtifactInput): Promise<boolean> {
-    // Versions, restore points, turn writes, thread links, frame grants, and state go with the
-    // artifact through ON DELETE CASCADE.
+    // Versions, restore points, turn writes, thread links, frame grants, whom it is shared with,
+    // and state go with the artifact through ON DELETE CASCADE.
     return (
       this.db
         .query("DELETE FROM artifacts WHERE project_id = ? AND id = ?")

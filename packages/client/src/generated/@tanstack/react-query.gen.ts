@@ -82,6 +82,7 @@ import {
   getArtifactQuery,
   getArtifactRestorePoint,
   getArtifactRestorePointFileContent,
+  getArtifactSharing,
   getArtifactState,
   getArtifactVersion,
   getArtifactVideo,
@@ -222,6 +223,7 @@ import {
   setAgentThreadApprovalMode,
   setArtifactState,
   setSharedAccessGuestName,
+  shareArtifact,
   signFileUploadPart,
   signIntoBranch,
   signIntoBranchFromCli,
@@ -235,6 +237,7 @@ import {
   stopBranch,
   suspendAuthMember,
   transcribeAudio,
+  unshareArtifact,
   updateAgentPreferences,
   updateAgentThreadInboxItem,
   updateAiLimitPolicy,
@@ -461,6 +464,9 @@ import type {
   GetArtifactRestorePointFileContentError,
   GetArtifactRestorePointFileContentResponse,
   GetArtifactRestorePointResponse,
+  GetArtifactSharingData,
+  GetArtifactSharingError,
+  GetArtifactSharingResponse,
   GetArtifactStateData,
   GetArtifactStateError,
   GetArtifactStateResponse,
@@ -863,6 +869,9 @@ import type {
   SetSharedAccessGuestNameData,
   SetSharedAccessGuestNameError,
   SetSharedAccessGuestNameResponse,
+  ShareArtifactData,
+  ShareArtifactError,
+  ShareArtifactResponse,
   SignFileUploadPartData,
   SignFileUploadPartError,
   SignFileUploadPartResponse,
@@ -902,6 +911,9 @@ import type {
   TranscribeAudioData,
   TranscribeAudioError,
   TranscribeAudioResponse,
+  UnshareArtifactData,
+  UnshareArtifactError,
+  UnshareArtifactResponse,
   UpdateAgentPreferencesData,
   UpdateAgentPreferencesError,
   UpdateAgentPreferencesResponse,
@@ -6546,7 +6558,7 @@ export const listArtifactsQueryKey = (options?: Options<ListArtifactsData>) =>
 /**
  * List artifacts
  *
- * The caller's artifacts, most recently updated first. With thread, every artifact the conversation shares, for whoever reads it.
+ * The caller's artifacts, most recently updated first. With thread, every artifact the conversation shares, for whoever reads it. With sharedWithMe=true, the artifacts others shared with the caller directly.
  */
 export const listArtifactsOptions = (options?: Options<ListArtifactsData>) =>
   queryOptions<
@@ -6574,7 +6586,7 @@ export const listArtifactsInfiniteQueryKey = (
 /**
  * List artifacts
  *
- * The caller's artifacts, most recently updated first. With thread, every artifact the conversation shares, for whoever reads it.
+ * The caller's artifacts, most recently updated first. With thread, every artifact the conversation shares, for whoever reads it. With sharedWithMe=true, the artifacts others shared with the caller directly.
  */
 export const listArtifactsInfiniteOptions = (options?: Options<ListArtifactsData>) =>
   infiniteQueryOptions<
@@ -6713,6 +6725,87 @@ export const listArtifactHoldersOptions = (options: Options<ListArtifactHoldersD
     },
     queryKey: listArtifactHoldersQueryKey(options),
   })
+
+export const getArtifactSharingQueryKey = (options: Options<GetArtifactSharingData>) =>
+  createQueryKey("getArtifactSharing", options)
+
+/**
+ * Get whom an artifact is shared with
+ *
+ * Whom its owner shared the artifact with directly, and the conversations and objects you read that also reach it. Whoever reads the artifact may ask.
+ */
+export const getArtifactSharingOptions = (options: Options<GetArtifactSharingData>) =>
+  queryOptions<
+    GetArtifactSharingResponse,
+    GetArtifactSharingError,
+    GetArtifactSharingResponse,
+    ReturnType<typeof getArtifactSharingQueryKey>
+  >({
+    queryFn: async ({ queryKey, signal }) => {
+      const { data } = await getArtifactSharing({
+        ...options,
+        ...queryKey[0],
+        signal,
+        throwOnError: true,
+      })
+      return data
+    },
+    queryKey: getArtifactSharingQueryKey(options),
+  })
+
+/**
+ * Stop sharing an artifact
+ *
+ * Stops sharing the artifact with a user, a group, or the project; it applies at their next request. Only its owner can.
+ */
+export const unshareArtifactMutation = (
+  options?: Partial<Options<UnshareArtifactData>>
+): UseMutationOptions<
+  UnshareArtifactResponse,
+  UnshareArtifactError,
+  Options<UnshareArtifactData>
+> => {
+  const mutationOptions: UseMutationOptions<
+    UnshareArtifactResponse,
+    UnshareArtifactError,
+    Options<UnshareArtifactData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await unshareArtifact({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
+
+/**
+ * Share an artifact
+ *
+ * Shares the artifact with users, groups, or everyone in the project, each as a viewer or an editor. Sharing with someone again replaces their role. Only its owner can.
+ */
+export const shareArtifactMutation = (
+  options?: Partial<Options<ShareArtifactData>>
+): UseMutationOptions<ShareArtifactResponse, ShareArtifactError, Options<ShareArtifactData>> => {
+  const mutationOptions: UseMutationOptions<
+    ShareArtifactResponse,
+    ShareArtifactError,
+    Options<ShareArtifactData>
+  > = {
+    mutationFn: async (fnOptions) => {
+      const { data } = await shareArtifact({
+        ...options,
+        ...fnOptions,
+        throwOnError: true,
+      })
+      return data
+    },
+  }
+  return mutationOptions
+}
 
 export const listArtifactThreadsQueryKey = (options: Options<ListArtifactThreadsData>) =>
   createQueryKey("listArtifactThreads", options)

@@ -32,6 +32,7 @@ import {
   videoSceneStills,
 } from "@sixb/core/internal/artifacts/publish"
 import type {
+  ArtifactAccessEntry,
   ArtifactCommentRecord,
   ArtifactRestorePointRecord,
   PublishedArtifactVersion,
@@ -67,11 +68,13 @@ import {
   ArtifactPdfDownloadQuerySchema,
   ArtifactPdfQuerySchema,
   ArtifactPdfResponseSchema,
+  ArtifactPeopleResponseSchema,
   ArtifactQueryParamsSchema,
   ArtifactResponseSchema,
   ArtifactRestorePointListResponseSchema,
   ArtifactRestorePointParamsSchema,
   ArtifactRestorePointSchema,
+  ArtifactSharingResponseSchema,
   ArtifactStateParamsSchema,
   ArtifactStateResponseSchema,
   ArtifactThreadListResponseSchema,
@@ -91,6 +94,9 @@ import {
   RestoreArtifactBodySchema,
   SetArtifactStateBodySchema,
   SetArtifactStateResponseSchema,
+  ShareArtifactBodySchema,
+  UnshareArtifactQuerySchema,
+  UnshareArtifactResponseSchema,
   UpdateArtifactBodySchema,
 } from "../schemas/artifacts"
 import { FileContentQuerySchema, ShareGrantQuerySchema } from "../schemas/files"
@@ -341,6 +347,26 @@ async function restorePointRefusal(context: unknown, artifactId: string, set: Ro
   return { error: "Restore point not found", code: "restore_point_not_found" as const }
 }
 
+/**
+ * Whom an artifact is shared with, as the API returns them: a user with their display name and
+ * nothing else of their profile, never an email; a group with its label.
+ */
+function peopleBody(host: SixbHostView, people: readonly ArtifactAccessEntry[]) {
+  return Promise.all(
+    people.map(async (entry) => {
+      const { principal } = entry
+      const name =
+        principal.type === "user"
+          ? (await host.storage.auth?.users.getById({ projectId: host.id, id: principal.id }))
+              ?.displayName
+          : principal.type === "group"
+            ? host.definitions.security.getGroupById(principal.id)?.label
+            : undefined
+      return { ...entry, ...(name ? { name } : {}), addedAt: toIsoString(entry.addedAt) }
+    })
+  )
+}
+
 /** The refusal for what the caller may do with an artifact, once that is known. */
 function refusalFor(access: ArtifactAccess | null, set: RouteSet) {
   if (access !== "none") return notFound(set)
@@ -369,6 +395,7 @@ function handleArtifactRouteError(error: unknown, set: RouteSet) {
         break
       case "invalid_artifact":
       case "invalid_comment":
+      case "invalid_share":
       case "invalid_state":
       case "name_required":
         set.status = 400
@@ -894,6 +921,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
           const offset = parseOptionalInt(query.offset)
           const result = await requireRequestSixb(context).artifacts.list({
             ...(query.thread === undefined ? {} : { threadId: query.thread }),
+            ...(query.sharedWithMe === "true" ? { sharedWithMe: true } : {}),
             ...(query.kind === undefined ? {} : { kind: query.kind }),
             ...(limit === undefined ? {} : { limit }),
             ...(offset === undefined ? {} : { offset }),
@@ -917,7 +945,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
         detail: {
           summary: "List artifacts",
           description:
-            "The caller's artifacts, most recently updated first. With thread, every artifact the conversation shares, for whoever reads it.",
+            "The caller's artifacts, most recently updated first. With thread, every artifact the conversation shares, for whoever reads it. With sharedWithMe=true, the artifacts others shared with the caller directly.",
           tags: [OPENAPI_TAGS.artifacts.name],
           operationId: "listArtifacts",
           security: accessTokenSecurityRequirement("listArtifacts"),
@@ -1025,6 +1053,110 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
           tags: [OPENAPI_TAGS.artifacts.name],
           operationId: "listArtifactHolders",
           security: accessTokenSecurityRequirement("listArtifactHolders"),
+        },
+      }
+    )
+    .get(
+      "/api/artifacts/:artifactId/sharing",
+      async (context) => {
+        try {
+          const { artifactId } = context.params
+          const sharing = await requireRequestSixb(context).artifacts.sharing(artifactId)
+          if (!sharing) return await refusal(context, artifactId, context.set)
+
+          return ArtifactSharingResponseSchema.parse({
+            ...sharing,
+            people: await peopleBody(host, sharing.people),
+          })
+        } catch (error) {
+          return handleArtifactRouteError(error, context.set)
+        }
+      },
+      {
+        params: ArtifactParamsSchema,
+        response: {
+          200: ArtifactSharingResponseSchema,
+          403: ArtifactErrorResponseSchema,
+          404: ArtifactErrorResponseSchema,
+          501: ArtifactErrorResponseSchema,
+        },
+        detail: {
+          summary: "Get whom an artifact is shared with",
+          description:
+            "Whom its owner shared the artifact with directly, and the conversations and objects you read that also reach it. Whoever reads the artifact may ask.",
+          tags: [OPENAPI_TAGS.artifacts.name],
+          operationId: "getArtifactSharing",
+          security: accessTokenSecurityRequirement("getArtifactSharing"),
+        },
+      }
+    )
+    .post(
+      "/api/artifacts/:artifactId/sharing/people",
+      async (context) => {
+        try {
+          const { entries } = ShareArtifactBodySchema.parse(context.body)
+          const people = await requireRequestSixb(context).artifacts.share(
+            context.params.artifactId,
+            entries
+          )
+          return ArtifactPeopleResponseSchema.parse({ people: await peopleBody(host, people) })
+        } catch (error) {
+          return handleArtifactRouteError(error, context.set)
+        }
+      },
+      {
+        params: ArtifactParamsSchema,
+        body: ShareArtifactBodySchema,
+        response: {
+          200: ArtifactPeopleResponseSchema,
+          400: ArtifactErrorResponseSchema,
+          403: ArtifactErrorResponseSchema,
+          404: ArtifactErrorResponseSchema,
+          501: ArtifactErrorResponseSchema,
+        },
+        detail: {
+          summary: "Share an artifact",
+          description:
+            "Shares the artifact with users, groups, or everyone in the project, each as a viewer or an editor. Sharing with someone again replaces their role. Only its owner can.",
+          tags: [OPENAPI_TAGS.artifacts.name],
+          operationId: "shareArtifact",
+          security: accessTokenSecurityRequirement("shareArtifact"),
+        },
+      }
+    )
+    .delete(
+      "/api/artifacts/:artifactId/sharing/people",
+      async (context) => {
+        try {
+          const query = UnshareArtifactQuerySchema.parse(context.query)
+          const removed = await requireRequestSixb(context).artifacts.unshare(
+            context.params.artifactId,
+            query.type === "project"
+              ? { type: "project" }
+              : { type: query.type, id: query.id ?? "" }
+          )
+          return UnshareArtifactResponseSchema.parse({ removed })
+        } catch (error) {
+          return handleArtifactRouteError(error, context.set)
+        }
+      },
+      {
+        params: ArtifactParamsSchema,
+        query: UnshareArtifactQuerySchema,
+        response: {
+          200: UnshareArtifactResponseSchema,
+          400: ArtifactErrorResponseSchema,
+          403: ArtifactErrorResponseSchema,
+          404: ArtifactErrorResponseSchema,
+          501: ArtifactErrorResponseSchema,
+        },
+        detail: {
+          summary: "Stop sharing an artifact",
+          description:
+            "Stops sharing the artifact with a user, a group, or the project; it applies at their next request. Only its owner can.",
+          tags: [OPENAPI_TAGS.artifacts.name],
+          operationId: "unshareArtifact",
+          security: accessTokenSecurityRequirement("unshareArtifact"),
         },
       }
     )

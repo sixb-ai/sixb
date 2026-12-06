@@ -241,6 +241,7 @@ const shippedMigrationIds = [
   "119-ontology-migration-staged-values",
   "120-drop-rule-states",
   "121-drop-workflow-interventions",
+  "122-artifact-access",
 ]
 
 afterEach(async () => {

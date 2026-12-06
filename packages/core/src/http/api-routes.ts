@@ -604,6 +604,27 @@ export const SIXB_API_ROUTES: readonly SixbApiRoute[] = [
     sharedSession: true,
   },
   {
+    operationId: "getArtifactSharing",
+    method: "GET",
+    path: "/api/artifacts/:artifactId/sharing",
+    accessToken: true,
+    agentApi: false,
+  },
+  {
+    operationId: "shareArtifact",
+    method: "POST",
+    path: "/api/artifacts/:artifactId/sharing/people",
+    accessToken: true,
+    agentApi: false,
+  },
+  {
+    operationId: "unshareArtifact",
+    method: "DELETE",
+    path: "/api/artifacts/:artifactId/sharing/people",
+    accessToken: true,
+    agentApi: false,
+  },
+  {
     operationId: "deleteArtifact",
     method: "DELETE",
     path: "/api/artifacts/:artifactId",

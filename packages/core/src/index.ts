@@ -1004,6 +1004,8 @@ export type {
   ArtifactMedia,
   ArtifactPdf,
   ArtifactQueryInput,
+  ArtifactSharing,
+  ArtifactSharingConversation,
   ArtifactStateRuntime,
   ArtifactStateValue,
   ArtifactsRuntime,
@@ -1023,6 +1025,7 @@ export type {
   ArtifactQuerySchema,
 } from "./artifacts/queries"
 export type { ArtifactReference } from "./artifacts/references"
+export type { ArtifactShareEntry, ArtifactSharePrincipal } from "./artifacts/sharing"
 export type { VideoExportProgress } from "./artifacts/video/export"
 export type { ArtifactWarning } from "./artifacts/warnings"
 export type { CreateFileDownloadUrlOptions, FileDownloadUrl } from "./blob-storage/download-urls"
@@ -1343,6 +1346,9 @@ export type {
   ListAgentThreadsResult,
 } from "./storage/agents"
 export type {
+  ArtifactAccessEntry,
+  ArtifactAccessPrincipal,
+  ArtifactAccessRole,
   ArtifactFile,
   ArtifactMediaFilmstrip,
   ArtifactMediaLack,

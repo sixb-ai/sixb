@@ -6,6 +6,8 @@ import { type Principal, principalsEqual } from "../../auth"
 import { isFileRef } from "../../blob-storage"
 import { type ArtifactLatestVersion, ArtifactStorageError } from "./errors"
 import type {
+  ArtifactAccessEntry,
+  ArtifactAccessPrincipal,
   ArtifactBoardPreviewRecord,
   ArtifactCommentAnchor,
   ArtifactCommentAuthor,
@@ -431,6 +433,39 @@ export function parseArtifactStateRow(row: Row): ArtifactStateEntry {
     sizeBytes,
     updatedAt: date(row.updatedAt, "updatedAt", where),
   }
+}
+
+/**
+ * One principal an artifact is shared with, from a row with `principalType`, `principalId` (empty
+ * for the project), `role`, `addedByType`, `addedById` and `addedAt`.
+ */
+export function parseArtifactAccessRow(row: Row): ArtifactAccessEntry {
+  const where = "artifact access"
+  const type = row.principalType
+  let accessPrincipal: ArtifactAccessPrincipal
+  if (type === "project") {
+    if (row.principalId !== "") throw corrupt(where, "the project's entry names a principal")
+    accessPrincipal = { type: "project" }
+  } else if (type === "user" || type === "group") {
+    accessPrincipal = { type, id: text(row.principalId, "principalId", where) }
+  } else {
+    throw corrupt(where, "principalType is not user, group or project")
+  }
+
+  if (row.role !== "viewer" && row.role !== "editor") {
+    throw corrupt(where, "role is not viewer or editor")
+  }
+  return {
+    principal: accessPrincipal,
+    role: row.role,
+    addedBy: principal(row.addedByType, row.addedById, "addedBy", where),
+    addedAt: date(row.addedAt, "addedAt", where),
+  }
+}
+
+/** The id a row keeps for whom an artifact is shared with: empty for the project. */
+export function artifactAccessPrincipalId(principal: ArtifactAccessPrincipal): string {
+  return principal.type === "project" ? "" : principal.id
 }
 
 /** A value's UTF-8 bytes, which a reader's state limits count. */

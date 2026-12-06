@@ -431,6 +431,7 @@ describe("the access rule, for a guest", () => {
         caller: "guest",
         sharing: true,
         conversation: async () => "update",
+        direct: async () => "update",
         holders: async () => holders,
       })
 

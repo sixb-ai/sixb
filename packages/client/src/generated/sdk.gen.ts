@@ -223,6 +223,9 @@ import type {
   GetArtifactRestorePointFileContentErrors,
   GetArtifactRestorePointFileContentResponses,
   GetArtifactRestorePointResponses,
+  GetArtifactSharingData,
+  GetArtifactSharingErrors,
+  GetArtifactSharingResponses,
   GetArtifactStateData,
   GetArtifactStateErrors,
   GetArtifactStateResponses,
@@ -654,6 +657,9 @@ import type {
   SetSharedAccessGuestNameData,
   SetSharedAccessGuestNameErrors,
   SetSharedAccessGuestNameResponses,
+  ShareArtifactData,
+  ShareArtifactErrors,
+  ShareArtifactResponses,
   SignFileUploadPartData,
   SignFileUploadPartErrors,
   SignFileUploadPartResponses,
@@ -693,6 +699,9 @@ import type {
   TranscribeAudioData,
   TranscribeAudioErrors,
   TranscribeAudioResponses,
+  UnshareArtifactData,
+  UnshareArtifactErrors,
+  UnshareArtifactResponses,
   UpdateAgentPreferencesData,
   UpdateAgentPreferencesErrors,
   UpdateAgentPreferencesResponses,
@@ -4249,7 +4258,7 @@ export const saveAgentMemory = <ThrowOnError extends boolean = false>(
 /**
  * List artifacts
  *
- * The caller's artifacts, most recently updated first. With thread, every artifact the conversation shares, for whoever reads it.
+ * The caller's artifacts, most recently updated first. With thread, every artifact the conversation shares, for whoever reads it. With sharedWithMe=true, the artifacts others shared with the caller directly.
  */
 export const listArtifacts = <ThrowOnError extends boolean = false>(
   options?: Options<ListArtifactsData, ThrowOnError>
@@ -4339,6 +4348,67 @@ export const listArtifactHolders = <ThrowOnError extends boolean = false>(
     ],
     url: "/api/artifacts/{artifactId}/holders",
     ...options,
+  })
+
+/**
+ * Get whom an artifact is shared with
+ *
+ * Whom its owner shared the artifact with directly, and the conversations and objects you read that also reach it. Whoever reads the artifact may ask.
+ */
+export const getArtifactSharing = <ThrowOnError extends boolean = false>(
+  options: Options<GetArtifactSharingData, ThrowOnError>
+) =>
+  (options.client ?? client).get<
+    GetArtifactSharingResponses,
+    GetArtifactSharingErrors,
+    ThrowOnError
+  >({
+    security: [
+      { scheme: "bearer", type: "http" },
+      { scheme: "bearer", type: "http" },
+    ],
+    url: "/api/artifacts/{artifactId}/sharing",
+    ...options,
+  })
+
+/**
+ * Stop sharing an artifact
+ *
+ * Stops sharing the artifact with a user, a group, or the project; it applies at their next request. Only its owner can.
+ */
+export const unshareArtifact = <ThrowOnError extends boolean = false>(
+  options: Options<UnshareArtifactData, ThrowOnError>
+) =>
+  (options.client ?? client).delete<UnshareArtifactResponses, UnshareArtifactErrors, ThrowOnError>({
+    security: [
+      { name: "x-sixb-csrf", type: "apiKey" },
+      { scheme: "bearer", type: "http" },
+      { scheme: "bearer", type: "http" },
+    ],
+    url: "/api/artifacts/{artifactId}/sharing/people",
+    ...options,
+  })
+
+/**
+ * Share an artifact
+ *
+ * Shares the artifact with users, groups, or everyone in the project, each as a viewer or an editor. Sharing with someone again replaces their role. Only its owner can.
+ */
+export const shareArtifact = <ThrowOnError extends boolean = false>(
+  options: Options<ShareArtifactData, ThrowOnError>
+) =>
+  (options.client ?? client).post<ShareArtifactResponses, ShareArtifactErrors, ThrowOnError>({
+    security: [
+      { name: "x-sixb-csrf", type: "apiKey" },
+      { scheme: "bearer", type: "http" },
+      { scheme: "bearer", type: "http" },
+    ],
+    url: "/api/artifacts/{artifactId}/sharing/people",
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...options.headers,
+    },
   })
 
 /**

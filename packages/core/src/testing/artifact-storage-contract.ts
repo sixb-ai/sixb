@@ -8,6 +8,7 @@ import type { Principal } from "../auth"
 import type { FileRef } from "../blob-storage"
 import type { AgentStorage } from "../storage/agents"
 import {
+  type ArtifactAccessPrincipal,
   type ArtifactCommentAuthor,
   type ArtifactFrameGrantRecord,
   type ArtifactStorage,
@@ -569,6 +570,156 @@ export function runArtifactStorageContractSuite<TStorage extends ArtifactStorage
         expect(await ids({ projectId, threadId: "thr_3" })).toEqual(["art_api"])
         expect(await ids({ projectId, owner, threadId: "thr_2" })).toEqual([])
         expect(await ids({ projectId: otherProjectId })).toEqual(["art_elsewhere"])
+      })
+    })
+
+    test("shares an artifact directly, once per principal, and lists whom in order", async () => {
+      await withStorage(async (artifacts) => {
+        await artifacts.create(createInput({ id: "art_shared" }))
+        await artifacts.create(createInput({ projectId: otherProjectId, id: "art_shared" }))
+        const added = { addedBy: owner, addedAt: t0 }
+
+        await artifacts.putAccess({
+          projectId,
+          artifactId: "art_shared",
+          entries: [
+            { principal: { type: "project" }, role: "viewer", ...added },
+            { principal: { type: "user", id: "usr_bob" }, role: "viewer", ...added },
+            { principal: { type: "group", id: "finance" }, role: "editor", ...added },
+            { principal: { type: "user", id: "usr_ana" }, role: "viewer", ...added },
+          ],
+        })
+        // Sharing with someone again replaces what they had.
+        await artifacts.putAccess({
+          projectId,
+          artifactId: "art_shared",
+          entries: [
+            {
+              principal: { type: "user", id: "usr_bob" },
+              role: "editor",
+              addedBy: otherOwner,
+              addedAt: at(1),
+            },
+          ],
+        })
+
+        expect(await artifacts.listAccess({ projectId, id: "art_shared" })).toEqual([
+          { principal: { type: "user", id: "usr_ana" }, role: "viewer", ...added },
+          {
+            principal: { type: "user", id: "usr_bob" },
+            role: "editor",
+            addedBy: otherOwner,
+            addedAt: at(1),
+          },
+          { principal: { type: "group", id: "finance" }, role: "editor", ...added },
+          { principal: { type: "project" }, role: "viewer", ...added },
+        ])
+        expect(await artifacts.listAccess({ projectId: otherProjectId, id: "art_shared" })).toEqual(
+          []
+        )
+
+        const unshare = (principal: ArtifactAccessPrincipal) =>
+          artifacts.deleteAccess({ projectId, artifactId: "art_shared", principal })
+        expect(await unshare({ type: "user", id: "usr_ana" })).toBe(true)
+        expect(await unshare({ type: "user", id: "usr_ana" })).toBe(false)
+        expect(await unshare({ type: "project" })).toBe(true)
+        expect(
+          (await artifacts.listAccess({ projectId, id: "art_shared" })).map(
+            (entry) => entry.principal
+          )
+        ).toEqual([
+          { type: "user", id: "usr_bob" },
+          { type: "group", id: "finance" },
+        ])
+
+        await expectArtifactError(
+          artifacts.putAccess({ projectId, artifactId: "art_missing", entries: [] }),
+          "artifact_not_found"
+        )
+        expect(await artifacts.listAccess({ projectId, id: "art_missing" })).toEqual([])
+      })
+    })
+
+    // Regression proof: drop the access rows from a provider's delete (the in-memory map, a SQL
+    // provider's cascade); the artifact created again under the same id is then still shared.
+    test("forgets whom an artifact was shared with when it is deleted or copied", async () => {
+      await withStorage(async (artifacts) => {
+        await artifacts.create(createInput({ id: "art_shared" }))
+        await artifacts.putAccess({
+          projectId,
+          artifactId: "art_shared",
+          entries: [
+            { principal: { type: "project" }, role: "viewer", addedBy: owner, addedAt: t0 },
+          ],
+        })
+        await artifacts.copy({
+          projectId,
+          sourceId: "art_shared",
+          id: "art_copy",
+          owner: otherOwner,
+          threadId: "thr_fork",
+        })
+        expect(await artifacts.listAccess({ projectId, id: "art_copy" })).toEqual([])
+
+        expect(await artifacts.delete({ projectId, id: "art_shared" })).toBe(true)
+        await artifacts.create(createInput({ id: "art_shared" }))
+        expect(await artifacts.listAccess({ projectId, id: "art_shared" })).toEqual([])
+      })
+    })
+
+    test("lists someone else's artifacts shared with a user, their groups, or the project", async () => {
+      await withStorage(async (artifacts) => {
+        const bob: Principal = { type: "user", id: "usr_bob" }
+        const theirs = (id: string) =>
+          createInput({ id, owner: otherOwner, version: versionInput({ author: otherOwner }) })
+        await artifacts.create(theirs("art_to_bob"))
+        await artifacts.create(theirs("art_to_finance"))
+        await artifacts.create(theirs("art_to_everyone"))
+        await artifacts.create(theirs("art_to_ana"))
+        await artifacts.create(theirs("art_private"))
+        await artifacts.create(
+          createInput({ id: "art_bobs", owner: bob, version: versionInput({ author: bob }) })
+        )
+        await artifacts.create(createInput({ projectId: otherProjectId, id: "art_elsewhere" }))
+
+        const share = (
+          artifactId: string,
+          principal: ArtifactAccessPrincipal,
+          inProject = projectId
+        ) =>
+          artifacts.putAccess({
+            projectId: inProject,
+            artifactId,
+            entries: [{ principal, role: "viewer", addedBy: otherOwner, addedAt: t0 }],
+          })
+        await share("art_to_bob", { type: "user", id: "usr_bob" })
+        await share("art_to_finance", { type: "group", id: "finance" })
+        await share("art_to_everyone", { type: "project" })
+        await share("art_to_ana", { type: "user", id: "usr_ana" })
+        await share("art_to_ana", { type: "group", id: "legal" })
+        // Bob's own artifact, shared with everyone, is his, not shared with him.
+        await share("art_bobs", { type: "project" })
+        await share("art_elsewhere", { type: "project" }, otherProjectId)
+
+        const listed = await artifacts.list({
+          projectId,
+          sharedWith: { user: { type: "user", id: "usr_bob" }, groupIds: ["finance", "ops"] },
+          kind: "document",
+        })
+        expect(listed.artifacts.map((artifact) => artifact.id).sort()).toEqual([
+          "art_to_bob",
+          "art_to_everyone",
+          "art_to_finance",
+        ])
+        expect(listed.total).toBe(3)
+
+        const withoutGroups = await artifacts.list({
+          projectId,
+          sharedWith: { user: { type: "user", id: "usr_bob" }, groupIds: [] },
+          limit: 1,
+        })
+        expect(withoutGroups.artifacts).toHaveLength(1)
+        expect(withoutGroups).toMatchObject({ hasMore: true, total: 2 })
       })
     })
 

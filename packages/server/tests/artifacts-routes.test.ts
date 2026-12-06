@@ -834,3 +834,72 @@ describe("an artifact an object holds", () => {
     expect((await send(dave, "/api/artifacts/art_missing/holders")).status).toBe(404)
   })
 })
+
+describe("sharing an artifact", () => {
+  test("the owner shares it with a teammate, who reads it until it is unshared", async () => {
+    const { app, storage, put } = createApp()
+    const alice = await seedSession(storage, "alice")
+    const bob = await seedSession(storage, "bob")
+    const files = [await put("document.md", "# Report", "text/markdown")]
+    const created = await app.fetch(
+      new Request(url("/api/artifacts"), {
+        method: "POST",
+        headers: alice.mutationHeaders,
+        body: JSON.stringify({ kind: "document", title: "Report", files }),
+      })
+    )
+    const { artifact } = await created.json()
+    const base = `/api/artifacts/${artifact.id}`
+    const share = (as: typeof alice, entries: unknown) =>
+      app.fetch(
+        new Request(url(`${base}/sharing/people`), {
+          method: "POST",
+          headers: as.mutationHeaders,
+          body: JSON.stringify({ entries }),
+        })
+      )
+
+    const shared = await share(alice, [{ principal: { type: "user", id: "bob" }, role: "viewer" }])
+    expect(shared.status).toBe(200)
+    expect(await shared.json()).toMatchObject({
+      people: [
+        {
+          principal: { type: "user", id: "bob" },
+          role: "viewer",
+          addedBy: { type: "user", id: "alice" },
+        },
+      ],
+    })
+
+    const read = await app.fetch(new Request(url(base), bob))
+    expect(read.status).toBe(200)
+    expect(await read.json()).toMatchObject({ access: "read" })
+    const sharedWithBob = await app.fetch(new Request(url("/api/artifacts?sharedWithMe=true"), bob))
+    expect(await sharedWithBob.json()).toMatchObject({ total: 1, artifacts: [{ id: artifact.id }] })
+    const sharing = await app.fetch(new Request(url(`${base}/sharing`), bob))
+    expect(await sharing.json()).toMatchObject({
+      people: [{ principal: { type: "user", id: "bob" } }],
+      conversations: [],
+      holders: { holders: [], hasMore: false },
+    })
+
+    // Only the owner shares it, and only with someone who can have it.
+    const byBob = await share(bob, [{ principal: { type: "project" }, role: "viewer" }])
+    expect(byBob.status).toBe(403)
+    expect(await byBob.json()).toMatchObject({ code: "not_allowed" })
+    const unknown = await share(alice, [{ principal: { type: "user", id: "eve" }, role: "viewer" }])
+    expect(unknown.status).toBe(400)
+    expect(await unknown.json()).toMatchObject({ code: "invalid_share" })
+
+    const unshared = await app.fetch(
+      new Request(url(`${base}/sharing/people?type=user&id=bob`), {
+        method: "DELETE",
+        headers: alice.mutationHeaders,
+      })
+    )
+    expect(await unshared.json()).toEqual({ removed: true })
+    const refused = await app.fetch(new Request(url(base), bob))
+    expect(refused.status).toBe(403)
+    expect(await refused.json()).toMatchObject({ code: "not_shared" })
+  })
+})
