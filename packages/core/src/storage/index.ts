@@ -933,12 +933,11 @@ export {
 } from "./pipeline-runs"
 export type {
   AdvanceProjectionTelemetryCheckpointInput,
-  FailProjectionRunEnqueueInput,
+  ClaimedProjectionRun,
   FindSupersedingProjectionRunInput,
   FinishProjectionRunInput,
   LinkProjectionRunRecord,
   LinkProjectionTarget,
-  ListLapsedProjectionRunsInput,
   ListLatestProjectionRunsInput,
   ListLatestProjectionRunsResult,
   ListProjectionRunsInput,

@@ -206,7 +206,7 @@ export const SIXB_ERROR_DEFINITIONS = {
     retryable: false,
   },
   "projection.run_identity_mismatch": {
-    publicMessage: "Projection run identity does not match the queued job.",
+    publicMessage: "Projection run does not match its pinned identity.",
     retryable: false,
   },
   "runtime.cancelled": {

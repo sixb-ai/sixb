@@ -17,17 +17,18 @@ const RETRY_BACKOFF: BackoffPolicy = { initialMs: 1_000, maxMs: 5 * 60_000 }
  */
 export const MISSING_TARGET_GRACE_MS = 2 * 60_000
 
-/** Deterministic per-job jitter avoids synchronized retries while keeping tests reproducible. */
-export function projectionRetryAvailableAt(input: {
-  readonly jobId: string
+/**
+ * How long a run waits after its `attempt` failed. Deterministic per-run jitter keeps runs that
+ * failed together from retrying together, while keeping tests reproducible.
+ */
+export function projectionRetryDelayMs(input: {
+  readonly runId: string
   readonly attempt: number
-  readonly now?: number
-}): string {
+}): number {
   const attempt = Number.isSafeInteger(input.attempt) ? Math.max(1, input.attempt) : 1
   const ceiling = backoffDelay(attempt - 1, RETRY_BACKOFF)
-  const jitter = 0.5 + stableFraction(`${input.jobId}:${attempt}`) * 0.5
-  const delay = Math.max(1, Math.floor(ceiling * jitter))
-  return new Date((input.now ?? Date.now()) + delay).toISOString()
+  const jitter = 0.5 + stableFraction(`${input.runId}:${attempt}`) * 0.5
+  return Math.max(1, Math.floor(ceiling * jitter))
 }
 
 function stableFraction(value: string): number {

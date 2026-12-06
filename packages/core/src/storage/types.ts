@@ -213,10 +213,10 @@ export type {
 export { PipelineRunError } from "./pipeline-runs"
 export type {
   AdvanceProjectionTelemetryCheckpointInput,
+  ClaimedProjectionRun,
   FinishProjectionRunInput,
   LinkProjectionRunRecord,
   LinkProjectionTarget,
-  ListLapsedProjectionRunsInput,
   ListProjectionRunsInput,
   ListProjectionRunsResult,
   LockProjectionRunForMaterializationInput,
