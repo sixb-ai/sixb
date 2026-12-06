@@ -1,8 +1,8 @@
-import { enqueueIngestFlush, ingestStalledSince } from "../../datasets/ingest-flush-job"
+import { ingestStalledSince, putIngestFlush } from "../../datasets/ingest-flush-job"
 import { reportDatasetIngestFlushFailure } from "../../error-reporting/capability"
 import { captureSixbFailure } from "../../errors/internal"
-import type { Queues } from "../../queues"
 import type { DatasetIngestStorage, DatasetIngestSummary } from "../../storage/dataset-ingest"
+import type { JobPut } from "../../workers/job-kinds"
 import type { MaintenancePass } from "../loop"
 import { recoveryPass } from "./recovery-pass"
 
@@ -12,20 +12,20 @@ const REJECTED_KEPT_MS = 7 * 24 * 60 * 60_000
 export interface IngestPassInput {
   readonly projectId: string
   readonly inbox: Pick<DatasetIngestStorage, "summarize" | "purgeRejected">
-  readonly queue: Pick<Queues["lake"], "enqueue">
+  readonly jobs: JobPut
   /** Where a dataset whose changes wait with no flush is reported: the host. */
   readonly reporter: object
 }
 
 /**
- * The only part of ingestion that runs in the orchestrator, and a safety net: `ingest` queues its
+ * The only part of ingestion that runs in the orchestrator, and a safety net: `ingest` asks for its
  * own flush and asks again for a request left open, so changes reach the lake with or without this
  * pass.
  *
- * It recovers a flush that was never queued when no later delivery asks: a queue that refused the
- * job, or a process that stopped between storing a delivery and queueing it. Each pass queues a flush for every dataset
- * whose deliveries wait with no flush holding it, under the request the inbox holds, so a request
- * that already has a job queues nothing more.
+ * It recovers a flush that was never asked for when no later delivery asks: storage that refused
+ * the job, or a process that stopped between storing a delivery and asking. Each pass asks for a
+ * flush for every dataset whose deliveries wait with no flush holding it, under the request the
+ * inbox holds, so a request that already has a job asks for nothing more.
  *
  * A dataset whose deliveries waited for long with no flush holding it, failing on it or completing
  * a batch of it is reported once per stall: changes are stored and nothing writes them, such as in
@@ -48,21 +48,21 @@ class IngestRecovery {
   constructor(private readonly input: IngestPassInput) {}
 
   async run(signal: AbortSignal): Promise<void> {
-    const { inbox, queue, projectId } = this.input
+    const { inbox, jobs, projectId } = this.input
     const summaries = await inbox.summarize({ projectId })
     const waiting = summaries.filter((summary) => summary.pendingDeliveries > 0)
     const now = Date.now()
 
     await inbox.purgeRejected({ projectId, olderThanMs: REJECTED_KEPT_MS })
 
-    // Before queueing: a queue that is down must not silence the report.
+    // Before asking: storage that refuses the job must not silence the report.
     for (const summary of waiting) this.reportStalled(summary, now)
 
     for (const summary of waiting) {
       signal.throwIfAborted()
 
       if (summary.leaseExpiresAt === null) {
-        await enqueueIngestFlush(queue, projectId, summary, { source: "ingest-pass" })
+        await putIngestFlush(jobs, projectId, summary)
       }
     }
   }

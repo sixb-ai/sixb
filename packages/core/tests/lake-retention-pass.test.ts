@@ -12,7 +12,8 @@ import type { LakeMaintenance } from "../src/lake-storage"
 import type { LakeRetentionState } from "../src/maintenance/lake-retention-status"
 import { MaintenanceLoop } from "../src/maintenance/loop"
 import { lakeRetentionPass } from "../src/maintenance/passes/lake-retention-pass"
-import { InMemoryQueues } from "../src/queues"
+import { InMemoryJobStorage, type JobStorage } from "../src/storage/jobs"
+import type { JobPut } from "../src/workers"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
 const MINUTE = 60_000
@@ -22,35 +23,31 @@ const projectId = "project"
 /** Nine minutes past an hour, so a first request and an interval's start are told apart. */
 const STARTED_AT = new Date("2026-11-05T10:09:00.000Z")
 
-/** A lake lane, and what a worker would find on it: reading a request consumes it. */
-function lanes(queues = new InMemoryQueues()) {
+/** A jobs store, and what a lake worker would find in it: reading a request runs it. */
+function lanes(jobs: JobStorage = new InMemoryJobStorage()) {
   return {
-    queues,
+    jobs,
     async requested(): Promise<readonly string[]> {
-      const claimed = await queues.lake.claim({ projectId, workerId: "test", limit: 100 })
+      const intervals: string[] = []
+      for (;;) {
+        const job = await jobs.claimNext({ projectId, kinds: ["lake.retention"] })
+        if (!job) return intervals
 
-      for (const { job, leaseId } of claimed) {
-        await queues.lake.complete({ projectId, jobId: job.id, leaseId })
+        const { projectId: _, kind, key, execution } = job
+        await jobs.complete({ projectId, kind, key, executionToken: execution.token })
+        intervals.push(key)
       }
-
-      return claimed.flatMap(({ job }) =>
-        job.type === "lake.retention.requested" ? [job.payload.intervalStart] : []
-      )
     },
   }
 }
 
-function startLoop(
-  queue: Pick<InMemoryQueues["lake"], "enqueue">,
-  failures: unknown[] = [],
-  state: LakeRetentionState = "ok"
-) {
+function startLoop(jobs: JobPut, failures: unknown[] = [], state: LakeRetentionState = "ok") {
   const loop = new MaintenanceLoop({
     passes: [
       lakeRetentionPass({
         projectId,
         cleanupEveryMs: HOUR,
-        queue,
+        jobs,
         status: async () => ({ state }),
       }),
     ],
@@ -61,7 +58,7 @@ function startLoop(
   return loop
 }
 
-/** Lets a request the timer started reach the queue. */
+/** Lets a request the timer started reach storage. */
 async function settle(): Promise<void> {
   for (let turn = 0; turn < 20; turn += 1) await Promise.resolve()
 }
@@ -82,16 +79,16 @@ afterEach(() => {
 })
 
 describe("the lake-retention pass", () => {
-  test("requests the current interval as soon as it starts, under the interval's id", async () => {
-    const { queues } = lanes()
-    const loop = startLoop(queues.lake)
+  test("requests the current interval as soon as it starts, under the interval's key", async () => {
+    const { jobs } = lanes()
+    const loop = startLoop(jobs)
     await settle()
 
-    const [claimed] = await queues.lake.claim({ projectId, workerId: "test" })
+    const claimed = await jobs.claimNext({ projectId, kinds: ["lake.retention"] })
 
-    expect(claimed?.job).toMatchObject({
-      id: "lake-retention:2026-11-05T10:00:00.000Z",
-      type: "lake.retention.requested",
+    expect(claimed).toMatchObject({
+      kind: "lake.retention",
+      key: "2026-11-05T10:00:00.000Z",
       payload: { intervalStart: "2026-11-05T10:00:00.000Z" },
     })
     await loop.stop()
@@ -99,8 +96,8 @@ describe("the lake-retention pass", () => {
 
   // Reproduce: return `lastFinishedAt + cleanupEveryMs` from nextRunAt in lake-retention-pass.ts.
   test("then requests each interval as it starts, not one interval after the last request", async () => {
-    const { queues, requested } = lanes()
-    const loop = startLoop(queues.lake)
+    const { jobs, requested } = lanes()
+    const loop = startLoop(jobs)
     await settle()
     await requested()
 
@@ -116,36 +113,36 @@ describe("the lake-retention pass", () => {
     await loop.stop()
   })
 
-  // Reproduce: put a random suffix on the job id in lake-retention-pass.ts.
+  // Reproduce: put a random suffix on the job key in lake-retention-pass.ts.
   test("requests nothing more when it restarts within an interval", async () => {
-    const { queues, requested } = lanes()
+    const { jobs, requested } = lanes()
 
-    const first = startLoop(queues.lake)
+    const first = startLoop(jobs)
     await settle()
     await first.stop()
 
     jest.setSystemTime(STARTED_AT.getTime() + 20 * MINUTE)
-    const second = startLoop(queues.lake)
+    const second = startLoop(jobs)
     await settle()
     await second.stop()
 
     expect(await requested()).toEqual(["2026-11-05T10:00:00.000Z"])
   })
 
-  // Reproduce: set `requested` before the enqueue in lake-retention-pass.ts; the next try then
-  // waits for the next interval.
+  // Reproduce: set `requested` before the put in lake-retention-pass.ts; the next try then waits
+  // for the next interval.
   test("tries a failed request again a minute later, not an interval later", async () => {
-    const { queues, requested } = lanes()
+    const { jobs, requested } = lanes()
     const failures: unknown[] = []
     let refuse = true
-    const queue = {
-      enqueue: async (input: Parameters<typeof queues.lake.enqueue>[0]) => {
-        if (refuse) throw new Error("the queue is unreachable")
-        return queues.lake.enqueue(input)
+    const refusing: JobPut = {
+      put: async (input) => {
+        if (refuse) throw new Error("storage is unreachable")
+        return jobs.put(input)
       },
     }
 
-    const loop = startLoop(queue, failures)
+    const loop = startLoop(refusing, failures)
     await settle()
     expect(failures).toHaveLength(1)
 
@@ -165,17 +162,16 @@ describe("the lake-retention pass", () => {
   // Reproduce: drop the `requested` check from nextRunAt in lake-retention-pass.ts; the pass then
   // comes due again a minute after each request.
   test("asks for nothing else within the interval", async () => {
-    const { queues, requested } = lanes()
-    const enqueue = queues.lake.enqueue.bind(queues.lake)
+    const { jobs, requested } = lanes()
     let requests = 0
-    const queue = {
-      enqueue: async (input: Parameters<typeof enqueue>[0]) => {
+    const counting: JobPut = {
+      put: async (input) => {
         requests += 1
-        return enqueue(input)
+        return jobs.put(input)
       },
     }
 
-    const loop = startLoop(queue)
+    const loop = startLoop(counting)
     await settle()
     await advance(30 * MINUTE)
 
@@ -191,9 +187,9 @@ describe("a request nobody answers", () => {
   // drop the `status` check from run in lake-retention-pass.ts.
   test("says so in the orchestrator's output", async () => {
     const warn = spyOn(console, "warn").mockImplementation(() => {})
-    const { queues } = lanes()
+    const { jobs } = lanes()
 
-    const loop = startLoop(queues.lake, [], "no-worker")
+    const loop = startLoop(jobs, [], "no-worker")
     await settle()
     await loop.stop()
 
@@ -202,9 +198,9 @@ describe("a request nobody answers", () => {
 
   test("says nothing when a worker answers", async () => {
     const warn = spyOn(console, "warn").mockImplementation(() => {})
-    const { queues, requested } = lanes()
+    const { jobs, requested } = lanes()
 
-    const loop = startLoop(queues.lake)
+    const loop = startLoop(jobs)
     await settle()
     await loop.stop()
 
@@ -257,9 +253,7 @@ describe("SixbHost.startMaintenance", () => {
     const sixb = host({})
 
     expect(await runMaintenance(sixb)).toContain("lake-retention")
-    expect(await lanes(sixb.queues as InMemoryQueues).requested()).toEqual([
-      "2026-11-05T10:00:00.000Z",
-    ])
+    expect(await lanes(sixb.storage.jobs).requested()).toEqual(["2026-11-05T10:00:00.000Z"])
   })
 
   // The heartbeat lists every pass the loop runs, so this cannot pass for want of time.

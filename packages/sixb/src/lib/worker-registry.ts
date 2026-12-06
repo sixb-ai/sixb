@@ -35,7 +35,6 @@ export type QueueWorkerProcess = Worker & {
 export interface WorkerCreationOptions {
   readonly agentApiBaseUrl?: string
   readonly workerConcurrency?: WorkerConcurrency
-  readonly vectorConcurrency?: number
   readonly subagentConcurrency?: number
   readonly subagentConcurrencyPerRun?: number
 }
@@ -89,7 +88,6 @@ const workerFactories: Record<WorkerType, WorkerFactory> = {
     create: (sixb, options) =>
       new ProjectionWorker(sixb, {
         concurrency: options.workerConcurrency?.projection,
-        vectorConcurrency: options.vectorConcurrency,
       }),
   },
   workflow: {

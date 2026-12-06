@@ -4,13 +4,12 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { LocalLakeStorage } from "@sixb/lake-local"
-import { SqliteStorage } from "@sixb/sqlite"
 import { $ } from "bun"
 import { startRoleUntilReadyThenStop } from "./shared/cli-process"
 
-// Real roles in real processes, sharing a real queue: what cannot be shown in one process is that
-// a webhook reaches the lake with no orchestrator running. Its own Redis, on a port Docker picks,
-// so it runs beside the packages' suites.
+// Real roles in real processes, sharing real storage: what cannot be shown in one process is that a
+// webhook reaches the lake with no orchestrator running. Its own Redis for the broker, on a port
+// Docker picks, so it runs beside the packages' suites.
 
 const repoRoot = resolve(import.meta.dir, "..", "..", "..")
 const cliEntry = resolve(import.meta.dir, "..", "src", "index.ts")
@@ -25,9 +24,6 @@ const TEST_TIMEOUT_MS = 90_000
 
 const redisContainer = `sixb-ingest-roles-${randomUUID()}`
 let redisUrl = ""
-
-/** The enqueue's bound, with room for the request around it on a loaded machine. */
-const ANSWERS_WITHOUT_REDIS_MS = 5_000
 
 const directories: string[] = []
 
@@ -156,20 +152,8 @@ async function untilInLake(directory: string, rows: number) {
   throw new Error(`${rows} row(s) did not reach the lake within ${REACHES_LAKE_TIMEOUT_MS} ms.`)
 }
 
-/** What the inbox holds, read through the storage the roles share. */
-async function pendingDeliveries(directory: string): Promise<number> {
-  const storage = new SqliteStorage({ path: join(directory, "storage.db") })
-
-  try {
-    const summaries = await storage.datasetIngest.summarize({ projectId: "ingest-roles" })
-    return summaries.reduce((count, summary) => count + summary.pendingDeliveries, 0)
-  } finally {
-    await storage.close()
-  }
-}
-
 describe("ingestion across roles", () => {
-  // Reproduce: drop the `tryEnqueueIngestFlush` call from `ingest` (datasets/execution.ts).
+  // Reproduce: drop the `tryPutIngestFlush` call from `ingest` (datasets/execution.ts).
   test(
     "a webhook reaches the lake with no orchestrator running",
     async () => {
@@ -206,41 +190,12 @@ describe("ingestion across roles", () => {
     TEST_TIMEOUT_MS
   )
 
-  // Reproduce: await the enqueue without its bound in `tryEnqueueIngestFlush`; the webhook then
-  // waits on the queue's reconnects.
-  test(
-    "a webhook answers promptly once Redis is gone, with its changes stored",
-    async () => {
-      const { directory, env } = await project()
-      const container = `sixb-ingest-roles-${randomUUID()}`
-
-      try {
-        const ownRedis = { ...env, SIXB_E2E_REDIS_URL: await startRedis(container) }
-
-        await whileServing(ownRedis, async (send) => {
-          await $`docker rm -f ${container}`.quiet()
-
-          const startedAt = Date.now()
-          const response = await send("1")
-
-          expect(response.status).toBe(200)
-          expect(Date.now() - startedAt).toBeLessThan(ANSWERS_WITHOUT_REDIS_MS)
-        })
-
-        expect(await pendingDeliveries(directory)).toBe(1)
-      } finally {
-        await $`docker rm -f ${container}`.quiet().nothrow()
-      }
-    },
-    TEST_TIMEOUT_MS
-  )
-
   // Reproduce: leave `ingest` out of the createReconciliationPasses call in lib/runtime.ts.
   test(
-    "a flush the queue refused is queued by the orchestrator's pass",
+    "a flush whose job storage refused is asked for by the orchestrator's pass",
     async () => {
       const { directory, env } = await project()
-      const refusing = { ...env, SIXB_E2E_REFUSE_ENQUEUE: "1" }
+      const refusing = { ...env, SIXB_E2E_REFUSE_JOBS: "1" }
 
       await whileServing(refusing, async (send) => {
         expect((await send("1")).status).toBe(200)

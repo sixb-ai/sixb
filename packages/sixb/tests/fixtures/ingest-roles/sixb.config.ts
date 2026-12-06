@@ -43,10 +43,13 @@ const prefix = `ingest-roles-${basename(directory)}`
 
 const queues = new BullMqQueues({ connection: redisUrl, prefix })
 
-// A queue that refuses: what `ingest` must survive and the orchestrator's `ingest` pass repairs.
-if (process.env.SIXB_E2E_REFUSE_ENQUEUE) {
-  queues.lake.enqueue = async () => {
-    throw new Error("[ingest-roles fixture] The queue refuses this job.")
+const storage = new SqliteStorage({ path: join(directory, "storage.db") })
+
+// Storage that refuses the flush's job: what `ingest` must survive and the orchestrator's `ingest`
+// pass repairs. Set for the API process alone.
+if (process.env.SIXB_E2E_REFUSE_JOBS) {
+  storage.jobs.put = async () => {
+    throw new Error("[ingest-roles fixture] Storage refuses this job.")
   }
 }
 
@@ -55,7 +58,7 @@ export const sixb = new SixbHost({
   ontology: [],
   datasets: [people],
   connectors: [crm],
-  storage: new SqliteStorage({ path: join(directory, "storage.db") }),
+  storage,
   lakeStorage: new LocalLakeStorage({ path: join(directory, "lake") }),
   blobStorage: new InMemoryBlobStorage(),
   broker: new RedisBroker({ connection: { url: redisUrl }, prefix }),

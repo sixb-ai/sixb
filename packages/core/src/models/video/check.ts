@@ -1,6 +1,5 @@
 import type { BlobStorage, FileRef } from "../../blob-storage/types"
 import type { ReadonlyJsonObject } from "../../json"
-import type { AgentQueueJob, Queue } from "../../queues"
 import type { SixbHostContext } from "../../runtime/types"
 import {
   AiLimitStorageError,
@@ -8,6 +7,7 @@ import {
   type AiUsageStorage,
 } from "../../storage"
 import type { ExecutionRecord } from "../../storage/executions"
+import { type JobPut, putJob } from "../../workers/job-kinds"
 import type { ModelCatalog } from "../catalog"
 import { ModelProviderError } from "../errors"
 import type { ModelCallEndEvent, ModelUsage } from "../events"
@@ -44,7 +44,7 @@ export interface StoredVideoResult {
   readonly warnings: readonly string[]
 }
 
-/** What checking on a generation needs, in a request or in a queue job. */
+/** What checking on a generation needs, in a request or in a job. */
 export interface VideoCheckContext {
   readonly projectId: string
   readonly storage: Pick<SixbHostContext["storage"], "executions"> & {
@@ -138,22 +138,19 @@ export function storedVideoResult(record: AiModelCallOperationRecord): StoredVid
 
 // ── The scheduled check ─────────────────────────────────────
 
-/** The host a queue job checks a generation with, outside any request. */
+/** The host a job checks a generation with, outside any request. */
+/** `queues` carries the recovery of a check's usage that storage could not record. */
 export type VideoCheckHost = Pick<SixbHostContext, "projectId" | "storage" | "queues"> & {
   readonly catalog: ModelCatalog | undefined
   readonly blobs: BlobStorage | undefined
 }
 
-function checkJobId(callId: string): string {
-  return `agt_model_call_check_${callId}`
-}
-
 /**
- * Check on a generation later from the agent worker's queue, so it settles, and its budget is
+ * Check on a generation later in an `agent.model-call.check` job, so it settles, and its budget is
  * released, even when no client asks again. One job per call: scheduling again moves it.
  */
 export async function scheduleVideoCheck(
-  queue: Pick<Queue<AgentQueueJob>, "enqueue">,
+  jobs: JobPut,
   record: Pick<AiModelCallOperationRecord, "projectId" | "callId" | "createdAt">
 ): Promise<void> {
   const age = Date.now() - record.createdAt.getTime()
@@ -161,23 +158,19 @@ export async function scheduleVideoCheck(
     Math.max(age / 4, SCHEDULED_CHECK_MIN_DELAY_MS),
     SCHEDULED_CHECK_MAX_DELAY_MS
   )
-  await queue.enqueue({
+  await putJob(jobs, {
     projectId: record.projectId,
-    jobs: [
-      {
-        id: checkJobId(record.callId),
-        type: "agent.model-call.check.requested",
-        payload: { callId: record.callId },
-        availableAt: new Date(Date.now() + delay).toISOString(),
-        replace: true,
-      },
-    ],
+    kind: "agent.model-call.check",
+    key: record.callId,
+    payload: { callId: record.callId },
+    delayMs: delay,
+    replace: true,
   })
 }
 
 /**
- * The agent worker's check job: look at the generation once, then schedule the next look while it
- * runs. A failure to ask throws, and the worker retries the job.
+ * The check job: look at the generation once, then schedule the next look while it runs. A
+ * failure to ask throws, for the job to try again.
  */
 export async function runScheduledVideoCheck(
   host: VideoCheckHost,
@@ -202,7 +195,7 @@ export async function runScheduledVideoCheck(
     record,
     { signal }
   )
-  if (checked.status === "pending") await scheduleVideoCheck(host.queues.agents, checked)
+  if (checked.status === "pending") await scheduleVideoCheck(host.storage.jobs, checked)
 }
 
 // ── Settling ────────────────────────────────────────────────

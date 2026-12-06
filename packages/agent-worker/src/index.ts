@@ -4,5 +4,6 @@ export type {
   CompactionStartedInput,
   StreamSink,
 } from "@sixb/core/internal/agents"
+export { type AgentJobHost, agentJobHandlers } from "./jobs"
 export type { AgentWorkerHost, AgentWorkerOptions } from "./types"
 export { AgentWorker } from "./worker"

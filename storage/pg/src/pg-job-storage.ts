@@ -3,6 +3,7 @@ import {
   claimedJob,
   holdsJob,
   JOB_COLUMNS,
+  JOB_PURGE_BATCH,
   JOB_RETENTION_MS,
   type JobRelease,
   type JobRow,
@@ -108,7 +109,7 @@ export class PgJobStorage implements JobStorage {
   }
 
   retry(input: RetryJobInput): Promise<boolean> {
-    return this.release(input, { type: "retry", error: input.error })
+    return this.release(input, { type: "retry", error: input.error, delayMs: input.delayMs })
   }
 
   handBack(input: JobLeaseInput): Promise<boolean> {
@@ -116,14 +117,21 @@ export class PgJobStorage implements JobStorage {
   }
 
   async purge(input: { readonly projectId: string }): Promise<number> {
-    const rows = await this.sql.unsafe(
-      `DELETE FROM jobs
-       WHERE project_id = $1 AND state IN ('done', 'failed')
-         AND finished_at <= now() - $2 * interval '1 millisecond'
-       RETURNING 1`,
-      [input.projectId, JOB_RETENTION_MS]
-    )
-    return rows.length
+    let purged = 0
+    // In batches, each its own statement: a day of finished jobs never holds one long lock.
+    for (;;) {
+      const deleted = await this.sql.unsafe(
+        `DELETE FROM jobs WHERE ctid = ANY(ARRAY(
+           SELECT ctid FROM jobs
+           WHERE project_id = $1 AND state IN ('done', 'failed')
+             AND finished_at <= now() - $2 * interval '1 millisecond'
+           LIMIT $3
+         ))`,
+        [input.projectId, JOB_RETENTION_MS, JOB_PURGE_BATCH]
+      )
+      purged += deleted.count
+      if (deleted.count < JOB_PURGE_BATCH) return purged
+    }
   }
 
   private release(input: JobLeaseInput, release: JobRelease): Promise<boolean> {

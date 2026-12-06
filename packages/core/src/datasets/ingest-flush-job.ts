@@ -1,19 +1,15 @@
 import { createHash } from "node:crypto"
-import type { JsonValue } from "../json"
 import { stableJsonStringify } from "../json"
-import type { Queues } from "../queues/types"
 import type { DatasetIngestSummary } from "../storage/dataset-ingest"
-import { ingestFlushJobId } from "../workers/job-ids"
+import { type JobPut, putJob } from "../workers/job-kinds"
 import type { DatasetDefinition } from "./types"
 import { lakeDatasetDefinition } from "./write"
 
-export type DatasetIngestFlushQueue = Pick<Queues["lake"], "enqueue">
-
 /**
- * The longest a caller waits for the queue. The changes are already stored, so a queue that does
- * not answer costs a webhook this much at most, and the attempt goes on behind it.
+ * The longest a caller waits for the job to be stored. The changes are already stored, so storage
+ * that does not answer costs a webhook this much at most, and the attempt goes on behind it.
  */
-const ENQUEUE_BOUND_MS = 1_000
+const PUT_BOUND_MS = 1_000
 
 /** Deliveries waiting this long with no flush progress, and no flush running or failing, stall. */
 const STALLED_AFTER_MS = 10 * 60_000
@@ -36,48 +32,43 @@ export interface DatasetIngestFlushRef {
 }
 
 /**
- * Queues the flush a request names: the request is the job's id, so whoever asks, its deliveries
- * queue one job.
+ * Asks for the flush a request names: the request is the job's key, so whoever asks, its
+ * deliveries make one job. One that failed for good, its workers lost each time, is asked for
+ * again: the changes still wait, and nothing else would write them.
  */
-export async function enqueueIngestFlush(
-  queue: DatasetIngestFlushQueue,
+export async function putIngestFlush(
+  jobs: JobPut,
   projectId: string,
-  flush: DatasetIngestFlushRef,
-  metadata: Readonly<Record<string, JsonValue>>
+  flush: DatasetIngestFlushRef
 ): Promise<void> {
-  await queue.enqueue({
+  await putJob(jobs, {
     projectId,
-    jobs: [
-      {
-        id: ingestFlushJobId(flush.datasetId, flush.request),
-        type: "dataset.ingest.flush.requested",
-        payload: { datasetId: flush.datasetId },
-        metadata,
-      },
-    ],
+    kind: "dataset.ingest.flush",
+    key: `${flush.datasetId}:${flush.request}`,
+    payload: { datasetId: flush.datasetId },
+    replace: "failed",
   })
 }
 
 /**
- * Queues a flush from code whose changes are already stored: a queue that fails or hangs must not
- * fail or hold it. The request stays open in the inbox, so a later delivery asks again, and so does
- * the orchestrator's `ingest` pass.
+ * Asks for a flush from code whose changes are already stored: storage that fails or hangs must
+ * not fail or hold it. The request stays open in the inbox, so a later delivery asks again, and so
+ * does the orchestrator's `ingest` pass.
  */
-export async function tryEnqueueIngestFlush(
-  queue: DatasetIngestFlushQueue,
+export async function tryPutIngestFlush(
+  jobs: JobPut,
   projectId: string,
-  flush: DatasetIngestFlushRef,
-  metadata: Readonly<Record<string, JsonValue>>
+  flush: DatasetIngestFlushRef
 ): Promise<void> {
   const warn = (reason: unknown) => {
     console.warn(
-      `[Sixb] Could not queue the flush of dataset '${flush.datasetId}'; its changes are stored, and it is asked for again.`,
+      `[Sixb] Could not ask for the flush of dataset '${flush.datasetId}'; its changes are stored, and it is asked for again.`,
       reason
     )
   }
 
   let timer: ReturnType<typeof setTimeout> | undefined
-  const answered = enqueueIngestFlush(queue, projectId, flush, metadata).then(
+  const answered = putIngestFlush(jobs, projectId, flush).then(
     () => true,
     (error: unknown) => {
       warn(error)
@@ -85,11 +76,11 @@ export async function tryEnqueueIngestFlush(
     }
   )
   const outOfTime = new Promise<boolean>((resolve) => {
-    timer = setTimeout(() => resolve(false), ENQUEUE_BOUND_MS)
+    timer = setTimeout(() => resolve(false), PUT_BOUND_MS)
   })
 
   if (!(await Promise.race([answered, outOfTime]))) {
-    warn(`The queue did not answer within ${ENQUEUE_BOUND_MS} ms.`)
+    warn(`Storage did not answer within ${PUT_BOUND_MS} ms.`)
   }
 
   clearTimeout(timer)

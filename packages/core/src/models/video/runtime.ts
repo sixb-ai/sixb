@@ -136,7 +136,7 @@ export function createVideoRuntime(
       }),
     })
 
-    // Kept, with its check queued, before the provider has it: a job the provider bills always
+    // Kept, with its check asked for, before the provider has it: a job the provider bills always
     // has a record, and a check that settles it if this process stops.
     const initial: StoredVideoRequest = {
       n: request.n,
@@ -163,7 +163,7 @@ export function createVideoRuntime(
 
     let started: VideoModelStart
     try {
-      await scheduleVideoCheck(runtime.queues.agents, record)
+      await scheduleVideoCheck(runtime.storage.jobs, record)
       signal.throwIfAborted()
       started = await model.start({
         callId,

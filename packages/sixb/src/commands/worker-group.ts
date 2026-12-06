@@ -8,11 +8,7 @@ const DEFAULT_WORKER_DRAIN_TIMEOUT_MS = 60_000
 import { recordApiPublicOrigin, stopSixbProviders, waitForWorkerFailure } from "../lib/runtime"
 import { assertShareableProviders } from "../lib/shareable-providers"
 import { migrateStorageForRole } from "../lib/storage-migration"
-import {
-  resolveSubagentConcurrency,
-  resolveVectorConcurrency,
-  resolveWorkerConcurrency,
-} from "../lib/worker-concurrency"
+import { resolveSubagentConcurrency, resolveWorkerConcurrency } from "../lib/worker-concurrency"
 import {
   agentRuntimeRequired,
   assertWorkerInputs,
@@ -37,7 +33,6 @@ export interface WorkerGroupOptions {
   workerTypes?: readonly string[]
   apiPublicOrigin?: string
   concurrency?: readonly string[]
-  vectorConcurrency?: string
   subagentConcurrency?: string
   subagentConcurrencyPerRun?: string
 }
@@ -49,7 +44,6 @@ export async function runWorkerGroup(options: WorkerGroupOptions = {}) {
   // fails fast, just like `sixb serve worker`.
   const requestedTypes = (options.workerTypes ?? []).map(resolveWorkerTypeToStart)
   const workerConcurrency = resolveWorkerConcurrency(options.concurrency)
-  const vectorConcurrency = resolveVectorConcurrency(options.vectorConcurrency)
   const subagents = resolveSubagentConcurrency({
     perWorker: options.subagentConcurrency,
     perRun: options.subagentConcurrencyPerRun,
@@ -112,7 +106,6 @@ export async function runWorkerGroup(options: WorkerGroupOptions = {}) {
       createWorkerForType(host, workerType, {
         agentApiBaseUrl: options.apiPublicOrigin,
         workerConcurrency,
-        vectorConcurrency,
         ...subagents,
       })
     )

@@ -1,5 +1,4 @@
-import type { Queues } from "../../queues"
-import { lakeRetentionJobId } from "../../workers/job-ids"
+import { type JobPut, putJob } from "../../workers/job-kinds"
 import type { LakeRetentionStatus } from "../lake-retention-status"
 import type { MaintenancePass } from "../loop"
 
@@ -14,20 +13,20 @@ const REQUEST_RETRY_MS = 60_000
 export interface LakeRetentionPassInput {
   readonly projectId: string
   readonly cleanupEveryMs: number
-  readonly queue: Pick<Queues["lake"], "enqueue">
+  readonly jobs: JobPut
   status(): Promise<Pick<LakeRetentionStatus, "state">>
 }
 
 /**
  * Asks a lake worker for retention once per interval, at the interval's start and on the first run.
- * Intervals are counted from the epoch and name the job, so a restart or a second orchestrator
- * requests nothing more while the queue remembers that job.
+ * Intervals are counted from the epoch and key the job, so a restart or a second orchestrator
+ * requests nothing more while storage keeps that job.
  *
  * A worker list can leave the lake worker out in ways nothing can tell at startup, such as separate
  * `sixb serve worker <type>` processes, so each request says when the last one went unanswered.
  */
 export function lakeRetentionPass(input: LakeRetentionPassInput): MaintenancePass {
-  const { projectId, cleanupEveryMs, queue, status } = input
+  const { projectId, cleanupEveryMs, jobs, status } = input
   let requested: number | null = null
 
   const intervalOf = (time: Date): number =>
@@ -48,15 +47,11 @@ export function lakeRetentionPass(input: LakeRetentionPassInput): MaintenancePas
       const interval = intervalOf(new Date())
       const intervalStart = new Date(interval).toISOString()
 
-      await queue.enqueue({
+      await putJob(jobs, {
         projectId,
-        jobs: [
-          {
-            id: lakeRetentionJobId(intervalStart),
-            type: "lake.retention.requested",
-            payload: { intervalStart },
-          },
-        ],
+        kind: "lake.retention",
+        key: intervalStart,
+        payload: { intervalStart },
       })
 
       requested = interval

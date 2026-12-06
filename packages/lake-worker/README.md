@@ -1,7 +1,7 @@
 # @sixb/lake-worker
 
-Queue worker for lake work that must not run in the process that asks for it: retention, and
-writing ingested changes. It consumes the `lake` queue, so lake work never takes a slot from the
+Job worker for lake work that must not run in the process that asks for it: retention, and
+writing ingested changes. It claims their `jobs` rows, so lake work never takes a slot from the
 syncs and pipelines that write the lake, and the orchestrator never touches the catalog.
 
 You normally do not import it. `sixb serve worker lake` and `sixb serve worker-group` construct it
@@ -9,10 +9,10 @@ for you, and `sixb dev` starts it when lake retention runs on its own or a datas
 
 ## What it runs
 
-`lake.retention.requested`: the retention of replaced dataset versions and the files only they
-read. The orchestrator's `lake-retention` pass requests it once per `cleanupEvery` interval. The job
-id names the interval, so a restart or a second orchestrator requests nothing more while the queue
-remembers the job.
+`lake.retention`: the retention of replaced dataset versions and the files only they read. The
+orchestrator's `lake-retention` pass asks for it once per `cleanupEvery` interval. The job's key is
+the interval's start, so a restart or a second orchestrator asks for nothing more while the job, or
+its finished row for a day, is there.
 
 One run:
 
@@ -24,21 +24,21 @@ One run:
   consumes the requests: Console › Lake health reads it from the API.
 - Is not retried when it fails. It reports `lake.retention.failed` to `onError` once, and the next
   interval's request tries again.
-- Returns to the queue on shutdown, without a failure. Shutdown stops a pass that is waiting; one
+- Is handed back on shutdown, without a failure. Shutdown stops a pass that is waiting; one
   that is deleting finishes first.
 - Never waits for long on the reads of its own process. DuckLake's file deletion gives reads about
   half a minute to end, then leaves the files to the next pass with `hasMore`.
 
-`dataset.ingest.flush.requested`: writes one dataset's ingested changes through
+`dataset.ingest.flush`: writes one dataset's ingested changes through
 `getDatasetIngestRuntime(host).flush` (see `packages/core/src/datasets/ingest-flush.ts`). No
-orchestrator is involved: `ingest` queues the job itself, waiting one second at most, and a later
+orchestrator is involved: `ingest` puts the job itself, waiting one second at most, and a later
 `ingest` asks again for a request left open for 30 s. The orchestrator's `ingest` pass does the same
 when no other call comes.
 
-- Its id names the flush request (`ingest-flush:<dataset>:<request>`), so the deliveries of one
-  request queue one job.
+- Its key names the flush request (`<dataset>:<request>`), so the deliveries of one request ask for
+  one job.
 - A job takes batches for 30 s, then hands over: it leaves the rest to a new request, never to its
-  own, whose id the queue would ignore. A server embedded with `createSixbServer` has no such job:
+  own, whose finished row would absorb the ask. A server embedded with `createSixbServer` has no such job:
   `ingest` itself flushes until nothing is left (`flushAll`).
 - When another flush holds the dataset, the job tries again a second later, until that flush
   releases it.

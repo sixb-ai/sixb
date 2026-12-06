@@ -5,7 +5,6 @@ import {
   type RunningOrchestratorRuntime,
   startOrchestratorRuntime,
   stopSixbProviders,
-  waitForWorkerFailure,
 } from "../lib/runtime"
 import { migrateStorageForRole } from "../lib/storage-migration"
 import { printStopping, renderCliError, renderStatic, roleView, startTask } from "../ui"
@@ -38,7 +37,7 @@ export async function runOrchestrator(options: OrchestratorOptions = {}) {
       roleView({
         command: "orchestrator",
         name: sixb.id,
-        items: [{ label: "role", value: "event dispatch, cron and upkeep" }],
+        items: [{ label: "role", value: "event dispatch, cron, upkeep and background jobs" }],
         storage: migration.summary,
         warnings: runtime.warnings,
       })
@@ -54,7 +53,7 @@ export async function runOrchestrator(options: OrchestratorOptions = {}) {
         }
         sixb = null
       }),
-      waitForWorkerFailure(runtime.orchestratorWorker),
+      runtime.waitForWorkerFailure(),
     ])
   } catch (error) {
     app.stop()

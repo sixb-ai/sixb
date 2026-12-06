@@ -405,7 +405,7 @@ export interface Storage {
   maintenanceHeartbeats?: MaintenanceHeartbeatStorage
   lakeRetentionRuns?: LakeRetentionRunStorage
   /** Work that belongs to no run, claimed and leased as runs are. */
-  jobs?: JobStorage
+  jobs: JobStorage
   connectorConnections?: ConnectorConnectionStorage
   activity?: ActivityStorage
 

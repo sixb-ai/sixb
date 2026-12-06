@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { ClaimedJob, JobRef, JobStorage, PutJobInput } from "../storage/jobs"
+import { JOB_PURGE_BATCH } from "../storage/jobs/plan"
 
 export interface JobStorageContractSuiteOptions<TStorage extends JobStorage> {
   /** Returns an isolated store for every test. */
@@ -239,21 +240,28 @@ export function runJobStorageContractSuite<TStorage extends JobStorage>(
           expect(await jobs.get(ref)).toMatchObject({ state: "running", attempt: 2 })
         }))
 
-      // Reproduce: count `attempt` down from a lapsed claim's; a job that kills its worker runs on
-      // forever.
-      test("a job whose claims all lapsed fails on the claim after its fifth", () =>
+      // Reproduce: count `attempt` down from a lapsed claim's, and a job that kills its worker runs
+      // on forever; fail it inside the claim, and its kind never hears why it ended.
+      test("a job whose claims all lapsed comes back given up, and its retry fails it", () =>
         withJobs(async (jobs) => {
           await put(jobs, {})
           for (let attempt = 1; attempt <= 5; attempt += 1) {
-            expect(await claim(jobs)).toMatchObject({ attempt })
+            const job = await claim(jobs)
+            expect(job).toMatchObject({ attempt })
+            expect(job?.givenUp).toBeUndefined()
             await options.elapse(jobs, MINUTE)
           }
 
-          expect(await claim(jobs)).toBeNull()
+          const givenUp = await claim(jobs)
+          expect(givenUp).toMatchObject({ attempt: 6 })
+          expect(givenUp?.givenUp).toContain("stopped 5 times")
+          expect(await jobs.retry({ ...held(givenUp), error: givenUp?.givenUp ?? "" })).toBe(true)
+
           const failed = await jobs.get(ref)
-          expect(failed).toMatchObject({ state: "failed", attempt: 5 })
+          expect(failed).toMatchObject({ state: "failed", attempt: 6 })
           expect(failed?.error).toContain("stopped 5 times")
           expect(failed?.finishedAt).toBeInstanceOf(Date)
+          expect(await claim(jobs)).toBeNull()
         }))
 
       // Reproduce: claim a lapsed job's own payload while it holds a replacement.
@@ -304,6 +312,21 @@ export function runJobStorageContractSuite<TStorage extends JobStorage>(
           expect(failed).toMatchObject({ state: "failed", attempt: 5, error: "failure 5" })
           expect(failed?.finishedAt).toBeInstanceOf(Date)
           expect(failed?.execution).toBeUndefined()
+        }))
+
+      // Reproduce: ignore `delayMs` in the release plan; the retry waits its one-second backoff.
+      test("a retry with a delay waits it instead of its backoff, and spends its attempt", () =>
+        withJobs(async (jobs) => {
+          await put(jobs, {})
+          const job = await claim(jobs)
+
+          expect(await jobs.retry({ ...held(job), error: "busy", delayMs: 30_000 })).toBe(true)
+          expect(await jobs.get(ref)).toMatchObject({ state: "waiting", attempt: 1 })
+
+          await options.elapse(jobs, 30_000 - SLACK_MS)
+          expect(await claim(jobs)).toBeNull()
+          await options.elapse(jobs, SLACK_MS)
+          expect(await claim(jobs)).toMatchObject({ attempt: 2 })
         }))
 
       // Reproduce: spend the attempt on a hand-back; every deploy uses up an attempt of each job.
@@ -372,6 +395,23 @@ export function runJobStorageContractSuite<TStorage extends JobStorage>(
           await jobs.get({ projectId: "another-project", kind, key: "elsewhere" })
         ).toMatchObject({ state: "done" })
       }))
+
+    // Reproduce: return after the first batch in `purge`; the job past it stays.
+    // A thousand jobs through a database pool takes seconds.
+    test(
+      "the purge deletes past its batch size",
+      () =>
+        withJobs(async (jobs) => {
+          const keys = Array.from({ length: JOB_PURGE_BATCH + 1 }, (_, n) => `done-${n}`)
+          await Promise.all(keys.map((key) => put(jobs, {}, { key })))
+          await Promise.all(keys.map(async () => jobs.complete(held(await claim(jobs)))))
+
+          await options.elapse(jobs, DAY)
+          expect(await jobs.purge({ projectId })).toBe(JOB_PURGE_BATCH + 1)
+          expect(await jobs.get({ ...ref, key: `done-${JOB_PURGE_BATCH}` })).toBeNull()
+        }),
+      30_000
+    )
   })
 }
 

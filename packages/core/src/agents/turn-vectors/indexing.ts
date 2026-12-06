@@ -17,12 +17,13 @@ import type {
   AgentTurnVectorStore,
 } from "../../storage/agents"
 import { VECTOR_INDEXING_FAILURE_CODES } from "../../storage/ontology/vector-indexing"
+import { putJob } from "../../workers/job-kinds"
 import { agentTurnVectorConfiguration } from "./configuration"
 import { type AgentTurn, agentTurnChunks, splitAgentTurns } from "./turns"
 
 /**
  * How many conversations behind one repair pass asks to index. A job already waiting takes the
- * next ask of its id, so passes never pile batches up on the lane.
+ * next ask of its thread, so passes never pile batches up.
  */
 const REPAIR_LIMIT = 200
 const MESSAGE_PAGE_SIZE = 200
@@ -62,8 +63,8 @@ export interface AgentTurnIndexing {
    */
   repair(): Promise<void>
   /**
-   * Index what changed in a thread since its index was written, as the job's `attempt`. The
-   * `turnIndexing` lane's job runs it.
+   * Index what changed in a thread since its index was written. The `agent.thread.index` job runs
+   * it, and its calls are recorded under the job's `attempt`.
    */
   index(threadId: string, attempt: number, signal: AbortSignal): Promise<void>
 }
@@ -80,8 +81,9 @@ export function getAgentTurnIndexing(host: object): AgentTurnIndexing | undefine
 }
 
 /**
- * One job id per thread. Asked again with `replace`, a waiting job takes the new ask, and a claimed
- * one keeps its delivery while the ask waits behind it: two workers never index a thread at once.
+ * What a thread's indexing is recorded as: its calls' source. The job is the thread's own, keyed by
+ * the thread: asked again with `replace`, a waiting job takes the new ask, and a running one keeps
+ * its claim while the ask waits behind it, so two workers never index a thread at once.
  */
 export function agentTurnIndexJobId(threadId: string): string {
   return `agt_turns_${threadId}`
@@ -101,7 +103,7 @@ interface PreparedTurn {
   readonly reused: readonly (readonly number[] | undefined)[]
 }
 
-/** The delivery a job's calls are recorded as, and what stops them. */
+/** The attempt a job's calls are recorded under, and what stops them. */
 interface EmbeddingJob {
   readonly attempt: number
   readonly signal: AbortSignal
@@ -125,18 +127,17 @@ export function createAgentTurnIndexing(runtime: SixbHostContext): AgentTurnInde
     }
   }
 
-  const enqueue = async (threadIds: readonly string[]): Promise<void> => {
-    if (threadIds.length === 0) return
-    await runtime.queues.turnIndexing.enqueue({
-      projectId,
-      jobs: threadIds.map((threadId) => ({
-        id: agentTurnIndexJobId(threadId),
-        type: "agent.thread.index.requested" as const,
+  const ask = async (threadIds: readonly string[]): Promise<void> => {
+    for (const threadId of threadIds) {
+      await putJob(runtime.storage.jobs, {
+        projectId,
+        kind: "agent.thread.index",
+        key: threadId,
         payload: { threadId },
-        // A job of this id that ran while the turn held the thread did nothing: ask again.
+        // A job of this thread that ran while the turn held it did nothing: ask again.
         replace: true,
-      })),
-    })
+      })
+    }
   }
 
   return {
@@ -151,7 +152,7 @@ export function createAgentTurnIndexing(runtime: SixbHostContext): AgentTurnInde
       })
       if (!progress || progress.current || progress.halted || isDeferred(progress)) return
 
-      await enqueue([threadId])
+      await ask([threadId])
     },
 
     async repair() {
@@ -164,7 +165,7 @@ export function createAgentTurnIndexing(runtime: SixbHostContext): AgentTurnInde
         configuration: target.configuration,
         limit: REPAIR_LIMIT,
       })
-      await enqueue(behind.map((thread) => thread.threadId))
+      await ask(behind.map((thread) => thread.threadId))
     },
 
     async index(threadId, attempt, signal) {
