@@ -1434,6 +1434,7 @@ export class PgWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunStorag
       SET execution_lease_expires_at = now() + ${RUN_LEASE_MS} * interval '1 millisecond'
       WHERE project_id = ${input.projectId} AND node_run_id = ${input.nodeRunId}
         AND status = 'running' AND execution_token = ${input.executionToken}
+        AND execution_lease_expires_at > clock_timestamp()
       RETURNING node_run_id
     `
     return rows.length > 0

@@ -84,17 +84,20 @@ export class SqliteJobStorage implements JobStorage {
   }
 
   async renew(input: JobLeaseInput): Promise<boolean> {
+    const now = new Date()
     const renewed = this.db
       .query(
         `UPDATE jobs SET execution_lease_expires_at = ?
-         WHERE project_id = ? AND kind = ? AND key = ? AND state = 'running' AND execution_token = ?`
+         WHERE project_id = ? AND kind = ? AND key = ? AND state = 'running' AND execution_token = ?
+           AND execution_lease_expires_at > ?`
       )
       .run(
-        jobLeaseFrom(new Date()).toISOString(),
+        jobLeaseFrom(now).toISOString(),
         input.projectId,
         input.kind,
         input.key,
-        input.executionToken
+        input.executionToken,
+        now.toISOString()
       )
     return renewed.changes > 0
   }

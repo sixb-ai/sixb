@@ -58,9 +58,10 @@ so a run taken twice is impossible rather than a duplicate to detect.
 | Hand-back after a stop | lease ends now, attempt given back | none |
 
 `keepLease` is the renewal and the giving up, shared by `RunClaimWorker`, `JobWorker` and the agent
-worker, and `claimLoop` the slots and the idle look, shared by the first two. A
-renewal that finds another token on the run means the run was lost: the execution aborts and hands
-nothing back. A worker with nothing to take looks again a second later, or as soon as a run it held
+worker; `holdClaim` holds one claimed run or workflow agent node through it, and `claimLoop` runs
+the slots and the idle look. Storage renews only a live lease under the same token, so a renewal
+that returns false means the run is no longer this worker's: another claim took it, or its lease
+ended, or it was handed back. The execution aborts and hands nothing back. A worker with nothing to take looks again a second later, or as soon as a run it held
 ends, since that may leave the next run of the same sync ready. Runs of one pipeline or projection
 have no such rule: a pipeline's run side by side, each step committing against the version it read,
 and a projection's each replace against their own dataset version.

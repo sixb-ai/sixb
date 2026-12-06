@@ -68,11 +68,13 @@ export class InMemoryJobStorage implements JobStorage {
 
   async renew(input: JobLeaseInput): Promise<boolean> {
     const job = this.held(input)
-    if (!job?.execution) return false
+    const now = this.now()
+    // A live lease only, as the other stores renew.
+    if (!job?.execution || job.execution.leaseExpiresAt.getTime() <= now.getTime()) return false
 
     this.write({
       ...job,
-      execution: { ...job.execution, leaseExpiresAt: jobLeaseFrom(this.now()) },
+      execution: { ...job.execution, leaseExpiresAt: jobLeaseFrom(now) },
     })
     return true
   }

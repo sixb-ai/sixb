@@ -109,14 +109,15 @@ export class JobWorker extends Worker {
 
     try {
       if (job.givenUp !== undefined) {
-        await this.giveUp(job, handler, name, held, job.givenUp, lease)
+        await this.giveUp(job, handler, name, held, job.givenUp, lease, signal)
         return
       }
 
       try {
         await handler.run(job, lease.signal)
       } catch (error) {
-        await lease.stop()
+        // No renewal goes out once the job is released. One already sent finds no claim to renew.
+        lease.stop()
         // Another claim may hold the job by now.
         if (!lease.lost) await this.release(job, name, held, error, signal.aborted)
         return
@@ -127,7 +128,7 @@ export class JobWorker extends Worker {
         console.error(`[SixbWorker] Could not complete ${name}.`, error)
       })
     } finally {
-      await lease.stop()
+      lease.stop()
     }
   }
 
@@ -138,13 +139,22 @@ export class JobWorker extends Worker {
     name: string,
     held: JobLeaseInput,
     reason: string,
-    lease: RunLease
+    lease: RunLease,
+    stopped: AbortSignal
   ): Promise<void> {
     await handler.giveUp?.(job, reason, lease.signal).catch((error: unknown) => {
       console.error(`[SixbWorker] Could not keep why ${name} was given up.`, error)
     })
     // Another claim holds the job by now, and gives it up itself.
     if (lease.lost) return
+
+    // A stop may have cut its kind short: the next claim gives the job up again, at no cost.
+    if (stopped.aborted) {
+      await this.jobs.handBack(held).catch((error: unknown) => {
+        console.error(`[SixbWorker] Could not hand back ${name}.`, error)
+      })
+      return
+    }
 
     // A retry past the job's last attempt fails it for good.
     await this.jobs.retry({ ...held, error: reason }).catch((error: unknown) => {

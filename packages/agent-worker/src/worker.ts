@@ -25,7 +25,7 @@ import { getSandboxConnectionTokenAccess } from "@sixb/core/internal/connector-c
 import { reportRunFailure } from "@sixb/core/internal/error-reporting"
 import { createSixbError } from "@sixb/core/internal/errors"
 import { RUN_LEASE_MS } from "@sixb/core/internal/storage"
-import { keepLease, Worker, waitUnlessAborted } from "@sixb/core/internal/workers"
+import { holdClaim, keepLease, Worker, waitUnlessAborted } from "@sixb/core/internal/workers"
 import type {
   AgentRunRecord,
   ConversationAgentRunRecord,
@@ -55,8 +55,6 @@ const IDLE_MS = 1_000
 const MAX_CONSECUTIVE_CLAIM_FAILURES = 5
 /** How often the worker repairs what a turn's end, or a crash, left undone. */
 const AGENT_REPAIR_MS = 30_000
-/** How long a workflow agent node that failed, or a workflow resume not yet queued, waits. */
-const RETRY_BACKOFF_MS = 5_000
 
 /** What one claim took: a conversation's turn, or a workflow's agent node. */
 type AgentWork =
@@ -419,49 +417,26 @@ export class AgentWorker extends Worker {
       throw new Error(`[SixbAgentWorker] Agent workflow node '${node.nodeRunId}' was not claimed.`)
     }
     const held = { projectId: context.id, nodeRunId: node.nodeRunId, executionToken }
-    const lease = keepLease({
+    return holdClaim({
       name: `workflow node '${node.nodeRunId}'`,
       claimedAt,
       signal,
+      attempt: node.attempt,
       renew: () => agentNodes.renew(held),
+      handBack: (outcome) => agentNodes.handBack({ ...held, ...outcome }),
       lostReason: () => new AgentExecutionLostError(node.nodeRunId),
+      // As a run's: past its attempts, a node ends failed, and its workflow with it.
+      execute: (leased, { givenUp, last }) =>
+        executeWorkflowAgentNode({
+          context,
+          host: this.host,
+          node,
+          signal: leased,
+          onDetachedTeardown: (teardown) => this.trackTeardown(teardown),
+          lastAttempt: last,
+          ...(givenUp ? { givenUp } : {}),
+        }),
     })
-
-    try {
-      await executeWorkflowAgentNode({
-        context,
-        host: this.host,
-        node,
-        signal: lease.signal,
-        onDetachedTeardown: (teardown) => this.trackTeardown(teardown),
-      })
-    } catch (error) {
-      if (lease.lost) return
-
-      const stopped = signal.aborted
-      try {
-        const handedBack = await agentNodes.handBack({
-          ...held,
-          spentAttempt: !stopped,
-          ...(stopped ? {} : { retryAfterMs: RETRY_BACKOFF_MS }),
-        })
-        if (handedBack && !stopped) {
-          console.error(
-            `[SixbAgentWorker] Agent workflow node '${node.nodeRunId}' did not finish; it will be tried again.`,
-            error
-          )
-        }
-      } catch (handBackError) {
-        // Its lease runs out instead.
-        console.error(
-          `[SixbAgentWorker] Could not hand back agent workflow node '${node.nodeRunId}'.`,
-          handBackError,
-          error
-        )
-      }
-    } finally {
-      lease.stop()
-    }
   }
 
   /**
