@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, jest, spyOn, test } from "bun:test"
 import type { ClaimedJob, ClaimNextJobInput, JobLeaseInput, RetryJobInput } from "../src/storage"
-import { type JobHandler, JobWorker, type JobWorkerConfig } from "../src/workers"
+import { type JobHandler, JobWorker, type JobWorkerConfig, RetryLater } from "../src/workers"
 
 const projectId = "project-1"
 
@@ -61,7 +61,7 @@ class TestHandler {
     { signal: AbortSignal; resolve(): void; reject(e: Error): void }
   >()
 
-  readonly handle: JobHandler = (job, signal) =>
+  readonly handle: JobHandler["run"] = (job, signal) =>
     new Promise<void>((resolve, reject) => {
       this.running.set(job.key, { signal, resolve, reject })
       signal.addEventListener("abort", () => reject(signal.reason), { once: true })
@@ -81,7 +81,12 @@ async function waitForTurns(turns = 10): Promise<void> {
 }
 
 async function startWorker(jobs: TestJobs, handler: TestHandler, slots?: number) {
-  const worker = new JobWorker({ projectId, jobs, kinds: { "test.index": handler.handle }, slots })
+  const worker = new JobWorker({
+    projectId,
+    jobs,
+    kinds: { "test.index": { run: handler.handle } },
+    slots,
+  })
   await worker.start()
   await waitForTurns()
   return worker
@@ -146,6 +151,67 @@ describe("JobWorker", () => {
       expect(jobs.retried).toEqual([{ ...lease(job), error: "source unavailable" }])
       expect(jobs.completed).toEqual([])
       expect(jobs.handedBack).toEqual([])
+    } finally {
+      logged.mockRestore()
+    }
+  })
+
+  // Drop `delayMs` from the retry to watch a render that failed try again a second later.
+  test("retries a job whose handler asked to retry later, after its delay, and logs nothing", async () => {
+    const logged = spyOn(console, "error").mockImplementation(() => {})
+    const job = testJob("a")
+    const jobs = new TestJobs(job)
+    const handler = new TestHandler()
+
+    try {
+      const worker = await startWorker(jobs, handler)
+      const cause = new Error("sandbox unavailable")
+      handler.get("a").reject(new RetryLater(15_000, { cause }))
+      await waitForTurns()
+      await worker.stop()
+
+      expect(jobs.retried).toEqual([
+        { ...lease(job), error: "sandbox unavailable", delayMs: 15_000 },
+      ])
+      expect(logged).not.toHaveBeenCalled()
+    } finally {
+      logged.mockRestore()
+    }
+  })
+
+  // Run the handler for a given-up job, or skip `giveUp`, to watch a job its workers kept losing
+  // run a sixth time, or end with no word of why where its kind keeps a status.
+  test("gives up a job past its attempts: its kind keeps why, and the job fails", async () => {
+    const logged = spyOn(console, "error").mockImplementation(() => {})
+    const job = {
+      ...testJob("a", 6),
+      givenUp: "Its worker stopped 5 times before it could finish.",
+    }
+    const jobs = new TestJobs(job)
+    const handler = new TestHandler()
+    const givenUp: [string, string][] = []
+    const worker = new JobWorker({
+      projectId,
+      jobs,
+      kinds: {
+        "test.index": {
+          run: handler.handle,
+          giveUp: async (claimed, reason) => {
+            givenUp.push([claimed.key, reason])
+          },
+        },
+      },
+    })
+
+    try {
+      await worker.start()
+      await waitForTurns()
+      await worker.stop()
+
+      expect(handler.running.size).toBe(0)
+      expect(givenUp).toEqual([["a", job.givenUp]])
+      expect(jobs.retried).toEqual([{ ...lease(job), error: job.givenUp }])
+      expect(jobs.completed).toEqual([])
     } finally {
       logged.mockRestore()
     }

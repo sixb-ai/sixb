@@ -1,6 +1,3 @@
-import type { VideoOutline } from "../artifacts/outline"
-import type { VideoMediaFile, VideoSegment } from "../artifacts/video/export"
-import type { FileRef } from "../blob-storage/types"
 import type { SixbErrorCode, SixbFailure } from "../errors/types"
 import type { JsonValue } from "../json"
 import type {
@@ -9,7 +6,7 @@ import type {
 } from "../models/execution/types"
 import type { ProviderScope } from "../provider-scope"
 import type { AgentRunFailureCode } from "../storage/agents/types"
-import type { ArtifactFile, ArtifactReference } from "../storage/artifacts/types"
+import type { JobPayloads } from "../workers/job-kinds"
 
 export interface QueueJobEnvelope {
   readonly id: string
@@ -148,41 +145,11 @@ export interface AgentAiUsageRecordRequestedQueueJob
     }
   > {}
 
-/**
- * Someone asked for a designed document's PDF: the render worker prints the version in a blank
- * sandbox of the project. One job per PDF, by its render key.
- */
 export interface ArtifactPdfRequestedQueueJob
-  extends QueueJob<
-    "artifact.pdf.requested",
-    {
-      readonly artifactId: string
-      readonly version: number
-      /**
-       * What the version printed when it was asked for: once its content changes, the job prints
-       * nothing, and the next ask prints what it holds then.
-       */
-      readonly renderKey: string
-      /**
-       * The `document.html` it prints instead of the version's own: with the values its fields
-       * read, as whoever asked reads them, written in.
-       */
-      readonly document?: FileRef
-    }
-  > {}
+  extends QueueJob<"artifact.pdf.requested", JobPayloads["artifact.pdf"]> {}
 
-/**
- * A model call the provider keeps running after its request, such as a video generation: the
- * agent worker checks on it until it ends, so it settles even when no client asks again. One job
- * per call.
- */
 export interface AgentModelCallCheckRequestedQueueJob
-  extends QueueJob<
-    "agent.model-call.check.requested",
-    {
-      readonly callId: string
-    }
-  > {}
+  extends QueueJob<"agent.model-call.check.requested", JobPayloads["agent.model-call.check"]> {}
 
 /**
  * What the agent worker does beside its turns and workflow agent nodes, which it claims from their
@@ -192,163 +159,35 @@ export type AgentQueueJob =
   | AgentAiUsageRecordRequestedQueueJob
   | AgentModelCallCheckRequestedQueueJob
 
-/** Internal lane hosted by ProjectionWorker. */
-export type VectorIndexingQueueJob = QueueJob<
-  "vector.index.requested",
-  { readonly indexingId: string }
->
+export type VectorIndexingQueueJob = QueueJob<"vector.index.requested", JobPayloads["vector.index"]>
 
-/**
- * Internal lane hosted by AgentWorker: a conversation's turns need their embeddings. One job per
- * thread, which indexes what changed since its index was last written.
- */
 export type TurnIndexingQueueJob = QueueJob<
   "agent.thread.index.requested",
-  { readonly threadId: string }
+  JobPayloads["agent.thread.index"]
 >
 
-/** The `lake-retention` pass asks for one interval's retention; the payload says which. */
 export interface LakeRetentionRequestedQueueJob
-  extends QueueJob<
-    "lake.retention.requested",
-    {
-      readonly intervalStart: string
-    }
-  > {}
+  extends QueueJob<"lake.retention.requested", JobPayloads["lake.retention"]> {}
 
-/** Write a dataset's ingested changes to the lake. The job id names the flush request. */
 export interface DatasetIngestFlushRequestedQueueJob
-  extends QueueJob<
-    "dataset.ingest.flush.requested",
-    {
-      readonly datasetId: string
-    }
-  > {}
+  extends QueueJob<"dataset.ingest.flush.requested", JobPayloads["dataset.ingest.flush"]> {}
 
 export type LakeQueueJob = LakeRetentionRequestedQueueJob | DatasetIngestFlushRequestedQueueJob
 
-/**
- * A canvas version's boards miss pictures: the render worker renders them in a blank sandbox of
- * the project, with the data the version's author can see. One job per artifact, which each write
- * that asks replaces: it names the latest revision asked for.
- */
 export interface ArtifactPreviewsRequestedQueueJob
-  extends QueueJob<
-    "artifact.previews.requested",
-    {
-      readonly artifactId: string
-      readonly version: number
-      /**
-       * When the version's content was last written as it was asked for, its `updatedAt` as ISO:
-       * once its content is written again, the job renders nothing, and the write that asks for
-       * it replaces it. Creating the version leaves its content, so its job still renders it.
-       * Absent on jobs asked for before.
-       */
-      readonly updatedAt?: string
-      /**
-       * The version's query answers as its publisher read them when publishing, by name: a JSON
-       * blob the boards read their queries from. Absent for a version without queries.
-       */
-      readonly queries?: FileRef
-    }
-  > {}
+  extends QueueJob<"artifact.previews.requested", JobPayloads["artifact.previews"]> {}
 
-/**
- * A video or a sound was published that nothing has been derived from yet: the render worker
- * derives its proxy, poster, filmstrip, peaks, cuts and transcript in a blank sandbox of the
- * project. One job per digest, so a file published again asks nothing more.
- */
 export interface ArtifactMediaRequestedQueueJob
-  extends QueueJob<
-    "artifact.media.requested",
-    {
-      /** The original, which the sandbox fetches by a download URL. */
-      readonly file: FileRef
-    }
-  > {}
+  extends QueueJob<"artifact.media.requested", JobPayloads["artifact.media"]> {}
 
-/**
- * Someone asked for a video version's MP4: the render worker assembles it once each of its
- * segments is rendered, asking for those still missing and looking again a few seconds later. One
- * job per export, by its key. It carries what the version held when asked, so it renders that
- * whatever the version holds since.
- */
 export interface ArtifactVideoExportRequestedQueueJob
-  extends QueueJob<
-    "artifact.video.export.requested",
-    {
-      readonly artifactId: string
-      readonly version: number
-      /** What the export is made of, as `videoExportPlan` hashes it. */
-      readonly key: string
-      readonly outline: VideoOutline
-      readonly files: readonly ArtifactFile[]
-      readonly references: readonly ArtifactReference[]
-      /** What its `artifact:` addresses resolved to, as whoever asked reads them. */
-      readonly media: readonly VideoMediaFile[]
-      /**
-       * When it was asked for, as ISO, or retried since: past `VIDEO_EXPORT_JOB.waitMs`, it gives
-       * up.
-       */
-      readonly askedAt: string
-      /**
-       * Asked again after a failure, in a job apart from the export's: it asks anew for each
-       * segment still missing, then has the export look at once.
-       */
-      readonly retry?: boolean
-      /** Its segments are asked for: it looks again whether they are rendered, asking nothing. */
-      readonly waiting?: boolean
-    }
-  > {}
+  extends QueueJob<"artifact.video.export.requested", JobPayloads["artifact.video.export"]> {}
 
-/**
- * An export needs one of its segments: the render worker renders a scene's frames alone, or mixes
- * the whole video's sound, in a blank sandbox of the project. One job per segment, by its key, so
- * exports that share one render it once.
- */
 export interface ArtifactVideoSegmentRequestedQueueJob
-  extends QueueJob<
-    "artifact.video.segment.requested",
-    {
-      /** The export's artifact and version, which name it in logs and its download URLs. */
-      readonly artifactId: string
-      readonly version: number
-      readonly key: string
-      readonly segment: VideoSegment
-      /** The video's frame, rate and length, which bound how long it may take. */
-      readonly video: Pick<VideoOutline, "width" | "height" | "fps" | "durationMs">
-      /**
-       * The files it renders from, as the version held them when the export was asked for. A
-       * scene's are those its frames are made of, its `index.html` keeping its scenes alone.
-       */
-      readonly files: readonly ArtifactFile[]
-      readonly media: readonly VideoMediaFile[]
-      /** A scene's frames in that project: from `from`, up to `to`. */
-      readonly frames?: { readonly from: number; readonly to: number }
-      /**
-       * The export that asked for it, as it asked: once the segment is kept, or why it could not
-       * be, that export looks again at once. Others that share the segment look on their own.
-       */
-      readonly waitingExport?: ArtifactVideoExportRequestedQueueJob["payload"]
-    }
-  > {}
+  extends QueueJob<"artifact.video.segment.requested", JobPayloads["artifact.video.segment"]> {}
 
-/**
- * A video version's scenes miss their stills: the render worker snapshots each at its middle in a
- * blank sandbox of the project. One job per artifact, which each write that asks replaces.
- */
 export interface ArtifactVideoStillsRequestedQueueJob
-  extends QueueJob<
-    "artifact.video.stills.requested",
-    {
-      readonly artifactId: string
-      readonly version: number
-      /** When the version's content was written as asked for: once written again, it renders nothing. */
-      readonly updatedAt: string
-      /** What its `artifact:` addresses resolved to, as its publisher reads them. */
-      readonly media: readonly VideoMediaFile[]
-    }
-  > {}
+  extends QueueJob<"artifact.video.stills.requested", JobPayloads["artifact.video.stills"]> {}
 
 /** What renders in a sandbox of the project: RenderWorker consumes it. */
 export type RenderQueueJob =

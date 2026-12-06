@@ -1,12 +1,12 @@
-import type { Queues } from "../../queues"
 import type { OntologyVectorIndexingStorage } from "../../storage/ontology/vector-indexing"
+import { type JobPut, putJob } from "../../workers/job-kinds"
 
 const PAGE_SIZE = 100
 /** A dispatched request becomes due again only if its job has not completed it by then. */
 const REDISPATCH_DELAY_MS = 30_000
 
 /**
- * Hands durable indexing intent to the vector queue. Each commit wakes it in the committing
+ * Hands durable indexing intent to `vector.index` jobs. Each commit wakes it in the committing
  * process; ontology maintenance drains it as the repair path for a wake-up that never finished.
  */
 export class VectorIndexingDispatcher {
@@ -17,7 +17,7 @@ export class VectorIndexingDispatcher {
   constructor(
     private readonly projectId: string,
     private readonly indexing: OntologyVectorIndexingStorage,
-    private readonly queue: Queues["vectorIndexing"]
+    private readonly jobs: JobPut
   ) {}
 
   notify(): void {
@@ -54,16 +54,18 @@ export class VectorIndexingDispatcher {
         limit: PAGE_SIZE,
       })
       if (work.length) {
-        const jobs = [...new Map(work.map((item) => [item.batchId ?? item.id, item])).entries()]
-        await this.queue.enqueue({
-          projectId: this.projectId,
-          jobs: jobs.map(([id, item]) => ({
-            id,
-            type: "vector.index.requested",
+        const batches = new Map(work.map((item) => [item.batchId ?? item.id, item]))
+        for (const [id, item] of batches) {
+          await putJob(this.jobs, {
+            projectId: this.projectId,
+            kind: "vector.index",
+            key: id,
             payload: { indexingId: id },
-            availableAt: item.availableAt,
-          })),
-        })
+            // The intent is still due, so a job whose workers were all lost is asked for again.
+            replace: "failed",
+            delayMs: Math.max(0, Date.parse(item.availableAt) - now.getTime()),
+          })
+        }
         await this.indexing.dispatched({
           projectId: this.projectId,
           ids: work.map((item) => item.id),

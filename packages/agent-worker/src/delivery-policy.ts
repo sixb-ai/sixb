@@ -7,9 +7,9 @@ import { ModelProviderError, UnsupportedModelFeatureError } from "@sixb/core/mod
 export const MAX_AGENT_DELIVERY_ATTEMPTS = 10
 
 /**
- * A video check's failures in a row before its job dead-letters: with its backoff, five seconds
- * doubling up to five minutes, about 70 minutes, past a generation's one-hour ceiling. Each look
- * that finds the generation still pending schedules the job afresh, at attempt 0 again.
+ * A video check's failed looks in a row before it gives up: with its backoff, five seconds
+ * doubling up to five minutes, about 70 minutes, past a generation's one-hour ceiling. A look
+ * that finds the generation still pending puts the job afresh, with no failures.
  */
 export const MAX_VIDEO_CHECK_ATTEMPTS = 20
 

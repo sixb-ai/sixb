@@ -129,10 +129,11 @@ export class DatasetIngestLeaseLostError extends Error {
 const READ_PAGE_SIZE = 50
 
 /**
- * An open request nobody took for this long may have no job: the process that opened it died, or
- * the queue refused it. The next delivery asks again under the same id, which queues nothing if
- * the job exists, so ingestion restarts by itself. A request is taken in about a second, so the
- * healthy path never gets here, and a stuck one costs one queue call this often, not one a delivery.
+ * An open request nobody took for this long may have no job: the process that opened it died
+ * before putting it. The next delivery asks again under the same id, which puts nothing unless the
+ * job is missing or failed, so ingestion restarts by itself. A request is taken in about a second,
+ * so the healthy path never gets here, and a stuck one costs one job write this often, not one a
+ * delivery.
  */
 const ASK_AGAIN_AFTER_MS = 30_000
 
@@ -147,9 +148,9 @@ const ASK_AGAIN_AFTER_MS = 30_000
  * delivery, or the batch closes the request first and the append opens a new one.
  *
  * Why no delivery waits for a job that already ran: a job's id names a request, and a job only ends
- * after moving the request past it, by finding nothing left to take or by handing over. A job that
- * fails stays queued under its id. So the id the inbox holds is always free or still in the queue,
- * and asking under it again is safe. Only a batch or a hand-over moves the request: moving it at
+ * after moving the request past it, by finding nothing left to take or by handing over. A flush that
+ * fails puts its job again, and one whose workers were all lost fails, which asking again starts
+ * over. So the id the inbox holds never names a job that is done, and asking under it is safe. Only a batch or a hand-over moves the request: moving it at
  * every attempt would open a job per failed attempt during an outage.
  */
 export class DurableDatasetIngestStorage implements DatasetIngestStorage {

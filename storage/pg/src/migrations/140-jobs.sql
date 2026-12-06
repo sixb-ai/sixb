@@ -29,3 +29,10 @@ CREATE INDEX jobs_claimable ON jobs (project_id, kind, available_at)
 
 -- The purge reads finished jobs a day old.
 CREATE INDEX jobs_finished ON jobs (project_id, finished_at) WHERE state IN ('done', 'failed');
+
+-- Video generations still pending at the upgrade: the check each waited on in the queue, due now.
+INSERT INTO jobs (project_id, kind, key, payload, state, available_at)
+SELECT project_id, 'agent.model-call.check', call_id, jsonb_build_object('callId', call_id),
+  'waiting', now()
+FROM ai_model_call_operations
+WHERE model_kind = 'video' AND status = 'pending';

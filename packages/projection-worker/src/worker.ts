@@ -12,27 +12,17 @@ import type { ClaimedProjectionRun, ProjectionRunStorage } from "@sixb/core/stor
 import { projectionRetryDelayMs } from "./retry-backoff"
 import { runProjectionJob } from "./run-projection-job"
 import type { ProjectionWorkerContext } from "./types"
-import { VectorIndexingWorker } from "./vector-indexing-worker"
 
 export interface ProjectionWorkerOptions {
   /** Projection runs this worker executes at once. Defaults to 1. */
   readonly concurrency?: number
-  /** Independent embedding concurrency. Defaults to 4. */
-  readonly vectorConcurrency?: number
 }
-
-/**
- * Embedding calls wait on the network, so they overlap cheaply. The provider's rate limit is the
- * ceiling, and a rejected call is a terminal failure, so the default stays well below it.
- */
-const DEFAULT_VECTOR_CONCURRENCY = 4
 
 /**
  * A projection's run keeps its progress across attempts, so it is retried for as long as it keeps
  * failing transiently: only a permanent failure, or a cancellation, ends it.
  */
 export class ProjectionWorker extends RunClaimWorker<ClaimedProjectionRun> {
-  private readonly vectorWorker?: VectorIndexingWorker
   private readonly host: ProjectionWorkerHost
   private readonly projectionRunsStorage: ProjectionRunStorage
 
@@ -56,32 +46,6 @@ export class ProjectionWorker extends RunClaimWorker<ClaimedProjectionRun> {
     })
     this.host = host
     this.projectionRunsStorage = projectionRunsStorage
-    if (
-      host.definitions.ontology
-        .listObjectTypes()
-        .some((type) => Object.keys(type.search?.vectors ?? {}).length > 0)
-    )
-      this.vectorWorker = new VectorIndexingWorker(
-        host,
-        options.vectorConcurrency ?? DEFAULT_VECTOR_CONCURRENCY
-      )
-  }
-
-  override async start(): Promise<void> {
-    await Promise.all([super.start(), this.vectorWorker?.start()])
-  }
-  override async drain(timeoutMs?: number): Promise<boolean> {
-    const [projections, vectors] = await Promise.all([
-      super.drain(timeoutMs),
-      this.vectorWorker ? this.vectorWorker.drain(timeoutMs) : Promise.resolve(true),
-    ])
-    return projections && vectors
-  }
-  override async stop(): Promise<void> {
-    await Promise.all([super.stop(), this.vectorWorker?.stop()])
-  }
-  override async wait(): Promise<void> {
-    await Promise.all([super.wait(), this.vectorWorker?.wait()])
   }
 
   /** The run's token is the one the materializer fences every commit with. */

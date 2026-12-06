@@ -91,8 +91,8 @@ describe("SixbServer start", () => {
     }
   })
 
-  // Reproduce: drop `setIngestFlush` from `SixbServer.start()`; an embedded server then queues a job
-  // no worker consumes, and the dataset stops moving with no error.
+  // Reproduce: drop `setIngestFlush` from `SixbServer.start()`; an embedded server then asks for a
+  // job no worker runs, and the dataset stops moving with no error.
   test.each([
     { name: "before it returns, in an embedded server", option: undefined, versions: 1, jobs: 0 },
     { name: "through a job, when a lake worker owns it", option: false, versions: 0, jobs: 1 },
@@ -102,16 +102,16 @@ describe("SixbServer start", () => {
       primaryKey: "id",
     })
     const lakeStorage = new InMemoryLakeStorage()
-    const queues = new InMemoryQueues()
+    const storage = new InMemoryStorage()
     const host = new SixbHost({
       id: "test-project",
       ontology: [],
       datasets: [contacts],
       broker: new InMemoryBroker(),
-      storage: new InMemoryStorage(),
+      storage,
       lakeStorage,
       blobStorage: new InMemoryBlobStorage(),
-      queues,
+      queues: new InMemoryQueues(),
     })
     const server = new SixbServer({
       host,
@@ -131,14 +131,13 @@ describe("SixbServer start", () => {
       })
 
       const written = await lakeStorage.listVersions(contacts.id)
-      const queued = await queues.lake.claim({
+      const asked = await storage.jobs.claimNext({
         projectId: host.id,
-        workerId: "test",
-        limit: 10,
+        kinds: ["dataset.ingest.flush"],
       })
 
       expect(written).toHaveLength(versions)
-      expect(queued).toHaveLength(jobs)
+      expect(asked === null ? 0 : 1).toBe(jobs)
     } finally {
       await server.stop()
     }

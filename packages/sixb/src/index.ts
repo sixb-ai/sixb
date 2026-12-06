@@ -119,7 +119,6 @@ async function main(): Promise<void> {
         apiPublicOrigin: getFlag("api-public-origin"),
         appPublicOrigin: getFlag("app-public-origin"),
         concurrency: getFlags("concurrency"),
-        vectorConcurrency: getFlag("vector-concurrency"),
         subagentConcurrency: getFlag("subagent-concurrency"),
         subagentConcurrencyPerRun: getFlag("subagent-concurrency-per-run"),
         desktop: hasFlag("desktop"),
@@ -137,7 +136,6 @@ async function main(): Promise<void> {
         workerType: positionals[0],
         apiPublicOrigin: getFlag("api-public-origin"),
         concurrency: getFlag("concurrency"),
-        vectorConcurrency: getFlag("vector-concurrency"),
         subagentConcurrency: getFlag("subagent-concurrency"),
         subagentConcurrencyPerRun: getFlag("subagent-concurrency-per-run"),
       })
@@ -152,7 +150,6 @@ async function main(): Promise<void> {
         workerTypes: positionals,
         apiPublicOrigin: getFlag("api-public-origin"),
         concurrency: getFlags("concurrency"),
-        vectorConcurrency: getFlag("vector-concurrency"),
         subagentConcurrency: getFlag("subagent-concurrency"),
         subagentConcurrencyPerRun: getFlag("subagent-concurrency-per-run"),
       })

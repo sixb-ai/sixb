@@ -11,8 +11,9 @@ import {
   DatasetIngestLeaseLostError,
   type DatasetIngestStorage,
 } from "../storage/dataset-ingest"
+import type { JobPut } from "../workers/job-kinds"
 import { IngestBatchWriter } from "./ingest-flush-batch"
-import { type DatasetIngestFlushQueue, tryEnqueueIngestFlush } from "./ingest-flush-job"
+import { tryPutIngestFlush } from "./ingest-flush-job"
 import type { DatasetDefinition } from "./types"
 
 /** How long a flush holds a dataset without renewing. A holder that dies frees it after this. */
@@ -62,7 +63,7 @@ export interface DatasetIngestRuntime {
   /** Whether the host keeps an inbox and registers a dataset `ingest` can write. */
   readonly enabled: boolean
   /**
-   * Whether `ingest` writes what it stored before it returns, instead of queueing a job, for a
+   * Whether `ingest` writes what it stored before it returns, instead of asking for a job, for a
    * host no lake worker serves. An embedded server turns it on.
    */
   writesInline: boolean
@@ -83,7 +84,7 @@ export interface DatasetIngestRuntimeDependencies {
   readonly blobStorage: Pick<BlobStorage, "stat">
   readonly events: Pick<DomainEventLog, "append">
   /** Where a flush that spent its budget asks for the next one. */
-  readonly queue: DatasetIngestFlushQueue
+  readonly jobs: JobPut
   readonly datasets: {
     list(): readonly DatasetDefinition[]
     getById(datasetId: string): DatasetDefinition | null
@@ -134,7 +135,7 @@ class DatasetIngestFlush {
     private readonly dependencies: DatasetIngestRuntimeDependencies,
     private readonly datasetId: string,
     signal: AbortSignal,
-    /** Whoever asked goes on after the budget, so no job is queued for what remains. */
+    /** Whoever asked goes on after the budget, so no job is asked for what remains. */
     private readonly inline: boolean
   ) {
     if (!dependencies.inbox) {
@@ -255,12 +256,10 @@ class DatasetIngestFlush {
     this.handedOver = true
     if (this.inline) return
 
-    await tryEnqueueIngestFlush(
-      this.dependencies.queue,
-      this.dependencies.projectId,
-      { datasetId: this.datasetId, request },
-      { source: "ingest-flush" }
-    )
+    await tryPutIngestFlush(this.dependencies.jobs, this.dependencies.projectId, {
+      datasetId: this.datasetId,
+      request,
+    })
   }
 
   /**

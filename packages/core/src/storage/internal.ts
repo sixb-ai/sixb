@@ -67,6 +67,7 @@ export { createFileUploadId, createUploadExpiresAt } from "./file-upload-session
 export {
   claimedJob,
   holdsJob,
+  JOB_PURGE_BATCH,
   JOB_RETENTION_MS,
   type JobRelease,
   jobLeaseFrom,

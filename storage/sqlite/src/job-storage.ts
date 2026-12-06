@@ -4,6 +4,7 @@ import {
   claimedJob,
   holdsJob,
   JOB_COLUMNS,
+  JOB_PURGE_BATCH,
   JOB_RETENTION_MS,
   type JobRelease,
   type JobRow,
@@ -103,7 +104,7 @@ export class SqliteJobStorage implements JobStorage {
   }
 
   retry(input: RetryJobInput): Promise<boolean> {
-    return this.release(input, { type: "retry", error: input.error })
+    return this.release(input, { type: "retry", error: input.error, delayMs: input.delayMs })
   }
 
   handBack(input: JobLeaseInput): Promise<boolean> {
@@ -112,13 +113,22 @@ export class SqliteJobStorage implements JobStorage {
 
   async purge(input: { readonly projectId: string }): Promise<number> {
     const before = new Date(Date.now() - JOB_RETENTION_MS).toISOString()
-    const purged = this.db
-      .query(
-        `DELETE FROM jobs
-         WHERE project_id = ? AND state IN ('done', 'failed') AND finished_at <= ?`
-      )
-      .run(input.projectId, before)
-    return purged.changes
+    const batch = this.db.query(
+      `DELETE FROM jobs WHERE rowid IN (
+         SELECT rowid FROM jobs
+         WHERE project_id = ? AND state IN ('done', 'failed') AND finished_at <= ?
+         LIMIT ?
+       )`
+    )
+    let purged = 0
+    // In batches, each its own write: a day of finished jobs never holds the writer for long. The
+    // statements run on this thread, so it yields between them for the work waiting on it.
+    for (;;) {
+      const { changes } = batch.run(input.projectId, before, JOB_PURGE_BATCH)
+      purged += changes
+      if (changes < JOB_PURGE_BATCH) return purged
+      await new Promise((resolve) => setImmediate(resolve))
+    }
   }
 
   private async release(input: JobLeaseInput, release: JobRelease): Promise<boolean> {

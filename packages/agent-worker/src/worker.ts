@@ -41,7 +41,6 @@ import { ModelCallWorker } from "./model-call-worker"
 import { keepsSubagentWorkspace } from "./persistent-run-sandbox"
 import { isTerminalRun, retryPreparationInPlace, waitForAbort } from "./run-fate"
 import { conversationSandbox } from "./run-sandboxes"
-import { TurnIndexingWorker } from "./turn-indexing-worker"
 import type {
   AgentWorkerContext,
   AgentWorkerHost,
@@ -90,9 +89,7 @@ export class AgentWorker extends Worker {
   private readonly slots: number
   /** Keeps each conversation's turn vectors current, when the host has search by meaning. */
   private readonly turnIndexing: AgentTurnIndexing | undefined
-  /** Consumes the `turnIndexing` lane beside this worker's own, for projects with agent work. */
-  private readonly turnIndexingWorker: TurnIndexingWorker | undefined
-  /** Consumes the `agents` lane: model-call work that outlives the call. */
+  /** Consumes the `agents` lane: usage records storage refused, recorded again. */
   private readonly modelCalls: ModelCallWorker
   /**
    * Sandbox teardowns that outlived their run's dispose() (boot still in flight when the turn
@@ -118,10 +115,6 @@ export class AgentWorker extends Worker {
         .list()
         .some((workflow) => workflow.nodes.some((node) => node.type === "agent"))
     this.context = hasAgentWork ? buildAgentContext(host, options) : null
-    this.turnIndexingWorker =
-      hasAgentWork && this.turnIndexing
-        ? new TurnIndexingWorker(host, this.turnIndexing)
-        : undefined
     const context = this.context
     this.children = context
       ? workerChildren({
@@ -167,7 +160,7 @@ export class AgentWorker extends Worker {
   }
 
   override async start(): Promise<void> {
-    await Promise.all([super.start(), this.modelCalls.start(), this.turnIndexingWorker?.start()])
+    await Promise.all([super.start(), this.modelCalls.start()])
   }
 
   /**
@@ -181,7 +174,6 @@ export class AgentWorker extends Worker {
     const drained = await Promise.all([
       this.drainRunning(timeoutMs),
       this.modelCalls.drain(timeoutMs),
-      this.turnIndexingWorker ? this.turnIndexingWorker.drain(timeoutMs) : true,
     ])
     return drained.every(Boolean)
   }
@@ -190,13 +182,13 @@ export class AgentWorker extends Worker {
     // super.stop() awaits every turn and node in flight (and thus its dispose()); draining
     // afterwards catches the detached teardowns dispose() left running so we never report stopped
     // while a sandbox machine is still being reaped.
-    await Promise.all([super.stop(), this.modelCalls.stop(), this.turnIndexingWorker?.stop()])
+    await Promise.all([super.stop(), this.modelCalls.stop()])
     await this.children?.drain()
     await Promise.allSettled([...this.pendingTeardowns])
   }
 
   override async wait(): Promise<void> {
-    await Promise.all([super.wait(), this.modelCalls.wait(), this.turnIndexingWorker?.wait()])
+    await Promise.all([super.wait(), this.modelCalls.wait()])
   }
 
   /** Register a detached sandbox teardown so stop() can drain it; self-removes when it settles. */
