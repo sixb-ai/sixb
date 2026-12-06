@@ -9,7 +9,12 @@ import {
 import { isMaterializationConflictError } from "../../materialization/errors"
 import { ActionValidationError } from "../../objects/action/errors"
 import { uniqueViolationError } from "../../objects/unique-violation"
-import { ACTION_RUN_FAILURE_CODES, type ActionRunFailure, type ActionRunPhase } from "../../storage"
+import {
+  ACTION_RUN_FAILURE_CODES,
+  type ActionRunFailure,
+  type ActionRunPhase,
+  isStorageSerializationFailure,
+} from "../../storage"
 import { parseActionRunFailure } from "../../storage/action-runs/failure"
 import { isActionTimeout } from "./signals"
 
@@ -51,8 +56,10 @@ export async function untilAborted<T>(work: () => Promise<T>, signal: AbortSigna
  * with `action.timeout` when its deadline elapsed, and with `runtime.cancelled` when its caller
  * aborted. The handler's own error stays the cause reported to `onError`. Every expectation an
  * Action commit carries comes from the Action's own reads, so an expectation conflict at commit is
- * a read conflict: the run can be requested again against current state. A validator's returned
- * error is a rejection, not a crash.
+ * a read conflict: the run can be requested again against current state. So is a serialization
+ * failure the storage still reports once the Materializer's own retries ran out: the commit rolled
+ * back because a concurrent commit touched what this one read. A validator's returned error is a
+ * rejection, not a crash.
  */
 export function translateActionPhaseError(
   error: unknown,
@@ -97,6 +104,13 @@ export function translateActionPhaseError(
   }
   if (phase === "commit" && isMaterializationConflictError(error) && error.kind === "expectation") {
     return createSixbError("action.read_conflict", error.message, { cause: error, details })
+  }
+  if (phase === "commit" && isStorageSerializationFailure(error)) {
+    return createSixbError(
+      "action.read_conflict",
+      `[Sixb] Action run '${input.runId}' conflicted with a concurrent commit.`,
+      { cause: error, details }
+    )
   }
   const uniqueViolation = phase === "commit" ? uniqueViolationError(error, details) : undefined
   if (uniqueViolation) return uniqueViolation
