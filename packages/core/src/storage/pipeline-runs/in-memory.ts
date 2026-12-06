@@ -4,7 +4,6 @@ import type { ExecutionStorage } from "../executions"
 import {
   type CancelLostRunInput,
   type ClaimNextRunInput,
-  type ClaimRunInput,
   cancelLostRun,
   type HandBackRunInput,
   handedBackRun,
@@ -14,7 +13,6 @@ import {
   newRunExecution,
   planRunClaim,
   type RenewRunInput,
-  type RunClaim,
   renewedRun,
   selectClaimCandidates,
   selectLostRuns,
@@ -146,13 +144,6 @@ export class InMemoryPipelineRunStorage implements PipelineRunStorage {
     }
 
     return null
-  }
-
-  async startOrReclaim(input: ClaimRunInput): Promise<RunClaim<PipelineRunRecord>> {
-    const existing = this.requireExistingPipelineRun(input.projectId, input.id)
-
-    const plan = planRunClaim(cloneRecord(existing), input)
-    return plan.take ? this.take(existing, plan) : plan.claim
   }
 
   async renew(input: RenewRunInput): Promise<boolean> {

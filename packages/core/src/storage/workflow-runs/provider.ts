@@ -4,29 +4,34 @@ import { findAgentRunExecution, findPrimitiveRunExecution } from "../executions/
 import {
   isDueRun,
   planRunClaim,
-  type RunClaimPlan,
+  type RunExecution,
   STALE_RUN_AFTER_MS,
   selectLostRuns,
+  type TakeRunPlan,
 } from "../run-claim"
 import { WorkflowRunError } from "./errors"
 import type {
-  ClaimWorkflowRunInput,
+  ClaimNextWorkflowRunInput,
   ListLostWorkflowRunsInput,
   LostWorkflowRunRecord,
   QueueWorkflowChildRunsInput,
   WorkflowChildRunCounts,
   WorkflowNodeRunRecord,
-  WorkflowRunClaim,
   WorkflowRunRecord,
 } from "./types"
 import { isKnownWaitReason } from "./wait"
 
-/** What a delivery does with a workflow run, and the shape it records when it starts the run. */
+/** A claim of one run `claimNext` locked, under the execution the claim makes. */
+export interface WorkflowRunClaimInput extends ClaimNextWorkflowRunInput {
+  readonly id: string
+  readonly execution: RunExecution
+  readonly claimedAt: Date
+}
+
+/** Whether a claim takes a workflow run, and the shape it records when it starts the run. */
 export type WorkflowRunClaimPlan =
-  | (Extract<RunClaimPlan<WorkflowRunRecord>, { readonly take: true }> & {
-      readonly definitionHash?: string
-    })
-  | { readonly take: false; readonly claim: WorkflowRunClaim }
+  | (TakeRunPlan & { readonly definitionHash?: string })
+  | { readonly take: false }
 
 /**
  * The limit a claim holds a run to: only a queued run requested under a key, of a workflow that
@@ -34,7 +39,7 @@ export type WorkflowRunClaimPlan =
  */
 export function workflowRunConcurrencyLimit(
   run: WorkflowRunRecord,
-  input: Pick<ClaimWorkflowRunInput, "concurrencyLimits">
+  input: Pick<ClaimNextWorkflowRunInput, "concurrencyLimits">
 ): number | undefined {
   if (run.status !== "queued" || run.concurrencyKey === undefined) return undefined
   if (!isInLine(run)) return undefined
@@ -52,7 +57,7 @@ export function isInLine(run: Pick<WorkflowRunRecord, "siblingLimit" | "admitted
 
 /**
  * Whether a claim leaves a queued child as it is: its parent has ended, so it never starts, or its
- * node has not admitted it yet. Its delivery settles; its node asks for it again once it admits it.
+ * node has not admitted it yet, and a claim takes it once it does.
  */
 export function isChildHeldBack(
   run: Pick<WorkflowRunRecord, "status" | "parentRunId" | "siblingLimit" | "admittedAt">,
@@ -65,44 +70,38 @@ export function isChildHeldBack(
 }
 
 /**
- * `planRunClaim`, and then the workflow: a run this worker would take, of a workflow it doesn't
- * define, stays as it is. Only a run that would be taken is asked about, so a finished or held run
- * of a removed workflow still settles or waits as any other.
+ * `planRunClaim`, and then the workflow: a run of a workflow the worker doesn't define stays as it
+ * is, for a worker that does.
  *
  * `ahead` are the runs of the run's key, read under the key's lock, that come before it: in
  * progress first, then queued before it, at most `limit` of them. With `limit` of them, the run
- * waits, oldest requested first, and keeps its job.
+ * waits, oldest requested first.
  */
 export function planWorkflowRunClaim(
   run: WorkflowRunRecord,
-  input: ClaimWorkflowRunInput,
+  input: WorkflowRunClaimInput,
   ahead: readonly WorkflowRunRecord[] = [],
   parent?: Pick<WorkflowRunRecord, "status"> | null
 ): WorkflowRunClaimPlan {
   const plan = planRunClaim(run, input)
   if (!plan.take) return plan
 
-  const definitionHash = input.definitionHashes?.get(run.workflowId)
-  if (input.definitionHashes && definitionHash === undefined) {
-    return { take: false, claim: { outcome: "unknown", run } }
-  }
+  const definitionHash = input.definitionHashes.get(run.workflowId)
+  if (definitionHash === undefined) return { take: false }
 
   // A run taken back is checked against the shape first, and records it only once it passes.
   if (plan.outcome !== "started") return plan
 
-  if (isChildHeldBack(run, parent)) return { take: false, claim: { outcome: "settled", run } }
+  if (isChildHeldBack(run, parent)) return { take: false }
 
   const limit = workflowRunConcurrencyLimit(run, input)
-  const [sibling] = ahead
-  if (limit !== undefined && sibling && ahead.length >= limit) {
-    return { take: false, claim: { outcome: "waiting", run, sibling } }
-  }
+  if (limit !== undefined && ahead.length > 0 && ahead.length >= limit) return { take: false }
 
   // A retried run goes on from what it ran: the worker records the shape once it checked that the
   // run still fits it, as for a run it takes back, so a run that doesn't keeps the one it ran on.
   if (run.currentNodeIndex !== undefined) return plan
 
-  return definitionHash === undefined ? plan : { ...plan, definitionHash }
+  return { ...plan, definitionHash }
 }
 
 /**

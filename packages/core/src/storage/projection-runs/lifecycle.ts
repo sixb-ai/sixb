@@ -11,19 +11,17 @@ import type {
 } from "../../projections/types"
 import { PROJECTION_RUN_FAILURE_CODES } from "../../projections/types"
 import type { ClaimableRun, RunExecution } from "../run-claim"
-import { ProjectionRunError, ProjectionRunHeldError } from "./errors"
+import { ProjectionRunError } from "./errors"
 import type {
   AdvanceProjectionTelemetryCheckpointInput,
   ClaimedProjectionRun,
   FinishProjectionRunInput,
   ProjectionMissingTarget,
-  ProjectionRunClaim,
   ProjectionRunProgress,
   ProjectionRunRecord,
   ProjectionRunStatus,
   ProjectionTelemetryCheckpoint,
   QueueProjectionRunInput,
-  StartOrReclaimProjectionRunInput,
   TelemetryProjectionRunRecord,
 } from "./types"
 import { PROJECTION_RUN_PROGRESS_KEYS, zeroProjectionRunProgress } from "./types"
@@ -158,13 +156,6 @@ export function assertProjectionRunTargetMatches(
   )
 }
 
-export function assertProjectionRunStartInput(input: StartOrReclaimProjectionRunInput): void {
-  assertProjectionRunNonEmpty(input.id, "id")
-  assertProjectionRunNonEmpty(input.projectId, "projectId")
-  assertProjectionRunIdentityAndTarget(input)
-  if (input.startedAt) assertProjectionRunDate(input.startedAt, "startedAt")
-}
-
 export function assertProjectionRunQueueInput(input: QueueProjectionRunInput): void {
   assertProjectionRunNonEmpty(input.id, "id")
   assertProjectionRunNonEmpty(input.projectId, "projectId")
@@ -173,9 +164,7 @@ export function assertProjectionRunQueueInput(input: QueueProjectionRunInput): v
   if (input.queuedAt) assertProjectionRunDate(input.queuedAt, "queuedAt")
 }
 
-function assertProjectionRunIdentityAndTarget(
-  input: QueueProjectionRunInput | StartOrReclaimProjectionRunInput
-): void {
+function assertProjectionRunIdentityAndTarget(input: QueueProjectionRunInput): void {
   assertProjectionRunIdentity(input.identity)
   assertProjectionTarget(input.identity.projectionKind, input.target)
   if (input.identity.projectionKind === "telemetry") {
@@ -186,31 +175,6 @@ function assertProjectionRunIdentityAndTarget(
       "[Sixb] Replacement projection runs cannot declare a telemetry fixedBatchSize."
     )
   }
-}
-
-export function planProjectionRunReclaim(
-  record: StoredProjectionRunRecord,
-  input: StartOrReclaimProjectionRunInput
-): { readonly attempt: number } {
-  if (record.status !== "queued" && record.status !== "running") {
-    throw new ProjectionRunError(
-      `[Sixb] Projection run '${record.id}' cannot start from status '${record.status}'.`
-    )
-  }
-  assertProjectionRunIdentityMatches(record, input.identity)
-  assertProjectionRunTargetMatches(record, input.target)
-  if (record.telemetryCheckpoint?.fixedBatchSize !== input.fixedBatchSize) {
-    throw new ProjectionRunError(
-      `[Sixb] Projection run '${input.id}' fixed batch size does not match.`
-    )
-  }
-
-  const ownedUntil = record.status === "running" ? record.leaseExpiresAt : undefined
-  if (ownedUntil && ownedUntil.getTime() > (input.startedAt ?? new Date()).getTime()) {
-    throw new ProjectionRunHeldError(record.id, ownedUntil)
-  }
-
-  return { attempt: record.status === "queued" ? 1 : nextProjectionRunAttempt(record.attempt) }
 }
 
 // ── Lifecycle transitions ───────────────────────────────────
@@ -282,11 +246,6 @@ export function assertProjectionRunAttempt(
   if (record.executionToken !== input.executionToken) {
     throw staleProjectionRunExecution(input.id)
   }
-}
-
-export function nextProjectionRunAttempt(current: number): number {
-  assertProjectionRunCounter(current, "attempt")
-  return addProjectionRunCounter(current, 1, "attempt")
 }
 
 export function mergeProjectionRunProgress(
@@ -586,15 +545,6 @@ export function claimedProjectionRun(record: StoredProjectionRunRecord): Claimed
   if (!execution) throw incompleteProjectionRun(record.id)
 
   return { ...publicProjectionRunRecord(record), execution }
-}
-
-export function createProjectionRunClaim(record: StoredProjectionRunRecord): ProjectionRunClaim {
-  assertProjectionRunRunning(record)
-  const executionToken = requireProjectionRunExecutionToken(record)
-  return {
-    run: publicProjectionRunRecord(record),
-    execution: { projectionRunId: record.id, executionToken },
-  }
 }
 
 export function requireProjectionRunExecutionToken(record: StoredProjectionRunRecord): string {
@@ -983,7 +933,7 @@ export function requireTelemetryProjectionRun<TRecord extends ProjectionRunRecor
 }
 
 type ProjectionRunIdentityInput<TKind extends ProjectionKind> = Extract<
-  QueueProjectionRunInput | StartOrReclaimProjectionRunInput,
+  QueueProjectionRunInput,
   { readonly identity: { readonly projectionKind: TKind } }
 >
 

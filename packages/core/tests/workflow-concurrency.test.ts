@@ -12,7 +12,7 @@ import {
   SixbHost,
   type WorkflowDefinition,
 } from "../src"
-import { createTestSixb } from "../src/testing"
+import { claimTestWorkflowRun, createTestSixb } from "../src/testing"
 import { workflowShape } from "../src/workflows"
 import { WorkflowRunDispatcher } from "../src/workflows/run-dispatch"
 
@@ -210,11 +210,7 @@ describe("requesting a run under a concurrency key", () => {
       runId: "first",
       input: thread("t"),
     })
-    await runs.startOrReclaim({
-      projectId: host.id,
-      id: "first",
-      execution: { token: "first", leaseExpiresAt: new Date(Date.now() + 60_000) },
-    })
+    await claimTestWorkflowRun(runs, { projectId: host.id, id: "first" })
 
     const next = await sixb.workflows.requestById({ workflowId: workflow.id, input: thread("t") })
     expect(next.created).toBe(true)
@@ -229,15 +225,11 @@ describe("a request that joined, delivered again", () => {
     const runs = host.storage.workflowRuns
     if (!runs) throw new Error("[Test] Workflow run storage is not configured.")
 
-    await runs.startOrReclaim({
-      projectId: host.id,
-      id: runId,
-      execution: { token: runId, leaseExpiresAt: new Date(Date.now() + 60_000) },
-    })
+    const { execution } = await claimTestWorkflowRun(runs, { projectId: host.id, id: runId })
     await runs.finish({
       projectId: host.id,
       id: runId,
-      executionToken: runId,
+      executionToken: execution.token,
       status: "succeeded",
       output: {},
     })

@@ -48,19 +48,14 @@ export async function queueTestPipelineRun(
   return storage.pipelineRuns.queue({ ...input, executionId })
 }
 
-/** Start a Pipeline run after creating its durable execution and queued state. */
+/**
+ * Queue a Pipeline run and start it as a worker's claim does, then hand it back: it is running, held
+ * by nobody. Its start time is the store's clock.
+ */
 export async function startTestPipelineRun(
   storage: Pick<Storage, "pipelineRuns" | "executions">,
-  input: Omit<QueuePipelineRunInput, "executionId" | "queuedAt"> & {
-    readonly startedAt?: Date
-  }
+  input: Omit<QueuePipelineRunInput, "executionId">
 ): Promise<PipelineRunRecord> {
-  const { startedAt, ...queuedRun } = input
-  await queueTestPipelineRun(storage, { ...queuedRun, queuedAt: startedAt })
-
-  return startTestRun(storage.pipelineRuns!, {
-    id: input.id,
-    projectId: input.projectId,
-    startedAt,
-  })
+  await queueTestPipelineRun(storage, input)
+  return startTestRun(storage.pipelineRuns!, { id: input.id, projectId: input.projectId })
 }

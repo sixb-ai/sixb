@@ -190,7 +190,6 @@ async function startSyncRun(
     readonly syncId: string
     readonly datasetId: string
     readonly mode: "snapshot" | "append" | "merge"
-    readonly startedAt?: Date
   }
 ) {
   const executions = executionsByRunStorage.get(storage)
@@ -207,8 +206,7 @@ async function startSyncRun(
       primitive: { kind: "sync", id: input.syncId, runId: input.id },
     },
   })
-  const { startedAt, ...queuedRun } = input
-  await storage.queue({ ...queuedRun, executionId, queuedAt: startedAt })
+  await storage.queue({ ...input, executionId })
   return startTestRun(storage, input)
 }
 
@@ -487,13 +485,12 @@ describe("runSyncJob", () => {
       syncId: "sync-orders",
       datasetId: "raw.erp.orders",
       mode: "append",
-      startedAt: new Date("2026-04-06T15:00:00.000Z"),
     })
     await syncRunsStorage.finish({
       id: "run_previous",
       projectId: "project-1",
       status: "succeeded",
-      finishedAt: new Date("2026-04-06T15:00:01.000Z"),
+      finishedAt: new Date(),
       rowsRead: 1,
       output: {
         datasetId: "raw.erp.orders",
@@ -662,13 +659,12 @@ describe("runSyncJob", () => {
       syncId: "sync-orders",
       datasetId: "raw.erp.orders",
       mode: "append",
-      startedAt: new Date("2026-04-06T15:00:00.000Z"),
     })
     await syncRunsStorage.finish({
       id: "run_previous",
       projectId: "project-1",
       status: "succeeded",
-      finishedAt: new Date("2026-04-06T15:00:01.000Z"),
+      finishedAt: new Date(),
       rowsRead: 1,
       output: {
         datasetId: "raw.erp.orders",
@@ -1031,9 +1027,6 @@ describe("runSyncJob", () => {
       },
       handBack(input) {
         return delegate.handBack(input)
-      },
-      startOrReclaim(input) {
-        return delegate.startOrReclaim(input)
       },
       listLost(input) {
         return delegate.listLost(input)

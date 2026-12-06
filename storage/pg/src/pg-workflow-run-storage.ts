@@ -23,6 +23,7 @@ import {
   isInLine,
   lostWorkflowRunCandidate,
   planWorkflowRunClaim,
+  type WorkflowRunClaimInput,
   workflowRunConcurrencyLimit,
 } from "@sixb/core/internal/workflow-run-storage-provider"
 import type { WorkflowIOSnapshot } from "@sixb/core/internal/workflows"
@@ -34,7 +35,6 @@ import type {
   CancelWorkflowRunInput,
   ClaimNextRunInput,
   ClaimNextWorkflowRunInput,
-  ClaimWorkflowRunInput,
   CreateWorkflowAgentNodeRunInput,
   ExecutionStorage,
   FinishWorkflowAgentNodeRunInput,
@@ -81,7 +81,6 @@ import type {
   WorkflowDefinitionStorage,
   WorkflowNodeRunRecord,
   WorkflowNodeRunStorage,
-  WorkflowRunClaim,
   WorkflowRunJoinRecord,
   WorkflowRunJoinStorage,
   WorkflowRunRecord,
@@ -100,7 +99,6 @@ import type { SqlParameter } from "./pg-client"
 import {
   handBackPgRun,
   holdsPgRun,
-  lockPgRun,
   mayFinishPgRun,
   type PgRunExecutionColumns,
   type PgRunTable,
@@ -197,28 +195,17 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
   }
 
   /**
-   * At READ COMMITTED, asked for explicitly: the runs ahead are read after the key's lock, and must
-   * include what the claim before committed, which a snapshot taken at the row lock (a server
-   * defaulting to REPEATABLE READ) would hide.
-   */
-  async startOrReclaim(input: ClaimWorkflowRunInput): Promise<WorkflowRunClaim> {
-    return runPgTransaction(
-      this.sql,
-      async (tx) => {
-        const existing = await lockPgRun(tx, WORKFLOW_RUNS, input.projectId, input.id)
-        return claimLockedWorkflowRun(tx, existing, input)
-      },
-      { isolation: "readCommitted" }
-    )
-  }
-
-  /**
    * Candidates come from one read, in the order `workflowRunReadyAt` gives, each of them one a claim
    * may take: a queued run its parent lets start, the head of each key with room under its limit, a
    * running run whose lease ended, and a due waiting run of a reason this version knows. Each is then
-   * locked alone, skipping one another claim holds, and decided as `startOrReclaim` decides. A full
-   * key, or the queued children of a parent that ended, never take a candidate's place, nor does a
-   * run the sweeper ends: lost for `STALE_RUN_AFTER_MS` as `listLost` counts it, or due that long.
+   * locked alone, skipping one another claim holds, and decided under its lock
+   * (`planWorkflowRunClaim`). A full key, or the queued children of a parent that ended, never take
+   * a candidate's place, nor does a run the sweeper ends: lost for `STALE_RUN_AFTER_MS` as
+   * `listLost` counts it, or due that long.
+   *
+   * At READ COMMITTED, asked for explicitly: the runs ahead are read after the key's lock, and must
+   * include what the claim before committed, which a snapshot taken at the row lock (a server
+   * defaulting to REPEATABLE READ) would hide.
    */
   async claimNext(input: ClaimNextWorkflowRunInput): Promise<TakenRun<WorkflowRunRecord> | null> {
     const workflowIds = [...input.definitionHashes.keys()]
@@ -278,7 +265,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
                   AND active.workflow_id = head.workflow_id
                   AND active.concurrency_key = head.concurrency_key
                   AND active.status IN ('running', 'waiting')
-              ) < COALESCE((${limits}::jsonb ->> head.workflow_id)::integer, 2147483647)
+              ) < COALESCE((${limits}::text::jsonb ->> head.workflow_id)::integer, 2147483647)
               -- Counted from when its key last had room, as the sweeper counts a keyed run lost.
               AND COALESCE(
                 GREATEST(head.queued_at, head.admitted_at, (
@@ -324,13 +311,13 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
           if (!row) continue
 
           const now = new Date(candidate.now)
-          const claim = await claimLockedWorkflowRun(tx, rowToWorkflowRunRecord(row), {
+          const taken = await claimLockedWorkflowRun(tx, rowToWorkflowRunRecord(row), {
             ...input,
             id: candidate.id,
             execution: newRunExecution(now),
             claimedAt: now,
           })
-          if (claim.outcome === "started" || claim.outcome === "resumed") return claim
+          if (taken) return taken
         }
 
         return null
@@ -1849,8 +1836,8 @@ const CLAIM_CANDIDATES = 8
 async function claimLockedWorkflowRun(
   tx: PgStoreClient,
   existing: WorkflowRunRecord,
-  input: ClaimWorkflowRunInput
-): Promise<WorkflowRunClaim> {
+  input: WorkflowRunClaimInput
+): Promise<TakenRun<WorkflowRunRecord> | null> {
   const limit = workflowRunConcurrencyLimit(existing, input)
   const ahead = limit === undefined ? [] : await readRunsAhead(tx, existing, limit)
 
@@ -1863,7 +1850,7 @@ async function claimLockedWorkflowRun(
       : undefined
 
   const plan = planWorkflowRunClaim(existing, input, ahead, parent)
-  if (!plan.take) return plan.claim
+  if (!plan.take) return null
 
   return takePgRun(tx, WORKFLOW_RUNS, input, plan, { definition_hash: plan.definitionHash })
 }

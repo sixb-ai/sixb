@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { defineWorkflow, defineWorkflowStep, type JsonValue } from "@sixb/core"
 import { cancelWorkflowRunWithWaits, endWorkflowRunChildren } from "@sixb/core/internal/workflows"
 import type { WorkflowNodeRunRecord } from "@sixb/core/storage"
-import { createTestSixb } from "@sixb/core/testing"
+import { claimTestWorkflowRun, createTestSixb } from "@sixb/core/testing"
 import {
   announced,
   children,
@@ -248,11 +248,7 @@ describe("a node recovered while it started its children", () => {
     })
 
     // As a worker of the release before left it: the items it hashed are not today's.
-    const execution = {
-      token: "release-before",
-      leaseExpiresAt: new Date(Date.now() + 60_000),
-    }
-    await storage.startOrReclaim({ projectId: host.id, id: "history", execution })
+    const { execution } = await claimTestWorkflowRun(storage, { projectId: host.id, id: "history" })
     const node = (nodeIndex: number, nodeId: string, input: Record<string, JsonValue>) =>
       storage.nodes.start({
         projectId: host.id,

@@ -22,11 +22,7 @@ import {
 import { getInMemoryStorageTestingAdapter } from "../src/storage/in-memory/testing"
 import { getInMemoryOntologyStorageTestingAdapter } from "../src/storage/ontology/in-memory/testing"
 import type { MaterializationPlanChunk } from "../src/storage/ontology/provider-work"
-import {
-  claimTestProjectionRun,
-  createTestActionRunRecord,
-  startTestProjectionRun,
-} from "../src/testing"
+import { createTestActionRunRecord, startTestProjectionRun } from "../src/testing"
 import {
   atomic,
   createMaterializerFixture,
@@ -2095,7 +2091,7 @@ async function claimReplacementExecution(
   if (resolved.definition._tag !== "ObjectProjectionDefinition") {
     throw new Error("Expected the devices object projection")
   }
-  const run = await claimTestProjectionRun(storage, {
+  const run = await startTestProjectionRun(storage, {
     id: input.runId,
     projectId: input.projectId,
     identity: replacementIdentity(projections, input.datasetVersion),

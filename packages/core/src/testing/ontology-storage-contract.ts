@@ -25,7 +25,7 @@ import {
   ensureContractExecution,
   type OntologyContractStorage,
 } from "./ontology-contract-fixture"
-import { startTestProjectionRun } from "./projection-execution"
+import { reclaimTestProjectionRun, startTestProjectionRun } from "./projection-execution"
 
 export interface OntologyStorageContractStorage extends OntologyContractStorage {
   readonly projectionRuns: ProjectionRunStorage
@@ -444,11 +444,9 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
           })
         ).rejects.toThrow("cannot accept rows")
 
-        const reclaimed = await storage.projectionRuns.startOrReclaim({
-          id: claimed.run.id,
+        const reclaimed = await reclaimTestProjectionRun(storage.projectionRuns, {
           projectId: claimed.run.projectId,
-          identity,
-          target: { objectTypeId: "ContractDevice" },
+          execution: claimed.execution,
         })
         await expect(
           storage.ontology.sources.stageRows({
@@ -605,11 +603,9 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
           rows: [row("zero", 0), row("one", 1)],
         })
 
-        const reclaimed = await storage.projectionRuns.startOrReclaim({
-          id: claimed.run.id,
+        const reclaimed = await reclaimTestProjectionRun(storage.projectionRuns, {
           projectId: claimed.run.projectId,
-          identity,
-          target: { objectTypeId: "ContractDevice" },
+          execution: claimed.execution,
         })
         await expect(
           storage.ontology.sources.beginMaterialization({
@@ -703,7 +699,10 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
           createdAt: "2026-01-01T00:00:00.000Z",
         })
 
-        const reclaimed = await storage.projectionRuns.startOrReclaim(run)
+        const reclaimed = await reclaimTestProjectionRun(storage.projectionRuns, {
+          projectId: run.projectId,
+          execution: claimed.execution,
+        })
         expect(
           await storage.ontology.sources.adopt({
             projectId: "contract-project",
@@ -819,11 +818,9 @@ export function runOntologyStorageContractSuite<TStorage extends OntologyStorage
           "candidate-stale-activation",
           "04"
         )
-        const reclaimed = await storage.projectionRuns.startOrReclaim({
-          id: stale.execution.projectionRunId,
+        const reclaimed = await reclaimTestProjectionRun(storage.projectionRuns, {
           projectId: "contract-project",
-          identity: stale.identity,
-          target: { objectTypeId: "ContractDevice" },
+          execution: stale.execution,
         })
         await expect(
           activateEmptyCandidate(

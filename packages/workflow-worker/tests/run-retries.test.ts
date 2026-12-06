@@ -13,7 +13,7 @@ import {
   type WorkflowDefinition,
   WorkflowRunRetryError,
 } from "@sixb/core"
-import { createTestSixb } from "@sixb/core/testing"
+import { claimTestWorkflowRun, createTestSixb } from "@sixb/core/testing"
 import {
   announced,
   children,
@@ -268,11 +268,7 @@ describe("retrying a failed run", () => {
     // An execution took the run, failed its first node, and died before failing the run.
     const storage = runs(sixbHost)
     const projectId = sixbHost.id
-    await storage.startOrReclaim({
-      projectId,
-      id: "run-1",
-      execution: { token: "dead", leaseExpiresAt: new Date(Date.now() - 60_000) },
-    })
+    const { execution: dead } = await claimTestWorkflowRun(storage, { projectId, id: "run-1" })
     await storage.nodes.start({
       projectId,
       id: "run-1:node:0",
@@ -283,7 +279,7 @@ describe("retrying a failed run", () => {
       nodeId: "load-thread",
       nodeKey: "loadThread",
       input: { thread },
-      executionToken: "dead",
+      executionToken: dead.token,
     })
     await storage.nodes.finish({
       projectId,
@@ -295,7 +291,14 @@ describe("retrying a failed run", () => {
         retryable: false,
         at: new Date().toISOString(),
       },
-      executionToken: "dead",
+      executionToken: dead.token,
+    })
+
+    await storage.handBack({
+      projectId,
+      id: "run-1",
+      executionToken: dead.token,
+      spentAttempt: true,
     })
 
     await start(sixbHost)

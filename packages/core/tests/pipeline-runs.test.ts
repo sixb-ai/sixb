@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setSystemTime, test } from "bun:test"
 import { startTestRun } from "@sixb/core/testing"
 import { InMemoryStorage } from "../src"
 import type { PipelineRunFailureCode, QueuePipelineRunInput, SixbFailure } from "../src/storage"
@@ -25,12 +25,14 @@ async function startPipelineRun(storage: InMemoryStorage, input: TestStartPipeli
     })
   }
   const { startedAt, ...run } = input
-  await storage.pipelineRuns.queue({
-    ...run,
-    executionId,
-    queuedAt: startedAt,
-  })
-  return startTestRun(storage.pipelineRuns, { id: input.id, projectId: input.projectId, startedAt })
+  // A claim starts a run on the store's clock: pinned, the run is queued and started at `startedAt`.
+  if (startedAt) setSystemTime(startedAt)
+  try {
+    await storage.pipelineRuns.queue({ ...run, executionId })
+    return await startTestRun(storage.pipelineRuns, { id: input.id, projectId: input.projectId })
+  } finally {
+    setSystemTime()
+  }
 }
 
 const FAILURE: SixbFailure<PipelineRunFailureCode> = {

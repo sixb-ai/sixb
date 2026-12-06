@@ -9,7 +9,12 @@ import {
   SixbHost,
 } from "@sixb/core"
 import { RUN_LEASE_MS } from "@sixb/core/internal/storage"
-import { createTestSixb, RecoveryGate, runRunRecoveryContractSuite } from "@sixb/core/testing"
+import {
+  claimTestWorkflowRun,
+  createTestSixb,
+  RecoveryGate,
+  runRunRecoveryContractSuite,
+} from "@sixb/core/testing"
 import { WorkflowWorker } from "../src"
 
 const runId = "wfrun_recovery"
@@ -163,11 +168,17 @@ test("a run given up on ends failed, with the node it left running", async () =>
   await gate.reached
 
   setSystemTime(new Date(Date.now() + RUN_LEASE_MS + 1))
+  // Four more executions take the run in turn and die: each claim spends an attempt.
   for (let crash = 1; crash <= 4; crash += 1) {
-    await workflowRuns.startOrReclaim({
+    const { execution } = await claimTestWorkflowRun(workflowRuns, {
       projectId: host.id,
       id: runId,
-      execution: { token: `crash-${crash}`, leaseExpiresAt: new Date(Date.now() - 1_000) },
+    })
+    await workflowRuns.handBack({
+      projectId: host.id,
+      id: runId,
+      executionToken: execution.token,
+      spentAttempt: true,
     })
   }
 

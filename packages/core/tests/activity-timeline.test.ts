@@ -18,7 +18,7 @@ import {
 import { describeUserAgent } from "../src/activity/device"
 import type { ActivityTimelineEntry } from "../src/activity/timeline"
 import type { AiCostSummary, CreateExecutionInput, ExecutionRecord, Storage } from "../src/storage"
-import { createTestAgentExecution, createTestSixb } from "../src/testing"
+import { claimTestWorkflowRun, createTestAgentExecution, createTestSixb } from "../src/testing"
 import {
   Customer,
   createAppliedProject,
@@ -178,7 +178,6 @@ async function queueChildRuns(
     throw new Error("[Test] Expected workflow run storage and a workflow's execution.")
   }
   const parentRunId = parent.executor.runId
-  const token = `delivery-${parentRunId}`
 
   await runs.queue({
     id: parentRunId,
@@ -187,12 +186,7 @@ async function queueChildRuns(
     workflowId: "remindAll",
     input: {},
   })
-  await runs.startOrReclaim({
-    projectId,
-    id: parentRunId,
-    execution: { token, leaseExpiresAt: new Date(Date.now() + minute) },
-    claimedAt: new Date(),
-  })
+  const { token } = (await claimTestWorkflowRun(runs, { projectId, id: parentRunId })).execution
   await runs.nodes.start({
     projectId,
     id: `${parentRunId}:node:0`,

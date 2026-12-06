@@ -13,7 +13,7 @@ import {
   SixbHost,
 } from "@sixb/core"
 import { RUN_LEASE_MS } from "@sixb/core/internal/storage"
-import { RecoveryGate, runRunRecoveryContractSuite } from "@sixb/core/testing"
+import { claimTestRun, RecoveryGate, runRunRecoveryContractSuite } from "@sixb/core/testing"
 import { PipelineWorker } from "../src"
 
 const projectId = "pipeline-recovery"
@@ -129,6 +129,22 @@ function countEmptyClaims(host: SixbHost): () => number {
     return taken
   }
   return () => empty
+}
+
+/**
+ * An execution that takes the run and dies: its claim spends an attempt, `whileHeld` writes what it
+ * got done, and the run is let go for the next claim.
+ */
+async function crash(host: SixbHost, whileHeld?: (token: string) => Promise<void>) {
+  const pipelineRuns = host.storage.pipelineRuns!
+  const { execution } = await claimTestRun(pipelineRuns, { projectId, id: runId })
+  await whileHeld?.(execution.token)
+  await pipelineRuns.handBack({
+    projectId,
+    id: runId,
+    executionToken: execution.token,
+    spentAttempt: true,
+  })
 }
 
 async function runStatus(host: SixbHost): Promise<string | undefined> {
@@ -302,13 +318,7 @@ describe("PipelineWorker recovery", () => {
     await died.reached
 
     setSystemTime(new Date(Date.now() + RUN_LEASE_MS + 1))
-    for (let crash = 1; crash <= 4; crash += 1) {
-      await host.storage.pipelineRuns!.startOrReclaim({
-        projectId,
-        id: runId,
-        execution: { token: `crash-${crash}`, leaseExpiresAt: new Date(Date.now() - 1_000) },
-      })
-    }
+    for (let crashes = 1; crashes <= 4; crashes += 1) await crash(host)
 
     await runWorkerUntil(host, async () => (await runStatus(host)) !== "running")
     setSystemTime()
@@ -461,30 +471,30 @@ describe("PipelineWorker recovery", () => {
     await queueRun(host)
 
     const pipelineRuns = host.storage.pipelineRuns!
-    const expired = { token: "dead", leaseExpiresAt: new Date(Date.now() - 1_000) }
-    await pipelineRuns.startOrReclaim({ projectId, id: runId, execution: expired })
-    await pipelineRuns.startStep({
-      projectId,
-      id: `${runId}:step:1:clean`,
-      executionToken: "dead",
-      pipelineRunId: runId,
-      pipelineId: "customers",
-      stepId: "clean",
-      datasetId: cleaned.id,
-      mode: "append",
-      inputs: [],
-    })
-    await pipelineRuns.finishStep({
-      projectId,
-      id: `${runId}:step:1:clean`,
-      executionToken: "dead",
-      status: "failed",
-      error: {
-        code: "pipeline.step_failed",
-        message: "The source was refused.",
-        retryable: false,
-        at: "2026-11-07T00:00:00.000Z",
-      },
+    await crash(host, async (executionToken) => {
+      await pipelineRuns.startStep({
+        projectId,
+        id: `${runId}:step:1:clean`,
+        executionToken,
+        pipelineRunId: runId,
+        pipelineId: "customers",
+        stepId: "clean",
+        datasetId: cleaned.id,
+        mode: "append",
+        inputs: [],
+      })
+      await pipelineRuns.finishStep({
+        projectId,
+        id: `${runId}:step:1:clean`,
+        executionToken,
+        status: "failed",
+        error: {
+          code: "pipeline.step_failed",
+          message: "The source was refused.",
+          retryable: false,
+          at: "2026-11-07T00:00:00.000Z",
+        },
+      })
     })
 
     await runWorkerUntil(host, async () => (await runStatus(host)) !== "running")
@@ -499,23 +509,20 @@ describe("PipelineWorker recovery", () => {
     await queueRun(host)
 
     const pipelineRuns = host.storage.pipelineRuns!
-    for (let crash = 1; crash <= 5; crash += 1) {
-      await pipelineRuns.startOrReclaim({
+    for (let crashes = 1; crashes <= 4; crashes += 1) await crash(host)
+    // The fifth dies with its step running.
+    await crash(host, async (executionToken) => {
+      await pipelineRuns.startStep({
         projectId,
-        id: runId,
-        execution: { token: `crash-${crash}`, leaseExpiresAt: new Date(Date.now() - 1_000) },
+        id: `${runId}:step:1:clean`,
+        executionToken,
+        pipelineRunId: runId,
+        pipelineId: "customers",
+        stepId: "clean",
+        datasetId: cleaned.id,
+        mode: "append",
+        inputs: [],
       })
-    }
-    await pipelineRuns.startStep({
-      projectId,
-      id: `${runId}:step:1:clean`,
-      executionToken: "crash-5",
-      pipelineRunId: runId,
-      pipelineId: "customers",
-      stepId: "clean",
-      datasetId: cleaned.id,
-      mode: "append",
-      inputs: [],
     })
 
     await runWorkerUntil(host, async () => (await runStatus(host)) === "failed")

@@ -561,7 +561,11 @@ async function seedWorkflowCall(
     executionId: sourceExecutionId,
     input: {},
   })
-  await startTestRun(storage.workflowRuns, { projectId, id: runId })
+  await startTestRun(storage.workflowRuns, {
+    projectId,
+    id: runId,
+    definitionHashes: new Map([[workflowId, `${workflowId}-shape`]]),
+  })
   const nodeRunId = `${runId}:node:0`
   await storage.workflowRuns.nodes.start({
     projectId,

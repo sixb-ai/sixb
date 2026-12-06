@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import type { RunExecution, Storage, WorkflowRunClaim, WorkflowRunStorage } from "../storage"
+import type { Storage, TakenRun, WorkflowRunRecord, WorkflowRunStorage } from "../storage"
 import { WorkflowRunError } from "../storage"
 import { createTestWorkflowExecution } from "./workflow-execution"
 
@@ -17,10 +17,16 @@ export interface WorkflowRunConcurrencyContractSuiteOptions<
 }
 
 const projectId = "workflow-concurrency-contract"
-// In the future, so the leases these claims take are live whatever the clock says.
-const claimedAt = new Date("2100-06-01T12:00:00.000Z")
+// In the future, so that no claim counts these runs as long lost.
+const requestedAt = new Date("2100-01-01T12:00:00.000Z")
+const lostBy = new Date("2100-06-01T12:00:00.000Z")
 const later = new Date("2100-06-01T12:10:00.000Z")
-const requestedAt = new Date("2026-06-01T12:00:00.000Z")
+const leasedSince = new Date("2000-01-01T00:00:00.000Z")
+/** The workflows the claiming worker defines. */
+const definitionHashes: ReadonlyMap<string, string> = new Map([
+  ["classify-thread", "classify-thread-shape"],
+  ["send-reminder", "send-reminder-shape"],
+])
 
 interface QueueOptions {
   readonly key?: string
@@ -33,11 +39,10 @@ interface ConcurrencyContext {
   readonly runs: WorkflowRunStorage
   readonly storage: WorkflowRunConcurrencyContractStorage
   queue(id: string, options?: QueueOptions): Promise<void>
-  claim(id: string, limits?: Readonly<Record<string, number>>): Promise<WorkflowRunClaim>
-}
-
-function held(token: string): RunExecution {
-  return { token, leaseExpiresAt: later }
+  /** The next run a worker claims, if any, under these limits: `classify-thread` 1 by default. */
+  claim(limits?: Readonly<Record<string, number>>): Promise<TakenRun<WorkflowRunRecord> | null>
+  /** The token the claim of this run holds it under. */
+  tokenOf(id: string): string
 }
 
 /**
@@ -72,20 +77,25 @@ export function runWorkflowRunConcurrencyContractSuite<
       })
     }
 
-    const claim = (
-      id: string,
-      limits: Readonly<Record<string, number>> = { "classify-thread": 1 }
-    ) =>
-      runs.startOrReclaim({
+    const tokens = new Map<string, string>()
+    const tokenOf = (id: string) => {
+      const token = tokens.get(id)
+      if (!token) throw new Error(`[Test] Run '${id}' was never claimed.`)
+      return token
+    }
+
+    const claim = async (limits: Readonly<Record<string, number>> = { "classify-thread": 1 }) => {
+      const taken = await runs.claimNext({
         projectId,
-        id,
-        execution: held(id),
-        claimedAt,
+        definitionHashes,
         concurrencyLimits: new Map(Object.entries(limits)),
       })
+      if (taken?.run.execution) tokens.set(taken.run.id, taken.run.execution.token)
+      return taken
+    }
 
     try {
-      await body({ runs, storage, queue, claim })
+      await body({ runs, storage, queue, claim, tokenOf })
     } finally {
       await options.cleanup?.(storage)
     }
@@ -114,21 +124,22 @@ export function runWorkflowRunConcurrencyContractSuite<
     })
 
     test("with limit 1, the next run of a key waits until the one ahead ends", async () => {
-      await withRuns(async ({ runs, queue, claim }) => {
+      await withRuns(async ({ runs, queue, claim, tokenOf }) => {
         await queue("first", { key: "thread-1", second: 0 })
         await queue("second", { key: "thread-1", second: 1 })
 
-        await expect(claim("first")).resolves.toMatchObject({ outcome: "started" })
+        await expect(claim()).resolves.toMatchObject({ outcome: "started", run: { id: "first" } })
 
-        const waiting = await claim("second")
-        expect(waiting).toMatchObject({ outcome: "waiting", sibling: { id: "first" } })
-        expect(waiting.run.status).toBe("queued")
+        expect(await claim()).toBeNull()
+        await expect(runs.getById({ projectId, id: "second" })).resolves.toMatchObject({
+          status: "queued",
+        })
         await expect(runs.countAhead({ projectId, id: "second" })).resolves.toBe(1)
 
         await runs.finish({
           projectId,
           id: "first",
-          executionToken: "first",
+          executionToken: tokenOf("first"),
           status: "succeeded",
           output: {},
         })
@@ -136,16 +147,16 @@ export function runWorkflowRunConcurrencyContractSuite<
         await expect(
           runs.oldestQueued({ projectId, ...threadKey("thread-1") })
         ).resolves.toMatchObject({ id: "second" })
-        await expect(claim("second")).resolves.toMatchObject({ outcome: "started" })
+        await expect(claim()).resolves.toMatchObject({ outcome: "started", run: { id: "second" } })
         await expect(runs.countAhead({ projectId, id: "second" })).resolves.toBe(0)
       })
     })
 
     test("a run parked on a sleep still holds its key", async () => {
-      await withRuns(async ({ runs, queue, claim }) => {
+      await withRuns(async ({ runs, queue, claim, tokenOf }) => {
         await queue("sleeping", { key: "thread-1", second: 0 })
         await queue("next", { key: "thread-1", second: 1 })
-        await claim("sleeping")
+        expect(await claim()).toMatchObject({ run: { id: "sleeping" } })
 
         await runs.nodes.start({
           projectId,
@@ -157,24 +168,21 @@ export function runWorkflowRunConcurrencyContractSuite<
           nodeId: "sleep",
           nodeKey: "sleep",
           input: {},
-          executionToken: "sleeping",
+          executionToken: tokenOf("sleeping"),
         })
         await runs.park({
           projectId,
           id: "sleeping",
           nodeRunId: "sleeping:node:0",
           reason: "sleep",
-          executionToken: "sleeping",
+          executionToken: tokenOf("sleeping"),
         })
 
-        await expect(claim("next")).resolves.toMatchObject({
-          outcome: "waiting",
-          sibling: { id: "sleeping", status: "waiting" },
-        })
+        expect(await claim()).toBeNull()
 
         // Cancelling the parked run frees the key.
-        await runs.cancel({ projectId, id: "sleeping", cancelledAt: claimedAt })
-        await expect(claim("next")).resolves.toMatchObject({ outcome: "started" })
+        await runs.cancel({ projectId, id: "sleeping", cancelledAt: later })
+        await expect(claim()).resolves.toMatchObject({ outcome: "started", run: { id: "next" } })
       })
     })
 
@@ -187,18 +195,13 @@ export function runWorkflowRunConcurrencyContractSuite<
           await queue(id, { key: "thread-1", second: index })
         }
 
-        const claims = await Promise.all(
-          [...ids].reverse().map((id) => claim(id, { "classify-thread": 3 }))
-        )
-
-        const started = claims
-          .filter((result) => result.outcome === "started")
-          .map((result) => result.run.id)
-          .sort()
-        expect(started).toEqual(["run-0", "run-1", "run-2"])
+        // A claim that lost a race to another may take nothing: the ones after it take the rest.
+        const limit = { "classify-thread": 3 }
+        await Promise.all(ids.map(() => claim(limit)))
+        for (const _id of ids) await claim(limit)
 
         const { runs: running } = await runs.list({ projectId, statuses: ["running"] })
-        expect(running).toHaveLength(3)
+        expect(running.map((run) => run.id).sort()).toEqual(["run-0", "run-1", "run-2"])
 
         await expect(runs.countAhead({ projectId, id: "run-7" })).resolves.toBe(7)
         await expect(
@@ -215,12 +218,12 @@ export function runWorkflowRunConcurrencyContractSuite<
         await queue("unkeyed")
 
         const limits = { "classify-thread": 1, "send-reminder": 1 }
-        await expect(claim("thread-1", limits)).resolves.toMatchObject({ outcome: "started" })
-        await expect(claim("thread-2", limits)).resolves.toMatchObject({ outcome: "started" })
-        await expect(claim("other-workflow", limits)).resolves.toMatchObject({
-          outcome: "started",
-        })
-        await expect(claim("unkeyed", limits)).resolves.toMatchObject({ outcome: "started" })
+        const started: string[] = []
+        for (let index = 0; index < 4; index++) {
+          const taken = await claim(limits)
+          if (taken) started.push(taken.run.id)
+        }
+        expect(started.sort()).toEqual(["other-workflow", "thread-1", "thread-2", "unkeyed"])
       })
     })
 
@@ -228,9 +231,12 @@ export function runWorkflowRunConcurrencyContractSuite<
       await withRuns(async ({ queue, claim }) => {
         await queue("first", { key: "thread-1", second: 0 })
         await queue("second", { key: "thread-1", second: 1 })
-        await claim("first")
+        expect(await claim()).toMatchObject({ run: { id: "first" } })
 
-        await expect(claim("second", {})).resolves.toMatchObject({ outcome: "started" })
+        await expect(claim({})).resolves.toMatchObject({
+          outcome: "started",
+          run: { id: "second" },
+        })
       })
     })
 
@@ -244,7 +250,7 @@ export function runWorkflowRunConcurrencyContractSuite<
         }
         await queue("idle-next", { key: "idle", second: 10 })
         await queue("unkeyed", { second: 11 })
-        await claim("busy-running")
+        expect(await claim()).toMatchObject({ run: { id: "busy-running" } })
 
         const lost = await listLost(runs, { limit: 2 })
         expect(lost.map((run) => run.id)).toEqual(["idle-next", "unkeyed"])
@@ -258,7 +264,7 @@ export function runWorkflowRunConcurrencyContractSuite<
       await withRuns(async ({ runs, queue, claim }) => {
         await queue("running", { key: "thread-1", second: 0 })
         await queue("next", { key: "thread-1", second: 1 })
-        await claim("running", { "classify-thread": 2 })
+        expect(await claim({ "classify-thread": 2 })).toMatchObject({ run: { id: "running" } })
 
         const limits = new Map([["classify-thread", 2]])
         await expect(listLost(runs)).resolves.toEqual([])
@@ -272,10 +278,10 @@ export function runWorkflowRunConcurrencyContractSuite<
     })
 
     test("a key's next run has had room since the last run of its key ended", async () => {
-      await withRuns(async ({ runs, queue, claim }) => {
+      await withRuns(async ({ runs, queue, claim, tokenOf }) => {
         await queue("first", { key: "thread-1", second: 0 })
         await queue("next", { key: "thread-1", second: 1 })
-        await claim("first")
+        expect(await claim()).toMatchObject({ run: { id: "first" } })
 
         // Held for as long as the run ahead is in progress, whatever the run's age.
         await expect(listLost(runs)).resolves.toEqual([])
@@ -284,7 +290,7 @@ export function runWorkflowRunConcurrencyContractSuite<
         await runs.finish({
           projectId,
           id: "first",
-          executionToken: "first",
+          executionToken: tokenOf("first"),
           status: "succeeded",
           output: {},
           finishedAt: endedAt,
@@ -297,8 +303,8 @@ export function runWorkflowRunConcurrencyContractSuite<
           listLost(runs, { queuedBefore: new Date(endedAt.getTime() - 1) })
         ).resolves.toEqual([])
 
-        // The job the pass brings starts it: its key has room.
-        await expect(claim("next")).resolves.toMatchObject({ outcome: "started" })
+        // The next claim starts it: its key has room.
+        await expect(claim()).resolves.toMatchObject({ outcome: "started", run: { id: "next" } })
       })
     })
 
@@ -395,9 +401,10 @@ function listLost(
 ) {
   return runs.listLost({
     projectId,
-    queuedBefore: options.queuedBefore ?? claimedAt,
-    lapsedBy: requestedAt,
-    orphanedBefore: requestedAt,
+    queuedBefore: options.queuedBefore ?? lostBy,
+    // Long before any lease these claims take, which run from the clock's now.
+    lapsedBy: leasedSince,
+    orphanedBefore: leasedSince,
     limit: options.limit ?? 10,
     ...(options.concurrencyLimits ? { concurrencyLimits: options.concurrencyLimits } : {}),
   })

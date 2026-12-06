@@ -22,4 +22,14 @@ runRunClaimStorageContractSuite("PostgresStorage run claims", {
     )
     await sql.end()
   },
+  async expireLease(storage, table, id, leaseExpiresAt) {
+    const { connectionString, schemaName } = connections.get(storage) as TestStorage
+    const sql = createPgClient({ connectionString, schemaName, max: 1 })
+
+    await sql.unsafe(`UPDATE ${table} SET execution_lease_expires_at = $1 WHERE id = $2`, [
+      leaseExpiresAt,
+      id,
+    ])
+    await sql.end()
+  },
 })

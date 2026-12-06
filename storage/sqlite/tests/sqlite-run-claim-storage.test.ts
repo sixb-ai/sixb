@@ -12,4 +12,10 @@ runRunClaimStorageContractSuite("SqliteStorage run claims", {
       )
       .run(id)
   },
+  // A lease that lapsed long ago, which no API call can leave behind. Leases are ISO strings.
+  expireLease(storage, table, id, leaseExpiresAt) {
+    getSqliteStorageTestingAdapter(storage)
+      .db.query(`UPDATE ${table} SET execution_lease_expires_at = ? WHERE id = ?`)
+      .run(leaseExpiresAt.toISOString(), id)
+  },
 })
