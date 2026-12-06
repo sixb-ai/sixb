@@ -156,7 +156,7 @@ function HolderMenu({
  * How a holder reads: the object's title and the property that holds the artifact, as
  * "NLM-23077 · Onboarding plan". An object whose type has no title reads as its type and key.
  */
-function useHolderLabel(): (holder: Holder) => string {
+export function useHolderLabel(): (holder: Holder) => string {
   const types = useQuery({ ...listObjectTypesOptions(), staleTime: HOLDERS_STALE_MS, retry: false })
 
   return (holder) => {

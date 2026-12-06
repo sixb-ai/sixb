@@ -82,6 +82,7 @@ import { SlidesRenderer } from "./renderers/slides/slides"
 import { VideoExportEntries, VideoExportMark, VideoExportMenu } from "./renderers/video/export"
 import { useVideoExport } from "./renderers/video/export-state"
 import { VideoRenderer } from "./renderers/video/renderer"
+import { ShareDialog } from "./share-dialog"
 import { type ArtifactTarget, artifactLink, type ViewerTarget } from "./target"
 import { VersionMenu } from "./version-menu"
 import { ArtifactViewProvider } from "./view-context"
@@ -683,6 +684,11 @@ function ArtifactHeader({
     artifact.kind === "video" && heldLive && liveView.editable ? liveView.start : undefined
   // A canvas is edited where it is read, its undo and redo in the header beside the rest.
   const editsCanvas = artifact.kind === "canvas" && heldLive && liveView.editing
+  // The page's own link, which a phone's header folds into More, so Share keeps its words.
+  const pageLink =
+    chrome.withoutPageLink || guest
+      ? undefined
+      : () => artifactLink(target, artifact.latestVersion, location.origin)
   if (liveView?.editing && !editsCanvas) {
     return <LiveEditBar chrome={chrome} detail={detail} version={version} liveView={liveView} />
   }
@@ -821,19 +827,35 @@ function ArtifactHeader({
         <EntryDownloadMenu version={version} kind={artifact.kind} />
       )}
       {artifact.kind === "video" && version.exportable ? (
-        <VideoExportActions detail={detail} chrome={chrome} version={version} onEdit={videoEdit} />
+        <VideoExportActions
+          detail={detail}
+          chrome={chrome}
+          version={version}
+          onEdit={videoEdit}
+          pageLink={pageLink}
+        />
       ) : (
         <ArtifactMenu
           detail={detail}
           chrome={chrome}
-          folded={videoEdit ? <VideoEditEntry onEdit={videoEdit} /> : null}
+          folded={
+            videoEdit || pageLink ? (
+              <>
+                {videoEdit ? <VideoEditEntry onEdit={videoEdit} /> : null}
+                {pageLink ? <CopyLinkEntry link={pageLink} /> : null}
+              </>
+            ) : null
+          }
         />
       )}
-      {chrome.withoutPageLink || guest ? null : (
-        <CopyLinkButton
-          link={() => artifactLink(target, artifact.latestVersion, location.origin)}
-        />
-      )}
+      {pageLink ? (
+        <span className="hidden @md:contents">
+          <CopyLinkButton link={pageLink} />
+        </span>
+      ) : null}
+      {detail.access === "owner" && !guest ? (
+        <ShareButton artifact={artifact} title={version.title} />
+      ) : null}
     </ViewerBar>
   )
 }
@@ -980,12 +1002,15 @@ function VideoExportActions({
   chrome,
   version,
   onEdit,
+  pageLink,
 }: {
   readonly detail: ArtifactDetail
   readonly chrome: ViewerChrome
   readonly version: ArtifactVersion
   /** Edit, which a phone's header folds into More before the MP4. */
   readonly onEdit?: (() => void) | undefined
+  /** The page's link, which a phone's header folds into More after the MP4. */
+  readonly pageLink?: (() => string) | undefined
 }) {
   const exported = useVideoExport(version)
   const { view } = exported
@@ -1003,20 +1028,29 @@ function VideoExportActions({
         detail={detail}
         chrome={chrome}
         folded={
-          onEdit ? (
-            <>
-              <VideoEditEntry onEdit={onEdit} />
-              {entries ? <DropdownMenuSeparator className="my-1" /> : null}
-              {entries}
-            </>
-          ) : (
-            entries
-          )
+          <>
+            {onEdit ? <VideoEditEntry onEdit={onEdit} /> : null}
+            {onEdit && entries ? <DropdownMenuSeparator className="my-1" /> : null}
+            {entries}
+            {pageLink ? (
+              <>
+                {onEdit || entries ? <DropdownMenuSeparator className="my-1" /> : null}
+                <CopyLinkEntry link={pageLink} />
+              </>
+            ) : null}
+          </>
         }
         foldedMark={view.state === "rendering" ? <VideoExportMark view={view} /> : null}
       />
     </>
   )
+}
+
+/** The page's link, in More on a phone's header, which copies it as the header's button does. */
+function CopyLinkEntry({ link }: { readonly link: () => string }) {
+  const messages = useArtifactMessages().viewer
+  const { copy } = useCopyFeedback()
+  return <MenuAction icon={Link2} title={messages.copyLink} onSelect={() => void copy(link())} />
 }
 
 /** A video's Edit, in More on a phone's header, where editing is the scenes' list. */
@@ -1162,7 +1196,7 @@ function MenuAction({
 }: {
   readonly icon: typeof Trash2
   readonly title: string
-  readonly detail: string
+  readonly detail?: string
   readonly destructive?: boolean
   readonly disabled?: boolean
   readonly onSelect: () => void
@@ -1189,7 +1223,9 @@ function MenuAction({
         >
           {title}
         </span>
-        <span className="text-xs leading-snug text-muted-foreground">{detail}</span>
+        {detail ? (
+          <span className="text-xs leading-snug text-muted-foreground">{detail}</span>
+        ) : null}
       </span>
     </DropdownMenuItem>
   )
@@ -1517,6 +1553,38 @@ function HeaderLink({
         </a>
       )}
     </HeaderTooltip>
+  )
+}
+
+/** Opens whom the artifact is shared with, for its owner to change. */
+function ShareButton({
+  artifact,
+  title,
+}: {
+  readonly artifact: ArtifactDetail["artifact"]
+  readonly title: string
+}) {
+  const messages = useArtifactMessages().share
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <Button
+        type="button"
+        size="sm"
+        variant="secondary"
+        className="ml-1 h-8 gap-1.5 rounded-full px-3.5"
+        onClick={() => setOpen(true)}
+      >
+        {messages.share}
+      </Button>
+      <ShareDialog
+        artifactId={artifact.id}
+        title={title}
+        owner={artifact.owner}
+        open={open}
+        onOpenChange={setOpen}
+      />
+    </>
   )
 }
 

@@ -1,8 +1,15 @@
 import { afterAll, afterEach, describe, expect, mock, test } from "bun:test"
-import { client, type GetArtifactResponse, type GetArtifactVersionResponse } from "@sixb/client"
+import {
+  client,
+  type GetArtifactResponse,
+  type GetArtifactSharingResponse,
+  type GetArtifactVersionResponse,
+} from "@sixb/client"
 import {
   getArtifactQueryKey,
+  getArtifactSharingQueryKey,
   getArtifactVersionQueryKey,
+  getAuthAccessManagementOptionsQueryKey,
   getAuthSessionQueryKey,
 } from "@sixb/client/hooks"
 import { LocaleProvider } from "@sixb/ui/lib/i18n"
@@ -258,6 +265,25 @@ async function openMenu(trigger: HTMLElement) {
   })
 }
 
+/**
+ * What each of the header's More menus offers, a phone's first. The test DOM applies no container
+ * queries, so both are there: a phone's holds Copy link, a wider header's only what is the
+ * reader's own.
+ */
+async function moreMenus(ui: ReturnType<typeof viewer>): Promise<string[][]> {
+  const menus: string[][] = []
+  for (const trigger of ui.queryAllByRole("button", { name: "More" })) {
+    await openMenu(trigger)
+    const items = await ui.findAllByRole("menuitem")
+    menus.push(items.map((item) => item.textContent ?? ""))
+    await act(async () => {
+      fireEvent.keyDown(items[0] as HTMLElement, { key: "Escape" })
+    })
+    await waitFor(() => expect(ui.queryByRole("menu") === null).toBe(true))
+  }
+  return menus
+}
+
 function typeInto(input: HTMLElement, value: string) {
   let prototype: object | null = Object.getPrototypeOf(input)
   while (prototype && !Object.getOwnPropertyDescriptor(prototype, "value")) {
@@ -285,10 +311,10 @@ describe("an artifact shared in a conversation", () => {
 
   test("is deleted by its owner only, after asking, and the viewer then closes", async () => {
     // Reproduce by offering Delete for any access in ArtifactMenu: a participant's sheet gets a
-    // More menu.
+    // wider header's More, with Delete in it.
     for (const access of ["update", "read"] as const) {
       const ui = viewer(sharedArtifact("sheet", access))
-      expect(ui.queryByRole("button", { name: "More" })).toBeNull()
+      expect(await moreMenus(ui)).toEqual([["Copy link"]])
       ui.unmount()
     }
 
@@ -300,7 +326,9 @@ describe("an artifact shared in a conversation", () => {
     const closed = mock(() => {})
     const ui = viewer(sharedArtifact("sheet", "owner"), { onClose: closed })
 
-    await openMenu(ui.getByRole("button", { name: "More" }))
+    const [, wide] = ui.getAllByRole("button", { name: "More" })
+    if (!wide) throw new Error("Expected a wider header's More.")
+    await openMenu(wide)
     await act(async () => {
       fireEvent.click(await ui.findByRole("menuitem", { name: /^Delete/ }))
     })
@@ -330,16 +358,17 @@ describe("an artifact shared in a conversation", () => {
     expect(items[2]).toStartWith("Version 1Created Oct 21")
   })
 
-  test("keeps no data for an observer, who has nothing to reset", () => {
-    // Reproduce by dropping `access !== "read"` from ArtifactMenu: the observer's page gets More.
-    for (const [access, more] of [
+  test("keeps no data for an observer, who has nothing to reset", async () => {
+    // Reproduce by dropping `access !== "read"` from ArtifactMenu: the observer's page gets Reset.
+    for (const [access, reset] of [
       ["update", true],
       ["read", false],
     ] as const) {
       const queries = sharedArtifact("page", access)
       queries.setQueryData(["artifact-state", ARTIFACT_ID], new Map([["crew", 12]]))
       const ui = viewer(queries)
-      expect(ui.queryByRole("button", { name: "More" }) !== null).toBe(more)
+      const items = (await moreMenus(ui)).flat()
+      expect(items.some((item) => item.startsWith("Reset page data"))).toBe(reset)
       ui.unmount()
     }
   })
@@ -690,6 +719,152 @@ describe("the version menu", () => {
     await waitFor(() =>
       expect(again.getByRole("alert").textContent).toBe(
         "It changed while this was open. Look at it again, then restore."
+      )
+    )
+  })
+})
+
+describe("an artifact shared from its page", () => {
+  /** Alice's artifact, with whom she shared it, as the API answers. */
+  function owned() {
+    const queries = sharedArtifact("sheet", "owner")
+    queries.setQueryData(getAuthSessionQueryKey(), {
+      authenticated: true,
+      authEnabled: true,
+      user: { id: alice.id, email: "alice@example.com", displayName: "Alice Martin", groupIds: [] },
+    })
+    queries.setQueryData(getArtifactSharingQueryKey({ path: { artifactId: ARTIFACT_ID } }), {
+      people: [
+        { principal: bob, name: "Bob Durand", role: "viewer", addedBy: alice, addedAt: at },
+        {
+          principal: { type: "group", id: "finance" },
+          name: "Finance team",
+          role: "editor",
+          addedBy: alice,
+          addedAt: at,
+        },
+      ],
+      conversations: [{ threadId: "thr_q3", title: "Q3 numbers" }],
+      holders: { holders: [], hasMore: false },
+    } satisfies GetArtifactSharingResponse)
+    return queries
+  }
+
+  test("offers Share to its owner only", () => {
+    // Reproduce by showing ShareButton for any access in the viewer: an editor gets it too.
+    for (const access of ["update", "read"] as const) {
+      const ui = viewer(sharedArtifact("sheet", access))
+      expect(ui.queryByRole("button", { name: "Share" })).toBeNull()
+      ui.unmount()
+    }
+    const ui = viewer(owned())
+    expect(ui.getByRole("button", { name: "Share" })).toBeDefined()
+  })
+
+  test("lists whom it is shared with, and changes a role or removes someone", async () => {
+    const requests: string[] = []
+    client.setConfig({
+      fetch: Object.assign(
+        async (input: Request) => {
+          const url = new URL(input.url)
+          const body = input.method === "GET" ? "" : ` ${await input.text()}`
+          requests.push(`${input.method} ${url.pathname}${url.search}${body}`)
+          if (url.pathname.endsWith("/sharing/people")) {
+            return input.method === "DELETE"
+              ? Response.json({ removed: true })
+              : Response.json({ people: [] })
+          }
+          return Response.json({ error: "Not found" }, { status: 404 })
+        },
+        { preconnect: globalThis.fetch.preconnect }
+      ) as unknown as typeof fetch,
+    })
+    const ui = viewer(owned())
+
+    await act(async () => {
+      fireEvent.click(ui.getByRole("button", { name: "Share" }))
+    })
+    const dialog = await ui.findByRole("dialog")
+    expect(within(dialog).getByText("Share “Regions”")).toBeDefined()
+    expect(within(dialog).getByText("Alice Martin")).toBeDefined()
+    expect(within(dialog).getByText("Owner · You")).toBeDefined()
+    expect(within(dialog).getByText("Bob Durand")).toBeDefined()
+    expect(within(dialog).getByText("Finance team")).toBeDefined()
+    expect(within(dialog).getByText("Everyone in the project")).toBeDefined()
+    expect(within(dialog).getByText("Q3 numbers")).toBeDefined()
+
+    // Everyone in the project, as viewers: what makes the page's link open for every member.
+    await openMenu(within(dialog).getByRole("button", { name: /No access/ }))
+    await act(async () => {
+      fireEvent.click(await ui.findByRole("menuitem", { name: "Can view" }))
+    })
+    await waitFor(() =>
+      expect(requests).toContain(
+        `POST /api/artifacts/${ARTIFACT_ID}/sharing/people {"entries":[{"principal":{"type":"project"},"role":"viewer"}]}`
+      )
+    )
+
+    const [bobsRole] = within(dialog).getAllByRole("button", { name: /Can view/ })
+    if (!bobsRole) throw new Error("Expected Bob's role.")
+    await openMenu(bobsRole)
+    await act(async () => {
+      fireEvent.click(await ui.findByRole("menuitem", { name: "Remove" }))
+    })
+    await waitFor(() =>
+      expect(requests).toContain(
+        `DELETE /api/artifacts/${ARTIFACT_ID}/sharing/people?type=user&id=usr_bob `
+      )
+    )
+  })
+
+  test("offers its owner's groups among the people to add, but none it is shared with", async () => {
+    // Reproduce by dropping the sharedGroups filter from AddPeople: Finance, which can edit it
+    // already, is offered again.
+    const requests: string[] = []
+    client.setConfig({
+      fetch: Object.assign(
+        async (input: Request) => {
+          const url = new URL(input.url)
+          const body = input.method === "GET" ? "" : ` ${await input.text()}`
+          requests.push(`${input.method} ${url.pathname}${body}`)
+          return url.pathname.endsWith("/sharing/people")
+            ? Response.json({ people: [] })
+            : Response.json({ error: "Not found" }, { status: 404 })
+        },
+        { preconnect: globalThis.fetch.preconnect }
+      ) as unknown as typeof fetch,
+    })
+    const queries = owned()
+    queries.setQueryData(getAuthAccessManagementOptionsQueryKey(), {
+      groups: [
+        { id: "finance", label: "Finance team" },
+        { id: "ops", label: "Operations" },
+      ],
+    })
+    const ui = viewer(queries)
+
+    await act(async () => {
+      fireEvent.click(ui.getByRole("button", { name: "Share" }))
+    })
+    const dialog = await ui.findByRole("dialog")
+    const field = within(dialog).getByRole("combobox")
+    expect(field.getAttribute("placeholder")).toBe("Add people or groups")
+    await act(async () => {
+      fireEvent.focus(field)
+    })
+    const offered = await within(dialog).findAllByRole("option")
+    expect(offered.map((option) => option.textContent)).toEqual(["OperationsGroup"])
+
+    await act(async () => {
+      fireEvent.click(offered[0] as HTMLElement)
+    })
+    expect(within(dialog).getByRole("button", { name: "Don't add Operations" })).toBeDefined()
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: "Share" }))
+    })
+    await waitFor(() =>
+      expect(requests).toContain(
+        `POST /api/artifacts/${ARTIFACT_ID}/sharing/people {"entries":[{"principal":{"type":"group","id":"ops"},"role":"viewer"}]}`
       )
     )
   })
