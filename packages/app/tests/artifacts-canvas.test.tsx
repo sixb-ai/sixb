@@ -885,6 +885,30 @@ describe("board previews", () => {
     }
   })
 
+  test("paint a picture shown before in the frame a board mounts again", () => {
+    // React Flow mounts only the boards in view, so a zoom out mounts again those a zoom in let
+    // go: one whose picture is held paints it decoded with the page, never blank first.
+    // Reproduce by dropping holdPicture from the image's load: the board mounted again decodes
+    // its picture apart from the page, and paints blank until it has.
+    const { restore } = decodedImages()
+    try {
+      const first = render(<ItemTile icon={AppWindow} preview="held.png" />)
+      const image = first.container.querySelector("img")
+      if (!image) throw new Error("Expected the picture.")
+      expect(image.getAttribute("decoding")).toBe("async")
+      // Lazy, it would wait for the page to lay it out before it even loads.
+      expect(image.hasAttribute("loading")).toBe(false)
+      fireEvent.load(image)
+      first.unmount()
+
+      const again = render(<ItemTile icon={AppWindow} preview="held.png" />)
+      expect(again.container.querySelector("img")?.getAttribute("decoding")).toBe("sync")
+      again.unmount()
+    } finally {
+      restore()
+    }
+  })
+
   test("are asked for when the version does not say, and read from it when it does", async () => {
     // Reproduce by starting from no pictures whatever the version holds: a version seeded from a
     // save's answer, which held none, never asks, and every board stays an outline.

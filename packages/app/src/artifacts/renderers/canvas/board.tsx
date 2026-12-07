@@ -229,13 +229,17 @@ export function ItemTile({
   const picture = usePicture(preview, fallback, pending, onFail)
 
   if (picture.src) {
+    const src = picture.src
     return (
       <img
-        src={picture.src}
+        src={src}
         alt=""
-        decoding="async"
-        loading="lazy"
+        // React Flow mounts only the items in view, so a zoom out mounts again the boards a zoom
+        // in let go. One whose picture is held paints it in the frame it mounts; decoded apart
+        // from the page, or loaded lazily, it would paint blank first.
+        decoding={heldPictures.has(src) ? "sync" : "async"}
         draggable={false}
+        onLoad={(event) => holdPicture(src, event.currentTarget)}
         onError={picture.fail}
         // From the top at the item's width: a board taller than its picture, which stops 4000
         // pixels down, shows the rest empty rather than a picture zoomed to fill it.
@@ -266,6 +270,28 @@ export function ItemTile({
 }
 
 const NOTHING_FAILED: ReadonlySet<string> = new Set()
+
+/** The most pictures held at once: about a screen of boards drawn small, or a few drawn large. */
+const MAX_HELD_PICTURES = 48
+
+/**
+ * The pictures boards showed last, by address, oldest first. Once the last image showing one is
+ * gone, as a board React Flow lets go of is, the browser drops it from memory and a board mounted
+ * again reads it back from disk, blank meanwhile; an image held here keeps it ready.
+ */
+const heldPictures = new Map<string, HTMLImageElement>()
+
+function holdPicture(src: string, image: HTMLImageElement): void {
+  heldPictures.delete(src)
+  // A copy, not the element shown: holding that would keep its board's whole tree alive.
+  const held = new Image()
+  held.src = image.currentSrc || src
+  heldPictures.set(src, held)
+  if (heldPictures.size <= MAX_HELD_PICTURES) return
+
+  const oldest = heldPictures.keys().next().value
+  if (oldest !== undefined) heldPictures.delete(oldest)
+}
 
 /**
  * The picture to show of `preview`, else of `fallback` once it fails, without going blank as it
@@ -304,6 +330,7 @@ function usePicture(
     next.src = wanted
     next.decode().then(
       () => {
+        holdPicture(wanted, next)
         if (current) setShown(wanted)
       },
       () => {
