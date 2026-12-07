@@ -15,6 +15,9 @@ import {
   SixbHost,
   userRef,
 } from "../src"
+import { createAuthorizedObjectReader } from "../src/execution/authorized-object-reader"
+import { createDelegatedRequestScope } from "../src/execution/scopes"
+import type { OntologyRegistry } from "../src/ontology"
 import { createTestSixb } from "../src/testing"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
@@ -164,6 +167,45 @@ describe("getBy", () => {
     await expect(
       sixb.objects(Person).getBy(Secret.p.code as never, "x" as never)
     ).rejects.toBeInstanceOf(OntologyValidationError)
+  })
+
+  // The lookup resolves the type from the complete registry, so its refusal lists from what the
+  // reader discovers. Removal proof: in uniqueLookupKey, leave the discovered type out of the
+  // uniqueLookupKeyOf call.
+  test("a refusal lists only the unique properties a share selects", async () => {
+    const host = createHost()
+    const share = createAuthorizedObjectReader({
+      scope: createDelegatedRequestScope({
+        projectId: host.id,
+        requestId: "request-1",
+        correlationId: "correlation-1",
+        objectRead: {
+          selection: {
+            kind: "selected",
+            roots: [
+              {
+                anchor: { objectTypeId: Person.id, primaryId: "ada" },
+                node: {
+                  objects: [{ objectTypeId: Person.id, propertyIds: ["id", "email", "name"] }],
+                  links: [],
+                },
+              },
+            ],
+          },
+          limits: { maxTraversalFacts: 100, maxOutputJsonBytes: 100_000 },
+        },
+      }),
+      ontology: host.definitions.ontology as OntologyRegistry,
+      objectStorage: host.storage.objects,
+    })
+
+    const refused = await share
+      .getByUniqueValue({ objectTypeId: Person.id, propertyId: "name", value: "Ada" })
+      .catch((error) => error)
+
+    expect(refused.message).toBe(
+      "[Sixb] Cannot look up 'Person.name' by value: getBy needs a property declared with unique: true. Unique on 'Person': 'email'. To find objects by another property's value, run an object query."
+    )
   })
 
   test("needs a view grant on the type and clearance for a marked property", async () => {
