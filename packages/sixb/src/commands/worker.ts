@@ -10,7 +10,12 @@ import {
 import { SixbCliError } from "../lib/errors"
 import { type LoadedSixbHost, loadSixbFromEntry } from "../lib/loadSixb"
 import { resolveRuntimeEntry } from "../lib/production"
-import { resolveDrainTimeoutMs, runUntilSignal, stopQuietly } from "../lib/role-lifecycle"
+import {
+  exitAfter,
+  resolveDrainTimeoutMs,
+  runUntilSignal,
+  stopQuietly,
+} from "../lib/role-lifecycle"
 import { recordApiPublicOrigin, stopSixbProviders } from "../lib/runtime"
 import { assertShareableProviders } from "../lib/shareable-providers"
 import { migrateStorageForRole } from "../lib/storage-migration"
@@ -200,11 +205,10 @@ function listenForRetire(): Promise<void> {
 
 /** Exits once the drain and a little more have passed, whatever is still open. */
 function exitAfterDrain(): void {
-  const ms = resolveDrainTimeoutMs(DEFAULT_WORKER_DRAIN_TIMEOUT_MS) + EXIT_AFTER_DRAIN_MS
-  setTimeout(() => {
-    console.error(`[SixbWorker] Still running ${ms / 1000} s after it was told to stop; exiting.`)
-    process.exit(1)
-  }, ms).unref()
+  exitAfter(
+    resolveDrainTimeoutMs(DEFAULT_WORKER_DRAIN_TIMEOUT_MS) + EXIT_AFTER_DRAIN_MS,
+    "[SixbWorker]"
+  )
 }
 
 /**

@@ -11,8 +11,12 @@ const MAX_CONSECUTIVE_CLAIM_FAILURES = 5
  * for good after its server restarts, and a worker waiting on one would never go idle or drain.
  */
 const CLAIM_TIMEOUT_MS = 60_000
-/** How often a worker with a budget reads its memory, beside the read before every claim. */
-const MEMORY_CHECK_MS = 1_000
+/**
+ * How often a worker with a budget reads its memory, beside the read before every claim. A run can
+ * grow by a gigabyte in a second, and the system's out-of-memory killer may take more than the
+ * worker once it acts, so the worker reads often enough to act first.
+ */
+const MEMORY_CHECK_MS = 250
 /** The share of its memory past which a worker claims nothing more, and exits once empty. */
 const CLAIMING_SHARE = 0.6
 

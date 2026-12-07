@@ -1,7 +1,12 @@
 import type { WorkerProvider } from "@sixb/core/workers"
 import type { LoadedSixbHost } from "../lib/loadSixb"
 import { loadProductionSixb } from "../lib/production"
-import { runUntilSignal, stopQuietly } from "../lib/role-lifecycle"
+import {
+  exitAfter,
+  resolveDrainTimeoutMs,
+  runUntilSignal,
+  stopQuietly,
+} from "../lib/role-lifecycle"
 import {
   type RunningOrchestratorRuntime,
   startOrchestratorRuntime,
@@ -10,6 +15,9 @@ import {
 import { migrateStorageForRole } from "../lib/storage-migration"
 import { onDemandWorkers } from "../lib/worker-kinds"
 import { printStopping, renderCliError, renderStatic, roleView, startTask } from "../ui"
+
+/** What `sixb worker` gives what it holds when stopped, unless `SIXB_DRAIN_TIMEOUT_MS` says. */
+const WORKER_DRAIN_TIMEOUT_MS = 60_000
 
 export interface OrchestratorOptions {
   entry?: string
@@ -55,6 +63,8 @@ export async function runOrchestrator(options: OrchestratorOptions = {}) {
       runUntilSignal(async () => {
         app.stop()
         printStopping("orchestrator")
+        // Its workers drain, then get 5 s to exit; past 10 s more, so does it.
+        exitAfter(resolveDrainTimeoutMs(WORKER_DRAIN_TIMEOUT_MS) + 15_000, "[SixbOrchestrator]")
         await stopQuietly(() => runtime?.stop() ?? Promise.resolve())
         if (sixb) {
           await stopSixbProviders(sixb)
@@ -63,6 +73,8 @@ export async function runOrchestrator(options: OrchestratorOptions = {}) {
       }),
       runtime.waitForWorkerFailure(),
     ])
+    // A socket to a database that stopped answering keeps the process alive once all is closed.
+    process.exit(0)
   } catch (error) {
     app.stop()
     await stopQuietly(() => runtime?.stop() ?? Promise.resolve())

@@ -83,7 +83,7 @@ and none of this applies.
 | Over 60% of its memory | claims nothing more, lets what it holds finish, and its run ends `finished`; one that starts over it runs one thing first, so a small machine still gets work done |
 | Over all of its memory | aborts what it holds with `WorkerOutOfMemoryError`, which spends each attempt, then ends `finished` |
 
-Memory is read before every claim and every second. A claim still pending after 60 s counts as
+Memory is read before every claim and every quarter second. A claim still pending after 60 s counts as
 failed: postgres.js can leave a query pending for good across a server restart, and a worker
 waiting on one would never go idle or drain. A stop hands its claims back at no cost; an
 out-of-memory abort is a failed attempt (`stoppedByWorker`), so its run retries after its backoff,

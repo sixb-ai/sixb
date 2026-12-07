@@ -26,6 +26,17 @@ export function resolveDrainTimeoutMs(fallbackMs: number): number {
   return parsed
 }
 
+/**
+ * Exits `ms` from now, whatever is still open: a stop that a database holds up, or a client that
+ * keeps a socket waiting on a server that never answers, must not keep the process alive.
+ */
+export function exitAfter(ms: number, prefix: string): void {
+  setTimeout(() => {
+    console.error(`${prefix} Still running ${ms / 1000} s after it was told to stop; exiting.`)
+    process.exit(1)
+  }, ms).unref()
+}
+
 export async function runUntilSignal(
   onShutdown: (signal: ShutdownSignal) => Promise<void>,
   options: RunUntilSignalOptions = {}
