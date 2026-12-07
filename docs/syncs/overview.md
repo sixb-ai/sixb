@@ -59,7 +59,7 @@ To read only changes since the previous run, use a checkpoint. See [Incremental 
 
 ## Give a sync more room
 
-Each run gets 1 CPU and 2 GB of memory. A sync that needs more says so with `resources`:
+A sync runs in a `small` worker by default: 1 CPU and 2 GB of memory, shared with the other syncs it runs at the time. A sync that needs more says so with `resources`:
 
 ```ts
 export const importInvoices = defineSync("import-invoices", { resources: "medium" })

@@ -4,8 +4,6 @@
  * processes; a cloud provider runs the same command in a container of the same size.
  */
 
-export type { WorkerLimits } from "./budget"
-export { workerLimits } from "./budget"
 export type { WorkerSize, WorkerSizeLimits } from "./sizes"
 export { WORKER_SIZES } from "./sizes"
 
@@ -51,6 +49,8 @@ export interface StartedWorker extends RunningWorker {
 export interface WorkerProvider {
   /** Why a worker of this size can never run here, or null. Asked once, at start. */
   cannotRun(size: WorkerSize): string | null
+  /** What it has room for, for the orchestrator to print as it starts: `16 CPU · 60 GB`. */
+  describe?(): string
   /**
    * Starts the worker, or returns null when there is no room for it now: the orchestrator asks
    * again once workers exit. Rejects only when it could not try.
@@ -59,10 +59,14 @@ export interface WorkerProvider {
   /** The workers it started that are still running, exited ones gone. */
   running(): Promise<readonly RunningWorker[]>
   /**
-   * Asks one worker to stop: it claims nothing more, lets what it holds finish, and exits.
-   * Resolves once asked. The orchestrator asks to make room for waiting work.
+   * Retires one worker to make room for older work: it claims nothing more, lets what it holds
+   * finish however long that takes, and exits. Resolves once asked. `sixb worker` takes SIGUSR2
+   * as this.
    */
-  stop(id: string): Promise<void>
-  /** Asks every worker to stop, lets what each holds finish, and resolves once all are gone. */
+  retire(id: string): Promise<void>
+  /**
+   * Stops every worker, as SIGTERM does `sixb worker`: each lets what it holds finish for up to 60
+   * s and hands the rest back. Resolves once all are gone, killing any still running at 70 s.
+   */
   close(): Promise<void>
 }

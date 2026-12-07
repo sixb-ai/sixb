@@ -78,7 +78,11 @@ export class InMemoryJobStorage implements JobStorage {
         isClaimableJob(job, now)
     )
     return tallyReady(
-      ready.map((job) => ({ group: `${job.kind}:${job.key}`, readySince: readySince(job) })),
+      ready.map((job) => ({
+        group: `${job.kind}:${job.key}`,
+        readySince: readySince(job),
+        retry: job.attempt > 0,
+      })),
       input,
       now
     )

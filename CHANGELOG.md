@@ -24,9 +24,12 @@ Sixb packages are versioned independently. Each release entry names the packages
   and the worker exits after 30 s idle. `sixb serve worker-group` is gone; `sixb worker <kind>`
   runs one worker, as the orchestrator does.
 - Where workers run is a provider: `createSixb({ workers: new LocalWorkers({ maxCpu, maxMemoryGb })
-  })` from `@sixb/workers-local`, the default, which runs them as child processes within the
-  container's limits, else half the machine. `services.workers` is gone from `sixb.deploy.ts`, and
-  the orchestrator's kill timeout is 70 s, as it lets its workers finish what they hold.
+  })` from `@sixb/workers-local`, the default, which runs them as child processes within every CPU
+  of the machine or its container, and its memory less a quarter (1 to 4 GB) for the orchestrator,
+  the API and the database. `services.workers` is gone from `sixb.deploy.ts`, and the
+  orchestrator's kill timeout is 70 s, as it lets its workers finish what they hold.
+- Work that has waited a minute for room goes first: newer work of every kind waits, and the
+  workers doing it finish what they hold and exit, until it starts.
 - A sync or pipeline step that needs more than 1 CPU and 2 GB says so: `resources: "large"`, or
   `{ cpu, memoryGb }`. The orchestrator refuses to start when its provider can never run a size a
   sync or pipeline asks for.

@@ -514,6 +514,7 @@ export class PgAgentRunStore implements AgentRunStore {
     const rows = await this.sql.unsafe<PgReadyCountRow[]>(
       `SELECT 'small' AS size, COUNT(*) AS count,
          COUNT(*) FILTER (WHERE created_at <= ${waitedBySql("$2")}) AS waited,
+         0 AS retries,
          MIN(created_at) AS oldest
        FROM agent_runs
        WHERE project_id = $1 AND kind = 'conversation' AND status = 'queued'

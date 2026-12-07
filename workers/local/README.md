@@ -27,19 +27,33 @@ export const sixb = createSixb({
 
 | Option | Purpose |
 | --- | --- |
-| `maxCpu` | The CPUs its workers take together. Defaults to the container's limit, else half the machine's. |
-| `maxMemoryGb` | The memory its workers take together, in GB. Defaults to the container's limit, else half the machine's. |
+| `maxCpu` | The CPUs its workers take together. Defaults to every CPU of the machine, or of its container. |
+| `maxMemoryGb` | The memory its workers take together, in GB. Defaults to the machine's, or its container's, less a quarter (at least 1 GB, at most 4) for the orchestrator, the API and the database. |
 | `sixb` | The command that runs `sixb`. Defaults to the orchestrator's own. |
 
-Neither default goes below one `small` worker (1 CPU, 2 GB), and a size bigger than the whole
-budget can never run: the orchestrator refuses to start, naming the sync or pipeline that asks for
-it.
+| Machine | Default budget | Workers at once |
+| --- | --- | --- |
+| 2 CPU, 4 GB | 2 CPU, 3 GB | one `small` |
+| 4 CPU, 16 GB | 4 CPU, 12 GB | four `small`, or one `large` |
+| 16 CPU, 64 GB | 16 CPU, 60 GB | sixteen `small`, or a mix |
+
+A machine with less to spare than one `small` worker still runs one at a time, held to what the
+machine spares: each worker is told the most memory it may use (`SIXB_WORKER_MEMORY_MB`), and
+claims nothing more past 60% of it. A size bigger than the whole budget can never run: the
+orchestrator refuses to start, naming the sync or pipeline that asks for it.
 
 ## What to expect
 
 - Each worker's output joins the orchestrator's, each line behind its id: `[sync-8f2a] …`.
 - A worker killed by the system, which on Linux picks workers first when memory runs out, is logged
   as `sync-8f2a: killed, likely out of memory`. Its work is retried in a fresh worker.
-- Stopping the orchestrator asks every worker to stop, as does making room for waiting work. Each
-  lets what it holds finish, for up to 60 seconds, and is killed after 70.
-- A worker whose orchestrator is gone, however it went, does the same on its own.
+- Making room for older work retires a worker (SIGUSR2): it lets what it holds finish however long
+  that takes, and exits.
+- Stopping the orchestrator stops every worker (SIGTERM): each lets what it holds finish for up to
+  60 seconds and hands the rest back, and is killed after 70. Give the orchestrator at least 75
+  seconds before your process manager kills it.
+- A worker whose orchestrator is gone, however it went, drains as it would on SIGTERM, and exits
+  within 65 seconds.
+- Every `LocalWorkers` on a machine records its workers in the system's temporary folder, and counts
+  the others' against its budget: an orchestrator that restarts while the last one's workers finish
+  doesn't take the machine twice over. Two projects on one machine share it the same way.

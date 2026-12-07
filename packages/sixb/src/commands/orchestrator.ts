@@ -1,3 +1,4 @@
+import type { WorkerProvider } from "@sixb/core/workers"
 import type { LoadedSixbHost } from "../lib/loadSixb"
 import { loadProductionSixb } from "../lib/production"
 import { runUntilSignal, stopQuietly } from "../lib/role-lifecycle"
@@ -43,7 +44,7 @@ export async function runOrchestrator(options: OrchestratorOptions = {}) {
         name: sixb.id,
         items: [
           { label: "role", value: "event dispatch, cron, upkeep and background jobs" },
-          ...(workers ? [{ label: "workers", value: "started as work waits" }] : []),
+          ...(workers ? [{ label: "workers", value: describeWorkers(workers.provider) }] : []),
         ],
         storage: migration.summary,
         warnings: runtime.warnings,
@@ -71,4 +72,10 @@ export async function runOrchestrator(options: OrchestratorOptions = {}) {
     await renderCliError(error)
     process.exit(1)
   }
+}
+
+/** Started as work waits, within what its provider says it has room for. */
+function describeWorkers(provider: WorkerProvider): string {
+  const room = provider.describe?.()
+  return room ? `started as work waits, within ${room}` : "started as work waits"
 }

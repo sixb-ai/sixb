@@ -5,7 +5,7 @@ import { type BackoffPolicy, backoffDelay, waitUnlessAborted } from "../shared/b
 import type { ReadyCount } from "../storage/run-claim"
 import { ClaimWake } from "./claim-loop"
 import type { WorkerKind } from "./kind"
-import type { RunningWorker, WorkerProvider, WorkerRequest } from "./provider"
+import type { RunningWorker, StartedWorker, WorkerProvider, WorkerRequest } from "./provider"
 import type { WorkerSize } from "./sizes"
 import { Worker } from "./worker"
 
@@ -15,10 +15,15 @@ const LOOK_EVERY_MS = 2_000
 const WAITED_MS = 2_000
 /** A worker this young is still booting: it will claim, so another is not started for its work. */
 const STARTING_MS = 10_000
+/**
+ * Work that has found no room for this long goes first: newer work of every kind waits, and the
+ * workers doing it are retired, until it starts.
+ */
+const STARVED_MS = 60_000
 /** A worker that fails while still starting backs its kind and size off. */
 const FAILED_START_BACKOFF: BackoffPolicy = { initialMs: 1_000, maxMs: 60_000 }
 
-export interface OnDemandWorkersOptions {
+interface OnDemandWorkersOptions {
   readonly host: SixbHostView
   /** The kinds this project has work for. A kind without `ready` is never started. */
   readonly kinds: readonly WorkerKind[]
@@ -43,8 +48,12 @@ export class OnDemandWorkers extends Worker {
     string,
     { readonly count: number; readonly until: number }
   >()
-  /** Workers asked to drain to make room, until they exit. */
-  private readonly draining = new Set<string>()
+  /** Kinds and sizes whose work found no room, and since when. */
+  private readonly noRoomSince = new Map<string, number>()
+  /** Workers retired to make room, until they exit. */
+  private readonly retiring = new Set<string>()
+  /** Sizes the provider said it can never run, said once each. */
+  private readonly neverRun = new Set<WorkerSize>()
   private failing = false
 
   constructor(options: OnDemandWorkersOptions) {
@@ -70,12 +79,16 @@ export class OnDemandWorkers extends Worker {
     }
   }
 
-  /** Starts the workers waiting work needs now. */
-  private async look(signal: AbortSignal): Promise<void> {
-    const { provider } = this.options
+  /**
+   * Starts the workers waiting work needs now. Resolves to what kept it from counting a kind's
+   * work, after starting workers for the rest.
+   */
+  private async look(signal: AbortSignal): Promise<unknown> {
     const now = Date.now()
-    // A draining worker claims nothing more: it is no worker for the work waiting.
-    const running = (await provider.running()).filter((worker) => !this.draining.has(worker.id))
+    // A retiring worker claims nothing more: it is no worker for the work waiting.
+    let running = (await this.options.provider.running()).filter(
+      (worker) => !this.retiring.has(worker.id)
+    )
     for (const worker of running) {
       // A worker that lived past its start ends its kind and size's back-off.
       if (now - worker.startedAt.getTime() >= STARTING_MS) {
@@ -83,86 +96,163 @@ export class OnDemandWorkers extends Worker {
       }
     }
 
+    const { groups, problem } = await this.waiting()
+    const waitingNow = new Set(groups.map((group) => key(group.kind.kind, group.size)))
+    for (const name of this.noRoomSince.keys()) {
+      if (!waitingNow.has(name)) this.noRoomSince.delete(name)
+    }
+
     // A kind whose size found no room holds back its newer work, of every size: small pipelines
-    // never pass a large one that waits for room. Other kinds go on.
+    // never pass a large one that waits for room. Other kinds go on, until it has waited long.
     const blocked = new Set<string>()
-    const groups = await this.waiting()
 
     for (const group of groups) {
-      if (signal.aborted) return
+      if (signal.aborted) return problem
       const { kind, size } = group
-      if (blocked.has(kind.kind)) continue
-      if ((this.failedStarts.get(key(kind.kind, size))?.until ?? 0) > now) continue
+      const name = key(kind.kind, size)
+      if (blocked.has(kind.kind) || this.cannotRun(size)) continue
+      if ((this.failedStarts.get(name)?.until ?? 0) > now) continue
 
       const same = running.filter((worker) => worker.kind === kind.kind && worker.size === size)
       const starting = same.filter((worker) => now - worker.startedAt.getTime() < STARTING_MS)
       // With a worker past its start, work ready for less than its poll is work it may still
       // take. With none, nothing will: a cold start waits for nothing.
       const waiting = same.length > starting.length ? group.waited : group.count
+      // A worker holding a retry claims nothing else beside it, so each retry needs its own.
+      const retries = Math.min(group.retries, waiting)
+      let wanted = retries + Math.ceil((waiting - retries) / kind.slots) - starting.length
+      if (wanted <= 0) this.noRoomSince.delete(name)
 
-      for (let wanted = Math.ceil(waiting / kind.slots) - starting.length; wanted > 0; wanted--) {
-        const worker = await provider.start(this.request(kind.kind, size))
-        if (!worker) {
-          blocked.add(kind.kind)
-          await this.makeRoom(group, groups, running)
-          break
+      for (; wanted > 0; wanted--) {
+        const worker = await this.startWorker(kind.kind, size)
+        if (worker === undefined) break
+        if (worker) {
+          this.noRoomSince.delete(name)
+          continue
         }
-        void worker.exited.then(
-          (code) => this.noteExit(worker, code),
-          () => {}
-        )
+
+        const since = this.noRoomSince.get(name) ?? now
+        this.noRoomSince.set(name, since)
+        const starved = now - since >= STARVED_MS
+        await this.makeRoom(group, groups, running, starved)
+        running = running.filter((other) => !this.retiring.has(other.id))
+        // Every group after it is newer, and waits for it.
+        if (starved) return problem
+        blocked.add(kind.kind)
+        break
       }
     }
+    return problem
   }
 
   /**
-   * Drains, for work that found no room, the workers holding room it can have: those whose kind
+   * Retires, for work that found no room, the workers holding room it can have: those whose kind
    * and size has nothing waiting, which would only sit idle, and those of its own kind doing newer
-   * work, which it holds back. Each finishes what it holds, and exits. A worker that is still
-   * needed is left: other kinds' waiting work is never held back for it.
+   * work, which it holds back. Once it has `starved`, those doing newer work of every kind too.
+   * Each finishes what it holds, however long, and exits.
    */
   private async makeRoom(
     group: WaitingGroup,
     groups: readonly WaitingGroup[],
-    running: readonly RunningWorker[]
+    running: readonly RunningWorker[],
+    starved: boolean
   ): Promise<void> {
     const waiting = new Map(groups.map((other) => [key(other.kind.kind, other.size), other]))
 
     for (const worker of running) {
       const its = waiting.get(key(worker.kind, worker.size))
       const newer =
-        worker.kind === group.kind.kind && its !== undefined && its.oldest > group.oldest
+        its !== undefined &&
+        its.oldest > group.oldest &&
+        (starved || worker.kind === group.kind.kind)
       if (its !== undefined && !newer) continue
 
-      this.draining.add(worker.id)
-      await this.options.provider.stop(worker.id)
+      this.retiring.add(worker.id)
+      await this.options.provider.retire(worker.id)
     }
   }
 
   private async lookSafely(signal: AbortSignal): Promise<void> {
+    let problem: unknown
     try {
-      await this.look(signal)
-      if (this.failing) console.info("[SixbWorkers] Starting workers again.")
-      this.failing = false
+      problem = await this.look(signal)
     } catch (error) {
       if (signal.aborted) return
-      // Once per outage: the next look tries again.
-      if (!this.failing) console.error("[SixbWorkers] Could not start workers; retrying.", error)
-      this.failing = true
+      problem = error
     }
+
+    if (problem === undefined) {
+      if (this.failing) console.info("[SixbWorkers] Starting workers again.")
+      this.failing = false
+      return
+    }
+    // Once per outage: the next look tries again.
+    if (!this.failing) console.error("[SixbWorkers] Could not start workers; retrying.", problem)
+    this.failing = true
   }
 
-  /** Each kind and size with work waiting, the longest-waiting first. */
-  private async waiting(): Promise<readonly WaitingGroup[]> {
+  /**
+   * Each kind and size with work waiting, the longest-waiting first, and the first error that
+   * kept a kind's from being counted: the others still start.
+   */
+  private async waiting(): Promise<{
+    readonly groups: readonly WaitingGroup[]
+    readonly problem: unknown
+  }> {
     const { host, kinds } = this.options
-    const counts = await Promise.all(
+    const counts = await Promise.allSettled(
       kinds.map(async (kind) => {
         const ready = (await kind.ready?.(host, { waitedMs: WAITED_MS })) ?? []
         return ready.filter((group) => group.count > 0).map((group) => ({ ...group, kind }))
       })
     )
 
-    return counts.flat().sort((left, right) => left.oldest.getTime() - right.oldest.getTime())
+    const failed = counts.find((count) => count.status === "rejected")
+    return {
+      groups: counts
+        .flatMap((count) => (count.status === "fulfilled" ? count.value : []))
+        .sort((left, right) => left.oldest.getTime() - right.oldest.getTime()),
+      problem: failed?.reason,
+    }
+  }
+
+  /**
+   * Starts one worker: null when there is no room for it, undefined when the provider could not
+   * try, which backs its kind and size off as a failed start does.
+   */
+  private async startWorker(
+    kind: string,
+    size: WorkerSize
+  ): Promise<StartedWorker | null | undefined> {
+    try {
+      const worker = await this.options.provider.start(this.request(kind, size))
+      void worker?.exited.then(
+        (code) => this.noteExit(worker, code),
+        () => {}
+      )
+      return worker
+    } catch (error) {
+      const delayMs = this.backOff(kind, size)
+      console.error(
+        `[SixbWorkers] Could not start a ${kind} worker (${size}). Starting none of that size ` +
+          `for ${seconds(delayMs)}.`,
+        error
+      )
+      return undefined
+    }
+  }
+
+  /** Whether the provider can never run `size`, said once: its work waits for good. */
+  private cannotRun(size: WorkerSize): boolean {
+    const reason = this.options.provider.cannotRun(size)
+    if (reason === null) return false
+    if (!this.neverRun.has(size)) {
+      this.neverRun.add(size)
+      console.error(
+        `[SixbWorkers] Work of size ${size} waits, and no worker starts for it: ${reason}`
+      )
+    }
+    return true
   }
 
   /**
@@ -171,14 +261,11 @@ export class OnDemandWorkers extends Worker {
    * starting (a run that filled it), is no failure.
    */
   private noteExit(worker: RunningWorker, code: number | null): void {
-    if (this.draining.delete(worker.id)) return
+    if (this.retiring.delete(worker.id)) return
     const lived = Date.now() - worker.startedAt.getTime()
     if (code === 0 || lived >= STARTING_MS) return
 
-    const name = key(worker.kind, worker.size)
-    const count = this.failedStarts.get(name)?.count ?? 0
-    const delayMs = backoffDelay(count, FAILED_START_BACKOFF)
-    this.failedStarts.set(name, { count: count + 1, until: Date.now() + delayMs })
+    const delayMs = this.backOff(worker.kind, worker.size)
     console.error(
       `[SixbWorkers] Worker '${worker.id}' (${worker.kind}, ${worker.size}) failed ` +
         `${seconds(lived)} after it started. Starting no ${worker.kind} worker of that size for ` +
@@ -186,9 +273,18 @@ export class OnDemandWorkers extends Worker {
     )
   }
 
+  /** Backs a kind and size off, doubling each time; returns for how long. */
+  private backOff(kind: string, size: WorkerSize): number {
+    const name = key(kind, size)
+    const count = this.failedStarts.get(name)?.count ?? 0
+    const delayMs = backoffDelay(count, FAILED_START_BACKOFF)
+    this.failedStarts.set(name, { count: count + 1, until: Date.now() + delayMs })
+    return delayMs
+  }
+
   private request(kind: string, size: WorkerSize): WorkerRequest {
     return {
-      id: `${kind}-${randomBytes(2).toString("hex")}`,
+      id: `${kind}-${randomBytes(4).toString("hex")}`,
       kind,
       size,
       args: this.options.args(kind, size),

@@ -258,12 +258,14 @@ export async function startOrchestratorRuntime(
       ])
     },
     async stop() {
-      // Starts no more workers, and lets each finish what it holds.
+      // Starts no more workers, then lets each finish what it holds while the rest stops.
       await stopQuietly(() => workers?.pass.stop() ?? Promise.resolve())
-      await stopQuietly(() => workers?.provider.close() ?? Promise.resolve())
-      await stopQuietly(() => maintenance.stop())
-      await stopQuietly(() => jobWorker?.stop() ?? Promise.resolve())
-      await stopQuietly(() => orchestratorWorker?.stop() ?? Promise.resolve())
+      await Promise.all([
+        stopQuietly(() => workers?.provider.close() ?? Promise.resolve()),
+        stopQuietly(() => maintenance.stop()),
+        stopQuietly(() => jobWorker?.stop() ?? Promise.resolve()),
+        stopQuietly(() => orchestratorWorker?.stop() ?? Promise.resolve()),
+      ])
     },
   }
 }

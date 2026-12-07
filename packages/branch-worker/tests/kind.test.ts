@@ -51,7 +51,7 @@ class FakeProvider implements WorkerProvider {
     return [...this.workers.values()]
   }
 
-  async stop(): Promise<void> {}
+  async retire(): Promise<void> {}
 
   async close(): Promise<void> {}
 

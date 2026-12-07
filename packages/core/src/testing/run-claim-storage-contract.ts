@@ -613,12 +613,12 @@ export function runRunClaimStorageContractSuite<TStorage extends RunClaimStorage
         await queue("other", "customers", { queuedAt: minutesAgo(1) })
 
         expect(await runs.countReady({ projectId, waitedMs: 0 })).toEqual([
-          { size: "small", count: 2, waited: 2, oldest: minutesAgo(3) },
+          { size: "small", count: 2, waited: 2, retries: 0, oldest: minutesAgo(3) },
         ])
 
         await expect(runs.claimNext({ projectId })).resolves.toMatchObject({ run: { id: "first" } })
         expect(await runs.countReady({ projectId, waitedMs: 0 })).toEqual([
-          { size: "small", count: 1, waited: 1, oldest: minutesAgo(1) },
+          { size: "small", count: 1, waited: 1, retries: 0, oldest: minutesAgo(1) },
         ])
       })
     })
@@ -1229,6 +1229,7 @@ function describeTableClaims<
   })
 
   // Reproduce: drop `firstTryOnly`'s filter from the claim; the retry is taken with the others.
+  // Count every run as a retry, or none, to watch `countReady` miscount them.
   test(`${name}: a claim for first tries leaves a run whose attempt was spent`, async () => {
     await withStorage(async (storage) => {
       const runs = primitiveOf(storage)
@@ -1245,6 +1246,11 @@ function describeTableClaims<
           spentAttempt,
         })
       }
+
+      // A worker holds a retry alone, so the orchestrator starts one for each.
+      expect(await runs.countReady({ projectId, waitedMs: 0 })).toMatchObject([
+        { size: "small", count: 3, retries: 1 },
+      ])
 
       // A stopped worker gave its attempt back, so its run is still a first try.
       await expect(runs.claimNext({ projectId, firstTryOnly: true })).resolves.toMatchObject({
@@ -1276,12 +1282,12 @@ function describeTableClaims<
       await runs.cancel("cancelled")
 
       expect(await runs.countReady({ projectId, waitedMs: 150_000 })).toEqual([
-        { size: "small", count: 2, waited: 1, oldest: minutesAgo(3) },
+        { size: "small", count: 2, waited: 1, retries: 0, oldest: minutesAgo(3) },
       ])
 
       const older = await runs.claimNext({ projectId })
       expect(await runs.countReady({ projectId, waitedMs: 60_000 })).toEqual([
-        { size: "small", count: 1, waited: 1, oldest: minutesAgo(2) },
+        { size: "small", count: 1, waited: 1, retries: 0, oldest: minutesAgo(2) },
       ])
 
       // A run handed back after a failure waits out its delay; one a stop handed back is ready at
@@ -1353,8 +1359,8 @@ function describeSizedClaims<
       await runs.queue("another-large", "another-large", { queuedAt: minutesAgo(1), size: "large" })
 
       expect(await runs.countReady({ projectId, waitedMs: 90_000 })).toEqual([
-        { size: "large", count: 2, waited: 1, oldest: minutesAgo(3) },
-        { size: "small", count: 1, waited: 1, oldest: minutesAgo(2) },
+        { size: "large", count: 2, waited: 1, retries: 0, oldest: minutesAgo(3) },
+        { size: "small", count: 1, waited: 1, retries: 0, oldest: minutesAgo(2) },
       ])
     })
   })
@@ -1674,7 +1680,9 @@ function describeWorkflowClaims<TStorage extends RunClaimStorageContractStorage>
         concurrencyLimits: limits,
       })
       // "due" became ready when it woke, just now: it has not waited a minute.
-      expect(counted).toEqual([{ size: "small", count: 3, waited: 2, oldest: minutesAgo(6) }])
+      expect(counted).toEqual([
+        { size: "small", count: 3, waited: 2, retries: 0, oldest: minutesAgo(6) },
+      ])
 
       const taken: string[] = []
       for (

@@ -351,7 +351,7 @@ describe("the workers the orchestrator starts", () => {
         return null
       },
       running: async () => [],
-      stop: async () => {},
+      retire: async () => {},
       close: async () => {},
     }
   }

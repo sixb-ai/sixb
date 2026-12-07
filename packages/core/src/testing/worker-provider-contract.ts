@@ -4,7 +4,7 @@ import type { WorkerProvider, WorkerRequest, WorkerSize } from "../workers/provi
 export interface WorkerProviderContractSuiteOptions {
   /** The provider under test, with a stand-in for `sixb` that the two argument lists below run. */
   readonly createProvider: () => WorkerProvider | Promise<WorkerProvider>
-  /** The arguments of a stand-in worker that runs until it is asked to stop, then exits 0. */
+  /** The arguments of a stand-in worker that runs until it is retired or stopped, then exits 0. */
   readonly untilStopped: readonly string[]
   /** The arguments of a stand-in worker that exits 0 at once. */
   readonly exitsAtOnce: readonly string[]
@@ -94,16 +94,16 @@ export function runWorkerProviderContractSuite(
       }
     )
 
-    test("stop asks one worker to stop, and it leaves running", async () => {
-      const stopped = request(options.untilStopped)
+    test("retire asks one worker to finish and exit, and it leaves running", async () => {
+      const retired = request(options.untilStopped)
       const kept = request(options.untilStopped)
-      expect(await provider.start(stopped)).not.toBeNull()
+      expect(await provider.start(retired)).not.toBeNull()
       expect(await provider.start(kept)).not.toBeNull()
 
-      await provider.stop(stopped.id)
-      await provider.stop("not-a-worker")
+      await provider.retire(retired.id)
+      await provider.retire("not-a-worker")
 
-      await eventually(async () => !(await runningIds()).includes(stopped.id), "it never left")
+      await eventually(async () => !(await runningIds()).includes(retired.id), "it never left")
       expect(await runningIds()).toEqual([kept.id])
     })
 

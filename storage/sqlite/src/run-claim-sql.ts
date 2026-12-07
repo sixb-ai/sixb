@@ -169,6 +169,7 @@ export function countReadySqliteRuns<TRow extends SqliteRunExecutionColumns, TRu
       SELECT ${table.sized ? "size" : "'small'"} AS size,
         COUNT(DISTINCT ${counted}) AS count,
         COUNT(DISTINCT ${counted}) FILTER (WHERE ${since} <= ?4) AS waited,
+        COUNT(DISTINCT ${counted}) FILTER (WHERE attempt > 0) AS retries,
         MIN(${since}) AS oldest
       FROM ${table.name} r
       WHERE project_id = ?1 AND ${claimableSql(table)}
@@ -213,6 +214,7 @@ export interface SqliteReadyCountRow {
   readonly size: string
   readonly count: number
   readonly waited: number
+  readonly retries: number
   readonly oldest: string
 }
 
@@ -220,7 +222,8 @@ export function toReadyCounts(rows: readonly SqliteReadyCountRow[]): readonly Re
   return rows.map((row) => {
     if (!isWorkerSize(row.size))
       throw new Error(`[SixbSqlite] A run has unknown size '${row.size}'.`)
-    return { size: row.size, count: row.count, waited: row.waited, oldest: new Date(row.oldest) }
+    const { size, count, waited, retries } = row
+    return { size, count, waited, retries, oldest: new Date(row.oldest) }
   })
 }
 

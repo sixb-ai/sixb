@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
+import { mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { runWorkerProviderContractSuite } from "@sixb/core/testing"
 import type { WorkerRequest } from "@sixb/core/workers"
@@ -6,8 +8,13 @@ import { LocalWorkers, type LocalWorkersOptions } from "../src"
 
 const SIXB = [process.execPath, join(import.meta.dir, "fixtures", "sixb.ts")]
 
+// Every LocalWorkers on a machine counts the workers the others recorded: this file's go apart.
+process.env.TMPDIR = mkdtempSync(join(tmpdir(), "local-workers-"))
+
 /** The stand-in's arguments for a worker that ends `how`. */
-function args(how: "run" | "exit" | "crash" | "oom"): readonly string[] {
+function args(
+  how: "run" | "exit" | "crash" | "oom" | "memory" | "leave-output-open"
+): readonly string[] {
   return ["worker", "sync", "--size", "small", how]
 }
 
@@ -54,6 +61,57 @@ describe("LocalWorkers", () => {
     expect(await local.start(request())).not.toBeNull()
     // Three CPUs are taken.
     expect(await local.start(request())).toBeNull()
+  })
+
+  // Count only this provider's own workers to watch two orchestrators take the machine twice.
+  test("workers another LocalWorkers on this machine started count against its budget", async () => {
+    const first = workers({ maxCpu: 2, maxMemoryGb: 8 })
+    const second = new LocalWorkers({ sixb: SIXB, maxCpu: 2, maxMemoryGb: 8 })
+
+    try {
+      const running = await first.start(request())
+      expect(running).not.toBeNull()
+      expect(await second.start(request())).not.toBeNull()
+      expect(await second.start(request())).toBeNull()
+
+      await first.close()
+      await running?.exited
+      expect(await second.start(request())).not.toBeNull()
+    } finally {
+      await second.close()
+    }
+  })
+
+  // Pass no cap to watch a worker on a small machine hold itself to more than the machine spares.
+  test("tells each worker the memory it may use at most", async () => {
+    const out = spyOn(process.stdout, "write").mockImplementation(() => true)
+
+    try {
+      const local = workers({ maxCpu: 2, maxMemoryGb: 3 })
+      await (await local.start(request({ id: "sync-m", args: args("memory") })))?.exited
+      expect(out.mock.calls.flat().join("")).toContain("[sync-m] memory 3072\n")
+    } finally {
+      out.mockRestore()
+    }
+  })
+
+  // Wait for the worker's output to end before letting it go to watch a process it left behind
+  // keep it counted.
+  test("a worker leaves the count when it exits, though a process of its own holds its output", async () => {
+    const out = spyOn(process.stdout, "write").mockImplementation(() => true)
+    const err = spyOn(process.stderr, "write").mockImplementation(() => true)
+
+    try {
+      const local = workers()
+      const worker = await local.start(request({ args: args("leave-output-open") }))
+      const startedAt = Date.now()
+      expect(await worker?.exited).toBe(0)
+      expect(Date.now() - startedAt).toBeLessThan(2_500)
+      expect(await local.running()).toEqual([])
+    } finally {
+      out.mockRestore()
+      err.mockRestore()
+    }
   })
 
   test("cannotRun names what a size needs and what it has", () => {

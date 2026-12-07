@@ -1298,7 +1298,7 @@ export function runAgentStorageContractSuite<TStorage extends AgentStorageContra
         )
 
         expect(await storage.runs.countReady({ projectId, waitedMs: 0 })).toEqual([
-          { size: "small", count: 1, waited: 1, oldest: cloud.createdAt },
+          { size: "small", count: 1, waited: 1, retries: 0, oldest: cloud.createdAt },
         ])
       })
     })

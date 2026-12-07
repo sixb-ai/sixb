@@ -371,6 +371,9 @@ export function runJobStorageContractSuite<TStorage extends JobStorage>(
           await options.elapse(jobs, MINUTE)
 
           expect(await jobs.claimNext({ projectId, kinds: [kind], firstTryOnly: true })).toBeNull()
+          expect(await jobs.countReady({ projectId, kinds: [kind], waitedMs: 0 })).toMatchObject([
+            { count: 1, retries: 1 },
+          ])
           expect(await claim(jobs)).toMatchObject({ attempt: 2 })
         }))
 

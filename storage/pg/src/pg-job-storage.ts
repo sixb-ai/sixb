@@ -104,6 +104,7 @@ export class PgJobStorage implements JobStorage {
     const rows = await this.sql.unsafe<PgReadyCountRow[]>(
       `SELECT 'small' AS size, COUNT(*) AS count,
          COUNT(*) FILTER (WHERE ${since} <= ${waitedBySql("$3")}) AS waited,
+         COUNT(*) FILTER (WHERE attempt > 0) AS retries,
          MIN(${since}) AS oldest
        FROM jobs
        WHERE project_id = $1 AND kind = ANY($2::text[])

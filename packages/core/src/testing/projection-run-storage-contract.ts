@@ -399,11 +399,11 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
         await admitProjectionRun(context, elsewhere, queuedAt(0))
 
         expect(await storage.countReady({ projectId, waitedMs: 0 })).toEqual([
-          { size: "small", count: 2, waited: 2, oldest: queuedAt(1) },
+          { size: "small", count: 2, waited: 2, retries: 0, oldest: queuedAt(1) },
         ])
         await storage.claimNext({ projectId })
         expect(await storage.countReady({ projectId, waitedMs: 0 })).toEqual([
-          { size: "small", count: 1, waited: 1, oldest: queuedAt(2) },
+          { size: "small", count: 1, waited: 1, retries: 0, oldest: queuedAt(2) },
         ])
       })
     })

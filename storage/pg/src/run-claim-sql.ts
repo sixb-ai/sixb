@@ -169,6 +169,7 @@ export async function countReadyPgRuns<TRow extends PgRunExecutionColumns, TRun>
     `SELECT ${table.sized ? "size" : "'small'"} AS size,
        COUNT(DISTINCT ${counted}) AS count,
        COUNT(DISTINCT ${counted}) FILTER (WHERE ${READY_SINCE_SQL} <= ${waitedBySql("$2")}) AS waited,
+       COUNT(DISTINCT ${counted}) FILTER (WHERE attempt > 0) AS retries,
        MIN(${READY_SINCE_SQL}) AS oldest
      FROM ${table.name} r
      WHERE project_id = $1 AND ${claimableSql(table)}
@@ -205,6 +206,7 @@ export interface PgReadyCountRow {
   readonly size: string
   readonly count: number | string
   readonly waited: number | string
+  readonly retries: number | string
   readonly oldest: Date | string
 }
 
@@ -213,6 +215,7 @@ export function toReadyCounts(rows: readonly PgReadyCountRow[]): readonly ReadyC
     size: requireWorkerSize(row.size),
     count: Number(row.count),
     waited: Number(row.waited),
+    retries: Number(row.retries),
     oldest: new Date(row.oldest),
   }))
 }

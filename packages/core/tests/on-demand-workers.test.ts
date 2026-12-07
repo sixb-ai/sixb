@@ -33,7 +33,7 @@ async function advance(ms: number): Promise<void> {
 /** A provider with room for `room` workers, whose workers run until the test exits them. */
 class FakeProvider implements WorkerProvider {
   readonly requests: WorkerRequest[] = []
-  readonly stops: string[] = []
+  readonly retired: string[] = []
   readonly workers = new Map<string, RunningWorker>()
   private readonly exits = new Map<string, (code: number | null) => void>()
 
@@ -56,15 +56,15 @@ class FakeProvider implements WorkerProvider {
     return [...this.workers.values()]
   }
 
-  async stop(id: string): Promise<void> {
-    this.stops.push(id)
+  async retire(id: string): Promise<void> {
+    this.retired.push(id)
   }
 
   async close(): Promise<void> {}
 
-  /** The workers asked to stop exit, killed by the ask while they were still starting. */
-  exitStopped(): void {
-    for (const id of this.stops) {
+  /** The retired workers exit, killed by the ask while they were still starting. */
+  exitRetired(): void {
+    for (const id of this.retired) {
       this.workers.delete(id)
       this.exits.get(id)?.(null)
     }
@@ -101,9 +101,15 @@ function fakeKind(kind: string, slots: number, ready: Ready, extra: Partial<Work
 function group(
   size: WorkerSize,
   count: number,
-  options: { waited?: number; oldest?: number } = {}
+  options: { waited?: number; retries?: number; oldest?: number } = {}
 ): ReadyCount {
-  return { size, count, waited: options.waited ?? count, oldest: new Date(options.oldest ?? 0) }
+  return {
+    size,
+    count,
+    waited: options.waited ?? count,
+    retries: options.retries ?? 0,
+    oldest: new Date(options.oldest ?? 0),
+  }
 }
 
 function startPass(kinds: readonly WorkerKind[], provider: FakeProvider) {
@@ -128,7 +134,7 @@ describe("OnDemandWorkers", () => {
     await flush()
     expect(provider.started()).toEqual(["sync:small", "sync:small", "sync:small"])
     expect(provider.requests[0]?.args).toEqual(["worker", "sync", "--size", "small"])
-    expect(provider.requests[0]?.id).toMatch(/^sync-[0-9a-f]{4}$/)
+    expect(provider.requests[0]?.id).toMatch(/^sync-[0-9a-f]{8}$/)
 
     // Still booting: the three take the work, so none more start.
     await advance(2_000)
@@ -171,9 +177,9 @@ describe("OnDemandWorkers", () => {
     await pass.stop()
   })
 
-  // Drain every worker to watch a chat stop for a pipeline; drain none to watch the large pipeline
-  // wait behind idle workers and newer small ones.
-  test("work without room drains idle workers and its own kind's newer work, no other kind", async () => {
+  // Retire every worker to watch a chat stop for a pipeline; retire none to watch the large
+  // pipeline wait behind idle workers and newer small ones.
+  test("work without room retires idle workers and its own kind's newer work, no other kind", async () => {
     jest.useFakeTimers()
     const ready: Ready = {
       sync: [group("small", 1, { oldest: 2 })],
@@ -196,19 +202,19 @@ describe("OnDemandWorkers", () => {
     ready.pipeline = [group("large", 1, { oldest: 1 }), group("small", 1, { oldest: 5 })]
     ready.agent = [group("small", 1, { oldest: 6, waited: 0 })]
     await advance(2_000)
-    expect(provider.stops).toEqual([sync, pipeline])
+    expect(provider.retired).toEqual([sync, pipeline])
     expect(provider.started()).toHaveLength(3)
 
-    // While they drain they are asked once, and the small pipeline waits behind the large one.
+    // While they finish they are asked once, and the small pipeline waits behind the large one.
     await advance(2_000)
-    expect(provider.stops).toEqual([sync, pipeline])
+    expect(provider.retired).toEqual([sync, pipeline])
     expect(provider.started()).toHaveLength(3)
 
-    // They exit: the large pipeline gets their room, then the small one what is left. A worker
-    // asked to stop that exits young is no failure to back off from.
+    // They exit: the large pipeline gets their room, then the small one what is left. A retired
+    // worker that exits young is no failure to back off from.
     const logged = spyOn(console, "error").mockImplementation(() => {})
     try {
-      provider.exitStopped()
+      provider.exitRetired()
       await advance(2_000)
       expect(provider.started().slice(3)).toEqual(["pipeline:large", "pipeline:small"])
       expect(logged).not.toHaveBeenCalled()
@@ -217,6 +223,114 @@ describe("OnDemandWorkers", () => {
     }
 
     await pass.stop()
+  })
+
+  // Count retries as first tries to watch eight retries start one worker, then one more a look.
+  test("each waiting retry gets a worker of its own", async () => {
+    jest.useFakeTimers()
+    const ready: Ready = { sync: [group("small", 10, { retries: 3 })] }
+    const provider = new FakeProvider()
+    const pass = startPass([fakeKind("sync", 8, ready)], provider)
+
+    await flush()
+    // Three retries, each alone, and seven first tries for one worker of eight slots.
+    expect(provider.started()).toHaveLength(4)
+
+    await pass.stop()
+  })
+
+  // Never let a wait starve, or block nothing once it has, to watch newer chats keep the room a
+  // large pipeline waits for.
+  test("work that found no room for a minute holds back newer work of every kind", async () => {
+    jest.useFakeTimers()
+    const ready: Ready = {
+      pipeline: [group("large", 1, { oldest: 1 })],
+      agent: [group("small", 1, { oldest: 5 })],
+      sync: [group("small", 1, { oldest: 6 })],
+    }
+    const provider = new FakeProvider(2)
+    provider.start = async function (this: FakeProvider, request) {
+      if (request.size === "large") return null
+      return FakeProvider.prototype.start.call(this, request)
+    }
+    const kinds = [
+      fakeKind("pipeline", 1, ready),
+      fakeKind("agent", 8, ready),
+      fakeKind("sync", 8, ready),
+    ]
+    const pass = startPass(kinds, provider)
+    await flush()
+    expect(provider.started()).toEqual(["agent:small", "sync:small"])
+    const [agent, sync] = provider.requests.map((request) => request.id)
+
+    // Other kinds go on at first: their workers keep running, still needed.
+    await advance(58_000)
+    expect(provider.retired).toEqual([])
+
+    // A minute on, the newer chats' and syncs' workers finish what they hold, and none start.
+    await advance(2_000)
+    expect(provider.retired).toEqual([agent, sync])
+    provider.exitRetired()
+    ready.agent = [group("small", 1, { oldest: 9 })]
+    await advance(2_000)
+    expect(provider.started()).toHaveLength(2)
+
+    // Once it starts, the rest go on, oldest first, in the room left.
+    provider.start = FakeProvider.prototype.start
+    await advance(2_000)
+    expect(provider.started().slice(2)).toEqual(["pipeline:large", "sync:small"])
+
+    await pass.stop()
+  })
+
+  // Block on a size the provider can never run to watch every newer kind wait for good.
+  test("a size the provider can never run is said once, and holds back nothing", async () => {
+    jest.useFakeTimers()
+    const logged = spyOn(console, "error").mockImplementation(() => {})
+    const ready: Ready = {
+      pipeline: [group("xlarge", 1, { oldest: 1 }), group("small", 1, { oldest: 2 })],
+    }
+    const provider = new FakeProvider()
+    provider.cannotRun = (size?: WorkerSize) => (size === "xlarge" ? "too big" : null)
+
+    try {
+      const pass = startPass([fakeKind("pipeline", 1, ready)], provider)
+      await flush()
+      await advance(4_000)
+      expect(provider.started()).toEqual(["pipeline:small"])
+      expect(logged).toHaveBeenCalledTimes(1)
+      await pass.stop()
+    } finally {
+      logged.mockRestore()
+    }
+  })
+
+  // Let one kind's failure end the look to watch syncs stop starting while chats can't be counted.
+  test("a kind whose work cannot be counted, or whose worker cannot start, stops no other", async () => {
+    jest.useFakeTimers()
+    const logged = spyOn(console, "error").mockImplementation(() => {})
+    const ready: Ready = { sync: [group("small", 1, { oldest: 2 })] }
+    const provider = new FakeProvider()
+    const agent = fakeKind("agent", 8, ready, {
+      ready: async () => {
+        throw new Error("database unreachable")
+      },
+    })
+    const workflow = fakeKind("workflow", 1, { workflow: [group("small", 1, { oldest: 1 })] })
+    provider.start = async function (this: FakeProvider, request) {
+      if (request.kind === "workflow") throw new Error("no such command")
+      return FakeProvider.prototype.start.call(this, request)
+    }
+
+    try {
+      const pass = startPass([agent, workflow, fakeKind("sync", 8, ready)], provider)
+      await flush()
+      expect(provider.started()).toEqual(["sync:small"])
+      expect(logged).toHaveBeenCalledTimes(2)
+      await pass.stop()
+    } finally {
+      logged.mockRestore()
+    }
   })
 
   // Drop the back-off to watch a worker that cannot start restart every look; back off on every

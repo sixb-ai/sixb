@@ -7,10 +7,21 @@ console.error("a line on stderr")
 if (how === "exit") process.exit(0)
 if (how === "crash") process.exit(3)
 if (how === "oom") process.kill(process.pid, "SIGKILL")
+if (how === "memory") {
+  console.log(`memory ${process.env.SIXB_WORKER_MEMORY_MB}`)
+  process.exit(0)
+}
+// Exits, leaving a process of its own that holds its output open.
+if (how === "leave-output-open") {
+  Bun.spawn(["sleep", "3"], { stdout: "inherit", stderr: "inherit" })
+  process.exit(0)
+}
 
-// Runs until asked to stop, then lets what it holds finish.
-process.on("SIGTERM", () => {
-  console.log("draining")
-  setTimeout(() => process.exit(0), 50)
-})
+// Runs until it is stopped or retired, then lets what it holds finish.
+for (const signal of ["SIGTERM", "SIGUSR2"] as const) {
+  process.on(signal, () => {
+    console.log(signal === "SIGTERM" ? "draining" : "retiring")
+    setTimeout(() => process.exit(0), 50)
+  })
+}
 setInterval(() => {}, 1_000)

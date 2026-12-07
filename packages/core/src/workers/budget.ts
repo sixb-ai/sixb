@@ -4,7 +4,7 @@ import { isWorkerSize, WORKER_SIZES, type WorkerSize } from "./sizes"
 export interface WorkerBudget {
   /** The size of run it claims. */
   readonly size: WorkerSize
-  /** The memory it may use: its size's, or its container's when that is smaller. */
+  /** The memory it may use: its size's, or less when its container or provider says so. */
   readonly memoryBytes: number
   /** Reads the process's resident memory. */
   readonly rss: () => number
@@ -17,15 +17,37 @@ const GB = 1024 ** 3
 const IDLE_EXIT_MS = 30_000
 
 /** The budget of a worker of `size` in this process. */
-export function workerBudget(size: WorkerSize): WorkerBudget {
-  // Zero, or nothing, where no limit is known.
-  const constrained = process.constrainedMemory?.() || Number.POSITIVE_INFINITY
+export function workerBudget(
+  size: WorkerSize,
+  env: Readonly<Record<string, string | undefined>> = process.env
+): WorkerBudget {
   return {
     size,
-    memoryBytes: Math.min(WORKER_SIZES[size].memoryGb * GB, constrained),
+    memoryBytes: workerMemoryBytes(size, env),
     rss: () => process.memoryUsage.rss(),
     idleExitMs: IDLE_EXIT_MS,
   }
+}
+
+/**
+ * Where a provider that shares its machine caps a worker's memory below its size, in MB: on a
+ * small machine, a worker's size can be more than the machine has to spare.
+ */
+export const WORKER_MEMORY_ENV = "SIXB_WORKER_MEMORY_MB"
+
+/** Its size's memory, or less: its container's limit, or the cap its provider set. */
+function workerMemoryBytes(
+  size: WorkerSize,
+  env: Readonly<Record<string, string | undefined>>
+): number {
+  // Zero, or nothing, where no limit is known.
+  const constrained = process.constrainedMemory?.() || Number.POSITIVE_INFINITY
+  const raw = env[WORKER_MEMORY_ENV]
+  const capped = raw ? Number(raw) * 1024 ** 2 : Number.POSITIVE_INFINITY
+  if (!(capped > 0)) {
+    throw new Error(`[SixbWorker] ${WORKER_MEMORY_ENV} is '${raw}'. Use a positive number of MB.`)
+  }
+  return Math.min(WORKER_SIZES[size].memoryGb * GB, constrained, capped)
 }
 
 /**
@@ -50,7 +72,7 @@ export function workerSizeFromEnv(
 export interface WorkerLimits {
   readonly size: WorkerSize
   readonly cpu: number
-  /** Its size's memory, or its container's when that is smaller. */
+  /** Its size's memory, or less, as its budget's. */
   readonly memoryBytes: number
 }
 
@@ -60,5 +82,5 @@ export function workerLimits(
 ): WorkerLimits | null {
   const size = workerSizeFromEnv(env)
   if (!size) return null
-  return { size, cpu: WORKER_SIZES[size].cpu, memoryBytes: workerBudget(size).memoryBytes }
+  return { size, cpu: WORKER_SIZES[size].cpu, memoryBytes: workerMemoryBytes(size, env) }
 }

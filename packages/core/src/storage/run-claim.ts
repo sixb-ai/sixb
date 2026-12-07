@@ -62,6 +62,8 @@ export interface ReadyCount {
   readonly count: number
   /** Of those, ready for at least `waitedMs`: what the workers already running have left. */
   readonly waited: number
+  /** Of those, retries: work an execution already spent an attempt on, which a worker holds alone. */
+  readonly retries: number
   /** When the longest-ready became ready. */
   readonly oldest: Date
 }
@@ -204,11 +206,12 @@ export function isClaimableBy(
   },
   input: Pick<ClaimNextRunInput, "size" | "firstTryOnly">
 ): boolean {
-  if (input.firstTryOnly && hasSpentAttempt(run)) return false
+  if (input.firstTryOnly && isRetry(run)) return false
   return input.size === undefined || run.size === undefined || run.size === input.size
 }
 
-function hasSpentAttempt(run: {
+/** Whether an execution already spent an attempt on `run`: what a claim for first tries leaves. */
+export function isRetry(run: {
   readonly attempt: number
   readonly status?: string
   readonly execution?: RunExecution
@@ -223,6 +226,8 @@ export interface ReadyItem {
   /** Items of one group count once: they go one at a time. */
   readonly group: string
   readonly readySince: Date
+  /** An execution already spent an attempt on it. */
+  readonly retry: boolean
 }
 
 /** `countReady` over items held in memory; stores that query say the same in SQL. */
@@ -232,14 +237,23 @@ export function tallyReady(
   now: Date
 ): readonly ReadyCount[] {
   const waitedBy = now.getTime() - input.waitedMs
-  const sizes = new Map<WorkerSize, { groups: Set<string>; waited: Set<string>; oldest: number }>()
+  const sizes = new Map<
+    WorkerSize,
+    { groups: Set<string>; waited: Set<string>; retries: Set<string>; oldest: number }
+  >()
 
   for (const item of items) {
     const size = item.size ?? "small"
     const since = item.readySince.getTime()
-    const tally = sizes.get(size) ?? { groups: new Set(), waited: new Set(), oldest: since }
+    const tally = sizes.get(size) ?? {
+      groups: new Set(),
+      waited: new Set(),
+      retries: new Set(),
+      oldest: since,
+    }
     tally.groups.add(item.group)
     if (since <= waitedBy) tally.waited.add(item.group)
+    if (item.retry) tally.retries.add(item.group)
     tally.oldest = Math.min(tally.oldest, since)
     sizes.set(size, tally)
   }
@@ -249,6 +263,7 @@ export function tallyReady(
       size,
       count: tally.groups.size,
       waited: tally.waited.size,
+      retries: tally.retries.size,
       oldest: new Date(tally.oldest),
     }))
     .sort((left, right) => left.oldest.getTime() - right.oldest.getTime())
@@ -267,6 +282,7 @@ export function mergeReadyCounts(lists: readonly (readonly ReadyCount[])[]): rea
             size: ready.size,
             count: seen.count + ready.count,
             waited: seen.waited + ready.waited,
+            retries: seen.retries + ready.retries,
             oldest: seen.oldest < ready.oldest ? seen.oldest : ready.oldest,
           }
         : ready
@@ -316,6 +332,7 @@ export function countReadyRuns<TRun extends ClaimCandidate>(
       ...(run.size ? { size: run.size } : {}),
       group: options.groupOf?.(run) ?? run.id,
       readySince: readySince(run),
+      retry: run.attempt > 0,
     })),
     input,
     now

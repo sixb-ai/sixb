@@ -1118,7 +1118,7 @@ class InMemoryAgentRunStore implements AgentRunStore {
         run.spec?.runsOn !== "computer"
     )
     return tallyReady(
-      ready.map((run) => ({ group: run.id, readySince: run.createdAt })),
+      ready.map((run) => ({ group: run.id, readySince: run.createdAt, retry: false })),
       input,
       new Date()
     )

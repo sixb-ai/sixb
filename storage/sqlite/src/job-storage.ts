@@ -97,6 +97,7 @@ export class SqliteJobStorage implements JobStorage {
       .query(
         `SELECT 'small' AS size, COUNT(*) AS count,
            COUNT(*) FILTER (WHERE ${since} <= ?) AS waited,
+           COUNT(*) FILTER (WHERE attempt > 0) AS retries,
            MIN(${since}) AS oldest
          FROM jobs
          WHERE project_id = ? AND kind IN (${input.kinds.map(() => "?").join(", ")})

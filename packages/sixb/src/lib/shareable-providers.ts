@@ -52,9 +52,10 @@ export function findProcessLocalProviders(sixb: LoadedSixbHost): readonly Proces
 export function assertShareableProviders(sixb: LoadedSixbHost, role: ProductionRole): void {
   if (!productionRoleFacts(role).onEventPlane) return
 
+  const command = role === "worker" ? "sixb worker" : `sixb serve ${role}`
   for (const offender of findProcessLocalProviders(sixb)) {
     throw new SixbCliError(
-      `[SixbCLI] \`sixb serve ${role}\` requires a ${offender.slot} provider that can be shared ` +
+      `[SixbCLI] \`${command}\` requires a ${offender.slot} provider that can be shared ` +
         `across processes, but this project configures ${offender.configured}, which only works ` +
         `inside one process. Work and events written here would be invisible to every other role.`,
       {

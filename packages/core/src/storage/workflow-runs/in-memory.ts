@@ -11,6 +11,7 @@ import {
   handedBackRun,
   holdsRun,
   isClaimableBy,
+  isRetry,
   mayFinishRun,
   newRunExecution,
   type ReadyCount,
@@ -264,6 +265,7 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
       ready.map(({ run, readyAt }) => ({
         group: run.id,
         readySince: readySince({ ...run, queuedAt: readyAt }),
+        retry: isRetry(run),
       })),
       input,
       now
@@ -1442,6 +1444,7 @@ export class InMemoryWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRun
       ready.map((run) => ({
         group: run.nodeRunId,
         readySince: readySince({ ...run, queuedAt: run.createdAt }),
+        retry: run.attempt > 0,
       })),
       input,
       now

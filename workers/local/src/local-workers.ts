@@ -1,5 +1,7 @@
-import { readFileSync } from "node:fs"
-import { availableParallelism, totalmem } from "node:os"
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { availableParallelism, tmpdir, totalmem } from "node:os"
+import { join } from "node:path"
+import { WORKER_MEMORY_ENV } from "@sixb/core/internal/workers"
 import {
   type RunningWorker,
   type StartedWorker,
@@ -11,13 +13,14 @@ import {
 
 export interface LocalWorkersOptions {
   /**
-   * The CPUs its workers may take together, each its size's. Defaults to the container's limit,
-   * else half the machine's, and never less than one `small` worker's.
+   * The CPUs its workers may take together, each its size's. Defaults to every CPU of the machine,
+   * or of its container.
    */
   readonly maxCpu?: number
   /**
-   * The memory its workers may take together, in GB, each its size's. Defaults to the container's
-   * limit, else half the machine's, and never less than one `small` worker's.
+   * The memory its workers may take together, in GB, each its size's. Defaults to the machine's,
+   * or its container's, less a quarter (between 1 and 4 GB) for the orchestrator, the API and the
+   * database.
    */
   readonly maxMemoryGb?: number
   /**
@@ -28,10 +31,14 @@ export interface LocalWorkersOptions {
 }
 
 /**
- * A worker gets 60 s to let what it holds finish, then hands the rest back and exits. Past this it
- * is killed.
+ * Stopping, a worker gets 60 s to let what it holds finish, then hands the rest back and exits.
+ * Past this it is killed.
  */
 const KILL_AFTER_MS = 70_000
+/** How long a worker's last lines may take to arrive after it exits, before its exit is told. */
+const OUTPUT_AFTER_EXIT_MS = 1_000
+/** What `sixb worker` takes as "retire": finish what you hold, however long, and exit. */
+const RETIRE_SIGNAL = process.platform === "win32" ? "SIGTERM" : "SIGUSR2"
 
 const GB = 1024 ** 3
 
@@ -39,21 +46,30 @@ interface LocalWorker extends StartedWorker {
   readonly process: Bun.Subprocess
 }
 
+interface Budget {
+  readonly cpu: number
+  readonly memoryGb: number
+  /** The most memory one worker gets, below its size on a small machine. */
+  readonly workerMemoryGb: number
+}
+
 /**
  * Runs workers as child processes of the orchestrator, while their sizes' CPU and memory fit its
- * budget beside the workers already running. Each one's output joins the orchestrator's, each
- * line prefixed with the worker's id. A worker whose orchestrator is gone stops on its own.
+ * budget beside the workers already running, its own and those any other orchestrator on this
+ * machine left running. Each one's output joins the orchestrator's, each line prefixed with the
+ * worker's id. A worker whose orchestrator is gone stops on its own.
  */
 export class LocalWorkers implements WorkerProvider {
   private readonly options: LocalWorkersOptions
   private readonly workers = new Map<string, LocalWorker>()
   /**
-   * Workers asked to stop. One that exits by a signal was asked to, by SIGTERM before it listened
-   * for it, or by SIGKILL past its drain, so its exit is not reported as out of memory.
+   * Workers asked to stop or retire. One that exits by a signal was asked to, by a signal it was
+   * not yet listening for, or by SIGKILL past its drain, so its exit is not reported as out of
+   * memory.
    */
   private readonly stopping = new Set<string>()
   private closed = false
-  private budget: { readonly cpu: number; readonly memoryGb: number } | null = null
+  private budget: Budget | null = null
 
   constructor(options: LocalWorkersOptions = {}) {
     for (const name of ["maxCpu", "maxMemoryGb"] as const) {
@@ -75,6 +91,11 @@ export class LocalWorkers implements WorkerProvider {
       `${round(cpu)} CPU and ${round(memoryGb)} GB in all. Raise maxCpu and maxMemoryGb, or ask ` +
       "for a smaller size."
     )
+  }
+
+  describe(): string {
+    const { cpu, memoryGb } = this.limits()
+    return `${round(cpu)} CPU · ${round(memoryGb)} GB`
   }
 
   async start(request: WorkerRequest): Promise<StartedWorker | null> {
@@ -99,59 +120,68 @@ export class LocalWorkers implements WorkerProvider {
     }))
   }
 
-  async stop(id: string): Promise<void> {
+  async retire(id: string): Promise<void> {
     const worker = this.workers.get(id)
     if (!worker || this.stopping.has(id)) return
 
     this.stopping.add(id)
-    worker.process.kill("SIGTERM")
-
-    const killer = setTimeout(() => {
-      console.error(`[SixbLocalWorkers] ${id}: still running after its drain; killing it.`)
-      worker.process.kill("SIGKILL")
-    }, KILL_AFTER_MS)
-    killer.unref()
-    void worker.exited.finally(() => clearTimeout(killer))
+    worker.process.kill(RETIRE_SIGNAL)
   }
 
   async close(): Promise<void> {
     this.closed = true
     const workers = [...this.workers.values()]
 
-    await Promise.all(workers.map((worker) => this.stop(worker.id)))
+    for (const worker of workers) this.stop(worker)
     await Promise.all(workers.map((worker) => worker.exited))
+  }
+
+  /** Drains one worker, retiring or not, and kills it past its drain. */
+  private stop(worker: LocalWorker): void {
+    this.stopping.add(worker.id)
+    worker.process.kill("SIGTERM")
+
+    const killer = setTimeout(() => {
+      console.error(`[SixbLocalWorkers] ${worker.id}: still running after its drain; killing it.`)
+      worker.process.kill("SIGKILL")
+    }, KILL_AFTER_MS)
+    killer.unref()
+    void worker.exited.finally(() => clearTimeout(killer))
   }
 
   private fits(size: WorkerSize): boolean {
     const { cpu, memoryGb } = this.limits()
-    let usedCpu = WORKER_SIZES[size].cpu
-    let usedMemoryGb = WORKER_SIZES[size].memoryGb
+    const sizes = [size, ...[...this.workers.values()].map((worker) => worker.size)]
+    sizes.push(...othersRunning(new Set([...this.workers.values()].map(pidOf))))
 
-    for (const worker of this.workers.values()) {
-      usedCpu += WORKER_SIZES[worker.size].cpu
-      usedMemoryGb += WORKER_SIZES[worker.size].memoryGb
-    }
+    const usedCpu = sizes.reduce((sum, each) => sum + WORKER_SIZES[each].cpu, 0)
+    const usedMemoryGb = sizes.reduce((sum, each) => sum + WORKER_SIZES[each].memoryGb, 0)
     return usedCpu <= cpu && usedMemoryGb <= memoryGb
   }
 
   private spawn(request: WorkerRequest): LocalWorker {
     const command = [...(this.options.sixb ?? thisSixb()), ...request.args]
+    const workerMemoryMb = Math.floor(this.limits().workerMemoryGb * 1024)
     const child = Bun.spawn(command, {
-      env: process.env,
+      env: { ...process.env, [WORKER_MEMORY_ENV]: String(workerMemoryMb) },
       stdin: "ignore",
       stdout: "pipe",
       stderr: "pipe",
     })
+    const record = recordWorker(child.pid, request.size)
 
     const prefix = `[${request.id}] `
     const output = Promise.all([
       prefixLines(child.stdout, prefix, process.stdout),
       prefixLines(child.stderr, prefix, process.stderr),
-    ])
+    ]).catch(() => {})
 
     const exited = child.exited.then(async (code) => {
-      await output.catch(() => {})
+      // Gone from the count at once: a process it started may hold its output open for longer.
       this.workers.delete(request.id)
+      rmSync(record, { force: true })
+      await Promise.race([output, Bun.sleep(OUTPUT_AFTER_EXIT_MS)])
+
       const asked = this.stopping.delete(request.id)
       if (!(asked && child.signalCode)) reportExit(request.id, code, child.signalCode)
       return child.signalCode ? null : code
@@ -168,12 +198,17 @@ export class LocalWorkers implements WorkerProvider {
   }
 
   /** Read on first use, not when built: only the orchestrator starts workers. */
-  private limits(): { readonly cpu: number; readonly memoryGb: number } {
-    // A machine too small for half to hold one small worker still runs one at a time.
+  private limits(): Budget {
+    if (this.budget) return this.budget
+
+    // A machine too small to spare one small worker's memory still runs one at a time, held to
+    // what the machine can spare.
     const { small } = WORKER_SIZES
-    this.budget ??= {
-      cpu: this.options.maxCpu ?? Math.max(defaultCpu(), small.cpu),
-      memoryGb: this.options.maxMemoryGb ?? Math.max(defaultMemoryGb(), small.memoryGb),
+    const spareGb = spareMemoryGb()
+    this.budget = {
+      cpu: this.options.maxCpu ?? Math.max(machineCpu(), small.cpu),
+      memoryGb: this.options.maxMemoryGb ?? Math.max(spareGb, small.memoryGb),
+      workerMemoryGb: this.options.maxMemoryGb ?? spareGb,
     }
     return this.budget
   }
@@ -185,26 +220,117 @@ function thisSixb(): readonly string[] {
   return script ? [process.execPath, script] : [process.execPath]
 }
 
-/** The container's CPU limit, else half the machine's CPUs. */
-function defaultCpu(): number {
-  return containerCpu() ?? availableParallelism() / 2
-}
-
-/** The container's memory limit, else half the machine's memory. */
-function defaultMemoryGb(): number {
-  const constrained = process.constrainedMemory?.() ?? 0
-  // Without a limit, Bun reports none, or a number past the machine's memory.
-  if (constrained > 0 && constrained < totalmem()) return constrained / GB
-  return totalmem() / 2 / GB
+function pidOf(worker: LocalWorker): number {
+  return worker.process.pid
 }
 
 /**
- * cgroup v2's `cpu.max`: `max 100000` for no limit, or a quota and its period, so `200000 100000`
- * is 2 CPUs. Nothing outside Linux.
+ * Where every `LocalWorkers` on this machine records the workers it starts, one file per process,
+ * so each counts the others': two orchestrators, one restarting while the last one's workers
+ * finish, never take the machine twice over. Read where it is used, as `TMPDIR` may change.
  */
-function containerCpu(): number | undefined {
+function recordsDir(): string {
+  return join(tmpdir(), "sixb-workers")
+}
+
+/** Records a worker this process started, and returns the record's path. */
+function recordWorker(pid: number, size: WorkerSize): string {
+  const dir = recordsDir()
+  mkdirSync(dir, { recursive: true })
+  const path = join(dir, `${pid}.json`)
+  writeFileSync(path, JSON.stringify({ size }))
+  return path
+}
+
+/** The sizes of the workers recorded by other processes that still run, stale records removed. */
+function othersRunning(own: ReadonlySet<number>): WorkerSize[] {
+  let names: string[]
   try {
-    const [quota, period] = readFileSync("/sys/fs/cgroup/cpu.max", "utf8").trim().split(/\s+/)
+    names = readdirSync(recordsDir())
+  } catch {
+    return []
+  }
+
+  return names.flatMap((name) => {
+    const pid = Number.parseInt(name, 10)
+    if (!Number.isSafeInteger(pid) || own.has(pid)) return []
+    const path = join(recordsDir(), name)
+    try {
+      const { size } = JSON.parse(readFileSync(path, "utf8")) as { size?: unknown }
+      if (isRunningWorker(pid) && typeof size === "string" && size in WORKER_SIZES) {
+        return [size as WorkerSize]
+      }
+    } catch {
+      // Being written or removed: counted at the next start.
+      return []
+    }
+    rmSync(path, { force: true })
+    return []
+  })
+}
+
+/** Whether `pid` still runs, and on Linux is still a `sixb worker`, not a process given its id. */
+function isRunningWorker(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+  } catch (error) {
+    // Another user's process: it runs.
+    if ((error as NodeJS.ErrnoException).code !== "EPERM") return false
+  }
+  if (process.platform !== "linux") return true
+  try {
+    return readFileSync(`/proc/${pid}/cmdline`, "utf8").split("\0").includes("worker")
+  } catch {
+    return false
+  }
+}
+
+/** Every CPU of the machine this process may use, or its container's limit when that is lower. */
+function machineCpu(): number {
+  return Math.min(availableParallelism(), cgroupCpu() ?? Number.POSITIVE_INFINITY)
+}
+
+/**
+ * The machine's memory, or its container's, less what the orchestrator, the API and the database
+ * keep: a quarter, at least 1 GB and at most 4. Never less than 1 GB.
+ */
+function spareMemoryGb(): number {
+  const constrained = process.constrainedMemory?.() ?? 0
+  // Without a limit, Bun reports none, or a number past the machine's memory.
+  const total = (constrained > 0 && constrained < totalmem() ? constrained : totalmem()) / GB
+  const kept = Math.min(Math.max(total / 4, 1), 4)
+  return Math.max(total - kept, 1)
+}
+
+/**
+ * The lowest cgroup v2 CPU limit over this process's cgroup and each one above it. Each level's
+ * `cpu.max` is `max 100000` for no limit, or a quota and its period, so `200000 100000` is 2 CPUs.
+ * Nothing outside Linux, or without a limit.
+ */
+function cgroupCpu(): number | undefined {
+  let path: string
+  try {
+    // cgroup v2 has the one line `0::/system.slice/app.service`; in a container, often `0::/`.
+    const line = readFileSync("/proc/self/cgroup", "utf8")
+      .split("\n")
+      .find((entry) => entry.startsWith("0::"))
+    if (line === undefined) return undefined
+    path = line.slice(3)
+  } catch {
+    return undefined
+  }
+
+  let lowest: number | undefined
+  for (let dir = path; ; dir = dir.slice(0, dir.lastIndexOf("/"))) {
+    const cpus = readCpuMax(join("/sys/fs/cgroup", dir, "cpu.max"))
+    if (cpus !== undefined) lowest = Math.min(lowest ?? cpus, cpus)
+    if (dir === "" || dir === "/") return lowest
+  }
+}
+
+function readCpuMax(path: string): number | undefined {
+  try {
+    const [quota, period] = readFileSync(path, "utf8").trim().split(/\s+/)
     const cpus = Number(quota) / Number(period)
     return Number.isFinite(cpus) && cpus > 0 ? cpus : undefined
   } catch {

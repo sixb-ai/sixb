@@ -24,6 +24,6 @@ export const branchWorkerKind: WorkerKind = {
     const branches = (await host.storage.hostedBranches?.list({ projectId: host.id })) ?? []
     if (branches.length === 0) return []
     const oldest = Math.min(...branches.map((branch) => branch.createdAt.getTime()))
-    return [{ size: "small", count: 1, waited: 0, oldest: new Date(oldest) }]
+    return [{ size: "small", count: 1, waited: 0, retries: 0, oldest: new Date(oldest) }]
   },
 }

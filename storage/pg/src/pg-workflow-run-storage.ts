@@ -379,13 +379,15 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
     const rows = await this.sql<PgReadyCountRow[]>`
       WITH ${readyWorkflowRunsSql(this.sql, input)},
       since AS (
-        SELECT COALESCE(GREATEST(ready_at, available_at, lease_expires_at), to_timestamp(0)) AS at
+        SELECT COALESCE(GREATEST(ready_at, available_at, lease_expires_at), to_timestamp(0)) AS at,
+          retry
         FROM ready
       )
       SELECT 'small' AS size, count(*) AS count,
         count(*) FILTER (
           WHERE at <= now() - ${input.waitedMs}::double precision * interval '1 millisecond'
         ) AS waited,
+        count(*) FILTER (WHERE retry) AS retries,
         min(at) AS oldest
       FROM since
       HAVING count(*) > 0
@@ -1488,6 +1490,7 @@ export class PgWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunStorag
     const rows = await this.sql.unsafe<PgReadyCountRow[]>(
       `SELECT 'small' AS size, COUNT(*) AS count,
          COUNT(*) FILTER (WHERE ${since} <= ${waitedBySql("$2")}) AS waited,
+         COUNT(*) FILTER (WHERE attempt > 0) AS retries,
          MIN(${since}) AS oldest
        FROM workflow_agent_node_runs
        WHERE project_id = $1
@@ -1947,7 +1950,8 @@ function readyWorkflowRunsSql(
     ),
     ready AS (
       SELECT run.id, run.queued_at AS ready_at, COALESCE(run.item_index, 0) AS item,
-        run.available_at, run.execution_lease_expires_at AS lease_expires_at
+        run.available_at, run.execution_lease_expires_at AS lease_expires_at,
+        run.attempt > 0 AS retry
       FROM workflow_runs AS run
       WHERE run.project_id = ${input.projectId}
         AND run.workflow_id = ANY(${workflowIds}::text[])
@@ -1967,7 +1971,7 @@ function readyWorkflowRunsSql(
         ))
       UNION ALL
       SELECT head.id, head.queued_at, COALESCE(head.item_index, 0), head.available_at,
-        head.execution_lease_expires_at
+        head.execution_lease_expires_at, head.attempt > 0
       FROM (
         SELECT DISTINCT ON (queued.workflow_id, queued.concurrency_key) queued.*
         FROM workflow_runs AS queued
@@ -2004,7 +2008,7 @@ function readyWorkflowRunsSql(
         END
       UNION ALL
       SELECT run.id, run.execution_lease_expires_at, 0, run.available_at,
-        run.execution_lease_expires_at
+        run.execution_lease_expires_at, run.attempt > 0
       FROM workflow_runs AS run
       WHERE run.project_id = ${input.projectId}
         AND run.workflow_id = ANY(${workflowIds}::text[])
@@ -2014,7 +2018,9 @@ function readyWorkflowRunsSql(
         AND (run.available_at IS NULL OR run.available_at <= now())
         AND (${!input.firstTryOnly} OR run.attempt = 0)
       UNION ALL
-      SELECT run.id, run.wake_at, 0, run.available_at, run.execution_lease_expires_at
+      -- A due run is on its first try until a claim of it is handed back spent, as isRetry says.
+      SELECT run.id, run.wake_at, 0, run.available_at, run.execution_lease_expires_at,
+        run.execution_token IS NOT NULL AND run.attempt > 0
       FROM workflow_runs AS run
       WHERE run.project_id = ${input.projectId}
         AND run.workflow_id = ANY(${workflowIds}::text[])

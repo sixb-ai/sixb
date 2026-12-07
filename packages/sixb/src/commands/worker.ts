@@ -19,6 +19,13 @@ import { printStopping, renderCliError, renderStatic, roleView, startTask } from
 
 // Leaves 10 s inside the default 70 s kill timeout for abort finalization and provider shutdown.
 const DEFAULT_WORKER_DRAIN_TIMEOUT_MS = 60_000
+/**
+ * Past its drain, how long a stopping worker has to close its providers before it exits anyway: a
+ * worker whose orchestrator is gone has no one to kill it.
+ */
+const EXIT_AFTER_DRAIN_MS = 5_000
+/** What its orchestrator sends a worker to retire it: see `listenForRetire`. */
+const RETIRE_SIGNAL = "SIGUSR2"
 /** How often a worker checks that the process that started it is still there. */
 const PARENT_CHECK_MS = 1_000
 
@@ -43,6 +50,7 @@ export async function runWorker(options: WorkerOptions = {}) {
   const size = workerSizeNamed(options.size)
   // Set before anything loads, for what sizes itself to it: DuckDB's threads and memory.
   process.env[WORKER_SIZE_ENV] = size
+  const retired = listenForRetire()
   const entry = await resolveRuntimeEntry({ entry: options.entry })
 
   outliveOutput()
@@ -103,6 +111,7 @@ export async function runWorker(options: WorkerOptions = {}) {
         runUntilSignal(
           async (signal) => {
             printStopping("worker")
+            exitAfterDrain()
             if (signal === "SIGTERM") await drain(started)
             else await stopQuietly(() => started.stop())
           },
@@ -116,10 +125,18 @@ export async function runWorker(options: WorkerOptions = {}) {
             "abort",
             () => {
               printStopping("worker")
+              exitAfterDrain()
               void drain(started).then(resolve)
             },
             { once: true }
           )
+        }),
+        // Retired to make room: what it holds finishes, however long that takes.
+        retired.then(async () => {
+          printStopping("worker")
+          await stopQuietly(async () => {
+            await started.drain()
+          })
         }),
       ])
     } finally {
@@ -155,6 +172,26 @@ async function drain(worker: KindWorker): Promise<void> {
   await stopQuietly(async () => {
     await worker.drain(timeoutMs)
   })
+}
+
+/**
+ * Resolves once the orchestrator retires this worker to make room for older work: it claims
+ * nothing more, lets what it holds finish without a deadline, and exits. Listened for before
+ * anything loads, and for good, since the signal's default action ends the process. Windows has no
+ * such signal; there the orchestrator sends SIGTERM, which drains.
+ */
+function listenForRetire(): Promise<void> {
+  if (process.platform === "win32") return new Promise<void>(() => {})
+  return new Promise<void>((resolve) => process.on(RETIRE_SIGNAL, () => resolve()))
+}
+
+/** Exits once the drain and a little more have passed, whatever is still open. */
+function exitAfterDrain(): void {
+  const ms = resolveDrainTimeoutMs(DEFAULT_WORKER_DRAIN_TIMEOUT_MS) + EXIT_AFTER_DRAIN_MS
+  setTimeout(() => {
+    console.error(`[SixbWorker] Still running ${ms / 1000} s after it was told to stop; exiting.`)
+    process.exit(1)
+  }, ms).unref()
 }
 
 /**

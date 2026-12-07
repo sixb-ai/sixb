@@ -70,8 +70,9 @@ and a projection's each replace against their own dataset version.
 ### A worker started for one size
 
 A worker started for one size (`sixb worker <kind> --size <size>`) gets a `WorkerBudget`: its size,
-the memory it may use (the size's, or its container's when smaller), and a reading of its resident
-memory. `claimLoop` holds it to that. Without a budget, as in `sixb dev`, a worker claims every size
+the memory it may use (the size's, or less: its container's limit, or the cap its provider sets in
+`SIXB_WORKER_MEMORY_MB`, as `LocalWorkers` does on a machine with less to spare), and a reading of
+its resident memory. `claimLoop` holds it to that. Without a budget, as in `sixb dev`, a worker claims every size
 and none of this applies.
 
 | | The worker |
@@ -82,11 +83,19 @@ and none of this applies.
 | Over 60% of its memory | claims nothing more, lets what it holds finish, and its run ends `finished` |
 | Over all of its memory | aborts what it holds with `WorkerOutOfMemoryError`, which spends each attempt, then ends `finished` |
 
-Memory is read before every claim and every second. A stop hands its claims back at no cost; an
+Memory is read before every claim and every second. A claim still pending after 60 s counts as
+failed: postgres.js can leave a query pending for good across a server restart, and a worker
+waiting on one would never go idle or drain. A stop hands its claims back at no cost; an
 out-of-memory abort is a failed attempt (`stoppedByWorker`), so its run retries after its backoff,
 alone, in a fresh worker. A hand-back gives its attempt back, so a run a deploy stopped is still a
 first try. DuckDB in such a worker gets the size's CPUs as `threads` and 40% of its memory as
-`memory_limit`, read from `SIXB_WORKER_SIZE`.
+`memory_limit`, read from `SIXB_WORKER_SIZE` and the cap.
+
+`sixb worker` stops three ways. SIGTERM drains: what it holds gets 60 s, then is handed back.
+SIGUSR2 retires: it claims nothing more and lets what it holds finish however long it takes, which
+is how the orchestrator makes room. A parent that is gone drains, as SIGTERM does. Once told to
+stop or drain, it exits 5 s past the drain whatever is still open, since an orphan has no one to
+kill it.
 
 ### Starting workers on demand
 
@@ -97,18 +106,25 @@ kind what its claims would take (`ready`, the store's `countReady`), and asks th
 
 | | Workers it starts for a kind and size |
 | --- | --- |
-| None running past its start | enough for everything ready: `ceil(count / slots)`, a cold start waits for nothing |
-| Some running past their start | enough for what they left: `ceil(waited / slots)`, `waited` being work ready for 2 s, past their 1 s poll |
+| None running past its start | enough for everything ready (`count`): a cold start waits for nothing |
+| Some running past their start | enough for what they left (`waited`): work ready for 2 s, past their 1 s poll |
+| Of those, retries | one each: a worker holding a retry claims nothing beside it |
+| The rest | `ceil(rest / slots)` |
 | Some still starting (under 10 s) | that many fewer: each will claim a slot's worth |
 
 A start the provider has no room for (`null`) holds back the newer work of that kind, of every size,
 so small pipelines can't take the room a large one waits for; other kinds go on. It also makes room
-(`provider.stop`): it drains the workers whose kind and size has nothing waiting, which would sit
-idle for up to 30 s holding room, and those of its own kind with newer work, which it holds back.
-Each finishes what it holds and exits; another kind's worker with work waiting is left. A worker that fails
-while starting (exits non-zero, or is killed) could not run, so its kind and size back off, 1 s
-doubling to 60 s, until one lives past its start. One that exits 0 that soon is no failure: a run
-filled it. A look that fails is logged once, and the next look tries again.
+(`provider.retire`): it retires the workers whose kind and size has nothing waiting, which would
+sit idle for up to 30 s holding room, and those of its own kind with newer work, which it holds
+back. Once that work has found no room for 60 s, it goes first: newer work of every kind waits,
+and the workers doing it are retired too, until it starts. A retired worker finishes what it holds
+however long that takes, and exits; nothing is cut off.
+
+A size the provider can never run (`cannotRun`) is said once, and its work holds nothing back. A
+worker that fails while starting (exits non-zero, or is killed), or that the provider could not
+start, backs its kind and size off, 1 s doubling to 60 s, until one lives past its start. One that
+exits 0 that soon is no failure: a run filled it. A kind whose work cannot be counted keeps no
+other from starting; the failure is logged once, and the next look tries again.
 
 Each worker exits on its own (idle, or full), so nothing depends on one being alive. One branch
 worker looks after every branch: its `ready` asks for one whenever the project has a branch and

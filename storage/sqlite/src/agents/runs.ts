@@ -633,6 +633,7 @@ export class SqliteAgentRunStore implements AgentRunStore {
       .query(
         `SELECT 'small' AS size, COUNT(*) AS count,
            COUNT(*) FILTER (WHERE created_at <= ?2) AS waited,
+           0 AS retries,
            MIN(created_at) AS oldest
          FROM agent_runs
          WHERE project_id = ?1 AND kind = 'conversation' AND status = 'queued'

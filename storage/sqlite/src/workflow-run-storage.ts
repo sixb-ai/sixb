@@ -155,7 +155,8 @@ const READY_WORKFLOW_RUNS_SQL = `
   ),
   ready AS (
     SELECT run.id, run.queued_at AS ready_at, coalesce(run.item_index, 0) AS item,
-      run.available_at, run.execution_lease_expires_at AS lease_expires_at
+      run.available_at, run.execution_lease_expires_at AS lease_expires_at,
+      run.attempt > 0 AS retry
     FROM workflow_runs AS run
     WHERE run.project_id = ?1
       AND run.workflow_id IN (SELECT value FROM json_each(?2))
@@ -175,7 +176,7 @@ const READY_WORKFLOW_RUNS_SQL = `
       ))
     UNION ALL
     SELECT head.id, head.queued_at, coalesce(head.item_index, 0), head.available_at,
-      head.execution_lease_expires_at
+      head.execution_lease_expires_at, head.attempt > 0
     FROM (
       SELECT queued.*, row_number() OVER (
         PARTITION BY queued.workflow_id, queued.concurrency_key
@@ -210,7 +211,7 @@ const READY_WORKFLOW_RUNS_SQL = `
       ) > ?6, 1)
     UNION ALL
     SELECT run.id, run.execution_lease_expires_at, 0, run.available_at,
-      run.execution_lease_expires_at
+      run.execution_lease_expires_at, run.attempt > 0
     FROM workflow_runs AS run
     WHERE run.project_id = ?1
       AND run.workflow_id IN (SELECT value FROM json_each(?2))
@@ -220,7 +221,9 @@ const READY_WORKFLOW_RUNS_SQL = `
       AND (run.available_at IS NULL OR run.available_at <= ?3)
       AND (?7 = 0 OR run.attempt = 0)
     UNION ALL
-    SELECT run.id, run.wake_at, 0, run.available_at, run.execution_lease_expires_at
+    -- A due run is on its first try until a claim of it is handed back spent, as isRetry says.
+    SELECT run.id, run.wake_at, 0, run.available_at, run.execution_lease_expires_at,
+      run.execution_token IS NOT NULL AND run.attempt > 0
     FROM workflow_runs AS run
     WHERE run.project_id = ?1
       AND run.workflow_id IN (SELECT value FROM json_each(?2))
@@ -497,6 +500,7 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
         WITH ${READY_WORKFLOW_RUNS_SQL}
         SELECT 'small' AS size, count(*) AS count,
           count(*) FILTER (WHERE ${since} <= ?8) AS waited,
+          count(*) FILTER (WHERE retry) AS retries,
           min(${since}) AS oldest
         FROM ready
         HAVING count(*) > 0
@@ -1885,6 +1889,7 @@ export class SqliteWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunSt
       .query(
         `SELECT 'small' AS size, COUNT(*) AS count,
            COUNT(*) FILTER (WHERE ${since} <= ?3) AS waited,
+           COUNT(*) FILTER (WHERE attempt > 0) AS retries,
            MIN(${since}) AS oldest
          FROM workflow_agent_node_runs
          WHERE project_id = ?1
