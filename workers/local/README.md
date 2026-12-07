@@ -46,6 +46,11 @@ orchestrator refuses to start, naming the sync or pipeline that asks for it.
 ## What to expect
 
 - Each worker's output joins the orchestrator's, each line behind its id: `[sync-8f2a] …`.
+- On Linux the orchestrator reads each worker's memory every 20 ms and kills one grown a tenth past
+  it: `sync-8f2a: used 570 MB of its 512 MB; killing it before the system has to`. A run that
+  allocates fast holds the worker's own thread, so the worker can't stop it in time, and the
+  system's out-of-memory killer may take the API along with it. Its work is retried in a fresh
+  worker.
 - A worker killed by the system, which on Linux picks workers first when memory runs out, is logged
   as `sync-8f2a: killed, likely out of memory`. Its work is retried in a fresh worker.
 - Making room for older work retires a worker (SIGUSR2): it lets what it holds finish however long

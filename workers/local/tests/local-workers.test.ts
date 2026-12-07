@@ -13,7 +13,7 @@ process.env.TMPDIR = mkdtempSync(join(tmpdir(), "local-workers-"))
 
 /** The stand-in's arguments for a worker that ends `how`. */
 function args(
-  how: "run" | "exit" | "crash" | "oom" | "memory" | "leave-output-open"
+  how: "run" | "exit" | "crash" | "oom" | "memory" | "grow" | "leave-output-open"
 ): readonly string[] {
   return ["worker", "sync", "--size", "small", how]
 }
@@ -124,6 +124,30 @@ describe("LocalWorkers", () => {
       out.mockRestore()
     }
   })
+
+  // Removal proof: return early from LocalWorkers.watchMemory; the worker holds its 2.5 GB, the
+  // kill is never logged, and the test times out. Linux only, as the watch is.
+  test.if(process.platform === "linux")(
+    "kills a worker grown a tenth past its memory, though its thread is busy",
+    async () => {
+      const out = spyOn(process.stdout, "write").mockImplementation(() => true)
+      const logged = spyOn(console, "error").mockImplementation(() => {})
+
+      try {
+        const local = workers({ maxCpu: 2, maxMemoryGb: 4 })
+        const worker = await local.start(request({ id: "sync-g", args: args("grow") }))
+
+        expect(await worker?.exited).toBeNull()
+        expect(String(logged.mock.calls[0]?.[0])).toMatch(
+          /^\[SixbLocalWorkers\] sync-g: used \d+ MB of its 2048 MB; killing it before the system has to\.$/
+        )
+        expect(logged.mock.calls).toHaveLength(1)
+      } finally {
+        out.mockRestore()
+        logged.mockRestore()
+      }
+    }
+  )
 
   // Wait for the worker's output to end before letting it go to watch a process it left behind
   // keep it counted.

@@ -4,7 +4,6 @@ import {
   type KindWorker,
   WORKER_SIZE_ENV,
   WORKER_SIZES,
-  type WorkerBudget,
   type WorkerSize,
   workerBudget,
 } from "@sixb/core/internal/workers"
@@ -34,10 +33,6 @@ const EXIT_AFTER_DRAIN_MS = 5_000
 const RETIRE_SIGNAL = "SIGUSR2"
 /** How often a worker checks that the process that started it is still there. */
 const PARENT_CHECK_MS = 1_000
-/** How often a worker reads its memory for a run that keeps growing once it is over it. */
-const RUNAWAY_CHECK_MS = 100
-/** How far past its memory, as a share of it, a worker grows before it stops waiting and exits. */
-const RUNAWAY_SHARE = 0.1
 
 export interface WorkerOptions {
   entry?: string
@@ -84,11 +79,9 @@ export async function runWorker(options: WorkerOptions = {}) {
 
     // Before the migration, which is the first thing here that changes something: this used to
     // bring the schema up to date and then refuse to run.
-    const budget = workerBudget(size)
-    exitOnRunaway(budget)
     const context = workerKindContext(sixb, {
       apiPublicOrigin: options.apiPublicOrigin,
-      budget,
+      budget: workerBudget(size),
     })
     const [unmet] = unmetWorkerRequirements(sixb, [kind], context)
     if (unmet) {
@@ -230,49 +223,6 @@ function watchParent(parent: number, gone: AbortController): ReturnType<typeof s
   }, PARENT_CHECK_MS)
   timer.unref()
   return timer
-}
-
-/**
- * Exits at once when the worker keeps growing past its memory. Over it, its claim loop aborts what
- * it holds and waits for that to end; a run that ignores the abort and keeps allocating would have
- * the system's out-of-memory killer act instead, which may take the API or the database with the
- * worker. What it held is claimed again once its lease lapses, as after any lost worker.
- */
-function exitOnRunaway(budget: WorkerBudget): void {
-  const check = runawayCheck(budget)
-  const timer = setInterval(() => {
-    const rss = check()
-    if (rss === null) return
-    console.error(
-      `[SixbWorker] The worker kept growing past its ${megabytes(budget.memoryBytes)}, to ${megabytes(rss)}; it exits now, and what it held is tried again in a fresh worker.`
-    )
-    process.exit(1)
-  }, RUNAWAY_CHECK_MS)
-  timer.unref()
-}
-
-/**
- * Reads the worker's memory each call, and returns it once the worker has grown past its memory by
- * more than `RUNAWAY_SHARE` of it since it was first over it. Null until then, and again once it is
- * back under.
- */
-export function runawayCheck(
-  budget: Pick<WorkerBudget, "memoryBytes" | "rss">
-): () => number | null {
-  let firstOver: number | null = null
-  return () => {
-    const rss = budget.rss()
-    if (rss <= budget.memoryBytes) {
-      firstOver = null
-      return null
-    }
-    firstOver ??= rss
-    return rss - firstOver > budget.memoryBytes * RUNAWAY_SHARE ? rss : null
-  }
-}
-
-function megabytes(bytes: number): string {
-  return `${Math.round(bytes / 1024 ** 2)} MB`
 }
 
 /**

@@ -37,10 +37,15 @@ export interface LocalWorkersOptions {
 const KILL_AFTER_MS = 70_000
 /** How long a worker's last lines may take to arrive after it exits, before its exit is told. */
 const OUTPUT_AFTER_EXIT_MS = 1_000
+/** How often, on Linux, the orchestrator reads each worker's memory: see `watchMemory`. */
+const MEMORY_WATCH_MS = 20
+/** How far past its memory, as a share of it, a worker grows before the orchestrator kills it. */
+const KILL_PAST_SHARE = 0.1
 /** What `sixb worker` takes as "retire": finish what you hold, however long, and exit. */
 const RETIRE_SIGNAL = process.platform === "win32" ? "SIGTERM" : "SIGUSR2"
 
 const GB = 1024 ** 3
+const MB = 1024 ** 2
 
 interface LocalWorker extends StartedWorker {
   readonly process: Bun.Subprocess
@@ -174,6 +179,11 @@ export class LocalWorkers implements WorkerProvider {
       stderr: "pipe",
     })
     const record = this.record(child.pid, request.size)
+    this.watchMemory(
+      request.id,
+      child,
+      Math.min(WORKER_SIZES[request.size].memoryGb * GB, workerMemoryMb * MB)
+    )
 
     const prefix = `[${request.id}] `
     const output = Promise.all([
@@ -200,6 +210,34 @@ export class LocalWorkers implements WorkerProvider {
       process: child,
       exited,
     }
+  }
+
+  /**
+   * Kills a worker grown a tenth past its memory. Over its memory, a worker aborts what it holds
+   * itself; but a run allocating fast holds the worker's thread, so the worker cannot read its
+   * memory in time, and the system's out-of-memory killer acts instead, which may take the API or
+   * the database with it. The orchestrator's thread is free to read it. What the worker held is
+   * claimed again once its lease lapses, as after any lost worker. Linux only: elsewhere nothing
+   * reads another process's memory this cheaply, and nothing kills more than the worker.
+   */
+  private watchMemory(id: string, child: Bun.Subprocess, memoryBytes: number): void {
+    if (process.platform !== "linux") return
+
+    const limit = memoryBytes * (1 + KILL_PAST_SHARE)
+    const timer = setInterval(() => {
+      const rss = residentBytes(child.pid)
+      if (rss === null || rss <= limit) return
+
+      clearInterval(timer)
+      // Its kill is told here, not again as a likely out-of-memory one.
+      this.stopping.add(id)
+      console.error(
+        `[SixbLocalWorkers] ${id}: used ${Math.round(rss / MB)} MB of its ${Math.round(memoryBytes / MB)} MB; killing it before the system has to.`
+      )
+      child.kill("SIGKILL")
+    }, MEMORY_WATCH_MS)
+    timer.unref()
+    void child.exited.finally(() => clearInterval(timer))
   }
 
   /**
@@ -393,6 +431,16 @@ async function prefixLines(
 }
 
 /** Exit 0 is a worker done, idle or full; anything else says why it went. */
+/** A process's resident memory, from `/proc`, or null once it is gone. */
+function residentBytes(pid: number): number | null {
+  try {
+    const kb = /^VmRSS:\s+(\d+) kB$/m.exec(readFileSync(`/proc/${pid}/status`, "utf-8"))?.[1]
+    return kb === undefined ? null : Number(kb) * 1024
+  } catch {
+    return null
+  }
+}
+
 function reportExit(id: string, code: number, signal: Bun.Subprocess["signalCode"]): void {
   if (code === 0) return
   if (signal === "SIGKILL") {

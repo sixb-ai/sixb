@@ -11,6 +11,12 @@ if (how === "memory") {
   console.log(`memory ${process.env.SIXB_WORKER_MEMORY_MB}`)
   process.exit(0)
 }
+// Grows past a small worker's 2 GB in a burst that holds its thread, then holds it.
+if (how === "grow") {
+  const held: Buffer[] = []
+  while (held.length < 40) held.push(Buffer.alloc(64 * 1024 ** 2, 1))
+  console.log("grown")
+}
 // Exits, leaving a process of its own that holds its output open.
 if (how === "leave-output-open") {
   Bun.spawn(["sleep", "3"], { stdout: "inherit", stderr: "inherit" })
