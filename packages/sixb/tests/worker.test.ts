@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import { runWorker } from "../src/commands/worker"
+import { runawayCheck, runWorker } from "../src/commands/worker"
 import { FAST_CLI_TIMEOUT_MS, readLogEntries, runCliToCompletion } from "./shared/cli-process"
 import { runInProcess } from "./shared/in-process"
 
@@ -101,5 +101,27 @@ describe("sixb worker", () => {
     const logEntries = await readLogEntries(logPath)
     expect(logEntries).toContainEqual({ type: "storage:close" })
     expect(logEntries).toContainEqual({ type: "lake-storage:close" })
+  })
+})
+
+describe("runawayCheck", () => {
+  const MB = 1024 ** 2
+
+  // Removal proof: return null unconditionally from runawayCheck; the 520 → 580 MB step past a
+  // 500 MB budget no longer reports, and the first expectation fails.
+  test("reports a worker that keeps growing past its memory, measured from its first reading over", () => {
+    const readings = [400, 520, 560, 580, 300, 520, 560].map((mb) => mb * MB)
+    const check = runawayCheck({ memoryBytes: 500 * MB, rss: () => readings.shift() ?? 0 })
+
+    // Under, first over, 40 MB further (within 50), 60 MB further, back under, over again, 40 more.
+    expect([check(), check(), check(), check(), check(), check(), check()]).toEqual([
+      null,
+      null,
+      null,
+      580 * MB,
+      null,
+      null,
+      null,
+    ])
   })
 })

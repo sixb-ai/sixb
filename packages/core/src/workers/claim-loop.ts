@@ -16,7 +16,7 @@ const CLAIM_TIMEOUT_MS = 60_000
  * grow by a gigabyte in a second, and the system's out-of-memory killer may take more than the
  * worker once it acts, so the worker reads often enough to act first.
  */
-const MEMORY_CHECK_MS = 250
+const MEMORY_CHECK_MS = 100
 /** The share of its memory past which a worker claims nothing more, and exits once empty. */
 const CLAIMING_SHARE = 0.6
 
