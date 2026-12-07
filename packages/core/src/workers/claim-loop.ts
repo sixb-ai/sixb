@@ -6,6 +6,11 @@ import type { WorkerSize } from "./sizes"
 /** How long a worker with free slots waits before it looks again, when it found nothing ready. */
 const IDLE_MS = 1_000
 const MAX_CONSECUTIVE_CLAIM_FAILURES = 5
+/**
+ * A claim still pending after this counts as failed. A database client can leave a query pending
+ * for good after its server restarts, and a worker waiting on one would never go idle or drain.
+ */
+const CLAIM_TIMEOUT_MS = 60_000
 /** How often a worker with a budget reads its memory, beside the read before every claim. */
 const MEMORY_CHECK_MS = 1_000
 /** The share of its memory past which a worker claims nothing more, and exits once empty. */
@@ -126,8 +131,9 @@ export async function claimLoop<T>(input: ClaimLoopInput<T>): Promise<ClaimLoopE
       const claimedAt = Date.now()
       let taken: T | null
       try {
-        taken = await input.claim(
-          budget ? { size: budget.size, firstTryOnly: inFlight.size > 0 } : {}
+        taken = await withinClaimTimeout(
+          input.claim(budget ? { size: budget.size, firstTryOnly: inFlight.size > 0 } : {}),
+          input.what
         )
         failures = 0
       } catch (error) {
@@ -173,6 +179,26 @@ export function normalizeSlots(value: number | undefined): number {
     throw new Error("[SixbWorker] Worker concurrency must be a positive safe integer.")
   }
   return slots
+}
+
+/**
+ * `claim`, or a rejection once it has been pending for `CLAIM_TIMEOUT_MS`. What it takes after
+ * that is held by no one, and its lease ends as a lost worker's does.
+ */
+async function withinClaimTimeout<T>(claim: Promise<T>, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () =>
+        reject(new Error(`[SixbWorker] Claiming ${what} took over ${CLAIM_TIMEOUT_MS / 1000} s.`)),
+      CLAIM_TIMEOUT_MS
+    )
+  })
+  try {
+    return await Promise.race([claim, timedOut])
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 function megabytes(bytes: number): string {

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, jest, test } from "bun:test"
 import { isSixbError } from "@sixb/core/internal/errors"
 import type { PgStoreClient } from "../src/transactions"
 import { runPgRepeatableReadTransaction, runPgTransaction } from "../src/transactions"
@@ -45,6 +45,10 @@ function fakePool(
 function pgError(code: string, fields: Record<string, string> = {}): Error {
   return Object.assign(new Error(`sqlstate ${code}`), { code, ...fields })
 }
+
+afterEach(() => {
+  jest.useRealTimers()
+})
 
 describe("runPgTransaction", () => {
   test.each([
@@ -105,6 +109,37 @@ describe("runPgTransaction", () => {
 
     expectStorageUnavailable(error, cause)
     expect(pool.statements).toEqual([])
+  })
+
+  // Reproduce: await `sql.reserve()` directly in `withReservedPgConnection`; the transaction stays
+  // pending past the timeout.
+  test("gives up on a connection that never comes, and returns it if it comes later", async () => {
+    jest.useFakeTimers()
+    const late = Promise.withResolvers<unknown>()
+    let released = false
+    const sql = {
+      reserve: () => late.promise,
+    } as unknown as PgStoreClient
+
+    let settled: unknown
+    void runPgTransaction(sql, async () => "ok").catch((caught: unknown) => {
+      settled = caught
+    })
+    jest.advanceTimersByTime(30_000)
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(isSixbError(settled) && settled.code === "storage.unavailable").toBe(true)
+    expect(((settled as Error).cause as { code?: string }).code).toBe("CONNECT_TIMEOUT")
+    late.resolve({
+      release: () => {
+        released = true
+      },
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(released).toBe(true)
   })
 
   test("fails when PostgreSQL answers COMMIT with a rollback", async () => {

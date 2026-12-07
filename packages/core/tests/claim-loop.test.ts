@@ -133,6 +133,37 @@ describe("claimLoop", () => {
     expect(end).toBe("idle")
   })
 
+  // Reproduce: await `input.claim` without `withinClaimTimeout`; the loop waits on the first claim
+  // for good, and never ends idle or stops.
+  test("a claim that never settles counts as failed, so the worker still ends idle", async () => {
+    jest.useFakeTimers()
+    const stop = new AbortController()
+    let claims = 0
+    let end: ClaimLoopEnd | undefined
+    void claimLoop<Item>({
+      slots: 1,
+      signal: stop.signal,
+      claiming: stop.signal,
+      what: "an item",
+      budget: budget({ value: 100 * MB }),
+      claim: () => {
+        claims += 1
+        return claims === 1 ? new Promise<never>(() => {}) : Promise.resolve(null)
+      },
+      attempt: (item) => item.attempt,
+      hold: async () => {},
+    }).then((value) => {
+      end = value
+    })
+
+    for (let second = 0; second < 61; second += 1) {
+      jest.advanceTimersByTime(1_000)
+      await flush()
+    }
+    expect(claims).toBeGreaterThan(1)
+    expect(end).toBe("idle")
+  })
+
   test("without a budget, it never ends idle", async () => {
     jest.useFakeTimers()
     const loop = startLoop({ slots: 1, ready: [] })
