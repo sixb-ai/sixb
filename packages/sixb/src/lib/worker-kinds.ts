@@ -1,13 +1,22 @@
 import { agentWorkerKind } from "@sixb/agent-worker"
 import { branchWorkerKind } from "@sixb/branch-worker"
-import type { WorkerBudget, WorkerKind, WorkerKindContext } from "@sixb/core/internal/workers"
+import {
+  OnDemandWorkers,
+  sizesAskedFor,
+  type WorkerBudget,
+  type WorkerKind,
+  type WorkerKindContext,
+  type WorkerProvider,
+} from "@sixb/core/internal/workers"
 import { lakeWorkerKind } from "@sixb/lake-worker"
 import { pipelineWorkerKind } from "@sixb/pipeline-worker"
 import { projectionWorkerKind } from "@sixb/projection-worker"
 import { renderWorkerKind } from "@sixb/render-worker"
 import { syncWorkerKind } from "@sixb/sync-worker"
+import { LocalWorkers } from "@sixb/workers-local"
 import { workflowWorkerKind } from "@sixb/workflow-worker"
 import { branchProductionEnv } from "./branch-production-env"
+import { SixbCliError } from "./errors"
 import type { LoadedSixbHost } from "./loadSixb"
 import { configuredOrigin } from "./public-origin"
 
@@ -85,4 +94,54 @@ export function unmetWorkerRequirements(
     const reason = kind.unmetRequirement?.(sixb, context) ?? null
     return reason === null ? [] : [{ kind: kind.kind, reason }]
   })
+}
+
+/**
+ * What the orchestrator starts workers with: the project's provider, else `LocalWorkers`, for
+ * each kind the project has work for. Refuses, naming each, a kind that cannot run here and a size
+ * the provider can never run, before anything starts.
+ */
+export function onDemandWorkers(
+  sixb: LoadedSixbHost,
+  options: { readonly entry: string }
+): { readonly pass: OnDemandWorkers; readonly provider: WorkerProvider } | null {
+  const kinds = requiredWorkerKinds(sixb).filter((kind) => kind.ready !== undefined)
+  if (kinds.length === 0) return null
+
+  const provider = sixb.workers ?? new LocalWorkers()
+  const asked = [
+    { size: "small" as const, owner: "Every worker" },
+    ...sizesAskedFor(sixb.definitions),
+  ]
+  const refusals = [
+    ...unmetWorkerRequirements(sixb, kinds, workerKindContext(sixb)).map(
+      ({ kind, reason }) => `The ${kind} worker ${reason}.`
+    ),
+    ...asked.flatMap(({ size, owner }) => {
+      const reason = provider.cannotRun(size)
+      return reason === null ? [] : [`${owner} needs ${size}: ${reason}`]
+    }),
+  ]
+  if (refusals.length > 0) {
+    throw new SixbCliError(
+      `[SixbCLI] The orchestrator cannot start workers:\n${refusals.map((line) => `  - ${line}`).join("\n")}`
+    )
+  }
+
+  const pass = new OnDemandWorkers({
+    host: sixb,
+    kinds,
+    provider,
+    // Each worker runs the code and storage the orchestrator did, which migrated it already.
+    args: (kind, size) => [
+      "worker",
+      kind,
+      "--size",
+      size,
+      "--no-migrate",
+      "--entry",
+      options.entry,
+    ],
+  })
+  return { pass, provider }
 }

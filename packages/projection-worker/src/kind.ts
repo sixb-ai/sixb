@@ -8,4 +8,6 @@ export const projectionWorkerKind: WorkerKind = {
   required: (host) => host.definitions.projections.list().length > 0,
   create: (host, { budget }) =>
     new ProjectionWorker(host, { concurrency: projectionWorkerKind.slots, budget }),
+  ready: async (host, { waitedMs }) =>
+    (await host.storage.projectionRuns?.countReady({ projectId: host.id, waitedMs })) ?? [],
 }

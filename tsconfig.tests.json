@@ -26,6 +26,7 @@
     "broker/*/tests/**/*.ts",
     "sandboxes/*/tests/**/*.ts",
     "loggers/*/tests/**/*.ts",
+    "workers/*/tests/**/*.ts",
     "auth/*/tests/**/*.ts"
   ],
   // Each type program owns an ambient ontology registry, so `typecheck:consumers` checks it as its

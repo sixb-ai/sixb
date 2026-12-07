@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
 import {
   col,
+  defineConnector,
   defineDataset,
+  defineSync,
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
@@ -11,11 +13,14 @@ import {
   SixbHost,
 } from "@sixb/core"
 import { DEPLOY_WORKER_TYPES } from "@sixb/core/internal/deploy"
+import { SyncRunDispatcher } from "@sixb/core/internal/syncs"
 import type { LakeMaintenance } from "@sixb/core/lake-storage"
+import type { WorkerProvider, WorkerRequest, WorkerSize } from "@sixb/core/workers"
 import { assertWorkerInputs, omittedWorkerWarnings } from "../src/commands/worker-group"
 import { SixbCliError } from "../src/lib/errors"
 import type { LoadedSixbHost } from "../src/lib/loadSixb"
 import {
+  onDemandWorkers,
   requiredWorkerKinds,
   unmetWorkerRequirements,
   WORKER_KINDS,
@@ -340,3 +345,113 @@ function rendersHost(sandboxes: boolean): SixbHost {
       : {}),
   })
 }
+
+describe("the workers the orchestrator starts", () => {
+  const originalOrigin = process.env.SIXB_API_PUBLIC_ORIGIN
+
+  beforeEach(() => {
+    delete process.env.SIXB_API_PUBLIC_ORIGIN
+  })
+
+  afterEach(() => {
+    if (originalOrigin === undefined) delete process.env.SIXB_API_PUBLIC_ORIGIN
+    else process.env.SIXB_API_PUBLIC_ORIGIN = originalOrigin
+  })
+
+  const erp = defineConnector("erp", { type: "sql", connect: () => ({}) })
+  const orders = defineDataset("raw.erp.orders", { schema: [col("id", "string")] })
+  const importOrders = defineSync("import-orders", { resources: "large" })
+    .from(erp)
+    .read(() => [])
+    .intoDataset(orders)
+
+  /** A provider that runs every size up to `largest`, and records what it is asked to start. */
+  function provider(largest: WorkerSize, asked: WorkerRequest[] = []): WorkerProvider {
+    const sizes: readonly WorkerSize[] = ["small", "medium", "large", "xlarge"]
+    return {
+      cannotRun: (size) =>
+        sizes.indexOf(size) > sizes.indexOf(largest) ? `no room for ${size} here` : null,
+      start: async (request) => {
+        asked.push(request)
+        return null
+      },
+      running: async () => [],
+      stop: async () => {},
+      close: async () => {},
+    }
+  }
+
+  function project(largest: WorkerSize, sandboxes: boolean, asked?: WorkerRequest[]): SixbHost {
+    return new SixbHost({
+      id: "on-demand",
+      ontology: [],
+      connectors: [erp],
+      datasets: [orders],
+      syncs: [importOrders],
+      storage: new InMemoryStorage(),
+      broker: new InMemoryBroker(),
+      blobStorage: new InMemoryBlobStorage(),
+      lakeStorage: new InMemoryLakeStorage(),
+      lakeMaintenance: { enabled: false },
+      workers: provider(largest, asked),
+      ...(sandboxes
+        ? {
+            sandboxes: {
+              supportsRequestCredentials: true,
+              create: async () => {
+                throw new Error("Not opened here.")
+              },
+            },
+          }
+        : {}),
+    })
+  }
+
+  // Drop either refusal to watch the orchestrator start, and the work wait for a worker that
+  // never comes.
+  test("refuses, before anything starts, each kind that cannot run and each size it cannot", () => {
+    const failure = expectFailure(() => onDemandWorkers(project("medium", true), { entry: "e.ts" }))
+
+    expect(failure.message).toBe(
+      "[SixbCLI] The orchestrator cannot start workers:\n" +
+        "  - The render worker requires --api-public-origin or SIXB_API_PUBLIC_ORIGIN (render " +
+        "sandboxes fetch their files from the API).\n" +
+        "  - Sync 'import-orders' needs large: no room for large here"
+    )
+  })
+
+  // Leave out `--no-migrate` to watch every worker migrate storage as it starts.
+  test("asks for a worker of the run's size, on the orchestrator's code and migrated storage", async () => {
+    const asked: WorkerRequest[] = []
+    const sixb = project("large", false, asked)
+    await new SyncRunDispatcher(sixb).dispatch({
+      syncId: "import-orders",
+      runId: "orders-1",
+      source: { type: "schedule", eventId: "event-1" },
+      correlationId: "correlation-1",
+    })
+
+    const workers = onDemandWorkers(sixb, { entry: "/srv/app/sixb.config.ts" })
+    await workers?.pass.start()
+    while (asked.length === 0) await Bun.sleep(5)
+    await workers?.pass.stop()
+
+    expect(asked[0]).toMatchObject({
+      kind: "sync",
+      size: "large",
+      args: [
+        "worker",
+        "sync",
+        "--size",
+        "large",
+        "--no-migrate",
+        "--entry",
+        "/srv/app/sixb.config.ts",
+      ],
+    })
+  })
+
+  test("starts nothing for a project with no work", () => {
+    expect(onDemandWorkers(emptyHost(), { entry: "e.ts" })).toBeNull()
+  })
+})

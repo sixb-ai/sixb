@@ -8,4 +8,6 @@ export const pipelineWorkerKind: WorkerKind = {
   required: (host) => host.definitions.pipelines.list().length > 0,
   create: (host, { budget }) =>
     new PipelineWorker(host, { concurrency: pipelineWorkerKind.slots, budget }),
+  ready: async (host, { waitedMs }) =>
+    (await host.storage.pipelineRuns?.countReady({ projectId: host.id, waitedMs })) ?? [],
 }

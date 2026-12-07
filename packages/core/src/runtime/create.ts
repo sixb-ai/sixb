@@ -41,6 +41,7 @@ import type { ParamsConfig } from "../shared/params/types"
 import type { ShareDefinition } from "../shares"
 import type { Storage } from "../storage"
 import type { SyncDefinition } from "../syncs"
+import type { WorkerProvider } from "../workers/provider"
 import type { WorkflowDefinition } from "../workflows"
 import { RuntimeError } from "./errors"
 import { SixbHost } from "./host"
@@ -62,6 +63,11 @@ export interface CreateSixbOptions<in out TParams extends ParamsConfig = ParamsC
   lakeMaintenance?: LakeMaintenanceOptions
   blobStorage: BlobStorage
   sandboxes?: SandboxFactory<TParams>
+  /**
+   * Where the orchestrator starts a worker when work waits, such as `new LocalWorkers()` from
+   * `@sixb/workers-local`, the default. Building it starts nothing.
+   */
+  workers?: WorkerProvider
   /** Optional process-level output provider. Omit for broker-only logging. */
   logger?: LoggerProvider
   /** Broker capture controls, independent from the output provider. */
@@ -160,6 +166,7 @@ export async function createSixb<const TParams extends ParamsConfig = ParamsConf
     lakeMaintenance: options.lakeMaintenance,
     blobStorage: providers.blobStorage,
     sandboxes: options.sandboxes,
+    workers: options.workers,
     logger: options.logger,
     observability: options.observability,
     activity: options.activity,

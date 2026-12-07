@@ -45,3 +45,20 @@ export function workerSizeFromEnv(
     `[SixbWorker] ${WORKER_SIZE_ENV} is '${value}'. Use one of ${Object.keys(WORKER_SIZES).join(", ")}.`
   )
 }
+
+/** What this process's worker may use, for what sizes itself to it, such as DuckDB. */
+export interface WorkerLimits {
+  readonly size: WorkerSize
+  readonly cpu: number
+  /** Its size's memory, or its container's when that is smaller. */
+  readonly memoryBytes: number
+}
+
+/** The limits of this process's worker, or null outside a worker started for one size. */
+export function workerLimits(
+  env: Readonly<Record<string, string | undefined>> = process.env
+): WorkerLimits | null {
+  const size = workerSizeFromEnv(env)
+  if (!size) return null
+  return { size, cpu: WORKER_SIZES[size].cpu, memoryBytes: workerBudget(size).memoryBytes }
+}

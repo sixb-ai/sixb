@@ -10,6 +10,7 @@ import {
 import {
   type Job,
   type JobHandler,
+  type JobHandlers,
   JobWorker,
   jobHandlers,
   RetryLater,
@@ -26,6 +27,16 @@ import { failVideoStills, renderVideoStills } from "./video-stills"
 
 /** Two at a time: each render is a sandbox and a browser. */
 const DEFAULT_CONCURRENCY = 2
+
+/** The jobs a render worker runs: what its kind counts to start one. */
+export const RENDER_JOBS = [
+  "artifact.pdf",
+  "artifact.previews",
+  "artifact.media",
+  "artifact.video.export",
+  "artifact.video.segment",
+  "artifact.video.stills",
+] as const
 
 export interface RenderWorkerHost extends RenderHost, RenderDownloadHost {
   readonly storage: RenderHost["storage"] & RenderDownloadHost["storage"] & Pick<Storage, "jobs">
@@ -115,20 +126,14 @@ export class RenderWorker extends JobWorker {
           giveUp: () => failVideoStills({ host, job }),
           unkept: `keep why ${name(job)} was not snapshotted`,
         })),
-      }),
+      } satisfies Required<Pick<JobHandlers, RenderKind>>),
       slots: options.concurrency ?? DEFAULT_CONCURRENCY,
       budget: options.budget,
     })
   }
 }
 
-type RenderKind =
-  | "artifact.pdf"
-  | "artifact.previews"
-  | "artifact.media"
-  | "artifact.video.export"
-  | "artifact.video.segment"
-  | "artifact.video.stills"
+type RenderKind = (typeof RENDER_JOBS)[number]
 
 interface Render {
   readonly run: (signal: AbortSignal) => Promise<void>

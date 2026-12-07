@@ -1,4 +1,5 @@
 import type { SixbHostView } from "../runtime/host"
+import type { ReadyCount } from "../storage/run-claim"
 import type { WorkerBudget } from "./budget"
 import type { Worker } from "./worker"
 
@@ -45,4 +46,14 @@ export interface WorkerKind {
    */
   unmetRequirement?(host: SixbHostView, context: WorkerKindContext): string | null
   create(host: SixbHostView, context: WorkerKindContext): KindWorker
+  /**
+   * What waits for this kind's workers, by size: what its workers' claims would take now. The
+   * orchestrator starts workers from it. A kind without it is never started on demand.
+   */
+  ready?(host: SixbHostView, input: { readonly waitedMs: number }): Promise<readonly ReadyCount[]>
+  /**
+   * Calls `wake` the moment work of this kind is queued, so the orchestrator starts its worker
+   * without waiting for its next look. Resolves to the unsubscribe.
+   */
+  wakeOn?(host: SixbHostView, wake: () => void): Promise<() => void>
 }

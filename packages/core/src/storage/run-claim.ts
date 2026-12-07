@@ -254,6 +254,28 @@ export function tallyReady(
     .sort((left, right) => left.oldest.getTime() - right.oldest.getTime())
 }
 
+/** Counts of one kind's tables as one: by size, summed, oldest first. */
+export function mergeReadyCounts(lists: readonly (readonly ReadyCount[])[]): readonly ReadyCount[] {
+  const sizes = new Map<WorkerSize, ReadyCount>()
+
+  for (const ready of lists.flat()) {
+    const seen = sizes.get(ready.size)
+    sizes.set(
+      ready.size,
+      seen
+        ? {
+            size: ready.size,
+            count: seen.count + ready.count,
+            waited: seen.waited + ready.waited,
+            oldest: seen.oldest < ready.oldest ? seen.oldest : ready.oldest,
+          }
+        : ready
+    )
+  }
+
+  return [...sizes.values()].sort((left, right) => left.oldest.getTime() - right.oldest.getTime())
+}
+
 /**
  * When a run or job became ready: the latest of when it was queued, when its hand-back's delay
  * ended, and when its last lease did.

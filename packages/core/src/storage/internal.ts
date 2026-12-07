@@ -108,6 +108,7 @@ export {
   holdsRun,
   isLostRun,
   mayFinishRun,
+  mergeReadyCounts,
   newRunExecution,
   ORPHANED_RUN_AFTER_MS,
   planRunClaim,

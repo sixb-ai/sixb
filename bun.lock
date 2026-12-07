@@ -1032,6 +1032,7 @@
         "@sixb/sandboxes-local": "workspace:^",
         "@sixb/server": "workspace:*",
         "@sixb/sync-worker": "workspace:*",
+        "@sixb/workers-local": "workspace:^",
         "@sixb/workflow-worker": "workspace:*",
       },
       "devDependencies": {
@@ -1301,6 +1302,18 @@
       },
       "peerDependencies": {
         "@sixb/core": "workspace:*",
+      },
+    },
+    "workers/local": {
+      "name": "@sixb/workers-local",
+      "version": "0.2.12",
+      "devDependencies": {
+        "@sixb/core": "workspace:*",
+        "@types/bun": "latest",
+        "typescript": "^5.7.0",
+      },
+      "peerDependencies": {
+        "@sixb/core": "workspace:^",
       },
     },
   },
@@ -2018,6 +2031,8 @@
     "@sixb/ui": ["@sixb/ui@workspace:packages/ui"],
 
     "@sixb/vercel-ai-gateway": ["@sixb/vercel-ai-gateway@workspace:models/vercel-ai-gateway"],
+
+    "@sixb/workers-local": ["@sixb/workers-local@workspace:workers/local"],
 
     "@sixb/workflow-worker": ["@sixb/workflow-worker@workspace:packages/workflow-worker"],
 

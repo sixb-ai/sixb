@@ -10,7 +10,13 @@ import {
 import { getDatasetIngestRuntime, setApiPublicOrigin } from "@sixb/core/internal/runtime"
 import { checkPipelineMarkings, getAppliedMarkings } from "@sixb/core/internal/security"
 import { SyncRunDispatcher } from "@sixb/core/internal/syncs"
-import { JobWorker, type KindWorker, type Worker } from "@sixb/core/internal/workers"
+import {
+  JobWorker,
+  type KindWorker,
+  type OnDemandWorkers,
+  type Worker,
+  type WorkerProvider,
+} from "@sixb/core/internal/workers"
 import { WorkflowRunDispatcher, workflowConcurrencyLimits } from "@sixb/core/internal/workflows"
 import { assertLakeDatasetDefinitionsCompatible } from "@sixb/core/lake-storage"
 import {
@@ -73,6 +79,8 @@ export interface RunningOrchestratorRuntime {
   readonly orchestratorWorker: OrchestratorWorker | null
   /** Runs the jobs an agent's work and vector profiles leave, which need no worker of their own. */
   readonly jobWorker: JobWorker | null
+  /** Starts a worker when work waits, in `sixb serve orchestrator`; null in `sixb dev`. */
+  readonly onDemandWorkers: OnDemandWorkers | null
   readonly warnings: readonly string[]
   waitForWorkerFailure(): Promise<never>
   stop(): Promise<void>
@@ -150,8 +158,17 @@ export async function stopSixbProviders(sixb: LoadedSixbHost): Promise<void> {
   await stopQuietly(() => sixb.closeLogger())
 }
 
+export interface StartOrchestratorRuntimeOptions {
+  /**
+   * Starts workers for waiting work, and stops them with the orchestrator. `sixb dev` runs every
+   * kind in its own process instead.
+   */
+  readonly workers?: { readonly pass: OnDemandWorkers; readonly provider: WorkerProvider } | null
+}
+
 export async function startOrchestratorRuntime(
-  sixb: LoadedSixbHost
+  sixb: LoadedSixbHost,
+  options: StartOrchestratorRuntimeOptions = {}
 ): Promise<RunningOrchestratorRuntime> {
   const projections = getProjectionDispatchDescriptors(sixb)
   const { routes, diagnostics } = compileRoutesWithDiagnostics({
@@ -224,17 +241,26 @@ export async function startOrchestratorRuntime(
     })
   )
 
+  // Last: routes queue the runs it starts workers for.
+  const workers = options.workers ?? null
+  await workers?.pass.start()
+
   return {
     orchestratorWorker,
     jobWorker,
+    onDemandWorkers: workers?.pass ?? null,
     warnings,
     waitForWorkerFailure() {
       return Promise.race([
         waitForWorkerFailure(orchestratorWorker),
         waitForWorkerFailure(jobWorker),
+        waitForWorkerFailure(workers?.pass),
       ])
     },
     async stop() {
+      // Starts no more workers, and lets each finish what it holds.
+      await stopQuietly(() => workers?.pass.stop() ?? Promise.resolve())
+      await stopQuietly(() => workers?.provider.close() ?? Promise.resolve())
       await stopQuietly(() => maintenance.stop())
       await stopQuietly(() => jobWorker?.stop() ?? Promise.resolve())
       await stopQuietly(() => orchestratorWorker?.stop() ?? Promise.resolve())

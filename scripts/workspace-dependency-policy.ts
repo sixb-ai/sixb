@@ -56,6 +56,7 @@ const extensionRoots = new Set([
   "loggers",
   "sandboxes",
   "storage",
+  "workers",
 ])
 
 /** The internal companions the `@sixb/sixb` package constructs around its own exact core runtime. */

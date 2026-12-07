@@ -6,8 +6,8 @@ import {
   type DuckDBValue,
   type DuckDBAppender as NodeDuckDBAppender,
 } from "@duckdb/node-api"
-import { WORKER_SIZES, workerBudget, workerSizeFromEnv } from "@sixb/core/internal/workers"
 import { LakeStorageError } from "@sixb/core/lake-storage"
+import { workerLimits } from "@sixb/core/workers"
 import type { DuckDbRuntimeOptions, DuckLakeStorageOptions } from "../types"
 import { prefetchDuckDbExtensions } from "./duckdb-extensions"
 import { type DuckDbReader, type DuckDbReaderOptions, NodeDuckDbReader } from "./duckdb-reader"
@@ -122,11 +122,11 @@ const DUCKDB_CONFIG_DEFAULTS: Readonly<Record<string, string>> = {
  * once with DuckDB's defaults.
  */
 function workerSizeConfig(): Readonly<Record<string, string>> {
-  const size = workerSizeFromEnv()
-  if (!size) return {}
+  const limits = workerLimits()
+  if (!limits) return {}
 
-  const memoryMb = Math.floor((workerBudget(size).memoryBytes * 0.4) / 1024 ** 2)
-  return { threads: String(WORKER_SIZES[size].cpu), memory_limit: `${memoryMb}MiB` }
+  const memoryMb = Math.floor((limits.memoryBytes * 0.4) / 1024 ** 2)
+  return { threads: String(limits.cpu), memory_limit: `${memoryMb}MiB` }
 }
 
 /**

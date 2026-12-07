@@ -88,6 +88,31 @@ alone, in a fresh worker. A hand-back gives its attempt back, so a run a deploy 
 first try. DuckDB in such a worker gets the size's CPUs as `threads` and 40% of its memory as
 `memory_limit`, read from `SIXB_WORKER_SIZE`.
 
+### Starting workers on demand
+
+In production nothing runs a worker until work waits for one. `OnDemandWorkers`, in the
+orchestrator, looks every 2 s, and at once when a kind's `wakeOn` fires (a queued turn): it asks each
+kind what its claims would take (`ready`, the store's `countReady`), and asks the project's
+`WorkerProvider` for workers, the longest-waiting kind and size first.
+
+| | Workers it starts for a kind and size |
+| --- | --- |
+| None running past its start | enough for everything ready: `ceil(count / slots)`, a cold start waits for nothing |
+| Some running past their start | enough for what they left: `ceil(waited / slots)`, `waited` being work ready for 2 s, past their 1 s poll |
+| Some still starting (under 10 s) | that many fewer: each will claim a slot's worth |
+
+A start the provider has no room for (`null`) holds back the newer work of that kind, of every size,
+so small pipelines can't take the room a large one waits for; other kinds go on. It also makes room
+(`provider.stop`): it drains the workers whose kind and size has nothing waiting, which would sit
+idle for up to 30 s holding room, and those of its own kind with newer work, which it holds back.
+Each finishes what it holds and exits; another kind's worker with work waiting is left. A worker that fails
+while starting (exits non-zero, or is killed) could not run, so its kind and size back off, 1 s
+doubling to 60 s, until one lives past its start. One that exits 0 that soon is no failure: a run
+filled it. A look that fails is logged once, and the next look tries again.
+
+Each worker exits on its own (idle, or full), so nothing depends on one being alive. `sixb dev`
+keeps every kind in its own process instead, as a DuckDB file catalog can't be shared.
+
 ### What each primitive supplies
 
 `RunClaimWorker` is the mechanism for syncs, pipelines, workflows and projections: claim, lease,

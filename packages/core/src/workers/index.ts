@@ -4,7 +4,7 @@ export {
   waitUnlessAborted,
 } from "../shared/backoff"
 export type { WorkerBudget } from "./budget"
-export { WORKER_SIZE_ENV, workerBudget, workerSizeFromEnv } from "./budget"
+export { WORKER_SIZE_ENV, workerBudget } from "./budget"
 export type { ClaimFilter, ClaimLoopEnd } from "./claim-loop"
 export { ClaimWake, claimLoop } from "./claim-loop"
 export {
@@ -38,6 +38,9 @@ export type { JobHandler, JobWorkerConfig } from "./job-worker"
 export { JobWorker, RetryLater } from "./job-worker"
 export type { KindWorker, WorkerKind, WorkerKindContext } from "./kind"
 export { countLostRuns, endLostRuns } from "./lost-runs"
+export type { OnDemandWorkersOptions } from "./on-demand"
+export { OnDemandWorkers, sizesAskedFor } from "./on-demand"
+export type { RunningWorker, StartedWorker, WorkerProvider, WorkerRequest } from "./provider"
 export type { HeldRun, RunClaimStorage, RunClaimWorkerConfig } from "./run-claim-worker"
 export { holdClaim, keepLease, RunClaimWorker } from "./run-claim-worker"
 export type { WorkerSize } from "./sizes"

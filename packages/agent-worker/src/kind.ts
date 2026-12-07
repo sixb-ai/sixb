@@ -1,4 +1,6 @@
 import type { SixbHostView } from "@sixb/core"
+import { subscribeQueuedAgentTurns } from "@sixb/core/internal/agents/streams"
+import { mergeReadyCounts } from "@sixb/core/internal/storage"
 import type { WorkerKind } from "@sixb/core/internal/workers"
 import { AgentWorker } from "./worker"
 
@@ -24,6 +26,17 @@ export const agentWorkerKind: WorkerKind = {
       subagentConcurrencyPerRun: count(context.env, "SIXB_SUBAGENT_CONCURRENCY_PER_RUN"),
       budget: context.budget,
     }),
+  ready: async (host, { waitedMs }) => {
+    const input = { projectId: host.id, waitedMs }
+    return mergeReadyCounts(
+      await Promise.all([
+        host.storage.agents?.runs.countReady(input) ?? [],
+        host.storage.workflowRuns?.agentNodes.countReady(input) ?? [],
+      ])
+    )
+  },
+  // A chat waits on its worker: start one the moment its turn is queued.
+  wakeOn: (host, wake) => subscribeQueuedAgentTurns(host.broker, host.id, wake),
 }
 
 /** A language model or a workflow agent node: what an agent worker runs. */

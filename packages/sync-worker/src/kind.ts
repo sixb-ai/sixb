@@ -7,4 +7,6 @@ export const syncWorkerKind: WorkerKind = {
   slots: 8,
   required: (host) => host.definitions.syncs.list().length > 0,
   create: (host, { budget }) => new SyncWorker(host, { concurrency: syncWorkerKind.slots, budget }),
+  ready: async (host, { waitedMs }) =>
+    (await host.storage.syncRuns?.countReady({ projectId: host.id, waitedMs })) ?? [],
 }

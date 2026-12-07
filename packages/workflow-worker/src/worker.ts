@@ -13,18 +13,14 @@ import {
   RunClaimWorker,
   type WorkerBudget,
 } from "@sixb/core/internal/workers"
-import {
-  endWorkflowRunChildren,
-  hashWorkflowShape,
-  workflowConcurrencyLimits,
-  workflowShape,
-} from "@sixb/core/internal/workflows"
+import { endWorkflowRunChildren } from "@sixb/core/internal/workflows"
 import type {
   RegisterWorkflowDefinitionsInput,
   WorkflowRunRecord,
   WorkflowRunStorage,
 } from "@sixb/core/storage"
 import { WORKFLOW_RUN_FAILURE_CODES } from "@sixb/core/storage"
+import { workflowClaimScope } from "./claim-scope"
 import { EventsRuntimeWorkflowRunObserver } from "./events"
 import { isPutBack, type WorkflowPutBackError } from "./execution/definition-check"
 import { failRunThatCannotResume, runWorkflowJob, runWorkflowResumeJob } from "./run-workflow-job"
@@ -79,12 +75,7 @@ export class WorkflowWorker extends RunClaimWorker<WorkflowRunRecord> {
       throw new Error("[SixbWorkflowWorker] Workflow workers require storage.workflowRuns.")
     }
 
-    const definitions = workflows.map((workflow) => {
-      const shape = workflowShape(workflow)
-      return { workflowId: workflow.id, hash: hashWorkflowShape(shape), shape }
-    })
-    const definitionHashes = new Map(definitions.map((shape) => [shape.workflowId, shape.hash]))
-    const concurrencyLimits = workflowConcurrencyLimits(workflows)
+    const { definitions, definitionHashes, concurrencyLimits } = workflowClaimScope(workflows)
 
     super({
       projectId: host.id,

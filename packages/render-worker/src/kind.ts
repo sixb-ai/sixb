@@ -1,5 +1,5 @@
 import type { WorkerKind } from "@sixb/core/internal/workers"
-import { RenderWorker } from "./worker"
+import { RENDER_JOBS, RenderWorker } from "./worker"
 
 /** Prints documents and renders videos in the project's sandboxes, so a project with none has none. */
 export const renderWorkerKind: WorkerKind = {
@@ -14,4 +14,6 @@ export const renderWorkerKind: WorkerKind = {
       : "requires --api-public-origin or SIXB_API_PUBLIC_ORIGIN (render sandboxes fetch their files from the API)",
   create: (host, { budget }) =>
     new RenderWorker(host, { concurrency: renderWorkerKind.slots, budget }),
+  ready: (host, { waitedMs }) =>
+    host.storage.jobs.countReady({ projectId: host.id, kinds: RENDER_JOBS, waitedMs }),
 }

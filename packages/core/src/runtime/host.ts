@@ -140,6 +140,7 @@ import type { SyncDefinition } from "../syncs"
 import { createSyncConnections, registerSyncConnections } from "../syncs/connections"
 import type { RegisteredWebhook } from "../webhooks"
 import { WebhookRegistry, WebhookValidationError } from "../webhooks"
+import type { WorkerProvider } from "../workers/provider"
 import type { WorkflowDefinition } from "../workflows"
 import type { DefinitionFolderIndex, SixbDefinitions } from "./definitions"
 import { RuntimeError } from "./errors"
@@ -168,6 +169,11 @@ export interface SixbHostOptions<in out TParams extends ParamsConfig = ParamsCon
   lakeMaintenance?: LakeMaintenanceOptions
   blobStorage: BlobStorage
   sandboxes?: SandboxFactory<TParams>
+  /**
+   * Where the orchestrator starts a worker when work waits, such as `new LocalWorkers()` from
+   * `@sixb/workers-local`, the default. Building it starts nothing.
+   */
+  workers?: WorkerProvider
   /** Optional process-level output provider. Omit for broker-only logging. */
   logger?: LoggerProvider
   /** Broker capture controls, independent from the output provider. */
@@ -255,6 +261,8 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
     | "forwardsRequestCredentials"
     | "servesOnLoopback"
   >
+  /** Where the orchestrator starts workers, when the project chose; else `sixb`'s default. */
+  readonly workers?: WorkerProvider
   /**
    * The variables the sandbox recipe sets, by name. Its provider gives them to every sandbox it
    * makes, so a hosted branch refuses a recipe that sets any.
@@ -299,6 +307,7 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
     this.lakeStorage = options.lakeStorage
     this.blobStorage = options.blobStorage
     this.sandboxes = options.sandboxes
+    this.workers = options.workers
     this.sandboxRecipeEnv = Object.keys(options.sandboxes?.configuration?.env ?? {})
     this.projectRoot = resolve(options.projectRoot ?? process.cwd())
     this.source =

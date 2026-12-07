@@ -69,7 +69,7 @@ Run each needed command as a separate managed process or container:
 | --- | --- |
 | `bun sixb serve api` | Serve the HTTP API, WebSockets, and API docs. |
 | `bun sixb serve app` | Serve your app, with its built-in pages. |
-| `bun sixb serve orchestrator` | Run cron schedules, dispatch event-triggered work, and keep the project healthy. |
+| `bun sixb serve orchestrator` | Run cron schedules, dispatch event-triggered work, start [workers](#workers) as work waits, and keep the project healthy. |
 | `bun sixb serve worker-group` | Run workers for the project's registered work, [lake cleanup](../datasets/overview.md#storage-maintenance) and [ingested changes](../datasets/ingestion.md) included. |
 
 `app` serves the built bundle without loading `sixb.config.ts`, so it needs only the API's public origin, not the project's secrets or database access.
@@ -77,6 +77,24 @@ Run each needed command as a separate managed process or container:
 Keep the orchestrator running even when the project has no schedules: it delivers events that could not be delivered when they were saved, repairs triggers that were lost, purges expired records, and requests lake cleanup. Start workers before the orchestrator. On shutdown, stop producers before workers.
 
 In development, `bun sixb dev` starts these services together. Use the separate commands in production so your process manager can restart and scale them independently.
+
+## Workers
+
+The orchestrator starts a worker when work waits: one process for one kind of work at one size, which exits once it has had nothing to do for 30 seconds. Five syncs, six pipelines and five workflows queued together run at once when they fit, and the rest as workers free up.
+
+By default, workers run as child processes of the orchestrator, on its machine. Each takes its size's CPU and memory (`small` is 1 CPU and 2 GB) from a budget: the orchestrator's container limits, else half the machine's CPUs and memory, and never less than one `small` worker. Set the budget with `@sixb/workers-local`:
+
+```ts
+import { LocalWorkers } from "@sixb/workers-local"
+
+export const sixb = createSixb({
+  workers: new LocalWorkers({ maxCpu: 6, maxMemoryGb: 24 }),
+})
+```
+
+When the budget is full, work waits, longest-waiting first, and the orchestrator makes room: workers with nothing left to do, and workers doing newer work of the same kind, finish what they hold and exit. So small pipelines don't keep passing a large one, and no other kind waits for it. The orchestrator refuses to start when a sync or pipeline asks for a size the budget can never hold.
+
+Stopping the orchestrator stops its workers, each letting what it holds finish. A worker whose orchestrator is gone does the same.
 
 ## Migrations
 

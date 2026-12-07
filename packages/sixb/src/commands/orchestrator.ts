@@ -7,6 +7,7 @@ import {
   stopSixbProviders,
 } from "../lib/runtime"
 import { migrateStorageForRole } from "../lib/storage-migration"
+import { onDemandWorkers } from "../lib/worker-kinds"
 import { printStopping, renderCliError, renderStatic, roleView, startTask } from "../ui"
 
 export interface OrchestratorOptions {
@@ -24,20 +25,26 @@ export async function runOrchestrator(options: OrchestratorOptions = {}) {
   let runtime: RunningOrchestratorRuntime | null = null
 
   try {
+    // Before the migration, the first thing here that changes anything.
+    const workers = onDemandWorkers(sixb, { entry: loaded.entry })
+
     const migration = await migrateStorageForRole(sixb, {
       role: "orchestrator",
       noMigrate: options.noMigrate,
       onStart: () => app.step("Migrating storage"),
     })
 
-    runtime = await startOrchestratorRuntime(sixb)
+    runtime = await startOrchestratorRuntime(sixb, { workers })
 
     app.stop()
     await renderStatic(
       roleView({
         command: "orchestrator",
         name: sixb.id,
-        items: [{ label: "role", value: "event dispatch, cron, upkeep and background jobs" }],
+        items: [
+          { label: "role", value: "event dispatch, cron, upkeep and background jobs" },
+          ...(workers ? [{ label: "workers", value: "started as work waits" }] : []),
+        ],
         storage: migration.summary,
         warnings: runtime.warnings,
       })

@@ -532,6 +532,12 @@
       "bun": "./src/testing/index.ts",
       "import": "./dist/testing/index.js",
       "default": "./dist/testing/index.js"
+    },
+    "./workers": {
+      "types": "./dist/workers/provider.d.ts",
+      "bun": "./src/workers/provider.ts",
+      "import": "./dist/workers/provider.js",
+      "default": "./dist/workers/provider.js"
     }
   },
   "scripts": {

@@ -123,7 +123,7 @@ Each command runs one service. See [Deployment](../deployment/overview.md) for t
 | --- | --- |
 | `sixb serve api` | HTTP API, WebSockets, and OpenAPI docs. |
 | `sixb serve app` | The app. |
-| `sixb serve orchestrator` | Run cron schedules, dispatch event-triggered work, and keep the project healthy. |
+| `sixb serve orchestrator` | Run cron schedules, dispatch event-triggered work, start [workers](../deployment/overview.md#workers) as work waits, and keep the project healthy. |
 | `sixb worker <type> --size <size>` | Run one kind of work at one size, and exit once idle. |
 | `sixb serve worker-group [types...]` | Run several worker types in one process. |
 
