@@ -57,9 +57,10 @@ For agent execution, `sixb` must provide `storage.agents`, `storage.aiUsage`, `s
   the reserve, since files have no byte-to-token rate.
 - A claim takes a lease on the row for a minute, which the worker renews every 20 seconds, its
   children's with it. A turn whose runner stopped renewing it is never run again: it streamed and
-  billed already, so the repair pass ends it `cancelled` with `finishReason: "interrupted"` once
-  its lease lapsed, children and held approvals with it, and the user chooses whether to run it
-  again.
+  billed already, so the orchestrator's repairs end it `cancelled` with
+  `finishReason: "interrupted"` once its lease lapsed, children and held approvals with it, and the
+  user chooses whether to run it again. This worker repairs nothing: none of its kind may be
+  running.
 - The jobs an agent's work leaves that need no sandbox, `agent.thread.index` and
   `agent.model-call.check`, are not this worker's: `agentJobHandlers(sixb)` hands them to the
   orchestrator's job worker, so they never take a turn's slot. See
@@ -259,7 +260,7 @@ The terminal run state is stored on the run record:
 - Lease lost mid-turn (another execution holds the run, or renewals failed until the lease nearly
   ended): the turn is aborted and its stale durable writes are fenced
 - Conversation turn whose runner stopped renewing it (a crash, a lost lease): once the lease
-  lapsed, the repair pass, through core's `endLapsedAgentRuns`, ends it `cancelled` with
+  lapsed, the orchestrator's repairs, through core's `endLapsedAgentRuns`, end it `cancelled` with
   `finishReason: "interrupted"` without calling the model. It already billed its model calls and
   may have run actions or published, so it is retried only on request
   (`POST .../runs/:runId/retry`). A child left running is ended the same way, as it runs under its
@@ -267,8 +268,8 @@ The terminal run state is stored on the run record:
   Workflow agent nodes are replayed instead: the next claim takes a node whose lease lapsed
 - Preparation dependency failure (storage, model catalog) before the first model call: retried in
   place with a short backoff, up to 10 tries, then `failed`
-- Finalization storage failure: a turn's runner logs it and the repair pass ends the turn
-  interrupted once its lease lapsed; a workflow agent node is handed back and tried again
+- Finalization storage failure: a turn's runner logs it and the orchestrator's repairs end the
+  turn interrupted once its lease lapsed; a workflow agent node is handed back and tried again
 
 ## Options
 

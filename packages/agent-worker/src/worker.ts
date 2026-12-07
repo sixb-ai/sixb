@@ -8,16 +8,11 @@ import {
   AgentExecutionLostError,
   type AgentRunSession,
   type AgentRunSessionHost,
-  type AgentTurnIndexing,
   afterAgentRunFinished,
   claimNextAgentRun,
   createBrokerStreamSink,
-  endLapsedAgentRuns,
-  getAgentTurnIndexing,
   isolateStreamSink,
-  repairAgentInboxes,
   sandboxCredentialIssue,
-  stopAgentRunChild,
   withAgentActivityStream,
 } from "@sixb/core/internal/agents"
 import { subscribeQueuedAgentTurns } from "@sixb/core/internal/agents/streams"
@@ -38,15 +33,13 @@ import {
 import type {
   AgentRunRecord,
   ConversationAgentRunRecord,
-  SubagentRunRecord,
   WorkflowAgentNodeRunRecord,
 } from "@sixb/core/storage"
 import { normalizeApiBaseUrl } from "./api-url"
-import { repairAgentApprovals } from "./approval-repair"
 import { workerChildren } from "./child-runner"
 import { runnerContext } from "./execution-context"
 import { keepsSubagentWorkspace } from "./persistent-run-sandbox"
-import { isTerminalRun, retryPreparationInPlace, waitForAbort } from "./run-fate"
+import { retryPreparationInPlace, waitForAbort } from "./run-fate"
 import { conversationSandbox } from "./run-sandboxes"
 import type {
   AgentWorkerContext,
@@ -59,8 +52,6 @@ import { executeWorkflowAgentNode } from "./workflow-node-execution"
 const DEFAULT_AGENT_CONCURRENCY = 8
 const DEFAULT_SUBAGENT_CONCURRENCY = 4
 const DEFAULT_SUBAGENT_CONCURRENCY_PER_RUN = 4
-/** How often the worker repairs what a turn's end, or a crash, left undone. */
-const AGENT_REPAIR_MS = 30_000
 
 /** What one claim took: a conversation's turn, or a workflow's agent node. */
 type AgentWork =
@@ -79,8 +70,8 @@ type AgentWork =
  * two tables, so neither kind starves the other.
  *
  * A turn is never run twice: one its runner lost, by a crash or a lapsed lease, already streamed
- * and billed, so the repair pass ends it interrupted and the user chooses whether to run it again.
- * A node is replayed: one that failed is handed back to wait, and one whose runner stopped is
+ * and billed, so the orchestrator's repairs end it interrupted and the user chooses whether to run
+ * it again. A node is replayed: one that failed is handed back to wait, and one whose runner stopped is
  * handed back at no cost.
  */
 export class AgentWorker extends Worker {
@@ -90,8 +81,6 @@ export class AgentWorker extends Worker {
   private readonly children: ChildRunner | null
   private readonly slots: number
   private readonly budget: WorkerBudget | undefined
-  /** Keeps each conversation's turn vectors current, when the host has search by meaning. */
-  private readonly turnIndexing: AgentTurnIndexing | undefined
   /**
    * Sandbox teardowns that outlived their run's dispose() (boot still in flight when the turn
    * ended). stop() drains these so a graceful shutdown does not leave machines mid-teardown.
@@ -109,7 +98,6 @@ export class AgentWorker extends Worker {
       options.concurrency ?? DEFAULT_AGENT_CONCURRENCY
     )
     this.budget = options.budget
-    this.turnIndexing = getAgentTurnIndexing(host)
     const hasAgentWork =
       host.definitions.models?.language !== undefined ||
       host.definitions.workflows
@@ -148,9 +136,6 @@ export class AgentWorker extends Worker {
 
       const context = this.context
       const unsubscribe = await this.wakeOnQueuedTurns(context)
-      // The repairs end with the claims, however those end: a worker that is done exits.
-      const claimsEnded = new AbortController()
-      const repairs = this.runRepairLoop(context, AbortSignal.any([claiming, claimsEnded.signal]))
       // Claims alternate between the two tables, so neither kind starves the other.
       let turnsFirst = true
       try {
@@ -172,8 +157,6 @@ export class AgentWorker extends Worker {
         return end === "stopped" ? undefined : "finished"
       } finally {
         unsubscribe()
-        claimsEnded.abort()
-        await repairs
       }
     } finally {
       await this.children?.drain()
@@ -276,8 +259,8 @@ export class AgentWorker extends Worker {
 
   /**
    * Run a turn under a lease this worker renews, its children's beside it. Whatever way it ends,
-   * nothing is handed back: a turn that could not record its end is ended interrupted by the repair
-   * pass once its lease lapses.
+   * nothing is handed back: a turn that could not record its end is ended interrupted by the
+   * orchestrator's repairs once its lease lapses.
    */
   private async holdTurn(
     context: AgentWorkerContext,
@@ -415,87 +398,6 @@ export class AgentWorker extends Worker {
           ...(givenUp ? { givenUp } : {}),
         }),
     })
-  }
-
-  /**
-   * Repair what a turn's end or a crash left undone, at start and then every repair interval: end
-   * the turns and children whose lease lapsed, and cancel the children of parents that ended. Each
-   * read covers only active rows. Held calls are repaired in the same pass: expired, run after a
-   * crash, and their turns resumed. So are thread inboxes: what a turn's end did not start, it
-   * starts. And every conversation whose turn vectors are behind is asked for, which is how
-   * existing conversations get indexed.
-   */
-  private async runRepairLoop(context: AgentWorkerContext, signal: AbortSignal): Promise<void> {
-    while (!signal.aborted) {
-      try {
-        // Runs whose runner stopped renewing them first: their children's parents end with them.
-        await endLapsedAgentRuns(this.sessionHost(context), { leaseMs: RUN_LEASE_MS })
-        await this.reconcileInactiveParentSubagents(context)
-      } catch (error) {
-        console.error("[SixbAgentWorker] Could not end lapsed agent runs; retrying.", error)
-      }
-      try {
-        await repairAgentApprovals({ host: this.host, agents: context.storage.agents })
-      } catch (error) {
-        console.error("[SixbAgentWorker] Could not repair Agent approvals; retrying.", error)
-      }
-      try {
-        await repairAgentInboxes(this.sessionHost(context))
-      } catch (error) {
-        console.error("[SixbAgentWorker] Could not repair Agent thread inboxes; retrying.", error)
-      }
-      try {
-        await this.turnIndexing?.repair()
-      } catch (error) {
-        console.error("[SixbAgentWorker] Could not ask to index Agent threads; retrying.", error)
-      }
-      await waitForAbort(AGENT_REPAIR_MS, signal)
-    }
-  }
-
-  private async reconcileInactiveParentSubagents(context: AgentWorkerContext): Promise<void> {
-    let offset = 0
-    for (;;) {
-      const active = await context.storage.agents.runs.list({
-        projectId: context.id,
-        kinds: ["subagent"],
-        statuses: ["queued", "running"],
-        order: "asc",
-        limit: 100,
-        offset,
-      })
-      const children = active.runs.filter(
-        (run): run is SubagentRunRecord => run.kind === "subagent"
-      )
-      if (children.length === 0) return
-
-      const parents = await context.storage.agents.runs.getByIds({
-        projectId: context.id,
-        ids: [...new Set(children.map((run) => run.parentRunId))],
-      })
-      const parentsById = new Map(parents.map((run) => [run.id, run]))
-      await Promise.all(
-        children.map(async (run) => {
-          const parent = parentsById.get(run.parentRunId)
-          if (parent?.kind === "conversation" && !isTerminalRun(parent)) return
-          try {
-            await stopAgentRunChild(
-              this.sessionHost(context),
-              run,
-              "The parent Agent run is no longer active."
-            )
-          } catch (error) {
-            console.error(
-              `[SixbAgentWorker] Could not reconcile subagent run '${run.id}'; retrying later.`,
-              error
-            )
-          }
-        })
-      )
-      if (!active.hasMore) return
-      // The active set may shrink while children are cancelled; a later pass catches any shifted row.
-      offset += children.length
-    }
   }
 
   private sessionHost(context: AgentWorkerContext): AgentRunSessionHost {

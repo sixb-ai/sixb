@@ -30,6 +30,7 @@ import { SubagentInbox } from "../../agent/src/subagent-inbox"
 import { commandScript } from "../../agent/tests/command-script"
 import { testStream, WorkerTestModel } from "../../agent/tests/worker-model-fixture"
 import { AgentWorker } from "../src"
+import { startAgentRepairs } from "./agent-repairs"
 import { settleUnderFakeTime, underFakeTime } from "./fake-time"
 import { STATUS_SCRIPT, sandboxStatus } from "./sandbox-status"
 
@@ -748,18 +749,19 @@ describe("a turn that ends while a child waits on its question", () => {
   })
 
   // Removal proofs: return from `deferOpenQuestions` once the notices are sent, without waiting
-  // for the children; the turn ends first and the repair pass, which runs while West stores its
-  // files, cancels it. Drop the wake from its wait, and the turn ends at its next re-check, seconds
-  // after West paused.
-  test("ends only once the child paused, so the repair pass leaves it alone", async () => {
+  // for the children; the turn ends first and the orchestrator's repairs, which run while West
+  // stores its files, cancel it. Drop the wake from its wait, and the turn ends at its next
+  // re-check, seconds after West paused.
+  test("ends only once the child paused, so the orchestrator's repairs leave it alone", async () => {
     const harness = setup({
       parent: asksTheUser,
       west: () => toolCalls(["ask", "ask", { questions: [{ question: QUESTION }] }]),
-      // West's end takes longer than the repair interval (30 s).
+      // West's end takes longer than the repairs' interval (30 s).
       onListOut: () => new Promise((resolve) => setTimeout(resolve, 31_000)),
     })
     jest.useFakeTimers()
     await harness.worker.start()
+    const stopRepairs = startAgentRepairs(harness.host)
     try {
       const { run, finished } = await requestTurn(harness, "How did the west do this year?")
       const west = await terminal(harness.agents, createSubagentRunId(run.id, WEST.key))
@@ -770,6 +772,7 @@ describe("a turn that ends while a child waits on its question", () => {
       const endedAfterWest = Number(finished.completedAt) - Number(west.completedAt)
       expect(endedAfterWest).toBeLessThan(1_000)
     } finally {
+      stopRepairs()
       await settleUnderFakeTime(harness.worker.stop(), "worker stop")
     }
   })

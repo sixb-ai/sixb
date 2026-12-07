@@ -51,7 +51,7 @@ thread that has to wait, for an AI limit or after a failure, records until when,
 asked for again for that time.
 
 A turn's end asks for its thread (`afterAgentRunFinished`, after the next turn has started). The
-worker's 30-second repair pass asks for up to 200 idle conversations behind, most recently active
+orchestrator's 30-second `agents` pass asks for up to 200 idle conversations behind, most recently active
 first: ends a crash lost, a model change, and every conversation from before indexing existed. It
 reads two indexes, threads behind their revision and threads of another configuration, never all
 threads.

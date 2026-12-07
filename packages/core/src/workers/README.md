@@ -147,8 +147,8 @@ What stays specific, and why:
   matches; the projections pass admits a run for the current revision from the lake.
 - **Agents** claim queued conversation turns with `claimNextAgentRun`, which starts the oldest one
   the cloud runs through the run session, under a lease on the run's own clock. A running turn is
-  never claimed again: the agent worker's repair pass ends a lost one, children and held approvals
-  with it, once its lease lapsed. Turns and workflow agent nodes share the worker's slots, and its
+  never claimed again: the orchestrator's `agents` pass ends a lost one, children and held
+  approvals with it, once its lease lapsed. Turns and workflow agent nodes share the worker's slots, and its
   claims alternate between the two tables. A queued turn's activity on the broker wakes an idle
   worker, so a conversation does not wait for the poll.
 - **Webhooks** have no worker, so the API process renews a lease of its own while the handler runs:
@@ -293,7 +293,7 @@ trigger join one: a join is kept for good, and that run never reads what the tri
 | Waiting workflow run | due 7 days ago (`listDue`), with what it waits for | the next claim of a worker that can resume it, before then |
 | Workflow child | its parent ended and its cascade did not reach it (`children.listOrphaned`) | the parent's cascade (`endWorkflowRunChildren`, a bounded batch inline) |
 | Projection | queued 7 days ago (`cancelQueued`, which leaves a run a claim took) | its claim, once running, however long ago its lease lapsed: only the token releases its candidate, and a run whose commit landed must not fail |
-| Agent turn | never here | the agent worker's repair pass, which ends a lapsed turn `cancelled` (`interrupted`) with its children and held approvals, through a run session the orchestrator does not have |
+| Agent turn | never here | the orchestrator's `agents` pass, which ends a lapsed turn `cancelled` (`interrupted`) with its children and held approvals, through a run session (`repairAgents`) |
 
 It asks each store for those runs alone (`listLost`, `listDue`, `listQueued`), from the
 `(project_id, status, ...)` index: queued and running rows are few however long the history, so a
