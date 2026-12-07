@@ -35,7 +35,7 @@ export interface WorkerGroupOptions {
 export async function runWorkerGroup(options: WorkerGroupOptions = {}) {
   process.env.NODE_ENV = "production"
 
-  // An unknown kind fails before the runtime loads, as it does for `sixb serve worker`.
+  // An unknown kind fails before the runtime loads, as it does for `sixb worker`.
   const requested = (options.workerTypes ?? []).map(workerKindNamed)
   const entry = await resolveRuntimeEntry({ entry: options.entry })
 
@@ -187,17 +187,17 @@ export function omittedWorkerWarnings(
   return [
     ...(omitted("lake") && getLakeRetentionRuntime(sixb).automatic
       ? [
-          "Lake cleanup needs a lake worker and this group has none: run `sixb serve worker lake`, or the lake keeps growing.",
+          "Lake cleanup needs a lake worker and this group has none: run `sixb worker lake`, or the lake keeps growing.",
         ]
       : []),
     ...(omitted("lake") && getDatasetIngestRuntime(sixb).enabled
       ? [
-          "Ingested changes need a lake worker and this group has none: run `sixb serve worker lake`, or they wait and never reach their dataset.",
+          "Ingested changes need a lake worker and this group has none: run `sixb worker lake`, or they wait and never reach their dataset.",
         ]
       : []),
     ...(omitted("render") && sixb.sandboxes !== undefined
       ? [
-          "Documents print to PDF and videos render to MP4 in a render worker, and this group has none: run `sixb serve worker render`, or a PDF or an MP4 someone asks for never comes.",
+          "Documents print to PDF and videos render to MP4 in a render worker, and this group has none: run `sixb worker render`, or a PDF or an MP4 someone asks for never comes.",
         ]
       : []),
   ]

@@ -12,7 +12,7 @@ pipeline request simply waits, queued.
 bun add @sixb/pipeline-worker
 ```
 
-You normally do not import it. `sixb serve worker pipeline` and `sixb serve worker-group` construct
+You normally do not import it. `sixb worker pipeline` and `sixb serve worker-group` construct
 it for you, and that is the supported way to run it.
 
 ## Running it yourself

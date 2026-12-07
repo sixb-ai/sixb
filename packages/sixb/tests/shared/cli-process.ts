@@ -133,6 +133,8 @@ export async function readLogEntries(logPath: string): Promise<Array<Record<stri
 export interface StartRoleResult {
   readonly ready: boolean
   readonly logEntries: Array<Record<string, unknown>>
+  /** How the role exited once it was stopped. */
+  readonly exitCode: number
 }
 
 /**
@@ -202,13 +204,14 @@ export async function startRoleUntilReadyThenStop(options: {
     )
   }
 
+  let exitCode: number
   try {
     await options.whileReady?.()
   } finally {
     proc.kill("SIGTERM")
     const killTimer = setTimeout(() => proc.kill("SIGKILL"), timeoutMs)
-    await proc.exited.finally(() => clearTimeout(killTimer))
+    exitCode = await proc.exited.finally(() => clearTimeout(killTimer))
   }
 
-  return { ready, logEntries: await readLogEntries(options.logPath) }
+  return { ready, exitCode, logEntries: await readLogEntries(options.logPath) }
 }

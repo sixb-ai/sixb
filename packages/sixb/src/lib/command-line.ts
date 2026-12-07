@@ -43,6 +43,11 @@ export const CLI_OPTION_DEFINITIONS = {
     summary: "Child agents one Agent turn keeps at work at once (default: 4)",
     kind: "string",
   },
+  size: {
+    syntax: "--size <size>",
+    summary: "Worker size: small (default), medium, large, xlarge",
+    kind: "string",
+  },
   "app-public-origin": {
     syntax: "--app-public-origin <origin>",
     summary: "Public app origin",
@@ -177,8 +182,8 @@ export type LocalCommandId =
   | "serve:api"
   | "serve:app"
   | "serve:orchestrator"
-  | "serve:worker"
   | "serve:worker-group"
+  | "worker"
   | "check"
   | "run"
   | "typegen"
@@ -234,8 +239,8 @@ const commandTree: readonly CommandNode[] = [
   }),
   {
     name: "serve",
-    summary: "Run production roles: api, app, orchestrator, worker, worker-group",
-    usage: "sixb serve <api|app|orchestrator|worker|worker-group> [options]",
+    summary: "Run production roles: api, app, orchestrator, worker-group",
+    usage: "sixb serve <api|app|orchestrator|worker-group> [options]",
     children: [
       command("serve:api", "Start the production API, docs, and event stream", {
         path: ["serve", "api"],
@@ -263,17 +268,6 @@ const commandTree: readonly CommandNode[] = [
           options: ["entry", "no-migrate"],
         }
       ),
-      command(
-        "serve:worker",
-        "Start one queue worker: sync, agent, pipeline, projection, workflow",
-        {
-          path: ["serve", "worker"],
-          usage: "sixb serve worker <sync|agent|pipeline|projection|workflow> [options]",
-          options: ["entry", "no-migrate", "api-public-origin"],
-          minimumPositionals: 1,
-          maximumPositionals: 1,
-        }
-      ),
       command("serve:worker-group", "Run several queue workers in one process", {
         path: ["serve", "worker-group"],
         usage: "sixb serve worker-group [types...] [options]",
@@ -282,6 +276,12 @@ const commandTree: readonly CommandNode[] = [
       }),
     ],
   },
+  command("worker", "Run one kind of work at one size, until it is idle", {
+    usage: "sixb worker <sync|agent|pipeline|projection|workflow|lake|render|branches> [options]",
+    options: ["entry", "size", "no-migrate", "api-public-origin"],
+    minimumPositionals: 1,
+    maximumPositionals: 1,
+  }),
   command("connect", "Run messages from the web in folders on this computer", {
     usage: "sixb connect [folder...] [--yes] [--no-keep-awake] [--forget <folder>] [--json]",
     options: ["api-url", "profile", "yes", "no-keep-awake", "forget", "json"],

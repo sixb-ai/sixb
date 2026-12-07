@@ -106,7 +106,7 @@ export class JobWorker extends Worker {
       attempt: (job) => job.attempt,
       hold: (job, claimedAt, held) => this.hold(job, claimedAt, held),
     })
-    return end === "recycled" ? "finished" : undefined
+    return end === "stopped" ? undefined : "finished"
   }
 
   private async hold(job: ClaimedJob, claimedAt: number, signal: AbortSignal): Promise<void> {

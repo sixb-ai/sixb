@@ -1,6 +1,6 @@
 import { agentWorkerKind } from "@sixb/agent-worker"
 import { branchWorkerKind } from "@sixb/branch-worker"
-import type { WorkerKind, WorkerKindContext } from "@sixb/core/internal/workers"
+import type { WorkerBudget, WorkerKind, WorkerKindContext } from "@sixb/core/internal/workers"
 import { lakeWorkerKind } from "@sixb/lake-worker"
 import { pipelineWorkerKind } from "@sixb/pipeline-worker"
 import { projectionWorkerKind } from "@sixb/projection-worker"
@@ -30,7 +30,7 @@ export const WORKER_KINDS: readonly WorkerKind[] = [
 export function workerKindNamed(name: string | undefined): WorkerKind {
   const known = WORKER_KINDS.map((kind) => kind.kind)
   if (!name) {
-    throw new Error(`[SixbWorker] Usage: sixb worker <${known.join("|")}>`)
+    throw new Error(`[SixbWorker] Usage: sixb worker <${known.join("|")}> [--size <size>]`)
   }
   if (name === "action") {
     throw new Error(
@@ -53,13 +53,15 @@ export function requiredWorkerKinds(sixb: LoadedSixbHost): readonly WorkerKind[]
 
 /**
  * What every kind's worker is built with here. The API's origin comes from the flag, else
- * `SIXB_API_PUBLIC_ORIGIN`; one that is not an origin throws, as it does for the API.
+ * `SIXB_API_PUBLIC_ORIGIN`; one that is not an origin throws, as it does for the API. A worker
+ * started for one size passes its budget.
  */
 export function workerKindContext(
   sixb: LoadedSixbHost,
   options: {
     readonly apiPublicOrigin?: string
     readonly env?: Readonly<Record<string, string | undefined>>
+    readonly budget?: WorkerBudget
   } = {}
 ): WorkerKindContext {
   const env = options.env ?? process.env
@@ -69,6 +71,7 @@ export function workerKindContext(
       undefined,
     env,
     productionEnv: branchProductionEnv(sixb.projectRoot, env),
+    ...(options.budget ? { budget: options.budget } : {}),
   }
 }
 

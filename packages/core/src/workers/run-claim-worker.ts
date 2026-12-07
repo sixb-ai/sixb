@@ -143,7 +143,7 @@ export abstract class RunClaimWorker<TRun extends ClaimedRun> extends Worker {
       attempt: (taken) => taken.run.attempt,
       hold: (taken, claimedAt, held) => this.hold(taken, claimedAt, held),
     })
-    return end === "recycled" ? "finished" : undefined
+    return end === "stopped" ? undefined : "finished"
   }
 
   private async hold(taken: TakenRun<TRun>, claimedAt: number, signal: AbortSignal): Promise<void> {

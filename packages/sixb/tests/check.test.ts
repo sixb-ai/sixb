@@ -63,7 +63,7 @@ describe("sixb check", () => {
   })
 
   // No process can tell what the others run, so storage is what notices separate
-  // `sixb serve worker` processes without `lake`. Reproduce: drop `lakeWorkerWarnings` from
+  // `sixb worker` processes without `lake`. Reproduce: drop `lakeWorkerWarnings` from
   // commands/check.ts.
   test("warns when requests for lake cleanup go unanswered", async () => {
     lakeFixture.unansweredRequest = true

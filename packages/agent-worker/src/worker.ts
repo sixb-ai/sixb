@@ -148,7 +148,9 @@ export class AgentWorker extends Worker {
 
       const context = this.context
       const unsubscribe = await this.wakeOnQueuedTurns(context)
-      const repairs = this.runRepairLoop(context, claiming)
+      // The repairs end with the claims, however those end: a worker that is done exits.
+      const claimsEnded = new AbortController()
+      const repairs = this.runRepairLoop(context, AbortSignal.any([claiming, claimsEnded.signal]))
       // Claims alternate between the two tables, so neither kind starves the other.
       let turnsFirst = true
       try {
@@ -167,9 +169,10 @@ export class AgentWorker extends Worker {
           attempt: (work) => (work.kind === "turn" ? work.session.run.attempt : work.node.attempt),
           hold: (work, claimedAt, held) => this.hold(context, work, claimedAt, held),
         })
-        return end === "recycled" ? "finished" : undefined
+        return end === "stopped" ? undefined : "finished"
       } finally {
         unsubscribe()
+        claimsEnded.abort()
         await repairs
       }
     } finally {

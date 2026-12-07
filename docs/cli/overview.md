@@ -124,7 +124,7 @@ Each command runs one service. See [Deployment](../deployment/overview.md) for t
 | `sixb serve api` | HTTP API, WebSockets, and OpenAPI docs. |
 | `sixb serve app` | The app. |
 | `sixb serve orchestrator` | Run cron schedules, dispatch event-triggered work, and keep the project healthy. |
-| `sixb serve worker <type>` | Execute one kind of background job. |
+| `sixb worker <type> --size <size>` | Run one kind of work at one size, and exit once idle. |
 | `sixb serve worker-group [types...]` | Run several worker types in one process. |
 
 Worker types are `agent`, `sync`, `pipeline`, `projection`, `workflow`, `lake`, and `render`, which pictures canvas boards, [prints designed documents to PDF](../artifacts/overview.md#print-a-document-to-pdf), and [derives posters, proxies and transcripts of videos and sounds](../artifacts/overview.md#videos-and-sounds) in the project's sandboxes. Actions have no worker: they run in the process that requests them. With no types, `worker-group` selects the project's registered work, `render` among it when the project has a sandbox provider.
@@ -144,6 +144,13 @@ The API requires the API and app origins. The app server, agent workers, render 
 Schema-using services migrate storage and prepare declared query structures at startup. Unchanged query declarations are checked without rebuilding. Use `--no-migrate` or `SIXB_SKIP_MIGRATION=1` when `sixb db migrate` ran both steps in a separate release step. Initial PostgreSQL text backfills can block writes; allow maintenance time or prepare before starting the release.
 
 ## Worker options
+
+`sixb worker <type> --size <size>` claims only work of its size (`small`, the default, `medium`,
+`large` or `xlarge`; see [syncs](../syncs/overview.md#give-a-sync-more-room) and
+[pipelines](../pipelines/overview.md#give-a-step-more-room)). It exits once it has had nothing to do
+for 30 seconds, and stops claiming past 60% of its size's memory, exiting once what it holds ends.
+On SIGTERM, or when the process that started it exits, it lets what it holds finish. A retry runs
+in a worker that holds nothing else.
 
 Each kind of worker runs a fixed number of jobs at once:
 

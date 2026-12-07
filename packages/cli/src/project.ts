@@ -20,6 +20,7 @@ export const PROJECT_COMMANDS: ReadonlySet<string> = new Set([
   "db",
   "lake",
   "connect",
+  "worker",
 ])
 
 /**

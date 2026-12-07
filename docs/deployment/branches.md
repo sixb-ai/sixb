@@ -62,7 +62,7 @@ export default createSixb({
 Then run the branch worker beside production's other workers, from the project production runs:
 
 ```bash
-sixb serve worker branches
+sixb worker branches
 ```
 
 | Needs | Why |

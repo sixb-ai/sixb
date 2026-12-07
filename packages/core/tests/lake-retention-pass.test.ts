@@ -183,7 +183,7 @@ describe("the lake-retention pass", () => {
 })
 
 describe("a request nobody answers", () => {
-  // Separate `sixb serve worker <type>` processes leave no one able to tell at startup. Reproduce:
+  // Separate `sixb worker <type>` processes leave no one able to tell at startup. Reproduce:
   // drop the `status` check from run in lake-retention-pass.ts.
   test("says so in the orchestrator's output", async () => {
     const warn = spyOn(console, "warn").mockImplementation(() => {})

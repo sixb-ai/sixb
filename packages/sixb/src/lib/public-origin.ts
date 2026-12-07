@@ -4,7 +4,7 @@
  * `SIXB_API_PUBLIC_ORIGIN` used to mean something different depending on who read it: the browser
  * roles parsed it and refused anything that was not a bare origin, while the agent worker took any
  * non-blank string and discovered the problem at its first request instead. The same value could
- * therefore stop `sixb serve api` at startup and start `sixb serve worker agent`, which is the
+ * therefore stop `sixb serve api` at startup and start `sixb worker agent`, which is the
  * failure mode worth removing — a bad origin should be refused once, by the first role that reads
  * it.
  */

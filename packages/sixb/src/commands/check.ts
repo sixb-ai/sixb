@@ -259,11 +259,11 @@ async function lakeWorkerWarnings(
 
   return [
     ...(status?.state === "no-worker"
-      ? ["Lake cleanup is requested but no lake worker has run it. Run `sixb serve worker lake`."]
+      ? ["Lake cleanup is requested but no lake worker has run it. Run `sixb worker lake`."]
       : []),
     ...(stalled.length > 0
       ? [
-          `Ingested changes wait and nothing writes them, in ${stalled.join(", ")}. Run \`sixb serve worker lake\`.`,
+          `Ingested changes wait and nothing writes them, in ${stalled.join(", ")}. Run \`sixb worker lake\`.`,
         ]
       : []),
   ]

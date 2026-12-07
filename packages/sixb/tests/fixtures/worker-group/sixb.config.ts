@@ -84,6 +84,8 @@ class TrackingLakeStorage extends InMemoryLakeStorage {
   }
 
   async close(): Promise<void> {
+    // A close that takes a while, as a real one does, for a test of what can kill it midway.
+    await Bun.sleep(Number(process.env.SIXB_CLI_TEST_CLOSE_DELAY_MS ?? 0))
     logFixtureEvent({ type: "lake-storage:close" })
   }
 }
@@ -99,7 +101,9 @@ function claimLogging<TInput, TResult>(
   return (input) => {
     if (!logged) {
       logged = true
-      logFixtureEvent({ type: "claim", workerType })
+      // The size a worker started for one size claims; absent for a worker that claims any.
+      const { size } = input as { readonly size?: string }
+      logFixtureEvent({ type: "claim", workerType, ...(size ? { size } : {}) })
     }
     return claimNext.call(runs, input)
   }

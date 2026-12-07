@@ -23,7 +23,7 @@ async function tempLogPath(): Promise<string> {
   return join(tempDir, "operations.log")
 }
 
-describe("sixb serve worker", () => {
+describe("sixb worker", () => {
   // Rejected before the runtime loads: valid-project uses in-memory storage, so validating after
   // loading would end in that refusal and `process.exit(1)` instead of this error.
   test.each([
@@ -31,6 +31,11 @@ describe("sixb serve worker", () => {
       "an unknown worker type",
       { workerType: "missing" },
       "Unknown worker 'missing'. Available: projection, pipeline, workflow, sync, lake, render",
+    ],
+    [
+      "an unknown size",
+      { workerType: "sync", size: "huge" },
+      "[SixbWorker] Unknown size 'huge'. Use one of small, medium, large, xlarge.",
     ],
     [
       "the action worker",
@@ -80,7 +85,6 @@ describe("sixb serve worker", () => {
       cmd: [
         "bun",
         resolve(import.meta.dir, "..", "src", "index.ts"),
-        "serve",
         "worker",
         "projection",
         "--entry",

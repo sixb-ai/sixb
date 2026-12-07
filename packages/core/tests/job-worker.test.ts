@@ -317,7 +317,7 @@ describe("JobWorker", () => {
       projectId,
       jobs,
       kinds: { "test.index": { run: handler.handle } },
-      budget: { size: "small", memoryBytes: 1024 ** 3, rss: () => rss.value },
+      budget: { size: "small", memoryBytes: 1024 ** 3, rss: () => rss.value, idleExitMs: 30_000 },
     })
 
     try {

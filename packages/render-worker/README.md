@@ -4,7 +4,7 @@ Job worker for what Sixb renders in a sandbox: the pictures of a canvas's boards
 document's PDF, what is derived of a video or a sound, and a video's stills and MP4. It claims the
 `artifact.*` rows of `jobs`, so a render never waits behind an agent's run or takes its slot.
 
-You normally do not import it. `sixb serve worker render` and `sixb serve worker-group` construct it
+You normally do not import it. `sixb worker render` and `sixb serve worker-group` construct it
 for you, and `sixb dev` starts it when the project has a sandbox provider.
 
 ## What it runs
@@ -153,7 +153,7 @@ ways (`src/sandbox.ts`):
   may take, and the sandbox fetches it with curl from the API's public origin, four files at a
   time; the URLs are revoked once the fetch is over. The sandbox must be opened to that origin: pass
   `renderApiOrigin(host)` as `reach` to `inRenderSandbox`. A worker of its own learns the origin
-  from `SIXB_API_PUBLIC_ORIGIN`, and `sixb serve worker render` refuses to start without it.
+  from `SIXB_API_PUBLIC_ORIGIN`, and `sixb worker render` refuses to start without it.
 - Out: `storeSandboxFile` streams a file the render wrote into blob storage, read back a piece at a
   time, a few pieces ahead.
 

@@ -75,7 +75,7 @@ class IngestRecovery {
 
     const minutes = Math.floor((now - stalledSince) / 60_000)
     const error = new Error(
-      `[Sixb] Dataset '${summary.datasetId}' has ${summary.pendingDeliveries} ingested delivery(ies), and none was written for ${minutes} min. Run a lake worker for this project: \`sixb serve worker lake\`.`
+      `[Sixb] Dataset '${summary.datasetId}' has ${summary.pendingDeliveries} ingested delivery(ies), and none was written for ${minutes} min. Run a lake worker for this project: \`sixb worker lake\`.`
     )
 
     reportDatasetIngestFlushFailure(this.input.reporter, error, {

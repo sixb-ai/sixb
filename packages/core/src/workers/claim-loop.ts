@@ -62,10 +62,10 @@ export interface ClaimLoopInput<T> {
 }
 
 /**
- * How a claim loop ended: `stopped` by its worker's stop or drain, or `recycled` by its memory,
- * which a fresh process starts again from.
+ * How a claim loop ended: `stopped` by its worker's stop or drain, `recycled` by its memory, which
+ * a fresh process starts again from, or `idle`, with nothing to do for its budget's idle time.
  */
-export type ClaimLoopEnd = "stopped" | "recycled"
+export type ClaimLoopEnd = "stopped" | "recycled" | "idle"
 
 /**
  * Claims while a slot is free, and holds each claim in its slot. With nothing ready it waits a
@@ -77,7 +77,8 @@ export type ClaimLoopEnd = "stopped" | "recycled"
  * claims first tries only, and while it holds a retry it claims nothing, so work that once failed
  * cannot take other work down with it again. Past 60% of its memory it claims nothing more and
  * returns `recycled` once empty; past all of it, it aborts what it holds, which spends each
- * attempt, and returns once those end.
+ * attempt, and returns once those end. Holding nothing and finding nothing ready for its idle
+ * time, it returns `idle`.
  */
 export async function claimLoop<T>(input: ClaimLoopInput<T>): Promise<ClaimLoopEnd> {
   const { budget, claiming } = input
@@ -88,6 +89,8 @@ export async function claimLoop<T>(input: ClaimLoopInput<T>): Promise<ClaimLoopE
   let retriesHeld = 0
   let full = false
   let failures = 0
+  // Since when it has held nothing.
+  let idleSince = Date.now()
 
   const checkMemory = () => {
     if (!budget || overMemory.signal.aborted) return
@@ -140,6 +143,9 @@ export async function claimLoop<T>(input: ClaimLoopInput<T>): Promise<ClaimLoopE
       }
 
       if (taken === null) {
+        if (budget && inFlight.size === 0 && Date.now() - idleSince >= budget.idleExitMs) {
+          return "idle"
+        }
         await waitUnlessAborted(IDLE_MS, AbortSignal.any([claiming, wake.signal]))
         continue
       }
@@ -149,6 +155,7 @@ export async function claimLoop<T>(input: ClaimLoopInput<T>): Promise<ClaimLoopE
       const holding = input.hold(taken, claimedAt, holdSignal).finally(() => {
         if (retry) retriesHeld -= 1
         inFlight.delete(holding)
+        if (inFlight.size === 0) idleSince = Date.now()
         wake.wake()
       })
       inFlight.add(holding)

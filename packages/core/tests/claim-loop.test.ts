@@ -61,7 +61,7 @@ function startLoop(options: { slots: number; ready: Item[]; budget?: WorkerBudge
 }
 
 function budget(rss: { value: number }): WorkerBudget {
-  return { size: "medium", memoryBytes: 1_000 * MB, rss: () => rss.value }
+  return { size: "medium", memoryBytes: 1_000 * MB, rss: () => rss.value, idleExitMs: 30_000 }
 }
 
 describe("claimLoop", () => {
@@ -92,6 +92,54 @@ describe("claimLoop", () => {
     await flush()
 
     expect(loop.filters.slice(0, 2)).toEqual([{}, {}])
+
+    loop.stop.abort()
+    expect(await loop.ended).toBe("stopped")
+  })
+
+  // Reset `idleSince` only at the start to watch a worker exit 30 s after it began, mid-burst; drop
+  // the budget check to watch `sixb dev` exit.
+  test("with a budget, it ends idle once it held nothing and found nothing for its idle time", async () => {
+    jest.useFakeTimers()
+    const ready: Item[] = []
+    const loop = startLoop({ slots: 2, ready, budget: budget({ value: 100 * MB }) })
+    let end: ClaimLoopEnd | undefined
+    void loop.ended.then((value) => {
+      end = value
+    })
+
+    jest.advanceTimersByTime(20_000)
+    await flush()
+    ready.push({ id: "a", attempt: 1 })
+    jest.advanceTimersByTime(1_000)
+    await flush()
+    expect([...loop.held.keys()]).toEqual(["a"])
+
+    // Held past the first 30 s, then let go: the idle time starts over.
+    jest.advanceTimersByTime(20_000)
+    await flush()
+    loop.held.get("a")?.end()
+    await flush()
+    for (let second = 0; second < 29; second += 1) {
+      jest.advanceTimersByTime(1_000)
+      await flush()
+    }
+    expect(end).toBeUndefined()
+
+    for (let second = 0; second < 2; second += 1) {
+      jest.advanceTimersByTime(1_000)
+      await flush()
+    }
+    expect(end).toBe("idle")
+  })
+
+  test("without a budget, it never ends idle", async () => {
+    jest.useFakeTimers()
+    const loop = startLoop({ slots: 1, ready: [] })
+    for (let second = 0; second < 40; second += 1) {
+      jest.advanceTimersByTime(1_000)
+      await flush()
+    }
 
     loop.stop.abort()
     expect(await loop.ended).toBe("stopped")

@@ -41,7 +41,7 @@ describe("sixb serve worker-group", () => {
     expect(String(result.error)).toContain(message)
   })
 
-  test("rejects in-memory storage like sixb serve worker", async () => {
+  test("rejects in-memory storage like sixb worker", async () => {
     const result = await runInProcess(() => runWorkerGroup({ entry: validProject }))
 
     expect(result.exitCode).toBe(1)

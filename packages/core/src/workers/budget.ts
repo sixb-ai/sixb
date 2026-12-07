@@ -8,9 +8,13 @@ export interface WorkerBudget {
   readonly memoryBytes: number
   /** Reads the process's resident memory. */
   readonly rss: () => number
+  /** How long it waits with nothing to hold and nothing ready before it exits. */
+  readonly idleExitMs: number
 }
 
 const GB = 1024 ** 3
+/** A worker starts in about a third of a second, so one left idle this long costs little. */
+const IDLE_EXIT_MS = 30_000
 
 /** The budget of a worker of `size` in this process. */
 export function workerBudget(size: WorkerSize): WorkerBudget {
@@ -20,6 +24,7 @@ export function workerBudget(size: WorkerSize): WorkerBudget {
     size,
     memoryBytes: Math.min(WORKER_SIZES[size].memoryGb * GB, constrained),
     rss: () => process.memoryUsage.rss(),
+    idleExitMs: IDLE_EXIT_MS,
   }
 }
 

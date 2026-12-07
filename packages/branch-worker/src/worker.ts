@@ -65,7 +65,7 @@ export class BranchWorker extends Worker {
 
   /**
    * Why this host cannot branch its data, or null when it can: asked before a worker is made, so
-   * `sixb serve worker` refuses before it changes anything. What a branch's sandbox needs on top
+   * `sixb worker` refuses before it changes anything. What a branch's sandbox needs on top
    * is asked as one starts, and fails that branch's runtime, saying so.
    */
   static unmetRequirement(host: SixbHostView): string | null {

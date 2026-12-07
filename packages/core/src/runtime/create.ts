@@ -101,7 +101,7 @@ export interface CreateSixbOptions<in out TParams extends ParamsConfig = ParamsC
   auth?: SixbAuthConfig
   /**
    * Where the project's code lives, such as `{ repository: "acme/operations" }`: production runs
-   * its git branches next to itself from there (`sixb serve worker branches`).
+   * its git branches next to itself from there (`sixb worker branches`).
    */
   source?: ProjectSource
   projectRoot?: string

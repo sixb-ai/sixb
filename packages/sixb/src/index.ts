@@ -125,12 +125,13 @@ async function main(): Promise<void> {
       break
     }
 
-    case "serve:worker": {
+    case "worker": {
       const { runWorker } = await import("./commands/worker")
       await runWorker({
         entry: getFlag("entry"),
         noMigrate: hasFlag("no-migrate"),
         workerType: positionals[0],
+        size: getFlag("size"),
         apiPublicOrigin: getFlag("api-public-origin"),
       })
       break

@@ -72,16 +72,16 @@ async function project() {
 
 type Env = Readonly<Record<string, string>>
 
-/** Runs `whileReady` with the role running, and stops it after. */
+/** Runs `whileReady` with `sixb <role>` running, such as `["worker", "lake"]`, and stops it after. */
 async function whileRunning(
   role: readonly string[],
   env: Env,
   whileReady: () => Promise<void>
 ): Promise<void> {
-  const logPath = join(env.SIXB_E2E_DIR ?? "", `${role[0]}-${randomUUID()}.log`)
+  const logPath = join(env.SIXB_E2E_DIR ?? "", `${role.slice(0, 2).join("-")}-${randomUUID()}.log`)
 
   const { ready } = await startRoleUntilReadyThenStop({
-    cmd: ["bun", cliEntry, "serve", ...role, "--entry", fixtureEntry],
+    cmd: ["bun", cliEntry, ...role, "--entry", fixtureEntry],
     cwd: repoRoot,
     env,
     logPath,
@@ -108,6 +108,7 @@ async function whileServing(
 ): Promise<void> {
   const [appPort, apiPort] = [freePort(), freePort()]
   const role = [
+    "serve",
     "api",
     "--port",
     String(appPort),
@@ -201,7 +202,7 @@ describe("ingestion across roles", () => {
         expect((await send("1")).status).toBe(200)
 
         await whileRunning(["worker", "lake"], env, async () => {
-          await whileRunning(["orchestrator"], env, async () => {
+          await whileRunning(["serve", "orchestrator"], env, async () => {
             expect(await untilInLake(directory, 1)).toHaveLength(1)
           })
         })

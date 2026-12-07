@@ -164,7 +164,7 @@ export interface BranchAttachmentCopy {
  * The branches next to production. Creating one branches production's data in production's own
  * providers; its code runs on that data in its sandbox once started, or on a person's machine
  * (`attach`). Refreshing branches the data again, which discards what the branch wrote; deleting
- * drops its sandbox and its data. A branch worker (`sixb serve worker branches`) does the work:
+ * drops its sandbox and its data. A branch worker (`sixb worker branches`) does the work:
  * these only say what is wanted.
  */
 export interface BranchesRuntime {

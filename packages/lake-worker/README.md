@@ -4,7 +4,7 @@ Job worker for lake work that must not run in the process that asks for it: rete
 writing ingested changes. It claims their `jobs` rows, so lake work never takes a slot from the
 syncs and pipelines that write the lake, and the orchestrator never touches the catalog.
 
-You normally do not import it. `sixb serve worker lake` and `sixb serve worker-group` construct it
+You normally do not import it. `sixb worker lake` and `sixb serve worker-group` construct it
 for you, and `sixb dev` starts it when lake retention runs on its own or a dataset can be ingested.
 
 ## What it runs
