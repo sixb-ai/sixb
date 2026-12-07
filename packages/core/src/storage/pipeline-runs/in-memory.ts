@@ -136,7 +136,7 @@ export class InMemoryPipelineRunStorage implements PipelineRunStorage {
   async claimNext(input: ClaimNextRunInput): Promise<TakenRun<PipelineRunRecord> | null> {
     const now = new Date()
 
-    for (const candidate of selectClaimCandidates(this.runs.values(), input.projectId, now)) {
+    for (const candidate of selectClaimCandidates(this.runs.values(), input, now)) {
       const plan = planRunClaim(cloneRecord(candidate), {
         execution: newRunExecution(now),
         claimedAt: now,

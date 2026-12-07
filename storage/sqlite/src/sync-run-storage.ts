@@ -62,6 +62,7 @@ export interface SqliteSyncRunStorageOptions {
 
 const SYNC_RUNS: SqliteRunTable<DatabaseRow, SyncRunRecord> = {
   name: "sync_runs",
+  sized: true,
   // One run of a Sync runs at a time (see `SyncRunStorage.claimNext`).
   group: { column: "sync_id", of: (run) => run.syncId },
   toRun: rowToSyncRunRecord,
@@ -156,7 +157,7 @@ export class SqliteSyncRunStorage implements SyncRunStorage {
   }
 
   async claimNext(input: ClaimNextRunInput): Promise<TakenRun<SyncRunRecord> | null> {
-    return claimNextSqliteRun(this.db, SYNC_RUNS, input.projectId)
+    return claimNextSqliteRun(this.db, SYNC_RUNS, input)
   }
 
   async renew(input: RenewRunInput): Promise<boolean> {

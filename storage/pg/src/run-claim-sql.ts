@@ -10,6 +10,7 @@ import {
 } from "@sixb/core/internal/storage"
 import type {
   CancelLostRunInput,
+  ClaimNextRunInput,
   HandBackRunInput,
   ListLostRunsInput,
   RenewRunInput,
@@ -29,6 +30,8 @@ export interface PgRunExecutionColumns {
 export interface PgRunTable<TRow extends PgRunExecutionColumns, TRun> {
   readonly name: "sync_runs" | "pipeline_runs" | "workflow_runs" | "projection_runs"
   readonly returning: string
+  /** Set where runs record the size of worker that claims them (syncs, pipelines). */
+  readonly sized?: boolean
   /** Runs of one group run one at a time. */
   readonly group?: PgRunGroup<TRun>
   /**
@@ -98,14 +101,16 @@ const CLAIM_CANDIDATES = 8
  * locked alone and locked rows are skipped, so concurrent claims take different runs. A run whose
  * group has a running run is not ready: its sibling's lease, even a lapsed one, holds the group
  * until the sibling resumes or ends. A run lost for `STALE_RUN_AFTER_MS` is not: the sweeper ends
- * it.
+ * it. `input` narrows it to one size, and to runs no execution has spent an attempt on.
  */
 export function claimNextPgRun<TRow extends PgRunExecutionColumns, TRun extends ClaimableRun>(
   sql: PgStoreClient,
   table: PgRunTable<TRow, TRun>,
-  projectId: string
+  input: ClaimNextRunInput
 ): Promise<TakenRun<TRun> | null> {
   const { group } = table
+  const { projectId } = input
+  const bySize = table.sized && input.size !== undefined
 
   return runPgTransaction(sql, async (tx) => {
     const passed: string[] = []
@@ -117,11 +122,13 @@ export function claimNextPgRun<TRow extends PgRunExecutionColumns, TRun extends 
            AND ${readySql(table)}
            AND (available_at IS NULL OR available_at <= now())
            ${group ? `AND (status = 'running' OR NOT EXISTS (${groupRunningSql(table, group)}))` : ""}
+           ${input.firstTryOnly ? "AND attempt = 0" : ""}
+           ${bySize ? "AND size = $4" : ""}
            AND id <> ALL($2::text[])
          ORDER BY queued_at, id
          LIMIT 1
          FOR UPDATE OF r SKIP LOCKED`,
-        [projectId, passed, STALE_RUN_AFTER_MS]
+        [projectId, passed, STALE_RUN_AFTER_MS, ...(bySize ? [input.size] : [])]
       )
       if (!row) return null
 

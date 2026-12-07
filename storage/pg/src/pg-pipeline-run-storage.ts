@@ -51,6 +51,7 @@ import { type PgStoreClient, runPgTransaction } from "./transactions"
 const PIPELINE_RUNS: PgRunTable<PipelineRunDatabaseRow, PipelineRunRecord> = {
   name: "pipeline_runs",
   returning: "*",
+  sized: true,
   toRun: rowToPipelineRunRecord,
   notFound: (projectId, id) =>
     new PipelineRunError(`[SixbPg] Pipeline run '${id}' not found for project '${projectId}'.`),
@@ -119,7 +120,7 @@ export class PgPipelineRunStorage implements PipelineRunStorage {
   }
 
   async claimNext(input: ClaimNextRunInput): Promise<TakenRun<PipelineRunRecord> | null> {
-    return claimNextPgRun(this.sql, PIPELINE_RUNS, input.projectId)
+    return claimNextPgRun(this.sql, PIPELINE_RUNS, input)
   }
 
   async renew(input: RenewRunInput): Promise<boolean> {

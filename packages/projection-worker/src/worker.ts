@@ -7,7 +7,7 @@ import {
 import { shareProjectionRegistry } from "@sixb/core/internal/projections"
 import { registerOntologyMutationRuntime } from "@sixb/core/internal/runtime"
 import { shareDatasetVersionMarkings } from "@sixb/core/internal/security"
-import { type HeldRun, RunClaimWorker } from "@sixb/core/internal/workers"
+import { type HeldRun, RunClaimWorker, type WorkerBudget } from "@sixb/core/internal/workers"
 import type { ClaimedProjectionRun, ProjectionRunStorage } from "@sixb/core/storage"
 import { projectionRetryDelayMs } from "./retry-backoff"
 import { runProjectionJob } from "./run-projection-job"
@@ -16,6 +16,8 @@ import type { ProjectionWorkerContext } from "./types"
 export interface ProjectionWorkerOptions {
   /** Projection runs this worker executes at once. Defaults to 1. */
   readonly concurrency?: number
+  /** Holds the worker to its size and memory, as one started for a size is. */
+  readonly budget?: WorkerBudget
 }
 
 /**
@@ -42,6 +44,7 @@ export class ProjectionWorker extends RunClaimWorker<ClaimedProjectionRun> {
       runs: projectionRunsStorage,
       executions: host.storage.executions,
       concurrency: options.concurrency,
+      budget: options.budget,
       maxAttempts: Number.POSITIVE_INFINITY,
     })
     this.host = host

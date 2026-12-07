@@ -55,6 +55,7 @@ const ONE_RUN_PER_SYNC: PgRunGroup<SyncRunRecord> = {
 const SYNC_RUNS: PgRunTable<DatabaseRow, SyncRunRecord> = {
   name: "sync_runs",
   returning: "*, checkpoint IS NOT NULL AS checkpoint_present",
+  sized: true,
   group: ONE_RUN_PER_SYNC,
   toRun: rowToSyncRunRecord,
   notFound: (projectId, id) =>
@@ -134,7 +135,7 @@ export class PgSyncRunStorage implements SyncRunStorage {
   }
 
   async claimNext(input: ClaimNextRunInput): Promise<TakenRun<SyncRunRecord> | null> {
-    return claimNextPgRun(this.sql, SYNC_RUNS, input.projectId)
+    return claimNextPgRun(this.sql, SYNC_RUNS, input)
   }
 
   async renew(input: RenewRunInput): Promise<boolean> {

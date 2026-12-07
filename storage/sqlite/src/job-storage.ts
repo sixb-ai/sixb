@@ -68,6 +68,7 @@ export class SqliteJobStorage implements JobStorage {
                AND state IN ('waiting', 'running')
                AND ((state = 'waiting' AND available_at <= ?)
                  OR (state = 'running' AND execution_lease_expires_at <= ?))
+               ${input.firstTryOnly ? "AND attempt = 0" : ""}
              ORDER BY available_at, kind, key
              LIMIT ${CLAIM_CANDIDATES}`
           )

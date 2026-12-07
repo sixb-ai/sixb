@@ -6,6 +6,7 @@ import {
   type DuckDBValue,
   type DuckDBAppender as NodeDuckDBAppender,
 } from "@duckdb/node-api"
+import { WORKER_SIZES, workerBudget, workerSizeFromEnv } from "@sixb/core/internal/workers"
 import { LakeStorageError } from "@sixb/core/lake-storage"
 import type { DuckDbRuntimeOptions, DuckLakeStorageOptions } from "../types"
 import { prefetchDuckDbExtensions } from "./duckdb-extensions"
@@ -111,6 +112,21 @@ const warnedDuckLakeBuilds = new Set<string>()
 const DUCKDB_CONFIG_DEFAULTS: Readonly<Record<string, string>> = {
   allocator_background_threads: "true",
   allocator_bulk_deallocation_flush_threshold: "32MB",
+}
+
+/**
+ * In a worker started for one size, DuckDB gets that size's CPUs as `threads`, and 40% of its
+ * memory as `memory_limit`: the rest is the worker's own, and the other work it holds. DuckDB's
+ * defaults are every core and 80% of the machine, which each worker on a machine would take.
+ * Twelve heavy jobs on 10 cores took 8.0 s two at a time with 5 threads each, and 31.4 s all at
+ * once with DuckDB's defaults.
+ */
+function workerSizeConfig(): Readonly<Record<string, string>> {
+  const size = workerSizeFromEnv()
+  if (!size) return {}
+
+  const memoryMb = Math.floor((workerBudget(size).memoryBytes * 0.4) / 1024 ** 2)
+  return { threads: String(WORKER_SIZES[size].cpu), memory_limit: `${memoryMb}MiB` }
 }
 
 /**
@@ -461,6 +477,7 @@ export async function createDuckDbRuntime(
   try {
     instance = await DuckDBInstance.create(path, {
       ...DUCKDB_CONFIG_DEFAULTS,
+      ...workerSizeConfig(),
       ...options.config,
       ...(temporaryDirectory ? { temp_directory: temporaryDirectory } : {}),
     })

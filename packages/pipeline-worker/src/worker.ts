@@ -1,6 +1,6 @@
 import { reportRunFailure } from "@sixb/core/internal/error-reporting"
 import { bindDurablePrimitiveExecution } from "@sixb/core/internal/primitive-execution"
-import { type HeldRun, RunClaimWorker } from "@sixb/core/internal/workers"
+import { type HeldRun, RunClaimWorker, type WorkerBudget } from "@sixb/core/internal/workers"
 import type { PipelineRunRecord, PipelineRunStorage } from "@sixb/core/storage"
 import {
   emitDatasetVersionCommitted,
@@ -15,6 +15,8 @@ import type { PipelineWorkerContext, PipelineWorkerHost, RunPipelineJobInput } f
 export interface PipelineWorkerOptions {
   /** Pipeline runs this worker executes at once. Defaults to 1. */
   readonly concurrency?: number
+  /** Holds the worker to its size and memory, as one started for a size is. */
+  readonly budget?: WorkerBudget
 }
 
 export class PipelineWorker extends RunClaimWorker<PipelineRunRecord> {
@@ -36,6 +38,7 @@ export class PipelineWorker extends RunClaimWorker<PipelineRunRecord> {
       runs: pipelineRunsStorage,
       executions: host.storage.executions,
       concurrency: options.concurrency,
+      budget: options.budget,
     })
 
     this.context = buildPipelineContext(host, pipelineRunsStorage)

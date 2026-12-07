@@ -11,6 +11,7 @@ import {
   backoffDelay,
   type HeldRun,
   RunClaimWorker,
+  type WorkerBudget,
 } from "@sixb/core/internal/workers"
 import {
   endWorkflowRunChildren,
@@ -36,6 +37,8 @@ import type {
 export interface WorkflowWorkerOptions {
   /** Maximum workflow runs this worker claims and executes at once. Defaults to 1. */
   readonly concurrency?: number
+  /** Holds the worker to its size and memory, as one started for a size is. */
+  readonly budget?: WorkerBudget
 }
 
 /**
@@ -93,6 +96,7 @@ export class WorkflowWorker extends RunClaimWorker<WorkflowRunRecord> {
       },
       executions: host.storage.executions,
       concurrency: options.concurrency,
+      budget: options.budget,
     })
 
     this.host = host

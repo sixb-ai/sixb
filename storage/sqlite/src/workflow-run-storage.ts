@@ -316,6 +316,7 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
                   AND run.execution_lease_expires_at <= ?3
                   AND run.execution_lease_expires_at > ?6
                   AND (run.available_at IS NULL OR run.available_at <= ?3)
+                  AND (?8 = 0 OR run.attempt = 0)
                 UNION ALL
                 SELECT run.id, run.wake_at, 0
                 FROM workflow_runs AS run
@@ -329,6 +330,7 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
                   AND (run.execution_lease_expires_at IS NULL
                     OR run.execution_lease_expires_at <= ?3)
                   AND (run.available_at IS NULL OR run.available_at <= ?3)
+                  AND (?8 = 0 OR run.execution_token IS NULL OR run.attempt = 0)
               )
               -- A run with no queue time sorts last, as PostgreSQL sorts it.
               SELECT id FROM ready ORDER BY ready_at IS NULL, ready_at, item, id LIMIT 1
@@ -341,7 +343,8 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
               limits,
               reasons,
               new Date(now.getTime() - STALE_RUN_AFTER_MS).toISOString(),
-              JSON.stringify(passed)
+              JSON.stringify(passed),
+              input.firstTryOnly ? 1 : 0
             ) as { id: string } | null
           if (!candidate) return null
           passed.push(candidate.id)
@@ -1698,6 +1701,7 @@ export class SqliteWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunSt
               AND status IN ('queued', 'running')
               AND (available_at IS NULL OR available_at <= ?2)
               AND (status = 'queued' OR execution_lease_expires_at <= ?2)
+              ${input.firstTryOnly ? "AND attempt = 0" : ""}
             ORDER BY created_at, node_run_id
             LIMIT 1
             `

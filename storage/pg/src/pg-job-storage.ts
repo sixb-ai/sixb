@@ -78,6 +78,7 @@ export class PgJobStorage implements JobStorage {
            WHERE project_id = $1 AND kind = ANY($2::text[])
              AND ((state = 'waiting' AND available_at <= now())
                OR (state = 'running' AND execution_lease_expires_at <= now()))
+             ${input.firstTryOnly ? "AND attempt = 0" : ""}
            ORDER BY available_at, kind, key
            LIMIT 1
            FOR UPDATE SKIP LOCKED`,

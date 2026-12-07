@@ -65,6 +65,7 @@ export interface SqlitePipelineRunStorageOptions {
 
 const PIPELINE_RUNS: SqliteRunTable<PipelineRunDatabaseRow, PipelineRunRecord> = {
   name: "pipeline_runs",
+  sized: true,
   toRun: rowToPipelineRunRecord,
   notFound: (projectId, id) =>
     new PipelineRunError(`[SixbSqlite] Pipeline run '${id}' not found for project '${projectId}'.`),
@@ -147,7 +148,7 @@ export class SqlitePipelineRunStorage implements PipelineRunStorage {
   }
 
   async claimNext(input: ClaimNextRunInput): Promise<TakenRun<PipelineRunRecord> | null> {
-    return claimNextSqliteRun(this.db, PIPELINE_RUNS, input.projectId)
+    return claimNextSqliteRun(this.db, PIPELINE_RUNS, input)
   }
 
   async renew(input: RenewRunInput): Promise<boolean> {

@@ -6,5 +6,5 @@ export const syncWorkerKind: WorkerKind = {
   kind: "sync",
   slots: 8,
   required: (host) => host.definitions.syncs.list().length > 0,
-  create: (host) => new SyncWorker(host, { concurrency: syncWorkerKind.slots }),
+  create: (host, { budget }) => new SyncWorker(host, { concurrency: syncWorkerKind.slots, budget }),
 }

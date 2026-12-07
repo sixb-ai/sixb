@@ -56,6 +56,8 @@ export interface ClaimNextJobInput {
   readonly projectId: string
   /** The kinds the claimer runs. */
   readonly kinds: readonly string[]
+  /** Takes only jobs no execution has spent an attempt on, as runs' `firstTryOnly` does. */
+  readonly firstTryOnly?: boolean
 }
 
 /** A job a claim took, held under its execution's token. */

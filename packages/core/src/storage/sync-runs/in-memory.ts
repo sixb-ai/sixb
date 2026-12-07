@@ -133,7 +133,7 @@ export class InMemorySyncRunStorage implements SyncRunStorage {
   async claimNext(input: ClaimNextRunInput): Promise<TakenRun<SyncRunRecord> | null> {
     const now = new Date()
 
-    for (const candidate of selectClaimCandidates(this.rows.values(), input.projectId, now)) {
+    for (const candidate of selectClaimCandidates(this.rows.values(), input, now)) {
       const plan = planRunClaim(
         cloneSyncRunRecord(candidate),
         { execution: newRunExecution(now), claimedAt: now },

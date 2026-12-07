@@ -1,8 +1,10 @@
 import type { ClaimedJob, JobLeaseInput, JobStorage } from "../storage/jobs"
 import { JOB_MAX_ATTEMPTS } from "../storage/jobs"
+import type { WorkerBudget } from "./budget"
 import { claimLoop, normalizeSlots } from "./claim-loop"
+import { stoppedByWorker } from "./errors"
 import { keepLease, type RunLease } from "./run-claim-worker"
-import { Worker } from "./worker"
+import { Worker, type WorkerRunEnd } from "./worker"
 
 /** How a worker runs one kind of job. */
 export interface JobHandler<TJob = ClaimedJob> {
@@ -41,6 +43,8 @@ export interface JobWorkerConfig {
   readonly kinds: Readonly<Record<string, JobHandler>>
   /** Jobs it runs at once. Defaults to 1. */
   readonly slots?: number
+  /** Holds the worker to its memory, as one started on its own is. Jobs have no size. */
+  readonly budget?: WorkerBudget
 }
 
 /**
@@ -54,6 +58,7 @@ export class JobWorker extends Worker {
   private readonly jobs: JobWorkerConfig["jobs"]
   private readonly handlers: ReadonlyMap<string, JobHandler>
   private readonly slots: number
+  private readonly budget: WorkerBudget | undefined
 
   constructor(config: JobWorkerConfig) {
     super()
@@ -61,6 +66,7 @@ export class JobWorker extends Worker {
     this.jobs = config.jobs
     this.handlers = new Map(Object.entries(config.kinds))
     this.slots = normalizeSlots(config.slots)
+    this.budget = config.budget
     if (this.handlers.size === 0) {
       throw new Error("[SixbWorker] A job worker needs a handler for at least one kind.")
     }
@@ -82,16 +88,25 @@ export class JobWorker extends Worker {
     return this.drainRunning(timeoutMs)
   }
 
-  protected run(signal: AbortSignal): Promise<void> {
+  protected async run(signal: AbortSignal): Promise<WorkerRunEnd> {
     const kinds = [...this.handlers.keys()]
 
-    return claimLoop({
+    const end = await claimLoop({
       slots: this.slots,
+      signal,
       claiming: AbortSignal.any([signal, this.drainSignal]),
       what: "a job",
-      claim: () => this.jobs.claimNext({ projectId: this.projectId, kinds }),
-      hold: (job, claimedAt) => this.hold(job, claimedAt, signal),
+      ...(this.budget ? { budget: this.budget } : {}),
+      claim: ({ firstTryOnly }) =>
+        this.jobs.claimNext({
+          projectId: this.projectId,
+          kinds,
+          ...(firstTryOnly ? { firstTryOnly } : {}),
+        }),
+      attempt: (job) => job.attempt,
+      hold: (job, claimedAt, held) => this.hold(job, claimedAt, held),
     })
+    return end === "recycled" ? "finished" : undefined
   }
 
   private async hold(job: ClaimedJob, claimedAt: number, signal: AbortSignal): Promise<void> {
@@ -119,7 +134,7 @@ export class JobWorker extends Worker {
         // No renewal goes out once the job is released. One already sent finds no claim to renew.
         lease.stop()
         // Another claim may hold the job by now.
-        if (!lease.lost) await this.release(job, name, held, error, signal.aborted)
+        if (!lease.lost) await this.release(job, name, held, error, stoppedByWorker(signal))
         return
       }
 
@@ -149,7 +164,7 @@ export class JobWorker extends Worker {
     if (lease.lost) return
 
     // A stop may have cut its kind short: the next claim gives the job up again, at no cost.
-    if (stopped.aborted) {
+    if (stoppedByWorker(stopped)) {
       await this.jobs.handBack(held).catch((error: unknown) => {
         console.error(`[SixbWorker] Could not hand back ${name}.`, error)
       })

@@ -1,4 +1,5 @@
 import type { SixbHostView } from "../runtime/host"
+import type { WorkerBudget } from "./budget"
 import type { Worker } from "./worker"
 
 /** A worker a kind builds: it claims its kind's work until it is stopped or drained. */
@@ -20,6 +21,11 @@ export interface WorkerKindContext {
   readonly env: Readonly<Record<string, string | undefined>>
   /** Production's values, which each branch runs with. Read again for every branch it starts. */
   readonly productionEnv: () => Promise<Readonly<Record<string, string>>>
+  /**
+   * Set for a worker started for one size: it claims only that size, and holds itself to its
+   * memory. Without it, the worker claims every size, as `sixb dev` does.
+   */
+  readonly budget?: WorkerBudget
 }
 
 /**

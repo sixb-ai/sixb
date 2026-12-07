@@ -304,4 +304,37 @@ describe("JobWorker", () => {
       "at least one kind"
     )
   })
+
+  // Read `signal.aborted` alone in `hold` to watch a job that filled its worker handed back at no
+  // cost, to fill the next one; return nothing from `run` to watch the worker restart instead.
+  test("over its memory, it retries what it holds, spending the attempt, and finishes", async () => {
+    jest.useFakeTimers()
+    const logged = spyOn(console, "error").mockImplementation(() => {})
+    const rss = { value: 100 * 1024 ** 2 }
+    const jobs = new TestJobs(testJob("a"))
+    const handler = new TestHandler()
+    const worker = new JobWorker({
+      projectId,
+      jobs,
+      kinds: { "test.index": { run: handler.handle } },
+      budget: { size: "small", memoryBytes: 1024 ** 3, rss: () => rss.value },
+    })
+
+    try {
+      await worker.start()
+      await waitForTurns()
+      expect(jobs.claims[0]).toEqual({ projectId, kinds: ["test.index"] })
+
+      rss.value = 2 * 1024 ** 3
+      jest.advanceTimersByTime(1_000)
+      await waitForTurns()
+
+      expect(jobs.retried).toMatchObject([{ key: "a" }])
+      expect(jobs.handedBack).toEqual([])
+      await worker.wait()
+    } finally {
+      await worker.stop()
+      logged.mockRestore()
+    }
+  })
 })

@@ -10,6 +10,7 @@ import {
 } from "@sixb/core/internal/storage"
 import type {
   CancelLostRunInput,
+  ClaimNextRunInput,
   HandBackRunInput,
   ListLostRunsInput,
   RenewRunInput,
@@ -27,6 +28,8 @@ export interface SqliteRunExecutionColumns {
 /** One table of recoverable runs. Only its name, and how a row reads, differ between primitives. */
 export interface SqliteRunTable<TRow extends SqliteRunExecutionColumns, TRun> {
   readonly name: "sync_runs" | "pipeline_runs" | "workflow_runs" | "projection_runs"
+  /** Set where runs record the size of worker that claims them (syncs, pipelines). */
+  readonly sized?: boolean
   /** Runs of one group run one at a time. */
   readonly group?: SqliteRunGroup<TRun>
   /**
@@ -93,13 +96,20 @@ const CLAIM_CANDIDATES = 8
  * database's one write lock from its first read and no other claim can interleave. A run whose
  * group has a running run is not ready: its sibling's lease, even a lapsed one, holds the group
  * until the sibling resumes or ends. A run lost for `STALE_RUN_AFTER_MS` is not: the sweeper ends
- * it. A run with no queue time sorts last, as PostgreSQL sorts it.
+ * it. A run with no queue time sorts last, as PostgreSQL sorts it. `input` narrows it to one size,
+ * and to runs no execution has spent an attempt on.
  */
 export function claimNextSqliteRun<
   TRow extends SqliteRunExecutionColumns,
   TRun extends ClaimableRun,
->(db: Database, table: SqliteRunTable<TRow, TRun>, projectId: string): TakenRun<TRun> | null {
+>(
+  db: Database,
+  table: SqliteRunTable<TRow, TRun>,
+  input: ClaimNextRunInput
+): TakenRun<TRun> | null {
   const { group } = table
+  const { projectId } = input
+  const bySize = table.sized && input.size !== undefined
 
   return db
     .transaction((): TakenRun<TRun> | null => {
@@ -112,6 +122,8 @@ export function claimNextSqliteRun<
             AND ${readySql(table)}
             AND (available_at IS NULL OR available_at <= ?2)
             ${group ? `AND (status = 'running' OR NOT EXISTS (${groupRunningSql(table, group)}))` : ""}
+            ${input.firstTryOnly ? "AND attempt = 0" : ""}
+            ${bySize ? "AND size = ?4" : ""}
           ORDER BY queued_at IS NULL, queued_at, id
           LIMIT ${CLAIM_CANDIDATES}
           `
@@ -119,7 +131,8 @@ export function claimNextSqliteRun<
         .all(
           projectId,
           now.toISOString(),
-          new Date(now.getTime() - STALE_RUN_AFTER_MS).toISOString()
+          new Date(now.getTime() - STALE_RUN_AFTER_MS).toISOString(),
+          ...(bySize ? [input.size ?? null] : [])
         ) as TRow[]
 
       for (const row of rows) {

@@ -8,5 +8,5 @@ export const lakeWorkerKind: WorkerKind = {
   slots: 4,
   required: (host) =>
     getLakeRetentionRuntime(host).automatic || getDatasetIngestRuntime(host).enabled,
-  create: (host) => new LakeWorker(host, { concurrency: lakeWorkerKind.slots }),
+  create: (host, { budget }) => new LakeWorker(host, { concurrency: lakeWorkerKind.slots, budget }),
 }

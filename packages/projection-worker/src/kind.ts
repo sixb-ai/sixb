@@ -6,5 +6,6 @@ export const projectionWorkerKind: WorkerKind = {
   kind: "projection",
   slots: 1,
   required: (host) => host.definitions.projections.list().length > 0,
-  create: (host) => new ProjectionWorker(host, { concurrency: projectionWorkerKind.slots }),
+  create: (host, { budget }) =>
+    new ProjectionWorker(host, { concurrency: projectionWorkerKind.slots, budget }),
 }

@@ -6,5 +6,6 @@ export const pipelineWorkerKind: WorkerKind = {
   kind: "pipeline",
   slots: 1,
   required: (host) => host.definitions.pipelines.list().length > 0,
-  create: (host) => new PipelineWorker(host, { concurrency: pipelineWorkerKind.slots }),
+  create: (host, { budget }) =>
+    new PipelineWorker(host, { concurrency: pipelineWorkerKind.slots, budget }),
 }

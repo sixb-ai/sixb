@@ -22,6 +22,7 @@ export const agentWorkerKind: WorkerKind = {
       concurrency: agentWorkerKind.slots,
       subagentConcurrency: count(context.env, "SIXB_SUBAGENT_CONCURRENCY"),
       subagentConcurrencyPerRun: count(context.env, "SIXB_SUBAGENT_CONCURRENCY_PER_RUN"),
+      budget: context.budget,
     }),
 }
 

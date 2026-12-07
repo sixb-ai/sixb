@@ -126,7 +126,7 @@ export class PgProjectionRunStorage implements ProjectionRunStorage {
   }
 
   async claimNext(input: ClaimNextRunInput): Promise<TakenRun<ClaimedProjectionRun> | null> {
-    const taken = await claimNextPgRun(this.sql, PROJECTION_RUNS, input.projectId)
+    const taken = await claimNextPgRun(this.sql, PROJECTION_RUNS, input)
     if (!taken) return null
 
     const { execution } = taken.run

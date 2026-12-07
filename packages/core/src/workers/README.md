@@ -67,6 +67,27 @@ ends, since that may leave the next run of the same sync ready. Runs of one pipe
 have no such rule: a pipeline's run side by side, each step committing against the version it read,
 and a projection's each replace against their own dataset version.
 
+### A worker started for one size
+
+A worker started for one size (`sixb worker <kind> --size <size>`) gets a `WorkerBudget`: its size,
+the memory it may use (the size's, or its container's when smaller), and a reading of its resident
+memory. `claimLoop` holds it to that. Without a budget, as in `sixb dev`, a worker claims every size
+and none of this applies.
+
+| | The worker |
+| --- | --- |
+| A claim | takes only its size (`claimNext({ size })`); work with no size, such as jobs and agent nodes, ignores it |
+| Holding anything | claims first tries only (`firstTryOnly`): a retry waits for a worker of its own |
+| Holding a retry | claims nothing else, so work that failed once can't take other work down with it again |
+| Over 60% of its memory | claims nothing more, lets what it holds finish, and its run ends `finished` |
+| Over all of its memory | aborts what it holds with `WorkerOutOfMemoryError`, which spends each attempt, then ends `finished` |
+
+Memory is read before every claim and every second. A stop hands its claims back at no cost; an
+out-of-memory abort is a failed attempt (`stoppedByWorker`), so its run retries after its backoff,
+alone, in a fresh worker. A hand-back gives its attempt back, so a run a deploy stopped is still a
+first try. DuckDB in such a worker gets the size's CPUs as `threads` and 40% of its memory as
+`memory_limit`, read from `SIXB_WORKER_SIZE`.
+
 ### What each primitive supplies
 
 `RunClaimWorker` is the mechanism for syncs, pipelines, workflows and projections: claim, lease,

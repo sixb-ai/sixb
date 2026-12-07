@@ -10,9 +10,10 @@ import type {
   TakenRun,
 } from "../storage"
 import { RUN_LEASE_MS } from "../storage/run-claim"
+import type { WorkerBudget } from "./budget"
 import { claimLoop, normalizeSlots } from "./claim-loop"
-import { WorkerAbortError } from "./errors"
-import { Worker } from "./worker"
+import { stoppedByWorker, WorkerAbortError, WorkerOutOfMemoryError } from "./errors"
+import { Worker, type WorkerRunEnd } from "./worker"
 
 /** Where a worker claims its runs from: the run table itself. */
 export interface RunClaimStorage<TRun> {
@@ -48,6 +49,8 @@ export interface RunClaimWorkerConfig<TRun> {
   readonly concurrency?: number
   /** How many executions a run gets. Defaults to five. */
   readonly maxAttempts?: number
+  /** Holds the worker to one size, as one started for that size is. Without it, it takes any. */
+  readonly budget?: WorkerBudget
 }
 
 const RENEW_EVERY_MS = RUN_LEASE_MS / 3
@@ -72,6 +75,7 @@ export abstract class RunClaimWorker<TRun extends ClaimedRun> extends Worker {
   private readonly executions: Pick<ExecutionStorage, "getById">
   private readonly slots: number
   private readonly maxAttempts: number
+  private readonly budget: WorkerBudget | undefined
 
   constructor(config: RunClaimWorkerConfig<TRun>) {
     super()
@@ -80,6 +84,7 @@ export abstract class RunClaimWorker<TRun extends ClaimedRun> extends Worker {
     this.executions = config.executions
     this.slots = normalizeSlots(config.concurrency)
     this.maxAttempts = config.maxAttempts ?? RUN_MAX_ATTEMPTS
+    this.budget = config.budget
   }
 
   /** Runs this worker executes at once. */
@@ -127,14 +132,18 @@ export abstract class RunClaimWorker<TRun extends ClaimedRun> extends Worker {
     )
   }
 
-  protected run(signal: AbortSignal): Promise<void> {
-    return claimLoop({
+  protected async run(signal: AbortSignal): Promise<WorkerRunEnd> {
+    const end = await claimLoop({
       slots: this.slots,
+      signal,
       claiming: AbortSignal.any([signal, this.drainSignal]),
       what: "a run",
-      claim: () => this.runs.claimNext({ projectId: this.projectId }),
-      hold: (taken, claimedAt) => this.hold(taken, claimedAt, signal),
+      ...(this.budget ? { budget: this.budget } : {}),
+      claim: (filter) => this.runs.claimNext({ projectId: this.projectId, ...filter }),
+      attempt: (taken) => taken.run.attempt,
+      hold: (taken, claimedAt, held) => this.hold(taken, claimedAt, held),
     })
+    return end === "recycled" ? "finished" : undefined
   }
 
   private async hold(taken: TakenRun<TRun>, claimedAt: number, signal: AbortSignal): Promise<void> {
@@ -174,7 +183,10 @@ export interface HoldClaimInput {
   readonly name: string
   /** When the claim was sent, on this process's clock. */
   readonly claimedAt: number
-  /** The worker's stop. */
+  /**
+   * The worker's stop, which hands the claim back at no cost; or its memory, a
+   * `WorkerOutOfMemoryError`, which spends the attempt.
+   */
   readonly signal: AbortSignal
   /** The attempt the claim made. */
   readonly attempt: number
@@ -226,7 +238,7 @@ export async function holdClaim(input: HoldClaimInput): Promise<void> {
     if (lease.lost) return
 
     // A worker that was stopped spent nothing.
-    const stopped = signal.aborted
+    const stopped = stoppedByWorker(signal)
     const spent = !stopped && (input.spendsAttempt?.(error) ?? true)
     try {
       const handedBack = await input.handBack(
@@ -239,12 +251,12 @@ export async function holdClaim(input: HoldClaimInput): Promise<void> {
             }
       )
 
-      // A claim the execution ended, as failed, has said all there is to say about its error.
+      // A claim the execution ended, as failed, has said all there is to say about its error. A
+      // worker over its memory has said why already: its error is only the abort.
       if (handedBack && spent) {
-        console.error(
-          `[SixbWorker] ${capitalized(name)} did not finish; it will be tried again.`,
-          error
-        )
+        const message = `[SixbWorker] ${capitalized(name)} did not finish; it will be tried again.`
+        if (signal.reason instanceof WorkerOutOfMemoryError) console.error(message)
+        else console.error(message, error)
       }
     } catch (handBackError) {
       // Its lease runs out instead.

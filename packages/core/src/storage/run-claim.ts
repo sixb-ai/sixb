@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import type { SixbFailure } from "../errors/types"
+import type { WorkerSize } from "../workers/sizes"
 
 /** Who holds a running run: the token that fences every write to it, and until when its lease lasts. */
 export interface RunExecution {
@@ -36,6 +37,13 @@ export interface TakenRun<TRun> {
 
 export interface ClaimNextRunInput {
   readonly projectId: string
+  /** Takes only runs of this size, where runs have one (syncs and pipelines). */
+  readonly size?: WorkerSize
+  /**
+   * Takes only runs no execution has spent an attempt on: a worker that holds anything leaves
+   * retries to a fresh one, so a run that took its worker down can't take others with it twice.
+   */
+  readonly firstTryOnly?: boolean
 }
 
 export interface RenewRunInput {
@@ -113,6 +121,8 @@ export function newRunExecution(now: Date): RunExecution {
 
 type ClaimCandidate = ClaimableRun & {
   readonly projectId: string
+  /** Only sync and pipeline runs have one. */
+  readonly size?: WorkerSize
   readonly queuedAt: Date
   readonly availableAt?: Date
 }
@@ -132,10 +142,11 @@ export interface ClaimCandidateOptions {
  */
 export function selectClaimCandidates<TRun extends ClaimCandidate>(
   runs: Iterable<TRun>,
-  projectId: string,
+  input: ClaimNextRunInput,
   now: Date,
   options: ClaimCandidateOptions = {}
 ): readonly TRun[] {
+  const { projectId } = input
   const stale = now.getTime() - STALE_RUN_AFTER_MS
   const leaseEnded = (run: TRun) =>
     run.execution !== undefined && run.execution.leaseExpiresAt.getTime() <= now.getTime()
@@ -148,6 +159,7 @@ export function selectClaimCandidates<TRun extends ClaimCandidate>(
     .filter(
       (run) =>
         run.projectId === projectId &&
+        isClaimableBy(run, input) &&
         (run.availableAt === undefined || run.availableAt.getTime() <= now.getTime()) &&
         ((run.status === "queued" && run.queuedAt.getTime() > stale) ||
           (run.status === "running" && leaseEnded(run) && !lapsedLongAgo(run)))
@@ -156,6 +168,33 @@ export function selectClaimCandidates<TRun extends ClaimCandidate>(
       (left, right) =>
         left.queuedAt.getTime() - right.queuedAt.getTime() || left.id.localeCompare(right.id)
     )
+}
+
+/**
+ * Whether `input`'s size and first-try rule let it take `run`, whatever state the run is in. A due
+ * waiting workflow run starts its attempts over at each park, so it is on its first try until a
+ * claim of it is handed back spent: it then keeps that claim's execution and its attempt.
+ */
+export function isClaimableBy(
+  run: {
+    readonly size?: WorkerSize
+    readonly attempt: number
+    readonly status?: string
+    readonly execution?: RunExecution
+  },
+  input: Pick<ClaimNextRunInput, "size" | "firstTryOnly">
+): boolean {
+  if (input.firstTryOnly && hasSpentAttempt(run)) return false
+  return input.size === undefined || run.size === undefined || run.size === input.size
+}
+
+function hasSpentAttempt(run: {
+  readonly attempt: number
+  readonly status?: string
+  readonly execution?: RunExecution
+}): boolean {
+  if (run.status === "waiting") return run.execution !== undefined && run.attempt > 0
+  return run.attempt > 0
 }
 
 /** What a store writes when a claim takes a run. */

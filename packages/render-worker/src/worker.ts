@@ -13,6 +13,7 @@ import {
   JobWorker,
   jobHandlers,
   RetryLater,
+  type WorkerBudget,
 } from "@sixb/core/internal/workers"
 import { renderBoardPreviews } from "./board-previews"
 import { failDocumentPdf, printDocumentPdf } from "./document-pdf"
@@ -34,6 +35,8 @@ export interface RenderWorkerHost extends RenderHost, RenderDownloadHost {
 export interface RenderWorkerOptions {
   /** Maximum renders this worker runs at once. Defaults to 2. */
   readonly concurrency?: number
+  /** Holds the worker to its size and memory, as one started for a size is. */
+  readonly budget?: WorkerBudget
 }
 
 /** How a render that failed goes on: tried again after its backoff, or given up on. */
@@ -114,6 +117,7 @@ export class RenderWorker extends JobWorker {
         })),
       }),
       slots: options.concurrency ?? DEFAULT_CONCURRENCY,
+      budget: options.budget,
     })
   }
 }

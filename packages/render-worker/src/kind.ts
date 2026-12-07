@@ -12,5 +12,6 @@ export const renderWorkerKind: WorkerKind = {
     context.apiPublicOrigin
       ? null
       : "requires --api-public-origin or SIXB_API_PUBLIC_ORIGIN (render sandboxes fetch their files from the API)",
-  create: (host) => new RenderWorker(host, { concurrency: renderWorkerKind.slots }),
+  create: (host, { budget }) =>
+    new RenderWorker(host, { concurrency: renderWorkerKind.slots, budget }),
 }

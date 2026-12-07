@@ -325,6 +325,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
               AND run.execution_lease_expires_at <= now()
               AND run.execution_lease_expires_at > (SELECT stale FROM bound)
               AND (run.available_at IS NULL OR run.available_at <= now())
+              AND (${!input.firstTryOnly} OR run.attempt = 0)
             UNION ALL
             SELECT run.id, run.wake_at, 0
             FROM workflow_runs AS run
@@ -338,6 +339,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
               AND (run.execution_lease_expires_at IS NULL
                 OR run.execution_lease_expires_at <= now())
               AND (run.available_at IS NULL OR run.available_at <= now())
+              AND (${!input.firstTryOnly} OR run.execution_token IS NULL OR run.attempt = 0)
           )
           SELECT id, clock_timestamp() AS now FROM ready ORDER BY ready_at, item, id LIMIT 1
         `
@@ -1427,6 +1429,7 @@ export class PgWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunStorag
           AND status IN ('queued', 'running')
           AND (available_at IS NULL OR available_at <= now())
           AND (status = 'queued' OR execution_lease_expires_at <= now())
+          AND (${!input.firstTryOnly} OR attempt = 0)
         ORDER BY created_at, node_run_id
         LIMIT 1
         FOR UPDATE SKIP LOCKED

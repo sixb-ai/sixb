@@ -18,6 +18,7 @@ import type {
   WorkflowRunStorage,
 } from "../storage"
 import { ORPHANED_RUN_AFTER_MS, planRunClaim, STALE_RUN_AFTER_MS } from "../storage/run-claim"
+import type { WorkerSize } from "../workers/sizes"
 import { createTestAgentExecution } from "./agent-execution"
 import { queueTestPipelineRun } from "./pipeline-execution"
 import { claimTestRun } from "./run-claim"
@@ -94,6 +95,8 @@ interface ClaimableRecord {
 interface QueueOptions {
   readonly queuedAt?: Date
   readonly projectId?: string
+  /** Kept by syncs and pipelines only. */
+  readonly size?: WorkerSize
 }
 
 /** The operations every recoverable run has, whichever store holds it. */
@@ -347,6 +350,8 @@ export function runRunClaimStorageContractSuite<TStorage extends RunClaimStorage
     describeTableClaims("Pipeline", withStorage, pipelinePrimitive)
     describeTableClaims("Workflow", withStorage, workflowPrimitive)
     describeTableClaims("Workflow agent node", withStorage, agentNodePrimitive)
+    describeSizedClaims("Sync", withStorage, syncPrimitive)
+    describeSizedClaims("Pipeline", withStorage, pipelinePrimitive)
     describeWorkflowClaims(withStorage)
 
     test("Sync: a commit is prepared by the execution that holds the run, and survives it", async () => {
@@ -1193,6 +1198,70 @@ function describeTableClaims<
       await expect(runs.getById({ projectId, id: "run" })).resolves.toMatchObject({ attempt: 1 })
     })
   })
+
+  // Reproduce: drop `firstTryOnly`'s filter from the claim; the retry is taken with the others.
+  test(`${name}: a claim for first tries leaves a run whose attempt was spent`, async () => {
+    await withStorage(async (storage) => {
+      const runs = primitiveOf(storage)
+      const at = (minute: number) => new Date(`2100-06-01T12:0${minute}:00.000Z`)
+      await runs.queue("failed", "failed", { queuedAt: at(1) })
+      await runs.queue("stopped", "stopped", { queuedAt: at(2) })
+      await runs.queue("fresh", "fresh", { queuedAt: at(3) })
+      for (const spentAttempt of [true, false]) {
+        const taken = await runs.claimNext({ projectId })
+        await runs.handBack({
+          projectId,
+          id: taken?.run.id as string,
+          executionToken: taken?.run.execution?.token as string,
+          spentAttempt,
+        })
+      }
+
+      // A stopped worker gave its attempt back, so its run is still a first try.
+      await expect(runs.claimNext({ projectId, firstTryOnly: true })).resolves.toMatchObject({
+        run: { id: "stopped", attempt: 1 },
+      })
+      await expect(runs.claimNext({ projectId, firstTryOnly: true })).resolves.toMatchObject({
+        run: { id: "fresh" },
+      })
+      expect(await runs.claimNext({ projectId, firstTryOnly: true })).toBeNull()
+      await expect(runs.claimNext({ projectId })).resolves.toMatchObject({
+        run: { id: "failed", attempt: 2 },
+      })
+    })
+  })
+}
+
+/** Syncs and pipelines record the size of worker that claims each run. */
+function describeSizedClaims<
+  TRun extends ClaimableRecord & { readonly size: WorkerSize },
+  TStorage extends RunClaimStorageContractStorage,
+>(
+  name: string,
+  withStorage: (body: (storage: TStorage) => Promise<void>) => Promise<void>,
+  primitiveOf: (
+    storage: RunClaimStorageContractStorage
+  ) => Pick<RunClaimContractPrimitive<TRun>, "queue"> & TableClaims<TRun>
+): void {
+  // Reproduce: drop the size filter from the claim; the large worker takes the older small run.
+  test(`${name}: a claim for one size takes only runs of that size`, async () => {
+    await withStorage(async (storage) => {
+      const runs = primitiveOf(storage)
+      const at = (minute: number) => new Date(`2100-06-01T12:0${minute}:00.000Z`)
+      await runs.queue("small", "small", { queuedAt: at(1) })
+      await runs.queue("large", "large", { queuedAt: at(2), size: "large" })
+
+      expect(await runs.claimNext({ projectId, size: "medium" })).toBeNull()
+      await expect(runs.claimNext({ projectId, size: "large" })).resolves.toMatchObject({
+        run: { id: "large", size: "large" },
+      })
+      expect(await runs.claimNext({ projectId, size: "large" })).toBeNull()
+      // A claim that names no size takes any, as `sixb dev` does.
+      await expect(runs.claimNext({ projectId })).resolves.toMatchObject({
+        run: { id: "small", size: "small" },
+      })
+    })
+  })
 }
 
 /** The workflows a claiming worker defines, by id: the contract's runs are all of `review`. */
@@ -1296,6 +1365,31 @@ function describeWorkflowClaims<TStorage extends RunClaimStorageContractStorage>
       const second = await claimNext(runs)
       expect(second).toMatchObject({ run: { status: "waiting", attempt: 2, wait: { nodeRunId } } })
       expect(second?.run.execution?.token).not.toBe(first?.run.execution?.token)
+    })
+  })
+
+  // Reproduce: drop `firstTryOnly`'s filter from the waiting branch of `claimNext`; the failed
+  // resume is taken again by a claim for first tries.
+  test("Workflow: a due run is a first try until a claim of it is handed back spent", async () => {
+    await withWaitingRun({ reason: "agent" }, async (runs, nodeRunId) => {
+      await runs.wake({ projectId, id: "run", nodeRunId })
+      const firstTries = () =>
+        runs.claimNext({ projectId, definitionHashes: REVIEW_HASHES, firstTryOnly: true })
+
+      // A stopped worker gave its attempt back: the run is still a first try.
+      for (const spentAttempt of [false, true]) {
+        const taken = await firstTries()
+        expect(taken).toMatchObject({ run: { status: "waiting", attempt: 1 } })
+        await runs.handBack({
+          projectId,
+          id: "run",
+          executionToken: taken?.run.execution?.token as string,
+          spentAttempt,
+        })
+      }
+
+      expect(await firstTries()).toBeNull()
+      await expect(claimNext(runs)).resolves.toMatchObject({ run: { attempt: 2 } })
     })
   })
 

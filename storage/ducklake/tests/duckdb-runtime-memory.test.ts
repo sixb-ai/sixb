@@ -45,6 +45,29 @@ describe("DuckDB runtime memory", () => {
     }
   })
 
+  test("in a worker of one size, takes its CPUs and 40% of its memory, unless config sets them", async () => {
+    // Red check: drop workerSizeConfig() from createDuckDbRuntime; DuckDB reports every core and
+    // 80% of the machine.
+    process.env.SIXB_WORKER_SIZE = "small"
+    try {
+      const sized = await createDuckDbRuntime({ config: { temp_directory: "" } })
+      const configured = await createDuckDbRuntime({
+        config: { temp_directory: "", threads: "3", memory_limit: "1GB" },
+      })
+      try {
+        expect(await setting(sized, "threads")).toBe(1n)
+        expect(await setting(sized, "memory_limit")).toBe("819.0 MiB")
+        expect(await setting(configured, "threads")).toBe(3n)
+        expect(await setting(configured, "memory_limit")).toBe("953.6 MiB")
+      } finally {
+        await sized.close()
+        await configured.close()
+      }
+    } finally {
+      delete process.env.SIXB_WORKER_SIZE
+    }
+  })
+
   test("releases memory once the runtime has been idle, and again only after new work", async () => {
     // Red check: remove the scheduleIdleRelease() call in enqueue; no release ever happens.
     jest.useFakeTimers()

@@ -3,8 +3,17 @@ export {
   backoffDelay,
   waitUnlessAborted,
 } from "../shared/backoff"
+export type { WorkerBudget } from "./budget"
+export { WORKER_SIZE_ENV, workerBudget, workerSizeFromEnv } from "./budget"
+export type { ClaimFilter, ClaimLoopEnd } from "./claim-loop"
 export { ClaimWake, claimLoop } from "./claim-loop"
-export { isAbortError, WorkerAbortError, WorkerUnhealthyError } from "./errors"
+export {
+  isAbortError,
+  stoppedByWorker,
+  WorkerAbortError,
+  WorkerOutOfMemoryError,
+  WorkerUnhealthyError,
+} from "./errors"
 export type {
   AgentModelCallCheckJob,
   AgentThreadIndexJob,
@@ -31,4 +40,7 @@ export type { KindWorker, WorkerKind, WorkerKindContext } from "./kind"
 export { countLostRuns, endLostRuns } from "./lost-runs"
 export type { HeldRun, RunClaimStorage, RunClaimWorkerConfig } from "./run-claim-worker"
 export { holdClaim, keepLease, RunClaimWorker } from "./run-claim-worker"
+export type { WorkerSize } from "./sizes"
+export { WORKER_SIZES } from "./sizes"
+export type { WorkerRunEnd } from "./worker"
 export { Worker } from "./worker"

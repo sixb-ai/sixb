@@ -49,6 +49,7 @@ export class InMemoryJobStorage implements JobStorage {
         (job) =>
           job.projectId === input.projectId &&
           input.kinds.includes(job.kind) &&
+          !(input.firstTryOnly && job.attempt > 0) &&
           isClaimableJob(job, now)
       )
       .sort(

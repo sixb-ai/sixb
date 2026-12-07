@@ -340,6 +340,18 @@ export function runJobStorageContractSuite<TStorage extends JobStorage>(
           expect(await claim(jobs)).toMatchObject({ attempt: 1 })
         }))
 
+      // Reproduce: drop the attempt filter from the claim; a worker already holding work takes a
+      // retry into the process that may be the one that killed it.
+      test("a claim for first tries leaves a job whose attempt was spent", () =>
+        withJobs(async (jobs) => {
+          await put(jobs, {})
+          await jobs.retry({ ...held(await claim(jobs)), error: "failed" })
+          await options.elapse(jobs, MINUTE)
+
+          expect(await jobs.claimNext({ projectId, kinds: [kind], firstTryOnly: true })).toBeNull()
+          expect(await claim(jobs)).toMatchObject({ attempt: 2 })
+        }))
+
       // Reproduce: let `retry` keep the replacement aside; the newer ask waits behind the old one's
       // backoff, or is dropped when it fails.
       test("a replacement waits in the job's place however its claim lets go", () =>

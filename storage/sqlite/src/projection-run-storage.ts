@@ -118,7 +118,7 @@ export class SqliteProjectionRunStorage implements ProjectionRunStorage {
   }
 
   async claimNext(input: ClaimNextRunInput): Promise<TakenRun<ClaimedProjectionRun> | null> {
-    const taken = claimNextSqliteRun(this.db, PROJECTION_RUNS, input.projectId)
+    const taken = claimNextSqliteRun(this.db, PROJECTION_RUNS, input)
     if (!taken) return null
 
     const { execution } = taken.run

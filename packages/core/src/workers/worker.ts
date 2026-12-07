@@ -7,6 +7,10 @@ const MAX_RESTARTS = 10
 const RESTART_BACKOFF: BackoffPolicy = { initialMs: 100, maxMs: 30_000 }
 const STABLE_RUN_MS = 60_000
 
+/** How a worker's `run` ended: `finished` ends the worker, as a stop does. */
+// biome-ignore lint/suspicious/noConfusingVoidType: most workers' `run` returns nothing, which says nothing.
+export type WorkerRunEnd = void | "finished"
+
 /** Base worker lifecycle with bounded restart supervision. */
 export abstract class Worker {
   private controller: AbortController | null = null
@@ -40,7 +44,10 @@ export abstract class Worker {
     }
   }
 
-  /** Resolves after stop and rejects if the bounded restart budget is exhausted. */
+  /**
+   * Resolves after stop, or once `run` says the worker is finished, and rejects if the bounded
+   * restart budget is exhausted.
+   */
   wait(): Promise<void> {
     return this.running ?? Promise.resolve()
   }
@@ -99,7 +106,11 @@ export abstract class Worker {
     return !controller.signal.aborted
   }
 
-  protected abstract run(signal: AbortSignal): Promise<void>
+  /**
+   * Does the worker's work until `signal` aborts. It returns `finished` when the worker is done
+   * before then, as one over its memory is; any other return before the stop restarts it.
+   */
+  protected abstract run(signal: AbortSignal): Promise<WorkerRunEnd>
 
   private async supervise(signal: AbortSignal, drainSignal: AbortSignal): Promise<void> {
     let restartCount = 0
@@ -109,8 +120,8 @@ export abstract class Worker {
       let failure: unknown
 
       try {
-        await this.run(signal)
-        if (signal.aborted || drainSignal.aborted) return
+        const end = await this.run(signal)
+        if (end === "finished" || signal.aborted || drainSignal.aborted) return
         failure = new Error(`[SixbWorker] ${this.constructor.name} stopped unexpectedly.`)
       } catch (error) {
         if (signal.aborted || drainSignal.aborted) return

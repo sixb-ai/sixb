@@ -25,7 +25,16 @@ import { getSandboxConnectionTokenAccess } from "@sixb/core/internal/connector-c
 import { reportRunFailure } from "@sixb/core/internal/error-reporting"
 import { createSixbError } from "@sixb/core/internal/errors"
 import { RUN_LEASE_MS } from "@sixb/core/internal/storage"
-import { ClaimWake, claimLoop, holdClaim, keepLease, Worker } from "@sixb/core/internal/workers"
+import {
+  type ClaimFilter,
+  ClaimWake,
+  claimLoop,
+  holdClaim,
+  keepLease,
+  Worker,
+  type WorkerBudget,
+  type WorkerRunEnd,
+} from "@sixb/core/internal/workers"
 import type {
   AgentRunRecord,
   ConversationAgentRunRecord,
@@ -80,6 +89,7 @@ export class AgentWorker extends Worker {
   /** Runs the children of this worker's turns, in this process. */
   private readonly children: ChildRunner | null
   private readonly slots: number
+  private readonly budget: WorkerBudget | undefined
   /** Keeps each conversation's turn vectors current, when the host has search by meaning. */
   private readonly turnIndexing: AgentTurnIndexing | undefined
   /**
@@ -98,6 +108,7 @@ export class AgentWorker extends Worker {
       "concurrency",
       options.concurrency ?? DEFAULT_AGENT_CONCURRENCY
     )
+    this.budget = options.budget
     this.turnIndexing = getAgentTurnIndexing(host)
     const hasAgentWork =
       host.definitions.models?.language !== undefined ||
@@ -127,12 +138,12 @@ export class AgentWorker extends Worker {
     return this.slots
   }
 
-  protected async run(signal: AbortSignal): Promise<void> {
+  protected async run(signal: AbortSignal): Promise<WorkerRunEnd> {
     const claiming = AbortSignal.any([signal, this.drainSignal])
     try {
       if (!this.context) {
         await waitForAbort(Number.POSITIVE_INFINITY, claiming)
-        return
+        return undefined
       }
 
       const context = this.context
@@ -141,18 +152,22 @@ export class AgentWorker extends Worker {
       // Claims alternate between the two tables, so neither kind starves the other.
       let turnsFirst = true
       try {
-        await claimLoop({
+        const end = await claimLoop({
           slots: this.slots,
+          signal,
           claiming,
           what: "agent work",
           wake: this.wake,
-          claim: async () => {
-            const work = await this.claimNext(context, turnsFirst, signal)
+          ...(this.budget ? { budget: this.budget } : {}),
+          claim: async (filter) => {
+            const work = await this.claimNext(context, turnsFirst, filter, signal)
             turnsFirst = !turnsFirst
             return work
           },
-          hold: (work, claimedAt) => this.hold(context, work, claimedAt, signal),
+          attempt: (work) => (work.kind === "turn" ? work.session.run.attempt : work.node.attempt),
+          hold: (work, claimedAt, held) => this.hold(context, work, claimedAt, held),
         })
+        return end === "recycled" ? "finished" : undefined
       } finally {
         unsubscribe()
         await repairs
@@ -208,9 +223,11 @@ export class AgentWorker extends Worker {
   private async claimNext(
     context: AgentWorkerContext,
     turnsFirst: boolean,
+    filter: ClaimFilter,
     signal: AbortSignal
   ): Promise<AgentWork | null> {
-    const claims = [() => this.claimTurn(context, signal), () => this.claimNode(context)]
+    // A turn is never run twice, so every turn is a first try.
+    const claims = [() => this.claimTurn(context, signal), () => this.claimNode(context, filter)]
     if (!turnsFirst) claims.reverse()
 
     for (const claim of claims) {
@@ -232,9 +249,13 @@ export class AgentWorker extends Worker {
     return session ? { kind: "turn", session, stop } : null
   }
 
-  private async claimNode(context: AgentWorkerContext): Promise<AgentWork | null> {
+  private async claimNode(
+    context: AgentWorkerContext,
+    filter: ClaimFilter
+  ): Promise<AgentWork | null> {
     const taken = await context.storage.workflowRuns?.agentNodes.claimNext({
       projectId: context.id,
+      ...filter,
     })
     return taken ? { kind: "node", node: taken.run } : null
   }

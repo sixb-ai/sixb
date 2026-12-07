@@ -9,6 +9,7 @@ import {
   type HandBackRunInput,
   handedBackRun,
   holdsRun,
+  isClaimableBy,
   mayFinishRun,
   newRunExecution,
   type RenewRunInput,
@@ -248,7 +249,7 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
 
     const ready = runs
       .flatMap((run) => {
-        if (!input.definitionHashes.has(run.workflowId)) return []
+        if (!input.definitionHashes.has(run.workflowId) || !isClaimableBy(run, input)) return []
 
         const ends = run.concurrencyKey === undefined ? undefined : keyEnds.get(keyOf(run))
         const readyAt = workflowRunReadyAt(run, now, ends && lastEnd(ends))
@@ -1367,7 +1368,12 @@ export class InMemoryWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRun
   async claimNext(input: ClaimNextRunInput): Promise<TakenRun<WorkflowAgentNodeRunRecord> | null> {
     const now = new Date()
     const [ready] = [...this.runs.values()]
-      .filter((run) => run.projectId === input.projectId && isReadyAgentNode(run, now))
+      .filter(
+        (run) =>
+          run.projectId === input.projectId &&
+          isClaimableBy(run, input) &&
+          isReadyAgentNode(run, now)
+      )
       .sort(
         (left, right) =>
           left.createdAt.getTime() - right.createdAt.getTime() ||

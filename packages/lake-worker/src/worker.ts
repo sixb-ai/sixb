@@ -14,6 +14,7 @@ import {
   JobWorker,
   jobHandlers,
   putJobAgain,
+  type WorkerBudget,
 } from "@sixb/core/internal/workers"
 import type { LakeRetentionReport } from "@sixb/core/lake-storage"
 import type { JobStorage } from "@sixb/core/storage"
@@ -43,6 +44,8 @@ export interface LakeWorkerHost {
 export interface LakeWorkerOptions {
   /** Maximum lake jobs this worker claims and executes at once. Defaults to 4. */
   readonly concurrency?: number
+  /** Holds the worker to its size and memory, as one started for a size is. */
+  readonly budget?: WorkerBudget
 }
 
 /**
@@ -64,6 +67,7 @@ export class LakeWorker extends JobWorker {
         "dataset.ingest.flush": { run: (job, signal) => this.flush(job, signal) },
       }),
       slots: options.concurrency ?? DEFAULT_CONCURRENCY,
+      budget: options.budget,
     })
 
     this.host = host
