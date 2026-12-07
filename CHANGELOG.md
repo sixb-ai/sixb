@@ -82,6 +82,9 @@ meaning, and moves the document editors to Sixb's own engine. It replaces 0.2.11
 - ⌘K's link field keeps the focus, so the address typed next goes into it rather than over the
   selected words.
 - The composer's model chip folds to an icon on narrow screens.
+- Work with Canva on behalf of a connected Canva user with the new `@sixb/connector-canva`: list
+  designs and export them to images, PDF or video, comment on them, upload assets, browse folders,
+  fill brand templates, resize designs and import files as designs.
 
 ### Upgrade notes
 

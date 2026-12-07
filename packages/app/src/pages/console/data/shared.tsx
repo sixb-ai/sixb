@@ -7,6 +7,7 @@ import { useDataMessages } from "./messages"
 // `assets/connector-icons/`. Any other type, such as a project's own connector, gets a plug.
 const connectorIconFiles: Readonly<Record<string, string>> = {
   "ace-iot": "ace-iot.ico",
+  canva: "canva.ico",
   companycam: "companycam.png",
   ctm: "ctm.png",
   exa: "exa.png",

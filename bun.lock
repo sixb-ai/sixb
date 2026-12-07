@@ -105,6 +105,21 @@
         "@sixb/core": "workspace:^",
       },
     },
+    "connectors/canva": {
+      "name": "@sixb/connector-canva",
+      "version": "0.1.0",
+      "dependencies": {
+        "@sixb/connector-rest": "workspace:^",
+      },
+      "devDependencies": {
+        "@sixb/core": "workspace:*",
+        "@types/bun": "latest",
+        "typescript": "^5.7.0",
+      },
+      "peerDependencies": {
+        "@sixb/core": "workspace:^",
+      },
+    },
     "connectors/companycam": {
       "name": "@sixb/connector-companycam",
       "version": "0.2.0",
@@ -1911,6 +1926,8 @@
     "@sixb/client": ["@sixb/client@workspace:packages/client"],
 
     "@sixb/connector-ace-iot": ["@sixb/connector-ace-iot@workspace:connectors/ace-iot"],
+
+    "@sixb/connector-canva": ["@sixb/connector-canva@workspace:connectors/canva"],
 
     "@sixb/connector-companycam": ["@sixb/connector-companycam@workspace:connectors/companycam"],
 

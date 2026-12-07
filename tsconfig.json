@@ -28,6 +28,7 @@
       "@sixb/client/models": ["./packages/client/src/models.ts"],
       "@sixb/client/query": ["./packages/client/src/query.ts"],
       "@sixb/connector-ace-iot": ["./connectors/ace-iot/src/index.ts"],
+      "@sixb/connector-canva": ["./connectors/canva/src/index.ts"],
       "@sixb/connector-companycam": ["./connectors/companycam/src/index.ts"],
       "@sixb/connector-ctm": ["./connectors/ctm/src/index.ts"],
       "@sixb/connector-exa": ["./connectors/exa/src/index.ts"],
