@@ -30,18 +30,13 @@ describe("sixb serve worker", () => {
     [
       "an unknown worker type",
       { workerType: "missing" },
-      "Unknown worker 'missing'. Available: sync, agent, pipeline, projection, workflow, lake",
+      "Unknown worker 'missing'. Available: projection, pipeline, workflow, sync, lake, render",
     ],
     [
       "the action worker",
       { workerType: "action" },
-      "[SixbWorker] 'action' is no longer a worker type: Actions run in the process that " +
+      "[SixbWorker] 'action' is no longer a worker kind: Actions run in the process that " +
         "requests them (API, workflows, syncs). Remove it from the command.",
-    ],
-    [
-      "an invalid concurrency",
-      { workerType: "sync", concurrency: "0" },
-      "Invalid worker concurrency '0'",
     ],
   ])("rejects %s before loading the runtime", async (_case, options, message) => {
     const result = await runInProcess(() => runWorker({ entry: validProject, ...options }))

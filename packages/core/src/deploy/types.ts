@@ -84,8 +84,6 @@ export interface DeployWorkersConfig {
    * for.
    */
   readonly types?: readonly DeployWorkerType[] | "all"
-  /** Jobs each worker type runs at once inside one process. */
-  readonly concurrency?: Readonly<Partial<Record<DeployWorkerType, number>>>
   /** Added to the deployment's `env` for the workers only. */
   readonly env?: DeployEnv
   readonly process?: DeployScalableProcessOptions

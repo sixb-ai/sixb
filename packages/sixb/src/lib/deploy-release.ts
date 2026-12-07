@@ -237,12 +237,7 @@ export function lakeWorkChecks(config: DeployConfig): readonly DeployCheck[] {
 
 function workerGroupArgs(options: DeployWorkersConfig): string[] {
   const types = options.types === undefined || options.types === "all" ? [] : options.types
-  const args = ["worker-group", ...types]
-
-  for (const [workerType, concurrency] of Object.entries(options.concurrency ?? {})) {
-    args.push("--concurrency", `${workerType}=${concurrency}`)
-  }
-  return args
+  return ["worker-group", ...types]
 }
 
 function projectProcess(

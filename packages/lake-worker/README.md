@@ -64,9 +64,8 @@ await worker.start()
 When retention does not run on its own and no dataset can be ingested, nothing requests any work
 and the worker idles, so a deployment can always list it.
 
-Four jobs run at once by default, so the flushes of several datasets run together and beside a long
-retention run, of which there is one at a time. Set `--concurrency` on `sixb serve worker lake`, or
-`SIXB_LAKE_WORKER_CONCURRENCY`.
+Four jobs run at once (`lakeWorkerKind.slots`), so the flushes of several datasets run together and
+beside a long retention run, of which there is one at a time.
 
 ## Verification
 

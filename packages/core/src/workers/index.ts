@@ -26,6 +26,7 @@ export type {
 export { jobHandlers, jobName, putJob, putJobAgain } from "./job-kinds"
 export type { JobHandler, JobWorkerConfig } from "./job-worker"
 export { JobWorker, RetryLater } from "./job-worker"
+export type { KindWorker, WorkerKind, WorkerKindContext } from "./kind"
 export { countLostRuns, endLostRuns } from "./lost-runs"
 export type { HeldRun, RunClaimStorage, RunClaimWorkerConfig } from "./run-claim-worker"
 export { holdClaim, keepLease, RunClaimWorker } from "./run-claim-worker"

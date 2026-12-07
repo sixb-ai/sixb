@@ -140,15 +140,12 @@ describe("deploy release", () => {
     })
   })
 
-  // Reproduce: rename `--no-migrate` or `--concurrency` in command-line.ts, or drop an
+  // Reproduce: rename `--no-migrate` in command-line.ts, or drop an
   // option from a role's command, and this fails for the release that uses it.
   test("starts every Sixb service with a command the CLI accepts", () => {
     const built = release({
       services: {
-        workers: {
-          types: ["sync", "agent"],
-          concurrency: { sync: 2, agent: 8 },
-        },
+        workers: { types: ["sync", "agent"] },
       },
     })
     const roles: Readonly<Record<string, ProductionRole>> = {
@@ -180,9 +177,7 @@ describe("deploy release", () => {
       kind: "command",
       id: "env:pull",
     })
-    expect(commandLine(built, "workers")).toBe(
-      "sixb serve worker-group sync agent --concurrency sync=2 --concurrency agent=8 --no-migrate"
-    )
+    expect(commandLine(built, "workers")).toBe("sixb serve worker-group sync agent --no-migrate")
   })
 
   // The API and the workers run Actions in process, and wait for those in flight before closing

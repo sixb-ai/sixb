@@ -116,7 +116,7 @@ source.
 ## Export Surfaces
 
 - Exports are curated — never re-export something from a barrel just because it exists. If nothing imports it, it does not belong on a public surface; a selector or helper that can only return nothing is dead API.
-- A package root (`.`) is for app authors: `@sixb/core` exports the authoring API (`define*`, `createSixb`, config types, and the `InMemory*` providers that fill a `createSixb` slot); other packages export only what consumers call (workers export just their `*Worker` class).
+- A package root (`.`) is for app authors: `@sixb/core` exports the authoring API (`define*`, `createSixb`, config types, and the `InMemory*` providers that fill a `createSixb` slot); other packages export only what consumers call (workers export their `*Worker` class and the kind that runs it).
 - These five are the provider contracts a third party implements: `@sixb/core/{broker,sandboxes,lake-storage,blob-storage/server,auth/strategy}`.
 - `@sixb/core/storage` is broader: it is both the read/run-history contract and where the in-memory storage implementations live. A third-party storage provider is not supported in 0.1.x — the materialization contract is still moving.
 - A type that appears in a public interface signature must be exported from the same subpath as the interface, or the interface cannot be implemented from outside.

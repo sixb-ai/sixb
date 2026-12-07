@@ -145,22 +145,22 @@ Schema-using services migrate storage and prepare declared query structures at s
 
 ## Worker options
 
-Set concurrency for one worker or per worker type in a group:
+Each kind of worker runs a fixed number of jobs at once:
 
-```bash
-sixb serve worker sync --concurrency 2
-sixb serve worker-group sync agent --concurrency sync=2 --concurrency agent=8
-```
-
-Agent workers default to 8 concurrent jobs, lake workers to 4, render workers to 2, and other types to 1. The same per-type options work with `sixb dev`.
-
-Set `SIXB_<TYPE>_WORKER_CONCURRENCY` to configure concurrency through the environment. Command flags take precedence. Replicas multiply the total concurrency.
+| Kind | At once | Why |
+| --- | ---: | --- |
+| `sync` | 8 | A sync mostly waits on its source |
+| `agent` | 8 | A turn mostly waits on its model |
+| `lake` | 4 | |
+| `branches` | 4 | |
+| `render` | 2 | |
+| `pipeline`, `projection`, `workflow` | 1 | A pipeline's SQL uses every core it has, and a projection writes as fast as PostgreSQL takes it |
 
 The orchestrator indexes [vector profiles](../ontology/properties.md#configure-vector-search) and conversations for search, and checks on video generations, up to 8 at once.
 
 Agent turns have no time or step limit: a turn runs until the agent answers or someone stops it. Set [AI limits](../models/usage-and-limits.md) to cap what a turn can spend.
 
-When the agent [delegates](../models/overview.md#it-delegates), its sub-agents run in the same worker as its turn. Each agent worker runs up to 4 sub-agents at once, and one turn keeps up to 4 at work. Change them with `--subagent-concurrency` and `--subagent-concurrency-per-run`, or `SIXB_SUBAGENT_CONCURRENCY` and `SIXB_SUBAGENT_CONCURRENCY_PER_RUN`, on the same commands.
+When the agent [delegates](../models/overview.md#it-delegates), its sub-agents run in the same worker as its turn. Each agent worker runs up to 4 sub-agents at once, and one turn keeps up to 4 at work. Change them with `SIXB_SUBAGENT_CONCURRENCY` and `SIXB_SUBAGENT_CONCURRENCY_PER_RUN`, or with `--subagent-concurrency` and `--subagent-concurrency-per-run` on `sixb dev`.
 
 ## Environment variables
 

@@ -102,14 +102,12 @@ describe("sixb serve worker-group (e2e)", () => {
     "starts only the selected worker types",
     async () => {
       const { ready, logEntries } = await startThenStop(
-        ["worker-group", "sync", "agent", "--concurrency", "sync=2", "--concurrency", "agent=6"],
+        ["worker-group", "sync", "agent"],
         "worker-group",
         ["sync", "agent"]
       )
 
       expect(ready).toBe(true)
-      // Each worker's concurrency is `worker-registry.test.ts`'s to prove: most claim one run at a
-      // time, so a claim no longer shows it.
       const claimed = claimedWorkerTypes(logEntries)
       expect(claimed.has("sync")).toBe(true)
       expect(claimed.has("agent")).toBe(true)

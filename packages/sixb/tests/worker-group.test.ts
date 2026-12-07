@@ -32,12 +32,7 @@ describe("sixb serve worker-group", () => {
     [
       "a group that still names the action worker",
       { workerTypes: ["sync", "action"] },
-      "'action' is no longer a worker type",
-    ],
-    [
-      "an invalid typed concurrency",
-      { workerTypes: ["sync"], concurrency: ["sync=0"] },
-      "Invalid worker concurrency '0'",
+      "'action' is no longer a worker kind",
     ],
   ])("rejects %s before loading the runtime", async (_case, options, message) => {
     const result = await runInProcess(() => runWorkerGroup({ entry: validProject, ...options }))
@@ -75,9 +70,9 @@ describe("sixb serve worker-group", () => {
     // operator saw one line about agents and never learned sync, pipeline and projection were
     // never attempted. The three facts: what blocked, what it cost, and the way out — the last as
     // a remediation in its own section of the panel.
-    expect(output).toContain("3 that were ready (sync, pipeline, projection)")
+    expect(output).toContain("3 that were ready (projection, pipeline, sync)")
     expect(output).toContain("Try this")
-    expect(output).toContain("sixb serve worker-group sync pipeline projection")
+    expect(output).toContain("sixb serve worker-group projection pipeline sync")
     const logEntries = await readLogEntries(logPath)
     expect(logEntries.some((entry) => entry.type === "storage:migrate")).toBe(false)
   })

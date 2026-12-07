@@ -165,7 +165,7 @@ export function workerItems(
 ): KeyValueItem[] {
   return workers.map((worker) => ({
     label: worker.type,
-    value: `concurrency ${worker.concurrency}`,
+    value: `slots ${worker.concurrency}`,
   }))
 }
 

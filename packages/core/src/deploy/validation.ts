@@ -91,11 +91,10 @@ function services(value: unknown): void {
         })
       }
     } else {
-      knownKeys(options, ["types", "concurrency", "env", "process"], path)
+      knownKeys(options, ["types", "env", "process"], path, {
+        concurrency: "Each kind of worker holds a fixed number of claims; remove the setting.",
+      })
       if (options.types !== undefined) workerTypes(options.types, `${path}.types`)
-      if (options.concurrency !== undefined) {
-        workerConcurrency(options.concurrency, `${path}.concurrency`)
-      }
       if (options.process !== undefined) {
         processOptions(options.process, `${path}.process`, SCALABLE_PROCESS_OPTIONS)
       }
@@ -148,20 +147,6 @@ function workerTypes(value: unknown, path: string): void {
       throw new Error(`[SixbDeploy] ${path} lists ${workerType} more than once.`)
     }
     seen.add(workerType)
-  }
-}
-
-function workerConcurrency(value: unknown, path: string): void {
-  const config = record(value, path)
-  for (const [workerType, concurrency] of Object.entries(config)) {
-    if (workerType === "action") throw removedActionWorker(path)
-    if (!(DEPLOY_WORKER_TYPES as readonly string[]).includes(workerType)) {
-      throw new Error(
-        `[SixbDeploy] ${path} has unknown worker type "${workerType}". ` +
-          `Available: ${DEPLOY_WORKER_TYPES.join(", ")}.`
-      )
-    }
-    positiveInteger(concurrency, `${path}.${workerType}`)
   }
 }
 

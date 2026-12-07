@@ -112,8 +112,8 @@ at the middle of its segment, and the poster at the instant the root's `data-pos
 `hyperframes snapshot`, from a project that holds those scenes and the ones on screen with them, as
 JPEGs at most 1,280 pixels wide. After three attempts, the scenes keep none.
 
-How many renders run at once is the worker's concurrency, two by default
-(`workerConcurrency.render`), for each worker process. There is no per-project limit, so a project
+How many renders run at once is the worker's slots, two (`renderWorkerKind.slots`), for each worker
+process. There is no per-project limit, so a project
 renders as many segments at once as its render workers claim: four workers of one, or two of two,
 render four. Each job's lease is renewed every 20 seconds while it runs, so a render that takes an
 hour is never claimed twice; one whose worker died is claimed again a minute later.

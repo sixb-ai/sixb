@@ -33,11 +33,6 @@ export const CLI_OPTION_DEFINITIONS = {
     summary: "Public API origin",
     kind: "string",
   },
-  concurrency: {
-    syntax: "--concurrency <value>",
-    summary: "Concurrent jobs: count for worker; repeat type=count for dev/worker-group",
-    kind: "string",
-  },
   "subagent-concurrency": {
     syntax: "--subagent-concurrency <count>",
     summary: "Child agents an agent worker runs at once (default: 4)",
@@ -229,7 +224,6 @@ const commandTree: readonly CommandNode[] = [
       "api-port",
       "api-host",
       "api-public-origin",
-      "concurrency",
       "subagent-concurrency",
       "subagent-concurrency-per-run",
       "app-public-origin",
@@ -237,7 +231,6 @@ const commandTree: readonly CommandNode[] = [
       "branch",
       "take-over",
     ],
-    repeatable: ["concurrency"],
   }),
   {
     name: "serve",
@@ -276,14 +269,7 @@ const commandTree: readonly CommandNode[] = [
         {
           path: ["serve", "worker"],
           usage: "sixb serve worker <sync|agent|pipeline|projection|workflow> [options]",
-          options: [
-            "entry",
-            "no-migrate",
-            "api-public-origin",
-            "concurrency",
-            "subagent-concurrency",
-            "subagent-concurrency-per-run",
-          ],
+          options: ["entry", "no-migrate", "api-public-origin"],
           minimumPositionals: 1,
           maximumPositionals: 1,
         }
@@ -291,15 +277,7 @@ const commandTree: readonly CommandNode[] = [
       command("serve:worker-group", "Run several queue workers in one process", {
         path: ["serve", "worker-group"],
         usage: "sixb serve worker-group [types...] [options]",
-        options: [
-          "entry",
-          "no-migrate",
-          "api-public-origin",
-          "concurrency",
-          "subagent-concurrency",
-          "subagent-concurrency-per-run",
-        ],
-        repeatable: ["concurrency"],
+        options: ["entry", "no-migrate", "api-public-origin"],
         maximumPositionals: Number.POSITIVE_INFINITY,
       }),
     ],
@@ -499,11 +477,6 @@ export function stringOption(options: ParsedCliOptions, name: CliOptionName): st
 
 export function booleanOption(options: ParsedCliOptions, name: CliOptionName): boolean {
   return options[name] === true
-}
-
-export function repeatedOption(options: ParsedCliOptions, name: CliOptionName): readonly string[] {
-  const value = options[name]
-  return Array.isArray(value) ? value : typeof value === "string" ? [value] : []
 }
 
 /**

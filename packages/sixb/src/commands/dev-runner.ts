@@ -23,7 +23,6 @@ import { type LoadedSixbHost, loadSixbFromEntry } from "../lib/loadSixb"
 import { stopQuietly } from "../lib/role-lifecycle"
 import { startSixbRuntime, stopSixbProviders } from "../lib/runtime"
 import { generateProjectTypes } from "../lib/typegen"
-import { resolveSubagentConcurrency, resolveWorkerConcurrency } from "../lib/worker-concurrency"
 import { devView, renderCliError, renderStatic, startTask } from "../ui"
 
 export interface DevOptions {
@@ -34,7 +33,6 @@ export interface DevOptions {
   apiHost?: string
   apiPublicOrigin?: string
   appPublicOrigin?: string
-  concurrency?: readonly string[]
   subagentConcurrency?: string
   subagentConcurrencyPerRun?: string
   /** Also open the app in a desktop window. The supervisor does, so the window outlives restarts. */
@@ -49,11 +47,16 @@ export async function runDevRuntime(options: DevOptions = {}) {
   // A branch runs as production does, with production's NODE_ENV: whatever started it set it.
   if (!process.env.SIXB_BRANCH) process.env.NODE_ENV = "development"
 
-  const workerConcurrency = resolveWorkerConcurrency(options.concurrency)
-  const subagents = resolveSubagentConcurrency({
-    perWorker: options.subagentConcurrency,
-    perRun: options.subagentConcurrencyPerRun,
-  })
+  // The flags set what the agent worker reads from the environment otherwise.
+  const env = {
+    ...process.env,
+    ...(options.subagentConcurrency
+      ? { SIXB_SUBAGENT_CONCURRENCY: options.subagentConcurrency }
+      : {}),
+    ...(options.subagentConcurrencyPerRun
+      ? { SIXB_SUBAGENT_CONCURRENCY_PER_RUN: options.subagentConcurrencyPerRun }
+      : {}),
+  }
   const entry = resolve(options.entry ?? "sixb.config.ts")
 
   const send = (message: DevChildMessage) => process.send?.(message)
@@ -156,8 +159,7 @@ export async function runDevRuntime(options: DevOptions = {}) {
         stop: () => server.stop({ timeoutMs: 0 }),
       },
       agentApiBaseUrl: topology.apiPublicOrigin,
-      workerConcurrency,
-      ...subagents,
+      env,
     })
     abort.signal.throwIfAborted()
 
@@ -176,15 +178,10 @@ export async function runDevRuntime(options: DevOptions = {}) {
       apiDocsUrl: apiDocsUrl(topology),
       wsUrl: apiEventsUrl(topology),
       appUrl: customAppServer ? servedUrl(topology) : null,
-      workers: [
-        { type: "agent", worker: runtime.agentWorker },
-        { type: "projection", worker: runtime.projectionWorker },
-        { type: "pipeline", worker: runtime.pipelineWorker },
-        { type: "workflow", worker: runtime.workflowWorker },
-        { type: "sync", worker: runtime.syncWorker },
-        { type: "lake", worker: runtime.lakeWorker },
-        { type: "render", worker: runtime.renderWorker },
-      ].flatMap(({ type, worker }) => (worker ? [{ type, concurrency: worker.concurrency }] : [])),
+      workers: runtime.workers.map(({ kind, worker }) => ({
+        type: kind,
+        concurrency: worker.concurrency,
+      })),
       warnings: [
         ...(branch
           ? branchNotice(branch.takenAt, apiUrl(topology), { header: hosted !== null })

@@ -1,3 +1,4 @@
+import type { KindWorker } from "@sixb/core/internal/workers"
 import { SixbCliError } from "../lib/errors"
 import { type LoadedSixbHost, loadSixbFromEntry } from "../lib/loadSixb"
 import { resolveRuntimeEntry } from "../lib/production"
@@ -9,17 +10,7 @@ const DEFAULT_WORKER_DRAIN_TIMEOUT_MS = 60_000
 import { recordApiPublicOrigin, stopSixbProviders, waitForWorkerFailure } from "../lib/runtime"
 import { assertShareableProviders } from "../lib/shareable-providers"
 import { migrateStorageForRole } from "../lib/storage-migration"
-import {
-  resolveSingleWorkerConcurrency,
-  resolveSubagentConcurrency,
-} from "../lib/worker-concurrency"
-import {
-  agentRuntimeRequired,
-  createWorkerForType,
-  resolveWorkerTypeToStart,
-  unmetWorkerRequirement,
-  type WorkerProcess,
-} from "../lib/worker-registry"
+import { unmetWorkerRequirements, workerKindContext, workerKindNamed } from "../lib/worker-kinds"
 import { printStopping, renderCliError, renderStatic, roleView, startTask } from "../ui"
 
 export interface WorkerOptions {
@@ -27,26 +18,18 @@ export interface WorkerOptions {
   noMigrate?: boolean
   workerType?: string
   apiPublicOrigin?: string
-  concurrency?: string
-  subagentConcurrency?: string
-  subagentConcurrencyPerRun?: string
 }
 
 export async function runWorker(options: WorkerOptions = {}) {
   process.env.NODE_ENV = "production"
 
-  const workerType = resolveWorkerTypeToStart(options.workerType)
-  const workerConcurrency = resolveSingleWorkerConcurrency(workerType, options.concurrency)
-  const subagents = resolveSubagentConcurrency({
-    perWorker: options.subagentConcurrency,
-    perRun: options.subagentConcurrencyPerRun,
-  })
+  const kind = workerKindNamed(options.workerType)
   const entry = await resolveRuntimeEntry({ entry: options.entry })
 
   const app = startTask("worker", "Loading runtime")
 
   let sixb: LoadedSixbHost | null = null
-  let worker: WorkerProcess | null = null
+  let worker: KindWorker | null = null
 
   try {
     sixb = await loadSixbFromEntry(entry)
@@ -56,17 +39,11 @@ export async function runWorker(options: WorkerOptions = {}) {
 
     // Before the migration, which is the first thing here that changes something: this used to
     // bring the schema up to date and then refuse to run.
-    const unmet = unmetWorkerRequirement(
-      workerType,
-      {
-        agentApiBaseUrl: options.apiPublicOrigin,
-      },
-      agentRuntimeRequired(sixb.definitions),
-      sixb
-    )
+    const context = workerKindContext(sixb, { apiPublicOrigin: options.apiPublicOrigin })
+    const [unmet] = unmetWorkerRequirements(sixb, [kind], context)
     if (unmet) {
       throw new SixbCliError(
-        `[SixbCLI] \`sixb serve worker ${workerType}\` cannot start: it ${unmet}.`
+        `[SixbCLI] \`sixb serve worker ${kind.kind}\` cannot start: it ${unmet.reason}.`
       )
     }
 
@@ -78,22 +55,18 @@ export async function runWorker(options: WorkerOptions = {}) {
 
     app.step("Starting worker")
 
-    worker = createWorkerForType(sixb, workerType, {
-      agentApiBaseUrl: options.apiPublicOrigin,
-      workerConcurrency,
-      ...subagents,
-    })
+    worker = kind.create(sixb, context)
     await worker.start()
 
-    const workerId = `${workerType}-worker-${sixb.id}`
+    const workerId = `${kind.kind}-worker-${sixb.id}`
     app.stop()
     await renderStatic(
       roleView({
-        command: `worker ${workerType}`,
+        command: `worker ${kind.kind}`,
         name: sixb.id,
         items: [
           { label: "worker", value: workerId },
-          { label: "concurrency", value: String(worker.concurrency) },
+          { label: "slots", value: String(worker.concurrency) },
         ],
         storage: migration.summary,
       })

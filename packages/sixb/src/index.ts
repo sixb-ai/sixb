@@ -8,7 +8,6 @@ import {
   CliUsageError,
   isProjectCommand,
   parseCliArgs,
-  repeatedOption,
   showsUsageHelp,
   stringOption,
   wantsManagementJson,
@@ -104,7 +103,6 @@ async function main(): Promise<void> {
   setCommandPath(parsed.path)
   const { options, positionals } = parsed
   const getFlag = (name: CliOptionName) => stringOption(options, name)
-  const getFlags = (name: CliOptionName) => repeatedOption(options, name)
   const hasFlag = (name: CliOptionName) => booleanOption(options, name)
 
   switch (parsed.id) {
@@ -118,7 +116,6 @@ async function main(): Promise<void> {
         apiHost: getFlag("api-host"),
         apiPublicOrigin: getFlag("api-public-origin"),
         appPublicOrigin: getFlag("app-public-origin"),
-        concurrency: getFlags("concurrency"),
         subagentConcurrency: getFlag("subagent-concurrency"),
         subagentConcurrencyPerRun: getFlag("subagent-concurrency-per-run"),
         desktop: hasFlag("desktop"),
@@ -135,9 +132,6 @@ async function main(): Promise<void> {
         noMigrate: hasFlag("no-migrate"),
         workerType: positionals[0],
         apiPublicOrigin: getFlag("api-public-origin"),
-        concurrency: getFlag("concurrency"),
-        subagentConcurrency: getFlag("subagent-concurrency"),
-        subagentConcurrencyPerRun: getFlag("subagent-concurrency-per-run"),
       })
       break
     }
@@ -149,9 +143,6 @@ async function main(): Promise<void> {
         noMigrate: hasFlag("no-migrate"),
         workerTypes: positionals,
         apiPublicOrigin: getFlag("api-public-origin"),
-        concurrency: getFlags("concurrency"),
-        subagentConcurrency: getFlag("subagent-concurrency"),
-        subagentConcurrencyPerRun: getFlag("subagent-concurrency-per-run"),
       })
       break
     }

@@ -32,6 +32,7 @@ import { reportEventDeliveryFailure } from "@sixb/core/internal/error-reporting"
 import { SyncRunDispatcher } from "@sixb/core/internal/syncs"
 import type { LakeMaintenance, LakeRetentionOptions } from "@sixb/core/lake-storage"
 import { createTestSixb } from "@sixb/core/testing"
+import { syncWorkerKind } from "@sixb/sync-worker"
 import { createTestingScope } from "../../core/src/execution/scopes"
 import {
   migrateRuntimeStorage,
@@ -246,11 +247,11 @@ describe("startSixbRuntime", () => {
 
     const runtime = await startSixbRuntime(sixb, { cohostWorkers: true })
 
-    expect(runtime.agentWorker).toBeNull()
-    expect(runtime.syncWorker).toBeNull()
-    expect(runtime.projectionWorker).toBeNull()
-    expect(runtime.pipelineWorker).toBeNull()
-    expect(runtime.workflowWorker).toBeNull()
+    expect(runtime.worker("agent")).toBeNull()
+    expect(runtime.worker("sync")).toBeNull()
+    expect(runtime.worker("projection")).toBeNull()
+    expect(runtime.worker("pipeline")).toBeNull()
+    expect(runtime.worker("workflow")).toBeNull()
     expect(runtime.orchestratorWorker).toBeNull()
     expect(runtime.warnings).toHaveLength(0)
 
@@ -395,10 +396,10 @@ describe("startSixbRuntime", () => {
 
     const runtime = await startSixbRuntime(sixb, { cohostWorkers: false })
 
-    expect(runtime.agentWorker).toBeNull()
-    expect(runtime.syncWorker).toBeNull()
-    expect(runtime.projectionWorker).toBeNull()
-    expect(runtime.workflowWorker).toBeNull()
+    expect(runtime.worker("agent")).toBeNull()
+    expect(runtime.worker("sync")).toBeNull()
+    expect(runtime.worker("projection")).toBeNull()
+    expect(runtime.worker("workflow")).toBeNull()
 
     await runtime.stop()
   })
@@ -454,13 +455,9 @@ describe("startSixbRuntime", () => {
       syncs: [sync],
     })
 
-    const runtime = await startSixbRuntime(sixb, {
-      cohostWorkers: true,
-      workerConcurrency: { sync: 3 },
-    })
+    const runtime = await startSixbRuntime(sixb, { cohostWorkers: true })
 
-    expect(runtime.syncWorker).not.toBeNull()
-    expect(runtime.syncWorker?.concurrency).toBe(3)
+    expect(runtime.worker("sync")?.concurrency).toBe(syncWorkerKind.slots)
 
     await new SyncRunDispatcher({
       branch: null,
@@ -516,8 +513,8 @@ describe("startSixbRuntime", () => {
     })
 
     const runtime = await startSixbRuntime(sixb, { cohostWorkers: true })
-    expect(runtime.lakeWorker).not.toBeNull()
-    expect(runtime.syncWorker).toBeNull()
+    expect(runtime.worker("lake")).not.toBeNull()
+    expect(runtime.worker("sync")).toBeNull()
 
     await waitFor(
       async () => passes.length,
@@ -548,7 +545,7 @@ describe("startSixbRuntime", () => {
 
     const runtime = await startSixbRuntime(sixb, { cohostWorkers: true })
     try {
-      expect(runtime.lakeWorker).not.toBeNull()
+      expect(runtime.worker("lake")).not.toBeNull()
 
       const committed = Promise.withResolvers<string>()
       const unsubscribe = await sixb.events.subscribe(
@@ -626,7 +623,7 @@ describe("startSixbRuntime", () => {
     let runtime: Awaited<ReturnType<typeof startSixbRuntime>> | null = null
     try {
       runtime = await startSixbRuntime(sixb, { cohostWorkers: true })
-      expect(runtime.projectionWorker).not.toBeNull()
+      expect(runtime.worker("projection")).not.toBeNull()
 
       await sixb.events.append({
         events: [
@@ -709,7 +706,7 @@ describe("startSixbRuntime", () => {
     try {
       runtime = await startSixbRuntime(sixb, { cohostWorkers: true })
 
-      expect(runtime.pipelineWorker).not.toBeNull()
+      expect(runtime.worker("pipeline")).not.toBeNull()
       expect(runtime.orchestratorWorker).not.toBeNull()
       expect(runtime.warnings).toHaveLength(0)
 
@@ -764,7 +761,7 @@ describe("startSixbRuntime", () => {
     let runtime: Awaited<ReturnType<typeof startSixbRuntime>> | null = null
     try {
       runtime = await startSixbRuntime(sixb, { cohostWorkers: true })
-      expect(runtime.workflowWorker).not.toBeNull()
+      expect(runtime.worker("workflow")).not.toBeNull()
       expect(runtime.orchestratorWorker).not.toBeNull()
       expect(runtime.warnings).toHaveLength(0)
 

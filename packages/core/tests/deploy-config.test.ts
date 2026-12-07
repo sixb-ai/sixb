@@ -34,7 +34,6 @@ describe("deploy config validation", () => {
         orchestrator: { process: { killTimeoutMs: 30_000 } },
         workers: {
           types: ["sync", "agent", "workflow"],
-          concurrency: { sync: 2, agent: 8 },
           process: { instances: 2, maxMemory: "1.5G" },
         },
       },
@@ -99,7 +98,7 @@ describe("deploy config validation", () => {
     rejects(config({ shares: {} }), "shares.domain must be a non-empty string")
   })
 
-  test("checks worker types and concurrency", () => {
+  test("checks worker types", () => {
     rejects(config({ services: { workers: { types: [] } } }), "non-empty list of worker types")
     rejects(
       config({ services: { workers: { types: ["sync", "sentinel"] } } }),
@@ -110,8 +109,8 @@ describe("deploy config validation", () => {
       "lists sync more than once"
     )
     rejects(
-      config({ services: { workers: { concurrency: { agent: 0 } } } }),
-      "services.workers.concurrency.agent must be a positive integer"
+      config({ services: { workers: { concurrency: { agent: 2 } } } }),
+      "Each kind of worker holds a fixed number of claims"
     )
   })
 
@@ -120,10 +119,6 @@ describe("deploy config validation", () => {
     rejects(
       config({ services: { workers: { types: ["sync", "action"] } } }),
       `services.workers.types names "action", which is no longer a worker type: ${removed}`
-    )
-    rejects(
-      config({ services: { workers: { concurrency: { action: 1 } } } }),
-      `services.workers.concurrency names "action", which is no longer a worker type: ${removed}`
     )
   })
 
