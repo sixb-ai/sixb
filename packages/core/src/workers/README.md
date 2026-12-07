@@ -59,7 +59,8 @@ so a run taken twice is impossible rather than a duplicate to detect.
 
 `keepLease` is the renewal and the giving up, shared by `RunClaimWorker`, `JobWorker` and the agent
 worker; `holdClaim` holds one claimed run or workflow agent node through it, and `claimLoop` runs
-the slots and the idle look. Storage renews only a live lease under the same token, so a renewal
+the slots and the idle look for all three. The agent worker also wakes its loop when a turn is
+queued (`ClaimWake`), so an answer starts without waiting out the look. Storage renews only a live lease under the same token, so a renewal
 that returns false means the run is no longer this worker's: another claim took it, or its lease
 ended, or it was handed back. The execution aborts and hands nothing back. A worker with nothing to take looks again a second later, or as soon as a run it held
 ends, since that may leave the next run of the same sync ready. Runs of one pipeline or projection

@@ -12437,7 +12437,7 @@ describe("AgentWorker", () => {
     }
   })
 
-  // Removal proof: keep `turnsFirst` true in AgentWorker.claimLoop; with one slot, the second turn
+  // Removal proof: keep `turnsFirst` true in AgentWorker.run; with one slot, the second turn
   // runs before the workflow's node, and a busy conversation starves workflows.
   test("alternates its claims between conversation turns and workflow agent nodes", async () => {
     const started: string[] = []

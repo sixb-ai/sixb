@@ -4,6 +4,20 @@ import { waitUnlessAborted } from "../shared/backoff"
 const IDLE_MS = 1_000
 const MAX_CONSECUTIVE_CLAIM_FAILURES = 5
 
+/** Ends a claim loop's idle wait early: when a claim it held ends, or when work is queued. */
+export class ClaimWake {
+  private controller = new AbortController()
+
+  get signal(): AbortSignal {
+    return this.controller.signal
+  }
+
+  wake(): void {
+    this.controller.abort()
+    this.controller = new AbortController()
+  }
+}
+
 export interface ClaimLoopInput<T> {
   /** Claims held at once. */
   readonly slots: number
@@ -11,6 +25,8 @@ export interface ClaimLoopInput<T> {
   readonly claiming: AbortSignal
   /** What one claim takes, as an error names it: "a run". */
   readonly what: string
+  /** Wakes the idle wait from outside too, as the agent worker does when a turn is queued. */
+  readonly wake?: ClaimWake
   /** Takes one ready item from its table, or finds none. */
   claim(): Promise<T | null>
   /** Runs what a claim took, sent at `claimedAt` on this process's clock, and lets it go. */
@@ -19,13 +35,14 @@ export interface ClaimLoopInput<T> {
 
 /**
  * Claims while a slot is free, and holds each claim in its slot. With nothing ready it waits a
- * second, or until a claim it held ends, which may have left another ready. It returns once
- * `claiming` aborts and every claim it held has ended, and throws after five claims in a row fail.
+ * second, or until it is woken: a claim it held ended, which may have left another ready, or
+ * `wake` was. It returns once `claiming` aborts and every claim it held has ended, and throws
+ * after five claims in a row fail.
  */
 export async function claimLoop<T>(input: ClaimLoopInput<T>): Promise<void> {
   const { claiming } = input
+  const wake = input.wake ?? new ClaimWake()
   const inFlight = new Set<Promise<void>>()
-  let wake = new AbortController()
   let failures = 0
 
   try {
@@ -59,8 +76,7 @@ export async function claimLoop<T>(input: ClaimLoopInput<T>): Promise<void> {
 
       const holding = input.hold(taken, claimedAt).finally(() => {
         inFlight.delete(holding)
-        wake.abort()
-        wake = new AbortController()
+        wake.wake()
       })
       inFlight.add(holding)
     }
