@@ -1,6 +1,6 @@
 import type { ArtifactTone, CanvasItem, CanvasShape, CanvasTextSize } from "@sixb/core/artifacts"
 import { cn } from "@sixb/ui/lib/utils"
-import { Panel } from "@xyflow/react"
+import { NodeToolbar, Panel, Position } from "@xyflow/react"
 import {
   Circle,
   Copy,
@@ -44,7 +44,9 @@ export const SHAPES: readonly { readonly shape: CanvasShape; readonly icon: Luci
 
 /**
  * What is selected, while the canvas is edited: its color, its text's size, its shape, an arrow's
- * line and label, and Duplicate and Delete. Nothing while nothing is selected.
+ * line and label, and Duplicate and Delete, floating just above it, as it moves and as the view
+ * does. Arrows alone have no box to float above: their bar is at the top of the canvas. Nothing
+ * while nothing is selected.
  */
 export function SelectionBar({
   selection,
@@ -71,99 +73,107 @@ export function SelectionBar({
   const shape = one(shapes.map((item) => (item.type === "shape" ? item.shape : undefined)))
   const dashed = one(arrows.map((item) => (item.type === "arrow" ? item.dashed : false)))
   if (selection.length === 0) return null
-  return (
+  const boxed = selection.flatMap((item) => (item.type === "arrow" ? [] : [item.id]))
+  const bar = (
+    <div
+      role="toolbar"
+      aria-label={messages.selection}
+      className="flex items-center gap-0.5 rounded-xl border border-border bg-background/95 p-1 shadow-[0_1px_2px_rgb(0_0_0/0.06),0_10px_28px_-14px_rgb(0_0_0/0.3)] backdrop-blur"
+    >
+      {toned.length > 0 ? (
+        <div className="flex items-center gap-1 px-1" role="group" aria-label={messages.color}>
+          {tones.map((entry) => (
+            <button
+              key={entry ?? "default"}
+              type="button"
+              aria-label={messages.tones[entry ?? "default"]}
+              title={messages.tones[entry ?? "default"]}
+              aria-pressed={tone === entry}
+              onClick={() => onStyle({ tone: entry })}
+              className="flex size-6 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "size-[18px] rounded-full ring-1 ring-[color-mix(in_oklab,var(--foreground)_14%,transparent)] transition-shadow",
+                  tone === entry && "ring-2 ring-foreground ring-offset-2 ring-offset-background"
+                )}
+                style={{ background: swatch(entry, toned) }}
+              />
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {texts.length > 0 ? (
+        <Segments label={messages.size}>
+          {SIZES.map((entry) => (
+            <Segment
+              key={entry}
+              label={messages.sizes[entry]}
+              pressed={size === entry}
+              onClick={() => onStyle({ size: entry })}
+            >
+              <span className="text-xs font-semibold uppercase">{entry}</span>
+            </Segment>
+          ))}
+        </Segments>
+      ) : null}
+      {shapes.length > 0 ? (
+        <Segments label={messages.shape}>
+          {SHAPES.map(({ shape: kind, icon: Icon }) => (
+            <Segment
+              key={kind}
+              label={messages.shapes[kind]}
+              pressed={shape === kind}
+              onClick={() => onStyle({ shape: kind })}
+            >
+              <Icon />
+            </Segment>
+          ))}
+        </Segments>
+      ) : null}
+      {arrows.length > 0 ? (
+        <Segments label={messages.line}>
+          <Segment
+            label={messages.solid}
+            pressed={dashed === false}
+            onClick={() => onStyle({ dashed: false })}
+          >
+            <Spline />
+          </Segment>
+          <Segment
+            label={messages.dashed}
+            pressed={dashed === true}
+            onClick={() => onStyle({ dashed: true })}
+          >
+            <Spline className="[stroke-dasharray:3_3]" />
+          </Segment>
+        </Segments>
+      ) : null}
+      {arrow?.type === "arrow" ? (
+        <LabelField
+          key={arrow.id}
+          value={arrow.label ?? ""}
+          placeholder={messages.label_}
+          onCommit={(label) => onStyle({ label })}
+        />
+      ) : null}
+      {toned.length + texts.length + shapes.length + arrows.length > 0 ? <Divider /> : null}
+      <Tool label={messages.duplicate} onClick={onDuplicate}>
+        <Copy />
+      </Tool>
+      <Tool label={messages.delete} onClick={onDelete}>
+        <Trash2 />
+      </Tool>
+    </div>
+  )
+  return boxed.length > 0 ? (
+    <NodeToolbar nodeId={boxed} isVisible position={Position.Top} offset={14}>
+      {bar}
+    </NodeToolbar>
+  ) : (
     <Panel position="top-center" className="!mt-3">
-      <div
-        role="toolbar"
-        aria-label={messages.selection}
-        className="flex items-center gap-0.5 rounded-xl border border-border bg-background/95 p-1 shadow-[0_1px_2px_rgb(0_0_0/0.06),0_10px_28px_-14px_rgb(0_0_0/0.3)] backdrop-blur"
-      >
-        {toned.length > 0 ? (
-          <div className="flex items-center gap-1 px-1" role="group" aria-label={messages.color}>
-            {tones.map((entry) => (
-              <button
-                key={entry ?? "default"}
-                type="button"
-                aria-label={messages.tones[entry ?? "default"]}
-                title={messages.tones[entry ?? "default"]}
-                aria-pressed={tone === entry}
-                onClick={() => onStyle({ tone: entry })}
-                className="flex size-6 items-center justify-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    "size-[18px] rounded-full ring-1 ring-[color-mix(in_oklab,var(--foreground)_14%,transparent)] transition-shadow",
-                    tone === entry && "ring-2 ring-foreground ring-offset-2 ring-offset-background"
-                  )}
-                  style={{ background: swatch(entry, toned) }}
-                />
-              </button>
-            ))}
-          </div>
-        ) : null}
-        {texts.length > 0 ? (
-          <Segments label={messages.size}>
-            {SIZES.map((entry) => (
-              <Segment
-                key={entry}
-                label={messages.sizes[entry]}
-                pressed={size === entry}
-                onClick={() => onStyle({ size: entry })}
-              >
-                <span className="text-xs font-semibold uppercase">{entry}</span>
-              </Segment>
-            ))}
-          </Segments>
-        ) : null}
-        {shapes.length > 0 ? (
-          <Segments label={messages.shape}>
-            {SHAPES.map(({ shape: kind, icon: Icon }) => (
-              <Segment
-                key={kind}
-                label={messages.shapes[kind]}
-                pressed={shape === kind}
-                onClick={() => onStyle({ shape: kind })}
-              >
-                <Icon />
-              </Segment>
-            ))}
-          </Segments>
-        ) : null}
-        {arrows.length > 0 ? (
-          <Segments label={messages.line}>
-            <Segment
-              label={messages.solid}
-              pressed={dashed === false}
-              onClick={() => onStyle({ dashed: false })}
-            >
-              <Spline />
-            </Segment>
-            <Segment
-              label={messages.dashed}
-              pressed={dashed === true}
-              onClick={() => onStyle({ dashed: true })}
-            >
-              <Spline className="[stroke-dasharray:3_3]" />
-            </Segment>
-          </Segments>
-        ) : null}
-        {arrow?.type === "arrow" ? (
-          <LabelField
-            key={arrow.id}
-            value={arrow.label ?? ""}
-            placeholder={messages.label_}
-            onCommit={(label) => onStyle({ label })}
-          />
-        ) : null}
-        {toned.length + texts.length + shapes.length + arrows.length > 0 ? <Divider /> : null}
-        <Tool label={messages.duplicate} onClick={onDuplicate}>
-          <Copy />
-        </Tool>
-        <Tool label={messages.delete} onClick={onDelete}>
-          <Trash2 />
-        </Tool>
-      </div>
+      {bar}
     </Panel>
   )
 }

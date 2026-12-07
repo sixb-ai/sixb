@@ -197,8 +197,8 @@ headings), and an Agent's later changes merge with theirs whichever way it write
 | Items | Drag to move, snapped to 8 pixels; resize from the handles; Delete removes; ⌘D duplicates; the arrows nudge. A running board's page takes your clicks as it does for a reader: press the board by its name or just outside its edge to select and move it |
 | Boards | Open one over the canvas and press its **Edit** to change what its page shows: see [Edit what a page shows](#edit-what-a-page-shows) |
 | Add | A note, text, shape, or section from the toolbar, in the middle of the view; double-click or Enter to type in one |
-| Arrows | Drag from the dot on an item's side to another item; the toolbar sets a line's style and label |
-| Style | A note's or a shape's color, a text's size, a shape's form, for everything selected |
+| Arrows | Drag from the dot on an item's side to another item; select one to set its line's style and label |
+| Style | A note's or a shape's color, a text's size, a shape's form, for everything selected, from the bar just above it |
 
 | In a designed document | |
 | --- | --- |
