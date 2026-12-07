@@ -12,7 +12,7 @@ import { ArtifactKindIcon, type ArtifactKindName } from "./kind-icon"
 import { useArtifactMessages } from "./messages"
 import { type ArtifactVersion, useArtifactTheme, useFileText, versionFileSource } from "./queries"
 import { boardPreviewUrl, useBoardPreviews } from "./renderers/canvas/previews"
-import { useCanvas, useCanvasMode } from "./renderers/canvas/renderer"
+import { useBoardMode, useCanvas } from "./renderers/canvas/renderer"
 import { CanvasThumbnail } from "./renderers/canvas/thumbnail"
 import { DesignedDocumentScreen, isDesignedDocument } from "./renderers/designed-document"
 import { VideoPoster } from "./renderers/media"
@@ -225,7 +225,7 @@ function VideoPreview({ version }: { readonly version: ArtifactVersion }) {
 function CanvasPreview({ version }: { readonly version: ArtifactVersion }) {
   const canvas = useCanvas(version)
   const previews = useBoardPreviews(version)
-  const mode = useCanvasMode(version)
+  const mode = useBoardMode(version)
 
   const pictures = useMemo(
     () =>

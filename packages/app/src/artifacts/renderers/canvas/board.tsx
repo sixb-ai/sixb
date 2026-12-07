@@ -14,6 +14,7 @@ import {
 } from "react"
 import { ArtifactFrame, type ArtifactFrameHandle } from "../../frame"
 import type { ArtifactVersion } from "../../queries"
+import type { ArtifactThemeAttributes } from "../../theme"
 import type { BoardGestures } from "./gestures"
 import type { BoardPreviews } from "./previews"
 
@@ -157,6 +158,8 @@ interface LiveBoards {
   /** Whether each board's picture is ready, and the mode the reader sees it in. */
   readonly previews: BoardPreviews
   readonly mode: "light" | "dark"
+  /** The artifact's own theme, which its boards and embeds draw in and the surface does not. */
+  readonly theme?: ArtifactThemeAttributes
   /** Opens a board over the canvas. */
   readonly open?: (id: string) => void
   /**

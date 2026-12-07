@@ -39,7 +39,7 @@ export function CanvasThumbnail({
     <svg
       viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`}
       preserveAspectRatio="xMidYMid meet"
-      className="absolute inset-0 size-full bg-background"
+      className="absolute inset-0 size-full bg-canvas"
       aria-hidden="true"
     >
       {canvas.items.map((item) => (

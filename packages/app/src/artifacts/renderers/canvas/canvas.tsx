@@ -3,7 +3,6 @@
 
 import type { Canvas, CanvasArrow, CanvasBoard as CanvasBoardItem } from "@sixb/core/artifacts"
 import { CANVAS_FIT_PADDING } from "@sixb/core/artifacts"
-import { cn } from "@sixb/ui/lib/utils"
 import {
   Background,
   BackgroundVariant,
@@ -62,6 +61,7 @@ export default memo(function CanvasBoard({
   version,
   title,
   mode,
+  boardMode = mode,
   focus,
   edit,
   live,
@@ -72,10 +72,13 @@ export default memo(function CanvasBoard({
   readonly version?: ArtifactVersion
   readonly title: string
   /**
-   * The mode the board draws in. React Flow marks its root with it, and the app's light tokens
-   * answer to `.light` as well as the root, so a board left at its default draws light in dark mode.
+   * The app's mode, which the surface draws in. React Flow marks its root with it, and the app's
+   * light tokens answer to `.light` as well as the root, so a surface left at React Flow's default
+   * draws light in dark mode.
    */
   readonly mode: "light" | "dark"
+  /** The mode the boards draw in, and are pictured in: the one theme.json pins, else the app's. */
+  readonly boardMode?: "light" | "dark"
   /** An item to open on, as `artifact:…#id` names one. */
   readonly focus?: string
   /** Edits the canvas; without it, it is read. */
@@ -83,8 +86,8 @@ export default memo(function CanvasBoard({
   /** The live artifact the canvas is drawn from: who else is on it shows over it. */
   readonly live?: LiveArtifact
   /**
-   * The artifact's own theme, for the board alone: its comments beside it are the app's, and keep
-   * the app's mode.
+   * The artifact's own theme, for its boards and embeds alone: the surface they lie on, its notes
+   * and arrows, and the comments beside it are the app's.
    */
   readonly theme?: ArtifactThemeAttributes
 }) {
@@ -94,6 +97,7 @@ export default memo(function CanvasBoard({
         canvas={canvas}
         title={title}
         mode={mode}
+        boardMode={boardMode}
         {...(version ? { version } : {})}
         {...(focus ? { focus } : {})}
         {...(edit ? { edit } : {})}
@@ -109,6 +113,7 @@ function Board({
   version,
   title,
   mode,
+  boardMode,
   focus,
   edit,
   liveArtifact,
@@ -118,6 +123,7 @@ function Board({
   readonly version?: ArtifactVersion
   readonly title: string
   readonly mode: "light" | "dark"
+  readonly boardMode: "light" | "dark"
   readonly focus?: string
   readonly edit?: CanvasEditor
   readonly liveArtifact?: LiveArtifact
@@ -165,8 +171,8 @@ function Board({
   // An opened board's picture, at its own size, under its page until the page is ready.
   const pictureOf = useCallback(
     (id: string) =>
-      version && previews[id] === "ready" ? boardPreviewUrl(version, id, mode) : undefined,
-    [version, previews, mode]
+      version && previews[id] === "ready" ? boardPreviewUrl(version, id, boardMode) : undefined,
+    [version, previews, boardMode]
   )
 
   const board = useBoardEditing(canvas, edit, version ? setOpened : undefined)
@@ -293,12 +299,13 @@ function Board({
       version: version ?? null,
       live: running,
       previews,
-      mode,
+      mode: boardMode,
+      ...(theme ? { theme } : {}),
       interactive: reads && version !== undefined,
       gestures,
       ...(version ? { open: setOpened } : {}),
     }),
-    [version, running, previews, mode, reads, gestures]
+    [version, running, previews, boardMode, theme, reads, gestures]
   )
 
   // Read, the board's handlers stay the same from one draw to the next, so React Flow doesn't
@@ -363,13 +370,7 @@ function Board({
         if (id && boards.some((board) => board.id === id)) live.open(id)
       }}
     >
-      <div
-        className={cn(
-          "relative h-full min-w-0 flex-1 bg-background text-foreground",
-          theme?.className
-        )}
-        style={theme?.style}
-      >
+      <div className="relative h-full min-w-0 flex-1 bg-canvas text-foreground">
         <LiveBoardsProvider value={live}>
           <CanvasEditingProvider value={board.editing ? board.items : null}>
             <ReactFlow
@@ -440,6 +441,7 @@ function Board({
             arrows={arrows}
             id={opened}
             pictureOf={pictureOf}
+            {...(theme ? { theme } : {})}
             onOpen={setOpened}
             onClose={close}
             live={liveArtifact ?? null}

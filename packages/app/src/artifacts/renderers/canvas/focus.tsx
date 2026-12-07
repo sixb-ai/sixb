@@ -5,6 +5,7 @@ import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react
 import type { LiveArtifact } from "../../live/session"
 import { useArtifactMessages } from "../../messages"
 import type { ArtifactVersion } from "../../queries"
+import type { ArtifactThemeAttributes } from "../../theme"
 import { type BoardEditor, BoardStage, type CommentPick, type StageMode } from "./board-editor"
 import type { DraftPlace, PinPlace } from "./comment-pins"
 import { ZoomBar } from "./controls"
@@ -42,6 +43,7 @@ export function BoardFocus({
   arrows,
   id,
   pictureOf,
+  theme,
   onOpen,
   onClose,
   live = null,
@@ -64,6 +66,8 @@ export function BoardFocus({
   readonly id: string
   /** A board's picture at its own size, when it has one. */
   readonly pictureOf?: (id: string) => string | undefined
+  /** The artifact's own theme, for the board's page: the stage around it is the app's. */
+  readonly theme?: ArtifactThemeAttributes
   readonly onOpen: (id: string) => void
   readonly onClose: () => void
   /** The canvas held live: the board shows what its document holds now. */
@@ -261,9 +265,11 @@ export function BoardFocus({
                 data-board-page=""
                 className={cn(
                   "group/page sixb-canvas-surface absolute motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-97 motion-safe:duration-300 motion-safe:ease-out",
-                  zoom.settling ? "motion-safe:transition-[left,top] motion-safe:ease-out" : null
+                  zoom.settling ? "motion-safe:transition-[left,top] motion-safe:ease-out" : null,
+                  theme?.className
                 )}
                 style={{
+                  ...theme?.style,
                   left: placement.left,
                   top: placement.top,
                   width: shown.w * scale,

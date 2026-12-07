@@ -213,7 +213,7 @@ function itemOf<Item>(props: NodeProps<CanvasFlowNode>): Item {
 function BoardNode(props: NodeProps<CanvasFlowNode>) {
   const board = itemOf<CanvasBoard>(props)
   const messages = useArtifactMessages().canvas
-  const { version, previews, mode, open } = useLiveBoards()
+  const { version, previews, mode, theme, open } = useLiveBoards()
   const queries = useQueryClient()
   // Until the view is fitted it is at 100%, which is not where the reader sees the board: the
   // small picture first, then the full one if the board is drawn large.
@@ -248,7 +248,11 @@ function BoardNode(props: NodeProps<CanvasFlowNode>) {
           }
         />
       ) : null}
-      <div className="sixb-canvas-surface size-full overflow-hidden">
+      {/* The board's page, in the artifact's theme: the name above it is the surface's. */}
+      <div
+        className={cn("sixb-canvas-surface size-full overflow-hidden", theme?.className)}
+        style={theme?.style}
+      >
         <LiveBoard
           id={board.id}
           file={board.file}
@@ -460,6 +464,7 @@ function EmbedNode(props: NodeProps<CanvasFlowNode>) {
   const embed = itemOf<CanvasEmbed>(props)
   const messages = useArtifactMessages().canvas
   const live = useLive(embed.id)
+  const { theme } = useLiveBoards()
   const shown = useNamesShown()
   const named = useNamed(embed.w) && shown && Boolean(embed.title)
   return (
@@ -484,7 +489,11 @@ function EmbedNode(props: NodeProps<CanvasFlowNode>) {
       ) : null}
       {/* Named, its link is in the row above; the embed's own gives way. */}
       <div
-        className="sixb-canvas-surface sixb-canvas-embed size-full overflow-hidden"
+        className={cn(
+          "sixb-canvas-surface sixb-canvas-embed size-full overflow-hidden",
+          theme?.className
+        )}
+        style={theme?.style}
         {...(named ? { "data-named": "" } : {})}
       >
         {live ? (

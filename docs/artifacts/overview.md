@@ -1129,7 +1129,7 @@ the app, scope token overrides in `app/globals.css`:
 }
 ```
 
-A document, a sheet, or a deck can carry its own `theme.json` at its root to pin a mode or override
+A document, a sheet, a deck, or a canvas can carry its own `theme.json` at its root to pin a mode or override
 tokens:
 
 ```json
@@ -1140,3 +1140,7 @@ It can set colors (`--background`, `--foreground`, `--border`, `--chart-1` to `-
 `--card`, `--muted`, `--primary`, and `--accent` with their `-foreground` pairs), fonts
 (`--font-sans`, `--font-serif`, `--font-mono`), and `--radius`. A `file` artifact holds one file,
 so a `theme.json` there is that file, not a theme.
+
+A canvas's `theme.json` styles its boards and embeds, and their previews. The canvas they lie on,
+its notes, text and arrows, stays in the reader's mode and your app's colors, so a canvas of light
+screens shows them on a dark canvas in dark mode.

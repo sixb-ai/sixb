@@ -392,6 +392,8 @@ File: `app/globals.css`
 ```
 
 Override theme variables such as `--background`, `--foreground`, and `--primary` after the import.
+`--canvas` is what a canvas artifact's boards lie on: by default a step back from `--background`
+in light and dark mode. Set it in `:root` and `.dark` to give your canvases their own color.
 For agent chat interfaces, use the agent components from `@sixb/app`.
 
 ## Add assets

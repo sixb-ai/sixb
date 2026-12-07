@@ -27,6 +27,9 @@
   --muted: #f4f4f4;
   --muted-foreground: #5f5f5f;
 
+  /* What a canvas artifact's boards lie on: a step back from the page, so a white board shows. */
+  --canvas: color-mix(in oklab, var(--background), var(--foreground) 4%);
+
   --destructive: #e64059;
   --destructive-foreground: #ffffff;
 
@@ -95,6 +98,8 @@
   --muted: #1c1c1c;
   --muted-foreground: #8a8a8a;
 
+  --canvas: color-mix(in oklab, var(--background), var(--foreground) 7%);
+
   --destructive: #ef4f6a;
   --destructive-foreground: #ffffff;
 
@@ -142,6 +147,7 @@
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
+  --color-canvas: var(--canvas);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
