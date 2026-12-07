@@ -30,6 +30,7 @@ import type {
   CancelQueuedProjectionRunInput,
   ClaimedProjectionRun,
   ClaimNextRunInput,
+  CountReadyInput,
   ExecutionStorage,
   FindSupersedingProjectionRunInput,
   FinishProjectionRunInput,
@@ -45,6 +46,7 @@ import type {
   ProjectionRunStatus,
   ProjectionRunStorage,
   QueueProjectionRunInput,
+  ReadyCount,
   RecordProjectionAttemptFailureInput,
   RecordProjectionMissingTargetInput,
   RenewRunInput,
@@ -56,7 +58,13 @@ import type {
 import { PROJECTION_RUN_FAILURE_CODES, ProjectionRunError } from "@sixb/core/storage"
 import { queryLatestRunsByOwnerId } from "./latest-run-query"
 import type { SQLClient, SqlParameter } from "./pg-client"
-import { claimNextPgRun, handBackPgRun, type PgRunTable, renewPgRun } from "./run-claim-sql"
+import {
+  claimNextPgRun,
+  countReadyPgRuns,
+  handBackPgRun,
+  type PgRunTable,
+  renewPgRun,
+} from "./run-claim-sql"
 import { lockAdvisoryKeys, type PgStoreClient, runPgTransaction } from "./transactions"
 
 export class PgProjectionRunStorage implements ProjectionRunStorage {
@@ -132,6 +140,10 @@ export class PgProjectionRunStorage implements ProjectionRunStorage {
     const { execution } = taken.run
     if (!execution) throw staleProjectionRunExecution(taken.run.id)
     return { outcome: taken.outcome, run: { ...taken.run, execution } }
+  }
+
+  countReady(input: CountReadyInput): Promise<readonly ReadyCount[]> {
+    return countReadyPgRuns(this.sql, PROJECTION_RUNS, input)
   }
 
   renew(input: RenewRunInput): Promise<boolean> {

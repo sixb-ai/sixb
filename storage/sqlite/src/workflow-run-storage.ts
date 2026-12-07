@@ -37,6 +37,8 @@ import type {
   CancelWorkflowRunInput,
   ClaimNextRunInput,
   ClaimNextWorkflowRunInput,
+  CountReadyInput,
+  CountReadyWorkflowRunsInput,
   CreateWorkflowAgentNodeRunInput,
   ExecutionStorage,
   FinishWorkflowAgentNodeRunInput,
@@ -59,6 +61,7 @@ import type {
   ParkWorkflowRunInput,
   QueueWorkflowChildRunsInput,
   QueueWorkflowRunInput,
+  ReadyCount,
   RecordWorkflowRunDefinitionInput,
   RecordWorkflowRunJoinInput,
   RegisterWorkflowDefinitionsInput,
@@ -98,12 +101,15 @@ import {
 import { queryLatestRunsByOwnerId } from "./latest-run-query"
 import {
   handBackSqliteRun,
+  readySinceSql,
   renewSqliteRun,
   requireSqliteRun,
+  type SqliteReadyCountRow,
   type SqliteRunExecutionColumns,
   type SqliteRunTable,
   sqliteRunExecutionFields,
   takeSqliteRun,
+  toReadyCounts,
 } from "./run-claim-sql"
 import {
   appendRunListFilters,
@@ -129,6 +135,123 @@ export interface SqliteWorkflowRunStorageOptions {
 
 /** How many ready runs one claim looks at before it gives up. */
 const CLAIM_CANDIDATES = 8
+
+/**
+ * The `full_keys` and `ready` CTEs: every run `claimNext` may take, as it describes them, for
+ * `countReady`. A claim stops at the first of them, so it reads its own way. `ready_at` with
+ * `available_at` and `lease_expires_at` says since when each has been ready. Their parameters are
+ * `readyWorkflowRunsParams`.
+ */
+const READY_WORKFLOW_RUNS_SQL = `
+  full_keys AS MATERIALIZED (
+    SELECT active.workflow_id, active.concurrency_key
+    FROM workflow_runs AS active
+    WHERE active.project_id = ?1
+      AND active.workflow_id IN (SELECT value FROM json_each(?2))
+      AND active.concurrency_key IS NOT NULL
+      AND active.status IN ('running', 'waiting')
+    GROUP BY active.workflow_id, active.concurrency_key
+    HAVING count(*) >= coalesce(json_extract(?4, '$."' || active.workflow_id || '"'), 2147483647)
+  ),
+  ready AS (
+    SELECT run.id, run.queued_at AS ready_at, coalesce(run.item_index, 0) AS item,
+      run.available_at, run.execution_lease_expires_at AS lease_expires_at
+    FROM workflow_runs AS run
+    WHERE run.project_id = ?1
+      AND run.workflow_id IN (SELECT value FROM json_each(?2))
+      AND run.status = 'queued'
+      AND run.concurrency_key IS NULL
+      AND (run.sibling_limit IS NULL OR run.admitted_at IS NOT NULL)
+      AND (run.available_at IS NULL OR run.available_at <= ?3)
+      AND coalesce(
+        CASE WHEN run.sibling_limit IS NULL THEN run.queued_at ELSE run.admitted_at END
+          > ?6,
+        1
+      )
+      AND (run.parent_run_id IS NULL OR EXISTS (
+        SELECT 1 FROM workflow_runs AS parent
+        WHERE parent.project_id = run.project_id AND parent.id = run.parent_run_id
+          AND parent.status IN ('running', 'waiting')
+      ))
+    UNION ALL
+    SELECT head.id, head.queued_at, coalesce(head.item_index, 0), head.available_at,
+      head.execution_lease_expires_at
+    FROM (
+      SELECT queued.*, row_number() OVER (
+        PARTITION BY queued.workflow_id, queued.concurrency_key
+        ORDER BY queued.queued_at, coalesce(queued.item_index, 0), queued.id
+      ) AS place
+      FROM workflow_runs AS queued
+      WHERE queued.project_id = ?1
+        AND queued.workflow_id IN (SELECT value FROM json_each(?2))
+        AND queued.concurrency_key IS NOT NULL
+        AND (queued.sibling_limit IS NULL OR queued.admitted_at IS NOT NULL)
+        AND queued.status = 'queued'
+    ) AS head
+    WHERE head.place = 1
+      AND (head.available_at IS NULL OR head.available_at <= ?3)
+      AND (head.parent_run_id IS NULL OR EXISTS (
+        SELECT 1 FROM workflow_runs AS parent
+        WHERE parent.project_id = head.project_id AND parent.id = head.parent_run_id
+          AND parent.status IN ('running', 'waiting')
+      ))
+      AND (head.workflow_id, head.concurrency_key) NOT IN (
+        SELECT workflow_id, concurrency_key FROM full_keys
+      )
+      -- Counted from when its key last had room, as the sweeper counts a keyed run lost.
+      AND coalesce((
+        SELECT max(head.queued_at, coalesce(head.admitted_at, head.queued_at),
+          coalesce(max(ended.finished_at), head.queued_at))
+        FROM workflow_runs AS ended
+        WHERE ended.project_id = head.project_id
+          AND ended.workflow_id = head.workflow_id
+          AND ended.concurrency_key = head.concurrency_key
+          AND ended.finished_at IS NOT NULL
+      ) > ?6, 1)
+    UNION ALL
+    SELECT run.id, run.execution_lease_expires_at, 0, run.available_at,
+      run.execution_lease_expires_at
+    FROM workflow_runs AS run
+    WHERE run.project_id = ?1
+      AND run.workflow_id IN (SELECT value FROM json_each(?2))
+      AND run.status = 'running'
+      AND run.execution_lease_expires_at <= ?3
+      AND run.execution_lease_expires_at > ?6
+      AND (run.available_at IS NULL OR run.available_at <= ?3)
+      AND (?7 = 0 OR run.attempt = 0)
+    UNION ALL
+    SELECT run.id, run.wake_at, 0, run.available_at, run.execution_lease_expires_at
+    FROM workflow_runs AS run
+    WHERE run.project_id = ?1
+      AND run.workflow_id IN (SELECT value FROM json_each(?2))
+      AND run.status = 'waiting'
+      AND run.wake_at <= ?3
+      AND run.wake_at > ?6
+      AND run.wait_reason IN (SELECT value FROM json_each(?5))
+      AND (run.execution_lease_expires_at IS NULL
+        OR run.execution_lease_expires_at <= ?3)
+      AND (run.available_at IS NULL OR run.available_at <= ?3)
+      AND (?7 = 0 OR run.execution_token IS NULL OR run.attempt = 0)
+  )
+`
+
+function readyWorkflowRunsParams(
+  input: Pick<
+    ClaimNextWorkflowRunInput,
+    "projectId" | "definitionHashes" | "concurrencyLimits" | "firstTryOnly"
+  >,
+  now: Date
+) {
+  return [
+    input.projectId,
+    JSON.stringify([...input.definitionHashes.keys()]),
+    now.toISOString(),
+    JSON.stringify(Object.fromEntries(input.concurrencyLimits ?? [])),
+    JSON.stringify(WORKFLOW_WAIT_REASONS),
+    new Date(now.getTime() - STALE_RUN_AFTER_MS).toISOString(),
+    input.firstTryOnly ? 1 : 0,
+  ] as const
+}
 
 const WORKFLOW_RUNS: SqliteRunTable<WorkflowRunDatabaseRow, WorkflowRunRecord> = {
   name: "workflow_runs",
@@ -362,6 +485,28 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
         return null
       })
       .immediate()
+  }
+
+  /** The runs `claimNext` may take, counted. */
+  async countReady(input: CountReadyWorkflowRunsInput): Promise<readonly ReadyCount[]> {
+    const now = new Date()
+    const since = readySinceSql(["ready_at", "available_at", "lease_expires_at"])
+    const rows = this.db
+      .query(
+        `
+        WITH ${READY_WORKFLOW_RUNS_SQL}
+        SELECT 'small' AS size, count(*) AS count,
+          count(*) FILTER (WHERE ${since} <= ?8) AS waited,
+          min(${since}) AS oldest
+        FROM ready
+        HAVING count(*) > 0
+        `
+      )
+      .all(
+        ...readyWorkflowRunsParams(input, now),
+        new Date(now.getTime() - input.waitedMs).toISOString()
+      ) as SqliteReadyCountRow[]
+    return toReadyCounts(rows)
   }
 
   async renew(input: RenewRunInput): Promise<boolean> {
@@ -1731,6 +1876,29 @@ export class SqliteWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunSt
         }
       })
       .immediate()
+  }
+
+  async countReady(input: CountReadyInput): Promise<readonly ReadyCount[]> {
+    const since = readySinceSql(["created_at", "available_at", "execution_lease_expires_at"])
+    const now = new Date()
+    const rows = this.db
+      .query(
+        `SELECT 'small' AS size, COUNT(*) AS count,
+           COUNT(*) FILTER (WHERE ${since} <= ?3) AS waited,
+           MIN(${since}) AS oldest
+         FROM workflow_agent_node_runs
+         WHERE project_id = ?1
+           AND status IN ('queued', 'running')
+           AND (available_at IS NULL OR available_at <= ?2)
+           AND (status = 'queued' OR execution_lease_expires_at <= ?2)
+         HAVING COUNT(*) > 0`
+      )
+      .all(
+        input.projectId,
+        now.toISOString(),
+        new Date(now.getTime() - input.waitedMs).toISOString()
+      ) as SqliteReadyCountRow[]
+    return toReadyCounts(rows)
   }
 
   async renew(input: RenewWorkflowAgentNodeRunInput): Promise<boolean> {

@@ -104,6 +104,7 @@ export { canFinishPipelineRun } from "./pipeline-runs/transitions"
 export { projectionRunObjectTypesVisible, zeroProjectionRunProgress } from "./projection-runs/types"
 export {
   type ClaimableRun,
+  countReadyRuns,
   holdsRun,
   isLostRun,
   mayFinishRun,
@@ -111,8 +112,10 @@ export {
   ORPHANED_RUN_AFTER_MS,
   planRunClaim,
   RUN_LEASE_MS,
+  readySince,
   STALE_RUN_AFTER_MS,
   type TakeRunPlan,
+  tallyReady,
 } from "./run-claim"
 export { canFinishSyncRun } from "./sync-runs/transitions"
 export {

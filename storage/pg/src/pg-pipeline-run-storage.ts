@@ -6,6 +6,7 @@ import type { DatasetVersionRef } from "@sixb/core/lake-storage"
 import type {
   CancelLostRunInput,
   ClaimNextRunInput,
+  CountReadyInput,
   ExecutionStorage,
   FinishPipelineRunInput,
   FinishPipelineStepRunInput,
@@ -22,6 +23,7 @@ import type {
   PipelineRunStorage,
   PipelineStepRunRecord,
   QueuePipelineRunInput,
+  ReadyCount,
   RenewRunInput,
   RequestedRun,
   StartPipelineStepRunInput,
@@ -33,6 +35,7 @@ import type { SqlParameter } from "./pg-client"
 import {
   cancelLostPgRun,
   claimNextPgRun,
+  countReadyPgRuns,
   handBackPgRun,
   holdsPgRun,
   listLostPgRuns,
@@ -121,6 +124,10 @@ export class PgPipelineRunStorage implements PipelineRunStorage {
 
   async claimNext(input: ClaimNextRunInput): Promise<TakenRun<PipelineRunRecord> | null> {
     return claimNextPgRun(this.sql, PIPELINE_RUNS, input)
+  }
+
+  countReady(input: CountReadyInput): Promise<readonly ReadyCount[]> {
+    return countReadyPgRuns(this.sql, PIPELINE_RUNS, input)
   }
 
   async renew(input: RenewRunInput): Promise<boolean> {

@@ -5,13 +5,16 @@ import type { ExecutionStorage } from "../executions"
 import {
   type CancelLostRunInput,
   type ClaimNextRunInput,
+  type CountReadyInput,
   cancelLostRun,
+  countReadyRuns,
   type HandBackRunInput,
   handedBackRun,
   type ListLostRunsInput,
   mayFinishRun,
   newRunExecution,
   planRunClaim,
+  type ReadyCount,
   type RenewRunInput,
   renewedRun,
   selectClaimCandidates,
@@ -143,6 +146,13 @@ export class InMemorySyncRunStorage implements SyncRunStorage {
     }
 
     return null
+  }
+
+  async countReady(input: CountReadyInput): Promise<readonly ReadyCount[]> {
+    return countReadyRuns(this.rows.values(), input, new Date(), {
+      groupOf: (run) => run.syncId,
+      runningSibling: (run) => this.runningSibling(run),
+    })
   }
 
   async renew(input: RenewRunInput): Promise<boolean> {

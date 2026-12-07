@@ -6,6 +6,7 @@ import { assertSyncRunExecution } from "@sixb/core/internal/sync-run-storage-pro
 import type {
   CancelLostRunInput,
   ClaimNextRunInput,
+  CountReadyInput,
   ExecutionStorage,
   FinishSyncRunInput,
   HandBackRunInput,
@@ -18,6 +19,7 @@ import type {
   OldestQueuedSyncRunInput,
   PrepareSyncRunCommitInput,
   QueueSyncRunInput,
+  ReadyCount,
   RenewRunInput,
   RequestedRun,
   SyncRunRecord,
@@ -29,6 +31,7 @@ import { queryLatestRunsByOwnerId } from "./latest-run-query"
 import {
   cancelLostSqliteRun,
   claimNextSqliteRun,
+  countReadySqliteRuns,
   handBackSqliteRun,
   listLostSqliteRuns,
   renewSqliteRun,
@@ -158,6 +161,10 @@ export class SqliteSyncRunStorage implements SyncRunStorage {
 
   async claimNext(input: ClaimNextRunInput): Promise<TakenRun<SyncRunRecord> | null> {
     return claimNextSqliteRun(this.db, SYNC_RUNS, input)
+  }
+
+  async countReady(input: CountReadyInput): Promise<readonly ReadyCount[]> {
+    return countReadySqliteRuns(this.db, SYNC_RUNS, input)
   }
 
   async renew(input: RenewRunInput): Promise<boolean> {

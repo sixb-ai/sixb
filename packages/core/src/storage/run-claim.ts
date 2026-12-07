@@ -46,6 +46,26 @@ export interface ClaimNextRunInput {
   readonly firstTryOnly?: boolean
 }
 
+export interface CountReadyInput {
+  readonly projectId: string
+  /** Work ready at least this long counts in `waited` too. */
+  readonly waitedMs: number
+}
+
+/**
+ * The work of one size a claim would take now, as the orchestrator reads it to start workers. Work
+ * with no size counts as `small`.
+ */
+export interface ReadyCount {
+  readonly size: WorkerSize
+  /** Ready now. A group whose runs go one at a time, such as a sync's, counts once. */
+  readonly count: number
+  /** Of those, ready for at least `waitedMs`: what the workers already running have left. */
+  readonly waited: number
+  /** When the longest-ready became ready. */
+  readonly oldest: Date
+}
+
 export interface RenewRunInput {
   readonly projectId: string
   readonly id: string
@@ -195,6 +215,89 @@ function hasSpentAttempt(run: {
 }): boolean {
   if (run.status === "waiting") return run.execution !== undefined && run.attempt > 0
   return run.attempt > 0
+}
+
+/** One item a claim would take, as `tallyReady` counts it. */
+export interface ReadyItem {
+  readonly size?: WorkerSize
+  /** Items of one group count once: they go one at a time. */
+  readonly group: string
+  readonly readySince: Date
+}
+
+/** `countReady` over items held in memory; stores that query say the same in SQL. */
+export function tallyReady(
+  items: Iterable<ReadyItem>,
+  input: Pick<CountReadyInput, "waitedMs">,
+  now: Date
+): readonly ReadyCount[] {
+  const waitedBy = now.getTime() - input.waitedMs
+  const sizes = new Map<WorkerSize, { groups: Set<string>; waited: Set<string>; oldest: number }>()
+
+  for (const item of items) {
+    const size = item.size ?? "small"
+    const since = item.readySince.getTime()
+    const tally = sizes.get(size) ?? { groups: new Set(), waited: new Set(), oldest: since }
+    tally.groups.add(item.group)
+    if (since <= waitedBy) tally.waited.add(item.group)
+    tally.oldest = Math.min(tally.oldest, since)
+    sizes.set(size, tally)
+  }
+
+  return [...sizes]
+    .map(([size, tally]) => ({
+      size,
+      count: tally.groups.size,
+      waited: tally.waited.size,
+      oldest: new Date(tally.oldest),
+    }))
+    .sort((left, right) => left.oldest.getTime() - right.oldest.getTime())
+}
+
+/**
+ * When a run or job became ready: the latest of when it was queued, when its hand-back's delay
+ * ended, and when its last lease did.
+ */
+export function readySince(item: {
+  readonly queuedAt?: Date
+  readonly availableAt?: Date
+  readonly execution?: RunExecution
+}): Date {
+  const times = [item.queuedAt, item.availableAt, item.execution?.leaseExpiresAt]
+    .filter((time): time is Date => time !== undefined)
+    .map((time) => time.getTime())
+  return new Date(times.length === 0 ? 0 : Math.max(...times))
+}
+
+/**
+ * `countReady` over runs held in memory: each candidate `claimNext` would take, as
+ * `planRunClaim` decides it beside its running sibling.
+ */
+export function countReadyRuns<TRun extends ClaimCandidate>(
+  runs: Iterable<TRun>,
+  input: CountReadyInput,
+  now: Date,
+  options: ClaimCandidateOptions & {
+    /** The group whose runs go one at a time, such as a run's sync. */
+    readonly groupOf?: (run: TRun) => string
+    /** The running run `run` must not overlap. */
+    readonly runningSibling?: (run: TRun) => ClaimableRun | undefined
+  } = {}
+): readonly ReadyCount[] {
+  const claim = { execution: newRunExecution(now), claimedAt: now }
+  const ready = selectClaimCandidates(runs, input, now, options).filter(
+    (run) => planRunClaim(run, claim, options.runningSibling?.(run)).take
+  )
+
+  return tallyReady(
+    ready.map((run) => ({
+      ...(run.size ? { size: run.size } : {}),
+      group: options.groupOf?.(run) ?? run.id,
+      readySince: readySince(run),
+    })),
+    input,
+    now
+  )
 }
 
 /** What a store writes when a claim takes a run. */

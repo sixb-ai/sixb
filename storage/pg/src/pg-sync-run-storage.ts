@@ -5,6 +5,7 @@ import { assertSyncRunExecution } from "@sixb/core/internal/sync-run-storage-pro
 import type {
   CancelLostRunInput,
   ClaimNextRunInput,
+  CountReadyInput,
   ExecutionStorage,
   FinishSyncRunInput,
   HandBackRunInput,
@@ -17,6 +18,7 @@ import type {
   OldestQueuedSyncRunInput,
   PrepareSyncRunCommitInput,
   QueueSyncRunInput,
+  ReadyCount,
   RenewRunInput,
   RequestedRun,
   SyncRunRecord,
@@ -29,6 +31,7 @@ import type { SqlParameter } from "./pg-client"
 import {
   cancelLostPgRun,
   claimNextPgRun,
+  countReadyPgRuns,
   handBackPgRun,
   listLostPgRuns,
   lockHeldPgRun,
@@ -136,6 +139,10 @@ export class PgSyncRunStorage implements SyncRunStorage {
 
   async claimNext(input: ClaimNextRunInput): Promise<TakenRun<SyncRunRecord> | null> {
     return claimNextPgRun(this.sql, SYNC_RUNS, input)
+  }
+
+  countReady(input: CountReadyInput): Promise<readonly ReadyCount[]> {
+    return countReadyPgRuns(this.sql, SYNC_RUNS, input)
   }
 
   async renew(input: RenewRunInput): Promise<boolean> {

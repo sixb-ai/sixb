@@ -17,13 +17,16 @@ import {
 import type {
   ClaimedJob,
   ClaimNextJobInput,
+  CountReadyJobsInput,
   JobLeaseInput,
   JobRecord,
   JobRef,
   JobStorage,
   PutJobInput,
+  ReadyCount,
   RetryJobInput,
 } from "@sixb/core/storage"
+import { type PgReadyCountRow, toReadyCounts, waitedBySql } from "./run-claim-sql"
 import { type PgStoreClient, runPgTransaction } from "./transactions"
 
 /** How many ready jobs one claim looks at before it gives up. */
@@ -92,6 +95,24 @@ export class PgJobStorage implements JobStorage {
       }
       return null
     })
+  }
+
+  async countReady(input: CountReadyJobsInput): Promise<readonly ReadyCount[]> {
+    if (input.kinds.length === 0) return []
+
+    const since = "GREATEST(available_at, execution_lease_expires_at)"
+    const rows = await this.sql.unsafe<PgReadyCountRow[]>(
+      `SELECT 'small' AS size, COUNT(*) AS count,
+         COUNT(*) FILTER (WHERE ${since} <= ${waitedBySql("$3")}) AS waited,
+         MIN(${since}) AS oldest
+       FROM jobs
+       WHERE project_id = $1 AND kind = ANY($2::text[])
+         AND ((state = 'waiting' AND available_at <= now())
+           OR (state = 'running' AND execution_lease_expires_at <= now()))
+       HAVING COUNT(*) > 0`,
+      [input.projectId, [...input.kinds], input.waitedMs]
+    )
+    return toReadyCounts(rows)
   }
 
   async renew(input: JobLeaseInput): Promise<boolean> {

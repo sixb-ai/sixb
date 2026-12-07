@@ -386,6 +386,28 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
       })
     })
 
+    // Reproduce: leave `resumesLapsedRuns` out of the count; the orchestrator starts no worker for
+    // a run whose lease lapsed long ago, which only a claim can release.
+    test("countReady counts what a claim would take", async () => {
+      await withStorage(async (context) => {
+        const storage = context.projectionRuns
+        const older = versionedReplacementInput("older-run", "version-3", "2026-01-03")
+        const newer = versionedReplacementInput("newer-run", "version-2", "2026-01-02")
+        const elsewhere = { ...replacementInput("elsewhere-run"), projectId: "project-b" } as const
+        await admitProjectionRun(context, older, queuedAt(1))
+        await admitProjectionRun(context, newer, queuedAt(2))
+        await admitProjectionRun(context, elsewhere, queuedAt(0))
+
+        expect(await storage.countReady({ projectId, waitedMs: 0 })).toEqual([
+          { size: "small", count: 2, waited: 2, oldest: queuedAt(1) },
+        ])
+        await storage.claimNext({ projectId })
+        expect(await storage.countReady({ projectId, waitedMs: 0 })).toEqual([
+          { size: "small", count: 1, waited: 1, oldest: queuedAt(2) },
+        ])
+      })
+    })
+
     // Reproduce: return the stored record from `claimNext` in place of the public one.
     test("shows the token only to the claim that took the run", async () => {
       await withStorage(async (context) => {

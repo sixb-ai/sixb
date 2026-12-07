@@ -4,7 +4,9 @@ import type { ExecutionStorage } from "../executions"
 import {
   type CancelLostRunInput,
   type ClaimNextRunInput,
+  type CountReadyInput,
   cancelLostRun,
+  countReadyRuns,
   type HandBackRunInput,
   handedBackRun,
   holdsRun,
@@ -12,6 +14,7 @@ import {
   mayFinishRun,
   newRunExecution,
   planRunClaim,
+  type ReadyCount,
   type RenewRunInput,
   renewedRun,
   selectClaimCandidates,
@@ -145,6 +148,10 @@ export class InMemoryPipelineRunStorage implements PipelineRunStorage {
     }
 
     return null
+  }
+
+  async countReady(input: CountReadyInput): Promise<readonly ReadyCount[]> {
+    return countReadyRuns(this.runs.values(), input, new Date())
   }
 
   async renew(input: RenewRunInput): Promise<boolean> {

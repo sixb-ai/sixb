@@ -204,6 +204,28 @@ export function runJobStorageContractSuite<TStorage extends JobStorage>(
         }))
 
       // Reproduce: drop the row lock from the PostgreSQL claim; two claims take one job.
+      // Reproduce: count from each job's first put, or count other kinds; the orchestrator starts a
+      // worker for work its running one is about to take, or for another kind's.
+      test("countReady counts the ready jobs of its kinds, and how many have waited", () =>
+        withJobs(async (jobs) => {
+          await put(jobs, {}, { key: "older" })
+          await options.elapse(jobs, MINUTE)
+          await put(jobs, {}, { key: "newer" })
+          await put(jobs, {}, { key: "other", kind: "test.other" })
+
+          const count = () => jobs.countReady({ projectId, kinds: [kind], waitedMs: 30_000 })
+          expect(await count()).toMatchObject([{ size: "small", count: 2, waited: 1 }])
+
+          // A failed attempt waits out its backoff before it counts again.
+          const older = await claim(jobs)
+          expect(older?.key).toBe("older")
+          await jobs.retry({ ...held(older), error: "failed" })
+          expect(await count()).toMatchObject([{ count: 1, waited: 0 }])
+
+          await claim(jobs)
+          expect(await count()).toEqual([])
+        }))
+
       test("concurrent claims take different jobs", () =>
         withJobs(async (jobs) => {
           await Promise.all(["a", "b", "c"].map((key) => put(jobs, {}, { key })))

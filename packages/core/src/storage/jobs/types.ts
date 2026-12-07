@@ -1,4 +1,5 @@
 import type { JsonValue } from "../../json"
+import type { CountReadyInput, ReadyCount } from "../run-claim"
 
 /**
  * `waiting` until a claim takes it, then `running` under that claim's lease. It ends `done`, or
@@ -60,6 +61,11 @@ export interface ClaimNextJobInput {
   readonly firstTryOnly?: boolean
 }
 
+export interface CountReadyJobsInput extends CountReadyInput {
+  /** The kinds one worker claims. */
+  readonly kinds: readonly string[]
+}
+
 /** A job a claim took, held under its execution's token. */
 export interface ClaimedJob extends JobRef {
   readonly payload: JsonValue
@@ -111,6 +117,8 @@ export interface JobStorage {
    * whose lease ended. A job that has used its attempts comes back `givenUp`, for its worker to fail.
    */
   claimNext(input: ClaimNextJobInput): Promise<ClaimedJob | null>
+  /** What `claimNext` would take now, as the orchestrator reads it to start workers. Jobs are `small`. */
+  countReady(input: CountReadyJobsInput): Promise<readonly ReadyCount[]>
   /** Extends the lease by `RUN_LEASE_MS`. */
   renew(input: JobLeaseInput): Promise<boolean>
   /** The job is done, or waits as its replacement. */

@@ -6,6 +6,7 @@ import type { DatasetVersionRef } from "@sixb/core/lake-storage"
 import type {
   CancelLostRunInput,
   ClaimNextRunInput,
+  CountReadyInput,
   ExecutionStorage,
   FinishPipelineRunInput,
   FinishPipelineStepRunInput,
@@ -22,6 +23,7 @@ import type {
   PipelineRunStorage,
   PipelineStepRunRecord,
   QueuePipelineRunInput,
+  ReadyCount,
   RenewRunInput,
   RequestedRun,
   StartPipelineStepRunInput,
@@ -32,6 +34,7 @@ import { queryLatestRunsByOwnerId } from "./latest-run-query"
 import {
   cancelLostSqliteRun,
   claimNextSqliteRun,
+  countReadySqliteRuns,
   handBackSqliteRun,
   listLostSqliteRuns,
   renewSqliteRun,
@@ -149,6 +152,10 @@ export class SqlitePipelineRunStorage implements PipelineRunStorage {
 
   async claimNext(input: ClaimNextRunInput): Promise<TakenRun<PipelineRunRecord> | null> {
     return claimNextSqliteRun(this.db, PIPELINE_RUNS, input)
+  }
+
+  async countReady(input: CountReadyInput): Promise<readonly ReadyCount[]> {
+    return countReadySqliteRuns(this.db, PIPELINE_RUNS, input)
   }
 
   async renew(input: RenewRunInput): Promise<boolean> {
