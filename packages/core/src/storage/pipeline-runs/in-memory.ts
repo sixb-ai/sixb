@@ -123,6 +123,7 @@ export class InMemoryPipelineRunStorage implements PipelineRunStorage {
       projectId: input.projectId,
       executionId: input.executionId,
       pipelineId: input.pipelineId,
+      size: input.size ?? "small",
       status: "queued",
       attempt: 0,
       queuedAt,

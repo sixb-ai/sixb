@@ -57,6 +57,24 @@ rows and retain records omitted from the response. Removal requires an explicit 
 
 To read only changes since the previous run, use a checkpoint. See [Incremental syncs](incremental.md).
 
+## Give a sync more room
+
+Each run gets 1 CPU and 2 GB of memory. A sync that needs more says so with `resources`:
+
+```ts
+export const importInvoices = defineSync("import-invoices", { resources: "medium" })
+```
+
+| Size | CPU | Memory |
+| --- | ---: | ---: |
+| `small` (default) | 1 | 2 GB |
+| `medium` | 2 | 8 GB |
+| `large` | 4 | 16 GB |
+| `xlarge` | 8 | 32 GB |
+
+Or give the numbers, `{ cpu: 3, memoryGb: 4 }`, which round up to the smallest size that has both:
+`large` here.
+
 ## Sync connected accounts
 
 A sync of an [OAuth connector](../connectors/authentication.md) runs once for each connected

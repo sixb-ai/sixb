@@ -118,6 +118,7 @@ export class InMemorySyncRunStorage implements SyncRunStorage {
       ...(input.connectionId === undefined ? {} : { connectionId: input.connectionId }),
       datasetId: input.datasetId,
       mode: input.mode,
+      size: input.size ?? "small",
       status: "queued",
       attempt: 0,
       queuedAt,

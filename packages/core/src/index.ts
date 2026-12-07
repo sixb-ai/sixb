@@ -767,6 +767,8 @@ export type {
   SyncTargetBuilder,
 } from "./syncs"
 export { defineSync } from "./syncs"
+/** What a sync or pipeline step asks of the worker it runs in. */
+export type { WorkerResources, WorkerSize } from "./workers/sizes"
 
 // ── Schedules ───────────────────────────────────────────────
 
@@ -813,6 +815,7 @@ export type {
   PipelineStepInput,
   PipelineStepInputBuilder,
   PipelineStepNode,
+  PipelineStepOptions,
   PipelineStepOutput,
   PipelineStepOutputBuilder,
   PipelineStepOutputOptions,

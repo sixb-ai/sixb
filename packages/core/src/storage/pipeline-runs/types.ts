@@ -1,5 +1,6 @@
 import type { SixbErrorCode, SixbFailure } from "../../errors/types"
 import type { DatasetVersionRef, DatasetWriteMode } from "../../lake-storage"
+import type { WorkerSize } from "../../workers/sizes"
 import type {
   CancelLostRunInput,
   ClaimNextRunInput,
@@ -28,6 +29,8 @@ export interface PipelineRunRecord {
   readonly projectId: string
   readonly executionId: string
   readonly pipelineId: string
+  /** The size of worker that claims it, recorded when it is queued: its largest step's. */
+  readonly size: WorkerSize
   readonly status: PipelineRunStatus
   /** Executions this run has used up. 0 until one takes it. */
   readonly attempt: number
@@ -65,6 +68,8 @@ export interface QueuePipelineRunInput {
   readonly projectId: string
   readonly executionId: string
   readonly pipelineId: string
+  /** Defaults to `small`. */
+  readonly size?: WorkerSize
   readonly queuedAt?: Date
 }
 

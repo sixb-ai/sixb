@@ -112,12 +112,13 @@ export class SqliteSyncRunStorage implements SyncRunStorage {
             connection_id,
             dataset_id,
             mode,
+            size,
             status,
             queued_at,
             started_at,
             expected_latest_version_id,
             commit_message
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
         `
         )
         .run(
@@ -128,6 +129,7 @@ export class SqliteSyncRunStorage implements SyncRunStorage {
           input.connectionId ?? null,
           input.datasetId,
           input.mode,
+          input.size ?? "small",
           "queued",
           queuedAt.toISOString(),
           input.expectedLatestVersionId ?? null,
@@ -454,6 +456,7 @@ function rowToSyncRunRecord(row: DatabaseRow): SyncRunRecord {
     ...(row.connection_id === null ? {} : { connectionId: row.connection_id }),
     datasetId: row.dataset_id,
     mode: row.mode,
+    size: row.size,
     status: row.status,
     ...sqliteRunExecutionFields(row),
     availableAt: row.available_at ? new Date(row.available_at) : undefined,
@@ -487,6 +490,7 @@ interface DatabaseRow extends SqliteRunExecutionColumns {
   connection_id: string | null
   dataset_id: string
   mode: SyncRunRecord["mode"]
+  size: SyncRunRecord["size"]
   status: SyncRunRecord["status"]
   available_at: string | null
   commit_prepared_at: string | null

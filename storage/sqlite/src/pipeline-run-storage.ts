@@ -110,10 +110,11 @@ export class SqlitePipelineRunStorage implements PipelineRunStorage {
             id,
             execution_id,
             pipeline_id,
+            size,
             status,
             queued_at,
             started_at
-          ) VALUES (?, ?, ?, ?, ?, ?, NULL)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
         `
         )
         .run(
@@ -121,6 +122,7 @@ export class SqlitePipelineRunStorage implements PipelineRunStorage {
           input.id,
           input.executionId,
           input.pipelineId,
+          input.size ?? "small",
           "queued",
           queuedAt.toISOString()
         )
@@ -578,6 +580,7 @@ function rowToPipelineRunRecord(row: PipelineRunDatabaseRow): PipelineRunRecord 
     projectId: row.project_id,
     executionId: row.execution_id,
     pipelineId: row.pipeline_id,
+    size: row.size,
     status: row.status,
     ...sqliteRunExecutionFields(row),
     availableAt: row.available_at ? new Date(row.available_at) : undefined,
@@ -632,6 +635,7 @@ interface PipelineRunDatabaseRow extends SqliteRunExecutionColumns {
   id: string
   execution_id: string
   pipeline_id: string
+  size: PipelineRunRecord["size"]
   status: PipelineRunRecord["status"]
   available_at: string | null
   queued_at: string

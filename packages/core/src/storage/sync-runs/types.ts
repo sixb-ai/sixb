@@ -1,6 +1,7 @@
 import type { SixbErrorCode, SixbFailure } from "../../errors/types"
 import type { JsonValue } from "../../json"
 import type { DatasetVersionRef, DatasetWriteMode } from "../../lake-storage"
+import type { WorkerSize } from "../../workers/sizes"
 import type {
   CancelLostRunInput,
   ClaimNextRunInput,
@@ -35,6 +36,8 @@ export interface SyncRunRecord {
   readonly connectionId?: string
   readonly datasetId: string
   readonly mode: SyncRunMode
+  /** The size of worker that claims it, recorded when it is queued. */
+  readonly size: WorkerSize
   readonly status: SyncRunStatus
   /** Executions this run has used up. 0 until one takes it. */
   readonly attempt: number
@@ -65,6 +68,8 @@ export interface QueueSyncRunInput {
   readonly connectionId?: string
   readonly datasetId: string
   readonly mode: SyncRunMode
+  /** Defaults to `small`. */
+  readonly size?: WorkerSize
   readonly queuedAt?: Date
   readonly expectedLatestVersionId?: string
   readonly commitMessage?: string

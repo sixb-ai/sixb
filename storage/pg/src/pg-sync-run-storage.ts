@@ -97,6 +97,7 @@ export class PgSyncRunStorage implements SyncRunStorage {
           connection_id,
           dataset_id,
           mode,
+          size,
           status,
           queued_at,
           started_at,
@@ -110,6 +111,7 @@ export class PgSyncRunStorage implements SyncRunStorage {
           ${input.connectionId ?? null},
           ${input.datasetId},
           ${input.mode},
+          ${input.size ?? "small"},
           ${"queued"},
           ${input.queuedAt ?? new Date()},
           ${null},
@@ -437,6 +439,7 @@ function rowToSyncRunRecord(row: DatabaseRow): SyncRunRecord {
     ...(row.connection_id === null ? {} : { connectionId: row.connection_id }),
     datasetId: row.dataset_id,
     mode: row.mode,
+    size: row.size,
     status: row.status,
     ...pgRunExecutionFields(row),
     availableAt: row.available_at ? new Date(row.available_at) : undefined,
@@ -476,6 +479,7 @@ interface DatabaseRow extends PgRunExecutionColumns {
   connection_id: string | null
   dataset_id: string
   mode: SyncRunRecord["mode"]
+  size: SyncRunRecord["size"]
   status: SyncRunRecord["status"]
   available_at: Date | string | null
   commit_prepared_at: Date | string | null

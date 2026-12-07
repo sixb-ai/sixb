@@ -3,6 +3,7 @@ import type { DatasetWriteMode } from "../lake-storage"
 import { SQL_DIALECT } from "../lake-storage/sql-transforms"
 import type { ScheduleDefinition, ScheduleReference } from "../schedules"
 import { isScheduleDefinition } from "../schedules"
+import { largestWorkerSize, type WorkerSize, workerSizeOf } from "../workers/sizes"
 import { PipelineError } from "./errors"
 import type {
   PipelineBuilder,
@@ -11,6 +12,7 @@ import type {
   PipelineStepDefinition,
   PipelineStepExecutorBuilder,
   PipelineStepInputBuilder,
+  PipelineStepOptions,
   PipelineStepOutputBuilder,
   PipelineStepOutputOptions,
   PipelineStepRunHandler,
@@ -82,8 +84,12 @@ function createPipelineBuilder<TId extends string>(
  *
  * The returned definition is inert until referenced by a pipeline definition.
  */
-export function definePipelineStep<TId extends string>(id: TId): PipelineStepInputBuilder<TId> {
+export function definePipelineStep<TId extends string>(
+  id: TId,
+  options: PipelineStepOptions = {}
+): PipelineStepInputBuilder<TId> {
   assertNonEmpty(id, "step id")
+  const size = workerSizeOf(options.resources, `Pipeline step '${id}'`)
 
   return {
     inputs<TInputs extends Record<string, DatasetDefinition>>(
@@ -112,6 +118,7 @@ export function definePipelineStep<TId extends string>(id: TId): PipelineStepInp
                   kind: "run",
                   handler: handler as unknown as PipelineStepRunHandler,
                 },
+                size,
               }
             },
             sql(sql): PipelineStepDefinition<TId, TInputs> {
@@ -126,6 +133,7 @@ export function definePipelineStep<TId extends string>(id: TId): PipelineStepInp
                   dialect: SQL_DIALECT.duckdb,
                   sql,
                 },
+                size,
               }
             },
           }
@@ -133,6 +141,11 @@ export function definePipelineStep<TId extends string>(id: TId): PipelineStepInp
       }
     },
   }
+}
+
+/** The size of worker a pipeline's run takes: its largest step's, while a run runs every step. */
+export function pipelineRunSize(definition: Pick<PipelineDefinition, "graph">): WorkerSize {
+  return largestWorkerSize(definition.graph.nodes.map((node) => node.step.size))
 }
 
 /**
