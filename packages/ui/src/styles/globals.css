@@ -98,7 +98,7 @@
   --muted: #1c1c1c;
   --muted-foreground: #8a8a8a;
 
-  --canvas: color-mix(in oklab, var(--background), var(--foreground) 7%);
+  --canvas: color-mix(in oklab, var(--background), var(--foreground) 5%);
 
   --destructive: #ef4f6a;
   --destructive-foreground: #ffffff;

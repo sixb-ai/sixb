@@ -4,8 +4,6 @@
 import type { Canvas, CanvasArrow, CanvasBoard as CanvasBoardItem } from "@sixb/core/artifacts"
 import { CANVAS_FIT_PADDING } from "@sixb/core/artifacts"
 import {
-  Background,
-  BackgroundVariant,
   type FitViewOptions,
   type Node,
   Panel,
@@ -399,7 +397,6 @@ function Board({
               {...placing}
               proOptions={{ hideAttribution: true }}
             >
-              <Background variant={BackgroundVariant.Dots} gap={24} size={1.3} />
               <CanvasControls padding={CANVAS_FIT_PADDING} />
               {liveArtifact ? <PresenceLayer live={liveArtifact} /> : null}
               {board.editing ? board.toolbar : null}
