@@ -73,6 +73,14 @@ export const connectorCatalog: readonly ConnectorEntry[] = [
     icon: "microsoft.ico",
   },
   {
+    id: "canva",
+    name: "Canva",
+    description: "Designs, exports, comments, assets, folders, and brand templates",
+    category: "Productivity",
+    package: "canva",
+    icon: "canva.ico",
+  },
+  {
     id: "notion",
     name: "Notion",
     description: "Pages, properties, and Markdown",

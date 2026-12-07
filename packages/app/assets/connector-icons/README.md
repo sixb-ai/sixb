@@ -20,6 +20,7 @@ The following assets were retrieved from icons linked by the services' official 
 - `companycam.png`: https://cdn.companycam.com/dist/img/site/favicon-96x96-2021.png
 - `ctm.png`: https://www.ctm.com/wp-content/uploads/2026/01/ctm-favicon-2026-150x150.png
 - `ace-iot.ico`: https://aceiotsolutions.com/favicon.ico
+- `canva.ico`: https://www.canva.com/favicon.ico
 - `exa.png`: https://exa.ai/images/favicon-32x32.png
 - `fleetio.ico`: https://developer.fleetio.com/img/favicon.ico
 - `google.ico`: https://www.google.com/favicon.ico

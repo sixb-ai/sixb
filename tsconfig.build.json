@@ -17,6 +17,9 @@
       "path": "connectors/ace-iot/tsconfig.build.json"
     },
     {
+      "path": "connectors/canva/tsconfig.build.json"
+    },
+    {
       "path": "connectors/companycam/tsconfig.build.json"
     },
     {
