@@ -95,7 +95,7 @@ first try. DuckDB in such a worker gets the size's CPUs as `threads` and 40% of 
 SIGUSR2 retires: it claims nothing more and lets what it holds finish however long it takes, which
 is how the orchestrator makes room. A parent that is gone drains, as SIGTERM does. Once told to
 stop or drain, it exits 5 s past the drain whatever is still open, since an orphan has no one to
-kill it.
+kill it. Retired or orphaned while it loads, it exits before it claims anything.
 
 ### Starting workers on demand
 
@@ -106,25 +106,27 @@ kind what its claims would take (`ready`, the store's `countReady`), and asks th
 
 | | Workers it starts for a kind and size |
 | --- | --- |
-| None running past its start | enough for everything ready (`count`): a cold start waits for nothing |
-| Some running past their start | enough for what they left (`waited`): work ready for 2 s, past their 1 s poll |
+| None polling | enough for everything ready (`count`): a cold start waits for nothing |
+| Some polling | enough for what they left (`waited`): work ready for 2 s, past their 1 s poll |
 | Of those, retries | one each: a worker holding a retry claims nothing beside it |
 | The rest | `ceil(rest / slots)` |
-| Some still starting (under 10 s) | that many fewer: each will claim a slot's worth |
+| Some still starting (under 10 s), started since the work was ready | that many fewer: each will claim a slot's worth. One started before was started for older work, which it took: it polls |
 
 A start the provider has no room for (`null`) holds back the newer work of that kind, of every size,
 so small pipelines can't take the room a large one waits for; other kinds go on. It also makes room
-(`provider.retire`): it retires the workers whose kind and size has nothing waiting, which would
-sit idle for up to 30 s holding room, and those of its own kind with newer work, which it holds
-back. Once that work has found no room for 60 s, it goes first: newer work of every kind waits,
+(`provider.retire`): it retires the workers past their start whose kind and size has nothing
+waiting, which would sit idle for up to 30 s holding room, and those of its own kind with newer
+work, which it holds back. A kind whose work could not be counted is left alone. Once that work has found no room for 60 s, it goes first: newer work of every kind waits,
 and the workers doing it are retired too, until it starts. A retired worker finishes what it holds
 however long that takes, and exits; nothing is cut off.
 
 A size the provider can never run (`cannotRun`) is said once, and its work holds nothing back. A
 worker that fails while starting (exits non-zero, or is killed), or that the provider could not
-start, backs its kind and size off, 1 s doubling to 60 s, until one lives past its start. One that
+start, backs its kind and size off, 1 s doubling to 60 s (once for workers that fail together),
+until one lives past its start. One that
 exits 0 that soon is no failure: a run filled it. A kind whose work cannot be counted keeps no
-other from starting; the failure is logged once, and the next look tries again.
+other from starting; the failure is logged once, and the next look tries again. A look waits on no
+count once the orchestrator stops, so a database that never answers can't hold up its stop.
 
 Each worker exits on its own (idle, or full), so nothing depends on one being alive. One branch
 worker looks after every branch: its `ready` asks for one whenever the project has a branch and

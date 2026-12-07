@@ -28,11 +28,12 @@ export const sixb = createSixb({
 | Option | Purpose |
 | --- | --- |
 | `maxCpu` | The CPUs its workers take together. Defaults to every CPU of the machine, or of its container. |
-| `maxMemoryGb` | The memory its workers take together, in GB. Defaults to the machine's, or its container's, less a quarter (at least 1 GB, at most 4) for the orchestrator, the API and the database. |
+| `maxMemoryGb` | The memory its workers take together, in GB. Defaults to the machine's, or its container's, less a quarter for the orchestrator, the API and the database: at least 1 GB (half of a machine under 2 GB), at most 4. |
 | `sixb` | The command that runs `sixb`. Defaults to the orchestrator's own. |
 
 | Machine | Default budget | Workers at once |
 | --- | --- | --- |
+| 1 CPU, 1 GB | 1 CPU, 512 MB | one, held to 512 MB |
 | 2 CPU, 4 GB | 2 CPU, 3 GB | one `small` |
 | 4 CPU, 16 GB | 4 CPU, 12 GB | four `small`, or one `large` |
 | 16 CPU, 64 GB | 16 CPU, 60 GB | sixteen `small`, or a mix |
@@ -56,4 +57,5 @@ orchestrator refuses to start, naming the sync or pipeline that asks for it.
   within 65 seconds.
 - Every `LocalWorkers` on a machine records its workers in the system's temporary folder, and counts
   the others' against its budget: an orchestrator that restarts while the last one's workers finish
-  doesn't take the machine twice over. Two projects on one machine share it the same way.
+  doesn't take the machine twice over. Two projects on one machine share it the same way, whichever
+  user runs each.

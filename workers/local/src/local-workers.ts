@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { availableParallelism, tmpdir, totalmem } from "node:os"
 import { join } from "node:path"
 import { WORKER_MEMORY_ENV } from "@sixb/core/internal/workers"
@@ -19,8 +19,8 @@ export interface LocalWorkersOptions {
   readonly maxCpu?: number
   /**
    * The memory its workers may take together, in GB, each its size's. Defaults to the machine's,
-   * or its container's, less a quarter (between 1 and 4 GB) for the orchestrator, the API and the
-   * database.
+   * or its container's, less a quarter (at least 1 GB, or half below 2 GB, and at most 4 GB) for
+   * the orchestrator, the API and the database.
    */
   readonly maxMemoryGb?: number
   /**
@@ -69,6 +69,7 @@ export class LocalWorkers implements WorkerProvider {
    */
   private readonly stopping = new Set<string>()
   private closed = false
+  private unrecorded = false
   private budget: Budget | null = null
 
   constructor(options: LocalWorkersOptions = {}) {
@@ -94,7 +95,11 @@ export class LocalWorkers implements WorkerProvider {
   }
 
   describe(): string {
-    const { cpu, memoryGb } = this.limits()
+    const { cpu, memoryGb, workerMemoryGb } = this.limits()
+    // Raised to one small worker's memory, it runs one at a time, held to what the machine spares.
+    if (workerMemoryGb < memoryGb) {
+      return `${round(cpu)} CPU · ${round(workerMemoryGb)} GB, one worker at a time`
+    }
     return `${round(cpu)} CPU · ${round(memoryGb)} GB`
   }
 
@@ -168,7 +173,7 @@ export class LocalWorkers implements WorkerProvider {
       stdout: "pipe",
       stderr: "pipe",
     })
-    const record = recordWorker(child.pid, request.size)
+    const record = this.record(child.pid, request.size)
 
     const prefix = `[${request.id}] `
     const output = Promise.all([
@@ -179,7 +184,7 @@ export class LocalWorkers implements WorkerProvider {
     const exited = child.exited.then(async (code) => {
       // Gone from the count at once: a process it started may hold its output open for longer.
       this.workers.delete(request.id)
-      rmSync(record, { force: true })
+      if (record) removeQuietly(record)
       await Promise.race([output, Bun.sleep(OUTPUT_AFTER_EXIT_MS)])
 
       const asked = this.stopping.delete(request.id)
@@ -194,6 +199,25 @@ export class LocalWorkers implements WorkerProvider {
       startedAt: new Date(),
       process: child,
       exited,
+    }
+  }
+
+  /**
+   * Records a worker for every other `LocalWorkers` on this machine to count, and returns the
+   * record's path. One that cannot be written is said once: the worker runs, counted here only.
+   */
+  private record(pid: number, size: WorkerSize): string | null {
+    try {
+      return recordWorker(pid, size)
+    } catch (error) {
+      if (!this.unrecorded) {
+        console.warn(
+          `[SixbLocalWorkers] Could not record workers in ${recordsDir()}, so another orchestrator on this machine won't count them.`,
+          error
+        )
+      }
+      this.unrecorded = true
+      return null
     }
   }
 
@@ -236,7 +260,9 @@ function recordsDir(): string {
 /** Records a worker this process started, and returns the record's path. */
 function recordWorker(pid: number, size: WorkerSize): string {
   const dir = recordsDir()
-  mkdirSync(dir, { recursive: true })
+  // Shared as the temporary folder itself is, so orchestrators running as other users can record
+  // theirs too, each removing only its own.
+  if (mkdirSync(dir, { recursive: true }) !== undefined) chmodSync(dir, 0o1777)
   const path = join(dir, `${pid}.json`)
   writeFileSync(path, JSON.stringify({ size }))
   return path
@@ -264,9 +290,16 @@ function othersRunning(own: ReadonlySet<number>): WorkerSize[] {
       // Being written or removed: counted at the next start.
       return []
     }
-    rmSync(path, { force: true })
+    removeQuietly(path)
     return []
   })
+}
+
+/** Removes a record, unless another user's process wrote it: that one is left. */
+function removeQuietly(path: string): void {
+  try {
+    rmSync(path, { force: true })
+  } catch {}
 }
 
 /** Whether `pid` still runs, and on Linux is still a `sixb worker`, not a process given its id. */
@@ -292,14 +325,15 @@ function machineCpu(): number {
 
 /**
  * The machine's memory, or its container's, less what the orchestrator, the API and the database
- * keep: a quarter, at least 1 GB and at most 4. Never less than 1 GB.
+ * keep: a quarter, at least 1 GB, or half of a machine under 2 GB, and at most 4 GB. On 1 GB, a
+ * worker gets 512 MB: held to it, it gives work back before the system kills anything.
  */
 function spareMemoryGb(): number {
   const constrained = process.constrainedMemory?.() ?? 0
   // Without a limit, Bun reports none, or a number past the machine's memory.
   const total = (constrained > 0 && constrained < totalmem() ? constrained : totalmem()) / GB
-  const kept = Math.min(Math.max(total / 4, 1), 4)
-  return Math.max(total - kept, 1)
+  const kept = Math.min(Math.max(total / 4, Math.min(total / 2, 1)), 4)
+  return total - kept
 }
 
 /**

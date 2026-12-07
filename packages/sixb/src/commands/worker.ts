@@ -50,7 +50,13 @@ export async function runWorker(options: WorkerOptions = {}) {
   const size = workerSizeNamed(options.size)
   // Set before anything loads, for what sizes itself to it: DuckDB's threads and memory.
   process.env[WORKER_SIZE_ENV] = size
+  // Read before loading, which takes seconds: an orchestrator gone by then is gone already.
+  const parent = process.ppid
   const retired = listenForRetire()
+  let retiredEarly = false
+  void retired.then(() => {
+    retiredEarly = true
+  })
   const entry = await resolveRuntimeEntry({ entry: options.entry })
 
   outliveOutput()
@@ -85,6 +91,13 @@ export async function runWorker(options: WorkerOptions = {}) {
       onStart: () => app.step("Migrating storage"),
     })
 
+    // Retired, or orphaned, while it loaded: the room it was started for is wanted elsewhere.
+    if (retiredEarly || process.ppid !== parent) {
+      app.stop()
+      await stopSixbProviders(sixb)
+      process.exit(0)
+    }
+
     app.step("Starting worker")
 
     const started = kind.create(sixb, context)
@@ -105,7 +118,7 @@ export async function runWorker(options: WorkerOptions = {}) {
     )
 
     const parentGone = new AbortController()
-    const watching = watchParent(parentGone)
+    const watching = watchParent(parent, parentGone)
     try {
       await Promise.race([
         runUntilSignal(
@@ -198,8 +211,7 @@ function exitAfterDrain(): void {
  * Aborts `gone` once this process is handed to another parent: the process that started it
  * exited, however it did.
  */
-function watchParent(gone: AbortController): ReturnType<typeof setInterval> {
-  const parent = process.ppid
+function watchParent(parent: number, gone: AbortController): ReturnType<typeof setInterval> {
   const timer = setInterval(() => {
     if (process.ppid === parent) return
     clearInterval(timer)

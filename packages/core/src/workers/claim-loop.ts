@@ -106,7 +106,7 @@ export async function claimLoop<T>(input: ClaimLoopInput<T>): Promise<ClaimLoopE
       full = true
       overMemory.abort(
         new WorkerOutOfMemoryError(
-          `[SixbWorker] The worker used ${megabytes(rss)} of its ${megabytes(budget.memoryBytes)}; what it held fails, to be tried again in a fresh worker.`
+          `[SixbWorker] The worker used ${megabytes(rss)} of its ${megabytes(budget.memoryBytes)}; ${inFlight.size > 0 ? "what it held fails, to be tried again in a fresh worker" : "it exits for a fresh worker"}.`
         )
       )
       console.error(overMemory.signal.reason.message)

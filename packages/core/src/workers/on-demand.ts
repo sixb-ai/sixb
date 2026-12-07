@@ -86,17 +86,18 @@ export class OnDemandWorkers extends Worker {
   private async look(signal: AbortSignal): Promise<unknown> {
     const now = Date.now()
     // A retiring worker claims nothing more: it is no worker for the work waiting.
-    let running = (await this.options.provider.running()).filter(
+    let running = (await untilAborted(this.options.provider.running(), signal)).filter(
       (worker) => !this.retiring.has(worker.id)
     )
     for (const worker of running) {
       // A worker that lived past its start ends its kind and size's back-off.
-      if (now - worker.startedAt.getTime() >= STARTING_MS) {
+      if (!isStarting(worker, now)) {
         this.failedStarts.delete(key(worker.kind, worker.size))
       }
     }
 
-    const { groups, problem } = await this.waiting()
+    // A count the database never answers must not hold up the orchestrator's stop.
+    const { groups, uncounted, problem } = await untilAborted(this.waiting(), signal)
     const waitingNow = new Set(groups.map((group) => key(group.kind.kind, group.size)))
     for (const name of this.noRoomSince.keys()) {
       if (!waitingNow.has(name)) this.noRoomSince.delete(name)
@@ -114,9 +115,13 @@ export class OnDemandWorkers extends Worker {
       if ((this.failedStarts.get(name)?.until ?? 0) > now) continue
 
       const same = running.filter((worker) => worker.kind === kind.kind && worker.size === size)
-      const starting = same.filter((worker) => now - worker.startedAt.getTime() < STARTING_MS)
-      // With a worker past its start, work ready for less than its poll is work it may still
-      // take. With none, nothing will: a cold start waits for nothing.
+      // A young worker started before this work was ready was started for older work, which it
+      // took: it polls as any running worker does. One started since will take this work.
+      const starting = same.filter(
+        (worker) => isStarting(worker, now) && worker.startedAt >= group.oldest
+      )
+      // With a worker polling, work ready for less than its poll is work it may still take. With
+      // none, nothing will: a cold start waits for nothing.
       const waiting = same.length > starting.length ? group.waited : group.count
       // A worker holding a retry claims nothing else beside it, so each retry needs its own.
       const retries = Math.min(group.retries, waiting)
@@ -134,7 +139,7 @@ export class OnDemandWorkers extends Worker {
         const since = this.noRoomSince.get(name) ?? now
         this.noRoomSince.set(name, since)
         const starved = now - since >= STARVED_MS
-        await this.makeRoom(group, groups, running, starved)
+        await this.makeRoom({ group, groups, uncounted, running, starved, now })
         running = running.filter((other) => !this.retiring.has(other.id))
         // Every group after it is newer, and waits for it.
         if (starved) return problem
@@ -146,26 +151,32 @@ export class OnDemandWorkers extends Worker {
   }
 
   /**
-   * Retires, for work that found no room, the workers holding room it can have: those whose kind
-   * and size has nothing waiting, which would only sit idle, and those of its own kind doing newer
-   * work, which it holds back. Once it has `starved`, those doing newer work of every kind too.
-   * Each finishes what it holds, however long, and exits.
+   * Retires, for work that found no room, the workers holding room it can have: those past their
+   * start whose kind and size has nothing waiting, which would only sit idle, and those of its own
+   * kind doing newer work, which it holds back. Once it has `starved`, those doing newer work of
+   * every kind too. Each finishes what it holds, however long, and exits. A kind whose work could
+   * not be counted is left alone: nothing says it has none.
    */
-  private async makeRoom(
-    group: WaitingGroup,
-    groups: readonly WaitingGroup[],
-    running: readonly RunningWorker[],
-    starved: boolean
-  ): Promise<void> {
-    const waiting = new Map(groups.map((other) => [key(other.kind.kind, other.size), other]))
+  private async makeRoom(input: {
+    readonly group: WaitingGroup
+    readonly groups: readonly WaitingGroup[]
+    readonly uncounted: ReadonlySet<string>
+    readonly running: readonly RunningWorker[]
+    readonly starved: boolean
+    readonly now: number
+  }): Promise<void> {
+    const { group, uncounted, starved, now } = input
+    const waiting = new Map(input.groups.map((other) => [key(other.kind.kind, other.size), other]))
 
-    for (const worker of running) {
+    for (const worker of input.running) {
+      if (uncounted.has(worker.kind)) continue
       const its = waiting.get(key(worker.kind, worker.size))
       const newer =
         its !== undefined &&
         its.oldest > group.oldest &&
         (starved || worker.kind === group.kind.kind)
-      if (its !== undefined && !newer) continue
+      const idle = its === undefined && !isStarting(worker, now)
+      if (!newer && !idle) continue
 
       this.retiring.add(worker.id)
       await this.options.provider.retire(worker.id)
@@ -197,6 +208,8 @@ export class OnDemandWorkers extends Worker {
    */
   private async waiting(): Promise<{
     readonly groups: readonly WaitingGroup[]
+    /** The kinds whose work could not be counted. */
+    readonly uncounted: ReadonlySet<string>
     readonly problem: unknown
   }> {
     const { host, kinds } = this.options
@@ -212,6 +225,9 @@ export class OnDemandWorkers extends Worker {
       groups: counts
         .flatMap((count) => (count.status === "fulfilled" ? count.value : []))
         .sort((left, right) => left.oldest.getTime() - right.oldest.getTime()),
+      uncounted: new Set(
+        kinds.filter((_, index) => counts[index]?.status === "rejected").map((kind) => kind.kind)
+      ),
       problem: failed?.reason,
     }
   }
@@ -273,10 +289,15 @@ export class OnDemandWorkers extends Worker {
     )
   }
 
-  /** Backs a kind and size off, doubling each time; returns for how long. */
+  /**
+   * Backs a kind and size off, doubling each time; returns for how long. Workers that fail together
+   * double it once.
+   */
   private backOff(kind: string, size: WorkerSize): number {
     const name = key(kind, size)
-    const count = this.failedStarts.get(name)?.count ?? 0
+    const backingOff = this.failedStarts.get(name)
+    if (backingOff && backingOff.until > Date.now()) return backingOff.until - Date.now()
+    const count = backingOff?.count ?? 0
     const delayMs = backoffDelay(count, FAILED_START_BACKOFF)
     this.failedStarts.set(name, { count: count + 1, until: Date.now() + delayMs })
     return delayMs
@@ -320,6 +341,21 @@ export function sizesAskedFor(
       .list()
       .map((pipeline) => ({ size: pipelineRunSize(pipeline), owner: `Pipeline '${pipeline.id}'` })),
   ]
+}
+
+/** A worker this young is still booting, and has not claimed yet. */
+function isStarting(worker: RunningWorker, now: number): boolean {
+  return now - worker.startedAt.getTime() < STARTING_MS
+}
+
+/** `promise`, or a rejection once `signal` aborts. */
+function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason)
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(signal.reason)
+    signal.addEventListener("abort", abort, { once: true })
+    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort))
+  })
 }
 
 function key(kind: string, size: WorkerSize): string {

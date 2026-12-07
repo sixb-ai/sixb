@@ -197,6 +197,12 @@ describe("OnDemandWorkers", () => {
     expect(provider.started()).toEqual(["sync:small", "pipeline:small", "agent:small"])
     const [sync, pipeline] = provider.requests.map((request) => request.id)
 
+    // Past their start, each took its work.
+    ready.sync = [group("small", 1, { oldest: 2, waited: 0 })]
+    ready.pipeline = [group("small", 1, { oldest: 5, waited: 0 })]
+    ready.agent = [group("small", 1, { oldest: 6, waited: 0 })]
+    await advance(10_000)
+
     // The syncs are done, a large pipeline waits from before the small one, and a chat waits.
     ready.sync = []
     ready.pipeline = [group("large", 1, { oldest: 1 }), group("small", 1, { oldest: 5 })]
@@ -223,6 +229,88 @@ describe("OnDemandWorkers", () => {
     }
 
     await pass.stop()
+  })
+
+  // Count every young worker as starting to watch work queued just after a start wait 10 s while
+  // room sits idle.
+  test("work ready after a young worker started is started for once its poll has passed", async () => {
+    jest.useFakeTimers()
+    const ready: Ready = { pipeline: [group("small", 4)] }
+    const provider = new FakeProvider()
+    const pass = startPass([fakeKind("pipeline", 1, ready)], provider)
+    await flush()
+    expect(provider.started()).toHaveLength(4)
+
+    // They took the first four; four more are queued since, not yet past a running worker's poll.
+    await advance(1_000)
+    ready.pipeline = [group("small", 4, { oldest: Date.now(), waited: 0 })]
+    await advance(2_000)
+    expect(provider.started()).toHaveLength(4)
+
+    ready.pipeline = [group("small", 4, { oldest: Date.now() - 2_000 })]
+    await advance(2_000)
+    expect(provider.started()).toHaveLength(8)
+
+    await pass.stop()
+  })
+
+  // Retire young workers, or those of a kind that could not be counted, to watch room made by
+  // stopping work that is still wanted.
+  test("making room leaves workers still starting, and kinds that could not be counted", async () => {
+    jest.useFakeTimers()
+    const logged = spyOn(console, "error").mockImplementation(() => {})
+    let agentCounts = true
+    const ready: Ready = {
+      sync: [group("small", 1, { oldest: 2 })],
+      agent: [group("small", 1, { oldest: 3 })],
+    }
+    const agent = fakeKind("agent", 8, ready, {
+      ready: async () => {
+        if (!agentCounts) throw new Error("database unreachable")
+        return ready.agent ?? []
+      },
+    })
+    const provider = new FakeProvider(2)
+
+    try {
+      const pass = startPass(
+        [fakeKind("sync", 8, ready), agent, fakeKind("pipeline", 1, ready)],
+        provider
+      )
+      await flush()
+      expect(provider.started()).toEqual(["sync:small", "agent:small"])
+
+      // Both took their work. A pipeline waits, while the sync worker is still starting.
+      ready.sync = []
+      agentCounts = false
+      ready.pipeline = [group("large", 1, { oldest: 1 })]
+      await advance(2_000)
+      expect(provider.retired).toEqual([])
+
+      // Past its start, the idle sync worker makes room; the agent worker is left.
+      await advance(10_000)
+      expect(provider.retired).toEqual([provider.requests[0]?.id])
+
+      await pass.stop()
+    } finally {
+      logged.mockRestore()
+    }
+  })
+
+  // Wait on the look's count to watch a database that never answers hold up the orchestrator.
+  test("stops while a count the database never answers is pending", async () => {
+    jest.useFakeTimers()
+    const provider = new FakeProvider()
+    const kind = fakeKind("sync", 8, {}, { ready: () => new Promise<never>(() => {}) })
+    const pass = startPass([kind], provider)
+    await flush()
+
+    let stopped = false
+    void pass.stop().then(() => {
+      stopped = true
+    })
+    await flush()
+    expect(stopped).toBe(true)
   })
 
   // Count retries as first tries to watch eight retries start one worker, then one more a look.
@@ -381,6 +469,31 @@ describe("OnDemandWorkers", () => {
       expect(await startsAfter(2_000, 0)).toBe(1)
       expect(await startsAfter(2_000, 0)).toBe(1)
       expect(logged).toHaveBeenCalledTimes(4)
+
+      await pass.stop()
+    } finally {
+      logged.mockRestore()
+    }
+  })
+
+  // Double the back-off for each worker that fails to watch two failing together wait 2 s.
+  test("workers of one kind and size that fail together back it off once", async () => {
+    jest.useFakeTimers()
+    const logged = spyOn(console, "error").mockImplementation(() => {})
+    const ready: Ready = { workflow: [group("small", 2)] }
+    const provider = new FakeProvider()
+
+    try {
+      const pass = startPass([fakeKind("workflow", 1, ready)], provider)
+      await flush()
+      expect(provider.started()).toHaveLength(2)
+
+      // Half a second into a look's wait: a 1 s back-off lets the next look start them again.
+      await advance(500)
+      provider.exitAll("workflow", 1)
+      await flush()
+      await advance(1_500)
+      expect(provider.started()).toHaveLength(4)
 
       await pass.stop()
     } finally {

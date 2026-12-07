@@ -81,7 +81,7 @@ In development, `bun sixb dev` starts these services together. Use the separate 
 
 The orchestrator starts a worker when work waits: one process for one kind of work at one size, which exits once it has had nothing to do for 30 seconds. Five syncs, six pipelines and five workflows queued together run at once when they fit, and the rest as workers free up.
 
-By default, workers run as child processes of the orchestrator, on its machine. Each takes its size's CPU and memory (`small` is 1 CPU and 2 GB) from a budget: every CPU of the machine, or of the orchestrator's container, and its memory less a quarter, between 1 and 4 GB, kept for the orchestrator, the API and the database. A machine too small for that still runs one worker at a time, held to what it can spare. Set the budget with `@sixb/workers-local`:
+By default, workers run as child processes of the orchestrator, on its machine. Each takes its size's CPU and memory (`small` is 1 CPU and 2 GB) from a budget: every CPU of the machine, or of the orchestrator's container, and its memory less a quarter (at least 1 GB, or half of a machine under 2 GB, and at most 4 GB) kept for the orchestrator, the API and the database. A machine too small for that still runs one worker at a time, held to what it can spare. Set the budget with `@sixb/workers-local`:
 
 ```ts
 import { LocalWorkers } from "@sixb/workers-local"
@@ -95,7 +95,7 @@ When the budget is full, work waits, longest-waiting first, and the orchestrator
 
 Stopping the orchestrator stops its workers: each lets what it holds finish for up to a minute, and hands the rest back to run again. Give the orchestrator at least 75 seconds before your process manager kills it; `sixb deploy` does. In Docker, set `stop_grace_period: 75s` and `init: true`. A worker whose orchestrator is gone drains the same way on its own.
 
-Each process keeps its own PostgreSQL pool of up to 10 connections, workers included. On a large machine with many workers, raise PostgreSQL's `max_connections` to fit every pool, or lower `max` in the [PostgreSQL storage options](https://github.com/sixb-ai/sixb/tree/main/storage/pg).
+Each process keeps its own PostgreSQL pool of up to 10 connections, workers included; a busy worker uses about 7. Allow PostgreSQL about `10 + 7 × CPUs` connections for the orchestrator and its workers, plus 10 per API replica: past PostgreSQL's default `max_connections` of 100 from about 12 CPUs. Raise `max_connections`, or lower `max` in the [PostgreSQL storage options](https://github.com/sixb-ai/sixb/tree/main/storage/pg).
 
 While the project has [branches](branches.md), the orchestrator also keeps one branch worker running, which looks after every branch.
 

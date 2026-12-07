@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
-import { mkdtempSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { runWorkerProviderContractSuite } from "@sixb/core/testing"
@@ -79,6 +79,36 @@ describe("LocalWorkers", () => {
       expect(await second.start(request())).not.toBeNull()
     } finally {
       await second.close()
+    }
+  })
+
+  // Spawn before recording, and let a failed record throw, to watch a worker run uncounted and
+  // unstopped; remove stale records unguarded to watch one it may not remove stop every start.
+  test("records it cannot write or remove keep no worker from starting, or from being counted", async () => {
+    const warned = spyOn(console, "warn").mockImplementation(() => {})
+    const tmp = process.env.TMPDIR
+    const isolated = mkdtempSync(join(tmpdir(), "local-workers-records-"))
+
+    try {
+      // A records folder it may not write in, holding a stale record it may not remove.
+      const records = join(isolated, "sixb-workers")
+      mkdirSync(records)
+      writeFileSync(join(records, "999999.json"), JSON.stringify({ size: "small" }))
+      chmodSync(records, 0o555)
+      process.env.TMPDIR = isolated
+
+      const local = workers({ maxCpu: 1, maxMemoryGb: 2 })
+      const worker = await local.start(request())
+      expect(worker).not.toBeNull()
+      expect(await local.start(request())).toBeNull()
+      expect(warned).toHaveBeenCalledTimes(1)
+
+      await local.close()
+      expect(await local.running()).toEqual([])
+    } finally {
+      chmodSync(join(isolated, "sixb-workers"), 0o755)
+      process.env.TMPDIR = tmp
+      warned.mockRestore()
     }
   })
 

@@ -258,9 +258,10 @@ export async function startOrchestratorRuntime(
       ])
     },
     async stop() {
-      // Starts no more workers, then lets each finish what it holds while the rest stops.
-      await stopQuietly(() => workers?.pass.stop() ?? Promise.resolve())
+      // A closed provider starts no more workers, so its workers stop beside the pass and the
+      // rest, each letting what it holds finish: nothing waits on a look the database holds up.
       await Promise.all([
+        stopQuietly(() => workers?.pass.stop() ?? Promise.resolve()),
         stopQuietly(() => workers?.provider.close() ?? Promise.resolve()),
         stopQuietly(() => maintenance.stop()),
         stopQuietly(() => jobWorker?.stop() ?? Promise.resolve()),
