@@ -2,6 +2,14 @@
 
 Sixb packages are versioned independently. Each release entry names the packages that shipped.
 
+## Unreleased
+
+### Highlights
+
+- Projections publish to PostgreSQL faster with `@sixb/pg`: a full projection of 50k objects takes
+  8.3 s instead of 11.1 s, and one of 50k links about 30% less time. Plans in flight when it
+  migrates start over.
+
 ## 2026-12-04 — Sixb 0.2.12
 
 0.2.12 runs git branches next to production on a copy of its data, ships every command in one
