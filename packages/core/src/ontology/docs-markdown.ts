@@ -33,6 +33,8 @@ export interface OntologyDocsIndexEntry {
   /** POSIX path relative to the ontology directory; a scripts directory ends with `/`. */
   readonly path: string
   readonly summary: string
+  /** Set on an object type's doc, not on the team's own docs or a scripts directory. */
+  readonly objectTypeId?: string
 }
 
 export interface RenderedOntologyDocs {
@@ -59,34 +61,37 @@ const ABBREVIATION_END_RE = /\b(?:e\.g|i\.e|etc|vs|cf)\.$/i
 export function renderOntologyDocs(input: RenderOntologyDocsInput): RenderedOntologyDocs {
   const objectTypes = input.objectTypes
   const objectTypesById = new Map(objectTypes.map((objectType) => [objectType.id, objectType]))
-  const docs = [
-    ...objectTypes.map((objectType) => ({
-      path: input.catalog.docPathFor(objectType.id),
-      contents: renderObjectTypeDoc({
-        ...input,
-        objectType,
-        objectTypes,
-        objectTypesById,
-        restricted: input.restrictedPropertyIds?.(objectType.id) ?? new Set(),
-      }),
-      summary: typeSummary(objectType),
-    })),
-    ...input.catalog.listDocs().map((doc) => ({
-      path: doc.path,
-      contents: doc.contents,
-      summary: firstHeading(doc.contents) ?? "",
-    })),
-  ]
+  const typeDocs = objectTypes.map((objectType) => ({
+    path: input.catalog.docPathFor(objectType.id),
+    contents: renderObjectTypeDoc({
+      ...input,
+      objectType,
+      objectTypes,
+      objectTypesById,
+      restricted: input.restrictedPropertyIds?.(objectType.id) ?? new Set(),
+    }),
+    summary: typeSummary(objectType),
+    objectTypeId: objectType.id,
+  }))
+  const teamDocs = input.catalog.listDocs().map((doc) => ({
+    path: doc.path,
+    contents: doc.contents,
+    summary: firstHeading(doc.contents) ?? "",
+  }))
   const scripts = input.catalog.listScripts()
   const scriptDirectories = [...new Set(scripts.map((script) => scriptsDirectoryOf(script.path)))]
 
   return Object.freeze({
     files: Object.freeze(
-      [...docs.map(({ path, contents }) => ({ path, contents })), ...scripts].sort(byPath)
+      [
+        ...[...typeDocs, ...teamDocs].map(({ path, contents }) => ({ path, contents })),
+        ...scripts,
+      ].sort(byPath)
     ),
     index: Object.freeze(
       [
-        ...docs.map(({ path, summary }) => ({ path, summary })),
+        ...typeDocs.map(({ path, summary, objectTypeId }) => ({ path, summary, objectTypeId })),
+        ...teamDocs.map(({ path, summary }) => ({ path, summary })),
         ...scriptDirectories.map((path) => ({ path, summary: "Scripts" })),
       ].sort(byPath)
     ),

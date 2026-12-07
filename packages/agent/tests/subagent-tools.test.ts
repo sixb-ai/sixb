@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test"
 import { readAgentRunDelegation } from "@sixb/core/internal/agents"
 import type { LanguageModelCatalog } from "@sixb/core/models"
 import { createModelCatalog } from "@sixb/core/models"
-import { renderSubagentModelGuide } from "../src/subagent-tools"
+import type { ConversationAgentRunRecord } from "@sixb/core/storage"
+import { renderSubagentModelGuide, SubagentCoordinator } from "../src/subagent-tools"
 import { WorkerTestModel } from "./worker-model-fixture"
 
 /** The models a turn's plan offers its children, from the project's catalog. */
@@ -139,5 +140,102 @@ describe("subagent model guidance", () => {
         'Use a tier by default (model: "light" | "standard" | "heavy"). Use a specific model when its description fits the task.',
       ].join("\n")
     )
+  })
+})
+
+describe("spawn_agent capability shaping", () => {
+  const catalog = createModelCatalog({
+    language: [
+      new WorkerTestModel({
+        definition: {
+          kind: "language",
+          providerId: "gateway",
+          modelId: "openai/gpt-5.5",
+          name: "GPT",
+          capabilities: { localTools: true },
+        },
+      }),
+    ],
+  })
+
+  function coordinator(language = catalog.language) {
+    return new SubagentCoordinator(
+      { models: delegationOf(language), toolNames: [] },
+      { subagentConcurrencyPerRun: 4 } as never,
+      { id: "run_parent", projectId: "proj_1", threadId: "thr_1" } as ConversationAgentRunRecord,
+      {} as never,
+      () => {}
+    )
+  }
+
+  test("omits files from spawn_agent schema and description when lending the workspace", async () => {
+    // Removal proof: ignore lendsWorkspace in SubagentCoordinator.createTools; spawn_agent then
+    // advertises files and out/ in shared workspaces, contradicting the workspace rule.
+    const [spawn] = await coordinator().createTools({ lendsWorkspace: true })
+    const properties = Object.keys(
+      (spawn?.inputSchema as { readonly properties?: Record<string, unknown> })?.properties ?? {}
+    )
+
+    expect(spawn?.description).toContain("Start a child agent in this workspace")
+    expect(spawn?.description).toContain("no out/")
+    expect(spawn?.description).not.toContain("Pass files to copy")
+    expect(properties).not.toContain("files")
+    expect(properties).toContain("readOnly")
+  })
+
+  test("includes files and the run context directory when spawning isolated children", async () => {
+    const [spawn] = await coordinator().createTools({
+      lendsWorkspace: false,
+      contextDirectory: "/tmp/sixb-agent/run_1",
+    })
+    const properties = Object.keys(
+      (spawn?.inputSchema as { readonly properties?: Record<string, unknown> })?.properties ?? {}
+    )
+
+    expect(spawn?.description).toContain("Start an isolated child agent")
+    expect(spawn?.description).toContain("/tmp/sixb-agent/run_1/children/<key>/")
+    expect(properties).toContain("files")
+  })
+
+  test("says when to delegate, and how to brief a child that does not see the conversation", async () => {
+    const [spawn] = await coordinator().createTools()
+    const task = (
+      spawn?.inputSchema as { readonly properties: Record<string, { description?: string }> }
+    ).properties.task
+
+    expect(spawn?.description).toContain(
+      "Use it only for independent, heavier work that can run in parallel, never a simple lookup or a quick generation."
+    )
+    expect(task?.description).toContain("since it does not see this conversation")
+  })
+  // Removal proof: return true from choosesModel; the one-model half then lists the model and
+  // offers a model parameter with nothing to choose between.
+  test("offers a model choice only when there is one to make", async () => {
+    const schemaOf = (spawn: { readonly inputSchema?: unknown } | undefined) =>
+      Object.keys(
+        (spawn?.inputSchema as { readonly properties?: Record<string, unknown> })?.properties ?? {}
+      )
+    const [one] = await coordinator().createTools()
+    expect(one?.description).not.toContain("Available models")
+    expect(one?.description).not.toContain("Omit model")
+    expect(schemaOf(one)).not.toContain("model")
+    expect(schemaOf(one)).toContain("reasoning")
+
+    const two = createModelCatalog({
+      language: ["openai/gpt-5.5", "anthropic/claude-sonnet-5.5"].map(
+        (modelId) =>
+          new WorkerTestModel({
+            definition: {
+              kind: "language",
+              providerId: "gateway",
+              modelId,
+              capabilities: { localTools: true },
+            },
+          })
+      ),
+    })
+    const [spawn] = await coordinator(two.language).createTools()
+    expect(spawn?.description).toContain("Available models")
+    expect(schemaOf(spawn)).toContain("model")
   })
 })

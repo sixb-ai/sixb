@@ -466,6 +466,57 @@ export function runSandboxCliContractSuite(given: SandboxCliContractImplementati
       }
     })
 
+    // Removal proof: in `objects.ts`, make `isQueryRequest` only check for `query` and run
+    // `bun run generate:cli`; the text query's search string is then sent as the whole query.
+    test("sends a text query as the query, though it has a query field of its own", async () => {
+      const api = startGraphApi()
+      const tempDir = await mkdtemp(join(tmpdir(), "sixb-sandbox-cli-text-"))
+      try {
+        const text = {
+          kind: "text",
+          input: { kind: "start", objectTypeId: "RepositoryIssue" },
+          query: "flaky",
+          fields: ["title"],
+        }
+        const path = join(tempDir, "text.json")
+        await writeFile(path, JSON.stringify(text))
+
+        await runCli(implementation, ["objects", "query", "--file", path], apiEnv(api))
+        await runCli(implementation, ["objects", "count", "--file", path], apiEnv(api))
+
+        expect(api.requests.map((request) => request.body)).toEqual([
+          { query: text, includeTotal: false },
+          { query: text },
+        ])
+
+        // A facets request needs its wrapper, which the refusal spells out.
+        const facets = await runCli(
+          implementation,
+          ["objects", "facets", "--file", path],
+          apiEnv(api)
+        )
+        expect(facets.exitCode).toBe(2)
+        expect(JSON.parse(facets.stderr).error.message).toContain('{"query": <query>, "facets":')
+
+        // An argument a command does not take is named, with where its usage is. Reproduce:
+        // put back the bare "Invalid arguments" in parseCommandArgs and regenerate the bundle.
+        const extra = await runCli(
+          implementation,
+          ["objects", "facets", "Technician", "--file", path],
+          apiEnv(api)
+        )
+        expect(JSON.parse(extra.stderr).error).toEqual({
+          code: "invalid_arguments",
+          message:
+            "Invalid arguments for 'objects facets': it takes no arguments, not 1 ('Technician').",
+          hint: "Run `sixb objects facets --help`.",
+        })
+      } finally {
+        api.close()
+        await rm(tempDir, { recursive: true, force: true })
+      }
+    })
+
     test("inspects a two-hop graph in two requests with compact defaults", async () => {
       const api = startGraphApi()
       try {
@@ -841,11 +892,8 @@ export function runSandboxCliContractSuite(given: SandboxCliContractImplementati
             error: { message: "Product has no vector profile 'body'. Use content." },
           },
           {
-            args: ["objects", "search", "northline", "--type", "Customer"],
-            error: {
-              message: "Customer has no vector search profile.",
-              hint: "Omit --type for identifier and full-text search.",
-            },
+            args: ["objects", "search", "northline", "--type", "Customer", "--vector-profile=x"],
+            error: { message: "Customer has no vector profile to pass --vector-profile for." },
           },
         ] as const
         for (const { args, error } of refusals) {
@@ -858,6 +906,28 @@ export function runSandboxCliContractSuite(given: SandboxCliContractImplementati
         }
         // Each refusal reads the type definition and never issues a query.
         expect(api.requests.map(({ method }) => method)).toEqual(["GET", "GET", "GET"])
+
+        // Removal proof: fail again in objectsSearch when the type has no vector profile; the
+        // search exits 2 without a query.
+        api.requests.length = 0
+        const textual = await runCli(
+          implementation,
+          ["objects", "search", "northline", "--type", "Customer"],
+          apiEnv(api)
+        )
+        expect(textual.exitCode).toBe(0)
+        expect(api.requests.at(-1)?.body).toEqual({
+          query: {
+            kind: "limit",
+            input: {
+              kind: "text",
+              input: { kind: "start", objectTypeId: "Customer" },
+              query: "northline",
+            },
+            limit: 20,
+          },
+          includeTotal: false,
+        })
       } finally {
         api.close()
       }
@@ -1143,6 +1213,32 @@ export function runSandboxCliContractSuite(given: SandboxCliContractImplementati
           "POST /api/actions/dispatch%2Fwork",
         ])
         expect(api.requests[0]?.body).toEqual({ params: {}, runId: "act/opaque" })
+      } finally {
+        api.close()
+      }
+    })
+
+    // Reproduce: throw the API's error as it is in the actions request command, and regenerate
+    // the bundle; the hint is missing.
+    test("says how to name an Action's subject when the API asks for one", async () => {
+      const message =
+        "Action 'acknowledge' requires an object subject: name the ServiceCase it acts on, by its object type and primary id."
+      const api = startTestApi((request) => {
+        if (request.method === "POST" && request.url.pathname === "/api/actions/acknowledge") {
+          return json({ error: message }, 400)
+        }
+      })
+      try {
+        const result = await runCli(
+          implementation,
+          ["actions", "request", "acknowledge"],
+          apiEnv(api)
+        )
+
+        expect(JSON.parse(result.stderr).error).toMatchObject({
+          message,
+          hint: "Name it with --subject-type <type> --subject-id <id>: the --file JSON holds only its params.",
+        })
       } finally {
         api.close()
       }

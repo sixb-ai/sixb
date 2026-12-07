@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { renderInstanceHelp } from "@sixb/cli"
+import { renderHelp } from "@sixb/cli"
 import { ARTIFACT_LIMITS, quoteArtifactComment } from "@sixb/core/artifacts"
 import { VIDEO_FRAME_RATES } from "../../core/src/artifacts/video/composition"
 import { PUBLISH_ARTIFACT_TOOL_SPEC } from "../src/artifacts/publish-tool"
@@ -79,7 +79,7 @@ describe("the video guide", () => {
 
   test("names commands the sandbox's CLI has", () => {
     const guide = videoGuide()
-    const help = renderInstanceHelp()
+    const help = renderHelp()
 
     expect(guide).toContain("sixb artifacts comments resolve <artifact-id> <comment-id>")
     expect(help).toContain("sixb artifacts comments resolve|reply")

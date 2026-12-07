@@ -116,7 +116,7 @@ export async function runConversationTurn(input: {
 
     await session.events.publishStarted(run)
     runtime = createAgentTurnRuntime({ signal: turnSignal })
-    delegation = new SubagentCoordinator(
+    const coordinator = new SubagentCoordinator(
       prepared.delegation,
       runner.settings,
       run,
@@ -137,12 +137,15 @@ export async function runConversationTurn(input: {
       },
       prepared.thread?.movedAt
     )
-    // The Agent's own: its children, and its questions to the user, which end the turn.
-    const frameworkTools = [...(await delegation.createTools()), createAskUserTool()]
+    delegation = coordinator
+    // The Agent's own: its children (shaped to the turn's workspace), and its questions to the user.
     environment = await createConversationAgentEnvironment({
       session,
-      frameworkTools,
-      children: delegation.waitable(),
+      frameworkTools: async ({ lendsWorkspace, contextDirectory }) => [
+        ...(await coordinator.createTools({ lendsWorkspace, contextDirectory })),
+        createAskUserTool(),
+      ],
+      children: coordinator.waitable(),
       thread: prepared.thread,
       ...(prepared.execution.requestedBy === undefined
         ? {}

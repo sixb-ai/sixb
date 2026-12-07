@@ -1,3 +1,4 @@
+import { posix } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 import {
   AGENT_REASONING_LEVELS,
@@ -44,7 +45,7 @@ import type {
 import { AgentStorageError } from "@sixb/core/storage"
 import { delay } from "./abort"
 import { renderHandedFiles, sentSettings } from "./agent-prompt"
-import { formatBytes, SANDBOX_ATTACHMENT_LIMITS } from "./attachments"
+import { CHILD_FILES_DIRECTORY, formatBytes, SANDBOX_ATTACHMENT_LIMITS } from "./attachments"
 import {
   handedFileRefs,
   type InstalledChildFile,
@@ -57,6 +58,7 @@ import { ChildMailClosedError, FamilyMailbox } from "./family-mailbox"
 import { agentToolErrorText } from "./model-adapters"
 import { renderModelLine } from "./model-lines"
 import type { TurnChildren } from "./run-agent-turn"
+import { SANDBOX_CONTEXT_DIRECTORY } from "./run-sandbox"
 import {
   type ContinuationWorkspace,
   continuationTrigger,
@@ -199,6 +201,8 @@ export interface WaitForSubagentsOutput {
   readonly artifactsError?: string
   /** The folders the Agent published from that took what the children wrote. */
   readonly artifactsNote?: string
+  /** What to do about a question or a held call, said only when the result has one. */
+  readonly next?: string
 }
 
 /** What a turn offers the children it spawns. */
@@ -380,22 +384,31 @@ export class SubagentCoordinator {
     return continuing
   }
 
-  async createTools(): Promise<readonly ModelTool[]> {
+  async createTools(
+    options: { readonly lendsWorkspace?: boolean; readonly contextDirectory?: string } = {}
+  ): Promise<readonly ModelTool[]> {
+    const lendsWorkspace = options.lendsWorkspace === true
+    const contextDirectory = options.contextDirectory ?? SANDBOX_CONTEXT_DIRECTORY
+    const childFilesDir = `${posix.join(contextDirectory, CHILD_FILES_DIRECTORY)}/<key>/`
     const spawn: ModelTool<SpawnSubagentInput> = {
       name: "spawn_agent",
       strict: true,
       description: [
-        "Start an isolated child agent and return immediately.",
+        lendsWorkspace
+          ? "Start a child agent in this workspace and return immediately. Collect its result with `wait` and its key."
+          : "Start an isolated child agent and return immediately. Collect its result with `wait` and its key.",
+        "Use it only for independent, heavier work that can run in parallel, never a simple lookup or a quick generation.",
         "Use a short, stable key for the same logical delegation so retries cannot duplicate work.",
-        renderSubagentModelGuide(this.models),
-        ...modelChoice(this.models).advice,
-        OMIT_MODEL,
-        `Pass files to copy files or directories of your sandbox into the child's, at the same paths, before it starts. What the child writes to out/ comes back with wait's result when it finishes, which lists where each file is.`,
-        "Pass readOnly for a review or an investigation that must leave the files as they are: the child gets no edit or write tool; its commands still run.",
-        `A child that has not answered after ${this.models.maxSteps} steps (model calls) stops and fails with agent.step_limit_reached; pass maxSteps to stop it sooner.`,
-        `At most ${this.context.subagentConcurrencyPerRun} child agents may be active for this run.`,
+        // With one model there is nothing to choose: no guide, and no model parameter.
+        ...(choosesModel(this.models)
+          ? [renderSubagentModelGuide(this.models), ...modelChoice(this.models).advice]
+          : []),
+        lendsWorkspace
+          ? "The child works in this workspace on these same files and sees your changes: name the paths it needs in its task, give each writing child its own files to change, and its changes stay here when it finishes (no out/). Published artifacts appear in $SIXB_ARTIFACTS once wait returns."
+          : `Pass files to copy files or directories of your sandbox into the child's at the same paths before it starts. What the child writes to out/ comes back in wait's result under ${childFilesDir}. Published artifacts appear in $SIXB_ARTIFACTS once wait returns.`,
+        `At most ${this.context.subagentConcurrencyPerRun} children may be active at once.`,
       ].join("\n"),
-      inputSchema: spawnInputSchema(this.models),
+      inputSchema: spawnInputSchema(this.models, { lendsWorkspace }),
       parseInput: parseSpawnInput,
       execute: async (value, { signal }) => {
         const output = await this.spawn(value, signal)
@@ -408,10 +421,8 @@ export class SubagentCoordinator {
       name: "message_agent",
       strict: true,
       description: [
-        "Send a message to a child agent still at work, by the key you spawned it with. It reads the message before its next step, or before its first while it is queued, and its answer accounts for it.",
-        "Use it to correct its course, add information it needs, or narrow its task, instead of waiting for an answer you would discard. Then collect its answer with wait as usual.",
-        "A child that finished, or paused for the user's approval, cannot read one.",
-        "While a child waits on the question it asked you, your message is its answer. A child that wait listed as awaiting_answer, paused on its question when an earlier turn ended, continues where it stopped with your message as its answer.",
+        "Send a message to a child agent that is still at work or waiting on its question, by the key you spawned it with. It reads the message before its next step (or before its first while queued), and its answer accounts for it.",
+        "Use it to correct course, add context, narrow scope, or answer a child's question. A finished child or one paused for approval cannot read one.",
       ].join("\n"),
       inputSchema: messageInputSchema(),
       parseInput: parseMessageInput,
@@ -1108,6 +1119,10 @@ export class SubagentCoordinator {
           ...(delivered.artifactsNote === undefined
             ? {}
             : { artifactsNote: delivered.artifactsNote }),
+          ...waitNext(
+            listed.length > 0,
+            children.some((run) => (awaiting.get(run.id)?.length ?? 0) > 0)
+          ),
         }
       }
       // A child of an earlier turn ends into that turn's mailbox, which this one does not hear.
@@ -1392,6 +1407,11 @@ export function renderSubagentModelGuide(models: AgentRunDelegation): string {
   ].join("\n")
 }
 
+/** Whether a parent has a model to choose for its child: a tier, or more than one model. */
+function choosesModel(models: AgentRunDelegation): boolean {
+  return models.tiers.length > 0 || models.models.length > 1
+}
+
 function modelChoice(models: AgentRunDelegation): typeof LISTED_MODEL_CHOICE {
   return models.tiers.length > 0 ? TIERED_MODEL_CHOICE : LISTED_MODEL_CHOICE
 }
@@ -1417,7 +1437,10 @@ function formatScaled(value: number, scale: number): string {
   return (Math.round((value / scale) * 100) / 100).toString()
 }
 
-function spawnInputSchema(models: AgentRunDelegation): JsonObject {
+function spawnInputSchema(
+  models: AgentRunDelegation,
+  options: { readonly lendsWorkspace?: boolean } = {}
+): JsonObject {
   return {
     type: "object",
     properties: {
@@ -1425,40 +1448,46 @@ function spawnInputSchema(models: AgentRunDelegation): JsonObject {
         type: "string",
         minLength: 1,
         maxLength: 128,
-        description: "Stable key for this logical delegation, for example 'compare-suppliers'.",
+        description: "Such as 'compare-suppliers'.",
       },
-      task: { type: "string", minLength: 1, description: "Focused task for the child agent." },
-      model: {
-        description: `${modelChoice(models).field} Keep provider and modelId unchanged, including any '/' inside modelId. ${OMIT_MODEL}`,
-        anyOf: [...tierChoice(models.tiers), ...modelRefChoices(models)],
+      task: {
+        type: "string",
+        minLength: 1,
+        description:
+          "Everything the child needs, since it does not see this conversation: the goal, ids and paths, what you ruled out, and what to return.",
       },
+      ...(choosesModel(models)
+        ? {
+            model: {
+              description: `${modelChoice(models).field} Keep provider and modelId unchanged, including any '/' inside modelId. ${OMIT_MODEL}`,
+              anyOf: [...tierChoice(models.tiers), ...modelRefChoices(models)],
+            },
+          }
+        : {}),
       reasoning: {
-        anyOf: [
-          { type: "string", enum: [...AGENT_REASONING_LEVELS] },
-          {
-            type: "object",
-            properties: { budgetTokens: { type: "integer", minimum: 0 } },
-            required: ["budgetTokens"],
-            additionalProperties: false,
-          },
-        ],
+        type: "string",
+        enum: [...AGENT_REASONING_LEVELS],
+        description: "How much the child reasons. Omit it for its model's default.",
       },
       maxSteps: {
         type: "integer",
         minimum: 1,
         maximum: models.maxSteps,
-        description:
-          "At most this many steps (model calls) for the child. Omit it to use the limit.",
+        description: `At most this many steps (model calls) for the child. Omit it for the project's limit of ${models.maxSteps}.`,
       },
-      files: {
-        type: "array",
-        minItems: 1,
-        maxItems: SANDBOX_ATTACHMENT_LIMITS.maxFiles,
-        uniqueItems: true,
-        items: { type: "string", minLength: 1 },
-        description:
-          "Paths of files or directories in your sandbox, such as an attachment from $SIXB_ATTACHMENTS or out/chart.png.",
-      },
+      ...(options.lendsWorkspace
+        ? {}
+        : {
+            files: {
+              type: "array",
+              minItems: 1,
+              maxItems: SANDBOX_ATTACHMENT_LIMITS.maxFiles,
+              uniqueItems: true,
+              items: { type: "string", minLength: 1 },
+              description:
+                "Paths of files or directories in your sandbox, such as an attachment from $SIXB_ATTACHMENTS or out/chart.png.",
+            },
+          }),
       readOnly: {
         type: "boolean",
         description:
@@ -1598,6 +1627,16 @@ function isTerminalSubagent(
 interface ChildFiles {
   readonly files?: readonly InstalledChildFile[]
   readonly note?: string
+}
+
+const ANSWER_QUESTIONS =
+  "Answer each question with message_agent and its key, from what you know or the project's data, or tell the child to go on with its best assumption. Ask the user with ask only when only they can answer, once your other children finish."
+const PREVIEW_HELD_CALLS =
+  "Write a one-line preview of each held call for the user, and do not request it again yourself. Wait for your other active children before ending the turn."
+
+function waitNext(asked: boolean, held: boolean): { readonly next?: string } {
+  const lines = [...(asked ? [ANSWER_QUESTIONS] : []), ...(held ? [PREVIEW_HELD_CALLS] : [])]
+  return lines.length > 0 ? { next: lines.join(" ") } : {}
 }
 
 function waitedResult(

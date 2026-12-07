@@ -71,8 +71,8 @@ Outside a project, the error says where the command runs.
 The agent runtime writes this package's launcher and bundle (`src/bin/sixb`,
 `src/generated/sixb.mjs`) into each sandbox, with `SIXB_API_URL`, `SIXB_THREAD_ID` and
 `SIXB_RUN_ID` set for the run. The sandbox holds no token: its requests reach the API with the
-run's own. The agent's prompt includes `renderInstanceHelp()`: the API commands, with notes for
-working in a sandbox.
+run's own. The agent's prompt includes `renderAgentCliCatalog()`: a compact map of the API commands, scoped to
+what the run can do.
 
 ## Development
 

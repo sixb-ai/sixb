@@ -979,7 +979,7 @@ describe("view grant conditions", () => {
     [
       "a condition reading a property without query metadata",
       can.view(Note).where((note) => note.p.body.eq("x")),
-      "[Sixb] Role 'staff': can.view(note).where(...): Property 'body' on 'note' must set query.searchable: true and query.filterable: true before it can be used in predicates",
+      "[Sixb] Role 'staff': can.view(note).where(...): Property 'body' on 'note' is not filterable, so predicates cannot use it (its definition would need query.searchable: true and query.filterable: true). Filterable on 'note': 'owner', 'topic' and the primary key.",
     ],
     [
       "a condition comparing currentUser() with a property that holds no user reference",

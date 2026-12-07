@@ -76,7 +76,7 @@ export function createAskParentTool(inbox: SubagentInbox): ModelTool<AskInput> {
     strict: true,
     description: [
       "Ask your parent agent, and wait for its answer, which this tool returns.",
-      "Ask only when you cannot go on without a decision that only your parent or the user can make, never what the project's data or your task answers. Put related questions in one call.",
+      "Ask only when you cannot go on without a decision that only your parent or the user can make, never what the project's data or your task answers; otherwise make a reasonable assumption, note it in your result, and continue. Put related questions in one call.",
     ].join("\n"),
     inputSchema: askInputSchema(),
     parseInput: parseAskInput,
