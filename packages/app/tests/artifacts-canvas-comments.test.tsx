@@ -620,7 +620,7 @@ describe("comments on a canvas", () => {
   test("start being placed with C only while the canvas has the focus or the pointer", async () => {
     serveComments([])
     const { ui } = await open()
-    const tool = await waitFor(() => ui.getByRole("button", { name: /^Comment$/ }))
+    const tool = await waitFor(() => ui.getByRole("button", { name: /^Comments/ }))
 
     await act(async () => {
       fireEvent.keyDown(document.body, { key: "c" })
@@ -633,6 +633,31 @@ describe("comments on a canvas", () => {
       fireEvent.keyDown(document.body, { key: "c" })
     })
     expect(tool.getAttribute("aria-pressed")).toBe("true")
+    ui.unmount()
+  })
+
+  test("are placed and listed from one button, which ends both", async () => {
+    // Reproduce by dropping setPanel(true) from the canvas's toggleComments: the button starts
+    // placing a comment and leaves the panel closed.
+    serveComments([])
+    const { ui } = await open()
+    const button = await waitFor(() => ui.getByRole("button", { name: /^Comments/ }))
+    const panel = () => ui.queryByRole("complementary", { name: "Comments" })
+    expect(panel() === null).toBe(true)
+
+    await act(async () => {
+      fireEvent.click(button)
+    })
+    expect(button.getAttribute("aria-pressed")).toBe("true")
+    expect(panel() === null).toBe(false)
+    // Placing a comment, neither Select nor Hand is in use.
+    expect(ui.getByRole("button", { name: "Select" }).getAttribute("aria-pressed")).toBe("false")
+
+    await act(async () => {
+      fireEvent.click(button)
+    })
+    expect(button.getAttribute("aria-pressed")).toBe("false")
+    expect(panel() === null).toBe(true)
     ui.unmount()
   })
 

@@ -36,7 +36,7 @@ import {
 } from "./draft"
 import type { CanvasItemEditing } from "./editing"
 import { canvasGraph } from "./layout"
-import { CanvasToolbar } from "./toolbar"
+import { SelectionBar } from "./toolbar"
 
 /** What the board edits through: each change one step for undo. */
 export interface CanvasEditor {
@@ -74,7 +74,8 @@ const NEW_SIZES: Readonly<Record<NewItem, readonly [number, number]>> = {
 
 /**
  * The board while it is read, or edited: its nodes and arrows, and, editing, what React Flow
- * needs to select, drag, resize, and connect them, the items' editing, the toolbar, and the keys.
+ * needs to select, drag, resize, and connect them, the items' editing, adding one in the middle of
+ * the view, the bar that styles what is selected, and the keys.
  * A drag, a resize, a connection, and each key are one change; what is selected stays selected as
  * the canvas changes under it.
  */
@@ -318,9 +319,8 @@ export function useBoardEditing(
   }
 
   const toolbar: ReactNode = (
-    <CanvasToolbar
+    <SelectionBar
       selection={chosenItems}
-      onAdd={add}
       onStyle={(style: ItemStyle) => edit.apply(styleItems(selection, style))}
       onDuplicate={duplicate}
       onDelete={remove}
@@ -333,6 +333,7 @@ export function useBoardEditing(
     editing: true as const,
     root,
     items,
+    add,
     toolbar,
     onKeyDown,
     flow: {

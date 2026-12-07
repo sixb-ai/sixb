@@ -535,6 +535,37 @@ describe("a canvas's board", () => {
     expect(flow?.classList.contains("light")).toBe(false)
     view.unmount()
   })
+
+  test("pans wherever it is pressed with the hand, picked by its button or H, and selects with V", async () => {
+    // Reproduce by dropping data-hand from the board's root: the pages running on it go on taking
+    // the presses the hand pans with.
+    const view = await mount("light")
+    const canvas = view.getByRole("region")
+    const button = (name: string) => view.getByRole("button", { name })
+    expect(button("Select").getAttribute("aria-pressed")).toBe("true")
+    expect(canvas.hasAttribute("data-hand")).toBe(false)
+    // A reader adds nothing: only Select and Hand.
+    expect(view.queryByRole("button", { name: "Add a note" })).toBeNull()
+
+    await act(async () => {
+      fireEvent.click(button("Hand"))
+    })
+    expect(button("Hand").getAttribute("aria-pressed")).toBe("true")
+    expect(canvas.hasAttribute("data-hand")).toBe(true)
+
+    await act(async () => {
+      fireEvent.pointerEnter(canvas)
+      fireEvent.keyDown(document.body, { key: "v" })
+    })
+    expect(button("Select").getAttribute("aria-pressed")).toBe("true")
+    expect(canvas.hasAttribute("data-hand")).toBe(false)
+
+    await act(async () => {
+      fireEvent.keyDown(document.body, { key: "h" })
+    })
+    expect(canvas.hasAttribute("data-hand")).toBe(true)
+    view.unmount()
+  })
 })
 
 describe("live boards", () => {

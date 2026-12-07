@@ -176,7 +176,7 @@ describe("a canvas held live in the viewer", () => {
     expect(ui.queryByRole("button", { name: "Save" })).toBeNull()
     expect(ui.container.querySelector("[data-save]")?.getAttribute("data-save")).toBe("saved")
     // The board's code loads apart, as the viewer loads it.
-    expect(await ui.findByRole("toolbar", { name: "Canvas tools" })).toBeDefined()
+    expect(await ui.findByRole("button", { name: "Add a note" })).toBeDefined()
 
     await act(async () => {
       for (const connection of server.connections) {
@@ -186,7 +186,7 @@ describe("a canvas held live in the viewer", () => {
     })
     expect(ui.queryByRole("button", { name: "Done" })).toBeNull()
     expect(ui.queryByRole("button", { name: "Edit" })).toBeNull()
-    expect(ui.queryByRole("toolbar", { name: "Canvas tools" })).toBeNull()
+    expect(ui.queryByRole("button", { name: "Add a note" })).toBeNull()
     expect(ui.container.querySelector('[data-live-notice="access"]')?.textContent).toBe(
       "You can now only view this canvas."
     )

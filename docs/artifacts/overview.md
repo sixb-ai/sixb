@@ -193,8 +193,9 @@ headings), and an Agent's later changes merge with theirs whichever way it write
 
 | In a canvas | |
 | --- | --- |
+| Tools | The toolbar at the canvas's foot: Select (V) and Hand (H), which pans wherever you press; the zoom in its top corner |
 | Items | Drag to move, snapped to 8 pixels; resize from the handles; Delete removes; ⌘D duplicates; the arrows nudge |
-| Add | A note, text, shape, or section from the toolbar; double-click or Enter to type in one |
+| Add | A note, text, shape, or section from the toolbar, in the middle of the view; double-click or Enter to type in one |
 | Arrows | Drag from the dot on an item's side to another item; the toolbar sets a line's style and label |
 | Style | A note's or a shape's color, a text's size, a shape's form, for everything selected |
 

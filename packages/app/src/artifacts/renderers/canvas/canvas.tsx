@@ -6,7 +6,6 @@ import { CANVAS_FIT_PADDING } from "@sixb/core/artifacts"
 import {
   type FitViewOptions,
   type Node,
-  Panel,
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
@@ -23,7 +22,6 @@ import {
   useRef,
   useState,
 } from "react"
-import { CommentModeHint, CommentTools } from "../../comments/commenting"
 import { CommentsPanel } from "../../comments/panel"
 import { useStartEditing } from "../../edit-session"
 import type { LiveArtifact } from "../../live/session"
@@ -37,6 +35,7 @@ import type { CommentPick } from "./board-editor"
 import { CanvasCommentPins } from "./comment-pins"
 import { CanvasCommentsHint, ThreadWhere, useCanvasCommenting } from "./commenting"
 import { CanvasControls } from "./controls"
+import { CanvasDock, type CanvasTool, CommentButton } from "./dock"
 import type { Box } from "./draft"
 import { type CanvasEditor, useBoardEditing } from "./edit-mode"
 import { CanvasEditingProvider, type CanvasItemEditing } from "./editing"
@@ -195,13 +194,40 @@ function Board({
     revision: view?.revision ?? version?.revision ?? 1,
   })
   const { getInternalNode, screenToFlowPosition } = useReactFlow()
-  const { setCommenting, cancelDraft, draft } = commenting
+  const { setCommenting, setPanel, cancelDraft, draft } = commenting
 
-  // C places a comment while the canvas has the focus or the pointer, but in a field; Esc gives
-  // it up.
+  // What a press does: select, or pan. Placing a comment takes over from either until it ends.
+  const [tool, setTool] = useState<CanvasTool>("select")
+  const pickTool = useCallback(
+    (next: CanvasTool) => {
+      setTool(next)
+      cancelDraft()
+      setCommenting(false)
+    },
+    [cancelDraft, setCommenting]
+  )
+  const hand = tool === "hand" && !commenting.commenting
+
+  // Comments, from their one button or C: placing them, with the panel open where it fits beside
+  // the canvas. A phone's panel would cover what is commented on: it opens once one is written. A
+  // canvas not laid out yet has no width to go by, and is taken as wide.
+  const toggleComments = useCallback(() => {
+    const on = !commenting.commenting
+    commenting.toggleCommenting()
+    const width = board.root.current?.clientWidth ?? 0
+    if (!on) setPanel(false)
+    else if (!(width > 0 && width < PANEL_BESIDE_WIDTH)) setPanel(true)
+  }, [commenting, setPanel, board.root])
+  const stopComments = useCallback(() => {
+    cancelDraft()
+    setCommenting(false)
+    setPanel(false)
+  }, [cancelDraft, setCommenting, setPanel])
+
+  // V selects and H pans while the canvas has the focus or the pointer, but in a field; C places a
+  // comment, and Esc gives it up.
   const pointed = useRef(false)
   useEffect(() => {
-    if (!commenting.enabled) return
     const onKey = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return
       const here = board.root.current
@@ -213,18 +239,24 @@ function Board({
       ) {
         return
       }
-      if (event.key.toLowerCase() === "c" && !event.repeat) {
+      const key = event.key.toLowerCase()
+      if (event.repeat && key !== "escape") return
+      if (key === "v" || key === "h") {
+        if (opened) return
         event.preventDefault()
-        commenting.toggleCommenting()
-      } else if (event.key === "Escape" && !opened && (draft || commenting.commenting)) {
+        pickTool(key === "v" ? "select" : "hand")
+      } else if (key === "c" && commenting.enabled) {
+        event.preventDefault()
+        toggleComments()
+      } else if (key === "escape" && !opened && (draft || commenting.commenting)) {
         event.preventDefault()
         if (draft) cancelDraft()
-        else setCommenting(false)
+        else stopComments()
       }
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [commenting, opened, draft, cancelDraft, setCommenting, board.root])
+  }, [commenting, opened, draft, cancelDraft, stopComments, toggleComments, pickTool, board.root])
 
   // Placing a comment, a click on a board puts it there, and nothing is selected or moved.
   const placing = useMemo(
@@ -277,7 +309,7 @@ function Board({
 
   // Read, the running boards' pages are the reader's to use in place, and a button or a link in one
   // that reads as the label of an arrow leaving it glides the canvas to the board it points to.
-  const reads = !board.editing && !commenting.commenting && opened === null
+  const reads = !board.editing && !hand && !commenting.commenting && opened === null
   const follow = useRef<(from: string, text: string) => void>(() => {})
   const gestures = useBoardGestures({
     root: board.root,
@@ -343,6 +375,7 @@ function Board({
       className="sixb-canvas sixb-artboard @container/canvas relative flex size-full bg-background outline-none"
       data-editing={board.editing ? "" : undefined}
       data-commenting={commenting.commenting ? "" : undefined}
+      data-hand={hand ? "" : undefined}
       onPointerEnter={() => {
         pointed.current = true
       }}
@@ -394,12 +427,27 @@ function Board({
               zoomOnDoubleClick={false}
               panOnDrag
               {...(board.editing ? board.flow : reading)}
+              {...(hand ? HAND : {})}
               {...placing}
               proOptions={{ hideAttribution: true }}
             >
               <CanvasControls padding={CANVAS_FIT_PADDING} />
               {liveArtifact ? <PresenceLayer live={liveArtifact} /> : null}
               {board.editing ? board.toolbar : null}
+              <CanvasDock
+                tool={commenting.commenting ? null : tool}
+                onTool={pickTool}
+                {...(board.editing ? { onAdd: board.add } : {})}
+                {...(commenting.enabled
+                  ? {
+                      comments: {
+                        active: commenting.commenting,
+                        open: commenting.open,
+                        onToggle: toggleComments,
+                      },
+                    }
+                  : {})}
+              />
               {commenting.enabled ? (
                 <>
                   <CanvasCommentPins
@@ -413,24 +461,12 @@ function Board({
                     onSubmitDraft={commenting.submitDraft}
                     onCancelDraft={cancelDraft}
                   />
-                  <Panel position="top-right" className="!m-3">
-                    <CommentTools commenting={commenting} onToggle={commenting.toggleCommenting} />
-                  </Panel>
                   {commenting.commenting ? <ZoomVariable root={board.root} /> : null}
                 </>
               ) : null}
             </ReactFlow>
           </CanvasEditingProvider>
         </LiveBoardsProvider>
-        {commenting.enabled && commenting.commenting && !draft && !opened ? (
-          // An opened board says it in its header instead, clear of what is commented on.
-          <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center px-4 max-sm:bottom-20">
-            <CommentModeHint
-              hint={messages.comments.modeHint}
-              onExit={() => setCommenting(false)}
-            />
-          </div>
-        ) : null}
         {opened && version ? (
           <BoardFocus
             version={version}
@@ -452,10 +488,10 @@ function Board({
                   activePin: commenting.active,
                   draft: draft?.where === "focus" ? draft : null,
                   tools: (
-                    <CommentTools
-                      commenting={commenting}
-                      onToggle={commenting.toggleCommenting}
-                      className="border-0 bg-transparent p-0 shadow-none"
+                    <CommentButton
+                      active={commenting.commenting}
+                      open={commenting.open}
+                      onToggle={toggleComments}
                     />
                   ),
                   onEscape: () => {
@@ -493,7 +529,7 @@ function Board({
           onResolve={commenting.resolve}
           onDelete={commenting.remove}
           onSend={commenting.send}
-          onClose={() => commenting.setPanel(false)}
+          onClose={stopComments}
         />
       ) : null}
     </div>
@@ -523,6 +559,12 @@ function useResizeBoard(items: CanvasItemEditing | null): ((id: string, box: Box
     start()
   }
 }
+
+/** Where the comments' panel docks beside the canvas instead of covering its foot: SidePanel's. */
+const PANEL_BESIDE_WIDTH = 768
+
+/** The hand pans wherever it is pressed: nothing is selected or moved. */
+const HAND = { nodesDraggable: false, nodesConnectable: false, elementsSelectable: false }
 
 /** What belongs to the comments: their panel, their pins, and a board's element tools. */
 const COMMENTS = "[data-comments-panel], [data-comment-pin], [data-board-tools]"
