@@ -81,7 +81,7 @@ export type ClaimLoopEnd = "stopped" | "recycled" | "idle"
  * With a budget it claims only its size, and holds a retry alone: while it holds anything it
  * claims first tries only, and while it holds a retry it claims nothing, so work that once failed
  * cannot take other work down with it again. Past 60% of its memory it claims nothing more and
- * returns `recycled` once empty; past all of it, it aborts what it holds, which spends each
+ * returns `recycled` once empty, though one that starts past it still claims one thing first; past all of it, it aborts what it holds, which spends each
  * attempt, and returns once those end. Holding nothing and finding nothing ready for its idle
  * time, it returns `idle`.
  */
@@ -93,6 +93,8 @@ export async function claimLoop<T>(input: ClaimLoopInput<T>): Promise<ClaimLoopE
   const holdSignal = AbortSignal.any([input.signal, overMemory.signal])
   let retriesHeld = 0
   let full = false
+  // Whether it has claimed anything: a worker that starts past 60% still runs one thing.
+  let claimed = false
   let failures = 0
   // Since when it has held nothing.
   let idleSince = Date.now()
@@ -112,7 +114,9 @@ export async function claimLoop<T>(input: ClaimLoopInput<T>): Promise<ClaimLoopE
     } else if (!full && rss > budget.memoryBytes * CLAIMING_SHARE) {
       full = true
       console.warn(
-        `[SixbWorker] The worker uses ${megabytes(rss)} of its ${megabytes(budget.memoryBytes)}; it claims nothing more and exits once what it holds ends.`
+        claimed
+          ? `[SixbWorker] The worker uses ${megabytes(rss)} of its ${megabytes(budget.memoryBytes)}; it claims nothing more and exits once what it holds ends.`
+          : `[SixbWorker] The worker starts at ${megabytes(rss)} of its ${megabytes(budget.memoryBytes)}; it runs one thing, then exits for a fresh worker.`
       )
       wake.wake()
     }
@@ -122,8 +126,14 @@ export async function claimLoop<T>(input: ClaimLoopInput<T>): Promise<ClaimLoopE
   try {
     while (!claiming.aborted) {
       checkMemory()
-      if (full && inFlight.size === 0) return "recycled"
-      if (full || retriesHeld > 0 || inFlight.size >= input.slots) {
+      // One that started full claims once, so a machine with little to spare still gets work done.
+      const startedFull = full && !claimed
+      if (full && inFlight.size === 0 && !startedFull) return "recycled"
+      if (
+        (full && !(startedFull && inFlight.size === 0)) ||
+        retriesHeld > 0 ||
+        inFlight.size >= input.slots
+      ) {
         await Promise.race(inFlight)
         continue
       }
@@ -156,6 +166,7 @@ export async function claimLoop<T>(input: ClaimLoopInput<T>): Promise<ClaimLoopE
         continue
       }
 
+      claimed = true
       const retry = budget !== undefined && input.attempt(taken) > 1
       if (retry) retriesHeld += 1
       const holding = input.hold(taken, claimedAt, holdSignal).finally(() => {

@@ -80,7 +80,7 @@ and none of this applies.
 | A claim | takes only its size (`claimNext({ size })`); work with no size, such as jobs and agent nodes, ignores it |
 | Holding anything | claims first tries only (`firstTryOnly`): a retry waits for a worker of its own |
 | Holding a retry | claims nothing else, so work that failed once can't take other work down with it again |
-| Over 60% of its memory | claims nothing more, lets what it holds finish, and its run ends `finished` |
+| Over 60% of its memory | claims nothing more, lets what it holds finish, and its run ends `finished`; one that starts over it runs one thing first, so a small machine still gets work done |
 | Over all of its memory | aborts what it holds with `WorkerOutOfMemoryError`, which spends each attempt, then ends `finished` |
 
 Memory is read before every claim and every second. A claim still pending after 60 s counts as

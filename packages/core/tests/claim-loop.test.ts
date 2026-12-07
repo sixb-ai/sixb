@@ -203,9 +203,9 @@ describe("claimLoop", () => {
   // Compare against all of its memory instead of 60% to watch a worker fill up before it stops
   // claiming.
   test.each([
-    [590, 3, false],
-    [610, 0, true],
-  ])("at %i MB of 1000, it holds %i of 3 ready, and is recycled: %p", async (rssMb, holds, recycled) => {
+    [590, 3],
+    [610, 1],
+  ])("at %i MB of 1000, it holds %i of 3 ready", async (rssMb, holds) => {
     jest.useFakeTimers()
     const warned = spyOn(console, "warn").mockImplementation(() => {})
     const ready = [1, 2, 3].map((n) => ({ id: `item-${n}`, attempt: 1 }))
@@ -215,12 +215,34 @@ describe("claimLoop", () => {
       await flush()
 
       expect(loop.held.size).toBe(holds)
-      if (recycled) {
-        expect(await loop.ended).toBe("recycled")
-      } else {
-        loop.stop.abort()
-        expect(await loop.ended).toBe("stopped")
-      }
+      loop.stop.abort()
+      expect(await loop.ended).toBe("stopped")
+    } finally {
+      warned.mockRestore()
+    }
+  })
+
+  // Let a worker that starts full end recycled at once to watch it exit, restart and exit again with
+  // nothing done.
+  test("a worker that starts past 60% of its memory runs one thing, then is recycled", async () => {
+    jest.useFakeTimers()
+    const warned = spyOn(console, "warn").mockImplementation(() => {})
+
+    try {
+      const loop = startLoop({
+        slots: 2,
+        ready: [
+          { id: "a", attempt: 1 },
+          { id: "b", attempt: 1 },
+        ],
+        budget: budget({ value: 700 * MB }),
+      })
+      await flush()
+      expect([...loop.held.keys()]).toEqual(["a"])
+
+      loop.held.get("a")?.end()
+      expect(await loop.ended).toBe("recycled")
+      expect([...loop.held.keys()]).toEqual([])
     } finally {
       warned.mockRestore()
     }
