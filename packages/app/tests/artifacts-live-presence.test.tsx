@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, jest, test } from "bun:test"
 import { type Canvas, parseCanvas } from "@sixb/core/artifacts"
 import { AGENT_AWARENESS_FIELD, USER_AWARENESS_FIELD } from "@sixb/core/artifacts/live"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
@@ -133,6 +133,10 @@ function hear(live: LiveArtifact, clientID: number, state: Record<string, unknow
 
 const person = (id: string, name: string, color: string) => ({
   [USER_AWARENESS_FIELD]: { id, name, color },
+})
+
+afterEach(() => {
+  jest.useRealTimers()
 })
 
 describe("who is on a live canvas", () => {
@@ -274,5 +278,35 @@ describe("who is on a live canvas", () => {
     view.rerender(<LiveSaveStatus state={{ ...state, save: { state: "saving", revision: 4 } }} />)
     expect(view.queryByRole("status")).toBeNull()
     expect(view.container.querySelector("[data-save]")?.getAttribute("data-save")).toBe("saving")
+  })
+
+  test("says saved for a moment after a save, and nothing while the artifact rests", () => {
+    jest.useFakeTimers()
+    const state: LiveArtifactState = {
+      connection: "online",
+      access: "edit",
+      synced: true,
+      save: { state: "saved", revision: 4 },
+      pending: false,
+      user: null,
+      left: null,
+    }
+    const shown = (view: ReturnType<typeof render>) =>
+      view.container.querySelector("[data-save]")?.getAttribute("aria-hidden") !== "true"
+
+    // Reproduce by dropping `resting` from LiveSaveStatus: "Saved" sits beside the title for as
+    // long as the artifact is open.
+    const view = render(<LiveSaveStatus state={state} />)
+    expect(shown(view)).toBe(false)
+
+    view.rerender(<LiveSaveStatus state={{ ...state, save: { state: "saving", revision: 4 } }} />)
+    expect(shown(view)).toBe(true)
+
+    view.rerender(<LiveSaveStatus state={{ ...state, save: { state: "saved", revision: 5 } }} />)
+    expect(shown(view)).toBe(true)
+    expect(view.container.textContent).toBe("Saved")
+
+    act(() => jest.advanceTimersByTime(1600))
+    expect(shown(view)).toBe(false)
   })
 })

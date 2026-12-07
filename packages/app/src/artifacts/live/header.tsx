@@ -1,5 +1,6 @@
 import { cn } from "@sixb/ui/lib/utils"
 import { Check, CloudOff, LoaderCircle, Sparkles, TriangleAlert } from "lucide-react"
+import { useEffect, useRef, useState } from "react"
 import { useArtifactMessages } from "../messages"
 import { PersonAvatar } from "../person-avatar"
 import { livePersonName, useLivePresence } from "./presence"
@@ -77,25 +78,34 @@ export function liveSaveLabel(state: LiveArtifactState): LiveSaveLabel {
   return "saved"
 }
 
+/** How long "Saved" stays after a save lands, before it fades. */
+const SAVED_SHOWN_MS = 1600
+
 /**
- * The save state, discreet beside the title: its words fold into the icon on a narrow header.
- * Only a failure or a refusal is announced; offline with nothing kept, it says it is reconnecting.
+ * The save state, discreet beside the title: a spinner while a save runs, then "Saved" for a
+ * moment, and nothing while the artifact rests saved. Its words fold into the icon on a narrow
+ * header. Only a failure or a refusal is announced; offline with nothing kept, it says it is
+ * reconnecting.
  */
 export function LiveSaveStatus({ state }: { readonly state: LiveArtifactState }) {
   const messages = useArtifactMessages().live
   const label = liveSaveLabel(state)
+  const justSaved = useJustSaved(label)
   const text = label === "offline" && !state.pending ? messages.reconnecting : messages[label]
   const warns = label === "failed" || label === "refused"
+  const resting = label === "saved" && !justSaved
   const Icon =
     label === "saved" ? Check : label === "saving" ? LoaderCircle : warns ? TriangleAlert : CloudOff
   return (
     <span
       role={warns ? "status" : undefined}
-      title={text}
+      title={resting ? undefined : text}
+      aria-hidden={resting || undefined}
       data-save={label}
       className={cn(
-        "flex h-5 shrink-0 items-center gap-1 text-xs whitespace-nowrap transition-colors",
-        warns ? "text-warning" : "text-muted-foreground"
+        "flex h-5 shrink-0 items-center gap-1 text-xs whitespace-nowrap transition-[color,opacity] duration-300",
+        warns ? "text-warning" : "text-muted-foreground",
+        resting && "opacity-0"
       )}
     >
       <Icon
@@ -105,6 +115,28 @@ export function LiveSaveStatus({ state }: { readonly state: LiveArtifactState })
       <span className="sr-only @2xl:not-sr-only">{text}</span>
     </span>
   )
+}
+
+/** Whether a save has just landed: true from the moment the label turns saved, for a moment. */
+function useJustSaved(label: LiveSaveLabel): boolean {
+  const [justSaved, setJustSaved] = useState(false)
+  const previous = useRef(label)
+
+  useEffect(() => {
+    const was = previous.current
+    previous.current = label
+    if (label !== "saved") {
+      setJustSaved(false)
+      return
+    }
+    if (was === "saved") return
+
+    setJustSaved(true)
+    const timer = setTimeout(() => setJustSaved(false), SAVED_SHOWN_MS)
+    return () => clearTimeout(timer)
+  }, [label])
+
+  return justSaved
 }
 
 /** Why the reader's hold on a live artifact changed: they may only watch now, or it is gone. */
