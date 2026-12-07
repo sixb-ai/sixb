@@ -120,7 +120,7 @@ const PROJECT_COMMANDS_HELP = `Project commands, in a Sixb project:
   sixb deploy                         Deploy the project described in sixb.deploy.ts
   sixb deploy check|status|logs ...   Check, inspect and follow a deployment
   sixb deploy restart|start|stop ...  Control its services
-  sixb serve <role>                   Run a production role: api, app, orchestrator, worker-group
+  sixb serve <role>                   Run a production role: api, app, orchestrator
   sixb worker <kind> --size <size>    Run one kind of work at one size, until it is idle
   sixb db migrate|prepare             Manage runtime storage
   sixb lake check|cleanup|rejected    Inspect and maintain lake storage

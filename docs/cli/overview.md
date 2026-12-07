@@ -124,10 +124,9 @@ Each command runs one service. See [Deployment](../deployment/overview.md) for t
 | `sixb serve api` | HTTP API, WebSockets, and OpenAPI docs. |
 | `sixb serve app` | The app. |
 | `sixb serve orchestrator` | Run cron schedules, dispatch event-triggered work, start [workers](../deployment/overview.md#workers) as work waits, and keep the project healthy. |
-| `sixb worker <type> --size <size>` | Run one kind of work at one size, and exit once idle. |
-| `sixb serve worker-group [types...]` | Run several worker types in one process. |
+| `sixb worker <type> --size <size>` | Run one kind of work at one size, and exit once idle. The orchestrator runs this for you as work waits. |
 
-Worker types are `agent`, `sync`, `pipeline`, `projection`, `workflow`, `lake`, and `render`, which pictures canvas boards, [prints designed documents to PDF](../artifacts/overview.md#print-a-document-to-pdf), and [derives posters, proxies and transcripts of videos and sounds](../artifacts/overview.md#videos-and-sounds) in the project's sandboxes. Actions have no worker: they run in the process that requests them. With no types, `worker-group` selects the project's registered work, `render` among it when the project has a sandbox provider.
+Worker types are `agent`, `sync`, `pipeline`, `projection`, `workflow`, `lake`, and `render`, which pictures canvas boards, [prints designed documents to PDF](../artifacts/overview.md#print-a-document-to-pdf), and [derives posters, proxies and transcripts of videos and sounds](../artifacts/overview.md#videos-and-sounds) in the project's sandboxes. Actions have no worker: they run in the process that requests them. The orchestrator starts `render` workers when the project has a sandbox provider.
 
 Public-origin flags have matching environment variables:
 

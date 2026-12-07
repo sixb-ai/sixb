@@ -5,8 +5,10 @@ inside production's own storage, and runs a branch in a sandbox of its own once 
 Production only records what is wanted of a branch (`sixb.branches.create`, `start`, `refresh`,
 `stop`, `delete`, `attach`); this worker does the work.
 
-You normally do not import it. `sixb worker branches` constructs it, from the project
-production runs. It is never started on its own: production names it. The public guide is
+You normally do not import it. Production's orchestrator starts `sixb worker branches` once the
+project has a branch, and keeps one running while it has any: it reads the remote for branches
+nobody holds too. It exits once there has been no branch for 30 s. `sixb dev` runs none. The
+public guide is
 `docs/deployment/branches.md`; the lifecycle, the attach protocol and the sign-in are in
 `packages/core/src/branches/README.md`.
 

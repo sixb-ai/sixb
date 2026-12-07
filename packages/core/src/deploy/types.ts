@@ -45,23 +45,16 @@ export type DeployHttpServiceName = "api" | "app"
 /** The services that must run as exactly one process: a second would duplicate their work. */
 export type DeploySingletonServiceName = "orchestrator"
 
-export type DeployServiceName = DeployHttpServiceName | DeploySingletonServiceName | "workers"
-
-export type DeployWorkerType =
-  | "sync"
-  | "agent"
-  | "pipeline"
-  | "projection"
-  | "workflow"
-  | "lake"
-  | "render"
-  | "branches"
+/**
+ * The Sixb services. Workers are none of them: the orchestrator starts one when work waits, where
+ * the project's `workers` provider runs it.
+ */
+export type DeployServiceName = DeployHttpServiceName | DeploySingletonServiceName
 
 export interface DeployServicesConfig {
   readonly api?: boolean | DeployHttpServiceConfig
   readonly app?: boolean | DeployHttpServiceConfig
   readonly orchestrator?: boolean | DeploySingletonServiceConfig
-  readonly workers?: boolean | DeployWorkersConfig
 }
 
 export interface DeployHttpServiceConfig {
@@ -78,17 +71,6 @@ export interface DeploySingletonServiceConfig {
   readonly process?: DeployProcessOptions
 }
 
-export interface DeployWorkersConfig {
-  /**
-   * The worker types to run. `"all"`, the default, runs every type the project registers work
-   * for.
-   */
-  readonly types?: readonly DeployWorkerType[] | "all"
-  /** Added to the deployment's `env` for the workers only. */
-  readonly env?: DeployEnv
-  readonly process?: DeployScalableProcessOptions
-}
-
 export interface DeployProcessDefinition {
   /** Script to run with Bun, relative to the project directory. */
   readonly entrypoint: string
@@ -101,7 +83,8 @@ export interface DeployProcessDefinition {
 export interface DeployProcessOptions {
   /**
    * How long a stopping process may take before it is killed. Defaults to 10000, and to 70000 for
-   * the API, which first lets the Actions it is running and their effects finish.
+   * the API, which first lets the Actions it is running and their effects finish, and for the
+   * orchestrator, which first lets its workers finish what they hold.
    */
   readonly killTimeoutMs?: number
   /** Wait before restarting a process that exited, growing with each restart. Defaults to 1000. */
@@ -217,7 +200,7 @@ export interface DeployCommand {
 
 export interface DeployReleaseService {
   readonly name: string
-  readonly kind: "http" | "singleton" | "workers" | "script"
+  readonly kind: "http" | "singleton" | "script"
   readonly command: DeployCommand
   /** The complete environment: the release's, then the service's own additions. */
   readonly env: DeployEnv

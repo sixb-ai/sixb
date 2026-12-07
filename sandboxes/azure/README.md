@@ -158,8 +158,7 @@ For a separately deployed agent worker, point it at your deployed API:
 
 ```sh
 bun sixb worker agent \
-  --api-public-origin https://api.example.com \
-  --concurrency 2
+  --api-public-origin https://api.example.com
 ```
 
 The worker automatically requests restricted access to the API origin, installs the

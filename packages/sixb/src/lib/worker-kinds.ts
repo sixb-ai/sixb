@@ -24,7 +24,7 @@ import { configuredOrigin } from "./public-origin"
  * Every kind of worker, in the order `sixb dev` starts them: consumers of runs before what
  * produces them. Each `*-worker` package defines its own.
  */
-export const WORKER_KINDS: readonly WorkerKind[] = [
+const WORKER_KINDS: readonly WorkerKind[] = [
   projectionWorkerKind,
   pipelineWorkerKind,
   workflowWorkerKind,
@@ -58,6 +58,14 @@ export function workerKindNamed(name: string | undefined): WorkerKind {
 /** The kinds this project has work for. */
 export function requiredWorkerKinds(sixb: LoadedSixbHost): readonly WorkerKind[] {
   return WORKER_KINDS.filter((kind) => kind.required(sixb))
+}
+
+/**
+ * The kinds `sixb dev` runs in its own process: each the project has work for, but branches, which
+ * copy production's data and run only beside production.
+ */
+export function cohostedWorkerKinds(sixb: LoadedSixbHost): readonly WorkerKind[] {
+  return requiredWorkerKinds(sixb).filter((kind) => kind !== branchWorkerKind)
 }
 
 /**

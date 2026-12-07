@@ -4,8 +4,8 @@ Job worker for what Sixb renders in a sandbox: the pictures of a canvas's boards
 document's PDF, what is derived of a video or a sound, and a video's stills and MP4. It claims the
 `artifact.*` rows of `jobs`, so a render never waits behind an agent's run or takes its slot.
 
-You normally do not import it. `sixb worker render` and `sixb serve worker-group` construct it
-for you, and `sixb dev` starts it when the project has a sandbox provider.
+You normally do not import it. `sixb worker render`, which the orchestrator starts as renders
+wait, constructs it for you, and `sixb dev` starts it when the project has a sandbox provider.
 
 ## What it runs
 

@@ -137,17 +137,6 @@ async function main(): Promise<void> {
       break
     }
 
-    case "serve:worker-group": {
-      const { runWorkerGroup } = await import("./commands/worker-group")
-      await runWorkerGroup({
-        entry: getFlag("entry"),
-        noMigrate: hasFlag("no-migrate"),
-        workerTypes: positionals,
-        apiPublicOrigin: getFlag("api-public-origin"),
-      })
-      break
-    }
-
     case "serve:api": {
       const { runApi } = await import("./commands/api")
       await runApi({

@@ -13,7 +13,7 @@ import {
 
 const repoRoot = resolve(import.meta.dir, "..", "..", "..")
 const cliEntry = resolve(import.meta.dir, "..", "src", "index.ts")
-const fixture = resolve(import.meta.dir, "fixtures", "worker-group", "sixb.config.ts")
+const fixture = resolve(import.meta.dir, "fixtures", "worker", "sixb.config.ts")
 
 /** Runs `body` with an operations log of its own, removed after: the tests run together. */
 async function withLog<T>(body: (logPath: string) => Promise<T>): Promise<T> {

@@ -369,7 +369,7 @@ describe("attaching", () => {
     expect(waitingText(unclaimed, 3_000)).toBe("Copying production's data…")
     expect(waitingText(summary(), 70_000)).toBe("Copying production's data… 70 s")
     expect(waitingText(unclaimed, 70_000)).toBe(
-      "Waiting for production's branch worker… 70 s Check that 'sixb worker branches' runs next to production."
+      "Waiting for production's branch worker… 70 s Check production's orchestrator: it starts the branch worker, and its output says why none runs."
     )
   })
 })

@@ -31,11 +31,7 @@ describe("deploy config validation", () => {
       services: {
         api: { domain: "api.example.com", env: { POSTGRES_POOL_MAX: "6" }, process: {} },
         app: true,
-        orchestrator: { process: { killTimeoutMs: 30_000 } },
-        workers: {
-          types: ["sync", "agent", "workflow"],
-          process: { instances: 2, maxMemory: "1.5G" },
-        },
+        orchestrator: { env: { SIXB_LOG_LEVEL: "debug" }, process: { killTimeoutMs: 30_000 } },
       },
       processes: {
         "nas-watcher": {
@@ -98,27 +94,10 @@ describe("deploy config validation", () => {
     rejects(config({ shares: {} }), "shares.domain must be a non-empty string")
   })
 
-  test("checks worker types", () => {
-    rejects(config({ services: { workers: { types: [] } } }), "non-empty list of worker types")
+  test("says workers are no service any more", () => {
     rejects(
-      config({ services: { workers: { types: ["sync", "sentinel"] } } }),
-      'unknown worker type "sentinel"'
-    )
-    rejects(
-      config({ services: { workers: { types: ["sync", "sync"] } } }),
-      "lists sync more than once"
-    )
-    rejects(
-      config({ services: { workers: { concurrency: { agent: 2 } } } }),
-      "Each kind of worker holds a fixed number of claims"
-    )
-  })
-
-  test("points a config that still names the action worker to where Actions run", () => {
-    const removed = "Actions run in the process that requests them (API, workflows, syncs)."
-    rejects(
-      config({ services: { workers: { types: ["sync", "action"] } } }),
-      `services.workers.types names "action", which is no longer a worker type: ${removed}`
+      config({ services: { workers: { types: ["sync"] } } }),
+      "The orchestrator starts a worker when work waits, so workers are no service"
     )
   })
 

@@ -182,7 +182,6 @@ export type LocalCommandId =
   | "serve:api"
   | "serve:app"
   | "serve:orchestrator"
-  | "serve:worker-group"
   | "worker"
   | "check"
   | "run"
@@ -239,8 +238,8 @@ const commandTree: readonly CommandNode[] = [
   }),
   {
     name: "serve",
-    summary: "Run production roles: api, app, orchestrator, worker-group",
-    usage: "sixb serve <api|app|orchestrator|worker-group> [options]",
+    summary: "Run production roles: api, app, orchestrator",
+    usage: "sixb serve <api|app|orchestrator> [options]",
     children: [
       command("serve:api", "Start the production API, docs, and event stream", {
         path: ["serve", "api"],
@@ -268,12 +267,6 @@ const commandTree: readonly CommandNode[] = [
           options: ["entry", "no-migrate"],
         }
       ),
-      command("serve:worker-group", "Run several queue workers in one process", {
-        path: ["serve", "worker-group"],
-        usage: "sixb serve worker-group [types...] [options]",
-        options: ["entry", "no-migrate", "api-public-origin"],
-        maximumPositionals: Number.POSITIVE_INFINITY,
-      }),
     ],
   },
   command("worker", "Run one kind of work at one size, until it is idle", {

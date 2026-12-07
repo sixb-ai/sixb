@@ -59,11 +59,8 @@ export default createSixb({
 })
 ```
 
-Then run the branch worker beside production's other workers, from the project production runs:
-
-```bash
-sixb worker branches
-```
+Production's orchestrator then runs a branch worker while the project has a branch, which looks
+after every branch: there is nothing more to deploy. `sixb dev` runs none.
 
 | Needs | Why |
 |---|---|

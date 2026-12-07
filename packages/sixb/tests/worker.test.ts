@@ -68,7 +68,7 @@ describe("sixb worker", () => {
     const result = await runInProcess(() => {
       process.env.SIXB_CLI_TEST_LOG = logPath
       delete process.env.SIXB_API_PUBLIC_ORIGIN
-      return runWorker({ entry: fixtureEntry("worker-group"), workerType: "agent" })
+      return runWorker({ entry: fixtureEntry("worker"), workerType: "agent" })
     })
 
     expect(result.exitCode).toBe(1)

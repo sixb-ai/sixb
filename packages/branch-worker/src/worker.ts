@@ -6,7 +6,7 @@ import {
   liveAttachment,
   revokedAttachment,
 } from "@sixb/core/internal/branches"
-import { Worker, waitUnlessAborted } from "@sixb/core/internal/workers"
+import { Worker, type WorkerRunEnd, waitUnlessAborted } from "@sixb/core/internal/workers"
 import type { HostedBranchRecord, HostedBranchStorage } from "@sixb/core/storage"
 import {
   BRANCH_LEASE_MS,
@@ -40,6 +40,11 @@ export interface BranchWorkerOptions {
    * project's code as production does, on its own copy of production's data.
    */
   readonly productionEnv: () => Promise<Readonly<Record<string, string>>>
+  /**
+   * Once the project has had no branch for this long, the worker is done, as one the orchestrator
+   * started is. Without it, it runs until stopped.
+   */
+  readonly idleExitMs?: number
 }
 
 /**
@@ -62,6 +67,7 @@ export class BranchWorker extends Worker {
   private readonly mirror: BranchMirror | null
   private mirroredAt = Number.NEGATIVE_INFINITY
   private mirroring: Promise<void> | undefined
+  private readonly idleExitMs: number | undefined
 
   /**
    * Why this host cannot branch its data, or null when it can: asked before a worker is made, so
@@ -84,6 +90,7 @@ export class BranchWorker extends Worker {
 
     this.branches = host.storage.hostedBranches as HostedBranchStorage
     this.concurrency = options.concurrency ?? DEFAULT_CONCURRENCY
+    this.idleExitMs = options.idleExitMs
     this.mirror = host.source ? new BranchMirror(host, this.branches) : null
     this.settings = {
       owner: this.owner,
@@ -97,8 +104,11 @@ export class BranchWorker extends Worker {
     return this.drainRunning(timeoutMs)
   }
 
-  protected async run(signal: AbortSignal): Promise<void> {
+  protected async run(signal: AbortSignal): Promise<WorkerRunEnd> {
     let waiting = false
+    // Since when the project has had no branch: none to hold, none to read the remote for.
+    let noneSince = Date.now()
+    let idle = false
     while (!signal.aborted && !this.drainSignal.aborted) {
       // Beside the claims, never in their way: a slow remote holds up no running branch. A
       // branch just opened is read at the next tick.
@@ -106,18 +116,27 @@ export class BranchWorker extends Worker {
       if (this.mirror && !this.mirroring && due) this.readRemote(this.mirror, signal)
 
       try {
-        waiting = await this.claim(signal)
+        const look = await this.claim(signal)
+        waiting = look.waiting
+        if (look.branches > 0 || this.held.size > 0) noneSince = Date.now()
       } catch (error) {
+        // Branches it cannot read may be there.
+        noneSince = Date.now()
         console.error(
           "[SixbBranchWorker] Could not look after the project's branches; retrying.",
           error
         )
+      }
+      if (this.idleExitMs !== undefined && Date.now() - noneSince >= this.idleExitMs) {
+        idle = true
+        break
       }
       await waitUnlessAborted(BRANCH_TICK_MS, this.drainSignal)
     }
 
     await Promise.allSettled([...this.held.values(), this.mirroring])
     await this.mirror?.close()
+    return idle ? "finished" : undefined
   }
 
   private readRemote(mirror: BranchMirror, signal: AbortSignal): void {
@@ -137,8 +156,13 @@ export class BranchWorker extends Worker {
       })
   }
 
-  /** Claims what it can; returns whether a started branch still waits for the remote's word. */
-  private async claim(signal: AbortSignal): Promise<boolean> {
+  /**
+   * Claims what it can; returns how many branches the project has, and whether a started one still
+   * waits for the remote's word.
+   */
+  private async claim(
+    signal: AbortSignal
+  ): Promise<{ readonly branches: number; readonly waiting: boolean }> {
     const now = new Date()
     let waiting = false
 
@@ -151,7 +175,7 @@ export class BranchWorker extends Worker {
 
     for (const branch of ordered) {
       // A worker that began stopping claims nothing more: what it let go is the next worker's.
-      if (signal.aborted || this.drainSignal.aborted) return waiting
+      if (signal.aborted || this.drainSignal.aborted) break
       if (this.held.has(branch.name)) continue
       if (this.held.size >= this.concurrency && !attached(branch)) continue
 
@@ -180,7 +204,7 @@ export class BranchWorker extends Worker {
       const stopping = AbortSignal.any([signal, this.drainSignal])
       this.hold(branch.name, new HeldBranch(this.host, this.settings, claimed, stopping).life())
     }
-    return waiting
+    return { branches: rows.length, waiting }
   }
 
   /**

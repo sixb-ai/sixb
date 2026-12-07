@@ -70,11 +70,10 @@ Run each needed command as a separate managed process or container:
 | `bun sixb serve api` | Serve the HTTP API, WebSockets, and API docs. |
 | `bun sixb serve app` | Serve your app, with its built-in pages. |
 | `bun sixb serve orchestrator` | Run cron schedules, dispatch event-triggered work, start [workers](#workers) as work waits, and keep the project healthy. |
-| `bun sixb serve worker-group` | Run workers for the project's registered work, [lake cleanup](../datasets/overview.md#storage-maintenance) and [ingested changes](../datasets/ingestion.md) included. |
 
 `app` serves the built bundle without loading `sixb.config.ts`, so it needs only the API's public origin, not the project's secrets or database access.
 
-Keep the orchestrator running even when the project has no schedules: it delivers events that could not be delivered when they were saved, repairs triggers that were lost, purges expired records, and requests lake cleanup. Start workers before the orchestrator. On shutdown, stop producers before workers.
+Keep the orchestrator running even when the project has no schedules: it delivers events that could not be delivered when they were saved, repairs triggers and agent turns that were lost, purges expired records, and requests lake cleanup. It starts every worker, [lake cleanup](../datasets/overview.md#storage-maintenance) and [ingested changes](../datasets/ingestion.md) included, so no worker is a service of its own. Stopping, it lets its workers finish what they hold, which takes up to about a minute: give it as long as the API before your process manager kills it.
 
 In development, `bun sixb dev` starts these services together. Use the separate commands in production so your process manager can restart and scale them independently.
 
@@ -96,6 +95,8 @@ When the budget is full, work waits, longest-waiting first, and the orchestrator
 
 Stopping the orchestrator stops its workers, each letting what it holds finish. A worker whose orchestrator is gone does the same.
 
+While the project has [branches](branches.md), the orchestrator also keeps one branch worker running, which looks after every branch.
+
 ## Migrations
 
 API, worker, and orchestrator processes apply storage migrations at startup. If your release step already ran them, pass `--no-migrate` or set `SIXB_SKIP_MIGRATION=1` on those processes.
@@ -104,7 +105,7 @@ PostgreSQL serializes concurrent migrations. With SQLite, run migrations separat
 
 ## Scaling and health
 
-API and browser services can run multiple replicas. Workers can also scale through replicas or [concurrency settings](../cli/overview.md#worker-options).
+API and browser services can run multiple replicas. Workers scale on their own: the orchestrator starts as many as its [budget](#workers) holds.
 
 Run only **one orchestrator** per project. Multiple instances can duplicate work. Two orchestrators overlapping during a rollout are safe: the broker keeps one event per cron occurrence, within its window of two minutes by default.
 

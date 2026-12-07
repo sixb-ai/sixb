@@ -12,13 +12,8 @@ import type {
   DeployScalableProcessOptions,
   DeployServiceName,
   DeploySharesConfig,
-  DeployWorkersConfig,
 } from "@sixb/core/deploy"
-import {
-  DEPLOY_SERVICES,
-  isDeployHttpService,
-  isDeploySingletonService,
-} from "@sixb/core/internal/deploy"
+import { DEPLOY_SERVICES, isDeployHttpService } from "@sixb/core/internal/deploy"
 import { SixbCliError } from "./errors"
 import { type ProductionRole, productionRoleFacts } from "./production-roles"
 
@@ -30,8 +25,7 @@ const ROLE_SERVICES = {
   api: "api",
   app: "app",
   orchestrator: "orchestrator",
-  "worker-group": "workers",
-  // A deployment co-hosts its workers in one `worker-group`; `workers.process.instances` scales it.
+  // The orchestrator starts its workers as work waits.
   worker: null,
 } as const satisfies Record<ProductionRole, DeployServiceName | null>
 
@@ -44,7 +38,6 @@ const SERVICE_ROLES: { readonly [Service in DeployServiceName]: RoleOf<Service> 
   api: "api",
   app: "app",
   orchestrator: "orchestrator",
-  workers: "worker-group",
 }
 
 /** The variable each role reads for a surface's public origin. */
@@ -60,14 +53,14 @@ const DEFAULT_KILL_TIMEOUT_MS = 10_000
 const DEFAULT_RESTART_DELAY_MS = 1_000
 
 /**
- * The API and the workers run Actions in process: the API for the requests it serves, the workers
- * for workflow action nodes. Stopping, each first waits up to 65 s for the Actions it is running
- * and their effects (`ACTION_RUN_DRAIN_TIMEOUT_MS` in core), so a graceful restart must not kill it
- * before. A literal keeps the runtime out of the deploy command; `deploy.test.ts` holds the two
- * together.
+ * The services that let work finish before they stop. The API waits up to 65 s for the Actions it
+ * is running and their effects (`ACTION_RUN_DRAIN_TIMEOUT_MS` in core); the orchestrator lets its
+ * workers finish what they hold, which each does within 60 s and hands back the rest. A graceful
+ * restart must not kill either before. A literal keeps the runtime out of the deploy command;
+ * `deploy.test.ts` holds the two together.
  */
-const ACTION_HOST_KILL_TIMEOUT_MS = 70_000
-const ACTION_HOST_SERVICES: ReadonlySet<DeployServiceName> = new Set(["api", "workers"])
+const DRAINING_KILL_TIMEOUT_MS = 70_000
+const DRAINING_SERVICES: ReadonlySet<DeployServiceName> = new Set(["api", "orchestrator"])
 
 export interface DeployReleaseOptions {
   /** The Bun version the project runs on, from its `packageManager` or the running Bun. */
@@ -171,24 +164,18 @@ function sixbService(
   // The release migrates storage once, before any service starts, so no service races it.
   const noMigrate = productionRoleFacts(role).usesStorageSchema ? ["--no-migrate"] : []
 
-  const workers = config.services?.workers
-  const args = address
-    ? [role, "--host", address.host, "--port", String(address.port)]
-    : service === "workers"
-      ? workerGroupArgs(typeof workers === "object" ? workers : {})
-      : [role]
+  const args = address ? [role, "--host", address.host, "--port", String(address.port)] : [role]
 
-  const processOptions: DeployScalableProcessOptions = options.process ?? {}
   return {
     name: service,
-    kind: address ? "http" : isDeploySingletonService(service) ? "singleton" : "workers",
+    kind: address ? "http" : "singleton",
     command: { program: "sixb", args: ["serve", ...args, ...noMigrate] },
     env: { ...env, ...options.env },
-    instances: processOptions.instances ?? 1,
+    instances: 1,
     ...(address ? { http: address } : {}),
-    process: releaseProcess(processOptions, {
-      killTimeoutMs: ACTION_HOST_SERVICES.has(service)
-        ? ACTION_HOST_KILL_TIMEOUT_MS
+    process: releaseProcess(options.process ?? {}, {
+      killTimeoutMs: DRAINING_SERVICES.has(service)
+        ? DRAINING_KILL_TIMEOUT_MS
         : DEFAULT_KILL_TIMEOUT_MS,
     }),
   }
@@ -196,48 +183,31 @@ function sixbService(
 
 /**
  * What this config leaves the lake's background work without: its retention, and the changes
- * `ingest` stores. Only the project knows whether it has datasets, and this reads the config alone,
- * so it warns and never stops a deploy.
+ * `ingest` stores. The orchestrator requests both and starts the `lake` worker that runs them. Only
+ * the project knows whether it has datasets, and this reads the config alone, so it warns and never
+ * stops a deploy.
  */
 export function lakeWorkChecks(config: DeployConfig): readonly DeployCheck[] {
-  const { orchestrator, workers } = config.services ?? {}
-  const types = typeof workers === "object" ? workers.types : undefined
-  const lakeWorkerOmitted = workers === false || (Array.isArray(types) && !types.includes("lake"))
-
-  const missing = [
-    ...(orchestrator === false ? ["the orchestrator requests it"] : []),
-    ...(lakeWorkerOmitted ? ["a `lake` worker runs it"] : []),
-  ]
+  if (config.services?.orchestrator !== false) return []
 
   return [
-    ...(missing.length > 0
-      ? [
-          {
-            id: "lake-retention",
-            label: "Lake retention",
-            status: "warning" as const,
-            detail: `Not deployed: ${missing.join(", and ")}.`,
-            remedy: "Deploy them, or a project with datasets keeps every replaced version.",
-          },
-        ]
-      : []),
-    ...(lakeWorkerOmitted
-      ? [
-          {
-            id: "dataset-ingestion",
-            label: "Dataset ingestion",
-            status: "warning" as const,
-            detail: "Not deployed: a `lake` worker writes what `ingest` stores.",
-            remedy: "Deploy one, or ingested changes wait and never reach their dataset.",
-          },
-        ]
-      : []),
+    {
+      id: "lake-retention",
+      label: "Lake retention",
+      status: "warning",
+      detail:
+        "Not deployed: the orchestrator requests it, and starts the `lake` worker that runs it.",
+      remedy: "Deploy it, or a project with datasets keeps every replaced version.",
+    },
+    {
+      id: "dataset-ingestion",
+      label: "Dataset ingestion",
+      status: "warning",
+      detail:
+        "Not deployed: the orchestrator starts the `lake` worker that writes what `ingest` stores.",
+      remedy: "Deploy it, or ingested changes wait and never reach their dataset.",
+    },
   ]
-}
-
-function workerGroupArgs(options: DeployWorkersConfig): string[] {
-  const types = options.types === undefined || options.types === "all" ? [] : options.types
-  return ["worker-group", ...types]
 }
 
 function projectProcess(

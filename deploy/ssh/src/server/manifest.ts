@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises"
 import { resolve } from "node:path"
 import type { DeploySlot } from "../layout"
 
+/** `workers` is a release's from before the orchestrator started its workers, still stopped here. */
 export type ProcessServiceKind = "http" | "singleton" | "workers" | "script"
 
 /** What the supervisor runs for one deployment, written by `sixb deploy` on each deploy. */

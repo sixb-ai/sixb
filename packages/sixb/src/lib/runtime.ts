@@ -29,7 +29,7 @@ import { vectorIndexingJobHandlers } from "@sixb/projection-worker"
 import type { LoadedSixbHost } from "./loadSixb"
 import { configuredOrigin } from "./public-origin"
 import { stopQuietly } from "./role-lifecycle"
-import { requiredWorkerKinds, unmetWorkerRequirements, workerKindContext } from "./worker-kinds"
+import { cohostedWorkerKinds, unmetWorkerRequirements, workerKindContext } from "./worker-kinds"
 
 export function waitForWorkerFailure(worker: Worker | null | undefined): Promise<never> {
   return new Promise<never>((_resolve, reject) => {
@@ -325,7 +325,7 @@ export async function startSixbRuntime(
     await checkRuntimePipelineMarkings(sixb)
 
     if (options.cohostWorkers) {
-      const kinds = requiredWorkerKinds(sixb)
+      const kinds = cohostedWorkerKinds(sixb)
       const context = workerKindContext(sixb, {
         apiPublicOrigin: options.agentApiBaseUrl,
         ...(options.env ? { env: options.env } : {}),

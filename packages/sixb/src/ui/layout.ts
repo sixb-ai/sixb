@@ -89,7 +89,7 @@ export function setCommandPath(path: readonly string[]): void {
  * Without a command, the one that is running.
  *
  *   ▰ sixb check  northline
- *   ▰ sixb serve worker-group  northline  ● running
+ *   ▰ sixb serve orchestrator  northline  ● running
  */
 export function header(command?: string, context?: string, state?: string): string {
   const name = command ?? commandPath

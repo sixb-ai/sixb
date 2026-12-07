@@ -145,7 +145,7 @@ export function roleView({
   storage,
   warnings = [],
 }: {
-  /** The command that started it, such as `api` or `worker-group`. */
+  /** The command that started it, such as `api` or `worker sync`. */
   command: string
   name: string
   items: readonly KeyValueItem[]
@@ -158,15 +158,6 @@ export function roleView({
     warningLines(warnings),
     hints([["ctrl+c", "stop"]])
   )
-}
-
-export function workerItems(
-  workers: readonly { readonly type: string; readonly concurrency: number }[]
-): KeyValueItem[] {
-  return workers.map((worker) => ({
-    label: worker.type,
-    value: `slots ${worker.concurrency}`,
-  }))
 }
 
 export function devView({

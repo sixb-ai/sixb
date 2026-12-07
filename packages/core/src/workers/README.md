@@ -110,8 +110,11 @@ while starting (exits non-zero, or is killed) could not run, so its kind and siz
 doubling to 60 s, until one lives past its start. One that exits 0 that soon is no failure: a run
 filled it. A look that fails is logged once, and the next look tries again.
 
-Each worker exits on its own (idle, or full), so nothing depends on one being alive. `sixb dev`
-keeps every kind in its own process instead, as a DuckDB file catalog can't be shared.
+Each worker exits on its own (idle, or full), so nothing depends on one being alive. One branch
+worker looks after every branch: its `ready` asks for one whenever the project has a branch and
+none runs, and it stays while any branch does, reading the remote for those nobody holds too.
+`sixb dev` keeps every other kind in its own process instead, as a DuckDB file catalog can't be
+shared.
 
 ### What each primitive supplies
 

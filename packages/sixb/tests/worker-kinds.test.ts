@@ -12,18 +12,17 @@ import {
   type ModelCatalogInput,
   SixbHost,
 } from "@sixb/core"
-import { DEPLOY_WORKER_TYPES } from "@sixb/core/internal/deploy"
 import { SyncRunDispatcher } from "@sixb/core/internal/syncs"
-import type { LakeMaintenance } from "@sixb/core/lake-storage"
+import type { LakeMaintenance, LakeStorage } from "@sixb/core/lake-storage"
+import type { Branches } from "@sixb/core/storage"
 import type { WorkerProvider, WorkerRequest, WorkerSize } from "@sixb/core/workers"
-import { assertWorkerInputs, omittedWorkerWarnings } from "../src/commands/worker-group"
 import { SixbCliError } from "../src/lib/errors"
 import type { LoadedSixbHost } from "../src/lib/loadSixb"
 import {
+  cohostedWorkerKinds,
   onDemandWorkers,
   requiredWorkerKinds,
   unmetWorkerRequirements,
-  WORKER_KINDS,
   workerKindContext,
   workerKindNamed,
 } from "../src/lib/worker-kinds"
@@ -46,23 +45,18 @@ function requiredNames(host: LoadedSixbHost): readonly string[] {
   return requiredWorkerKinds(host).map((kind) => kind.kind)
 }
 
-/** Why the named kinds cannot run, as `sixb serve worker-group` would refuse them. */
-function assertKinds(
+/** Why each named kind cannot run here, as `sixb worker` and the orchestrator refuse it. */
+function unmet(
   host: LoadedSixbHost,
   names: readonly string[],
-  options: { readonly apiPublicOrigin?: string; readonly autoSelected?: boolean } = {}
-): void {
+  options: { readonly apiPublicOrigin?: string } = {}
+): readonly string[] {
   const kinds = names.map(workerKindNamed)
   const context = workerKindContext(host, { apiPublicOrigin: options.apiPublicOrigin })
-  assertWorkerInputs(kinds, unmetWorkerRequirements(host, kinds, context), {
-    autoSelected: options.autoSelected ?? false,
-  })
+  return unmetWorkerRequirements(host, kinds, context).map(
+    ({ kind, reason }) => `${kind} ${reason}`
+  )
 }
-
-test("sixb.deploy.ts names the same kinds the workers define", () => {
-  const deployed: string[] = [...DEPLOY_WORKER_TYPES]
-  expect(deployed.sort()).toEqual(WORKER_KINDS.map((kind) => kind.kind).sort())
-})
 
 test("names every kind when one is unknown, and explains the removed action worker", () => {
   expect(() => workerKindNamed("nope")).toThrow("Available: projection, pipeline")
@@ -108,31 +102,7 @@ describe("the API's origin", () => {
   // A branch worker on storage that cannot host branches once migrated, then failed to construct.
   // Guard check: drop `unmetRequirement` from `branchWorkerKind`.
   test("refuses a branch worker before anything runs when the project cannot host branches", () => {
-    expect(() => assertKinds(emptyHost(), ["branches"])).toThrow("cannot start: branches needs ")
-  })
-
-  test("names what it took down, and how to proceed without it", () => {
-    // The whole group refusing is correct: five of six workers running means renders pile up
-    // that nobody claims, which looks exactly like an idle system. What was missing is that the
-    // operator never asked for a render worker: auto-discovery did.
-    const failure = expectFailure(() =>
-      assertKinds(rendersHost(true), ["sync", "pipeline", "render"], { autoSelected: true })
-    )
-
-    expect(failure.message).toContain("render requires --api-public-origin")
-    expect(failure.message).toContain("No worker started, including the 2 that were ready")
-    expect(failure.message).toContain("(sync, pipeline)")
-    // The way forward is a remediation, so the terminal can give it its own place.
-    expect(failure.remediation).toContain("`sixb serve worker-group sync pipeline`")
-  })
-
-  test("offers no escape hatch when the operator named the workers", () => {
-    const failure = expectFailure(() => assertKinds(rendersHost(true), ["sync", "render"]))
-
-    expect(failure.message).toContain("render requires --api-public-origin")
-    // Someone who typed `sixb serve worker-group sync render` asked for the render worker.
-    // Suggesting they drop it would be answering a question they did not ask.
-    expect(failure.remediation).toBeUndefined()
+    expect(unmet(emptyHost(), ["branches"])).toEqual([expect.stringContaining("branches needs ")])
   })
 })
 
@@ -193,7 +163,7 @@ for (const [kind, models] of Object.entries(accountingOnlyModels)) {
       lakeStorage: new InMemoryLakeStorage(),
     })
     expect(requiredNames(host)).not.toContain("agent")
-    expect(() => assertKinds(host, ["agent"])).not.toThrow()
+    expect(unmet(host, ["agent"])).toEqual([])
     const worker = workerKindNamed("agent").create(host, workerKindContext(host))
     await worker.start()
     await worker.stop()
@@ -242,18 +212,6 @@ describe("lake retention", () => {
   test("selects no lake worker when lake retention is off", () => {
     expect(requiredNames(host({ enabled: false }))).not.toContain("lake")
   })
-
-  // Reproduce: return [] from omittedWorkerWarnings in commands/worker-group.ts.
-  test("warns about a worker list that leaves the lake worker out", () => {
-    expect(omittedWorkerWarnings(host(), ["pipeline"])).toEqual([
-      expect.stringContaining("Lake cleanup needs a lake worker"),
-    ])
-  })
-
-  test("warns about nothing when the list has it, or nothing needs it", () => {
-    expect(omittedWorkerWarnings(host(), ["pipeline", "lake"])).toEqual([])
-    expect(omittedWorkerWarnings(host({ enabled: false }), ["pipeline"])).toEqual([])
-  })
 })
 
 describe("dataset ingestion", () => {
@@ -275,13 +233,6 @@ describe("dataset ingestion", () => {
   test("selects the lake worker for a project that can ingest, without syncs or retention", () => {
     expect(requiredNames(canIngest())).toContain("lake")
   })
-
-  // Reproduce: drop the ingest warning from omittedWorkerWarnings in commands/worker-group.ts.
-  test("warns that ingested changes wait when the list leaves the lake worker out", () => {
-    expect(omittedWorkerWarnings(canIngest(), ["pipeline"])).toEqual([
-      expect.stringContaining("Ingested changes need a lake worker"),
-    ])
-  })
 })
 
 describe("renders", () => {
@@ -299,27 +250,16 @@ describe("renders", () => {
     const originalOrigin = process.env.SIXB_API_PUBLIC_ORIGIN
     delete process.env.SIXB_API_PUBLIC_ORIGIN
     try {
-      const failure = expectFailure(() =>
-        assertKinds(host(true), ["sync", "render"], { autoSelected: true })
+      expect(unmet(host(true), ["sync", "render"])).toEqual([
+        expect.stringContaining("render requires --api-public-origin"),
+      ])
+      expect(unmet(host(true), ["render"], { apiPublicOrigin: "http://localhost:3002" })).toEqual(
+        []
       )
-
-      expect(failure.message).toContain("render requires --api-public-origin")
-      expect(failure.remediation).toContain("`sixb serve worker-group sync`")
-      expect(() =>
-        assertKinds(host(true), ["render"], { apiPublicOrigin: "http://localhost:3002" })
-      ).not.toThrow()
     } finally {
       if (originalOrigin === undefined) delete process.env.SIXB_API_PUBLIC_ORIGIN
       else process.env.SIXB_API_PUBLIC_ORIGIN = originalOrigin
     }
-  })
-
-  test("warns about a worker list that leaves the render worker out", () => {
-    expect(omittedWorkerWarnings(host(true), ["agent"])).toEqual([
-      expect.stringContaining("Documents print to PDF and videos render to MP4 in a render worker"),
-    ])
-    expect(omittedWorkerWarnings(host(true), ["agent", "render"])).toEqual([])
-    expect(omittedWorkerWarnings(host(false), ["agent"])).toEqual([])
   })
 })
 
@@ -345,6 +285,41 @@ function rendersHost(sandboxes: boolean): SixbHost {
       : {}),
   })
 }
+
+describe("branches", () => {
+  /** A lake that branches, so that every provider here does: production may host branches. */
+  class BranchingLakeStorage extends InMemoryLakeStorage {
+    readonly branches: Branches<LakeStorage> = {
+      create: async () => {},
+      open: async () => this,
+      list: async () => [],
+      drop: async () => {},
+    }
+  }
+
+  const branching = () =>
+    new SixbHost({
+      id: "branches",
+      ontology: [],
+      storage: new InMemoryStorage(),
+      broker: new InMemoryBroker(),
+      blobStorage: new InMemoryBlobStorage(),
+      lakeStorage: new BranchingLakeStorage(),
+      lakeMaintenance: { enabled: false },
+    })
+
+  // Reproduce: return false from branchWorkerKind.required, and nothing starts a branch worker; or
+  // drop the filter from cohostedWorkerKinds, and `sixb dev` runs one on its own data.
+  test("the orchestrator may start a branch worker where branches are enabled, `sixb dev` none", () => {
+    const sixb = branching()
+
+    expect(requiredNames(sixb)).toContain("branches")
+    expect(cohostedWorkerKinds(sixb).map((kind) => kind.kind)).not.toContain("branches")
+    expect(onDemandWorkers(sixb, { entry: "e.ts" })).not.toBeNull()
+
+    expect(requiredNames(emptyHost())).not.toContain("branches")
+  })
+})
 
 describe("the workers the orchestrator starts", () => {
   const originalOrigin = process.env.SIXB_API_PUBLIC_ORIGIN
