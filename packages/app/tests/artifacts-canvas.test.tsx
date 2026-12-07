@@ -1799,16 +1799,26 @@ describe("a running board, read in place", () => {
     view.unmount()
   })
 
-  test("keeps its boards' pages out of reach while the canvas is edited", async () => {
-    // Reproduce by making a running page usable whatever the mode: a click on a board while the
-    // canvas is edited lands in its page instead of selecting it.
-    const read = await mountCanvas()
-    expect((await read.frame("home")).iframe?.inert).toBe(false)
-    read.view.unmount()
-
+  test("keeps its boards' pages usable while the canvas is edited, pressed by their edge, out of reach with the hand", async () => {
+    // Reproduce by keeping a running page out of reach while the canvas is edited: whoever may
+    // change the canvas can no longer use its boards in place.
     const edited = await mountCanvas({ edit: true })
+    expect((await edited.frame("home")).iframe?.inert).toBe(false)
+    // A board is selected and moved by the band along its edges, and by its name.
+    const home = edited.view.container.querySelector('.react-flow__node[data-id="home"]')
+    expect(home?.querySelectorAll("[data-edge-band]").length).toBe(4)
+
+    await act(async () => {
+      fireEvent.click(edited.view.getByRole("button", { name: "Hand" }))
+    })
     expect((await edited.frame("home")).iframe?.inert).toBe(true)
     edited.view.unmount()
+
+    // Read, there is nothing to press a board by.
+    const read = await mountCanvas()
+    expect((await read.frame("home")).iframe?.inert).toBe(false)
+    expect(read.view.container.querySelector("[data-edge-band]") === null).toBe(true)
+    read.view.unmount()
   })
 
   test("glides to a board at the reader's zoom, further only to fit it, never past where it runs", () => {

@@ -35,7 +35,7 @@ import type { CommentPick } from "./board-editor"
 import { CanvasCommentPins } from "./comment-pins"
 import { CanvasCommentsHint, ThreadWhere, useCanvasCommenting } from "./commenting"
 import { CanvasControls } from "./controls"
-import { CanvasDock, type CanvasTool, CommentButton } from "./dock"
+import { CanvasDock, type CanvasTool, CommentButton, EditBoardButton } from "./dock"
 import type { Box } from "./draft"
 import { type CanvasEditor, useBoardEditing } from "./edit-mode"
 import { CanvasEditingProvider, type CanvasItemEditing } from "./editing"
@@ -307,9 +307,11 @@ function Board({
     [commenting, boards, opened, fitView]
   )
 
-  // Read, the running boards' pages are the reader's to use in place, and a button or a link in one
-  // that reads as the label of an arrow leaving it glides the canvas to the board it points to.
-  const reads = !board.editing && !hand && !commenting.commenting && opened === null
+  // With Select, the running boards' pages are the reader's to use in place, whether or not they
+  // may change the canvas: a board is pressed by its name or its edge to select and move it. A
+  // button or a link in one that reads as the label of an arrow leaving it glides the canvas to
+  // the board it points to.
+  const reads = !hand && !commenting.commenting && opened === null
   const follow = useRef<(from: string, text: string) => void>(() => {})
   const gestures = useBoardGestures({
     root: board.root,
@@ -324,6 +326,10 @@ function Board({
     const target = boards.find((each) => each.id === to)
     if (target) gestures.glide(target)
   }
+  // An opened board is read until its own Edit is pressed: another opened starts read again.
+  const [editedBoard, setEditedBoard] = useState<string | null>(null)
+  const editsBoard = opened !== null && editedBoard === opened
+
   const live = useMemo(
     () => ({
       version: version ?? null,
@@ -479,21 +485,34 @@ function Board({
             onClose={close}
             live={liveArtifact ?? null}
             canvas={boardEditor}
-            mode={commenting.commenting ? "comment" : boardEditor ? "edit" : "read"}
+            mode={commenting.commenting ? "comment" : boardEditor && editsBoard ? "edit" : "read"}
             // Keep this size resizes the board as its handles on the canvas do.
             {...(resizeBoard ? { onResizeBoard: resizeBoard } : {})}
+            tools={
+              <>
+                {boardEditor ? (
+                  <EditBoardButton
+                    active={editsBoard && !commenting.commenting}
+                    onToggle={() => {
+                      setEditedBoard(editsBoard && !commenting.commenting ? null : opened)
+                      if (commenting.commenting) stopComments()
+                    }}
+                  />
+                ) : null}
+                {commenting.enabled ? (
+                  <CommentButton
+                    active={commenting.commenting}
+                    open={commenting.open}
+                    onToggle={toggleComments}
+                  />
+                ) : null}
+              </>
+            }
             {...(commenting.enabled
               ? {
                   pins: commenting.pins,
                   activePin: commenting.active,
                   draft: draft?.where === "focus" ? draft : null,
-                  tools: (
-                    <CommentButton
-                      active={commenting.commenting}
-                      open={commenting.open}
-                      onToggle={toggleComments}
-                    />
-                  ),
                   onEscape: () => {
                     if (draft) cancelDraft()
                     else if (commenting.commenting) setCommenting(false)

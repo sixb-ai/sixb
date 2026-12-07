@@ -13,6 +13,7 @@ import {
   Hand,
   MessageSquare,
   MousePointer2,
+  PencilLine,
   RectangleHorizontal,
   StickyNote,
   Type,
@@ -145,6 +146,25 @@ export function CommentButton({ active, open, onToggle }: CommentButtonProps) {
       <MessageSquare aria-hidden="true" />
       {open > 0 ? <span className="text-xs font-medium tabular-nums">{open}</span> : null}
     </button>
+  )
+}
+
+/**
+ * An opened board's own editing: pressed, a click on its page picks the element to change instead
+ * of pressing it.
+ */
+export function EditBoardButton({
+  active,
+  onToggle,
+}: {
+  readonly active: boolean
+  readonly onToggle: () => void
+}) {
+  const messages = useArtifactMessages().canvas.edit
+  return (
+    <Tool label={messages.board} pressed={active} onClick={onToggle}>
+      <PencilLine />
+    </Tool>
   )
 }
 

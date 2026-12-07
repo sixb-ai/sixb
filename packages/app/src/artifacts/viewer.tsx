@@ -681,7 +681,9 @@ function ArtifactHeader({
   // A phone's header folds a video's Edit into More, with its MP4, so the title keeps its room.
   const videoEdit =
     artifact.kind === "video" && heldLive && liveView.editable ? liveView.start : undefined
-  if (liveView?.editing) {
+  // A canvas is edited where it is read, its undo and redo in the header beside the rest.
+  const editsCanvas = artifact.kind === "canvas" && heldLive && liveView.editing
+  if (liveView?.editing && !editsCanvas) {
     return <LiveEditBar chrome={chrome} detail={detail} version={version} liveView={liveView} />
   }
   if (edit.editing) {
@@ -787,7 +789,7 @@ function ArtifactHeader({
             <ArtifactHolders artifactId={artifact.id} />
           </span>
           {live ? <LiveStatus version={version} /> : null}
-          {heldLive && liveView.state.connection === "offline" ? (
+          {heldLive && (editsCanvas || liveView.state.connection === "offline") ? (
             <LiveSaveStatus state={liveView.state} />
           ) : null}
           {liveView ? <LiveAvatars live={liveView.live} /> : null}
@@ -800,6 +802,8 @@ function ArtifactHeader({
           <span className="hidden @md:contents">
             <EditButton onClick={videoEdit} />
           </span>
+        ) : editsCanvas ? (
+          <LiveUndo liveView={liveView} />
         ) : liveView.editable && !typedInto ? (
           <EditButton onClick={liveView.start} />
         ) : !liveView.state.synced && edit.available ? (
@@ -835,9 +839,10 @@ function ArtifactHeader({
 }
 
 /**
- * The header while the reader edits a live canvas: who else is here and where their changes are,
- * this reader's own undo and redo, and Done. Nothing waits to be saved: each change is everyone's
- * as it is made. As the header narrows, the kind and the save state's words give way.
+ * The header while the reader edits a live designed document or video: who else is here and where
+ * their changes are, this reader's own undo and redo, and Done. Nothing waits to be saved: each
+ * change is everyone's as it is made. As the header narrows, the kind and the save state's words
+ * give way.
  */
 function LiveEditBar({
   chrome,
@@ -870,27 +875,27 @@ function LiveEditBar({
       }
     >
       <div className="flex items-center gap-1.5 pr-1">
-        <div className="mr-1 flex items-center">
-          <HeaderButton
-            label={messages.edit.undo}
-            onClick={liveView.undo}
-            disabled={!liveView.history.undo}
-          >
-            <Undo2 />
-          </HeaderButton>
-          <HeaderButton
-            label={messages.edit.redo}
-            onClick={liveView.redo}
-            disabled={!liveView.history.redo}
-          >
-            <Redo2 />
-          </HeaderButton>
-        </div>
+        <LiveUndo liveView={liveView} />
         <Button size="sm" onClick={liveView.stop}>
           {messages.live.done}
         </Button>
       </div>
     </ViewerBar>
+  )
+}
+
+/** This reader's own undo and redo on an artifact edited live. */
+function LiveUndo({ liveView }: { readonly liveView: LiveView }) {
+  const messages = useArtifactMessages().edit
+  return (
+    <div className="mr-1 flex items-center">
+      <HeaderButton label={messages.undo} onClick={liveView.undo} disabled={!liveView.history.undo}>
+        <Undo2 />
+      </HeaderButton>
+      <HeaderButton label={messages.redo} onClick={liveView.redo} disabled={!liveView.history.redo}>
+        <Redo2 />
+      </HeaderButton>
+    </div>
   )
 }
 

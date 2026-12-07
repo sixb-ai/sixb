@@ -239,7 +239,7 @@
  * pans as the hand does, wherever it is pressed.
  */
 .sixb-artboard:is([data-panning], [data-hand]) [data-interactive] iframe,
-.sixb-artboard:has(.react-flow__pane.dragging) [data-interactive] iframe {
+.sixb-artboard:has(.react-flow__pane.dragging, .react-flow__node.dragging) [data-interactive] iframe {
   pointer-events: none;
 }
 

@@ -592,17 +592,16 @@ describe("comments on a canvas", () => {
   test("keep their keys: Delete in the panel deletes nothing of the canvas", async () => {
     serveComments([comment("cmt_1", alice, "Warmer colors")])
     const { ui, server } = await open({ edits: true })
-    await act(async () => {
-      fireEvent.click(ui.getByRole("button", { name: "Edit" }))
-    })
-    const panel = await openPanel(ui)
-    await waitFor(() => expect(thread(panel, "cmt_1")).toBeTruthy())
+    // Whoever may change a live canvas edits it as it opens.
+    await ui.findByRole("button", { name: "Add a note" })
     const note = ui.container.querySelector('.react-flow__node[data-id="ask"]')
     if (!note) throw new Error("Expected the note.")
     await act(async () => {
       fireEvent.click(note)
     })
     expect(ui.container.querySelectorAll(".react-flow__node.selected").length).toBe(1)
+    const panel = await openPanel(ui)
+    await waitFor(() => expect(thread(panel, "cmt_1")).toBeTruthy())
 
     const resolve = within(thread(panel, "cmt_1")).getByRole("button", { name: "Resolve" })
     await act(async () => {
@@ -633,6 +632,31 @@ describe("comments on a canvas", () => {
       fireEvent.keyDown(document.body, { key: "c" })
     })
     expect(tool.getAttribute("aria-pressed")).toBe("true")
+    ui.unmount()
+  })
+
+  test("leave an opened board read until its own Edit is pressed, for whoever edits the canvas", async () => {
+    // Reproduce by handing BoardFocus "edit" whenever the canvas is edited live: whoever may
+    // change the canvas can no longer press anything in a board they open.
+    serveComments([])
+    const { ui } = await open({ edits: true })
+    await ui.findByRole("button", { name: "Add a note" })
+    const home = ui.container.querySelector('.react-flow__node[data-id="home"]')
+    if (!home) throw new Error("Expected the board.")
+    await act(async () => {
+      fireEvent.doubleClick(home)
+    })
+    const dialog = await ui.findByRole("dialog", { name: /Home/ })
+    const edit = within(dialog).getByRole("button", { name: "Edit this board" })
+    const hint = "Click an element to edit it. Type to change its words."
+    expect(edit.getAttribute("aria-pressed")).toBe("false")
+    expect(within(dialog).queryByText(hint) === null).toBe(true)
+
+    await act(async () => {
+      fireEvent.click(edit)
+    })
+    expect(edit.getAttribute("aria-pressed")).toBe("true")
+    expect(within(dialog).queryByText(hint) === null).toBe(false)
     ui.unmount()
   })
 
