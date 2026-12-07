@@ -6,8 +6,8 @@ import {
   type DuckDBValue,
   type DuckDBAppender as NodeDuckDBAppender,
 } from "@duckdb/node-api"
-import { workerLimits } from "@sixb/core/internal/workers"
 import { LakeStorageError } from "@sixb/core/lake-storage"
+import { workerLimits } from "@sixb/core/workers"
 import type { DuckDbRuntimeOptions, DuckLakeStorageOptions } from "../types"
 import { prefetchDuckDbExtensions } from "./duckdb-extensions"
 import { type DuckDbReader, type DuckDbReaderOptions, NodeDuckDbReader } from "./duckdb-reader"

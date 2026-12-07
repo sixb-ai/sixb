@@ -4,6 +4,8 @@
  * processes; a cloud provider runs the same command in a container of the same size.
  */
 
+export type { WorkerLimits } from "./budget"
+export { WORKER_MEMORY_ENV, workerLimits } from "./budget"
 export type { WorkerSize, WorkerSizeLimits } from "./sizes"
 export { WORKER_SIZES } from "./sizes"
 

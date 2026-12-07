@@ -3,8 +3,8 @@ export {
   backoffDelay,
   waitUnlessAborted,
 } from "../shared/backoff"
-export type { WorkerBudget, WorkerLimits } from "./budget"
-export { WORKER_MEMORY_ENV, WORKER_SIZE_ENV, workerBudget, workerLimits } from "./budget"
+export type { WorkerBudget } from "./budget"
+export { WORKER_SIZE_ENV, workerBudget } from "./budget"
 export type { ClaimFilter, ClaimLoopEnd } from "./claim-loop"
 export { ClaimWake, claimLoop } from "./claim-loop"
 export {

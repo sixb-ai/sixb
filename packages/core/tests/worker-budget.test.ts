@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { workerBudget, workerLimits } from "../src/workers"
+import { workerBudget } from "../src/workers"
+import { workerLimits } from "../src/workers/provider"
 
 const MB = 1024 ** 2
 

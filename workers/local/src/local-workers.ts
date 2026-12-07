@@ -1,10 +1,10 @@
 import { chmodSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { availableParallelism, tmpdir, totalmem } from "node:os"
 import { join } from "node:path"
-import { WORKER_MEMORY_ENV } from "@sixb/core/internal/workers"
 import {
   type RunningWorker,
   type StartedWorker,
+  WORKER_MEMORY_ENV,
   WORKER_SIZES,
   type WorkerProvider,
   type WorkerRequest,
