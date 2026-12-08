@@ -27,6 +27,7 @@ The following assets were retrieved from icons linked by the services' official 
 - `pandadoc.png`: https://files.readme.io/6ffa2ec-small-icon-192-e5478bae7f.png
 - `microsoft.ico`: https://learn.microsoft.com/favicon.ico
 - `plaud.png`: https://web-static.plaud.ai/plaud-web3/prod-261001-083619-main-7575c8ce1f/favicon-light.png
+- `projectmark.png`: https://cdn.prod.website-files.com/6a5e81eb95725e33b55cb57e/6aa312237ec2d37238949a29_pm-light.png
 
 Adding an icon: drop the file here, then key it by the connector's adapter `type` in
 `src/pages/console/data/shared.tsx` and set `icon` in `apps/docs/src/docs/connectorCatalog.ts`.
