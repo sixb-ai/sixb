@@ -518,6 +518,94 @@ describe("DuckLakeStorage remote catalogs", () => {
     }
   })
 
+  describe.each(servers)("the catalog copies DuckLake caches (%s)", (_, newCatalog) => {
+    const cachedBytes = async (storage: DuckLakeStorage) => {
+      const runtime = await (
+        storage as unknown as { connections: { runtime(): Promise<DuckDbRuntime> } }
+      ).connections.runtime()
+
+      return runtime.objectCacheBytes()
+    }
+
+    // Red check: drop the reset from freeOutgrownCatalogCache; the budgeted reader then keeps as
+    // many copies as the one without a budget.
+    test("a reader of versions that claim their table frees them past its budget", async () => {
+      const rootDir = await mkdtemp(join(tmpdir(), "sixb-ducklake-catalog-cache-"))
+      const options = { catalog: await newCatalog(), dataPath: join(rootDir, "data") }
+      const readerName = `sixb_cache_${randomId()}`
+      const adminSql = createAdminSql()
+      const schema = [col("id", "string"), col("v", "string")]
+      const source = defineDataset(`raw.cache.source.${randomId()}`, { schema })
+      const output = defineDataset(`raw.cache.output.${randomId()}`, { schema })
+      const staged = defineDataset(`raw.cache.staged.${randomId()}`, { schema })
+      const writer = new DuckLakeStorage(options)
+      const keeping = new DuckLakeStorage({ ...options, duckdb: { maxCatalogCacheBytes: false } })
+      const budgeted = new DuckLakeStorage({
+        ...options,
+        catalog:
+          options.catalog.type === "postgres"
+            ? { ...options.catalog, applicationName: readerName }
+            : options.catalog,
+        duckdb: { maxCatalogCacheBytes: 0 },
+      })
+
+      try {
+        for (const dataset of [source, output, staged]) {
+          await writer.createDataset(dataset)
+        }
+
+        // Rows staged before the catalog detaches are still there to commit after it.
+        const open = await budgeted.beginWrite({ dataset: staged })
+        await open.writeRows([{ id: "1", v: "staged" }])
+
+        const versions = 12
+        for (let run = 0; run < versions; run++) {
+          const input = await writer.beginWrite({ dataset: source })
+          await input.writeRows([{ id: "1", v: `input ${run}` }])
+          const inputVersion = await input.commit()
+
+          // The same rows from a new input: a version that changes no rows, and claims its table.
+          const write = await writer.beginWrite({
+            dataset: output,
+            producer: { kind: "pipeline", id: "copy" },
+            inputs: [{ datasetId: source.id, versionId: inputVersion.versionId }],
+          })
+          await write.writeRows([{ id: "1", v: "same" }])
+          const version = await write.commit()
+          expect(version).toMatchObject({ outcome: "created", rowsChanged: run === 0 })
+
+          for (const reader of [keeping, budgeted]) {
+            expect((await reader.getLatestVersion(output.id))?.versionId).toBe(version.versionId)
+            expect(await collectRows(reader.readRows({ datasetId: output.id }))).toEqual([
+              { id: "1", v: "same" },
+            ])
+          }
+        }
+
+        // One copy per claimed version on one side, the copy in use at most on the other.
+        const kept = await cachedBytes(keeping)
+        expect(kept).toBeGreaterThan(0)
+        expect(await cachedBytes(budgeted)).toBeLessThan(kept / 4)
+
+        // It attached anew for about every version, and no attachment left its connections.
+        if (options.catalog.type === "postgres") {
+          const [connections] = await adminSql`SELECT count(*)::int AS count FROM pg_stat_activity
+            WHERE application_name = ${readerName}`
+          expect(Number(connections?.count)).toBeLessThan(versions)
+        }
+
+        await open.commit()
+        expect(await collectRows(budgeted.readRows({ datasetId: staged.id }))).toEqual([
+          { id: "1", v: "staged" },
+        ])
+      } finally {
+        await Promise.allSettled([writer.close(), keeping.close(), budgeted.close()])
+        await adminSql.close()
+        await rm(rootDir, { recursive: true, force: true })
+      }
+    }, 60_000)
+  })
+
   describe.each(servers)("a version commits on the version it read (%s)", (_, newCatalog) => {
     const events = () =>
       defineDataset(`raw.pg.events.${randomId()}`, {

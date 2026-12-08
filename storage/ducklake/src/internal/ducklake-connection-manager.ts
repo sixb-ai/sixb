@@ -23,6 +23,13 @@ export interface DuckLakeAttachedRuntimeLease {
 }
 
 /**
+ * How much the copies of the catalog DuckLake keeps may grow before the catalog attaches anew (see
+ * `freeOutgrownCatalogCache`). A copy of 155 tables and 2,500 columns takes 1.7 MB, so the
+ * default holds about 40 of them, and freeing them costs one attach and one read of the catalog.
+ */
+const DEFAULT_MAX_CATALOG_CACHE_BYTES = 64 * 1024 * 1024
+
+/**
  * Owns DuckDB/DuckLake runtime lifecycle for DuckLakeStorage.
  *
  * A storage instance owns one DuckDB runtime and at most one DuckLake
@@ -48,9 +55,18 @@ export class DuckLakeConnectionManager {
   private refreshRequested = false
   /** A Quack catalog's server lost this runtime's connections; the next lease attaches again. */
   private reattachRequested = false
+  /** DuckDB's object cache as this attachment was made: nothing attaching anew would free. */
+  private catalogCacheFloor = 0
+  /**
+   * DuckDB's object cache at the end of the first lease that read the catalog on this attachment:
+   * the copy in use, and whatever else DuckDB keeps there. Unset until then.
+   */
+  private catalogCacheBaseline: number | undefined
+  private catalogCacheWarned = false
   private readonly shutdown = new AbortController()
   private readonly reads = new DuckLakeReadGate()
   private readonly maxStreamingReads: number
+  private readonly maxCatalogCacheBytes: number | false
 
   constructor(private readonly options: DuckLakeStorageOptions) {
     this.observedLocalCatalogGeneration = currentLocalCatalogGeneration(options)
@@ -64,6 +80,18 @@ export class DuckLakeConnectionManager {
         "[SixbDuckLake] duckdb.releaseMemoryAfterIdleMs must be a non-negative number or false."
       )
     }
+
+    const cacheBytes = options.duckdb?.maxCatalogCacheBytes
+    if (
+      cacheBytes !== undefined &&
+      cacheBytes !== false &&
+      !(Number.isFinite(cacheBytes) && cacheBytes >= 0)
+    ) {
+      throw new LakeStorageError(
+        "[SixbDuckLake] duckdb.maxCatalogCacheBytes must be a non-negative number or false."
+      )
+    }
+    this.maxCatalogCacheBytes = cacheBytes ?? DEFAULT_MAX_CATALOG_CACHE_BYTES
   }
 
   async acquireRead(signal?: AbortSignal): Promise<{
@@ -115,7 +143,7 @@ export class DuckLakeConnectionManager {
       if (starting || this.closed || this.runtimePoisoned) return
       await this.withAttachmentLock(async () => {
         if (this.pinnedReaders === 0 && this.refreshRequested) await this.resetRuntimeUnlocked()
-        await this.detachDuckDbCatalogAfterLease()
+        await this.detachCatalogAfterLease()
       })
     }
     try {
@@ -158,7 +186,7 @@ export class DuckLakeConnectionManager {
       if (!this.closed) {
         await this.withAttachmentLock(async () => {
           if (this.pinnedReaders === 0 && this.refreshRequested) await this.resetRuntimeUnlocked()
-          await this.detachDuckDbCatalogAfterLease()
+          await this.detachCatalogAfterLease()
         })
       }
     }
@@ -235,7 +263,7 @@ export class DuckLakeConnectionManager {
           await this.discardRuntimeUnlocked()
           this.runtimePoisoned = false
         } else {
-          await this.detachDuckDbCatalogAfterLease()
+          await this.detachCatalogAfterLease()
         }
       } finally {
         releaseLock()
@@ -513,6 +541,7 @@ export class DuckLakeConnectionManager {
 
   private async attachRuntime(runtime: DuckDbRuntime): Promise<void> {
     await runtime.runStatements(buildAttachStatements(this.options))
+    await this.measureCatalogCacheFloor(runtime)
   }
 
   private async refreshAttachedRuntime(runtime: DuckDbRuntime): Promise<void> {
@@ -520,6 +549,24 @@ export class DuckLakeConnectionManager {
       ...buildDetachStatements(this.options),
       ...buildAttachStatements(this.options),
     ])
+    await this.measureCatalogCacheFloor(runtime)
+  }
+
+  /** Starts measuring the copies a new attachment caches (see `freeOutgrownCatalogCache`). */
+  private async measureCatalogCacheFloor(runtime: DuckDbRuntime): Promise<void> {
+    this.catalogCacheBaseline = undefined
+    this.catalogCacheFloor = 0
+
+    if (this.budgetsCatalogCache()) {
+      // The catalog is attached whatever this reads. Unreadable, the cache is reported when the
+      // next lease ends.
+      this.catalogCacheFloor = await runtime.objectCacheBytes().catch(() => 0)
+    }
+  }
+
+  /** A DuckDB-file catalog detaches after every lease, which frees what it cached. */
+  private budgetsCatalogCache(): boolean {
+    return this.maxCatalogCacheBytes !== false && this.options.catalog.type !== "duckdb"
   }
 
   private async detachRuntime(): Promise<void> {
@@ -535,8 +582,13 @@ export class DuckLakeConnectionManager {
     this.runtimePoisoned = true
   }
 
-  private async detachDuckDbCatalogAfterLease(): Promise<void> {
-    if (this.options.catalog.type !== "duckdb" || !this.attached || this.pinnedReaders > 0) {
+  private async detachCatalogAfterLease(): Promise<void> {
+    if (!this.attached || this.pinnedReaders > 0) {
+      return
+    }
+
+    if (this.options.catalog.type !== "duckdb") {
+      await this.freeOutgrownCatalogCache()
       return
     }
 
@@ -547,6 +599,61 @@ export class DuckLakeConnectionManager {
       // cleanup cannot detach, discard this runtime so the next operation
       // starts from an unattached connection instead of keeping stale metadata.
       await this.discardRuntimeUnlocked()
+    }
+  }
+
+  /**
+   * Attaches the catalog anew once the copies of it DuckLake cached outgrew
+   * `duckdb.maxCatalogCacheBytes`: detaching is what frees them. Staged rows and open change reads
+   * are DuckDB temp tables, and outlive it.
+   *
+   * DuckLake keeps a copy of the whole catalog, every table and column, for each schema version
+   * an attachment reads, until it detaches. Any process creating or altering a table makes one,
+   * as does a version that claims its table (see the write coordinator), and a read of an older
+   * version loads the one it was written under. A catalog that stays attached, as one on a server
+   * does for the life of the process, would otherwise keep them all: DuckDB evicts them only once
+   * its buffer pool is full, so they grow up to `memory_limit`, taking that memory from queries.
+   *
+   * Growth is measured from the first lease that read the catalog on this attachment. The copy in
+   * use then never counts, even when a lease that loads none, such as a read of the catalog's own
+   * tables, comes first: a catalog whose one copy is larger than the budget attaches anew once per
+   * schema version, not after every lease.
+   *
+   * As for any attachment that fails, a catalog that cannot attach again loses its runtime, and
+   * with it the rows open writes staged: they fail, and the next lease starts a new runtime.
+   */
+  private async freeOutgrownCatalogCache(): Promise<void> {
+    const budget = this.maxCatalogCacheBytes
+    if (budget === false || this.closed) {
+      return
+    }
+
+    try {
+      const runtime = await this.runtime()
+      const cached = await runtime.objectCacheBytes()
+
+      if (this.catalogCacheBaseline === undefined) {
+        if (cached > this.catalogCacheFloor) {
+          this.catalogCacheBaseline = cached
+        }
+        return
+      }
+
+      if (cached - this.catalogCacheBaseline > budget) {
+        await this.resetRuntimeUnlocked()
+      }
+    } catch (error) {
+      // The lease's work is done: never fail it for this. The next lease attaches if this could
+      // not, and tries again.
+      if (this.closed || this.catalogCacheWarned) {
+        return
+      }
+
+      this.catalogCacheWarned = true
+      const reason = error instanceof Error ? error.message : String(error)
+      console.warn(
+        `[SixbDuckLake] Could not free the catalog copies DuckLake cached (${reason}). The next operation tries again.`
+      )
     }
   }
 
