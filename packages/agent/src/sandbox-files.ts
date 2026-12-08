@@ -107,6 +107,32 @@ export async function listSandboxFiles(
     )
   }
 
+  if (result.stdout.startsWith("DIRECTORY0\n")) {
+    const encoded = result.stdout.slice("DIRECTORY0\n".length).trim()
+    const raw = encoded ? Buffer.from(encoded, "base64").toString("utf-8") : ""
+    const files: SandboxFileEntry[] = []
+    let truncated = false
+    for (const entry of raw.split("\0")) {
+      if (!entry) continue
+      if (files.length >= input.maxFiles) {
+        truncated = true
+        break
+      }
+      const tab = entry.indexOf("\t")
+      const sizeSource = tab < 0 ? "" : entry.slice(0, tab)
+      const relativePath = tab < 0 ? "" : entry.slice(tab + 1)
+      if (!/^\d+$/.test(sizeSource) || !relativePath || !isSafeRelativePath(relativePath)) {
+        throw new SandboxFileError(
+          "failed",
+          `directory could not be listed (an entry did not parse: ${JSON.stringify(entry.slice(0, 200))})`
+        )
+      }
+      files.push({ relativePath, sizeBytes: Number(sizeSource) })
+    }
+    files.sort((left, right) => left.relativePath.localeCompare(right.relativePath))
+    return { directory: true, files, truncated }
+  }
+
   const files: SandboxFileEntry[] = []
   let directory = false
   let truncated = false
@@ -230,9 +256,15 @@ export async function uploadSandboxFile(
     readonly mediaType?: string
   }
 ): Promise<FileRef> {
-  const result = await runCheckedFileScript(handle, UPLOAD_SANDBOX_FILE_SCRIPT, input, {
-    ...(input.mediaType === undefined ? {} : { SIXB_UPLOAD_MEDIA_TYPE: input.mediaType }),
-  })
+  const result = await runCheckedFileScript(
+    handle,
+    UPLOAD_SANDBOX_FILE_SCRIPT,
+    input,
+    {
+      ...(input.mediaType === undefined ? {} : { SIXB_UPLOAD_MEDIA_TYPE: input.mediaType }),
+    },
+    true
+  )
   if (result.exitCode !== 0) {
     throw new SandboxFileError(
       "failed",
@@ -308,13 +340,20 @@ async function runCheckedFileScript(
   handle: AgentSandboxHandle,
   script: string,
   input: SandboxCommandOptions & { readonly path: string },
-  env: Readonly<Record<string, string>>
+  env: Readonly<Record<string, string>>,
+  useLoginShell = false
 ): Promise<CommandResult> {
-  const result = await runScript(handle, script, input, {
-    SIXB_READ_PATH_B64: Buffer.from(input.path, "utf-8").toString("base64"),
-    SIXB_READ_ROOTS: sandboxRoots(handle).join("\n"),
-    ...env,
-  })
+  const result = await runScript(
+    handle,
+    script,
+    input,
+    {
+      SIXB_READ_PATH_B64: Buffer.from(input.path, "utf-8").toString("base64"),
+      SIXB_READ_ROOTS: sandboxRoots(handle).join("\n"),
+      ...env,
+    },
+    useLoginShell
+  )
   if (result.exitCode === 2) {
     throw new SandboxFileError(
       "not_found",
@@ -393,6 +432,122 @@ export async function readSandboxFiles(
   })
 }
 
+/** Target raw bytes per batched `readSandboxFiles` command (stays well under 1 MiB base64 stdout). */
+const BATCH_READ_RAW_BYTES = 512 * 1024
+const BATCH_READ_MAX_FILES = 50
+const BATCH_READ_CONCURRENCY = 4
+
+/**
+ * Read many regular files in batched commands (grouped under 512 KiB raw per command, up to 4
+ * batches concurrently), falling back to single-file reads for larger files. Preserves input order
+ * and every security check of {@link readSandboxFile}.
+ */
+export async function readSandboxFilesBatched(
+  handle: AgentSandboxHandle,
+  input: SandboxCommandOptions & {
+    readonly files: readonly { readonly path: string; readonly sizeBytes?: number }[]
+    readonly maxBytes: number
+  }
+): Promise<SandboxFileRead[]> {
+  if (input.files.length === 0) return []
+  if (input.files.length === 1) {
+    const [only] = input.files
+    if (!only) return []
+    try {
+      const bytes = await readSandboxFile(handle, {
+        path: only.path,
+        maxBytes: input.maxBytes,
+        signal: input.signal,
+        timeoutMs: input.timeoutMs,
+      })
+      return [{ path: only.path, bytes }]
+    } catch (error) {
+      if (error instanceof SandboxFileError) return [{ path: only.path, error: error.reason }]
+      throw error
+    }
+  }
+
+  type Task =
+    | { readonly kind: "batch"; readonly indices: number[]; readonly paths: string[] }
+    | { readonly kind: "single"; readonly index: number; readonly path: string }
+
+  const tasks: Task[] = []
+  let batchIndices: number[] = []
+  let batchPaths: string[] = []
+  let batchBytes = 0
+
+  const flushBatch = () => {
+    if (batchPaths.length === 0) return
+    tasks.push({ kind: "batch", indices: batchIndices, paths: batchPaths })
+    batchIndices = []
+    batchPaths = []
+    batchBytes = 0
+  }
+
+  for (const [index, file] of input.files.entries()) {
+    const size = file.sizeBytes
+    if (size === undefined || size > BATCH_READ_RAW_BYTES) {
+      flushBatch()
+      tasks.push({ kind: "single", index, path: file.path })
+      continue
+    }
+    if (
+      batchPaths.length >= BATCH_READ_MAX_FILES ||
+      (batchPaths.length > 0 && batchBytes + size > BATCH_READ_RAW_BYTES)
+    ) {
+      flushBatch()
+    }
+    batchIndices.push(index)
+    batchPaths.push(file.path)
+    batchBytes += size
+  }
+  flushBatch()
+
+  const results: SandboxFileRead[] = new Array(input.files.length)
+  let cursor = 0
+  const worker = async () => {
+    while (cursor < tasks.length) {
+      input.signal.throwIfAborted()
+      const task = tasks[cursor++]
+      if (!task) break
+      if (task.kind === "batch") {
+        const reads = await readSandboxFiles(handle, {
+          paths: task.paths,
+          maxBytes: input.maxBytes,
+          signal: input.signal,
+          timeoutMs: input.timeoutMs,
+        })
+        for (let i = 0; i < task.indices.length; i += 1) {
+          const targetIndex = task.indices[i]
+          const read = reads[i]
+          if (targetIndex !== undefined && read) results[targetIndex] = read
+        }
+      } else {
+        try {
+          const bytes = await readSandboxFile(handle, {
+            path: task.path,
+            maxBytes: input.maxBytes,
+            signal: input.signal,
+            timeoutMs: input.timeoutMs,
+          })
+          results[task.index] = { path: task.path, bytes }
+        } catch (error) {
+          if (error instanceof SandboxFileError) {
+            results[task.index] = { path: task.path, error: error.reason }
+          } else {
+            throw error
+          }
+        }
+      }
+    }
+  }
+
+  await Promise.all(
+    Array.from({ length: Math.min(BATCH_READ_CONCURRENCY, tasks.length) }, () => worker())
+  )
+  return results
+}
+
 function isReadError(status: string): status is SandboxFileErrorReason {
   return status === "not_found" || status === "outside_root" || status === "too_large"
 }
@@ -442,16 +597,27 @@ async function runScript(
   handle: AgentSandboxHandle,
   script: string,
   options: SandboxCommandOptions,
-  env: Readonly<Record<string, string>>
+  env: Readonly<Record<string, string>>,
+  useLoginShell = false
 ): Promise<CommandResult> {
-  const shell = loginShell(script, { env: { ...handle.env, ...env } })
-  const result = await handle.sandbox.runCommand("bash", shell.args, {
-    env: shell.env,
-    timeout: options.timeoutMs,
-    signal: options.signal,
-  })
+  const mergedEnv = { ...handle.env, ...env }
+  const result = useLoginShell
+    ? (() => {
+        const shell = loginShell(script, { env: mergedEnv })
+        return handle.sandbox.runCommand("bash", shell.args, {
+          env: shell.env,
+          timeout: options.timeoutMs,
+          signal: options.signal,
+        })
+      })()
+    : handle.sandbox.runCommand("bash", ["-c", script], {
+        env: mergedEnv,
+        timeout: options.timeoutMs,
+        signal: options.signal,
+      })
+  const settled = await result
   options.signal.throwIfAborted()
-  return result
+  return settled
 }
 
 function isSafeRelativePath(value: string): boolean {
@@ -469,13 +635,20 @@ function decodeBase64Text(value: string): string | null {
   }
 }
 
-// `find | while` rather than process substitution: some sandbox images (Vercel's stock one) have
-// no /dev/fd, so `< <(…)` fails there.
+// Uses GNU `find -printf` + `head -z` when available (3 processes total, zero per-file forks).
+// Falls back to portable `find | while` (never process substitution, as Vercel's stock image has
+// no /dev/fd) on BSD/macOS.
 const LIST_SANDBOX_FILES_SCRIPT = `# sixb-list-sandbox-files
 set -eu
 dir="\${SIXB_LIST_DIR:?}"
 limit="\${SIXB_LIST_MAX_FILES:?}"
 if [ ! -d "$dir" ]; then
+  exit 0
+fi
+if find "$dir" -maxdepth 0 -printf '' >/dev/null 2>&1 && printf '' | head -z -n 1 >/dev/null 2>&1; then
+  printf 'DIRECTORY0\\n'
+  find "$dir" -type f -printf '%s\\t%P\\0' | head -z -n "$((limit + 1))" | base64 | tr -d '\\n'
+  printf '\\n'
   exit 0
 fi
 printf 'DIRECTORY\\n'

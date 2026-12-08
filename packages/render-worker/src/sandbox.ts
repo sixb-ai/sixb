@@ -164,6 +164,59 @@ export async function readSandboxFiles(
   files: readonly { readonly path: string; readonly bytes: number }[],
   options: { readonly maxBytes: number; readonly signal: AbortSignal }
 ): Promise<(Uint8Array | { readonly error: string })[]> {
+  if (sandbox.readFile) {
+    const directRead = sandbox.readFile.bind(sandbox)
+    const results: (Uint8Array | { readonly error: string })[] = files.map(({ bytes }) =>
+      bytes > options.maxBytes ? { error: "too_large" } : { error: "unreadable" }
+    )
+    const pending = files
+      .map((file, index) => ({ ...file, index }))
+      .filter(({ bytes }) => bytes <= options.maxBytes)
+
+    let cursor = 0
+    const worker = async () => {
+      while (cursor < pending.length) {
+        options.signal.throwIfAborted()
+        const entry = pending[cursor++]
+        if (!entry) break
+        try {
+          const stream = await directRead(entry.path, { signal: options.signal })
+          if (!stream) continue
+          const reader = stream.getReader()
+          const target = new Uint8Array(entry.bytes)
+          let offset = 0
+          let overflow = false
+          try {
+            for (;;) {
+              options.signal.throwIfAborted()
+              const { done, value } = await reader.read()
+              if (done) break
+              if (offset + value.byteLength > entry.bytes) {
+                overflow = true
+                await reader.cancel().catch(() => {})
+                break
+              }
+              target.set(value, offset)
+              offset += value.byteLength
+            }
+          } finally {
+            reader.releaseLock()
+          }
+          if (!overflow && offset === entry.bytes) {
+            results[entry.index] = target
+          }
+        } catch (error) {
+          options.signal.throwIfAborted()
+          void error
+        }
+      }
+    }
+    await Promise.all(
+      Array.from({ length: Math.min(READS_AT_ONCE, pending.length) }, () => worker())
+    )
+    return results
+  }
+
   const script = `${sandbox.workingDirectory}/read.cjs`
   await sandbox.writeFiles([{ path: script, contents: readScript }])
 
@@ -350,6 +403,42 @@ export async function storeSandboxFile(
   },
   options: { readonly signal: AbortSignal }
 ): Promise<FileRef> {
+  if (sandbox.readFile) {
+    const stream = await sandbox.readFile(file.path, { signal: options.signal })
+    if (!stream) {
+      throw new Error(`[SixbRenderWorker] ${file.path} could not be read back from the sandbox.`)
+    }
+    let received = 0
+    const checked = stream.pipeThrough(
+      new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, controller) {
+          received += chunk.byteLength
+          if (received > file.bytes) {
+            controller.error(
+              new Error(`[SixbRenderWorker] ${file.path} could not be read back from the sandbox.`)
+            )
+            return
+          }
+          controller.enqueue(chunk)
+        },
+        flush(controller) {
+          if (received !== file.bytes) {
+            controller.error(
+              new Error(`[SixbRenderWorker] ${file.path} could not be read back from the sandbox.`)
+            )
+          }
+        },
+      })
+    )
+    return blobStorage.put({
+      body: checked,
+      expectedSizeBytes: file.bytes,
+      signal: options.signal,
+      fileName: file.fileName,
+      mediaType: file.mediaType,
+    })
+  }
+
   const script = `${sandbox.workingDirectory}/read.cjs`
   await sandbox.writeFiles([{ path: script, contents: readScript }])
 

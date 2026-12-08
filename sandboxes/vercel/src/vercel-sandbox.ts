@@ -63,7 +63,8 @@ export interface VercelRunCommandParams {
   readonly args?: readonly string[]
   readonly cwd?: string
   readonly env?: Readonly<Record<string, string>>
-  readonly detached: true
+  readonly detached?: boolean
+  readonly signal?: AbortSignal
   readonly timeoutMs?: number
 }
 
@@ -90,7 +91,14 @@ export interface VercelSandboxClient {
   readonly extendTimeout?: (durationMs: number) => Promise<void>
   /** The public URL of a port the sandbox was created with. Throws for any other port. */
   readonly domain?: (port: number) => string
-  runCommand(params: VercelRunCommandParams): Promise<VercelCommandClient>
+  runCommand(
+    params: VercelRunCommandParams & { readonly detached: true }
+  ): Promise<VercelCommandClient>
+  runCommand(params: VercelRunCommandParams): Promise<VercelCommandFinishedClient>
+  readonly readFile?: (
+    file: { readonly path: string; readonly cwd?: string },
+    opts?: { readonly signal?: AbortSignal }
+  ) => Promise<NodeJS.ReadableStream | null>
   writeFiles(
     files: readonly {
       readonly path: string
@@ -126,6 +134,7 @@ export class VercelSandbox implements Sandbox {
   readonly setRequestCredentials?: Sandbox["setRequestCredentials"]
   readonly credentialedUrl?: Sandbox["credentialedUrl"]
   readonly url?: Sandbox["url"]
+  readonly readFile?: Sandbox["readFile"]
   readonly id: string
   readonly provider = "vercel"
   readonly workingDirectory: string
@@ -136,7 +145,8 @@ export class VercelSandbox implements Sandbox {
   private readonly sandboxEnv: Readonly<Record<string, string>>
   private readonly defaultTimeoutMs: number | undefined
   private readonly keepAliveIdleMs: number | undefined
-  private readonly inFlight = new Set<VercelCommandClient>()
+  /** Abort callbacks for streaming commands in flight; called on stop(). */
+  private readonly inFlight = new Set<() => void>()
   /** Commands {@link start} left running: the sandbox is in use while one serves. */
   private readonly serving = new Set<VercelCommandClient>()
   private destroyed = false
@@ -174,6 +184,27 @@ export class VercelSandbox implements Sandbox {
           throw new SandboxError(
             `[Sandbox] port ${port} of ${this.id} is not public: create the sandbox with it in \`ports\`.`
           )
+        }
+      }
+    }
+
+    if (options.client.readFile) {
+      const readRemote = options.client.readFile.bind(options.client)
+      this.readFile = async (path, opts) => {
+        this.assertRunning("read files")
+        const target = this.resolveWithinWorkingDirectory(path, "readFile")
+        this.markUsed()
+        try {
+          const stream = await readRemote({ path: target }, opts)
+          if (stream === null) return null
+          return toWebReadableStream(stream)
+        } catch (error) {
+          if (isSessionStopped(error)) throw this.sessionStopped()
+          throw new SandboxError(
+            `[Sandbox] vercel readFile failed for ${this.id}: ${errorMessage(error)}`
+          )
+        } finally {
+          this.markUsed()
         }
       }
     }
@@ -240,33 +271,8 @@ export class VercelSandbox implements Sandbox {
     let timedOut = false
     let aborted = false
     let killStarted = false
-    let commandHandle: VercelCommandClient
     const marker = randomUUID()
-
-    try {
-      commandHandle = await this.client.runCommand({
-        cmd: command,
-        args: [...args],
-        cwd,
-        env: { ...env, [COMMAND_MARKER]: marker },
-        detached: true,
-        ...(timeoutMs !== undefined && timeoutMs > 0 ? { timeoutMs } : {}),
-      })
-    } catch (error) {
-      if (isSessionStopped(error)) throw this.sessionStopped()
-      // A refused start ran nothing, unlike a request that got no answer.
-      const refused = refusal(error)
-      if (refused) {
-        throw new SandboxRequestRefusedError(
-          `[Sandbox] Vercel refused the command (HTTP ${refused.status}${refused.code ? ` ${refused.code}` : ""})${refused.message ? `: ${refused.message}` : "."}`
-        )
-      }
-      throw new SandboxError(
-        `[Sandbox] vercel runCommand failed for ${this.id}: ${errorMessage(error)}`
-      )
-    }
-
-    this.inFlight.add(commandHandle)
+    const streamAbort = new AbortController()
 
     // Once killed, the call waits a little for the command to report its end, then returns
     // without it: a process nothing could kill must not hold the run.
@@ -276,15 +282,25 @@ export class VercelSandbox implements Sandbox {
     })
     let grace: ReturnType<typeof setTimeout> | undefined
 
+    const finishEarly = (): void => {
+      streamAbort.abort()
+      giveUp()
+    }
+
     const kill = (): void => {
       if (killStarted) {
         return
       }
       killStarted = true
-      commandHandle.kill("SIGKILL").catch(() => {})
       void this.killMarkedProcesses(marker)
-      grace = setTimeout(giveUp, KILLED_COMMAND_GRACE_MS)
+      grace = setTimeout(finishEarly, KILLED_COMMAND_GRACE_MS)
     }
+
+    const onStop = (): void => {
+      streamAbort.abort()
+      giveUp()
+    }
+    this.inFlight.add(onStop)
 
     const timer =
       timeoutMs !== undefined && timeoutMs > 0
@@ -297,7 +313,7 @@ export class VercelSandbox implements Sandbox {
     const onAbort = (): void => {
       aborted = true
       // A stop after a timeout already killed the command: its caller waits no longer.
-      if (killStarted) giveUp()
+      if (killStarted) finishEarly()
       else kill()
     }
     options.signal?.addEventListener("abort", onAbort)
@@ -315,10 +331,21 @@ export class VercelSandbox implements Sandbox {
       ...(timedOut ? { timedOut: true } : {}),
     })
 
-    const ended = commandHandle.wait().then(async (finished) => {
-      const [stdout, stderr] = await Promise.all([finished.stdout(), finished.stderr()])
-      return { exitCode: finished.exitCode, stdout, stderr }
-    })
+    // Non-detached runs in one streaming HTTP request (POST /cmd with wait=true&logs=true)
+    // instead of three sequential requests (POST /cmd, GET /cmd/:id?wait=true, GET /logs).
+    const ended = this.client
+      .runCommand({
+        cmd: command,
+        args: [...args],
+        cwd,
+        env: { ...env, [COMMAND_MARKER]: marker },
+        signal: streamAbort.signal,
+        ...(timeoutMs !== undefined && timeoutMs > 0 ? { timeoutMs } : {}),
+      })
+      .then(async (finished) => {
+        const [stdout, stderr] = await Promise.all([finished.stdout(), finished.stderr()])
+        return { exitCode: finished.exitCode, stdout, stderr }
+      })
     // Given up on, it may still fail later: that failure is nobody's to hear.
     ended.catch(() => {})
 
@@ -336,6 +363,13 @@ export class VercelSandbox implements Sandbox {
     } catch (error) {
       if (timedOut || aborted) return killedResult()
       if (isSessionStopped(error)) throw this.sessionStopped()
+      // A refused start ran nothing, unlike a request that got no answer.
+      const refused = refusal(error)
+      if (refused) {
+        throw new SandboxRequestRefusedError(
+          `[Sandbox] Vercel refused the command (HTTP ${refused.status}${refused.code ? ` ${refused.code}` : ""})${refused.message ? `: ${refused.message}` : "."}`
+        )
+      }
 
       throw new SandboxError(
         `[Sandbox] vercel command failed for ${this.id}: ${errorMessage(error)}`
@@ -348,7 +382,7 @@ export class VercelSandbox implements Sandbox {
         clearTimeout(grace)
       }
       options.signal?.removeEventListener("abort", onAbort)
-      this.inFlight.delete(commandHandle)
+      this.inFlight.delete(onStop)
       this.markUsed()
     }
   }
@@ -359,14 +393,12 @@ export class VercelSandbox implements Sandbox {
    */
   private async killMarkedProcesses(marker: string): Promise<void> {
     try {
-      const killer = await this.client.runCommand({
+      await this.client.runCommand({
         cmd: "sh",
         args: ["-c", KILL_MARKED_PROCESSES, "sh", `${COMMAND_MARKER}=${marker}`],
         cwd: "/",
-        detached: true,
         timeoutMs: KILLED_COMMAND_GRACE_MS,
       })
-      await killer.wait()
     } catch {
       // The sandbox stopped, or the processes already ended.
     }
@@ -480,7 +512,10 @@ export class VercelSandbox implements Sandbox {
   }
 
   private async stopRemote(): Promise<void> {
-    for (const commandHandle of [...this.inFlight, ...this.serving]) {
+    for (const abort of this.inFlight) {
+      abort()
+    }
+    for (const commandHandle of this.serving) {
       commandHandle.kill("SIGKILL").catch(() => {})
     }
     this.inFlight.clear()
@@ -628,15 +663,38 @@ export class VercelSandbox implements Sandbox {
     }
   }
 
-  private resolveWithinWorkingDirectory(path: string): string {
+  private resolveWithinWorkingDirectory(path: string, operation = "writeFiles"): string {
     const target = posix.resolve(this.workingDirectory, path)
     if (target !== this.workingDirectory && !target.startsWith(`${this.workingDirectory}/`)) {
       throw new SandboxRequestRefusedError(
-        `[Sandbox] writeFiles path '${path}' escapes the sandbox working directory ${this.workingDirectory}`
+        `[Sandbox] ${operation} path '${path}' escapes the sandbox working directory ${this.workingDirectory}`
       )
     }
     return target
   }
+}
+
+function toWebReadableStream(stream: NodeJS.ReadableStream): ReadableStream<Uint8Array> {
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      stream.on("data", (chunk: Uint8Array | string) => {
+        const bytes =
+          typeof chunk === "string"
+            ? Buffer.from(chunk)
+            : new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+        controller.enqueue(bytes)
+        if ((controller.desiredSize ?? 0) <= 0) stream.pause()
+      })
+      stream.on("end", () => controller.close())
+      stream.on("error", (error: unknown) => controller.error(error))
+    },
+    pull() {
+      stream.resume()
+    },
+    cancel() {
+      if ("destroy" in stream && typeof stream.destroy === "function") stream.destroy()
+    },
+  })
 }
 
 function normalizeWorkingDirectory(value: string | undefined): string {

@@ -227,6 +227,17 @@ export interface Sandbox {
    */
   writeFiles(files: readonly SandboxFileRecord[]): Promise<void>
 
+  /**
+   * Optional direct streamed read of a file in the sandbox, for providers that expose a binary
+   * file-read endpoint (such as Vercel Sandbox's `/fs/read`). Relative paths resolve against
+   * {@link workingDirectory}; paths escaping {@link workingDirectory} are refused. Resolves to
+   * `null` when the file does not exist. Rejects if the sandbox is not running.
+   */
+  readonly readFile?: (
+    path: string,
+    options?: { readonly signal?: AbortSignal }
+  ) => Promise<ReadableStream<Uint8Array> | null>
+
   /** Stop this session; subsequent operations reject. Idempotent.
    * Persistent handles confirm preservation and share the outcome, including failure,
    * across repeated/concurrent calls.

@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto"
+import { posix } from "node:path"
 import { AgentToolPublicError, type CommandResult } from "@sixb/core"
 import { AgentToolExecutionError } from "../errors"
 import { type AgentSandboxHandle, contextPath } from "../sandbox-handle"
@@ -33,6 +35,8 @@ export class SeenFiles {
   readonly #files = new Map<string, Seen[]>()
   /** Each read's page by its tool call, for the context guard to say when it cut one. */
   readonly #pages = new Map<string, SeenPage>()
+  /** Observed physical root for a workingDirectory (e.g. macOS `/var` -> `/private/var`). */
+  readonly #realRoots = new Map<string, string>()
 
   /** What the model knew of the file when it made the calls of `step`. */
   get(realPath: string, step: string): SeenFile | undefined {
@@ -45,6 +49,22 @@ export class SeenFiles {
     const version = known.filter((seen) => seen.fingerprint === latest.fingerprint)
     const written = version.some((seen) => seen.kind === "write" && seen.whole)
     return { fingerprint: latest.fingerprint, whole: written || readWhole(version) }
+  }
+
+  /** Look up a path resolved against `workingDirectory` (or its observed physical root). */
+  getForPath(workingDirectory: string, path: string, step: string): SeenFile | undefined {
+    const direct = posix.resolve(workingDirectory, path)
+    const seen = this.get(direct, step)
+    if (seen !== undefined) return seen
+    const realRoot = this.#realRoots.get(workingDirectory)
+    return realRoot ? this.get(posix.resolve(realRoot, path), step) : undefined
+  }
+
+  /** Remember the physical workingDirectory once observed, so future lookups hit without a probe. */
+  recordRealRoot(workingDirectory: string, realRoot: string): void {
+    if (realRoot && realRoot !== workingDirectory) {
+      this.#realRoots.set(workingDirectory, realRoot)
+    }
   }
 
   /** `read` showed lines `from` to `to` of this version, the file's last line among them if `end`. */
@@ -140,6 +160,16 @@ export async function loadSandboxFile(
   }
 }
 
+export interface CommittedSandboxFile {
+  readonly realPath: string
+  readonly fingerprint: string
+  readonly created: boolean
+}
+
+export type CommitOutcome =
+  | ({ readonly ok: true } & CommittedSandboxFile)
+  | { readonly ok: false; readonly current: string; readonly realPath: string }
+
 /**
  * Write `bytes` over the file `loaded` found when it is still that file (or create it when it was
  * missing), keeping an existing file's mode. Missing parent directories are created inside the
@@ -155,41 +185,21 @@ export async function commitSandboxFile(
     readonly tool: string
     readonly signal: AbortSignal
   }
-): Promise<{ readonly realPath: string; readonly fingerprint: string }> {
+): Promise<CommittedSandboxFile> {
   const { loaded } = input
   const target = loaded.kind === "file" ? loaded.realPath : input.path
   const expected = loaded.kind === "file" ? loaded.fingerprint : "missing"
-  const encoded = Buffer.from(input.bytes).toString("base64")
-  let stage = ""
-  let offset = 0
-  for (; offset + CHUNK_CHARACTERS < encoded.length; offset += CHUNK_CHARACTERS) {
-    const result = await run(
-      handle,
-      input.tool,
-      input.signal,
-      STAGE_SCRIPT,
-      [stage],
-      encoded.slice(offset, offset + CHUNK_CHARACTERS)
-    )
-    if (result.exitCode !== 0 || !result.stdout.trim()) {
-      throw new AgentToolExecutionError(input.tool, {
-        cause: new Error(result.stderr.trim() || `Staging exited with code ${result.exitCode}.`),
-      })
-    }
-    stage = result.stdout.trim()
-  }
-
-  const result = await run(
-    handle,
-    input.tool,
-    input.signal,
-    COMMIT_SCRIPT,
-    [target, contextPath(handle), expected, stage],
-    encoded.slice(offset)
-  )
-  if (result.exitCode === 15) {
+  const outcome = await tryCommitSandboxFile(handle, {
+    path: input.path,
+    target,
+    expected,
+    bytes: input.bytes,
+    tool: input.tool,
+    signal: input.signal,
+  })
+  if (!outcome.ok) {
     const now =
-      result.stdout.trim() === "missing"
+      outcome.current === "missing"
         ? "was deleted"
         : loaded.kind === "missing"
           ? "was created"
@@ -202,15 +212,97 @@ export async function commitSandboxFile(
       `'${input.path}' ${now} while your ${input.tool} was being saved, so nothing was written. ${next}`
     )
   }
+  return outcome
+}
+
+/**
+ * Attempt to write `bytes` when the file's current state matches `expected` (one or more
+ * `|`-separated fingerprints or `"missing"`). Returns `{ ok: false, current, realPath }` on a
+ * mismatch without touching the file.
+ *
+ * Files larger than one inline env chunk (~72 KiB) are staged in one `sandbox.writeFiles` call
+ * when the context directory lies inside the working directory, avoiding up to 14 sequential
+ * staging commands.
+ */
+export async function tryCommitSandboxFile(
+  handle: AgentSandboxHandle,
+  input: {
+    readonly path: string
+    readonly target: string
+    readonly expected: string
+    readonly bytes: Uint8Array
+    readonly tool: string
+    readonly signal: AbortSignal
+  }
+): Promise<CommitOutcome> {
+  const root = posix.resolve(handle.sandbox.workingDirectory)
+  const context = contextPath(handle)
+  const canStageViaWriteFiles = context === root || context.startsWith(`${root}/`)
+  // 3 raw bytes become 4 base64 characters; past CHUNK_CHARACTERS an inline env var will not fit.
+  const exceedsInlineChunk = Math.ceil(input.bytes.byteLength / 3) * 4 > CHUNK_CHARACTERS
+
+  let stage = ""
+  let stageMode = ""
+  let inlineChunk: string | undefined
+
+  if (exceedsInlineChunk && canStageViaWriteFiles) {
+    stage = posix.join(context, "tmp", `sixb-write-${randomUUID()}`)
+    stageMode = "raw"
+    try {
+      await handle.sandbox.writeFiles([{ path: stage, contents: input.bytes }])
+    } catch (error) {
+      input.signal.throwIfAborted()
+      throw new AgentToolExecutionError(input.tool, { cause: error })
+    }
+    input.signal.throwIfAborted()
+  } else {
+    const encoded = Buffer.from(input.bytes).toString("base64")
+    let offset = 0
+    for (; offset + CHUNK_CHARACTERS < encoded.length; offset += CHUNK_CHARACTERS) {
+      const result = await run(
+        handle,
+        input.tool,
+        input.signal,
+        STAGE_SCRIPT,
+        [stage],
+        encoded.slice(offset, offset + CHUNK_CHARACTERS)
+      )
+      if (result.exitCode !== 0 || !result.stdout.trim()) {
+        throw new AgentToolExecutionError(input.tool, {
+          cause: new Error(result.stderr.trim() || `Staging exited with code ${result.exitCode}.`),
+        })
+      }
+      stage = result.stdout.trim()
+    }
+    inlineChunk = encoded.slice(offset)
+  }
+
+  const result = await run(
+    handle,
+    input.tool,
+    input.signal,
+    COMMIT_SCRIPT,
+    [input.target, context, input.expected, stage, stageMode],
+    inlineChunk
+  )
+  if (result.exitCode === 15) {
+    const [current = "", realPath = ""] = result.stdout.split("\n")
+    return { ok: false, current: current.trim(), realPath: realPath || input.path }
+  }
   if (result.exitCode !== 0) throw pathError(input.tool, input.path, result)
 
-  const [fingerprint = "", realPath = ""] = result.stdout.split("\n")
+  const [fingerprint = "", realPath = "", status = ""] = result.stdout.split("\n")
   if (!isFingerprint(fingerprint)) {
     throw new AgentToolExecutionError(input.tool, {
       cause: new Error(`Unexpected output: ${result.stdout.slice(0, 200)}`),
     })
   }
-  return { realPath: realPath || input.path, fingerprint }
+  return {
+    ok: true,
+    realPath: realPath || input.path,
+    fingerprint,
+    created: status === "created",
+  }
 }
 
 export function publicError(tool: string, message: string): AgentToolPublicError {
@@ -316,42 +408,56 @@ if [ -z "$stage" ]; then stage="$(mktemp "\${TMPDIR:-/tmp}/sixb-write.XXXXXX")";
 printf '%s' "$SIXB_CHUNK" >> "$stage"
 printf '%s' "$stage"`
 
-// Writes when the file is still what the run expects; exit 15 prints what it is instead. Decodes
-// in full before touching the file, and writes through it (cat >) so its mode and links stay.
+// Writes when the file is still what the run expects ($3 is one or more `|`-separated fingerprints
+// or `missing`); exit 15 prints the current fingerprint and real path instead. When $5 is `raw`,
+// $4 already holds the decoded bytes (written via sandbox.writeFiles); otherwise decodes base64 in
+// full before touching the file, and writes through it (cat >) so its mode and links stay.
 const COMMIT_SCRIPT = `set -u
+stage="\${4:-}"
+stage_mode="\${5:-}"
+cleanup() { [ -z "$stage" ] || rm -f "$stage"; }
 ${ROOTS}
-if [ -L "$requested" ] && [ ! -e "$requested" ]; then exit 11; fi
+if [ -L "$requested" ] && [ ! -e "$requested" ]; then cleanup; exit 11; fi
 if [ -e "$requested" ]; then
-  target="$(realpath "$requested")" || exit 19
-  inside "$target" || exit 11
-  [ ! -d "$target" ] || exit 12
-  [ -f "$target" ] || exit 13
-  current="$(fingerprint "$target")" || exit 19
+  target="$(realpath "$requested")" || { cleanup; exit 19; }
+  inside "$target" || { cleanup; exit 11; }
+  [ ! -d "$target" ] || { cleanup; exit 12; }
+  [ -f "$target" ] || { cleanup; exit 13; }
+  current="$(fingerprint "$target")" || { cleanup; exit 19; }
 else
   dir="$(dirname -- "$requested")"
   while [ ! -d "$dir" ]; do dir="$(dirname -- "$dir")"; done
-  inside "$(cd -P -- "$dir" && pwd)/" || exit 11
-  mkdir -p -- "$(dirname -- "$requested")" || exit 19
+  inside "$(cd -P -- "$dir" && pwd)/" || { cleanup; exit 11; }
+  mkdir -p -- "$(dirname -- "$requested")" || { cleanup; exit 19; }
   parent="$(cd -P -- "$(dirname -- "$requested")" && pwd)"
-  inside "$parent/" || exit 11
+  inside "$parent/" || { cleanup; exit 11; }
   target="$parent/$(basename -- "$requested")"
   current=missing
 fi
-stage="\${4:-}"
-if [ "$current" != "$3" ]; then
-  [ -z "$stage" ] || rm -f "$stage"
-  printf '%s' "$current"
-  exit 15
-fi
-decoded="$(mktemp "\${TMPDIR:-/tmp}/sixb-write.XXXXXX")" || exit 19
-if [ -n "$stage" ]; then
-  printf '%s' "\${SIXB_CHUNK:-}" >> "$stage"
-  base64 -d < "$stage" > "$decoded" || { rm -f "$stage" "$decoded"; exit 19; }
+case "|$3|" in
+  *"|$current|"*) ;;
+  *)
+    cleanup
+    printf '%s\\n' "$current"
+    [ "$current" = missing ] || print_path "$target"
+    exit 15
+    ;;
+esac
+if [ "$stage_mode" = raw ] && [ -n "$stage" ]; then
+  cat "$stage" > "$target" || { cleanup; exit 19; }
   rm -f "$stage"
 else
-  printf '%s' "\${SIXB_CHUNK:-}" | base64 -d > "$decoded" || { rm -f "$decoded"; exit 19; }
+  decoded="$(mktemp "\${TMPDIR:-/tmp}/sixb-write.XXXXXX")" || { cleanup; exit 19; }
+  if [ -n "$stage" ]; then
+    printf '%s' "\${SIXB_CHUNK:-}" >> "$stage"
+    base64 -d < "$stage" > "$decoded" || { rm -f "$stage" "$decoded"; exit 19; }
+    rm -f "$stage"
+  else
+    printf '%s' "\${SIXB_CHUNK:-}" | base64 -d > "$decoded" || { rm -f "$decoded"; exit 19; }
+  fi
+  cat "$decoded" > "$target" || { rm -f "$decoded"; exit 19; }
+  rm -f "$decoded"
 fi
-cat "$decoded" > "$target" || { rm -f "$decoded"; exit 19; }
-rm -f "$decoded"
 fingerprint "$target"
-print_path "$target"`
+print_path "$target"
+if [ "$current" = missing ]; then printf 'created\\n'; else printf 'updated\\n'; fi`

@@ -393,6 +393,7 @@ class PersistentSandboxSession {
 
   private guard(session: Sandbox): Sandbox {
     const { signal } = this.input
+    const readFile = session.readFile?.bind(session)
     return {
       id: session.id,
       provider: session.provider,
@@ -411,6 +412,17 @@ class PersistentSandboxSession {
           })
         ),
       writeFiles: (files) => this.track(() => session.writeFiles(files)),
+      ...(readFile
+        ? {
+            readFile: (path, options) =>
+              this.track(() =>
+                readFile(path, {
+                  ...options,
+                  signal: options?.signal ? AbortSignal.any([signal, options.signal]) : signal,
+                })
+              ),
+          }
+        : {}),
       stop: () => Promise.reject(sandboxError("lifecycle is owned by the execution environment.")),
       destroy: () => Promise.reject(sandboxError("cannot be destroyed by run teardown.")),
     }

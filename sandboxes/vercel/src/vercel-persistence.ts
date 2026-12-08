@@ -12,7 +12,7 @@ import { sessionExpiry } from "./vercel-session"
 
 type PersistentSession = Pick<
   Session,
-  "sessionId" | "status" | "cwd" | "runCommand" | "writeFiles" | "stop" | "update"
+  "sessionId" | "status" | "cwd" | "runCommand" | "readFile" | "writeFiles" | "stop" | "update"
 > &
   Partial<Pick<Session, "createdAt" | "timeout" | "extendTimeout" | "domain">>
 
@@ -136,15 +136,14 @@ export async function bindPersistentSandbox(
     },
     ...(session.extendTimeout ? { extendTimeout: session.extendTimeout.bind(session) } : {}),
     ...(session.domain ? { domain: session.domain.bind(session) } : {}),
-    runCommand: (params) => session.runCommand({ ...params, args: [...(params.args ?? [])] }),
-    writeFiles: (files) =>
-      session.writeFiles(
-        files.map((file) => ({
-          path: file.path,
-          content: Buffer.from(file.content),
-          ...(file.mode === undefined ? {} : { mode: file.mode }),
-        }))
-      ),
+    runCommand: ((params: Parameters<VercelSandboxClient["runCommand"]>[0]) =>
+      session.runCommand({
+        ...params,
+        args: [...(params.args ?? [])],
+        ...(params.env === undefined ? {} : { env: { ...params.env } }),
+      })) as VercelSandboxClient["runCommand"],
+    readFile: (file, opts) => session.readFile(file, opts),
+    writeFiles: (files, opts) => session.writeFiles([...files], opts),
     stop: async () => {
       // Close run-specific network access before producing a reusable filesystem snapshot.
       let networkResetFailed = false

@@ -191,20 +191,64 @@ export async function installAgentToolFiles(input: {
   readonly signal: AbortSignal
   readonly onPublished?: (file: AgentToolFile) => void
 }): Promise<void> {
+  if (input.files.length === 0) return
+
+  const handle = await input.resolveSandbox()
+  input.signal.throwIfAborted()
+
+  const maxBatchBytes = 8 * 1024 * 1024
+  let batch: {
+    readonly path: string
+    readonly contents: Uint8Array
+    readonly file: AgentToolCallFile
+    readonly reservation: AgentFileReservation
+  }[] = []
+  let batchBytes = 0
+
+  const flush = async () => {
+    if (batch.length === 0) return
+    const current = batch
+    batch = []
+    batchBytes = 0
+    try {
+      await handle.sandbox.writeFiles(current.map(({ path, contents }) => ({ path, contents })))
+      input.signal.throwIfAborted()
+      for (const item of current) {
+        input.onPublished?.({
+          fileRef: item.file.fileRef,
+          sandboxPath: posix.resolve(handle.sandbox.workingDirectory, item.path),
+        })
+      }
+    } catch (error) {
+      for (const item of current) item.reservation.release()
+      throw error
+    }
+  }
+
   for (const file of input.files) {
     input.signal.throwIfAborted()
     const reservation = input.budget.reserve(0, input.toolName)
     try {
       reservation.add(file.fileRef.sizeBytes)
-      const bytes = new Uint8Array(
+      const contents = new Uint8Array(
         await new Response(await input.blobStorage.open(file.fileRef.blobId)).arrayBuffer()
       )
-      await copyToSandbox(input, file, bytes)
+      const path = posix.join(handle.contextDirectory, file.path)
+      if (batch.length > 0 && batchBytes + contents.byteLength > maxBatchBytes) {
+        await flush()
+      }
+      batch.push({ path, contents, file, reservation })
+      batchBytes += contents.byteLength
+      if (batchBytes >= maxBatchBytes) {
+        await flush()
+      }
     } catch (error) {
       reservation.release()
+      for (const item of batch) item.reservation.release()
       throw error
     }
   }
+  await flush()
 }
 
 async function copyToSandbox(

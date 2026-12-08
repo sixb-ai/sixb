@@ -50,6 +50,7 @@ import {
   digestSandboxFile,
   listSandboxFiles,
   readSandboxFile,
+  readSandboxFilesBatched,
   resolveSandboxPath,
   SANDBOX_INLINE_BYTES,
   SandboxFileError,
@@ -276,8 +277,31 @@ async function publish(
   const contents: PublishedArtifactFile[] = []
   let published: PublishedArtifact
   try {
-    const files: ArtifactFile[] = []
-    for (const source of sources) {
+    const inlineToRead = sources.filter(
+      (source) => !source.bytes && source.sizeBytes <= SANDBOX_INLINE_BYTES
+    )
+    const inlineReads =
+      inlineToRead.length > 0
+        ? await readSandboxFilesBatched(handle, {
+            files: inlineToRead.map((source) => ({
+              path: source.absolutePath,
+              sizeBytes: source.sizeBytes,
+            })),
+            maxBytes: SANDBOX_INLINE_BYTES,
+            signal,
+            timeoutMs: SANDBOX_TIMEOUT_MS,
+          })
+        : []
+    const inlineByPath = new Map(
+      inlineToRead.map((source, index) => [source.absolutePath, inlineReads[index]] as const)
+    )
+
+    const files: ArtifactFile[] = new Array(sources.length)
+    contents.length = sources.length
+    const inlinePutIndices: number[] = []
+    const inlinePutBytes: Uint8Array[] = []
+
+    for (const [index, source] of sources.entries()) {
       // A large file is uploaded by the sandbox itself, unless the version it updates holds it
       // already. It is never one the layout check reads: an entry, a board or a theme is at most
       // 2 MB.
@@ -285,42 +309,76 @@ async function publish(
         const file =
           (await storedAlready(handle, source, base?.files, signal)) ??
           (await uploadSource(input, handle, kind, source, reservation, signal))
-        files.push({ path: source.path, file })
-        contents.push({
+        files[index] = { path: source.path, file }
+        contents[index] = {
           path: source.path,
           sizeBytes: source.sizeBytes,
           sandboxPath: source.absolutePath,
-        })
+        }
         continue
       }
 
-      const bytes =
-        source.bytes ??
-        (await readSandboxFile(handle, {
-          path: source.absolutePath,
-          maxBytes: SANDBOX_INLINE_BYTES,
-          signal,
-          timeoutMs: SANDBOX_TIMEOUT_MS,
-        }).catch((error: unknown) => {
-          throw toPublishError(error, tool, source.path)
-        }))
+      let bytes: Uint8Array
+      if (source.bytes) {
+        bytes = source.bytes
+      } else {
+        const read = inlineByPath.get(source.absolutePath)
+        if (!read || "error" in read) {
+          const reason = read && "error" in read ? read.error : "failed"
+          throw toPublishError(
+            new SandboxFileError(
+              reason,
+              reason === "not_found"
+                ? "file does not exist, is not a regular file, or is a symbolic link"
+                : reason === "outside_root"
+                  ? "resolved path escapes the sandbox working directory and the run's context directory"
+                  : reason === "too_large"
+                    ? `file exceeds the ${SANDBOX_INLINE_BYTES}-byte limit`
+                    : reason === "changed"
+                      ? "file changed while it was being read"
+                      : "file could not be read"
+            ),
+            tool,
+            source.path
+          )
+        }
+        bytes = read.bytes
+      }
       if (bytes.byteLength !== source.sizeBytes) {
         throw publishError(tool, `'${source.path}' changed while it was being read; publish again`)
       }
       // Blob storage keeps identical bytes once, so a file the run already stored, such as one an
       // update keeps, costs the budget nothing again.
       reservation.addContent(createHash("sha256").update(bytes).digest("hex"), bytes.byteLength)
-      const fileName = posix.basename(source.path)
-      const fileRef = await input.blobStorage.put({
-        body: bytes,
-        expectedSizeBytes: bytes.byteLength,
-        signal,
-        fileName,
-        mediaType: inferFileMediaType(fileName, bytes),
-      })
-      files.push({ path: source.path, file: fileRef })
-      contents.push({ path: source.path, bytes })
+      inlinePutIndices.push(index)
+      inlinePutBytes.push(bytes)
     }
+
+    let putCursor = 0
+    const putWorker = async () => {
+      while (putCursor < inlinePutIndices.length) {
+        signal.throwIfAborted()
+        const slot = putCursor++
+        const sourceIndex = inlinePutIndices[slot]
+        const bytes = inlinePutBytes[slot]
+        if (sourceIndex === undefined || !bytes) break
+        const source = sources[sourceIndex]
+        if (!source) break
+        const fileName = posix.basename(source.path)
+        const fileRef = await input.blobStorage.put({
+          body: bytes,
+          expectedSizeBytes: bytes.byteLength,
+          signal,
+          fileName,
+          mediaType: inferFileMediaType(fileName, bytes),
+        })
+        files[sourceIndex] = { path: source.path, file: fileRef }
+        contents[sourceIndex] = { path: source.path, bytes }
+      }
+    }
+    await Promise.all(
+      Array.from({ length: Math.min(4, inlinePutIndices.length) }, () => putWorker())
+    )
 
     // An attachment is stored already: the run stores nothing of it.
     for (const file of attached) {

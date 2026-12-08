@@ -52,7 +52,8 @@ class FakeCommand implements VercelCommandClient {
   constructor(
     private readonly waitForKill = false,
     /** False for a command whose child outlives the kill and keeps its output open. */
-    private readonly endsWhenKilled = true
+    private readonly endsWhenKilled = true,
+    readonly marker?: string
   ) {}
 
   async wait(): Promise<VercelCommandFinishedClient> {
@@ -94,14 +95,34 @@ class FakeVercelClient implements VercelSandboxClient {
     readonly cwd = "/vercel/sandbox"
   ) {}
 
-  async runCommand(params: VercelRunCommandParams): Promise<VercelCommandClient> {
+  runCommand(
+    params: VercelRunCommandParams & { readonly detached: true }
+  ): Promise<VercelCommandClient>
+  runCommand(params: VercelRunCommandParams): Promise<VercelCommandFinishedClient>
+  async runCommand(
+    params: VercelRunCommandParams
+  ): Promise<VercelCommandClient | VercelCommandFinishedClient> {
     this.commands.push(params)
     if (this.failWith) throw this.failWith
-    const command = new FakeCommand(this.nextCommandWaitsForKill, !this.nextCommandOutlivesKill)
+    // Simulate killMarkedProcesses terminating the matching streaming command.
+    const markerArg = params.args?.find((arg) => arg.startsWith(`${COMMAND_MARKER}=`))
+    if (params.cmd === "sh" && markerArg) {
+      const targetMarker = markerArg.slice(`${COMMAND_MARKER}=`.length)
+      for (const handle of this.commandHandles) {
+        if (handle.marker === targetMarker) await handle.kill()
+      }
+      return new FakeFinished(0, "", "")
+    }
+    const command = new FakeCommand(
+      this.nextCommandWaitsForKill,
+      !this.nextCommandOutlivesKill,
+      params.env?.[COMMAND_MARKER]
+    )
     this.nextCommandWaitsForKill = false
     this.nextCommandOutlivesKill = false
     this.commandHandles.push(command)
-    return command
+    if (params.detached) return command
+    return await command.wait()
   }
 
   async writeFiles(
@@ -397,7 +418,7 @@ describe("VercelSandbox", () => {
       args: ["-lc", "echo hi"],
       cwd: "/tmp",
       env: { A: "factory", B: "call", [COMMAND_MARKER]: expect.any(String) },
-      detached: true,
+      signal: expect.any(AbortSignal),
       timeoutMs: 123,
     })
   })
@@ -445,7 +466,8 @@ describe("VercelSandbox", () => {
     expect(marker).toEqual(expect.any(String))
     expect(client.commands[2].env?.[COMMAND_MARKER]).not.toBe(marker)
     const killer = client.commands[1]
-    expect(killer).toMatchObject({ cmd: "sh", detached: true })
+    expect(killer).toMatchObject({ cmd: "sh" })
+    expect(killer.detached).toBeUndefined()
     expect(killer.args?.at(-1)).toBe(`${COMMAND_MARKER}=${marker}`)
     expect(killer.env?.[COMMAND_MARKER]).toBeUndefined()
   })
@@ -610,6 +632,58 @@ describe("VercelSandbox", () => {
     expect(client.writes).toHaveLength(0)
   })
 
+  // Removal proof: pass `detached: true` in VercelSandbox.runCommand; the SDK then makes three
+  // sequential HTTP requests (POST /cmd, GET /cmd/:id?wait=true, GET /cmd/:id/logs) instead of one.
+  test("runCommand streams output in one HTTP request through the SDK", async () => {
+    const f = fixture()
+    f.setCommandResult({ exitCode: 0, stdout: "hello\n", stderr: "warn\n" })
+    const sandbox = await f.factory.create()
+    const before = f.requests.length
+
+    const result = await sandbox.runCommand("echo", ["hello"])
+
+    expect(result).toMatchObject({ exitCode: 0, stdout: "hello\n", stderr: "warn\n" })
+    const cmdRequests = f.requests
+      .slice(before)
+      .filter((request) => !request.path.includes("/extend-timeout"))
+    expect(cmdRequests).toHaveLength(1)
+    expect(cmdRequests[0]).toMatchObject({
+      method: "POST",
+      body: { command: "echo", args: ["hello"], wait: true, logs: true },
+    })
+    await sandbox.destroy()
+  })
+
+  // Removal proof: omit `readFile` from createVercelSandbox or bindPersistentSandbox; sandbox.readFile
+  // is undefined and callers fall back to base64 over runCommand.
+  test.each([
+    ["ephemeral", undefined],
+    ["persistent", { name: "workspace-1" }],
+  ] as const)("readFile streams raw bytes in one HTTP request on %s sandboxes", async (_label, persistence) => {
+    const f = fixture()
+    const bytes = new Uint8Array([0, 1, 2, 254, 255])
+    f.setFile("/vercel/sandbox/bin/out.bin", bytes)
+    const sandbox = await f.factory.create(persistence ? { persistence } : {})
+    const before = f.requests.length
+
+    const stream = await sandbox.readFile?.("bin/out.bin")
+    expect(stream).not.toBeNull()
+    expect(new Uint8Array(await new Response(stream).arrayBuffer())).toEqual(bytes)
+    expect(await sandbox.readFile?.("missing.bin")).toBeNull()
+    await expect(sandbox.readFile?.("../../etc/passwd")).rejects.toBeInstanceOf(
+      SandboxRequestRefusedError
+    )
+
+    const readRequests = f.requests
+      .slice(before)
+      .filter((request) => !request.path.includes("/extend-timeout"))
+    expect(readRequests.map((r) => `${r.method} ${r.path.split("?")[0]}`)).toEqual([
+      "POST /v2/sandboxes/sessions/session-1/fs/read",
+      "POST /v2/sandboxes/sessions/session-1/fs/read",
+    ])
+    await sandbox.destroy()
+  })
+
   test("stop and destroy are idempotent and reject further work", async () => {
     const client = new FakeVercelClient()
     const sandbox = new VercelSandbox({ client })
@@ -746,9 +820,9 @@ describe("VercelSandboxFactory", () => {
       args: ["-p", "/workspace/run-1"],
       cwd: "/",
       env: {},
-      detached: true,
       timeoutMs: 30_000,
     })
+    expect(client.commands[0].detached).toBeUndefined()
   })
 
   test("a client without session policy updates rejects credentials before any command", async () => {

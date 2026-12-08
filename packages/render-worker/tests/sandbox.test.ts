@@ -70,6 +70,69 @@ describe("files read back out of a render's sandbox", () => {
     expect(printed.length).toBeGreaterThan(2)
     expect(Math.max(...printed)).toBeLessThan(1024 * 1024)
   })
+
+  // Guard proof: drop the `sandbox.readFile` fast path in readSandboxFiles and storeSandboxFile;
+  // both then call runCommand / writeFiles instead of streaming directly.
+  test("stream directly through sandbox.readFile without spawning commands when supported", async () => {
+    const { sandbox: local, printed } = await sandbox()
+    const payload = Buffer.alloc(1_500_000, 9)
+    const filePath = join(local.workingDirectory, "direct.bin")
+    writeFileSync(filePath, payload)
+    let readFileCalls = 0
+    const withReadFile: Sandbox = {
+      id: local.id,
+      provider: local.provider,
+      get status() {
+        return local.status
+      },
+      workingDirectory: local.workingDirectory,
+      runCommand: (...args) => local.runCommand(...args),
+      writeFiles: (files) => local.writeFiles(files),
+      readFile: async (path) => {
+        readFileCalls += 1
+        try {
+          const bytes = readFileSync(path)
+          return new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new Uint8Array(bytes))
+              controller.close()
+            },
+          })
+        } catch {
+          return null
+        }
+      },
+      stop: () => local.stop(),
+      destroy: () => local.destroy(),
+    }
+
+    const [got, missing] = await readSandboxFiles(
+      withReadFile,
+      [
+        { path: filePath, bytes: payload.length },
+        { path: join(local.workingDirectory, "absent.bin"), bytes: 10 },
+      ],
+      { maxBytes: 2_000_000, signal: new AbortController().signal }
+    )
+    expect(Buffer.from(got as Uint8Array).equals(payload)).toBe(true)
+    expect(missing).toEqual({ error: "unreadable" })
+
+    const blobStorage = new InMemoryBlobStorage()
+    const stored = await storeSandboxFile(
+      blobStorage,
+      withReadFile,
+      {
+        path: filePath,
+        bytes: payload.length,
+        fileName: "direct.bin",
+        mediaType: "application/octet-stream",
+      },
+      { signal: new AbortController().signal }
+    )
+    expect(stored.sizeBytes).toBe(payload.length)
+    expect(readFileCalls).toBe(3)
+    expect(printed).toHaveLength(0)
+  })
 })
 
 async function downloadHost() {

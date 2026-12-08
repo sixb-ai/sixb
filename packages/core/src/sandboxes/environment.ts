@@ -54,6 +54,7 @@ export function sandboxCreationEnvironment<TParams extends ParamsConfig>(
 export function sandboxProjectDirectory(session: Sandbox, hasSource: boolean): Sandbox {
   if (!hasSource) return session
   const workingDirectory = posix.join(session.workingDirectory, "repository")
+  const readFile = session.readFile?.bind(session)
   return {
     id: session.id,
     provider: session.provider,
@@ -74,6 +75,12 @@ export function sandboxProjectDirectory(session: Sandbox, hasSource: boolean): S
           path: posix.isAbsolute(file.path) ? file.path : posix.join(workingDirectory, file.path),
         }))
       ),
+    ...(readFile
+      ? {
+          readFile: (path, options) =>
+            readFile(posix.isAbsolute(path) ? path : posix.join(workingDirectory, path), options),
+        }
+      : {}),
     stop: () => session.stop(),
     destroy: () => session.destroy(),
   }

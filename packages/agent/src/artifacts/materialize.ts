@@ -263,20 +263,12 @@ export class InstalledArtifacts implements MaterializedArtifacts {
     const staging = `${copyDirectory}.publishing`
     const inCopy = (file: PublishedArtifactFile) =>
       "sandboxPath" in file && file.sandboxPath.startsWith(`${copyDirectory}/`)
+    const stagedInCopy = files.flatMap((file) =>
+      "sandboxPath" in file && inCopy(file) ? [posix.relative(copyDirectory, file.sandboxPath)] : []
+    )
     const removed = await sandbox.runCommand(
       "bash",
-      [
-        "-c",
-        REPLACE_COPY_SCRIPT,
-        "replace",
-        copyDirectory,
-        staging,
-        ...files.flatMap((file) =>
-          "sandboxPath" in file && inCopy(file)
-            ? [posix.relative(copyDirectory, file.sandboxPath)]
-            : []
-        ),
-      ],
+      ["-c", REPLACE_COPY_SCRIPT, "replace", copyDirectory, staging, ...stagedInCopy],
       { timeout: REMOVE_TIMEOUT_MS, signal }
     )
     if (removed.exitCode !== 0 || removed.timedOut) {
@@ -317,12 +309,14 @@ export class InstalledArtifacts implements MaterializedArtifacts {
     ])
 
     const moved = await this.#writeFolder(handle, version, previous, sources, remote, signal)
-    await sandbox
-      .runCommand("bash", ["-c", 'rm -rf -- "$1"', "clear", staging], {
-        timeout: REMOVE_TIMEOUT_MS,
-        signal,
-      })
-      .catch(() => {})
+    if (stagedInCopy.length > 0) {
+      await sandbox
+        .runCommand("bash", ["-c", 'rm -rf -- "$1"', "clear", staging], {
+          timeout: REMOVE_TIMEOUT_MS,
+          signal,
+        })
+        .catch(() => {})
+    }
 
     if (install) this.#installed.set(artifact.id, sizeBytes)
     else this.#installed.delete(artifact.id)
