@@ -120,6 +120,14 @@ export const connectorCatalog: readonly ConnectorEntry[] = [
     icon: "pipedrive.png",
   },
   {
+    id: "projectmark",
+    name: "ProjectMark",
+    description: "Construction CRM opportunities, projects, companies, and contacts",
+    category: "Business",
+    package: "projectmark",
+    icon: "projectmark.png",
+  },
+  {
     id: "teamleader",
     name: "Teamleader",
     description: "CRM, invoicing, and quotations",

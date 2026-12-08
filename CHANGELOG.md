@@ -38,6 +38,9 @@ Sixb packages are versioned independently. Each release entry names the packages
 - Projections publish to PostgreSQL faster with `@sixb/pg`: a full projection of 50k objects takes
   8.3 s instead of 11.1 s, and one of 50k links about 30% less time. Plans in flight when it
   migrates start over.
+- Read and write a ProjectMark CRM with the new `@sixb/connector-projectmark`: opportunities and
+  their stages, projects, companies, contacts and professionals, with their custom fields,
+  addresses, teams and links, and the webhooks ProjectMark posts to.
 
 ### Upgrade notes
 

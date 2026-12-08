@@ -74,6 +74,9 @@
       "path": "connectors/plaud/tsconfig.build.json"
     },
     {
+      "path": "connectors/projectmark/tsconfig.build.json"
+    },
+    {
       "path": "connectors/quickbooks/tsconfig.build.json"
     },
     {
