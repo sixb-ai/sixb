@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import type { DuckDBValue } from "@duckdb/node-api"
 import type { DuckLakeStorageOptions } from "../src"
 import type {
@@ -139,7 +139,157 @@ describe("DuckLakeConnectionManager", () => {
       await connections.close()
     }
   })
+
+  describe("catalog copies DuckLake caches", () => {
+    test("attaches a server catalog anew once they outgrow the budget", async () => {
+      // Red check: drop the reset from freeOutgrownCatalogCache; no DETACH is recorded.
+      const runtime = new RecordingRuntime()
+      const connections = new TestConnectionManager(() => runtime, serverOptions(100))
+
+      try {
+        // The first lease that reads the catalog sets what growth is measured from.
+        await leaseEndingWith(connections, runtime, 40)
+        await leaseEndingWith(connections, runtime, 140)
+        expect(runtime.detachCount()).toBe(0)
+
+        await leaseEndingWith(connections, runtime, 141)
+        expect(runtime.detachCount()).toBe(1)
+        expect(runtime.attachCount()).toBe(2)
+
+        // Attached anew, it measures from its own first read: 140 is no growth past the budget.
+        await leaseEndingWith(connections, runtime, 40)
+        await leaseEndingWith(connections, runtime, 140)
+        expect(runtime.detachCount()).toBe(1)
+      } finally {
+        await connections.close()
+      }
+    })
+
+    test("a catalog whose one copy is past the budget stays attached until another is read", async () => {
+      // Red check: measure from the first lease, whatever it read; the copy the second lease
+      // loads then counts, and the catalog attaches anew as soon as it is read.
+      const runtime = new RecordingRuntime()
+      const connections = new TestConnectionManager(() => runtime, serverOptions(100))
+
+      try {
+        // A lease that reads the catalog's own tables loads no copy.
+        await leaseEndingWith(connections, runtime, 0)
+        await leaseEndingWith(connections, runtime, 5_000)
+        await leaseEndingWith(connections, runtime, 5_100)
+        expect(runtime.detachCount()).toBe(0)
+
+        await leaseEndingWith(connections, runtime, 5_101)
+        expect(runtime.detachCount()).toBe(1)
+      } finally {
+        await connections.close()
+      }
+    })
+
+    test("waits for a connection that still reads the catalog", async () => {
+      // Red check: drop the pinnedReaders guards of detachCatalogAfterLease and
+      // resetRuntimeUnlocked; the DETACH is recorded while the dedicated connection is open.
+      const runtime = new RecordingRuntime()
+      const connections = new TestConnectionManager(() => runtime, serverOptions(100))
+
+      try {
+        await leaseEndingWith(connections, runtime, 40)
+
+        await connections.withDedicatedConnection(async () => {
+          await leaseEndingWith(connections, runtime, 900)
+          expect(runtime.detachCount()).toBe(0)
+        })
+
+        expect(runtime.detachCount()).toBe(1)
+      } finally {
+        await connections.close()
+      }
+    })
+
+    test("false keeps them, whatever they grow to", async () => {
+      const runtime = new RecordingRuntime()
+      const connections = new TestConnectionManager(() => runtime, serverOptions(false))
+
+      try {
+        await leaseEndingWith(connections, runtime, 40)
+        await leaseEndingWith(connections, runtime, 900_000)
+        expect(runtime.detachCount()).toBe(0)
+        expect(runtime.cacheReads).toBe(0)
+      } finally {
+        await connections.close()
+      }
+    })
+
+    test("a cache that cannot be read fails no lease, and is reported once", async () => {
+      // Red check: drop the try of freeOutgrownCatalogCache; the first release rejects.
+      const runtime = new RecordingRuntime({ failOnCacheRead: true })
+      const connections = new TestConnectionManager(() => runtime, serverOptions(100))
+      const warn = spyOn(console, "warn").mockImplementation(() => {})
+
+      try {
+        await leaseEndingWith(connections, runtime, 40)
+        await leaseEndingWith(connections, runtime, 900)
+
+        expect(runtime.detachCount()).toBe(0)
+        expect(warn.mock.calls.map(([message]) => String(message))).toEqual([
+          expect.stringContaining("Could not free the catalog copies DuckLake cached"),
+        ])
+      } finally {
+        warn.mockRestore()
+        await connections.close()
+      }
+    })
+
+    test("a catalog that cannot attach again fails no lease, and the next one starts a new runtime", async () => {
+      // Red check: drop the try of freeOutgrownCatalogCache; the release that could not attach
+      // rejects, though the work it leased the catalog for is done.
+      const first = new RecordingRuntime({ failOnAttachAfter: 1 })
+      const second = new RecordingRuntime()
+      const runtimes = [first, second]
+      const connections = new TestConnectionManager(() => runtimes.shift()!, serverOptions(100))
+      const warn = spyOn(console, "warn").mockImplementation(() => {})
+
+      try {
+        await leaseEndingWith(connections, first, 40)
+        await leaseEndingWith(connections, first, 141)
+        expect(first.closed).toBe(true)
+        expect(warn).toHaveBeenCalledTimes(1)
+
+        const lease = await connections.acquireAttachedRuntime()
+        expect(lease.runtime).toBe(second)
+        await lease.release()
+      } finally {
+        warn.mockRestore()
+        await connections.close()
+      }
+    })
+
+    test("rejects a budget that is not a size", () => {
+      for (const maxCatalogCacheBytes of [-1, Number.NaN, Number.POSITIVE_INFINITY]) {
+        expect(() => new DuckLakeConnectionManager(serverOptions(maxCatalogCacheBytes))).toThrow(
+          "duckdb.maxCatalogCacheBytes must be a non-negative number or false"
+        )
+      }
+    })
+  })
 })
+
+/** One lease on the catalog, at whose end DuckDB's object cache holds `cachedBytes`. */
+async function leaseEndingWith(
+  connections: DuckLakeConnectionManager,
+  runtime: RecordingRuntime,
+  cachedBytes: number
+): Promise<void> {
+  const lease = await connections.acquireAttachedRuntime()
+  runtime.cachedBytes = cachedBytes
+  await lease.release()
+}
+
+function serverOptions(maxCatalogCacheBytes: number | false): DuckLakeStorageOptions {
+  return {
+    catalog: { type: "postgres", host: "localhost", database: "lake" },
+    duckdb: { maxCatalogCacheBytes },
+  }
+}
 
 const localOptions: DuckLakeStorageOptions = {
   catalog: {
@@ -184,8 +334,11 @@ async function resolvesWithin(promise: Promise<unknown>, milliseconds: number): 
 }
 
 class TestConnectionManager extends DuckLakeConnectionManager {
-  constructor(private readonly createTestRuntime: () => DuckDbRuntime) {
-    super(localOptions)
+  constructor(
+    private readonly createTestRuntime: () => DuckDbRuntime,
+    options: DuckLakeStorageOptions = localOptions
+  ) {
+    super(options)
   }
 
   override async createRuntime(): Promise<DuckDbRuntime> {
@@ -204,10 +357,29 @@ class RecordingRuntime implements DuckDbRuntime {
     return Promise.resolve()
   }
 
+  objectCacheBytes(): Promise<number> {
+    this.cacheReads++
+    if (this.options.failOnCacheRead) {
+      return Promise.reject(new Error("cache read failed"))
+    }
+
+    return Promise.resolve(this.cachedBytes)
+  }
+
   readonly statements: string[] = []
   closed = false
+  /** What DuckDB's object cache holds. */
+  cachedBytes = 0
+  cacheReads = 0
 
-  constructor(private readonly options: { readonly failOnAttach?: boolean } = {}) {}
+  constructor(
+    private readonly options: {
+      readonly failOnAttach?: boolean
+      /** Attaches this many times, then fails. */
+      readonly failOnAttachAfter?: number
+      readonly failOnCacheRead?: boolean
+    } = {}
+  ) {}
 
   attachCount(): number {
     return this.statements.filter((sql) => sql.startsWith("ATTACH ")).length
@@ -221,7 +393,17 @@ class RecordingRuntime implements DuckDbRuntime {
     void values
     this.assertOpen()
     this.statements.push(sql)
-    if (this.options.failOnAttach && sql.startsWith("ATTACH ")) {
+    if (sql.startsWith("DETACH ")) {
+      // DuckLake frees the copies of a catalog that detaches.
+      this.cachedBytes = 0
+    }
+
+    const attachesAllowed = this.options.failOnAttach ? 0 : this.options.failOnAttachAfter
+    if (
+      sql.startsWith("ATTACH ") &&
+      attachesAllowed !== undefined &&
+      this.attachCount() > attachesAllowed
+    ) {
       throw new Error("attach failed")
     }
     return Promise.resolve()
@@ -301,6 +483,10 @@ class PausedRefreshRuntime implements DuckDbRuntime {
   }
   releaseMemory(): Promise<void> {
     return Promise.resolve()
+  }
+
+  objectCacheBytes(): Promise<number> {
+    return Promise.resolve(0)
   }
 
   private readonly detachedDeferred = createDeferred<void>()
