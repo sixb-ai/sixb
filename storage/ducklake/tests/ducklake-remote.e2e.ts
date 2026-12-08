@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from "bun:test"
+import { afterAll, describe, expect, spyOn, test } from "bun:test"
 import { randomUUID } from "node:crypto"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
@@ -11,7 +11,7 @@ import type { DuckDbRuntime } from "../src/internal/duckdb-runtime"
 import type { DuckLakeSnapshotReader } from "../src/internal/ducklake-snapshot-reader"
 import { encodeDatasetTableName } from "../src/internal/names"
 import { duckLakeMetadataTableName } from "../src/internal/sql"
-import { collectRows } from "./test-utils"
+import { collectRows, type QuackServer, startQuackServer } from "./test-utils"
 
 describe("DuckLakeStorage remote catalogs", () => {
   for (const [budget, readers] of [
@@ -518,7 +518,7 @@ describe("DuckLakeStorage remote catalogs", () => {
     }
   })
 
-  describe("a version commits on the version it read", () => {
+  describe.each(servers)("a version commits on the version it read (%s)", (_, newCatalog) => {
     const events = () =>
       defineDataset(`raw.pg.events.${randomId()}`, {
         schema: [col("id", "string"), col("v", "string")],
@@ -539,7 +539,7 @@ describe("DuckLakeStorage remote catalogs", () => {
     ): Promise<{ readonly result: T; readonly concurrent: DatasetVersion }> {
       const rootDir = await mkdtemp(join(tmpdir(), "sixb-ducklake-pg-race-"))
       const options: DuckLakeStorageOptions = {
-        catalog: postgresCatalog(),
+        catalog: await newCatalog(),
         dataPath: join(rootDir, "data"),
       }
       const storage = new DuckLakeStorage(options)
@@ -606,7 +606,7 @@ describe("DuckLakeStorage remote catalogs", () => {
     ): Promise<T> {
       const rootDir = await mkdtemp(join(tmpdir(), "sixb-ducklake-pg-writers-"))
       const options: DuckLakeStorageOptions = {
-        catalog: postgresCatalog(),
+        catalog: await newCatalog(),
         dataPath: join(rootDir, "data"),
       }
       const storage = new DuckLakeStorage(options)
@@ -1166,7 +1166,7 @@ describe("DuckLakeStorage remote catalogs", () => {
       const writesPerWriter = 5
       const rootDir = await mkdtemp(join(tmpdir(), "sixb-ducklake-pg-liveness-"))
       const options: DuckLakeStorageOptions = {
-        catalog: postgresCatalog(),
+        catalog: await newCatalog(),
         dataPath: join(rootDir, "data"),
       }
       const dataset = defineDataset(`raw.pg.liveness.${randomId()}`, {
@@ -1257,7 +1257,7 @@ describe("DuckLakeStorage remote catalogs", () => {
     test("a schema change another host applied concurrently leaves nothing to apply", async () => {
       const rootDir = await mkdtemp(join(tmpdir(), "sixb-ducklake-pg-schema-"))
       const options: DuckLakeStorageOptions = {
-        catalog: postgresCatalog(),
+        catalog: await newCatalog(),
         dataPath: join(rootDir, "data"),
       }
       const storage = new DuckLakeStorage(options)
@@ -1884,6 +1884,31 @@ describe("DuckLakeStorage automatic compaction on a PostgreSQL catalog", () => {
     })
   }, 60_000)
 })
+
+const quackServers: { readonly server: QuackServer; readonly rootDir: string }[] = []
+
+afterAll(async () => {
+  await Promise.all(
+    quackServers.map(async ({ server, rootDir }) => {
+      await server.stop()
+      await rm(rootDir, { recursive: true, force: true })
+    })
+  )
+})
+
+/** Each kind of catalog server, with a way to get a new, empty catalog on it. */
+const servers: readonly [string, () => Promise<DuckLakeStorageOptions["catalog"]>][] = [
+  ["PostgreSQL", async () => postgresCatalog()],
+  [
+    "Quack",
+    async () => {
+      const rootDir = await mkdtemp(join(tmpdir(), "sixb-ducklake-quack-"))
+      const server = await startQuackServer(rootDir)
+      quackServers.push({ server, rootDir })
+      return server.catalog
+    },
+  ],
+]
 
 function postgresCatalog(): Extract<DuckLakeStorageOptions["catalog"], { type: "postgres" }> {
   return {

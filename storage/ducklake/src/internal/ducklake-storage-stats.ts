@@ -7,7 +7,12 @@ import type { DuckLakeConnectionManager } from "./ducklake-connection-manager"
 import type { DuckLakeDatasetCatalog } from "./ducklake-dataset-catalog"
 import { type DatasetTableRef, datasetTableIds } from "./ducklake-dataset-table-ref"
 import type { DuckLakeSnapshotReader } from "./ducklake-snapshot-reader"
-import { buildDuckLakeMetadataQuery, quoteIdentifier, quoteSqlString } from "./sql"
+import {
+  buildDuckLakeMetadataQuery,
+  quoteIdentifier,
+  quoteSqlString,
+  quoteSqlStringList,
+} from "./sql"
 
 /**
  * A data file under this size is small: compaction merges small files together, and leaves
@@ -267,8 +272,9 @@ async function queryFiles(
  * file keeps those deletes in the catalog, in one table per table, which DuckLake creates at the
  * table's first such delete and lists nowhere.
  *
- * PostgreSQL says which exist, in one query. DuckDB hides a local catalog from its table
- * listings, so there each table is probed, as DuckLake itself does: a local lookup, no round trip.
+ * PostgreSQL and a Quack server say which exist, in one query. DuckDB hides a local catalog from
+ * its table listings, so there each table is probed, as DuckLake itself does: a local lookup, no
+ * round trip.
  */
 async function findInlinedDeleteTables(
   options: DuckLakeStorageOptions,
@@ -290,6 +296,23 @@ async function findInlinedDeleteTables(
       })
     )
     return rows.map((row) => getBigIntLike(row, "table_id"))
+  }
+
+  if (options.catalog.type === "quack") {
+    const names = new Map(tableIds.map((tableId) => [inlinedDeleteTableName(tableId), tableId]))
+    const rows = await runtime.query(
+      buildDuckLakeMetadataQuery(
+        options,
+        () => `
+          SELECT table_name
+          FROM duckdb_tables()
+          WHERE database_name = current_database()
+            AND schema_name = 'main'
+            AND table_name IN (${quoteSqlStringList([...names.keys()])})
+        `
+      )
+    )
+    return rows.flatMap((row) => names.get(getString(row, "table_name")) ?? [])
   }
 
   const found: bigint[] = []

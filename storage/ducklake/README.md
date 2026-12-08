@@ -556,6 +556,8 @@ Supported catalogs:
 - `duckdb`: local DuckDB metadata file.
 - `sqlite`: local SQLite metadata file.
 - `postgres`: PostgreSQL metadata catalog, with optional `metadataSchema`.
+- `quack`: a DuckDB metadata file that a Quack server shares with every process. See
+  [Quack Catalog](#quack-catalog).
 - `custom`: escape hatch for DuckLake catalog URI forms Sixb does not model
   yet, including DuckLake secrets.
 
@@ -738,6 +740,50 @@ const lakeStorage = new DuckLakeStorage({
 `ATTACH`, so callers can install extra extensions, set DuckDB options, or create
 secrets manually when the typed options are not enough.
 
+## Quack Catalog
+
+[Quack](https://duckdb.org/docs/2.0/quack/overview) is DuckDB's own server: one process
+holds a DuckDB file and the others connect to it. As a catalog it does what PostgreSQL does, so every
+Sixb process sees the same snapshots, with nothing but DuckDB to run. Quack is new in DuckDB 2.0, so
+treat this catalog as a preview.
+
+```ts
+const lakeStorage = new DuckLakeStorage({
+  catalog: {
+    type: "quack",
+    host: "catalog.internal", // HTTPS to any host but localhost
+    port: 9494, // the default
+    token: process.env.QUACK_TOKEN,
+  },
+  dataPath: "s3://sixb-lake/data",
+})
+```
+
+You run the server: a DuckDB session on the catalog file, such as `duckdb catalog.duckdb`, that
+stays open. It runs DuckLake's commits itself, so it loads `ducklake` beside `quack`:
+
+```sql
+INSTALL ducklake; LOAD ducklake;
+INSTALL quack; LOAD quack;
+CALL quack_serve('quack:localhost:9494', token = 'a long random token');
+```
+
+- **Network**: the server listens on localhost only. To reach it from another host, put an HTTPS
+  reverse proxy in front of it; Sixb connects over HTTPS to any host but `localhost`.
+- **Backups**: copy the catalog while writes go on, from the server's own session. It takes
+  milliseconds, and the copy opens as a lake:
+
+  ```sql
+  ATTACH 'catalog-2026-12-04.duckdb' AS backup;
+  COPY FROM DATABASE catalog TO backup;
+  DETACH backup;
+  ```
+
+  Copying the file itself is not safe while the server writes it.
+- **Restarts**: processes attach again on their next call. A commit that was waiting reruns on the
+  rows it staged; a call already running when the server stopped fails.
+- A new lake gets DuckLake's 1.1 format. Several processes can create it at once.
+
 ## Branches
 
 `lakeStorage.branches` implements core's `Branches<LakeStorage>`: a branch is the lake as it was at
@@ -755,7 +801,7 @@ await lake.branches.drop("feature/churn") // its catalog and its files
 | PostgreSQL | schema `<metadataSchema>_branch_<slug>_<hash>`, same DB   | `<dataPath>-branches/<slug>_<hash>/`  |
 | DuckDB     | file `<catalog>.branch-<slug>_<hash>.ducklake` beside it | `<dataPath>-branches/<slug>_<hash>/`  |
 
-SQLite and in-memory catalogs have no `branches`. `<slug>_<hash>` keeps names that slug alike
+SQLite, Quack and in-memory catalogs have no `branches`. `<slug>_<hash>` keeps names that slug alike
 (`feature/a`, `feature-a`) apart, and fits PostgreSQL's 63-byte identifiers; the name itself is
 stored in the branch's `ducklake_metadata` (`sixb_branch`).
 

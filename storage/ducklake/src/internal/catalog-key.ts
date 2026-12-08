@@ -1,10 +1,10 @@
 import { resolve } from "node:path"
-import type { DuckLakeStorageOptions } from "../types"
+import type { DuckLakeCatalogOptions, DuckLakeStorageOptions } from "../types"
 
 /**
  * Stable key for coordinating local catalog users inside this process.
  *
- * PostgreSQL coordinates through the database. In-memory local catalogs have no
+ * PostgreSQL and Quack catalogs coordinate through their server. In-memory local catalogs have no
  * shared file identity. File-backed local catalogs need equivalent path
  * spellings, such as `lake.ducklake` and `dir/../lake.ducklake`, to map to the
  * same coordination key.
@@ -23,6 +23,28 @@ export function localCatalogCoordinationKey(
     case "custom":
       return `custom:${options.catalog.uri}`
     case "postgres":
+    case "quack":
       return undefined
   }
+}
+
+/**
+ * A catalog that a server holds and many processes share, as PostgreSQL or Quack: every
+ * connection sees each commit, so nothing needs to detach and attach again to see another's.
+ */
+export function isServerCatalog(catalog: DuckLakeCatalogOptions): boolean {
+  return catalog.type === "postgres" || catalog.type === "quack"
+}
+
+/**
+ * A Quack catalog's server no longer knows the connection: it restarted, or another process
+ * created or upgraded a new catalog under this attachment. The statement did not run, and
+ * attaching again recovers.
+ */
+export function isCatalogConnectionLost(error: unknown): boolean {
+  return (
+    error instanceof Error &&
+    (error.message.includes("Invalid connection id") ||
+      error.message.includes("reattach to pick up the new version"))
+  )
 }

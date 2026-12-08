@@ -8,6 +8,7 @@ export type DuckLakeCatalogOptions =
   | { readonly type: "duckdb"; readonly path: string }
   | { readonly type: "sqlite"; readonly path: string }
   | PostgresDuckLakeCatalogOptions
+  | QuackDuckLakeCatalogOptions
   /** Escape hatch for DuckLake catalog URI forms Sixb does not model yet. */
   | {
       readonly type: "custom"
@@ -34,6 +35,20 @@ export interface PostgresDuckLakeCatalogOptions {
   readonly connectTimeoutSeconds?: number
   readonly metadataSchema?: string
   readonly parameters?: Readonly<Record<string, string | number | boolean>>
+}
+
+/**
+ * A catalog in a DuckDB database that a Quack server shares over the network (README, "Quack
+ * catalog"). The server must have the `ducklake` extension loaded; it runs each commit itself.
+ */
+export interface QuackDuckLakeCatalogOptions {
+  readonly type: "quack"
+  /** Connections to any host but `localhost` use HTTPS. */
+  readonly host: string
+  /** Default: 9494, Quack's. */
+  readonly port?: number
+  /** The token the server was started with. */
+  readonly token: string
 }
 
 /**

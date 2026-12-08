@@ -5,8 +5,12 @@ import { join } from "node:path"
 import { localCatalogCoordinationKey } from "../src/internal/catalog-key"
 import {
   buildAttachSql,
+  buildAttachStatements,
   buildConfigurePostgresMetadataPoolSql,
   buildCreateSecretSql,
+  buildDetachStatements,
+  buildDuckLakeMetadataQuery,
+  buildQuackSetupSql,
   buildSetPostgresPoolSql,
   catalogUri,
   duckLakeMetadataTableName,
@@ -26,6 +30,40 @@ describe("DuckLake SQL rendering", () => {
       "ducklake:postgres:dbname='ducklake' host='127.0.0.1'"
     )
     expect(catalogUri({ type: "custom", uri: "secret_name" })).toBe("ducklake:secret_name")
+    expect(catalogUri({ type: "quack", host: "localhost", token: "t" })).toBe(
+      "ducklake:quack:localhost:9494"
+    )
+    expect(catalogUri({ type: "quack", host: "::1", port: 9000, token: "t" })).toBe(
+      "ducklake:quack:[::1]:9000"
+    )
+  })
+
+  test("attaches a Quack catalog with its token and a connection for catalog reads", () => {
+    const options = {
+      alias: "lake",
+      catalog: { type: "quack", host: "catalog.internal", port: 9000, token: "to'ken" },
+      dataPath: "s3://bucket/lake",
+    } as const
+
+    expect(buildQuackSetupSql(options)).toEqual([
+      `CREATE OR REPLACE TEMPORARY SECRET "__sixb_quack_lake" (TYPE quack, TOKEN 'to''ken', SCOPE 'quack:catalog.internal:9000')`,
+    ])
+    expect(buildAttachStatements(options)).toEqual([
+      `ATTACH 'quack:catalog.internal:9000' AS "__sixb_catalog_lake"`,
+      `ATTACH 'ducklake:quack:catalog.internal:9000' AS "lake" (DATA_PATH 's3://bucket/lake', CREATE_IF_NOT_EXISTS true)`,
+    ])
+    expect(buildDetachStatements(options)).toEqual([
+      `DETACH "lake"`,
+      `DETACH "__sixb_catalog_lake"`,
+    ])
+    expect(
+      buildDuckLakeMetadataQuery(
+        options,
+        (table) => `SELECT snapshot_id FROM ${table("ducklake_snapshot")}`
+      )
+    ).toBe(
+      `SELECT * FROM quack_query_by_name('__sixb_catalog_lake', 'SELECT snapshot_id FROM main."ducklake_snapshot"')`
+    )
   })
 
   test("builds PostgreSQL connection strings from typed catalog options", () => {

@@ -6,6 +6,7 @@ import type {
   DuckLakeStorageOptions,
   GcsSecretOptions,
   PostgresDuckLakeCatalogOptions,
+  QuackDuckLakeCatalogOptions,
   R2SecretOptions,
   S3SecretOptions,
 } from "../types"
@@ -25,6 +26,17 @@ export function duckLakeAlias(options: Pick<DuckLakeStorageOptions, "alias">): s
  */
 export function duckLakeMetadataCatalog(options: Pick<DuckLakeStorageOptions, "alias">): string {
   return `__ducklake_metadata_${duckLakeAlias(options)}`
+}
+
+/**
+ * The attached database the provider reads catalog metadata from: DuckLake's own, except on a
+ * Quack catalog. There, DuckLake's attachment runs DuckLake's work on one Quack connection, and a
+ * read of ours on it breaks that work, so the provider attaches the server a second time.
+ */
+function metadataReadCatalog(options: Pick<DuckLakeStorageOptions, "alias" | "catalog">): string {
+  return options.catalog.type === "quack"
+    ? `__sixb_catalog_${duckLakeAlias(options)}`
+    : duckLakeMetadataCatalog(options)
 }
 
 /**
@@ -67,7 +79,7 @@ export function duckLakeMetadataTableName(
   options: Pick<DuckLakeStorageOptions, "alias" | "catalog">,
   tableName: string
 ): string {
-  return `${quoteIdentifier(duckLakeMetadataCatalog(options))}.${quoteIdentifier(
+  return `${quoteIdentifier(metadataReadCatalog(options))}.${quoteIdentifier(
     duckLakeMetadataSchema(options)
   )}.${quoteIdentifier(tableName)}`
 }
@@ -75,14 +87,20 @@ export function duckLakeMetadataTableName(
 /**
  * Render a metadata query that runs where the catalog lives.
  *
- * On a PostgreSQL catalog the query runs server-side through `postgres_query`, so that PostgreSQL
- * joins and filters with its indexes and only the result is sent; elsewhere the catalog is local
- * and DuckDB runs it. `build` must produce SQL that both dialects accept.
+ * On a PostgreSQL or Quack catalog the query runs on the server, through `postgres_query` or
+ * `quack_query_by_name`, so that the server joins and filters and only the result is sent;
+ * elsewhere the catalog is local and DuckDB runs it. `build` must produce SQL that both PostgreSQL
+ * and DuckDB accept.
  */
 export function buildDuckLakeMetadataQuery(
   options: Pick<DuckLakeStorageOptions, "alias" | "catalog">,
   build: (table: (tableName: string) => string) => string
 ): string {
+  if (options.catalog.type === "quack") {
+    const sql = build((tableName) => `main.${quoteIdentifier(tableName)}`)
+    return `SELECT * FROM quack_query_by_name(${quoteSqlString(metadataReadCatalog(options))}, ${quoteSqlString(sql)})`
+  }
+
   if (options.catalog.type !== "postgres") {
     return build((tableName) => duckLakeMetadataTableName(options, tableName))
   }
@@ -149,9 +167,58 @@ export function catalogUri(catalog: DuckLakeCatalogOptions): string {
       return `ducklake:sqlite:${catalog.path}`
     case "postgres":
       return `ducklake:postgres:${postgresConnectionString(catalog)}`
+    case "quack":
+      return `ducklake:${quackUri(catalog)}`
     case "custom":
       return `ducklake:${catalog.uri}`
   }
+}
+
+function quackUri(catalog: QuackDuckLakeCatalogOptions): string {
+  const host = catalog.host.includes(":") ? `[${catalog.host}]` : catalog.host
+  return `quack:${host}:${catalog.port ?? 9494}`
+}
+
+/**
+ * Statements that set up a Quack catalog's connection before ATTACH: the token, for every
+ * attachment of the server.
+ */
+export function buildQuackSetupSql(
+  options: Pick<DuckLakeStorageOptions, "alias" | "catalog">
+): readonly string[] {
+  if (options.catalog.type !== "quack") {
+    return []
+  }
+
+  const secret = quoteIdentifier(`__sixb_quack_${duckLakeAlias(options)}`)
+  return [
+    `CREATE OR REPLACE TEMPORARY SECRET ${secret} (TYPE quack, TOKEN ${quoteSqlString(options.catalog.token)}, SCOPE ${quoteSqlString(quackUri(options.catalog))})`,
+  ]
+}
+
+/** Attaches the lake, with the connections its catalog needs beside it. */
+export function buildAttachStatements(options: DuckLakeStorageOptions): readonly string[] {
+  switch (options.catalog.type) {
+    case "postgres":
+      return [buildAttachSql(options), buildConfigurePostgresMetadataPoolSql(options)]
+    case "quack":
+      return [
+        `ATTACH ${quoteSqlString(quackUri(options.catalog))} AS ${quoteIdentifier(metadataReadCatalog(options))}`,
+        buildAttachSql(options),
+      ]
+    default:
+      return [buildAttachSql(options)]
+  }
+}
+
+/** Detaches what `buildAttachStatements` attached. */
+export function buildDetachStatements(options: DuckLakeStorageOptions): readonly string[] {
+  const statements = [`DETACH ${quoteIdentifier(duckLakeAlias(options))}`]
+  if (options.catalog.type === "quack") {
+    statements.push(`DETACH ${quoteIdentifier(metadataReadCatalog(options))}`)
+  }
+
+  return statements
 }
 
 /**
@@ -193,6 +260,8 @@ function catalogExtensions(catalog: DuckLakeCatalogOptions): readonly string[] {
       return ["sqlite"]
     case "postgres":
       return ["postgres"]
+    case "quack":
+      return ["quack"]
     case "custom":
       return catalog.extensions ?? []
   }
