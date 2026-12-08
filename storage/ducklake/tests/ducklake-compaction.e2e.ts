@@ -4,11 +4,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { change, col, type DatasetDefinition, type DatasetRow, defineDataset } from "@sixb/core"
 import type { DatasetStorageHealth, DatasetVersion } from "@sixb/core/lake-storage"
-import type { DuckLakeStorage } from "../src"
+import { DuckLakeStorage } from "../src"
 import type { DuckDbExclusiveRuntime, DuckDbQueryRuntime } from "../src/internal/duckdb-runtime"
 import { encodeDatasetSequenceTableName, encodeDatasetTableName } from "../src/internal/names"
-import { quoteIdentifier, quoteSqlString } from "../src/internal/sql"
-import { collectRows, createLocalDuckLakeStorage } from "./test-utils"
+import { duckLakeMetadataTableName, quoteIdentifier, quoteSqlString } from "../src/internal/sql"
+import { collectRows, createLocalDuckLakeStorage, localDuckLakeOptions } from "./test-utils"
 
 type CommitRuntime = <T>(run: (runtime: DuckDbQueryRuntime) => Promise<T>) => Promise<T>
 
@@ -38,6 +38,12 @@ const items = defineDataset("raw.webhook.items", {
 const accounts = defineDataset("crm.accounts", {
   schema: [col("id", "string"), col("score", "int64")],
   primaryKey: "id",
+})
+
+const readings = defineDataset("raw.readings", {
+  schema: [col("id", "string"), col("day", "int64"), col("value", "int64")],
+  primaryKey: "id",
+  partitionBy: ["day"],
 })
 
 const events = defineDataset("raw.events", {
@@ -139,25 +145,36 @@ describe("DuckLakeStorage compaction", () => {
     }, 30_000)
   }
 
-  // Regression proof: in DuckLakeCompaction.compactOnce, skip the flush. The inlined rows of both
-  // tables then stay in the catalog.
-  test("flushes a dataset's inlined rows to files once they cross the threshold", async () => {
-    await storage.createDataset(items)
-    await setInliningLimit(1_000)
+  // A catalog made before DuckLake 1.1 keeps the 1.0 format.
+  for (const format of ["1.0", "1.1"]) {
+    // Regression proof: in DuckLakeCompaction.compactOnce, skip the flush. The inlined rows of both
+    // tables then stay in the catalog. Or in queryInlinedRows, read `end_snapshot` or
+    // `_ducklake_end_snapshot` by name: one of the two formats then has no such column.
+    test(`format ${format}: flushes a dataset's inlined rows to files once they cross the threshold`, async () => {
+      await storage.close()
+      storage = new DuckLakeStorage({
+        ...localDuckLakeOptions(rootDir),
+        setupSql: [`SET ducklake_default_version = '${format}'`],
+      })
+      await storage.createDataset(items)
+      expect(await catalogFormat()).toBe(format)
+      await setInliningLimit(1_000)
 
-    // 600 rows inlined in the dataset's table and in its source-ordering table: 1,200 in all.
-    const version = await merge(
-      items,
-      rows(600, (i) => ({ id: `i${i}`, revision: 1, name: "seed" }))
-    )
-    const before = await history([items])
+      // 600 rows inlined in the dataset's table and in its source-ordering table: 1,200 in all.
+      const version = await merge(
+        items,
+        rows(600, (i) => ({ id: `i${i}`, revision: 1, name: "seed" }))
+      )
+      const before = await history([items])
 
-    const health = await settled(items)
-    expect(health).toMatchObject({ inlinedRows: 0, rowCount: 600 })
-    expect(health.dataFiles).toBeGreaterThanOrEqual(1)
-    expect(await history([items])).toEqual(before)
-    expect((await storage.getLatestVersion(items.id))?.versionId).toBe(version.versionId)
-  })
+      const health = await settled(items)
+      expect(health).toMatchObject({ inlinedRows: 0, rowCount: 600 })
+      expect(health.dataFiles).toBeGreaterThanOrEqual(1)
+      expect(await history([items])).toEqual(before)
+      expect((await storage.getLatestVersion(items.id))?.versionId).toBe(version.versionId)
+      expect(await catalogFormat()).toBe(format)
+    })
+  }
 
   // Regression proof: in DuckLakeCompaction.compactCalls, drop the rewrite. The seed file then
   // keeps its delete file.
@@ -178,6 +195,30 @@ describe("DuckLakeStorage compaction", () => {
 
     expect(await settled(accounts)).toMatchObject({ deleteFiles: 0, rowCount: 100 })
     expect(await history([accounts])).toEqual(before)
+  })
+
+  // A rewrite writes at most 4 files per commit, and each partition has its own. Regression proof: in
+  // DuckLakeCompaction.compactCalls, drop the rewrite's `max_compacted_files`. One commit then
+  // rewrites all 10 files.
+  test("rewrites many files in several commits", async () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      await storage.createDataset(readings)
+      const readingsOf = (count: number, value: number) =>
+        rows(10, (day) => rows(count, (i) => ({ id: `d${day}_${i}`, day, value }))).flat()
+      await merge(readings, readingsOf(100, 0))
+
+      // A new provider checks its first commit: replacing 11 of the 100 rows of each day.
+      await reopen()
+      await merge(readings, readingsOf(11, 1))
+      const before = await history([readings])
+
+      expect(await settled(readings)).toMatchObject({ deleteFiles: 0, rowCount: 1_000 })
+      expect(await history([readings])).toEqual(before)
+      expect(await rewriteCommits()).toBe(3)
+    } finally {
+      warn.mockRestore()
+    }
   })
 
   for (const catalogType of ["duckdb", "sqlite"] as const) {
@@ -241,13 +282,11 @@ describe("DuckLakeStorage compaction", () => {
     }, 30_000)
   }
 
-  // Regression proof: in DuckLakeCompaction.compactOnce, commit the flush with
-  // COMPACTION_COMMIT_RETRIES. DuckLake then commits the flush on top of the other client's
-  // commit, and leaves the deletes it moved in the catalog too: the seed file's deletes stop
-  // applying, and 999 replaced rows read again beside their replacements. A merge in that state
-  // can lose its upsert: its insert sees the row its delete removed. Seen with DuckLake build
-  // ac7595b0, where a pipeline worker's commits overtook the lake worker's flushes.
-  test("a flush that another client's commit overtakes yields, and every delete still applies", async () => {
+  // The flush commits on top of the other client's commit. Regression proof: install
+  // @duckdb/node-api 1.5.6-r.2, with DuckLake build ac7595b0. It leaves the deletes the flush moved
+  // in the catalog too: the seed file's deletes stop applying, and 999 replaced rows read again
+  // beside their replacements.
+  test("every delete still applies after a flush that another client's commit overtakes", async () => {
     await storage.createDataset(accounts)
     await storage.createDataset(events)
     await merge(
@@ -557,6 +596,26 @@ describe("DuckLakeStorage compaction", () => {
     )
 
     return files.map((file) => Number(file.record_count))
+  }
+
+  async function rewriteCommits(): Promise<number> {
+    const changes = duckLakeMetadataTableName(
+      localDuckLakeOptions(rootDir),
+      "ducklake_snapshot_changes"
+    )
+    const commits = await internals(storage).connections.withExclusiveAttached((runtime) =>
+      runtime.query(`SELECT 1 FROM ${changes} WHERE changes_made LIKE '%rewrite_delete%'`)
+    )
+    return commits.length
+  }
+
+  async function catalogFormat(): Promise<unknown> {
+    return internals(storage).connections.withExclusiveAttached(async (runtime) => {
+      const [row] = await runtime.query(
+        `SELECT value FROM ${duckLakeMetadataTableName(localDuckLakeOptions(rootDir), "ducklake_metadata")} WHERE key = 'version'`
+      )
+      return row?.value
+    })
   }
 
   async function setInliningLimit(rowLimit: number): Promise<void> {

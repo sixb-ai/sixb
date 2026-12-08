@@ -112,6 +112,16 @@ export function stringListField(object: JsonObject, key: string): readonly strin
   })
 }
 
+/** A function's name, without the catalog and schema its `qname` may start with. */
+export function functionName(object: JsonObject): string {
+  const name = stringListField(objectField(object, "qname"), "path").at(-1)
+  if (name === undefined) {
+    rejectPlanFormat("a function has no name")
+  }
+
+  return name
+}
+
 /**
  * Both serializers answer `{ "error": false, <listKey>: [...] }`, or `{ "error": true,
  * "error_message": ... }` when DuckDB could not parse or bind the query.

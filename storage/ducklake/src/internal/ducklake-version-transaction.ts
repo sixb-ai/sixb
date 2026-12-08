@@ -2,15 +2,14 @@ import { LakeConcurrencyError, LakeStorageError } from "@sixb/core/lake-storage"
 import type { DuckLakeCatalogOptions, DuckLakeStorageOptions } from "../types"
 import { getBigIntLike } from "./duckdb-row"
 import type { DuckDbQueryRuntime } from "./duckdb-runtime"
-import { encodeDatasetTableName } from "./names"
-import { buildDatasetLockSql, duckLakeAlias, quoteIdentifier } from "./sql"
+import { duckLakeAlias, quoteIdentifier } from "./sql"
 
 /**
  * How a version transaction reruns after other writers moved the catalog under it. Of concurrent
- * commits to one claimed table, only the first commits: the others rerun, behind a winner that may
- * already be committing its next version, so rerunning at once can lose every time. Each rerun
- * after the first waits a random part (full jitter) of a window that doubles up to a cap, which
- * spreads the losers apart.
+ * commits that conflict, such as keyed writes to one table, only the first commits: the others
+ * rerun, behind a winner that may already be committing its next version, so rerunning at once can
+ * lose every time. Each rerun after the first waits a random part (full jitter) of a window that
+ * doubles up to a cap, which spreads the losers apart.
  *
  * Ten writers that kept committing to one keyed dataset on PostgreSQL needed up to 10 attempts per
  * write; rerunning at once, one of them ran out of 12. 16 attempts leave room above that, and wait
@@ -43,39 +42,6 @@ export interface BeginVersionTransactionInput<T> {
 }
 
 /**
- * Begins a transaction that writes a dataset. On a PostgreSQL catalog its first statement takes
- * the dataset's lock, shared with other writes and exclusive of compaction, in any process.
- *
- * DuckLake keeps the deletes of a small write in the catalog, pointing at rows of a data file. If
- * another process's compaction rewrites or merges that file while the write is open, the write
- * still commits without conflict, and its deletes are lost: the rows they deleted read again
- * (duckdb/ducklake#1484). In one process, the commit slot already keeps writes and compaction
- * apart, and a local catalog has no other process. A PostgreSQL catalog needs this lock.
- *
- * It is a transaction lock: the PostgreSQL extension's pool resets every connection it gets back
- * with DISCARD ALL, which drops a session lock. And it comes first, before the transaction reads
- * the lake: DuckDB commits a transaction's databases in the reverse order of their first use, so
- * DuckLake commits before the lock's transaction ends. Taken after a read, the lock would be
- * released before DuckLake commits.
- *
- * If the lock's connection dies during the transaction, COMMIT fails although DuckLake may have
- * committed the version.
- */
-export async function beginDatasetTransaction(
-  options: DuckLakeStorageOptions,
-  runtime: DuckDbQueryRuntime,
-  datasetId: string
-): Promise<void> {
-  await runtime.run("BEGIN TRANSACTION")
-
-  if (options.catalog.type === "postgres") {
-    await runtime.run(
-      buildDatasetLockSql(options, encodeDatasetTableName(datasetId), { mode: "shared" })
-    )
-  }
-}
-
-/**
  * Begins the transaction of a new dataset version together with a read of the latest version, so
  * what the new version derives from its parent, such as its row count or its lineage, describes
  * the parent it commits on top of, provided every version it must not build on unseen claims its
@@ -85,7 +51,7 @@ export async function beginTransactionOnLatestVersion<T>(
   input: BeginVersionTransactionInput<T>
 ): Promise<T | null> {
   if (!isSqliteCatalog(input.options.catalog)) {
-    await beginDatasetTransaction(input.options, input.runtime, input.datasetId)
+    await input.runtime.run("BEGIN TRANSACTION")
 
     // DuckLake fixes a transaction's snapshot on its first read of the lake, not at BEGIN: the
     // read fixes it before it reads the latest version, so a version that claimed the table and

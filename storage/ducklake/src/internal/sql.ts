@@ -75,10 +75,9 @@ export function duckLakeMetadataTableName(
 /**
  * Render a metadata query that runs where the catalog lives.
  *
- * DuckDB's PostgreSQL scanner pushes comparisons and constant IN lists down to PostgreSQL, but not
- * string matching, so a query that filters on text would copy the whole column into DuckDB. On a
- * PostgreSQL catalog the query therefore runs server-side through `postgres_query`; elsewhere the
- * catalog is local and DuckDB runs it. `build` must produce SQL that both dialects accept.
+ * On a PostgreSQL catalog the query runs server-side through `postgres_query`, so that PostgreSQL
+ * joins and filters with its indexes and only the result is sent; elsewhere the catalog is local
+ * and DuckDB runs it. `build` must produce SQL that both dialects accept.
  */
 export function buildDuckLakeMetadataQuery(
   options: Pick<DuckLakeStorageOptions, "alias" | "catalog">,
@@ -96,30 +95,6 @@ export function buildDuckLakeMetadataQuery(
       : `${quoteIdentifier(schema)}.${quoteIdentifier(tableName)}`
   )
   return `SELECT * FROM postgres_query(${quoteSqlString(duckLakeMetadataCatalog(options))}, ${quoteSqlString(sql)})`
-}
-
-/**
- * Render the statement that takes a dataset's PostgreSQL advisory lock until the transaction ends
- * (see `beginDatasetTransaction`). It runs through DuckLake's own metadata attachment, in the
- * PostgreSQL transaction the DuckDB transaction holds there.
- *
- * The key names the metadata schema, so two lakes in one database never share a lock. A lock
- * timeout only applies to that PostgreSQL transaction: DuckLake commits on its own connection.
- */
-export function buildDatasetLockSql(
-  options: Pick<DuckLakeStorageOptions, "alias" | "catalog">,
-  tableName: string,
-  lock: { readonly mode: "shared" } | { readonly mode: "exclusive"; readonly timeout: string }
-): string {
-  const name = `sixb:${duckLakeMetadataSchema(options)}:${tableName}`
-  const key = `hashtextextended(${quoteSqlString(name)}, 0)`
-
-  const sql =
-    lock.mode === "shared"
-      ? `SELECT pg_advisory_xact_lock_shared(${key})`
-      : `SET LOCAL lock_timeout = ${quoteSqlString(lock.timeout)}; SELECT pg_advisory_xact_lock(${key})`
-
-  return `CALL postgres_execute(${quoteSqlString(duckLakeMetadataCatalog(options))}, ${quoteSqlString(sql)})`
 }
 
 export function duckLakeMetadataSchema(options: Pick<DuckLakeStorageOptions, "catalog">): string {
