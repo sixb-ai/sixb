@@ -32694,9 +32694,12 @@
                     },
                     "queuedAt": {
                       "type": "string"
+                    },
+                    "created": {
+                      "type": "boolean"
                     }
                   },
-                  "required": ["runId", "jobId", "workflowId", "queuedAt"],
+                  "required": ["runId", "jobId", "workflowId", "queuedAt", "created"],
                   "additionalProperties": false
                 }
               }

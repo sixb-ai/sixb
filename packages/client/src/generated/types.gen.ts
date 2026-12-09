@@ -10970,6 +10970,7 @@ export type RequestWorkflowRunResponses = {
     jobId: string
     workflowId: string
     queuedAt: string
+    created: boolean
   }
 }
 

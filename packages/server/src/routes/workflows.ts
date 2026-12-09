@@ -869,6 +869,7 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
             jobId: result.jobId ?? "",
             workflowId: result.workflowId,
             queuedAt: result.queuedAt,
+            created: result.created,
           })
         } catch (error) {
           return handleRouteError(error, set)
