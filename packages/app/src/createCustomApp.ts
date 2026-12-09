@@ -62,6 +62,11 @@ export interface CustomAppStartOptions {
   outdir?: string
   apiBaseUrl?: string
   authEnabled?: boolean
+  /**
+   * The deployment's share domain. Requests arriving on it open shared links at its root, and its
+   * own `/api` reaches the API, so a shared session never needs a cookie on another site.
+   */
+  shareOrigin?: string
 }
 
 export interface CustomAppStopOptions {
@@ -616,12 +621,21 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
         authEnabled: startOptions.authEnabled ?? authEnabled,
         publicEnv,
       })
-      const sharedIndexHtml = injectRuntimeConfig(await Bun.file(sharedIndexPath).text(), {
+      const sharedShell = await Bun.file(sharedIndexPath).text()
+      const sharedIndexHtml = injectRuntimeConfig(sharedShell, {
         apiBaseUrl: startOptions.apiBaseUrl ?? apiBaseUrl,
         authEnabled: false,
         publicEnv,
       })
       const runtimeApiBaseUrl = startOptions.apiBaseUrl ?? apiBaseUrl
+      const shareHost = startOptions.shareOrigin ? new URL(startOptions.shareOrigin).host : null
+      const shareIndexHtml = startOptions.shareOrigin
+        ? injectRuntimeConfig(sharedShell, {
+            apiBaseUrl: startOptions.shareOrigin,
+            authEnabled: false,
+            publicEnv,
+          })
+        : null
       const server = Bun.serve({
         port,
         hostname: host,
@@ -642,6 +656,18 @@ export async function createCustomApp(options: CreateCustomAppOptions): Promise<
 
           if (url.pathname.startsWith(`${frameworkAssetsRoute}/`)) {
             return frameworkAssetResponse(req, url.pathname)
+          }
+
+          // The share domain serves the shared shell and the files it loads, never the member
+          // app: every page is the shell, and what installs the app is absent.
+          if (shareIndexHtml && url.host === shareHost) {
+            if (!isAssetRequest(url.pathname)) {
+              return sharedHtmlResponse(req, shareIndexHtml, startOptions.shareOrigin, frameOrigins)
+            }
+            const resolvedPath = resolveStaticPath(outdir, url.pathname)
+            if (!resolvedPath || installsMemberApp(url.pathname)) return notFoundResponse()
+            if (!(await Bun.file(resolvedPath).exists())) return notFoundResponse()
+            return staticFileResponse(req, resolvedPath, staticAssetHeaders(url.pathname))
           }
 
           if (isSharedAppRoute(url.pathname)) {
@@ -963,8 +989,8 @@ function sharedAppDevRoutes(
   }
 
   return {
-    "/shared": allMethodsRoute(reject),
-    "/shared/*": {
+    "/s": allMethodsRoute(reject),
+    "/s/*": {
       GET: guardedHandler,
       HEAD: guardedHandler,
       POST: reject,
@@ -976,13 +1002,18 @@ function sharedAppDevRoutes(
   }
 }
 
+/** A link's page, and `/s/` alone: where the shell leaves the address bar once it took the secret. */
 function isSharedAppRoute(pathname: string): boolean {
-  return /^\/shared\/[^/]+(?:\/.*)?$/.test(pathname)
+  return /^\/s\/(?:[^/]+(?:\/.*)?)?$/.test(pathname)
+}
+
+function installsMemberApp(pathname: string): boolean {
+  return pathname === SERVICE_WORKER_PATH || pathname === customAppManifestRoute
 }
 
 function isSharedNamespace(pathname: string): boolean {
   const decoded = decodeRoutePathname(pathname)
-  return decoded === "/shared" || decoded?.startsWith("/shared/") === true
+  return decoded === "/s" || decoded?.startsWith("/s/") === true
 }
 
 function isFrameworkPrivateRoute(pathname: string): boolean {

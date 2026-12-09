@@ -216,9 +216,9 @@ async function renderSharedAppHtml(
     )
   }
 
-  // The share secret initially lives in location.hash. Static scripts, stylesheets, and preloads
-  // are forbidden. The inline loader removes the fragment, imports the authority bootstrap, then
-  // that bootstrap invokes loadAppStyles only after session establishment and canonicalization.
+  // A link's secret is in the address bar when the shell loads. Static scripts, stylesheets, and
+  // preloads are forbidden. The inline loader removes the secret, imports the authority bootstrap,
+  // then that bootstrap invokes loadAppStyles only once the session is open and its page shown.
   const stylesheetUrls = entry.stylesheets.map((stylesheet) => `/${basename(stylesheet.path)}`)
   const bootstrap = [
     `const { startSharedApp } = await import(${JSON.stringify(`/${basename(entry.script.path)}`)})`,

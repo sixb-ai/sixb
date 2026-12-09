@@ -116,7 +116,7 @@ describe("trusted code behind a shared link", () => {
         .objects(Contract)
         .upsert({ properties: { id: "contract-1", status: "sent", signingGrantId: grant.id } })
 
-      const exchanged = await fetch(`${baseUrl}/api/shared-access/${grant.id}/exchange`, {
+      const exchanged = await fetch(`${baseUrl}/api/shared-access/exchange`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ secret }),

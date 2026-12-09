@@ -1,6 +1,7 @@
 import { SheetGestures, TouchViewport } from "@sixb/ui/components"
 import { useEffect, useLayoutEffect } from "react"
 import { useLocation } from "react-router-dom"
+import { useSharedGuest } from "../../shared-session"
 import { PullToRefresh } from "./pull-to-refresh"
 import { runScreenMotion, watchScreenChanges } from "./screen-motion"
 import { ScrollRestoration } from "./scroll-restoration"
@@ -14,7 +15,9 @@ import { watchStartupImages } from "./startup-image"
  * back swipe is iOS's own.
  */
 export function PhoneFoundations() {
-  useEffect(() => watchStartupImages(), [])
+  // A shared link's guest has no app to add to a Home Screen.
+  const guest = useSharedGuest() !== null
+  useEffect(() => (guest ? undefined : watchStartupImages()), [guest])
 
   return (
     <>

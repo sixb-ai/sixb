@@ -24,6 +24,17 @@ export interface DeployConfig {
   readonly services?: DeployServicesConfig
   /** Long-running project scripts, supervised alongside the Sixb services. */
   readonly processes?: Readonly<Record<string, DeployProcessDefinition>>
+  /**
+   * Where shared links open, such as `{ domain: "share.northline.com" }`: a link is then
+   * `https://share.northline.com/<secret>`. Without it, links open on the app's domain under `/s/`.
+   * Needs both the API and the app.
+   */
+  readonly shares?: DeploySharesConfig
+}
+
+export interface DeploySharesConfig {
+  /** Public hostname of the share domain, distinct from every service's. */
+  readonly domain: string
 }
 
 export type DeployEnv = Readonly<Record<string, string>>
@@ -196,6 +207,8 @@ export interface DeployRelease {
     readonly beforeStart: readonly DeployCommand[]
   }
   readonly services: readonly DeployReleaseService[]
+  /** The share domain: its `/api` and `/ws` reach the API, everything else the app. */
+  readonly shares?: DeploySharesConfig
 }
 
 export interface DeployCommand {

@@ -71,8 +71,11 @@ export const IssueSharedAccessGrantBodySchema = z.object({
 
 export const IssueSharedAccessGrantResponseSchema = z.object({
   grant: SharedAccessGrantSchema,
-  /** Same-origin URL. The bearer secret exists only in its fragment. */
-  url: z.string().startsWith("/shared/"),
+  url: z
+    .string()
+    .describe(
+      "The link to send. Returned once: whoever holds it may use it until it expires or is revoked"
+    ),
 })
 
 export const ListSharedAccessGrantsQuerySchema = z.object({

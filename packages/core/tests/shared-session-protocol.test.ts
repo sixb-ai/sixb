@@ -37,7 +37,7 @@ const NarrowShare = defineShare("published-report", {
 })
 
 const target = objectRef(Report, "report-1")
-const linkSecret = "s".repeat(43)
+const linkSecret = "s".repeat(22)
 const start = new Date("2026-08-01T12:00:00.000Z")
 
 function hostWith(shares: readonly (typeof BroadShare)[], deps = createTestRuntimeDeps()) {
@@ -88,11 +88,11 @@ describe("SharedSessionProtocol", () => {
       now: () => now,
     })
 
-    await expect(protocol.exchange("missing", linkSecret)).resolves.toBeNull()
-    await expect(protocol.exchange("shr_one", "x".repeat(43))).resolves.toBeNull()
+    expect(await protocol.exchange("x".repeat(22))).toBeNull()
+    expect(await protocol.exchange("s".repeat(43))).toBeNull()
 
-    const first = await protocol.exchange("shr_one", linkSecret)
-    const second = await protocol.exchange("shr_one", linkSecret)
+    const first = await protocol.exchange(linkSecret)
+    const second = await protocol.exchange(linkSecret)
     expect(first?.cookieValue).not.toEqual(second?.cookieValue)
     expect(first?.context).toMatchObject({
       grantId: "shr_one",
@@ -125,7 +125,7 @@ describe("SharedSessionProtocol", () => {
       inactivityTtlMs: 10 * 60_000,
       now: () => now,
     })
-    const credential = (await protocol.exchange("shr_one", linkSecret))!
+    const credential = (await protocol.exchange(linkSecret))!
 
     now = new Date(start.getTime() + 4 * 60_000)
     const background = await protocol.resolve("shr_one", credential.cookieValue)
@@ -155,7 +155,7 @@ describe("SharedSessionProtocol", () => {
       inactivityTtlMs: 10 * 60_000,
       now: () => now,
     })
-    const credential = (await protocol.exchange("shr_one", linkSecret))!
+    const credential = (await protocol.exchange(linkSecret))!
     const [, secret] = credential.cookieValue.split(".")
 
     await expect(protocol.resolve("shr_one", `shs_missing.${secret}`)).resolves.toBeNull()
@@ -168,13 +168,13 @@ describe("SharedSessionProtocol", () => {
     await expect(protocol.resolve("shr_one", credential.cookieValue)).resolves.toBeNull()
 
     // A session left idle past its inactivity TTL expires while its grant is still active.
-    const idle = (await protocol.exchange("shr_one", linkSecret))!
+    const idle = (await protocol.exchange(linkSecret))!
     now = new Date(start.getTime() + 10 * 60_000 - 1)
     expect(await protocol.resolve("shr_one", idle.cookieValue)).not.toBeNull()
     now = new Date(start.getTime() + 10 * 60_000)
     await expect(protocol.resolve("shr_one", idle.cookieValue)).resolves.toBeNull()
 
-    const replacement = (await protocol.exchange("shr_one", linkSecret))!
+    const replacement = (await protocol.exchange(linkSecret))!
     await host.storage.shareGrants!.revoke({
       projectId: host.id,
       id: "shr_one",
@@ -196,8 +196,8 @@ describe("SharedSessionProtocol", () => {
       now: () => now,
     })
 
-    const idle = (await protocol.exchange("shr_one", linkSecret))!.context
-    const revoked = (await protocol.exchange("shr_one", linkSecret))!.context
+    const idle = (await protocol.exchange(linkSecret))!.context
+    const revoked = (await protocol.exchange(linkSecret))!.context
     expect(await protocol.current(idle)).toMatchObject({ sessionId: idle.sessionId })
     expect(await protocol.current({ ...idle, grantId: "other-grant" })).toBeNull()
 
@@ -215,7 +215,7 @@ describe("SharedSessionProtocol", () => {
     const host = hostWith([BroadShare])
     await seedGrant(host)
     const protocol = new SharedSessionProtocol({ host, now: () => start })
-    const credential = (await protocol.exchange("shr_one", linkSecret))!
+    const credential = (await protocol.exchange(linkSecret))!
     expect(credential.context).not.toHaveProperty("guestName")
 
     expect(await protocol.setGuestName(credential.context, "Ava Martin")).toMatchObject({
@@ -244,7 +244,7 @@ describe("SharedSessionProtocol", () => {
       host: narrowHost,
       now: () => start,
     })
-    const narrowed = await narrowProtocol.exchange("shr_one", linkSecret)
+    const narrowed = await narrowProtocol.exchange(linkSecret)
     expect(narrowed?.context.access.grants.some((grant) => grant.kind === "object.view")).toBe(true)
     expect(narrowed?.context.access.grants.some((grant) => grant.kind === "action.apply")).toBe(
       false
@@ -252,7 +252,7 @@ describe("SharedSessionProtocol", () => {
 
     const missingHost = hostWith([], deps)
     const missingProtocol = new SharedSessionProtocol({ host: missingHost, now: () => start })
-    const suspended = await missingProtocol.exchange("shr_one", linkSecret)
+    const suspended = await missingProtocol.exchange(linkSecret)
     expect(suspended?.context.access).toEqual({ grants: [] })
   })
 })

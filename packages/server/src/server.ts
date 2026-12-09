@@ -27,6 +27,7 @@ import {
   resolveApiBrowserPolicy,
   resolveApiBrowserPublicOrigin,
   type SixbApiBrowserPolicy,
+  shareOriginOf,
 } from "./auth/browser-origin"
 import {
   type ClientAddressResolver,
@@ -351,14 +352,18 @@ export function createSixbApi(server: SixbServer) {
     host,
     resolveAuthContext: (request) => server.resolveAuthContext(request),
   })
-  const sharedAccess = new SharedAccessBoundary(host, server.getSharedAccessOptions())
+  const apiBrowserPolicy = server.getApiBrowserPolicy()
+  const sharedAccess = new SharedAccessBoundary(
+    host,
+    server.getSharedAccessOptions(),
+    (request) => shareOriginOf(apiBrowserPolicy, request) !== undefined
+  )
   const preparedSharedAccess = new WeakMap<
     Request,
     Awaited<ReturnType<SharedAccessBoundary["resolveRequest"]>>
   >()
   const preparedRunToken = new WeakMap<Request, RunTokenDecision>()
   guard.assertCanServeHttp({ production: process.env.NODE_ENV === "production" })
-  const apiBrowserPolicy = server.getApiBrowserPolicy()
 
   const app = new Elysia()
 

@@ -11,6 +11,7 @@ import type {
   DeployReleaseService,
   DeployScalableProcessOptions,
   DeployServiceName,
+  DeploySharesConfig,
   DeployWorkersConfig,
 } from "@sixb/core/deploy"
 import {
@@ -81,6 +82,7 @@ export function buildDeployRelease(
 ): DeployRelease {
   const enabled = enabledServices(config)
   const http = resolveHttpServices(config, enabled)
+  const shares = resolveShares(config, http)
 
   // Every service gets every origin: the API checks browser origins, and agent workers call it.
   const env: DeployEnv = {
@@ -88,6 +90,7 @@ export function buildDeployRelease(
     ...Object.fromEntries(
       [...http].map(([service, address]) => [PUBLIC_ORIGIN_ENV[service], address.publicOrigin])
     ),
+    ...(shares ? { SIXB_SHARE_PUBLIC_ORIGIN: `https://${shares.domain}` } : {}),
     ...config.env,
   }
 
@@ -109,7 +112,34 @@ export function buildDeployRelease(
         projectProcess(name, definition, env)
       ),
     ],
+    ...(shares ? { shares } : {}),
   }
+}
+
+/** The share domain proxies to both HTTP services, under a hostname neither of them uses. */
+function resolveShares(
+  config: DeployConfig,
+  http: ReadonlyMap<DeployHttpServiceName, DeployReleaseHttp>
+): DeploySharesConfig | undefined {
+  if (!config.shares) return undefined
+
+  const { domain } = config.shares
+  if (!http.has("api") || !http.has("app")) {
+    throw new SixbCliError("[SixbDeploy] shares.domain needs both the API and the app.", {
+      remediation: "Deploy both services, or remove `shares`.",
+    })
+  }
+  for (const [service, address] of http) {
+    if (address.domain.toLowerCase() === domain.toLowerCase()) {
+      throw new SixbCliError(
+        `[SixbDeploy] shares.domain and services.${service} both use ${domain}.`,
+        {
+          remediation: "Give the share domain its own hostname.",
+        }
+      )
+    }
+  }
+  return config.shares
 }
 
 /** Where browsers reach each HTTP service the deployment runs. */

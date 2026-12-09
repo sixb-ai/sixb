@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import type { SixbHostView } from "@sixb/core"
 import { ARTIFACT_LIVE_ROUTE } from "@sixb/core/artifacts/live"
+import { ARTIFACT_FRAME_ROUTE_PREFIX } from "@sixb/core/internal/artifacts/frames"
 import {
   generateCsrfToken,
   getCookie,
@@ -8,6 +9,7 @@ import {
   isLoopbackHostname,
   verifyDoubleSubmitCsrf,
 } from "@sixb/core/internal/auth"
+import { FILE_DOWNLOAD_ROUTE_PREFIX } from "@sixb/core/internal/blob-storage"
 import { matchesPathPattern, normalizeRoutePath, SIXB_API_ROUTES } from "@sixb/core/internal/http"
 import {
   guestName,
@@ -18,6 +20,7 @@ import { hasForegroundSessionActivity } from "./session-activity"
 
 export const SHARED_ACCESS_GRANT_HEADER_NAME = "x-sixb-share-grant"
 const SHARED_ACCESS_GRANT_QUERY_PARAM = "shareGrant"
+export const SHARED_ACCESS_EXCHANGE_PATH = "/api/shared-access/exchange"
 
 const SHARED_SESSION_COOKIE_PREFIX = "sixb_share_session_"
 const SHARED_CSRF_COOKIE_PREFIX = "sixb_share_csrf_"
@@ -29,8 +32,6 @@ const SHARED_CSRF_COOKIE_PREFIX = "sixb_share_csrf_"
  */
 const SHARED_SESSION_COOKIE_PATH = "/"
 const SHARED_CSRF_COOKIE_PATH = "/api"
-/** Where session cookies were set before they reached sockets: cleared with the current ones. */
-const LEGACY_SHARED_SESSION_COOKIE_PATH = "/api"
 const STORED_IDENTIFIER_MAX_LENGTH = 128
 
 const SHARED_SESSION_ROUTES = SIXB_API_ROUTES.filter((route) => route.sharedSession)
@@ -102,40 +103,27 @@ export type SharedAccessGuestNameResult =
 export class SharedAccessBoundary {
   private readonly host: SixbHostView
   private readonly options: SixbSharedAccessOptions
+  private readonly throughShareDomain: (request: Request) => boolean
   private protocol: SharedSessionProtocol | undefined
   private readonly guestNamed = new Set<(sessionId: string) => void>()
 
-  constructor(host: SixbHostView, options: SixbSharedAccessOptions = {}) {
+  constructor(
+    host: SixbHostView,
+    options: SixbSharedAccessOptions = {},
+    throughShareDomain: (request: Request) => boolean = () => false
+  ) {
     this.host = host
     this.options = options
-  }
-
-  /** Fail closed before route parsing can emit a route-specific validation response. */
-  preflightResponse(request: Request): Response | undefined {
-    if (isSharedAccessPublicRoute(request)) return
-    const selection = selectSharedAccessGrant(request)
-    if (selection.kind === "absent") return
-    if (
-      selection.kind === "conflict" ||
-      request.headers.has("authorization") ||
-      !isSharedSessionRoute(request)
-    ) {
-      return sharedAccessForbiddenResponse()
-    }
-    if (!isStoredIdentifier(selection.grantId)) return sharedAccessUnauthenticatedResponse()
+    this.throughShareDomain = throughShareDomain
   }
 
   async resolveRequest(request: Request): Promise<SharedAccessRequestDecision> {
     if (isSharedAccessPublicRoute(request)) return { kind: "absent" }
 
     const selection = selectSharedAccessGrant(request)
-    if (selection.kind === "absent") return { kind: "absent" }
-    if (selection.kind === "conflict") {
-      return { kind: "deny", response: sharedAccessForbiddenResponse() }
-    }
-
-    const preflight = this.preflightResponse(request)
-    if (preflight) return { kind: "deny", response: preflight }
+    const refusal = this.refusal(request, selection)
+    if (refusal) return { kind: "deny", response: refusal }
+    if (selection.kind !== "selected") return { kind: "absent" }
     const selectedGrantId = selection.grantId
 
     let resolved: ResolvedSharedAccess | null
@@ -160,15 +148,28 @@ export class SharedAccessBoundary {
     return { kind: "allow", ...resolved }
   }
 
-  async exchange(
-    request: Request,
-    grantId: string,
-    secret: string
-  ): Promise<ResolvedSharedAccess | null> {
-    if (!isStoredIdentifier(grantId)) return null
-    const protocol = this.getProtocol()
+  /**
+   * Fails closed before route parsing can emit a route-specific validation response. The share
+   * domain's pages hold shared links only: what comes through it opens a link or speaks for one.
+   */
+  private refusal(request: Request, selection: SharedAccessGrantSelection): Response | undefined {
+    if (selection.kind === "absent") {
+      return this.throughShareDomain(request) && !carriesItsOwnToken(request)
+        ? sharedAccessForbiddenResponse()
+        : undefined
+    }
+    if (
+      selection.kind === "conflict" ||
+      request.headers.has("authorization") ||
+      !isSharedSessionRoute(request)
+    ) {
+      return sharedAccessForbiddenResponse()
+    }
+    if (!isStoredIdentifier(selection.grantId)) return sharedAccessUnauthenticatedResponse()
+  }
 
-    const credential = await protocol.exchange(grantId, secret)
+  async exchange(request: Request, secret: string): Promise<ResolvedSharedAccess | null> {
+    const credential = await this.getProtocol().exchange(secret)
     if (!credential) return null
 
     const csrfToken = generateCsrfToken()
@@ -176,7 +177,7 @@ export class SharedAccessBoundary {
       context: credential.context,
       cookies: this.createCookieHeaders({
         request,
-        grantId,
+        grantId: credential.context.grantId,
         sessionValue: credential.cookieValue,
         csrfToken,
         expiresAt: credential.context.expiresAt,
@@ -305,15 +306,6 @@ export class SharedAccessBoundary {
       }),
       serializeSharedCookie({
         request,
-        name: names.session,
-        path: LEGACY_SHARED_SESSION_COOKIE_PATH,
-        value: "",
-        expiresAt: new Date(0),
-        maxAge: 0,
-        httpOnly: true,
-      }),
-      serializeSharedCookie({
-        request,
         name: names.csrf,
         path: SHARED_CSRF_COOKIE_PATH,
         value: "",
@@ -372,6 +364,17 @@ export class SharedAccessBoundary {
   }
 }
 
+/** A frame's page and a signed download: the token in the path is the credential, on any domain. */
+function carriesItsOwnToken(request: Request): boolean {
+  const method = request.method.toUpperCase()
+  if (method !== "GET" && method !== "HEAD") return false
+  const { pathname } = new URL(request.url)
+  return (
+    pathname.startsWith(ARTIFACT_FRAME_ROUTE_PREFIX) ||
+    pathname.startsWith(FILE_DOWNLOAD_ROUTE_PREFIX)
+  )
+}
+
 export function isSharedAccessPublicRoute(request: Request): boolean {
   return isSharedAccessPublicPath(new URL(request.url).pathname, request.method)
 }
@@ -379,16 +382,15 @@ export function isSharedAccessPublicRoute(request: Request): boolean {
 export function isSharedAccessPublicPath(pathname: string, requestMethod: string): boolean {
   const method = requestMethod.toUpperCase()
   const normalizedPathname = normalizeRoutePath(pathname)
+  if (method === "POST" && normalizedPathname === SHARED_ACCESS_EXCHANGE_PATH) return true
   const suffix =
-    method === "POST" && normalizedPathname.endsWith("/exchange")
-      ? "exchange"
-      : method === "GET" && normalizedPathname.endsWith("/session")
-        ? "session"
-        : method === "POST" && normalizedPathname.endsWith("/sign-out")
-          ? "sign-out"
-          : method === "PUT" && normalizedPathname.endsWith("/name")
-            ? "name"
-            : null
+    method === "GET" && normalizedPathname.endsWith("/session")
+      ? "session"
+      : method === "POST" && normalizedPathname.endsWith("/sign-out")
+        ? "sign-out"
+        : method === "PUT" && normalizedPathname.endsWith("/name")
+          ? "name"
+          : null
   if (!suffix) return false
   return matchesPathPattern(normalizedPathname, `/api/shared-access/:grantId/${suffix}`)
 }

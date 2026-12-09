@@ -72,6 +72,7 @@ export async function runApi(options: ApiOptions = {}) {
       browser: {
         publicOrigin: topology.apiPublicOrigin,
         allowedOrigins: topology.allowedBrowserOrigins,
+        ...(topology.sharePublicOrigin ? { shareOrigin: topology.sharePublicOrigin } : {}),
       },
       ...(hasAuthExperience ? { authExperience: { outdir: authExperienceOutdir } } : {}),
       ...(trustedProxies.length > 0 ? { trustedProxies } : {}),

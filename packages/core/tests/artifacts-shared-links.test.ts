@@ -96,7 +96,7 @@ async function setup() {
   /** A visitor of a link to the meeting, a new one by default, in the session its secret opens. */
   const guestOf = async (primaryId: string, link?: Awaited<ReturnType<typeof linkTo>>) => {
     const invitation = link ?? (await linkTo(primaryId))
-    const credential = await protocol.exchange(invitation.grant.id, invitation.secret)
+    const credential = await protocol.exchange(invitation.secret)
     if (!credential) throw new Error("The link's secret opened no session.")
 
     const { grantId, sessionId, access } = credential.context

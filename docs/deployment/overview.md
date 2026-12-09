@@ -28,6 +28,8 @@ Origins contain only the scheme, host, and optional port, with no path. They con
 
 Serve these public origins over HTTPS. The app connects to the API; it does not serve API routes itself.
 
+To open [shared links](../auth/shared-access.md#open-links-on-a-domain-of-their-own) on a domain of their own, set `SIXB_SHARE_PUBLIC_ORIGIN` for the API and the app server, such as `https://share.example.com`. Its proxy sends `/api/*` and `/ws/*` to the API and every other path to the app, and keeps the request's `Host` header: a shared session's cookies belong to that domain alone, so its pages reach the API through it.
+
 If your pages show another site in an `<iframe>`, set `SIXB_APP_FRAME_ORIGINS` for the app server as well; see [Embed another site](../apps/overview.md#embed-another-site).
 
 ## Run behind a proxy

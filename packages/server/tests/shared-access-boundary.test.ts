@@ -365,6 +365,51 @@ describe("shared-access request boundary", () => {
     }
   })
 
+  // Regression proof: return `undefined` for an absent selector in `refusal` and the
+  // member read through the share domain answers 200.
+  test("lets the share domain speak only for a link, never for a member", async () => {
+    const share = "https://share.example.test"
+    const fixture = await createFixture({ ...createTestBrowserPolicy(), shareOrigin: share })
+    const invitation = await issueGrant(fixture, "report-1")
+    const memberRead = (url: string, headers: Record<string, string> = {}) =>
+      fixture.app.fetch(
+        new Request(url, { headers: { cookie: fixture.ambient.cookie, ...headers } })
+      )
+    const reportPath = `/api/objects/${Report.id}/report-1`
+
+    const exchanged = await fixture.app.fetch(
+      new Request(`${share}/api/shared-access/exchange`, {
+        method: "POST",
+        headers: { origin: share, "content-type": "application/json" },
+        body: JSON.stringify({ secret: invitation.secret }),
+      })
+    )
+    expect(exchanged.status).toBe(200)
+    const cookies = requestCookieHeader(getSetCookies(exchanged))
+    const sharedRead = await fixture.app.fetch(
+      new Request(`${share}${reportPath}`, {
+        headers: {
+          origin: share,
+          cookie: cookies,
+          [SHARED_ACCESS_GRANT_HEADER_NAME]: invitation.grant.id,
+        },
+      })
+    )
+    expect(sharedRead.status).toBe(200)
+
+    // A member's own session, sent to the share domain or from a page on it, is refused.
+    expect((await memberRead(`${share}${reportPath}`)).status).toBe(403)
+    expect((await memberRead(`http://api.localhost${reportPath}`, { origin: share })).status).toBe(
+      403
+    )
+    expect((await memberRead(`http://api.localhost${reportPath}`)).status).toBe(200)
+
+    // A signed download's token is its credential on any domain: refused only as unknown.
+    expect((await fixture.app.fetch(new Request(`${share}/api/files/downloads/x`))).status).toBe(
+      404
+    )
+  })
+
   test("isolates concurrent grants with grant-derived cookie names", async () => {
     const fixture = await createFixture()
     const first = await issueGrant(fixture, "report-1")
@@ -381,7 +426,7 @@ describe("shared-access request boundary", () => {
     expect(secondCookies[0]).toContain(`${secondNames.session}=`)
 
     const secureExchange = await fixture.app.fetch(
-      new Request(`https://api.example.test/api/shared-access/${first.grant.id}/exchange`, {
+      new Request("https://api.example.test/api/shared-access/exchange", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ secret: first.secret }),
@@ -588,10 +633,9 @@ describe("shared-access request boundary", () => {
     expect(signedOut.status).toBe(200)
     expect(await signedOut.json()).toEqual({ signedOut: true })
     expect(getSetCookies(signedOut).every((cookie) => cookie.includes("Max-Age=0"))).toBe(true)
-    // The session cookie a link set before it reached the sockets goes too.
+    // The session cookie, which reaches the sockets, and the CSRF cookie, which only the API needs.
     expect(getSetCookies(signedOut).map((cookie) => cookie.match(/Path=[^;]+/)?.[0])).toEqual([
       "Path=/",
-      "Path=/api",
       "Path=/api",
     ])
 
@@ -602,24 +646,19 @@ describe("shared-access request boundary", () => {
   test("keeps invalid, unknown, revoked, and malformed link credentials indistinguishable", async () => {
     const fixture = await createFixture()
     const invitation = await issueGrant(fixture, "report-1")
-    const wrongSecret = "A".repeat(43)
-    const invalid = await exchange(fixture, { ...invitation, secret: wrongSecret })
-    const unknown = await exchange(fixture, {
-      ...invitation,
-      grant: { ...invitation.grant, id: "shr_unknown" },
-      secret: wrongSecret,
-    })
+    const unknown = await exchange(fixture, { ...invitation, secret: "A".repeat(22) })
+    const longer = await exchange(fixture, { ...invitation, secret: "A".repeat(43) })
     await fixture.issuer.shares.revoke(invitation.grant.id)
     const revoked = await exchange(fixture, invitation)
     const malformed = await fixture.app.fetch(
-      new Request(`http://api.localhost/api/shared-access/${invitation.grant.id}/exchange`, {
+      new Request("http://api.localhost/api/shared-access/exchange", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ secret: "must-not-be-reflected" }),
       })
     )
 
-    for (const response of [invalid, unknown, revoked, malformed]) {
+    for (const response of [unknown, longer, revoked, malformed]) {
       const text = await response.text()
       expect(response.status).toBe(401)
       expect(JSON.parse(text)).toEqual({ error: "Shared access session is invalid" })
@@ -671,7 +710,7 @@ describe("shared-access request boundary", () => {
   })
 })
 
-async function createFixture() {
+async function createFixture(browser = createTestBrowserPolicy()) {
   const storage = new InMemoryStorage()
   const blobStorage = new InMemoryBlobStorage()
   const host = new SixbHost({
@@ -710,9 +749,7 @@ async function createFixture() {
     }),
   })
   const ambient = await seedAmbientSession(storage)
-  const app = createSixbApi(
-    new SixbServer({ host, quiet: true, browser: createTestBrowserPolicy() })
-  )
+  const app = createSixbApi(new SixbServer({ host, quiet: true, browser }))
   return { app, host, storage, issuer, ambient }
 }
 
@@ -760,7 +797,7 @@ function exchange(
   headers: Record<string, string> = {}
 ) {
   return fixture.app.fetch(
-    new Request(`http://api.localhost/api/shared-access/${invitation.grant.id}/exchange`, {
+    new Request("http://api.localhost/api/shared-access/exchange", {
       method: "POST",
       headers: { ...headers, "content-type": "application/json" },
       body: JSON.stringify({ secret: invitation.secret }),

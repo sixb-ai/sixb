@@ -2,6 +2,7 @@ import { GUEST_NAME_MAX_LENGTH, type SharedSessionContext } from "@sixb/core/int
 import type { Elysia } from "elysia"
 import { CSRF_TOKEN_RESPONSE_HEADER_NAME } from "../auth/csrf"
 import {
+  SHARED_ACCESS_EXCHANGE_PATH,
   type SharedAccessBoundary,
   sharedAccessForbiddenResponse,
   sharedAccessSecurityHeaders,
@@ -23,10 +24,10 @@ import {
 export function registerSharedAccessRoutes(app: Elysia, boundary: SharedAccessBoundary) {
   return app
     .post(
-      "/api/shared-access/:grantId/exchange",
-      async ({ body, params, request }) => {
+      SHARED_ACCESS_EXCHANGE_PATH,
+      async ({ body, request }) => {
         try {
-          const resolved = await boundary.exchange(request, params.grantId, body.secret)
+          const resolved = await boundary.exchange(request, body.secret)
           if (!resolved) return sharedAccessUnauthenticatedResponse()
           return sharedSessionResponse(resolved.context, resolved.cookies)
         } catch {
@@ -34,7 +35,6 @@ export function registerSharedAccessRoutes(app: Elysia, boundary: SharedAccessBo
         }
       },
       {
-        params: SharedAccessGrantParamsSchema,
         body: ExchangeSharedAccessBodySchema,
         response: {
           200: SharedAccessSessionResponseSchema,

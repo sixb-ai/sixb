@@ -54,6 +54,7 @@ export async function runApp(options: AppOptions = {}) {
       port: topology.appPort,
       outdir: appOutdir,
       apiBaseUrl: topology.apiPublicOrigin,
+      ...(topology.sharePublicOrigin ? { shareOrigin: topology.sharePublicOrigin } : {}),
     })
 
     app.stop()

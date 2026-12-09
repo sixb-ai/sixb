@@ -1,3 +1,4 @@
+import { SHARE_LINK_SECRET_PATTERN } from "@sixb/core/internal/shares"
 import { z } from "zod"
 
 const StoredIdentifierSchema = z
@@ -15,7 +16,10 @@ export const SharedAccessGrantParamsSchema = z.object({
 })
 
 export const ExchangeSharedAccessBodySchema = z.object({
-  secret: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+  secret: z
+    .string()
+    .regex(SHARE_LINK_SECRET_PATTERN)
+    .describe("The link's secret: the last segment of its path"),
 })
 
 export const SharedAccessSessionResponseSchema = z.object({

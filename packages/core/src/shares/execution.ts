@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto"
+import { createHash } from "node:crypto"
 import type { Principal } from "../auth"
 import { AuthorizationError, assertAuthorized, isRuntimeAllowed } from "../authorization"
 import { branchRefusals } from "../branch-mode/refusals"
@@ -11,6 +11,7 @@ import { ObjectNotFoundError, type ShareGrantRecord, ShareGrantStorageError } fr
 import { compileSelectedObjectReadScope } from "../storage/objects/read-scope"
 import { objectReadScopeForAccessPlan, type ShareAccessPlan } from "./access-plan"
 import { compileShareAccessPlan } from "./compiler"
+import { createShareGrantId, createShareLinkSecret } from "./link"
 import type { ShareDefinition } from "./types"
 
 const MAX_CREATE_ATTEMPTS = 5
@@ -45,7 +46,10 @@ export type SharedAccessGrant = Omit<
 
 export interface SharedAccessInvitation {
   readonly grant: SharedAccessGrant
-  /** Returned once. Storage retains only its SHA-256 digest. */
+  /**
+   * The link's secret, returned once: a link is its origin and this. Storage retains only its
+   * SHA-256 digest.
+   */
   readonly secret: string
 }
 
@@ -211,10 +215,10 @@ export function createSharesRuntime(
     const authoritySnapshot = { version: 1 as const, access }
 
     for (let attempt = 0; attempt < MAX_CREATE_ATTEMPTS; attempt += 1) {
-      const secret = randomBytes(32).toString("base64url")
+      const secret = createShareLinkSecret()
       try {
         const grant = await storage.create({
-          id: `shr_${randomUUID()}`,
+          id: createShareGrantId(),
           projectId: runtime.projectId,
           definitionId: definition.id,
           target,

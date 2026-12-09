@@ -32,7 +32,7 @@ test.each(scenarios)(
  * at the same deterministic boundary instead of wedging the rest of the suite.
  *
  * On Bun 1.3.14 specifically, replacing the build-like shared dev path with an HTML-bundle import
- * makes the dev scenario fail because Bun injects a script src before the inline fragment scrub.
+ * makes the dev scenario fail because Bun injects a script src before the inline secret scrub.
  */
 async function runScenario(
   scenario: SharedShellScenario,

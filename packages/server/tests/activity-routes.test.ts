@@ -486,7 +486,7 @@ describe("activity routes", () => {
     })
 
     const exchange = await fixture.app.fetch(
-      new Request(`http://api.localhost/api/shared-access/${invitation.grant.id}/exchange`, {
+      new Request("http://api.localhost/api/shared-access/exchange", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ secret: invitation.secret }),

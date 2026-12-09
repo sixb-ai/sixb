@@ -1,13 +1,9 @@
-import {
-  AuthorizationError,
-  type SharedAccessGrant,
-  ShareError,
-  type SixbHostView,
-} from "@sixb/core"
+import { AuthorizationError, type SharedAccessGrant, ShareError } from "@sixb/core"
 import { isSixbError } from "@sixb/core/internal/errors"
 import { ObjectNotFoundError } from "@sixb/core/storage"
 import type { Elysia } from "elysia"
 import { accessTokenSecurityRequirement } from "../auth/access-token-boundary"
+import type { ResolvedSixbApiBrowserPolicy } from "../auth/browser-origin"
 import { requireRequestSixb } from "../auth/scope"
 import { OPENAPI_TAGS } from "../openapi/tags"
 import { ErrorResponseSchema } from "../schemas/common"
@@ -26,7 +22,7 @@ const INTERNAL_ERROR = "[SixbServer] Shared-access operation failed."
 const STORAGE_UNAVAILABLE_ERROR =
   "[SixbServer] Shared-access grant storage is not configured on this runtime."
 
-export function registerShareGrantRoutes(app: Elysia, _host: SixbHostView) {
+export function registerShareGrantRoutes(app: Elysia, browser: ResolvedSixbApiBrowserPolicy) {
   return app
     .post(
       "/api/share-grants",
@@ -45,7 +41,7 @@ export function registerShareGrantRoutes(app: Elysia, _host: SixbHostView) {
           set.status = 201
           return IssueSharedAccessGrantResponseSchema.parse({
             grant,
-            url: sharedAccessUrl(grant.id, grant.destinationPath, invitation.secret),
+            url: shareLinkUrl(browser, invitation.secret),
           })
         } catch (error) {
           return handleShareGrantRouteError(error, set)
@@ -171,8 +167,13 @@ function serializeSharedAccessGrant(grant: SharedAccessGrant) {
   })
 }
 
-function sharedAccessUrl(grantId: string, destinationPath: string, secret: string): string {
-  return `/shared/${encodeURIComponent(grantId)}${destinationPath}#${encodeURIComponent(secret)}`
+/**
+ * A share domain opens a link at its root. The app opens one under `/s/`, beside its own pages;
+ * without a known app origin, the link is that path.
+ */
+function shareLinkUrl(browser: ResolvedSixbApiBrowserPolicy, secret: string): string {
+  if (browser.shareOrigin) return `${browser.shareOrigin}/${secret}`
+  return `${browser.allowedOrigins[0] ?? ""}/s/${secret}`
 }
 
 function handleShareGrantRouteError(

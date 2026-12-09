@@ -974,6 +974,7 @@ export type {
 export type {
   CreateShareGrantInput,
   GetShareGrantByIdInput,
+  GetShareGrantByTokenHashInput,
   GetShareGrantsByIdsInput,
   ListShareGrantsInput,
   ListShareGrantsResult,

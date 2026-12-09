@@ -11040,6 +11040,9 @@ export type IssueSharedAccessGrantResponses = {
         id: string
       }
     }
+    /**
+     * The link to send. Returned once: whoever holds it may use it until it expires or is revoked
+     */
     url: string
   }
 }
@@ -11131,13 +11134,14 @@ export type RevokeSharedAccessGrantResponse =
 
 export type ExchangeSharedAccessData = {
   body: {
+    /**
+     * The link's secret: the last segment of its path
+     */
     secret: string
   }
-  path: {
-    grantId: string
-  }
+  path?: never
   query?: never
-  url: "/api/shared-access/{grantId}/exchange"
+  url: "/api/shared-access/exchange"
 }
 
 export type ExchangeSharedAccessErrors = {

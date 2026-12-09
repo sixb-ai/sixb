@@ -104,13 +104,7 @@ describe("createCustomApp.start", () => {
         const server = await app.start({ host: "127.0.0.1", port: 0 })
         try {
           process.env.SIXB_PUBLIC_TEST_KEY = "changed-after-start"
-          for (const path of [
-            "/",
-            "/index",
-            "/index.html",
-            "/%69ndex.html",
-            "/shared/grant/page",
-          ]) {
+          for (const path of ["/", "/index", "/index.html", "/%69ndex.html", "/s/shr_1/page"]) {
             const response = await fetch(`http://127.0.0.1:${server.port}${path}`)
             expect(response.status).toBe(200)
             expect(response.headers.get("cache-control")).toBe("no-store")
@@ -229,6 +223,59 @@ describe("createCustomApp.start", () => {
     }
   })
 
+  // Reproduce: drop the share-host branch from start(), and the share domain serves the member app.
+  test("serves the share domain the shared shell and its files, never the member app", async () => {
+    const app = await createCustomApp({ rootDir: tempRoot })
+    const server = await app.start({
+      host: "127.0.0.1",
+      port: 0,
+      apiBaseUrl: "https://api.test",
+      shareOrigin: "https://share.test",
+    })
+    const get = (path: string) =>
+      fetch(`http://127.0.0.1:${server.port}${path}`, { headers: { host: "share.test" } })
+
+    try {
+      for (const path of [
+        "/",
+        "/Xk3f9aB2qLm7Rt4vW8yZ1c",
+        "/shr_1/reports/report-1",
+        "/index.html",
+      ]) {
+        const response = await get(path)
+        const html = await response.text()
+        expect(response.status, path).toBe(200)
+        expect(html, path).toContain("shared-ab12cd34.js")
+        expect(html, path).not.toContain("Fixture App")
+        // Its pages call the API through the share domain, the only site its cookies reach.
+        expect(html, path).toContain('"api":{"baseUrl":"https://share.test"}')
+        expect(response.headers.get("content-security-policy"), path).toContain(
+          "connect-src 'self' https://share.test wss://share.test"
+        )
+      }
+
+      expect((await get("/shared-ab12cd34.js")).status).toBe(200)
+      await writeFile(
+        join(tempRoot, ".sixb/dist/app/sixb-service-worker.js"),
+        "self.skipWaiting()\n"
+      )
+      for (const path of [
+        "/shared-index.html",
+        "/sixb-service-worker.js",
+        "/app.webmanifest",
+        "/missing.js",
+      ]) {
+        expect((await get(path)).status, path).toBe(404)
+      }
+
+      // The app's own domain is unchanged.
+      const member = await fetch(`http://127.0.0.1:${server.port}/`)
+      expect(await member.text()).toContain("Fixture App")
+    } finally {
+      await server.stop()
+    }
+  })
+
   // Reproduce: pass [] for frameOrigins to htmlResponse or sharedHtmlResponse in start().
   test("frames the sites SIXB_APP_FRAME_ORIGINS lists, on app and shared pages", async () => {
     const app = await createCustomApp({ rootDir: tempRoot })
@@ -251,7 +298,7 @@ describe("createCustomApp.start", () => {
         expect(response.headers.get("content-security-policy"), route).toBe(`frame-src ${listed}`)
       }
 
-      const shared = await fetch(`http://127.0.0.1:${server.port}/shared/shr_1/reports/report-1`)
+      const shared = await fetch(`http://127.0.0.1:${server.port}/s/shr_1/reports/report-1`)
       const csp = shared.headers.get("content-security-policy") ?? ""
       expect(csp).toContain(`frame-src ${listed};`)
       expect(csp).toContain("default-src 'none'")
@@ -395,7 +442,7 @@ describe("createCustomApp.start", () => {
     const { port } = server
 
     try {
-      const shared = await fetch(`http://127.0.0.1:${port}/shared/shr_1/reports/report-1`)
+      const shared = await fetch(`http://127.0.0.1:${port}/s/shr_1/reports/report-1`)
       expect(shared.status).toBe(200)
       expect(shared.headers.get("cache-control")).toBe("no-store")
       expect(shared.headers.get("referrer-policy")).toBe("no-referrer")
@@ -422,21 +469,24 @@ describe("createCustomApp.start", () => {
       // It frames the artifact frames the API serves, and nothing else.
       expect(csp).toContain("frame-src https://api.example.test;")
 
-      const head = await fetch(`http://127.0.0.1:${port}/shared/shr_1/`, { method: "HEAD" })
+      const head = await fetch(`http://127.0.0.1:${port}/s/shr_1/`, { method: "HEAD" })
       expect(head.status).toBe(200)
       expect(await head.text()).toBe("")
       expect(head.headers.get("cache-control")).toBe("no-store")
       expect(head.headers.get("content-security-policy")).not.toBe(csp)
 
-      const root = await fetch(`http://127.0.0.1:${port}/shared/shr_1`)
+      const root = await fetch(`http://127.0.0.1:${port}/s/shr_1`)
       expect(root.status).toBe(200)
       expect(root.headers.get("cache-control")).toBe("no-store")
 
+      // A reload after the shell took the secret out of the address bar shows the shell, which says
+      // the link opens nothing.
+      expect((await fetch(`http://127.0.0.1:${port}/s/`)).status).toBe(200)
+
       for (const pathname of [
-        "/shared",
-        "/shared/",
-        "/shared/shr_1/missing.js",
-        "/shared%2Fshr_1%2Freports%2Freport-1",
+        "/s",
+        "/s/shr_1/missing.js",
+        "/s%2Fshr_1%2Freports%2Freport-1",
         "/shared-index.html",
         "/%73hared-index.html",
         "/__sixb/generated/app-shell",
@@ -447,14 +497,14 @@ describe("createCustomApp.start", () => {
         expect(response.headers.get("cache-control")).toBe("no-store")
       }
 
-      const mutation = await fetch(`http://127.0.0.1:${port}/shared/shr_1/reports/report-1`, {
+      const mutation = await fetch(`http://127.0.0.1:${port}/s/shr_1/reports/report-1`, {
         method: "POST",
       })
       expect(mutation.status).toBe(404)
       expect(mutation.headers.get("cache-control")).toBe("no-store")
       expect(
         (
-          await fetch(`http://127.0.0.1:${port}/shared/shr_1`, {
+          await fetch(`http://127.0.0.1:${port}/s/shr_1`, {
             method: "DELETE",
           })
         ).status
@@ -630,16 +680,16 @@ describe("createCustomApp.dev", () => {
     }
   })
 
-  test("rejects the framework-owned app/shared directory with an actionable error", async () => {
-    await mkdir(join(tempRoot, "app", "shared"), { recursive: true })
+  test("rejects the framework-owned app/s directory with an actionable error", async () => {
+    await mkdir(join(tempRoot, "app", "s"), { recursive: true })
     await writeFile(
-      join(tempRoot, "app", "shared", "page.tsx"),
+      join(tempRoot, "app", "s", "page.tsx"),
       "export default function SharedPage() { return null }\n"
     )
     const app = await createCustomApp({ rootDir: tempRoot, builtInPages: false })
 
     await expect(app.scanRoutes()).rejects.toThrow(
-      "[SixbCustomApp] app/shared is reserved for framework-managed shared links"
+      "[SixbCustomApp] app/s is reserved: shared links open under /s."
     )
   })
 

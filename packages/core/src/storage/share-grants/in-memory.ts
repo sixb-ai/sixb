@@ -2,6 +2,7 @@ import { ShareGrantStorageError } from "./errors"
 import {
   cloneShareGrantRecord,
   normalizeGetShareGrantByIdInput,
+  normalizeGetShareGrantByTokenHashInput,
   normalizeListShareGrantsInput,
   normalizeRevokeShareGrantInput,
   normalizeShareGrantCreate,
@@ -10,6 +11,7 @@ import {
 import type {
   CreateShareGrantInput,
   GetShareGrantByIdInput,
+  GetShareGrantByTokenHashInput,
   GetShareGrantsByIdsInput,
   ListShareGrantsInput,
   ListShareGrantsResult,
@@ -41,6 +43,15 @@ export class InMemoryShareGrantStorage implements ShareGrantStorage {
   async getById(input: GetShareGrantByIdInput): Promise<ShareGrantRecord | null> {
     const normalized = normalizeGetShareGrantByIdInput(input)
     const record = this.rows.get(rowKey(normalized.projectId, normalized.id))
+    return record ? cloneShareGrantRecord(record) : null
+  }
+
+  async getByTokenHash(input: GetShareGrantByTokenHashInput): Promise<ShareGrantRecord | null> {
+    const normalized = normalizeGetShareGrantByTokenHashInput(input)
+    const record = [...this.rows.values()].find(
+      (current) =>
+        current.projectId === normalized.projectId && current.tokenHash === normalized.tokenHash
+    )
     return record ? cloneShareGrantRecord(record) : null
   }
 

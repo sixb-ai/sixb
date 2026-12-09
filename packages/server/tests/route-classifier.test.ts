@@ -28,7 +28,7 @@ const PUBLIC: ReadonlyArray<readonly [string, string, string]> = [
   ["POST", "/api/auth/device-authorizations", "starts a device authorization"],
   ["POST", "/api/auth/device-authorizations/token", "device code authenticates polling"],
   ["POST", "/auth/device", "handler verifies session and submitted CSRF token"],
-  ["POST", "/api/shared-access/shr_1/exchange", "link secret authenticates the exchange"],
+  ["POST", "/api/shared-access/exchange", "the link's secret authenticates the exchange"],
   ["GET", "/api/shared-access/shr_1/session", "grant-specific cookie authenticates the session"],
   ["POST", "/api/shared-access/shr_1/sign-out", "shared CSRF authenticates sign-out"],
   ["GET", "/auth/assets/auth-example.js", "custom auth experience asset"],
@@ -89,7 +89,8 @@ describe("classifyRoute", () => {
   test("shared-access lifecycle routes are public only for their exact method and shape", () => {
     // The exact routes are in the allow-list above.
     for (const [method, path] of [
-      ["GET", "/api/shared-access/shr_1/exchange"],
+      ["GET", "/api/shared-access/exchange"],
+      ["POST", "/api/shared-access/shr_1/exchange"],
       ["POST", "/api/shared-access/shr_1/session"],
       ["GET", "/api/shared-access/shr_1/sign-out"],
       ["POST", "/api/shared-access/shr_1/unknown"],

@@ -134,7 +134,8 @@ describe("Share lifecycle", () => {
       expiresAt: new Date("2099-01-01T00:00:00.000Z"),
     })
 
-    expect(invitation.secret).toHaveLength(43)
+    expect(invitation.secret).toMatch(/^[0-9A-Za-z]{22}$/)
+    expect(invitation.grant.id).toMatch(/^shr_[0-9A-Za-z]{8}$/)
     expect(invitation.grant).toMatchObject({
       definitionId: PublishedReport.id,
       target: { objectTypeId: Report.id, primaryId: "report-1" },
@@ -317,13 +318,13 @@ describe("Share lifecycle", () => {
     await expect(
       sixb.shares.issue(PublishedReport, {
         ...valid,
-        destinationPath: "/shared/report-1",
+        destinationPath: "/s/report-1",
       })
     ).rejects.toMatchObject({ reason: "invalid_input" })
     await expect(
       sixb.shares.issue(PublishedReport, {
         ...valid,
-        destinationPath: "/%73hared/report-1",
+        destinationPath: "/%73/report-1",
       })
     ).rejects.toMatchObject({ reason: "invalid_input" })
     await expect(

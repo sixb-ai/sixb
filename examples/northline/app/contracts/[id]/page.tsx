@@ -142,7 +142,7 @@ function ShareWithCustomer({ contractId }: { contractId: string }) {
         },
         throwOnError: true,
       })
-      link = new URL(data.url, window.location.origin).toString()
+      link = data.url
     } catch {
       setState("failed")
       return

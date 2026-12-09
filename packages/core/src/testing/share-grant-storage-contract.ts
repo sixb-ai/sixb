@@ -80,6 +80,20 @@ export function runShareGrantStorageContractSuite<TStorage extends ShareGrantSto
       })
     })
 
+    test("finds a grant by its token hash within its project", async () => {
+      await withStorage(async (storage) => {
+        const created = await storage.create(grantInput())
+        await storage.create(
+          grantInput({ id: "shr_2", projectId: "other-project", tokenHash: "b".repeat(64) })
+        )
+
+        expect(await storage.getByTokenHash({ projectId, tokenHash: "a".repeat(64) })).toEqual(
+          created
+        )
+        expect(await storage.getByTokenHash({ projectId, tokenHash: "b".repeat(64) })).toBeNull()
+      })
+    })
+
     test("reads several grants at once, in the order asked", async () => {
       await withStorage(async (storage) => {
         const first = await storage.create(grantInput())
@@ -224,11 +238,11 @@ export function runShareGrantStorageContractSuite<TStorage extends ShareGrantSto
           grantInput({ destinationPath: "https://example.com/report" }),
           grantInput({ destinationPath: "/reports//report-1" }),
           grantInput({ destinationPath: "/reports?id=1" }),
-          grantInput({ destinationPath: "/shared" }),
-          grantInput({ destinationPath: "/shared/report-1" }),
-          grantInput({ destinationPath: "/shared%2Freport-1" }),
-          grantInput({ destinationPath: "/shared%5Creport-1" }),
-          grantInput({ destinationPath: "/%73hared/report-1" }),
+          grantInput({ destinationPath: "/s" }),
+          grantInput({ destinationPath: "/s/report-1" }),
+          grantInput({ destinationPath: "/s%2Freport-1" }),
+          grantInput({ destinationPath: "/s%5Creport-1" }),
+          grantInput({ destinationPath: "/%73/report-1" }),
           grantInput({ expiresAt: new Date(createdAt) }),
           grantInput({ createdAt: new Date("invalid") }),
           grantInput({ issuedBy: { type: "system", id: "system" } as never }),

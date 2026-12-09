@@ -166,7 +166,7 @@ async function setup() {
     invitation ??= await link()
     const grantId = invitation.grant.id
     const exchanged = await app.fetch(
-      new Request(`http://api.localhost/api/shared-access/${grantId}/exchange`, {
+      new Request("http://api.localhost/api/shared-access/exchange", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ secret: invitation.secret }),

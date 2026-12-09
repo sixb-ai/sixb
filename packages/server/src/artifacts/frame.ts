@@ -5,6 +5,7 @@ import {
 import {
   type ResolvedSixbApiBrowserPolicy,
   resolveApiBrowserPublicOrigin,
+  shareOriginOf,
 } from "../auth/browser-origin"
 
 /**
@@ -23,7 +24,10 @@ export function frameContentSecurityPolicy(input: {
   readonly request: Request
   readonly token: string
 }): string {
-  const origin = resolveApiBrowserPublicOrigin(input.policy, input.request)
+  // A shared page on the share domain loads its frames through it.
+  const origin =
+    shareOriginOf(input.policy, input.request) ??
+    resolveApiBrowserPublicOrigin(input.policy, input.request)
   const base = `${origin}${ARTIFACT_FRAME_ROUTE_PREFIX}${input.token}/`
   const cdn = FRAME_CDN_ALLOWLIST.join(" ")
   return [

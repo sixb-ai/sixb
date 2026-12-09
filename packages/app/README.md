@@ -56,7 +56,7 @@ Two functions generate the entry point files into `.sixb/generated/`:
   apps bundle small, and a single bundle means no loading gap when navigating between pages.
 - **`generateAppEntry(projectRoot, generatedDir, options)`** -- writes the ordinary and shared HTML bootstraps, their entry points, one common React route tree, and `app.webmanifest`.
 
-The generated entry also intercepts plain same-origin `<a href="/...">` clicks and routes them client-side, so internal links work like react-router's `<Link>` without authors having to remember it. The interceptor is conservative — modified clicks, `target`/`download`/`rel="external"` anchors, cross-origin URLs, reserved Sixb paths (`/api`, `/auth`, `/ws`, `/docs`, `/shared`), and destinations that don't match an app route all keep native browser navigation. `<Link>` remains the idiomatic choice in app code.
+The generated entry also intercepts plain same-origin `<a href="/...">` clicks and routes them client-side, so internal links work like react-router's `<Link>` without authors having to remember it. The interceptor is conservative — modified clicks, `target`/`download`/`rel="external"` anchors, cross-origin URLs, reserved Sixb paths (`/api`, `/auth`, `/ws`, `/docs`, `/s`), and destinations that don't match an app route all keep native browser navigation. `<Link>` remains the idiomatic choice in app code.
 
 If `app/layout.tsx` exists, it is the global wrapper outside the route tree. It can also export a
 `metadata` object (`title`, `description`, `favicon`, `themeColor`, and `backgroundColor`). Metadata
@@ -72,12 +72,14 @@ it creates no route and is not bundled.
 
 ### Shared links
 
-`/shared/:grantId/...` reuses ordinary pages, layouts, query hooks, and Action mutations. Sixb
-removes the URL secret and establishes an isolated session before loading app code or styles.
-`app/shared` is reserved; no separate pages or data hooks are needed.
+A link opens at `/s/:secret` (or a share domain's `/:secret`) and continues at
+`/s/:grantId/<destination>`, reusing ordinary pages, layouts, query hooks, and Action mutations.
+The shell removes the secret from the address bar and exchanges it for an isolated session before
+loading app code or styles. `app/s` is reserved; no separate pages or data hooks are needed.
 
 - Each request is restricted to the Share grant's selected objects, properties, link paths, and Actions.
-- V1 excludes WebSockets, uploads, direct object/link/telemetry writes, and Action-run listing or files.
+- Shared sessions exclude uploads, direct object/link/telemetry writes, Action-run listing or files,
+  and every WebSocket but the live updates of the artifacts a link reaches.
 - Open shared URLs with native `<a href={url}>` links, not programmatic SPA navigation.
 - Shared pages are not indexable or installable as a PWA.
 - In development, shared pages build on demand and require a browser reload after edits; ordinary

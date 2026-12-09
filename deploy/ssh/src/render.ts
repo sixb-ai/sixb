@@ -162,9 +162,12 @@ export function renderSlotUnit(release: DeployRelease, layout: DeploymentLayout)
   ].join("\n")
 }
 
-/** One site per HTTP service, forwarded to the active slot's loopback port. */
+/**
+ * One site per HTTP service, forwarded to the active slot's loopback port, and the share domain's,
+ * which forwards its `/api` and `/ws` to the API and everything else to the app.
+ */
 export function renderCaddySnippet(release: DeployRelease): string {
-  const sites = release.services.flatMap((service) => {
+  const services = release.services.flatMap((service) => {
     if (!service.http) return []
     const pages = service.name === "app"
     return [
@@ -180,7 +183,38 @@ export function renderCaddySnippet(release: DeployRelease): string {
       ].join("\n"),
     ]
   })
+  const sites = [...services, ...shareSite(release)]
   return [`# ${GENERATED}`, "", sites.join("\n\n"), ""].join("\n")
+}
+
+/**
+ * Shared cookies are `SameSite=Strict`, so a shared page reaches the API through its own domain:
+ * a request to the API's would carry none of them.
+ */
+function shareSite(release: DeployRelease): string[] {
+  const api = release.services.find((service) => service.name === "api")
+  const app = release.services.find((service) => service.name === "app")
+  if (!release.shares || !api?.http || !app?.http) return []
+  return [
+    [
+      `${release.shares.domain} {`,
+      "\t@api path /api/* /ws/*",
+      "\thandle @api {",
+      ...compressJson().map((line) => `\t${line}`),
+      `\t\treverse_proxy ${api.http.host}:${api.http.port} {`,
+      "\t\t\tlb_try_duration 5s",
+      ...keepWebSocketsThroughReload(api).map((line) => `\t${line}`),
+      "\t\t}",
+      "\t}",
+      "\thandle {",
+      `\t\treverse_proxy ${app.http.host}:${app.http.port} {`,
+      "\t\t\tlb_try_duration 5s",
+      "\t\t}",
+      "\t}",
+      ...updatePageOnProxyErrors(),
+      "}",
+    ].join("\n"),
+  ]
 }
 
 /**

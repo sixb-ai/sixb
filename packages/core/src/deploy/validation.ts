@@ -25,7 +25,7 @@ const SCALABLE_PROCESS_OPTIONS = [...PROCESS_OPTIONS, "instances"] as const
  */
 export function validateDeployConfig(value: unknown): DeployConfig {
   const config = record(value, "The deploy config")
-  knownKeys(config, ["name", "domain", "target", "env", "services", "processes"], "")
+  knownKeys(config, ["name", "domain", "target", "env", "services", "processes", "shares"], "")
 
   name(config.name, "name")
   if (config.domain !== undefined) domain(config.domain, "domain")
@@ -33,6 +33,7 @@ export function validateDeployConfig(value: unknown): DeployConfig {
   if (config.env !== undefined) env(config.env, "env")
   if (config.services !== undefined) services(config.services)
   if (config.processes !== undefined) processes(config.processes)
+  if (config.shares !== undefined) shares(config.shares)
 
   return value as DeployConfig
 }
@@ -51,6 +52,12 @@ function target(value: unknown): void {
   ) {
     throw new Error(`[SixbDeploy] target is not a deploy target. ${hint}`)
   }
+}
+
+function shares(value: unknown): void {
+  const config = record(value, "shares")
+  knownKeys(config, ["domain"], "shares")
+  domain(config.domain, "shares.domain")
 }
 
 function services(value: unknown): void {

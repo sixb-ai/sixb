@@ -2,6 +2,7 @@ import { prepareActivityArrival, preserveSixbActivityArrival } from "./activity-
 import { stopSixbActivityCapture } from "./activity-tracker"
 import {
   configureSixbClient as configureGeneratedSixbClient,
+  createSixbClient,
   normalizeSixbApiBaseUrl,
   SIXB_CSRF_TOKEN_RESPONSE_HEADER_NAME,
 } from "./api"
@@ -80,9 +81,9 @@ export type SixbSharedAccessSession = ExchangeSharedAccessResponse
 
 export interface SixbSharedBrowserClientController extends SixbBrowserClientController {
   readonly grantId: string
-  exchange(secret: string): Promise<SixbSharedAccessSession>
+  /** Adopts the session the link's exchange opened for this grant. */
+  accept(session: SixbSharedAccessSession): SixbSharedAccessSession
   getSession(): Promise<SixbSharedAccessSession>
-  establish(secret: string | null): Promise<SixbSharedAccessSession>
   signOut(): Promise<SignOutSharedAccessResponse>
 }
 
@@ -212,6 +213,30 @@ export function configureSixbBrowserClient(
 }
 
 /**
+ * Opens a session for a shared link's secret. The session names the link's grant, which then
+ * configures the shared client.
+ */
+export async function exchangeSixbSharedLink(
+  config: SixbBrowserRuntimeConfig,
+  secret: string,
+  options: { readonly fetch?: typeof fetch } = {}
+): Promise<SixbSharedAccessSession> {
+  if (typeof secret !== "string" || !/^[0-9A-Za-z]{22}$/.test(secret)) {
+    throw new Error("[SixbClient] Shared link secret is invalid.")
+  }
+  const { data } = await exchangeSharedAccess({
+    client: createSixbClient({
+      baseUrl: config.api.baseUrl,
+      credentials: "include",
+      fetch: options.fetch,
+    }),
+    body: { secret },
+    throwOnError: true,
+  })
+  return data
+}
+
+/**
  * Configures the package singleton for one Share authority. Once established, ordinary generated
  * SDK functions, object queries, and React hooks use the same client without a resource facade.
  */
@@ -279,17 +304,10 @@ export function configureSixbSharedBrowserClient(
     getCsrfToken() {
       return csrfToken
     },
-    async exchange(secret) {
-      assertSharedSecret(secret)
-      csrfToken = null
-      return acceptSession(await exchangeSharedSession(options.grantId, secret))
-    },
+    accept: acceptSession,
     async getSession() {
       csrfToken = null
       return acceptSession(await getSharedSession(options.grantId))
-    },
-    async establish(secret) {
-      return secret === null ? await controller.getSession() : await controller.exchange(secret)
     },
     async signOut() {
       const result = await signOutSharedSession(options.grantId)
@@ -381,18 +399,6 @@ function installVisibleSessionActivity(
   }
 }
 
-async function exchangeSharedSession(
-  grantId: string,
-  secret: string
-): Promise<SixbSharedAccessSession> {
-  const { data } = await exchangeSharedAccess({
-    path: { grantId },
-    body: { secret },
-    throwOnError: true,
-  })
-  return data
-}
-
 async function getSharedSession(grantId: string): Promise<SixbSharedAccessSession> {
   const { data } = await getSharedAccessSession({
     path: { grantId },
@@ -407,12 +413,6 @@ async function signOutSharedSession(grantId: string): Promise<SignOutSharedAcces
     throwOnError: true,
   })
   return data
-}
-
-function assertSharedSecret(secret: unknown): asserts secret is string {
-  if (typeof secret !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(secret)) {
-    throw new Error("[SixbClient] Shared access secret is invalid.")
-  }
 }
 
 function assertSharedAccessSession(
@@ -457,7 +457,7 @@ function isSameOriginDestinationPath(value: unknown): value is string {
   } catch {
     return false
   }
-  return decoded !== "/shared" && !decoded.startsWith("/shared/")
+  return decoded !== "/s" && !decoded.startsWith("/s/")
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
