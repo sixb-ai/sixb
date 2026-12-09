@@ -405,6 +405,88 @@ describe("a step that fails", () => {
     expect(keys).toEqual(["run-1:classify:attempt:1", "run-1:classify:attempt:1"])
   })
 
+  // Before the fix any error named `AbortError` counted as the worker stopping: the step was not
+  // retried, and its run ended `cancelled`. Check `error.name === "AbortError"` again beside
+  // `context.signal.aborted` in the step executor's attempt loop to watch it.
+  test("retries an AbortError the step throws itself, as when its own fetch timeout fires", async () => {
+    let calls = 0
+    const fetchQuote = defineWorkflowStep("classify")
+      .input({ thread: ref(EmailThread) })
+      .output({ kind: "string" })
+      .run(() => {
+        calls += 1
+        if (calls === 1) throw new DOMException("The operation was aborted.", "AbortError")
+        return { kind: "invoice" }
+      })
+    const target = project(
+      defineWorkflow("classify-thread")
+        .input({ thread: ref(EmailThread) })
+        .then(fetchQuote)
+    )
+    await request(target, "run-1")
+
+    const delivery = deliver(target, "run-1")
+    await advance(2_000)
+
+    expect((await delivery).status).toBe("succeeded")
+    expect(calls).toBe(2)
+    expect((await readNodes(target, "run-1"))[0]).toMatchObject({ status: "succeeded", attempt: 2 })
+  })
+
+  // Check `error.name === "AbortError"` again beside the signal in `throwNodeExecutionError` and in
+  // `statusForFailure` to watch the run end `cancelled`, which a run retry cannot take back.
+  test("fails its run, not cancels it, when its last attempt throws an AbortError", async () => {
+    const fetchQuote = defineWorkflowStep("classify", { retry: { attempts: 1 } })
+      .input({ thread: ref(EmailThread) })
+      .output({ kind: "string" })
+      .run(() => {
+        throw new DOMException("The operation was aborted.", "AbortError")
+      })
+    const target = project(
+      defineWorkflow("classify-thread")
+        .input({ thread: ref(EmailThread) })
+        .then(fetchQuote)
+    )
+    await request(target, "run-1")
+
+    await deliver(target, "run-1").catch((error) => error)
+
+    expect(await readRun(target, "run-1")).toMatchObject({
+      status: "failed",
+      error: { code: "workflow.node_failed" },
+    })
+  })
+
+  test("leaves a run cancelled while its step ran cancelled, whatever the step throws after", async () => {
+    let calls = 0
+    const gate = Promise.withResolvers<void>()
+    const fetchQuote = defineWorkflowStep("classify")
+      .input({ thread: ref(EmailThread) })
+      .output({ kind: "string" })
+      .run(async () => {
+        calls += 1
+        await gate.promise
+        throw new DOMException("The operation was aborted.", "AbortError")
+      })
+    const target = project(
+      defineWorkflow("classify-thread")
+        .input({ thread: ref(EmailThread) })
+        .then(fetchQuote)
+    )
+    await request(target, "run-1")
+
+    const delivery = deliver(target, "run-1").catch((error) => error)
+    await settle()
+    await target.runs.cancel({ projectId, id: "run-1" })
+    gate.resolve()
+    await delivery
+    await advance(2_000)
+
+    expect(calls).toBe(1)
+    expect((await readRun(target, "run-1")).status).toBe("cancelled")
+    expect((await readNodes(target, "run-1"))[0]).toMatchObject({ status: "cancelled", attempt: 1 })
+  })
+
   // Drop the `attempt` segment from the step executor's `attemptKey` to watch the key become the
   // id an action node at index 1 requests its action run under.
   test("gives an attempt a key no record the run derives can have, whatever its node key", async () => {

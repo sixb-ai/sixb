@@ -1,7 +1,7 @@
 import { createSixbError } from "@sixb/core/internal/errors"
 import type { WorkflowIOSnapshot, WorkflowNodeDefinition } from "@sixb/core/internal/workflows"
 import type { WorkflowRunRecord } from "@sixb/core/storage"
-import { isAbortError, throwIfAborted } from "../normalize"
+import { throwIfAborted } from "../normalize"
 import type { WorkflowRunRecorder } from "../recorder"
 import type {
   PreparedWorkflowNode,
@@ -134,7 +134,7 @@ function throwNodeExecutionError(
   },
   nodeRunId?: string
 ): never {
-  if (input.context.signal.aborted || isAbortError(error)) {
+  if (input.context.signal.aborted) {
     throw error
   }
 

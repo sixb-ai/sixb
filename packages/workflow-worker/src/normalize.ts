@@ -12,15 +12,14 @@ export function throwIfAborted(signal: AbortSignal): void {
   }
 }
 
-export function isAbortError(error: unknown): boolean {
-  return error instanceof Error && error.name === "AbortError"
-}
-
+/**
+ * Only the worker's own signal cancels: an `AbortError` a step throws, from a timeout of its own on
+ * a `fetch` for one, is the step failing.
+ */
 export function statusForFailure(
-  signal: AbortSignal,
-  error: unknown
+  signal: AbortSignal
 ): Extract<WorkflowRunStatus, "failed" | "cancelled"> {
-  return signal.aborted || isAbortError(error) ? "cancelled" : "failed"
+  return signal.aborted ? "cancelled" : "failed"
 }
 
 export function isRecord(value: unknown): value is Record<string, unknown> {

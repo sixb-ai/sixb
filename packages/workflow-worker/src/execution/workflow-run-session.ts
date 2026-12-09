@@ -607,7 +607,7 @@ export class WorkflowRunSession {
   }
 
   async finishAfterError(error: unknown): Promise<void> {
-    const status = statusForFailure(this.dependencies.signal, error)
+    const status = statusForFailure(this.dependencies.signal)
     if (!this.dependencies.recorder.hasStarted || this.dependencies.recorder.hasFinished) {
       return
     }
