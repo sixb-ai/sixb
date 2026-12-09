@@ -344,6 +344,7 @@ export function createWorkflowRunOperationScope<T extends WorkflowRunStorage>(
   return createOperationScopedFacade<WorkflowRunStorage>(target, scope, {
     nodes: createOperationScopedFacade(target.nodes, scope),
     agentNodes: createOperationScopedFacade(target.agentNodes, scope),
+    children: createOperationScopedFacade(target.children, scope),
   }) as T
 }
 

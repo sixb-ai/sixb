@@ -259,6 +259,7 @@ events
         | "workflow.node_failed"
         | "workflow.definition_changed"
         | "workflow.step_timeout"
+        | "workflow.child_failed"
         | "ai.usage_limit_exceeded"
         | "ai.usage_limit_unavailable" = event.payload.error.code
       const message: string = event.payload.error.message

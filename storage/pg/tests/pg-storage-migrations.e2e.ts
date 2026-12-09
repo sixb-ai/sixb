@@ -173,6 +173,7 @@ const SHIPPED_MIGRATIONS = [
   "132-workflow-node-attempts",
   "133-workflow-concurrency-keys",
   "134-workflow-node-conditions",
+  "135-workflow-children",
 ]
 
 const steps = postgresStorageMigrations.steps
@@ -773,6 +774,48 @@ describe("Postgres storage migrations", () => {
       )
       expect(check).toEqual({ convalidated: false })
       expect(await insertNode(2, "branch").catch((error) => error)).toBeInstanceOf(Error)
+    })
+  })
+
+  test("runs from before 135 have no parent, and a node can run a workflow", async () => {
+    // Removal proof: drop 135's DROP CONSTRAINT; the old check rejects the forEach node below. Drop
+    // 'intervention' from its list and the node run recorded before that kind was removed can no
+    // longer be cancelled.
+    const index = indexOf("135-workflow-children")
+    await withDatabase({ migrateThrough: index }, async ({ storage, sql, migrateThrough }) => {
+      await sql.unsafe(
+        `INSERT INTO workflow_node_runs (project_id, id, workflow_run_id, workflow_id, node_index,
+           node_type, node_id, node_key, status, input, started_at)
+         VALUES ('project-a', 'run:node:0', 'run', 'history', 0, 'step', 'list', 'list',
+           'succeeded', '{}', now()),
+           ('project-a', 'older:node:0', 'older', 'history', 0, 'intervention', 'review', 'review',
+           'waiting', '{}', now())`
+      )
+
+      await migrateThrough(index + 1)
+      await sql.unsafe(
+        "UPDATE workflow_node_runs SET status = 'cancelled' WHERE id = 'older:node:0'"
+      )
+      await sql.unsafe(
+        `INSERT INTO workflow_node_runs (project_id, id, workflow_run_id, workflow_id, node_index,
+           node_type, node_id, node_key, status, input, started_at)
+         VALUES ('project-a', 'run:node:1', 'run', 'history', 1, 'forEach', 'classify',
+           'classify', 'waiting', '{"items":2}', now())`
+      )
+
+      const nodes = await storage.workflowRuns.nodes.list({
+        projectId: "project-a",
+        workflowRunId: "run",
+        order: "asc",
+      })
+      expect(nodes.nodes.map((node) => node.nodeType)).toEqual(["step", "forEach"])
+
+      const [check] = await sql.unsafe<{ convalidated: boolean }[]>(
+        `SELECT convalidated FROM pg_constraint
+         WHERE conrelid = 'workflow_node_runs'::regclass
+           AND conname = 'workflow_node_runs_node_type_check'`
+      )
+      expect(check).toEqual({ convalidated: false })
     })
   })
 

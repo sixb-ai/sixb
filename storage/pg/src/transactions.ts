@@ -21,20 +21,20 @@ import { explainPgError, isConnectionLost } from "./storage-errors"
 export type PgStoreClient = SQL | SQLClient
 
 export interface RunPgTransactionOptions {
-  /** Open the transaction at an explicit isolation; omit for the server default. */
+  /**
+   * The isolation the work needs. A transaction this opens always names its level: this one, or
+   * READ COMMITTED, so no store depends on the server's `default_transaction_isolation`. Inside an
+   * outer transaction of this provider, a work that needs READ COMMITTED refuses to join one at a
+   * stricter level, whose snapshot would hide what the writes before it committed.
+   */
   readonly isolation?: "readCommitted" | "repeatableRead" | "serializable"
 }
 
-type PgTransactionIsolation =
-  | "unverifiedDefault"
-  | "readCommitted"
-  | "repeatableRead"
-  | "serializable"
+type PgTransactionIsolation = "readCommitted" | "repeatableRead" | "serializable"
 
 // The isolation level is folded into `BEGIN` rather than a separate `SET TRANSACTION`: one
 // round-trip instead of two, and the level takes effect before any statement of the transaction.
 const BEGIN_STATEMENTS: Readonly<Record<PgTransactionIsolation, string>> = {
-  unverifiedDefault: "BEGIN",
   readCommitted: "BEGIN ISOLATION LEVEL READ COMMITTED",
   repeatableRead: "BEGIN ISOLATION LEVEL REPEATABLE READ",
   serializable: "BEGIN ISOLATION LEVEL SERIALIZABLE",
@@ -50,10 +50,11 @@ export async function runPgTransaction<T>(
   options: RunPgTransactionOptions = {}
 ): Promise<T> {
   if (!canStartPgTransaction(sql)) {
+    assertJoinable(sql, options.isolation)
     return run(sql)
   }
 
-  const isolation = options.isolation ?? "unverifiedDefault"
+  const isolation = options.isolation ?? "readCommitted"
   try {
     return await withReservedPgConnection(sql, (tx) => {
       pgTransactionClients.add(tx)
@@ -109,7 +110,7 @@ export async function withReservedPgConnection<T>(
 export async function runPgTransactionOn<T>(
   connection: ReservedSQL,
   run: () => Promise<T>,
-  isolation: PgTransactionIsolation = "unverifiedDefault"
+  isolation: PgTransactionIsolation = "readCommitted"
 ): Promise<T> {
   await connection.unsafe(BEGIN_STATEMENTS[isolation])
   const result = await undoOnFailure(run, () => connection.unsafe("ROLLBACK"))
@@ -142,6 +143,23 @@ export async function undoOnFailure<T>(
     }
     throw error
   }
+}
+
+/**
+ * A work that needs READ COMMITTED decides under a row lock and must read what the writer before
+ * it committed: inside a stricter transaction of this provider, it would read an older snapshot,
+ * and fail or miscount. It refuses instead, saying which. A transaction someone else opened on the
+ * connection has no known level, and is joined as it is.
+ */
+function assertJoinable(sql: PgStoreClient, required: RunPgTransactionOptions["isolation"]): void {
+  if (required !== "readCommitted") return
+
+  const outer = activePgTransactions.get(sql)
+  if (outer !== "repeatableRead" && outer !== "serializable") return
+
+  throw new Error(
+    `[SixbPg] This storage operation needs READ COMMITTED, and runs inside a ${outer === "serializable" ? "SERIALIZABLE" : "REPEATABLE READ"} transaction, whose snapshot hides what others committed since it began. Call it outside that transaction, or open the transaction without an isolation.`
+  )
 }
 
 /**

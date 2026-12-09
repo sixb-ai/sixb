@@ -17,16 +17,20 @@ import {
 import { withEarlierError } from "./attempts"
 import { WorkflowRunError } from "./errors"
 import {
+  assertQueuesChildren,
   assertWorkflowAgentNodeRunExecution,
   assertWorkflowRunExecution,
   compareQueued,
+  countWorkflowChildren,
   isAheadInKey,
+  isInLine,
   planWorkflowRunClaim,
   selectLostWorkflowRuns,
   workflowRunConcurrencyLimit,
 } from "./provider"
 import type {
   CancelledWorkflowRun,
+  CancelQueuedWorkflowChildRunsInput,
   CancelWorkflowAgentNodeRunInput,
   CancelWorkflowRunInput,
   ClaimWorkflowRunInput,
@@ -49,6 +53,7 @@ import type {
   LostWorkflowRunRecord,
   ParkedWorkflowRun,
   ParkWorkflowRunInput,
+  QueueWorkflowChildRunsInput,
   QueueWorkflowRunInput,
   ReclaimWorkflowAgentNodeRunInput,
   RecordWorkflowRunDefinitionInput,
@@ -64,6 +69,7 @@ import type {
   WokenWorkflowRun,
   WorkflowAgentNodeRunRecord,
   WorkflowAgentNodeRunStorage,
+  WorkflowChildRunStorage,
   WorkflowConcurrencyKeyInput,
   WorkflowDefinitionRecord,
   WorkflowDefinitionStorage,
@@ -105,6 +111,10 @@ function inKey(run: WorkflowRunRecord, key: WorkflowConcurrencyKeyInput): boolea
   )
 }
 
+function isActiveRun(run: Pick<WorkflowRunRecord, "status">): boolean {
+  return run.status === "queued" || run.status === "running" || run.status === "waiting"
+}
+
 function assertNonNegativeInteger(value: number, fieldName: string): void {
   if (!Number.isInteger(value) || value < 0) {
     throw new WorkflowRunError(`[Sixb] Workflow run ${fieldName} must be a non-negative integer.`)
@@ -116,6 +126,13 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
   readonly agentNodes: InMemoryWorkflowAgentNodeRunStorage
   readonly definitions = new InMemoryWorkflowDefinitionStorage()
   readonly joins = new InMemoryWorkflowRunJoinStorage()
+  readonly children: WorkflowChildRunStorage = {
+    queue: async (input) => this.queueChildren(input),
+    count: async (params) => countWorkflowChildren(this.childrenOf(params)),
+    admitted: async (params) => this.admittedChildren(params),
+    cancelQueued: async (input) => this.cancelQueuedChildren(input),
+    listOrphaned: async (params) => this.listOrphanedChildren(params),
+  }
 
   private readonly runs = new Map<string, WorkflowRunRecord>()
   /** Wakes that landed while their run was running, for the node it parks on next. */
@@ -210,7 +227,12 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
     const limit = workflowRunConcurrencyLimit(existing, input)
     const ahead = limit === undefined ? [] : this.runsAhead(existing).slice(0, limit)
 
-    const plan = planWorkflowRunClaim(cloneRecord(existing), input, ahead)
+    const parent =
+      existing.parentRunId === undefined
+        ? undefined
+        : (this.runs.get(storageKey(input.projectId, existing.parentRunId)) ?? null)
+
+    const plan = planWorkflowRunClaim(cloneRecord(existing), input, ahead, parent)
     if (!plan.take) return plan.claim
 
     const { outcome, startedAt, attempt, execution, definitionHash } = plan
@@ -235,7 +257,7 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
 
   async oldestQueued(input: WorkflowConcurrencyKeyInput): Promise<WorkflowRunRecord | null> {
     const [oldest] = [...this.runs.values()]
-      .filter((run) => run.status === "queued" && inKey(run, input))
+      .filter((run) => run.status === "queued" && isInLine(run) && inKey(run, input))
       .sort(compareQueued)
 
     return oldest ? cloneRecord(oldest) : null
@@ -272,6 +294,153 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
       .filter((other) => inKey(other, key) && isAheadInKey(other, run))
       .sort((left, right) => Number(left.status === "queued") - Number(right.status === "queued"))
       .map((other) => cloneRecord(other))
+  }
+
+  private childrenOf(params: {
+    readonly projectId: string
+    readonly parentNodeRunId: string
+  }): WorkflowRunRecord[] {
+    return [...this.runs.values()].filter(
+      (run) => run.projectId === params.projectId && run.parentNodeRunId === params.parentNodeRunId
+    )
+  }
+
+  private async queueChildren(
+    input: QueueWorkflowChildRunsInput
+  ): Promise<readonly WorkflowRunRecord[]> {
+    assertQueuesChildren(this.runs.get(storageKey(input.projectId, input.parentRunId)), input)
+
+    const queuedAt = new Date(input.queuedAt ?? new Date())
+    const queued: WorkflowRunRecord[] = []
+
+    for (const child of input.runs) {
+      const run = await this.queue({ ...child, projectId: input.projectId, queuedAt })
+      const linked: WorkflowRunRecord = {
+        ...run,
+        parentRunId: input.parentRunId,
+        parentNodeRunId: input.parentNodeRunId,
+        ...(child.itemIndex === undefined ? {} : { itemIndex: child.itemIndex }),
+        ...(input.siblingLimit === undefined ? {} : { siblingLimit: input.siblingLimit }),
+      }
+
+      this.runs.set(storageKey(input.projectId, run.id), cloneRecord(linked))
+      queued.push(linked)
+    }
+
+    if (input.siblingLimit !== undefined) {
+      this.admitChildren(input.projectId, input.parentNodeRunId, input.siblingLimit, queuedAt)
+    }
+
+    return queued.map((run) => cloneRecord(this.requireExistingWorkflowRun(run.projectId, run.id)))
+  }
+
+  /** Admits a node's next queued children, in item order, as many as its limit leaves room for. */
+  private admitChildren(
+    projectId: string,
+    parentNodeRunId: string,
+    limit: number,
+    admittedAt: Date
+  ): void {
+    const children = this.childrenOf({ projectId, parentNodeRunId })
+    const admitted = children.filter((child) => child.admittedAt && isActiveRun(child)).length
+
+    const next = children
+      .filter((child) => child.status === "queued" && child.admittedAt === undefined)
+      .sort((left, right) => (left.itemIndex ?? 0) - (right.itemIndex ?? 0))
+      .slice(0, Math.max(limit - admitted, 0))
+
+    for (const child of next) {
+      this.runs.set(storageKey(projectId, child.id), {
+        ...child,
+        admittedAt: new Date(admittedAt),
+      })
+    }
+  }
+
+  private admittedChildren(params: {
+    readonly projectId: string
+    readonly parentNodeRunId: string
+    readonly admittedAt: Date
+  }): readonly WorkflowRunRecord[] {
+    return this.childrenOf(params)
+      .filter(
+        (child) =>
+          child.status === "queued" && child.admittedAt?.getTime() === params.admittedAt.getTime()
+      )
+      .sort((left, right) => (left.itemIndex ?? 0) - (right.itemIndex ?? 0))
+      .map((child) => cloneRecord(child))
+  }
+
+  private async cancelQueuedChildren(
+    input: CancelQueuedWorkflowChildRunsInput
+  ): Promise<readonly WorkflowRunRecord[]> {
+    const queued = [...this.runs.values()]
+      .filter(
+        (run) =>
+          run.projectId === input.projectId &&
+          run.parentRunId === input.parentRunId &&
+          run.status === "queued"
+      )
+      .sort((left, right) => (left.itemIndex ?? 0) - (right.itemIndex ?? 0))
+      .slice(0, input.limit)
+
+    const cancelled: WorkflowRunRecord[] = []
+    for (const run of queued) {
+      cancelled.push(
+        await this.finish({
+          projectId: input.projectId,
+          id: run.id,
+          status: "cancelled",
+          ...(input.cancelledAt ? { finishedAt: input.cancelledAt } : {}),
+          ...(input.error ? { error: input.error } : {}),
+        })
+      )
+    }
+
+    return cancelled
+  }
+
+  private listOrphanedChildren(params: {
+    readonly projectId: string
+    readonly limit: number
+  }): readonly WorkflowRunRecord[] {
+    return [...this.runs.values()]
+      .filter((run) => {
+        if (run.projectId !== params.projectId || run.parentRunId === undefined) return false
+        if (!isActiveRun(run)) return false
+
+        const parent = this.runs.get(storageKey(run.projectId, run.parentRunId))
+        return parent === undefined || !isActiveRun(parent)
+      })
+      .slice(0, params.limit)
+      .map((run) => cloneRecord(run))
+  }
+
+  /**
+   * A child that ended, as part of its end: while its parent is active, it admits the node's next
+   * queued children it makes room for, and the last child's end makes the parent due, which a
+   * parent still running keeps for its park.
+   */
+  private async settleEndedChild(run: WorkflowRunRecord): Promise<void> {
+    const { parentRunId, parentNodeRunId } = run
+    if (parentRunId === undefined || parentNodeRunId === undefined) return
+
+    const parent = this.runs.get(storageKey(run.projectId, parentRunId))
+    if (!parent || !isActiveRun(parent) || parent.status === "queued") return
+
+    if (run.siblingLimit !== undefined) {
+      this.admitChildren(
+        run.projectId,
+        parentNodeRunId,
+        run.siblingLimit,
+        run.finishedAt ?? new Date()
+      )
+    }
+
+    const children = this.childrenOf({ projectId: run.projectId, parentNodeRunId })
+    if (children.some(isActiveRun)) return
+
+    await this.wake({ projectId: run.projectId, id: parentRunId, nodeRunId: parentNodeRunId })
   }
 
   async releaseExecution(input: ReleaseRunExecutionInput): Promise<void> {
@@ -315,6 +484,7 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
 
     this.runs.set(storageKey(input.projectId, input.id), cloneRecord(next))
     this.keptWakes.delete(storageKey(input.projectId, input.id))
+    await this.settleEndedChild(next)
     return cloneRecord(next)
   }
 
@@ -514,13 +684,25 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
       .filter((record) => (input.workflowId ? record.workflowId === input.workflowId : true))
       .filter((record) => (workflowIds ? workflowIds.has(record.workflowId) : true))
       .filter((record) =>
+        input.parentRunId === undefined ? true : (record.parentRunId ?? null) === input.parentRunId
+      )
+      .filter((record) =>
+        input.parentNodeRunId === undefined
+          ? true
+          : record.parentNodeRunId === input.parentNodeRunId
+      )
+      .filter((record) =>
         matchesRunListDateFilters(record, {
           statuses,
           startedAfter: input.startedAfter,
           startedBefore: input.startedBefore,
         })
       )
-      .sort((left, right) => compareStartedAt(left, right, order))
+      .sort((left, right) =>
+        input.parentNodeRunId === undefined
+          ? compareStartedAt(left, right, order)
+          : ((left.itemIndex ?? 0) - (right.itemIndex ?? 0)) * (order === "asc" ? 1 : -1)
+      )
 
     const { page, total, hasMore } = paginate(filtered, input)
 

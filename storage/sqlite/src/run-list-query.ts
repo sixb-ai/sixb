@@ -58,7 +58,8 @@ export function queryRunList<TRow>(input: {
   readonly args: readonly SqliteValue[]
   readonly order?: "asc" | "desc"
   /** Orders by this instead of when each row started: a run's nodes come in node order. */
-  readonly orderColumn?: "node_index"
+  /** `item_index`: a node's children, in item order. */
+  readonly orderColumn?: "node_index" | "item_index"
   readonly limit?: number
   readonly offset?: number
 }): { readonly rows: readonly TRow[]; readonly total: number; readonly hasMore: boolean } {

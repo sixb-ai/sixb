@@ -508,12 +508,12 @@ describe("WorkflowWorker", () => {
     )
     await worker.stop()
 
-    // As a newer version would leave it: waiting on child runs, due now.
+    // As a newer version would leave it: waiting for an event, due now.
     const parked = await runs.getById({ projectId: sixb.id, id: runId })
     const memory = runs as unknown as { runs: Map<string, typeof parked> }
     memory.runs.set(`${sixb.id}:${runId}`, {
       ...parked!,
-      wait: { reason: "children", nodeRunId: `${runId}:node:1`, wakeAt: new Date(0) },
+      wait: { reason: "event", nodeRunId: `${runId}:node:1`, wakeAt: new Date(0) },
     })
 
     const delivery = await worker.claimDelivery(resumeDelivery(sixb.id, runId, 3))

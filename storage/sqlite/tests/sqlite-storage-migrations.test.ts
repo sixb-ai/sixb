@@ -248,6 +248,7 @@ const shippedMigrationIds = [
   "126-workflow-node-attempts",
   "127-workflow-concurrency-keys",
   "128-workflow-node-conditions",
+  "129-workflow-children",
 ]
 
 afterEach(async () => {
@@ -955,6 +956,59 @@ describe("SQLite storage migrations", () => {
            '{}', ?, ?), ('p', 'run:node:2', 'run', 'classify', 2, 'end', 'end', 'end',
            'succeeded', '{}', ?, ?)`,
         [at, at, at, at]
+      )
+      expect(
+        db
+          .query(
+            "SELECT count(*) AS count FROM sqlite_master WHERE type = 'index' AND tbl_name = 'workflow_node_runs'"
+          )
+          .get()
+      ).toEqual({ count: 8 })
+    } finally {
+      db.close()
+    }
+  })
+
+  // Removal proof: keep 128's CHECK in 129 and inserting a forEach node fails; drop 129's INSERT
+  // and the node run is gone; drop 'intervention' from its CHECK and the rebuild fails on the node
+  // run recorded before that kind was removed.
+  test("rebuilds node runs from before 129, with nodes that run workflows allowed", async () => {
+    const db = new Database(":memory:")
+    try {
+      db.run("PRAGMA foreign_keys = ON")
+      const steps = sqliteStorageMigrations.steps
+      const index = steps.findIndex((step) => step.id === "129-workflow-children")
+      for (const step of steps.slice(0, index)) await step.up(db)
+
+      const at = "2026-11-29T09:00:00.000Z"
+      db.run(
+        `INSERT INTO workflow_runs (project_id, id, execution_id, workflow_id, status, input,
+           started_at, attempt) VALUES ('p', 'run', 'exec-run', 'history', 'waiting', '{}', ?, 1)`,
+        [at]
+      )
+      db.run(
+        `INSERT INTO workflow_node_runs (project_id, id, workflow_run_id, workflow_id, node_index,
+           node_type, node_id, node_key, status, input, started_at, attempt)
+         VALUES ('p', 'run:node:0', 'run', 'history', 0, 'intervention', 'review', 'review',
+           'waiting', '{}', ?, 1)`,
+        [at]
+      )
+      db.run("PRAGMA foreign_keys = OFF")
+      await steps[index]?.up(db)
+      db.run("PRAGMA foreign_keys = ON")
+      expect(db.query("PRAGMA foreign_key_check").all()).toEqual([])
+
+      expect(db.query("SELECT id FROM workflow_node_runs").all()).toEqual([{ id: "run:node:0" }])
+      expect(db.query("SELECT parent_run_id, item_index FROM workflow_runs").all()).toEqual([
+        { parent_run_id: null, item_index: null },
+      ])
+
+      db.run(
+        `INSERT INTO workflow_node_runs (project_id, id, workflow_run_id, workflow_id, node_index,
+           node_type, node_id, node_key, status, input, started_at)
+         VALUES ('p', 'run:node:1', 'run', 'history', 1, 'forEach', 'classify', 'classify',
+           'waiting', '{"items":2}', ?)`,
+        [at]
       )
       expect(
         db

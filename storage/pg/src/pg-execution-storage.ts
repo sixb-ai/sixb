@@ -105,6 +105,77 @@ export class PgExecutionStorage implements ExecutionStorage {
     }
   }
 
+  /**
+   * One statement for the batch. The parents they name are read once each, not once per record:
+   * a batch of child runs shares one.
+   */
+  async createMany(inputs: readonly CreateExecutionInput[]): Promise<readonly ExecutionRecord[]> {
+    if (inputs.length === 0) return []
+
+    const parents = new Map<string, Promise<ExecutionRecord | null>>()
+    const getExecution = (params: { readonly projectId: string; readonly id: string }) => {
+      const key = `${params.projectId}:${params.id}`
+      const read = parents.get(key) ?? this.getById(params)
+      parents.set(key, read)
+      return read
+    }
+
+    const rows = []
+    for (const input of inputs) {
+      const record = await prepareExecutionRecord(input, {
+        auth: this.auth,
+        getExecution,
+        getShareSession: (params) => this.shareSessions.getById(params),
+      })
+      const row = executionRecordToStorageRow(record)
+      rows.push({
+        project_id: row.projectId,
+        id: row.id,
+        executor_kind: row.executorKind,
+        executor_id: row.executorId,
+        source_kind: row.sourceKind,
+        source_id: row.sourceId,
+        requested_by_user_id: row.requestedByUserId,
+        requested_by_service_account_id: row.requestedByServiceAccountId,
+        requester_group_ids: row.requesterGroupIds,
+        correlation_id: row.correlationId,
+        parent_execution_id: row.parentExecutionId,
+        authority_kind: row.authorityKind,
+        authority_user_id: row.authorityUserId,
+        authority_service_account_id: row.authorityServiceAccountId,
+        authority_session_id: row.authoritySessionId,
+        authority_access_token_id: row.authorityAccessTokenId,
+        authority_primitive_kind: row.authorityPrimitiveKind,
+        authority_primitive_id: row.authorityPrimitiveId,
+        authority_kernel_operation: row.authorityKernelOperation,
+        authority_delegation_kind: row.authorityDelegationKind,
+        authority_delegation_id: row.authorityDelegationId,
+        authority_delegation_session_id: row.authorityDelegationSessionId,
+        created_at: row.createdAt,
+      })
+    }
+
+    try {
+      const created = await this.sql<PgExecutionRow[]>`
+        INSERT INTO executions (project_id, id, executor_kind, executor_id, source_kind, source_id, requested_by_user_id, requested_by_service_account_id, requester_group_ids, correlation_id, parent_execution_id, authority_kind, authority_user_id, authority_service_account_id, authority_session_id, authority_access_token_id, authority_primitive_kind, authority_primitive_id, authority_kernel_operation, authority_delegation_kind, authority_delegation_id, authority_delegation_session_id, created_at)
+        SELECT project_id, id, executor_kind, executor_id, source_kind, source_id, requested_by_user_id, requested_by_service_account_id, requester_group_ids, correlation_id, parent_execution_id, authority_kind, authority_user_id, authority_service_account_id, authority_session_id, authority_access_token_id, authority_primitive_kind, authority_primitive_id, authority_kernel_operation, authority_delegation_kind, authority_delegation_id, authority_delegation_session_id, created_at
+        FROM jsonb_to_recordset(${JSON.stringify(rows)}::text::jsonb) AS row (project_id TEXT, id TEXT, executor_kind TEXT, executor_id TEXT, source_kind TEXT, source_id TEXT, requested_by_user_id TEXT, requested_by_service_account_id TEXT, requester_group_ids JSONB, correlation_id TEXT, parent_execution_id TEXT, authority_kind TEXT, authority_user_id TEXT, authority_service_account_id TEXT, authority_session_id TEXT, authority_access_token_id TEXT, authority_primitive_kind TEXT, authority_primitive_id TEXT, authority_kernel_operation TEXT, authority_delegation_kind TEXT, authority_delegation_id TEXT, authority_delegation_session_id TEXT, created_at TIMESTAMPTZ)
+        RETURNING *
+      `
+      const byId = new Map(created.map((row) => [row.id, pgExecutionRecord(row)]))
+      return rows.flatMap((row) => byId.get(row.id) ?? [])
+    } catch (error) {
+      if (isUniqueViolation(error)) {
+        throw new ExecutionStorageError(
+          "duplicate_execution",
+          "[SixbPg] One of these executions already exists.",
+          { cause: error }
+        )
+      }
+      throw error
+    }
+  }
+
   async getById(params: {
     readonly projectId: string
     readonly id: string
