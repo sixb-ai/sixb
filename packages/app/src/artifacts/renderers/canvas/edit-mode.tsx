@@ -118,16 +118,12 @@ export function useBoardEditing(
           const choose = node.type !== "point"
           const isSelected = choose && chosen.has(node.id)
           const same =
-            was &&
-            madeFrom.get(was) === node &&
-            !!was.draggable === choose &&
-            !!was.selected === isSelected &&
-            !was.dragging
+            was && madeFrom.get(was) === node && !!was.selected === isSelected && !was.dragging
           if (same) return was
 
           const next: Node = {
             ...node,
-            ...(choose ? { draggable: true, selectable: true, selected: isSelected } : {}),
+            ...(choose ? { ...PRESSED_AS_THE_BOARD_SAYS, selected: isSelected } : {}),
             ...(was?.measured ? { measured: was.measured } : {}),
             ...(was?.dragging ? { position: was.position, dragging: true } : {}),
           }
@@ -141,11 +137,11 @@ export function useBoardEditing(
         const next = graph.edges.map((edge) => {
           const was = drawn.get(edge.id)
           const isSelected = chosen.has(edge.id)
-          const same =
-            was && madeFrom.get(was) === edge && !!was.selectable && !!was.selected === isSelected
+          const same = was && madeFrom.get(was) === edge && !!was.selected === isSelected
           if (same) return was
 
-          const next: Edge = { ...edge, selectable: true, selected: isSelected }
+          // An arrow leaves it to the board as well.
+          const next: Edge = { ...edge, selectable: undefined, selected: isSelected }
           madeFrom.set(next, edge)
           return next
         })
@@ -380,6 +376,13 @@ export function useBoardEditing(
     },
   }
 }
+
+/**
+ * An item of a canvas being edited says nothing of whether a press selects or moves it: the board
+ * does, for all of them at once, so the hand, Space held, or a comment being placed takes the
+ * press from every item. React Flow lets an item's own word win over the board's.
+ */
+const PRESSED_AS_THE_BOARD_SAYS = { draggable: undefined, selectable: undefined }
 
 /** Whether two lists hold the same items, in the same order. */
 function sameItems<T>(left: readonly T[], right: readonly T[]): boolean {

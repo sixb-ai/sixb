@@ -245,6 +245,106 @@ describe("a canvas in the viewer, edited", () => {
     view.unmount()
   })
 
+  test("moves nothing with the hand or Space held: a press pans wherever it lands", async () => {
+    // Reproduce by giving each edited item `draggable: true, selectable: true` of its own in
+    // useBoardEditing: React Flow lets an item's word win over the board's, so the hand, and
+    // Space, drag and select the note they are pressed on instead of panning.
+    const { view } = await mountEdited()
+    const canvas = view.getByRole("region")
+    const note = () => view.container.querySelector('.react-flow__node[data-id="ask"]')
+    // What a press on the note would do, and whether it shows what draws an arrow out of it.
+    const pressed = () => ({
+      moves: note()?.classList.contains("draggable"),
+      selects: note()?.classList.contains("selectable"),
+      connects: note()?.querySelector(".react-flow__handle.sixb-connect") !== null,
+    })
+    const arranges = { moves: true, selects: true, connects: true }
+    const pans = { moves: false, selects: false, connects: false }
+    expect(pressed()).toEqual(arranges)
+    expect(canvas.hasAttribute("data-editing")).toBe(true)
+
+    await act(async () => {
+      fireEvent.click(view.getByRole("button", { name: "Hand" }))
+    })
+    expect(pressed()).toEqual(pans)
+    // Nothing shows it could be moved either: the outline an item takes under the pointer.
+    expect(canvas.hasAttribute("data-editing")).toBe(false)
+
+    await act(async () => {
+      fireEvent.click(view.getByRole("button", { name: "Select" }))
+    })
+    expect(pressed()).toEqual(arranges)
+
+    // Space pans as the hand does while it is held, and Select is still the tool.
+    await act(async () => {
+      fireEvent.pointerEnter(canvas)
+      fireEvent.keyDown(document.body, { key: " " })
+    })
+    expect(canvas.hasAttribute("data-panning")).toBe(true)
+    expect(pressed()).toEqual(pans)
+    expect(view.getByRole("button", { name: "Select" }).getAttribute("aria-pressed")).toBe("true")
+
+    await act(async () => {
+      fireEvent.keyUp(document.body, { key: " " })
+    })
+    expect(canvas.hasAttribute("data-panning")).toBe(false)
+    expect(pressed()).toEqual(arranges)
+    view.unmount()
+  })
+
+  test("marks the canvas while an item's handle is pressed, so no running page takes the drag", async () => {
+    // Reproduce by dropping holdPagesWhileHandled from the board's root: an arrow drawn out of a
+    // note, or a board resized, stops at the edge of a running page, whose frame takes the pointer
+    // React Flow follows from the document.
+    const { view } = await mountEdited()
+    const canvas = view.getByRole("region")
+    const note = view.container.querySelector('.react-flow__node[data-id="ask"]')
+    const dot = note?.querySelector(".react-flow__handle.sixb-connect")
+    if (!note || !dot) throw new Error("Expected the note and the dots an arrow is drawn from.")
+
+    await act(async () => {
+      fireEvent.pointerDown(dot)
+    })
+    expect(canvas.hasAttribute("data-handled")).toBe(true)
+
+    await act(async () => {
+      fireEvent.pointerUp(document.body)
+    })
+    expect(canvas.hasAttribute("data-handled")).toBe(false)
+
+    // A press on the item itself is a drag React Flow marks: this marks nothing.
+    await act(async () => {
+      fireEvent.pointerDown(note)
+    })
+    expect(canvas.hasAttribute("data-handled")).toBe(false)
+    view.unmount()
+  })
+
+  test("starts with the hand under a finger, for whoever may change the canvas", async () => {
+    // Reproduce by starting everyone with Select: on a touch screen, the drag a finger pans with
+    // moves the board it lands on, for everyone at once.
+    const pointer = globalThis.matchMedia
+    globalThis.matchMedia = ((query: string) => ({
+      ...pointer(query),
+      matches: query.includes("coarse"),
+    })) as typeof globalThis.matchMedia
+    try {
+      const { view } = await mountEdited()
+      const tool = (name: string) =>
+        view.getByRole("button", { name }).getAttribute("aria-pressed") === "true"
+      expect(tool("Hand")).toBe(true)
+
+      // Select once picked stays: the hand was only where they start.
+      await act(async () => {
+        fireEvent.click(view.getByRole("button", { name: "Select" }))
+      })
+      expect(tool("Select")).toBe(true)
+      view.unmount()
+    } finally {
+      globalThis.matchMedia = pointer
+    }
+  })
+
   test("reports its draft to the header: what changed, and what a save publishes", async () => {
     const { view, reported: report } = await mountEdited()
     const board = view.getByRole("region")

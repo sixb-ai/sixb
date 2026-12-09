@@ -235,10 +235,11 @@
 }
 
 /*
- * A pan dragged across a page keeps going: the page under the pointer takes none of it. Space held
- * pans as the hand does, wherever it is pressed.
+ * A drag across a page keeps going: the page under the pointer takes none of it. Space held pans
+ * as the hand does, wherever it is pressed; an arrow drawn out of an item, or an item resized by
+ * its handles, crosses a page as a pan does (`data-handled`, renderers/canvas/gestures.ts).
  */
-.sixb-artboard:is([data-panning], [data-hand]) [data-interactive] iframe,
+.sixb-artboard:is([data-panning], [data-hand], [data-handled]) [data-interactive] iframe,
 .sixb-artboard:has(.react-flow__pane.dragging, .react-flow__node.dragging) [data-interactive] iframe {
   pointer-events: none;
 }

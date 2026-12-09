@@ -163,8 +163,8 @@ interface LiveBoards {
   /** Opens a board over the canvas. */
   readonly open?: (id: string) => void
   /**
-   * Whether the reader uses the running boards' pages in place: while they read the canvas, not
-   * while they edit it or place a comment.
+   * Whether the reader uses the running boards' pages in place: with Select, whether or not they
+   * may change the canvas, not with the hand or while they place a comment.
    */
   readonly interactive?: boolean
   /** What the canvas does with what a running board's page hands it. */
@@ -381,10 +381,10 @@ function usePagesVersion(version: ArtifactVersion | null): ArtifactVersion | nul
  * starts or stops; then the tile goes, so nothing of it shows through a page drawn on the board's
  * own surface.
  *
- * While the reader reads the canvas, a running page is theirs to use in place: its clicks, keys,
- * text and cursor are its own, and its frame hands the canvas what moves it, as `gestures.ts`
- * says. Editing the canvas or placing a comment, or until it runs, it takes no clicks: a drag
- * across it pans, as across its picture.
+ * With Select, a running page is the reader's to use in place: its clicks, keys, text and cursor
+ * are its own, and its frame hands the canvas what moves it, as `gestures.ts` says. With the hand
+ * or placing a comment, or until it runs, it takes no clicks: a drag across it pans, as across its
+ * picture.
  */
 export function LiveBoard({
   id,

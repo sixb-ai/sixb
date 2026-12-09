@@ -40,7 +40,7 @@ import type { Box } from "./draft"
 import { type CanvasEditor, useBoardEditing } from "./edit-mode"
 import { CanvasEditingProvider, type CanvasItemEditing } from "./editing"
 import { BoardFocus, followedArrow } from "./focus"
-import { useBoardGestures } from "./gestures"
+import { holdPagesWhileHandled, useBoardGestures } from "./gestures"
 import { CANVAS_NODE_TYPES, NAME_SCALE, zoomMarks } from "./items"
 import { PresenceLayer } from "./presence"
 import { boardPreviewUrl, useBoardPreviews } from "./previews"
@@ -197,16 +197,28 @@ function Board({
   const { setCommenting, setPanel, cancelDraft, draft } = commenting
 
   // What a press does: select, or pan. Placing a comment takes over from either until it ends.
-  const [tool, setTool] = useState<CanvasTool>("select")
+  // Under a finger, whoever may change the canvas starts with the hand until they pick a tool: a
+  // drag is how a finger pans, and with Select it would move the item it lands on, for everyone.
+  const [picked, setPicked] = useState<CanvasTool | null>(null)
+  const [fingered] = useState(underAFinger)
+  const tool = picked ?? (board.editing && fingered ? "hand" : "select")
   const pickTool = useCallback(
     (next: CanvasTool) => {
-      setTool(next)
+      setPicked(next)
       cancelDraft()
       setCommenting(false)
     },
     [cancelDraft, setCommenting]
   )
   const hand = tool === "hand" && !commenting.commenting
+
+  // Space held pans as the hand does, wherever it is pressed, for as long as it is held.
+  const [held, setHeld] = useState(false)
+  const pans = hand || held
+
+  // The items' editing, while a press arranges them: with Select, on a canvas being edited. With
+  // the hand or a comment being placed, an item shows nothing to move, resize or connect it by.
+  const arranged = board.editing && !pans && !commenting.commenting ? board.items : null
 
   // Comments, from their one button or C: placing them, with the panel open where it fits beside
   // the canvas. A phone's panel would cover what is commented on: it opens once one is written. A
@@ -320,6 +332,7 @@ function Board({
     opened: opened !== null,
     padding: CANVAS_FIT_PADDING,
     onPress: (from, text) => follow.current(from, text),
+    onHold: setHeld,
   })
   follow.current = (from, text) => {
     const to = followedArrow(arrows, boards, from, text)
@@ -379,9 +392,11 @@ function Board({
       // Editing, the board takes the keys: it is focused as typing ends.
       tabIndex={board.editing ? -1 : undefined}
       className="sixb-canvas sixb-artboard @container/canvas relative flex size-full bg-background outline-none"
-      data-editing={board.editing ? "" : undefined}
+      data-editing={arranged ? "" : undefined}
       data-commenting={commenting.commenting ? "" : undefined}
       data-hand={hand ? "" : undefined}
+      data-panning={held ? "" : undefined}
+      onPointerDownCapture={holdPagesWhileHandled}
       onPointerEnter={() => {
         pointed.current = true
       }}
@@ -409,7 +424,7 @@ function Board({
     >
       <div className="relative h-full min-w-0 flex-1 bg-canvas text-foreground">
         <LiveBoardsProvider value={live}>
-          <CanvasEditingProvider value={board.editing ? board.items : null}>
+          <CanvasEditingProvider value={arranged}>
             <ReactFlow
               nodes={board.nodes}
               edges={board.edges}
@@ -433,7 +448,7 @@ function Board({
               zoomOnDoubleClick={false}
               panOnDrag
               {...(board.editing ? board.flow : reading)}
-              {...(hand ? HAND : {})}
+              {...(pans ? HAND : {})}
               {...placing}
               proOptions={{ hideAttribution: true }}
             >
@@ -584,6 +599,11 @@ const PANEL_BESIDE_WIDTH = 768
 
 /** The hand pans wherever it is pressed: nothing is selected or moved. */
 const HAND = { nodesDraggable: false, nodesConnectable: false, elementsSelectable: false }
+
+/** Whether the reader points with a finger: a touch screen's drag, which is how it pans. */
+function underAFinger(): boolean {
+  return typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches
+}
 
 /** What belongs to the comments: their panel, their pins, and a board's element tools. */
 const COMMENTS = "[data-comments-panel], [data-comment-pin], [data-board-tools]"
