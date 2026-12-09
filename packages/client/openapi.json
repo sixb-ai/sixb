@@ -29114,6 +29114,10 @@
                           "parentRunId": {
                             "type": "string"
                           },
+                          "itemIndex": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
                           "wait": {
                             "type": "object",
                             "properties": {
@@ -30022,6 +30026,10 @@
                         "parentRunId": {
                           "type": "string"
                         },
+                        "itemIndex": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
                         "wait": {
                           "type": "object",
                           "properties": {
@@ -30294,6 +30302,10 @@
                           "parentRunId": {
                             "type": "string"
                           },
+                          "itemIndex": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
                           "wait": {
                             "type": "object",
                             "properties": {
@@ -30521,6 +30533,10 @@
                         },
                         "parentRunId": {
                           "type": "string"
+                        },
+                        "itemIndex": {
+                          "type": "integer",
+                          "minimum": 0
                         },
                         "wait": {
                           "type": "object",
@@ -32557,6 +32573,10 @@
                         },
                         "parentRunId": {
                           "type": "string"
+                        },
+                        "itemIndex": {
+                          "type": "integer",
+                          "minimum": 0
                         },
                         "wait": {
                           "type": "object",

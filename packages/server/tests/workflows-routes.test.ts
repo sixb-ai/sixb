@@ -4,6 +4,7 @@ import { defineAgentStep, defineWorkflow, defineWorkflowStep } from "@sixb/core"
 import type {
   ListLatestWorkflowRunsInput,
   ListWorkflowNodeRunsInput,
+  ListWorkflowRunsInput,
   SixbFailure,
   WorkflowNodeRunStorage,
   WorkflowRunFailureCode,
@@ -71,6 +72,15 @@ function createTestApp(
       runs: {
         async getById(runId: string) {
           return (await workflowRuns.getById?.({ projectId: host.id, id: runId })) ?? null
+        },
+        async list(input: Omit<ListWorkflowRunsInput, "projectId">) {
+          return (
+            (await workflowRuns.list?.({ projectId: host.id, ...input })) ?? {
+              runs: [],
+              hasMore: false,
+              total: 0,
+            }
+          )
         },
         async listLatest(workflowIds: readonly string[]) {
           return (
@@ -218,6 +228,49 @@ describe("workflow routes", () => {
     expect(await response.json()).toMatchObject({
       run: { status: "failed", error: FAILURE },
       nodes: [{ status: "cancelled", error: CANCELLED_FAILURE }],
+    })
+  })
+
+  // Removal proof: drop `itemIndex` from serializeWorkflowRunSummary; the failed children of a
+  // `.forEach()`, listed alone, no longer say which items they ran.
+  test("a node's children say which item each ran, whatever the filter leaves of the page", async () => {
+    let asked: Omit<ListWorkflowRunsInput, "projectId"> | undefined
+    const app = createTestApp({
+      async list(input) {
+        asked = input
+        return {
+          runs: [2, 49].map((itemIndex) => ({
+            id: `run-parent:workflow:0:${itemIndex}`,
+            projectId: "my-app",
+            executionId: `exec-${itemIndex}`,
+            workflowId: workflow.id,
+            status: "failed" as const,
+            input: {},
+            requesterGroupIds: [],
+            startedAt: new Date("2026-05-08T10:00:00.000Z"),
+            finishedAt: new Date("2026-05-08T10:00:01.000Z"),
+            error: FAILURE,
+            attempt: 1,
+            parentRunId: "run-parent",
+            parentNodeRunId: "run-parent:node:0",
+            itemIndex,
+          })),
+          hasMore: false,
+          total: 2,
+        }
+      },
+    })
+
+    const response = await app.handle(
+      new Request(
+        "http://localhost/api/workflow-runs?parentNodeRunId=run-parent%3Anode%3A0&status=failed"
+      )
+    )
+
+    expect(response.status).toBe(200)
+    expect(asked).toMatchObject({ parentNodeRunId: "run-parent:node:0", statuses: ["failed"] })
+    expect(await response.json()).toMatchObject({
+      runs: [{ itemIndex: 2 }, { itemIndex: 49 }],
     })
   })
 })

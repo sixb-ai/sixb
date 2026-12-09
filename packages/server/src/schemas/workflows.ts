@@ -175,6 +175,8 @@ export const WorkflowRunSummarySchema = z.object({
   requestedBy: PrincipalSchema,
   /** For a run a workflow node started: the run that waits on it. */
   parentRunId: z.string().optional(),
+  /** For a `.forEach()` child: its item's place in the node's items, from 0. */
+  itemIndex: z.number().int().nonnegative().optional(),
   wait: WorkflowRunWaitSchema.optional(),
 })
 
