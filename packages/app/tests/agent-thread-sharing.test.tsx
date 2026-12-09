@@ -1262,6 +1262,21 @@ describe("who acts on a turn", () => {
     expect(view.queryByRole("button", { name: "Stop this answer and send now" })).toBeNull()
   })
 
+  // Removal proof: compare the author with the signed-in user alone in PendingMessages' `mine`;
+  // with sign-in off no line is the reader's, and a waiting message offers nothing.
+  test("without sign-in, a waiting message is the reader's to move or take back", async () => {
+    const { view } = renderChat(null, {
+      thread: thread({ activeRunId: "run_2" }),
+      runs: [
+        run({ id: "run_2", status: "running", triggerMessageId: "msg_3", requestedBy: undefined }),
+      ],
+      inbox: [inboxItem({ authorPrincipal: { type: "system", id: "system" }, mode: "steer" })],
+    })
+
+    expect(await view.findByRole("button", { name: "Withdraw this message" })).toBeDefined()
+    expect(view.getByRole("button", { name: "Stop this answer and send now" })).toBeDefined()
+  })
+
   // Removal proof: drop the queue action from PendingMessage; a steer cannot be put off until the
   // answer ends, and by touch, where nothing hovers, the menu offers nothing but icons' meanings.
   test("by touch, a waiting message's menu names where it goes and moves it after the answer", async () => {

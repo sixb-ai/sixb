@@ -1,8 +1,9 @@
+import type { Principal } from "../auth"
 import type { BlobStorage } from "../blob-storage"
 import type { Broker } from "../broker"
 import { createSixbError } from "../errors/internal"
 import type { DomainEventLog } from "../events/service"
-import type { AuthorizablePrincipal, AuthorizationRef } from "../execution"
+import type { AuthorizationRef } from "../execution"
 import {
   type AgentExecutionHost,
   bindAgentModelExecution,
@@ -95,6 +96,7 @@ import type { AgentInboxReadMessage } from "./streams"
 import { subscribeAgentRunCancel } from "./streams/protocol"
 import { subagentSandboxFiles } from "./subagent-runs"
 import { conversationThreadId } from "./thread-access"
+import { turnRequester } from "./turn-requester"
 import type { AgentToolRunInfo } from "./types"
 import { bindAgentWebSearch } from "./web"
 
@@ -383,7 +385,7 @@ export async function openAgentRunSession<TRun extends AgentRunRecord>(
   const runSdk = async () => (await bind()).sixb
 
   // Who the turn runs as, read once from its execution, which never changes.
-  let requestedBy: Promise<AuthorizablePrincipal | undefined> | undefined
+  let requestedBy: Promise<Principal> | undefined
   const requester = () => {
     requestedBy ??= host.storage.executions
       .getById({ projectId: host.projectId, id: run.executionId })
@@ -393,7 +395,7 @@ export async function openAgentRunSession<TRun extends AgentRunRecord>(
             `[Sixb] Agent run '${run.id}' references missing execution '${run.executionId}'.`
           )
         }
-        return execution.requestedBy
+        return turnRequester(execution)
       })
       .catch((error: unknown) => {
         requestedBy = undefined
@@ -502,9 +504,8 @@ export async function openAgentRunSession<TRun extends AgentRunRecord>(
         if (run.kind !== "conversation") return []
 
         // The turn runs as its requester, so it reads only what they sent: another participant's
-        // steer waits for a turn of theirs. A turn nobody requested has no one to steer it.
+        // steer waits for a turn of theirs.
         const authorPrincipal = await requester()
-        if (!authorPrincipal) return []
 
         const items = await fenced(run.id, () =>
           agents.inbox.takeSteers({

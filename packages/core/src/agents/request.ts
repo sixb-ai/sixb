@@ -76,6 +76,7 @@ import { assertNoAgentSelector } from "./retired-config"
 import { publishAgentRunActivity } from "./streams/protocol"
 import { assertConversationThread } from "./thread-access"
 import { turnAnsweredEveryMessage } from "./turn-answered"
+import { turnRequester } from "./turn-requester"
 import { AGENT_REASONING_LEVELS, type AgentReasoning } from "./types"
 
 export interface RequestAgentRunInput {
@@ -556,14 +557,6 @@ async function deferAgentMessageEdit(
     throw new AgentRequestError(
       "active_run_exists",
       `[Sixb] Agent thread '${thread.id}' already has an active run '${thread.activeRunId}'.`
-    )
-  }
-  // The turn's end starts the edit as the person who sent it: a request no person sent, with sign-in
-  // off, leaves no one to start it as.
-  if (!execution.requestedBy) {
-    throw new AgentRequestError(
-      "active_run_exists",
-      `[Sixb] Agent thread '${thread.id}' is answering, and an edit without a signed-in sender cannot wait for it: stop the answer, then edit.`
     )
   }
 
@@ -1339,7 +1332,7 @@ async function askedForTurn(
     id: run.executionId,
   })
   if (!execution) return false
-  return principalsEqual(execution.requestedBy ?? SYSTEM_PRINCIPAL, principal)
+  return principalsEqual(turnRequester(execution), principal)
 }
 
 /**
@@ -1474,8 +1467,7 @@ export async function startQueuedAgentTurnFromInbox(
   if (!thread) return { status: "closed" }
   assertSandboxExecutionAvailable(thread)
   // Whom the turn runs as, and whose messages it starts: a turn starts only its requester's.
-  const principal = execution.requestedBy
-  if (!principal) return { status: "closed" }
+  const principal = turnRequester(execution)
   // Its owner's computer runs its turns as its owner: another's message waits for one of theirs.
   if (thread.runsOn === "computer" && !principalsEqual(principal, thread.ownerPrincipal)) {
     return { status: "closed" }

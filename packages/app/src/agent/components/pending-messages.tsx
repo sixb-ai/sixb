@@ -202,7 +202,8 @@ export function PendingMessages({
                 item={item}
                 leaving={read.has(item.messageId)}
                 onLeft={() => fold(item.messageId)}
-                mine={samePrincipal(item.authorPrincipal, me)}
+                // Without a signed-in user the app acts for the project, which sent every message.
+                mine={me === null || samePrincipal(item.authorPrincipal, me)}
                 steerable={steerable}
                 labels={labels}
                 // Until the API has it, there is nothing to change it in.

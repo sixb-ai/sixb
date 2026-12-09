@@ -22,14 +22,14 @@ import { createTestRuntimeDeps } from "./test-runtime-deps"
 const users = defineGroup("agent-users")
 const runner = defineRole("agent.runner", { grantedTo: [users], grants: [can.run(agent)] })
 
-function setup() {
+/** The project with sign-in, or, `signIn: false`, without it, as it runs in local development. */
+function setup(options: { readonly signIn?: boolean } = {}) {
   const deps = createTestRuntimeDeps()
   const host = new SixbHost({
     id: "queued-turn-tests",
     ontology: [],
     models: { language: [testLanguageModel()] },
-    groups: [users],
-    roles: [runner],
+    ...(options.signIn === false ? {} : { groups: [users], roles: [runner] }),
     ...deps,
   })
   return { host, ...deps }
@@ -86,6 +86,14 @@ async function userScope(host: SixbHost, id: string) {
         grants: { ...emptyGrantIndex(), "run:agent": true },
       },
     },
+  })
+}
+
+/** A request with sign-in off: it names no one, and runs as the system. */
+function systemScope(host: SixbHost) {
+  return bindRequestExecution(host, {
+    request: new Request("http://localhost/test"),
+    authorization: { type: "disabled" },
   })
 }
 
@@ -452,6 +460,96 @@ describe("what a finished turn starts in a shared thread", () => {
 
     expect(await startedTurns(host, threadId)).toEqual(["msg_inb_guest"])
     expect(await startedAs(host, threadId)).toEqual([{ type: "user", id: "guest" }])
+  })
+})
+
+// With sign-in off no request names who sent it: each runs as the system, which is then who asked
+// for every turn and who sent every message. Guard proof: make `turnRequester` return only
+// `execution.requestedBy`, and the turn reads no steer and its end starts nothing; or let
+// `boundSender` bind only a request that names a person, and its end starts nothing.
+describe("what a turn takes with sign-in off", () => {
+  test("reads the steer sent to it", async () => {
+    const { host, ...deps } = setup({ signIn: false })
+    const thread = await systemScope(host).agent.threads.create({ title: "Local" })
+    const { run } = await systemScope(host).agent.runs.request({
+      threadId: thread.id,
+      text: "Read the book.",
+    })
+    const session = await claimAgentRun(sessionHost(host, deps), {
+      run: run as ConversationAgentRunRecord,
+      leaseExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+    })
+    if (!session) throw new Error("Expected the turn to be claimed.")
+
+    await systemScope(host).agent.runs.send({
+      threadId: thread.id,
+      text: "Check src/v2 instead.",
+      delivery: "steer",
+      messageId: "msg_steer",
+    })
+    const read = await session.inbox.takeSteers({ stepIndex: 1 })
+    await session.close()
+
+    expect(read.map((item) => item.messageId)).toEqual(["msg_steer"])
+  })
+
+  test("its end starts the message that waited behind it", async () => {
+    const { host, ...deps } = setup({ signIn: false })
+    const { thread, run } = await finishedTurn(
+      host,
+      deps,
+      systemScope(host),
+      { status: "succeeded" },
+      // Another request than the one that asked for the turn, as each message is in the app.
+      (id) => queueMessage(systemScope(host), id, { id: "inb_1" })
+    )
+
+    await afterAgentRunFinished(sessionHost(host, deps), run)
+
+    expect(await startedTurns(host, thread.id)).toEqual(["msg_inb_1"])
+    expect(await inbox(host, thread.id)).toEqual([])
+  })
+
+  test("a message sent now starts after the turn it stopped", async () => {
+    const { host, ...deps } = setup({ signIn: false })
+    const { thread, run } = await finishedTurn(
+      host,
+      deps,
+      systemScope(host),
+      { status: "cancelled" },
+      (id) => queueMessage(systemScope(host), id, { id: "inb_now", immediate: true })
+    )
+
+    await afterAgentRunFinished(sessionHost(host, deps), run)
+
+    expect(await startedTurns(host, thread.id)).toEqual(["msg_inb_now"])
+  })
+
+  test("an edit stops it, and its end starts the edited message", async () => {
+    const { host, ...deps } = setup({ signIn: false })
+    const thread = await systemScope(host).agent.threads.create({ title: "Local" })
+    const first = await turn(host, deps, systemScope(host), thread.id, { status: "succeeded" })
+
+    const stopped = await turn(
+      host,
+      deps,
+      systemScope(host),
+      thread.id,
+      { status: "cancelled" },
+      () =>
+        systemScope(host).agent.runs.editMessage({
+          threadId: thread.id,
+          messageId: first.triggerMessageId,
+          text: "Read only the last chapter.",
+          nextMessageId: "msg_edited",
+        })
+    )
+    expect(await inbox(host, thread.id)).toEqual(["msg_edited"])
+
+    await afterAgentRunFinished(sessionHost(host, deps), stopped)
+
+    expect(await startedTurns(host, thread.id)).toEqual(["msg_edited"])
+    expect(await inbox(host, thread.id)).toEqual([])
   })
 })
 
