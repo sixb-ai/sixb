@@ -274,6 +274,7 @@ function createRuntime(host: WorkflowWorkerHost): WorkflowWorkerContext {
       storage: host.storage,
       queues: host.queues,
       workflowRuns: requireWorkflowRunsStorage(host),
+      events: host.events,
       logging: host.logging,
       sixb: execution.sixb,
     },

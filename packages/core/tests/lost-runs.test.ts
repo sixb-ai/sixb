@@ -349,6 +349,70 @@ describe("republishLostRuns", () => {
     expect((await fixture.claimWorkflowJobs()).map(({ job }) => job.id)).toEqual(["behind"])
   })
 
+  // Reproduce: drop `settleOrphans` from the workflow lane. The child its parent's cancel left
+  // running keeps its key, and the run behind it waits for the week-old rule.
+  test("ends the children of a parent that ended when the cascade that ends them was lost", async () => {
+    const fixture = createFixture()
+    const runs = fixture.storage.workflowRuns
+    const limits = new Map([["classify-thread", 1]])
+
+    // A parent runs a child that holds thread-1; the parent is cancelled, and its cascade job lost.
+    await queueKeyedWorkflowRun(fixture.storage, "pass", "nightly", longAgo)
+    const parent = await claimTestRun(runs, { projectId, id: "pass" })
+    await runs.nodes.start({
+      id: "pass:node:0",
+      projectId,
+      workflowRunId: "pass",
+      workflowId: "resolve-invoice",
+      nodeIndex: 0,
+      nodeType: "workflow",
+      nodeId: "classify-thread",
+      nodeKey: "classifyThread",
+      input: {},
+      executionToken: parent.execution.token,
+    })
+    await runs.children.queue({
+      projectId,
+      parentRunId: "pass",
+      parentNodeRunId: "pass:node:0",
+      executionToken: parent.execution.token,
+      runs: [
+        {
+          id: "pass:workflow:0",
+          executionId: await childExecution(fixture.storage, "pass:workflow:0"),
+          workflowId: "classify-thread",
+          input: {},
+          concurrencyKey: "thread-1",
+        },
+      ],
+    })
+    await claimTestRun(runs, { projectId, id: "pass:workflow:0" })
+    await runs.cancel({ projectId, id: "pass", nodeRunIds: ["pass:node:0"] })
+
+    await queueKeyedWorkflowRun(fixture.storage, "next", "thread-1", now, "classify-thread")
+    const held = await runs.startOrReclaim({
+      projectId,
+      id: "next",
+      execution: { token: "next", queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+      concurrencyLimits: limits,
+    })
+    expect(held.outcome).not.toBe("started")
+
+    await fixture.pass()
+
+    await expect(runs.getById({ projectId, id: "pass:workflow:0" })).resolves.toMatchObject({
+      status: "cancelled",
+    })
+    await expect(
+      runs.startOrReclaim({
+        projectId,
+        id: "next",
+        execution: { token: "next", queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+        concurrencyLimits: limits,
+      })
+    ).resolves.toMatchObject({ outcome: "started" })
+  })
+
   // Before the fix the pass replaced the job: reproduce by passing `replace: true` from the
   // workflow lane's `wake`, and the job waiting out its backoff is due at once, its tries reset.
   test("asks again for a due run's resume, and leaves a job still waiting its turn", async () => {
@@ -455,21 +519,31 @@ async function queueKeyedWorkflowRun(
   storage: InMemoryStorage,
   id: string,
   concurrencyKey: string,
-  queuedAt: Date
+  queuedAt: Date,
+  workflowId = "resolve-invoice"
 ): Promise<void> {
   const executionId = await createTestWorkflowExecution(storage.executions, {
     projectId,
-    workflowId: "resolve-invoice",
+    workflowId,
     runId: id,
   })
   await storage.workflowRuns.queue({
     id,
     projectId,
     executionId,
-    workflowId: "resolve-invoice",
+    workflowId,
     input: {},
     queuedAt,
     concurrencyKey,
+  })
+}
+
+/** The execution of a run a workflow node starts, caused by its parent's. */
+async function childExecution(storage: InMemoryStorage, runId: string): Promise<string> {
+  return createTestWorkflowExecution(storage.executions, {
+    projectId,
+    workflowId: "classify-thread",
+    runId,
   })
 }
 

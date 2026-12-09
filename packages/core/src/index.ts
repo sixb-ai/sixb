@@ -851,6 +851,7 @@ export type {
   InferStepOutput,
   InferWorkflowContract,
   InferWorkflowInput,
+  InferWorkflowOutput,
   RequestWorkflowRunInput,
   StepBuilder,
   StepDefinition,

@@ -10,8 +10,8 @@ import {
   isStaleSince,
   ORPHANED_RUN_AFTER_MS,
 } from "../storage/run-claim"
-import { cancelWorkflowRunWithWaits } from "../workflows/cancel"
-import { wakeNextWorkflowRun } from "../workflows/concurrency"
+import { cancelWorkflowChildren, cancelWorkflowRunWithWaits } from "../workflows/cancel"
+import { wakeAfterWorkflowRunEnded } from "../workflows/children"
 import { workflowResumeJob } from "../workflows/wake"
 import { recoverJobId } from "./job-ids"
 import { type ProjectionRunRecovery, republishQueuedProjectionRuns } from "./lost-projection-runs"
@@ -29,6 +29,11 @@ const COUNT_LIMIT = 1_000
 const SOURCE = "SixbRunRecovery"
 const LOST_WORKER = "Its worker was lost, and it was too old or too unclear to resume."
 const STALE_WAKE = "It was due a week ago and never resumed: what it would do next is too late now."
+const ORPHANED_CHILD = "The run that started it ended, so nothing waits for it any more."
+
+function orphanedCause(run: LostRunCandidate): Error {
+  return new Error(`[Sixb] Run '${run.id}' outlived the run that started it.`)
+}
 
 export interface RepublishLostRunsInput {
   readonly projectId: string
@@ -91,6 +96,8 @@ interface RunLane<TRun extends LostRunCandidate> {
   /** End a run due so long ago it should not go on, with what it waits for. */
   cancelDue?(run: TRun, failure: LostRunFailure): Promise<EventsAppendInput["events"][number]>
   cancel(run: TRun, failure: LostRunFailure): Promise<EventsAppendInput["events"][number]>
+  /** End what runs that ended left running: children a cancel did not reach. How many ended. */
+  settleOrphans?(failure: (run: TRun) => LostRunFailure): Promise<number>
 }
 
 interface RecoveryJob {
@@ -244,13 +251,20 @@ async function recoverLane<TRun extends LostRunCandidate>(
   }
   if (wakes.length > 0) await lane.wake?.(wakes)
 
+  const orphans = await lane
+    .settleOrphans?.((run) => runFailure(input, run, orphanedCause(run), ORPHANED_CHILD))
+    .catch((error: unknown) => {
+      failures.push(error)
+      return 0
+    })
+
   if (failures.length > 0) {
     throw new AggregateError(failures, "[Sixb] Could not end every run beyond recovery.")
   }
 
   return {
     republished: jobs.length + wakes.length,
-    settled: beyondRecovery.length + staleDue.length - failures.length,
+    settled: beyondRecovery.length + staleDue.length + (orphans ?? 0) - failures.length,
   }
 }
 
@@ -338,7 +352,7 @@ function queueJobs<TType extends string>(type: TType, jobs: readonly RecoveryJob
 
 type LaneInput = Pick<
   RepublishLostRunsInput,
-  "projectId" | "storage" | "queues" | "now" | "workflowConcurrencyLimits"
+  "projectId" | "storage" | "queues" | "events" | "now" | "workflowConcurrencyLimits"
 >
 
 function syncLane({ projectId, storage, queues }: LaneInput) {
@@ -409,7 +423,14 @@ function pipelineLane({ projectId, storage, queues }: LaneInput) {
   } satisfies RunLane<NonNullable<Awaited<ReturnType<typeof runs.getById>>>>
 }
 
-function workflowLane({ projectId, storage, queues, now, workflowConcurrencyLimits }: LaneInput) {
+function workflowLane({
+  projectId,
+  storage,
+  queues,
+  events,
+  now,
+  workflowConcurrencyLimits,
+}: LaneInput) {
   const runs = storage.workflowRuns
   if (!runs) return undefined
 
@@ -444,7 +465,7 @@ function workflowLane({ projectId, storage, queues, now, workflowConcurrencyLimi
         error: failure,
         agentError: () => failure,
       })
-      await wakeNextWorkflowRun(queues.workflows, runs, cancelled)
+      await wakeAfterWorkflowRunEnded(queues.workflows, runs, cancelled)
 
       return {
         type: "workflow.run.finished",
@@ -477,7 +498,7 @@ function workflowLane({ projectId, storage, queues, now, workflowConcurrencyLimi
         status: "cancelled",
         error: failure,
       })
-      await wakeNextWorkflowRun(queues.workflows, runs, finished)
+      await wakeAfterWorkflowRunEnded(queues.workflows, runs, finished)
 
       return {
         type: "workflow.run.finished",
@@ -489,6 +510,33 @@ function workflowLane({ projectId, storage, queues, now, workflowConcurrencyLimi
           error: failure,
         },
       }
+    },
+
+    // A parent that ended before it could cancel its children: each orphan's parent is cascaded.
+    async settleOrphans(failure) {
+      const orphans = await runs.children.listOrphaned({ projectId, limit: DEFAULT_LIMIT })
+      const parents = new Map(orphans.map((orphan) => [orphan.parentRunId, orphan]))
+
+      let settled = 0
+      for (const [parentRunId, orphan] of parents) {
+        if (parentRunId === undefined) continue
+
+        const error = failure(orphan)
+        const cancelled = await cancelWorkflowChildren(storage, {
+          projectId,
+          parentRunId,
+          cancelledAt: now,
+          error,
+          agentError: () => error,
+          budget: DEFAULT_LIMIT,
+          queue: queues.workflows,
+          events,
+          source: SOURCE,
+        })
+        settled += cancelled.runs.length
+      }
+
+      return settled
     },
   } satisfies RunLane<NonNullable<Awaited<ReturnType<typeof runs.getById>>>>
 }

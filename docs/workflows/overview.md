@@ -219,7 +219,8 @@ Cron schedules do not supply input, so workflows attached to them must declare `
 
 To run a step only for some inputs, or end a run early, see [Conditions](conditions.md). See
 [How runs behave](runs.md) for run IDs, retries, time limits, sleeps, waits and cancellation, and
-[One run at a time per key](concurrency.md) to keep runs of one thread from overlapping.
+[One run at a time per key](concurrency.md) to keep runs of one thread from overlapping. To run
+another workflow, see [Run another workflow](children.md).
 
 ## Change a workflow while runs wait
 

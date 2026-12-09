@@ -1,4 +1,5 @@
 import type {
+  DomainEventLog,
   OntologyDefinitionCatalog,
   Queues,
   Sixb,
@@ -25,6 +26,8 @@ export interface WorkflowWorkerContext {
   readonly storage: Storage
   readonly queues: Queues
   readonly workflowRuns: WorkflowRunStorage
+  /** Where the children a workflow node starts are announced. */
+  readonly events: Pick<DomainEventLog, "emit">
   readonly sixb: Sixb
   readonly logging?: LoggingService
 }

@@ -1,6 +1,6 @@
 # @sixb/workflow-worker
 
-Sequential workflow runtime for Sixb.
+Workflow runtime for Sixb.
 
 `WorkflowWorker` consumes `workflow.run.requested` jobs from `queues.workflows`, executes registered
 workflow nodes in order, writes `WorkflowRunStorage` records, and runs action nodes through the
@@ -44,5 +44,6 @@ definitions as `{ kind, id }`, no code. It is the one serializer: Review reads t
   change will fail are one query for a review, with no node run read. A run with no hash was started
   by an older version and not resumed since: only its node runs say what shape it ran on.
 
-Execution is otherwise linear: V1 does not handle branching, parallel execution, nested workflows,
-or trigger admission mapping.
+Nodes run one after another, in order. A node whose condition is false is `skipped`, and an
+`.endIf()` ends the run early; a workflow node starts a run of another workflow and waits for it.
+How they do it: `src/nodes/README.md`.
