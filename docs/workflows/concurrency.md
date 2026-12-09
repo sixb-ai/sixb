@@ -41,8 +41,8 @@ Three changes to one thread arrive within 10 seconds, while the first run classi
 With `join: true`, a request for a key that already has a run waiting to start returns that run.
 That run had not read the thread yet, so it covers the later changes too.
 
-- `sixb.workflows.request` returns the joined run's `runId`, with `created: false`.
-  `POST /api/workflows/:workflowId/runs` returns the joined run's `runId`.
+- `sixb.workflows.request` and `POST /api/workflows/:workflowId/runs` return the joined run's
+  `runId`, with `created: false`.
 - Schedule triggers join the same way.
 - The joined run runs as whoever requested it first. A request that joins gets its id back and
   starts nothing.
