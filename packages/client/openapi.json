@@ -28515,6 +28515,28 @@
                               },
                               "required": ["type", "id", "key", "input", "output"],
                               "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "type": {
+                                  "type": "string",
+                                  "enum": ["sleep"]
+                                },
+                                "id": {
+                                  "type": "string"
+                                },
+                                "key": {
+                                  "type": "string"
+                                },
+                                "durationMs": {
+                                  "type": "integer",
+                                  "exclusiveMinimum": true,
+                                  "minimum": 0
+                                }
+                              },
+                              "required": ["type", "id", "key"],
+                              "additionalProperties": false
                             }
                           ]
                         }
@@ -28561,6 +28583,7 @@
                                   "runtime.cancelled",
                                   "workflow.node_failed",
                                   "workflow.definition_changed",
+                                  "workflow.step_timeout",
                                   "ai.usage_limit_exceeded",
                                   "ai.usage_limit_unavailable"
                                 ]
@@ -28629,6 +28652,23 @@
                               }
                             },
                             "required": ["type", "id"],
+                            "additionalProperties": false
+                          },
+                          "wait": {
+                            "type": "object",
+                            "properties": {
+                              "reason": {
+                                "type": "string",
+                                "enum": ["agent", "sleep", "retry"]
+                              },
+                              "nodeRunId": {
+                                "type": "string"
+                              },
+                              "wakeAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": ["reason", "nodeRunId"],
                             "additionalProperties": false
                           }
                         },
@@ -28923,6 +28963,28 @@
                             },
                             "required": ["type", "id", "key", "input", "output"],
                             "additionalProperties": false
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "type": {
+                                "type": "string",
+                                "enum": ["sleep"]
+                              },
+                              "id": {
+                                "type": "string"
+                              },
+                              "key": {
+                                "type": "string"
+                              },
+                              "durationMs": {
+                                "type": "integer",
+                                "exclusiveMinimum": true,
+                                "minimum": 0
+                              }
+                            },
+                            "required": ["type", "id", "key"],
+                            "additionalProperties": false
                           }
                         ]
                       }
@@ -28969,6 +29031,7 @@
                                 "runtime.cancelled",
                                 "workflow.node_failed",
                                 "workflow.definition_changed",
+                                "workflow.step_timeout",
                                 "ai.usage_limit_exceeded",
                                 "ai.usage_limit_unavailable"
                               ]
@@ -29037,6 +29100,23 @@
                             }
                           },
                           "required": ["type", "id"],
+                          "additionalProperties": false
+                        },
+                        "wait": {
+                          "type": "object",
+                          "properties": {
+                            "reason": {
+                              "type": "string",
+                              "enum": ["agent", "sleep", "retry"]
+                            },
+                            "nodeRunId": {
+                              "type": "string"
+                            },
+                            "wakeAt": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["reason", "nodeRunId"],
                           "additionalProperties": false
                         }
                       },
@@ -29203,6 +29283,7 @@
                                   "runtime.cancelled",
                                   "workflow.node_failed",
                                   "workflow.definition_changed",
+                                  "workflow.step_timeout",
                                   "ai.usage_limit_exceeded",
                                   "ai.usage_limit_unavailable"
                                 ]
@@ -29271,6 +29352,23 @@
                               }
                             },
                             "required": ["type", "id"],
+                            "additionalProperties": false
+                          },
+                          "wait": {
+                            "type": "object",
+                            "properties": {
+                              "reason": {
+                                "type": "string",
+                                "enum": ["agent", "sleep", "retry"]
+                              },
+                              "nodeRunId": {
+                                "type": "string"
+                              },
+                              "wakeAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": ["reason", "nodeRunId"],
                             "additionalProperties": false
                           }
                         },
@@ -29409,6 +29507,7 @@
                                 "runtime.cancelled",
                                 "workflow.node_failed",
                                 "workflow.definition_changed",
+                                "workflow.step_timeout",
                                 "ai.usage_limit_exceeded",
                                 "ai.usage_limit_unavailable"
                               ]
@@ -29477,6 +29576,23 @@
                             }
                           },
                           "required": ["type", "id"],
+                          "additionalProperties": false
+                        },
+                        "wait": {
+                          "type": "object",
+                          "properties": {
+                            "reason": {
+                              "type": "string",
+                              "enum": ["agent", "sleep", "retry"]
+                            },
+                            "nodeRunId": {
+                              "type": "string"
+                            },
+                            "wakeAt": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["reason", "nodeRunId"],
                           "additionalProperties": false
                         },
                         "input": {
@@ -29565,7 +29681,7 @@
                           },
                           "nodeType": {
                             "type": "string",
-                            "enum": ["step", "action", "agent"]
+                            "enum": ["step", "action", "agent", "sleep"]
                           },
                           "nodeId": {
                             "type": "string"
@@ -29645,6 +29761,7 @@
                                   "runtime.cancelled",
                                   "workflow.node_failed",
                                   "workflow.definition_changed",
+                                  "workflow.step_timeout",
                                   "ai.usage_limit_exceeded",
                                   "ai.usage_limit_unavailable"
                                 ]
@@ -29699,6 +29816,80 @@
                             },
                             "required": ["code", "message", "retryable", "at"],
                             "additionalProperties": false
+                          },
+                          "attempt": {
+                            "type": "integer",
+                            "exclusiveMinimum": true,
+                            "minimum": 0
+                          },
+                          "earlierErrors": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "code": {
+                                  "type": "string",
+                                  "enum": [
+                                    "internal.unexpected",
+                                    "runtime.cancelled",
+                                    "workflow.node_failed",
+                                    "workflow.definition_changed",
+                                    "workflow.step_timeout",
+                                    "ai.usage_limit_exceeded",
+                                    "ai.usage_limit_unavailable"
+                                  ]
+                                },
+                                "message": {
+                                  "type": "string",
+                                  "maxLength": 4096
+                                },
+                                "retryable": {
+                                  "type": "boolean"
+                                },
+                                "at": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "details": {
+                                  "description": "Any JSON-compatible value.",
+                                  "nullable": true,
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "boolean"
+                                    },
+                                    {
+                                      "type": "array",
+                                      "items": {}
+                                    },
+                                    {
+                                      "type": "object",
+                                      "additionalProperties": true
+                                    }
+                                  ]
+                                },
+                                "httpStatus": {
+                                  "type": "integer",
+                                  "minimum": 100,
+                                  "maximum": 599
+                                },
+                                "redacted": {
+                                  "type": "boolean",
+                                  "enum": [true]
+                                },
+                                "truncated": {
+                                  "type": "boolean",
+                                  "enum": [true]
+                                }
+                              },
+                              "required": ["code", "message", "retryable", "at"],
+                              "additionalProperties": false
+                            }
                           },
                           "agentExecution": {
                             "type": "object",
@@ -29854,7 +30045,8 @@
                           "nodeKey",
                           "status",
                           "input",
-                          "startedAt"
+                          "startedAt",
+                          "attempt"
                         ],
                         "additionalProperties": false
                       }
@@ -30410,7 +30602,8 @@
                                               "webhook.delivery_failed",
                                               "webhook.delivery_rejected",
                                               "workflow.node_failed",
-                                              "workflow.definition_changed"
+                                              "workflow.definition_changed",
+                                              "workflow.step_timeout"
                                             ]
                                           },
                                           "message": {
@@ -31280,6 +31473,7 @@
                                 "runtime.cancelled",
                                 "workflow.node_failed",
                                 "workflow.definition_changed",
+                                "workflow.step_timeout",
                                 "ai.usage_limit_exceeded",
                                 "ai.usage_limit_unavailable"
                               ]
@@ -31348,6 +31542,23 @@
                             }
                           },
                           "required": ["type", "id"],
+                          "additionalProperties": false
+                        },
+                        "wait": {
+                          "type": "object",
+                          "properties": {
+                            "reason": {
+                              "type": "string",
+                              "enum": ["agent", "sleep", "retry"]
+                            },
+                            "nodeRunId": {
+                              "type": "string"
+                            },
+                            "wakeAt": {
+                              "type": "string"
+                            }
+                          },
+                          "required": ["reason", "nodeRunId"],
                           "additionalProperties": false
                         },
                         "input": {
@@ -31436,7 +31647,7 @@
                           },
                           "nodeType": {
                             "type": "string",
-                            "enum": ["step", "action", "agent"]
+                            "enum": ["step", "action", "agent", "sleep"]
                           },
                           "nodeId": {
                             "type": "string"
@@ -31516,6 +31727,7 @@
                                   "runtime.cancelled",
                                   "workflow.node_failed",
                                   "workflow.definition_changed",
+                                  "workflow.step_timeout",
                                   "ai.usage_limit_exceeded",
                                   "ai.usage_limit_unavailable"
                                 ]
@@ -31570,6 +31782,80 @@
                             },
                             "required": ["code", "message", "retryable", "at"],
                             "additionalProperties": false
+                          },
+                          "attempt": {
+                            "type": "integer",
+                            "exclusiveMinimum": true,
+                            "minimum": 0
+                          },
+                          "earlierErrors": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "code": {
+                                  "type": "string",
+                                  "enum": [
+                                    "internal.unexpected",
+                                    "runtime.cancelled",
+                                    "workflow.node_failed",
+                                    "workflow.definition_changed",
+                                    "workflow.step_timeout",
+                                    "ai.usage_limit_exceeded",
+                                    "ai.usage_limit_unavailable"
+                                  ]
+                                },
+                                "message": {
+                                  "type": "string",
+                                  "maxLength": 4096
+                                },
+                                "retryable": {
+                                  "type": "boolean"
+                                },
+                                "at": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "details": {
+                                  "description": "Any JSON-compatible value.",
+                                  "nullable": true,
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "boolean"
+                                    },
+                                    {
+                                      "type": "array",
+                                      "items": {}
+                                    },
+                                    {
+                                      "type": "object",
+                                      "additionalProperties": true
+                                    }
+                                  ]
+                                },
+                                "httpStatus": {
+                                  "type": "integer",
+                                  "minimum": 100,
+                                  "maximum": 599
+                                },
+                                "redacted": {
+                                  "type": "boolean",
+                                  "enum": [true]
+                                },
+                                "truncated": {
+                                  "type": "boolean",
+                                  "enum": [true]
+                                }
+                              },
+                              "required": ["code", "message", "retryable", "at"],
+                              "additionalProperties": false
+                            }
                           },
                           "agentExecution": {
                             "type": "object",
@@ -31725,7 +32011,8 @@
                           "nodeKey",
                           "status",
                           "input",
-                          "startedAt"
+                          "startedAt",
+                          "attempt"
                         ],
                         "additionalProperties": false
                       }
@@ -37601,7 +37888,8 @@
                         "webhook.delivery_failed",
                         "webhook.delivery_rejected",
                         "workflow.node_failed",
-                        "workflow.definition_changed"
+                        "workflow.definition_changed",
+                        "workflow.step_timeout"
                       ],
                       "description": "Stable machine-readable failure code for programmatic handling."
                     }
@@ -44215,7 +44503,8 @@
                                                     "webhook.delivery_failed",
                                                     "webhook.delivery_rejected",
                                                     "workflow.node_failed",
-                                                    "workflow.definition_changed"
+                                                    "workflow.definition_changed",
+                                                    "workflow.step_timeout"
                                                   ]
                                                 },
                                                 "message": {
@@ -46454,7 +46743,8 @@
                                                   "webhook.delivery_failed",
                                                   "webhook.delivery_rejected",
                                                   "workflow.node_failed",
-                                                  "workflow.definition_changed"
+                                                  "workflow.definition_changed",
+                                                  "workflow.step_timeout"
                                                 ]
                                               },
                                               "message": {
@@ -47903,7 +48193,8 @@
                                                     "webhook.delivery_failed",
                                                     "webhook.delivery_rejected",
                                                     "workflow.node_failed",
-                                                    "workflow.definition_changed"
+                                                    "workflow.definition_changed",
+                                                    "workflow.step_timeout"
                                                   ]
                                                 },
                                                 "message": {
@@ -49262,7 +49553,8 @@
                                                   "webhook.delivery_failed",
                                                   "webhook.delivery_rejected",
                                                   "workflow.node_failed",
-                                                  "workflow.definition_changed"
+                                                  "workflow.definition_changed",
+                                                  "workflow.step_timeout"
                                                 ]
                                               },
                                               "message": {
@@ -51624,7 +51916,8 @@
                                                   "webhook.delivery_failed",
                                                   "webhook.delivery_rejected",
                                                   "workflow.node_failed",
-                                                  "workflow.definition_changed"
+                                                  "workflow.definition_changed",
+                                                  "workflow.step_timeout"
                                                 ]
                                               },
                                               "message": {
@@ -58649,7 +58942,8 @@
                                           "webhook.delivery_failed",
                                           "webhook.delivery_rejected",
                                           "workflow.node_failed",
-                                          "workflow.definition_changed"
+                                          "workflow.definition_changed",
+                                          "workflow.step_timeout"
                                         ]
                                       },
                                       "message": {
@@ -59281,7 +59575,8 @@
                                         "webhook.delivery_failed",
                                         "webhook.delivery_rejected",
                                         "workflow.node_failed",
-                                        "workflow.definition_changed"
+                                        "workflow.definition_changed",
+                                        "workflow.step_timeout"
                                       ]
                                     },
                                     "message": {
@@ -60281,7 +60576,8 @@
                                           "webhook.delivery_failed",
                                           "webhook.delivery_rejected",
                                           "workflow.node_failed",
-                                          "workflow.definition_changed"
+                                          "workflow.definition_changed",
+                                          "workflow.step_timeout"
                                         ]
                                       },
                                       "message": {
@@ -61269,7 +61565,8 @@
                                                     "webhook.delivery_failed",
                                                     "webhook.delivery_rejected",
                                                     "workflow.node_failed",
-                                                    "workflow.definition_changed"
+                                                    "workflow.definition_changed",
+                                                    "workflow.step_timeout"
                                                   ]
                                                 },
                                                 "message": {

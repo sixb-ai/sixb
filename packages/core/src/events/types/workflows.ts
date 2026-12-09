@@ -37,7 +37,7 @@ export interface WorkflowRunNodeStartedEvent extends EventEnvelope {
     nodeRunId: string
     nodeIndex: number
     totalNodes: number
-    nodeType: "step" | "action" | "agent"
+    nodeType: "step" | "action" | "agent" | "sleep"
     nodeId: string
     nodeKey: string
     startedAt: string
@@ -65,12 +65,12 @@ export interface WorkflowRunNodeWaitingEvent extends EventEnvelope {
     nodeRunId: string
     nodeIndex: number
     totalNodes: number
-    nodeType: "agent"
+    nodeType: "step" | "agent" | "sleep"
     nodeId: string
     nodeKey: string
     waitingAt: string
-    /** What the run waits for. */
-    reason: "agent"
+    /** What the run waits for: a step waits to `retry`. */
+    reason: "agent" | "sleep" | "retry"
     /** When the run is due, for a wait that ends at a known time. */
     wakeAt?: string
   }
@@ -86,7 +86,7 @@ export interface WorkflowRunNodeFinishedEvent extends EventEnvelope {
     nodeRunId: string
     nodeIndex: number
     totalNodes: number
-    nodeType: "step" | "action" | "agent"
+    nodeType: "step" | "action" | "agent" | "sleep"
     nodeId: string
     nodeKey: string
     status: "succeeded" | "failed" | "cancelled"

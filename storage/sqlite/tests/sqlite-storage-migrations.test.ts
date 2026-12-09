@@ -245,6 +245,7 @@ const shippedMigrationIds = [
   "123-artifact-links",
   "124-workflow-run-waits",
   "125-workflow-definitions",
+  "126-workflow-node-attempts",
 ]
 
 afterEach(async () => {
@@ -852,6 +853,59 @@ describe("SQLite storage migrations", () => {
         { id: "queued", current_node_index: null },
         { id: "waiting", current_node_index: 2 },
       ])
+    } finally {
+      db.close()
+    }
+  })
+
+  // Removal proof: drop 126's INSERT and the node run is gone; drop 'intervention' from its CHECK
+  // and the rebuild fails on the node run recorded before that kind was removed; keep the old CHECK
+  // and inserting a sleep node fails.
+  test("rebuilds node runs from before 126 on their first attempt, with sleeps allowed", async () => {
+    const db = new Database(":memory:")
+    try {
+      db.run("PRAGMA foreign_keys = ON")
+      const steps = sqliteStorageMigrations.steps
+      const index = steps.findIndex((step) => step.id === "126-workflow-node-attempts")
+      for (const step of steps.slice(0, index)) await step.up(db)
+
+      const at = "2026-11-28T09:00:00.000Z"
+      db.run(
+        `INSERT INTO workflow_runs (project_id, id, execution_id, workflow_id, status, input,
+           started_at, attempt) VALUES ('p', 'run', 'exec-run', 'classify', 'waiting', '{}', ?, 1)`,
+        [at]
+      )
+      db.run(
+        `INSERT INTO workflow_node_runs (project_id, id, workflow_run_id, workflow_id, node_index,
+           node_type, node_id, node_key, status, input, started_at)
+         VALUES ('p', 'run:node:0', 'run', 'classify', 0, 'intervention', 'confirm', 'confirm',
+           'waiting', '{}', ?)`,
+        [at]
+      )
+
+      db.run("PRAGMA foreign_keys = OFF")
+      for (const step of steps.slice(index, index + 1)) await step.up(db)
+      db.run("PRAGMA foreign_keys = ON")
+      expect(db.query("PRAGMA foreign_key_check").all()).toEqual([])
+
+      expect(db.query("SELECT id, attempt, earlier_errors FROM workflow_node_runs").all()).toEqual([
+        { id: "run:node:0", attempt: 1, earlier_errors: null },
+      ])
+
+      db.run(
+        `INSERT INTO workflow_node_runs (project_id, id, workflow_run_id, workflow_id, node_index,
+           node_type, node_id, node_key, status, input, started_at)
+         VALUES ('p', 'run:node:1', 'run', 'classify', 1, 'sleep', 'sleep', 'sleep', 'waiting',
+           '{}', ?)`,
+        [at]
+      )
+      expect(
+        db
+          .query(
+            "SELECT count(*) AS count FROM sqlite_master WHERE type = 'index' AND tbl_name = 'workflow_node_runs'"
+          )
+          .get()
+      ).toEqual({ count: 8 })
     } finally {
       db.close()
     }

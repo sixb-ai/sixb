@@ -506,6 +506,7 @@ export const postgresStorageMigrations = defineStorageMigrations<PostgresMigrati
     pgSql("129-artifact-links", artifactLinksSql),
     pgSql("130-workflow-run-waits", workflowRunWaitsSql),
     pgSql("131-workflow-definitions", workflowDefinitionsSql),
+    pgSql("132-workflow-node-attempts", workflowNodeAttemptsSql),
   ],
 })
 
@@ -659,3 +660,6 @@ import artifactAccessSql from "./migrations/128-artifact-access.sql" with { type
 import artifactLinksSql from "./migrations/129-artifact-links.sql" with { type: "text" }
 import workflowRunWaitsSql from "./migrations/130-workflow-run-waits.sql" with { type: "text" }
 import workflowDefinitionsSql from "./migrations/131-workflow-definitions.sql" with { type: "text" }
+import workflowNodeAttemptsSql from "./migrations/132-workflow-node-attempts.sql" with {
+  type: "text",
+}

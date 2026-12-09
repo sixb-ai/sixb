@@ -85,6 +85,9 @@ export function workflowNodeIoSchemas(node: WorkflowNode): {
         },
         output: null,
       }
+    case "sleep":
+      // Records its wake time as `{ until }`, and passes the output before it on.
+      return { input: fieldRecordSchema({ until: "string" }), output: null }
   }
 }
 

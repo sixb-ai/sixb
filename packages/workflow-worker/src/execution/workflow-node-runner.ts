@@ -1,11 +1,5 @@
-import { ActionRunFailedError } from "@sixb/core"
 import { createSixbError } from "@sixb/core/internal/errors"
-import {
-  createWorkflowNodeFailure,
-  type WorkflowIOSnapshot,
-  type WorkflowNodeDefinition,
-  type WorkflowNodeFailureIdentity,
-} from "@sixb/core/internal/workflows"
+import type { WorkflowIOSnapshot, WorkflowNodeDefinition } from "@sixb/core/internal/workflows"
 import type { WorkflowRunRecord } from "@sixb/core/storage"
 import { isAbortError, throwIfAborted } from "../normalize"
 import type { WorkflowRunRecorder } from "../recorder"
@@ -17,6 +11,7 @@ import type {
   WorkflowNodeOutcome,
   WorkflowNodeStatePatch,
 } from "./node-executor"
+import { workflowNodeFailure } from "./node-failure"
 
 export class WorkflowNodeRunner {
   constructor(
@@ -32,12 +27,14 @@ export class WorkflowNodeRunner {
     readonly context: WorkflowNodeExecutionContext
   }): Promise<WorkflowNodeRunResult> {
     const executor = this.executorFor(input.node)
+    const recorded = this.dependencies.recorder.recoveredNodeAt(input.nodeIndex)
+
     let prepared: PreparedWorkflowNode
     try {
-      prepared = await executor.prepare({
-        node: input.node,
-        context: input.context,
-      })
+      prepared =
+        recorded && executor.restore
+          ? executor.restore({ node: input.node, nodeRun: recorded, context: input.context })
+          : await executor.prepare({ node: input.node, context: input.context })
     } catch (error) {
       throwNodeExecutionError(error, input)
     }
@@ -141,31 +138,7 @@ function throwNodeExecutionError(
     throw error
   }
 
-  throw createWorkflowNodeFailure(error, {
-    workflowId: input.context.workflow.id,
-    workflowRunId: input.context.job.id,
-    nodeId: input.node.id,
-    ...(nodeRunId ? { nodeRunId } : {}),
-    child: workflowNodeFailureChild(input.node, error),
-  })
-}
-
-function workflowNodeFailureChild(
-  node: WorkflowNodeDefinition,
-  error: unknown
-): WorkflowNodeFailureIdentity["child"] {
-  switch (node.type) {
-    case "step":
-      return { type: "step", stepId: node.step.id }
-    case "action":
-      return {
-        type: "action",
-        actionId: node.action.id,
-        ...(error instanceof ActionRunFailedError ? { actionRunId: error.runId } : {}),
-      }
-    case "agent":
-      return { type: "agent", agentStepId: node.agentStep.id }
-  }
+  throw workflowNodeFailure(error, { ...input, ...(nodeRunId ? { nodeRunId } : {}) })
 }
 
 export type WorkflowNodeRunResult =
