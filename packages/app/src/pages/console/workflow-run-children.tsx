@@ -99,10 +99,18 @@ export function ChildRunCounts({
 export function ChildRuns({ run, node }: { readonly run: Run; readonly node: RunNode }) {
   const messages = useConsoleMessages().run
   const workflowMessages = useWorkflowMessages().run
-  const [offset, setOffset] = useState(0)
-  const [status, setStatus] = useState<ChildStatus | null>(
+  const [requestedOffset, setOffset] = useState(0)
+  const [requestedStatus, setStatus] = useState<ChildStatus | null>(
     node.status === "failed" && node.children?.failed ? "failed" : null
   )
+
+  // Counts move as children end: a retried `.forEach()` has no failed run left, and its "failed"
+  // pill is gone. A filter whose count reached zero, or a page past the runs left, would list
+  // nothing with nothing to clear it, so both follow the counts.
+  const status = requestedStatus && node.children?.[requestedStatus] ? requestedStatus : null
+  const matching = (status ? node.children?.[status] : node.children?.total) ?? 0
+  const offset = Math.min(requestedOffset, Math.max(Math.ceil(matching / PAGE) - 1, 0) * PAGE)
+
   const query = useQuery(
     listWorkflowRunsOptions({
       query: {

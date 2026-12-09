@@ -1,8 +1,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, jest, test } from "bun:test"
-import { client, type ListWorkflowRunsResponse } from "@sixb/client"
+import { client, type GetWorkflowRunResponse, type ListWorkflowRunsResponse } from "@sixb/client"
 import { getAuthSessionQueryKey } from "@sixb/client/hooks"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { act, render } from "@testing-library/react"
+import { act, fireEvent, render, waitFor } from "@testing-library/react"
 import { type FitViewOptions, ReactFlowProvider, useStoreApi } from "@xyflow/react"
 import { MemoryRouter } from "react-router-dom"
 import { SectionsProvider } from "../src/pages"
@@ -13,6 +13,7 @@ import {
   fr as workflowFr,
 } from "../src/pages/console/ontology/workflows/messages"
 import type { WorkflowDetail } from "../src/pages/console/ontology/workflows/utils"
+import { ChildRuns } from "../src/pages/console/workflow-run-children"
 import { en as sectionUiEn, fr as sectionUiFr } from "../src/pages/section-ui"
 import { installDom } from "./helpers/dom"
 import { stubWebSockets } from "./helpers/offline-sockets"
@@ -258,5 +259,114 @@ describe("a workflow's canvas", () => {
     expect(clicked).toEqual(fitted)
     unsubscribe?.()
     view.unmount()
+  })
+})
+
+describe("a run's children", () => {
+  type RunNode = GetWorkflowRunResponse["nodes"][number]
+  type Counts = NonNullable<RunNode["children"]>
+  type Status = Exclude<keyof Counts, "total">
+
+  const parent = run("wfr_parent", { status: "waiting" }) as GetWorkflowRunResponse["run"]
+  const none = { queued: 0, running: 0, waiting: 0, succeeded: 0, failed: 0, cancelled: 0 }
+
+  function forEachNode(status: RunNode["status"], counts: Omit<Counts, "total">): RunNode {
+    const total = Object.values(counts).reduce((sum, count) => sum + count, 0)
+    return {
+      id: "nr_each",
+      projectId: "proj",
+      workflowRunId: parent.id,
+      workflowId: parent.workflowId,
+      nodeIndex: 0,
+      nodeType: "forEach",
+      nodeId: "each-ticket",
+      nodeKey: "eachTicket",
+      status,
+      input: { items: total },
+      startedAt: parent.startedAt,
+      attempt: 1,
+      children: { ...counts, total },
+    }
+  }
+
+  /** The children the server lists, by the counts the page last showed, and what it was asked. */
+  function serve(current: () => RunNode) {
+    const requested: URLSearchParams[] = []
+    const api = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(new Request(input, init).url)
+      requested.push(url.searchParams)
+      const counts = current().children ?? { ...none, total: 0 }
+      const status = url.searchParams.get("status") as Status | null
+      const all = (Object.keys(none) as Status[]).flatMap((each) =>
+        Array.from({ length: counts[each] }, (_, index) =>
+          run(`wfr_${each}_${index + 1}`, {
+            status: each,
+            subject: { objectTypeId: "Ticket", primaryId: `${each} ticket ${index + 1}` },
+          })
+        )
+      )
+      const matching = status ? all.filter((child) => child.status === status) : all
+      const offset = Number(url.searchParams.get("offset"))
+      const runs = matching.slice(offset, offset + Number(url.searchParams.get("limit")))
+      return Response.json({
+        runs,
+        hasMore: offset + runs.length < matching.length,
+        total: matching.length,
+      })
+    }
+    client.setConfig({ fetch: Object.assign(api, { preconnect: fetch.preconnect }) })
+    return requested
+  }
+
+  function renderChildren(node: RunNode) {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const page = (shown: RunNode) => (
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter>
+          <ChildRuns run={parent} node={shown} />
+        </MemoryRouter>
+      </QueryClientProvider>
+    )
+    const view = render(page(node))
+    return { view, update: (next: RunNode) => view.rerender(page(next)), queryClient }
+  }
+
+  // Removal proof: hand the query and the pills `requestedStatus` instead of `status` in
+  // ChildRuns, and after the retry the list asks for failed runs, of which there are none.
+  test("list them all once a retry leaves none of the failed ones they showed", async () => {
+    let node = forEachNode("failed", { ...none, failed: 2, succeeded: 3 })
+    const requested = serve(() => node)
+    const { view, update, queryClient } = renderChildren(node)
+    expect(await view.findByText("failed ticket 2")).toBeDefined()
+    expect(view.queryByText("succeeded ticket 1") === null).toBe(true)
+
+    // The retry runs the two failed items again, and both succeed.
+    node = forEachNode("succeeded", { ...none, succeeded: 5 })
+    update(node)
+
+    expect(await view.findByText("succeeded ticket 5")).toBeDefined()
+    expect(requested.at(-1)?.get("status")).toBeNull()
+    expect(view.getByText("1–5 of 5")).toBeDefined()
+    queryClient.clear()
+  })
+
+  // Removal proof: query `requestedOffset` instead of `offset` in ChildRuns, and the second page
+  // of a filter that shrank to one page asks past its end and lists nothing.
+  test("come back to the last page when the runs a filter shows shrink", async () => {
+    let node = forEachNode("waiting", { ...none, running: 25 })
+    const requested = serve(() => node)
+    const { view, update, queryClient } = renderChildren(node)
+    fireEvent.click(await view.findByRole("button", { name: "Show the 25 running" }))
+    fireEvent.click(await view.findByRole("button", { name: "Next" }))
+    expect(await view.findByText("running ticket 21")).toBeDefined()
+
+    // Ten end while the second page is open: the fifteen still running fit on the first.
+    node = forEachNode("waiting", { ...none, running: 15, succeeded: 10 })
+    update(node)
+
+    expect(await view.findByText("running ticket 15")).toBeDefined()
+    await waitFor(() => expect(requested.at(-1)?.get("offset")).toBe("0"))
+    expect(requested.at(-1)?.get("status")).toBe("running")
+    queryClient.clear()
   })
 })
