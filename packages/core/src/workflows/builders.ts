@@ -235,58 +235,15 @@ export function defineWorkflow<const TId extends string>(id: TId): WorkflowBuild
   } as unknown as WorkflowBuilder<TId>
 }
 
+/**
+ * A draft holds the triggers; `.then()` turns it into a chain. Every call returns a new value and
+ * leaves the one it was called on as it was, so a chain shared by two workflows stays the same.
+ */
 function createWorkflowDraftBuilder(
   id: string,
-  input: RuntimeWorkflowInput
+  input: RuntimeWorkflowInput,
+  triggers: readonly WorkflowTriggerDefinition[] = []
 ): RuntimeWorkflowDraftBuilder {
-  const triggers: WorkflowTriggerDefinition[] = []
-  const nodes: WorkflowNodeDefinition[] = []
-  let definition: WorkflowChainDefinition | null = null
-
-  const appendNode = (
-    nodeDefinition: unknown,
-    mapper?: unknown,
-    ...extraArgs: unknown[]
-  ): WorkflowChainDefinition => {
-    if (extraArgs.length > 0) {
-      throw new WorkflowDefinitionError(`Invalid workflow "${id}" .then(...) call.`)
-    }
-
-    if (isStepDefinition(nodeDefinition)) {
-      if (mapper !== undefined && !isRuntimeWorkflowMapper(mapper)) {
-        throw new WorkflowDefinitionError(`Invalid workflow "${id}" .then(...) call.`)
-      }
-
-      nodes.push(createStepNode(id, nodes, nodeDefinition, mapper))
-      definition ??= createWorkflowDefinition(id, input, triggers, nodes, appendNode)
-      return definition
-    }
-
-    if (isAgentStepDefinition(nodeDefinition)) {
-      if (mapper !== undefined && !isRuntimeWorkflowMapper(mapper)) {
-        throw new WorkflowDefinitionError(`Invalid workflow "${id}" .then(...) call.`)
-      }
-
-      nodes.push(createAgentNode(id, nodes, nodeDefinition, mapper))
-      definition ??= createWorkflowDefinition(id, input, triggers, nodes, appendNode)
-      return definition
-    }
-
-    if (isActionDefinition(nodeDefinition)) {
-      if (mapper !== undefined && !isRuntimeWorkflowMapper(mapper)) {
-        throw new WorkflowDefinitionError(`Invalid workflow "${id}" .then(...) call.`)
-      }
-
-      nodes.push(createActionNode(id, nodes, nodeDefinition, mapper))
-      definition ??= createWorkflowDefinition(id, input, triggers, nodes, appendNode)
-      return definition
-    }
-
-    throw new WorkflowDefinitionError(`Invalid workflow "${id}" .then(...) call.`)
-  }
-
-  let draft: RuntimeWorkflowDraftBuilder
-
   function when(schedule: ScheduleDefinition): RuntimeWorkflowDraftBuilder
   function when(
     schedule: ScheduleDefinitionForEvent,
@@ -301,52 +258,92 @@ function createWorkflowDraftBuilder(
       throw new WorkflowDefinitionError(`Invalid workflow "${id}" .when(...) call.`)
     }
 
-    if (isScheduleDefinition(schedule)) {
-      if (mapper !== undefined && schedule.trigger.type !== "event") {
-        throw new WorkflowDefinitionError(`Workflow "${id}" cron schedules do not accept a mapper.`)
-      }
-      if (mapper !== undefined && !isRuntimeWorkflowScheduleMapper(mapper)) {
-        throw new WorkflowDefinitionError(`Invalid workflow "${id}" .when(...) schedule mapper.`)
-      }
-
-      triggers.push({
-        type: "schedule",
-        scheduleId: schedule.id,
-        ...(mapper !== undefined ? { mapper } : {}),
-      })
-      return draft
+    if (!isScheduleDefinition(schedule)) {
+      throw new WorkflowDefinitionError(`Workflow "${id}" .when(...) only accepts schedules.`)
     }
 
-    throw new WorkflowDefinitionError(`Workflow "${id}" .when(...) only accepts schedules.`)
+    if (mapper !== undefined && schedule.trigger.type !== "event") {
+      throw new WorkflowDefinitionError(`Workflow "${id}" cron schedules do not accept a mapper.`)
+    }
+    if (mapper !== undefined && !isRuntimeWorkflowScheduleMapper(mapper)) {
+      throw new WorkflowDefinitionError(`Invalid workflow "${id}" .when(...) schedule mapper.`)
+    }
+
+    const trigger: WorkflowTriggerDefinition = {
+      type: "schedule",
+      scheduleId: schedule.id,
+      ...(mapper !== undefined ? { mapper } : {}),
+    }
+
+    return createWorkflowDraftBuilder(id, input, Object.freeze([...triggers, trigger]))
   }
 
-  draft = {
+  return {
     when,
     // biome-ignore lint/suspicious/noThenProperty: Workflows intentionally expose a chainable .then(...) DSL.
-    then: appendNode,
+    then: (nodeDefinition, mapper, ...extraArgs: unknown[]) =>
+      appendWorkflowNode({ id, input, triggers, nodes: [] }, [
+        nodeDefinition,
+        mapper,
+        ...extraArgs,
+      ]),
   }
-
-  return draft
 }
 
-function createWorkflowDefinition(
-  id: string,
-  input: RuntimeWorkflowInput,
-  triggers: readonly WorkflowTriggerDefinition[],
-  nodes: readonly WorkflowNodeDefinition[],
-  then: (
-    nodeDefinition: unknown,
-    mapper?: unknown,
-    ...extraArgs: unknown[]
-  ) => WorkflowChainDefinition
+interface RuntimeWorkflowChain {
+  readonly id: string
+  readonly input: RuntimeWorkflowInput
+  readonly triggers: readonly WorkflowTriggerDefinition[]
+  readonly nodes: readonly WorkflowNodeDefinition[]
+}
+
+function appendWorkflowNode(
+  chain: RuntimeWorkflowChain,
+  args: readonly unknown[]
 ): WorkflowChainDefinition {
+  const [nodeDefinition, mapper, ...extraArgs] = args
+  const { id, nodes } = chain
+
+  if (extraArgs.length > 0) {
+    throw new WorkflowDefinitionError(`Invalid workflow "${id}" .then(...) call.`)
+  }
+  if (mapper !== undefined && !isRuntimeWorkflowMapper(mapper)) {
+    throw new WorkflowDefinitionError(`Invalid workflow "${id}" .then(...) call.`)
+  }
+
+  const node = createNode(id, nodes, nodeDefinition, mapper)
+
+  return createWorkflowDefinition({ ...chain, nodes: Object.freeze([...nodes, node]) })
+}
+
+function createNode(
+  workflowId: string,
+  nodes: readonly WorkflowNodeDefinition[],
+  nodeDefinition: unknown,
+  mapper: RuntimeWorkflowMapper | undefined
+): WorkflowNodeDefinition {
+  if (isStepDefinition(nodeDefinition)) {
+    return createStepNode(workflowId, nodes, nodeDefinition, mapper)
+  }
+  if (isAgentStepDefinition(nodeDefinition)) {
+    return createAgentNode(workflowId, nodes, nodeDefinition, mapper)
+  }
+  if (isActionDefinition(nodeDefinition)) {
+    return createActionNode(workflowId, nodes, nodeDefinition, mapper)
+  }
+
+  throw new WorkflowDefinitionError(`Invalid workflow "${workflowId}" .then(...) call.`)
+}
+
+function createWorkflowDefinition(chain: RuntimeWorkflowChain): WorkflowChainDefinition {
   return {
     kind: "workflow",
-    id,
-    input,
-    triggers,
-    nodes,
-    then,
+    id: chain.id,
+    input: chain.input,
+    triggers: chain.triggers,
+    nodes: chain.nodes,
+    // biome-ignore lint/suspicious/noThenProperty: Workflows intentionally expose a chainable .then(...) DSL.
+    then: (...args: unknown[]) => appendWorkflowNode(chain, args),
   } as unknown as WorkflowChainDefinition
 }
 
