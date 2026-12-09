@@ -308,6 +308,62 @@ describe("a canvas's card, with its boards' pictures", () => {
     view.unmount()
   })
 
+  test("draws what the boards lie on in the app's colors, and only the boards in the canvas's theme", async () => {
+    // Reproduce by putting the canvas's theme on the whole card, as for a document: a canvas that
+    // pins dark previews on a dark card in a light app, and opens on the app's light canvas.
+    const { ArtifactPreview } = await import("../src/artifacts/card-preview")
+    const { artifactFileSource } = await import("../src/artifacts/file-source")
+    const fileOf = (blobId: string) => ({
+      blobId,
+      digest: `sha256:${"0".repeat(64)}` as const,
+      sizeBytes: 10,
+      mediaType: "application/json",
+    })
+    const files = [
+      { path: "canvas.json", file: fileOf("blob_canvas") },
+      { path: "theme.json", file: fileOf("blob_theme") },
+    ]
+    const version = {
+      artifactId: "art_c4nv4s0000",
+      version: 2,
+      title: "Checkout",
+      entry: "canvas.json",
+      files,
+      outline: { kind: "canvas", items: [] },
+      references: [],
+      author: { type: "user", id: "user-1" },
+      createdAt: "2026-10-18T12:00:00.000Z",
+      boardPreviews: { home: "ready", pay: "pending" },
+    } as never
+
+    const queries = new QueryClient({
+      defaultOptions: { queries: { enabled: false, retry: false, staleTime: Infinity } },
+    })
+    const texts = { "canvas.json": JSON.stringify(CANVAS), "theme.json": '{ "mode": "dark" }' }
+    for (const { path, file } of files) {
+      const source = artifactFileSource({
+        artifactId: "art_c4nv4s0000",
+        version: 2,
+        path,
+        fileRef: file,
+      })
+      queries.setQueryData([...source.queryKey, "text"], texts[path as keyof typeof texts])
+    }
+
+    const view = render(
+      <QueryClientProvider client={queries}>
+        <ArtifactPreview version={version} kind="canvas" loading={false} />
+      </QueryClientProvider>
+    )
+
+    // Home, pictured, then Pay and the embed, their shapes, are all the theme reaches: nothing
+    // around them.
+    const themed = [...view.container.querySelectorAll(".dark")]
+    expect(themed.map((element) => element.tagName.toLowerCase())).toEqual(["g", "rect", "rect"])
+    expect(themed[0]?.querySelector("image")?.getAttribute("href")).toContain("theme=dark")
+    view.unmount()
+  })
+
   // Guard proof: picture every board whatever their number; a card of a hundred boards fetches a
   // hundred pictures for a box 124 pixels tall.
   test("draws a canvas of many boards as their shapes: each is a few pixels on a card", () => {
