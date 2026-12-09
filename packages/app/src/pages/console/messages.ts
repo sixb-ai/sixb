@@ -23,7 +23,9 @@ export const en = {
         one: "Waiting behind 1 run with the same key.",
         other: `Waiting behind ${count} runs with the same key.`,
       }),
-    nodeKinds: { step: "Step", action: "Action", agent: "Agent", sleep: "Sleep" },
+    nodeKinds: { step: "Step", action: "Action", agent: "Agent", sleep: "Sleep", end: "End" },
+    /** Why a node was skipped: "kind = invoice was false". */
+    conditionFalse: (condition: string) => `${condition} was false`,
     /** Why a run waits on the node, with when it is due: "Retrying in 8s". */
     retryingIn: (wait: string) => `Retrying in ${wait}`,
     retryingNow: "Retrying now",
@@ -150,7 +152,8 @@ export const fr: Translation<ConsoleMessages> = {
         one: "En attente derrière 1 exécution de même clé.",
         other: `En attente derrière ${count} exécutions de même clé.`,
       }),
-    nodeKinds: { step: "Étape", action: "Action", agent: "Agent", sleep: "Pause" },
+    nodeKinds: { step: "Étape", action: "Action", agent: "Agent", sleep: "Pause", end: "Fin" },
+    conditionFalse: (condition: string) => `${condition} : faux`,
     retryingIn: (wait: string) => `Nouvelle tentative dans ${wait}`,
     retryingNow: "Nouvelle tentative imminente",
     sleepingUntil: (time: string) => `En pause jusqu’à ${time}`,

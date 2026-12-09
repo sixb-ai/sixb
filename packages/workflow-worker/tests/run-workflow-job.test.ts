@@ -622,11 +622,11 @@ describe("runWorkflowJob", () => {
       "find-best-invoice",
       "review-invoice-match",
     ])
-    expect(result.steps.findBestInvoice.invoice).toEqual({
+    expect(result.steps.findBestInvoice?.invoice).toEqual({
       objectTypeId: "Invoice",
       primaryId: "inv_1",
     })
-    expect(result.steps.reviewInvoiceMatch.invoice).toEqual({
+    expect(result.steps.reviewInvoiceMatch?.invoice).toEqual({
       objectTypeId: "Invoice",
       primaryId: "inv_1",
     })

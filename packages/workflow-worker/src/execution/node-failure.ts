@@ -47,5 +47,7 @@ function workflowNodeFailureChild(
       return { type: "agent", agentStepId: node.agentStep.id }
     case "sleep":
       return { type: "sleep" }
+    case "end":
+      return { type: "end" }
   }
 }

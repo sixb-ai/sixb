@@ -99,6 +99,8 @@ export interface WorkflowRunObserver {
     node: WorkflowNodeRunRecord,
     context: WorkflowNodeLifecycleContext & WorkflowWaitingLifecycleContext
   ): Promise<void>
+  /** A node whose condition was false, recorded `skipped`. */
+  onNodeSkipped?(node: WorkflowNodeRunRecord, context: WorkflowNodeLifecycleContext): Promise<void>
   onNodeFinished(node: WorkflowNodeRunRecord, context: WorkflowNodeLifecycleContext): Promise<void>
   onRunFinished(run: WorkflowRunRecord): Promise<void>
 }

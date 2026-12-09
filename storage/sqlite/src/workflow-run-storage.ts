@@ -1221,8 +1221,9 @@ export class SqliteWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
               node_key,
               status,
               input,
-              started_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              started_at,
+              finished_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `
           )
           .run(
@@ -1234,9 +1235,10 @@ export class SqliteWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
             input.nodeType,
             input.nodeId,
             input.nodeKey,
-            "running",
+            input.status ?? "running",
             serializeRecord(input.input),
-            startedAt.toISOString()
+            startedAt.toISOString(),
+            input.status === "skipped" ? startedAt.toISOString() : null
           )
         this.db
           .query("UPDATE workflow_runs SET current_node_index = ? WHERE project_id = ? AND id = ?")

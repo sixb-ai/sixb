@@ -9297,88 +9297,182 @@ export type ListWorkflowsResponses = {
           }
         | null
     }
+    output?: {
+      [key: string]:
+        | string
+        | number
+        | boolean
+        | Array<unknown>
+        | {
+            [key: string]: unknown
+          }
+        | null
+    }
     triggers: Array<{
       type: "schedule"
       scheduleId: string
     }>
     nodes: Array<
-      | {
-          type: "step"
-          id: string
-          key: string
-          input: {
-            [key: string]:
-              | string
-              | number
-              | boolean
-              | Array<unknown>
-              | {
-                  [key: string]: unknown
-                }
-              | null
+      (
+        | {
+            type: "step"
+            id: string
+            key: string
+            input: {
+              [key: string]:
+                | string
+                | number
+                | boolean
+                | Array<unknown>
+                | {
+                    [key: string]: unknown
+                  }
+                | null
+            }
+            output: {
+              [key: string]:
+                | string
+                | number
+                | boolean
+                | Array<unknown>
+                | {
+                    [key: string]: unknown
+                  }
+                | null
+            }
           }
-          output: {
-            [key: string]:
-              | string
-              | number
-              | boolean
-              | Array<unknown>
-              | {
-                  [key: string]: unknown
-                }
-              | null
+        | {
+            type: "action"
+            id: string
+            key: string
+            objectTypeId?: string
+            params: {
+              [key: string]:
+                | string
+                | number
+                | boolean
+                | Array<unknown>
+                | {
+                    [key: string]: unknown
+                  }
+                | null
+            }
           }
-        }
-      | {
-          type: "action"
-          id: string
-          key: string
-          objectTypeId?: string
-          params: {
-            [key: string]:
-              | string
-              | number
-              | boolean
-              | Array<unknown>
-              | {
-                  [key: string]: unknown
-                }
-              | null
+        | {
+            type: "agent"
+            id: string
+            key: string
+            input: {
+              [key: string]:
+                | string
+                | number
+                | boolean
+                | Array<unknown>
+                | {
+                    [key: string]: unknown
+                  }
+                | null
+            }
+            output: {
+              [key: string]:
+                | string
+                | number
+                | boolean
+                | Array<unknown>
+                | {
+                    [key: string]: unknown
+                  }
+                | null
+            }
           }
-        }
-      | {
-          type: "agent"
-          id: string
-          key: string
-          input: {
-            [key: string]:
-              | string
-              | number
-              | boolean
-              | Array<unknown>
-              | {
-                  [key: string]: unknown
-                }
-              | null
+        | {
+            type: "sleep"
+            id: string
+            key: string
+            durationMs?: number
           }
-          output: {
-            [key: string]:
-              | string
-              | number
-              | boolean
-              | Array<unknown>
-              | {
-                  [key: string]: unknown
-                }
-              | null
+        | {
+            type: "end"
+            id: string
+            key: string
           }
-        }
-      | {
-          type: "sleep"
-          id: string
-          key: string
-          durationMs?: number
-        }
+      ) & {
+        condition?:
+          | {
+              kind: "all"
+              predicates: Array<
+                | {
+                    kind: "all"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "any"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "not"
+                    predicate?: unknown
+                  }
+                | {
+                    kind: "property"
+                    propertyId: string
+                    op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
+                    value?: string | number | boolean | null
+                  }
+              >
+            }
+          | {
+              kind: "any"
+              predicates: Array<
+                | {
+                    kind: "all"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "any"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "not"
+                    predicate?: unknown
+                  }
+                | {
+                    kind: "property"
+                    propertyId: string
+                    op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
+                    value?: string | number | boolean | null
+                  }
+              >
+            }
+          | {
+              kind: "not"
+              predicate:
+                | {
+                    kind: "all"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "any"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "not"
+                    predicate?: unknown
+                  }
+                | {
+                    kind: "property"
+                    propertyId: string
+                    op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
+                    value?: string | number | boolean | null
+                  }
+            }
+          | {
+              kind: "property"
+              propertyId: string
+              op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
+              value?: string | number | boolean | null
+            }
+      }
     >
     latestRun: {
       id: string
@@ -9472,88 +9566,182 @@ export type GetWorkflowResponses = {
           }
         | null
     }
+    output?: {
+      [key: string]:
+        | string
+        | number
+        | boolean
+        | Array<unknown>
+        | {
+            [key: string]: unknown
+          }
+        | null
+    }
     triggers: Array<{
       type: "schedule"
       scheduleId: string
     }>
     nodes: Array<
-      | {
-          type: "step"
-          id: string
-          key: string
-          input: {
-            [key: string]:
-              | string
-              | number
-              | boolean
-              | Array<unknown>
-              | {
-                  [key: string]: unknown
-                }
-              | null
+      (
+        | {
+            type: "step"
+            id: string
+            key: string
+            input: {
+              [key: string]:
+                | string
+                | number
+                | boolean
+                | Array<unknown>
+                | {
+                    [key: string]: unknown
+                  }
+                | null
+            }
+            output: {
+              [key: string]:
+                | string
+                | number
+                | boolean
+                | Array<unknown>
+                | {
+                    [key: string]: unknown
+                  }
+                | null
+            }
           }
-          output: {
-            [key: string]:
-              | string
-              | number
-              | boolean
-              | Array<unknown>
-              | {
-                  [key: string]: unknown
-                }
-              | null
+        | {
+            type: "action"
+            id: string
+            key: string
+            objectTypeId?: string
+            params: {
+              [key: string]:
+                | string
+                | number
+                | boolean
+                | Array<unknown>
+                | {
+                    [key: string]: unknown
+                  }
+                | null
+            }
           }
-        }
-      | {
-          type: "action"
-          id: string
-          key: string
-          objectTypeId?: string
-          params: {
-            [key: string]:
-              | string
-              | number
-              | boolean
-              | Array<unknown>
-              | {
-                  [key: string]: unknown
-                }
-              | null
+        | {
+            type: "agent"
+            id: string
+            key: string
+            input: {
+              [key: string]:
+                | string
+                | number
+                | boolean
+                | Array<unknown>
+                | {
+                    [key: string]: unknown
+                  }
+                | null
+            }
+            output: {
+              [key: string]:
+                | string
+                | number
+                | boolean
+                | Array<unknown>
+                | {
+                    [key: string]: unknown
+                  }
+                | null
+            }
           }
-        }
-      | {
-          type: "agent"
-          id: string
-          key: string
-          input: {
-            [key: string]:
-              | string
-              | number
-              | boolean
-              | Array<unknown>
-              | {
-                  [key: string]: unknown
-                }
-              | null
+        | {
+            type: "sleep"
+            id: string
+            key: string
+            durationMs?: number
           }
-          output: {
-            [key: string]:
-              | string
-              | number
-              | boolean
-              | Array<unknown>
-              | {
-                  [key: string]: unknown
-                }
-              | null
+        | {
+            type: "end"
+            id: string
+            key: string
           }
-        }
-      | {
-          type: "sleep"
-          id: string
-          key: string
-          durationMs?: number
-        }
+      ) & {
+        condition?:
+          | {
+              kind: "all"
+              predicates: Array<
+                | {
+                    kind: "all"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "any"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "not"
+                    predicate?: unknown
+                  }
+                | {
+                    kind: "property"
+                    propertyId: string
+                    op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
+                    value?: string | number | boolean | null
+                  }
+              >
+            }
+          | {
+              kind: "any"
+              predicates: Array<
+                | {
+                    kind: "all"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "any"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "not"
+                    predicate?: unknown
+                  }
+                | {
+                    kind: "property"
+                    propertyId: string
+                    op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
+                    value?: string | number | boolean | null
+                  }
+              >
+            }
+          | {
+              kind: "not"
+              predicate:
+                | {
+                    kind: "all"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "any"
+                    predicates: Array<unknown>
+                  }
+                | {
+                    kind: "not"
+                    predicate?: unknown
+                  }
+                | {
+                    kind: "property"
+                    propertyId: string
+                    op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
+                    value?: string | number | boolean | null
+                  }
+            }
+          | {
+              kind: "property"
+              propertyId: string
+              op: "eq" | "notEq" | "gt" | "gte" | "lt" | "lte" | "isPresent" | "isMissing"
+              value?: string | number | boolean | null
+            }
+      }
     >
     latestRun: {
       id: string
@@ -9808,10 +9996,10 @@ export type GetWorkflowRunResponses = {
       workflowRunId: string
       workflowId: string
       nodeIndex: number
-      nodeType: "step" | "action" | "agent" | "sleep"
+      nodeType: "step" | "action" | "agent" | "sleep" | "end"
       nodeId: string
       nodeKey: string
-      status: "running" | "waiting" | "succeeded" | "failed" | "cancelled"
+      status: "running" | "waiting" | "succeeded" | "failed" | "cancelled" | "skipped"
       input: {
         [key: string]:
           | string
@@ -10563,10 +10751,10 @@ export type CancelWorkflowRunResponses = {
       workflowRunId: string
       workflowId: string
       nodeIndex: number
-      nodeType: "step" | "action" | "agent" | "sleep"
+      nodeType: "step" | "action" | "agent" | "sleep" | "end"
       nodeId: string
       nodeKey: string
-      status: "running" | "waiting" | "succeeded" | "failed" | "cancelled"
+      status: "running" | "waiting" | "succeeded" | "failed" | "cancelled" | "skipped"
       input: {
         [key: string]:
           | string
@@ -29714,6 +29902,7 @@ export type ListEventsData = {
       | "workflow.run.node.started"
       | "workflow.run.waiting"
       | "workflow.run.node.waiting"
+      | "workflow.run.node.skipped"
       | "workflow.run.node.finished"
       | "workflow.run.finished"
       | "dataset.version.committed"
@@ -31000,6 +31189,7 @@ export type ListEventsResponses = {
             | "workflow.run.node.started"
             | "workflow.run.waiting"
             | "workflow.run.node.waiting"
+            | "workflow.run.node.skipped"
             | "workflow.run.node.finished"
             | "workflow.run.finished"
             | "dataset.version.committed"

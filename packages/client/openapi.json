@@ -28311,6 +28311,32 @@
                           ]
                         }
                       },
+                      "output": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "description": "Any JSON-compatible value.",
+                          "nullable": true,
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "boolean"
+                            },
+                            {
+                              "type": "array",
+                              "items": {}
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": true
+                            }
+                          ]
+                        }
+                      },
                       "triggers": {
                         "type": "array",
                         "items": {
@@ -28331,212 +28357,583 @@
                       "nodes": {
                         "type": "array",
                         "items": {
-                          "anyOf": [
+                          "allOf": [
                             {
-                              "type": "object",
-                              "properties": {
-                                "type": {
-                                  "type": "string",
-                                  "enum": ["step"]
-                                },
-                                "id": {
-                                  "type": "string"
-                                },
-                                "key": {
-                                  "type": "string"
-                                },
-                                "input": {
+                              "anyOf": [
+                                {
                                   "type": "object",
-                                  "additionalProperties": {
-                                    "description": "Any JSON-compatible value.",
-                                    "nullable": true,
-                                    "anyOf": [
-                                      {
-                                        "type": "string"
-                                      },
-                                      {
-                                        "type": "number"
-                                      },
-                                      {
-                                        "type": "boolean"
-                                      },
-                                      {
-                                        "type": "array",
-                                        "items": {}
-                                      },
-                                      {
-                                        "type": "object",
-                                        "additionalProperties": true
+                                  "properties": {
+                                    "type": {
+                                      "type": "string",
+                                      "enum": ["step"]
+                                    },
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "key": {
+                                      "type": "string"
+                                    },
+                                    "input": {
+                                      "type": "object",
+                                      "additionalProperties": {
+                                        "description": "Any JSON-compatible value.",
+                                        "nullable": true,
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "type": "array",
+                                            "items": {}
+                                          },
+                                          {
+                                            "type": "object",
+                                            "additionalProperties": true
+                                          }
+                                        ]
                                       }
-                                    ]
-                                  }
+                                    },
+                                    "output": {
+                                      "type": "object",
+                                      "additionalProperties": {
+                                        "description": "Any JSON-compatible value.",
+                                        "nullable": true,
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "type": "array",
+                                            "items": {}
+                                          },
+                                          {
+                                            "type": "object",
+                                            "additionalProperties": true
+                                          }
+                                        ]
+                                      }
+                                    }
+                                  },
+                                  "required": ["type", "id", "key", "input", "output"],
+                                  "additionalProperties": false
                                 },
-                                "output": {
+                                {
                                   "type": "object",
-                                  "additionalProperties": {
-                                    "description": "Any JSON-compatible value.",
-                                    "nullable": true,
-                                    "anyOf": [
-                                      {
-                                        "type": "string"
-                                      },
-                                      {
-                                        "type": "number"
-                                      },
-                                      {
-                                        "type": "boolean"
-                                      },
-                                      {
-                                        "type": "array",
-                                        "items": {}
-                                      },
-                                      {
-                                        "type": "object",
-                                        "additionalProperties": true
+                                  "properties": {
+                                    "type": {
+                                      "type": "string",
+                                      "enum": ["action"]
+                                    },
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "key": {
+                                      "type": "string"
+                                    },
+                                    "objectTypeId": {
+                                      "type": "string"
+                                    },
+                                    "params": {
+                                      "type": "object",
+                                      "additionalProperties": {
+                                        "description": "Any JSON-compatible value.",
+                                        "nullable": true,
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "type": "array",
+                                            "items": {}
+                                          },
+                                          {
+                                            "type": "object",
+                                            "additionalProperties": true
+                                          }
+                                        ]
                                       }
-                                    ]
-                                  }
+                                    }
+                                  },
+                                  "required": ["type", "id", "key", "params"],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "type": {
+                                      "type": "string",
+                                      "enum": ["agent"]
+                                    },
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "key": {
+                                      "type": "string"
+                                    },
+                                    "input": {
+                                      "type": "object",
+                                      "additionalProperties": {
+                                        "description": "Any JSON-compatible value.",
+                                        "nullable": true,
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "type": "array",
+                                            "items": {}
+                                          },
+                                          {
+                                            "type": "object",
+                                            "additionalProperties": true
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "output": {
+                                      "type": "object",
+                                      "additionalProperties": {
+                                        "description": "Any JSON-compatible value.",
+                                        "nullable": true,
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "boolean"
+                                          },
+                                          {
+                                            "type": "array",
+                                            "items": {}
+                                          },
+                                          {
+                                            "type": "object",
+                                            "additionalProperties": true
+                                          }
+                                        ]
+                                      }
+                                    }
+                                  },
+                                  "required": ["type", "id", "key", "input", "output"],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "type": {
+                                      "type": "string",
+                                      "enum": ["sleep"]
+                                    },
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "key": {
+                                      "type": "string"
+                                    },
+                                    "durationMs": {
+                                      "type": "integer",
+                                      "exclusiveMinimum": true,
+                                      "minimum": 0
+                                    }
+                                  },
+                                  "required": ["type", "id", "key"],
+                                  "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "type": {
+                                      "type": "string",
+                                      "enum": ["end"]
+                                    },
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "key": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": ["type", "id", "key"],
+                                  "additionalProperties": false
                                 }
-                              },
-                              "required": ["type", "id", "key", "input", "output"],
-                              "additionalProperties": false
+                              ]
                             },
                             {
                               "type": "object",
                               "properties": {
-                                "type": {
-                                  "type": "string",
-                                  "enum": ["action"]
-                                },
-                                "id": {
-                                  "type": "string"
-                                },
-                                "key": {
-                                  "type": "string"
-                                },
-                                "objectTypeId": {
-                                  "type": "string"
-                                },
-                                "params": {
-                                  "type": "object",
-                                  "additionalProperties": {
-                                    "description": "Any JSON-compatible value.",
-                                    "nullable": true,
-                                    "anyOf": [
-                                      {
-                                        "type": "string"
+                                "condition": {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": ["all"]
+                                        },
+                                        "predicates": {
+                                          "type": "array",
+                                          "items": {
+                                            "anyOf": [
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "kind": {
+                                                    "type": "string",
+                                                    "enum": ["all"]
+                                                  },
+                                                  "predicates": {
+                                                    "type": "array",
+                                                    "items": {}
+                                                  }
+                                                },
+                                                "required": ["kind", "predicates"],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "kind": {
+                                                    "type": "string",
+                                                    "enum": ["any"]
+                                                  },
+                                                  "predicates": {
+                                                    "type": "array",
+                                                    "items": {}
+                                                  }
+                                                },
+                                                "required": ["kind", "predicates"],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "kind": {
+                                                    "type": "string",
+                                                    "enum": ["not"]
+                                                  },
+                                                  "predicate": {}
+                                                },
+                                                "required": ["kind"],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "kind": {
+                                                    "type": "string",
+                                                    "enum": ["property"]
+                                                  },
+                                                  "propertyId": {
+                                                    "type": "string"
+                                                  },
+                                                  "op": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "eq",
+                                                      "notEq",
+                                                      "gt",
+                                                      "gte",
+                                                      "lt",
+                                                      "lte",
+                                                      "isPresent",
+                                                      "isMissing"
+                                                    ]
+                                                  },
+                                                  "value": {
+                                                    "anyOf": [
+                                                      {
+                                                        "type": "string"
+                                                      },
+                                                      {
+                                                        "type": "number"
+                                                      },
+                                                      {
+                                                        "type": "boolean"
+                                                      }
+                                                    ],
+                                                    "nullable": true
+                                                  }
+                                                },
+                                                "required": ["kind", "propertyId", "op"],
+                                                "additionalProperties": false
+                                              }
+                                            ]
+                                          }
+                                        }
                                       },
-                                      {
-                                        "type": "number"
+                                      "required": ["kind", "predicates"],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": ["any"]
+                                        },
+                                        "predicates": {
+                                          "type": "array",
+                                          "items": {
+                                            "anyOf": [
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "kind": {
+                                                    "type": "string",
+                                                    "enum": ["all"]
+                                                  },
+                                                  "predicates": {
+                                                    "type": "array",
+                                                    "items": {}
+                                                  }
+                                                },
+                                                "required": ["kind", "predicates"],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "kind": {
+                                                    "type": "string",
+                                                    "enum": ["any"]
+                                                  },
+                                                  "predicates": {
+                                                    "type": "array",
+                                                    "items": {}
+                                                  }
+                                                },
+                                                "required": ["kind", "predicates"],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "kind": {
+                                                    "type": "string",
+                                                    "enum": ["not"]
+                                                  },
+                                                  "predicate": {}
+                                                },
+                                                "required": ["kind"],
+                                                "additionalProperties": false
+                                              },
+                                              {
+                                                "type": "object",
+                                                "properties": {
+                                                  "kind": {
+                                                    "type": "string",
+                                                    "enum": ["property"]
+                                                  },
+                                                  "propertyId": {
+                                                    "type": "string"
+                                                  },
+                                                  "op": {
+                                                    "type": "string",
+                                                    "enum": [
+                                                      "eq",
+                                                      "notEq",
+                                                      "gt",
+                                                      "gte",
+                                                      "lt",
+                                                      "lte",
+                                                      "isPresent",
+                                                      "isMissing"
+                                                    ]
+                                                  },
+                                                  "value": {
+                                                    "anyOf": [
+                                                      {
+                                                        "type": "string"
+                                                      },
+                                                      {
+                                                        "type": "number"
+                                                      },
+                                                      {
+                                                        "type": "boolean"
+                                                      }
+                                                    ],
+                                                    "nullable": true
+                                                  }
+                                                },
+                                                "required": ["kind", "propertyId", "op"],
+                                                "additionalProperties": false
+                                              }
+                                            ]
+                                          }
+                                        }
                                       },
-                                      {
-                                        "type": "boolean"
+                                      "required": ["kind", "predicates"],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": ["not"]
+                                        },
+                                        "predicate": {
+                                          "anyOf": [
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "enum": ["all"]
+                                                },
+                                                "predicates": {
+                                                  "type": "array",
+                                                  "items": {}
+                                                }
+                                              },
+                                              "required": ["kind", "predicates"],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "enum": ["any"]
+                                                },
+                                                "predicates": {
+                                                  "type": "array",
+                                                  "items": {}
+                                                }
+                                              },
+                                              "required": ["kind", "predicates"],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "enum": ["not"]
+                                                },
+                                                "predicate": {}
+                                              },
+                                              "required": ["kind"],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "enum": ["property"]
+                                                },
+                                                "propertyId": {
+                                                  "type": "string"
+                                                },
+                                                "op": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "eq",
+                                                    "notEq",
+                                                    "gt",
+                                                    "gte",
+                                                    "lt",
+                                                    "lte",
+                                                    "isPresent",
+                                                    "isMissing"
+                                                  ]
+                                                },
+                                                "value": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string"
+                                                    },
+                                                    {
+                                                      "type": "number"
+                                                    },
+                                                    {
+                                                      "type": "boolean"
+                                                    }
+                                                  ],
+                                                  "nullable": true
+                                                }
+                                              },
+                                              "required": ["kind", "propertyId", "op"],
+                                              "additionalProperties": false
+                                            }
+                                          ]
+                                        }
                                       },
-                                      {
-                                        "type": "array",
-                                        "items": {}
+                                      "required": ["kind", "predicate"],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "kind": {
+                                          "type": "string",
+                                          "enum": ["property"]
+                                        },
+                                        "propertyId": {
+                                          "type": "string"
+                                        },
+                                        "op": {
+                                          "type": "string",
+                                          "enum": [
+                                            "eq",
+                                            "notEq",
+                                            "gt",
+                                            "gte",
+                                            "lt",
+                                            "lte",
+                                            "isPresent",
+                                            "isMissing"
+                                          ]
+                                        },
+                                        "value": {
+                                          "anyOf": [
+                                            {
+                                              "type": "string"
+                                            },
+                                            {
+                                              "type": "number"
+                                            },
+                                            {
+                                              "type": "boolean"
+                                            }
+                                          ],
+                                          "nullable": true
+                                        }
                                       },
-                                      {
-                                        "type": "object",
-                                        "additionalProperties": true
-                                      }
-                                    ]
-                                  }
+                                      "required": ["kind", "propertyId", "op"],
+                                      "additionalProperties": false
+                                    }
+                                  ]
                                 }
-                              },
-                              "required": ["type", "id", "key", "params"],
-                              "additionalProperties": false
-                            },
-                            {
-                              "type": "object",
-                              "properties": {
-                                "type": {
-                                  "type": "string",
-                                  "enum": ["agent"]
-                                },
-                                "id": {
-                                  "type": "string"
-                                },
-                                "key": {
-                                  "type": "string"
-                                },
-                                "input": {
-                                  "type": "object",
-                                  "additionalProperties": {
-                                    "description": "Any JSON-compatible value.",
-                                    "nullable": true,
-                                    "anyOf": [
-                                      {
-                                        "type": "string"
-                                      },
-                                      {
-                                        "type": "number"
-                                      },
-                                      {
-                                        "type": "boolean"
-                                      },
-                                      {
-                                        "type": "array",
-                                        "items": {}
-                                      },
-                                      {
-                                        "type": "object",
-                                        "additionalProperties": true
-                                      }
-                                    ]
-                                  }
-                                },
-                                "output": {
-                                  "type": "object",
-                                  "additionalProperties": {
-                                    "description": "Any JSON-compatible value.",
-                                    "nullable": true,
-                                    "anyOf": [
-                                      {
-                                        "type": "string"
-                                      },
-                                      {
-                                        "type": "number"
-                                      },
-                                      {
-                                        "type": "boolean"
-                                      },
-                                      {
-                                        "type": "array",
-                                        "items": {}
-                                      },
-                                      {
-                                        "type": "object",
-                                        "additionalProperties": true
-                                      }
-                                    ]
-                                  }
-                                }
-                              },
-                              "required": ["type", "id", "key", "input", "output"],
-                              "additionalProperties": false
-                            },
-                            {
-                              "type": "object",
-                              "properties": {
-                                "type": {
-                                  "type": "string",
-                                  "enum": ["sleep"]
-                                },
-                                "id": {
-                                  "type": "string"
-                                },
-                                "key": {
-                                  "type": "string"
-                                },
-                                "durationMs": {
-                                  "type": "integer",
-                                  "exclusiveMinimum": true,
-                                  "minimum": 0
-                                }
-                              },
-                              "required": ["type", "id", "key"],
-                              "additionalProperties": false
+                              }
                             }
                           ]
                         }
@@ -28759,6 +29156,32 @@
                         ]
                       }
                     },
+                    "output": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "description": "Any JSON-compatible value.",
+                        "nullable": true,
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "boolean"
+                          },
+                          {
+                            "type": "array",
+                            "items": {}
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": true
+                          }
+                        ]
+                      }
+                    },
                     "triggers": {
                       "type": "array",
                       "items": {
@@ -28779,212 +29202,583 @@
                     "nodes": {
                       "type": "array",
                       "items": {
-                        "anyOf": [
+                        "allOf": [
                           {
-                            "type": "object",
-                            "properties": {
-                              "type": {
-                                "type": "string",
-                                "enum": ["step"]
-                              },
-                              "id": {
-                                "type": "string"
-                              },
-                              "key": {
-                                "type": "string"
-                              },
-                              "input": {
+                            "anyOf": [
+                              {
                                 "type": "object",
-                                "additionalProperties": {
-                                  "description": "Any JSON-compatible value.",
-                                  "nullable": true,
-                                  "anyOf": [
-                                    {
-                                      "type": "string"
-                                    },
-                                    {
-                                      "type": "number"
-                                    },
-                                    {
-                                      "type": "boolean"
-                                    },
-                                    {
-                                      "type": "array",
-                                      "items": {}
-                                    },
-                                    {
-                                      "type": "object",
-                                      "additionalProperties": true
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "enum": ["step"]
+                                  },
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "key": {
+                                    "type": "string"
+                                  },
+                                  "input": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                      "description": "Any JSON-compatible value.",
+                                      "nullable": true,
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "number"
+                                        },
+                                        {
+                                          "type": "boolean"
+                                        },
+                                        {
+                                          "type": "array",
+                                          "items": {}
+                                        },
+                                        {
+                                          "type": "object",
+                                          "additionalProperties": true
+                                        }
+                                      ]
                                     }
-                                  ]
-                                }
+                                  },
+                                  "output": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                      "description": "Any JSON-compatible value.",
+                                      "nullable": true,
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "number"
+                                        },
+                                        {
+                                          "type": "boolean"
+                                        },
+                                        {
+                                          "type": "array",
+                                          "items": {}
+                                        },
+                                        {
+                                          "type": "object",
+                                          "additionalProperties": true
+                                        }
+                                      ]
+                                    }
+                                  }
+                                },
+                                "required": ["type", "id", "key", "input", "output"],
+                                "additionalProperties": false
                               },
-                              "output": {
+                              {
                                 "type": "object",
-                                "additionalProperties": {
-                                  "description": "Any JSON-compatible value.",
-                                  "nullable": true,
-                                  "anyOf": [
-                                    {
-                                      "type": "string"
-                                    },
-                                    {
-                                      "type": "number"
-                                    },
-                                    {
-                                      "type": "boolean"
-                                    },
-                                    {
-                                      "type": "array",
-                                      "items": {}
-                                    },
-                                    {
-                                      "type": "object",
-                                      "additionalProperties": true
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "enum": ["action"]
+                                  },
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "key": {
+                                    "type": "string"
+                                  },
+                                  "objectTypeId": {
+                                    "type": "string"
+                                  },
+                                  "params": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                      "description": "Any JSON-compatible value.",
+                                      "nullable": true,
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "number"
+                                        },
+                                        {
+                                          "type": "boolean"
+                                        },
+                                        {
+                                          "type": "array",
+                                          "items": {}
+                                        },
+                                        {
+                                          "type": "object",
+                                          "additionalProperties": true
+                                        }
+                                      ]
                                     }
-                                  ]
-                                }
+                                  }
+                                },
+                                "required": ["type", "id", "key", "params"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "enum": ["agent"]
+                                  },
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "key": {
+                                    "type": "string"
+                                  },
+                                  "input": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                      "description": "Any JSON-compatible value.",
+                                      "nullable": true,
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "number"
+                                        },
+                                        {
+                                          "type": "boolean"
+                                        },
+                                        {
+                                          "type": "array",
+                                          "items": {}
+                                        },
+                                        {
+                                          "type": "object",
+                                          "additionalProperties": true
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "output": {
+                                    "type": "object",
+                                    "additionalProperties": {
+                                      "description": "Any JSON-compatible value.",
+                                      "nullable": true,
+                                      "anyOf": [
+                                        {
+                                          "type": "string"
+                                        },
+                                        {
+                                          "type": "number"
+                                        },
+                                        {
+                                          "type": "boolean"
+                                        },
+                                        {
+                                          "type": "array",
+                                          "items": {}
+                                        },
+                                        {
+                                          "type": "object",
+                                          "additionalProperties": true
+                                        }
+                                      ]
+                                    }
+                                  }
+                                },
+                                "required": ["type", "id", "key", "input", "output"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "enum": ["sleep"]
+                                  },
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "key": {
+                                    "type": "string"
+                                  },
+                                  "durationMs": {
+                                    "type": "integer",
+                                    "exclusiveMinimum": true,
+                                    "minimum": 0
+                                  }
+                                },
+                                "required": ["type", "id", "key"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "enum": ["end"]
+                                  },
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "key": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": ["type", "id", "key"],
+                                "additionalProperties": false
                               }
-                            },
-                            "required": ["type", "id", "key", "input", "output"],
-                            "additionalProperties": false
+                            ]
                           },
                           {
                             "type": "object",
                             "properties": {
-                              "type": {
-                                "type": "string",
-                                "enum": ["action"]
-                              },
-                              "id": {
-                                "type": "string"
-                              },
-                              "key": {
-                                "type": "string"
-                              },
-                              "objectTypeId": {
-                                "type": "string"
-                              },
-                              "params": {
-                                "type": "object",
-                                "additionalProperties": {
-                                  "description": "Any JSON-compatible value.",
-                                  "nullable": true,
-                                  "anyOf": [
-                                    {
-                                      "type": "string"
+                              "condition": {
+                                "anyOf": [
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": ["all"]
+                                      },
+                                      "predicates": {
+                                        "type": "array",
+                                        "items": {
+                                          "anyOf": [
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "enum": ["all"]
+                                                },
+                                                "predicates": {
+                                                  "type": "array",
+                                                  "items": {}
+                                                }
+                                              },
+                                              "required": ["kind", "predicates"],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "enum": ["any"]
+                                                },
+                                                "predicates": {
+                                                  "type": "array",
+                                                  "items": {}
+                                                }
+                                              },
+                                              "required": ["kind", "predicates"],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "enum": ["not"]
+                                                },
+                                                "predicate": {}
+                                              },
+                                              "required": ["kind"],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "enum": ["property"]
+                                                },
+                                                "propertyId": {
+                                                  "type": "string"
+                                                },
+                                                "op": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "eq",
+                                                    "notEq",
+                                                    "gt",
+                                                    "gte",
+                                                    "lt",
+                                                    "lte",
+                                                    "isPresent",
+                                                    "isMissing"
+                                                  ]
+                                                },
+                                                "value": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string"
+                                                    },
+                                                    {
+                                                      "type": "number"
+                                                    },
+                                                    {
+                                                      "type": "boolean"
+                                                    }
+                                                  ],
+                                                  "nullable": true
+                                                }
+                                              },
+                                              "required": ["kind", "propertyId", "op"],
+                                              "additionalProperties": false
+                                            }
+                                          ]
+                                        }
+                                      }
                                     },
-                                    {
-                                      "type": "number"
+                                    "required": ["kind", "predicates"],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": ["any"]
+                                      },
+                                      "predicates": {
+                                        "type": "array",
+                                        "items": {
+                                          "anyOf": [
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "enum": ["all"]
+                                                },
+                                                "predicates": {
+                                                  "type": "array",
+                                                  "items": {}
+                                                }
+                                              },
+                                              "required": ["kind", "predicates"],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "enum": ["any"]
+                                                },
+                                                "predicates": {
+                                                  "type": "array",
+                                                  "items": {}
+                                                }
+                                              },
+                                              "required": ["kind", "predicates"],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "enum": ["not"]
+                                                },
+                                                "predicate": {}
+                                              },
+                                              "required": ["kind"],
+                                              "additionalProperties": false
+                                            },
+                                            {
+                                              "type": "object",
+                                              "properties": {
+                                                "kind": {
+                                                  "type": "string",
+                                                  "enum": ["property"]
+                                                },
+                                                "propertyId": {
+                                                  "type": "string"
+                                                },
+                                                "op": {
+                                                  "type": "string",
+                                                  "enum": [
+                                                    "eq",
+                                                    "notEq",
+                                                    "gt",
+                                                    "gte",
+                                                    "lt",
+                                                    "lte",
+                                                    "isPresent",
+                                                    "isMissing"
+                                                  ]
+                                                },
+                                                "value": {
+                                                  "anyOf": [
+                                                    {
+                                                      "type": "string"
+                                                    },
+                                                    {
+                                                      "type": "number"
+                                                    },
+                                                    {
+                                                      "type": "boolean"
+                                                    }
+                                                  ],
+                                                  "nullable": true
+                                                }
+                                              },
+                                              "required": ["kind", "propertyId", "op"],
+                                              "additionalProperties": false
+                                            }
+                                          ]
+                                        }
+                                      }
                                     },
-                                    {
-                                      "type": "boolean"
+                                    "required": ["kind", "predicates"],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": ["not"]
+                                      },
+                                      "predicate": {
+                                        "anyOf": [
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "kind": {
+                                                "type": "string",
+                                                "enum": ["all"]
+                                              },
+                                              "predicates": {
+                                                "type": "array",
+                                                "items": {}
+                                              }
+                                            },
+                                            "required": ["kind", "predicates"],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "kind": {
+                                                "type": "string",
+                                                "enum": ["any"]
+                                              },
+                                              "predicates": {
+                                                "type": "array",
+                                                "items": {}
+                                              }
+                                            },
+                                            "required": ["kind", "predicates"],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "kind": {
+                                                "type": "string",
+                                                "enum": ["not"]
+                                              },
+                                              "predicate": {}
+                                            },
+                                            "required": ["kind"],
+                                            "additionalProperties": false
+                                          },
+                                          {
+                                            "type": "object",
+                                            "properties": {
+                                              "kind": {
+                                                "type": "string",
+                                                "enum": ["property"]
+                                              },
+                                              "propertyId": {
+                                                "type": "string"
+                                              },
+                                              "op": {
+                                                "type": "string",
+                                                "enum": [
+                                                  "eq",
+                                                  "notEq",
+                                                  "gt",
+                                                  "gte",
+                                                  "lt",
+                                                  "lte",
+                                                  "isPresent",
+                                                  "isMissing"
+                                                ]
+                                              },
+                                              "value": {
+                                                "anyOf": [
+                                                  {
+                                                    "type": "string"
+                                                  },
+                                                  {
+                                                    "type": "number"
+                                                  },
+                                                  {
+                                                    "type": "boolean"
+                                                  }
+                                                ],
+                                                "nullable": true
+                                              }
+                                            },
+                                            "required": ["kind", "propertyId", "op"],
+                                            "additionalProperties": false
+                                          }
+                                        ]
+                                      }
                                     },
-                                    {
-                                      "type": "array",
-                                      "items": {}
+                                    "required": ["kind", "predicate"],
+                                    "additionalProperties": false
+                                  },
+                                  {
+                                    "type": "object",
+                                    "properties": {
+                                      "kind": {
+                                        "type": "string",
+                                        "enum": ["property"]
+                                      },
+                                      "propertyId": {
+                                        "type": "string"
+                                      },
+                                      "op": {
+                                        "type": "string",
+                                        "enum": [
+                                          "eq",
+                                          "notEq",
+                                          "gt",
+                                          "gte",
+                                          "lt",
+                                          "lte",
+                                          "isPresent",
+                                          "isMissing"
+                                        ]
+                                      },
+                                      "value": {
+                                        "anyOf": [
+                                          {
+                                            "type": "string"
+                                          },
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "boolean"
+                                          }
+                                        ],
+                                        "nullable": true
+                                      }
                                     },
-                                    {
-                                      "type": "object",
-                                      "additionalProperties": true
-                                    }
-                                  ]
-                                }
+                                    "required": ["kind", "propertyId", "op"],
+                                    "additionalProperties": false
+                                  }
+                                ]
                               }
-                            },
-                            "required": ["type", "id", "key", "params"],
-                            "additionalProperties": false
-                          },
-                          {
-                            "type": "object",
-                            "properties": {
-                              "type": {
-                                "type": "string",
-                                "enum": ["agent"]
-                              },
-                              "id": {
-                                "type": "string"
-                              },
-                              "key": {
-                                "type": "string"
-                              },
-                              "input": {
-                                "type": "object",
-                                "additionalProperties": {
-                                  "description": "Any JSON-compatible value.",
-                                  "nullable": true,
-                                  "anyOf": [
-                                    {
-                                      "type": "string"
-                                    },
-                                    {
-                                      "type": "number"
-                                    },
-                                    {
-                                      "type": "boolean"
-                                    },
-                                    {
-                                      "type": "array",
-                                      "items": {}
-                                    },
-                                    {
-                                      "type": "object",
-                                      "additionalProperties": true
-                                    }
-                                  ]
-                                }
-                              },
-                              "output": {
-                                "type": "object",
-                                "additionalProperties": {
-                                  "description": "Any JSON-compatible value.",
-                                  "nullable": true,
-                                  "anyOf": [
-                                    {
-                                      "type": "string"
-                                    },
-                                    {
-                                      "type": "number"
-                                    },
-                                    {
-                                      "type": "boolean"
-                                    },
-                                    {
-                                      "type": "array",
-                                      "items": {}
-                                    },
-                                    {
-                                      "type": "object",
-                                      "additionalProperties": true
-                                    }
-                                  ]
-                                }
-                              }
-                            },
-                            "required": ["type", "id", "key", "input", "output"],
-                            "additionalProperties": false
-                          },
-                          {
-                            "type": "object",
-                            "properties": {
-                              "type": {
-                                "type": "string",
-                                "enum": ["sleep"]
-                              },
-                              "id": {
-                                "type": "string"
-                              },
-                              "key": {
-                                "type": "string"
-                              },
-                              "durationMs": {
-                                "type": "integer",
-                                "exclusiveMinimum": true,
-                                "minimum": 0
-                              }
-                            },
-                            "required": ["type", "id", "key"],
-                            "additionalProperties": false
+                            }
                           }
                         ]
                       }
@@ -29686,7 +30480,7 @@
                           },
                           "nodeType": {
                             "type": "string",
-                            "enum": ["step", "action", "agent", "sleep"]
+                            "enum": ["step", "action", "agent", "sleep", "end"]
                           },
                           "nodeId": {
                             "type": "string"
@@ -29696,7 +30490,14 @@
                           },
                           "status": {
                             "type": "string",
-                            "enum": ["running", "waiting", "succeeded", "failed", "cancelled"]
+                            "enum": [
+                              "running",
+                              "waiting",
+                              "succeeded",
+                              "failed",
+                              "cancelled",
+                              "skipped"
+                            ]
                           },
                           "input": {
                             "type": "object",
@@ -31657,7 +32458,7 @@
                           },
                           "nodeType": {
                             "type": "string",
-                            "enum": ["step", "action", "agent", "sleep"]
+                            "enum": ["step", "action", "agent", "sleep", "end"]
                           },
                           "nodeId": {
                             "type": "string"
@@ -31667,7 +32468,14 @@
                           },
                           "status": {
                             "type": "string",
-                            "enum": ["running", "waiting", "succeeded", "failed", "cancelled"]
+                            "enum": [
+                              "running",
+                              "waiting",
+                              "succeeded",
+                              "failed",
+                              "cancelled",
+                              "skipped"
+                            ]
                           },
                           "input": {
                             "type": "object",
@@ -84861,6 +85669,7 @@
                 "workflow.run.node.started",
                 "workflow.run.waiting",
                 "workflow.run.node.waiting",
+                "workflow.run.node.skipped",
                 "workflow.run.node.finished",
                 "workflow.run.finished",
                 "dataset.version.committed",
@@ -88863,6 +89672,7 @@
                                   "workflow.run.node.started",
                                   "workflow.run.waiting",
                                   "workflow.run.node.waiting",
+                                  "workflow.run.node.skipped",
                                   "workflow.run.node.finished",
                                   "workflow.run.finished",
                                   "dataset.version.committed",

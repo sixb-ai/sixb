@@ -81,7 +81,7 @@ export class EventsRuntimeWorkflowRunObserver implements WorkflowRunObserver {
     node: WorkflowNodeRunRecord,
     context: WorkflowNodeLifecycleContext & WorkflowWaitingLifecycleContext
   ): Promise<void> {
-    if (node.nodeType === "action") {
+    if (node.nodeType === "action" || node.nodeType === "end") {
       throw new Error(
         `[SixbWorkflowWorker] Workflow node run '${node.id}' is waiting, but is not a waitable node.`
       )
@@ -102,6 +102,28 @@ export class EventsRuntimeWorkflowRunObserver implements WorkflowRunObserver {
           waitingAt: context.waitingAt.toISOString(),
           reason: context.reason,
           ...(context.wakeAt ? { wakeAt: context.wakeAt.toISOString() } : {}),
+        },
+      },
+    ])
+  }
+
+  async onNodeSkipped(
+    node: WorkflowNodeRunRecord,
+    context: WorkflowNodeLifecycleContext
+  ): Promise<void> {
+    await this.emit([
+      {
+        type: "workflow.run.node.skipped",
+        payload: {
+          workflowId: node.workflowId,
+          runId: node.workflowRunId,
+          nodeRunId: node.id,
+          nodeIndex: node.nodeIndex,
+          totalNodes: context.totalNodes,
+          nodeType: node.nodeType,
+          nodeId: node.nodeId,
+          nodeKey: node.nodeKey,
+          skippedAt: node.startedAt.toISOString(),
         },
       },
     ])
@@ -156,10 +178,10 @@ export class EventsRuntimeWorkflowRunObserver implements WorkflowRunObserver {
 }
 
 function requireTerminalStatus(
-  status: WorkflowRunStatus,
+  status: WorkflowRunStatus | WorkflowNodeRunRecord["status"],
   context: string
 ): TerminalWorkflowRunStatus {
-  if (status === "queued" || status === "running" || status === "waiting") {
+  if (status === "queued" || status === "running" || status === "waiting" || status === "skipped") {
     throw new Error(`[SixbWorkflowWorker] ${context} is not terminal.`)
   }
 

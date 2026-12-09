@@ -6,6 +6,7 @@ export {
 } from "./builders"
 export { type CancelWorkflowRunWithWaitsInput, cancelWorkflowRunWithWaits } from "./cancel"
 export { wakeNextWorkflowRun, workflowConcurrencyLimits } from "./concurrency"
+export { evaluateWorkflowCondition, workflowConditionShape } from "./conditions"
 export {
   describeNode,
   isWorkflowDefinitionChange,
@@ -55,6 +56,7 @@ export {
   snapshotWorkflowAgentStepInput,
   snapshotWorkflowAgentStepOutput,
   snapshotWorkflowInput,
+  snapshotWorkflowOutput,
   snapshotWorkflowStepInput,
   snapshotWorkflowStepOutput,
 } from "./snapshot"
@@ -90,8 +92,14 @@ export type {
   WorkflowConcurrencyConfig,
   WorkflowConcurrencyDefinition,
   WorkflowConcurrencyKey,
+  WorkflowCondition,
+  WorkflowConditionalBuilder,
+  WorkflowConditionContext,
+  WorkflowConditionField,
+  WorkflowConditionSubject,
   WorkflowDefinition,
   WorkflowDraftBuilder,
+  WorkflowEndNodeDefinition,
   WorkflowIOSnapshot,
   WorkflowMapperContext,
   WorkflowNodeDefinition,
@@ -116,6 +124,7 @@ export {
   validateWorkflowAgentStepOutput,
   validateWorkflowDefinition,
   validateWorkflowInput,
+  validateWorkflowOutput,
   validateWorkflowStepInput,
   validateWorkflowStepOutput,
   validateWorkflowsAtStartup,

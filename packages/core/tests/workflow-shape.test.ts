@@ -171,6 +171,66 @@ describe("workflowShape", () => {
     })
   })
 
+  // Leave `workflowConditionShape` or the output out of `workflowShape` to watch these hashes stay
+  // equal.
+  test("changes with a node's condition, an end, and a declared output", () => {
+    const loadThread = defineWorkflowStep("load-thread")
+      .input({ thread: ref(EmailThread) })
+      .output({ thread: ref(EmailThread), decided: "boolean", kind: "string" })
+      .run(({ input }) => ({ thread: input.thread, decided: false, kind: "invoice" }))
+    const route = (options: { kind?: string; output?: boolean; mapped?: boolean } = {}) => {
+      const draft = defineWorkflow("route-thread").input({ thread: ref(EmailThread) })
+      const chain = (options.output ? draft.output({ kind: "string" }) : draft).then(loadThread)
+      const ended = options.mapped
+        ? chain.endIf(
+            ({ steps }) => steps.loadThread.p.decided.eq(true),
+            () => ({ kind: "decided" }) as never
+          )
+        : chain.endIf(({ steps }) => steps.loadThread.p.decided.eq(true))
+
+      return ended
+        .if(({ steps }) => steps.loadThread.p.kind.eq(options.kind ?? "invoice"))
+        .sleep(60_000)
+    }
+    const base = shapeHash(route())
+
+    expect(shapeHash(route())).toBe(base)
+    expect(shapeHash(route({ kind: "quote" }))).not.toBe(base)
+    expect(shapeHash(route({ output: true }))).not.toBe(base)
+    expect(shapeHash(route({ output: true, mapped: true }))).not.toBe(
+      shapeHash(route({ output: true }))
+    )
+
+    const shape = workflowShape(route({ output: true }))
+    expect(shape.output).toEqual({ kind: "string" })
+    expect(shape.nodes.slice(1)).toEqual([
+      {
+        type: "end",
+        id: "end",
+        key: "end",
+        output: "current",
+        condition: {
+          kind: "property",
+          propertyId: "steps.loadThread.decided",
+          op: "eq",
+          value: true,
+        },
+      },
+      {
+        type: "sleep",
+        id: "sleep",
+        key: "sleep",
+        durationMs: 60_000,
+        condition: {
+          kind: "property",
+          propertyId: "steps.loadThread.kind",
+          op: "eq",
+          value: "invoice",
+        },
+      },
+    ])
+  })
+
   test("writes each node's declaration, and embedded definitions as references", () => {
     const shape = workflowShape(classifyThread())
 
