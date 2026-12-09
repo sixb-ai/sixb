@@ -911,7 +911,7 @@ function fitPadding(panelOpen: boolean) {
   } as const
 }
 
-function WorkflowCanvas({
+export function WorkflowCanvas({
   workflow,
   selectedNodeId,
   runStatusByFlowId,
@@ -956,12 +956,17 @@ function WorkflowCanvas({
 
   // Re-fit when the detail panel opens/closes so nodes stay in view. A long workflow opens on its
   // first steps at a size that reads; the rest is a scroll away.
+  //
+  // Keyed on the graph's shape, not on the workflow: each run that starts or ends brings a new
+  // workflow, its latest run, and re-fitting then would pull the view from under someone panning.
+  const shape = [...built.nodes, ...built.edges].map((item) => item.id).join("\n")
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the shape stands for the graph.
   const fitted = useMemo(() => {
     const count = isNarrow() ? FIT_NODES_NARROW : FIT_NODES
     return built.nodes.length > count
       ? { nodes: built.nodes.slice(0, count).map((node) => ({ id: node.id })) }
       : {}
-  }, [built])
+  }, [shape])
   useEffect(() => {
     const timer = setTimeout(() => {
       fitView({ duration: 320, padding: fitPadding(panelOpen), maxZoom: 1.1, ...fitted })

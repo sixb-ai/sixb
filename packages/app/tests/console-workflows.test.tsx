@@ -1,30 +1,47 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test"
+import { afterAll, afterEach, beforeAll, describe, expect, jest, test } from "bun:test"
 import { client, type ListWorkflowRunsResponse } from "@sixb/client"
 import { getAuthSessionQueryKey } from "@sixb/client/hooks"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { render } from "@testing-library/react"
+import { act, render } from "@testing-library/react"
+import { ReactFlowProvider, useStoreApi } from "@xyflow/react"
 import { MemoryRouter } from "react-router-dom"
 import { SectionsProvider } from "../src/pages"
+import { WorkflowCanvas } from "../src/pages/console/ontology/workflow"
 import { ConsoleWorkflowsPage } from "../src/pages/console/ontology/workflows"
+import type { WorkflowDetail } from "../src/pages/console/ontology/workflows/utils"
 import { installDom } from "./helpers/dom"
 import { stubWebSockets } from "./helpers/offline-sockets"
 
-installDom([
-  "document",
-  "navigator",
-  "Node",
-  "Element",
-  "HTMLElement",
-  "Event",
-  "EventTarget",
-  "MouseEvent",
-  "KeyboardEvent",
-  "MutationObserver",
-  "getComputedStyle",
-  "matchMedia",
-  "requestAnimationFrame",
-  "cancelAnimationFrame",
-])
+class SilentResizeObserver {
+  observe() {}
+
+  unobserve() {}
+
+  disconnect() {}
+}
+
+installDom(
+  [
+    "document",
+    "navigator",
+    "Node",
+    "Element",
+    "HTMLElement",
+    "SVGElement",
+    "Event",
+    "EventTarget",
+    "MouseEvent",
+    "PointerEvent",
+    "KeyboardEvent",
+    "MutationObserver",
+    "getComputedStyle",
+    "matchMedia",
+    "requestAnimationFrame",
+    "cancelAnimationFrame",
+    "DOMMatrixReadOnly",
+  ],
+  { values: { ResizeObserver: SilentResizeObserver } }
+)
 const originalConfig = client.getConfig()
 // Generated query keys carry the client's base URL, so it is set before any key is built.
 client.setConfig({ baseUrl: "https://api.sixb.test" })
@@ -36,6 +53,7 @@ beforeAll(() => {
 
 afterEach(() => {
   client.setConfig({ fetch: originalConfig.fetch })
+  jest.useRealTimers()
 })
 
 afterAll(() => {
@@ -90,5 +108,69 @@ describe("Console › Workflows", () => {
     expect(removed.closest("a")?.getAttribute("href")).toBe("/console/workflows/runs/wfr_1")
     view.unmount()
     queryClient.clear()
+  })
+})
+
+describe("a workflow's canvas", () => {
+  const step = (key: string) => ({ type: "step", id: key, key, input: {}, output: {} }) as const
+
+  function flowOf(keys: readonly string[], latestRun: Run | null = null): WorkflowDetail {
+    return {
+      id: "triage-ticket",
+      input: {},
+      triggers: [],
+      nodes: keys.map(step),
+      flow: { nodes: keys.map((key) => ({ type: "step", id: key, key })) },
+      latestRun,
+    }
+  }
+
+  // Removal proof: key `fitted` in WorkflowCanvas on `built` again, and each run that starts or
+  // ends fits the view anew, pulling it from under someone panning.
+  test("fits the view again when the flow changes, not when a run does", async () => {
+    jest.useFakeTimers()
+    let store: ReturnType<typeof useStoreApi> | undefined
+    function Store() {
+      store = useStoreApi()
+      return null
+    }
+    const canvas = (shown: WorkflowDetail) => (
+      <ReactFlowProvider>
+        <Store />
+        <WorkflowCanvas
+          workflow={shown}
+          selectedNodeId={null}
+          runStatusByFlowId={null}
+          onSelect={() => {}}
+          panelOpen={false}
+        />
+      </ReactFlowProvider>
+    )
+    const view = render(canvas(flowOf(["classify", "archive"])))
+    // Each fit queues its options, which nothing measured here resolves. The canvas's own options,
+    // re-read from its props at each render, are the ones without a duration.
+    let fits = 0
+    const unsubscribe = store?.subscribe((state, previous) => {
+      const options = state.fitViewOptions
+      if (options !== previous.fitViewOptions && options?.duration !== undefined) fits += 1
+    })
+    const settle = () =>
+      act(async () => {
+        jest.advanceTimersByTime(1_000)
+      })
+    await settle()
+    fits = 0
+
+    view.rerender(canvas(flowOf(["classify", "archive"], run("wfr_2"))))
+    await settle()
+    view.rerender(canvas(flowOf(["classify", "archive"], run("wfr_2", { status: "succeeded" }))))
+    await settle()
+    expect(fits).toBe(0)
+
+    view.rerender(canvas(flowOf(["classify", "archive", "notify"])))
+    await settle()
+    expect(fits).toBe(1)
+    unsubscribe?.()
+    view.unmount()
   })
 })
