@@ -146,13 +146,13 @@ export function ChildRuns({ run, node }: { readonly run: Run; readonly node: Run
       <ChildRunCounts counts={node.children} selected={status} onSelect={select} />
       {page && page.runs.length > 0 ? (
         <ol className="flex flex-col divide-y divide-border/60 rounded-md border border-border/60 bg-background">
-          {page.runs.map((child, index) => {
+          {page.runs.map((child) => {
             const reason = child.status === "failed" ? failureReason(child.error) : undefined
             const name =
               child.subject?.primaryId ??
-              (node.nodeType === "forEach"
-                ? workflowMessages.item(offset + index + 1)
-                : workflowLabel(child.workflowId))
+              (child.itemIndex === undefined
+                ? workflowLabel(child.workflowId)
+                : workflowMessages.item(child.itemIndex + 1))
             return (
               <li key={child.id}>
                 <Link
