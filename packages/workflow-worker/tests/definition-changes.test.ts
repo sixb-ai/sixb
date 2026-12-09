@@ -339,6 +339,76 @@ describe("a deploy that changes a workflow while a run waits on an agent step", 
   })
 })
 
+describe("a deploy while a run waits past nodes its conditions skipped", () => {
+  /** Classify, end if it is other, check the sender of an invoice, then wait on an agent step. */
+  function routed(
+    options: { readonly checks?: "invoice" | "quote"; readonly ends?: boolean } = {}
+  ) {
+    const classified = defineWorkflow("classify-thread")
+      .input({ thread: ref(EmailThread) })
+      .then(classify(["invoice", "quote", "other"], "quote"))
+    const ended =
+      options.ends === false
+        ? classified
+        : classified.endIf(({ steps }) => steps.classify.p.kind.eq("other"))
+
+    return ended
+      .if(({ steps }) => steps.classify.p.kind.eq(options.checks ?? "invoice"))
+      .then(checkSender, ({ input }) => ({ thread: input.thread }))
+      .then(confirm, ({ steps }) => ({ kind: steps.classify.kind }))
+      .then(record)
+  }
+
+  test("keeps the skips when their nodes keep their place, whatever their conditions now say", async () => {
+    const shared = sharedServices()
+    const before = routed()
+    const v1 = release([before], shared)
+    await waitForAgentStep(v1, before, "thread-1", 3)
+
+    // The new release checks the sender of a quote: this run's skip stands.
+    const v2 = release([routed({ checks: "quote" })], shared)
+    await startWorker(v2)
+    await requestResume(v2, "thread-1")
+
+    const run = await waitFor(
+      () => readRun(v2, "thread-1"),
+      (value) => value?.status !== "waiting" && value?.status !== "running"
+    )
+    expect(run?.status).toBe("succeeded")
+    expect(await readNodes(v2, "thread-1")).toEqual([
+      "classify:succeeded",
+      "end:skipped",
+      "check-sender:skipped",
+      "confirm-classification:succeeded",
+      "record:succeeded",
+    ])
+  })
+
+  // Make `startedNodesChange` pass over the node runs recorded `skipped` to watch the failure name
+  // the agent step the run waits on, not the skipped node that moved.
+  test("fails the run when a skipped node moved, naming it", async () => {
+    const shared = sharedServices()
+    const before = routed()
+    const v1 = release([before], shared)
+    await waitForAgentStep(v1, before, "thread-1", 3)
+
+    const v2 = release([routed({ ends: false })], shared)
+    await startWorker(v2)
+    await requestResume(v2, "thread-1")
+
+    const run = await waitFor(
+      () => readRun(v2, "thread-1"),
+      (value) => value?.status === "failed"
+    )
+    expect(run?.error).toMatchObject({
+      code: "workflow.definition_changed",
+      message:
+        "The workflow changed in a way this run can't resume on. Node 2, end 'end', is now step 'check-sender'.",
+      details: { nodeId: "end", nodeIndex: 1 },
+    })
+  })
+})
+
 describe("what a stored output fits", () => {
   test("a field added to an output the run returned fails it: every field is required", async () => {
     const shared = sharedServices()

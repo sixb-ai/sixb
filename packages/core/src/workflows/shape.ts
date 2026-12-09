@@ -3,6 +3,8 @@ import { stableJsonStringify } from "../json"
 import type { LanguageModelTier } from "../models/catalog"
 import type { ModelReasoning } from "../models/language-model"
 import type { ObjectFieldSchema, PrimitiveSchema, SchemaOrRef } from "../ontology"
+import type { Predicate } from "../predicates"
+import { workflowConditionShape } from "./conditions"
 import { resolveStepRetryPolicy } from "./retry"
 import type {
   AgentStepDefinition,
@@ -48,7 +50,10 @@ export interface WorkflowFieldShape {
 
 export type WorkflowContractShape = Readonly<Record<string, WorkflowSchemaShape>>
 
-export type WorkflowNodeShape =
+/** A node's shape, with the condition it runs on, if any: a predicate, as data. */
+export type WorkflowNodeShape = WorkflowNodeKindShape & { readonly condition?: Predicate }
+
+type WorkflowNodeKindShape =
   | {
       readonly type: "step"
       readonly id: string
@@ -90,6 +95,13 @@ export type WorkflowNodeShape =
       /** The step brings its own sandbox. Its recipe, credentials included, is never read. */
       readonly sandbox?: true
     }
+  | {
+      readonly type: "end"
+      readonly id: string
+      readonly key: string
+      /** What the run ends with: its mapper's output, or the current one. */
+      readonly output: "mapped" | "current"
+    }
 
 /**
  * What a workflow declares, as data: its input, its triggers and its nodes in order. Code
@@ -99,6 +111,8 @@ export type WorkflowNodeShape =
 export interface WorkflowShape {
   readonly id: string
   readonly input: WorkflowContractShape
+  /** What a run returns, when the workflow declares it. */
+  readonly output?: WorkflowContractShape
   readonly triggers: readonly { readonly schedule: WorkflowDefinitionRef<"schedule"> }[]
   /** Its concurrency policy: whether runs have a key, not how it is computed. */
   readonly concurrency?: {
@@ -118,6 +132,7 @@ export function workflowShape(workflow: WorkflowDefinition): WorkflowShape {
   return {
     id: workflow.id,
     input: contractShape(workflow.input),
+    ...(workflow.output === undefined ? {} : { output: contractShape(workflow.output) }),
     triggers: workflow.triggers.map((trigger) => ({
       schedule: { kind: "schedule", id: trigger.scheduleId },
     })),
@@ -130,7 +145,10 @@ export function workflowShape(workflow: WorkflowDefinition): WorkflowShape {
             keyed: workflow.concurrency.key !== undefined,
           },
         }),
-    nodes: workflow.nodes.map(nodeShape),
+    nodes: workflow.nodes.map((node) => {
+      const condition = workflowConditionShape(node)
+      return condition === undefined ? nodeShape(node) : { ...nodeShape(node), condition }
+    }),
   }
 }
 
@@ -139,7 +157,7 @@ export function hashWorkflowShape(shape: WorkflowShape): string {
   return createHash("sha256").update(stableJsonStringify(shape)).digest("hex")
 }
 
-function nodeShape(node: WorkflowNodeDefinition): WorkflowNodeShape {
+function nodeShape(node: WorkflowNodeDefinition): WorkflowNodeKindShape {
   switch (node.type) {
     case "step":
       return {
@@ -170,10 +188,18 @@ function nodeShape(node: WorkflowNodeDefinition): WorkflowNodeShape {
 
     case "agent":
       return agentShape(node.id, node.key, node.agentStep)
+
+    case "end":
+      return {
+        type: "end",
+        id: node.id,
+        key: node.key,
+        output: node.mapper === undefined ? "current" : "mapped",
+      }
   }
 }
 
-function agentShape(id: string, key: string, step: AgentStepDefinition): WorkflowNodeShape {
+function agentShape(id: string, key: string, step: AgentStepDefinition): WorkflowNodeKindShape {
   return {
     type: "agent",
     id,

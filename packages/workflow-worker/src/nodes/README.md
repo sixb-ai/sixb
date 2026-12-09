@@ -1,7 +1,8 @@
-# Step attempts and sleeps
+# Step attempts, sleeps and conditions
 
 How a step tries again, times out, and how a run sleeps, without holding a worker between two
-attempts or while it sleeps. Public behavior: `docs/workflows/runs.md`.
+attempts or while it sleeps; how a node runs on a condition and a run ends early. Public behavior:
+`docs/workflows/runs.md`, `docs/workflows/conditions.md`.
 
 ## One node run per step
 
@@ -66,3 +67,30 @@ A run recovered with its sleep node still running reads it back through the exec
 hook instead of computing it again, which `WorkflowNodeRunner` calls for any node a recovery picks
 up. The sleep parks with `reason: "sleep"`; its resume finishes the node in the transaction that
 takes the run, and the next node gets the output of the node before the sleep.
+
+## Conditions (`execution/workflow-node-runner.ts`, `end-node-executor.ts`)
+
+A condition is a predicate built once, when the workflow is defined (core `workflows/conditions.ts`,
+which also owns its serialized form, `workflowConditionShape`). Its fields are flat ids,
+`input.<field>` and `steps.<key>.<field>`, evaluated by the shared `evaluatePredicate`.
+
+- The runner evaluates it before the node's `prepare`, and only for a node with no record: a node
+  recovered running already passed its condition, so recovery never evaluates it again, even
+  after a deploy that changed it.
+- It reads `state.recorded`: the input and each node's output as the run records them, kept beside
+  `state.steps` wherever a node's output enters the state. A live run and a recovered one read the
+  same values: a `Date` a step returned reads as the string recorded, not as a `Date`.
+- A false condition is one write: `nodes.start` with `status: "skipped"`, finished as it starts,
+  with no input or output, then `workflow.run.node.skipped`. The state is left as it was: the
+  node's key stays `undefined`, and the next node gets the output of the last one that ran.
+- Recovery counts a skipped node as settled, like a succeeded one (`isSettled`).
+- `.endIf()` is an `end` node. When its condition holds, it records the output the run ends with
+  (its mapper's, or the current output cut to a declared `.output()`), and the run finishes with
+  it. Its output never enters `steps`, live or recovered. A run recovered after its end node
+  succeeded resumes at the workflow's end, and `reconstructWorkflowState` stops at that node:
+  nothing after it has a record.
+- Startup checks that every way a run can end returns each declared field (core
+  `assertDeclaredOutputReachable`). The values are checked when the run ends, whichever way, before
+  the write: a recovered end after a deploy changed `.output()` included. An output that does not
+  fit fails with `workflow.node_failed`, naming the node it comes from (the end node, or the last
+  node that returned an output) and the fields, never their values (`outputMismatch`).

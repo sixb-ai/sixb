@@ -32,8 +32,9 @@ export type WorkflowRunStatus =
   | "succeeded"
   | "failed"
   | "cancelled"
-export type WorkflowNodeRunStatus = Exclude<WorkflowRunStatus, "queued">
-export type WorkflowNodeRunType = "step" | "action" | "agent" | "sleep"
+/** A node whose condition was false is recorded `skipped`, finished as it is recorded. */
+export type WorkflowNodeRunStatus = Exclude<WorkflowRunStatus, "queued"> | "skipped"
+export type WorkflowNodeRunType = "step" | "action" | "agent" | "sleep" | "end"
 
 /** What a waiting run waits for. */
 export const WORKFLOW_WAIT_REASONS = ["agent", "sleep", "retry"] as const
@@ -413,6 +414,11 @@ export interface StartWorkflowNodeRunInput {
   readonly nodeId: string
   readonly nodeKey: string
   readonly input: WorkflowIOSnapshot
+  /**
+   * `skipped` records a node whose condition was false: finished when it starts, with no output.
+   * Defaults to `running`.
+   */
+  readonly status?: "running" | "skipped"
   readonly startedAt?: Date
   readonly executionToken?: string
 }

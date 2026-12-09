@@ -70,6 +70,7 @@ export type {
   WorkflowEvent,
   WorkflowRunFinishedEvent,
   WorkflowRunNodeFinishedEvent,
+  WorkflowRunNodeSkippedEvent,
   WorkflowRunNodeStartedEvent,
   WorkflowRunNodeWaitingEvent,
   WorkflowRunQueuedEvent,
@@ -170,6 +171,10 @@ export type StoredWorkflowRunWaitingEvent = Extract<
 export type StoredWorkflowRunNodeWaitingEvent = Extract<
   StoredDomainEvent,
   { type: "workflow.run.node.waiting" }
+>
+export type StoredWorkflowRunNodeSkippedEvent = Extract<
+  StoredDomainEvent,
+  { type: "workflow.run.node.skipped" }
 >
 export type StoredWorkflowRunNodeFinishedEvent = Extract<
   StoredDomainEvent,

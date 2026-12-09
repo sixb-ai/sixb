@@ -25,7 +25,12 @@ interface RunProgressProps {
 export function RunProgress({ status, nodes, totalSteps, className }: RunProgressProps) {
   if (totalSteps <= 0) return null
 
-  const succeeded = nodes.filter((node) => node.status === "succeeded").length
+  // A run that succeeded is done with every node, those an `.endIf()` left out included; a
+  // skipped node is done too.
+  const succeeded =
+    status === "succeeded"
+      ? totalSteps
+      : nodes.filter((node) => node.status === "succeeded" || node.status === "skipped").length
   // The node that pins "where we are": the one running, else the one that ended the run.
   const marker =
     nodes.find((node) => node.status === "running") ??

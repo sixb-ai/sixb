@@ -181,6 +181,7 @@ export function resolveDefinitions(options: DefinitionOptions): ResolvedDefiniti
     workflows: options.workflows ?? [],
     registeredSchedules: schedulesById,
     registeredActionIds,
+    valueTypesById: ontology.getValueTypesById(),
     ...(models === undefined ? {} : { models }),
     tools,
     skills,

@@ -31,6 +31,7 @@ import {
   CalendarClock,
   ChevronLeft,
   Crosshair,
+  Flag,
   GitBranch,
   History,
   Hourglass,
@@ -75,6 +76,7 @@ import { RunProgress } from "./workflows/run-progress"
 import { SchemaShape } from "./workflows/schema-shape"
 import { WorkflowRunStatusIcon } from "./workflows/status-badge"
 import {
+  conditionLabel,
   formatDate,
   formatNodeDuration,
   formatRunDuration,
@@ -448,12 +450,19 @@ interface SleepNodeData extends BaseNodeData {
   durationMs?: number
 }
 
+interface EndNodeData extends BaseNodeData {
+  kind: "end"
+  index: number
+  label: string
+}
+
 type WorkflowNodeData =
   | StartNodeData
   | StepNodeData
   | ActionNodeData
   | AgentNodeData
   | SleepNodeData
+  | EndNodeData
 type WorkflowFlowNode = Node<WorkflowNodeData>
 
 /** A sleep's length, such as "5m" or "1h 30m". */
@@ -487,6 +496,9 @@ function toNodeData(node: WorkflowNode, index: number): WorkflowNodeData {
   }
   if (node.type === "sleep") {
     return { kind: "sleep", index, label: node.key, durationMs: node.durationMs }
+  }
+  if (node.type === "end") {
+    return { kind: "end", index, label: node.key }
   }
   return {
     kind: "step",
@@ -525,10 +537,27 @@ function buildWorkflowGraph(workflow: WorkflowDetail): {
       draggable: true,
     })
     const sourceId = index === 0 ? "start" : `node:${workflow.nodes[index - 1].id}`
-    edges.push({ id: `e:${sourceId}->${id}`, source: sourceId, target: id })
+    edges.push({
+      id: `e:${sourceId}->${id}`,
+      source: sourceId,
+      target: id,
+      // A node that runs on a condition says it on the edge into it: "kind = invoice".
+      ...(node.condition ? conditionEdge(conditionLabel(node.condition)) : {}),
+    })
   })
 
   return { nodes, edges }
+}
+
+function conditionEdge(label: string): Partial<XYEdge> {
+  return {
+    label,
+    labelStyle: { fontSize: 11, fill: "var(--muted-foreground)" },
+    labelBgStyle: { fill: "var(--card)" },
+    labelBgPadding: [6, 3],
+    labelBgBorderRadius: 6,
+    style: { stroke: "rgb(148 163 184 / 0.55)", strokeWidth: 1.25, strokeDasharray: "4 3" },
+  }
 }
 
 // --------------------------------------------------------------------------
@@ -541,6 +570,7 @@ const RUN_ACCENT: Record<WorkflowNodeStatus, string> = {
   succeeded: "border-emerald-500/60",
   failed: "border-red-500/60",
   cancelled: "border-zinc-500/50",
+  skipped: "border-dashed border-zinc-400/60",
 }
 const RUN_ICON_COLOR: Record<WorkflowNodeStatus, string> = {
   running: "text-amber-500",
@@ -548,6 +578,7 @@ const RUN_ICON_COLOR: Record<WorkflowNodeStatus, string> = {
   succeeded: "text-emerald-500",
   failed: "text-red-500",
   cancelled: "text-zinc-500",
+  skipped: "text-zinc-400",
 }
 const STATUS_DOT: Record<WorkflowRunStatus, string> = {
   queued: "bg-sky-500",
@@ -644,6 +675,9 @@ function NodeMetaLine({ data }: { data: WorkflowNodeData }) {
       </p>
     )
   }
+  if (data.kind === "end") {
+    return <p className="mt-0.5 truncate text-[11px] text-muted-foreground">ends the run</p>
+  }
   return (
     <p className="mt-0.5 truncate text-[11px] tabular-nums text-muted-foreground">
       {data.inputCount} in · {data.outputCount} out
@@ -660,6 +694,7 @@ function kindLabel(kind: WorkflowNodeData["kind"]): string {
   if (kind === "action") return "Action"
   if (kind === "agent") return "Agent"
   if (kind === "sleep") return "Sleep"
+  if (kind === "end") return "End"
   return "Step"
 }
 
@@ -669,6 +704,7 @@ function NodeKindIcon({ kind }: { kind: WorkflowNodeData["kind"] }) {
   if (kind === "action") return <Zap className={className} />
   if (kind === "agent") return <Bot className={className} />
   if (kind === "sleep") return <Hourglass className={className} />
+  if (kind === "end") return <Flag className={className} />
   return <Workflow className={className} />
 }
 
@@ -1066,6 +1102,13 @@ function nodeHeader(node: WorkflowNode): {
       description: "Pauses the run without holding a worker, then passes the data on.",
     }
   }
+  if (node.type === "end") {
+    return {
+      title: node.key,
+      kind: "end",
+      description: "Ends the run when its condition holds. Otherwise the run goes on.",
+    }
+  }
   return { title: node.key, kind: "step", description: "Transforms workflow data." }
 }
 
@@ -1100,6 +1143,26 @@ function StartPanelSections({ workflow }: { workflow: WorkflowDetail }) {
 }
 
 function NodePanelSections({ node }: { node: WorkflowNode }) {
+  return (
+    <>
+      {node.condition ? (
+        <PanelBlock
+          label={node.type === "end" ? "Ends when" : "Runs when"}
+          icon={<GitBranch className={SECTION_ICON} />}
+        >
+          <p className="text-sm text-foreground">{conditionLabel(node.condition)}</p>
+          {node.type === "end" ? null : (
+            <p className="mt-1 text-xs text-muted-foreground">Otherwise it is skipped.</p>
+          )}
+        </PanelBlock>
+      ) : null}
+      <NodeKindSections node={node} />
+    </>
+  )
+}
+
+function NodeKindSections({ node }: { node: WorkflowNode }) {
+  if (node.type === "end") return null
   if (node.type === "action") {
     return (
       <>
@@ -1455,7 +1518,8 @@ function RunNodePanel({
         nodeKey: runNode?.nodeKey ?? "",
       },
     }),
-    enabled: runNode?.nodeType === "agent",
+    // A skipped agent node never ran: it has no execution to read.
+    enabled: runNode?.nodeType === "agent" && runNode.status !== "skipped",
   })
 
   return (
@@ -1491,7 +1555,7 @@ function RunNodePanel({
               ) : null}
             </div>
 
-            {runNode.nodeType === "agent" ? (
+            {runNode.nodeType === "agent" && runNode.status !== "skipped" ? (
               <AgentExecutionPanel
                 summary={runNode.agentExecution}
                 execution={agentExecutionQuery.data}

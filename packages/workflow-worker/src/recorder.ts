@@ -18,6 +18,7 @@ export const noopWorkflowRunObserver: WorkflowRunObserver = {
   onNodeStarted: async () => undefined,
   onRunWaiting: async () => undefined,
   onNodeWaiting: async () => undefined,
+  onNodeSkipped: async () => undefined,
   onNodeFinished: async () => undefined,
   onRunFinished: async () => undefined,
 }
@@ -116,6 +117,34 @@ export class WorkflowRunRecorder {
     })
     this.activeNodeRunId = node.id
     await this.notify(() => this.dependencies.observer.onNodeStarted(node, this.nodeContext()))
+    return node
+  }
+
+  /** Records a node whose condition was false: one write, the node already finished. */
+  async skipNode(params: {
+    readonly nodeIndex: number
+    readonly nodeType: WorkflowNodeRunRecord["nodeType"]
+    readonly nodeId: string
+    readonly nodeKey: string
+  }): Promise<WorkflowNodeRunRecord> {
+    const node = await this.dependencies.workflowRuns.nodes.start({
+      projectId: this.dependencies.projectId,
+      id: this.nodeRunIdFor(params.nodeIndex),
+      workflowRunId: this.dependencies.runId,
+      workflowId: this.dependencies.workflow.id,
+      nodeIndex: params.nodeIndex,
+      nodeType: params.nodeType,
+      nodeId: params.nodeId,
+      nodeKey: params.nodeKey,
+      input: {},
+      status: "skipped",
+      executionToken: this.dependencies.execution?.token,
+    })
+
+    this.nodeRuns.push(node)
+    await this.notify(async () => {
+      await this.dependencies.observer.onNodeSkipped?.(node, this.nodeContext())
+    })
     return node
   }
 
