@@ -412,10 +412,10 @@ export function useRunNowSentence(detail: RunDetail | undefined): string | null 
 
         const { failed, cancelled, total } = failedNode.children
         const reason = failureReason(child?.error)
-        const first =
-          child && reason
-            ? ` ${now.firstFailure(child.subject?.primaryId ?? child.id, reason)}`
-            : ""
+        const item =
+          child?.subject?.primaryId ??
+          (child?.itemIndex === undefined ? child?.id : messages.item(child.itemIndex + 1))
+        const first = item && reason ? ` ${now.firstFailure(item, reason)}` : ""
         return `${now.itemsFailed(failed + cancelled, total, name)}${first}`
       }
 

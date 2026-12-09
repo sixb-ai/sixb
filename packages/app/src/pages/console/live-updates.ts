@@ -5,6 +5,20 @@ import { events, useInvalidateOnEvent } from "@sixb/client/hooks"
 const key = (id: string, path?: Record<string, unknown>): readonly unknown[] =>
   path ? [{ _id: id, path }] : [{ _id: id }]
 
+/**
+ * What a child's event refreshes on its parent's page: its counts and its sentence, such as "Its
+ * classify run is retrying a step that failed." A child's own events are scoped by its run id;
+ * those it emits as a run, from its start to its end, name the parent.
+ */
+export function childEventKeys(
+  event: { readonly payload: object },
+  runId: string
+): readonly (readonly unknown[])[] {
+  return "parentRunId" in event.payload && event.payload.parentRunId === runId
+    ? [key("getWorkflowRun", { runId }), key("listWorkflowRuns")]
+    : []
+}
+
 /** Refreshes a workflow run, and the run lists, as its events and its children's arrive. */
 export function useWorkflowRunLiveUpdates(runId: string) {
   useInvalidateOnEvent(
@@ -17,16 +31,8 @@ export function useWorkflowRunLiveUpdates(runId: string) {
     { debounceMs: 100 }
   )
 
-  // A child's start and end move its parent's counts, which its own events, scoped by the child's
-  // run id, don't reach: they name the parent. Batched, so a `.forEach()` of thousands refreshes
-  // the page a few times a second at most.
-  useInvalidateOnEvent(
-    events.workflows(),
-    (event) =>
-      (event.type === "workflow.run.started" || event.type === "workflow.run.finished") &&
-      event.payload.parentRunId === runId
-        ? [key("getWorkflowRun", { runId }), key("listWorkflowRuns")]
-        : [],
-    { debounceMs: 400 }
-  )
+  // Batched, so a `.forEach()` of thousands refreshes the page a few times a second at most.
+  useInvalidateOnEvent(events.workflows(), (event) => childEventKeys(event, runId), {
+    debounceMs: 400,
+  })
 }
