@@ -332,8 +332,14 @@ function assertOperatorFits(
   }
 
   const value = predicate.value as Exclude<PredicateValue, null>
-  if (!valueFits(comparison, value)) {
-    fail(`cannot equal ${JSON.stringify(value)}: ${describeComparison(comparison)}.`)
+
+  // An order reaches between an enum's values: `gt(4)` on 1, 2, 3, 5, 8 holds for 5 and 8.
+  const compared: FieldComparison =
+    comparison.equality === "enum" && ORDERED_OPERATORS.has(predicate.op)
+      ? { equality: "integer", ordered: true }
+      : comparison
+  if (!valueFits(compared, value)) {
+    fail(`cannot equal ${JSON.stringify(value)}: ${describeComparison(compared)}.`)
   }
 }
 
