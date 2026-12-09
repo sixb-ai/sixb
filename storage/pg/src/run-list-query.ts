@@ -64,6 +64,8 @@ export async function queryRunList<TRow>(input: {
   readonly params: readonly unknown[]
   readonly nextIndex: number
   readonly order?: "asc" | "desc"
+  /** Orders by this instead of when each row started: a run's nodes come in node order. */
+  readonly orderColumn?: "node_index"
   readonly limit?: number
   readonly offset?: number
   readonly selectList?: PgRunListSelectList
@@ -79,13 +81,14 @@ export async function queryRunList<TRow>(input: {
 
   const queryParams = [...input.params] as SqlParameter[]
   const orderColumn =
-    input.tableName === "agent_runs"
+    input.orderColumn ??
+    (input.tableName === "agent_runs"
       ? "COALESCE(started_at, created_at)"
       : input.tableName === "sync_runs" || input.tableName === "pipeline_runs"
         ? "COALESCE(started_at, queued_at)"
         : input.tableName === "workflow_agent_node_runs"
           ? "created_at"
-          : "started_at"
+          : "started_at")
   const idColumn = input.tableName === "workflow_agent_node_runs" ? "node_run_id" : "id"
   let query = `
     SELECT ${input.selectList ?? "*"} FROM ${input.tableName}

@@ -65,13 +65,13 @@ export class WorkflowNodeRunner {
     }
 
     if (outcome.status === "waiting") {
-      if (outcome.agentExecution.nodeRunId !== nodeRun.id || outcome.nodeRun.id !== nodeRun.id) {
+      const { park } = outcome
+      if (park.node.id !== nodeRun.id) {
         throw createSixbError(
           "internal.unexpected",
-          `[SixbWorkflowWorker] Workflow '${input.context.workflow.id}' agent node '${input.node.id}' parked a different node run.`,
+          `[SixbWorkflowWorker] Workflow '${input.context.workflow.id}' node '${input.node.id}' parked a different node run.`,
           {
             details: {
-              agentStepId: input.node.id,
               workflowId: input.context.workflow.id,
               workflowRunId: input.context.job.id,
               nodeId: input.node.id,
@@ -80,12 +80,10 @@ export class WorkflowNodeRunner {
           }
         )
       }
-      await this.dependencies.recorder.recordParkedNode({
-        node: outcome.nodeRun,
-        run: outcome.run,
-        waitingAt: outcome.waitingAt,
-      })
-      return { status: "waiting", run: outcome.run }
+
+      await this.dependencies.recorder.recordParkedNode(park)
+
+      return { status: "waiting", run: park.run }
     }
 
     const details = {

@@ -260,13 +260,11 @@ describe("InMemoryWorkflowRunStorage", () => {
       input: { draftId: "draft-1" },
     })
 
-    const waitingNode = await storage.nodes.wait({
-      id: "node-waiting",
-      projectId: "my-app",
-    })
-    const waitingRun = await storage.wait({
+    const { node: waitingNode, run: waitingRun } = await storage.park({
       id: "wf-run-waiting",
       projectId: "my-app",
+      nodeRunId: "node-waiting",
+      reason: "agent",
     })
 
     expect(waitingNode.status).toBe("waiting")
@@ -280,7 +278,7 @@ describe("InMemoryWorkflowRunStorage", () => {
       })
     ).rejects.toBeInstanceOf(WorkflowRunError)
 
-    const resumedRun = await storage.resume({
+    const { run: resumedRun } = await storage.resume({
       id: "wf-run-waiting",
       projectId: "my-app",
     })
@@ -307,9 +305,22 @@ describe("InMemoryWorkflowRunStorage", () => {
       workflowId: "review-workflow",
       input: {},
     })
-    await storage.wait({
+    await storage.nodes.start({
+      id: "node-cancelled-while-waiting",
+      projectId: "my-app",
+      workflowRunId: "wf-run-cancelled-while-waiting",
+      workflowId: "review-workflow",
+      nodeIndex: 0,
+      nodeType: "agent",
+      nodeId: "review-draft",
+      nodeKey: "reviewDraft",
+      input: {},
+    })
+    await storage.park({
       id: "wf-run-cancelled-while-waiting",
       projectId: "my-app",
+      nodeRunId: "node-cancelled-while-waiting",
+      reason: "agent",
     })
 
     const cancelled = await storage.finish({

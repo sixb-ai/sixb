@@ -290,6 +290,7 @@ class InMemoryQueue<TQueueJob extends QueueJob, TFailureCode extends SixbErrorCo
         ? this.store.find<TQueueJob>(params.projectId, this.queueId, job.id)
         : null
       if (existing && !job.replace) return existing.job
+      if (existing?.state === "queued" && job.replace === "settled") return existing.job
 
       const created = createQueueJob(params.projectId, job)
 

@@ -171,13 +171,11 @@ describe("SqliteWorkflowRunStorage", () => {
       input: { draftId: "draft-1" },
     })
 
-    const waitingNode = await storage.nodes.wait({
-      id: "node-waiting",
-      projectId: "my-app",
-    })
-    const waitingRun = await storage.wait({
+    const { node: waitingNode, run: waitingRun } = await storage.park({
       id: "wf-run-waiting",
       projectId: "my-app",
+      nodeRunId: "node-waiting",
+      reason: "agent",
     })
 
     expect(waitingNode.status).toBe("waiting")
@@ -191,7 +189,7 @@ describe("SqliteWorkflowRunStorage", () => {
       })
     ).rejects.toBeInstanceOf(WorkflowRunError)
 
-    const resumedRun = await storage.resume({
+    const { run: resumedRun } = await storage.resume({
       id: "wf-run-waiting",
       projectId: "my-app",
     })

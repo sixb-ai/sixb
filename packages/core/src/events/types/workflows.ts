@@ -69,6 +69,10 @@ export interface WorkflowRunNodeWaitingEvent extends EventEnvelope {
     nodeId: string
     nodeKey: string
     waitingAt: string
+    /** What the run waits for. */
+    reason: "agent"
+    /** When the run is due, for a wait that ends at a known time. */
+    wakeAt?: string
   }
 }
 

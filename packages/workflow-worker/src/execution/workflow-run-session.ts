@@ -1,6 +1,8 @@
 import type { ValueType, WorkflowDefinition } from "@sixb/core"
 import { captureSixbFailure, createSixbError } from "@sixb/core/internal/errors"
 import { resolveLoggingService } from "@sixb/core/internal/logging"
+import { waitsOnNode } from "@sixb/core/internal/storage"
+import { RunOwnedElsewhereError } from "@sixb/core/internal/workers"
 import type {
   WorkflowAgentNodeDefinition,
   WorkflowIOSnapshot,
@@ -272,6 +274,7 @@ export class WorkflowRunSession {
       )
     }
     if (run.status === "running") {
+      assertHeldByThisDelivery(run, job)
       return WorkflowRunSession.recoverRunning(input, options)
     }
     const nodeRuns = await runtime.workflowRuns.nodes.list({
@@ -287,10 +290,12 @@ export class WorkflowRunSession {
     if (latest && latest.nodeIndex > nodeRun.nodeIndex) {
       return completedWorkflowResumeResult(context, nodeRuns.nodes, latest.nodeIndex)
     }
-    if (run.status !== "waiting" || nodeRun.status !== "succeeded") {
+    // A delivery older than the run's state: the run ended, or another delivery moved it on.
+    if (!waitsOnNode(run, nodeRun.id)) return settledResumeResult(context)
+    if (nodeRun.status !== "succeeded") {
       throw createSixbError(
         "internal.unexpected",
-        `[SixbWorkflowWorker] Workflow run '${job.id}' and agent node '${nodeRun.id}' must be waiting/succeeded to resume.`,
+        `[SixbWorkflowWorker] Agent node '${nodeRun.id}' must have succeeded to resume its run '${job.id}'.`,
         {
           details: {
             agentStepId: nodeRun.nodeId,
@@ -350,7 +355,8 @@ export class WorkflowRunSession {
       state,
       recorder,
     })
-    await resumeWorkflowRun(input)
+    const resumed = await resumeWorkflowRun(input, nodeRun)
+    if (!resumed) return settledResumeResult(context)
     session.markSideEffectBoundaryPassed()
     const outputRecord: Record<string, unknown> = { ...output }
     state.current = outputRecord
@@ -496,6 +502,14 @@ export class WorkflowRunSession {
     return this.dependencies.logSession.flush()
   }
 
+  private async runHasEnded(): Promise<boolean> {
+    const run = await this.dependencies.runtime.workflowRuns
+      .getById({ projectId: this.dependencies.runtime.projectId, id: this.dependencies.job.id })
+      .catch(() => null)
+
+    return run?.status === "succeeded" || run?.status === "failed" || run?.status === "cancelled"
+  }
+
   private markSideEffectBoundaryPassed(): void {
     this.sideEffectBoundaryPassed = true
   }
@@ -534,6 +548,9 @@ export class WorkflowRunSession {
       .then(() => null)
       .catch((error: unknown) => error)
 
+    // A run cancelled under this execution already ended: the refused write is the cancel's fence.
+    if (finishError && (await this.runHasEnded())) return
+
     if (finishError && this.sideEffectBoundaryPassed) {
       throw createWorkflowBookkeepingError({
         workflowId: this.dependencies.workflow.id,
@@ -541,6 +558,31 @@ export class WorkflowRunSession {
         cause: finishError,
       })
     }
+  }
+}
+
+/**
+ * A running run is this delivery's to recover only when its own claim took it. Otherwise another
+ * delivery resumed it after this one looked, and holds it: this one comes back once it is released.
+ */
+function assertHeldByThisDelivery(
+  run: WorkflowRunRecord,
+  job: Pick<WorkflowJob, "execution">
+): void {
+  if (run.execution && run.execution.token === job.execution.token) return
+
+  throw new RunOwnedElsewhereError(run.id, run.execution?.queueLeaseExpiresAt ?? new Date())
+}
+
+/** A resume that found the run already taken up: what the run is now, with nothing done. */
+function settledResumeResult(context: WorkflowResumeContext): WorkflowRunResult {
+  return {
+    id: context.run.id,
+    workflowId: context.workflow.id,
+    status: context.run.status,
+    run: context.run,
+    nodes: [],
+    steps: {},
   }
 }
 
@@ -567,12 +609,25 @@ function completedWorkflowResumeResult(
   }
 }
 
-async function resumeWorkflowRun(input: RunWorkflowResumeJobInput): Promise<void> {
-  await input.runtime.workflowRuns.resume({
-    projectId: input.runtime.projectId,
-    id: input.job.id,
-    execution: input.job.execution,
+/**
+ * Takes the waiting run for this execution. Two deliveries of one wake both get here: the one that
+ * loses finds the run held, and comes back once it is released, or finds it moved on, and stops.
+ */
+async function resumeWorkflowRun(
+  input: RunWorkflowResumeJobInput,
+  nodeRun: WorkflowNodeRunRecord
+): Promise<WorkflowRunRecord | null> {
+  const { runtime, job } = input
+
+  const resumed = await runtime.workflowRuns.resume({
+    projectId: runtime.projectId,
+    id: job.id,
+    nodeRunId: nodeRun.id,
+    execution: job.execution,
   })
+  if (resumed.outcome === "held") throw new RunOwnedElsewhereError(job.id, resumed.ownedUntil)
+
+  return resumed.outcome === "resumed" ? resumed.run : null
 }
 
 function requireWorkflow(

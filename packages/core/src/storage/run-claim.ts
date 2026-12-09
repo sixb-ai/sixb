@@ -159,7 +159,12 @@ type LostRunCandidate = ClaimableRun & {
 
 /** Whether a lost run has been lost for so long that it should end, not go on. */
 export function isStaleRun(run: Omit<LostRunCandidate, "projectId">, now: Date): boolean {
-  return now.getTime() - lostSince(run) >= STALE_RUN_AFTER_MS
+  return isStaleSince(lostSince(run), now)
+}
+
+/** Whether what a run was waiting for, since `since`, is too old to happen now. */
+export function isStaleSince(since: Date | number, now: Date): boolean {
+  return now.getTime() - since.valueOf() >= STALE_RUN_AFTER_MS
 }
 
 /**

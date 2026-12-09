@@ -132,7 +132,7 @@ export abstract class RunWorker<
 > extends QueueWorker<TJob, TFailureCodes> {
   private readonly runs: RunRecoveryStorage<TRun>
   private readonly executions: RunWorkerConfig<TJob, TFailureCodes, TRun>["executions"]
-  private readonly maxAttempts: number
+  protected readonly maxAttempts: number
 
   constructor(config: RunWorkerConfig<TJob, TFailureCodes, TRun>) {
     super(config)

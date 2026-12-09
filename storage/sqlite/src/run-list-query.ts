@@ -57,6 +57,8 @@ export function queryRunList<TRow>(input: {
   readonly whereClauses: readonly string[]
   readonly args: readonly SqliteValue[]
   readonly order?: "asc" | "desc"
+  /** Orders by this instead of when each row started: a run's nodes come in node order. */
+  readonly orderColumn?: "node_index"
   readonly limit?: number
   readonly offset?: number
 }): { readonly rows: readonly TRow[]; readonly total: number; readonly hasMore: boolean } {
@@ -69,13 +71,14 @@ export function queryRunList<TRow>(input: {
     .get(...input.args) as { count: number }
 
   const orderColumn =
-    input.tableName === "agent_runs"
+    input.orderColumn ??
+    (input.tableName === "agent_runs"
       ? "COALESCE(started_at, created_at)"
       : input.tableName === "sync_runs" || input.tableName === "pipeline_runs"
         ? "COALESCE(started_at, queued_at)"
         : input.tableName === "workflow_agent_node_runs"
           ? "created_at"
-          : "started_at"
+          : "started_at")
   const idColumn = input.tableName === "workflow_agent_node_runs" ? "node_run_id" : "id"
   let query = `
     SELECT * FROM ${input.tableName}

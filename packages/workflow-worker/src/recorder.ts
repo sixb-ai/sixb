@@ -9,6 +9,7 @@ import type {
   WorkflowRunRecord,
   WorkflowRunStorage,
 } from "@sixb/core/storage"
+import type { WorkflowPark } from "./execution/park"
 import type { WorkflowNodeLifecycleContext, WorkflowRunObserver } from "./types"
 
 export const noopWorkflowRunObserver: WorkflowRunObserver = {
@@ -108,23 +109,25 @@ export class WorkflowRunRecorder {
     return node
   }
 
-  async recordParkedNode(params: {
-    readonly node: WorkflowNodeRunRecord
-    readonly run: WorkflowRunRecord
-    readonly waitingAt: Date
-  }): Promise<void> {
-    this.nodeRuns.push(params.node)
-    if (this.activeNodeRunId === params.node.id) this.activeNodeRunId = null
+  /** Announces a park: the node, then the run, waiting for the same reason. */
+  async recordParkedNode(park: WorkflowPark): Promise<void> {
+    const waiting = {
+      waitingAt: park.waitingAt,
+      reason: park.reason,
+      ...(park.run.wait?.wakeAt ? { wakeAt: park.run.wait.wakeAt } : {}),
+    }
+
+    this.nodeRuns.push(park.node)
+    if (this.activeNodeRunId === park.node.id) this.activeNodeRunId = null
+
     await this.notify(async () => {
-      await this.dependencies.observer.onNodeWaiting?.(params.node, {
+      await this.dependencies.observer.onNodeWaiting?.(park.node, {
         ...this.nodeContext(),
-        waitingAt: params.waitingAt,
+        ...waiting,
       })
     })
     await this.notify(async () => {
-      await this.dependencies.observer.onRunWaiting?.(params.run, {
-        waitingAt: params.waitingAt,
-      })
+      await this.dependencies.observer.onRunWaiting?.(park.run, waiting)
     })
   }
 

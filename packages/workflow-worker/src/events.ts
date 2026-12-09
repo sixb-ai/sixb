@@ -100,6 +100,8 @@ export class EventsRuntimeWorkflowRunObserver implements WorkflowRunObserver {
           nodeId: node.nodeId,
           nodeKey: node.nodeKey,
           waitingAt: context.waitingAt.toISOString(),
+          reason: context.reason,
+          ...(context.wakeAt ? { wakeAt: context.wakeAt.toISOString() } : {}),
         },
       },
     ])
