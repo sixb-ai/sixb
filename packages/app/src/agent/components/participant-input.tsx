@@ -1,6 +1,6 @@
 import { cn } from "@sixb/ui/lib/utils"
 import { Mail, Users, X } from "lucide-react"
-import { type KeyboardEvent, type Ref, useId, useState } from "react"
+import { type KeyboardEvent, type Ref, useEffect, useId, useRef, useState } from "react"
 import { PersonAvatar } from "../../artifacts/person-avatar"
 import { type PersonSuggestion, usePeopleSuggestions } from "../hooks/use-people-suggestions"
 import { useAgentMessages } from "../i18n"
@@ -71,6 +71,7 @@ export function ParticipantInput({
   const [invalid, setInvalid] = useState(false)
   // Nothing is chosen until the reader types or moves: a stray Enter adds no one.
   const [active, setActive] = useState<number | null>(null)
+  const pointer = usePointerPress()
 
   const stagedIds = staged.flatMap((choice) => (choice.kind === "user" ? [choice.id] : []))
   const { suggestions, canSearch } = usePeopleSuggestions({
@@ -230,8 +231,12 @@ export function ParticipantInput({
           }}
           onKeyDown={onKeyDown}
           onFocus={() => setFocused(true)}
-          onBlur={() => {
-            setFocused(false)
+          onBlur={(event) => {
+            // A press elsewhere takes the focus before it ends. Closing the list then would move
+            // what sits under the pointer, a role menu or Share, and the release would land on
+            // something else: the list closes once the press is over.
+            const field = event.currentTarget
+            pointer.afterRelease(() => setFocused(document.activeElement === field))
             if (EMAIL.test(typed) || typed.includes(",")) commitEmails()
           }}
           className="h-8 min-w-[10rem] flex-1 bg-transparent px-1.5 text-sm outline-none placeholder:text-muted-foreground"
@@ -311,6 +316,45 @@ export function ParticipantInput({
       ) : null}
     </div>
   )
+}
+
+/**
+ * Whether a pointer is pressed anywhere on the page, and a way to wait for its release: right away
+ * when nothing is pressed, after the press's click otherwise.
+ */
+function usePointerPress() {
+  const pressed = useRef(false)
+  useEffect(() => {
+    const press = () => {
+      pressed.current = true
+    }
+    const release = () => {
+      pressed.current = false
+    }
+    window.addEventListener("pointerdown", press, true)
+    window.addEventListener("pointerup", release, true)
+    window.addEventListener("pointercancel", release, true)
+    return () => {
+      window.removeEventListener("pointerdown", press, true)
+      window.removeEventListener("pointerup", release, true)
+      window.removeEventListener("pointercancel", release, true)
+    }
+  }, [])
+
+  return {
+    afterRelease(then: () => void) {
+      if (!pressed.current) return then()
+
+      const done = () => {
+        window.removeEventListener("pointerup", done, true)
+        window.removeEventListener("pointercancel", done, true)
+        // The click that ends the press comes right after its release: let it land first.
+        setTimeout(then, 0)
+      }
+      window.addEventListener("pointerup", done, true)
+      window.addEventListener("pointercancel", done, true)
+    },
+  }
 }
 
 function StagedChip({

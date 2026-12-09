@@ -899,6 +899,49 @@ describe("an artifact shared from its page", () => {
     )
   })
 
+  test("keeps its suggestions in place until a press elsewhere is over", async () => {
+    // A press on a role menu or on Share takes the field's focus before the release: the list
+    // closing then moved them from under the pointer, and the release changed a role or did
+    // nothing. Reproduce by closing the list on blur again: it is gone while the press lasts.
+    const queries = owned()
+    queries.setQueryData(getAuthAccessManagementOptionsQueryKey(), {
+      groups: [{ id: "ops", label: "Operations" }],
+    })
+    const ui = viewer(queries)
+    await act(async () => {
+      fireEvent.click(ui.getByRole("button", { name: "Share" }))
+    })
+    const dialog = await ui.findByRole("dialog")
+    const field = within(dialog).getByRole("combobox")
+    const suggested = () => within(dialog).queryAllByRole("option").length > 0
+
+    await act(async () => {
+      fireEvent.focus(field)
+    })
+    expect(suggested()).toBe(true)
+    const heading = within(dialog).getByText("People with access")
+    await act(async () => {
+      fireEvent.pointerDown(heading)
+      fireEvent.blur(field)
+    })
+    expect(suggested()).toBe(true)
+    await act(async () => {
+      fireEvent.pointerUp(heading)
+      fireEvent.click(heading)
+    })
+    await waitFor(() => expect(suggested()).toBe(false))
+
+    // Leaving the field by keyboard closes it at once.
+    await act(async () => {
+      fireEvent.focus(field)
+    })
+    expect(suggested()).toBe(true)
+    await act(async () => {
+      fireEvent.blur(field)
+    })
+    expect(suggested()).toBe(false)
+  })
+
   test("turns on a link anyone may view it with, copies it, resets it after asking, and turns it off", async () => {
     // Reproduce by dropping the revoke loop from setLink: turning it off asks nothing of the API.
     // Revoke before creating, and the replace that fails leaves no link at all.
