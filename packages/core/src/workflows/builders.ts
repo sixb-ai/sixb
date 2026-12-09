@@ -8,6 +8,7 @@ import type { SandboxFactory } from "../sandboxes"
 import type { ScheduleDefinition, ScheduleDefinitionForEvent } from "../schedules"
 import { isScheduleDefinition } from "../schedules"
 import { isGroupDefinition } from "../security"
+import { workflowConcurrency } from "./concurrency"
 import { WorkflowDefinitionError } from "./errors"
 import type {
   AgentStepBuilder,
@@ -19,6 +20,7 @@ import type {
   StepHandler,
   WorkflowBuilder,
   WorkflowChainDefinition,
+  WorkflowConcurrencyDefinition,
   WorkflowNodeDefinition,
   WorkflowScheduleMapper,
   WorkflowSleepNodeDefinition,
@@ -48,6 +50,7 @@ type RuntimeWorkflowDraftBuilder = {
     schedule: ScheduleDefinitionForEvent,
     mapper: RuntimeWorkflowScheduleMapper
   ): RuntimeWorkflowDraftBuilder
+  concurrency(config: unknown): RuntimeWorkflowDraftBuilder
   readonly then: RuntimeWorkflowThen
   readonly sleep: RuntimeWorkflowSleep
 }
@@ -330,7 +333,8 @@ export function defineWorkflow<const TId extends string>(id: TId): WorkflowBuild
 function createWorkflowDraftBuilder(
   id: string,
   input: RuntimeWorkflowInput,
-  triggers: readonly WorkflowTriggerDefinition[] = []
+  triggers: readonly WorkflowTriggerDefinition[] = [],
+  concurrency?: WorkflowConcurrencyDefinition
 ): RuntimeWorkflowDraftBuilder {
   function when(schedule: ScheduleDefinition): RuntimeWorkflowDraftBuilder
   function when(
@@ -363,14 +367,26 @@ function createWorkflowDraftBuilder(
       ...(mapper !== undefined ? { mapper } : {}),
     }
 
-    return createWorkflowDraftBuilder(id, input, Object.freeze([...triggers, trigger]))
+    return createWorkflowDraftBuilder(id, input, Object.freeze([...triggers, trigger]), concurrency)
   }
 
   return {
     when,
+    concurrency(config: unknown, ...extraArgs: unknown[]) {
+      if (concurrency) {
+        throw new WorkflowDefinitionError(
+          `Workflow "${id}" sets .concurrency(...) twice. Keep one call.`
+        )
+      }
+      if (extraArgs.length > 0) {
+        throw new WorkflowDefinitionError(`Invalid workflow "${id}" .concurrency(...) call.`)
+      }
+
+      return createWorkflowDraftBuilder(id, input, triggers, workflowConcurrency(id, config))
+    },
     // biome-ignore lint/suspicious/noThenProperty: Workflows intentionally expose a chainable .then(...) DSL.
     then: (nodeDefinition, mapper, ...extraArgs: unknown[]) =>
-      appendWorkflowNode({ id, input, triggers, nodes: [] }, [
+      appendWorkflowNode({ id, input, triggers, concurrency, nodes: [] }, [
         nodeDefinition,
         mapper,
         ...extraArgs,
@@ -384,6 +400,7 @@ interface RuntimeWorkflowChain {
   readonly id: string
   readonly input: RuntimeWorkflowInput
   readonly triggers: readonly WorkflowTriggerDefinition[]
+  readonly concurrency?: WorkflowConcurrencyDefinition
   readonly nodes: readonly WorkflowNodeDefinition[]
 }
 
@@ -469,6 +486,7 @@ function createWorkflowDefinition(chain: RuntimeWorkflowChain): WorkflowChainDef
     id: chain.id,
     input: chain.input,
     triggers: chain.triggers,
+    ...(chain.concurrency === undefined ? {} : { concurrency: chain.concurrency }),
     nodes: chain.nodes,
     // biome-ignore lint/suspicious/noThenProperty: Workflows intentionally expose a chainable .then(...) DSL.
     then: (...args: unknown[]) => appendWorkflowNode(chain, args),

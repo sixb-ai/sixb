@@ -358,6 +358,7 @@ export const sqliteStorageMigrations = defineStorageMigrations({
     sqliteSql("124-workflow-run-waits", workflowRunWaitsSql),
     sqliteSql("125-workflow-definitions", workflowDefinitionsSql),
     sqliteSql("126-workflow-node-attempts", workflowNodeAttemptsSql),
+    sqliteSql("127-workflow-concurrency-keys", workflowConcurrencyKeysSql),
   ],
 })
 
@@ -839,5 +840,8 @@ import artifactLinksSql from "./migrations/123-artifact-links.sql" with { type: 
 import workflowRunWaitsSql from "./migrations/124-workflow-run-waits.sql" with { type: "text" }
 import workflowDefinitionsSql from "./migrations/125-workflow-definitions.sql" with { type: "text" }
 import workflowNodeAttemptsSql from "./migrations/126-workflow-node-attempts.sql" with {
+  type: "text",
+}
+import workflowConcurrencyKeysSql from "./migrations/127-workflow-concurrency-keys.sql" with {
   type: "text",
 }

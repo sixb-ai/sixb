@@ -9800,6 +9800,7 @@ export type GetWorkflowRunResponses = {
             }
           | null
       }
+      waitingBehind?: number
     }
     nodes: Array<{
       id: string
@@ -10554,6 +10555,7 @@ export type CancelWorkflowRunResponses = {
             }
           | null
       }
+      waitingBehind?: number
     }
     nodes: Array<{
       id: string

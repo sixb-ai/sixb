@@ -416,7 +416,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
             active = false
           }
         },
-        { isolation: options.isolation === "serializable" ? "serializable" : undefined }
+        { isolation: options.isolation === "default" ? undefined : options.isolation }
       )
     } catch (error) {
       throw asStorageTransactionConflict(error)

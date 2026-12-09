@@ -3,13 +3,7 @@ import type { SixbFailure } from "../../errors/types"
 import type { AgentRunFailureCode } from "../agents"
 import { AGENT_RUN_FAILURE_CODES } from "../agents"
 import type { ExecutionStorage } from "../executions"
-import {
-  holdsRun,
-  type ListLostRunsInput,
-  mayFinishRun,
-  type ReleaseRunExecutionInput,
-  selectLostRuns,
-} from "../run-claim"
+import { holdsRun, mayFinishRun, type ReleaseRunExecutionInput } from "../run-claim"
 import {
   cloneRecord,
   compareStartedAt,
@@ -25,7 +19,11 @@ import { WorkflowRunError } from "./errors"
 import {
   assertWorkflowAgentNodeRunExecution,
   assertWorkflowRunExecution,
+  compareQueued,
+  isAheadInKey,
   planWorkflowRunClaim,
+  selectLostWorkflowRuns,
+  workflowRunConcurrencyLimit,
 } from "./provider"
 import type {
   CancelledWorkflowRun,
@@ -41,17 +39,20 @@ import type {
   ListDueWorkflowRunsInput,
   ListLatestWorkflowRunsInput,
   ListLatestWorkflowRunsResult,
+  ListLostWorkflowRunsInput,
   ListWorkflowAgentNodeRunsInput,
   ListWorkflowAgentNodeRunsResult,
   ListWorkflowNodeRunsInput,
   ListWorkflowNodeRunsResult,
   ListWorkflowRunsInput,
   ListWorkflowRunsResult,
+  LostWorkflowRunRecord,
   ParkedWorkflowRun,
   ParkWorkflowRunInput,
   QueueWorkflowRunInput,
   ReclaimWorkflowAgentNodeRunInput,
   RecordWorkflowRunDefinitionInput,
+  RecordWorkflowRunJoinInput,
   RegisterWorkflowDefinitionsInput,
   ResumedWorkflowRun,
   ResumeWorkflowNodeRunInput,
@@ -63,12 +64,15 @@ import type {
   WokenWorkflowRun,
   WorkflowAgentNodeRunRecord,
   WorkflowAgentNodeRunStorage,
+  WorkflowConcurrencyKeyInput,
   WorkflowDefinitionRecord,
   WorkflowDefinitionStorage,
   WorkflowNodeRunRecord,
   WorkflowNodeRunStorage,
   WorkflowRunClaim,
   WorkflowRunFailureCode,
+  WorkflowRunJoinRecord,
+  WorkflowRunJoinStorage,
   WorkflowRunRecord,
   WorkflowRunStorage,
 } from "./types"
@@ -93,6 +97,14 @@ function normalizeAgentFailure(
   return failure ? parseSixbFailure(failure, AGENT_RUN_FAILURE_CODES) : undefined
 }
 
+function inKey(run: WorkflowRunRecord, key: WorkflowConcurrencyKeyInput): boolean {
+  return (
+    run.projectId === key.projectId &&
+    run.workflowId === key.workflowId &&
+    run.concurrencyKey === key.concurrencyKey
+  )
+}
+
 function assertNonNegativeInteger(value: number, fieldName: string): void {
   if (!Number.isInteger(value) || value < 0) {
     throw new WorkflowRunError(`[Sixb] Workflow run ${fieldName} must be a non-negative integer.`)
@@ -103,6 +115,7 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
   readonly nodes: InMemoryWorkflowNodeRunStorage
   readonly agentNodes: InMemoryWorkflowAgentNodeRunStorage
   readonly definitions = new InMemoryWorkflowDefinitionStorage()
+  readonly joins = new InMemoryWorkflowRunJoinStorage()
 
   private readonly runs = new Map<string, WorkflowRunRecord>()
   /** Wakes that landed while their run was running, for the node it parks on next. */
@@ -132,6 +145,7 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
       nodes: this.nodes.snapshot(),
       agentNodes: this.agentNodes.snapshot(),
       definitions: this.definitions.snapshot(),
+      joins: this.joins.snapshot(),
     }
   }
 
@@ -145,6 +159,7 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
     this.nodes.restore(snapshot.nodes)
     this.agentNodes.restore(snapshot.agentNodes)
     this.definitions.restore(snapshot.definitions)
+    this.joins.restore(snapshot.joins)
   }
 
   async queue(input: QueueWorkflowRunInput): Promise<WorkflowRunRecord> {
@@ -182,6 +197,7 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
       queuedAt,
       startedAt: queuedAt,
       attempt: 0,
+      ...(input.concurrencyKey === undefined ? {} : { concurrencyKey: input.concurrencyKey }),
     }
 
     this.runs.set(key, cloneRecord(record))
@@ -191,7 +207,10 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
   async startOrReclaim(input: ClaimWorkflowRunInput): Promise<WorkflowRunClaim> {
     const existing = this.requireExistingWorkflowRun(input.projectId, input.id)
 
-    const plan = planWorkflowRunClaim(cloneRecord(existing), input)
+    const limit = workflowRunConcurrencyLimit(existing, input)
+    const ahead = limit === undefined ? [] : this.runsAhead(existing).slice(0, limit)
+
+    const plan = planWorkflowRunClaim(cloneRecord(existing), input, ahead)
     if (!plan.take) return plan.claim
 
     const { outcome, startedAt, attempt, execution, definitionHash } = plan
@@ -210,8 +229,49 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
     return { outcome, run: cloneRecord(run) }
   }
 
-  async listLost(input: ListLostRunsInput): Promise<readonly WorkflowRunRecord[]> {
-    return selectLostRuns(this.runs.values(), input).map((run) => cloneRecord(run))
+  async listLost(input: ListLostWorkflowRunsInput): Promise<readonly LostWorkflowRunRecord[]> {
+    return selectLostWorkflowRuns(this.runs.values(), input).map((run) => cloneRecord(run))
+  }
+
+  async oldestQueued(input: WorkflowConcurrencyKeyInput): Promise<WorkflowRunRecord | null> {
+    const [oldest] = [...this.runs.values()]
+      .filter((run) => run.status === "queued" && inKey(run, input))
+      .sort(compareQueued)
+
+    return oldest ? cloneRecord(oldest) : null
+  }
+
+  async getRequested(params: { projectId: string; id: string }) {
+    const [run, join] = await Promise.all([
+      this.getById(params),
+      this.joins.get({ ...params, runId: params.id }),
+    ])
+    return { run, join }
+  }
+
+  /** A transaction here runs alone. */
+  async lockRunId(_params: { projectId: string; id: string }): Promise<void> {}
+
+  async countAhead(params: { projectId: string; id: string }): Promise<number> {
+    const run = this.runs.get(storageKey(params.projectId, params.id))
+    if (run?.status !== "queued" || run.concurrencyKey === undefined) return 0
+
+    return this.runsAhead(run).length
+  }
+
+  /**
+   * The runs of a queued run's key that come before it: those in progress, then the ones queued
+   * before it, in no order among them. A claim only counts them, and names the first as `sibling`.
+   */
+  private runsAhead(run: WorkflowRunRecord): readonly WorkflowRunRecord[] {
+    const { concurrencyKey } = run
+    if (concurrencyKey === undefined) return []
+
+    const key = { projectId: run.projectId, workflowId: run.workflowId, concurrencyKey }
+    return [...this.runs.values()]
+      .filter((other) => inKey(other, key) && isAheadInKey(other, run))
+      .sort((left, right) => Number(left.status === "queued") - Number(right.status === "queued"))
+      .map((other) => cloneRecord(other))
   }
 
   async releaseExecution(input: ReleaseRunExecutionInput): Promise<void> {
@@ -1095,12 +1155,52 @@ class InMemoryWorkflowDefinitionStorage implements WorkflowDefinitionStorage {
 
 type InMemoryWorkflowDefinitionStorageSnapshot = Map<string, WorkflowDefinitionRecord>
 
+class InMemoryWorkflowRunJoinStorage implements WorkflowRunJoinStorage {
+  private readonly joins = new Map<string, WorkflowRunJoinRecord>()
+
+  snapshot(): InMemoryWorkflowRunJoinStorageSnapshot {
+    return structuredClone(this.joins)
+  }
+
+  restore(snapshot: InMemoryWorkflowRunJoinStorageSnapshot): void {
+    this.joins.clear()
+    for (const [key, record] of structuredClone(snapshot)) this.joins.set(key, record)
+  }
+
+  async record(input: RecordWorkflowRunJoinInput): Promise<WorkflowRunJoinRecord> {
+    const key = storageKey(input.projectId, input.runId)
+    if (this.joins.has(key)) {
+      throw new WorkflowRunError(
+        `[Sixb] Workflow run '${input.runId}' already joined another run in project '${input.projectId}'.`
+      )
+    }
+
+    const record: WorkflowRunJoinRecord = {
+      ...structuredClone(input),
+      joinedAt: new Date(input.joinedAt ?? new Date()),
+    }
+    this.joins.set(key, record)
+    return structuredClone(record)
+  }
+
+  async get(params: {
+    readonly projectId: string
+    readonly runId: string
+  }): Promise<WorkflowRunJoinRecord | null> {
+    const record = this.joins.get(storageKey(params.projectId, params.runId))
+    return record ? structuredClone(record) : null
+  }
+}
+
+type InMemoryWorkflowRunJoinStorageSnapshot = Map<string, WorkflowRunJoinRecord>
+
 export interface InMemoryWorkflowRunStorageSnapshot {
   readonly runs: Map<string, WorkflowRunRecord>
   readonly keptWakes: Map<string, KeptWake>
   readonly nodes: InMemoryWorkflowNodeRunStorageSnapshot
   readonly agentNodes: InMemoryWorkflowAgentNodeRunStorageSnapshot
   readonly definitions: InMemoryWorkflowDefinitionStorageSnapshot
+  readonly joins: InMemoryWorkflowRunJoinStorageSnapshot
 }
 
 export type InMemoryWorkflowNodeRunStorageSnapshot = Map<string, WorkflowNodeRunRecord>

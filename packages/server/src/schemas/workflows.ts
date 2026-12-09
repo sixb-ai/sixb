@@ -117,6 +117,8 @@ export const WorkflowRunSummarySchema = z.object({
 export const WorkflowRunDetailSchema = WorkflowRunSummarySchema.extend({
   input: WorkflowIOSnapshotSchema,
   output: WorkflowIOSnapshotSchema.optional(),
+  /** A queued run held by its workflow's concurrency limit: the runs of its key ahead of it. */
+  waitingBehind: z.number().int().positive().optional(),
 })
 
 export const WorkflowAgentNodeExecutionSummarySchema = z.object({

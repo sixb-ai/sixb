@@ -192,7 +192,15 @@ function WorkflowRunDetail({ runId }: { readonly runId: string }) {
       <PageSection title={messages.run.steps} description={messages.run.stepsDescription}>
         <Panel>
           {nodes.length === 0 ? (
-            <PanelEmpty icon={Cog} title={messages.run.steps} description={messages.run.noSteps} />
+            <PanelEmpty
+              icon={Cog}
+              title={messages.run.steps}
+              description={
+                run.waitingBehind
+                  ? messages.run.waitingBehind(run.waitingBehind)
+                  : messages.run.noSteps
+              }
+            />
           ) : (
             nodes.map((node) => (
               <StepRow

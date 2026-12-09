@@ -10,8 +10,12 @@ import { publishAgentRunCancel } from "@sixb/core/internal/agents"
 import { createSixbError, toSixbFailure } from "@sixb/core/internal/errors"
 import type { WorkflowRunView } from "@sixb/core/internal/request-execution"
 import { isKnownWaitReason } from "@sixb/core/internal/storage"
-import { cancelWorkflowRunWithWaits } from "@sixb/core/internal/workflows"
-import type { WorkflowNodeRunRecord, WorkflowRunRecord } from "@sixb/core/storage"
+import { cancelWorkflowRunWithWaits, wakeNextWorkflowRun } from "@sixb/core/internal/workflows"
+import type {
+  WorkflowNodeRunRecord,
+  WorkflowRunRecord,
+  WorkflowRunStorage,
+} from "@sixb/core/storage"
 import { AGENT_RUN_FAILURE_CODES, WORKFLOW_RUN_FAILURE_CODES } from "@sixb/core/storage"
 import type { Elysia } from "elysia"
 import { z } from "zod"
@@ -103,6 +107,25 @@ function serializeWorkflowRunDetail(run: WorkflowRunView) {
 }
 
 type SerializedWorkflowRun = ReturnType<typeof serializeWorkflowRunSummary>
+
+/**
+ * A queued run held by its workflow's concurrency limit, with how many runs of its key it waits
+ * behind: those in progress and those requested before it. A queued run with room to start is
+ * only waiting for a worker, and says nothing.
+ */
+async function waitingBehind(
+  host: SixbHostView,
+  storage: Pick<WorkflowRunStorage, "countAhead">,
+  run: WorkflowRunView
+): Promise<{ readonly waitingBehind?: number }> {
+  const limit = host.definitions.workflows.getById(run.workflowId)?.concurrency?.limit
+  if (run.status !== "queued" || run.concurrencyKey === undefined || limit === undefined) {
+    return {}
+  }
+
+  const ahead = await storage.countAhead({ projectId: run.projectId, id: run.id })
+  return ahead >= limit ? { waitingBehind: ahead } : {}
+}
 
 function serializeWorkflowNodeRun(node: WorkflowNodeRunView) {
   return {
@@ -566,7 +589,10 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
             return { error: "Workflow run not found" }
           }
 
-          const serializedRun = serializeWorkflowRunDetail(run)
+          const serializedRun = {
+            ...serializeWorkflowRunDetail(run),
+            ...(await waitingBehind(host, storage, run)),
+          }
 
           if (agentExecution) {
             return WorkflowRunDetailResponseSchema.parse({ run: serializedRun, nodes: [] })
@@ -708,6 +734,7 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
           })
 
           await emitWorkflowRunCancelled({ host, workflow, ...result })
+          await wakeNextWorkflowRun(host.queues.workflows, storage, result.run)
           for (const node of result.nodes.filter((cancelled) => cancelled.nodeType === "agent")) {
             await publishAgentRunCancel(host.broker, {
               projectId: host.id,

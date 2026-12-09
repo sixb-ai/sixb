@@ -13,6 +13,8 @@ export interface WorkflowRunQueuedEvent extends EventEnvelope {
     queuedAt: string
     jobId?: string
     source?: WorkflowRunSource
+    /** The key the run shares its workflow's concurrency limit under; empty for workflow-wide. */
+    concurrencyKey?: string
   }
 }
 
