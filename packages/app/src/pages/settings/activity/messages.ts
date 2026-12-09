@@ -68,6 +68,7 @@ export const en = {
       agent: "Agent",
     },
     incomplete: "Not finished",
+    retried: "Retried",
     agentRun: "Agent run",
     messages: (count: number, formatted: string) =>
       plural("en", count, { one: "1 message", other: `${formatted} messages` }),
@@ -206,6 +207,7 @@ export const fr: Translation<ActivityMessages> = {
       agent: "Agent",
     },
     incomplete: "Non terminée",
+    retried: "Relancée",
     agentRun: "Exécution de l’agent",
     messages: (count: number, formatted: string) =>
       plural("fr", count, { one: `${formatted} message`, other: `${formatted} messages` }),

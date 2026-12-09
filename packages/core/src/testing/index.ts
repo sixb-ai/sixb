@@ -281,6 +281,11 @@ export {
   type WorkflowRunConcurrencyContractSuiteOptions,
 } from "./workflow-run-concurrency-contract"
 export {
+  runWorkflowRunRetryContractSuite,
+  type WorkflowRunRetryContractStorage,
+  type WorkflowRunRetryContractSuiteOptions,
+} from "./workflow-run-retry-contract"
+export {
   runWorkflowRunShapeContractSuite,
   type WorkflowRunShapeContractSuiteOptions,
 } from "./workflow-run-shape-contract"

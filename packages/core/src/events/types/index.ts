@@ -74,6 +74,7 @@ export type {
   WorkflowRunNodeStartedEvent,
   WorkflowRunNodeWaitingEvent,
   WorkflowRunQueuedEvent,
+  WorkflowRunRetriedEvent,
   WorkflowRunStartedEvent,
   WorkflowRunWaitingEvent,
 } from "./workflows"

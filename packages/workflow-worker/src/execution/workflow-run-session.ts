@@ -138,7 +138,10 @@ export class WorkflowRunSession {
     })
   }
 
-  /** Restore a run this delivery claimed after an earlier execution left it running. */
+  /**
+   * Restore a run this delivery claimed after an earlier execution left it running, or one a retry
+   * queued again: either goes on from its node runs, the retried one at the node that failed.
+   */
   static async recoverRunning(
     input: RunWorkflowJobInput | RunWorkflowResumeJobInput,
     options: { readonly executors: WorkflowNodeExecutorRegistry }
@@ -219,6 +222,7 @@ export class WorkflowRunSession {
       observer: input.observer ?? noopWorkflowRunObserver,
       initialCompletedNodes: recovery.completed,
       initialRunningNode: recovery.running,
+      initialRestartNode: recovery.restart,
       alreadyStarted: true,
       execution: job.execution,
     })
@@ -1092,11 +1096,14 @@ function analyzeRunningWorkflowHistory(input: {
 }): {
   readonly completed: readonly WorkflowNodeRunRecord[]
   readonly running?: WorkflowNodeRunRecord
+  /** The node a retry restarts: the run's last, which failed or was cancelled. */
+  readonly restart?: WorkflowNodeRunRecord
   readonly resumeFromIndex: number
   readonly ended: boolean
 } {
   const completed: WorkflowNodeRunRecord[] = []
   let running: WorkflowNodeRunRecord | undefined
+  let restart: WorkflowNodeRunRecord | undefined
 
   for (let index = 0; index < input.nodeRuns.length; index++) {
     const { nodeRun } = requireWorkflowHistoryEntry({
@@ -1118,6 +1125,14 @@ function analyzeRunningWorkflowHistory(input: {
       continue
     }
 
+    // A node a retry asked to restart. One that failed without it, under an execution that died
+    // before failing the run, is not retried here: the run ends, as it always did.
+    const ended = nodeRun.status === "failed" || nodeRun.status === "cancelled"
+    if (ended && nodeRun.restartRequestedAt !== undefined && isLatestHistoryEntry) {
+      restart = nodeRun
+      continue
+    }
+
     throw createSixbError(
       "internal.unexpected",
       `[SixbWorkflowWorker] Running workflow '${input.workflow.id}' has an unrecoverable node '${nodeRun.id}' in status '${nodeRun.status}'.`,
@@ -1132,13 +1147,14 @@ function analyzeRunningWorkflowHistory(input: {
     )
   }
 
-  const resumeFromIndex = running?.nodeIndex ?? completed.length
+  const resumeFromIndex = running?.nodeIndex ?? restart?.nodeIndex ?? completed.length
   const last = completed.at(-1)
   return {
     completed,
     ...(running ? { running } : {}),
+    ...(restart ? { restart } : {}),
     resumeFromIndex,
-    ended: !running && last?.nodeType === "end" && last.status === "succeeded",
+    ended: !running && !restart && last?.nodeType === "end" && last.status === "succeeded",
   }
 }
 

@@ -24,6 +24,7 @@ import {
   type WorkflowRunRequestOptions,
   type WorkflowRunRequestResult,
 } from "./request"
+import { retryWorkflowRun } from "./run-retry"
 import type { WorkflowDefinition } from "./types"
 
 export interface WorkflowRunsRuntime {
@@ -36,6 +37,19 @@ export interface WorkflowRunsRuntime {
     runId: string,
     input?: ListWorkflowRunNodesInput
   ): Promise<WorkflowNodeRunListResult | null>
+  /**
+   * Restarts a failed run at the node that failed, under the same id: the nodes before it keep
+   * what they did. Needs the right to start its workflow; refused with a `WorkflowRunRetryError`
+   * that says why otherwise. Null when the run is not one this caller can see.
+   */
+  retry(runId: string): Promise<WorkflowRunRetryOutcome | null>
+}
+
+export interface WorkflowRunRetryOutcome {
+  /** The run, queued again: it keeps its id, its input and its requester. */
+  readonly run: WorkflowRunView
+  /** The node it restarts at, by index in the workflow. */
+  readonly nodeIndex: number
 }
 
 /** Execution-facing run view with provenance resolved from the immutable execution ledger. */
@@ -201,6 +215,20 @@ export function createWorkflowsRuntime(
         }
       },
       listNodes,
+      retry: async (runId) => {
+        const run = await getVisibleRunRecord(runId)
+        if (!run) return null
+
+        assertAuthorized(runtime, { kind: "workflow.run", workflowId: run.workflowId })
+        const retried = await retryWorkflowRun(
+          runtime,
+          execution,
+          run,
+          source.getById(run.workflowId)
+        )
+
+        return { run: await attachRequestedBy(runtime, retried.run), nodeIndex: retried.nodeIndex }
+      },
     },
   }
 }

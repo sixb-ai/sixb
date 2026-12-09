@@ -475,6 +475,7 @@ function workflowLane({
           status: "cancelled",
           finishedAt: (cancelled.finishedAt ?? now).toISOString(),
           error: failure,
+          ...(run.parentRunId === undefined ? {} : { parentRunId: run.parentRunId }),
         },
       }
     },
@@ -508,6 +509,7 @@ function workflowLane({
           status: "cancelled",
           finishedAt: (finished.finishedAt ?? now).toISOString(),
           error: failure,
+          ...(run.parentRunId === undefined ? {} : { parentRunId: run.parentRunId }),
         },
       }
     },

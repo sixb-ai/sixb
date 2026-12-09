@@ -444,6 +444,13 @@ export const SIXB_API_ROUTES: readonly SixbApiRoute[] = [
     agentApi: false,
   },
   {
+    operationId: "retryWorkflowRun",
+    method: "POST",
+    path: "/api/workflow-runs/:runId/retry",
+    accessToken: true,
+    agentApi: false,
+  },
+  {
     operationId: "getWorkflowAgentNodeExecution",
     method: "GET",
     path: "/api/workflow-runs/:runId/nodes/:nodeKey/agent-execution",

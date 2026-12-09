@@ -1,5 +1,6 @@
 import { afterEach } from "bun:test"
 import {
+  type DomainEvent,
   defineObjectType,
   defineWorkflow,
   defineWorkflowStep,
@@ -11,6 +12,7 @@ import {
   prop,
   ref,
   SixbHost,
+  type StoredDomainEvent,
   type WorkflowDefinition,
 } from "@sixb/core"
 import type { WorkflowRunRecord } from "@sixb/core/storage"
@@ -31,6 +33,7 @@ export function useChildrenFixture(): void {
     workers.length = 0
     gates.clear()
     failing.clear()
+    entries.clear()
   })
 }
 
@@ -43,12 +46,14 @@ export const EmailThread = defineObjectType({
 /** A thread's step waits on its gate when the test holds one, and fails when it is failing. */
 export const gates = new Map<string, Promise<void>>()
 export const failing = new Set<string>()
+const entries = new Map<string, () => void>()
 
 export const classify = defineWorkflowStep("classify", { retry: { attempts: 1 } })
   .input({ thread: ref(EmailThread) })
   .output({ kind: "string" })
   .run(async ({ input }) => {
     const { primaryId } = input.thread
+    entries.get(primaryId)?.()
     await gates.get(primaryId)
     if (failing.has(primaryId)) throw new Error(`Thread ${primaryId} cannot be classified.`)
 
@@ -89,11 +94,32 @@ export async function start(host: SixbHost, concurrency = 8): Promise<WorkflowWo
   return worker
 }
 
-export async function waitFor(condition: () => boolean | Promise<boolean>, timeoutMs = 5_000) {
-  const startedAt = Date.now()
-  while (!(await condition())) {
-    if (Date.now() - startedAt > timeoutMs) throw new Error("[Test] Timed out waiting.")
-    await new Promise<void>((resolve) => setTimeout(resolve, 5))
+/**
+ * Resolves once the log holds `count` events of `type` that `accept` takes, those already in it
+ * included: a test waits on what the runs announce, never on the clock.
+ */
+export async function announced<TType extends DomainEvent["type"]>(
+  host: SixbHost,
+  type: TType,
+  accept: (event: Extract<StoredDomainEvent, { type: TType }>) => boolean,
+  count = 1
+): Promise<void> {
+  const { promise, resolve } = Promise.withResolvers<void>()
+  let seen = 0
+
+  const stop = await host.events.subscribe({ from: "earliest", types: [type] }, (events) => {
+    for (const event of events) {
+      if (event.type === type && accept(event as Extract<StoredDomainEvent, { type: TType }>)) {
+        seen += 1
+      }
+    }
+    if (seen >= count) resolve()
+  })
+
+  try {
+    await promise
+  } finally {
+    stop()
   }
 }
 
@@ -103,14 +129,24 @@ export function runs(host: SixbHost) {
   return storage
 }
 
-export async function ended(host: SixbHost, id: string): Promise<WorkflowRunRecord> {
-  let run: WorkflowRunRecord | null = null
-  await waitFor(async () => {
-    run = await runs(host).getById({ projectId: host.id, id })
-    return run?.status === "succeeded" || run?.status === "failed" || run?.status === "cancelled"
-  })
-  if (!run) throw new Error("[Test] Unreachable.")
+/** The run once it has ended `times` times: a retried run ends once more. */
+export async function ended(host: SixbHost, id: string, times = 1): Promise<WorkflowRunRecord> {
+  await announced(host, "workflow.run.finished", (event) => event.payload.runId === id, times)
+
+  const run = await runs(host).getById({ projectId: host.id, id })
+  if (!run) throw new Error(`[Test] Run '${id}' ended but is gone.`)
   return run
+}
+
+/** Resolves once the step of each of these threads has started, before it waits on its gate. */
+export function entered(ids: readonly string[]): Promise<void> {
+  return Promise.all(
+    ids.map((id) => {
+      const { promise, resolve } = Promise.withResolvers<void>()
+      entries.set(id, resolve)
+      return promise
+    })
+  ).then(() => undefined)
 }
 
 export async function nodeOf(host: SixbHost, runId: string, nodeId: string) {

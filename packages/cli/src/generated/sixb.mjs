@@ -1400,7 +1400,7 @@ Actions and workflows:
   sixb actions list|get|request ...
   sixb action-runs list|get ...
   sixb workflows list|get|start ...
-  sixb workflow-runs list|get|cancel ...
+  sixb workflow-runs list|get|cancel|retry ...
 
 Data:
   sixb datasets list|get|versions|rows ...
@@ -1781,6 +1781,7 @@ and ends on; --reference shows a character, object or style, and repeats.`,
   sixb workflow-runs list [options]
   sixb workflow-runs get <run-id>
   sixb workflow-runs cancel <run-id>
+  sixb workflow-runs retry <run-id>
 
 List options:
   --workflow <workflow-id>
@@ -4406,9 +4407,9 @@ async function runs(api, kind, args) {
   const group = `${kind}-runs`;
   if (!sub || isHelp(sub) || requestsHelp(rest))
     return writeText(GROUP_HELP[group]);
-  if (sub === "cancel" && kind === "workflow") {
-    const { positionals } = parseCommandArgs(rest, {}, "workflow-runs cancel", 1);
-    return writeJson(await api.post(`/api/workflow-runs/${encodeURIComponent(positionals[0] ?? "")}/cancel`, {}));
+  if ((sub === "cancel" || sub === "retry") && kind === "workflow") {
+    const { positionals } = parseCommandArgs(rest, {}, `workflow-runs ${sub}`, 1);
+    return writeJson(await api.post(`/api/workflow-runs/${encodeURIComponent(positionals[0] ?? "")}/${sub}`, {}));
   }
   if (sub === "get" && kind !== "sync") {
     const { positionals } = parseCommandArgs(rest, {}, `${group} get`, 1);

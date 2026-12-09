@@ -172,3 +172,46 @@ AI task; the runs it started end shortly after, on a worker (see [Cancel](childr
 
 A step that is already running is not interrupted: what it does on its way happens. Its output is
 not recorded, and no later node starts.
+
+## Retry a failed run
+
+A failed run can start again where it failed, once what made it fail is fixed: a deploy that fixes
+a step, a provider back up. The nodes before it keep what they did and don't run again.
+
+```ts
+await sixb.workflows.runs.retry(runId)
+```
+
+The same from the Console's run page, `POST /api/workflow-runs/:runId/retry`, or
+`sixb workflow-runs retry <run-id>`.
+
+- The run keeps its run ID, its input and who requested it. It is queued again, behind the runs
+  already waiting under its [concurrency key](concurrency.md).
+- It restarts at the node that failed, on that node's next attempt: a step gets all its attempts
+  again, and an action node requests its action afresh, under
+  `<runId>:action:<nodeIndex>:attempt:<attempt>`. A run that failed before its node started, such
+  as on a mapper that threw, restarts at that node.
+- A [`.forEach()`](children.md) keeps the runs that succeeded and starts the failed items again, as
+  new runs; a `.then(childWorkflow)` starts a new run of its child. Their IDs carry the attempt:
+  `<runId>:workflow:<nodeIndex>:attempt:<attempt>`, then `:<item>` for an item. A child you
+  retried on its own while its parent restarts keeps its item, and is not started again.
+- It runs on the workflow as deployed now, which must still fit what the run did: each node it ran
+  at the same position, with the same kind, id and key. Its stored outputs are checked again as it
+  restarts.
+- Retrying needs the right to start the workflow. Your session's activity records the retry.
+- Retry once every worker runs a release that has retries. A worker of an earlier release that
+  takes a retried run ends it `failed`, with `internal.unexpected`, without running anything twice:
+  retry it again once the deploy is done.
+
+A retry is refused, with a reason, when:
+
+| Reason | |
+| --- | --- |
+| `not_failed` | The run is not failed: it is queued, running, waiting, succeeded or cancelled. |
+| `workflow_removed` | A deploy removed the workflow. |
+| `workflow_changed` | A node the run ran has moved or changed since. |
+| `agent_step` | It failed at an AI task: request a new run instead. |
+| `parent_ended` | It is a child run whose parent no longer waits for it: retry the parent. |
+| `parent_busy` | Its parent's step is starting or ending its runs: try again in a moment. |
+| `replaced` | A retry of its parent already started another run in its place. |
+| `children_active` | The runs it started are still stopping: try again in a moment. |

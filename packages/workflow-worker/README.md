@@ -47,3 +47,30 @@ definitions as `{ kind, id }`, no code. It is the one serializer: Review reads t
 Nodes run one after another, in order. A node whose condition is false is `skipped`, and an
 `.endIf()` ends the run early; a workflow node starts a run of another workflow, or one per item,
 and waits for them. How they do it: `src/nodes/README.md`.
+
+## A retried run
+
+A retry (`retryWorkflowRun`, `@sixb/core/internal/workflows`) takes a failed run back to `queued`
+with its node runs and sets `currentNodeIndex` to the node it restarts at. That makes it the only
+queued run with a current node, so a `started` claim of it goes through `recoverRunning`, not
+`create`: the same check of its shape, then the state rebuilt from the nodes before it.
+
+- The run's last node run, failed or cancelled, is the one it restarts (`analyzeRunningWorkflowHistory`
+  returns it as `restart`). The recorder restarts it with `nodes.restart` instead of starting it: one
+  row per node, on its next attempt, with the input the node prepares or restores now. A run that
+  failed before its node started has no such row and starts the node as usual.
+- A step counts its attempts from `restartAttempt`, so it gets its policy's attempts again, while
+  `attempt` (and `attemptKey`) keeps counting.
+- Ids a node derives carry its attempt from 2: `workflowActionRunId` and `workflowChildRunId` add
+  `:attempt:<n>`. A restarted child node replaces the children of its earlier attempts
+  (`replacements` in `runChildren`): all of them for `.then(childWorkflow)`, the failed and
+  cancelled ones for `.forEach()`, each by a child for the same item, queued with
+  `replaces`, which detaches the old one from the node in the same transaction. The node reads
+  them outside any transaction, so a child retried on its own meanwhile may be back in progress:
+  the store refuses the batch whole (`WorkflowReplacedChildRetriedError`, under the child's lock,
+  taken before the node's), and `dispatchWorkflowChildren` queues it again without that child's
+  replacement. The child stays the node's, counted once, as its own retry made it.
+- An AI step is refused: its execution row is one per node run, and the agent worker owns it.
+- A child is retried alone while its node waits, or runs with another child in progress
+  (`isParentBusy`, read under the node's lock). A node running with none in progress is between
+  two reads of its children, about to start the next ones or to end on its count, and would miss it.

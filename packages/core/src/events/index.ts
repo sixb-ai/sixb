@@ -159,5 +159,6 @@ export type {
   WorkflowRunNodeFinishedEvent,
   WorkflowRunNodeStartedEvent,
   WorkflowRunQueuedEvent,
+  WorkflowRunRetriedEvent,
   WorkflowRunStartedEvent,
 } from "./types/index"
