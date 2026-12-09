@@ -94,11 +94,15 @@ export function ConsoleWorkflowsPage() {
       ) : workflowsQuery.isError ? (
         <WorkflowsFailure error={workflowsQuery.error} />
       ) : workflows.length === 0 ? (
-        <PanelEmpty
-          icon={Workflow}
-          title={messages.noneTitle}
-          description={messages.noneDescription}
-        />
+        // A deploy that removed the last workflow leaves its runs to cancel all the same.
+        <section className="space-y-4">
+          <PanelEmpty
+            icon={Workflow}
+            title={messages.noneTitle}
+            description={messages.noneDescription}
+          />
+          <RemovedWorkflowRuns />
+        </section>
       ) : (
         <section className="-mt-4 space-y-4">
           {toolbar}
