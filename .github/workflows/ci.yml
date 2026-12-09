@@ -208,8 +208,18 @@ jobs:
             package: "@sixb/blob-azure"
           - name: blob-s3
             package: "@sixb/blob-s3"
+          # DuckLake's suite is bound by CPU: run side by side on one runner, its local and remote
+          # suites each took over twice as long as alone. So its parts take a runner each. The
+          # ruleset for `main` requires `E2E (ducklake)` by its name.
           - name: ducklake
             package: "@sixb/ducklake"
+            script: test:e2e:local --shard=1/2
+          - name: ducklake-local-2
+            package: "@sixb/ducklake"
+            script: test:e2e:local --shard=2/2
+          - name: ducklake-remote
+            package: "@sixb/ducklake"
+            script: test:e2e:remote
           - name: broker-nats
             package: "@sixb/broker-nats"
           - name: broker-redis
@@ -264,4 +274,4 @@ jobs:
 
       - name: E2E tests
         if: steps.scope.outputs.run != 'false'
-        run: bun --filter '${{ matrix.package }}' test:e2e
+        run: bun --filter '${{ matrix.package }}' ${{ matrix.script || 'test:e2e' }}
