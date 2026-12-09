@@ -27,6 +27,8 @@ definitions as `{ kind, id }`, no code. It is the one serializer: Review reads t
   index (kind, id, key), then reads each stored output back through today's schemas. A mismatch is
   `workflow.definition_changed`, naming the node, and ends the run through the same path as any
   resume that can't succeed (`failRunThatCannotResume`), or `giveUp` for a run this delivery holds.
+  A step waiting for or running its next attempt has its recorded input read back too
+  (`assertRecordedStepInputFits`), since that attempt runs on it.
   A run that passes records the hash: `resume` for a waiting run, `recordDefinition` for one taken
   back after a crash, so a run's hash is always a shape it ran on.
 - **Put back, not failed** (`WorkflowPutBackError`): a run of an unknown workflow, and one whose check

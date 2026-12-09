@@ -41,7 +41,8 @@ count over.
 A step that throws tries again, up to 3 attempts in all. The first wait lasts 1 to 2 s, the second
 4 to 8 s, and each next one 4 times longer, at most 5 minutes: each is between half and all of its
 nominal 2 s, 8 s, 32 s…, at random, so steps that failed together don't retry together. A wait of
-10 s or more frees the worker: the run waits, and resumes when the next attempt is due.
+10 s or more frees the worker: the run waits, and resumes when the next attempt is due. Every
+attempt gets the input the step's mapper returned for the first one.
 
 ```ts
 export const classify = defineWorkflowStep("classify", { retry: { attempts: 5 } })

@@ -837,3 +837,179 @@ describe("a deploy that changes a workflow while a run sleeps", () => {
     expect(await readNodes(v2, "thread-1")).toEqual(["classify:succeeded", "sleep:failed"])
   })
 })
+
+describe("a deploy that changes a step's input while the step waits for its next attempt", () => {
+  /** Fails its first attempt, which then waits a minute for its next: the run parks. */
+  const failOnce = ({ attempt }: { readonly attempt: number }) => {
+    if (attempt === 1) throw Object.assign(new Error("503"), { status: 503 })
+    return {}
+  }
+  const notify = () => defineWorkflowStep("notify", { retry: { attempts: 2, backoffMs: 60_000 } })
+
+  /** The step is given a `recipient`. */
+  const toRecipient = () =>
+    defineWorkflow("follow-up")
+      .input({ thread: ref(EmailThread) })
+      .then(
+        notify()
+          .input({ thread: ref(EmailThread), recipient: "string" })
+          .output({})
+          .run(failOnce),
+        ({ input }) => ({ thread: input.thread, recipient: "alice@example.com" })
+      )
+  /** `recipient` is now `to`: what the step was given before can't be read back. */
+  const to = () =>
+    defineWorkflow("follow-up")
+      .input({ thread: ref(EmailThread) })
+      .then(
+        notify()
+          .input({ thread: ref(EmailThread), to: "string" })
+          .output({})
+          .run(failOnce),
+        ({ input }) => ({ thread: input.thread, to: "bob@example.com" })
+      )
+
+  /** Runs the workflow on `host` until its step waits for its next attempt, then stops. */
+  async function waitForNextAttempt(host: SixbHost) {
+    const worker = await startWorker(host)
+    await createTestSixb(host).workflows.requestById({
+      workflowId: "follow-up",
+      runId: "thread-1",
+      input: { thread },
+    })
+    await waitFor(
+      () => readRun(host, "thread-1"),
+      (run) => run?.status === "waiting"
+    )
+    await worker.stop()
+  }
+
+  /** The minute passes: the run is due now, and its resume is asked for. */
+  async function wakeUp(host: SixbHost) {
+    const due = await host.storage.workflowRuns!.wake({
+      projectId: host.id,
+      id: "thread-1",
+      nodeRunId: "thread-1:node:0",
+    })
+    await enqueueWorkflowResume(host.queues.workflows, { projectId: host.id, run: due!.run })
+  }
+
+  // Removal proof: drop `assertRecordedStepInputFits` from `createForTimedResume`; the step's
+  // `restore` refuses the input once the run was taken up, and the run fails as
+  // `workflow.node_failed`, a failure of the step's own.
+  test("an input the step was given that no longer fits fails the run, without quoting it", async () => {
+    const shared = sharedServices()
+    await waitForNextAttempt(release([toRecipient()], shared))
+
+    const v2 = release([to()], shared)
+    await startWorker(v2)
+    await wakeUp(v2)
+
+    const run = await waitFor(
+      () => readRun(v2, "thread-1"),
+      (value) => value?.status === "failed"
+    )
+    expect(run?.error).toMatchObject({
+      code: "workflow.definition_changed",
+      message:
+        "The workflow changed in a way this run can't resume on. Node 1, step 'notify', was given an input that no longer fits its schema.",
+      details: { nodeRunId: "thread-1:node:0", nodeId: "notify" },
+    })
+    expect(JSON.stringify(run?.error)).not.toContain("alice@example.com")
+    expect(await readNodes(v2, "thread-1")).toEqual(["notify:failed"])
+  })
+
+  // Removal proof: drop `assertRecordedStepInputFits` from `createForTimedResume`; the step's
+  // `restore` finds the input after the run was taken up, and the older worker fails the run.
+  test("an older worker leaves a run the newer release parked to it", async () => {
+    const shared = sharedServices()
+    const older = release([to()], shared)
+    const newerWorkflow = toRecipient()
+    const newer = release([newerWorkflow], shared)
+    const settled: string[] = []
+    const complete = shared.queues.workflows.complete.bind(shared.queues.workflows)
+    shared.queues.workflows.complete = (input) => {
+      settled.push(input.jobId)
+      return complete(input)
+    }
+
+    jest.useFakeTimers()
+    await (await startWorker(older)).stop()
+    jest.advanceTimersByTime(60_000)
+    await waitForNextAttempt(newer)
+    const parked = settled.length
+
+    await startWorker(older)
+    await wakeUp(older)
+    await waitFor(
+      async () => ({ settled: settled.length, run: await readRun(older, "thread-1") }),
+      (seen) => seen.settled === parked + 1 || seen.run?.status === "failed"
+    )
+
+    await expect(readRun(older, "thread-1")).resolves.toMatchObject({
+      status: "waiting",
+      definitionHash: shapeHash(newerWorkflow),
+    })
+    expect(await readNodes(older, "thread-1")).toEqual(["notify:waiting"])
+  })
+
+  // Removal proof: drop `assertRecordedStepInputFits` from `recoverRunning`; the step's `restore`
+  // refuses the input once the run was taken back, and the older worker fails the run.
+  test("an older worker that takes back a newer release's running step puts it back", async () => {
+    const releases: (() => void)[] = []
+    const newerWorkflow = defineWorkflow("follow-up")
+      .input({ thread: ref(EmailThread) })
+      .then(
+        notify()
+          .input({ thread: ref(EmailThread), recipient: "string" })
+          .output({})
+          .run(async () => {
+            await new Promise<void>((resolve) => releases.push(resolve))
+            return {}
+          }),
+        ({ input }) => ({ thread: input.thread, recipient: "alice@example.com" })
+      )
+    const shared = sharedServices()
+    const older = release([to()], shared)
+    const newer = release([newerWorkflow], shared)
+
+    jest.useFakeTimers()
+    await (await startWorker(older)).stop()
+    jest.advanceTimersByTime(60_000)
+
+    // The newer release starts the step, and its worker is stopped mid-attempt.
+    const newWorker = await startWorker(newer)
+    await createTestSixb(newer).workflows.requestById({
+      workflowId: "follow-up",
+      runId: "thread-1",
+      input: { thread },
+    })
+    await waitFor(
+      async () => releases.length,
+      (started) => started === 1
+    )
+    const stopping = newWorker.stop()
+    releases[0]?.()
+    await stopping
+
+    const retries: QueueRetryInput[] = []
+    const retry = shared.queues.workflows.retry.bind(shared.queues.workflows)
+    shared.queues.workflows.retry = (input) => {
+      retries.push(input)
+      return retry(input)
+    }
+    jest.advanceTimersByTime(1_000)
+    const oldWorker = await startWorker(older)
+    await waitFor(
+      async () => ({ retries: retries.length, run: await readRun(older, "thread-1") }),
+      (seen) => seen.retries === 1 || seen.run?.status === "failed"
+    )
+    await oldWorker.stop()
+
+    await expect(readRun(older, "thread-1")).resolves.toMatchObject({
+      status: "running",
+      definitionHash: shapeHash(newerWorkflow),
+    })
+    expect(await readNodes(older, "thread-1")).toEqual(["notify:running"])
+  })
+})

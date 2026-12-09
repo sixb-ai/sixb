@@ -334,6 +334,38 @@ describe("a step that fails", () => {
     expect(nodes[0]).toMatchObject({ status: "succeeded", attempt: 2 })
   })
 
+  // Before the fix the resume called the mapper again, got another time, and the recorder refused
+  // the node it recovered: the run failed `internal.unexpected`. Remove `restore` from the step
+  // executor to watch it.
+  test("runs its next attempt after a park on the input its mapper returned the first time", async () => {
+    const received: string[] = []
+    const stamp = defineWorkflowStep("stamp", { retry: { attempts: 2, backoffMs: 60_000 } })
+      .input({ thread: ref(EmailThread), requestedAt: "string" })
+      .output({ kind: "string" })
+      .run(({ input, attempt }) => {
+        received.push(input.requestedAt)
+        if (attempt === 1) throw Object.assign(new Error("503"), { status: 503 })
+        return { kind: "invoice" }
+      })
+    const target = project(
+      defineWorkflow("classify-thread")
+        .input({ thread: ref(EmailThread) })
+        .then(stamp, ({ input }) => ({
+          thread: input.thread,
+          requestedAt: new Date().toISOString(),
+        }))
+    )
+    await request(target, "run-1")
+
+    expect((await deliver(target, "run-1")).status).toBe("waiting")
+    const waiting = await readRun(target, "run-1")
+    jest.setSystemTime(waiting.wait?.wakeAt ?? NOW)
+    const resumed = await resume(target, "run-1")
+
+    expect(resumed.status).toBe("succeeded")
+    expect(received).toEqual([NOW.toISOString(), NOW.toISOString()])
+  })
+
   // Make the step executor count an attempt when its worker stops (drop the `context.signal`
   // check before `isRetryableStepError`) to watch the recovered attempt become 2.
   test("runs the same attempt again after its worker stops, without counting one", async () => {

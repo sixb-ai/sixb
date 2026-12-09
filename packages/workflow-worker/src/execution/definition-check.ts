@@ -1,9 +1,11 @@
-import type { WorkflowDefinition } from "@sixb/core"
+import type { ValueType, WorkflowDefinition } from "@sixb/core"
+import type { WorkflowStepNodeDefinition } from "@sixb/core/internal/workflows"
 import {
   describeNode,
   isWorkflowDefinitionChange,
   ranOnNewerRelease,
   startedNodesChange,
+  validateWorkflowStepInput,
   WorkflowValidationError,
   workflowDefinitionChanged,
 } from "@sixb/core/internal/workflows"
@@ -93,6 +95,44 @@ export function assertStartedNodesUnchanged(input: {
 }
 
 /**
+ * A step waiting for, or running, its next attempt runs it on the input it recorded, read back
+ * through today's schema. A resume checks it before it takes the run up, inside
+ * {@link unlessNewerRelease}, so an older worker leaves a newer release's run to it.
+ */
+export function assertRecordedStepInputFits(input: {
+  readonly workflow: WorkflowDefinition
+  readonly workflowRunId: string
+  readonly nodeRun: WorkflowNodeRunRecord
+  readonly valueTypesById: ReadonlyMap<string, ValueType>
+}): void {
+  const node = input.workflow.nodes[input.nodeRun.nodeIndex]
+  if (node?.type !== "step") return
+
+  readRecordedStepInput({ ...input, node })
+}
+
+/** The input a step's node run recorded, as today's step declares it. */
+export function readRecordedStepInput(input: {
+  readonly workflow: WorkflowDefinition
+  readonly workflowRunId: string
+  readonly node: WorkflowStepNodeDefinition
+  readonly nodeRun: WorkflowNodeRunRecord
+  readonly valueTypesById: ReadonlyMap<string, ValueType>
+}): Readonly<Record<string, unknown>> {
+  return whereStoredValuesFit(
+    { workflowId: input.workflow.id, workflowRunId: input.workflowRunId },
+    { value: "nodeInput", nodeRun: input.nodeRun },
+    () =>
+      validateWorkflowStepInput({
+        workflowId: input.workflow.id,
+        step: input.node.step,
+        value: input.nodeRun.input,
+        valueTypesById: input.valueTypesById,
+      })
+  )
+}
+
+/**
  * Runs `read`, which reads a stored value back through today's schema, and says which value no
  * longer fits if it throws. The validation error stays the cause: its message may quote the value,
  * so the durable failure only names the node.
@@ -101,7 +141,7 @@ export function whereStoredValuesFit<T>(
   run: { readonly workflowId: string; readonly workflowRunId: string },
   stored:
     | { readonly value: "input" }
-    | { readonly value: "output"; readonly nodeRun: WorkflowNodeRunRecord },
+    | { readonly value: "nodeInput" | "output"; readonly nodeRun: WorkflowNodeRunRecord },
   read: () => T
 ): T {
   try {
@@ -113,6 +153,15 @@ export function whereStoredValuesFit<T>(
       throw workflowDefinitionChanged({
         ...run,
         reason: "The run's input no longer fits the workflow's input schema.",
+        cause: error,
+      })
+    }
+
+    if (stored.value === "nodeInput") {
+      throw workflowDefinitionChanged({
+        ...run,
+        nodeRun: stored.nodeRun,
+        reason: `${describeNode(stored.nodeRun)} was given an input that no longer fits its schema.`,
         cause: error,
       })
     }

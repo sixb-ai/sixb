@@ -230,6 +230,7 @@ not the code it started on. Before it goes on, it checks that nothing it already
 | An enum value added to what it returned | Resumes: what it stored still fits |
 | Moved, removed, renamed, or replaced by another node | Fails |
 | A field added to or removed from its output, or a value it returned no longer allowed | Fails |
+| The same change to the input of a step waiting for its next attempt | Fails |
 
 Nodes the run hasn't reached yet can change freely: add, remove or reorder them. A change to an
 action's code, or to an AI task's instructions, never stops a run.
