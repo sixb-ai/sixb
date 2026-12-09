@@ -22546,6 +22546,10 @@ export type GetArtifactResponses = {
      * What the caller may do with it: everything as its owner, publish and keep page data as a participant of a conversation that shares it or an editor of an object that holds it, or only read as an observer of such a conversation or a reader of such an object
      */
     access: "owner" | "update" | "read"
+    /**
+     * Set for a guest of a link to the artifact, who reads its latest version alone: `versions` holds only that one
+     */
+    latestOnly?: true
   }
 }
 

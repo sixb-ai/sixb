@@ -673,11 +673,8 @@ function ArtifactHeader({
 }) {
   const messages = useArtifactMessages()
   // A shared link's guest has no link to pass on: the artifact's page opens nothing for anyone else.
-  const sharedGuest = useSharedGuest()
-  const guest = sharedGuest !== null
+  const guest = useSharedGuest() !== null
   const { artifact } = detail
-  // A link to this artifact shows its guest the latest version alone: there is no other to pick.
-  const latestOnly = sharedGuest?.destinationPath === `/artifacts/${artifact.id}`
   const live = holdsQueries(version)
   // A canvas held live is edited live, not as a draft the header saves: until its document holds
   // it, Edit waits. Only one the server never holds live is edited as a draft.
@@ -792,7 +789,8 @@ function ArtifactHeader({
       title={version.title}
       accessory={
         <>
-          {latestOnly ? null : (
+          {/* A link to this artifact shows its guest the latest version alone: there is no other. */}
+          {detail.latestOnly ? null : (
             <VersionMenu
               detail={detail}
               version={version}

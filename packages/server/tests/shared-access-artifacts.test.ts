@@ -287,7 +287,10 @@ describe("a shared link's guest", () => {
 
     const read = await guest.request("GET", `/api/artifacts/${canvasId}`)
     expect(read.status).toBe(200)
-    expect(await read.json()).toMatchObject({ artifact: { id: canvasId }, access: "read" })
+    const detail = await read.json()
+    expect(detail).toMatchObject({ artifact: { id: canvasId }, access: "read" })
+    // Its link opens an object, whose artifacts it reads at every version.
+    expect(detail).not.toHaveProperty("latestOnly")
     expect(read.headers.get("cache-control")).toBe("no-store")
 
     const version = await guest.request("GET", `/api/artifacts/${canvasId}/versions/latest`)
@@ -904,9 +907,14 @@ describe("a link to an artifact", () => {
     const guest = await visit({ grant: { id: link.id }, secret } as Parameters<typeof visit>[0])
     const read = await guest.request("GET", `/api/artifacts/${otherId}`)
     expect(read.status).toBe(200)
-    const body = (await read.json()) as { access: string; versions: { version: number }[] }
+    const body = (await read.json()) as {
+      access: string
+      versions: { version: number }[]
+      latestOnly?: boolean
+    }
     expect(body.access).toBe("read")
     expect(body.versions.map((version) => version.version)).toEqual([2])
+    expect(body.latestOnly).toBe(true)
     expect((await guest.request("GET", `/api/artifacts/${otherId}/versions/1`)).status).toBe(404)
     expect((await guest.request("GET", `/api/artifacts/${otherId}/versions/2`)).status).toBe(200)
     // The canvas the meeting holds is not what this link opens.

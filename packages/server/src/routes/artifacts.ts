@@ -1033,13 +1033,15 @@ export function registerArtifactRoutes(
           if (!artifact) return notFound(context.set)
 
           // A guest of a link to the artifact sees only its latest version.
-          const shown = readsLatestOnly(context, artifactId)
+          const latestOnly = readsLatestOnly(context, artifactId)
+          const shown = latestOnly
             ? versions.versions.filter((version) => version.version === artifact.latestVersion)
             : versions.versions
           return ArtifactResponseSchema.parse({
             artifact: artifactBody(artifact),
             versions: shown.map(versionBody),
             access,
+            ...(latestOnly ? { latestOnly: true } : {}),
           })
         } catch (error) {
           return handleArtifactRouteError(error, context.set)

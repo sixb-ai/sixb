@@ -1040,15 +1040,21 @@ describe("an artifact shared from its page", () => {
   })
 
   test("shows a link's guest its latest version alone", async () => {
-    // Reproduce by dropping `latestOnly` from the viewer: the link's guest gets the Versions menu.
-    for (const [destinationPath, versions] of [
-      [`/artifacts/${ARTIFACT_ID}`, false],
-      ["/meetings/m1", true],
+    // The server says so: a guest of a link to an object lands on the same page and reads every
+    // version. Reproduce by reading the session's landing page in the viewer instead of
+    // `latestOnly`: the object link's guest then loses the Versions menu.
+    for (const [latestOnly, versions] of [
+      [true, false],
+      [undefined, true],
     ] as const) {
       const queries = sharedArtifact("sheet", "read")
+      const key = getArtifactQueryKey({ path: { artifactId: ARTIFACT_ID } })
+      queries.setQueryData(key, (detail: GetArtifactResponse | undefined) =>
+        detail && latestOnly ? { ...detail, latestOnly } : detail
+      )
       keepSharedSession(queries, {
         grantId: "shr_l1nk",
-        destinationPath,
+        destinationPath: `/artifacts/${ARTIFACT_ID}`,
         expiresAt: "2099-01-01T00:00:00.000Z",
         absoluteExpiresAt: "2099-01-01T00:00:00.000Z",
         csrfToken: "c".repeat(43),

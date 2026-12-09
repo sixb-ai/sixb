@@ -514,6 +514,12 @@ export const ArtifactResponseSchema = z.object({
     .describe(
       "What the caller may do with it: everything as its owner, publish and keep page data as a participant of a conversation that shares it or an editor of an object that holds it, or only read as an observer of such a conversation or a reader of such an object"
     ),
+  latestOnly: z
+    .literal(true)
+    .optional()
+    .describe(
+      "Set for a guest of a link to the artifact, who reads its latest version alone: `versions` holds only that one"
+    ),
 })
 
 export const PublishArtifactBodySchema = z
