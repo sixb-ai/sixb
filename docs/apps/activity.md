@@ -48,6 +48,10 @@ Each page view is a step, with what happened on that page under it and a mark wh
 An action names its object, and links to its run, only if you may read them. A visit shows at most
 200 page views and interactions and 200 runs, and says when it stops short.
 
+A run a workflow started for one of its nodes shows on that workflow's run page, not in the visit,
+and doesn't count toward its 200 runs. Its AI cost counts in the conversation that started the
+workflow. A workflow that one of its steps requests is a run of its own, and stays in the visit.
+
 ## Track interactions
 
 Mark what people click, or call `trackSixbEvent` for what is not a click:

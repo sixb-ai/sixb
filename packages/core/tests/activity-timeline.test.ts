@@ -169,6 +169,58 @@ function primitive(
   }
 }
 
+/** Starts `parent`'s run, and queues `children` as the runs its node 0 started. */
+async function queueChildRuns(
+  storage: Storage,
+  parent: ExecutionRecord,
+  children: readonly ExecutionRecord[]
+) {
+  const runs = storage.workflowRuns
+  if (!runs || parent.executor.type !== "primitive") {
+    throw new Error("[Test] Expected workflow run storage and a workflow's execution.")
+  }
+  const parentRunId = parent.executor.runId
+  const token = `delivery-${parentRunId}`
+
+  await runs.queue({
+    id: parentRunId,
+    projectId,
+    executionId: parent.id,
+    workflowId: "remindAll",
+    input: {},
+  })
+  await runs.startOrReclaim({
+    projectId,
+    id: parentRunId,
+    execution: { token, queueLeaseExpiresAt: new Date(Date.now() + minute) },
+    claimedAt: new Date(),
+  })
+  await runs.nodes.start({
+    projectId,
+    id: `${parentRunId}:node:0`,
+    workflowRunId: parentRunId,
+    workflowId: "remindAll",
+    nodeIndex: 0,
+    nodeType: "workflow",
+    nodeId: "remind",
+    nodeKey: "remind",
+    input: {},
+    executionToken: token,
+  })
+  await runs.children.queue({
+    projectId,
+    parentRunId,
+    parentNodeRunId: `${parentRunId}:node:0`,
+    executionToken: token,
+    runs: children.map((child) => ({
+      id: child.executor.type === "primitive" ? child.executor.runId : child.id,
+      executionId: child.id,
+      workflowId: "remind",
+      input: {},
+    })),
+  })
+}
+
 async function recordAction(
   storage: Storage,
   execution: ExecutionRecord,
@@ -593,6 +645,121 @@ describe("activity timeline", () => {
 
     expect(timeline?.truncated).toBe(true)
     expect(stable(timeline?.entries)).toEqual([{ kind: "page", sequence: 1, route: "/page/0" }])
+  })
+
+  // Removal proof: drop `excludeWorkflowChildren` from composeActivityTimeline's read; the children
+  // fill the 200 executions, and the timeline stops at the later root, before the last page view.
+  // Roll the conversation's cost up over the ledger instead of `resolveTurnAccounting`: the child's
+  // Agent step drops out of it.
+  test("a workflow's children use none of the 200 executions, and still count in the conversation's cost", async () => {
+    const { storage, viewer } = await createFixture()
+    const [visitId] = await pageViews(storage, { offsetsMs: [0, 9 * minute] })
+
+    const root = await executionAt(storage, minute, request("root"))
+    setSystemTime(new Date(start.getTime() + minute + 100))
+    const agentExecutionId = await createTestAgentExecution(storage, {
+      projectId,
+      runId: "run_chat",
+      sourceExecutionId: root.id,
+    })
+    setSystemTime(readAt)
+
+    await storage.agents?.threads.create({
+      id: "thr_1",
+      projectId,
+      ownerPrincipal: { type: "user", id: "marie" },
+    })
+    await storage.agents?.messages.append({
+      id: "msg_1",
+      projectId,
+      threadId: "thr_1",
+      runId: null,
+      role: "user",
+      parts: [{ type: "text", text: "Remind every late customer." }],
+    })
+    await storage.agents?.runs.create({
+      id: "run_chat",
+      projectId,
+      executionId: agentExecutionId,
+      threadId: "thr_1",
+      triggerMessageId: "msg_1",
+      spec: { model: { provider: "test", modelId: "large" } },
+    })
+
+    // The conversation's tool starts a workflow, whose node starts one child per customer.
+    const agentExecution = await storage.executions.getById({ projectId, id: agentExecutionId })
+    if (!agentExecution) {
+      throw new Error("Expected the Agent execution")
+    }
+    const parent = await executionAt(
+      storage,
+      minute + 200,
+      primitive(agentExecution, "workflow", "remindAll", "wfr_parent")
+    )
+    const children: ExecutionRecord[] = []
+    for (let index = 0; index < 201; index += 1) {
+      children.push(
+        await executionAt(
+          storage,
+          minute + 300 + index,
+          primitive(parent, "workflow", "remind", `wfr_child_${index}`)
+        )
+      )
+    }
+    await queueChildRuns(storage, parent, children)
+    const stepExecutionId = await createTestAgentExecution(storage, {
+      projectId,
+      actorId: "reminder",
+      runId: "run_step",
+      sourceExecutionId: children[0]?.id ?? "",
+    })
+
+    const later = await executionAt(storage, 2 * minute, request("later"))
+    await executionAt(
+      storage,
+      2 * minute + 100,
+      primitive(later, "action", "markPaid", "act_later")
+    )
+
+    stubCosts(storage, {
+      [agentExecutionId]: cost("30000"),
+      [stepExecutionId]: cost("70000"),
+    })
+
+    const timeline = await viewer.activity.timeline(visitId ?? "")
+
+    expect(timeline?.truncated).toBe(false)
+    expect(stable(timeline?.entries)).toEqual([
+      { kind: "page", sequence: 1, route: "/page/0" },
+      {
+        kind: "agent",
+        runId: "run_chat",
+        threadId: "thr_1",
+        status: "queued",
+        messages: 1,
+        cost: {
+          amounts: [{ currency: "USD", amountNanos: "100000" }],
+          ratedCallCount: 2,
+          unpriceableCallCount: 0,
+          unvaluedCallCount: 0,
+        },
+      },
+      {
+        kind: "workflow",
+        workflowId: "remindAll",
+        runId: "wfr_parent",
+        status: "running",
+        runVisible: false,
+      },
+      {
+        kind: "action",
+        actionId: "markPaid",
+        runId: "act_later",
+        status: "incomplete",
+        runVisible: false,
+      },
+      { kind: "page", sequence: 2, route: `/page/${9 * minute}` },
+    ])
   })
 
   // Guard proof: take the last page view rather than the last recorded entry as the cutoff in
