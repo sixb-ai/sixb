@@ -7,6 +7,7 @@ import {
   defineValueType,
   defineWorkflow,
   defineWorkflowStep,
+  integerEnum,
   param,
   prop,
   ref,
@@ -238,6 +239,35 @@ describe("a condition", () => {
       )
     ).toBe(
       `${where} steps.classify.amount cannot equal 500: it is a decimal, compared with a decimal such as decimal("12.50").`
+    )
+  })
+
+  // Removal proof: check enum membership for every operator in `assertOperatorFits` and `gt(4)`
+  // throws "cannot equal 4: it is one of 1, 2, 3, 5, 8".
+  test("orders an integer enum by any whole number, and equals one of its values only", () => {
+    const estimate = defineWorkflowStep("estimate")
+      .input({ thread: ref(EmailThread) })
+      .output({ thread: ref(EmailThread), points: integerEnum([1, 2, 3, 5, 8]) })
+      .run(({ input }) => ({ thread: input.thread, points: 5 as const }))
+    const estimated = () =>
+      defineWorkflow("estimate-thread")
+        .input({ thread: ref(EmailThread) })
+        .then(estimate)
+
+    const workflow = estimated()
+      .if(({ steps }) => steps.estimate.p.points.gt(4))
+      .then(recordInvoice)
+    expect(workflowConditionShape(workflow.nodes[1])).toMatchObject({ op: "gt", value: 4 })
+
+    expect(
+      definitionError(() =>
+        estimated()
+          // @ts-expect-error 4 is not one of the points
+          .if(({ steps }) => steps.estimate.p.points.eq(4))
+          .then(recordInvoice)
+      )
+    ).toBe(
+      '[Sixb] Workflow "estimate-thread" condition on "record-invoice": steps.estimate.points cannot equal 4: it is one of 1, 2, 3, 5, 8.'
     )
   })
 
