@@ -72,7 +72,7 @@ import { PgWebhookRunStorage } from "./pg-webhook-run-storage"
 import { PgWorkflowRunStorage } from "./pg-workflow-run-storage"
 import { PgShareGrantStorage } from "./share-grant-storage"
 import { PgShareSessionStorage } from "./share-session-storage"
-import { isRetryableTransactionConflict } from "./storage-errors"
+import { asStorageTransactionConflict } from "./storage-errors"
 import { registerPostgresStorageTestingAdapter } from "./testing"
 import { type PgStoreClient, runPgTransaction } from "./transactions"
 
@@ -419,13 +419,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
         { isolation: options.isolation === "serializable" ? "serializable" : undefined }
       )
     } catch (error) {
-      if (isRetryableTransactionConflict(error)) {
-        throw new StorageTransactionError(
-          "[SixbPg] Storage transaction failed due to a serialization conflict or deadlock and may be retried.",
-          { cause: error, code: "serialization_failure" }
-        )
-      }
-      throw error
+      throw asStorageTransactionConflict(error)
     }
   }
 

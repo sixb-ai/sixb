@@ -73,7 +73,7 @@ import {
   releasePgRun,
 } from "./run-claim-sql"
 import { appendRunListFilters, hasEmptyStatuses, queryRunList } from "./run-list-query"
-import { isUniqueViolation } from "./storage-errors"
+import { asStorageTransactionConflict, isUniqueViolation } from "./storage-errors"
 import { type PgStoreClient, runPgTransaction } from "./transactions"
 
 const WORKFLOW_RUNS: PgRunTable<WorkflowRunDatabaseRow, WorkflowRunRecord> = {
@@ -164,7 +164,14 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
     return runPgTransaction(this.sql, (tx) => confirmPgRunExecution(tx, WORKFLOW_RUNS, input))
   }
 
+  /** A deadlock's victim says so as a transaction would: its worker writes the end again. */
   async finish(input: FinishWorkflowRunInput): Promise<WorkflowRunRecord> {
+    return this.finishOnce(input).catch((error: unknown) => {
+      throw asStorageTransactionConflict(error)
+    })
+  }
+
+  private async finishOnce(input: FinishWorkflowRunInput): Promise<WorkflowRunRecord> {
     return runPgTransaction(this.sql, async (tx) => {
       const [existing] = await tx<WorkflowRunDatabaseRow[]>`
         SELECT * FROM workflow_runs

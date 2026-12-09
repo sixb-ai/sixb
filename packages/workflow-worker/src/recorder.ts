@@ -9,6 +9,7 @@ import type {
   WorkflowRunRecord,
   WorkflowRunStorage,
 } from "@sixb/core/storage"
+import { isStorageSerializationFailure } from "@sixb/core/storage"
 import type { WorkflowPark } from "./execution/park"
 import type { WorkflowNodeLifecycleContext, WorkflowRunObserver } from "./types"
 
@@ -176,13 +177,15 @@ export class WorkflowRunRecorder {
   }
 
   async finishRunSucceeded(output: WorkflowIOSnapshot): Promise<WorkflowRunRecord> {
-    const run = await this.dependencies.workflowRuns.finish({
-      projectId: this.dependencies.projectId,
-      id: this.dependencies.runId,
-      status: "succeeded",
-      output,
-      executionToken: this.dependencies.execution?.token,
-    })
+    const run = await writeAgainOnConflict(() =>
+      this.dependencies.workflowRuns.finish({
+        projectId: this.dependencies.projectId,
+        id: this.dependencies.runId,
+        status: "succeeded",
+        output,
+        executionToken: this.dependencies.execution?.token,
+      })
+    )
     this.finished = true
     await this.notify(() => this.dependencies.observer.onRunFinished(run))
     return run
@@ -193,13 +196,15 @@ export class WorkflowRunRecorder {
     readonly error: SixbFailure<WorkflowRunFailureCode>
     readonly onTransition?: (run: WorkflowRunRecord) => void
   }): Promise<WorkflowRunRecord> {
-    const run = await this.dependencies.workflowRuns.finish({
-      projectId: this.dependencies.projectId,
-      id: this.dependencies.runId,
-      status: params.status,
-      error: params.error,
-      executionToken: this.dependencies.execution?.token,
-    })
+    const run = await writeAgainOnConflict(() =>
+      this.dependencies.workflowRuns.finish({
+        projectId: this.dependencies.projectId,
+        id: this.dependencies.runId,
+        status: params.status,
+        error: params.error,
+        executionToken: this.dependencies.execution?.token,
+      })
+    )
     this.finished = true
     params.onTransition?.(run)
     await this.notify(() => this.dependencies.observer.onRunFinished(run))
@@ -223,6 +228,24 @@ export class WorkflowRunRecorder {
       // Lost event batches are reported by the observer itself. Anything reaching here is a broken
       // invariant in a custom observer, not a delivery failure.
       console.error("[SixbWorkflowWorker] Workflow lifecycle observer failed:", error)
+    }
+  }
+}
+
+const FINISH_ATTEMPTS = 3
+
+/**
+ * A run must not lose its end to a lock race: a succeeded one would end `failed`, a failed or
+ * cancelled one would stay `running` until its lease is reclaimed. A conflict the storage says
+ * clears on a fresh attempt, a deadlock's victim for one, writes again. No pause: the next attempt
+ * waits on the lock the winner holds.
+ */
+async function writeAgainOnConflict<T>(write: () => Promise<T>): Promise<T> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await write()
+    } catch (error) {
+      if (!isStorageSerializationFailure(error) || attempt >= FINISH_ATTEMPTS) throw error
     }
   }
 }

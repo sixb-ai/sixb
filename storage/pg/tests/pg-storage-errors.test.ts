@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test"
+import { isStorageSerializationFailure } from "@sixb/core/storage"
 import {
+  asStorageTransactionConflict,
   isConnectionLost,
   isRetryableTransactionConflict,
   isUniqueViolation,
@@ -30,4 +32,17 @@ test.each([
     unique: isUniqueViolation(error),
     lost: isConnectionLost(error),
   }).toEqual(expected)
+})
+
+// A store method that runs its own transaction reports a deadlock as `Storage.transaction` does,
+// so a caller retries it whatever the provider: a workflow worker writing a run's end again.
+test("reports a retryable conflict as every provider does, and nothing else", () => {
+  const deadlock = Object.assign(new Error("deadlock detected"), { code: "40P01" })
+  const unique = Object.assign(new Error("duplicate key"), { code: "23505" })
+
+  const conflict = asStorageTransactionConflict(deadlock)
+
+  expect(isStorageSerializationFailure(conflict)).toBe(true)
+  expect((conflict as Error).cause).toBe(deadlock)
+  expect(asStorageTransactionConflict(unique)).toBe(unique)
 })
