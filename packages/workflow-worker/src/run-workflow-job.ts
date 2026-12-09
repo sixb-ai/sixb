@@ -117,7 +117,7 @@ async function failRunBeforeItsSession(input: RunWorkflowJobInput, error: unknow
   const signal = input.signal ?? new AbortController().signal
   if (signal.aborted) return
 
-  const status = statusForFailure(signal, error)
+  const status = statusForFailure(signal)
   const failure = captureSixbFailure(error, {
     allowedCodes: WORKFLOW_RUN_FAILURE_CODES,
     defaultCode: status === "cancelled" ? "runtime.cancelled" : "internal.unexpected",

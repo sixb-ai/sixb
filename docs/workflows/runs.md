@@ -111,6 +111,8 @@ export const classify = defineWorkflowStep("classify", { timeoutMs: 2 * 60_000 }
   before, such as a connector's client: code that ignores `signal` cannot write anything more. A
   call it started before the deadline finishes.
 - Pass `signal` to what the step waits on, such as `fetch`, so it stops working too.
+- An `AbortError` the step throws itself, from an `AbortController` of its own, is retried like any
+  other error. Only the worker stopping keeps an attempt from counting.
 
 ## Sleep
 

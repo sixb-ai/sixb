@@ -22,7 +22,7 @@ import type {
 } from "../execution/node-executor"
 import { workflowNodeFailure } from "../execution/node-failure"
 import { parkWorkflowRun } from "../execution/park"
-import { isAbortError, throwIfAborted } from "../normalize"
+import { throwIfAborted } from "../normalize"
 import { requireRecordInput, resolveNodeInput } from "./mapper"
 
 /**
@@ -79,8 +79,9 @@ export const stepNodeExecutor: WorkflowNodeExecutor<WorkflowStepNodeDefinition> 
       try {
         return await runStepAttempt({ node, nodeRun: current, stepInput, context })
       } catch (error) {
-        // A worker that stops is not the step failing: the attempt runs again on recovery.
-        if (context.signal.aborted || isAbortError(error)) throw error
+        // A worker that stops is not the step failing: the attempt runs again on recovery. An
+        // `AbortError` the step throws itself is: it retries like any other error.
+        if (context.signal.aborted) throw error
         if (current.attempt >= policy.attempts || !isRetryableStepError(error)) throw error
 
         const delayMs = stepRetryDelayMs(policy, current.attempt)
