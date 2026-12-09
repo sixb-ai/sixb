@@ -308,6 +308,7 @@ export function useWaitingChild(detail: RunDetail | undefined) {
  */
 export function useRunNowSentence(detail: RunDetail | undefined): string | null {
   const messages = useWorkflowMessages().run
+  const conditionMessages = useWorkflowMessages().condition
   const now = messages.now
   const stepName = useStepName()
   const locale = useLocale()
@@ -393,7 +394,7 @@ export function useRunNowSentence(detail: RunDetail | undefined): string | null 
       const end = nodes.find((node) => node.nodeType === "end" && node.status === "succeeded")
       const condition = end ? flowNodeOf(detail, end)?.condition : undefined
       if (end && condition) {
-        return now.endedEarly(conditionLabel(condition))
+        return now.endedEarly(conditionLabel(condition, conditionMessages))
       }
       return now.succeeded(formatDuration(run.startedAt, run.finishedAt))
     }
