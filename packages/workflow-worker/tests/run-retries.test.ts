@@ -23,6 +23,8 @@ import {
   EmailThread,
   ended,
   failing,
+  gates,
+  opens,
   report,
   runs,
   start,
@@ -411,6 +413,37 @@ describe("retrying a run that runs others", () => {
       "history:workflow:1:attempt:2:99",
     ])
     expect(restarted.every((child) => child.status === "succeeded")).toBe(true)
+  })
+
+  // Removal proof: drop `parentRunId` from the `workflow.run.retried` event in run-retry.ts; the
+  // parent's page no longer hears its child go back to the queue.
+  test("a child retried alone names the run that waits on it", async () => {
+    failing.add("t0")
+    const held = Promise.withResolvers<void>()
+    gates.set("t1", held.promise)
+    opens.push(() => held.resolve())
+
+    const sixbHost = createHost([classifyHistory, classifyThread])
+    await createTestSixb(sixbHost).workflows.requestById({
+      workflowId: classifyHistory.id,
+      runId: "history",
+      input: { count: 2 },
+    })
+    await start(sixbHost)
+    expect((await ended(sixbHost, "history:workflow:1:0")).status).toBe("failed")
+
+    // Its parent still waits on the other child.
+    failing.clear()
+    await createTestSixb(sixbHost).workflows.runs.retry("history:workflow:1:0")
+
+    const events = await sixbHost.events.read({ topics: ["workflows"] })
+    expect(events.find((event) => event.type === "workflow.run.retried")?.payload).toMatchObject({
+      runId: "history:workflow:1:0",
+      parentRunId: "history",
+    })
+
+    held.resolve()
+    expect((await ended(sixbHost, "history")).status).toBe("succeeded")
   })
 
   test("a .then(childWorkflow) starts a new run of its child", async () => {

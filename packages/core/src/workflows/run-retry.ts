@@ -251,6 +251,7 @@ export async function retryWorkflowRun(
             nodeIndex: plan.nodeIndex,
             ...(plan.node ? { nodeId: plan.node.id } : {}),
             retriedAt: retriedAt.toISOString(),
+            ...(run.parentRunId === undefined ? {} : { parentRunId: run.parentRunId }),
           },
         },
       ],
