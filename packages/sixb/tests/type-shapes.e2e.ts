@@ -51,7 +51,7 @@ beforeAll(async () => {
   }
 
   await dockerCompose(["up", "-d", "--wait"])
-  databaseUrl = "postgresql://postgres:test@127.0.0.1:54329/postgres"
+  databaseUrl = "postgresql://postgres:test@127.0.0.1:25329/postgres"
 }, 120_000)
 
 afterAll(async () => {
