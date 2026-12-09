@@ -1,34 +1,64 @@
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuTrigger,
+} from "@sixb/ui/components"
 import { cn } from "@sixb/ui/lib/utils"
 import { Panel, useReactFlow, useStore } from "@xyflow/react"
-import { Maximize, Minus, Plus } from "lucide-react"
+import { ChevronDown, Maximize, Minus, Plus } from "lucide-react"
 import type { ReactNode } from "react"
 import { useArtifactMessages } from "../../messages"
 
 /** How long the board takes to move when a control moves it. */
 const DURATION = 220
 
-/** The canvas's zoom controls, floating in its corner, moving the board as React Flow holds it. */
+/**
+ * The canvas's zoom, a menu in its top corner: the zoom as a percent opens it, with in, out, 100%,
+ * and fit, and the keys each has. Pinching and ⌘-scrolling zoom as well.
+ */
 export function CanvasControls({ padding }: { readonly padding: number }) {
   const messages = useArtifactMessages().canvas
   const { zoomIn, zoomOut, zoomTo, fitView } = useReactFlow()
-  const zoom = useStore((state) => state.transform[2])
+  const percent = Math.round(useStore((state) => state.transform[2]) * 100)
   return (
-    <Panel position="bottom-left" className="!m-3">
-      <ZoomBar
-        zoom={zoom}
-        fitLabel={messages.fitView}
-        onZoomOut={() => zoomOut({ duration: DURATION })}
-        onActualSize={() => void zoomTo(1, { duration: DURATION })}
-        onZoomIn={() => zoomIn({ duration: DURATION })}
-        onFit={() => void fitView({ padding, duration: DURATION })}
-      />
+    <Panel position="top-right" className="!m-3">
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger
+          aria-label={messages.zoomMenu(percent)}
+          className="flex h-9 items-center gap-1 rounded-xl border border-border bg-background/95 pr-2 pl-3 text-xs font-medium text-muted-foreground tabular-nums shadow-[0_1px_2px_rgb(0_0_0/0.06),0_8px_24px_-12px_rgb(0_0_0/0.25)] outline-none backdrop-blur transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:text-foreground"
+        >
+          <span aria-live="polite">{messages.zoom(percent)}</span>
+          <ChevronDown className="size-3.5 opacity-60" aria-hidden="true" />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" sideOffset={6} className="min-w-52">
+          <DropdownMenuItem onSelect={() => void zoomIn({ duration: DURATION })}>
+            {messages.zoomIn}
+            <DropdownMenuShortcut>⌘+</DropdownMenuShortcut>
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => void zoomOut({ duration: DURATION })}>
+            {messages.zoomOut}
+            <DropdownMenuShortcut>⌘−</DropdownMenuShortcut>
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => void zoomTo(1, { duration: DURATION })}>
+            {messages.actualSize}
+            <DropdownMenuShortcut>⌘0</DropdownMenuShortcut>
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={() => void fitView({ padding, duration: DURATION })}>
+            {messages.fitView}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
     </Panel>
   )
 }
 
 /**
  * Zoom controls: out, the zoom as a percent, which goes to 100% when pressed, in, and fit. The
- * canvas and an opened board show the same. Each stays a comfortable target on a phone.
+ * opened board shows them. Each stays a comfortable target on a phone.
  */
 export function ZoomBar({
   zoom,

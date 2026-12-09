@@ -322,8 +322,9 @@ function deckThemes(theme: ArtifactTheme | undefined) {
 }
 
 /**
- * A canvas's page of itself as it opens, in the first theme the reader sees it in, each board
- * the screenshot the check takes of it, and the window to screenshot it in.
+ * A canvas's page of itself as it opens in light mode, the first a reader sees it in, and the
+ * window to screenshot it in. What its boards lie on, its notes and its arrows are the app's; the
+ * canvas's own theme is its boards' alone, each the screenshot the check takes of it.
  */
 function overviewFiles(
   output: string,
@@ -332,12 +333,16 @@ function overviewFiles(
 ): { path: string; contents: string }[] {
   if (!canvas) return []
 
-  const [mode = "light"] = artifactThemeModes(theme)
-  const tokens = { ...FRAME_DEFAULT_THEMES[mode].tokens, ...theme?.tokens }
+  const [boardMode = "light"] = artifactThemeModes(theme)
   return [
     {
       path: posix.join(output, "overview.html"),
-      contents: canvasOverviewHtml({ canvas, tokens, image: (id) => `boards/${id}.png` }),
+      contents: canvasOverviewHtml({
+        canvas,
+        tokens: FRAME_DEFAULT_THEMES.light.tokens,
+        boardTokens: { ...FRAME_DEFAULT_THEMES[boardMode].tokens, ...theme?.tokens },
+        image: (id) => `boards/${id}.png`,
+      }),
     },
     { path: posix.join(output, "overview.json"), contents: JSON.stringify(OVERVIEW_VIEWPORT) },
   ]

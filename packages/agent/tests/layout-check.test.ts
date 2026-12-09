@@ -3,6 +3,7 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { ArtifactTheme } from "@sixb/core/artifacts"
+import { FRAME_DEFAULT_THEMES } from "@sixb/core/internal/artifacts/frames"
 import type { CommandResult, RunCommandOptions } from "@sixb/core/sandboxes"
 import { checkLayout, layoutWarnings } from "../src/artifacts/layout-check/layout-check"
 import { SANDBOX_CONTEXT_DIRECTORY } from "../src/run-sandbox"
@@ -528,6 +529,40 @@ exports.chromium = {
       width: 1440,
       height: 900,
     })
+  })
+
+  test("draws a canvas's overview on the app's canvas, its theme on its boards alone", async () => {
+    // What the boards lie on, the notes and the arrows are the app's, in light mode first; a
+    // canvas's theme.json styles its boards. Reproduce by drawing the whole overview in the
+    // theme's tokens: a canvas that pins dark is checked on a dark canvas no reader opens it on
+    // in a light app.
+    const output = join(root, ".sixb/agent/checks/art_0000000000-v3")
+    const html = new TextEncoder().encode("<html><head></head><body>Board</body></html>")
+    const { handle } = sandbox({
+      stdout: JSON.stringify({ layout: "canvas", problems: [], errors: [], screenshots: [] }),
+    })
+    await checkLayout({
+      handle,
+      layout: "canvas",
+      boards: [{ id: "welcome", file: "welcome.html", w: 390, h: 844, html }],
+      canvas: {
+        items: [{ id: "welcome", type: "board", file: "welcome.html", x: 0, y: 0, w: 390, h: 844 }],
+      },
+      theme: { mode: "dark", tokens: { "--card": "#101827" } },
+      directory: join(root, "canvas"),
+      files: ["canvas.json", "welcome.html", "theme.json"],
+      name: "art_0000000000-v3",
+      signal: new AbortController().signal,
+    })
+
+    const overview = readFileSync(join(output, "overview.html"), "utf8")
+    const rule = (selector: string) =>
+      overview.split("\n").find((line) => line.startsWith(`${selector} {`)) ?? ""
+    const { light, dark } = FRAME_DEFAULT_THEMES
+    expect(rule(":root")).toContain(`--foreground: ${light.tokens["--foreground"]};`)
+    expect(rule(":root")).not.toContain("#101827")
+    expect(rule(".surface")).toContain("--card: #101827;")
+    expect(rule(".surface")).toContain(`--foreground: ${dark.tokens["--foreground"]};`)
   })
 
   test("counts a report for another layout as a failed check", async () => {

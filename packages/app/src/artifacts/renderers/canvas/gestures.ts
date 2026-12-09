@@ -5,13 +5,13 @@ import { LIVE_FROM_SCALE } from "./board"
 import type { Box } from "./draft"
 import { zoomKey } from "./focus"
 
-// A board running on the canvas is a page the reader uses in place, in read mode. Its frame takes
+// A board running on the canvas is a page the reader uses in place, with Select. Its frame takes
 // the reader's clicks, keys and text, and hands the canvas, through the port each load is given,
 // what moves it:
 //
 //   frame ── pan ────▶ the canvas pans: the wheel unless the page scrolls it, or a finger's drag
 //         ── zoom ───▶ the canvas zooms around the pointer, or by a step
-//         ── space ──▶ Space held: a drag anywhere pans, the boards' pages let it through
+//         ── space ──▶ Space held: a drag anywhere pans, as with the hand
 //         ── press ──▶ the canvas glides to the board an arrow with those words leads to
 //         ◀─ canvas ── whether the canvas is panning by the wheel, so a page coming under a still
 //                      pointer keeps panning it instead of scrolling itself
@@ -69,9 +69,9 @@ export function glideView(
 }
 
 /**
- * The canvas's side of its running boards' gestures, and of its own keys while it is read: Space
- * held over it lets a drag pan across the boards' pages, and ⌘ +, − and 0 zoom it, never the
- * browser, while it has the pointer or the focus and no board is opened.
+ * The canvas's side of its running boards' gestures, and of its own keys: Space held over it lets
+ * a drag pan wherever it is pressed, and ⌘ +, − and 0 zoom it, never the browser, while it has the
+ * pointer or the focus and no board is opened.
  */
 export function useBoardGestures({
   root,
@@ -80,22 +80,27 @@ export function useBoardGestures({
   opened,
   padding,
   onPress,
+  onHold,
 }: {
   readonly root: RefObject<HTMLElement | null>
   /** Whether the pointer is over the canvas. */
   readonly pointed: RefObject<boolean>
-  /** Whether the reader reads the canvas: neither editing it nor placing a comment. */
+  /** Whether the running boards' pages are the reader's to use: with Select, no comment placed. */
   readonly reading: boolean
   /** Whether a board is opened over the canvas, which takes the keys itself. */
   readonly opened: boolean
   readonly padding: number
   /** The reader pressed `text` in `board`'s page. */
   readonly onPress: (board: string, text: string) => void
+  /** Space is held, or let go: the canvas pans as with the hand meanwhile. */
+  readonly onHold: (down: boolean) => void
 }): BoardGestures {
   const store = useStoreApi()
   const { setViewport, zoomIn, zoomOut, zoomTo } = useReactFlow()
   const pressRef = useRef(onPress)
   pressRef.current = onPress
+  const holdRef = useRef(onHold)
+  holdRef.current = onHold
 
   const gestures = useMemo(() => {
     let moving = false
@@ -149,10 +154,8 @@ export function useBoardGestures({
       else void zoomTo(1, { duration: STEP_MS })
     }
 
-    /** While Space is held, a drag across a board's page pans, as anywhere on the canvas. */
-    const hold = (down: boolean) => {
-      root.current?.toggleAttribute("data-panning", down)
-    }
+    /** While Space is held, a drag pans wherever it is pressed: over a page, over an item. */
+    const hold = (down: boolean) => holdRef.current(down)
 
     return {
       wheeled,
@@ -205,7 +208,7 @@ export function useBoardGestures({
         tell(false)
       },
     }
-  }, [store, setViewport, zoomIn, zoomOut, zoomTo, root, padding])
+  }, [store, setViewport, zoomIn, zoomOut, zoomTo, padding])
 
   useEffect(() => gestures.stop, [gestures])
 
@@ -262,4 +265,31 @@ export function useBoardGestures({
   }, [opened, reading, root, pointed, gestures])
 
   return gestures
+}
+
+/** What reshapes an item: the dots an arrow is drawn out from, and the handles that resize it. */
+const HANDLES = ".react-flow__handle, .react-flow__resize-control"
+
+/**
+ * Marks the canvas while a press on one of an item's handles is held, so the running boards' pages
+ * take none of the drag (artifacts.css). React Flow follows an arrow being drawn and an item being
+ * resized from the document, which hears nothing of a pointer over a frame: the drag would stop at
+ * a page's edge, and never end if it were let go there.
+ */
+export function holdPagesWhileHandled(event: {
+  readonly target: EventTarget
+  readonly currentTarget: HTMLElement
+}): void {
+  if (!(event.target instanceof Element) || !event.target.closest(HANDLES)) return
+
+  const canvas = event.currentTarget
+  const release = () => {
+    canvas.removeAttribute("data-handled")
+    window.removeEventListener("pointerup", release, true)
+    window.removeEventListener("pointercancel", release, true)
+  }
+
+  canvas.setAttribute("data-handled", "")
+  window.addEventListener("pointerup", release, true)
+  window.addEventListener("pointercancel", release, true)
 }

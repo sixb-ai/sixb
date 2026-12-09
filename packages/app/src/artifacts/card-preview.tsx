@@ -12,7 +12,7 @@ import { ArtifactKindIcon, type ArtifactKindName } from "./kind-icon"
 import { useArtifactMessages } from "./messages"
 import { type ArtifactVersion, useArtifactTheme, useFileText, versionFileSource } from "./queries"
 import { boardPreviewUrl, useBoardPreviews } from "./renderers/canvas/previews"
-import { useCanvas, useCanvasMode } from "./renderers/canvas/renderer"
+import { useBoardMode, useCanvas } from "./renderers/canvas/renderer"
 import { CanvasThumbnail } from "./renderers/canvas/thumbnail"
 import { DesignedDocumentScreen, isDesignedDocument } from "./renderers/designed-document"
 import { VideoPoster } from "./renderers/media"
@@ -24,7 +24,7 @@ import { MiniChart } from "./renderers/sheet/mini-chart"
 import { fileSheetModel, type SheetModel } from "./renderers/sheet/model"
 import { useSheetModel, useWorkbook } from "./renderers/sheet/workbook"
 import { VideoScenesBar } from "./renderers/video/renderer"
-import { artifactThemeAttributes } from "./theme"
+import { type ArtifactThemeAttributes, artifactThemeAttributes } from "./theme"
 
 /**
  * How much of a text a preview reads: a table's first rows, a document's opening, or a text's
@@ -143,14 +143,16 @@ function VersionPreview({
   readonly kind: ArtifactKindName
 }) {
   // The artifact's own theme, so a dark or branded document previews the way it opens. A file
-  // artifact named `theme.json` is that file, not a theme.
+  // artifact named `theme.json` is that file, not a theme. A canvas's is its boards': what they lie
+  // on previews in the app's, as it opens.
   const ownTheme = useArtifactTheme(version)
   const theme = artifactThemeAttributes(kind === "file" ? null : ownTheme)
+  const whole: ArtifactThemeAttributes = kind === "canvas" ? {} : theme
   const source = versionFileSource(version, version.entry)
   return (
     <div
-      className={cn("absolute inset-0 bg-card text-card-foreground", theme.className)}
-      style={theme.style}
+      className={cn("absolute inset-0 bg-card text-card-foreground", whole.className)}
+      style={whole.style}
     >
       {kind === "document" ? (
         isDesignedDocument(version) ? (
@@ -165,7 +167,7 @@ function VersionPreview({
       ) : kind === "page" ? (
         <PageScreen version={version} />
       ) : kind === "canvas" ? (
-        <CanvasPreview version={version} />
+        <CanvasPreview version={version} theme={theme} />
       ) : kind === "video" ? (
         <VideoPreview version={version} />
       ) : source ? (
@@ -222,10 +224,16 @@ function VideoPreview({ version }: { readonly version: ArtifactVersion }) {
 }
 
 /** A canvas drawn small, once its `canvas.json` is read, its boards as their small pictures. */
-function CanvasPreview({ version }: { readonly version: ArtifactVersion }) {
+function CanvasPreview({
+  version,
+  theme,
+}: {
+  readonly version: ArtifactVersion
+  readonly theme: ArtifactThemeAttributes
+}) {
   const canvas = useCanvas(version)
   const previews = useBoardPreviews(version)
-  const mode = useCanvasMode(version)
+  const mode = useBoardMode(version)
 
   const pictures = useMemo(
     () =>
@@ -238,7 +246,11 @@ function CanvasPreview({ version }: { readonly version: ArtifactVersion }) {
   )
 
   if (canvas === undefined) return <Skeleton pulse />
-  return canvas ? <CanvasThumbnail canvas={canvas} pictures={pictures} /> : <Skeleton />
+  return canvas ? (
+    <CanvasThumbnail canvas={canvas} pictures={pictures} theme={theme} />
+  ) : (
+    <Skeleton />
+  )
 }
 
 function DocumentPreview({ version }: { readonly version: ArtifactVersion }) {

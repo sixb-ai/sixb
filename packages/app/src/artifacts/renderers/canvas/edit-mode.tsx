@@ -36,7 +36,7 @@ import {
 } from "./draft"
 import type { CanvasItemEditing } from "./editing"
 import { canvasGraph } from "./layout"
-import { CanvasToolbar } from "./toolbar"
+import { SelectionBar } from "./toolbar"
 
 /** What the board edits through: each change one step for undo. */
 export interface CanvasEditor {
@@ -74,7 +74,8 @@ const NEW_SIZES: Readonly<Record<NewItem, readonly [number, number]>> = {
 
 /**
  * The board while it is read, or edited: its nodes and arrows, and, editing, what React Flow
- * needs to select, drag, resize, and connect them, the items' editing, the toolbar, and the keys.
+ * needs to select, drag, resize, and connect them, the items' editing, adding one in the middle of
+ * the view, the bar that styles what is selected, and the keys.
  * A drag, a resize, a connection, and each key are one change; what is selected stays selected as
  * the canvas changes under it.
  */
@@ -117,16 +118,12 @@ export function useBoardEditing(
           const choose = node.type !== "point"
           const isSelected = choose && chosen.has(node.id)
           const same =
-            was &&
-            madeFrom.get(was) === node &&
-            !!was.draggable === choose &&
-            !!was.selected === isSelected &&
-            !was.dragging
+            was && madeFrom.get(was) === node && !!was.selected === isSelected && !was.dragging
           if (same) return was
 
           const next: Node = {
             ...node,
-            ...(choose ? { draggable: true, selectable: true, selected: isSelected } : {}),
+            ...(choose ? { ...PRESSED_AS_THE_BOARD_SAYS, selected: isSelected } : {}),
             ...(was?.measured ? { measured: was.measured } : {}),
             ...(was?.dragging ? { position: was.position, dragging: true } : {}),
           }
@@ -140,11 +137,11 @@ export function useBoardEditing(
         const next = graph.edges.map((edge) => {
           const was = drawn.get(edge.id)
           const isSelected = chosen.has(edge.id)
-          const same =
-            was && madeFrom.get(was) === edge && !!was.selectable && !!was.selected === isSelected
+          const same = was && madeFrom.get(was) === edge && !!was.selected === isSelected
           if (same) return was
 
-          const next: Edge = { ...edge, selectable: true, selected: isSelected }
+          // An arrow leaves it to the board as well.
+          const next: Edge = { ...edge, selectable: undefined, selected: isSelected }
           madeFrom.set(next, edge)
           return next
         })
@@ -318,9 +315,8 @@ export function useBoardEditing(
   }
 
   const toolbar: ReactNode = (
-    <CanvasToolbar
+    <SelectionBar
       selection={chosenItems}
-      onAdd={add}
       onStyle={(style: ItemStyle) => edit.apply(styleItems(selection, style))}
       onDuplicate={duplicate}
       onDelete={remove}
@@ -333,6 +329,7 @@ export function useBoardEditing(
     editing: true as const,
     root,
     items,
+    add,
     toolbar,
     onKeyDown,
     flow: {
@@ -379,6 +376,13 @@ export function useBoardEditing(
     },
   }
 }
+
+/**
+ * An item of a canvas being edited says nothing of whether a press selects or moves it: the board
+ * does, for all of them at once, so the hand, Space held, or a comment being placed takes the
+ * press from every item. React Flow lets an item's own word win over the board's.
+ */
+const PRESSED_AS_THE_BOARD_SAYS = { draggable: undefined, selectable: undefined }
 
 /** Whether two lists hold the same items, in the same order. */
 function sameItems<T>(left: readonly T[], right: readonly T[]): boolean {

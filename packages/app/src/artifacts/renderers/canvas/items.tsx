@@ -178,16 +178,22 @@ function NameRow({
   icon,
   name,
   action,
+  grab = false,
 }: {
   /** The named item's width, in canvas pixels. */
   readonly width: number
   readonly icon: ReactNode
   readonly name: string
   readonly action?: ReactNode
+  /** Whether the row is a handle to press the item by, as while the canvas is edited. */
+  readonly grab?: boolean
 }) {
   return (
     <div
-      className="pointer-events-none absolute bottom-full left-0 flex h-7 origin-bottom-left items-center gap-1.5 pb-1.5 text-[13px] font-medium text-muted-foreground"
+      className={cn(
+        "absolute bottom-full left-0 flex h-7 origin-bottom-left items-center gap-1.5 pb-1.5 text-[13px] font-medium text-muted-foreground",
+        grab ? "pointer-events-auto" : "pointer-events-none"
+      )}
       style={{
         width: `calc(${width}px / ${NAME_SCALE_VALUE})`,
         transform: `scale(${NAME_SCALE_VALUE})`,
@@ -213,7 +219,7 @@ function itemOf<Item>(props: NodeProps<CanvasFlowNode>): Item {
 function BoardNode(props: NodeProps<CanvasFlowNode>) {
   const board = itemOf<CanvasBoard>(props)
   const messages = useArtifactMessages().canvas
-  const { version, previews, mode, open } = useLiveBoards()
+  const { version, previews, mode, theme, open } = useLiveBoards()
   const queries = useQueryClient()
   // Until the view is fitted it is at 100%, which is not where the reader sees the board: the
   // small picture first, then the full one if the board is drawn large.
@@ -222,13 +228,16 @@ function BoardNode(props: NodeProps<CanvasFlowNode>) {
   )
   const shown = useNamesShown()
   const named = useNamed(board.w)
+  const editing = useCanvasEditing() !== null
   const title = board.title ?? board.id
   return (
     <div className="relative size-full">
       <Ends />
+      {editing ? <EdgeBand /> : null}
       <EditChrome id={board.id} selected={props.selected} />
       {shown && named ? (
         <NameRow
+          grab={editing}
           width={board.w}
           icon={<AppWindow />}
           name={title}
@@ -248,7 +257,11 @@ function BoardNode(props: NodeProps<CanvasFlowNode>) {
           }
         />
       ) : null}
-      <div className="sixb-canvas-surface size-full overflow-hidden">
+      {/* The board's page, in the artifact's theme: the name above it is the surface's. */}
+      <div
+        className={cn("sixb-canvas-surface size-full overflow-hidden", theme?.className)}
+        style={theme?.style}
+      >
         <LiveBoard
           id={board.id}
           file={board.file}
@@ -274,6 +287,26 @@ function BoardNode(props: NodeProps<CanvasFlowNode>) {
       </div>
     </div>
   )
+}
+
+/** How far outside a board its edge band reaches, the same on screen as its name. */
+const BAND = `calc(8px * ${NAME_SCALE_VALUE})`
+
+/**
+ * While the canvas is edited, a band just outside a board's or an embed's edges to select and move
+ * it by: its page, running, takes the presses on it as it does while the canvas is read.
+ */
+function EdgeBand() {
+  const out = `calc(-1 * ${BAND})`
+  const sides = {
+    top: { left: out, right: out, top: out, height: BAND },
+    bottom: { left: out, right: out, bottom: out, height: BAND },
+    left: { top: 0, bottom: 0, left: out, width: BAND },
+    right: { top: 0, bottom: 0, right: out, width: BAND },
+  }
+  return Object.entries(sides).map(([side, place]) => (
+    <div key={side} aria-hidden="true" data-edge-band="" className="absolute" style={place} />
+  ))
 }
 
 /**
@@ -460,14 +493,18 @@ function EmbedNode(props: NodeProps<CanvasFlowNode>) {
   const embed = itemOf<CanvasEmbed>(props)
   const messages = useArtifactMessages().canvas
   const live = useLive(embed.id)
+  const { theme } = useLiveBoards()
   const shown = useNamesShown()
   const named = useNamed(embed.w) && shown && Boolean(embed.title)
+  const editing = useCanvasEditing() !== null
   return (
     <div className="relative size-full">
       <Ends />
+      {editing ? <EdgeBand /> : null}
       <EditChrome id={embed.id} selected={props.selected} />
       {named && embed.title ? (
         <NameRow
+          grab={editing}
           width={embed.w}
           icon={<Link2 />}
           name={embed.title}
@@ -484,7 +521,11 @@ function EmbedNode(props: NodeProps<CanvasFlowNode>) {
       ) : null}
       {/* Named, its link is in the row above; the embed's own gives way. */}
       <div
-        className="sixb-canvas-surface sixb-canvas-embed size-full overflow-hidden"
+        className={cn(
+          "sixb-canvas-surface sixb-canvas-embed size-full overflow-hidden",
+          theme?.className
+        )}
+        style={theme?.style}
         {...(named ? { "data-named": "" } : {})}
       >
         {live ? (

@@ -3,13 +3,9 @@
 
 import type { Canvas, CanvasArrow, CanvasBoard as CanvasBoardItem } from "@sixb/core/artifacts"
 import { CANVAS_FIT_PADDING } from "@sixb/core/artifacts"
-import { cn } from "@sixb/ui/lib/utils"
 import {
-  Background,
-  BackgroundVariant,
   type FitViewOptions,
   type Node,
-  Panel,
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
@@ -26,7 +22,6 @@ import {
   useRef,
   useState,
 } from "react"
-import { CommentModeHint, CommentTools } from "../../comments/commenting"
 import { CommentsPanel } from "../../comments/panel"
 import { useStartEditing } from "../../edit-session"
 import type { LiveArtifact } from "../../live/session"
@@ -40,11 +35,12 @@ import type { CommentPick } from "./board-editor"
 import { CanvasCommentPins } from "./comment-pins"
 import { CanvasCommentsHint, ThreadWhere, useCanvasCommenting } from "./commenting"
 import { CanvasControls } from "./controls"
+import { CanvasDock, type CanvasTool, CommentButton, EditBoardButton } from "./dock"
 import type { Box } from "./draft"
 import { type CanvasEditor, useBoardEditing } from "./edit-mode"
 import { CanvasEditingProvider, type CanvasItemEditing } from "./editing"
 import { BoardFocus, followedArrow } from "./focus"
-import { useBoardGestures } from "./gestures"
+import { holdPagesWhileHandled, useBoardGestures } from "./gestures"
 import { CANVAS_NODE_TYPES, NAME_SCALE, zoomMarks } from "./items"
 import { PresenceLayer } from "./presence"
 import { boardPreviewUrl, useBoardPreviews } from "./previews"
@@ -62,6 +58,7 @@ export default memo(function CanvasBoard({
   version,
   title,
   mode,
+  boardMode = mode,
   focus,
   edit,
   live,
@@ -72,10 +69,13 @@ export default memo(function CanvasBoard({
   readonly version?: ArtifactVersion
   readonly title: string
   /**
-   * The mode the board draws in. React Flow marks its root with it, and the app's light tokens
-   * answer to `.light` as well as the root, so a board left at its default draws light in dark mode.
+   * The app's mode, which the surface draws in. React Flow marks its root with it, and the app's
+   * light tokens answer to `.light` as well as the root, so a surface left at React Flow's default
+   * draws light in dark mode.
    */
   readonly mode: "light" | "dark"
+  /** The mode the boards draw in, and are pictured in: the one theme.json pins, else the app's. */
+  readonly boardMode?: "light" | "dark"
   /** An item to open on, as `artifact:…#id` names one. */
   readonly focus?: string
   /** Edits the canvas; without it, it is read. */
@@ -83,8 +83,8 @@ export default memo(function CanvasBoard({
   /** The live artifact the canvas is drawn from: who else is on it shows over it. */
   readonly live?: LiveArtifact
   /**
-   * The artifact's own theme, for the board alone: its comments beside it are the app's, and keep
-   * the app's mode.
+   * The artifact's own theme, for its boards and embeds alone: the surface they lie on, its notes
+   * and arrows, and the comments beside it are the app's.
    */
   readonly theme?: ArtifactThemeAttributes
 }) {
@@ -94,6 +94,7 @@ export default memo(function CanvasBoard({
         canvas={canvas}
         title={title}
         mode={mode}
+        boardMode={boardMode}
         {...(version ? { version } : {})}
         {...(focus ? { focus } : {})}
         {...(edit ? { edit } : {})}
@@ -109,6 +110,7 @@ function Board({
   version,
   title,
   mode,
+  boardMode,
   focus,
   edit,
   liveArtifact,
@@ -118,6 +120,7 @@ function Board({
   readonly version?: ArtifactVersion
   readonly title: string
   readonly mode: "light" | "dark"
+  readonly boardMode: "light" | "dark"
   readonly focus?: string
   readonly edit?: CanvasEditor
   readonly liveArtifact?: LiveArtifact
@@ -165,8 +168,8 @@ function Board({
   // An opened board's picture, at its own size, under its page until the page is ready.
   const pictureOf = useCallback(
     (id: string) =>
-      version && previews[id] === "ready" ? boardPreviewUrl(version, id, mode) : undefined,
-    [version, previews, mode]
+      version && previews[id] === "ready" ? boardPreviewUrl(version, id, boardMode) : undefined,
+    [version, previews, boardMode]
   )
 
   const board = useBoardEditing(canvas, edit, version ? setOpened : undefined)
@@ -191,13 +194,52 @@ function Board({
     revision: view?.revision ?? version?.revision ?? 1,
   })
   const { getInternalNode, screenToFlowPosition } = useReactFlow()
-  const { setCommenting, cancelDraft, draft } = commenting
+  const { setCommenting, setPanel, cancelDraft, draft } = commenting
 
-  // C places a comment while the canvas has the focus or the pointer, but in a field; Esc gives
-  // it up.
+  // What a press does: select, or pan. Placing a comment takes over from either until it ends.
+  // Under a finger, whoever may change the canvas starts with the hand until they pick a tool: a
+  // drag is how a finger pans, and with Select it would move the item it lands on, for everyone.
+  const [picked, setPicked] = useState<CanvasTool | null>(null)
+  const [fingered] = useState(underAFinger)
+  const tool = picked ?? (board.editing && fingered ? "hand" : "select")
+  const pickTool = useCallback(
+    (next: CanvasTool) => {
+      setPicked(next)
+      cancelDraft()
+      setCommenting(false)
+    },
+    [cancelDraft, setCommenting]
+  )
+  const hand = tool === "hand" && !commenting.commenting
+
+  // Space held pans as the hand does, wherever it is pressed, for as long as it is held.
+  const [held, setHeld] = useState(false)
+  const pans = hand || held
+
+  // The items' editing, while a press arranges them: with Select, on a canvas being edited. With
+  // the hand or a comment being placed, an item shows nothing to move, resize or connect it by.
+  const arranged = board.editing && !pans && !commenting.commenting ? board.items : null
+
+  // Comments, from their one button or C: placing them, with the panel open where it fits beside
+  // the canvas. A phone's panel would cover what is commented on: it opens once one is written. A
+  // canvas not laid out yet has no width to go by, and is taken as wide.
+  const toggleComments = useCallback(() => {
+    const on = !commenting.commenting
+    commenting.toggleCommenting()
+    const width = board.root.current?.clientWidth ?? 0
+    if (!on) setPanel(false)
+    else if (!(width > 0 && width < PANEL_BESIDE_WIDTH)) setPanel(true)
+  }, [commenting, setPanel, board.root])
+  const stopComments = useCallback(() => {
+    cancelDraft()
+    setCommenting(false)
+    setPanel(false)
+  }, [cancelDraft, setCommenting, setPanel])
+
+  // V selects and H pans while the canvas has the focus or the pointer, but in a field; C places a
+  // comment, and Esc gives it up.
   const pointed = useRef(false)
   useEffect(() => {
-    if (!commenting.enabled) return
     const onKey = (event: KeyboardEvent) => {
       if (event.metaKey || event.ctrlKey || event.altKey) return
       const here = board.root.current
@@ -209,18 +251,24 @@ function Board({
       ) {
         return
       }
-      if (event.key.toLowerCase() === "c" && !event.repeat) {
+      const key = event.key.toLowerCase()
+      if (event.repeat && key !== "escape") return
+      if (key === "v" || key === "h") {
+        if (opened) return
         event.preventDefault()
-        commenting.toggleCommenting()
-      } else if (event.key === "Escape" && !opened && (draft || commenting.commenting)) {
+        pickTool(key === "v" ? "select" : "hand")
+      } else if (key === "c" && commenting.enabled) {
+        event.preventDefault()
+        toggleComments()
+      } else if (key === "escape" && !opened && (draft || commenting.commenting)) {
         event.preventDefault()
         if (draft) cancelDraft()
-        else setCommenting(false)
+        else stopComments()
       }
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [commenting, opened, draft, cancelDraft, setCommenting, board.root])
+  }, [commenting, opened, draft, cancelDraft, stopComments, toggleComments, pickTool, board.root])
 
   // Placing a comment, a click on a board puts it there, and nothing is selected or moved.
   const placing = useMemo(
@@ -271,9 +319,11 @@ function Board({
     [commenting, boards, opened, fitView]
   )
 
-  // Read, the running boards' pages are the reader's to use in place, and a button or a link in one
-  // that reads as the label of an arrow leaving it glides the canvas to the board it points to.
-  const reads = !board.editing && !commenting.commenting && opened === null
+  // With Select, the running boards' pages are the reader's to use in place, whether or not they
+  // may change the canvas: a board is pressed by its name or its edge to select and move it. A
+  // button or a link in one that reads as the label of an arrow leaving it glides the canvas to
+  // the board it points to.
+  const reads = !hand && !commenting.commenting && opened === null
   const follow = useRef<(from: string, text: string) => void>(() => {})
   const gestures = useBoardGestures({
     root: board.root,
@@ -282,23 +332,29 @@ function Board({
     opened: opened !== null,
     padding: CANVAS_FIT_PADDING,
     onPress: (from, text) => follow.current(from, text),
+    onHold: setHeld,
   })
   follow.current = (from, text) => {
     const to = followedArrow(arrows, boards, from, text)
     const target = boards.find((each) => each.id === to)
     if (target) gestures.glide(target)
   }
+  // An opened board is read until its own Edit is pressed: another opened starts read again.
+  const [editedBoard, setEditedBoard] = useState<string | null>(null)
+  const editsBoard = opened !== null && editedBoard === opened
+
   const live = useMemo(
     () => ({
       version: version ?? null,
       live: running,
       previews,
-      mode,
+      mode: boardMode,
+      ...(theme ? { theme } : {}),
       interactive: reads && version !== undefined,
       gestures,
       ...(version ? { open: setOpened } : {}),
     }),
-    [version, running, previews, mode, reads, gestures]
+    [version, running, previews, boardMode, theme, reads, gestures]
   )
 
   // Read, the board's handlers stay the same from one draw to the next, so React Flow doesn't
@@ -336,8 +392,11 @@ function Board({
       // Editing, the board takes the keys: it is focused as typing ends.
       tabIndex={board.editing ? -1 : undefined}
       className="sixb-canvas sixb-artboard @container/canvas relative flex size-full bg-background outline-none"
-      data-editing={board.editing ? "" : undefined}
+      data-editing={arranged ? "" : undefined}
       data-commenting={commenting.commenting ? "" : undefined}
+      data-hand={hand ? "" : undefined}
+      data-panning={held ? "" : undefined}
+      onPointerDownCapture={holdPagesWhileHandled}
       onPointerEnter={() => {
         pointed.current = true
       }}
@@ -363,15 +422,9 @@ function Board({
         if (id && boards.some((board) => board.id === id)) live.open(id)
       }}
     >
-      <div
-        className={cn(
-          "relative h-full min-w-0 flex-1 bg-background text-foreground",
-          theme?.className
-        )}
-        style={theme?.style}
-      >
+      <div className="relative h-full min-w-0 flex-1 bg-canvas text-foreground">
         <LiveBoardsProvider value={live}>
-          <CanvasEditingProvider value={board.editing ? board.items : null}>
+          <CanvasEditingProvider value={arranged}>
             <ReactFlow
               nodes={board.nodes}
               edges={board.edges}
@@ -395,13 +448,27 @@ function Board({
               zoomOnDoubleClick={false}
               panOnDrag
               {...(board.editing ? board.flow : reading)}
+              {...(pans ? HAND : {})}
               {...placing}
               proOptions={{ hideAttribution: true }}
             >
-              <Background variant={BackgroundVariant.Dots} gap={24} size={1.3} />
               <CanvasControls padding={CANVAS_FIT_PADDING} />
               {liveArtifact ? <PresenceLayer live={liveArtifact} /> : null}
               {board.editing ? board.toolbar : null}
+              <CanvasDock
+                tool={commenting.commenting ? null : tool}
+                onTool={pickTool}
+                {...(board.editing ? { onAdd: board.add } : {})}
+                {...(commenting.enabled
+                  ? {
+                      comments: {
+                        active: commenting.commenting,
+                        open: commenting.open,
+                        onToggle: toggleComments,
+                      },
+                    }
+                  : {})}
+              />
               {commenting.enabled ? (
                 <>
                   <CanvasCommentPins
@@ -415,24 +482,12 @@ function Board({
                     onSubmitDraft={commenting.submitDraft}
                     onCancelDraft={cancelDraft}
                   />
-                  <Panel position="top-right" className="!m-3">
-                    <CommentTools commenting={commenting} onToggle={commenting.toggleCommenting} />
-                  </Panel>
                   {commenting.commenting ? <ZoomVariable root={board.root} /> : null}
                 </>
               ) : null}
             </ReactFlow>
           </CanvasEditingProvider>
         </LiveBoardsProvider>
-        {commenting.enabled && commenting.commenting && !draft && !opened ? (
-          // An opened board says it in its header instead, clear of what is commented on.
-          <div className="pointer-events-none absolute inset-x-0 bottom-4 z-20 flex justify-center px-4 max-sm:bottom-20">
-            <CommentModeHint
-              hint={messages.comments.modeHint}
-              onExit={() => setCommenting(false)}
-            />
-          </div>
-        ) : null}
         {opened && version ? (
           <BoardFocus
             version={version}
@@ -440,25 +495,39 @@ function Board({
             arrows={arrows}
             id={opened}
             pictureOf={pictureOf}
+            {...(theme ? { theme } : {})}
             onOpen={setOpened}
             onClose={close}
             live={liveArtifact ?? null}
             canvas={boardEditor}
-            mode={commenting.commenting ? "comment" : boardEditor ? "edit" : "read"}
+            mode={commenting.commenting ? "comment" : boardEditor && editsBoard ? "edit" : "read"}
             // Keep this size resizes the board as its handles on the canvas do.
             {...(resizeBoard ? { onResizeBoard: resizeBoard } : {})}
+            tools={
+              <>
+                {boardEditor ? (
+                  <EditBoardButton
+                    active={editsBoard && !commenting.commenting}
+                    onToggle={() => {
+                      setEditedBoard(editsBoard && !commenting.commenting ? null : opened)
+                      if (commenting.commenting) stopComments()
+                    }}
+                  />
+                ) : null}
+                {commenting.enabled ? (
+                  <CommentButton
+                    active={commenting.commenting}
+                    open={commenting.open}
+                    onToggle={toggleComments}
+                  />
+                ) : null}
+              </>
+            }
             {...(commenting.enabled
               ? {
                   pins: commenting.pins,
                   activePin: commenting.active,
                   draft: draft?.where === "focus" ? draft : null,
-                  tools: (
-                    <CommentTools
-                      commenting={commenting}
-                      onToggle={commenting.toggleCommenting}
-                      className="border-0 bg-transparent p-0 shadow-none"
-                    />
-                  ),
                   onEscape: () => {
                     if (draft) cancelDraft()
                     else if (commenting.commenting) setCommenting(false)
@@ -494,7 +563,7 @@ function Board({
           onResolve={commenting.resolve}
           onDelete={commenting.remove}
           onSend={commenting.send}
-          onClose={() => commenting.setPanel(false)}
+          onClose={stopComments}
         />
       ) : null}
     </div>
@@ -523,6 +592,17 @@ function useResizeBoard(items: CanvasItemEditing | null): ((id: string, box: Box
     setWaiting({ id, box })
     start()
   }
+}
+
+/** Where the comments' panel docks beside the canvas instead of covering its foot: SidePanel's. */
+const PANEL_BESIDE_WIDTH = 768
+
+/** The hand pans wherever it is pressed: nothing is selected or moved. */
+const HAND = { nodesDraggable: false, nodesConnectable: false, elementsSelectable: false }
+
+/** Whether the reader points with a finger: a touch screen's drag, which is how it pans. */
+function underAFinger(): boolean {
+  return typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches
 }
 
 /** What belongs to the comments: their panel, their pins, and a board's element tools. */

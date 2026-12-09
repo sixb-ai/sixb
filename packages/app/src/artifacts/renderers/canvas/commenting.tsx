@@ -1,7 +1,7 @@
 import type { CanvasBoard } from "@sixb/core/artifacts"
 import { boardElements } from "@sixb/core/artifacts/live"
 import { cn } from "@sixb/ui/lib/utils"
-import { MessageSquarePlus } from "lucide-react"
+import { MessageSquare } from "lucide-react"
 import { useCallback, useMemo, useRef, useState } from "react"
 import { listed, useArtifactCommenting } from "../../comments/commenting"
 import type { CommentThread } from "../../comments/comments"
@@ -179,7 +179,7 @@ export function CanvasCommentsHint() {
   return (
     <>
       {hint.before}{" "}
-      <MessageSquarePlus
+      <MessageSquare
         className="inline size-3.5 align-[-0.2em] text-foreground"
         aria-label={messages.comments.tool}
       />{" "}

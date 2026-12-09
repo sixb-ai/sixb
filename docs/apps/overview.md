@@ -320,7 +320,7 @@ const plan = contract.properties.onboardingPlan
 | --- | --- | --- |
 | `artifactId` | required | The artifact, shown at its latest version |
 | `className` | none | Sizes the frame, which is `34rem` tall otherwise |
-| `defaultEditing` | `false` | Opens editing, as its Edit does, once the person may change it |
+| `defaultEditing` | `false` | Opens editing, as its Edit does, once the person may change it; a canvas opens edited regardless |
 | `withoutTitle` | `false` | Leaves the kind and title out of its header, which keeps its actions and editing's controls |
 | `inlineOnPhone` | `false` | Shows the viewer on a phone too, instead of the artifact's card |
 
@@ -330,8 +330,9 @@ For an editor built around the artifact, such as a post's video next to the post
 <ArtifactViewer artifactId={post.properties.edit.id} defaultEditing withoutTitle inlineOnPhone />
 ```
 
-Editing works as on the artifact's page: Done leaves it, and Edit starts it again. Someone who may
-only read the artifact sees it without editing. On a phone, a video being edited keeps its picture
+Editing works as on the artifact's page: Done leaves it, and Edit starts it again. A canvas has
+neither: whoever may change it edits it as it opens. Someone who may only read the artifact sees it
+without editing. On a phone, a video being edited keeps its picture
 under half the screen, so its chapters follow right under it, even for a tall video.
 
 Without `inlineOnPhone`, a phone shows the artifact's card, which opens its page. A person who cannot open the
@@ -392,6 +393,8 @@ File: `app/globals.css`
 ```
 
 Override theme variables such as `--background`, `--foreground`, and `--primary` after the import.
+`--canvas` is what a canvas artifact's boards lie on: by default a step back from `--background`
+in light and dark mode. Set it in `:root` and `.dark` to give your canvases their own color.
 For agent chat interfaces, use the agent components from `@sixb/app`.
 
 ## Add assets

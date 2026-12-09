@@ -161,22 +161,20 @@ function viewer(hub: LiveHub) {
 }
 
 describe("a canvas held live in the viewer", () => {
-  test("is edited live, with no Save, and stops being edited when the reader may only watch", async () => {
+  test("is edited live as it opens, with no Edit, Done or Save, until the reader may only watch", async () => {
     // Reproduce by keeping the reader editing whatever their access says in useLiveView: the
-    // edit bar stays after the server took away their right to change the canvas.
+    // canvas's tools stay after the server took away their right to change it.
     const server = new FakeServer(ARTIFACT_ID, CANVAS)
     const ui = viewer(new LiveHub(server.open))
     await act(settle)
 
-    const edit = await ui.findByRole("button", { name: "Edit" })
-    await act(async () => {
-      fireEvent.click(edit)
-    })
-    expect(ui.getByRole("button", { name: "Done" })).toBeDefined()
+    expect(await ui.findByRole("button", { name: "Undo" })).toBeDefined()
+    expect(ui.queryByRole("button", { name: "Edit" })).toBeNull()
+    expect(ui.queryByRole("button", { name: "Done" })).toBeNull()
     expect(ui.queryByRole("button", { name: "Save" })).toBeNull()
     expect(ui.container.querySelector("[data-save]")?.getAttribute("data-save")).toBe("saved")
     // The board's code loads apart, as the viewer loads it.
-    expect(await ui.findByRole("toolbar", { name: "Canvas tools" })).toBeDefined()
+    expect(await ui.findByRole("button", { name: "Add a note" })).toBeDefined()
 
     await act(async () => {
       for (const connection of server.connections) {
@@ -184,9 +182,9 @@ describe("a canvas held live in the viewer", () => {
       }
       await settle()
     })
-    expect(ui.queryByRole("button", { name: "Done" })).toBeNull()
+    expect(ui.queryByRole("button", { name: "Undo" })).toBeNull()
     expect(ui.queryByRole("button", { name: "Edit" })).toBeNull()
-    expect(ui.queryByRole("toolbar", { name: "Canvas tools" })).toBeNull()
+    expect(ui.queryByRole("button", { name: "Add a note" })).toBeNull()
     expect(ui.container.querySelector('[data-live-notice="access"]')?.textContent).toBe(
       "You can now only view this canvas."
     )
@@ -217,10 +215,7 @@ describe("a canvas held live in the viewer", () => {
       await settle()
     })
     expect(ui.queryByRole("button", { name: "Connecting…" })).toBeNull()
-    await act(async () => {
-      fireEvent.click(ui.getByRole("button", { name: "Edit" }))
-    })
-    expect(ui.getByRole("button", { name: "Done" })).toBeDefined()
+    expect(ui.getByRole("button", { name: "Undo" })).toBeDefined()
     expect(ui.queryByRole("button", { name: "Save" })).toBeNull()
     ui.unmount()
   })
@@ -240,18 +235,24 @@ describe("a canvas held live in the viewer", () => {
     )
     await act(settle)
 
-    expect(ui.getByRole("button", { name: "Done" })).toBeDefined()
+    expect(ui.getByRole("button", { name: "Undo" })).toBeDefined()
     expect(ui.queryByRole("button", { name: "Save" })).toBeNull()
     ui.unmount()
   })
 
   test("says it is offline to whoever only looks at it, as to who edits it", async () => {
-    // Reproduce by showing the save state only in LiveEditBar: once Done, the canvas freezes
-    // while the socket is down, and nothing says why.
+    // Reproduce by showing the save state only to whoever edits the canvas: for whoever only
+    // watches, it freezes while the socket is down, and nothing says why.
     const server = new FakeServer(ARTIFACT_ID, CANVAS)
     const ui = viewer(new LiveHub(server.open))
     await act(settle)
-    await ui.findByRole("button", { name: "Edit" })
+    expect(ui.container.querySelector("[data-save]")?.getAttribute("data-save")).toBe("saved")
+    await act(async () => {
+      for (const connection of server.connections) {
+        connection.deliver({ type: "access", artifactId: ARTIFACT_ID, access: "watch" })
+      }
+      await settle()
+    })
     expect(ui.container.querySelector("[data-save]")).toBeNull()
 
     await act(async () => {

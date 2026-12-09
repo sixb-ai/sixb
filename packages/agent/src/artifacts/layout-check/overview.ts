@@ -23,6 +23,12 @@ const NAMES_FROM_ZOOM = 0.35
 const MAX_NAME_SCALE = 2
 const NAMED_FROM_WIDTH = 120
 
+/**
+ * What the boards lie on, a step back from the page so a white board shows: `--canvas` as the
+ * app's theme sets it in light mode (`@sixb/ui`'s globals.css).
+ */
+const SURFACE = "color-mix(in oklab, var(--background), var(--foreground) 4%)"
+
 /** Colors a tone names that the frame's themes do not hold. */
 const TONES: Readonly<Record<string, string>> = {
   neutral: "var(--muted-foreground)",
@@ -40,15 +46,18 @@ interface Box {
 
 /**
  * The page the check screenshots as `overview.png`: the canvas fitted to the viewport as the
- * app's opening fit does, in the theme's tokens, each board its picture at `image(id)`.
+ * app's opening fit does, in the app's tokens, each board its picture at `image(id)`.
  */
 export function canvasOverviewHtml(input: {
   readonly canvas: Canvas
+  /** The app's tokens, which the canvas, its notes and its arrows draw in. */
   readonly tokens: Readonly<Record<string, string>>
+  /** The canvas's own theme over the app's, which its boards and embeds alone draw in. */
+  readonly boardTokens: Readonly<Record<string, string>>
   /** Where each board's picture is, relative to the page. */
   readonly image: (boardId: string) => string
 }): string {
-  const { canvas, tokens } = input
+  const { canvas, tokens, boardTokens } = input
   const boxes = new Map(
     canvas.items.flatMap((item) => {
       const box = itemBox(item)
@@ -69,19 +78,20 @@ export function canvasOverviewHtml(input: {
     .map((item) => drawItem(item, boxes.get(item.id), { ...input, zoom: view.zoom, nameScale }))
     .join("\n")
 
-  const style = Object.entries(tokens)
-    .map(([name, value]) => `${name}: ${value};`)
-    .join(" ")
+  const declared = (values: Readonly<Record<string, string>>) =>
+    Object.entries(values)
+      .map(([name, value]) => `${name}: ${value};`)
+      .join(" ")
 
   return `<!doctype html>
 <html><head><meta charset="utf-8"><style>
-:root { ${style} }
+:root { ${declared(tokens)} }
 * { box-sizing: border-box; }
 html, body { margin: 0; width: ${OVERVIEW_VIEWPORT.width}px; height: ${OVERVIEW_VIEWPORT.height}px; overflow: hidden; }
-body { background: var(--background); color: var(--foreground); font-family: var(--font-sans, system-ui, sans-serif); }
+body { background: ${SURFACE}; color: var(--foreground); font-family: var(--font-sans, system-ui, sans-serif); }
 .canvas { position: absolute; left: 0; top: 0; transform-origin: 0 0; transform: translate(${view.x}px, ${view.y}px) scale(${view.zoom}); }
 .item { position: absolute; }
-.surface { border-radius: 6px; background: var(--card); overflow: hidden; box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 9%, transparent), 0 1px 2px rgb(0 0 0 / 0.05), 0 20px 44px -28px rgb(0 0 0 / 0.35); }
+.surface { ${declared(boardTokens)} border-radius: 6px; background: var(--card); overflow: hidden; box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 9%, transparent), 0 1px 2px rgb(0 0 0 / 0.05), 0 20px 44px -28px rgb(0 0 0 / 0.35); }
 .surface img { display: block; width: 100%; }
 .name { position: absolute; left: 0; bottom: 100%; height: 28px; padding-bottom: 6px; display: flex; align-items: center; transform-origin: bottom left; font-size: 13px; font-weight: 500; color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .heading { position: absolute; left: 0; top: 0; margin: 0; transform-origin: top left; font-size: 16px; line-height: 24px; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

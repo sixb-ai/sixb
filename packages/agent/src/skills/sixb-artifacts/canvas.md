@@ -166,6 +166,8 @@ text on a board.
 
 Once a canvas publishes, Sixb opens each board at its own size in the sandbox's browser, in light
 and dark mode or the one its `theme.json` pins, and warns as it does for a page, naming the board.
+A `theme.json` styles the boards only: the canvas around them follows the reader's app, so pin
+`"mode": "light"` for boards that have one light look.
 The result names each board's screenshot, `<id>.png`, and `overview.png`, the whole canvas as it
 opens, under `$SIXB_CONTEXT_DIR/checks/`. Each board's preview, the picture readers see until
 they open it, is taken the same way a few seconds later, so a board that looks wrong there looks

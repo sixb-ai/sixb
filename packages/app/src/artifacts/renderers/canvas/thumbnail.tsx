@@ -1,20 +1,25 @@
 import type { Canvas, CanvasItem } from "@sixb/core/artifacts"
+import type { ArtifactThemeAttributes } from "../../theme"
 import { TONE_COLORS } from "../../tones"
 import { approximateBox, type Box, canvasExtent } from "./layout"
 
 /**
- * A canvas drawn small, as a card previews it: boards, embeds, notes, and shapes as their shapes in
- * the theme's colors, texts and sections' headings as lines, arrows between what they join. Plain
- * SVG, so a card never loads the board. A board with a picture shows it, up to
+ * A canvas drawn small, as a card previews it: boards, embeds, notes, and shapes as their shapes,
+ * texts and sections' headings as lines, arrows between what they join, in the app's colors but
+ * for the boards and embeds, which take the artifact's own as they do on the canvas. Plain SVG, so
+ * a card never loads the board. A board with a picture shows it, up to
  * {@link MAX_PICTURED_BOARDS}: past them, each is a few pixels on a card, and drawn as its shape.
  */
 export function CanvasThumbnail({
   canvas,
   pictures = NO_PICTURES,
+  theme = NO_THEME,
 }: {
   readonly canvas: Canvas
   /** Each board's small picture, by board id, for those that have one. */
   readonly pictures?: ReadonlyMap<string, string>
+  /** The artifact's own theme, for its boards and embeds alone. */
+  readonly theme?: ArtifactThemeAttributes
 }) {
   const extent = canvasExtent(canvas)
   // A margin around everything, a twentieth of the larger side.
@@ -39,7 +44,7 @@ export function CanvasThumbnail({
     <svg
       viewBox={`${view.x} ${view.y} ${view.width} ${view.height}`}
       preserveAspectRatio="xMidYMid meet"
-      className="absolute inset-0 size-full bg-background"
+      className="absolute inset-0 size-full bg-canvas"
       aria-hidden="true"
     >
       {canvas.items.map((item) => (
@@ -49,6 +54,7 @@ export function CanvasThumbnail({
           boxes={boxes}
           stroke={stroke}
           picture={pictured.get(item.id)}
+          theme={theme}
         />
       ))}
     </svg>
@@ -60,16 +66,20 @@ const MAX_PICTURED_BOARDS = 24
 
 const NO_PICTURES: ReadonlyMap<string, string> = new Map()
 
+const NO_THEME: ArtifactThemeAttributes = {}
+
 function Shape({
   item,
   boxes,
   stroke,
   picture,
+  theme,
 }: {
   readonly item: CanvasItem
   readonly boxes: ReadonlyMap<string, Box>
   readonly stroke: number
   readonly picture: string | undefined
+  readonly theme: ArtifactThemeAttributes
 }) {
   const box = boxes.get(item.id)
   const line = "color-mix(in oklab, var(--foreground) 30%, transparent)"
@@ -118,7 +128,8 @@ function Shape({
           <rect
             {...rect(box)}
             rx={stroke * 2}
-            style={{ fill: "var(--card)", stroke: edge }}
+            className={theme.className}
+            style={{ ...theme.style, fill: "var(--card)", stroke: edge }}
             strokeWidth={stroke}
           />
         )
@@ -126,7 +137,7 @@ function Shape({
 
       // The picture from the top at the board's width, as its tile shows it, edged on top.
       return (
-        <g>
+        <g className={theme.className} style={theme.style}>
           <rect {...rect(box)} rx={stroke * 2} style={{ fill: "var(--card)" }} />
           <image {...rect(box)} href={picture} preserveAspectRatio="xMidYMin meet" />
           <rect

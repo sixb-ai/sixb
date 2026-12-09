@@ -308,6 +308,62 @@ describe("a canvas's card, with its boards' pictures", () => {
     view.unmount()
   })
 
+  test("draws what the boards lie on in the app's colors, and only the boards in the canvas's theme", async () => {
+    // Reproduce by putting the canvas's theme on the whole card, as for a document: a canvas that
+    // pins dark previews on a dark card in a light app, and opens on the app's light canvas.
+    const { ArtifactPreview } = await import("../src/artifacts/card-preview")
+    const { artifactFileSource } = await import("../src/artifacts/file-source")
+    const fileOf = (blobId: string) => ({
+      blobId,
+      digest: `sha256:${"0".repeat(64)}` as const,
+      sizeBytes: 10,
+      mediaType: "application/json",
+    })
+    const files = [
+      { path: "canvas.json", file: fileOf("blob_canvas") },
+      { path: "theme.json", file: fileOf("blob_theme") },
+    ]
+    const version = {
+      artifactId: "art_c4nv4s0000",
+      version: 2,
+      title: "Checkout",
+      entry: "canvas.json",
+      files,
+      outline: { kind: "canvas", items: [] },
+      references: [],
+      author: { type: "user", id: "user-1" },
+      createdAt: "2026-10-18T12:00:00.000Z",
+      boardPreviews: { home: "ready", pay: "pending" },
+    } as never
+
+    const queries = new QueryClient({
+      defaultOptions: { queries: { enabled: false, retry: false, staleTime: Infinity } },
+    })
+    const texts = { "canvas.json": JSON.stringify(CANVAS), "theme.json": '{ "mode": "dark" }' }
+    for (const { path, file } of files) {
+      const source = artifactFileSource({
+        artifactId: "art_c4nv4s0000",
+        version: 2,
+        path,
+        fileRef: file,
+      })
+      queries.setQueryData([...source.queryKey, "text"], texts[path as keyof typeof texts])
+    }
+
+    const view = render(
+      <QueryClientProvider client={queries}>
+        <ArtifactPreview version={version} kind="canvas" loading={false} />
+      </QueryClientProvider>
+    )
+
+    // Home, pictured, then Pay and the embed, their shapes, are all the theme reaches: nothing
+    // around them.
+    const themed = [...view.container.querySelectorAll(".dark")]
+    expect(themed.map((element) => element.tagName.toLowerCase())).toEqual(["g", "rect", "rect"])
+    expect(themed[0]?.querySelector("image")?.getAttribute("href")).toContain("theme=dark")
+    view.unmount()
+  })
+
   // Guard proof: picture every board whatever their number; a card of a hundred boards fetches a
   // hundred pictures for a box 124 pixels tall.
   test("draws a canvas of many boards as their shapes: each is a few pixels on a card", () => {
@@ -533,6 +589,37 @@ describe("a canvas's board", () => {
     const flow = view.container.querySelector(".react-flow")
     expect(flow?.classList.contains("dark")).toBe(true)
     expect(flow?.classList.contains("light")).toBe(false)
+    view.unmount()
+  })
+
+  test("pans wherever it is pressed with the hand, picked by its button or H, and selects with V", async () => {
+    // Reproduce by dropping data-hand from the board's root: the pages running on it go on taking
+    // the presses the hand pans with.
+    const view = await mount("light")
+    const canvas = view.getByRole("region")
+    const button = (name: string) => view.getByRole("button", { name })
+    expect(button("Select").getAttribute("aria-pressed")).toBe("true")
+    expect(canvas.hasAttribute("data-hand")).toBe(false)
+    // A reader adds nothing: only Select and Hand.
+    expect(view.queryByRole("button", { name: "Add a note" })).toBeNull()
+
+    await act(async () => {
+      fireEvent.click(button("Hand"))
+    })
+    expect(button("Hand").getAttribute("aria-pressed")).toBe("true")
+    expect(canvas.hasAttribute("data-hand")).toBe(true)
+
+    await act(async () => {
+      fireEvent.pointerEnter(canvas)
+      fireEvent.keyDown(document.body, { key: "v" })
+    })
+    expect(button("Select").getAttribute("aria-pressed")).toBe("true")
+    expect(canvas.hasAttribute("data-hand")).toBe(false)
+
+    await act(async () => {
+      fireEvent.keyDown(document.body, { key: "h" })
+    })
+    expect(canvas.hasAttribute("data-hand")).toBe(true)
     view.unmount()
   })
 })
@@ -880,6 +967,30 @@ describe("board previews", () => {
       expect(view.container.querySelector("img")).toBeNull()
       expect(failures).toBe(2)
       view.unmount()
+    } finally {
+      restore()
+    }
+  })
+
+  test("paint a picture shown before in the frame a board mounts again", () => {
+    // React Flow mounts only the boards in view, so a zoom out mounts again those a zoom in let
+    // go: one whose picture is held paints it decoded with the page, never blank first.
+    // Reproduce by dropping holdPicture from the image's load: the board mounted again decodes
+    // its picture apart from the page, and paints blank until it has.
+    const { restore } = decodedImages()
+    try {
+      const first = render(<ItemTile icon={AppWindow} preview="held.png" />)
+      const image = first.container.querySelector("img")
+      if (!image) throw new Error("Expected the picture.")
+      expect(image.getAttribute("decoding")).toBe("async")
+      // Lazy, it would wait for the page to lay it out before it even loads.
+      expect(image.hasAttribute("loading")).toBe(false)
+      fireEvent.load(image)
+      first.unmount()
+
+      const again = render(<ItemTile icon={AppWindow} preview="held.png" />)
+      expect(again.container.querySelector("img")?.getAttribute("decoding")).toBe("sync")
+      again.unmount()
     } finally {
       restore()
     }
@@ -1744,16 +1855,26 @@ describe("a running board, read in place", () => {
     view.unmount()
   })
 
-  test("keeps its boards' pages out of reach while the canvas is edited", async () => {
-    // Reproduce by making a running page usable whatever the mode: a click on a board while the
-    // canvas is edited lands in its page instead of selecting it.
-    const read = await mountCanvas()
-    expect((await read.frame("home")).iframe?.inert).toBe(false)
-    read.view.unmount()
-
+  test("keeps its boards' pages usable while the canvas is edited, pressed by their edge, out of reach with the hand", async () => {
+    // Reproduce by keeping a running page out of reach while the canvas is edited: whoever may
+    // change the canvas can no longer use its boards in place.
     const edited = await mountCanvas({ edit: true })
+    expect((await edited.frame("home")).iframe?.inert).toBe(false)
+    // A board is selected and moved by the band along its edges, and by its name.
+    const home = edited.view.container.querySelector('.react-flow__node[data-id="home"]')
+    expect(home?.querySelectorAll("[data-edge-band]").length).toBe(4)
+
+    await act(async () => {
+      fireEvent.click(edited.view.getByRole("button", { name: "Hand" }))
+    })
     expect((await edited.frame("home")).iframe?.inert).toBe(true)
     edited.view.unmount()
+
+    // Read, there is nothing to press a board by.
+    const read = await mountCanvas()
+    expect((await read.frame("home")).iframe?.inert).toBe(false)
+    expect(read.view.container.querySelector("[data-edge-band]") === null).toBe(true)
+    read.view.unmount()
   })
 
   test("glides to a board at the reader's zoom, further only to fit it, never past where it runs", () => {

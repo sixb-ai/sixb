@@ -34,12 +34,9 @@ export function useCanvas(
   }, [file.text, file.loading])
 }
 
-/** The mode a canvas's boards draw in: the one its theme.json pins, else the app's. */
-export function useCanvasMode(version: ArtifactVersion): "light" | "dark" {
-  const theme = useArtifactThemeAttributes(version)
+/** The app's mode, which a canvas's surface always draws in. */
+function useAppMode(): "light" | "dark" {
   const app = useOptionalTheme()?.resolvedTheme
-
-  if (theme.className === "dark" || theme.className === "light") return theme.className
 
   return (
     app ??
@@ -49,8 +46,17 @@ export function useCanvasMode(version: ArtifactVersion): "light" | "dark" {
   )
 }
 
+/** The mode a canvas's boards draw in: the one its theme.json pins, else the app's. */
+export function useBoardMode(version: ArtifactVersion): "light" | "dark" {
+  const theme = useArtifactThemeAttributes(version)
+  const app = useAppMode()
+
+  return theme.className === "dark" || theme.className === "light" ? theme.className : app
+}
+
 /**
- * A canvas artifact: its board, in the app's theme or its own, opened where an address points.
+ * A canvas artifact: its surface in the app's theme, its boards in the app's or their own, opened
+ * where an address points.
  * Held live by the viewer, it is drawn from its live document once that holds it, everyone's
  * changes as they make them, and edited there; else from the version's `canvas.json`, edited as
  * a draft the header saves.
@@ -64,7 +70,8 @@ export function CanvasRenderer({
 }) {
   const messages = useArtifactMessages()
   const theme = useArtifactThemeAttributes(version)
-  const mode = useCanvasMode(version)
+  const mode = useAppMode()
+  const boardMode = useBoardMode(version)
   const live = useViewerLiveArtifact()
   const liveState = useLiveArtifactState(live)
   const liveCanvas = live && liveState.synced && !liveState.left ? liveCanvasOf(live) : null
@@ -90,6 +97,7 @@ export function CanvasRenderer({
           version={version}
           title={version.title}
           mode={mode}
+          boardMode={boardMode}
           theme={theme}
           {...(part ? { focus: part } : {})}
         />

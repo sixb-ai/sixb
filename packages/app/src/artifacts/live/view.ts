@@ -6,7 +6,10 @@ import { useLiveArtifact, useLiveArtifactState } from "./hooks"
 import type { LiveArtifact, LiveArtifactState } from "./session"
 import { liveVideoOf } from "./video"
 
-/** A viewer's hold on an artifact edited live, and whether the reader is editing it. */
+/**
+ * A viewer's hold on an artifact edited live, and whether the reader is editing it. A canvas has
+ * no editing to start: whoever may change it is editing it while they may.
+ */
 export interface LiveView {
   readonly live: LiveArtifact
   readonly state: LiveArtifactState
@@ -42,7 +45,8 @@ export function useLiveView(
 ): LiveView | null {
   const live = useLiveArtifact(artifactId)
   const state = useLiveArtifactState(live)
-  const [editing, setEditing] = useState(false)
+  const [started, setStarted] = useState(false)
+  const editing = started || kind === "canvas"
   const [notice, setNotice] = useState<LiveNoticeReason | null>(null)
   const editable = !!live && state.synced && !state.left && state.access === "edit"
 
@@ -57,7 +61,7 @@ export function useLiveView(
     if (state.left === "not_shared" || state.left === "not_found") setNotice(state.left)
   }, [state.left])
   useEffect(() => {
-    if (!editable) setEditing(false)
+    if (!editable) setStarted(false)
   }, [editable])
   useEffect(() => {
     if (notice !== "access") return
@@ -85,8 +89,8 @@ export function useLiveView(
     state,
     editable,
     editing: editing && editable,
-    start: () => setEditing(true),
-    stop: () => setEditing(false),
+    start: () => setStarted(true),
+    stop: () => setStarted(false),
     history: editing ? history : NO_HISTORY,
     undo: () => editor?.undo(),
     redo: () => editor?.redo(),

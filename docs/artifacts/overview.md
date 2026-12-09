@@ -154,9 +154,9 @@ publishes it when it is what you asked for.
 ## Edit in the app
 
 A Markdown document is typed into as it opens, like a page of notes: whoever may change it clicks
-and types, with no **Edit** to press. Sheets, canvases,
-[designed documents](#design-a-document), and videos are edited where they open: press **Edit** on
-the latest version.
+and types, with no **Edit** to press. A canvas is the same: its latest version opens edited, its
+Undo and Redo in the header. Sheets, [designed documents](#design-a-document), and videos are
+edited where they open: press **Edit** on the latest version.
 
 A sheet is edited as a draft. The header becomes a draft bar with Undo, Redo, Discard, and
 **Save**. Saving replaces the current version with your draft; **Create version** keeps it as a
@@ -193,10 +193,12 @@ headings), and an Agent's later changes merge with theirs whichever way it write
 
 | In a canvas | |
 | --- | --- |
-| Items | Drag to move, snapped to 8 pixels; resize from the handles; Delete removes; ⌘D duplicates; the arrows nudge |
-| Add | A note, text, shape, or section from the toolbar; double-click or Enter to type in one |
-| Arrows | Drag from the dot on an item's side to another item; the toolbar sets a line's style and label |
-| Style | A note's or a shape's color, a text's size, a shape's form, for everything selected |
+| Tools | The toolbar at the canvas's foot: Select (V) and Hand (H), which pans wherever you press, as holding Space does; the zoom in its top corner. On a touch screen, a canvas you may change opens with the Hand |
+| Items | Drag to move, snapped to 8 pixels; resize from the handles; Delete removes; ⌘D duplicates; the arrows nudge. A running board's page takes your clicks as it does for a reader: press the board by its name or just outside its edge to select and move it |
+| Boards | Open one over the canvas and press its **Edit** to change what its page shows: see [Edit what a page shows](#edit-what-a-page-shows) |
+| Add | A note, text, shape, or section from the toolbar, in the middle of the view; double-click or Enter to type in one |
+| Arrows | Drag from the dot on an item's side to another item; select one to set its line's style and label |
+| Style | A note's or a shape's color, a text's size, a shape's form, for everything selected, from the bar just above it |
 
 | In a designed document | |
 | --- | --- |
@@ -1129,7 +1131,7 @@ the app, scope token overrides in `app/globals.css`:
 }
 ```
 
-A document, a sheet, or a deck can carry its own `theme.json` at its root to pin a mode or override
+A document, a sheet, a deck, or a canvas can carry its own `theme.json` at its root to pin a mode or override
 tokens:
 
 ```json
@@ -1140,3 +1142,7 @@ It can set colors (`--background`, `--foreground`, `--border`, `--chart-1` to `-
 `--card`, `--muted`, `--primary`, and `--accent` with their `-foreground` pairs), fonts
 (`--font-sans`, `--font-serif`, `--font-mono`), and `--radius`. A `file` artifact holds one file,
 so a `theme.json` there is that file, not a theme.
+
+A canvas's `theme.json` styles its boards and embeds, and their previews. The canvas they lie on,
+its notes, text and arrows, stays in the reader's mode and your app's colors, so a canvas of light
+screens shows them on a dark canvas in dark mode.

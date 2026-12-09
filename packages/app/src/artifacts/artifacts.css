@@ -187,15 +187,12 @@
 }
 
 /*
- * A canvas artifact's board (renderers/canvas): the dot grid in the theme's colors. Its items take
- * their colors from the board.
+ * A canvas artifact's board (renderers/canvas): plain `--canvas`, no grid. React Flow paints its
+ * own background over it in dark mode unless told not to. Its notes and arrows take their colors
+ * from the app; its boards and embeds from the artifact's theme.
  */
 .sixb-artboard {
-  --xy-background-pattern-dots-color-default: color-mix(
-    in oklab,
-    var(--muted-foreground) 32%,
-    transparent
-  );
+  --xy-background-color: transparent;
 }
 
 /*
@@ -237,17 +234,21 @@
     0 20px 44px -28px rgb(0 0 0 / 0.35);
 }
 
-/* A pan dragged across a page keeps going: the page under the pointer takes none of it. */
-.sixb-artboard[data-panning] [data-interactive] iframe,
-.sixb-artboard:has(.react-flow__pane.dragging) [data-interactive] iframe {
+/*
+ * A drag across a page keeps going: the page under the pointer takes none of it. Space held pans
+ * as the hand does, wherever it is pressed; an arrow drawn out of an item, or an item resized by
+ * its handles, crosses a page as a pan does (`data-handled`, renderers/canvas/gestures.ts).
+ */
+.sixb-artboard:is([data-panning], [data-hand], [data-handled]) [data-interactive] iframe,
+.sixb-artboard:has(.react-flow__pane.dragging, .react-flow__node.dragging) [data-interactive] iframe {
   pointer-events: none;
 }
 
-.sixb-artboard[data-panning] :is(.react-flow__pane, .react-flow__node) {
+.sixb-artboard:is([data-panning], [data-hand]) :is(.react-flow__pane, .react-flow__node) {
   cursor: grab;
 }
 
-.sixb-artboard[data-panning] :is(.react-flow__pane, .react-flow__node):active {
+.sixb-artboard:is([data-panning], [data-hand]) :is(.react-flow__pane, .react-flow__node):active {
   cursor: grabbing;
 }
 

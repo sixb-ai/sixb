@@ -225,53 +225,131 @@ describe("arranging a canvas", () => {
 })
 
 describe("a canvas in the viewer, edited", () => {
-  test("reports its draft to the header: what changed, and what a save publishes", async () => {
-    const { CanvasRenderer } = await import("../src/artifacts/renderers/canvas/renderer")
-    const { artifactFileSource } = await import("../src/artifacts/file-source")
-    const queries = new QueryClient({
-      defaultOptions: { queries: { enabled: false, retry: false, staleTime: Infinity } },
-    })
-    const file = {
-      blobId: "blob_canvas",
-      digest: `sha256:${"0".repeat(64)}` as const,
-      sizeBytes: 10,
-      mediaType: "application/json",
-    }
-    const version = {
-      artifactId: "art_c4nv4s0000",
-      version: 1,
-      title: "Checkout",
-      entry: "canvas.json",
-      files: [{ path: "canvas.json", file }],
-      outline: { kind: "canvas", items: [] },
-      references: [],
-      author: { type: "user", id: "user-1" },
-      createdAt: "2026-10-18T12:00:00.000Z",
-    } as never
-    const source = artifactFileSource({
-      artifactId: "art_c4nv4s0000",
-      version: 1,
-      path: "canvas.json",
-      fileRef: file,
-    })
-    queries.setQueryData([...source.queryKey, "text"], formatCanvas(CANVAS))
-    let draft: ArtifactDraft | null = null
-    const view = render(
-      <QueryClientProvider client={queries}>
-        <EditSessionProvider editing report={(next) => (draft = next)}>
-          <Suspense fallback={null}>
-            <CanvasRenderer version={version} />
-          </Suspense>
-        </EditSessionProvider>
-      </QueryClientProvider>
-    )
-    // The board's code loads apart, as the viewer loads it.
+  test("styles what is selected from a bar just above it, as it moves and as the view does", async () => {
+    // Reproduce by putting SelectionBar in a Panel whatever is selected: its bar stays at the top
+    // of the canvas, away from the note it styles.
+    const { view } = await mountEdited()
+    expect(view.queryByRole("toolbar", { name: "Selection" }) === null).toBe(true)
+
+    const note = view.container.querySelector('.react-flow__node[data-id="ask"]')
+    if (!note) throw new Error("Expected the note.")
     await act(async () => {
-      await new Promise((done) => setTimeout(done, 50))
+      fireEvent.click(note)
     })
+    const bar = view.getByRole("toolbar", { name: "Selection" })
+    expect(bar.closest(".react-flow__node-toolbar") === null).toBe(false)
+    // The canvas's own toolbar stays as it was.
+    expect(
+      view.getByRole("toolbar", { name: "Canvas tools" }).closest(".react-flow__panel") === null
+    ).toBe(false)
+    view.unmount()
+  })
+
+  test("moves nothing with the hand or Space held: a press pans wherever it lands", async () => {
+    // Reproduce by giving each edited item `draggable: true, selectable: true` of its own in
+    // useBoardEditing: React Flow lets an item's word win over the board's, so the hand, and
+    // Space, drag and select the note they are pressed on instead of panning.
+    const { view } = await mountEdited()
+    const canvas = view.getByRole("region")
+    const note = () => view.container.querySelector('.react-flow__node[data-id="ask"]')
+    // What a press on the note would do, and whether it shows what draws an arrow out of it.
+    const pressed = () => ({
+      moves: note()?.classList.contains("draggable"),
+      selects: note()?.classList.contains("selectable"),
+      connects: note()?.querySelector(".react-flow__handle.sixb-connect") !== null,
+    })
+    const arranges = { moves: true, selects: true, connects: true }
+    const pans = { moves: false, selects: false, connects: false }
+    expect(pressed()).toEqual(arranges)
+    expect(canvas.hasAttribute("data-editing")).toBe(true)
+
+    await act(async () => {
+      fireEvent.click(view.getByRole("button", { name: "Hand" }))
+    })
+    expect(pressed()).toEqual(pans)
+    // Nothing shows it could be moved either: the outline an item takes under the pointer.
+    expect(canvas.hasAttribute("data-editing")).toBe(false)
+
+    await act(async () => {
+      fireEvent.click(view.getByRole("button", { name: "Select" }))
+    })
+    expect(pressed()).toEqual(arranges)
+
+    // Space pans as the hand does while it is held, and Select is still the tool.
+    await act(async () => {
+      fireEvent.pointerEnter(canvas)
+      fireEvent.keyDown(document.body, { key: " " })
+    })
+    expect(canvas.hasAttribute("data-panning")).toBe(true)
+    expect(pressed()).toEqual(pans)
+    expect(view.getByRole("button", { name: "Select" }).getAttribute("aria-pressed")).toBe("true")
+
+    await act(async () => {
+      fireEvent.keyUp(document.body, { key: " " })
+    })
+    expect(canvas.hasAttribute("data-panning")).toBe(false)
+    expect(pressed()).toEqual(arranges)
+    view.unmount()
+  })
+
+  test("marks the canvas while an item's handle is pressed, so no running page takes the drag", async () => {
+    // Reproduce by dropping holdPagesWhileHandled from the board's root: an arrow drawn out of a
+    // note, or a board resized, stops at the edge of a running page, whose frame takes the pointer
+    // React Flow follows from the document.
+    const { view } = await mountEdited()
+    const canvas = view.getByRole("region")
+    const note = view.container.querySelector('.react-flow__node[data-id="ask"]')
+    const dot = note?.querySelector(".react-flow__handle.sixb-connect")
+    if (!note || !dot) throw new Error("Expected the note and the dots an arrow is drawn from.")
+
+    await act(async () => {
+      fireEvent.pointerDown(dot)
+    })
+    expect(canvas.hasAttribute("data-handled")).toBe(true)
+
+    await act(async () => {
+      fireEvent.pointerUp(document.body)
+    })
+    expect(canvas.hasAttribute("data-handled")).toBe(false)
+
+    // A press on the item itself is a drag React Flow marks: this marks nothing.
+    await act(async () => {
+      fireEvent.pointerDown(note)
+    })
+    expect(canvas.hasAttribute("data-handled")).toBe(false)
+    view.unmount()
+  })
+
+  test("starts with the hand under a finger, for whoever may change the canvas", async () => {
+    // Reproduce by starting everyone with Select: on a touch screen, the drag a finger pans with
+    // moves the board it lands on, for everyone at once.
+    const pointer = globalThis.matchMedia
+    globalThis.matchMedia = ((query: string) => ({
+      ...pointer(query),
+      matches: query.includes("coarse"),
+    })) as typeof globalThis.matchMedia
+    try {
+      const { view } = await mountEdited()
+      const tool = (name: string) =>
+        view.getByRole("button", { name }).getAttribute("aria-pressed") === "true"
+      expect(tool("Hand")).toBe(true)
+
+      // Select once picked stays: the hand was only where they start.
+      await act(async () => {
+        fireEvent.click(view.getByRole("button", { name: "Select" }))
+      })
+      expect(tool("Select")).toBe(true)
+      view.unmount()
+    } finally {
+      globalThis.matchMedia = pointer
+    }
+  })
+
+  test("reports its draft to the header: what changed, and what a save publishes", async () => {
+    const { view, reported: report } = await mountEdited()
     const board = view.getByRole("region")
     expect(view.getByRole("toolbar").getAttribute("aria-label")).toBe("Canvas tools")
-    expect((draft as ArtifactDraft | null)?.changed).toBe(false)
+    expect(report.draft?.changed).toBe(false)
     // Select everything, copy it, and the draft holds the copies to save.
     await act(async () => {
       fireEvent.keyDown(board, { key: "a", metaKey: true })
@@ -279,7 +357,7 @@ describe("a canvas in the viewer, edited", () => {
     await act(async () => {
       fireEvent.keyDown(board, { key: "d", metaKey: true })
     })
-    const reported = draft as ArtifactDraft | null
+    const reported = report.draft
     expect(reported?.changed).toBe(true)
     // Each item copied, and the arrow between the two boards copied.
     const copied = canvasOf(JSON.parse(reported?.files().get("canvas.json") ?? ""))
@@ -288,7 +366,7 @@ describe("a canvas in the viewer, edited", () => {
     await act(async () => {
       fireEvent.keyDown(board, { key: "z", metaKey: true })
     })
-    expect((draft as ArtifactDraft | null)?.changed).toBe(false)
+    expect(report.draft?.changed).toBe(false)
     // Deleting everything is refused: a canvas publishes with one item at least.
     await act(async () => {
       fireEvent.keyDown(board, { key: "a", metaKey: true })
@@ -296,7 +374,55 @@ describe("a canvas in the viewer, edited", () => {
     await act(async () => {
       fireEvent.keyDown(board, { key: "Delete" })
     })
-    expect((draft as ArtifactDraft | null)?.changed).toBe(false)
+    expect(report.draft?.changed).toBe(false)
     view.unmount()
   })
 })
+
+/** The canvas drawn in the viewer as it is edited, as a draft the header saves. */
+async function mountEdited() {
+  const { CanvasRenderer } = await import("../src/artifacts/renderers/canvas/renderer")
+  const { artifactFileSource } = await import("../src/artifacts/file-source")
+  const queries = new QueryClient({
+    defaultOptions: { queries: { enabled: false, retry: false, staleTime: Infinity } },
+  })
+  const file = {
+    blobId: "blob_canvas",
+    digest: `sha256:${"0".repeat(64)}` as const,
+    sizeBytes: 10,
+    mediaType: "application/json",
+  }
+  const version = {
+    artifactId: "art_c4nv4s0000",
+    version: 1,
+    title: "Checkout",
+    entry: "canvas.json",
+    files: [{ path: "canvas.json", file }],
+    outline: { kind: "canvas", items: [] },
+    references: [],
+    author: { type: "user", id: "user-1" },
+    createdAt: "2026-10-18T12:00:00.000Z",
+  } as never
+  const source = artifactFileSource({
+    artifactId: "art_c4nv4s0000",
+    version: 1,
+    path: "canvas.json",
+    fileRef: file,
+  })
+  queries.setQueryData([...source.queryKey, "text"], formatCanvas(CANVAS))
+  const reported: { draft: ArtifactDraft | null } = { draft: null }
+  const view = render(
+    <QueryClientProvider client={queries}>
+      <EditSessionProvider editing report={(next) => (reported.draft = next)}>
+        <Suspense fallback={null}>
+          <CanvasRenderer version={version} />
+        </Suspense>
+      </EditSessionProvider>
+    </QueryClientProvider>
+  )
+  // The board's code loads apart, as the viewer loads it.
+  await act(async () => {
+    await new Promise((done) => setTimeout(done, 50))
+  })
+  return { view, reported }
+}

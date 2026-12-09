@@ -400,9 +400,10 @@ const thread = (panel: HTMLElement, id: string) => {
 }
 
 describe("comments on a canvas", () => {
-  // A canvas that pins light mode keeps it on its board; the comments beside it are the app's, in
-  // the app's mode, or their sheet stays light under a dark app's light words.
-  // Guard proof: put the pinned mode back on CanvasRenderer's root; the panel is then inside it.
+  // A canvas that pins light mode keeps it on its boards; the surface they lie on and the comments
+  // beside it are the app's, in the app's mode, or a dark app shows a white canvas.
+  // Guard proof: put the pinned mode back on the board's surface wrapper in canvas.tsx; the
+  // surface and React Flow are then light.
   test("are the app's, in its mode, beside a canvas that pins its own", async () => {
     document.documentElement.classList.add("dark")
     try {
@@ -410,9 +411,14 @@ describe("comments on a canvas", () => {
       const { ui } = await open({ pinned: "light" })
       const panel = await openPanel(ui)
 
-      // The board, and only the board, is light.
+      // The boards, and only the boards, are light.
       const canvas = ui.getByRole("region", { name: "Canvas Onboarding" })
-      expect(canvas.querySelector(":scope > .light")).toBeTruthy()
+      await waitFor(() => {
+        const board = canvas.querySelector(".react-flow__node-board .sixb-canvas-surface.light")
+        expect(board !== null).toBe(true)
+      })
+      expect(canvas.querySelector(".react-flow")?.classList.contains("dark")).toBe(true)
+      expect(canvas.querySelector(".light .react-flow") === null).toBe(true)
       expect(canvas.closest(".light")).toBeNull()
       expect(panel.closest(".light")).toBeNull()
       ui.unmount()
@@ -586,17 +592,16 @@ describe("comments on a canvas", () => {
   test("keep their keys: Delete in the panel deletes nothing of the canvas", async () => {
     serveComments([comment("cmt_1", alice, "Warmer colors")])
     const { ui, server } = await open({ edits: true })
-    await act(async () => {
-      fireEvent.click(ui.getByRole("button", { name: "Edit" }))
-    })
-    const panel = await openPanel(ui)
-    await waitFor(() => expect(thread(panel, "cmt_1")).toBeTruthy())
+    // Whoever may change a live canvas edits it as it opens.
+    await ui.findByRole("button", { name: "Add a note" })
     const note = ui.container.querySelector('.react-flow__node[data-id="ask"]')
     if (!note) throw new Error("Expected the note.")
     await act(async () => {
       fireEvent.click(note)
     })
     expect(ui.container.querySelectorAll(".react-flow__node.selected").length).toBe(1)
+    const panel = await openPanel(ui)
+    await waitFor(() => expect(thread(panel, "cmt_1")).toBeTruthy())
 
     const resolve = within(thread(panel, "cmt_1")).getByRole("button", { name: "Resolve" })
     await act(async () => {
@@ -614,7 +619,7 @@ describe("comments on a canvas", () => {
   test("start being placed with C only while the canvas has the focus or the pointer", async () => {
     serveComments([])
     const { ui } = await open()
-    const tool = await waitFor(() => ui.getByRole("button", { name: /^Comment$/ }))
+    const tool = await waitFor(() => ui.getByRole("button", { name: /^Comments/ }))
 
     await act(async () => {
       fireEvent.keyDown(document.body, { key: "c" })
@@ -627,6 +632,56 @@ describe("comments on a canvas", () => {
       fireEvent.keyDown(document.body, { key: "c" })
     })
     expect(tool.getAttribute("aria-pressed")).toBe("true")
+    ui.unmount()
+  })
+
+  test("leave an opened board read until its own Edit is pressed, for whoever edits the canvas", async () => {
+    // Reproduce by handing BoardFocus "edit" whenever the canvas is edited live: whoever may
+    // change the canvas can no longer press anything in a board they open.
+    serveComments([])
+    const { ui } = await open({ edits: true })
+    await ui.findByRole("button", { name: "Add a note" })
+    const home = ui.container.querySelector('.react-flow__node[data-id="home"]')
+    if (!home) throw new Error("Expected the board.")
+    await act(async () => {
+      fireEvent.doubleClick(home)
+    })
+    const dialog = await ui.findByRole("dialog", { name: /Home/ })
+    const edit = within(dialog).getByRole("button", { name: "Edit this board" })
+    const hint = "Click an element to edit it. Type to change its words."
+    expect(edit.getAttribute("aria-pressed")).toBe("false")
+    expect(within(dialog).queryByText(hint) === null).toBe(true)
+
+    await act(async () => {
+      fireEvent.click(edit)
+    })
+    expect(edit.getAttribute("aria-pressed")).toBe("true")
+    expect(within(dialog).queryByText(hint) === null).toBe(false)
+    ui.unmount()
+  })
+
+  test("are placed and listed from one button, which ends both", async () => {
+    // Reproduce by dropping setPanel(true) from the canvas's toggleComments: the button starts
+    // placing a comment and leaves the panel closed.
+    serveComments([])
+    const { ui } = await open()
+    const button = await waitFor(() => ui.getByRole("button", { name: /^Comments/ }))
+    const panel = () => ui.queryByRole("complementary", { name: "Comments" })
+    expect(panel() === null).toBe(true)
+
+    await act(async () => {
+      fireEvent.click(button)
+    })
+    expect(button.getAttribute("aria-pressed")).toBe("true")
+    expect(panel() === null).toBe(false)
+    // Placing a comment, neither Select nor Hand is in use.
+    expect(ui.getByRole("button", { name: "Select" }).getAttribute("aria-pressed")).toBe("false")
+
+    await act(async () => {
+      fireEvent.click(button)
+    })
+    expect(button.getAttribute("aria-pressed")).toBe("false")
+    expect(panel() === null).toBe(true)
     ui.unmount()
   })
 
