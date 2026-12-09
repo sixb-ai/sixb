@@ -1,5 +1,10 @@
 import { posix } from "node:path"
-import type { AgentToolFile, AgentToolFilePutInput, AgentToolFiles } from "@sixb/core"
+import type {
+  AgentToolFile,
+  AgentToolFilePutInput,
+  AgentToolFiles,
+  SandboxFileRecord,
+} from "@sixb/core"
 import { AgentToolPublicError } from "@sixb/core"
 import { ARTIFACT_LIMITS, type ArtifactKind, artifactSizeLimits } from "@sixb/core/artifacts"
 import {
@@ -8,6 +13,7 @@ import {
   type AgentToolCallFile,
   storeAgentToolFile,
 } from "@sixb/core/internal/agents"
+import { SANDBOX_INLINE_BYTES } from "../sandbox-files"
 import type { AgentSandboxHandle } from "../sandbox-handle"
 
 export { AGENT_FILE_MAX_BYTES }
@@ -192,63 +198,61 @@ export async function installAgentToolFiles(input: {
   readonly onPublished?: (file: AgentToolFile) => void
 }): Promise<void> {
   if (input.files.length === 0) return
-
   const handle = await input.resolveSandbox()
   input.signal.throwIfAborted()
 
-  const maxBatchBytes = 8 * 1024 * 1024
+  // Written a batch at a time, up to SANDBOX_INLINE_BYTES: small files share a request. A file's
+  // reservation is released when it is not written.
   let batch: {
-    readonly path: string
-    readonly contents: Uint8Array
     readonly file: AgentToolCallFile
+    readonly record: SandboxFileRecord
     readonly reservation: AgentFileReservation
   }[] = []
   let batchBytes = 0
-
-  const flush = async () => {
-    if (batch.length === 0) return
-    const current = batch
+  const write = async () => {
+    const written = batch
     batch = []
     batchBytes = 0
+    if (written.length === 0) return
     try {
-      await handle.sandbox.writeFiles(current.map(({ path, contents }) => ({ path, contents })))
+      await handle.sandbox.writeFiles(written.map(({ record }) => record))
       input.signal.throwIfAborted()
-      for (const item of current) {
-        input.onPublished?.({
-          fileRef: item.file.fileRef,
-          sandboxPath: posix.resolve(handle.sandbox.workingDirectory, item.path),
-        })
-      }
     } catch (error) {
-      for (const item of current) item.reservation.release()
+      for (const { reservation } of written) reservation.release()
       throw error
+    }
+    for (const { file, record } of written) {
+      input.onPublished?.({
+        fileRef: file.fileRef,
+        sandboxPath: posix.resolve(handle.sandbox.workingDirectory, record.path),
+      })
     }
   }
 
-  for (const file of input.files) {
-    input.signal.throwIfAborted()
-    const reservation = input.budget.reserve(0, input.toolName)
-    try {
-      reservation.add(file.fileRef.sizeBytes)
-      const contents = new Uint8Array(
-        await new Response(await input.blobStorage.open(file.fileRef.blobId)).arrayBuffer()
-      )
-      const path = posix.join(handle.contextDirectory, file.path)
-      if (batch.length > 0 && batchBytes + contents.byteLength > maxBatchBytes) {
-        await flush()
+  try {
+    for (const file of input.files) {
+      input.signal.throwIfAborted()
+      const reservation = input.budget.reserve(0, input.toolName)
+      let contents: Uint8Array
+      try {
+        reservation.add(file.fileRef.sizeBytes)
+        contents = new Uint8Array(
+          await new Response(await input.blobStorage.open(file.fileRef.blobId)).arrayBuffer()
+        )
+        if (batchBytes + contents.byteLength > SANDBOX_INLINE_BYTES) await write()
+      } catch (error) {
+        reservation.release()
+        throw error
       }
-      batch.push({ path, contents, file, reservation })
+      const record = { path: posix.join(handle.contextDirectory, file.path), contents }
+      batch.push({ file, record, reservation })
       batchBytes += contents.byteLength
-      if (batchBytes >= maxBatchBytes) {
-        await flush()
-      }
-    } catch (error) {
-      reservation.release()
-      for (const item of batch) item.reservation.release()
-      throw error
     }
+    await write()
+  } catch (error) {
+    for (const { reservation } of batch) reservation.release()
+    throw error
   }
-  await flush()
 }
 
 async function copyToSandbox(

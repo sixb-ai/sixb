@@ -4,9 +4,10 @@ import { isFileRef } from "@sixb/core/blob-storage"
 import { loginShell } from "./login-shell"
 import { type AgentSandboxHandle, contextPath } from "./sandbox-handle"
 
-// Every read of sandbox files the worker makes goes through these two scripts. A sandbox has no
-// file-read API, so a file comes back as base64 on stdout; the scripts refuse symbolic links and
-// paths that resolve outside the working directory, and bound how much they print.
+// Every read of sandbox files the worker makes goes through these scripts, never a provider's own
+// file read (`Sandbox.readFile`, where there is one), which follows links and checks nothing: a
+// file comes back as base64 on stdout, and the scripts refuse symbolic links and paths that
+// resolve outside the working directory, and bound how much they print.
 
 /** Why a sandbox file could not be listed or read. The message is safe to show to the Agent. */
 export type SandboxFileErrorReason =
@@ -16,6 +17,16 @@ export type SandboxFileErrorReason =
   | "too_large"
   | "changed"
   | "failed"
+
+/** What a read that failed for each reason says, as {@link sandboxFileReadError} words it. */
+const READ_ERRORS = {
+  invalid_path: "path must be a non-empty sandbox file path",
+  not_found: "file does not exist, is not a regular file, or is a symbolic link",
+  outside_root:
+    "resolved path escapes the sandbox working directory and the run's context directory",
+  changed: "file changed while it was being read",
+  failed: "file could not be read",
+} as const
 
 export class SandboxFileError extends Error {
   constructor(
@@ -176,9 +187,7 @@ export async function readSandboxFile(
   const result = await runCheckedFileScript(handle, READ_SANDBOX_FILE_SCRIPT, input, {
     SIXB_READ_MAX_BYTES: String(input.maxBytes),
   })
-  if (result.exitCode === 3) {
-    throw new SandboxFileError("too_large", `file exceeds the ${input.maxBytes}-byte limit`)
-  }
+  if (result.exitCode === 3) throw sandboxFileReadError("too_large", input.maxBytes)
   if (result.exitCode !== 0) {
     throw new SandboxFileError(
       "failed",
@@ -193,7 +202,7 @@ export async function readSandboxFile(
     "base64"
   )
   if (!Number.isInteger(sizeBytes) || sizeBytes < 0 || bytes.byteLength !== sizeBytes) {
-    throw new SandboxFileError("changed", "file changed while it was being read")
+    throw sandboxFileReadError("changed", input.maxBytes)
   }
   // A view, not a copy: a large file is held once more already, as the base64 it came as.
   return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
@@ -259,11 +268,8 @@ export async function uploadSandboxFile(
   const result = await runCheckedFileScript(
     handle,
     UPLOAD_SANDBOX_FILE_SCRIPT,
-    input,
-    {
-      ...(input.mediaType === undefined ? {} : { SIXB_UPLOAD_MEDIA_TYPE: input.mediaType }),
-    },
-    true
+    { ...input, login: true },
+    { ...(input.mediaType === undefined ? {} : { SIXB_UPLOAD_MEDIA_TYPE: input.mediaType }) }
   )
   if (result.exitCode !== 0) {
     throw new SandboxFileError(
@@ -339,33 +345,16 @@ export async function downloadArtifactFiles(
 async function runCheckedFileScript(
   handle: AgentSandboxHandle,
   script: string,
-  input: SandboxCommandOptions & { readonly path: string },
-  env: Readonly<Record<string, string>>,
-  useLoginShell = false
+  input: SandboxCommandOptions & { readonly path: string; readonly login?: boolean },
+  env: Readonly<Record<string, string>>
 ): Promise<CommandResult> {
-  const result = await runScript(
-    handle,
-    script,
-    input,
-    {
-      SIXB_READ_PATH_B64: Buffer.from(input.path, "utf-8").toString("base64"),
-      SIXB_READ_ROOTS: sandboxRoots(handle).join("\n"),
-      ...env,
-    },
-    useLoginShell
-  )
-  if (result.exitCode === 2) {
-    throw new SandboxFileError(
-      "not_found",
-      "file does not exist, is not a regular file, or is a symbolic link"
-    )
-  }
-  if (result.exitCode === 4) {
-    throw new SandboxFileError(
-      "outside_root",
-      "resolved path escapes the sandbox working directory and the run's context directory"
-    )
-  }
+  const result = await runScript(handle, script, input, {
+    SIXB_READ_PATH_B64: Buffer.from(input.path, "utf-8").toString("base64"),
+    SIXB_READ_ROOTS: sandboxRoots(handle).join("\n"),
+    ...env,
+  })
+  if (result.exitCode === 2) throw new SandboxFileError("not_found", READ_ERRORS.not_found)
+  if (result.exitCode === 4) throw new SandboxFileError("outside_root", READ_ERRORS.outside_root)
   return result
 }
 
@@ -432,120 +421,73 @@ export async function readSandboxFiles(
   })
 }
 
-/** Target raw bytes per batched `readSandboxFiles` command (stays well under 1 MiB base64 stdout). */
-const BATCH_READ_RAW_BYTES = 512 * 1024
-const BATCH_READ_MAX_FILES = 50
-const BATCH_READ_CONCURRENCY = 4
+/** The error {@link readSandboxFile} throws for a read of {@link readSandboxFiles} that failed. */
+export function sandboxFileReadError(
+  reason: SandboxFileErrorReason,
+  maxBytes: number
+): SandboxFileError {
+  return new SandboxFileError(
+    reason,
+    reason === "too_large" ? `file exceeds the ${maxBytes}-byte limit` : READ_ERRORS[reason]
+  )
+}
 
 /**
- * Read many regular files in batched commands (grouped under 512 KiB raw per command, up to 4
- * batches concurrently), falling back to single-file reads for larger files. Preserves input order
- * and every security check of {@link readSandboxFile}.
+ * How much one command of {@link readSandboxFilesInBatches} reads: as base64, its output stays well
+ * under the 1 MiB some providers keep.
  */
-export async function readSandboxFilesBatched(
+const BATCH_BYTES = 512 * 1024
+const BATCH_MAX_FILES = 50
+/** How many of those commands run ahead of the caller. */
+const BATCHES_AHEAD = 4
+
+/**
+ * {@link readSandboxFiles} over any number of files, yielded in order: files that fit share a
+ * command, up to {@link BATCH_BYTES}; a larger one, or one of unknown size, has its own. Up to
+ * {@link BATCHES_AHEAD} commands read ahead of the caller, so no more than that is held at once.
+ */
+export async function* readSandboxFilesInBatches(
   handle: AgentSandboxHandle,
   input: SandboxCommandOptions & {
     readonly files: readonly { readonly path: string; readonly sizeBytes?: number }[]
     readonly maxBytes: number
   }
-): Promise<SandboxFileRead[]> {
-  if (input.files.length === 0) return []
-  if (input.files.length === 1) {
-    const [only] = input.files
-    if (!only) return []
-    try {
-      const bytes = await readSandboxFile(handle, {
-        path: only.path,
-        maxBytes: input.maxBytes,
-        signal: input.signal,
-        timeoutMs: input.timeoutMs,
-      })
-      return [{ path: only.path, bytes }]
-    } catch (error) {
-      if (error instanceof SandboxFileError) return [{ path: only.path, error: error.reason }]
-      throw error
-    }
-  }
-
-  type Task =
-    | { readonly kind: "batch"; readonly indices: number[]; readonly paths: string[] }
-    | { readonly kind: "single"; readonly index: number; readonly path: string }
-
-  const tasks: Task[] = []
-  let batchIndices: number[] = []
-  let batchPaths: string[] = []
+): AsyncGenerator<SandboxFileRead> {
+  const batches: string[][] = []
+  let batch: string[] = []
   let batchBytes = 0
-
-  const flushBatch = () => {
-    if (batchPaths.length === 0) return
-    tasks.push({ kind: "batch", indices: batchIndices, paths: batchPaths })
-    batchIndices = []
-    batchPaths = []
-    batchBytes = 0
-  }
-
-  for (const [index, file] of input.files.entries()) {
-    const size = file.sizeBytes
-    if (size === undefined || size > BATCH_READ_RAW_BYTES) {
-      flushBatch()
-      tasks.push({ kind: "single", index, path: file.path })
-      continue
+  for (const { path, sizeBytes = Number.POSITIVE_INFINITY } of input.files) {
+    const full = batch.length >= BATCH_MAX_FILES || batchBytes + sizeBytes > BATCH_BYTES
+    if (batch.length > 0 && full) {
+      batches.push(batch)
+      batch = []
+      batchBytes = 0
     }
-    if (
-      batchPaths.length >= BATCH_READ_MAX_FILES ||
-      (batchPaths.length > 0 && batchBytes + size > BATCH_READ_RAW_BYTES)
-    ) {
-      flushBatch()
-    }
-    batchIndices.push(index)
-    batchPaths.push(file.path)
-    batchBytes += size
+    batch.push(path)
+    batchBytes += sizeBytes
   }
-  flushBatch()
+  if (batch.length > 0) batches.push(batch)
 
-  const results: SandboxFileRead[] = new Array(input.files.length)
-  let cursor = 0
-  const worker = async () => {
-    while (cursor < tasks.length) {
-      input.signal.throwIfAborted()
-      const task = tasks[cursor++]
-      if (!task) break
-      if (task.kind === "batch") {
-        const reads = await readSandboxFiles(handle, {
-          paths: task.paths,
-          maxBytes: input.maxBytes,
-          signal: input.signal,
-          timeoutMs: input.timeoutMs,
-        })
-        for (let i = 0; i < task.indices.length; i += 1) {
-          const targetIndex = task.indices[i]
-          const read = reads[i]
-          if (targetIndex !== undefined && read) results[targetIndex] = read
-        }
-      } else {
-        try {
-          const bytes = await readSandboxFile(handle, {
-            path: task.path,
-            maxBytes: input.maxBytes,
-            signal: input.signal,
-            timeoutMs: input.timeoutMs,
-          })
-          results[task.index] = { path: task.path, bytes }
-        } catch (error) {
-          if (error instanceof SandboxFileError) {
-            results[task.index] = { path: task.path, error: error.reason }
-          } else {
-            throw error
-          }
-        }
-      }
-    }
+  const reading: Promise<SandboxFileRead[]>[] = []
+  const read = (index: number) => {
+    const paths = batches[index]
+    if (!paths) return
+    const reads = readSandboxFiles(handle, {
+      paths,
+      maxBytes: input.maxBytes,
+      signal: input.signal,
+      timeoutMs: input.timeoutMs,
+    })
+    // Read ahead: a batch that fails before its turn is reported when its turn comes.
+    reads.catch(() => {})
+    reading[index] = reads
   }
-
-  await Promise.all(
-    Array.from({ length: Math.min(BATCH_READ_CONCURRENCY, tasks.length) }, () => worker())
-  )
-  return results
+  for (let index = 0; index < BATCHES_AHEAD; index += 1) read(index)
+  for (let index = 0; index < batches.length; index += 1) {
+    const reads = await reading[index]
+    read(index + BATCHES_AHEAD)
+    if (reads) yield* reads
+  }
 }
 
 function isReadError(status: string): status is SandboxFileErrorReason {
@@ -596,28 +538,21 @@ export async function resolveSandboxEntry(
 async function runScript(
   handle: AgentSandboxHandle,
   script: string,
-  options: SandboxCommandOptions,
-  env: Readonly<Record<string, string>>,
-  useLoginShell = false
+  options: SandboxCommandOptions & { readonly login?: boolean },
+  env: Readonly<Record<string, string>>
 ): Promise<CommandResult> {
-  const mergedEnv = { ...handle.env, ...env }
-  const result = useLoginShell
-    ? (() => {
-        const shell = loginShell(script, { env: mergedEnv })
-        return handle.sandbox.runCommand("bash", shell.args, {
-          env: shell.env,
-          timeout: options.timeoutMs,
-          signal: options.signal,
-        })
-      })()
-    : handle.sandbox.runCommand("bash", ["-c", script], {
-        env: mergedEnv,
-        timeout: options.timeoutMs,
-        signal: options.signal,
-      })
-  const settled = await result
+  // Only a script that runs the agent's `sixb` needs the login shell: its profile puts Node on
+  // the path. The others use coreutils alone, and skip loading the profile.
+  const command = options.login
+    ? loginShell(script, { env: { ...handle.env, ...env } })
+    : { args: ["-c", script], env: { ...handle.env, ...env } }
+  const result = await handle.sandbox.runCommand("bash", command.args, {
+    env: command.env,
+    timeout: options.timeoutMs,
+    signal: options.signal,
+  })
   options.signal.throwIfAborted()
-  return settled
+  return result
 }
 
 function isSafeRelativePath(value: string): boolean {

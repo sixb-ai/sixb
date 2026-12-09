@@ -147,37 +147,25 @@ export function fixture(setup?: readonly string[]) {
       }
       if (path.includes("/cmd")) {
         if (commandResult) {
-          const id = `cmd-${requests.length}`
+          // A command run to its end in one request: the command, its output, then how it ended.
+          const command = (ended: { readonly exitCode: number | null; durationMs?: number }) =>
+            JSON.stringify({
+              command: {
+                id: `cmd-${requests.length}`,
+                name: String(body.command ?? ""),
+                args: Array.isArray(body.args) ? body.args : [],
+                cwd: String(body.cwd ?? "/vercel/sandbox"),
+                sessionId: session().id,
+                startedAt: 1,
+                ...ended,
+              },
+            })
+          const { exitCode, stdout, stderr } = commandResult
           const lines = [
-            JSON.stringify({
-              command: {
-                id,
-                name: String(body.command ?? ""),
-                args: Array.isArray(body.args) ? body.args : [],
-                cwd: String(body.cwd ?? "/vercel/sandbox"),
-                sessionId: session().id,
-                exitCode: null,
-                startedAt: 1,
-              },
-            }),
-            ...(commandResult.stdout
-              ? [JSON.stringify({ stream: "stdout", data: commandResult.stdout })]
-              : []),
-            ...(commandResult.stderr
-              ? [JSON.stringify({ stream: "stderr", data: commandResult.stderr })]
-              : []),
-            JSON.stringify({
-              command: {
-                id,
-                name: String(body.command ?? ""),
-                args: Array.isArray(body.args) ? body.args : [],
-                cwd: String(body.cwd ?? "/vercel/sandbox"),
-                sessionId: session().id,
-                exitCode: commandResult.exitCode,
-                durationMs: 1,
-                startedAt: 1,
-              },
-            }),
+            command({ exitCode: null }),
+            ...(stdout ? [JSON.stringify({ stream: "stdout", data: stdout })] : []),
+            ...(stderr ? [JSON.stringify({ stream: "stderr", data: stderr })] : []),
+            command({ exitCode, durationMs: 1 }),
           ]
           return new Response(`${lines.join("\n")}\n`, {
             status: 200,

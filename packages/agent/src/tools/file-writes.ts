@@ -35,8 +35,6 @@ export class SeenFiles {
   readonly #files = new Map<string, Seen[]>()
   /** Each read's page by its tool call, for the context guard to say when it cut one. */
   readonly #pages = new Map<string, SeenPage>()
-  /** Observed physical root for a workingDirectory (e.g. macOS `/var` -> `/private/var`). */
-  readonly #realRoots = new Map<string, string>()
 
   /** What the model knew of the file when it made the calls of `step`. */
   get(realPath: string, step: string): SeenFile | undefined {
@@ -49,22 +47,6 @@ export class SeenFiles {
     const version = known.filter((seen) => seen.fingerprint === latest.fingerprint)
     const written = version.some((seen) => seen.kind === "write" && seen.whole)
     return { fingerprint: latest.fingerprint, whole: written || readWhole(version) }
-  }
-
-  /** Look up a path resolved against `workingDirectory` (or its observed physical root). */
-  getForPath(workingDirectory: string, path: string, step: string): SeenFile | undefined {
-    const direct = posix.resolve(workingDirectory, path)
-    const seen = this.get(direct, step)
-    if (seen !== undefined) return seen
-    const realRoot = this.#realRoots.get(workingDirectory)
-    return realRoot ? this.get(posix.resolve(realRoot, path), step) : undefined
-  }
-
-  /** Remember the physical workingDirectory once observed, so future lookups hit without a probe. */
-  recordRealRoot(workingDirectory: string, realRoot: string): void {
-    if (realRoot && realRoot !== workingDirectory) {
-      this.#realRoots.set(workingDirectory, realRoot)
-    }
   }
 
   /** `read` showed lines `from` to `to` of this version, the file's last line among them if `end`. */
@@ -180,7 +162,9 @@ export async function commitSandboxFile(
   handle: AgentSandboxHandle,
   input: {
     readonly path: string
-    readonly loaded: LoadedSandboxFile
+    readonly loaded:
+      | { readonly kind: "missing" }
+      | { readonly kind: "file"; readonly realPath: string; readonly fingerprint: string }
     readonly bytes: Uint8Array
     readonly tool: string
     readonly signal: AbortSignal
@@ -216,13 +200,13 @@ export async function commitSandboxFile(
 }
 
 /**
- * Attempt to write `bytes` when the file's current state matches `expected` (one or more
- * `|`-separated fingerprints or `"missing"`). Returns `{ ok: false, current, realPath }` on a
- * mismatch without touching the file.
+ * Write `bytes` over `target` when it is still as `expected` says: one or more `|`-separated
+ * fingerprints, or `missing`. Otherwise nothing is written, and the outcome says what the file is
+ * now and where it really is.
  *
- * Files larger than one inline env chunk (~72 KiB) are staged in one `sandbox.writeFiles` call
- * when the context directory lies inside the working directory, avoiding up to 14 sequential
- * staging commands.
+ * Bytes too large for one command's environment go in ahead of the commit, with one `writeFiles`
+ * into the context directory when that lies in the working directory, where `writeFiles` writes;
+ * elsewhere, a chunk to a command.
  */
 export async function tryCommitSandboxFile(
   handle: AgentSandboxHandle,
@@ -237,15 +221,15 @@ export async function tryCommitSandboxFile(
 ): Promise<CommitOutcome> {
   const root = posix.resolve(handle.sandbox.workingDirectory)
   const context = contextPath(handle)
-  const canStageViaWriteFiles = context === root || context.startsWith(`${root}/`)
-  // 3 raw bytes become 4 base64 characters; past CHUNK_CHARACTERS an inline env var will not fit.
-  const exceedsInlineChunk = Math.ceil(input.bytes.byteLength / 3) * 4 > CHUNK_CHARACTERS
+  const contextInRoot = context === root || context.startsWith(`${root}/`)
+  // Base64 is 4 characters to 3 bytes.
+  const fitsOneChunk = Math.ceil(input.bytes.byteLength / 3) * 4 <= CHUNK_CHARACTERS
 
   let stage = ""
   let stageMode = ""
   let inlineChunk: string | undefined
 
-  if (exceedsInlineChunk && canStageViaWriteFiles) {
+  if (!fitsOneChunk && contextInRoot) {
     stage = posix.join(context, "tmp", `sixb-write-${randomUUID()}`)
     stageMode = "raw"
     try {

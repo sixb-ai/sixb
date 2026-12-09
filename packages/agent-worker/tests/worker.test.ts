@@ -10985,10 +10985,11 @@ describe("AgentWorker", () => {
         expect(Boolean(await sixb.blobStorage.stat(blobId))).toBe(handed.has(blobId))
       }
       // And no file was read but the admitted child's.
-      const read = (sandboxes.sandboxes[0]?.commands ?? []).flatMap(({ options }) => {
-        const encoded = options.env?.SIXB_READ_PATH_B64
-        return encoded ? [Buffer.from(encoded, "base64").toString("utf-8")] : []
-      })
+      const read = (sandboxes.sandboxes[0]?.commands ?? []).flatMap(({ options }) =>
+        [options.env?.SIXB_READ_PATH_B64 ?? "", ...(options.env?.SIXB_READ_PATHS ?? "").split("\n")]
+          .filter(Boolean)
+          .map((encoded) => Buffer.from(encoded, "base64").toString("utf-8"))
+      )
       const admitted = new Set(
         runs
           .flatMap((run) => (run.kind === "subagent" ? (run.spec.files ?? []) : []))

@@ -1,5 +1,15 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import type { CommandResult, RunCommandOptions, Sandbox, SandboxFileRecord } from "@sixb/core"
@@ -295,9 +305,8 @@ describe("write", () => {
     expect(sandbox.commands).toBe(1)
   })
 
-  // Guard proof: restore loadSandboxFile in createWriteTool; every small write then takes 2
-  // runCommand calls instead of 1.
-  test("small create and overwrite each take one command, without loading existing bytes", async () => {
+  // Reproduce: put back loadSandboxFile in write; each write then takes 2 commands.
+  test("creates and replaces a small file in one command", async () => {
     const { sandbox, write } = await harness()
 
     sandbox.commands = 0
@@ -307,6 +316,20 @@ describe("write", () => {
     sandbox.commands = 0
     await write({ path: "small.txt", content: "two\n" })
     expect(sandbox.commands).toBe(1)
+  })
+
+  // Reproduce: refuse in write when the first commit finds the file other than expected. A write
+  // through a link to a file the model read whole is then refused, though it saw all of it.
+  test("replaces a file through a link to one the model read whole", async () => {
+    const { root, read, write } = await harness()
+    await writeFile(join(root, "app.ts"), "const retries = 3\n")
+    await symlink("app.ts", join(root, "link.ts"))
+    await read({ path: "app.ts" })
+
+    expect(await write({ path: "link.ts", content: "const retries = 5\n" })).toMatchObject({
+      created: false,
+    })
+    expect(await readFile(join(root, "app.ts"), "utf8")).toBe("const retries = 5\n")
   })
 })
 
@@ -416,8 +439,10 @@ async function failure(promise: Promise<unknown>): Promise<string> {
   return error instanceof Error ? error.message : String(error)
 }
 
+// Its real path: macOS reaches the temp directory through a link, which a sandbox's working
+// directory is not, and a write through one takes a second command.
 async function tempRoot(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "sixb-file-edit-"))
+  const root = await realpath(await mkdtemp(join(tmpdir(), "sixb-file-edit-")))
   roots.push(root)
   return root
 }

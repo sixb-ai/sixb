@@ -670,9 +670,8 @@ describe("VercelSandbox", () => {
     expect(stream).not.toBeNull()
     expect(new Uint8Array(await new Response(stream).arrayBuffer())).toEqual(bytes)
     expect(await sandbox.readFile?.("missing.bin")).toBeNull()
-    await expect(sandbox.readFile?.("../../etc/passwd")).rejects.toBeInstanceOf(
-      SandboxRequestRefusedError
-    )
+    const escaped = await sandbox.readFile?.("../../etc/passwd").catch((error) => error)
+    expect(escaped).toBeInstanceOf(SandboxRequestRefusedError)
 
     const readRequests = f.requests
       .slice(before)

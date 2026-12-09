@@ -145,7 +145,7 @@ export class VercelSandbox implements Sandbox {
   private readonly sandboxEnv: Readonly<Record<string, string>>
   private readonly defaultTimeoutMs: number | undefined
   private readonly keepAliveIdleMs: number | undefined
-  /** Abort callbacks for streaming commands in flight; called on stop(). */
+  /** How to abandon each command in flight, which a stop does. */
   private readonly inFlight = new Set<() => void>()
   /** Commands {@link start} left running: the sandbox is in use while one serves. */
   private readonly serving = new Set<VercelCommandClient>()
@@ -197,7 +197,7 @@ export class VercelSandbox implements Sandbox {
         try {
           const stream = await readRemote({ path: target }, opts)
           if (stream === null) return null
-          return toWebReadableStream(stream)
+          return toWebStream(stream)
         } catch (error) {
           if (isSessionStopped(error)) throw this.sessionStopped()
           throw new SandboxError(
@@ -281,8 +281,8 @@ export class VercelSandbox implements Sandbox {
       giveUp = () => resolve(GIVEN_UP)
     })
     let grace: ReturnType<typeof setTimeout> | undefined
-
-    const finishEarly = (): void => {
+    // Stops waiting, and closes the request that streams the command's output.
+    const abandon = (): void => {
       streamAbort.abort()
       giveUp()
     }
@@ -293,14 +293,9 @@ export class VercelSandbox implements Sandbox {
       }
       killStarted = true
       void this.killMarkedProcesses(marker)
-      grace = setTimeout(finishEarly, KILLED_COMMAND_GRACE_MS)
+      grace = setTimeout(abandon, KILLED_COMMAND_GRACE_MS)
     }
-
-    const onStop = (): void => {
-      streamAbort.abort()
-      giveUp()
-    }
-    this.inFlight.add(onStop)
+    this.inFlight.add(abandon)
 
     const timer =
       timeoutMs !== undefined && timeoutMs > 0
@@ -313,7 +308,7 @@ export class VercelSandbox implements Sandbox {
     const onAbort = (): void => {
       aborted = true
       // A stop after a timeout already killed the command: its caller waits no longer.
-      if (killStarted) finishEarly()
+      if (killStarted) abandon()
       else kill()
     }
     options.signal?.addEventListener("abort", onAbort)
@@ -331,8 +326,7 @@ export class VercelSandbox implements Sandbox {
       ...(timedOut ? { timedOut: true } : {}),
     })
 
-    // Non-detached runs in one streaming HTTP request (POST /cmd with wait=true&logs=true)
-    // instead of three sequential requests (POST /cmd, GET /cmd/:id?wait=true, GET /logs).
+    // One request starts the command and streams its output to its end.
     const ended = this.client
       .runCommand({
         cmd: command,
@@ -382,7 +376,7 @@ export class VercelSandbox implements Sandbox {
         clearTimeout(grace)
       }
       options.signal?.removeEventListener("abort", onAbort)
-      this.inFlight.delete(onStop)
+      this.inFlight.delete(abandon)
       this.markUsed()
     }
   }
@@ -674,25 +668,17 @@ export class VercelSandbox implements Sandbox {
   }
 }
 
-function toWebReadableStream(stream: NodeJS.ReadableStream): ReadableStream<Uint8Array> {
+/** The SDK reads a file as a Node stream; the contract hands out a web one, pulled as read. */
+function toWebStream(stream: NodeJS.ReadableStream): ReadableStream<Uint8Array> {
+  const chunks = stream[Symbol.asyncIterator]()
   return new ReadableStream<Uint8Array>({
-    start(controller) {
-      stream.on("data", (chunk: Uint8Array | string) => {
-        const bytes =
-          typeof chunk === "string"
-            ? Buffer.from(chunk)
-            : new Uint8Array(chunk.buffer, chunk.byteOffset, chunk.byteLength)
-        controller.enqueue(bytes)
-        if ((controller.desiredSize ?? 0) <= 0) stream.pause()
-      })
-      stream.on("end", () => controller.close())
-      stream.on("error", (error: unknown) => controller.error(error))
+    async pull(controller) {
+      const { done, value } = await chunks.next()
+      if (done) controller.close()
+      else controller.enqueue(typeof value === "string" ? Buffer.from(value) : value)
     },
-    pull() {
-      stream.resume()
-    },
-    cancel() {
-      if ("destroy" in stream && typeof stream.destroy === "function") stream.destroy()
+    async cancel() {
+      await chunks.return?.()
     },
   })
 }

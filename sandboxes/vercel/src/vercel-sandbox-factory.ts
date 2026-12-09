@@ -31,7 +31,7 @@ import {
   VercelSandbox,
   type VercelSandboxClient,
 } from "./vercel-sandbox"
-import { sessionExpiry } from "./vercel-session"
+import { sessionExpiry, sessionRunCommand } from "./vercel-session"
 
 export type VercelSandboxRuntime = "node26" | "node24" | "node22" | "python3.13"
 
@@ -473,12 +473,7 @@ export async function createVercelSandbox(
     },
     extendTimeout: (durationMs) => session.extendTimeout(durationMs),
     domain: (port) => session.domain(port),
-    runCommand: ((command: Parameters<VercelSandboxClient["runCommand"]>[0]) =>
-      session.runCommand({
-        ...command,
-        args: [...(command.args ?? [])],
-        ...(command.env === undefined ? {} : { env: { ...command.env } }),
-      })) as VercelSandboxClient["runCommand"],
+    runCommand: sessionRunCommand(session),
     readFile: (file, opts) => session.readFile(file, opts),
     writeFiles: (files, opts) => session.writeFiles([...files], opts),
     stop: (opts) => session.stop(opts),

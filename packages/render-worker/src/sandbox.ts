@@ -146,8 +146,8 @@ async function runNode(
  * providers keep at most (Azure fails a command past it). In base64, a third larger, 720 KiB is
  * 960 KiB, which leaves room for each piece's line of JSON.
  *
- * The contract has no other way out of a sandbox. A streamed read of a file, as `writeFiles` is
- * its way in, would take a large file back in one request.
+ * A sandbox whose provider reads files itself (`Sandbox.readFile`) is read that way instead, a
+ * file in one request.
  */
 const READ_BYTES = 720 * 1024
 const READ_TIMEOUT_MS = 60_000
@@ -165,56 +165,21 @@ export async function readSandboxFiles(
   options: { readonly maxBytes: number; readonly signal: AbortSignal }
 ): Promise<(Uint8Array | { readonly error: string })[]> {
   if (sandbox.readFile) {
-    const directRead = sandbox.readFile.bind(sandbox)
-    const results: (Uint8Array | { readonly error: string })[] = files.map(({ bytes }) =>
+    const readFile = sandbox.readFile.bind(sandbox)
+    const read: (Uint8Array | { readonly error: string })[] = files.map(({ bytes }) =>
       bytes > options.maxBytes ? { error: "too_large" } : { error: "unreadable" }
     )
-    const pending = files
-      .map((file, index) => ({ ...file, index }))
-      .filter(({ bytes }) => bytes <= options.maxBytes)
-
-    let cursor = 0
-    const worker = async () => {
-      while (cursor < pending.length) {
-        options.signal.throwIfAborted()
-        const entry = pending[cursor++]
-        if (!entry) break
-        try {
-          const stream = await directRead(entry.path, { signal: options.signal })
-          if (!stream) continue
-          const reader = stream.getReader()
-          const target = new Uint8Array(entry.bytes)
-          let offset = 0
-          let overflow = false
-          try {
-            for (;;) {
-              options.signal.throwIfAborted()
-              const { done, value } = await reader.read()
-              if (done) break
-              if (offset + value.byteLength > entry.bytes) {
-                overflow = true
-                await reader.cancel().catch(() => {})
-                break
-              }
-              target.set(value, offset)
-              offset += value.byteLength
-            }
-          } finally {
-            reader.releaseLock()
-          }
-          if (!overflow && offset === entry.bytes) {
-            results[entry.index] = target
-          }
-        } catch (error) {
-          options.signal.throwIfAborted()
-          void error
-        }
+    const waiting = files.flatMap((file, index) =>
+      file.bytes > options.maxBytes ? [] : [{ ...file, index }]
+    )
+    const reader = async () => {
+      for (let file = waiting.shift(); file; file = waiting.shift()) {
+        const bytes = await readExactly(readFile, file.path, file.bytes, options.signal)
+        if (bytes) read[file.index] = bytes
       }
     }
-    await Promise.all(
-      Array.from({ length: Math.min(READS_AT_ONCE, pending.length) }, () => worker())
-    )
-    return results
+    await Promise.all(Array.from({ length: Math.min(READS_AT_ONCE, waiting.length) }, reader))
+    return read
   }
 
   const script = `${sandbox.workingDirectory}/read.cjs`
@@ -269,6 +234,34 @@ export async function readSandboxFiles(
   }
   await Promise.all(Array.from({ length: Math.min(READS_AT_ONCE, batches.length) }, reader))
   return read
+}
+
+/** All of a file, by the provider's own read, when it holds exactly `bytes`; otherwise null. */
+async function readExactly(
+  readFile: NonNullable<Sandbox["readFile"]>,
+  path: string,
+  bytes: number,
+  signal: AbortSignal
+): Promise<Uint8Array | null> {
+  try {
+    const stream = await readFile(path, { signal })
+    if (!stream) return null
+    const into = new Uint8Array(bytes)
+    let at = 0
+    const reader = stream.getReader()
+    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+      if (at + chunk.value.byteLength > bytes) {
+        await reader.cancel()
+        return null
+      }
+      into.set(chunk.value, at)
+      at += chunk.value.byteLength
+    }
+    return at === bytes ? into : null
+  } catch {
+    signal.throwIfAborted()
+    return null
+  }
 }
 
 /** What fetching files by download URL takes from the host: the API's grants and blobs. */
@@ -384,8 +377,8 @@ curl --fail --silent --show-error --retry 3 --output "$1" --url "$2" || { touch 
 
 /**
  * Stores a file a script wrote in the sandbox, `bytes` long as the script said: it streams into
- * blob storage a piece at a time, read as {@link readSandboxFiles} reads, a few pieces ahead, so
- * the worker never holds the whole file.
+ * blob storage as the provider reads it, or else a piece at a time, read as
+ * {@link readSandboxFiles} reads, a few pieces ahead, so the worker never holds the whole file.
  *
  * A sandbox could instead upload it to blob storage itself, as `sixb files upload` does from the
  * Agent's sandbox. A render's sandbox cannot: it holds no credential for the API, and the URLs a
@@ -403,35 +396,27 @@ export async function storeSandboxFile(
   },
   options: { readonly signal: AbortSignal }
 ): Promise<FileRef> {
+  const unreadable = () =>
+    new Error(`[SixbRenderWorker] ${file.path} could not be read back from the sandbox.`)
+
   if (sandbox.readFile) {
     const stream = await sandbox.readFile(file.path, { signal: options.signal })
-    if (!stream) {
-      throw new Error(`[SixbRenderWorker] ${file.path} could not be read back from the sandbox.`)
-    }
+    if (!stream) throw unreadable()
     let received = 0
-    const checked = stream.pipeThrough(
+    const body = stream.pipeThrough(
       new TransformStream<Uint8Array, Uint8Array>({
         transform(chunk, controller) {
           received += chunk.byteLength
-          if (received > file.bytes) {
-            controller.error(
-              new Error(`[SixbRenderWorker] ${file.path} could not be read back from the sandbox.`)
-            )
-            return
-          }
-          controller.enqueue(chunk)
+          if (received > file.bytes) controller.error(unreadable())
+          else controller.enqueue(chunk)
         },
         flush(controller) {
-          if (received !== file.bytes) {
-            controller.error(
-              new Error(`[SixbRenderWorker] ${file.path} could not be read back from the sandbox.`)
-            )
-          }
+          if (received !== file.bytes) controller.error(unreadable())
         },
       })
     )
     return blobStorage.put({
-      body: checked,
+      body,
       expectedSizeBytes: file.bytes,
       signal: options.signal,
       fileName: file.fileName,
@@ -454,9 +439,7 @@ export async function storeSandboxFile(
     })
     const line = parse(result.stdout.trim())
     const bytes = typeof line?.data === "string" ? Buffer.from(line.data, "base64") : null
-    if (bytes?.byteLength !== length) {
-      throw new Error(`[SixbRenderWorker] ${file.path} could not be read back from the sandbox.`)
-    }
+    if (bytes?.byteLength !== length) throw unreadable()
     return bytes
   }
 

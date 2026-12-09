@@ -8,7 +8,7 @@ import {
 import { APIError, type Session, Sandbox as VercelSdkSandbox } from "@vercel/sandbox"
 import { withRequestCredentials } from "./network"
 import { KEEP_ALIVE_IDLE_MS, VercelSandbox, type VercelSandboxClient } from "./vercel-sandbox"
-import { sessionExpiry } from "./vercel-session"
+import { sessionExpiry, sessionRunCommand } from "./vercel-session"
 
 type PersistentSession = Pick<
   Session,
@@ -136,12 +136,7 @@ export async function bindPersistentSandbox(
     },
     ...(session.extendTimeout ? { extendTimeout: session.extendTimeout.bind(session) } : {}),
     ...(session.domain ? { domain: session.domain.bind(session) } : {}),
-    runCommand: ((params: Parameters<VercelSandboxClient["runCommand"]>[0]) =>
-      session.runCommand({
-        ...params,
-        args: [...(params.args ?? [])],
-        ...(params.env === undefined ? {} : { env: { ...params.env } }),
-      })) as VercelSandboxClient["runCommand"],
+    runCommand: sessionRunCommand(session),
     readFile: (file, opts) => session.readFile(file, opts),
     writeFiles: (files, opts) => session.writeFiles([...files], opts),
     stop: async () => {
