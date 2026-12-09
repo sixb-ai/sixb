@@ -13,6 +13,7 @@ import {
   type PropertyPredicate,
   type RuntimePropertyPredicateBuilder,
 } from "../predicates"
+import { childNodeOutputFields } from "./children"
 import { WorkflowDefinitionError } from "./errors"
 import type { WorkflowNodeDefinition, WorkflowStepOutputs } from "./types"
 
@@ -244,6 +245,8 @@ function nodeOutputShape(node: WorkflowNodeDefinition): Readonly<Record<string, 
       return node.step.output
     case "agent":
       return node.agentStep.output
+    case "workflow":
+      return childNodeOutputFields(node)
     case "action":
     case "sleep":
     case "end":

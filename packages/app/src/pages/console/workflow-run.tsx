@@ -7,7 +7,7 @@ import {
 import { useLocale } from "@sixb/ui/lib/i18n"
 import { cn } from "@sixb/ui/lib/utils"
 import { useQuery } from "@tanstack/react-query"
-import { Bot, ChevronRight, Cog, Flag, Hourglass, Workflow, Zap } from "lucide-react"
+import { Bot, ChevronRight, Cog, Flag, GitBranch, Hourglass, Workflow, Zap } from "lucide-react"
 import { type ComponentType, useMemo, useState } from "react"
 import { useParams } from "react-router-dom"
 import { AgentExecutionTrace } from "../../agent/agent-execution-trace"
@@ -42,6 +42,7 @@ import { RunLogs } from "./logs"
 import { useConsoleMessages } from "./messages"
 import { conditionLabel, workflowNodeIoSchemas, workflowSchemas } from "./ontology/workflows/utils"
 import { PillSkeleton, StatsSkeleton } from "./skeletons"
+import { ChildRuns } from "./workflow-run-children"
 
 type Run = GetWorkflowRunResponse["run"]
 type RunNode = GetWorkflowRunResponse["nodes"][number]
@@ -53,6 +54,7 @@ const nodeIcons: Record<RunNode["nodeType"], ComponentType<{ readonly className?
   agent: Bot,
   sleep: Hourglass,
   end: Flag,
+  workflow: GitBranch,
 }
 
 const noSchemas: readonly unknown[] = []
@@ -309,6 +311,7 @@ function StepRow({
           {node.nodeType === "agent" && node.status !== "skipped" ? (
             <AgentTrace run={run} node={node} />
           ) : null}
+          {node.children && node.children.total > 0 ? <ChildRuns run={run} node={node} /> : null}
           <div className="grid gap-4 lg:grid-cols-2">
             <ValuePanel
               title={messages.input}

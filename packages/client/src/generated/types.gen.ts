@@ -9396,6 +9396,12 @@ export type ListWorkflowsResponses = {
             id: string
             key: string
           }
+        | {
+            type: "workflow"
+            id: string
+            key: string
+            workflowId: string
+          }
       ) & {
         condition?:
           | {
@@ -9515,6 +9521,7 @@ export type ListWorkflowsResponses = {
         type: "user" | "serviceAccount" | "system"
         id: string
       }
+      parentRunId?: string
       wait?: {
         reason: "agent" | "sleep" | "retry" | "children"
         nodeRunId: string
@@ -9666,6 +9673,12 @@ export type GetWorkflowResponses = {
             id: string
             key: string
           }
+        | {
+            type: "workflow"
+            id: string
+            key: string
+            workflowId: string
+          }
       ) & {
         condition?:
           | {
@@ -9785,6 +9798,7 @@ export type GetWorkflowResponses = {
         type: "user" | "serviceAccount" | "system"
         id: string
       }
+      parentRunId?: string
       wait?: {
         reason: "agent" | "sleep" | "retry" | "children"
         nodeRunId: string
@@ -9801,6 +9815,8 @@ export type ListWorkflowRunsData = {
   path?: never
   query?: {
     workflowId?: string
+    parentRunId?: string
+    parentNodeRunId?: string
     status?: "queued" | "running" | "waiting" | "succeeded" | "failed" | "cancelled"
     startedAfter?: string
     startedBefore?: string
@@ -9874,6 +9890,7 @@ export type ListWorkflowRunsResponses = {
         type: "user" | "serviceAccount" | "system"
         id: string
       }
+      parentRunId?: string
       wait?: {
         reason: "agent" | "sleep" | "retry" | "children"
         nodeRunId: string
@@ -9965,6 +9982,7 @@ export type GetWorkflowRunResponses = {
         type: "user" | "serviceAccount" | "system"
         id: string
       }
+      parentRunId?: string
       wait?: {
         reason: "agent" | "sleep" | "retry" | "children"
         nodeRunId: string
@@ -10000,7 +10018,7 @@ export type GetWorkflowRunResponses = {
       workflowRunId: string
       workflowId: string
       nodeIndex: number
-      nodeType: "step" | "action" | "agent" | "sleep" | "end"
+      nodeType: "step" | "action" | "agent" | "sleep" | "end" | "workflow"
       nodeId: string
       nodeKey: string
       status: "running" | "waiting" | "succeeded" | "failed" | "cancelled" | "skipped"
@@ -10138,6 +10156,15 @@ export type GetWorkflowRunResponses = {
         }
         startedAt?: string
         completedAt?: string
+      }
+      children?: {
+        total: number
+        queued: number
+        running: number
+        waiting: number
+        succeeded: number
+        failed: number
+        cancelled: number
       }
     }>
   }
@@ -10724,6 +10751,7 @@ export type CancelWorkflowRunResponses = {
         type: "user" | "serviceAccount" | "system"
         id: string
       }
+      parentRunId?: string
       wait?: {
         reason: "agent" | "sleep" | "retry" | "children"
         nodeRunId: string
@@ -10759,7 +10787,7 @@ export type CancelWorkflowRunResponses = {
       workflowRunId: string
       workflowId: string
       nodeIndex: number
-      nodeType: "step" | "action" | "agent" | "sleep" | "end"
+      nodeType: "step" | "action" | "agent" | "sleep" | "end" | "workflow"
       nodeId: string
       nodeKey: string
       status: "running" | "waiting" | "succeeded" | "failed" | "cancelled" | "skipped"
@@ -10897,6 +10925,15 @@ export type CancelWorkflowRunResponses = {
         }
         startedAt?: string
         completedAt?: string
+      }
+      children?: {
+        total: number
+        queued: number
+        running: number
+        waiting: number
+        succeeded: number
+        failed: number
+        cancelled: number
       }
     }>
   }

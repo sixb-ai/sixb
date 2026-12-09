@@ -1,0 +1,151 @@
+import { randomUUID } from "node:crypto"
+import type { DomainEventLog } from "../events"
+import { createPrimitiveExecutionRecord } from "../execution/durable"
+import type { Queue, WorkflowQueueJob } from "../queues"
+import type { Storage } from "../storage"
+import type { QueueWorkflowChildRunInput, WorkflowRunRecord } from "../storage/workflow-runs"
+import { workflowRunConcurrencyKey } from "./concurrency"
+import { WorkflowValidationError } from "./errors"
+import type { WorkflowDefinition, WorkflowIOSnapshot } from "./types"
+
+/** Children one transaction queues: short enough to hold the parent's row briefly. */
+const CHILD_BATCH = 200
+
+/** One run a workflow node starts, its input already checked against the child's. */
+export interface WorkflowChildRunRequest {
+  readonly id: string
+  readonly workflow: WorkflowDefinition
+  readonly input: WorkflowIOSnapshot
+}
+
+export interface DispatchWorkflowChildrenInput {
+  readonly projectId: string
+  readonly storage: Pick<Storage, "transaction" | "executions">
+  readonly events: Pick<DomainEventLog, "emit">
+  readonly queue: Pick<Queue<WorkflowQueueJob>, "enqueue">
+  readonly parent: {
+    readonly runId: string
+    readonly nodeRunId: string
+    /** The parent's own execution: each child's is caused by it, and keeps its requester. */
+    readonly executionId: string
+    readonly executionToken: string
+  }
+  readonly children: readonly WorkflowChildRunRequest[]
+}
+
+/**
+ * Queues the runs a node starts, in batches: each batch is one transaction, which writes its
+ * children's executions and runs, and which the parent's token fences, so a parent cancelled or
+ * taken over meanwhile starts nothing more. Children skip the admission a request goes through:
+ * their inputs come from a run already admitted, under its requester, and they never join a
+ * queued run, since their parent waits on them by id.
+ *
+ * Batches commit in order, so the children that exist after a crash are the first ones: a node
+ * that starts again from the count it finds starts each child once. After each batch, its
+ * children's jobs are asked for.
+ */
+export async function dispatchWorkflowChildren(
+  input: DispatchWorkflowChildrenInput
+): Promise<readonly WorkflowRunRecord[]> {
+  const { projectId, storage, parent } = input
+
+  const parentExecution = await storage.executions.getById({
+    projectId,
+    id: parent.executionId,
+  })
+  if (!parentExecution) {
+    throw new WorkflowValidationError(
+      `[Sixb] Workflow run '${parent.runId}' references missing execution '${parent.executionId}'.`
+    )
+  }
+
+  const queued: WorkflowRunRecord[] = []
+
+  for (let start = 0; start < input.children.length; start += CHILD_BATCH) {
+    const batch = input.children.slice(start, start + CHILD_BATCH)
+    const queuedAt = new Date()
+
+    const runs = await storage.transaction(async (tx) => {
+      if (!tx.workflowRuns) {
+        throw new WorkflowValidationError("[Sixb] Workflow run storage is not configured.")
+      }
+
+      const executions = batch.map((child) =>
+        createPrimitiveExecutionRecord({
+          id: `exec_${randomUUID()}`,
+          primitive: { kind: "workflow", id: child.workflow.id, runId: child.id },
+          origin: { type: "execution", parent: parentExecution },
+        })
+      )
+      for (const execution of executions) await tx.executions.create(execution)
+
+      const children: QueueWorkflowChildRunInput[] = batch.map((child, index) => {
+        const concurrencyKey = workflowRunConcurrencyKey(child.workflow, child.input)
+        return {
+          id: child.id,
+          executionId: executions[index]?.id ?? "",
+          workflowId: child.workflow.id,
+          input: child.input,
+          ...(concurrencyKey === undefined ? {} : { concurrencyKey }),
+        }
+      })
+
+      return tx.workflowRuns.children.queue({
+        projectId,
+        parentRunId: parent.runId,
+        parentNodeRunId: parent.nodeRunId,
+        executionToken: parent.executionToken,
+        queuedAt,
+        runs: children,
+      })
+    })
+
+    await input.events.emit(
+      {
+        events: runs.map((run) => ({
+          type: "workflow.run.queued" as const,
+          payload: {
+            workflowId: run.workflowId,
+            runId: run.id,
+            queuedAt: queuedAt.toISOString(),
+            parentRunId: parent.runId,
+            ...(run.concurrencyKey === undefined ? {} : { concurrencyKey: run.concurrencyKey }),
+          },
+        })),
+        correlationId: parentExecution.correlationId,
+      },
+      { source: "Sixb" }
+    )
+
+    // The children start while the next batch is written.
+    await enqueueChildren(input, runs)
+    queued.push(...runs)
+  }
+
+  return queued
+}
+
+/** A lost job costs a wait, not the child: the runs pass finds a child that may start, jobless. */
+async function enqueueChildren(
+  input: DispatchWorkflowChildrenInput,
+  runs: readonly WorkflowRunRecord[]
+): Promise<void> {
+  if (runs.length === 0) return
+
+  await input.queue
+    .enqueue({
+      projectId: input.projectId,
+      jobs: runs.map((run) => ({
+        id: run.id,
+        type: "workflow.run.requested" as const,
+        payload: { runId: run.id },
+        replace: true as const,
+      })),
+    })
+    .catch((error: unknown) => {
+      console.error(
+        `[Sixb] Could not queue the children of workflow run '${input.parent.runId}'; the runs pass will.`,
+        error
+      )
+    })
+}

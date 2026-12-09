@@ -94,3 +94,28 @@ which also owns its serialized form, `workflowConditionShape`). Its fields are f
   the write: a recovered end after a deploy changed `.output()` included. An output that does not
   fit fails with `workflow.node_failed`, naming the node it comes from (the end node, or the last
   node that returned an output) and the fields, never their values (`outputMismatch`).
+
+## Child workflows (`child-node-executors.ts`, `execution/children.ts`)
+
+`.then(childWorkflow)` is a `workflow` node. It starts a child run, parks with
+`reason: "children"`, and finishes once the child has ended.
+
+- **Starting.** The node counts its children (`children.count`, grouped by status), and starts the
+  one it has not started yet through core's `dispatchWorkflowChildren`: one transaction that writes
+  the child's execution (caused by the parent's, so it keeps its requester) and its run.
+  `children.queue` locks the node's row, then the parent's, and checks its token: a parent
+  cancelled or taken over meanwhile starts nothing. The child gets its job once that commits.
+- **Ids.** `workflowChildRunId`: `<runId>:workflow:<nodeIndex>`.
+- **Waking the parent.** In pg, the node's row counts its children not ended (`children_active`).
+  A child's end takes it down under the row's lock, at READ COMMITTED asked for explicitly, so the
+  next end waits for it and reads what it wrote; at a stricter level it fails rather than
+  miscounts. The last one makes the parent due (`wake`, which a parent still running keeps for its
+  park). The park counts again under the run's lock (`alongside`). A parent also parks with a wake
+  time 15 minutes out, a last resort.
+- **Resuming.** A resume takes the node back to running, as for a step's attempt, and the node runs
+  again: it reads the count, and finishes or parks again.
+- **Cancel.** A run that fails or is cancelled with children still active asks for its resume job
+  (`wakeAfterWorkflowRunEnded`). Its delivery ends a batch of them (`cancelWorkflowChildren`,
+  1,000 at a time) and asks again while some are left; each child it ends asks for its own, so a
+  tree ends a level at a time, on workers, never in a request. A claim refuses a child whose parent
+  has ended. The runs pass ends what a crash left (`children.listOrphaned`).

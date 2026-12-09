@@ -1,4 +1,5 @@
 import type {
+  Broker,
   DomainEventLog,
   Queues,
   Sixb,
@@ -6,6 +7,7 @@ import type {
   SixbFailure,
   Storage,
 } from "@sixb/core"
+import { publishAgentRunCancel } from "@sixb/core/internal/agents"
 import { reportRunFailure } from "@sixb/core/internal/error-reporting"
 import { captureSixbFailure, isSixbError } from "@sixb/core/internal/errors"
 import type { LoggingService } from "@sixb/core/internal/logging"
@@ -22,8 +24,11 @@ import type {
 } from "@sixb/core/internal/workers"
 import { backoffDelay, RunOwnedElsewhereError, RunWorker } from "@sixb/core/internal/workers"
 import {
+  cancelWorkflowChildren,
+  enqueueChildrenCascade,
   enqueueWorkflowResume,
   hashWorkflowShape,
+  wakeAfterWorkflowRunEnded,
   wakeNextWorkflowRun,
   workflowConcurrencyLimits,
   workflowShape,
@@ -63,6 +68,9 @@ export interface WorkflowWorkerOptions {
  * run is left to the runs pass instead (`leaveWaitingRun`).
  */
 const PUT_BACK_BACKOFF: BackoffPolicy = { initialMs: 5_000, maxMs: 10 * 60_000 }
+
+/** Children one delivery of an ended run's resume job ends, before it asks for the next. */
+const CHILDREN_CASCADE_BUDGET = 1_000
 
 export class WorkflowWorker extends RunWorker<
   WorkflowQueueJob,
@@ -105,7 +113,7 @@ export class WorkflowWorker extends RunWorker<
 
     this.host = host
     this.observer = new WorkflowWorkerObserver(host.events, (run) =>
-      wakeNextWorkflowRun(host.queues.workflows, workflowRuns, run)
+      wakeAfterWorkflowRunEnded(host.queues.workflows, workflowRuns, run)
     )
     this.workflowRuns = workflowRuns
     this.concurrencyLimits = workflowConcurrencyLimits(host.definitions.workflows.list())
@@ -148,6 +156,7 @@ export class WorkflowWorker extends RunWorker<
     if (claimed.job.type === "workflow.run.resume.requested") {
       const run = await this.requireWorkflowRun(claimed.job.payload.runId)
       if (run.status === "waiting") return this.resumeDelivery(run)
+      if (run.status === "failed" || run.status === "cancelled") await this.endChildren(run)
       if (run.status !== "running") return { outcome: "settled", run }
     }
 
@@ -163,6 +172,47 @@ export class WorkflowWorker extends RunWorker<
     if (claim.outcome === "started") await this.wakeNextWithRoomLeft(claim.run)
 
     return claim
+  }
+
+  /**
+   * An ended run's resume job, which a run that failed or was cancelled with children still active
+   * asks for: it ends a batch of them, and asks again while some are left. A tree of runs ends a
+   * level at a time, each ended child asking for its own.
+   */
+  private async endChildren(run: WorkflowRunRecord): Promise<void> {
+    const cancelledAt = new Date()
+    const error = captureSixbFailure(
+      new Error(`[SixbWorkflowWorker] Workflow run '${run.id}' ended before its children did.`),
+      {
+        allowedCodes: ["runtime.cancelled"],
+        defaultCode: "runtime.cancelled",
+        details: { workflowId: run.workflowId, runId: run.id },
+        at: cancelledAt,
+      }
+    )
+
+    const ended = await cancelWorkflowChildren(this.host.storage, {
+      projectId: this.host.id,
+      parentRunId: run.id,
+      cancelledAt,
+      error,
+      agentError: () => error,
+      budget: CHILDREN_CASCADE_BUDGET,
+      queue: this.host.queues.workflows,
+      events: this.host.events,
+      source: "SixbWorkflowWorker",
+    })
+
+    const { broker } = this.host
+    for (const node of ended.nodes.filter((cancelled) => cancelled.nodeType === "agent")) {
+      if (!broker) break
+      await publishAgentRunCancel(broker, { projectId: this.host.id, runId: node.id }).catch(
+        (failure: unknown) =>
+          console.error(`[SixbWorkflowWorker] Could not signal agent node '${node.id}'.`, failure)
+      )
+    }
+
+    if (ended.more) await enqueueChildrenCascade(this.host.queues.workflows, run)
   }
 
   /**
@@ -427,7 +477,7 @@ export class WorkflowWorker extends RunWorker<
   }
 }
 
-/** Lifecycle events, and a run that ends lets the run next in line for its key start. */
+/** Lifecycle events, and a run that ends lets the runs waiting on it go on. */
 class WorkflowWorkerObserver extends EventsRuntimeWorkflowRunObserver {
   constructor(
     events: DomainEventLog,
@@ -466,12 +516,15 @@ function buildWorkflowContext(
     storage: host.storage,
     queues: host.queues,
     workflowRuns,
+    events: host.events,
     logging: host.logging,
     sixb,
   }
 }
 
 export interface WorkflowWorkerHost extends PrimitiveExecutionHost {
+  /** Tells the agent steps a cascade cancels to stop, when the host has one. */
+  readonly broker?: Broker
   readonly storage: Storage
   readonly queues: Queues
   readonly events: DomainEventLog

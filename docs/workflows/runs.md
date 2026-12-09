@@ -151,9 +151,9 @@ Steps retry by default, 3 attempts in all:
 
 ## Waits
 
-An [AI task](overview.md#add-an-ai-task), a sleep or a step's next attempt frees the worker while
-the run waits. Once the task answers, or the time comes, the run is due and resumes on the next
-free worker.
+An [AI task](overview.md#add-an-ai-task), a sleep, a step's next attempt or the
+[runs a workflow starts](children.md) free the worker while the run waits. Once the task answers,
+the time comes, or the last child ends, the run is due and resumes on the next free worker.
 
 - The run emits `workflow.run.waiting` when it pauses and `workflow.run.resumed` when it goes on.
 - If the resume request is lost, Sixb finds the due run within about a minute and resumes it.
@@ -168,7 +168,7 @@ free worker.
 
 Cancel a queued, running, or waiting run with `POST /api/workflow-runs/:runId/cancel`, or with
 `cancelWorkflowRunMutation()` from `@sixb/client/hooks`. The run ends `cancelled`, with its pending
-AI task.
+AI task; the runs it started end shortly after, on a worker (see [Cancel](children.md#cancel)).
 
 A step that is already running is not interrupted: what it does on its way happens. Its output is
 not recorded, and no later node starts.

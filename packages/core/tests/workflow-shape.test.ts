@@ -180,7 +180,11 @@ describe("workflowShape", () => {
       .run(({ input }) => ({ thread: input.thread, decided: false, kind: "invoice" }))
     const route = (options: { kind?: string; output?: boolean; mapped?: boolean } = {}) => {
       const draft = defineWorkflow("route-thread").input({ thread: ref(EmailThread) })
-      const chain = (options.output ? draft.output({ kind: "string" }) : draft).then(loadThread)
+      const declared = draft.output({ kind: "string" })
+      // One draft type for both: a chain's declared output is part of its type.
+      const chain = (options.output ? declared : (draft as unknown as typeof declared)).then(
+        loadThread
+      )
       const ended = options.mapped
         ? chain.endIf(
             ({ steps }) => steps.loadThread.p.decided.eq(true),

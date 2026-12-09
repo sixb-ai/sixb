@@ -13,6 +13,7 @@ import {
   unwrapWorkflowNodeFailure,
   validateWorkflowAgentStepOutput,
   validateWorkflowInput,
+  validateWorkflowOutput,
   validateWorkflowStepOutput,
 } from "@sixb/core/internal/workflows"
 import type {
@@ -42,6 +43,12 @@ import {
 import type { WorkflowExecutionState, WorkflowNodeExecutorRegistry } from "./node-executor"
 import { workflowNodeFailure } from "./node-failure"
 import { WorkflowNodeRunner } from "./workflow-node-runner"
+
+/** Nodes a resume takes back to running, to run again: a step's attempt, a child node's look. */
+const REOPENED_ON_RESUME: ReadonlySet<WorkflowNodeRunRecord["nodeType"]> = new Set([
+  "step",
+  "workflow",
+])
 
 interface WorkflowResumeContext {
   readonly signal: AbortSignal
@@ -283,7 +290,7 @@ export class WorkflowRunSession {
   ): Promise<WorkflowRunSession | WorkflowRunResult> {
     const { workflow, run, nodeRun: resumeNode } = context
 
-    if (resumeNode.nodeType === "sleep" || resumeNode.nodeType === "step") {
+    if (REOPENED_ON_RESUME.has(resumeNode.nodeType) || resumeNode.nodeType === "sleep") {
       return WorkflowRunSession.createForTimedResume(input, options, context)
     }
     if (resumeNode.nodeType !== "agent") {
@@ -438,9 +445,10 @@ export class WorkflowRunSession {
   }
 
   /**
-   * Resumes a run whose wait ended at its time: a sleep that is over, or a step whose next attempt
-   * is due. The run and its node move on in one transaction, so a run that is running again never
-   * has its node left waiting: the sleep has succeeded, or the step runs its attempt.
+   * Resumes a run whose wait ended: a sleep that is over, a step whose next attempt is due, or a
+   * node whose children may have ended. The run and its node move on in one transaction, so a run
+   * that is running again never has its node left waiting: the sleep has succeeded, or the node
+   * runs again, the step its next attempt, a child node to look at its children.
    */
   private static async createForTimedResume(
     input: RunWorkflowResumeJobInput,
@@ -1043,6 +1051,17 @@ function restoreCompletedNodeOutput(input: {
     case "end":
       // What the run ends with; a declared output was checked when the node recorded it.
       return { ...output }
+    case "workflow":
+      return input.node.workflow.output === undefined
+        ? { ...output }
+        : {
+            ...validateWorkflowOutput({
+              workflowId: input.node.workflow.id,
+              output: input.node.workflow.output,
+              value: output,
+              valueTypesById: input.valueTypesById,
+            }),
+          }
     case "step":
       return {
         ...validateWorkflowStepOutput({

@@ -265,6 +265,8 @@ function resumedNodeChild(nodeRun: WorkflowNodeRunRecord): WorkflowNodeFailureId
       return { type: "agent", agentStepId: nodeRun.nodeId }
     case "sleep":
       return { type: "sleep" }
+    case "workflow":
+      return { type: "workflow", childWorkflowId: nodeRun.nodeId }
     // A step waits for its next attempt. An action never parks a run.
     default:
       return { type: "step", stepId: nodeRun.nodeId }
