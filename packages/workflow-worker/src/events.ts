@@ -72,6 +72,21 @@ export class EventsRuntimeWorkflowRunObserver implements WorkflowRunObserver {
           workflowId: run.workflowId,
           runId: run.id,
           waitingAt: context.waitingAt.toISOString(),
+          ...(run.parentRunId === undefined ? {} : { parentRunId: run.parentRunId }),
+        },
+      },
+    ])
+  }
+
+  async onRunResumed(run: WorkflowRunRecord, context: { readonly resumedAt: Date }): Promise<void> {
+    await this.emit([
+      {
+        type: "workflow.run.resumed",
+        payload: {
+          workflowId: run.workflowId,
+          runId: run.id,
+          resumedAt: context.resumedAt.toISOString(),
+          ...(run.parentRunId === undefined ? {} : { parentRunId: run.parentRunId }),
         },
       },
     ])

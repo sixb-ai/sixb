@@ -426,6 +426,7 @@ export class WorkflowRunSession {
     })
     const resumed = await resumeWorkflowRun(input, nodeRun)
     if (!resumed) return settledResumeResult(context)
+    await recorder.announceResumed(resumed.run, resumed.resumedAt)
     session.markSideEffectBoundaryPassed()
     const outputRecord: Record<string, unknown> = { ...output }
     state.current = outputRecord
@@ -504,6 +505,7 @@ export class WorkflowRunSession {
     session.markSideEffectBoundaryPassed()
     session.resumeFromIndex = sleeps ? nodeRun.nodeIndex + 1 : nodeRun.nodeIndex
 
+    await recorder.announceResumed(resumed.run, resumed.resumedAt)
     if (sleeps) await recorder.recordFinishedNode(resumed.node)
 
     return session
@@ -789,8 +791,13 @@ async function resumeWorkflowRun(
   input: RunWorkflowResumeJobInput,
   nodeRun: WorkflowNodeRunRecord,
   onResume?: NodeOnResume
-): Promise<{ readonly run: WorkflowRunRecord; readonly node?: WorkflowNodeRunRecord } | null> {
+): Promise<{
+  readonly run: WorkflowRunRecord
+  readonly node?: WorkflowNodeRunRecord
+  readonly resumedAt: Date
+} | null> {
   const { runtime, job } = input
+  const resumedAt = new Date()
 
   return runtime.storage.transaction(async (tx) => {
     const runs = tx.workflowRuns
@@ -800,12 +807,13 @@ async function resumeWorkflowRun(
       projectId: runtime.projectId,
       id: job.id,
       nodeRunId: nodeRun.id,
+      resumedAt,
       execution: job.execution,
       definitionHash: job.definitionHash,
     })
     if (resumed.outcome === "held") throw new RunOwnedElsewhereError(job.id, resumed.ownedUntil)
     if (resumed.outcome !== "resumed") return null
-    if (onResume === undefined) return { run: resumed.run }
+    if (onResume === undefined) return { run: resumed.run, resumedAt }
 
     const node =
       onResume === "reopen"
@@ -821,7 +829,7 @@ async function resumeWorkflowRun(
             executionToken: job.execution.token,
           })
 
-    return { run: resumed.run, node }
+    return { run: resumed.run, node, resumedAt }
   })
 }
 

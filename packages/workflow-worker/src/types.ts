@@ -95,6 +95,8 @@ export interface WorkflowRunObserver {
   onRunStarted(run: WorkflowRunRecord): Promise<void>
   onNodeStarted(node: WorkflowNodeRunRecord, context: WorkflowNodeLifecycleContext): Promise<void>
   onRunWaiting?(run: WorkflowRunRecord, context: WorkflowWaitingLifecycleContext): Promise<void>
+  /** A waiting run that a delivery took up again: its wait ended. */
+  onRunResumed?(run: WorkflowRunRecord, context: { readonly resumedAt: Date }): Promise<void>
   onNodeWaiting?(
     node: WorkflowNodeRunRecord,
     context: WorkflowNodeLifecycleContext & WorkflowWaitingLifecycleContext
