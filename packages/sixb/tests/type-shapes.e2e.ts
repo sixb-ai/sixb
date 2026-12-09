@@ -138,6 +138,9 @@ async function createJob(
       .objects(Job)
       .upsert({ properties: { ref, ...properties } })
   } finally {
+    // The upsert's commit starts the outbox publishing in the background. Storage closed under it
+    // waits out the pool's whole shutdown limit, five seconds, so the host stops first.
+    await host.closeBroker()
     await storage.close()
   }
 }
