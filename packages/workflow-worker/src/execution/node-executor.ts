@@ -63,6 +63,13 @@ export interface WorkflowNodeExecutor<
   prepare(
     input: WorkflowNodePrepareInput<TNode>
   ): PreparedWorkflowNode | Promise<PreparedWorkflowNode>
+  /**
+   * For a node whose input is computed once, such as a sleep's wake time: what it was given, read
+   * back from its record when a run recovers it, instead of computing it again.
+   */
+  restore?(
+    input: WorkflowNodePrepareInput<TNode> & { readonly nodeRun: WorkflowNodeRunRecord }
+  ): PreparedWorkflowNode
   execute(
     input: WorkflowNodeExecuteInput<TNode>
   ): WorkflowNodeOutcome | Promise<WorkflowNodeOutcome>

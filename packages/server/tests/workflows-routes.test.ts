@@ -203,6 +203,7 @@ describe("workflow routes", () => {
                 startedAt: new Date("2026-05-08T10:00:00.100Z"),
                 finishedAt: new Date("2026-05-08T10:00:00.900Z"),
                 error: CANCELLED_FAILURE,
+                attempt: 1,
               },
             ],
             hasMore: false,

@@ -170,6 +170,7 @@ const SHIPPED_MIGRATIONS = [
   "129-artifact-links",
   "130-workflow-run-waits",
   "131-workflow-definitions",
+  "132-workflow-node-attempts",
 ]
 
 const steps = postgresStorageMigrations.steps
@@ -727,6 +728,61 @@ describe("Postgres storage migrations", () => {
         limit: 10,
       })
       expect(due.map((run) => run.id)).toEqual(["agent-done"])
+    })
+  })
+
+  test("node runs from before 132 are on their first attempt, and a sleep is a node", async () => {
+    // Removal proof: drop 132's DROP CONSTRAINT; the old node type check rejects the sleep below.
+    // Drop its NOT VALID and the check validates every existing row under the table's lock. Drop
+    // 'intervention' from its list and the node run recorded before that kind was removed can no
+    // longer be cancelled.
+    const index = indexOf("132-workflow-node-attempts")
+    await withDatabase({ migrateThrough: index }, async ({ storage, sql, migrateThrough }) => {
+      const insertNode = (nodeIndex: number, nodeType: string) =>
+        sql.unsafe(
+          `INSERT INTO workflow_node_runs (project_id, id, workflow_run_id, workflow_id, node_index,
+             node_type, node_id, node_key, status, input, started_at)
+           VALUES ('project-a', $1, 'run', 'classify', $2, $3, $4, $4, 'succeeded', '{}', now())`,
+          [`run:node:${nodeIndex}`, nodeIndex, nodeType, `node-${nodeIndex}`]
+        )
+      await insertNode(0, "step")
+      await sql.unsafe(
+        `INSERT INTO workflow_node_runs (project_id, id, workflow_run_id, workflow_id, node_index,
+           node_type, node_id, node_key, status, input, started_at)
+         VALUES ('project-a', 'older:node:0', 'older', 'classify', 0, 'intervention', 'confirm',
+           'confirm', 'waiting', '{}', now())`
+      )
+
+      await migrateThrough(index + 1)
+      await insertNode(1, "sleep")
+      await sql.unsafe(
+        "UPDATE workflow_node_runs SET status = 'cancelled' WHERE id = 'older:node:0'"
+      )
+
+      const nodes = await storage.workflowRuns.nodes.list({
+        projectId: "project-a",
+        workflowRunId: "run",
+        order: "asc",
+      })
+      expect(
+        nodes.nodes.map(({ nodeType, attempt, earlierErrors }) => ({
+          nodeType,
+          attempt,
+          earlierErrors,
+        }))
+      ).toEqual([
+        { nodeType: "step", attempt: 1, earlierErrors: undefined },
+        { nodeType: "sleep", attempt: 1, earlierErrors: undefined },
+      ])
+
+      // Added without reading the rows there were, and still checked for every new one.
+      const [check] = await sql.unsafe<{ convalidated: boolean }[]>(
+        `SELECT convalidated FROM pg_constraint
+         WHERE conrelid = 'workflow_node_runs'::regclass
+           AND conname = 'workflow_node_runs_node_type_check'`
+      )
+      expect(check).toEqual({ convalidated: false })
+      expect(await insertNode(2, "branch").catch((error) => error)).toBeInstanceOf(Error)
     })
   })
 

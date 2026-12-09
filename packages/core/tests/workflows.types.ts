@@ -352,3 +352,38 @@ defineAgentStep("params-sandbox", {
 })
 
 void workflow
+
+// A step's attempt is part of its context; `.sleep()` keeps the flow typed around it.
+const loadThread = defineWorkflowStep("load-thread", { retry: { attempts: 5 }, timeoutMs: 60_000 })
+  .input({ transaction: ref(Transaction) })
+  .output({ transaction: ref(Transaction), followUpAt: "string" })
+  .run(({ input, runId, attempt, signal, attemptKey }) => {
+    type _RunId = Expect<Equal<typeof runId, string>>
+    type _Attempt = Expect<Equal<typeof attempt, number>>
+    type _Signal = Expect<Equal<typeof signal, AbortSignal>>
+    type _AttemptKey = Expect<Equal<typeof attemptKey, string>>
+    return { transaction: input.transaction, followUpAt: "2026-11-30T14:00:00.000Z" }
+  })
+const remind = defineWorkflowStep("remind")
+  .input({ transaction: ref(Transaction) })
+  .output({})
+  .run(() => ({}))
+
+const sleeping = defineWorkflow("follow-up")
+  .input({ transaction: ref(Transaction) })
+  .sleep(60_000)
+  .then(loadThread)
+  .sleep(({ steps }) => ({ until: steps.loadThread.followUpAt }))
+  .then(remind)
+void sleeping
+
+defineWorkflow("follow-up-typo")
+  .input({ transaction: ref(Transaction) })
+  .then(loadThread)
+  // @ts-expect-error a sleep returns { until }, a Date or an ISO string
+  .sleep(({ steps }) => ({ at: steps.loadThread.followUpAt }))
+
+defineWorkflowStep("bad-policy", {
+  // @ts-expect-error attempts is a number
+  retry: { attempts: "5" },
+})

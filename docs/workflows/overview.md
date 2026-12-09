@@ -38,7 +38,8 @@ export const invoiceReminder = defineWorkflow("invoice-reminder")
 `ref(Invoice)` declares an invoice reference containing `objectTypeId` and `primaryId`.
 The step's `sixb` context gives you access to objects, connectors, and other framework APIs.
 
-Steps run in order. Sixb validates their inputs and outputs, and a failed step stops the run.
+Steps run in order. Sixb validates their inputs and outputs. A step that throws tries again, up to
+3 attempts, and a step that still fails stops the run: see [Retries](runs.md#retries).
 
 ## Pass data between steps
 
@@ -216,12 +217,12 @@ export const invoiceReminder = defineWorkflow("invoice-reminder")
 
 Cron schedules do not supply input, so workflows attached to them must declare `.input({})`.
 
-See [How runs behave](runs.md) for run IDs, retries after a crash, waits and cancellation.
+See [How runs behave](runs.md) for run IDs, retries, time limits, sleeps, waits and cancellation.
 
 ## Change a workflow while runs wait
 
-A run waiting on an AI task resumes on the code you deploy next, not the code it started on. Before
-it goes on, it checks that nothing it already did has moved:
+A run waiting on an AI task, a sleep or a step's next attempt resumes on the code you deploy next,
+not the code it started on. Before it goes on, it checks that nothing it already did has moved:
 
 | Change to a node the run already started | The run |
 |---|---|

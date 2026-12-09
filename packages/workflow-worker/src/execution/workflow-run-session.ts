@@ -271,6 +271,9 @@ export class WorkflowRunSession {
   ): Promise<WorkflowRunSession | WorkflowRunResult> {
     const { workflow, run, nodeRun: resumeNode } = context
 
+    if (resumeNode.nodeType === "sleep" || resumeNode.nodeType === "step") {
+      return WorkflowRunSession.createForTimedResume(input, options, context)
+    }
     if (resumeNode.nodeType !== "agent") {
       throw createSixbError(
         "internal.unexpected",
@@ -417,6 +420,78 @@ export class WorkflowRunSession {
     state.currentSnapshot = nodeRun.output
     state.steps[agentNode.key] = outputRecord
     session.resumeFromIndex = nodeRun.nodeIndex + 1
+    return session
+  }
+
+  /**
+   * Resumes a run whose wait ended at its time: a sleep that is over, or a step whose next attempt
+   * is due. The run and its node move on in one transaction, so a run that is running again never
+   * has its node left waiting: the sleep has succeeded, or the step runs its attempt.
+   */
+  private static async createForTimedResume(
+    input: RunWorkflowResumeJobInput,
+    options: { readonly executors: WorkflowNodeExecutorRegistry },
+    context: WorkflowResumeContext
+  ): Promise<WorkflowRunSession | WorkflowRunResult> {
+    const { runtime, job } = input
+    const { workflow, valueTypesById, run, nodeRun } = context
+
+    if (run.status === "running") {
+      assertHeldByThisDelivery(run, job)
+      return WorkflowRunSession.recoverRunning(input, options)
+    }
+
+    // A delivery older than the run's state: the run ended, cancelled for one, or moved on.
+    if (!waitsOnNode(run, nodeRun.id)) return settledResumeResult(context)
+
+    const nodeRuns = await runtime.workflowRuns.nodes.list({
+      projectId: runtime.projectId,
+      workflowRunId: job.id,
+      order: "asc",
+    })
+
+    // The sleep or step it waits on included: a deploy may have moved what the run already did.
+    assertStartedNodesUnchanged({ workflow, workflowRunId: run.id, nodeRuns: nodeRuns.nodes })
+
+    const sleeps = nodeRun.nodeType === "sleep"
+    const state = reconstructWorkflowState({
+      workflow,
+      run,
+      nodeRuns: nodeRuns.nodes,
+      upToNodeIndex: nodeRun.nodeIndex,
+      valueTypesById,
+    })
+    const completedBefore = nodeRuns.nodes.filter(
+      (completed) => completed.nodeIndex < nodeRun.nodeIndex && completed.status === "succeeded"
+    )
+
+    // The node moves with the run: a running run never has its sleep or its step left waiting.
+    const resumed = await resumeWorkflowRun(input, nodeRun, sleeps ? "finish" : "reopen")
+    if (!resumed?.node) return settledResumeResult(context)
+
+    const recorder = new WorkflowRunRecorder({
+      projectId: runtime.projectId,
+      workflow,
+      runId: job.id,
+      workflowRuns: runtime.workflowRuns,
+      observer: input.observer ?? noopWorkflowRunObserver,
+      initialCompletedNodes: completedBefore,
+      ...(sleeps ? {} : { initialRunningNode: resumed.node }),
+      alreadyStarted: true,
+      execution: job.execution,
+    })
+    const session = WorkflowRunSession.createResumedSession({
+      input,
+      options,
+      context,
+      state,
+      recorder,
+    })
+    session.markSideEffectBoundaryPassed()
+    session.resumeFromIndex = sleeps ? nodeRun.nodeIndex + 1 : nodeRun.nodeIndex
+
+    if (sleeps) await recorder.recordFinishedNode(resumed.node)
+
     return session
   }
 
@@ -664,26 +739,56 @@ function completedWorkflowResumeResult(
 }
 
 /**
- * Takes the waiting run for this execution, on the shape it was just checked against. Two
- * deliveries of one wake both get here: the one that loses finds the run held, and comes back once
- * it is released, or finds it moved on, and stops.
+ * What the node a run waited on becomes as the run resumes: finished, for a sleep that is over, or
+ * running again, for a step's next attempt. An agent step's node finished already, and is left as
+ * it is.
+ */
+type NodeOnResume = "finish" | "reopen"
+
+/**
+ * Takes the waiting run for this execution, on the shape it was just checked against, and moves
+ * the node it waited on as `onResume` says in the same transaction. Two deliveries of one wake
+ * both get here: the one that loses finds the run held, and comes back once it is released, or
+ * finds it moved on, and stops.
  */
 async function resumeWorkflowRun(
   input: RunWorkflowResumeJobInput,
-  nodeRun: WorkflowNodeRunRecord
-): Promise<WorkflowRunRecord | null> {
+  nodeRun: WorkflowNodeRunRecord,
+  onResume?: NodeOnResume
+): Promise<{ readonly run: WorkflowRunRecord; readonly node?: WorkflowNodeRunRecord } | null> {
   const { runtime, job } = input
 
-  const resumed = await runtime.workflowRuns.resume({
-    projectId: runtime.projectId,
-    id: job.id,
-    nodeRunId: nodeRun.id,
-    execution: job.execution,
-    definitionHash: job.definitionHash,
-  })
-  if (resumed.outcome === "held") throw new RunOwnedElsewhereError(job.id, resumed.ownedUntil)
+  return runtime.storage.transaction(async (tx) => {
+    const runs = tx.workflowRuns
+    if (!runs) throw new Error("[SixbWorkflowWorker] Workflow storage disappeared during a resume.")
 
-  return resumed.outcome === "resumed" ? resumed.run : null
+    const resumed = await runs.resume({
+      projectId: runtime.projectId,
+      id: job.id,
+      nodeRunId: nodeRun.id,
+      execution: job.execution,
+      definitionHash: job.definitionHash,
+    })
+    if (resumed.outcome === "held") throw new RunOwnedElsewhereError(job.id, resumed.ownedUntil)
+    if (resumed.outcome !== "resumed") return null
+    if (onResume === undefined) return { run: resumed.run }
+
+    const node =
+      onResume === "reopen"
+        ? await runs.nodes.resume({
+            projectId: runtime.projectId,
+            id: nodeRun.id,
+            executionToken: job.execution.token,
+          })
+        : await runs.nodes.finish({
+            projectId: runtime.projectId,
+            id: nodeRun.id,
+            status: "succeeded",
+            executionToken: job.execution.token,
+          })
+
+    return { run: resumed.run, node }
+  })
 }
 
 function requireWorkflow(
@@ -877,6 +982,7 @@ function restoreCompletedNodeOutput(input: {
 
   switch (input.node.type) {
     case "action":
+    case "sleep":
       return null
     case "step":
       return {

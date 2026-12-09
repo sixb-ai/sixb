@@ -18,7 +18,7 @@ export {
   type FailWaitingWorkflowRunInput,
   failWaitingWorkflowRun,
 } from "./end-waiting-run"
-export { WorkflowDefinitionError, WorkflowValidationError } from "./errors"
+export { WorkflowDefinitionError, WorkflowStepError, WorkflowValidationError } from "./errors"
 export type { WorkflowNodeFailureIdentity } from "./failure"
 export { createWorkflowNodeFailure, unwrapWorkflowNodeFailure } from "./failure"
 export type {
@@ -27,6 +27,12 @@ export type {
   WorkflowRunRequestResult,
 } from "./request"
 export { requestWorkflowRun } from "./request"
+export {
+  isRetryableStepError,
+  resolveStepRetryPolicy,
+  STEP_RETRY_DEFAULTS,
+  stepRetryDelayMs,
+} from "./retry"
 export {
   type AutomaticWorkflowExecutionSource,
   type AutomaticWorkflowRunDispatchInput,
@@ -59,6 +65,7 @@ export type {
   AgentStepPromptBuilder,
   AgentStepPromptContext,
   DefineAgentStepConfig,
+  DefineWorkflowStepOptions,
   DerivedWorkflowNodeKey,
   InferAgentStepInput,
   InferAgentStepOutput,
@@ -88,9 +95,12 @@ export type {
   WorkflowRuntimeFacade,
   WorkflowScheduleMapper,
   WorkflowScheduleTriggerDefinition,
+  WorkflowSleepNodeDefinition,
+  WorkflowSleepUntil,
   WorkflowStepMapper,
   WorkflowStepNodeDefinition,
   WorkflowStepOutputs,
+  WorkflowStepRetryPolicy,
   WorkflowTriggerDefinition,
 } from "./types"
 export {

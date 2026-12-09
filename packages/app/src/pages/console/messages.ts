@@ -17,7 +17,13 @@ export const en = {
     stepsDescription:
       "Each step the run reached, in order. Open one to see what it read and wrote.",
     noSteps: "No step has started yet.",
-    nodeKinds: { step: "Step", action: "Action", agent: "Agent" },
+    nodeKinds: { step: "Step", action: "Action", agent: "Agent", sleep: "Sleep" },
+    /** Why a run waits on the node, with when it is due: "Retrying in 8s". */
+    retryingIn: (wait: string) => `Retrying in ${wait}`,
+    retryingNow: "Retrying now",
+    sleepingUntil: (time: string) => `Sleeping until ${time}`,
+    attempt: (attempt: number) => `Attempt ${attempt}`,
+    earlierAttempts: "Earlier attempts",
     agentTrace: "What the agent did",
     agentLoading: "Loading what the agent did…",
     agentUnavailable: "What the agent did could not be loaded.",
@@ -133,7 +139,12 @@ export const fr: Translation<ConsoleMessages> = {
     stepsDescription:
       "Chaque étape atteinte par l’exécution, dans l’ordre. Ouvrez-en une pour voir ce qu’elle a lu et écrit.",
     noSteps: "Aucune étape n’a encore commencé.",
-    nodeKinds: { step: "Étape", action: "Action", agent: "Agent" },
+    nodeKinds: { step: "Étape", action: "Action", agent: "Agent", sleep: "Pause" },
+    retryingIn: (wait: string) => `Nouvelle tentative dans ${wait}`,
+    retryingNow: "Nouvelle tentative imminente",
+    sleepingUntil: (time: string) => `En pause jusqu’à ${time}`,
+    attempt: (attempt: number) => `Tentative ${attempt}`,
+    earlierAttempts: "Tentatives précédentes",
     agentTrace: "Ce qu’a fait l’agent",
     agentLoading: "Chargement de ce qu’a fait l’agent…",
     agentUnavailable: "Impossible de charger ce qu’a fait l’agent.",

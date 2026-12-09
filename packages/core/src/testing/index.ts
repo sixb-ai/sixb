@@ -268,6 +268,7 @@ export {
   createTestAutomaticWorkflowExecution,
   createTestWorkflowExecution,
 } from "./workflow-execution"
+export { runWorkflowNodeAttemptsContractSuite } from "./workflow-node-attempts-contract"
 export {
   runWorkflowRunShapeContractSuite,
   type WorkflowRunShapeContractSuiteOptions,
