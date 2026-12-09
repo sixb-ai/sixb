@@ -7,7 +7,17 @@ import {
 import { useLocale } from "@sixb/ui/lib/i18n"
 import { cn } from "@sixb/ui/lib/utils"
 import { useQuery } from "@tanstack/react-query"
-import { Bot, ChevronRight, Cog, Flag, GitBranch, Hourglass, Workflow, Zap } from "lucide-react"
+import {
+  Bot,
+  ChevronRight,
+  Cog,
+  Flag,
+  GitBranch,
+  Hourglass,
+  Repeat,
+  Workflow,
+  Zap,
+} from "lucide-react"
 import { type ComponentType, useMemo, useState } from "react"
 import { useParams } from "react-router-dom"
 import { AgentExecutionTrace } from "../../agent/agent-execution-trace"
@@ -42,7 +52,7 @@ import { RunLogs } from "./logs"
 import { useConsoleMessages } from "./messages"
 import { conditionLabel, workflowNodeIoSchemas, workflowSchemas } from "./ontology/workflows/utils"
 import { PillSkeleton, StatsSkeleton } from "./skeletons"
-import { ChildRuns } from "./workflow-run-children"
+import { ChildRuns, childrenEnded, childrenExpected } from "./workflow-run-children"
 
 type Run = GetWorkflowRunResponse["run"]
 type RunNode = GetWorkflowRunResponse["nodes"][number]
@@ -55,6 +65,7 @@ const nodeIcons: Record<RunNode["nodeType"], ComponentType<{ readonly className?
   sleep: Hourglass,
   end: Flag,
   workflow: GitBranch,
+  forEach: Repeat,
 }
 
 const noSchemas: readonly unknown[] = []
@@ -256,6 +267,14 @@ function StepRow({
           <span className="block truncate text-sm font-medium">{humanize(node.nodeKey)}</span>
           <span className="mt-0.5 flex items-center gap-1.5 text-[0.8125rem] text-muted-foreground">
             <span>{messages.nodeKinds[node.nodeType]}</span>
+            {node.children ? (
+              <>
+                <MetaDot />
+                <span className="tabular-nums">
+                  {messages.childrenDone(childrenEnded(node.children), childrenExpected(node))}
+                </span>
+              </>
+            ) : null}
             {node.attempt > 1 ? (
               <>
                 <MetaDot />

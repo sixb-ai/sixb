@@ -28602,6 +28602,45 @@
                                   },
                                   "required": ["type", "id", "key", "workflowId"],
                                   "additionalProperties": false
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "type": {
+                                      "type": "string",
+                                      "enum": ["forEach"]
+                                    },
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "key": {
+                                      "type": "string"
+                                    },
+                                    "workflowId": {
+                                      "type": "string"
+                                    },
+                                    "concurrency": {
+                                      "type": "integer",
+                                      "exclusiveMinimum": true,
+                                      "minimum": 0
+                                    },
+                                    "results": {
+                                      "type": "boolean"
+                                    },
+                                    "allowFailures": {
+                                      "type": "boolean"
+                                    }
+                                  },
+                                  "required": [
+                                    "type",
+                                    "id",
+                                    "key",
+                                    "workflowId",
+                                    "concurrency",
+                                    "results",
+                                    "allowFailures"
+                                  ],
+                                  "additionalProperties": false
                                 }
                               ]
                             },
@@ -29470,6 +29509,45 @@
                                   }
                                 },
                                 "required": ["type", "id", "key", "workflowId"],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "type": {
+                                    "type": "string",
+                                    "enum": ["forEach"]
+                                  },
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "key": {
+                                    "type": "string"
+                                  },
+                                  "workflowId": {
+                                    "type": "string"
+                                  },
+                                  "concurrency": {
+                                    "type": "integer",
+                                    "exclusiveMinimum": true,
+                                    "minimum": 0
+                                  },
+                                  "results": {
+                                    "type": "boolean"
+                                  },
+                                  "allowFailures": {
+                                    "type": "boolean"
+                                  }
+                                },
+                                "required": [
+                                  "type",
+                                  "id",
+                                  "key",
+                                  "workflowId",
+                                  "concurrency",
+                                  "results",
+                                  "allowFailures"
+                                ],
                                 "additionalProperties": false
                               }
                             ]
@@ -30552,7 +30630,15 @@
                           },
                           "nodeType": {
                             "type": "string",
-                            "enum": ["step", "action", "agent", "sleep", "end", "workflow"]
+                            "enum": [
+                              "step",
+                              "action",
+                              "agent",
+                              "sleep",
+                              "end",
+                              "workflow",
+                              "forEach"
+                            ]
                           },
                           "nodeId": {
                             "type": "string"
@@ -32580,7 +32666,15 @@
                           },
                           "nodeType": {
                             "type": "string",
-                            "enum": ["step", "action", "agent", "sleep", "end", "workflow"]
+                            "enum": [
+                              "step",
+                              "action",
+                              "agent",
+                              "sleep",
+                              "end",
+                              "workflow",
+                              "forEach"
+                            ]
                           },
                           "nodeId": {
                             "type": "string"

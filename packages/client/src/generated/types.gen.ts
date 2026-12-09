@@ -9402,6 +9402,15 @@ export type ListWorkflowsResponses = {
             key: string
             workflowId: string
           }
+        | {
+            type: "forEach"
+            id: string
+            key: string
+            workflowId: string
+            concurrency: number
+            results: boolean
+            allowFailures: boolean
+          }
       ) & {
         condition?:
           | {
@@ -9678,6 +9687,15 @@ export type GetWorkflowResponses = {
             id: string
             key: string
             workflowId: string
+          }
+        | {
+            type: "forEach"
+            id: string
+            key: string
+            workflowId: string
+            concurrency: number
+            results: boolean
+            allowFailures: boolean
           }
       ) & {
         condition?:
@@ -10018,7 +10036,7 @@ export type GetWorkflowRunResponses = {
       workflowRunId: string
       workflowId: string
       nodeIndex: number
-      nodeType: "step" | "action" | "agent" | "sleep" | "end" | "workflow"
+      nodeType: "step" | "action" | "agent" | "sleep" | "end" | "workflow" | "forEach"
       nodeId: string
       nodeKey: string
       status: "running" | "waiting" | "succeeded" | "failed" | "cancelled" | "skipped"
@@ -10787,7 +10805,7 @@ export type CancelWorkflowRunResponses = {
       workflowRunId: string
       workflowId: string
       nodeIndex: number
-      nodeType: "step" | "action" | "agent" | "sleep" | "end" | "workflow"
+      nodeType: "step" | "action" | "agent" | "sleep" | "end" | "workflow" | "forEach"
       nodeId: string
       nodeKey: string
       status: "running" | "waiting" | "succeeded" | "failed" | "cancelled" | "skipped"

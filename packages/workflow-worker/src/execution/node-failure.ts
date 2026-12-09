@@ -56,6 +56,7 @@ function workflowNodeFailureChild(
     case "end":
       return { type: "end" }
     case "workflow":
+    case "forEach":
       return { type: "workflow", childWorkflowId: node.workflow.id }
   }
 }

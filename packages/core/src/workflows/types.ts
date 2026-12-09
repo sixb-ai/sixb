@@ -495,6 +495,43 @@ export interface WorkflowChildNodeDefinition<
   readonly condition?: Predicate
 }
 
+/** How `.forEach()` runs its children. */
+export interface WorkflowForEachOptions {
+  /** Children in progress at once. Defaults to 10, at most 100. */
+  readonly concurrency?: number
+  /** Collect the children's outputs, in item order, `null` for a failed one. Off by default. */
+  readonly results?: boolean
+  /** End the node `succeeded` even when children failed. Off by default. */
+  readonly allowFailures?: boolean
+}
+
+/** The items `.forEach()` starts one child for: each is the input of one child run. */
+export type WorkflowForEachItems<
+  TInput extends Record<string, unknown>,
+  TSteps extends WorkflowStepOutputs,
+  TItem extends Record<string, unknown>,
+> = (ctx: WorkflowMapperContext<TInput, TSteps>) => readonly TItem[]
+
+/**
+ * `.forEach(childWorkflow, items, options)`: one child run per item, at most `concurrency` at once.
+ * The items are computed once, and each is stored in its child, never in this node.
+ */
+export interface WorkflowForEachNodeDefinition<
+  TWorkflow extends WorkflowDefinition = WorkflowDefinition,
+  TItems = unknown,
+> {
+  readonly type: "forEach"
+  readonly id: TWorkflow["id"]
+  readonly key: DerivedWorkflowNodeKey<TWorkflow["id"]>
+  readonly workflow: TWorkflow
+  readonly items: TItems
+  readonly concurrency: number
+  readonly results: boolean
+  readonly allowFailures: boolean
+  /** Runs the node only when it holds; otherwise the node is skipped. */
+  readonly condition?: Predicate
+}
+
 export type WorkflowNodeDefinition =
   | WorkflowStepNodeDefinition
   | WorkflowActionNodeDefinition
@@ -502,6 +539,7 @@ export type WorkflowNodeDefinition =
   | WorkflowSleepNodeDefinition
   | WorkflowEndNodeDefinition
   | WorkflowChildNodeDefinition
+  | WorkflowForEachNodeDefinition
 
 /** `TSkipped` is `undefined` for a node that runs on a condition, which may have been skipped. */
 type AddStepOutput<
@@ -563,6 +601,16 @@ export type WorkflowChildOutput<TWorkflow extends WorkflowDefinition> =
     : InferWorkflowOutput<TWorkflow> extends Record<string, unknown>
       ? InferWorkflowOutput<TWorkflow>
       : { runId: string }
+
+/** What a `.forEach()` node gives the next: counts, and the outputs when `results` asks for them. */
+export type WorkflowForEachOutput<
+  TWorkflow extends WorkflowDefinition,
+  TOptions extends WorkflowForEachOptions | undefined,
+> = Simplify<
+  { succeeded: number; failed: number } & (TOptions extends { readonly results: true }
+    ? { results: (InferWorkflowOutput<TWorkflow> | null)[] }
+    : unknown)
+>
 
 type AddNodeOutput<
   TSteps extends WorkflowStepOutputs,
@@ -794,6 +842,35 @@ export interface WorkflowChainDefinition<
     TSteps,
     TOutput
   >
+  /**
+   * Starts one run of `workflow` per item `items` returns, at most `concurrency` at once, and waits
+   * for all of them to end. The items are computed once, and each is stored in its child run.
+   */
+  forEach<
+    const TWorkflow extends WorkflowDefinition,
+    const TOptions extends WorkflowForEachOptions | undefined = undefined,
+  >(
+    workflow: TWorkflow,
+    items: WorkflowForEachItems<
+      InferSchemaOrRefRecord<TInput>,
+      TSteps,
+      InferWorkflowInput<TWorkflow>
+    >,
+    options?: TOptions
+  ): WorkflowChainDefinition<
+    TId,
+    TInput,
+    Append<
+      TNodes,
+      WorkflowForEachNodeDefinition<
+        TWorkflow,
+        WorkflowForEachItems<InferSchemaOrRefRecord<TInput>, TSteps, InferWorkflowInput<TWorkflow>>
+      >
+    >,
+    WorkflowForEachOutput<TWorkflow, TOptions>,
+    AddNodeOutput<TSteps, TWorkflow["id"], WorkflowForEachOutput<TWorkflow, TOptions>>,
+    TOutput
+  >
   /** Parks the run for `durationMs`, without holding a worker, then passes the output on. */
   sleep(
     durationMs: number
@@ -986,6 +1063,32 @@ export interface WorkflowConditionalBuilder<
     TSteps,
     TOutput
   >
+  /** Starts one run of `workflow` per item, as `.forEach()` does, only when the condition holds. */
+  forEach<
+    const TWorkflow extends WorkflowDefinition,
+    const TOptions extends WorkflowForEachOptions | undefined = undefined,
+  >(
+    workflow: TWorkflow,
+    items: WorkflowForEachItems<
+      InferSchemaOrRefRecord<TInput>,
+      TSteps,
+      InferWorkflowInput<TWorkflow>
+    >,
+    options?: TOptions
+  ): WorkflowChainDefinition<
+    TId,
+    TInput,
+    Append<
+      TNodes,
+      WorkflowForEachNodeDefinition<
+        TWorkflow,
+        WorkflowForEachItems<InferSchemaOrRefRecord<TInput>, TSteps, InferWorkflowInput<TWorkflow>>
+      >
+    >,
+    TCurrent | WorkflowForEachOutput<TWorkflow, TOptions>,
+    AddNodeOutput<TSteps, TWorkflow["id"], WorkflowForEachOutput<TWorkflow, TOptions>, undefined>,
+    TOutput
+  >
   sleep(
     durationMs: number
   ): WorkflowChainDefinition<
@@ -1148,6 +1251,34 @@ export interface WorkflowDraftBuilder<
     ],
     TCurrent,
     TSteps,
+    TOutput
+  >
+  /**
+   * Starts one run of `workflow` per item `items` returns, at most `concurrency` at once, and waits
+   * for all of them to end. The items are computed once, and each is stored in its child run.
+   */
+  forEach<
+    const TWorkflow extends WorkflowDefinition,
+    const TOptions extends WorkflowForEachOptions | undefined = undefined,
+  >(
+    workflow: TWorkflow,
+    items: WorkflowForEachItems<
+      InferSchemaOrRefRecord<TInput>,
+      TSteps,
+      InferWorkflowInput<TWorkflow>
+    >,
+    options?: TOptions
+  ): WorkflowChainDefinition<
+    TId,
+    TInput,
+    [
+      WorkflowForEachNodeDefinition<
+        TWorkflow,
+        WorkflowForEachItems<InferSchemaOrRefRecord<TInput>, TSteps, InferWorkflowInput<TWorkflow>>
+      >,
+    ],
+    WorkflowForEachOutput<TWorkflow, TOptions>,
+    AddNodeOutput<TSteps, TWorkflow["id"], WorkflowForEachOutput<TWorkflow, TOptions>>,
     TOutput
   >
   sleep(

@@ -135,6 +135,16 @@ const WorkflowNodeSchema = z
       /** The workflow the node starts a run of. */
       workflowId: z.string(),
     }),
+    z.object({
+      type: z.literal("forEach"),
+      id: z.string(),
+      key: z.string(),
+      /** The workflow the node starts one run of per item. */
+      workflowId: z.string(),
+      concurrency: z.number().int().positive(),
+      results: z.boolean(),
+      allowFailures: z.boolean(),
+    }),
   ])
   .and(
     z.object({
@@ -204,7 +214,7 @@ export const WorkflowNodeRunSchema = z.object({
   workflowRunId: z.string(),
   workflowId: z.string(),
   nodeIndex: z.number(),
-  nodeType: z.enum(["step", "action", "agent", "sleep", "end", "workflow"]),
+  nodeType: z.enum(["step", "action", "agent", "sleep", "end", "workflow", "forEach"]),
   nodeId: z.string(),
   nodeKey: z.string(),
   /** `skipped`: the node runs on a condition, which was false. */

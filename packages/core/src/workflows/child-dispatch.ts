@@ -16,6 +16,7 @@ export interface WorkflowChildRunRequest {
   readonly id: string
   readonly workflow: WorkflowDefinition
   readonly input: WorkflowIOSnapshot
+  readonly itemIndex?: number
 }
 
 export interface DispatchWorkflowChildrenInput {
@@ -30,6 +31,8 @@ export interface DispatchWorkflowChildrenInput {
     readonly executionId: string
     readonly executionToken: string
   }
+  /** For a `.forEach()`: how many of the node's children may be in progress at once. */
+  readonly siblingLimit?: number
   readonly children: readonly WorkflowChildRunRequest[]
 }
 
@@ -41,8 +44,8 @@ export interface DispatchWorkflowChildrenInput {
  * queued run, since their parent waits on them by id.
  *
  * Batches commit in order, so the children that exist after a crash are the first ones: a node
- * that starts again from the count it finds starts each child once. After each batch, its
- * children's jobs are asked for.
+ * that starts again from the count it finds starts each child once. After each batch, the jobs of
+ * the children that may start are asked for.
  */
 export async function dispatchWorkflowChildren(
   input: DispatchWorkflowChildrenInput
@@ -77,7 +80,7 @@ export async function dispatchWorkflowChildren(
           origin: { type: "execution", parent: parentExecution },
         })
       )
-      for (const execution of executions) await tx.executions.create(execution)
+      await tx.executions.createMany(executions)
 
       const children: QueueWorkflowChildRunInput[] = batch.map((child, index) => {
         const concurrencyKey = workflowRunConcurrencyKey(child.workflow, child.input)
@@ -87,6 +90,7 @@ export async function dispatchWorkflowChildren(
           workflowId: child.workflow.id,
           input: child.input,
           ...(concurrencyKey === undefined ? {} : { concurrencyKey }),
+          ...(child.itemIndex === undefined ? {} : { itemIndex: child.itemIndex }),
         }
       })
 
@@ -96,6 +100,7 @@ export async function dispatchWorkflowChildren(
         parentNodeRunId: parent.nodeRunId,
         executionToken: parent.executionToken,
         queuedAt,
+        ...(input.siblingLimit === undefined ? {} : { siblingLimit: input.siblingLimit }),
         runs: children,
       })
     })
@@ -117,7 +122,8 @@ export async function dispatchWorkflowChildren(
       { source: "Sixb" }
     )
 
-    // The children start while the next batch is written.
+    // The children that may start now start while the next batch is written: all of them, or a
+    // `.forEach()`'s first window, which the batch admitted.
     await enqueueChildren(input, runs)
     queued.push(...runs)
   }
@@ -130,12 +136,13 @@ async function enqueueChildren(
   input: DispatchWorkflowChildrenInput,
   runs: readonly WorkflowRunRecord[]
 ): Promise<void> {
-  if (runs.length === 0) return
+  const ready = runs.filter((run) => input.siblingLimit === undefined || run.admittedAt)
+  if (ready.length === 0) return
 
   await input.queue
     .enqueue({
       projectId: input.projectId,
-      jobs: runs.map((run) => ({
+      jobs: ready.map((run) => ({
         id: run.id,
         type: "workflow.run.requested" as const,
         payload: { runId: run.id },

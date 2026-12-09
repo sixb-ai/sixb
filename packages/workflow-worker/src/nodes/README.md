@@ -95,27 +95,40 @@ which also owns its serialized form, `workflowConditionShape`). Its fields are f
   fit fails with `workflow.node_failed`, naming the node it comes from (the end node, or the last
   node that returned an output) and the fields, never their values (`outputMismatch`).
 
-## Child workflows (`child-node-executors.ts`, `execution/children.ts`)
+## Child workflows (`child-node-executors.ts`, `for-each-node-executor.ts`, `execution/children.ts`)
 
-`.then(childWorkflow)` is a `workflow` node. It starts a child run, parks with
-`reason: "children"`, and finishes once the child has ended.
+`.then(childWorkflow)` is a `workflow` node, `.forEach(childWorkflow, items)` a `forEach` node.
+Both start child runs, park with `reason: "children"`, and finish once every child has ended.
 
 - **Starting.** The node counts its children (`children.count`, grouped by status), and starts the
-  one it has not started yet through core's `dispatchWorkflowChildren`: one transaction that writes
-  the child's execution (caused by the parent's, so it keeps its requester) and its run.
-  `children.queue` locks the node's row, then the parent's, and checks its token: a parent
-  cancelled or taken over meanwhile starts nothing. The child gets its job once that commits.
-- **Ids.** `workflowChildRunId`: `<runId>:workflow:<nodeIndex>`.
-- **Waking the parent.** In pg, the node's row counts its children not ended (`children_active`).
-  A child's end takes it down under the row's lock, at READ COMMITTED asked for explicitly, so the
-  next end waits for it and reads what it wrote; at a stricter level it fails rather than
-  miscounts. The last one makes the parent due (`wake`, which a parent still running keeps for its
-  park). The park counts again under the run's lock (`alongside`). A parent also parks with a wake
-  time 15 minutes out, a last resort.
+  ones from that count on, through core's `dispatchWorkflowChildren`: batches of 200, each one
+  transaction that writes the children's executions in one statement (caused by the parent's, so
+  they keep its requester) and their runs. `children.queue` locks the node's row, then the parent's,
+  and checks its token: a parent cancelled or taken over meanwhile starts nothing more. Batches
+  commit in order, so after a crash the children that exist are the first ones, and the count says
+  where to go on. Each batch's startable children get their jobs once it commits.
+- **Items.** A `forEach` node records `{ items, itemsHash }`. Its items are computed in `prepare`,
+  and again only by a run recovered mid-dispatch, which fails with `workflow.definition_changed`
+  unless they hash the same.
+- **Ids.** `workflowChildRunId`: `<runId>:workflow:<nodeIndex>` and `…:<itemIndex>`.
+- **Concurrency is admission.** A `forEach` child records its node's `concurrency` as
+  `siblingLimit`, and starts only once its node admits it (`admittedAt`). The batch that queues
+  children admits the first window; each child that ends admits the next ones its slot frees, in
+  item order, in the transaction that ends it, and asks for exactly their jobs after commit
+  (`enqueueAdmittedChildren`). A claim takes an admitted child without reading its siblings, and
+  settles one not admitted, or whose parent has ended. A child not admitted holds no place in its
+  key's line, and a key's line is ordered `(queued_at, item_index, id)`, so a child with its own
+  `.concurrency()` key never waits on a sibling that waits on it.
+- **Waking the parent.** In pg, the node's row counts its children not ended and its admitted ones
+  not ended (`children_active`, `children_admitted`). A child's end takes them down under the row's
+  lock, at READ COMMITTED asked for explicitly, so the next end waits for it and reads what it
+  wrote; at a stricter level it fails rather than miscounts. The last one makes the parent due
+  (`wake`, which a parent still running keeps for its park). The park counts again under the run's
+  lock (`alongside`). A parent also parks with a wake time 15 minutes out, a last resort.
 - **Resuming.** A resume takes the node back to running, as for a step's attempt, and the node runs
-  again: it reads the count, and finishes or parks again.
+  again: it reads the count, never the items, and finishes or parks again.
 - **Cancel.** A run that fails or is cancelled with children still active asks for its resume job
   (`wakeAfterWorkflowRunEnded`). Its delivery ends a batch of them (`cancelWorkflowChildren`,
   1,000 at a time) and asks again while some are left; each child it ends asks for its own, so a
-  tree ends a level at a time, on workers, never in a request. A claim refuses a child whose parent
-  has ended. The runs pass ends what a crash left (`children.listOrphaned`).
+  tree ends a level at a time, on workers, never in a request. The runs pass ends what a crash left
+  (`children.listOrphaned`), and re-asks for admitted children without a job.
