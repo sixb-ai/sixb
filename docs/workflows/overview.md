@@ -217,7 +217,8 @@ export const invoiceReminder = defineWorkflow("invoice-reminder")
 
 Cron schedules do not supply input, so workflows attached to them must declare `.input({})`.
 
-See [How runs behave](runs.md) for run IDs, retries, time limits, sleeps, waits and cancellation.
+See [How runs behave](runs.md) for run IDs, retries, time limits, sleeps, waits and cancellation, and
+[One run at a time per key](concurrency.md) to keep runs of one thread from overlapping.
 
 ## Change a workflow while runs wait
 

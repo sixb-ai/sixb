@@ -155,6 +155,11 @@ export function planRunClaim<TRun extends ClaimableRun>(
 type LostRunCandidate = ClaimableRun & {
   readonly projectId: string
   readonly queuedAt?: Date
+  /**
+   * For a queued run that waits its turn behind others: since when it has had room to start. It
+   * is lost, and goes stale, from then, not from when it was queued.
+   */
+  readonly roomSince?: Date
 }
 
 /** Whether a lost run has been lost for so long that it should end, not go on. */
@@ -188,7 +193,8 @@ export function selectLostRuns<TRun extends LostRunCandidate>(
 
 function isLostRun(run: LostRunCandidate, input: ListLostRunsInput): boolean {
   if (run.status === "queued") {
-    return run.queuedAt !== undefined && run.queuedAt.getTime() <= input.queuedBefore.getTime()
+    const since = run.roomSince ?? run.queuedAt
+    return since !== undefined && since.getTime() <= input.queuedBefore.getTime()
   }
   if (run.status !== "running") return false
 
@@ -198,6 +204,8 @@ function isLostRun(run: LostRunCandidate, input: ListLostRunsInput): boolean {
 }
 
 function lostSince(run: Omit<LostRunCandidate, "projectId">): number {
+  if (run.status === "queued" && run.roomSince) return run.roomSince.valueOf()
+
   return (run.execution?.queueLeaseExpiresAt ?? run.startedAt ?? run.queuedAt ?? 0).valueOf()
 }
 

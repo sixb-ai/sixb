@@ -11,7 +11,7 @@ import { getDatasetIngestRuntime, setApiPublicOrigin } from "@sixb/core/internal
 import { checkPipelineMarkings, getAppliedMarkings } from "@sixb/core/internal/security"
 import { SyncRunDispatcher } from "@sixb/core/internal/syncs"
 import type { Worker } from "@sixb/core/internal/workers"
-import { WorkflowRunDispatcher } from "@sixb/core/internal/workflows"
+import { WorkflowRunDispatcher, workflowConcurrencyLimits } from "@sixb/core/internal/workflows"
 import { assertLakeDatasetDefinitionsCompatible } from "@sixb/core/lake-storage"
 import { LakeWorker } from "@sixb/lake-worker"
 import {
@@ -202,7 +202,16 @@ export async function startOrchestratorRuntime(
         ? { ingest: { inbox: datasetIngest, queue: sixb.queues.lake, reporter: sixb } }
         : {}),
       ...(hasRecoverableRuns(sixb)
-        ? { runs: { storage: sixb.storage, queues: sixb.queues, events: sixb.events } }
+        ? {
+            runs: {
+              storage: sixb.storage,
+              queues: sixb.queues,
+              events: sixb.events,
+              workflowConcurrencyLimits: workflowConcurrencyLimits(
+                sixb.definitions.workflows.list()
+              ),
+            },
+          }
         : {}),
     })
   )

@@ -75,6 +75,7 @@ async function startProcess(options: {
   readonly schemaName: string
   readonly queues: InMemoryQueues
   readonly version?: ProjectVersion
+  readonly worker?: boolean
 }) {
   const { host, storage } = createProjectHost({
     connectionString,
@@ -86,7 +87,7 @@ async function startProcess(options: {
   cleanups.push(() => storage.close())
 
   const worker = new WorkflowWorker(host)
-  await worker.start()
+  if (options.worker !== false) await worker.start()
   cleanups.push(() => worker.stop())
 
   return { host, storage, worker }
@@ -439,8 +440,12 @@ describe("a running workflow run", () => {
     await stopping
     await sameStartTime(schemaName, runId)
 
-    const second = await startProcess({ schemaName, queues })
+    // The pass looks before the next worker starts. The stopped worker handed its job back, so a
+    // worker started first takes the run up itself, and the pass then finds nothing lapsed: what
+    // this test checks is that the pass brings the run back, and that the resume keeps node order.
+    const second = await startProcess({ schemaName, queues, worker: false })
     expect(await runRunsPass(second.host)).toMatchObject({ republished: 1 })
+    await second.worker.start()
 
     const run = await waitForRun(
       second.storage,

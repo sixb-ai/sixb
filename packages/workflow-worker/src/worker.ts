@@ -24,6 +24,8 @@ import { backoffDelay, RunOwnedElsewhereError, RunWorker } from "@sixb/core/inte
 import {
   enqueueWorkflowResume,
   hashWorkflowShape,
+  wakeNextWorkflowRun,
+  workflowConcurrencyLimits,
   workflowShape,
 } from "@sixb/core/internal/workflows"
 import type { ClaimedQueueJob, WorkflowQueueJob } from "@sixb/core/queues"
@@ -77,6 +79,8 @@ export class WorkflowWorker extends RunWorker<
   private readonly definitions: RegisterWorkflowDefinitionsInput["definitions"]
   /** The hash of each workflow's shape, by id: what a run this worker takes records. */
   private readonly definitionHashes: ReadonlyMap<string, string>
+  /** How many runs per key each workflow with a limit lets be in progress, by id. */
+  private readonly concurrencyLimits: ReadonlyMap<string, number>
   private registered: Promise<void> | null = null
 
   constructor(host: WorkflowWorkerHost, options: WorkflowWorkerOptions = {}) {
@@ -100,8 +104,11 @@ export class WorkflowWorker extends RunWorker<
     })
 
     this.host = host
-    this.observer = new EventsRuntimeWorkflowRunObserver(host.events)
+    this.observer = new WorkflowWorkerObserver(host.events, (run) =>
+      wakeNextWorkflowRun(host.queues.workflows, workflowRuns, run)
+    )
     this.workflowRuns = workflowRuns
+    this.concurrencyLimits = workflowConcurrencyLimits(host.definitions.workflows.list())
 
     this.definitions = host.definitions.workflows.list().map((workflow) => {
       const shape = workflowShape(workflow)
@@ -149,10 +156,24 @@ export class WorkflowWorker extends RunWorker<
       id: claimed.job.payload.runId,
       execution,
       definitionHashes: this.definitionHashes,
+      concurrencyLimits: this.concurrencyLimits,
     })
     if (claim.outcome === "unknown") throw new WorkflowPutBackError(claim.run, "unknown")
 
+    if (claim.outcome === "started") await this.wakeNextWithRoomLeft(claim.run)
+
     return claim
+  }
+
+  /**
+   * A run that ends wakes the next one, but two that end together wake the same one. Under a
+   * limit above 1, a run that starts wakes the one after it too, which starts if there is room.
+   */
+  private async wakeNextWithRoomLeft(started: WorkflowRunRecord): Promise<void> {
+    const limit = this.concurrencyLimits.get(started.workflowId)
+    if (limit === undefined || limit <= 1) return
+
+    await wakeNextWorkflowRun(this.host.queues.workflows, this.workflowRuns, started)
   }
 
   protected async executeRun(
@@ -403,6 +424,24 @@ export class WorkflowWorker extends RunWorker<
     }
 
     return super.onExecutionError(claimed, error)
+  }
+}
+
+/** Lifecycle events, and a run that ends lets the run next in line for its key start. */
+class WorkflowWorkerObserver extends EventsRuntimeWorkflowRunObserver {
+  constructor(
+    events: DomainEventLog,
+    private readonly wakeNext: (run: WorkflowRunRecord) => Promise<void>
+  ) {
+    super(events)
+  }
+
+  override async onRunFinished(run: WorkflowRunRecord): Promise<void> {
+    try {
+      await super.onRunFinished(run)
+    } finally {
+      await this.wakeNext(run)
+    }
   }
 }
 

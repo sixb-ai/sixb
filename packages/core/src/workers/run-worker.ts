@@ -116,9 +116,10 @@ const OWNED_ELSEWHERE_MIN_DEFER_MS = 1_000
 const RETRY_BACKOFF: BackoffPolicy = { initialMs: 1_000, maxMs: 60_000 }
 /**
  * A finished run wakes the run that waits for it. This is for when that word gets lost: a slow
- * look, once per job, and a job waiting behind a sibling costs nothing in between.
+ * look, slower each time the run still has to wait, so thousands of runs held behind a few cost a
+ * claim each every ten minutes, not every minute. A job waiting costs nothing in between.
  */
-const SIBLING_RECHECK_MS = 60_000
+const SIBLING_RECHECK_BACKOFF: BackoffPolicy = { initialMs: 60_000, maxMs: 10 * 60_000 }
 
 /**
  * A worker whose runs survive it. Every delivery claims the run first, so duplicates, stale jobs
@@ -219,7 +220,7 @@ export abstract class RunWorker<
     claimed: ClaimedQueueJob<TJob>,
     error: unknown
   ): Promise<QueueWorkerFailureDecision<TFailureCodes[number]>> {
-    const deferred = deferredDecision(error)
+    const deferred = deferredDecision(claimed, error)
     if (deferred) return deferred
 
     const run = await this.runs.getById({
@@ -240,7 +241,7 @@ export abstract class RunWorker<
     claimed: ClaimedQueueJob<TJob>,
     error: unknown
   ): Promise<QueueWorkerFailureDecision<TFailureCodes[number]>> {
-    const deferred = deferredDecision(error)
+    const deferred = deferredDecision(claimed, error)
     if (deferred) return deferred
 
     const run = await this.runs.getById({
@@ -285,12 +286,15 @@ export abstract class RunWorker<
 }
 
 function deferredDecision(
+  claimed: ClaimedQueueJob<RunQueueJob>,
   error: unknown
 ): Extract<QueueWorkerFailureDecision, { readonly kind: "retry" }> | undefined {
   if (error instanceof RunOwnedElsewhereError) return retryOnceReleased(error)
 
   if (error instanceof RunWaitingForSiblingError) {
-    return { kind: "retry", availableAt: new Date(Date.now() + SIBLING_RECHECK_MS).toISOString() }
+    // A wake replaces the job, which then starts again from its first attempt.
+    const delayMs = backoffDelay(Math.max(claimed.job.attempt - 1, 0), SIBLING_RECHECK_BACKOFF)
+    return { kind: "retry", availableAt: new Date(Date.now() + delayMs).toISOString() }
   }
 
   return undefined

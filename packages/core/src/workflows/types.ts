@@ -277,6 +277,35 @@ export type WorkflowScheduleTriggerDefinition<
 
 export type WorkflowTriggerDefinition = WorkflowScheduleTriggerDefinition
 
+/** What `.concurrency()` reads a run's key from: its input, as the run stores it. */
+export type WorkflowConcurrencyKey<TInput extends Record<string, unknown>> = (context: {
+  readonly input: TInput
+}) => string
+
+/** How many runs of a workflow may be in progress at once, per key. */
+export interface WorkflowConcurrencyConfig<
+  TInput extends Record<string, unknown> = Record<string, unknown>,
+> {
+  /**
+   * Computed once, when the run is requested, and stored with it. Without it, the limit is
+   * workflow-wide.
+   */
+  readonly key?: WorkflowConcurrencyKey<TInput>
+  /** Runs in progress per key, waiting ones included. Defaults to 1. */
+  readonly limit?: number
+  /**
+   * A request for a key that already has a run waiting to start returns that run instead of
+   * queueing another. Off by default: turn it on when the key describes the whole input.
+   */
+  readonly join?: boolean
+}
+
+export interface WorkflowConcurrencyDefinition {
+  readonly key?: WorkflowConcurrencyKey<Record<string, unknown>>
+  readonly limit: number
+  readonly join: boolean
+}
+
 /**
  * Origin of a workflow run request.
  *
@@ -462,6 +491,8 @@ export interface WorkflowDefinition<
   readonly id: TId
   readonly input: TInput
   readonly triggers: readonly WorkflowTriggerDefinition[]
+  /** At most `limit` runs of this workflow per key in progress. Absent: no limit. */
+  readonly concurrency?: WorkflowConcurrencyDefinition
   readonly nodes: TNodes
 }
 
@@ -593,6 +624,10 @@ export interface WorkflowDraftBuilder<
   when<const TEvent>(
     schedule: ScheduleDefinitionForEvent<TEvent>,
     mapper: WorkflowScheduleMapper<TEvent, InferSchemaOrRefRecord<TInput>>
+  ): WorkflowDraftBuilder<TId, TInput, TCurrent, TSteps>
+  /** At most `limit` runs in progress per key: the others wait to start, oldest first. */
+  concurrency(
+    config: WorkflowConcurrencyConfig<InferSchemaOrRefRecord<TInput>>
   ): WorkflowDraftBuilder<TId, TInput, TCurrent, TSteps>
   then<const TStep extends StepDefinition>(
     step: TStep & DirectDataflowGuard<TCurrent, TStep>

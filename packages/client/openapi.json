@@ -29646,6 +29646,11 @@
                               }
                             ]
                           }
+                        },
+                        "waitingBehind": {
+                          "type": "integer",
+                          "exclusiveMinimum": true,
+                          "minimum": 0
                         }
                       },
                       "required": [
@@ -31612,6 +31617,11 @@
                               }
                             ]
                           }
+                        },
+                        "waitingBehind": {
+                          "type": "integer",
+                          "exclusiveMinimum": true,
+                          "minimum": 0
                         }
                       },
                       "required": [

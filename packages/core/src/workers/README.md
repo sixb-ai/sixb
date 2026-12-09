@@ -134,9 +134,51 @@ syncs and not about the dataset: guarding every sync from its start would fail i
 landed while it read.
 
 A run that ends wakes the oldest run waiting for it, with a job of its own. The waiting job comes back
-once a minute in case that word gets lost, and the `runs` pass brings a job to a sibling whose lease
-lapsed. Only a sibling with an execution counts: an older version's run never promised this rule, so
-it holds nothing back, as on that version.
+in case that word gets lost, a minute later at first and twice as late each time it still has to
+wait, up to ten minutes, and the `runs` pass brings a job to a sibling whose lease lapsed. Only a
+sibling with an execution counts: an older version's run never promised this rule, so it holds
+nothing back, as on that version.
+
+### Runs of a workflow per concurrency key
+
+`.concurrency({ key, limit, join })` is the same rule, per workflow and key, with a limit, and
+decided the same way, in the claim:
+
+- **Stored at request.** The key is computed once from the input and stored (`concurrency_key`); a
+  workflow-wide limit stores `""`, no limit stores nothing. The claim reads the limit from the
+  worker's definitions, so a deploy that changes it applies to runs not started yet.
+- **Claimed under the key's lock.** A queued run with a key starts only while fewer than `limit`
+  runs of its key are `running` or `waiting`, or `queued` before it (oldest requested first, then by
+  id). Otherwise the claim says `waiting` and the run keeps its job, retried with the backoff above.
+  Counting the older queued ones is what keeps two runs claimed at once from both starting, and a
+  younger run's recheck from overtaking an older one; the advisory lock on `(project, workflow,
+  key)` serializes claims of one key with requests joining it.
+- **Woken by the run that ends.** Every place a run ends (the worker's observer, the agent worker,
+  cancel routes, the `runs` pass, a failed publication) calls `wakeNextWorkflowRun`, after its
+  commit: the oldest queued run of the key gets its job again under its own id with `replace`, so
+  a job waiting out its backoff is delivered now and a lost one is asked for again. Under a limit
+  above 1, a run that starts wakes the next one as well, since two runs ending together wake the
+  same one. A wake too many costs one claim that says `waiting`; a lost wake costs a backoff.
+- **Joined at request.** With `join`, the request's transaction calls `oldestQueued`, which takes the
+  same lock first: a request that finds nothing queues the run the next request joins, and no claim
+  starts that run in between. Such a request runs at READ COMMITTED, asked for explicitly: the lock
+  is the arbiter, and each read after it must see what the request before committed, where a
+  snapshot (a server defaulting to REPEATABLE READ) would hide it and a serializable predicate
+  read would conflict with the requests of other keys. It publishes `joinJobId`, as a joining
+  sync trigger does.
+- **Joins are recorded.** A request that joins records its run id, input and provenance in
+  `workflow_run_joins` in the same transaction. Its run id answers with the joined run from then
+  on, so a trigger the orchestrator replays from its retained events, or a retried request, starts
+  nothing, however long ago the joined run ended. A request of a workflow with `join` locks its
+  run id first (`lockRunId`), so two requests for one id with different keys are admitted one
+  after the other; a workflow without `join` skips it, its primary key dedupes, and a join
+  workflow and a non-join one sharing an explicit run id can both answer it. Syncs and pipelines
+  join without such a record: a replayed trigger whose joined run has ended queues a new one.
+- **What recovery sees.** A held run is not lost, so the `runs` pass doesn't list it: for each key
+  it looks only at the oldest queued run, once nothing of its key is running or waiting, and counts
+  from when the key had room (`roomSince`: the latest of its queue time and the last end in its
+  key). Held runs neither use up the pass's limit nor go stale behind a long sleep, and
+  `countLostRuns` doesn't count them.
 
 ### Runs of an older version
 
