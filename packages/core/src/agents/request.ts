@@ -76,6 +76,7 @@ import { assertNoAgentSelector } from "./retired-config"
 import { publishAgentRunActivity } from "./streams/protocol"
 import { assertConversationThread } from "./thread-access"
 import { turnAnsweredEveryMessage } from "./turn-answered"
+import { turnRequester } from "./turn-requester"
 import { AGENT_REASONING_LEVELS, type AgentReasoning } from "./types"
 
 export interface RequestAgentRunInput {
@@ -556,14 +557,6 @@ async function deferAgentMessageEdit(
     throw new AgentRequestError(
       "active_run_exists",
       `[Sixb] Agent thread '${thread.id}' already has an active run '${thread.activeRunId}'.`
-    )
-  }
-  // The turn's end starts the edit as the person who sent it: a request no person sent, with sign-in
-  // off, leaves no one to start it as.
-  if (!execution.requestedBy) {
-    throw new AgentRequestError(
-      "active_run_exists",
-      `[Sixb] Agent thread '${thread.id}' is answering, and an edit without a signed-in sender cannot wait for it: stop the answer, then edit.`
     )
   }
 
@@ -1121,11 +1114,9 @@ export async function sendAgentMessage(
   if (delivery === "auto" || activeId === null) return startTurn()
 
   const active = await agents.runs.getById({ projectId, id: activeId })
-  const requester = active
-    ? (await runtime.storage.executions.getById({ projectId, id: active.executionId }))?.requestedBy
-    : undefined
   const principal = messageAuthor(runtime, execution)
-  const requesterOfTurn = requester !== undefined && principalsEqual(requester, principal)
+  const requesterOfTurn =
+    active?.kind === "conversation" && (await askedForTurn(runtime, active, principal))
 
   if (!requesterOfTurn && delivery !== "queue") {
     throw new AgentRequestError(
@@ -1326,16 +1317,22 @@ function messageAuthor(runtime: SixbRuntimeContext, execution: ExecutionContext)
   return authority.type === "principal" ? authority.context.principal : SYSTEM_PRINCIPAL
 }
 
-/** Whether the person asked for this turn, which alone may steer it or send now. */
+/**
+ * Whether the person asked for this turn, which alone may steer it or send now. A turn no one
+ * signed in asked for is the system's: with sign-in off every request runs as the system, so the
+ * reader who started it may steer it.
+ */
 async function askedForTurn(
   runtime: SixbRuntimeContext,
   run: ConversationAgentRunRecord,
   principal: Principal
 ): Promise<boolean> {
-  const requester = (
-    await runtime.storage.executions.getById({ projectId: runtime.projectId, id: run.executionId })
-  )?.requestedBy
-  return requester !== undefined && principalsEqual(requester, principal)
+  const execution = await runtime.storage.executions.getById({
+    projectId: runtime.projectId,
+    id: run.executionId,
+  })
+  if (!execution) return false
+  return principalsEqual(turnRequester(execution), principal)
 }
 
 /**
@@ -1470,8 +1467,7 @@ export async function startQueuedAgentTurnFromInbox(
   if (!thread) return { status: "closed" }
   assertSandboxExecutionAvailable(thread)
   // Whom the turn runs as, and whose messages it starts: a turn starts only its requester's.
-  const principal = execution.requestedBy
-  if (!principal) return { status: "closed" }
+  const principal = turnRequester(execution)
   // Its owner's computer runs its turns as its owner: another's message waits for one of theirs.
   if (thread.runsOn === "computer" && !principalsEqual(principal, thread.ownerPrincipal)) {
     return { status: "closed" }

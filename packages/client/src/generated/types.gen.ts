@@ -11596,8 +11596,9 @@ export type GetObjectTypeResponse = GetObjectTypeResponses[keyof GetObjectTypeRe
 export type SearchObjectsData = {
   body?: never
   path?: never
-  query: {
-    q: string
+  query?: {
+    q?: string
+    objectTypeId?: string
     limit?: string
   }
   url: "/api/objects/search"
@@ -11631,6 +11632,8 @@ export type SearchObjectsResponses = {
         primaryId: string
       }
       label: string
+      title: string
+      detail?: string
     }>
   }
 }

@@ -1,4 +1,4 @@
-import { searchObjectsOptions, useUploadFile } from "@sixb/client/hooks"
+import { listObjectTypesOptions, searchObjectsOptions, useUploadFile } from "@sixb/client/hooks"
 import {
   type AgentContextEntryInput,
   type AgentContextInput,
@@ -16,10 +16,10 @@ import {
   Spinner,
   Textarea,
 } from "@sixb/ui/components"
-import { useDictation } from "@sixb/ui/hooks"
+import { useDebouncedValue, useDictation } from "@sixb/ui/hooks"
 import type { SpeechRecognizer } from "@sixb/ui/lib/speech"
 import { cn } from "@sixb/ui/lib/utils"
-import { useQuery, useQueryClient } from "@tanstack/react-query"
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query"
 import {
   AlertTriangle,
   ArrowUp,
@@ -49,12 +49,23 @@ import type { NewThreadPlace } from "../hooks/use-new-thread-place"
 import { useAgentMessages } from "../i18n"
 import { type ThreadStateStore, useThreadStateStore } from "../thread-state"
 import type { AgentFileRef, AgentMessageDelivery, LanguageModel } from "../types"
-import { agentContextLabel, mergeAgentContext } from "../utils/context-display"
+import { agentContextLabel } from "../utils/context-display"
 import {
   type AgentContextMention,
   findAgentContextMention,
+  mentionSpansWords,
   removeAgentContextMention,
 } from "../utils/context-mention"
+import {
+  entriesAfterEdit,
+  entriesBesideText,
+  inlineMentions,
+  inlineSegments,
+  mentionAtCaret,
+  mentionLabel,
+  mentionToken,
+} from "../utils/inline-mentions"
+import { readRecentContext, rememberContext } from "../utils/recent-context"
 import { ComposerAddMenu } from "./composer-add-menu"
 import {
   builtInCommands,
@@ -70,9 +81,15 @@ import {
   COMPOSER_CHIP_REMOVE_CLASS_NAME,
   COMPOSER_CHIP_THUMB_CLASS_NAME,
   ContextChips,
+  INLINE_MENTION_CLASS_NAME,
 } from "./context-chips"
 import { ContextMeter, type ContextMeterProps } from "./context-meter"
-import { ContextPicker } from "./context-picker"
+import {
+  ContextPicker,
+  type ContextPickerResult,
+  type ContextPickerType,
+  searchTerms,
+} from "./context-picker"
 import { DictationBar } from "./dictation-bar"
 
 export interface ComposerProps {
@@ -214,6 +231,12 @@ interface UnlandedAttachment {
 }
 
 const MAX_HEIGHT_PX = 200
+/** How long typing pauses before `@` searches: a search per word, not per key. */
+const MENTION_SEARCH_DEBOUNCE_MS = 120
+const MENTION_RESULT_LIMIT = 20
+/** A search typed again, as after Backspace, shows what it found a moment ago. */
+const MENTION_SEARCH_FRESH_MS = 30_000
+const OBJECT_TYPES_FRESH_MS = 5 * 60_000
 const EMPTY_AMBIENT_CONTEXT: readonly AgentContextInput[] = []
 
 /** The width as laid out, to the fraction of a pixel where the text breaks. */
@@ -298,6 +321,8 @@ export const Composer = memo(function Composer({
   )
   const [mention, setMention] = useState<AgentContextMention | null>(null)
   const [dismissedMention, setDismissedMention] = useState<string | null>(null)
+  // The object type the `@` picker keeps to, or null for every type.
+  const [mentionType, setMentionType] = useState<string | null>(null)
   const [activeContextResult, setActiveContextResult] = useState(0)
   const [activeCommand, setActiveCommand] = useState(0)
   // A command list the reader closed with Escape stays closed for that text.
@@ -334,32 +359,144 @@ export const Composer = memo(function Composer({
   const dismissedAmbientRef = useRef(new Set<string>())
   const ambientKey = JSON.stringify(ambientContext.map(agentContextFingerprint))
 
-  const mentionQuery = mention?.query.trim() ?? ""
+  const mentionOpen = mention !== null
+  const mentionQuery = mention ? searchTerms(mention.query).join(" ") : ""
+  // Searched once the typing pauses; the results for the words before stay until the next arrive,
+  // so the list never empties between keys.
+  const searchedQuery = useDebouncedValue(mentionQuery, MENTION_SEARCH_DEBOUNCE_MS)
+  const searching = mentionOpen && (searchedQuery.length > 0 || mentionType !== null)
   const contextSearch = useQuery({
-    ...searchObjectsOptions({ query: { q: mentionQuery || "_", limit: "20" } }),
-    enabled: mention !== null && mentionQuery.length > 0,
+    ...searchObjectsOptions({
+      query: {
+        ...(searchedQuery ? { q: searchedQuery } : {}),
+        ...(mentionType ? { objectTypeId: mentionType } : {}),
+        limit: String(MENTION_RESULT_LIMIT),
+      },
+    }),
+    enabled: searching,
+    placeholderData: keepPreviousData,
+    staleTime: MENTION_SEARCH_FRESH_MS,
   })
-  const contextResults = useMemo(() => {
-    if (!mention || mention.query.trim().length === 0) return []
-    const normalizedQuery = mention.query.trim().toLowerCase()
-    const local = ambientContext.filter((context) =>
-      agentContextLabel(context, unnamedContext).toLowerCase().includes(normalizedQuery)
-    )
+  // The types offered to keep to: those a search reads text from.
+  const objectTypesQuery = useQuery({
+    ...listObjectTypesOptions(),
+    enabled: mentionOpen,
+    staleTime: OBJECT_TYPES_FRESH_MS,
+    retry: false,
+  })
+  const typeNames = useMemo(
+    () => new Map((objectTypesQuery.data ?? []).map((type) => [type.id, type.name])),
+    [objectTypesQuery.data]
+  )
+  const mentionTypes = useMemo(
+    (): readonly ContextPickerType[] =>
+      (objectTypesQuery.data ?? [])
+        .filter((type) => (type.search?.defaultText?.length ?? 0) > 0)
+        .map((type) => ({ id: type.id, name: type.name })),
+    [objectTypesQuery.data]
+  )
+  // Objects picked with `@` are written in the text; the chips show the rest.
+  const mentions = useMemo(() => inlineMentions(value, contextEntries), [value, contextEntries])
+  const chipEntries = useMemo(
+    () => entriesBesideText(contextEntries, mentions),
+    [contextEntries, mentions]
+  )
+  // Read once each time the picker opens: what the reader picked in another conversation shows.
+  const recentContext = useMemo(() => (mentionOpen ? readRecentContext() : []), [mentionOpen])
+  const contextResults = useMemo((): readonly ContextPickerResult[] => {
+    if (!mentionOpen) return []
+    type ObjectContext = Extract<AgentContextInput, { kind: "object" }>
+    const kindOf = (context: ObjectContext) =>
+      typeNames.get(context.ref.objectTypeId) ?? context.ref.objectTypeId
+    // Only objects can be written in the text, and one written there already is not offered again.
+    const written = new Set(mentions.map((mention) => mention.identity))
+    const offered = (context: AgentContextInput): context is ObjectContext =>
+      context.kind === "object" &&
+      !written.has(agentContextIdentity(context)) &&
+      (mentionType === null || context.ref.objectTypeId === mentionType)
+    const terms = searchTerms(mentionQuery)
+    const named = (text: string) => terms.every((term) => text.toLowerCase().includes(term))
+
+    const fromPage = ambientContext.filter(offered).map((context): ContextPickerResult => {
+      const label = agentContextLabel(context, unnamedContext)
+      return { context, label, title: label, kind: kindOf(context), section: "page" }
+    })
+    const recent = recentContext
+      .filter((entry) => offered(entry.context))
+      .map(
+        (entry): ContextPickerResult => ({
+          ...entry,
+          label: agentContextLabel(entry.context, unnamedContext),
+          kind: kindOf(entry.context),
+          section: "recent",
+        })
+      )
     // A picked result keeps the label it was listed with, so its chip and its history entry show
     // what the user chose.
-    const remote = (contextSearch.data?.items ?? []).map(
-      (item) =>
-        ({
-          kind: "object",
-          ref: item.ref,
-          ...contextLabel(item.label),
-        }) as const satisfies AgentContextInput
-    )
-    return mergeAgentContext(local, remote).map((context) => ({
-      context,
-      label: agentContextLabel(context, unnamedContext),
-    }))
-  }, [ambientContext, contextSearch.data?.items, mention, unnamedContext])
+    const found = searching
+      ? (contextSearch.data?.items ?? []).map((item): ContextPickerResult => {
+          const context = { kind: "object", ref: item.ref, ...contextLabel(item.label) } as const
+          return {
+            context,
+            label: agentContextLabel(context, unnamedContext),
+            title: item.title,
+            ...(item.detail ? { detail: item.detail } : {}),
+            kind: kindOf(context),
+          }
+        })
+      : []
+
+    // Before anything is typed: the page's context and the recent picks, then a type's objects.
+    const listed =
+      mentionQuery.length === 0
+        ? [...fromPage, ...recent, ...found]
+        : [
+            ...fromPage
+              .filter((result) => named(result.label))
+              .map(({ section: _section, ...result }) => result),
+            ...found,
+          ]
+    const seen = new Set<string>()
+    return listed.filter((result) => {
+      const identity = agentContextIdentity(result.context)
+      if (seen.has(identity)) return false
+      seen.add(identity)
+      return offered(result.context)
+    })
+  }, [
+    mentionOpen,
+    mentions,
+    mentionQuery,
+    mentionType,
+    searching,
+    ambientContext,
+    recentContext,
+    contextSearch.data?.items,
+    typeNames,
+    unnamedContext,
+  ])
+  // The list answers the words in the input, not ones typed before.
+  const mentionSettled =
+    searchedQuery === mentionQuery && !contextSearch.isFetching && !contextSearch.isPlaceholderData
+  const mentionEmpty =
+    mentionOpen && mentionQuery.length > 0 && mentionSettled && contextResults.length === 0
+  // A query of a few words that names nothing is the sentence going on after an `@`: the picker
+  // steps aside and Enter sends it as typed.
+  const pickerOpen =
+    mentionOpen && !(mentionEmpty && mention !== null && mentionSpansWords(mention))
+  const activeContext =
+    contextResults.length > 0 ? contextResults[activeContextResult % contextResults.length] : null
+  // Enter picks the highlighted result while it still answers what is typed, even before the
+  // search for the last keys comes back.
+  const canPickActive =
+    activeContext !== null &&
+    (mentionSettled ||
+      searchTerms(mentionQuery).every((term) =>
+        [activeContext.title, activeContext.detail, activeContext.label]
+          .join(" ")
+          .toLowerCase()
+          .includes(term)
+      ))
 
   if (loadedDraftKey !== draftKey) {
     setLoadedDraftKey(draftKey)
@@ -371,6 +508,7 @@ export const Composer = memo(function Composer({
     setContextEntries(readInitialDraftContext(threadState, draftKey, ambientContext))
     setMention(null)
     setDismissedMention(null)
+    setMentionType(null)
     setDismissedCommand(null)
     setActiveCommand(0)
   }
@@ -378,6 +516,9 @@ export const Composer = memo(function Composer({
   const uploading = attachments.some((attachment) => attachment.status === "uploading")
   const readyAttachments = useMemo(() => readyAttachmentFiles(attachments), [attachments])
   const explicitContext = useMemo(() => explicitEntries(contextEntries), [contextEntries])
+  // Drawn under the text, which turns clear above it: the tokens show as mentions while the input
+  // stays a plain text field, with its typing, pasting, undo and dictation.
+  const drawsMentions = mentions.length > 0 && !voice.isActive
 
   useEffect(() => {
     if (!draftKey || loadedDraftKey !== draftKey) return
@@ -433,7 +574,7 @@ export const Composer = memo(function Composer({
   // answer they are watching rather than waiting for it.
   const canSend =
     (value.trim().length > 0 || readyAttachments.length > 0) &&
-    mention === null &&
+    !pickerOpen &&
     !commandsOpen &&
     !disabled &&
     !pending &&
@@ -588,6 +729,29 @@ export const Composer = memo(function Composer({
     return widthOf(sizerRef.current) > room
   }
 
+  // The mentions layer lies exactly under the text: the field's box, padding, font and scroll,
+  // measured because the field moves within the composer as it folds and unfolds. Beneath the
+  // field, not over it, so a selection still draws its own text on top.
+  const mentionLayerRef = useRef<HTMLDivElement>(null)
+  function syncMentionLayer() {
+    const el = textareaRef.current
+    const layer = mentionLayerRef.current
+    if (!el || !layer) return
+    const style = getComputedStyle(el)
+    layer.style.top = `${el.offsetTop}px`
+    layer.style.left = `${el.offsetLeft}px`
+    layer.style.width = `${el.clientWidth}px`
+    layer.style.height = `${el.clientHeight}px`
+    layer.style.padding = `${style.paddingTop} ${style.paddingRight} ${style.paddingBottom} ${style.paddingLeft}`
+    layer.style.font = style.font
+    layer.style.letterSpacing = style.letterSpacing
+    layer.scrollTop = el.scrollTop
+  }
+  // Placed after every render, any of which may move the field.
+  useLayoutEffect(() => {
+    if (drawsMentions) syncMentionLayer()
+  })
+
   // Grow the textarea to fit its content, up to a max height where it starts scrolling.
   // Keep overflow hidden until the content actually exceeds the cap so an empty input does not
   // render a scrollbar in browsers configured to always show scroll bars.
@@ -600,6 +764,7 @@ export const Composer = memo(function Composer({
     el.style.height = "auto"
     el.style.overflowY = el.scrollHeight > MAX_HEIGHT_PX ? "auto" : "hidden"
     el.style.height = `${Math.min(el.scrollHeight, MAX_HEIGHT_PX)}px`
+    syncMentionLayer()
   }
   const measureRef = useRef(measure)
   measureRef.current = measure
@@ -829,24 +994,43 @@ export const Composer = memo(function Composer({
   }
 
   const removeContext = (index: number) => {
-    setContextEntries((current) => {
-      const entry = current[index]
-      if (entry?.origin === "ambient") {
-        dismissedAmbientRef.current.add(agentContextIdentity(entry.context))
-      }
-      return current.filter((_, candidateIndex) => candidateIndex !== index)
-    })
+    const removed = chipEntries[index]
+    if (!removed) return
+    if (removed.origin === "ambient") {
+      dismissedAmbientRef.current.add(agentContextIdentity(removed.context))
+    }
+    setContextEntries((current) => current.filter((entry) => entry !== removed))
+  }
+
+  // An edit that breaks or removes a token takes its object out of the message.
+  const changeValue = (next: string) => {
+    setContextEntries((current) => [...entriesAfterEdit(current, value, next)])
+    setValue(next)
   }
 
   const updateMention = (nextValue: string, caret: number | null) => {
-    const candidate = findAgentContextMention(nextValue, caret ?? nextValue.length)
+    const found = findAgentContextMention(nextValue, caret ?? nextValue.length)
+    // A token already picked is no mention being typed, though it starts with `@`.
+    const candidate =
+      found && !inlineMentions(nextValue, contextEntries).some((m) => m.start === found.start)
+        ? found
+        : null
+    const next = candidate && mentionKey(candidate) !== dismissedMention ? candidate : null
     setActiveContextResult(0)
-    setMention(candidate && mentionKey(candidate) !== dismissedMention ? candidate : null)
+    // A type chosen keeps while the same mention is typed; a new one starts on every type.
+    if (next?.start !== mention?.start) setMentionType(null)
+    setMention(next)
   }
 
   const dismissMention = () => {
     if (mention) setDismissedMention(mentionKey(mention))
     setMention(null)
+    setMentionType(null)
+  }
+
+  const changeMentionType = (typeId: string | null) => {
+    setMentionType(typeId)
+    setActiveContextResult(0)
   }
 
   useEffect(() => {
@@ -856,26 +1040,49 @@ export const Composer = memo(function Composer({
       if (rootRef.current?.contains(event.target as Node)) return
       setDismissedMention(dismissedKey)
       setMention(null)
+      setMentionType(null)
     }
     document.addEventListener("pointerdown", handlePointerDown)
     return () => document.removeEventListener("pointerdown", handlePointerDown)
   }, [mention])
 
-  const selectContextResult = (context: AgentContextInput) => {
+  const selectContextResult = (result: ContextPickerResult) => {
     if (!mention) return
+    const { context } = result
+    if (context.kind === "object") {
+      rememberContext({
+        context,
+        title: result.title,
+        ...(result.detail ? { detail: result.detail } : {}),
+      })
+    }
     const identity = agentContextIdentity(context)
-    setContextEntries((current) => {
-      const withoutDuplicate = current.filter(
-        (entry) => agentContextIdentity(entry.context) !== identity
+    const withoutDuplicate = contextEntries.filter(
+      (entry) => agentContextIdentity(entry.context) !== identity
+    )
+    if (withoutDuplicate.length >= MAX_AGENT_CONTEXT_ENTRIES) return
+    // An object is written where it was picked, by its name; another of the same name in the
+    // message takes its id too, so each token names one object.
+    const sameName = (label: string) =>
+      withoutDuplicate.some(
+        (entry) => entry.context.kind === "object" && entry.context.label === label
       )
-      if (withoutDuplicate.length >= MAX_AGENT_CONTEXT_ENTRIES) return current
-      return [...withoutDuplicate, { context, origin: "explicit" }]
-    })
+    const written =
+      context.kind === "object"
+        ? { ...context, label: mentionLabel(result.title, context.ref.primaryId, sameName) }
+        : null
+    setContextEntries([...withoutDuplicate, { context: written ?? context, origin: "explicit" }])
     dismissedAmbientRef.current.delete(identity)
-    const next = removeAgentContextMention(value, mention)
+    const removed = removeAgentContextMention(value, mention)
+    const token = written?.label ? `${mentionToken(written.label)} ` : ""
+    const next = {
+      value: `${removed.value.slice(0, removed.caret)}${token}${removed.value.slice(removed.caret)}`,
+      caret: removed.caret + token.length,
+    }
     setValue(next.value)
     setMention(null)
     setDismissedMention(null)
+    setMentionType(null)
     requestAnimationFrame(() => {
       const textarea = textareaRef.current
       if (!textarea) return
@@ -923,6 +1130,27 @@ export const Composer = memo(function Composer({
       event.preventDefault()
       return
     }
+    // A token goes whole, with its object: Backspace after it, or Delete before it.
+    if (
+      (event.key === "Backspace" || event.key === "Delete") &&
+      !event.metaKey &&
+      !event.ctrlKey &&
+      !event.altKey
+    ) {
+      const el = event.currentTarget
+      const token =
+        el.selectionStart === el.selectionEnd
+          ? mentionAtCaret(mentions, el.selectionStart, event.key)
+          : null
+      if (token) {
+        event.preventDefault()
+        const next = `${value.slice(0, token.start)}${value.slice(token.end)}`
+        changeValue(next)
+        updateMention(next, token.start)
+        requestAnimationFrame(() => el.setSelectionRange(token.start, token.start))
+        return
+      }
+    }
     if (
       event.key === "Tab" &&
       event.shiftKey &&
@@ -930,7 +1158,7 @@ export const Composer = memo(function Composer({
       !event.ctrlKey &&
       !event.altKey &&
       value.length === 0 &&
-      mention === null &&
+      !pickerOpen &&
       approvalMode !== undefined &&
       onApprovalModeChange
     ) {
@@ -964,10 +1192,19 @@ export const Composer = memo(function Composer({
         return
       }
     }
-    if (mention) {
+    if (pickerOpen) {
       if (event.key === "Escape") {
         event.preventDefault()
         dismissMention()
+        return
+      }
+      // Tab and Shift+Tab move through the object types the picker can keep to.
+      if (event.key === "Tab" && mentionTypes.length > 0 && !event.metaKey && !event.ctrlKey) {
+        event.preventDefault()
+        const choices = [null, ...mentionTypes.map((type) => type.id)]
+        const at = choices.indexOf(mentionType)
+        const direction = event.shiftKey ? -1 : 1
+        changeMentionType(choices[(at + direction + choices.length) % choices.length] ?? null)
         return
       }
       if (contextResults.length > 0 && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
@@ -979,15 +1216,15 @@ export const Composer = memo(function Composer({
         return
       }
       if (
-        contextResults.length > 0 &&
+        canPickActive &&
+        activeContext &&
         (event.key === "Enter" || event.key === "Tab") &&
         !event.shiftKey &&
         !event.metaKey &&
         !event.ctrlKey
       ) {
         event.preventDefault()
-        const result = contextResults[activeContextResult % contextResults.length]
-        if (result) selectContextResult(result.context)
+        selectContextResult(activeContext)
         return
       }
       if (
@@ -1067,13 +1304,17 @@ export const Composer = memo(function Composer({
         ) : null}
         <div className="relative">
           <ContextPicker
-            open={mention !== null}
+            open={pickerOpen}
             query={mentionQuery}
-            loading={contextSearch.isFetching}
+            loading={searching && (contextSearch.isFetching || searchedQuery !== mentionQuery)}
+            empty={mentionEmpty}
             results={contextResults}
             activeIndex={activeContextResult}
             onActiveIndexChange={setActiveContextResult}
             onSelect={selectContextResult}
+            types={mentionTypes}
+            typeId={mentionType}
+            onTypeChange={changeMentionType}
           />
           <ComposerCommandList
             open={commandsOpen}
@@ -1094,7 +1335,7 @@ export const Composer = memo(function Composer({
             // The composer focuses itself on arrival and after each answer; on a phone that raises
             // the keyboard only after a tap on it (TouchViewport).
             data-focus-on-tap=""
-            className="group/composer @container/composer sixb-composer-surface relative flex flex-wrap items-end gap-0.5 rounded-[30px] p-2.5 data-[expanded]:gap-y-1 data-[expanded]:rounded-[26px]"
+            className="group/composer @container/composer sixb-composer-surface relative isolate flex flex-wrap items-end gap-0.5 rounded-[30px] p-2.5 data-[expanded]:gap-y-1 data-[expanded]:rounded-[26px]"
           >
             {/*
               The text on one line, to tell when it stops fitting beside the controls: as wide as
@@ -1114,13 +1355,12 @@ export const Composer = memo(function Composer({
                 <span>{placeholderText}</span>
               </span>
             </span>
-            {contextEntries.length > 0 || attachments.length > 0 ? (
-              <div className="order-first flex basis-full flex-wrap gap-1.5 px-0.5 pt-0.5 pb-1">
-                <ContextChips
-                  entries={contextEntries}
-                  onRemove={removeContext}
-                  className="contents"
-                />
+            {chipEntries.length > 0 || attachments.length > 0 ? (
+              // Its least width is no chip's whole name: a chip keeps to its share of the row
+              // only once the row has a width, so without `min-w-0` a long name widens the row
+              // past the composer instead of wrapping.
+              <div className="order-first flex min-w-0 basis-full flex-wrap gap-1.5 px-0.5 pt-0.5 pb-1">
+                <ContextChips entries={chipEntries} onRemove={removeContext} className="contents" />
                 {attachments.map((attachment) => (
                   <AttachmentChip
                     key={attachment.id}
@@ -1165,7 +1405,7 @@ export const Composer = memo(function Composer({
               autoFocus={composerCanFocus({ disabled, pending })}
               value={value}
               onChange={(event) => {
-                setValue(event.target.value)
+                changeValue(event.target.value)
                 if (voice.error) voice.reset()
                 setDismissedMention(null)
                 setActiveCommand(0)
@@ -1176,6 +1416,7 @@ export const Composer = memo(function Composer({
               }
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
+              onScroll={syncMentionLayer}
               disabled={disabled}
               readOnly={voice.isActive}
               rows={1}
@@ -1186,9 +1427,30 @@ export const Composer = memo(function Composer({
                 "group-data-[expanded]/composer:order-[-1] group-data-[expanded]/composer:basis-full group-data-[expanded]/composer:px-2.5 group-data-[expanded]/composer:pt-1.5 group-data-[expanded]/composer:pb-1",
                 // While dictating, the text being spoken into stays; an empty field makes way.
                 voice.isActive && "read-only:text-muted-foreground",
-                voice.isActive && value.trim().length === 0 && "hidden"
+                voice.isActive && value.trim().length === 0 && "hidden",
+                drawsMentions && "text-transparent [caret-color:var(--foreground)]"
               )}
             />
+            {drawsMentions ? (
+              <div
+                ref={mentionLayerRef}
+                aria-hidden="true"
+                data-composer-mentions=""
+                className="pointer-events-none absolute -z-10 overflow-hidden [overflow-wrap:break-word] whitespace-pre-wrap text-foreground"
+              >
+                {inlineSegments(value, mentions).map((segment) =>
+                  segment.mention ? (
+                    <span key={segment.mention.start} className={INLINE_MENTION_CLASS_NAME}>
+                      {segment.text}
+                    </span>
+                  ) : (
+                    segment.text
+                  )
+                )}
+                {/* A last empty line, which the field shows and a block of text would not. */}
+                {value.endsWith("\n") ? "\u200b" : null}
+              </div>
+            ) : null}
             {voice.isActive ? (
               <DictationBar
                 dictation={voice}

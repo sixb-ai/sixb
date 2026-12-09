@@ -1,4 +1,4 @@
-import { type AgentContextInput, agentContextIdentity } from "@sixb/core/agents/context"
+import type { AgentContextInput } from "@sixb/core/agents/context"
 import { en } from "../i18n/en"
 
 /** `unnamed` labels an object type id with no readable words, in the reader's language. */
@@ -59,16 +59,4 @@ function looksOpaque(value: string): boolean {
     /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value) ||
     (/^[a-z\d]+$/i.test(value) && value.length >= 24)
   )
-}
-
-export function mergeAgentContext(
-  primary: readonly AgentContextInput[],
-  secondary: readonly AgentContextInput[]
-): readonly AgentContextInput[] {
-  const values = new Map(primary.map((context) => [agentContextIdentity(context), context]))
-  for (const context of secondary) {
-    const identity = agentContextIdentity(context)
-    if (!values.has(identity)) values.set(identity, context)
-  }
-  return [...values.values()]
 }

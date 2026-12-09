@@ -1,7 +1,10 @@
 import { type Principal, principalsEqual } from "../auth"
 import { captureSixbFailure, createSixbError, isSixbError } from "../errors/internal"
 import { bindDurableAgentExecution } from "../execution/agent"
-import { createPrincipalRuntimeAuthorization } from "../execution/authorization"
+import {
+  createDisabledRuntimeAuthorization,
+  createPrincipalRuntimeAuthorization,
+} from "../execution/authorization"
 import type { ExecutionContext } from "../execution/types"
 import { isBoundSixb, type Sixb } from "../runtime/sixb"
 import {
@@ -22,6 +25,7 @@ import { startQueuedAgentTurn } from "./queued-turn"
 import { resolveAgentRunExecutionScope } from "./run-scope"
 import type { AgentRunSessionHost } from "./run-session"
 import { turnAnsweredEveryMessage } from "./turn-answered"
+import { turnRequester } from "./turn-requester"
 import { getAgentTurnIndexing } from "./turn-vectors/indexing"
 
 // What follows a turn's end, wherever its runner was: the worker's session does it, and so does
@@ -180,8 +184,8 @@ async function startNextQueuedMessage(
       projectId: host.projectId,
       id: run.executionId,
     })
-    const requester = execution?.requestedBy
-    if (!requester) return
+    if (!execution) return
+    const requester = turnRequester(execution)
 
     const onlyImmediate = !(await turnAnsweredEveryMessage(host.storage.agents, run))
     const startable = waiting.filter((item) => !onlyImmediate || item.immediate)
@@ -235,8 +239,9 @@ function priority(item: AgentInboxItemRecord): number {
 
 /**
  * The SDK of the request that sent the message, with its sender's grants as they are now, which the
- * turn that starts it runs as a child of: what that request would have started itself. Null when
- * the message names no request, or the credential it came with has ended or was revoked.
+ * turn that starts it runs as a child of: what that request would have started itself. A request
+ * sent with sign-in off binds as it ran, unrestricted. Null when the message names no request, or
+ * the credential it came with has ended or was revoked.
  */
 async function boundSender(
   host: AgentRunSessionHost,
@@ -248,7 +253,9 @@ async function boundSender(
     id: item.executionId,
   })
   const ref = request?.authorizationRef
-  if (request?.executor.type !== "request" || ref?.type !== "principal") return null
+  if (request?.executor.type !== "request") return null
+  // A request names a person or, with sign-in off, no one: no other authority sends a message.
+  if (ref?.type !== "principal" && ref?.type !== "disabled") return null
 
   let authorization: AgentExecutionAuthorization
   try {
@@ -262,8 +269,6 @@ async function boundSender(
     if (isSixbError(error) && error.code === "agent.execution_failed") return null
     throw error
   }
-  if (authorization.type !== "principal") return null
-
   const execution: ExecutionContext = Object.freeze({
     id: request.id,
     projectId: request.projectId,
@@ -274,11 +279,14 @@ async function boundSender(
   })
   const sixb = host.sdk.withScope({
     execution,
-    authorization: createPrincipalRuntimeAuthorization({
-      execution,
-      context: authorization.context,
-      ...(ref.credential === undefined ? {} : { credential: ref.credential }),
-    }),
+    authorization:
+      authorization.type === "principal" && ref.type === "principal"
+        ? createPrincipalRuntimeAuthorization({
+            execution,
+            context: authorization.context,
+            ...(ref.credential === undefined ? {} : { credential: ref.credential }),
+          })
+        : createDisabledRuntimeAuthorization(execution),
   })
   if (!isBoundSixb(sixb)) {
     throw new Error("[Sixb] Agent session host returned an invalid bound SDK.")

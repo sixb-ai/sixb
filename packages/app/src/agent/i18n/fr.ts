@@ -133,8 +133,11 @@ export const fr: Translation<AgentMessages> = {
   },
   context: {
     add: "Ajouter du contexte",
-    results: (query) => `Résultats pour ${quoted(query)}`,
-    hint: "Tapez @ puis un nom pour rechercher un objet…",
+    search: "Rechercher des objets",
+    types: "Types d’objets",
+    allTypes: "Tout",
+    onThisPage: "Sur cette page",
+    recent: "Récents",
     page: "Page",
     searching: "Recherche…",
     empty: (query) => `Aucun objet trouvé pour ${quoted(query)}`,

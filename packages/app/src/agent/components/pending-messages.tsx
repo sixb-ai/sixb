@@ -42,10 +42,25 @@ export interface PendingMessagesProps {
    * where the turn read it.
    */
   readonly read?: ReadonlySet<string>
+  /**
+   * The reader's messages on their way to the inbox, shown from Enter. Each keeps its line once the
+   * inbox read holds it: `id` is the key it was sent under, and its `messageId` the saved one once
+   * the API names it.
+   */
+  readonly sending?: readonly AgentInboxItem[]
+  /** The key each message the reader sent had while on its way, by its saved id. */
+  readonly sentKeys?: ReadonlyMap<string, string>
   readonly className?: string
 }
 
 const NOTHING_READ: ReadonlySet<string> = new Set()
+const NOTHING_SENDING: readonly AgentInboxItem[] = []
+const NO_KEYS: ReadonlyMap<string, string> = new Map()
+
+/** A line the reader took back, or moved: into the answer, after it, or to stop it and go now. */
+type LineChange = "withdrawn" | { readonly mode: "steer" | "queue" } | { readonly immediate: true }
+
+const NO_CHANGES: ReadonlyMap<string, LineChange> = new Map()
 
 /** How long a line takes to fold away, or to open. */
 const FOLD_MS = 320
@@ -58,6 +73,8 @@ export function PendingMessages({
   threadId,
   steerable = true,
   read = NOTHING_READ,
+  sending = NOTHING_SENDING,
+  sentKeys = NO_KEYS,
   className,
 }: PendingMessagesProps) {
   const labels = useAgentMessages().composer
@@ -65,6 +82,15 @@ export function PendingMessages({
   const queryClient = useQueryClient()
   // Why the last change did not go through, until the next one is asked for.
   const [failure, setFailure] = useState<string | null>(null)
+  // What the reader just asked of a line, shown at once: taken back, or moved. A refusal undoes it.
+  const [changes, setChanges] = useState<ReadonlyMap<string, LineChange>>(NO_CHANGES)
+  const change = (itemId: string, next: LineChange | null) =>
+    setChanges((current) => {
+      const copy = new Map(current)
+      if (next === null) copy.delete(itemId)
+      else copy.set(itemId, next)
+      return copy
+    })
   const inbox = useQuery({
     ...listAgentThreadInboxOptions({ path: { threadId: threadId ?? "" } }),
     enabled: threadId !== null,
@@ -85,17 +111,36 @@ export function PendingMessages({
       isSixbApiError(error) && error.code === "not_run_requester" ? labels.notYourAnswer : message
     )
   }
+  // Once the tray reads again, the line shows what the inbox holds: the change made, or refused.
+  const settled = async (itemId: string) => {
+    await refresh()
+    change(itemId, null)
+  }
   const promote = useMutation({
     ...updateAgentThreadInboxItemMutation(),
-    onMutate: () => setFailure(null),
-    onError: failed(labels.changeFailed),
-    onSettled: refresh,
+    onMutate: (variables) => {
+      setFailure(null)
+      const { delivery, immediate } = variables.body ?? {}
+      const asked = immediate ? { immediate: true as const } : delivery ? { mode: delivery } : null
+      change(variables.path.itemId, asked)
+    },
+    onError: (error, variables) => {
+      change(variables.path.itemId, null)
+      failed(labels.changeFailed)(error)
+    },
+    onSuccess: (_data, variables) => settled(variables.path.itemId),
   })
   const withdraw = useMutation({
     ...withdrawAgentThreadInboxItemMutation(),
-    onMutate: () => setFailure(null),
-    onError: failed(labels.withdrawFailed),
-    onSettled: refresh,
+    onMutate: (variables) => {
+      setFailure(null)
+      change(variables.path.itemId, "withdrawn")
+    },
+    onError: (error, variables) => {
+      change(variables.path.itemId, null)
+      failed(labels.withdrawFailed)(error)
+    },
+    onSuccess: (_data, variables) => settled(variables.path.itemId),
   })
 
   // A line the turn read folds away as its message takes its place in the conversation, from the
@@ -112,9 +157,22 @@ export function PendingMessages({
     const item = held.current.get(messageId)
     return item && !folded.has(messageId) && item.threadId === threadId ? [item] : []
   })
-  const items = [...fetched.filter((item) => !read.has(item.messageId)), ...leaving].sort(
-    (a, b) => a.seq - b.seq
+  const fetchedIds = new Set(fetched.map((item) => item.messageId))
+  const onTheirWay = sending.filter(
+    (item) => item.threadId === threadId && !fetchedIds.has(item.messageId)
   )
+  const items = [
+    ...fetched.filter((item) => !read.has(item.messageId)),
+    ...leaving,
+    ...onTheirWay.filter((item) => !read.has(item.messageId)),
+  ]
+    .flatMap((item) => {
+      const asked = changes.get(item.id)
+      if (asked === undefined) return [item]
+      return asked === "withdrawn" ? [] : [{ ...item, ...asked }]
+    })
+    .sort((a, b) => a.seq - b.seq)
+  const waiting = new Set(onTheirWay.map((item) => item.id))
   const open = useOpened(items.length > 0)
   if (items.length === 0) return null
 
@@ -139,14 +197,17 @@ export function PendingMessages({
           <div className="mx-auto flex w-full max-w-[46rem] flex-col rounded-2xl bg-muted/60 p-1">
             {items.map((item) => (
               <PendingMessage
-                key={item.id}
+                // The key it was sent under, so its line stays put as the inbox read takes over.
+                key={sentKeys.get(item.messageId) ?? item.id}
                 item={item}
                 leaving={read.has(item.messageId)}
                 onLeft={() => fold(item.messageId)}
-                mine={samePrincipal(item.authorPrincipal, me)}
+                // Without a signed-in user the app acts for the project, which sent every message.
+                mine={me === null || samePrincipal(item.authorPrincipal, me)}
                 steerable={steerable}
                 labels={labels}
-                busy={promote.isPending || withdraw.isPending}
+                // Until the API has it, there is nothing to change it in.
+                busy={waiting.has(item.id) || promote.isPending || withdraw.isPending}
                 onMove={(delivery) =>
                   threadId !== null &&
                   promote.mutate({ path: { threadId, itemId: item.id }, body: { delivery } })

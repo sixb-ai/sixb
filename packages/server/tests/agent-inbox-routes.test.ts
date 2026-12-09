@@ -38,7 +38,8 @@ const projectId = "agent-inbox-route-tests"
 const users = defineGroup("inbox-users")
 const runner = defineRole("inbox.agent-runner", { grantedTo: [users], grants: [can.run(agent)] })
 
-function createApp() {
+/** The app with sign-in, or, `signIn: false`, without it, as a project runs in local development. */
+function createApp(options: { readonly signIn?: boolean } = {}) {
   const storage = new InMemoryStorage()
   const sixb = new SixbHost({
     id: projectId,
@@ -49,9 +50,9 @@ function createApp() {
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
     queues: new InMemoryQueues(),
-    groups: [users],
-    roles: [runner],
-    auth: { id: "test", kind: "dev" as const },
+    ...(options.signIn === false
+      ? {}
+      : { groups: [users], roles: [runner], auth: { id: "test", kind: "dev" as const } }),
   })
   const app = createSixbApi(
     new SixbServer({ host: sixb, quiet: true, browser: createTestBrowserPolicy() })
@@ -184,6 +185,28 @@ describe("agent thread inbox routes", () => {
     )
     expect(withdrawn.status).toBe(204)
     expect(await storage.agents.inbox.list({ projectId, threadId })).toEqual([])
+  })
+
+  // Guard proof: compare the turn's `requestedBy` without the system fallback in request.ts'
+  // askedForTurn; with no one signed in, the turn has no requester and the steer is refused.
+  test("takes a steer with sign-in off, where every request runs as the same system", async () => {
+    const { app, storage } = createApp({ signIn: false })
+    const headers = { "x-sixb-csrf": "csrf_1", "content-type": "application/json" }
+    const { threadId } = await runningThread(app, storage, { cookie: "", csrf: headers })
+
+    const steered = await app.handle(
+      request(
+        `/api/agent-threads/${threadId}/messages`,
+        "POST",
+        { text: "Check src/v2 instead.", delivery: "steer" },
+        headers
+      )
+    )
+
+    expect(steered.status).toBe(202)
+    expect((await steered.json()) as { item?: { mode?: string } }).toMatchObject({
+      item: { mode: "steer" },
+    })
   })
 
   test("refuses another reader's steer with the code the client acts on", async () => {

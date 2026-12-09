@@ -20,6 +20,13 @@ export const COMPOSER_CHIP_CLASS_NAME =
 export const COMPOSER_CHIP_THUMB_CLASS_NAME =
   "flex size-5 shrink-0 items-center justify-center rounded-md bg-background text-foreground/75 shadow-[0_0_0_0.5px_rgb(0_0_0/0.12)] dark:bg-white/[0.1] dark:shadow-none"
 
+/**
+ * An object picked with `@`, written in the text. Colour only: drawn over the composer's text, it
+ * must take exactly the width the letters do.
+ */
+export const INLINE_MENTION_CLASS_NAME =
+  "rounded-[4px] bg-[#007aff]/10 text-[#007aff] dark:bg-[#0a84ff]/15 dark:text-[#0a84ff]"
+
 export const COMPOSER_CHIP_REMOVE_CLASS_NAME =
   "flex size-5 shrink-0 items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-black/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 dark:hover:bg-white/[0.1]"
 
@@ -33,7 +40,9 @@ export interface ContextChipsProps {
 export function ContextChips({ entries, onRemove, className }: ContextChipsProps) {
   if (entries.length === 0) return null
   return (
-    <div className={cn("flex flex-wrap gap-1.5", className)}>
+    // Never wider than where it sits: a chip's 100% share means nothing until the row has a width,
+    // and a long name would otherwise set it.
+    <div className={cn("flex max-w-full min-w-0 flex-wrap gap-1.5", className)}>
       {entries.map((entry, index) => (
         <ContextChip
           key={`${agentContextIdentity(entry.context)}:${entry.origin}:${index}`}

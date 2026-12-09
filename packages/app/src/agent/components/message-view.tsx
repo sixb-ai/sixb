@@ -39,6 +39,7 @@ import {
   type ReactNode,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react"
@@ -52,6 +53,12 @@ import { riseFromTray } from "../inbox-handoff"
 import { type AuthorLabel, useMessageAuthors } from "../message-authors"
 import { isContinuableDiagnostic } from "../run-presentation"
 import type { AgentContextEntryInput, AgentFileRef } from "../types"
+import {
+  entriesAfterEdit,
+  entriesBesideText,
+  inlineMentions,
+  inlineSegments,
+} from "../utils/inline-mentions"
 import { ACTIVITY_STATUS_ROW_CLASS_NAME, ActivityStatusText } from "./activity-status"
 import { AgentMessageBody } from "./agent-message-body"
 import {
@@ -59,6 +66,7 @@ import {
   COMPOSER_CHIP_REMOVE_CLASS_NAME,
   COMPOSER_CHIP_THUMB_CLASS_NAME,
   ContextChips,
+  INLINE_MENTION_CLASS_NAME,
 } from "./context-chips"
 import { FileAttachmentCard } from "./file-attachment-card"
 
@@ -155,6 +163,8 @@ function UserMessage({
   const labels = agentMessages.transcript
   const locale = useLocale()
   const text = textOf(message)
+  // The objects picked with `@` read where they were written; the chips hold the rest.
+  const mentions = useMemo(() => inlineMentions(text, message.context), [text, message.context])
   const files = message.parts.flatMap((part) => (part.type === "file" ? [part] : []))
   const pending = message.status === "pending"
   const ref = useRef<HTMLDivElement>(null)
@@ -233,7 +243,7 @@ function UserMessage({
     >
       {continued ? null : <AuthorLine author={authors?.labelOf(message.author)} />}
       <ContextChips
-        entries={message.context}
+        entries={entriesBesideText(message.context, mentions)}
         className={pending ? "justify-end" : "max-w-[min(90%,40rem)] justify-end"}
       />
       {files.length > 0 ? (
@@ -246,7 +256,15 @@ function UserMessage({
       {text ? (
         <Bubble variant="secondary" align="end">
           <BubbleContent className="rounded-2xl px-3.5 py-2 text-[15px] whitespace-pre-wrap">
-            {text}
+            {inlineSegments(text, mentions).map((segment) =>
+              segment.mention ? (
+                <span key={segment.mention.start} className={INLINE_MENTION_CLASS_NAME}>
+                  {segment.text}
+                </span>
+              ) : (
+                segment.text
+              )
+            )}
           </BubbleContent>
         </Bubble>
       ) : null}
@@ -340,6 +358,8 @@ function UserMessageEditor({
     draft.context
   )
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  // As in the composer: an object written in the text is no chip, and leaves with its token.
+  const chipEntries = entriesBesideText(contextEntries, inlineMentions(value, contextEntries))
 
   useLayoutEffect(() => {
     const el = textareaRef.current
@@ -407,13 +427,13 @@ function UserMessageEditor({
           "ring-1 ring-[#007aff] shadow-[0_1px_2px_rgb(0_0_0/0.04)] dark:ring-[#0a84ff]"
         )}
       >
-        {contextEntries.length > 0 || attachments.length > 0 ? (
+        {chipEntries.length > 0 || attachments.length > 0 ? (
           <div className="flex flex-wrap gap-1.5">
             <ContextChips
-              entries={contextEntries}
+              entries={chipEntries}
               onRemove={(index) =>
                 setContextEntries((current) =>
-                  current.filter((_, candidateIndex) => candidateIndex !== index)
+                  current.filter((entry) => entry !== chipEntries[index])
                 )
               }
               className="contents"
@@ -453,7 +473,11 @@ function UserMessageEditor({
         <textarea
           ref={textareaRef}
           value={value}
-          onChange={(event) => setValue(event.target.value)}
+          onChange={(event) => {
+            const next = event.target.value
+            setContextEntries((current) => entriesAfterEdit(current, value, next))
+            setValue(next)
+          }}
           onKeyDown={handleKeyDown}
           rows={1}
           aria-label={labels.editMessage}
