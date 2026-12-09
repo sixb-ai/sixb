@@ -15,6 +15,7 @@ import {
   filing,
   followUp,
   provider,
+  reminders,
   slowModel,
   summarizeThread,
   syncLedger,
@@ -22,15 +23,19 @@ import {
 
 // Steps try again, time out and sleep on PostgreSQL with real workers: a classifier that fails
 // twice, a filing the action refuses, a worker killed in the middle of an attempt, a deploy between
-// two attempts, a step that ignores its deadline, and a thousand runs asleep at once.
+// two attempts, a step that ignores its deadline, a worker killed as it wakes a sleep, and a
+// thousand runs asleep at once.
 //
 // To see what each guard proves, remove it and run this file:
 // - the `nodes.retry` write before an in-process wait (keep the attempt in memory only): "a worker
 //   killed" comes back on attempt 1, under the first attempt's key.
 // - the ActionRunFailedError line of `isRetryableStepError`: "a filing" runs the step three times.
 // - `bindToAttempt` in `runWithinDeadline`: "a step that ignores its deadline" starts the late run.
+// - the sleep's end inside `resumeWorkflowRun`'s transaction (end it once that has committed):
+//   "killed as it woke from a sleep" finds the run running with its sleep still waiting.
 
 const KILLED_PROCESS = join(import.meta.dir, "fixtures/workflow-step-attempts/classify-and-hang.ts")
+const KILLED_WAKE = join(import.meta.dir, "fixtures/workflow-step-attempts/wake-and-hang.ts")
 const PROCESS_BUDGET_MS = 30_000
 const SIGKILL_EXIT_CODE = 137
 const projectId = "mailroom"
@@ -53,6 +58,7 @@ afterEach(async () => {
   provider.hangOnAttempt = 0
   provider.attemptKeys = []
   filing.calls = 0
+  reminders.calls = 0
   slowModel.answer = Promise.withResolvers<void>()
   slowModel.wrote = Promise.withResolvers<unknown>()
 })
@@ -185,21 +191,7 @@ describe("a step on PostgreSQL", () => {
     const schemaName = await createSchema()
     const runId = "thread-killed"
 
-    const killed = Bun.spawn(["bun", KILLED_PROCESS, connectionString, schemaName, runId], {
-      cwd: import.meta.dir,
-      stdout: "pipe",
-      stderr: "pipe",
-    })
-    const killTimer = setTimeout(() => killed.kill(), PROCESS_BUDGET_MS)
-    try {
-      for await (const chunk of killed.stdout.pipeThrough(new TextDecoderStream())) {
-        if (chunk.includes("attempt 2")) break
-      }
-      killed.kill("SIGKILL")
-      expect(await killed.exited).toBe(SIGKILL_EXIT_CODE)
-    } finally {
-      clearTimeout(killTimer)
-    }
+    await killWhen(KILLED_PROCESS, schemaName, runId, "attempt 2")
 
     // The process is gone, its queue with it: the run is left running on its second attempt.
     const { host, storage } = await startProcess({ schemaName, queues: new InMemoryQueues() })
@@ -217,6 +209,36 @@ describe("a step on PostgreSQL", () => {
 
     expect(provider.attemptKeys).toEqual([`${runId}:classify:attempt:2`])
     expect((await readNodes(storage, runId))[0]).toMatchObject({ status: "succeeded", attempt: 2 })
+  })
+
+  test("whose worker was killed as it woke from a sleep wakes again, and runs the next step once", async () => {
+    const schemaName = await createSchema()
+    const runId = "follow-up-killed-waking"
+
+    await killWhen(KILLED_WAKE, schemaName, runId, "waking")
+
+    // The wake never committed: the run still waits, due, on its sleep, and nothing ran after it.
+    const { host, storage } = await startProcess({ schemaName, queues: new InMemoryQueues() })
+    const stranded = await readRun(storage, runId)
+    expect(stranded).toMatchObject({ status: "waiting", wait: { nodeRunId: `${runId}:node:0` } })
+    expect((await readNodes(storage, runId)).map((node) => node.status)).toEqual(["waiting"])
+
+    await republishLostRuns({
+      projectId,
+      storage: host.storage,
+      queues: host.queues,
+      events: host.events,
+      now: new Date(Date.now() + 31_000),
+    })
+    const run = await waitForRun(storage, runId, (current) => current?.status === "succeeded")
+
+    expect(run?.output).toEqual({ reminded: runId })
+    expect(reminders.calls).toBe(1)
+    const nodes = await readNodes(storage, runId)
+    expect(nodes.map((node) => `${node.nodeType}:${node.status}:${node.attempt}`)).toEqual([
+      "sleep:succeeded:1",
+      "step:succeeded:1",
+    ])
   })
 
   test("parked between two attempts runs its next one on the code a deploy brought", async () => {
@@ -334,6 +356,30 @@ async function waitForCount(
   while ((await countRuns(schemaName, status)) < count) {
     if (Date.now() > deadline) throw new Error(`[Test] Fewer than ${count} runs are ${status}.`)
     await Bun.sleep(100)
+  }
+}
+
+/** Runs a worker process of `fixture` and kills it once it prints `line`. */
+async function killWhen(
+  fixture: string,
+  schemaName: string,
+  runId: string,
+  line: string
+): Promise<void> {
+  const killed = Bun.spawn(["bun", fixture, connectionString, schemaName, runId], {
+    cwd: import.meta.dir,
+    stdout: "pipe",
+    stderr: "pipe",
+  })
+  const killTimer = setTimeout(() => killed.kill(), PROCESS_BUDGET_MS)
+  try {
+    for await (const chunk of killed.stdout.pipeThrough(new TextDecoderStream())) {
+      if (chunk.includes(line)) break
+    }
+    killed.kill("SIGKILL")
+    expect(await killed.exited).toBe(SIGKILL_EXIT_CODE)
+  } finally {
+    clearTimeout(killTimer)
   }
 }
 
