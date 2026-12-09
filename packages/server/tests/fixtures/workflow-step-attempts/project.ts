@@ -138,10 +138,16 @@ export const summarizeThread = defineWorkflow("summarize-thread")
   .input({ thread: ref(EmailThread) })
   .then(summarize)
 
+/** How often the reminder step's code ran, across every worker of this process. */
+export const reminders = { calls: 0 }
+
 const remind = defineWorkflowStep("remind")
   .input({ thread: ref(EmailThread) })
   .output({ reminded: "string" })
-  .run(({ input }) => ({ reminded: input.thread.primaryId }))
+  .run(({ input }) => {
+    reminders.calls += 1
+    return { reminded: input.thread.primaryId }
+  })
 
 export const followUp = defineWorkflow("follow-up")
   .input({ thread: ref(EmailThread), followUpAt: "string" })
