@@ -34,6 +34,8 @@ export interface WorkflowJob {
   readonly workflowId: string
   readonly input?: Readonly<Record<string, unknown>>
   readonly execution: WorkflowRunExecution
+  /** This worker's shape hash for the workflow: what the run is checked against and records. */
+  readonly definitionHash?: string
 }
 
 export interface WorkflowResumeJob {
@@ -41,6 +43,8 @@ export interface WorkflowResumeJob {
   readonly workflowId: string
   readonly nodeRunId: string
   readonly execution: WorkflowRunExecution
+  /** This worker's shape hash for the workflow: what the run is checked against and records. */
+  readonly definitionHash?: string
 }
 
 export type WorkflowRunFailureReporter = (

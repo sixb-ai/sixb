@@ -244,6 +244,7 @@ const shippedMigrationIds = [
   "122-artifact-access",
   "123-artifact-links",
   "124-workflow-run-waits",
+  "125-workflow-definitions",
 ]
 
 afterEach(async () => {
@@ -808,6 +809,48 @@ describe("SQLite storage migrations", () => {
           wake_at: null,
         },
         { id: "not-an-agent", wait_reason: null, wait_node_run_id: null, wake_at: null },
+      ])
+    } finally {
+      db.close()
+    }
+  })
+
+  // Removal proof: drop 125's UPDATE; the waiting run reads with no current node.
+  test("a run in progress before 125 is at the last node it started", async () => {
+    const db = new Database(":memory:")
+    try {
+      const steps = sqliteStorageMigrations.steps
+      const index = steps.findIndex((step) => step.id === "125-workflow-definitions")
+      for (const step of steps.slice(0, index)) await step.up(db)
+
+      const at = "2026-11-28T09:00:00.000Z"
+      const run = (runId: string, status: string, nodes: number) => {
+        db.run(
+          `INSERT INTO workflow_runs (project_id, id, execution_id, workflow_id, status, input,
+             started_at, attempt) VALUES ('p', ?, ?, 'resolve-invoice', ?, '{}', ?, 1)`,
+          [runId, `exec-${runId}`, status, at]
+        )
+        for (let nodeIndex = 0; nodeIndex < nodes; nodeIndex++) {
+          db.run(
+            `INSERT INTO workflow_node_runs (project_id, id, workflow_run_id, workflow_id, node_index,
+               node_type, node_id, node_key, status, input, started_at)
+             VALUES ('p', ?, ?, 'resolve-invoice', ?, 'step', 'node', 'node', 'succeeded', '{}', ?)`,
+            [`${runId}:node:${nodeIndex}`, runId, nodeIndex, at]
+          )
+        }
+      }
+      run("waiting", "waiting", 3)
+      run("finished", "succeeded", 2)
+      run("queued", "queued", 0)
+
+      await steps[index]!.up(db)
+
+      expect(
+        db.query("SELECT id, current_node_index FROM workflow_runs ORDER BY id").all()
+      ).toEqual([
+        { id: "finished", current_node_index: null },
+        { id: "queued", current_node_index: null },
+        { id: "waiting", current_node_index: 2 },
       ])
     } finally {
       db.close()

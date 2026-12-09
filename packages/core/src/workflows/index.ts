@@ -5,6 +5,19 @@ export {
   defineWorkflowStep,
 } from "./builders"
 export { type CancelWorkflowRunWithWaitsInput, cancelWorkflowRunWithWaits } from "./cancel"
+export {
+  describeNode,
+  isWorkflowDefinitionChange,
+  ROLLING_DEPLOY_WINDOW_MS,
+  ranOnNewerRelease,
+  startedNodesChange,
+  workflowDefinitionChanged,
+} from "./definition-change"
+export {
+  type FailedWaitingWorkflowRun,
+  type FailWaitingWorkflowRunInput,
+  failWaitingWorkflowRun,
+} from "./end-waiting-run"
 export { WorkflowDefinitionError, WorkflowValidationError } from "./errors"
 export type { WorkflowNodeFailureIdentity } from "./failure"
 export { createWorkflowNodeFailure, unwrapWorkflowNodeFailure } from "./failure"
@@ -21,6 +34,15 @@ export {
   type WorkflowRunDispatcherDependencies,
   type WorkflowRunDispatchPort,
 } from "./run-dispatch"
+export type {
+  WorkflowContractShape,
+  WorkflowDefinitionRef,
+  WorkflowFieldShape,
+  WorkflowNodeShape,
+  WorkflowSchemaShape,
+  WorkflowShape,
+} from "./shape"
+export { hashWorkflowShape, workflowShape } from "./shape"
 export {
   snapshotWorkflowActionInput,
   snapshotWorkflowAgentStepInput,

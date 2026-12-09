@@ -165,6 +165,9 @@ export const PG_BRANCH_EMPTY_TABLES: readonly string[] = [
   "workflow_agent_node_runs",
   "lake_retention_runs",
 
+  // The workflow shapes production's workers registered. The branch's workers register their own.
+  "workflow_definitions",
+
   // Pending work: deliveries, indexing, leases.
   "ontology_outbox",
   "object_vector_indexing",

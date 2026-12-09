@@ -269,6 +269,10 @@ export {
   createTestWorkflowExecution,
 } from "./workflow-execution"
 export {
+  runWorkflowRunShapeContractSuite,
+  type WorkflowRunShapeContractSuiteOptions,
+} from "./workflow-run-shape-contract"
+export {
   runWorkflowRunStorageContractSuite,
   type WorkflowRunStorageContractStorage,
   type WorkflowRunStorageContractSuiteOptions,

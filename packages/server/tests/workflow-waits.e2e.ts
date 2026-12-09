@@ -15,6 +15,7 @@ import {
   checkInvoice,
   createProjectHost,
   lastPart,
+  type ProjectVersion,
   reconcileBatch,
   stepCalls,
 } from "./fixtures/workflow-waits/project"
@@ -26,6 +27,8 @@ import {
 // To see what each guard proves, remove it and run this file:
 // - the due-run lane in `republishLostRuns` (lost-runs.ts): "a lost resume job" stays waiting.
 // - `failRunThatCannotResume` in `runWorkflowResumeJob`: "a deploy" leaves the run waiting.
+// - the `assertStartedNodesUnchanged` of `createForAgentNodeResume` (workflow-run-session.ts): "a
+//   deploy inserted a step" fails as `workflow.node_failed`, with no word of the node that moved.
 // - the CAS in `planWorkflowRunResume` (storage wait.ts): "two workers" record the check twice.
 // - the `orderColumn: "node_index"` of `PgWorkflowNodeRunStorage.list`: "nodes that started in the
 //   same millisecond" fails the run with `node history has nodeIndex '10' at index 2`.
@@ -71,7 +74,7 @@ async function createSchema(): Promise<string> {
 async function startProcess(options: {
   readonly schemaName: string
   readonly queues: InMemoryQueues
-  readonly version?: "v1" | "v2"
+  readonly version?: ProjectVersion
 }) {
   const { host, storage } = createProjectHost({
     connectionString,
@@ -235,9 +238,37 @@ describe("a waiting workflow run", () => {
     const run = await waitForRun(after.storage, runId, (current) => current?.status === "failed")
 
     expect(run?.error).toMatchObject({
-      code: "workflow.node_failed",
-      message: "Workflow node execution failed. It could not resume at node 'check-payment'.",
-      details: { nodeId: "check-payment", nodeRunId: `${runId}:node:1` },
+      code: "workflow.definition_changed",
+      message:
+        "The workflow changed in a way this run can't resume on. Node 2, agent 'check-payment', returned an output that no longer fits its schema.",
+      details: { nodeId: "check-payment", nodeIndex: 1, nodeRunId: `${runId}:node:1` },
+    })
+    expect(run?.wait).toBeUndefined()
+    expect(await runRunsPass(after.host)).toMatchObject({ republished: 0 })
+  })
+
+  test("after a deploy inserted a step before its agent step ends failed, and says why", async () => {
+    const schemaName = await createSchema()
+    const queues = new InMemoryQueues()
+    const before = await startProcess({ schemaName, queues })
+    const runId = "check-after-inserted-step"
+
+    await requestCheck(before.host, runId)
+    await waitForRun(before.storage, runId, (run) => run?.status === "waiting")
+
+    // The check ends on the old version, and its resume reaches the new one, whose check is one
+    // node further.
+    await before.worker.stop()
+    await finishCheck(before, runId)
+    const after = await startProcess({ schemaName, queues, version: "v3" })
+
+    const run = await waitForRun(after.storage, runId, (current) => current?.status === "failed")
+
+    expect(run?.error).toMatchObject({
+      code: "workflow.definition_changed",
+      message:
+        "The workflow changed in a way this run can't resume on. Node 2, agent 'check-payment', is now step 'check-supplier'.",
+      details: { nodeId: "check-payment", nodeIndex: 1, nodeRunId: `${runId}:node:1` },
     })
     expect(run?.wait).toBeUndefined()
     expect(await runRunsPass(after.host)).toMatchObject({ republished: 0 })

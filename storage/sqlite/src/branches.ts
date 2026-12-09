@@ -141,6 +141,7 @@ export const SQLITE_BRANCH_EMPTIED_TABLES = [
   "workflow_runs",
   "workflow_node_runs",
   "workflow_agent_node_runs",
+  "workflow_definitions",
   "lake_retention_runs",
   "maintenance_heartbeats",
   "ontology_outbox",

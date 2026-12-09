@@ -1,0 +1,210 @@
+import { createHash } from "node:crypto"
+import { stableJsonStringify } from "../json"
+import type { LanguageModelTier } from "../models/catalog"
+import type { ModelReasoning } from "../models/language-model"
+import type { ObjectFieldSchema, PrimitiveSchema, SchemaOrRef } from "../ontology"
+import type { AgentStepDefinition, WorkflowDefinition, WorkflowNodeDefinition } from "./types"
+
+/**
+ * A definition a workflow uses but doesn't own, by kind and id: changing it changes its own
+ * shape, never the shape of every workflow that names it.
+ */
+export interface WorkflowDefinitionRef<TKind extends string = string> {
+  readonly kind: TKind
+  readonly id: string
+}
+
+/** A schema as declared, with value types and object types named by id. */
+export type WorkflowSchemaShape =
+  | PrimitiveSchema
+  | { readonly type: "enum"; readonly valueType: "string"; readonly values: readonly string[] }
+  | { readonly type: "enum"; readonly valueType: "integer"; readonly values: readonly number[] }
+  | { readonly type: "array"; readonly items: WorkflowSchemaShape }
+  | {
+      readonly type: "map"
+      readonly keySchema: "string"
+      readonly valueSchema: WorkflowSchemaShape
+    }
+  | {
+      readonly type: "object"
+      readonly properties: Readonly<Record<string, WorkflowFieldShape>>
+    }
+  | { readonly type: "valueTypeRef"; readonly valueTypeId: string }
+  | { readonly type: "objectRef"; readonly objectTypeId: string }
+
+export interface WorkflowFieldShape {
+  readonly schema: WorkflowSchemaShape
+  readonly required?: boolean
+  readonly nullable?: boolean
+  readonly semanticType?: string
+  readonly description?: string
+}
+
+export type WorkflowContractShape = Readonly<Record<string, WorkflowSchemaShape>>
+
+export type WorkflowNodeShape =
+  | {
+      readonly type: "step"
+      readonly id: string
+      readonly key: string
+      readonly input: WorkflowContractShape
+      readonly output: WorkflowContractShape
+    }
+  | {
+      readonly type: "action"
+      readonly id: string
+      readonly key: string
+      readonly action: WorkflowDefinitionRef<"action">
+    }
+  | {
+      readonly type: "agent"
+      readonly id: string
+      readonly key: string
+      readonly input: WorkflowContractShape
+      readonly output: WorkflowContractShape
+      readonly instructions: string
+      readonly model?:
+        | { readonly tier: LanguageModelTier }
+        | { readonly providerId: string; readonly modelId: string }
+      readonly reasoning?: ModelReasoning
+      readonly maxSteps?: number
+      readonly groups: readonly WorkflowDefinitionRef<"group">[]
+      readonly tools: readonly WorkflowDefinitionRef<"tool">[]
+      readonly skills: readonly WorkflowDefinitionRef<"skill">[]
+      /** The step brings its own sandbox. Its recipe, credentials included, is never read. */
+      readonly sandbox?: true
+    }
+
+/**
+ * What a workflow declares, as data: its input, its triggers and its nodes in order. Code
+ * (handlers, mappers, prompts, defaults) is left out, and so is everything a definition it embeds
+ * declares: those are {@link WorkflowDefinitionRef}s.
+ */
+export interface WorkflowShape {
+  readonly id: string
+  readonly input: WorkflowContractShape
+  readonly triggers: readonly { readonly schedule: WorkflowDefinitionRef<"schedule"> }[]
+  readonly nodes: readonly WorkflowNodeShape[]
+}
+
+/**
+ * The one serializer of a workflow's shape: runs record its hash, the Console draws it, and a
+ * review compares it. It lists what it keeps, field by field, so nothing a definition carries
+ * beside its declaration (a sandbox's credentials, a model's provider) can reach it by accident.
+ */
+export function workflowShape(workflow: WorkflowDefinition): WorkflowShape {
+  return {
+    id: workflow.id,
+    input: contractShape(workflow.input),
+    triggers: workflow.triggers.map((trigger) => ({
+      schedule: { kind: "schedule", id: trigger.scheduleId },
+    })),
+    nodes: workflow.nodes.map(nodeShape),
+  }
+}
+
+/** The shape's fingerprint: equal for equal shapes, whatever order their keys were written in. */
+export function hashWorkflowShape(shape: WorkflowShape): string {
+  return createHash("sha256").update(stableJsonStringify(shape)).digest("hex")
+}
+
+function nodeShape(node: WorkflowNodeDefinition): WorkflowNodeShape {
+  switch (node.type) {
+    case "step":
+      return {
+        type: "step",
+        id: node.id,
+        key: node.key,
+        input: contractShape(node.step.input),
+        output: contractShape(node.step.output),
+      }
+
+    case "action":
+      return {
+        type: "action",
+        id: node.id,
+        key: node.key,
+        action: { kind: "action", id: node.action.id },
+      }
+
+    case "agent":
+      return agentShape(node.id, node.key, node.agentStep)
+  }
+}
+
+function agentShape(id: string, key: string, step: AgentStepDefinition): WorkflowNodeShape {
+  return {
+    type: "agent",
+    id,
+    key,
+    input: contractShape(step.input),
+    output: contractShape(step.output),
+    instructions: step.instructions,
+    ...(step.model === undefined
+      ? {}
+      : {
+          model:
+            typeof step.model === "string"
+              ? { tier: step.model }
+              : { providerId: step.model.providerId, modelId: step.model.modelId },
+        }),
+    ...(step.reasoning === undefined ? {} : { reasoning: step.reasoning }),
+    ...(step.maxSteps === undefined ? {} : { maxSteps: step.maxSteps }),
+    groups: step.groupIds.map((groupId) => ({ kind: "group", id: groupId })),
+    tools: step.toolNames.map((name) => ({ kind: "tool", id: name })),
+    skills: step.skillNames.map((name) => ({ kind: "skill", id: name })),
+    ...(step.sandbox ? { sandbox: true as const } : {}),
+  }
+}
+
+function contractShape(contract: Readonly<Record<string, unknown>>): WorkflowContractShape {
+  const shape: Record<string, WorkflowSchemaShape> = {}
+  for (const [fieldId, schema] of Object.entries(contract)) {
+    shape[fieldId] = schemaShape(schema as SchemaOrRef)
+  }
+
+  return shape
+}
+
+function schemaShape(schema: SchemaOrRef): WorkflowSchemaShape {
+  if (typeof schema === "string") return schema
+
+  switch (schema.type) {
+    case "enum":
+      return schema.valueType === "string"
+        ? { type: "enum", valueType: "string", values: [...schema.values] }
+        : { type: "enum", valueType: "integer", values: [...schema.values] }
+
+    case "array":
+      return { type: "array", items: schemaShape(schema.items) }
+
+    case "map":
+      return { type: "map", keySchema: "string", valueSchema: schemaShape(schema.valueSchema) }
+
+    case "object": {
+      const properties: Record<string, WorkflowFieldShape> = {}
+      for (const [fieldId, field] of Object.entries(schema.properties)) {
+        properties[fieldId] = fieldShape(field)
+      }
+
+      return { type: "object", properties }
+    }
+
+    // A value type is a definition of its own: named here, never written in place.
+    case "valueTypeRef":
+      return { type: "valueTypeRef", valueTypeId: schema.valueTypeId }
+
+    case "objectRef":
+      return { type: "objectRef", objectTypeId: schema.objectTypeId }
+  }
+}
+
+function fieldShape(field: ObjectFieldSchema): WorkflowFieldShape {
+  return {
+    schema: schemaShape(field.schema),
+    ...(field.required === undefined ? {} : { required: field.required }),
+    ...(field.nullable === undefined ? {} : { nullable: field.nullable }),
+    ...(field.semanticType === undefined ? {} : { semanticType: field.semanticType }),
+    ...(field.description === undefined ? {} : { description: field.description }),
+  }
+}

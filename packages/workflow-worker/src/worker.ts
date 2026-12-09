@@ -15,20 +15,27 @@ import {
 } from "@sixb/core/internal/primitive-execution"
 import { isKnownWaitReason } from "@sixb/core/internal/storage"
 import type {
+  BackoffPolicy,
   HeldRunClaim,
   QueueWorkerFailureDecision,
   RunDelivery,
 } from "@sixb/core/internal/workers"
-import { RunOwnedElsewhereError, RunWorker } from "@sixb/core/internal/workers"
-import { enqueueWorkflowResume } from "@sixb/core/internal/workflows"
+import { backoffDelay, RunOwnedElsewhereError, RunWorker } from "@sixb/core/internal/workers"
+import {
+  enqueueWorkflowResume,
+  hashWorkflowShape,
+  workflowShape,
+} from "@sixb/core/internal/workflows"
 import type { ClaimedQueueJob, WorkflowQueueJob } from "@sixb/core/queues"
 import type {
+  RegisterWorkflowDefinitionsInput,
   WorkflowRunExecution,
   WorkflowRunRecord,
   WorkflowRunStorage,
 } from "@sixb/core/storage"
 import { WORKFLOW_RUN_FAILURE_CODES } from "@sixb/core/storage"
 import { EventsRuntimeWorkflowRunObserver } from "./events"
+import { isPutBack, WorkflowPutBackError } from "./execution/definition-check"
 import {
   cannotResume,
   failRunThatCannotResume,
@@ -46,6 +53,15 @@ export interface WorkflowWorkerOptions {
   readonly concurrency?: number
 }
 
+/**
+ * How a queued or running run this worker can't run comes back: an older worker meets a newer
+ * workflow, or a run a newer release ran, during a rolling deploy, and every worker meets the runs
+ * of a workflow a deploy removed. Neither is the run's doing, so it goes back, never ends here: a
+ * newer worker takes it, a cancel ends it, and the runs pass ends what is lost for a week. A waiting
+ * run is left to the runs pass instead (`leaveWaitingRun`).
+ */
+const PUT_BACK_BACKOFF: BackoffPolicy = { initialMs: 5_000, maxMs: 10 * 60_000 }
+
 export class WorkflowWorker extends RunWorker<
   WorkflowQueueJob,
   typeof WORKFLOW_RUN_FAILURE_CODES,
@@ -58,6 +74,10 @@ export class WorkflowWorker extends RunWorker<
   private readonly deliveryTokens = new WeakMap<ClaimedQueueJob<WorkflowQueueJob>, string>()
   /** Waiting runs this worker left to a newer version, so that it says so once. */
   private readonly leftWaiting = new Set<string>()
+  private readonly definitions: RegisterWorkflowDefinitionsInput["definitions"]
+  /** The hash of each workflow's shape, by id: what a run this worker takes records. */
+  private readonly definitionHashes: ReadonlyMap<string, string>
+  private registered: Promise<void> | null = null
 
   constructor(host: WorkflowWorkerHost, options: WorkflowWorkerOptions = {}) {
     if (host.definitions.workflows.list().length === 0) {
@@ -82,6 +102,30 @@ export class WorkflowWorker extends RunWorker<
     this.host = host
     this.observer = new EventsRuntimeWorkflowRunObserver(host.events)
     this.workflowRuns = workflowRuns
+
+    this.definitions = host.definitions.workflows.list().map((workflow) => {
+      const shape = workflowShape(workflow)
+      return { workflowId: workflow.id, hash: hashWorkflowShape(shape), shape }
+    })
+    this.definitionHashes = new Map(this.definitions.map((shape) => [shape.workflowId, shape.hash]))
+  }
+
+  /** A run records the hash of the shape it runs on: that shape is registered before any claim. */
+  protected override async run(signal: AbortSignal): Promise<void> {
+    await this.registerDefinitions()
+    await super.run(signal)
+  }
+
+  /** Once per process: a shape already registered, by this worker or another, costs no write. */
+  private registerDefinitions(): Promise<void> {
+    this.registered ??= this.workflowRuns.definitions
+      .register({ projectId: this.host.id, definitions: this.definitions })
+      .catch((error: unknown) => {
+        this.registered = null
+        throw error
+      })
+
+    return this.registered
   }
 
   /**
@@ -100,11 +144,15 @@ export class WorkflowWorker extends RunWorker<
       if (run.status !== "running") return { outcome: "settled", run }
     }
 
-    return this.workflowRuns.startOrReclaim({
+    const claim = await this.workflowRuns.startOrReclaim({
       projectId: this.host.id,
       id: claimed.job.payload.runId,
       execution,
+      definitionHashes: this.definitionHashes,
     })
+    if (claim.outcome === "unknown") throw new WorkflowPutBackError(claim.run, "unknown")
+
+    return claim
   }
 
   protected async executeRun(
@@ -133,7 +181,7 @@ export class WorkflowWorker extends RunWorker<
       this.reportFailedRun(error, run, failure)
 
     if (claimed.job.type === "workflow.run.resume.requested") {
-      await runWorkflowResumeJob({
+      const resumed = runWorkflowResumeJob({
         runtime: context,
         job: {
           id: run.id,
@@ -141,10 +189,15 @@ export class WorkflowWorker extends RunWorker<
           // The run names the node it waits on; a job may be older than the run's last park.
           nodeRunId: run.wait?.nodeRunId ?? claimed.job.payload.nodeRunId,
           execution,
+          definitionHash: this.definitionHashes.get(run.workflowId),
         },
         signal,
         observer: this.observer,
         onRunFailed,
+      })
+      await resumed.catch((error: unknown) => {
+        if (!isPutBack(error) || run.status !== "waiting") throw error
+        this.leaveWaitingRun(run, error.why)
       })
       return
     }
@@ -157,6 +210,7 @@ export class WorkflowWorker extends RunWorker<
         workflowId: run.workflowId,
         input: run.input,
         execution,
+        definitionHash: this.definitionHashes.get(run.workflowId),
       },
       signal,
       observer: this.observer,
@@ -210,10 +264,17 @@ export class WorkflowWorker extends RunWorker<
    *
    * - a run nothing has woken has nothing to resume: the job outlived an earlier wake;
    * - one due later gets a fresh job at its wake time;
-   * - one waiting for a reason a newer version recorded is left to it: the runs pass asks for its
-   *   resume again, with a fresh job, every round it stays due.
+   * - one this worker can't run is left to a version that can (`leaveWaitingRun`): a run of a
+   *   workflow it doesn't define, one waiting for a reason a newer version recorded, and, from the
+   *   session, one a newer release ran last ({@link WorkflowPutBackError}). The runs pass asks for
+   *   its resume again, with a fresh job, every round it stays due.
    */
   private async resumeDelivery(run: WorkflowRunRecord): Promise<RunDelivery<WorkflowRunRecord>> {
+    if (!this.definitionHashes.has(run.workflowId)) {
+      this.leaveWaitingRun(run, new WorkflowPutBackError(run, "unknown").why)
+      return { outcome: "settled", run }
+    }
+
     // Parked by an older version, which recorded no wait: the job names the node.
     if (!run.wait) return { outcome: "deferred", run }
 
@@ -304,10 +365,23 @@ export class WorkflowWorker extends RunWorker<
     })
   }
 
+  /** A run put back for another release was never this worker's to try: it spends no attempt. */
+  protected override spendsAttempt(error: unknown): boolean {
+    return !isPutBack(error)
+  }
+
   protected override async onExecutionError(
     claimed: ClaimedQueueJob<WorkflowQueueJob>,
     error: unknown
   ): Promise<QueueWorkerFailureDecision<(typeof WORKFLOW_RUN_FAILURE_CODES)[number]>> {
+    if (isPutBack(error)) {
+      // Said once per job, not on each of the deliveries a removed workflow's run goes through.
+      if (claimed.job.attempt <= 1) console.warn(error.message)
+
+      const delayMs = backoffDelay(Math.max(claimed.job.attempt - 1, 0), PUT_BACK_BACKOFF)
+      return { kind: "retry", availableAt: new Date(Date.now() + delayMs).toISOString() }
+    }
+
     if (claimed.job.type === "workflow.run.resume.requested" && mayResumeOnRetry(error)) {
       const decision = await this.retryResume(claimed, claimed.job.payload, error)
       if (decision) return decision
