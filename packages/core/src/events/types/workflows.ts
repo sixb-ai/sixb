@@ -32,6 +32,8 @@ export interface WorkflowRunRetriedEvent extends EventEnvelope {
     nodeIndex: number
     nodeId?: string
     retriedAt: string
+    /** For a run a workflow node started: the run that waits on it, whose page shows it. */
+    parentRunId?: string
   }
 }
 
