@@ -275,7 +275,7 @@ export function useTick(active: boolean): void {
 }
 
 /** What a run is waiting for, when it waits through a child: the child's own wait. */
-export function useWaitingChild(detail: RunDetail | undefined) {
+function useWaitingChild(detail: RunDetail | undefined) {
   const node =
     detail?.run.wait?.reason === "children"
       ? detail.nodes.find((candidate) => candidate.id === detail.run.wait?.nodeRunId)
