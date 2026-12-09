@@ -95,6 +95,33 @@ export function runExecutionStorageContractSuite<TStorage extends ExecutionStora
       })
     })
 
+    test("creates a batch as one create each would, and refuses one already there", async () => {
+      await withStorage(async (storage) => {
+        await seedAuth(storage.auth)
+        const parent = await storage.executions.create(principalRequest({ id: "batch-parent" }))
+        const inputs = ["batch-1", "batch-2", "batch-3"].map((id) =>
+          trustedPrimitive(id, {
+            source: { type: "execution", executionId: parent.id },
+            correlationId: parent.correlationId,
+          })
+        )
+
+        const created = await storage.executions.createMany(inputs)
+        expect(created.map((execution) => execution.id)).toEqual(["batch-1", "batch-2", "batch-3"])
+        for (const execution of created) {
+          expect(await storage.executions.getById({ projectId, id: execution.id })).toMatchObject({
+            requesterGroupIds: parent.requesterGroupIds,
+            source: { type: "execution", executionId: parent.id },
+          })
+        }
+
+        const again = await storage.executions
+          .createMany([inputs[0] as (typeof inputs)[number]])
+          .catch((error: unknown) => error)
+        expect(again).toBeInstanceOf(Error)
+      })
+    })
+
     test("round-trips every durable executor and authority shape", async () => {
       await withStorage(async (storage) => {
         await seedAuth(storage.auth)

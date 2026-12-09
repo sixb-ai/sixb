@@ -12,14 +12,18 @@ import {
   withEarlierError,
 } from "@sixb/core/internal/storage"
 import {
+  assertQueuesChildren,
   assertWorkflowAgentNodeRunExecution,
   assertWorkflowRunExecution,
+  countWorkflowChildren,
+  isInLine,
   planWorkflowRunClaim,
   workflowRunConcurrencyLimit,
 } from "@sixb/core/internal/workflow-run-storage-provider"
 import type { WorkflowIOSnapshot } from "@sixb/core/internal/workflows"
 import type {
   CancelledWorkflowRun,
+  CancelQueuedWorkflowChildRunsInput,
   CancelWorkflowAgentNodeRunInput,
   CancelWorkflowRunInput,
   ClaimWorkflowRunInput,
@@ -43,6 +47,7 @@ import type {
   LostWorkflowRunRecord,
   ParkedWorkflowRun,
   ParkWorkflowRunInput,
+  QueueWorkflowChildRunsInput,
   QueueWorkflowRunInput,
   ReclaimWorkflowAgentNodeRunInput,
   RecordWorkflowRunDefinitionInput,
@@ -53,13 +58,14 @@ import type {
   ResumeWorkflowNodeRunInput,
   ResumeWorkflowRunInput,
   RetryWorkflowNodeRunInput,
-  RunClaim,
   StartWorkflowAgentNodeRunInput,
   StartWorkflowNodeRunInput,
   WakeWorkflowRunInput,
   WokenWorkflowRun,
   WorkflowAgentNodeRunRecord,
   WorkflowAgentNodeRunStorage,
+  WorkflowChildRunCounts,
+  WorkflowChildRunStorage,
   WorkflowConcurrencyKeyInput,
   WorkflowDefinitionRecord,
   WorkflowDefinitionStorage,
@@ -113,6 +119,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
   readonly agentNodes: PgWorkflowAgentNodeRunStorage
   readonly definitions: PgWorkflowDefinitionStorage
   readonly joins: PgWorkflowRunJoinStorage
+  readonly children: PgWorkflowChildRunStorage
 
   constructor(
     private readonly sql: PgStoreClient,
@@ -122,6 +129,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
     this.agentNodes = new PgWorkflowAgentNodeRunStorage(sql, executions)
     this.definitions = new PgWorkflowDefinitionStorage(sql)
     this.joins = new PgWorkflowRunJoinStorage(sql)
+    this.children = new PgWorkflowChildRunStorage(sql)
   }
 
   async queue(input: QueueWorkflowRunInput): Promise<WorkflowRunRecord> {
@@ -188,7 +196,20 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
         const limit = workflowRunConcurrencyLimit(existing, input)
         const ahead = limit === undefined ? [] : await readRunsAhead(tx, existing, limit)
 
-        const plan = planWorkflowRunClaim(existing, input, ahead)
+        // A child starts only while its parent is active: one read, by primary key. An admitted
+        // child shares the parent's row until it starts, so a cancel that ends the parent waits,
+        // and no child starts after its parent ended. One not admitted never starts here.
+        const parent =
+          existing.status === "queued" && existing.parentRunId !== undefined
+            ? await readParentStatus(
+                tx,
+                existing.projectId,
+                existing.parentRunId,
+                isInLine(existing)
+              )
+            : undefined
+
+        const plan = planWorkflowRunClaim(existing, input, ahead, parent)
         if (!plan.take) return plan.claim
 
         return takePgRun(tx, WORKFLOW_RUNS, input, plan, { definition_hash: plan.definitionHash })
@@ -211,7 +232,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
         WHERE run.project_id = ${input.projectId}
           AND run.status IN ('queued', 'running')
           AND (
-            (run.status = 'queued' AND run.concurrency_key IS NULL
+            (run.status = 'queued' AND run.concurrency_key IS NULL AND run.sibling_limit IS NULL
               AND run.queued_at <= ${input.queuedBefore})
             OR (run.status = 'running'
               AND run.execution_queue_lease_expires_at <= ${input.lapsedBy})
@@ -225,11 +246,13 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
           FROM workflow_runs AS queued
           WHERE queued.project_id = ${input.projectId}
             AND queued.concurrency_key IS NOT NULL
+            AND (queued.sibling_limit IS NULL OR queued.admitted_at IS NOT NULL)
             AND queued.status = 'queued'
-          ORDER BY queued.workflow_id, queued.concurrency_key, queued.queued_at, queued.id
+          ORDER BY queued.workflow_id, queued.concurrency_key, queued.queued_at,
+            COALESCE(queued.item_index, 0), queued.id
         ) AS head
         CROSS JOIN LATERAL (
-          SELECT GREATEST(head.queued_at, max(ended.finished_at)) AS since
+          SELECT GREATEST(head.queued_at, head.admitted_at, max(ended.finished_at)) AS since
           FROM workflow_runs AS ended
           WHERE ended.project_id = head.project_id
             AND ended.workflow_id = head.workflow_id
@@ -244,6 +267,14 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
               AND active.concurrency_key = head.concurrency_key
               AND active.status IN ('running', 'waiting')
           ) < COALESCE((${limits}::text::jsonb ->> head.workflow_id)::int, 1)
+        UNION ALL
+        -- A child its node admitted, with no key to wait for: lost from when it was admitted.
+        SELECT child.*, child.admitted_at AS room_since FROM workflow_runs AS child
+        WHERE child.project_id = ${input.projectId}
+          AND child.status = 'queued'
+          AND child.sibling_limit IS NOT NULL
+          AND child.concurrency_key IS NULL
+          AND child.admitted_at <= ${input.queuedBefore}
       )
       SELECT * FROM lost
       ORDER BY status = 'running' DESC,
@@ -267,7 +298,8 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
         AND workflow_id = ${input.workflowId}
         AND concurrency_key = ${input.concurrencyKey}
         AND status = 'queued'
-      ORDER BY queued_at, id
+        AND (sibling_limit IS NULL OR admitted_at IS NOT NULL)
+      ORDER BY queued_at, COALESCE(item_index, 0), id
       LIMIT 1
     `
 
@@ -311,7 +343,10 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
         AND other.id <> run.id
         AND (
           other.status IN ('running', 'waiting')
-          OR (other.status = 'queued' AND (other.queued_at, other.id) < (run.queued_at, run.id))
+          OR (other.status = 'queued'
+            AND (other.sibling_limit IS NULL OR other.admitted_at IS NOT NULL)
+            AND (other.queued_at, COALESCE(other.item_index, 0), other.id)
+              < (run.queued_at, COALESCE(run.item_index, 0), run.id))
         )
       WHERE run.project_id = ${params.projectId}
         AND run.id = ${params.id}
@@ -353,31 +388,33 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
   }
 
   private async finishOnce(input: FinishWorkflowRunInput): Promise<WorkflowRunRecord> {
-    return runPgTransaction(this.sql, async (tx) => {
-      const [existing] = await tx<WorkflowRunDatabaseRow[]>`
+    return runPgTransaction(
+      this.sql,
+      async (tx) => {
+        const [existing] = await tx<WorkflowRunDatabaseRow[]>`
         SELECT * FROM workflow_runs
         WHERE project_id = ${input.projectId} AND id = ${input.id}
         FOR UPDATE
       `
 
-      if (!existing) {
-        throw new WorkflowRunError(
-          `[SixbPg] Workflow run '${input.id}' not found for project '${input.projectId}'.`
-        )
-      }
+        if (!existing) {
+          throw new WorkflowRunError(
+            `[SixbPg] Workflow run '${input.id}' not found for project '${input.projectId}'.`
+          )
+        }
 
-      if (!canFinishWorkflowRun(existing.status, input.status)) {
-        throw new WorkflowRunError(
-          `[SixbPg] Workflow run '${input.id}' for project '${input.projectId}' cannot be finished from status '${existing.status}'.`
-        )
-      }
-      if (!mayFinishRun(rowToWorkflowRunRecord(existing), input)) {
-        throw WORKFLOW_RUNS.staleExecution(input.id)
-      }
+        if (!canFinishWorkflowRun(existing.status, input.status)) {
+          throw new WorkflowRunError(
+            `[SixbPg] Workflow run '${input.id}' for project '${input.projectId}' cannot be finished from status '${existing.status}'.`
+          )
+        }
+        if (!mayFinishRun(rowToWorkflowRunRecord(existing), input)) {
+          throw WORKFLOW_RUNS.staleExecution(input.id)
+        }
 
-      const [updated] =
-        input.status === "succeeded"
-          ? await tx<WorkflowRunDatabaseRow[]>`
+        const [updated] =
+          input.status === "succeeded"
+            ? await tx<WorkflowRunDatabaseRow[]>`
               UPDATE workflow_runs
               SET
                 status = ${input.status},
@@ -392,7 +429,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
               WHERE project_id = ${input.projectId} AND id = ${input.id}
               RETURNING *
             `
-          : await tx<WorkflowRunDatabaseRow[]>`
+            : await tx<WorkflowRunDatabaseRow[]>`
               UPDATE workflow_runs
               SET
                 status = ${input.status},
@@ -408,8 +445,11 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
               RETURNING *
             `
 
-      return rowToWorkflowRunRecord(updated)
-    })
+        await settleEndedChild(tx, updated)
+        return rowToWorkflowRunRecord(updated)
+      },
+      { isolation: "readCommitted" }
+    )
   }
 
   async park(input: ParkWorkflowRunInput): Promise<ParkedWorkflowRun> {
@@ -465,30 +505,17 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
   }
 
   async wake(input: WakeWorkflowRunInput): Promise<WokenWorkflowRun | null> {
-    return runPgTransaction(this.sql, async (tx) => {
-      const existing = await lockWorkflowRun(tx, input.projectId, input.id)
-
-      const plan = planWake({ status: existing.status, ...keptWake(existing) }, input)
-      if (!plan) return null
-
-      // A running run keeps the wake with no reason: it is not waiting yet.
-      const reason =
-        existing.status === "waiting" ? (existing.wait_reason ?? LEGACY_WAIT_REASON) : null
-      const [run] = await tx<WorkflowRunDatabaseRow[]>`
-        UPDATE workflow_runs
-        SET wait_reason = ${reason}, wait_node_run_id = ${input.nodeRunId}, wake_at = ${plan.wakeAt}
-        WHERE project_id = ${input.projectId} AND id = ${input.id}
-        RETURNING *
-      `
-
-      return { run: rowToWorkflowRunRecord(run), earlier: plan.earlier }
-    })
+    return runPgTransaction(this.sql, async (tx) =>
+      wakeLockedRun(tx, await lockWorkflowRun(tx, input.projectId, input.id), input)
+    )
   }
 
   async cancel(input: CancelWorkflowRunInput): Promise<CancelledWorkflowRun> {
-    return runPgTransaction(this.sql, async (tx) => {
-      // The nodes, then the run: the order every writer of both takes them in.
-      const active = await tx<{ id: string }[]>`
+    return runPgTransaction(
+      this.sql,
+      async (tx) => {
+        // The nodes, then the run: the order every writer of both takes them in.
+        const active = await tx<{ id: string }[]>`
         SELECT id FROM workflow_node_runs
         WHERE project_id = ${input.projectId}
           AND workflow_run_id = ${input.id}
@@ -497,35 +524,35 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
         FOR UPDATE
       `
 
-      const existing = await lockWorkflowRun(tx, input.projectId, input.id)
-      if (!["queued", "running", "waiting"].includes(existing.status)) {
-        throw new WorkflowRunError(
-          `[SixbPg] Workflow run '${input.id}' for project '${input.projectId}' cannot be cancelled from status '${existing.status}'.`
-        )
-      }
+        const existing = await lockWorkflowRun(tx, input.projectId, input.id)
+        if (!["queued", "running", "waiting"].includes(existing.status)) {
+          throw new WorkflowRunError(
+            `[SixbPg] Workflow run '${input.id}' for project '${input.projectId}' cannot be cancelled from status '${existing.status}'.`
+          )
+        }
 
-      // A node that started or parked between the two locks is not locked here, and its worker
-      // may hold it: the cancel refuses, and the caller's next try waits for it at the first lock.
-      const now = await tx<{ id: string }[]>`
+        // A node that started or parked between the two locks is not locked here, and its worker
+        // may hold it: the cancel refuses, and the caller's next try waits for it at the first lock.
+        const now = await tx<{ id: string }[]>`
         SELECT id FROM workflow_node_runs
         WHERE project_id = ${input.projectId}
           AND workflow_run_id = ${input.id}
           AND status IN ('running', 'waiting')
       `
-      const locked = active.map((node) => node.id)
-      assertCancelSawNodes(
-        { id: input.id, nodeRunIds: locked },
-        now.map((node) => node.id)
-      )
-      assertCancelSawNodes(input, locked)
+        const locked = active.map((node) => node.id)
+        assertCancelSawNodes(
+          { id: input.id, nodeRunIds: locked },
+          now.map((node) => node.id)
+        )
+        assertCancelSawNodes(input, locked)
 
-      const cancelledAt = input.cancelledAt ?? new Date()
-      const error =
-        input.error === undefined
-          ? null
-          : serializeSixbFailure(input.error, WORKFLOW_RUN_FAILURE_CODES)
+        const cancelledAt = input.cancelledAt ?? new Date()
+        const error =
+          input.error === undefined
+            ? null
+            : serializeSixbFailure(input.error, WORKFLOW_RUN_FAILURE_CODES)
 
-      const [run] = await tx<WorkflowRunDatabaseRow[]>`
+        const [run] = await tx<WorkflowRunDatabaseRow[]>`
         UPDATE workflow_runs
         SET
           status = ${"cancelled"},
@@ -541,7 +568,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
         RETURNING *
       `
 
-      const nodes = await tx<WorkflowNodeRunDatabaseRow[]>`
+        const nodes = await tx<WorkflowNodeRunDatabaseRow[]>`
         UPDATE workflow_node_runs
         SET status = ${"cancelled"}, finished_at = ${cancelledAt}, output = ${null},
           error = ${error}::text::jsonb,
@@ -560,11 +587,15 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
         RETURNING *
       `
 
-      return {
-        run: rowToWorkflowRunRecord(run),
-        nodes: nodes.map(rowToWorkflowNodeRunRecord).sort((a, b) => a.nodeIndex - b.nodeIndex),
-      }
-    })
+        await settleEndedChild(tx, run)
+
+        return {
+          run: rowToWorkflowRunRecord(run),
+          nodes: nodes.map(rowToWorkflowNodeRunRecord).sort((a, b) => a.nodeIndex - b.nodeIndex),
+        }
+      },
+      { isolation: "readCommitted" }
+    )
   }
 
   /** Reads `idx_workflow_runs_project_wake`, which holds only waiting runs with a wake time. */
@@ -670,6 +701,18 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
       params.push(input.workflowId)
     }
 
+    if (input.parentRunId === null) {
+      whereClauses.push("parent_run_id IS NULL")
+    } else if (input.parentRunId !== undefined) {
+      whereClauses.push(`parent_run_id = $${index++}`)
+      params.push(input.parentRunId)
+    }
+
+    if (input.parentNodeRunId !== undefined) {
+      whereClauses.push(`parent_node_run_id = $${index++}`)
+      params.push(input.parentNodeRunId)
+    }
+
     if (input.workflowIds) {
       const placeholders = input.workflowIds.map(() => `$${index++}`)
       whereClauses.push(`workflow_id IN (${placeholders.join(", ")})`)
@@ -681,6 +724,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
     const { rows, total, hasMore } = await queryRunList<WorkflowRunDatabaseRow>({
       sql: this.sql,
       tableName: "workflow_runs",
+      ...(input.parentNodeRunId === undefined ? {} : { orderColumn: "item_index" as const }),
       whereClauses,
       params,
       nextIndex: index,
@@ -712,6 +756,190 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
     return {
       runs: rows.map(rowToWorkflowRunRecord),
     }
+  }
+}
+
+export class PgWorkflowChildRunStorage implements WorkflowChildRunStorage {
+  constructor(private readonly sql: PgStoreClient) {}
+
+  async queue(input: QueueWorkflowChildRunsInput): Promise<readonly WorkflowRunRecord[]> {
+    return runPgTransaction(
+      this.sql,
+      async (tx) => {
+        // The node, then the run, as every writer of both: the node's counters, then the parent's
+        // token, held until the children commit, so a cancel waits for them, then ends them.
+        await tx`
+          SELECT 1 FROM workflow_node_runs
+          WHERE project_id = ${input.projectId} AND id = ${input.parentNodeRunId}
+          FOR UPDATE
+        `
+        const [parent] = await tx<WorkflowRunDatabaseRow[]>`
+          SELECT * FROM workflow_runs
+          WHERE project_id = ${input.projectId} AND id = ${input.parentRunId}
+          FOR UPDATE
+        `
+        assertQueuesChildren(parent ? rowToWorkflowRunRecord(parent) : null, input)
+        await assertChildExecutions(tx, input)
+
+        const queuedAt = input.queuedAt ?? new Date()
+        const rows = input.runs.map((run, position) => ({
+          position,
+          id: run.id,
+          execution_id: run.executionId,
+          workflow_id: run.workflowId,
+          input: run.input,
+          concurrency_key: run.concurrencyKey ?? null,
+          item_index: run.itemIndex ?? null,
+        }))
+
+        try {
+          // One statement for the batch, the rows in the order they were given.
+          await tx`
+            INSERT INTO workflow_runs (
+              project_id, id, execution_id, workflow_id, status, input, queued_at, started_at,
+              attempt, concurrency_key, parent_run_id, parent_node_run_id, item_index, sibling_limit
+            )
+            SELECT
+              ${input.projectId}, child.id, child.execution_id, child.workflow_id, 'queued',
+              child.input, ${queuedAt}, ${queuedAt}, 0, child.concurrency_key,
+              ${input.parentRunId}, ${input.parentNodeRunId}, child.item_index,
+              ${input.siblingLimit ?? null}::integer
+            FROM jsonb_to_recordset(${JSON.stringify(rows)}::text::jsonb) AS child (
+              position INTEGER, id TEXT, execution_id TEXT, workflow_id TEXT, input JSONB,
+              concurrency_key TEXT, item_index INTEGER
+            )
+            ORDER BY child.position
+          `
+        } catch (error) {
+          if (!isUniqueViolation(error)) throw error
+
+          throw new WorkflowRunError(
+            `[SixbPg] A child of workflow run '${input.parentRunId}' is already queued for project '${input.projectId}'.`
+          )
+        }
+
+        await tx`
+          UPDATE workflow_node_runs SET children_active = children_active + ${input.runs.length}
+          WHERE project_id = ${input.projectId} AND id = ${input.parentNodeRunId}
+        `
+        if (input.siblingLimit !== undefined) {
+          await admitChildren(
+            tx,
+            input.projectId,
+            input.parentNodeRunId,
+            input.siblingLimit,
+            queuedAt
+          )
+        }
+
+        const queued = await tx<WorkflowRunDatabaseRow[]>`
+          SELECT * FROM workflow_runs
+          WHERE project_id = ${input.projectId} AND id = ANY(${input.runs.map((run) => run.id)}::text[])
+        `
+        const byId = new Map(queued.map((row) => [row.id, rowToWorkflowRunRecord(row)]))
+        return input.runs.flatMap((run) => byId.get(run.id) ?? [])
+      },
+      { isolation: "readCommitted" }
+    )
+  }
+
+  /** Reads `idx_workflow_runs_project_parent_node`, statuses only. */
+  async count(params: {
+    readonly projectId: string
+    readonly parentNodeRunId: string
+  }): Promise<WorkflowChildRunCounts> {
+    const rows = await this.sql<{ status: WorkflowRunRecord["status"]; count: number | string }[]>`
+      SELECT status, count(*) AS count FROM workflow_runs
+      WHERE project_id = ${params.projectId} AND parent_node_run_id = ${params.parentNodeRunId}
+      GROUP BY status
+    `
+
+    return countWorkflowChildren(
+      rows.map((row) => ({ status: row.status, count: Number(row.count) }))
+    )
+  }
+
+  async admitted(params: {
+    readonly projectId: string
+    readonly parentNodeRunId: string
+    readonly admittedAt: Date
+  }): Promise<readonly WorkflowRunRecord[]> {
+    const rows = await this.sql<WorkflowRunDatabaseRow[]>`
+      SELECT * FROM workflow_runs
+      WHERE project_id = ${params.projectId}
+        AND parent_node_run_id = ${params.parentNodeRunId}
+        AND status = 'queued'
+        AND admitted_at = ${params.admittedAt}
+      ORDER BY item_index
+    `
+
+    return rows.map(rowToWorkflowRunRecord)
+  }
+
+  async cancelQueued(
+    input: CancelQueuedWorkflowChildRunsInput
+  ): Promise<readonly WorkflowRunRecord[]> {
+    return runPgTransaction(
+      this.sql,
+      async (tx) => {
+        const cancelledAt = input.cancelledAt ?? new Date()
+        const error =
+          input.error === undefined
+            ? null
+            : serializeSixbFailure(input.error, WORKFLOW_RUN_FAILURE_CODES)
+
+        // Materialized, so the limit holds: a subquery the planner may run again could pick more.
+        // A queued run has no nodes: its row is all there is to end.
+        const cancelled = await tx<WorkflowRunDatabaseRow[]>`
+          WITH queued AS MATERIALIZED (
+            SELECT id FROM workflow_runs
+            WHERE project_id = ${input.projectId}
+              AND parent_run_id = ${input.parentRunId}
+              AND status = 'queued'
+            ORDER BY item_index
+            LIMIT ${input.limit}
+            FOR UPDATE SKIP LOCKED
+          )
+          UPDATE workflow_runs AS run
+          SET status = 'cancelled', finished_at = ${cancelledAt}, output = NULL,
+            error = ${error}::text::jsonb
+          FROM queued
+          WHERE run.project_id = ${input.projectId} AND run.id = queued.id
+            AND run.status = 'queued'
+          RETURNING run.*
+        `
+
+        const byNode = new Map<string, WorkflowRunDatabaseRow[]>()
+        for (const row of cancelled) {
+          if (row.parent_node_run_id === null) continue
+          byNode.set(row.parent_node_run_id, [...(byNode.get(row.parent_node_run_id) ?? []), row])
+        }
+        for (const rows of byNode.values()) await settleEndedChildren(tx, rows, cancelledAt)
+
+        return cancelled
+          .map(rowToWorkflowRunRecord)
+          .sort((left, right) => (left.itemIndex ?? 0) - (right.itemIndex ?? 0))
+      },
+      { isolation: "readCommitted" }
+    )
+  }
+
+  async listOrphaned(params: {
+    readonly projectId: string
+    readonly limit: number
+  }): Promise<readonly WorkflowRunRecord[]> {
+    const rows = await this.sql<WorkflowRunDatabaseRow[]>`
+      SELECT child.* FROM workflow_runs AS child
+      LEFT JOIN workflow_runs AS parent
+        ON parent.project_id = child.project_id AND parent.id = child.parent_run_id
+      WHERE child.project_id = ${params.projectId}
+        AND child.parent_run_id IS NOT NULL
+        AND child.status IN ('queued', 'running', 'waiting')
+        AND (parent.id IS NULL OR parent.status NOT IN ('queued', 'running', 'waiting'))
+      LIMIT ${params.limit}
+    `
+
+    return rows.map(rowToWorkflowRunRecord)
   }
 }
 
@@ -1323,9 +1551,12 @@ async function readRunsAhead(
       AND id <> ${run.id}
       AND (
         status IN ('running', 'waiting')
-        OR (status = 'queued' AND (queued_at, id) < (${run.queuedAt ?? run.startedAt}, ${run.id}))
+        OR (status = 'queued'
+          AND (sibling_limit IS NULL OR admitted_at IS NOT NULL)
+          AND (queued_at, COALESCE(item_index, 0), id)
+            < (${run.queuedAt ?? run.startedAt}, ${run.itemIndex ?? 0}::integer, ${run.id}))
       )
-    ORDER BY status = 'queued', queued_at, id
+    ORDER BY status = 'queued', queued_at, COALESCE(item_index, 0), id
     LIMIT ${limit}
   `
 
@@ -1352,6 +1583,11 @@ function rowToWorkflowRunRecord(row: WorkflowRunDatabaseRow): WorkflowRunRecord 
       ? {}
       : { currentNodeIndex: Number(row.current_node_index) }),
     ...(row.concurrency_key === null ? {} : { concurrencyKey: row.concurrency_key }),
+    ...(row.parent_run_id === null ? {} : { parentRunId: row.parent_run_id }),
+    ...(row.parent_node_run_id === null ? {} : { parentNodeRunId: row.parent_node_run_id }),
+    ...(row.item_index === null ? {} : { itemIndex: Number(row.item_index) }),
+    ...(row.sibling_limit === null ? {} : { siblingLimit: Number(row.sibling_limit) }),
+    ...(row.admitted_at === null ? {} : { admittedAt: new Date(row.admitted_at) }),
   }
 }
 
@@ -1392,6 +1628,173 @@ async function lockWorkflowRun(
   if (!row) throw WORKFLOW_RUNS.notFound(projectId, id)
 
   return row
+}
+
+/** `wake`, on a run this transaction holds. */
+async function wakeLockedRun(
+  tx: PgStoreClient,
+  existing: WorkflowRunDatabaseRow,
+  input: WakeWorkflowRunInput
+): Promise<WokenWorkflowRun | null> {
+  const plan = planWake({ status: existing.status, ...keptWake(existing) }, input)
+  if (!plan) return null
+
+  // A running run keeps the wake with no reason: it is not waiting yet.
+  const reason = existing.status === "waiting" ? (existing.wait_reason ?? LEGACY_WAIT_REASON) : null
+  const [run] = await tx<WorkflowRunDatabaseRow[]>`
+    UPDATE workflow_runs
+    SET wait_reason = ${reason}, wait_node_run_id = ${input.nodeRunId}, wake_at = ${plan.wakeAt}
+    WHERE project_id = ${input.projectId} AND id = ${input.id}
+    RETURNING *
+  `
+
+  return { run: rowToWorkflowRunRecord(run), earlier: plan.earlier }
+}
+
+/** A child that ended, in the transaction that ended it. */
+async function settleEndedChild(tx: PgStoreClient, child: WorkflowRunDatabaseRow): Promise<void> {
+  if (child.parent_node_run_id === null) return
+
+  await settleEndedChildren(
+    tx,
+    [child],
+    child.finished_at ? new Date(child.finished_at) : new Date()
+  )
+}
+
+/**
+ * Children of one node that ended, in the transaction that ended them. The node's row holds two
+ * counters, its children not ended and its admitted ones not ended: taking them down under the
+ * row's lock makes the next writer wait and read what this one wrote, at READ COMMITTED, and fail
+ * rather than miscount at a stricter level. The children's end admits as many queued ones as it
+ * frees slots for, while the parent is active, and the last child's end wakes the parent.
+ */
+async function settleEndedChildren(
+  tx: PgStoreClient,
+  children: readonly WorkflowRunDatabaseRow[],
+  endedAt: Date
+): Promise<void> {
+  const [first] = children
+  if (!first?.parent_node_run_id || !first.parent_run_id) return
+
+  const { project_id: projectId, parent_node_run_id: nodeRunId, parent_run_id: parentRunId } = first
+  const admitted = children.filter((child) => child.admitted_at !== null).length
+
+  // A child that becomes active again, as a retried run would, takes these back up.
+  const [node] = await tx<{ children_active: number; children_admitted: number }[]>`
+    UPDATE workflow_node_runs
+    SET children_active = children_active - ${children.length},
+      children_admitted = children_admitted - ${admitted}
+    WHERE project_id = ${projectId} AND id = ${nodeRunId}
+    RETURNING children_active, children_admitted
+  `
+  if (!node) return
+
+  const [parent] = await tx<WorkflowRunDatabaseRow[]>`
+    SELECT * FROM workflow_runs WHERE project_id = ${projectId} AND id = ${parentRunId} FOR UPDATE
+  `
+  if (!parent || (parent.status !== "running" && parent.status !== "waiting")) return
+
+  if (first.sibling_limit !== null) {
+    await admitChildren(tx, projectId, nodeRunId, Number(first.sibling_limit), endedAt)
+  }
+
+  if (Number(node.children_active) > 0) return
+
+  await wakeLockedRun(tx, parent, { projectId, id: parentRunId, nodeRunId })
+}
+
+/**
+ * Admits a node's next queued children, in item order, as many as its limit leaves room for, at
+ * `admittedAt`. The caller holds the node's row: the counter it reads is the one it writes.
+ */
+async function admitChildren(
+  tx: PgStoreClient,
+  projectId: string,
+  nodeRunId: string,
+  limit: number,
+  admittedAt: Date
+): Promise<void> {
+  const [node] = await tx<{ children_admitted: number }[]>`
+    SELECT children_admitted FROM workflow_node_runs
+    WHERE project_id = ${projectId} AND id = ${nodeRunId}
+  `
+  const room = limit - Number(node?.children_admitted ?? 0)
+  if (room <= 0) return
+
+  const admitted = await tx<{ id: string }[]>`
+    WITH next AS MATERIALIZED (
+      SELECT id FROM workflow_runs
+      WHERE project_id = ${projectId}
+        AND parent_node_run_id = ${nodeRunId}
+        AND status = 'queued'
+        AND admitted_at IS NULL
+      ORDER BY item_index
+      LIMIT ${room}
+      -- A queued child a cancel holds is skipped: its end admits the next one itself.
+      FOR UPDATE SKIP LOCKED
+    )
+    UPDATE workflow_runs AS run SET admitted_at = ${admittedAt}
+    FROM next
+    WHERE run.project_id = ${projectId} AND run.id = next.id
+    RETURNING run.id
+  `
+  if (admitted.length === 0) return
+
+  await tx`
+    UPDATE workflow_node_runs SET children_admitted = children_admitted + ${admitted.length}
+    WHERE project_id = ${projectId} AND id = ${nodeRunId}
+  `
+}
+
+async function readParentStatus(
+  tx: PgStoreClient,
+  projectId: string,
+  id: string,
+  share: boolean
+): Promise<Pick<WorkflowRunRecord, "status"> | null> {
+  const [row] = share
+    ? await tx<{ status: WorkflowRunRecord["status"] }[]>`
+        SELECT status FROM workflow_runs WHERE project_id = ${projectId} AND id = ${id} FOR SHARE
+      `
+    : await tx<{ status: WorkflowRunRecord["status"] }[]>`
+        SELECT status FROM workflow_runs WHERE project_id = ${projectId} AND id = ${id}
+      `
+  return row ?? null
+}
+
+/**
+ * The executions a batch of children runs under, checked in one read: each is the trusted
+ * execution of its own run, caused by another execution.
+ */
+async function assertChildExecutions(
+  tx: PgStoreClient,
+  input: QueueWorkflowChildRunsInput
+): Promise<void> {
+  const rows = input.runs.map((run) => ({
+    execution_id: run.executionId,
+    run_id: run.id,
+    workflow_id: run.workflowId,
+  }))
+  const [row] = await tx<{ valid: number | string }[]>`
+    SELECT count(*) AS valid
+    FROM jsonb_to_recordset(${JSON.stringify(rows)}::text::jsonb)
+      AS child (execution_id TEXT, run_id TEXT, workflow_id TEXT)
+    JOIN executions AS execution
+      ON execution.project_id = ${input.projectId}
+      AND execution.id = child.execution_id
+      AND execution.executor_kind = 'workflow'
+      AND execution.executor_id = child.run_id
+      AND execution.source_kind = 'execution'
+      AND execution.authority_kind = 'trustedPrimitive'
+      AND execution.authority_primitive_kind = 'workflow'
+      AND execution.authority_primitive_id = child.workflow_id
+  `
+  if (Number(row?.valid) === input.runs.length) return
+
+  throw new WorkflowRunError(
+    `[SixbPg] An execution of a child of workflow run '${input.parentRunId}' does not authorize its run.`
+  )
 }
 
 function rowToWorkflowNodeRunRecord(row: WorkflowNodeRunDatabaseRow): WorkflowNodeRunRecord {
@@ -1511,6 +1914,11 @@ interface WorkflowRunDatabaseRow extends PgRunExecutionColumns {
   definition_hash: string | null
   current_node_index: number | string | null
   concurrency_key: string | null
+  parent_run_id: string | null
+  parent_node_run_id: string | null
+  item_index: number | string | null
+  sibling_limit: number | string | null
+  admitted_at: Date | string | null
 }
 
 interface WorkflowNodeRunDatabaseRow {

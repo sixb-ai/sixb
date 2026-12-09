@@ -88,6 +88,8 @@ export interface ExecutionDescendant {
 /** Immutable execution ledger. Records can be created and read, never updated or deleted. */
 export interface ExecutionStorage {
   create(input: CreateExecutionInput): Promise<ExecutionRecord>
+  /** Creates each as `create` would, in one write where the store can: a batch of child runs'. */
+  createMany(inputs: readonly CreateExecutionInput[]): Promise<readonly ExecutionRecord[]>
   getById(params: {
     readonly projectId: string
     readonly id: string

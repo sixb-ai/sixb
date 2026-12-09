@@ -104,6 +104,12 @@ export class SqliteExecutionStorage implements ExecutionStorage {
     return executionRecordFromStorageRow(row)
   }
 
+  async createMany(inputs: readonly CreateExecutionInput[]): Promise<readonly ExecutionRecord[]> {
+    const created: ExecutionRecord[] = []
+    for (const input of inputs) created.push(await this.create(input))
+    return created
+  }
+
   async getById(params: {
     readonly projectId: string
     readonly id: string

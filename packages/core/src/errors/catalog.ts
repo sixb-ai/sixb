@@ -260,6 +260,12 @@ export const SIXB_ERROR_DEFINITIONS = {
     publicMessage: "The workflow step did not finish within its time limit.",
     retryable: true,
   },
+  // A child run a workflow node started failed or was cancelled. The child retried its own steps
+  // already; running it again is the parent's retry, not the node's.
+  "workflow.child_failed": {
+    publicMessage: "A workflow run this workflow started did not succeed.",
+    retryable: false,
+  },
 } as const satisfies Readonly<Record<string, SixbErrorDefinition>>
 
 type CatalogErrorCode = keyof typeof SIXB_ERROR_DEFINITIONS

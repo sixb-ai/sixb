@@ -48,7 +48,8 @@ function pgError(code: string, fields: Record<string, string> = {}): Error {
 
 describe("runPgTransaction", () => {
   test.each([
-    [undefined, "BEGIN"],
+    // Never the server's default: a transaction always names its level.
+    [undefined, "BEGIN ISOLATION LEVEL READ COMMITTED"],
     ["serializable", "BEGIN ISOLATION LEVEL SERIALIZABLE"],
   ] as const)("folds isolation %p into %p, commits, and releases", async (isolation, begin) => {
     const pool = fakePool()
@@ -70,7 +71,7 @@ describe("runPgTransaction", () => {
       })
     ).rejects.toBe(failure)
 
-    expect(pool.statements).toEqual(["BEGIN", "ROLLBACK"])
+    expect(pool.statements).toEqual(["BEGIN ISOLATION LEVEL READ COMMITTED", "ROLLBACK"])
     expect(pool.released()).toBe(true)
   })
 
@@ -86,7 +87,7 @@ describe("runPgTransaction", () => {
     }).catch((caught: unknown) => caught)
 
     expectStorageUnavailable(error, lost)
-    expect(pool.statements).toEqual(["BEGIN"])
+    expect(pool.statements).toEqual(["BEGIN ISOLATION LEVEL READ COMMITTED"])
     expect(pool.released()).toBe(false)
   })
 
@@ -165,7 +166,7 @@ describe("runPgTransaction", () => {
       await runPgTransaction(tx, async () => "nested", { isolation: "serializable" })
     })
 
-    expect(pool.statements).toEqual(["BEGIN", "COMMIT"])
+    expect(pool.statements).toEqual(["BEGIN ISOLATION LEVEL READ COMMITTED", "COMMIT"])
   })
 })
 
