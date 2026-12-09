@@ -300,26 +300,32 @@ export type {
 } from "./webhook-runs"
 export { WEBHOOK_RUN_FAILURE_CODES, WebhookRunError } from "./webhook-runs"
 export type {
+  CancelledWorkflowRun,
   CancelWorkflowAgentNodeRunInput,
+  CancelWorkflowRunInput,
   ConfirmWorkflowAgentNodeRunExecutionOwnershipInput,
   ConfirmWorkflowRunExecutionOwnershipInput,
   CreateWorkflowAgentNodeRunInput,
   FinishWorkflowAgentNodeRunInput,
   FinishWorkflowNodeRunInput,
   FinishWorkflowRunInput,
+  ListDueWorkflowRunsInput,
   ListWorkflowAgentNodeRunsInput,
   ListWorkflowAgentNodeRunsResult,
   ListWorkflowNodeRunsInput,
   ListWorkflowNodeRunsResult,
   ListWorkflowRunsInput,
   ListWorkflowRunsResult,
+  ParkedWorkflowRun,
+  ParkWorkflowRunInput,
   QueueWorkflowRunInput,
   ReclaimWorkflowAgentNodeRunInput,
+  ResumedWorkflowRun,
   ResumeWorkflowRunInput,
   StartWorkflowAgentNodeRunInput,
   StartWorkflowNodeRunInput,
-  WaitWorkflowNodeRunInput,
-  WaitWorkflowRunInput,
+  WakeWorkflowRunInput,
+  WokenWorkflowRun,
   WorkflowAgentNodeRunExecution,
   WorkflowAgentNodeRunRecord,
   WorkflowAgentNodeRunStatus,
@@ -334,8 +340,13 @@ export type {
   WorkflowRunRecord,
   WorkflowRunStatus,
   WorkflowRunStorage,
+  WorkflowRunWait,
+  WorkflowWaitReason,
 } from "./workflow-runs"
-export { WORKFLOW_RUN_FAILURE_CODES, WorkflowRunError } from "./workflow-runs"
+export {
+  WORKFLOW_RUN_FAILURE_CODES,
+  WorkflowRunError,
+} from "./workflow-runs"
 
 import type { Branches } from "../provider-branches"
 

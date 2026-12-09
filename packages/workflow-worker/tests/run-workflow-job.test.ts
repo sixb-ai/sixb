@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import type { JsonValue } from "@sixb/core"
 import {
   type ActionDefinition,
   defineAction,
@@ -23,6 +24,7 @@ import {
 import { drainActionRuns } from "@sixb/core/internal/actions"
 import { agentServiceAccountId } from "@sixb/core/internal/agents"
 import { bindDurablePrimitiveExecution } from "@sixb/core/internal/primitive-execution"
+import { RunOwnedElsewhereError } from "@sixb/core/internal/workers"
 import { snapshotWorkflowInput, workflowAgentStepActorId } from "@sixb/core/internal/workflows"
 import type { LanguageModel } from "@sixb/core/models"
 import type { ActionRunRecord, QueueWorkflowRunInput, WorkflowRunStorage } from "@sixb/core/storage"
@@ -276,6 +278,48 @@ function createRuntime(host: WorkflowWorkerHost): WorkflowWorkerContext {
     },
     { host }
   )
+}
+
+const transactionRef = { objectTypeId: "Transaction", primaryId: "txn_1" }
+const invoiceRef = { objectTypeId: "Invoice", primaryId: "inv_1" }
+const resolvedInvoice = {
+  invoice: invoiceRef,
+  confidence: 0.97,
+  reason: "Matching amount and supplier.",
+}
+
+/** What the agent worker does when its step ends: the output and the wake in one transaction. */
+async function finishAgentStepAndWake(
+  host: SixbHost,
+  runId: string,
+  nodeIndex: number,
+  output: Readonly<Record<string, JsonValue>>
+): Promise<void> {
+  const nodeRunId = `${runId}:node:${nodeIndex}`
+  const token = `agent-execution:${nodeRunId}`
+
+  await host.storage.workflowRuns!.agentNodes.start({
+    projectId: host.id,
+    nodeRunId,
+    execution: { token, queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+  })
+
+  await host.storage.transaction(async (tx) => {
+    const runs = tx.workflowRuns!
+
+    await runs.agentNodes.finish({
+      projectId: host.id,
+      nodeRunId,
+      executionToken: token,
+      status: "succeeded",
+    })
+    await runs.nodes.finish({ projectId: host.id, id: nodeRunId, status: "succeeded", output })
+    await runs.wake({ projectId: host.id, id: runId, nodeRunId })
+  })
+}
+
+async function waitUntil(condition: () => boolean): Promise<void> {
+  while (!condition()) await new Promise<void>((resolve) => setImmediate(resolve))
 }
 
 async function queueWorkflowRunFixture(
@@ -895,6 +939,125 @@ describe("runWorkflowJob", () => {
       id: "wfrun_resume_owner",
     })
     expect(run?.status).toBe("running")
+  })
+
+  // Before the fix the second delivery recovered the run the first had resumed and reran its step:
+  // reproduce by deleting `assertHeldByThisDelivery` in workflow-run-session.ts.
+  test("leaves a run another delivery of its wake resumed to that delivery", async () => {
+    const gate = Promise.withResolvers<void>()
+    let attached = 0
+    const attachAfterGate = defineWorkflowStep("attach-resolved-invoice")
+      .input({ invoice: ref(Invoice) })
+      .output({ invoice: ref(Invoice) })
+      .run(async ({ input }) => {
+        attached += 1
+        await gate.promise
+        return { invoice: input.invoice }
+      })
+    const workflow = defineWorkflow("two-deliveries-one-wake")
+      .input({ transaction: ref(Transaction) })
+      .then(resolveInvoiceWithAgent)
+      .then(attachAfterGate)
+    const sixb = createSixb({ workflows: [workflow] })
+    const runtime = createRuntime(sixb)
+    const runId = "wfrun_two_deliveries"
+    const job = { id: runId, workflowId: workflow.id, nodeRunId: `${runId}:node:0` }
+
+    await runWorkflowJob({
+      runtime,
+      job: { id: runId, workflowId: workflow.id, input: { transaction: transactionRef } },
+    })
+    await finishAgentStepAndWake(sixb, runId, 0, resolvedInvoice)
+
+    const first = executeWorkflowResumeJob({
+      runtime,
+      job: { ...job, execution: testRunExecution(runId, "first-delivery") },
+    })
+    await waitUntil(() => attached === 1)
+
+    const second = await executeWorkflowResumeJob({
+      runtime,
+      job: { ...job, execution: testRunExecution(runId, "second-delivery") },
+    }).catch((error: unknown) => error)
+
+    gate.resolve()
+    expect((await first).status).toBe("succeeded")
+    expect(second).toBeInstanceOf(RunOwnedElsewhereError)
+    expect(attached).toBe(1)
+  })
+
+  // Before the fix a delivery that found its run ended threw, and went back through the queue's
+  // retry: reproduce by making the `waitsOnNode` check in `createForAgentNodeResume` throw instead
+  // of settling.
+  test("settles a late delivery of a wake once its run has ended", async () => {
+    const workflow = defineWorkflow("late-delivery")
+      .input({ transaction: ref(Transaction) })
+      .then(resolveInvoiceWithAgent)
+    const sixb = createSixb({ workflows: [workflow] })
+    const runtime = createRuntime(sixb)
+    const runs = sixb.storage.workflowRuns!
+    const runId = "wfrun_late_delivery"
+    const nodeRunId = `${runId}:node:0`
+
+    await runWorkflowJob({
+      runtime,
+      job: { id: runId, workflowId: workflow.id, input: { transaction: transactionRef } },
+    })
+    await finishAgentStepAndWake(sixb, runId, 0, resolvedInvoice)
+    await runs.cancel({ projectId: sixb.id, id: runId })
+
+    const late = await executeWorkflowResumeJob({
+      runtime,
+      job: {
+        id: runId,
+        workflowId: workflow.id,
+        nodeRunId,
+        execution: testRunExecution(runId, "late-delivery"),
+      },
+    })
+
+    expect(late.status).toBe("cancelled")
+    expect(late.nodes).toEqual([])
+    expect(await runs.getById({ projectId: sixb.id, id: runId })).toMatchObject({
+      status: "cancelled",
+    })
+  })
+
+  test("ends a run whose agent output no longer fits, naming the node", async () => {
+    // Before the fix this run stayed `waiting` forever: reproduce by making `cannotResume` in
+    // run-workflow-job.ts return false, and the run below is still waiting.
+    const workflow = defineWorkflow("agent-invalid-output")
+      .input({ transaction: ref(Transaction) })
+      .then(resolveInvoiceWithAgent)
+    const sixb = createSixb({ workflows: [workflow] })
+    const runtime = createRuntime(sixb)
+    const runId = "wfrun_invalid_resume_output"
+
+    await runWorkflowJob({
+      runtime,
+      job: { id: runId, workflowId: workflow.id, input: { transaction: transactionRef } },
+    })
+    await finishAgentStepAndWake(sixb, runId, 0, { ...resolvedInvoice, invoice: transactionRef })
+
+    const error = await runWorkflowResumeJob({
+      runtime,
+      job: { id: runId, workflowId: workflow.id, nodeRunId: `${runId}:node:0` },
+    }).catch((caught: unknown) => caught)
+
+    expect(error).toBeInstanceOf(WorkflowValidationError)
+
+    const run = await sixb.storage.workflowRuns!.getById({ projectId: sixb.id, id: runId })
+
+    expect(run).toMatchObject({
+      status: "failed",
+      error: {
+        code: "workflow.node_failed",
+        message:
+          "Workflow node execution failed. It could not resume at node 'resolve-invoice-with-agent'.",
+        details: { nodeId: "resolve-invoice-with-agent", nodeRunId: `${runId}:node:0` },
+      },
+    })
+    expect(run?.wait).toBeUndefined()
   })
 
   test("marks queued runs failed when validation fails before start", async () => {

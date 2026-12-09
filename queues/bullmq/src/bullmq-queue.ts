@@ -81,7 +81,7 @@ export class BullMqQueue<
 
     const envelopes = params.jobs.map((job) => ({
       ...buildEnvelope<TQueueJob>(params.projectId, job),
-      replace: job.replace === true && job.id !== undefined,
+      replace: job.id === undefined ? false : (job.replace ?? false),
     }))
     const queue = this.getQueue(params.projectId)
 
@@ -97,7 +97,8 @@ export class BullMqQueue<
     }
 
     for (const envelope of envelopes) {
-      if (envelope.replace) await this.replaceJob(queue, envelope.data)
+      if (envelope.replace === "settled") await this.replaceSettledJob(queue, envelope.data)
+      else if (envelope.replace) await this.replaceJob(queue, envelope.data)
     }
 
     return envelopes.map((envelope) => envelope.job)
@@ -377,6 +378,30 @@ export class BullMqQueue<
     throw new QueueError(`[Sixb] Could not replace queue job '${data.id}'; enqueue it again.`)
   }
 
+  /**
+   * A job of this id that settled is asked for again; one waiting or held is left as it is. Whether
+   * it settled and its removal are one script, so nothing another caller puts under the id meanwhile
+   * is ever removed; the `add` after it dedupes on a job another caller added first.
+   */
+  private async replaceSettledJob(
+    queue: BullQueue<QueueJobData<TQueueJob>>,
+    data: QueueJobData<TQueueJob>
+  ): Promise<void> {
+    const { name, data: added, opts } = this.addition(data)
+
+    const outcome = await this.shared.connections.queueConnection.eval(
+      REMOVE_IF_SETTLED,
+      3,
+      queue.toKey(opts.jobId),
+      queue.keys.completed,
+      queue.keys.failed,
+      opts.jobId
+    )
+    if (outcome === KEPT) return
+
+    await (queue.add as AddOne<TQueueJob>)(name, added, opts)
+  }
+
   /** Once a replaced job's delivery is settled, its replacement takes its place. */
   private async settleReplaced(projectId: string, jobId: string): Promise<void> {
     const queue = this.getQueue(projectId)
@@ -465,6 +490,24 @@ interface HeldJob<TQueueJob extends QueueJob> {
   readonly bullJob: BullJob<QueueJobData<TQueueJob>>
   readonly token: string
 }
+
+/**
+ * Removes the job of an id when it has settled, in one step: `1` removed, `0` kept because it waits
+ * or is held, `-1` none there. A settled job sits in the completed or failed set, and holds no lock.
+ */
+const REMOVE_IF_SETTLED = `
+local jobKey, completed, failed = KEYS[1], KEYS[2], KEYS[3]
+local jobId = ARGV[1]
+
+if redis.call("EXISTS", jobKey) == 0 then return -1 end
+
+local settled = redis.call("ZREM", completed, jobId) + redis.call("ZREM", failed, jobId)
+if settled == 0 then return 0 end
+
+redis.call("DEL", jobKey, jobKey .. ":logs")
+return 1
+`
+const KEPT = 0
 
 /** A job's data, with the job asked for in its place while a worker held it. */
 type ReplaceableData<TQueueJob extends QueueJob> = QueueJobData<TQueueJob> & {

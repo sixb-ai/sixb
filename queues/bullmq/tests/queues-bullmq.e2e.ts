@@ -4,7 +4,7 @@ import { QueueWorker } from "@sixb/core/internal/workers"
 import type { ClaimedQueueJob, SyncRunRequestedQueueJob } from "@sixb/core/queues"
 import { SYNC_RUN_FAILURE_CODES } from "@sixb/core/storage"
 import { runQueueContractSuite } from "@sixb/core/testing"
-import { Queue as BullQueue } from "bullmq"
+import { Job as BullJob, Queue as BullQueue } from "bullmq"
 import IORedis from "ioredis"
 import { BullMqQueues } from "../src"
 import { toBullMqJobId } from "../src/adapter"
@@ -35,6 +35,49 @@ describe("BullMqQueues (Redis-specific)", () => {
   afterAll(async () => {
     await closeSharedProvider()
     await closeSharedConnection()
+  })
+
+  // A settled ask once read the job's state, then removed the job by id: a replace landing between
+  // the two lost its job to the ask. The replace here lands at that point, just before any removal
+  // of the job read as settled, so the test does not depend on timing. Reproduce by replacing the
+  // script in `replaceSettledJob` with `getJob`, `getState`, then `remove()` when settled.
+  test("a settled ask never removes a job a replace put under the id", async () => {
+    const id = "workflow:run-1:resume"
+    const asked = (runId: string, replace: true | "settled") => ({
+      id,
+      type: "sync.run.requested" as const,
+      payload: { runId },
+      replace,
+    })
+    const queues = createTestQueues()
+    const remove = BullJob.prototype.remove
+
+    try {
+      await queues.syncRuns.enqueue({ projectId: "p", jobs: [asked("first", "settled")] })
+      const [claimed] = await queues.syncRuns.claim({ projectId: "p", workerId: "w" })
+      await queues.syncRuns.complete({ projectId: "p", jobId: id, leaseId: claimed!.leaseId })
+
+      let replaced: Promise<unknown> | null = null
+      const replace = () => {
+        replaced ??= queues.syncRuns.enqueue({ projectId: "p", jobs: [asked("replace", true)] })
+        return replaced
+      }
+      BullJob.prototype.remove = async function (this: BullJob, ...args) {
+        // The settled ask's removal: the replace goes first, as it would in the window.
+        if (!replaced) await replace()
+        return remove.apply(this, args)
+      }
+
+      await queues.syncRuns.enqueue({ projectId: "p", jobs: [asked("settled", "settled")] })
+      BullJob.prototype.remove = remove
+      await replace()
+
+      const claims = await queues.syncRuns.claim({ projectId: "p", workerId: "w", limit: 5 })
+      expect(claims.map((claim) => claim.job.payload.runId)).toEqual(["replace"])
+    } finally {
+      BullJob.prototype.remove = remove
+      await queues.close()
+    }
   })
 
   describe("prefix isolation", () => {

@@ -168,6 +168,7 @@ const SHIPPED_MIGRATIONS = [
   "127-drop-workflow-interventions",
   "128-artifact-access",
   "129-artifact-links",
+  "130-workflow-run-waits",
 ]
 
 const steps = postgresStorageMigrations.steps
@@ -608,6 +609,86 @@ describe("Postgres storage migrations", () => {
           },
         },
       ])
+    })
+  })
+
+  test("a run waiting from before 130 waits on its agent step, due once the step ended", async () => {
+    // Removal proof: drop 130's UPDATE; every run below reads with no wait, and the finished agent
+    // step has no wake time for the runs pass to find. Make it set now(): the run is due on upgrade
+    // day instead of when its step ended.
+    const index = indexOf("130-workflow-run-waits")
+    await withDatabase({ migrateThrough: index }, async ({ storage, sql, migrateThrough }) => {
+      const runs = storage.workflowRuns
+      const park = async (runId: string, nodeType: "agent" | "step") => {
+        const executionId = await createTestWorkflowExecution(storage.executions, {
+          projectId: "project-a",
+          workflowId: "resolve-invoice",
+          runId,
+        })
+        await runs.queue({
+          id: runId,
+          projectId: "project-a",
+          executionId,
+          workflowId: "resolve-invoice",
+          input: {},
+        })
+        await startTestRun(runs, { projectId: "project-a", id: runId })
+        await runs.nodes.start({
+          id: `${runId}:node:0`,
+          projectId: "project-a",
+          workflowRunId: runId,
+          workflowId: "resolve-invoice",
+          nodeIndex: 0,
+          nodeType,
+          nodeId: "resolve-invoice",
+          nodeKey: "resolveInvoice",
+          input: {},
+        })
+
+        // What the older version's two separate waits wrote.
+        await sql.unsafe("UPDATE workflow_node_runs SET status = 'waiting' WHERE id = $1", [
+          `${runId}:node:0`,
+        ])
+        await sql.unsafe(
+          `UPDATE workflow_runs SET status = 'waiting', execution_token = NULL,
+             execution_queue_lease_expires_at = NULL WHERE id = $1`,
+          [runId]
+        )
+      }
+
+      await park("agent-going", "agent")
+      await park("agent-done", "agent")
+      await sql.unsafe(
+        `UPDATE workflow_node_runs SET status = 'succeeded',
+           finished_at = '2026-11-21T14:00:00.000Z' WHERE id = $1`,
+        ["agent-done:node:0"]
+      )
+      await park("not-an-agent", "step")
+
+      await migrateThrough(index + 1)
+
+      const read = (id: string) => runs.getById({ projectId: "project-a", id })
+      const agentGoing = await read("agent-going")
+      const agentDone = await read("agent-done")
+      const notAnAgent = await read("not-an-agent")
+
+      // Due when the agent step ended, not on upgrade day.
+      expect(agentGoing?.wait).toEqual({ reason: "agent", nodeRunId: "agent-going:node:0" })
+      expect(agentDone?.wait).toEqual({
+        reason: "agent",
+        nodeRunId: "agent-done:node:0",
+        wakeAt: new Date("2026-11-21T14:00:00.000Z"),
+      })
+      // Only an agent step parked a run: one waiting on anything else is left as it was.
+      expect(notAnAgent).toMatchObject({ status: "waiting" })
+      expect(notAnAgent?.wait).toBeUndefined()
+
+      const due = await runs.listDue({
+        projectId: "project-a",
+        dueBy: new Date(Date.now() + 60_000),
+        limit: 10,
+      })
+      expect(due.map((run) => run.id)).toEqual(["agent-done"])
     })
   })
 

@@ -268,3 +268,8 @@ export {
   createTestAutomaticWorkflowExecution,
   createTestWorkflowExecution,
 } from "./workflow-execution"
+export {
+  runWorkflowRunStorageContractSuite,
+  type WorkflowRunStorageContractStorage,
+  type WorkflowRunStorageContractSuiteOptions,
+} from "./workflow-run-storage-contract"

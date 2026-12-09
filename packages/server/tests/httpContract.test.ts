@@ -1696,8 +1696,7 @@ describe("SixbServer HTTP contract", () => {
         actorId: "device-resolver",
         prompt: "Resolve fan-1.",
       })
-      await runs.nodes.wait({ projectId: sixb.id, id: nodeRunId })
-      await runs.wait({ projectId: sixb.id, id: runId })
+      await runs.park({ projectId: sixb.id, id: runId, nodeRunId: nodeRunId, reason: "agent" })
       await runs.agentNodes.start({
         projectId: sixb.id,
         nodeRunId,
@@ -1851,8 +1850,7 @@ describe("SixbServer HTTP contract", () => {
         actorId: "device-resolver",
         prompt: "Resolve fan-1.",
       })
-      await runs.nodes.wait({ projectId: sixb.id, id: nodeRunId })
-      await runs.wait({ projectId: sixb.id, id: runId })
+      await runs.park({ projectId: sixb.id, id: runId, nodeRunId: nodeRunId, reason: "agent" })
       await runs.agentNodes.start({
         projectId: sixb.id,
         nodeRunId,

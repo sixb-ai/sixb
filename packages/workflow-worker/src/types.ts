@@ -14,6 +14,7 @@ import type {
   WorkflowRunFailureCode,
   WorkflowRunRecord,
   WorkflowRunStorage,
+  WorkflowWaitReason,
 } from "@sixb/core/storage"
 
 export type WorkflowLogSession = ReturnType<LoggingService["startExecution"]>
@@ -81,6 +82,9 @@ export interface WorkflowNodeLifecycleContext {
 
 export interface WorkflowWaitingLifecycleContext {
   readonly waitingAt: Date
+  readonly reason: WorkflowWaitReason
+  /** Set when the wait ends at a known time. */
+  readonly wakeAt?: Date
 }
 
 export interface WorkflowRunObserver {

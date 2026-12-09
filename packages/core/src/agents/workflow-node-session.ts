@@ -22,6 +22,7 @@ import type {
   WorkflowRunRecord,
   WorkflowRunStorage,
 } from "../storage/workflow-runs"
+import { enqueueWorkflowResume } from "../workflows/wake"
 import { resolveAgentExecutionAuthorization } from "./authority"
 import { createAgentRunExecutionToken } from "./ids"
 import type { AgentMessagePart } from "./message"
@@ -219,12 +220,17 @@ export async function claimWorkflowAgentNode(
               finishReason: result.finishReason,
               trace: result.trace,
             })
-            return runs.nodes.finish({
+            const finishedNode = await runs.nodes.finish({
               projectId,
               id: nodeRun.id,
               status: "succeeded",
               output: result.output,
             })
+
+            // The run is due from this commit on, so a lost resume job only delays it.
+            await runs.wake({ projectId, id: nodeRun.workflowRunId, nodeRunId: nodeRun.id })
+
+            return finishedNode
           }),
         // A commit whose answer was lost: the node is already succeeded. Another runner that
         // reclaimed the node bumped its attempt, and what it finished is not this session's.
@@ -245,7 +251,7 @@ export async function claimWorkflowAgentNode(
         { events: [nodeFinishedEvent(finished, result.totalNodes, "succeeded")] },
         { source: "SixbAgentWorker" }
       )
-      await enqueueWorkflowAgentNodeResume(host, nodeRun)
+      await enqueueWorkflowAgentNodeResume(host, nodeRun, true)
       return finished
     },
     async finishFailed(input) {
@@ -304,24 +310,23 @@ export async function claimWorkflowAgentNode(
 }
 
 /**
- * Queue the workflow to resume after its agent node succeeded: once by the node's finish, again
- * by a redelivery that finds the node already succeeded. The job id makes the second a no-op.
+ * Queue the workflow to resume after its agent node succeeded: once by the node's finish, under
+ * the run's one resume job, and again by a redelivery that finds the node already succeeded. That
+ * one asks only if no job is on its way (`"settled"`), so a resume backing off keeps its tries.
  */
 export async function enqueueWorkflowAgentNodeResume(
-  host: Pick<WorkflowAgentNodeSessionHost, "projectId" | "workflowQueue">,
-  node: Pick<WorkflowNodeRunRecord, "id" | "workflowRunId">
+  host: Pick<WorkflowAgentNodeSessionHost, "projectId" | "workflowQueue" | "storage">,
+  node: Pick<WorkflowNodeRunRecord, "id" | "workflowRunId">,
+  replace: true | "settled"
 ): Promise<void> {
   try {
-    await host.workflowQueue.enqueue({
+    const run = await host.storage.workflowRuns?.getById({
       projectId: host.projectId,
-      jobs: [
-        {
-          id: `wfa_resume_${node.id}`,
-          type: "workflow.run.resume.requested",
-          payload: { runId: node.workflowRunId, nodeRunId: node.id },
-        },
-      ],
+      id: node.workflowRunId,
     })
+    if (run) {
+      await enqueueWorkflowResume(host.workflowQueue, { projectId: host.projectId, run, replace })
+    }
   } catch (error) {
     throw new WorkflowResumeDispatchError(node.id, { cause: error })
   }
