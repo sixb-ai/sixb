@@ -255,9 +255,12 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
     return selectLostWorkflowRuns(this.runs.values(), input).map((run) => cloneRecord(run))
   }
 
-  async oldestQueued(input: WorkflowConcurrencyKeyInput): Promise<WorkflowRunRecord | null> {
+  async oldestQueued(
+    input: WorkflowConcurrencyKeyInput & { readonly joinable?: boolean }
+  ): Promise<WorkflowRunRecord | null> {
     const [oldest] = [...this.runs.values()]
       .filter((run) => run.status === "queued" && isInLine(run) && inKey(run, input))
+      .filter((run) => !input.joinable || run.parentRunId === undefined)
       .sort(compareQueued)
 
     return oldest ? cloneRecord(oldest) : null

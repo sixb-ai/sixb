@@ -248,10 +248,12 @@ async function persistWorkflowRun(
         if (joinKey !== undefined) {
           // Locks the key until this commit: a request that finds nothing queues the run the
           // next one joins, and the run cannot start in between.
+          // A child is not one a request joins: its parent's cancel would take the change too.
           const waiting = await tx.workflowRuns.oldestQueued({
             projectId: input.projectId,
             workflowId: input.workflow.id,
             concurrencyKey: joinKey,
+            joinable: true,
           })
 
           if (waiting) {
