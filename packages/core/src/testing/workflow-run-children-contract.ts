@@ -365,6 +365,33 @@ export function runWorkflowRunChildrenContractSuite<
       })
     })
 
+    // Removal proof: drop the parent condition from a store's `oldestQueued`; a request with `join`
+    // joins the queued child, and the parent's cancel takes the request's change with it.
+    test("a request joins a queued run of its key, never a queued child", async () => {
+      await withRuns(async ({ runs, startParent, queueChildren, executionFor }) => {
+        const key = { projectId, workflowId: "classify-thread", concurrencyKey: "thread-1" }
+        await startParent()
+        await queueChildren([0], { concurrencyKey: "thread-1" })
+
+        await expect(runs.oldestQueued({ ...key, joinable: true })).resolves.toBeNull()
+        // The end of a run of the key still wakes the child.
+        await expect(runs.oldestQueued(key)).resolves.toMatchObject({ id: childId(0) })
+
+        const executionId = await executionFor("thread-change")
+        await runs.queue({
+          ...key,
+          id: "thread-change",
+          executionId,
+          input: { item: 1 },
+          queuedAt: later,
+        })
+
+        await expect(runs.oldestQueued({ ...key, joinable: true })).resolves.toMatchObject({
+          id: "thread-change",
+        })
+      })
+    })
+
     // Removal proof: drop `admitted_at` from a store's lost children; every queued child is lost.
     test("a child its node has not admitted is never lost; one admitted, without a job, is", async () => {
       await withRuns(async ({ runs, startParent, queueChildren, claim }) => {

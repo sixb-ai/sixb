@@ -741,8 +741,13 @@ export interface WorkflowRunStorage {
    * wakes, and the one a request joins. In a transaction it locks the key first, until the
    * transaction ends, as a claim of a run of that key does: two requests that both find nothing
    * cannot both queue a run, and a run cannot start between a request joining it and its commit.
+   *
+   * With `joinable`, only a run no other run started: a child's parent cancels it with its other
+   * queued children, which would leave a joining request's change unprocessed.
    */
-  oldestQueued(input: WorkflowConcurrencyKeyInput): Promise<WorkflowRunRecord | null>
+  oldestQueued(
+    input: WorkflowConcurrencyKeyInput & { readonly joinable?: boolean }
+  ): Promise<WorkflowRunRecord | null>
   /**
    * What a run id names, in one read: its run, or the join a request recorded under it. At most
    * one of them exists.

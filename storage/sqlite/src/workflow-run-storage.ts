@@ -326,18 +326,26 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
   }
 
   /** A transaction here holds the database's one write lock, which covers the key. */
-  async oldestQueued(input: WorkflowConcurrencyKeyInput): Promise<WorkflowRunRecord | null> {
+  async oldestQueued(
+    input: WorkflowConcurrencyKeyInput & { readonly joinable?: boolean }
+  ): Promise<WorkflowRunRecord | null> {
     const row = this.db
       .query(
         `
         SELECT * FROM workflow_runs
         WHERE project_id = ? AND workflow_id = ? AND concurrency_key = ? AND status = 'queued'
           AND (sibling_limit IS NULL OR admitted_at IS NOT NULL)
+          AND (? = 0 OR parent_run_id IS NULL)
         ORDER BY queued_at, coalesce(item_index, 0), id
         LIMIT 1
       `
       )
-      .get(input.projectId, input.workflowId, input.concurrencyKey) as WorkflowRunDatabaseRow | null
+      .get(
+        input.projectId,
+        input.workflowId,
+        input.concurrencyKey,
+        input.joinable ? 1 : 0
+      ) as WorkflowRunDatabaseRow | null
 
     return row ? rowToWorkflowRunRecord(row) : null
   }

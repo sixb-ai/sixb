@@ -288,7 +288,9 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
     }))
   }
 
-  async oldestQueued(input: WorkflowConcurrencyKeyInput): Promise<WorkflowRunRecord | null> {
+  async oldestQueued(
+    input: WorkflowConcurrencyKeyInput & { readonly joinable?: boolean }
+  ): Promise<WorkflowRunRecord | null> {
     // Outside a transaction, nothing follows the read for the lock to cover.
     if (isWithinPgTransaction(this.sql)) await lockConcurrencyKey(this.sql, input)
 
@@ -299,6 +301,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
         AND concurrency_key = ${input.concurrencyKey}
         AND status = 'queued'
         AND (sibling_limit IS NULL OR admitted_at IS NOT NULL)
+        AND (${input.joinable !== true} OR parent_run_id IS NULL)
       ORDER BY queued_at, COALESCE(item_index, 0), id
       LIMIT 1
     `
