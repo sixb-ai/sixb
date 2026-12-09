@@ -1,5 +1,6 @@
 import type { AuthStorage } from "../auth"
 import type { ShareSessionStorage } from "../share-sessions"
+import type { WorkflowRunStorage } from "../workflow-runs"
 import { ExecutionStorageError } from "./errors"
 import { compareExecutionCreation } from "./provider"
 import type {
@@ -25,16 +26,20 @@ export class InMemoryExecutionStorage implements ExecutionStorage {
   private readonly rows = new Map<string, ExecutionRecord>()
   private readonly runRootOperation: RunRootOperation
   private readonly shareSessions?: Pick<ShareSessionStorage, "getById">
+  private readonly workflowRuns?: () => Pick<WorkflowRunStorage, "getByExecutionIds">
 
   constructor(
     private readonly auth: AuthStorage,
     input: {
       readonly runRootOperation?: RunRootOperation
       readonly shareSessions?: Pick<ShareSessionStorage, "getById">
+      /** Read when a session's list leaves out child runs: the runs say which have a parent. */
+      readonly workflowRuns?: () => Pick<WorkflowRunStorage, "getByExecutionIds">
     } = {}
   ) {
     this.runRootOperation = input.runRootOperation ?? runDirectly
     this.shareSessions = input.shareSessions
+    this.workflowRuns = input.workflowRuns
   }
 
   snapshot(): InMemoryExecutionStorageSnapshot {
@@ -90,7 +95,7 @@ export class InMemoryExecutionStorage implements ExecutionStorage {
   }
 
   async listBySession(input: ListSessionExecutionsInput): Promise<SessionExecutions> {
-    return this.runRootOperation(() => {
+    return this.runRootOperation(async () => {
       const rows = [...this.rows.values()].filter((row) => row.projectId === input.projectId)
 
       const roots = rows
@@ -109,9 +114,14 @@ export class InMemoryExecutionStorage implements ExecutionStorage {
       let level = roots
       while (level.length > 0 && found.length <= input.limit) {
         const parents = new Set(level.map((row) => row.id))
-        level = rows
-          .filter((row) => row.source.type === "execution" && parents.has(row.source.executionId))
-          .sort(compareExecutionCreation)
+        const next = rows.filter(
+          (row) => row.source.type === "execution" && parents.has(row.source.executionId)
+        )
+        const children = input.excludeWorkflowChildren
+          ? await this.childRunExecutions(input.projectId, next)
+          : new Set<string>()
+
+        level = next.filter((row) => !children.has(row.id)).sort(compareExecutionCreation)
         found.push(...level)
       }
 
@@ -153,6 +163,27 @@ export class InMemoryExecutionStorage implements ExecutionStorage {
         )
         .sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
     })
+  }
+
+  /**
+   * Which of these executions run a child: a run a workflow node started, which has a parent run.
+   * A workflow that a step requested is under its run's execution too, but has none.
+   */
+  private async childRunExecutions(
+    projectId: string,
+    rows: readonly ExecutionRecord[]
+  ): Promise<ReadonlySet<string>> {
+    const workflows = rows.filter(
+      (row) => row.executor.type === "primitive" && row.executor.kind === "workflow"
+    )
+    if (workflows.length === 0 || !this.workflowRuns) return new Set()
+
+    const runs = await this.workflowRuns().getByExecutionIds({
+      projectId,
+      executionIds: workflows.map((row) => row.id),
+    })
+
+    return new Set(runs.flatMap((run) => (run.parentRunId === undefined ? [] : [run.executionId])))
   }
 }
 

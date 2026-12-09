@@ -3,16 +3,14 @@ import {
   unreadableActionRunTypes,
   viewableActionRuns,
 } from "../actions/run-authorization"
+import { resolveTurnAccounting } from "../agents/accounting"
 import { canViewWorkflowRun, isRuntimeAllowed } from "../authorization"
-import { nearestOwner } from "../execution/lineage"
-import { addCostSummaries, resolveExecutionCosts } from "../runtime/ai-cost"
 import type { SixbRuntimeContext } from "../runtime/types"
 import type { ActionRunStatus } from "../storage/action-runs"
 import { ACTIVITY_MAX_VISIT_MS, ACTIVITY_MIN_IDLE_TIMEOUT_MS } from "../storage/activity/policy"
 import type { ActivityVisit, StoredActivityVisitPage } from "../storage/activity/types"
-import type { AgentRunStatus, ConversationAgentRunRecord } from "../storage/agents"
+import type { AgentRunStatus } from "../storage/agents"
 import type { AiCostSummary } from "../storage/ai-cost"
-import type { ExecutionRecord } from "../storage/executions"
 import { objectBatchKey } from "../storage/objects/keys"
 import type { ShareGrantRecord } from "../storage/share-grants"
 import type { WorkflowRunStatus } from "../storage/workflow-runs"
@@ -141,6 +139,8 @@ export async function composeActivityTimeline(
       session: { type: visit.actor.type, id: page.sessionId },
       ...sessionWindow(visit),
       limit: ACTIVITY_TIMELINE_LIMIT,
+      // A run a workflow node started shows on its parent's page, not as activity of its own.
+      excludeWorkflowChildren: true,
     }),
     readActivityConnection(runtime, page, input.grant, now),
   ])
@@ -156,21 +156,10 @@ export async function composeActivityTimeline(
     execution.executor.type === "agent" ? [execution.executor.runId] : []
   )
 
-  // Only what an Agent ran can count toward a conversation's cost.
-  const byId = new Map(executions.map((execution) => [execution.id, execution]))
-  const withAgent = executions.filter((execution) =>
-    lineage(execution, byId).some((ancestor) => ancestor.executor.type === "agent")
-  )
-
-  const [actionRuns, workflowRuns, agentRuns, costs] = await Promise.all([
+  const [actionRuns, workflowRuns, agentRuns] = await Promise.all([
     storage.actionRuns?.getByExecutionIds({ projectId, executionIds: ofKind("action") }) ?? [],
     storage.workflowRuns?.getByExecutionIds({ projectId, executionIds: ofKind("workflow") }) ?? [],
     storage.agents?.runs.getByIds({ projectId, ids: agentRunIds }) ?? [],
-    resolveExecutionCosts({
-      storage: storage.aiCosts,
-      projectId,
-      executionIds: withAgent.map((execution) => execution.id),
-    }),
   ])
 
   // A subagent's cost goes to the conversation above it. A Workflow's Agent steps have none.
@@ -181,7 +170,9 @@ export async function composeActivityTimeline(
   )
   const subjects = actionRuns.flatMap((run) => (run.subject.kind === "object" ? [run.subject] : []))
 
-  const [threads, readable, unreadableRunTypes, viewableRuns] = await Promise.all([
+  // Counted as the conversation counts itself: over everything below it, the runs its workflows
+  // started included, which the ledger leaves out.
+  const [threads, readable, unreadableRunTypes, viewableRuns, accounting] = await Promise.all([
     storage.agents?.threads.getByIds({
       projectId,
       ids: [...conversations.values()].map((run) => run.threadId),
@@ -189,6 +180,7 @@ export async function composeActivityTimeline(
     readableSubjects(runtime.objectReader, subjects),
     subjects.length > 0 ? unreadableActionRunTypes(runtime.objectReader) : new Set<string>(),
     viewableActionRuns(runtime.objectReader, runtime.authorization, actionRuns),
+    resolveTurnAccounting(runtime, [...conversations.keys()]),
   ])
 
   const actionRunByExecution = new Map(actionRuns.map((run) => [run.executionId, run]))
@@ -196,7 +188,12 @@ export async function composeActivityTimeline(
   const workflowRunByExecution = new Map(workflowRuns.map((run) => [run.executionId, run]))
   const threadById = new Map(threads.map((thread) => [thread.id, thread]))
   const observesThreads = isRuntimeAllowed(runtime, { kind: "agentThreads.observe" })
-  const costByAgent = rollUpCosts(byId, conversations, withAgent, costs)
+  const costByAgent = new Map(
+    [...conversations.keys()].flatMap((executionId, index) => {
+      const cost = accounting[index]?.cost
+      return cost ? [[executionId, cost] as const] : []
+    })
+  )
 
   const executionEntries = executions.flatMap((execution): ActivityTimelineEntry[] => {
     const at = new Date(execution.createdAt)
@@ -235,10 +232,6 @@ export async function composeActivityTimeline(
 
       if (executor.kind === "workflow") {
         const run = workflowRunByExecution.get(execution.id)
-
-        // A run a workflow node started shows on its parent's page, not as activity of its own.
-        if (run?.parentRunId !== undefined) return []
-
         return [
           {
             kind: "workflow",
@@ -335,55 +328,4 @@ function sessionWindow(visit: ActivityVisit): { readonly from: Date; readonly to
       )
     ),
   }
-}
-
-/** An execution, then its parent and the parent's, as far as the visit's executions go. */
-function lineage(
-  execution: ExecutionRecord,
-  byId: ReadonlyMap<string, ExecutionRecord>
-): readonly ExecutionRecord[] {
-  const chain: ExecutionRecord[] = []
-  let current: ExecutionRecord | undefined = execution
-
-  while (current) {
-    chain.push(current)
-    current = current.source.type === "execution" ? byId.get(current.source.executionId) : undefined
-  }
-  return chain
-}
-
-/** Each conversation's cost: its own calls and those of everything below it, each counted once. */
-function rollUpCosts(
-  byId: ReadonlyMap<string, ExecutionRecord>,
-  conversations: ReadonlyMap<string, ConversationAgentRunRecord>,
-  withAgent: readonly ExecutionRecord[],
-  costs: readonly (AiCostSummary | undefined)[]
-): ReadonlyMap<string, AiCostSummary> {
-  const grouped = new Map<string, AiCostSummary[]>()
-
-  withAgent.forEach((execution, index) => {
-    const cost = costs[index]
-    const owner = nearestOwner(
-      execution.id,
-      (id) => {
-        const source = byId.get(id)?.source
-        return source?.type === "execution" ? source.executionId : undefined
-      },
-      (id) => conversations.has(id)
-    )
-    if (!cost || !owner) {
-      return
-    }
-
-    const summaries = grouped.get(owner) ?? []
-    summaries.push(cost)
-    grouped.set(owner, summaries)
-  })
-
-  return new Map(
-    [...grouped].flatMap(([owner, summaries]) => {
-      const total = addCostSummaries(summaries)
-      return total ? [[owner, total] as const] : []
-    })
-  )
 }

@@ -91,9 +91,13 @@ export class InMemoryStorage implements Storage {
   private readonly authStorage = new InMemoryAuthStorage()
   private readonly shareGrantStorage = new InMemoryShareGrantStorage()
   private readonly shareSessionStorage = new InMemoryShareSessionStorage(this.shareGrantStorage)
-  private readonly executionStorage = new InMemoryExecutionStorage(this.authStorage, {
-    shareSessions: this.shareSessionStorage,
-  })
+  private readonly executionStorage: InMemoryExecutionStorage = new InMemoryExecutionStorage(
+    this.authStorage,
+    {
+      shareSessions: this.shareSessionStorage,
+      workflowRuns: () => this.workflowRunStorage,
+    }
+  )
   private readonly agentStorage = new InMemoryAgentStorage(this.executionStorage)
   private readonly artifactStorage = new InMemoryArtifactStorage(this.agentStorage)
   private readonly aiUsageStorage = new InMemoryAiUsageStorage(this.executionStorage)
@@ -141,7 +145,9 @@ export class InMemoryStorage implements Storage {
   private readonly projectionRunStorage = new InMemoryProjectionRunStorage({
     executions: this.executionStorage,
   })
-  private readonly workflowRunStorage = new InMemoryWorkflowRunStorage(this.executionStorage)
+  private readonly workflowRunStorage: InMemoryWorkflowRunStorage = new InMemoryWorkflowRunStorage(
+    this.executionStorage
+  )
   private readonly webhookRunStorage = new InMemoryWebhookRunStorage(this.executionStorage)
   private readonly fileUploadSessionStorage = new InMemoryFileUploadSessions()
   private readonly datasetIngestStorage = new InMemoryDatasetIngestStorage()

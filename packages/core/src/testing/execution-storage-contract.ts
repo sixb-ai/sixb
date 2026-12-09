@@ -10,6 +10,7 @@ import type {
 import type { ShareGrantStorage } from "../storage/share-grants"
 import type { ShareSessionStorage } from "../storage/share-sessions"
 import type { Storage } from "../storage/types"
+import type { WorkflowRunStorage } from "../storage/workflow-runs"
 
 export type ExecutionStorageContractStorage = Storage & {
   readonly auth: AuthStorage
@@ -517,6 +518,84 @@ export function runExecutionStorageContractSuite<TStorage extends ExecutionStora
       })
     })
 
+    test("leaves out the runs a workflow node started, and what they caused, when asked", async () => {
+      // Removal proof: drop the child-run condition from a provider's walk; the children fill the
+      // limit, and the list is truncated.
+      await withStorage(async (storage) => {
+        await seedAuth(storage.auth)
+
+        const root = await createAt(storage, 0, sessionRequest("root"))
+        const parent = await createAt(storage, 100, childOf(root, workflow("parent")))
+        const children: ExecutionRecord[] = []
+        for (const index of [1, 2, 3]) {
+          const child = await createAt(
+            storage,
+            200 + index,
+            childOf(parent, workflow(`child-${index}`))
+          )
+          await createAt(
+            storage,
+            300 + index,
+            childOf(child, trustedPrimitive(`child-${index}-run`))
+          )
+          children.push(child)
+        }
+        await queueChildRuns(storage, parent, children)
+
+        // What the workflow ran otherwise stays, a workflow its action started included.
+        const action = await createAt(storage, 400, childOf(parent, trustedPrimitive("action")))
+        await queueRun(storage, await createAt(storage, 500, childOf(action, workflow("nested"))))
+
+        const later = await createAt(storage, 1_000, sessionRequest("later"))
+        await queueRun(
+          storage,
+          await createAt(storage, 1_100, childOf(later, workflow("later-run")))
+        )
+
+        const withoutChildren = await listSession(storage, {
+          limit: 6,
+          excludeWorkflowChildren: true,
+        })
+        expect(withoutChildren.truncated).toBe(false)
+        expect(withoutChildren.executions.map((execution) => execution.id)).toEqual([
+          "root",
+          "parent",
+          "action",
+          "nested",
+          "later",
+          "later-run",
+        ])
+
+        // Every other read still counts them.
+        expect((await listSession(storage, { limit: 6 })).truncated).toBe(true)
+      })
+    })
+
+    test("a workflow requested by a workflow's step stays in the session", async () => {
+      // A step's `sixb` runs under its run's execution, so the run it requests sits below that
+      // run's, as a child does, with no parent run. Removal proof: leave out every workflow under
+      // a workflow's execution, as the first version of the option did; `requested` and what it
+      // ran go missing.
+      await withStorage(async (storage) => {
+        await seedAuth(storage.auth)
+
+        const root = await createAt(storage, 0, sessionRequest("root"))
+        const parent = await createAt(storage, 100, childOf(root, workflow("parent")))
+        await queueRun(storage, parent)
+        const requested = await createAt(storage, 200, childOf(parent, workflow("requested")))
+        await queueRun(storage, requested)
+        await createAt(storage, 300, childOf(requested, trustedPrimitive("requested-action")))
+
+        const list = await listSession(storage, { limit: 10, excludeWorkflowChildren: true })
+        expect(list.executions.map((execution) => execution.id)).toEqual([
+          "root",
+          "parent",
+          "requested",
+          "requested-action",
+        ])
+      })
+    })
+
     test("lists everything executions caused, at any depth, each once", async () => {
       // Removal proof: make a provider's walk stop at the first level; `inner`, `inner-action` and
       // `grandchild` go missing. Make it `UNION ALL`; `inner-action` is listed twice.
@@ -599,6 +678,96 @@ async function createAt(
   } finally {
     setSystemTime()
   }
+}
+
+function sessionRequest(id: string): CreateExecutionInput {
+  return principalRequest({ id, credential: { type: "session", id: "session-user" } })
+}
+
+function workflow(id: string): CreateExecutionInput {
+  return trustedPrimitive(id, {}, "workflow")
+}
+
+/** `session-user`'s executions from the fixtures' creation time on. */
+function listSession(
+  storage: ExecutionStorageContractStorage,
+  input: { readonly limit: number; readonly excludeWorkflowChildren?: boolean }
+) {
+  return storage.executions.listBySession({
+    projectId,
+    session: { type: "user", id: "session-user" },
+    from: createdAt,
+    to: new Date(createdAt.getTime() + 60_000),
+    ...input,
+  })
+}
+
+function requireWorkflowRuns(storage: ExecutionStorageContractStorage): WorkflowRunStorage {
+  if (!storage.workflowRuns) {
+    throw new Error("[Test] Workflow run storage is not configured for this suite.")
+  }
+  return storage.workflowRuns
+}
+
+function runIdOf(execution: ExecutionRecord): string {
+  if (execution.executor.type !== "primitive") {
+    throw new Error(`[Test] Execution '${execution.id}' runs no primitive.`)
+  }
+  return execution.executor.runId
+}
+
+/** Queues the run a workflow execution runs, as a request does: without a parent. */
+async function queueRun(storage: ExecutionStorageContractStorage, execution: ExecutionRecord) {
+  await requireWorkflowRuns(storage).queue({
+    projectId,
+    id: runIdOf(execution),
+    executionId: execution.id,
+    workflowId: "contract.workflow",
+    input: {},
+  })
+}
+
+/** Starts `parent`'s run, and queues `children` as the runs its node 1 started. */
+async function queueChildRuns(
+  storage: ExecutionStorageContractStorage,
+  parent: ExecutionRecord,
+  children: readonly ExecutionRecord[]
+) {
+  const runs = requireWorkflowRuns(storage)
+  const parentRunId = runIdOf(parent)
+  const parentNodeRunId = `${parentRunId}:node:1`
+
+  await queueRun(storage, parent)
+  await runs.startOrReclaim({
+    projectId,
+    id: parentRunId,
+    execution: { token: parentRunId, queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+    claimedAt: new Date(),
+  })
+  await runs.nodes.start({
+    projectId,
+    id: parentNodeRunId,
+    workflowRunId: parentRunId,
+    workflowId: "contract.workflow",
+    nodeIndex: 1,
+    nodeType: "workflow",
+    nodeId: "child",
+    nodeKey: "child",
+    input: {},
+    executionToken: parentRunId,
+  })
+  await runs.children.queue({
+    projectId,
+    parentRunId,
+    parentNodeRunId,
+    executionToken: parentRunId,
+    runs: children.map((child) => ({
+      id: runIdOf(child),
+      executionId: child.id,
+      workflowId: "contract.workflow",
+      input: {},
+    })),
+  })
 }
 
 function childOf(

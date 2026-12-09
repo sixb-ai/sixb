@@ -131,6 +131,21 @@ export class SqliteExecutionStorage implements ExecutionStorage {
     const sessionColumn =
       input.session.type === "user" ? "authority_session_id" : "authority_delegation_session_id"
 
+    // A run a workflow node started has a parent run. A workflow a step requested sits under its
+    // run's execution too, but has none.
+    const children = input.excludeWorkflowChildren
+      ? `AND NOT (
+          child.executor_kind = 'workflow'
+          AND EXISTS (
+            SELECT 1
+            FROM workflow_runs run
+            WHERE run.project_id = child.project_id
+              AND run.execution_id = child.id
+              AND run.parent_run_id IS NOT NULL
+          )
+        )`
+      : ""
+
     // The queue is ordered by depth, so the walk takes roots, then their children level by level,
     // the earliest first, and the limit stops it: a large tree costs no more than the rows
     // returned. CROSS JOIN keeps the walk driven by the rows found: statistics taken on a small
@@ -157,6 +172,7 @@ export class SqliteExecutionStorage implements ExecutionStorage {
           CROSS JOIN executions child
             ON child.project_id = tree.project_id
             AND child.parent_execution_id = tree.id
+            ${children}
           ORDER BY depth, created_at, id
           LIMIT ?
         )

@@ -194,6 +194,21 @@ export class PgExecutionStorage implements ExecutionStorage {
         ? this.sql`authority_session_id = ${input.session.id}`
         : this.sql`authority_delegation_session_id = ${input.session.id}`
 
+    // A run a workflow node started has a parent run. A workflow a step requested sits under its
+    // run's execution too, but has none.
+    const children = input.excludeWorkflowChildren
+      ? this.sql`AND NOT (
+          child.executor_kind = 'workflow'
+          AND EXISTS (
+            SELECT 1
+            FROM workflow_runs run
+            WHERE run.project_id = child.project_id
+              AND run.execution_id = child.id
+              AND run.parent_run_id IS NOT NULL
+          )
+        )`
+      : this.sql``
+
     // Each iteration of a recursive query reads the rows the previous one produced, so the walk goes
     // level by level, roots first; with no ORDER BY outside, PostgreSQL evaluates only the rows the
     // limit returns. Within the last level reached, which rows come first is unspecified.
@@ -216,6 +231,7 @@ export class PgExecutionStorage implements ExecutionStorage {
         JOIN executions child
           ON child.project_id = tree.project_id
           AND child.parent_execution_id = tree.id
+          ${children}
       )
       SELECT * FROM tree
       LIMIT ${input.limit + 1}

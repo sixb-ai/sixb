@@ -132,7 +132,10 @@ time range, so the same user's other browser, active at the same time, stays out
 - **Entries:** page views, interactions, action runs, workflow runs and conversation Agent runs, by
   time; page views and interactions in their sequence. An action execution without a recorded run
   is `incomplete`: in flight, or interrupted. An Agent run's cost includes everything below it,
-  subagents and tools included; a Workflow's Agent steps are not conversations and have no entry.
+  subagents, tools and the runs their workflows started included, counted as the conversation
+  counts itself (`resolveTurnAccounting`), not over the bounded ledger; a Workflow's Agent steps
+  are not conversations and have no entry. A run a workflow node started, and what it ran, show on
+  its parent's run page: the ledger read leaves them out (`excludeWorkflowChildren`).
   Page views and interactions are at their server receipt, executions at their creation: the
   app's steps credit an execution to the last page view before it, so one started as the page
   changed can land in the neighboring step.
@@ -148,7 +151,7 @@ time range, so the same user's other browser, active at the same time, stays out
   and the earliest first. Past either limit `truncated` is set and the timeline stops at the last
   page view or interaction, or the last root, it kept: the cut leaves no gap where one source is
   missing. One read per source: the visit, the ledger, the session, action runs, workflow runs,
-  Agent runs, costs, threads, and one object batch per object type.
+  Agent runs, the conversations' accounting, threads, and one object batch per object type.
 - **Connections:** a user's sessions, revoked and expired ones too, newest first, with the device
   their user agent names (browser and system only), a native client's label, and each session's
   visit count and latest five visits. No address, user agent or session id is returned: the

@@ -62,6 +62,12 @@ export interface ListSessionExecutionsInput {
   readonly to: Date
   /** Roots and descendants together. */
   readonly limit: number
+  /**
+   * Leaves out the runs a workflow node started, and everything below them: a workflow's
+   * execution whose run has a parent run. A workflow a step requested has none and stays. They
+   * count toward `limit` otherwise, a `.forEach()`'s by the thousand.
+   */
+  readonly excludeWorkflowChildren?: boolean
 }
 
 export interface SessionExecutions {
