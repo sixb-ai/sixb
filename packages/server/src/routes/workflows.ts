@@ -92,6 +92,7 @@ function serializeWorkflowRunSummary(run: WorkflowRunView) {
     error: run.error,
     requestedBy: serializePrincipal(run.requestedBy ?? SYSTEM_PRINCIPAL),
     ...(run.parentRunId === undefined ? {} : { parentRunId: run.parentRunId }),
+    ...(run.itemIndex === undefined ? {} : { itemIndex: run.itemIndex }),
     ...(run.status === "waiting" && run.wait && isKnownWaitReason(run.wait.reason)
       ? {
           wait: {

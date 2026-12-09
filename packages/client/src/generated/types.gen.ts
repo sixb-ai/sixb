@@ -9531,6 +9531,7 @@ export type ListWorkflowsResponses = {
         id: string
       }
       parentRunId?: string
+      itemIndex?: number
       wait?: {
         reason: "agent" | "sleep" | "retry" | "children"
         nodeRunId: string
@@ -9817,6 +9818,7 @@ export type GetWorkflowResponses = {
         id: string
       }
       parentRunId?: string
+      itemIndex?: number
       wait?: {
         reason: "agent" | "sleep" | "retry" | "children"
         nodeRunId: string
@@ -9909,6 +9911,7 @@ export type ListWorkflowRunsResponses = {
         id: string
       }
       parentRunId?: string
+      itemIndex?: number
       wait?: {
         reason: "agent" | "sleep" | "retry" | "children"
         nodeRunId: string
@@ -10001,6 +10004,7 @@ export type GetWorkflowRunResponses = {
         id: string
       }
       parentRunId?: string
+      itemIndex?: number
       wait?: {
         reason: "agent" | "sleep" | "retry" | "children"
         nodeRunId: string
@@ -10770,6 +10774,7 @@ export type CancelWorkflowRunResponses = {
         id: string
       }
       parentRunId?: string
+      itemIndex?: number
       wait?: {
         reason: "agent" | "sleep" | "retry" | "children"
         nodeRunId: string

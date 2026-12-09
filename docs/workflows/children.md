@@ -87,3 +87,5 @@ starts after their parent ended.
 - A workflow cannot reach itself through its children: a cycle fails at startup.
 - The run page shows "37 of 120 runs done" on the node and lists its children. Activity lists the
   parent only.
+- `GET /api/workflow-runs?parentNodeRunId=<nodeRunId>` lists a node's children; a `.forEach()`
+  child carries `itemIndex`, its item's place in `items` from 0.
