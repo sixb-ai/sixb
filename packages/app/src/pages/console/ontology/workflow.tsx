@@ -1,3 +1,4 @@
+import type { GetWorkflowRunResponse } from "@sixb/client"
 import {
   getWorkflowAgentNodeExecutionOptions,
   getWorkflowOptions,
@@ -12,6 +13,7 @@ import {
   BackgroundVariant,
   Controls,
   Handle,
+  MiniMap,
   type Node,
   type NodeProps,
   type NodeTypes,
@@ -26,38 +28,40 @@ import {
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
-  Bot,
+  ArrowUpRight,
   Box,
   CalendarClock,
   ChevronLeft,
   Crosshair,
-  Flag,
   GitBranch,
   History,
   Hourglass,
+  Info,
   Loader2,
   Play,
-  Repeat,
+  RotateCcw,
   SlidersHorizontal,
+  Timer,
+  Users,
   Webhook,
-  Workflow,
   X,
   Zap,
 } from "lucide-react"
 import { type ReactNode, useEffect, useMemo } from "react"
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom"
+import { useCanvasColorMode } from "../../canvas-mode"
 import { folderBack } from "../../folders"
-import { workflowHref } from "../../routes"
+import { workflowHref, workflowRunHref } from "../../routes"
 import { DetailFallback, SectionWorkspace } from "../../section-page"
 import {
   CopyButton,
   FailureSummary,
   formatDuration,
-  humanize,
   isUnrecorded,
   RunStatusPill,
   SkeletonText,
   UnrecordedHistory,
+  useFormat,
 } from "../../section-ui"
 import {
   fieldRecordSchema,
@@ -71,21 +75,22 @@ import {
 } from "../../values"
 import { PillSkeleton, SkeletonBlock } from "../skeletons"
 import { useWorkflowLiveUpdates } from "./hooks/workflow-live-updates"
-import { formatRelativeTime } from "./lib/time"
 import { AgentExecutionPanel } from "./workflows/agent-execution-panel"
+import { failureReason, stepLabel, workflowLabel } from "./workflows/labels"
+import { useWorkflowMessages, type WorkflowMessages } from "./workflows/messages"
 import { WorkflowNodeExecutionPanel } from "./workflows/node-execution-panel"
+import { NodeKindIcon } from "./workflows/node-kinds"
 import { RequestWorkflowRunDialog } from "./workflows/request-run-dialog"
+import { useRunNowSentence, WorkflowRunActions } from "./workflows/run-actions"
 import { RunProgress } from "./workflows/run-progress"
+import { useRunTime } from "./workflows/run-time"
 import { SchemaShape } from "./workflows/schema-shape"
 import { WorkflowRunStatusIcon } from "./workflows/status-badge"
 import {
   conditionLabel,
-  formatDate,
   formatNodeDuration,
   formatRunDuration,
-  formatRunStartedDate,
   isActiveRunStatus,
-  runTimeLabel,
   type WorkflowDetail,
   type WorkflowNode,
   type WorkflowNodeStatus,
@@ -104,12 +109,14 @@ type WorkflowTrigger = WorkflowDetail["triggers"][number]
 
 /**
  * One workflow as a canvas of its steps. A run selected from Runs overlays each step's status; a
- * step opens its definition, or for a run what it read and wrote, and answers a waiting one.
+ * step opens its definition, or for a run what it read and wrote.
  */
 export function ConsoleWorkflowPage() {
   const { workflowId = "" } = useParams()
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
+  const messages = useWorkflowMessages()
+  const runTime = useRunTime()
 
   // Panel state lives in the URL so runs are deep-linkable and the browser's
   // back/forward buttons move between views.
@@ -163,7 +170,7 @@ export function ConsoleWorkflowPage() {
   }
 
   const back = folderBack(
-    { href: "/console/workflows", label: "Workflows" },
+    { href: "/console/workflows", label: messages.list.title },
     workflowQuery.data?.folder
   )
 
@@ -194,6 +201,12 @@ export function ConsoleWorkflowPage() {
                 </>
               }
             />
+            {/* Where the flow will be: a few steps' outline, top to bottom. */}
+            <div aria-hidden className="flex h-full flex-col items-center gap-12 pt-[190px]">
+              {[0, 1, 2, 3].map((index) => (
+                <SkeletonBlock key={index} className="h-[72px] w-[190px] rounded-xl" />
+              ))}
+            </div>
           </div>
         }
       />
@@ -271,17 +284,9 @@ export function ConsoleWorkflowPage() {
 
   return (
     <SectionWorkspace section="console" page="workflows">
-      <div className="flex min-h-0 w-full flex-1 overflow-hidden">
+      <div className="relative flex min-h-0 w-full flex-1 overflow-hidden">
         <ReactFlowProvider>
           <div className="relative min-w-0 flex-1">
-            <WorkflowCanvas
-              workflow={workflow}
-              selectedNodeId={selectedNodeId}
-              runStatusByFlowId={runStatusByFlowId}
-              onSelect={handleSelect}
-              panelOpen={panelOpen}
-            />
-
             <WorkflowHeader
               workflowId={workflow.id}
               onBack={() => navigate(back.href)}
@@ -292,9 +297,9 @@ export function ConsoleWorkflowPage() {
                       <span
                         className={cn("h-1.5 w-1.5 rounded-full", STATUS_DOT[runDetail.run.status])}
                       />
-                      Viewing run
-                      <span className="font-mono text-muted-foreground">
-                        {shortRunId(runDetail.run.id)}
+                      {messages.canvas.viewingRun}
+                      <span className="text-muted-foreground">
+                        {runDetail.run.subject?.primaryId ?? runTime(runDetail.run)}
                       </span>
                     </span>
                     <button
@@ -302,12 +307,21 @@ export function ConsoleWorkflowPage() {
                       onClick={closeAll}
                       className="border-l border-border pl-3 text-muted-foreground underline-offset-2 hover:text-foreground hover:underline"
                     >
-                      Exit run view
+                      {messages.canvas.exitRun}
                     </button>
                   </>
                 ) : (
                   <>
-                    <span>{summaryLine(workflow)}</span>
+                    <span>{workflowSummary(workflow, messages)}</span>
+                    {workflow.flow.concurrency ? (
+                      <span className="inline-flex items-center gap-1 border-l border-border pl-3">
+                        <Users aria-hidden className="h-3 w-3" />
+                        {messages.concurrency.limit(
+                          workflow.flow.concurrency.limit,
+                          workflow.flow.concurrency.keyed
+                        )}
+                      </span>
+                    ) : null}
                     {latestRun ? (
                       <button
                         type="button"
@@ -315,7 +329,8 @@ export function ConsoleWorkflowPage() {
                         className="inline-flex items-center gap-1 border-l border-border pl-3 text-muted-foreground hover:text-foreground"
                       >
                         <History className="h-3 w-3" />
-                        {runTimeLabel(latestRun)}
+                        {/* Which run it is about, not the workflow: "Latest run waiting since 9:41". */}
+                        {messages.card.latestRun(runTime(latestRun))}
                       </button>
                     ) : null}
                   </>
@@ -331,11 +346,19 @@ export function ConsoleWorkflowPage() {
                     aria-expanded={runsActive}
                   >
                     <History />
-                    Runs
+                    {messages.canvas.runs}
                   </Button>
                   <RequestWorkflowRunDialog workflow={workflow} />
                 </>
               }
+            />
+            {/* After the header in reading order: what it is, then its flow. */}
+            <WorkflowCanvas
+              workflow={workflow}
+              selectedNodeId={selectedNodeId}
+              runStatusByFlowId={runStatusByFlowId}
+              onSelect={handleSelect}
+              panelOpen={panelOpen}
             />
           </div>
 
@@ -360,24 +383,28 @@ function WorkflowHeader({
   facts: ReactNode
   actions: ReactNode
 }) {
+  const messages = useWorkflowMessages().canvas
   return (
-    <div className="pointer-events-none absolute left-4 right-4 top-4 z-10 flex flex-wrap items-start justify-between gap-3">
-      <div className="pointer-events-auto min-w-0 max-w-full overflow-hidden rounded-lg border border-border bg-card shadow-sm">
+    // On a phone the two cards are one: the actions sit under the name instead of beside it.
+    <div className="pointer-events-none absolute left-4 right-4 top-4 z-10 flex flex-wrap items-start justify-between gap-3 max-md:pointer-events-auto max-md:flex-col max-md:flex-nowrap max-md:items-stretch max-md:gap-0 max-md:overflow-hidden max-md:rounded-lg max-md:border max-md:border-border max-md:bg-card max-md:shadow-sm">
+      <div className="pointer-events-auto min-w-0 max-w-full overflow-hidden rounded-lg border border-border bg-card shadow-sm max-md:rounded-none max-md:border-0 max-md:shadow-none">
         <div className="flex items-center gap-3 px-3 py-2">
           <Button
             type="button"
             variant="ghost"
             size="icon-sm"
             onClick={onBack}
-            aria-label="Back to workflows"
+            aria-label={messages.back}
           >
             <ChevronLeft />
           </Button>
           <div className="min-w-0">
             <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-              Workflow
+              {messages.eyebrow}
             </p>
-            <h1 className="truncate text-sm font-medium text-foreground">{workflowId}</h1>
+            <h1 className="truncate text-sm font-medium text-foreground" title={workflowId}>
+              {workflowLabel(workflowId)}
+            </h1>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border bg-background/30 px-3 py-1.5 text-[11px] text-muted-foreground">
@@ -385,28 +412,27 @@ function WorkflowHeader({
         </div>
       </div>
 
-      <div className="pointer-events-auto flex items-center gap-2 rounded-lg border border-border bg-card p-1.5 shadow-sm">
+      <div className="pointer-events-auto flex items-center gap-2 rounded-lg border border-border bg-card p-1.5 shadow-sm max-md:justify-end max-md:rounded-none max-md:border-x-0 max-md:border-b-0 max-md:shadow-none">
         {actions}
       </div>
     </div>
   )
 }
 
-function summaryLine(workflow: WorkflowDetail): string {
-  const nodeCount = workflow.nodes.length
-  const triggerCount = workflow.triggers.length
-  const inputCount = fieldCount(workflow.input)
+/** "6 steps · 1 trigger": an end is not a step, and no trigger goes unsaid only when there is one. */
+function workflowSummary(workflow: WorkflowDetail, messages: WorkflowMessages): string {
+  const steps = workflow.nodes.filter((node) => node.type !== "end").length
   return [
-    `${nodeCount} ${nodeCount === 1 ? "node" : "nodes"}`,
-    `${triggerCount} ${triggerCount === 1 ? "trigger" : "triggers"}`,
-    `${inputCount} input ${inputCount === 1 ? "field" : "fields"}`,
-  ].join(" · ")
+    messages.card.steps(steps),
+    workflow.triggers.length > 0 ? messages.card.triggers(workflow.triggers.length) : null,
+  ]
+    .filter(Boolean)
+    .join(" · ")
 }
 
-function shortRunId(runId: string): string {
-  const withoutPrefix = runId.startsWith("run_") ? runId.slice(4) : runId
-  if (withoutPrefix.length <= 17) return withoutPrefix
-  return `${withoutPrefix.slice(0, 8)}…${withoutPrefix.slice(-6)}`
+/** "finished 2 minutes ago" as a title: "Finished 2 minutes ago". */
+function sentenceStart(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1)
 }
 
 // --------------------------------------------------------------------------
@@ -414,10 +440,20 @@ function shortRunId(runId: string): string {
 // --------------------------------------------------------------------------
 
 const NODE_GAP_Y = 132
+/** How far right an end that branches off sits from the main line. */
+const SIDE_BRANCH_X = 250
+/** The handles a step is left by: its bottom on the main line, its right for an end beside it. */
+const MAIN_HANDLE = "main"
+const SIDE_HANDLE = "side"
 
 interface BaseNodeData extends Record<string, unknown> {
   runStatus?: WorkflowNodeStatus
   runActive?: boolean
+  /** A step's attempts in all and its time limit, from the workflow's flow. */
+  attempts?: number
+  timeoutMs?: number
+  /** An end branches off this node on a condition, by its right side. */
+  branchesOff?: boolean
 }
 interface StartNodeData extends BaseNodeData {
   kind: "start"
@@ -475,6 +511,7 @@ interface ForEachNodeData extends BaseNodeData {
   workflowId: string
   /** Children in progress at once. */
   concurrency: number
+  allowFailures: boolean
 }
 
 type WorkflowNodeData =
@@ -533,6 +570,7 @@ function toNodeData(node: WorkflowNode, index: number): WorkflowNodeData {
       label: node.key,
       workflowId: node.workflowId,
       concurrency: node.concurrency,
+      allowFailures: node.allowFailures,
     }
   }
   return {
@@ -544,44 +582,103 @@ function toNodeData(node: WorkflowNode, index: number): WorkflowNodeData {
   }
 }
 
-function buildWorkflowGraph(workflow: WorkflowDetail): {
+/**
+ * The flow top to bottom. An end that ends the run on a condition branches off to the side, its
+ * condition on the edge into it, and the main line goes on past it.
+ */
+function buildWorkflowGraph(
+  workflow: WorkflowDetail,
+  messages: WorkflowMessages
+): {
   nodes: WorkflowFlowNode[]
   edges: XYEdge[]
 } {
+  const inputCount = fieldCount(workflow.input)
   const nodes: WorkflowFlowNode[] = [
     {
       id: "start",
       type: "wf",
       position: { x: 0, y: 0 },
-      data: {
-        kind: "start",
-        inputCount: fieldCount(workflow.input),
-      },
+      ariaLabel: [messages.canvas.workflowInput, messages.canvas.inputFields(inputCount)].join(
+        ", "
+      ),
+      data: { kind: "start", inputCount },
       draggable: true,
     },
   ]
   const edges: XYEdge[] = []
 
+  let mainId = "start"
+  let row = 0
+  // The ends that branched off since the last step on the main line, side by side.
+  let branches = 0
+
   workflow.nodes.forEach((node, index) => {
     const id = `node:${node.id}`
+    const policy = workflow.flow.nodes[index]
+    const side = node.type === "end" && node.condition !== undefined
+    const data: WorkflowNodeData = {
+      ...toNodeData(node, index),
+      ...(policy?.attempts === undefined ? {} : { attempts: policy.attempts }),
+      ...(policy?.timeoutMs === undefined ? {} : { timeoutMs: policy.timeoutMs }),
+    }
+
+    if (!side) row += 1
     nodes.push({
       id,
       type: "wf",
-      position: { x: 0, y: (index + 1) * NODE_GAP_Y },
-      data: toNodeData(node, index),
+      position: side
+        ? { x: (branches + 1) * SIDE_BRANCH_X, y: (row + 1) * NODE_GAP_Y }
+        : { x: 0, y: row * NODE_GAP_Y },
+      ariaLabel: nodeAriaLabel(node, index, data, messages),
+      data,
       draggable: true,
     })
-    const sourceId = index === 0 ? "start" : `node:${workflow.nodes[index - 1].id}`
+
+    // A node that runs on a condition says it on the edge into it: "kind = invoice". An end that
+    // branches off leaves its step by the side, so its label sits beside the step, never on the
+    // line of the main edge's.
+    const label = node.condition ? conditionLabel(node.condition) : undefined
     edges.push({
-      id: `e:${sourceId}->${id}`,
-      source: sourceId,
+      id: `e:${mainId}->${id}`,
+      source: mainId,
       target: id,
-      // A node that runs on a condition says it on the edge into it: "kind = invoice".
-      ...(node.condition ? conditionEdge(conditionLabel(node.condition)) : {}),
+      sourceHandle: side ? SIDE_HANDLE : MAIN_HANDLE,
+      ...(label ? conditionEdge(label) : {}),
     })
+    if (side) {
+      const from = nodes.find((candidate) => candidate.id === mainId)
+      if (from) from.data = { ...from.data, branchesOff: true }
+    }
+
+    if (side) {
+      branches += 1
+      return
+    }
+    mainId = id
+    branches = 0
   })
 
   return { nodes, edges }
+}
+
+/** What a screen reader says of a node: "Step 2, Classify ticket, up to 5 attempts". */
+function nodeAriaLabel(
+  node: WorkflowNode,
+  index: number,
+  data: WorkflowNodeData,
+  messages: WorkflowMessages
+): string {
+  const canvas = messages.canvas
+  const facts: string[] = []
+
+  if (node.condition) facts.push(`${canvas.runsWhen} ${conditionLabel(node.condition)}`)
+  if (data.attempts !== undefined && data.attempts !== STEP_DEFAULT_ATTEMPTS) {
+    facts.push(canvas.attempts(data.attempts))
+  }
+  if (data.timeoutMs !== undefined) facts.push(canvas.timeLimit(formatSpan(data.timeoutMs)))
+
+  return canvas.nodeLabel(index + 1, messages.kinds[data.kind], stepLabel(node.key), facts)
 }
 
 function conditionEdge(label: string): Partial<XYEdge> {
@@ -625,6 +722,7 @@ const STATUS_DOT: Record<WorkflowRunStatus, string> = {
 }
 
 function WorkflowFlowCard({ data, selected }: NodeProps<WorkflowFlowNode>) {
+  const messages = useWorkflowMessages()
   const isStart = data.kind === "start"
   const runStatus = data.runStatus
   const dimmed = Boolean(data.runActive) && !runStatus && !isStart
@@ -649,7 +747,7 @@ function WorkflowFlowCard({ data, selected }: NodeProps<WorkflowFlowNode>) {
       <div className="flex items-center gap-1.5">
         <NodeKindIcon kind={data.kind} />
         <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
-          {kindLabel(data.kind)}
+          {messages.kinds[data.kind]}
         </span>
         <span className="ml-auto flex items-center gap-1">
           {runStatus ? (
@@ -665,103 +763,153 @@ function WorkflowFlowCard({ data, selected }: NodeProps<WorkflowFlowNode>) {
         </span>
       </div>
 
-      <p className="mt-1.5 truncate text-[13px] font-medium text-foreground">{cardTitle(data)}</p>
+      <p className="mt-1.5 line-clamp-2 break-words text-[13px] font-medium leading-snug text-foreground">
+        {data.kind === "start" ? messages.canvas.workflowInput : stepLabel(data.label)}
+      </p>
       <NodeMetaLine data={data} />
+      <NodeBadges data={data} />
 
-      <Handle
-        type="source"
-        position={Position.Bottom}
-        className="!h-2 !w-2 !border-0 !bg-muted-foreground/40"
-      />
+      {data.branchesOff ? (
+        <Handle
+          type="source"
+          id={SIDE_HANDLE}
+          position={Position.Right}
+          className="!h-2 !w-2 !border-0 !bg-muted-foreground/40"
+        />
+      ) : null}
+
+      {/* An end leads nowhere: no handle to leave it by. */}
+      {data.kind !== "end" ? (
+        <Handle
+          type="source"
+          id={MAIN_HANDLE}
+          position={Position.Bottom}
+          className="!h-2 !w-2 !border-0 !bg-muted-foreground/40"
+        />
+      ) : null}
     </div>
   )
 }
 
 function NodeMetaLine({ data }: { data: WorkflowNodeData }) {
-  if (data.kind === "start") {
-    return (
-      <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-        {data.inputCount} input {data.inputCount === 1 ? "field" : "fields"}
-      </p>
-    )
+  const messages = useWorkflowMessages().canvas
+  const line = "mt-0.5 truncate text-[11px] tabular-nums text-muted-foreground"
+
+  switch (data.kind) {
+    case "start":
+      return <p className={line}>{messages.inputFields(data.inputCount)}</p>
+    case "action":
+      return data.global ? null : <p className={line}>{messages.targets(data.scopeLabel)}</p>
+    case "sleep":
+      return (
+        <p className={line}>
+          {data.durationMs === undefined
+            ? messages.sleepsUntil
+            : messages.sleepsFor(formatSpan(data.durationMs))}
+        </p>
+      )
+    case "end":
+      return <p className={line}>{messages.endsRun}</p>
+    case "workflow":
+      return <ChildWorkflowLine workflowId={data.workflowId} label={messages.runsWorkflow} />
+    case "forEach":
+      return (
+        <ChildWorkflowLine
+          workflowId={data.workflowId}
+          label={() => messages.forEach(data.concurrency)}
+        />
+      )
+    default:
+      return null
   }
-  if (data.kind === "action") {
-    return (
-      <p className="mt-1 flex items-center gap-1 text-[11px] text-muted-foreground">
-        <span>{data.global ? "scope" : "targets"}</span>
-        <span className="inline-flex min-w-0 items-center gap-1 rounded bg-muted/70 px-1.5 py-0.5 font-medium text-foreground">
-          <Box className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
-          <span className="truncate">{data.scopeLabel}</span>
-        </span>
-      </p>
-    )
-  }
-  if (data.kind === "agent") {
-    return (
-      <p className="mt-0.5 truncate text-[11px] tabular-nums text-muted-foreground">
-        {data.inputCount} in · {data.outputCount} out
-      </p>
-    )
-  }
-  if (data.kind === "sleep") {
-    return (
-      <p className="mt-0.5 truncate text-[11px] tabular-nums text-muted-foreground">
-        {data.durationMs === undefined ? "until a set time" : `for ${formatSpan(data.durationMs)}`}
-      </p>
-    )
-  }
-  if (data.kind === "end") {
-    return <p className="mt-0.5 truncate text-[11px] text-muted-foreground">ends the run</p>
-  }
-  if (data.kind === "workflow") {
-    return (
-      <p className="mt-0.5 truncate text-[11px] text-muted-foreground">
-        runs {humanize(data.workflowId)}
-      </p>
-    )
-  }
-  if (data.kind === "forEach") {
-    return (
-      <p className="mt-0.5 truncate text-[11px] tabular-nums text-muted-foreground">
-        one run per item · {data.concurrency} at once
-      </p>
-    )
-  }
+}
+
+/**
+ * What a node that runs a workflow runs, linked to that workflow's own canvas. The link is its
+ * own target: following it doesn't select the node.
+ */
+function ChildWorkflowLine({
+  workflowId,
+  label,
+}: {
+  workflowId: string
+  label: (name: string) => string
+}) {
+  const messages = useWorkflowMessages().canvas
+  const name = workflowLabel(workflowId)
+
   return (
-    <p className="mt-0.5 truncate text-[11px] tabular-nums text-muted-foreground">
-      {data.inputCount} in · {data.outputCount} out
+    <p className="mt-0.5 flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
+      <span className="truncate">{label(name)}</span>
+      <Link
+        to={workflowHref(workflowId)}
+        onClick={(event) => event.stopPropagation()}
+        className="nodrag nopan -my-0.5 inline-flex shrink-0 items-center rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+        aria-label={messages.openWorkflow(name)}
+        title={messages.openWorkflow(name)}
+      >
+        <ArrowUpRight className="h-3 w-3" />
+      </Link>
     </p>
   )
 }
 
-function cardTitle(data: WorkflowNodeData): string {
-  return data.kind === "start" ? "Workflow input" : data.label
-}
+/** A step's policy at a glance: its attempts and its time limit; a `.forEach()`'s tolerance. */
+function NodeBadges({ data }: { data: WorkflowNodeData }) {
+  const messages = useWorkflowMessages().canvas
+  const badges: { icon: typeof RotateCcw; label: string }[] = []
 
-function kindLabel(kind: WorkflowNodeData["kind"]): string {
-  if (kind === "start") return "Start"
-  if (kind === "action") return "Action"
-  if (kind === "agent") return "Agent"
-  if (kind === "sleep") return "Sleep"
-  if (kind === "end") return "End"
-  if (kind === "workflow") return "Workflow"
-  if (kind === "forEach") return "For each"
-  return "Step"
-}
+  // The default policy goes without saying: only a step that chose its own shows it.
+  if (data.attempts !== undefined && data.attempts !== STEP_DEFAULT_ATTEMPTS) {
+    badges.push({ icon: RotateCcw, label: messages.attempts(data.attempts) })
+  }
+  if (data.timeoutMs !== undefined) {
+    badges.push({ icon: Timer, label: messages.timeLimit(formatSpan(data.timeoutMs)) })
+  }
+  if (data.kind === "forEach" && data.allowFailures) {
+    badges.push({ icon: Info, label: messages.allowFailures })
+  }
+  if (badges.length === 0) return null
 
-function NodeKindIcon({ kind }: { kind: WorkflowNodeData["kind"] }) {
-  const className = "h-3 w-3 text-muted-foreground"
-  if (kind === "start") return <Play className={className} />
-  if (kind === "action") return <Zap className={className} />
-  if (kind === "agent") return <Bot className={className} />
-  if (kind === "sleep") return <Hourglass className={className} />
-  if (kind === "end") return <Flag className={className} />
-  if (kind === "forEach") return <Repeat className={className} />
-  if (kind === "workflow") return <GitBranch className={className} />
-  return <Workflow className={className} />
+  return (
+    <div className="mt-1.5 flex flex-wrap gap-1">
+      {badges.map(({ icon: Icon, label }) => (
+        <span
+          key={label}
+          className="inline-flex items-center gap-1 rounded bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
+        >
+          <Icon aria-hidden className="h-2.5 w-2.5" />
+          {label}
+        </span>
+      ))}
+    </div>
+  )
 }
 
 const nodeTypes = { wf: WorkflowFlowCard } as unknown as NodeTypes
+
+/** The attempts a step gets without a policy of its own (`STEP_RETRY_DEFAULTS`). */
+const STEP_DEFAULT_ATTEMPTS = 3
+
+/** The nodes a long workflow first fits in view, its start included; fewer on a phone. */
+const FIT_NODES = 8
+const FIT_NODES_NARROW = 5
+
+function isNarrow(): boolean {
+  return typeof window !== "undefined" && window.innerWidth < 768
+}
+
+/**
+ * Room for the cards floating over the canvas's top edge, so they never cover its start. On a
+ * phone they wrap onto more lines.
+ */
+function fitPadding(panelOpen: boolean) {
+  return {
+    top: isNarrow() ? "190px" : "140px",
+    bottom: "48px",
+    x: panelOpen ? "32px" : "48px",
+  } as const
+}
 
 function WorkflowCanvas({
   workflow,
@@ -776,7 +924,9 @@ function WorkflowCanvas({
   onSelect: (id: string | null) => void
   panelOpen: boolean
 }) {
-  const built = useMemo(() => buildWorkflowGraph(workflow), [workflow])
+  const messages = useWorkflowMessages()
+  const colorMode = useCanvasColorMode()
+  const built = useMemo(() => buildWorkflowGraph(workflow, messages), [workflow, messages])
   const [nodes, setNodes, onNodesChange] = useNodesState<WorkflowFlowNode>(built.nodes)
   const [edges, setEdges, onEdgesChange] = useEdgesState<XYEdge>(built.edges)
   const { fitView } = useReactFlow()
@@ -804,17 +954,26 @@ function WorkflowCanvas({
     })
   }, [built, selectedNodeId, runStatusByFlowId, setNodes])
 
-  // Re-fit when the detail panel opens/closes so nodes stay in view.
+  // Re-fit when the detail panel opens/closes so nodes stay in view. A long workflow opens on its
+  // first steps at a size that reads; the rest is a scroll away.
+  const fitted = useMemo(() => {
+    const count = isNarrow() ? FIT_NODES_NARROW : FIT_NODES
+    return built.nodes.length > count
+      ? { nodes: built.nodes.slice(0, count).map((node) => ({ id: node.id })) }
+      : {}
+  }, [built])
   useEffect(() => {
     const timer = setTimeout(() => {
-      fitView({ duration: 320, padding: panelOpen ? 0.2 : 0.28, maxZoom: 1.1 })
+      fitView({ duration: 320, padding: fitPadding(panelOpen), maxZoom: 1.1, ...fitted })
     }, 320)
     return () => clearTimeout(timer)
-  }, [panelOpen, fitView])
+  }, [panelOpen, fitView, fitted])
 
   return (
     <ReactFlow
       className="sixb-canvas"
+      colorMode={colorMode}
+      aria-label={messages.canvas.canvasLabel(workflowLabel(workflow.id))}
       nodes={nodes}
       edges={edges}
       onNodesChange={onNodesChange}
@@ -823,13 +982,16 @@ function WorkflowCanvas({
       onPaneClick={() => onSelect(null)}
       nodeTypes={nodeTypes}
       fitView
-      fitViewOptions={{ padding: 0.24, maxZoom: 1.1 }}
-      minZoom={0.3}
+      fitViewOptions={{ padding: fitPadding(false), maxZoom: 1.1, ...fitted }}
+      // Below half size a card's title stops reading; the overview shows the whole flow instead.
+      minZoom={0.5}
       maxZoom={1.6}
       proOptions={{ hideAttribution: true }}
       panOnScroll
       zoomOnPinch
       nodesConnectable={false}
+      // Edges say nothing a node's label doesn't, so the keyboard goes from step to step.
+      edgesFocusable={false}
       defaultEdgeOptions={{
         type: "smoothstep",
         style: { stroke: "rgb(148 163 184 / 0.55)", strokeWidth: 1.25 },
@@ -840,6 +1002,16 @@ function WorkflowCanvas({
         className="!rounded-xl !border !border-border !bg-card !shadow-sm"
         showInteractive={false}
       />
+      {built.nodes.length > FIT_NODES ? (
+        <MiniMap
+          pannable
+          zoomable
+          ariaLabel={messages.canvas.overview}
+          className="!rounded-xl !border !border-border !bg-card max-md:!hidden"
+          nodeColor="var(--muted-foreground)"
+          maskColor="color-mix(in oklch, var(--background) 70%, transparent)"
+        />
+      ) : null}
     </ReactFlow>
   )
 }
@@ -859,20 +1031,30 @@ function WorkflowSidePanel({
 }) {
   const width = wide ? "w-[36rem]" : "w-[22rem]"
   return (
+    // On a phone it covers the canvas, header included, rather than squeeze it to a sliver.
     <aside
       className={cn(
         "h-full shrink-0 overflow-hidden border-l border-border bg-card transition-[width] duration-300 ease-out",
-        open ? width : "w-0",
-        "max-w-[calc(100vw-1rem)]"
+        open
+          ? cn(width, "max-md:absolute max-md:inset-0 max-md:z-20 max-md:w-full max-md:border-l-0")
+          : "w-0",
+        "max-w-[calc(100vw-1rem)] max-md:max-w-none"
       )}
       aria-hidden={!open}
     >
-      <div className={cn("flex h-full max-w-[calc(100vw-1rem)] flex-col", width)}>{children}</div>
+      <div
+        className={cn(
+          "flex h-full max-w-[calc(100vw-1rem)] flex-col max-md:w-full max-md:max-w-none",
+          width
+        )}
+      >
+        {children}
+      </div>
     </aside>
   )
 }
 
-type RunResult = { run: WorkflowRunDetail; nodes: readonly WorkflowRunNode[] }
+type RunResult = GetWorkflowRunResponse
 
 function renderPanel(props: {
   workflow: WorkflowDetail
@@ -906,25 +1088,12 @@ function renderPanel(props: {
   if (activeRunId) {
     if (props.runQuery.isLoading || !runData) {
       return (
-        <>
-          <PanelHeader
-            icon={<History className={PANEL_ICON} />}
-            eyebrow="Run"
-            title={shortRunId(activeRunId)}
-            copyValue={activeRunId}
-            onBack={onBackToRuns}
-            onClose={onClose}
-          />
-          <div className="flex flex-1 items-center justify-center">
-            {props.runQuery.isError ? (
-              <p className="px-6 text-center text-sm text-muted-foreground">
-                Could not load this run.
-              </p>
-            ) : (
-              <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-            )}
-          </div>
-        </>
+        <RunLoadingPanel
+          runId={activeRunId}
+          failed={props.runQuery.isError}
+          onBack={onBackToRuns}
+          onClose={onClose}
+        />
       )
     }
 
@@ -946,6 +1115,7 @@ function renderPanel(props: {
         <RunNodePanel
           runNode={runNodesByFlowId.get(selectedNodeId)}
           definitionNode={definitionNode}
+          policy={index === -1 ? undefined : workflow.flow.nodes[index]}
           valueTypes={valueTypes}
           index={index}
           onBack={onCloseNode}
@@ -956,8 +1126,7 @@ function renderPanel(props: {
 
     return (
       <RunSummaryPanel
-        run={runData.run}
-        nodes={runData.nodes}
+        detail={runData}
         totalSteps={workflow.nodes.length}
         onBack={onBackToRuns}
         onClose={onClose}
@@ -973,15 +1142,46 @@ function renderPanel(props: {
   }
 
   if (runsListOpen) {
-    return (
-      <RunsListPanel workflowId={workflow.id} onSelectRun={onSelectRun} onClose={onCloseRunsList} />
-    )
+    return <RunsListPanel workflow={workflow} onSelectRun={onSelectRun} onClose={onCloseRunsList} />
   }
 
   return null
 }
 
 const PANEL_ICON = "h-3.5 w-3.5 text-muted-foreground"
+
+function RunLoadingPanel({
+  runId,
+  failed,
+  onBack,
+  onClose,
+}: {
+  runId: string
+  failed: boolean
+  onBack: () => void
+  onClose: () => void
+}) {
+  const messages = useWorkflowMessages().canvas.runPanel
+  return (
+    <>
+      <PanelHeader
+        icon={<History className={PANEL_ICON} />}
+        eyebrow={messages.eyebrow}
+        title={<SkeletonText className="w-32" />}
+        copyValue={runId}
+        onBack={onBack}
+        onClose={onClose}
+      />
+      <div className="flex flex-1 items-center justify-center">
+        {failed ? (
+          <p className="px-6 text-center text-sm text-muted-foreground">{messages.loadFailed}</p>
+        ) : (
+          <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+        )}
+      </div>
+    </>
+  )
+}
 
 function PanelHeader({
   icon,
@@ -996,13 +1196,14 @@ function PanelHeader({
   icon: ReactNode
   eyebrow: string
   badge?: ReactNode
-  title: string
+  title: ReactNode
   description?: string
-  /** When set, the title renders as a monospace identifier with a copy button. */
+  /** An id the title stands for, copied by the button beside it. */
   copyValue?: string
   onBack?: () => void
   onClose: () => void
 }) {
+  const labels = useWorkflowMessages().panel
   return (
     <div className="flex items-start gap-2 border-b border-border px-3 py-3.5">
       {onBack ? (
@@ -1011,7 +1212,7 @@ function PanelHeader({
           variant="ghost"
           size="icon-sm"
           onClick={onBack}
-          aria-label="Back"
+          aria-label={labels.back}
           className="mt-0.5 shrink-0"
         >
           <ChevronLeft />
@@ -1027,10 +1228,7 @@ function PanelHeader({
         </div>
         <div className="mt-1 flex items-center gap-1">
           <h2
-            className={cn(
-              "min-w-0 truncate text-sm font-medium text-foreground",
-              copyValue && "font-mono"
-            )}
+            className="min-w-0 truncate text-sm font-medium text-foreground"
             title={copyValue ?? undefined}
           >
             {title}
@@ -1044,7 +1242,7 @@ function PanelHeader({
         variant="ghost"
         size="icon-sm"
         onClick={onClose}
-        aria-label="Close"
+        aria-label={labels.close}
         className="-mr-1 shrink-0"
       >
         <X />
@@ -1067,7 +1265,9 @@ function PanelScroll({ children }: { children: ReactNode }) {
 
 type Selection =
   | { kind: "start"; workflow: WorkflowDetail }
-  | { kind: "node"; node: WorkflowNode; index: number }
+  | { kind: "node"; node: WorkflowNode; policy: FlowPolicy | undefined; index: number }
+
+type FlowPolicy = WorkflowDetail["flow"]["nodes"][number]
 
 function resolveSelection(
   workflow: WorkflowDetail,
@@ -1077,7 +1277,7 @@ function resolveSelection(
   if (selectedNodeId === "start") return { kind: "start", workflow }
   const index = workflow.nodes.findIndex((node) => `node:${node.id}` === selectedNodeId)
   if (index === -1) return null
-  return { kind: "node", node: workflow.nodes[index], index }
+  return { kind: "node", node: workflow.nodes[index], policy: workflow.flow.nodes[index], index }
 }
 
 function DefinitionNodePanel({
@@ -1087,20 +1287,21 @@ function DefinitionNodePanel({
   selection: Selection
   onClose: () => void
 }) {
+  const messages = useWorkflowMessages()
   const header =
     selection.kind === "start"
       ? {
-          title: "Workflow input",
+          title: messages.canvas.workflowInput,
           kind: "start" as const,
-          description: "Data required before this workflow can run.",
+          description: messages.canvas.descriptions.start,
         }
-      : nodeHeader(selection.node)
+      : nodeHeader(selection.node, messages)
 
   return (
     <>
       <PanelHeader
         icon={<NodeKindIcon kind={header.kind} />}
-        eyebrow={kindLabel(header.kind)}
+        eyebrow={messages.kinds[header.kind]}
         badge={
           selection.kind === "node" ? (
             <Badge
@@ -1119,83 +1320,60 @@ function DefinitionNodePanel({
         {selection.kind === "start" ? (
           <StartPanelSections workflow={selection.workflow} />
         ) : (
-          <NodePanelSections node={selection.node} />
+          <NodePanelSections node={selection.node} policy={selection.policy} />
         )}
       </PanelScroll>
     </>
   )
 }
 
-function nodeHeader(node: WorkflowNode): {
+function nodeHeader(
+  node: WorkflowNode,
+  messages: WorkflowMessages
+): {
   title: string
   kind: WorkflowNodeData["kind"]
   description?: string
 } {
-  if (node.type === "action") {
-    return {
-      title: node.key,
-      kind: "action",
-      description:
-        node.objectTypeId === undefined
-          ? "Sends a global action request."
-          : `Sends an action request to ${node.objectTypeId}.`,
-    }
+  const descriptions = messages.canvas.descriptions
+  const title = stepLabel(node.key)
+
+  switch (node.type) {
+    case "action":
+      return {
+        title,
+        kind: "action",
+        description:
+          node.objectTypeId === undefined
+            ? descriptions.actionGlobal
+            : descriptions.actionOn(node.objectTypeId),
+      }
+    case "forEach":
+      return { title, kind: "forEach", description: descriptions.forEach(node.concurrency) }
+    default:
+      return { title, kind: node.type, description: descriptions[node.type] }
   }
-  if (node.type === "agent") {
-    return {
-      title: node.key,
-      kind: "agent",
-      description: "Runs an agent task with structured output.",
-    }
-  }
-  if (node.type === "sleep") {
-    return {
-      title: node.key,
-      kind: "sleep",
-      description: "Pauses the run without holding a worker, then passes the data on.",
-    }
-  }
-  if (node.type === "end") {
-    return {
-      title: node.key,
-      kind: "end",
-      description: "Ends the run when its condition holds. Otherwise the run goes on.",
-    }
-  }
-  if (node.type === "workflow") {
-    return {
-      title: node.key,
-      kind: "workflow",
-      description: "Runs another workflow and waits for it to end.",
-    }
-  }
-  if (node.type === "forEach") {
-    return {
-      title: node.key,
-      kind: "forEach",
-      description: `Runs another workflow once per item, ${node.concurrency} at once, and waits for all of them.`,
-    }
-  }
-  return { title: node.key, kind: "step", description: "Transforms workflow data." }
 }
 
 function StartPanelSections({ workflow }: { workflow: WorkflowDetail }) {
+  const messages = useWorkflowMessages()
+  const sections = messages.canvas.sections
+  const concurrency = workflow.flow.concurrency
+
   return (
     <>
       <PanelBlock
-        label="Input fields"
+        label={sections.inputFields}
         count={fieldCount(workflow.input)}
         icon={<ArrowDownToLine className={SECTION_ICON} />}
       >
-        <SchemaShape fields={workflow.input} emptyLabel="No input required" />
+        <SchemaShape fields={workflow.input} emptyLabel={sections.noInput} />
       </PanelBlock>
-      <PanelBlock label="Start conditions" icon={<Zap className={SECTION_ICON} />}>
+      <PanelBlock label={sections.howRunsStart} icon={<Zap className={SECTION_ICON} />}>
         {workflow.triggers.length === 0 ? (
           <div className="space-y-1">
-            <p className="text-sm text-foreground">Manual or API start</p>
-            <p className="text-xs text-muted-foreground">
-              Runs begin when a person, app, or API invokes this workflow.
-            </p>
+            <p className="text-sm text-foreground">{sections.manual}</p>
+            <p className="text-xs text-muted-foreground">{sections.manualDescription}</p>
           </div>
         ) : (
           <ul className="divide-y divide-border/40">
@@ -1205,21 +1383,49 @@ function StartPanelSections({ workflow }: { workflow: WorkflowDetail }) {
           </ul>
         )}
       </PanelBlock>
+      {concurrency ? (
+        <PanelBlock label={messages.canvas.runs} icon={<Users className={SECTION_ICON} />}>
+          <p className="text-sm text-foreground">
+            {messages.concurrency.limit(concurrency.limit, concurrency.keyed)}
+          </p>
+          {concurrency.join ? (
+            <p className="mt-1 text-xs text-muted-foreground">{messages.concurrency.join}</p>
+          ) : null}
+        </PanelBlock>
+      ) : null}
     </>
   )
 }
 
-function NodePanelSections({ node }: { node: WorkflowNode }) {
+function NodePanelSections({
+  node,
+  policy,
+}: {
+  node: WorkflowNode
+  policy: FlowPolicy | undefined
+}) {
+  const messages = useWorkflowMessages().canvas
+
   return (
     <>
       {node.condition ? (
         <PanelBlock
-          label={node.type === "end" ? "Ends when" : "Runs when"}
+          label={node.type === "end" ? messages.endsWhen : messages.runsWhen}
           icon={<GitBranch className={SECTION_ICON} />}
         >
           <p className="text-sm text-foreground">{conditionLabel(node.condition)}</p>
           {node.type === "end" ? null : (
-            <p className="mt-1 text-xs text-muted-foreground">Otherwise it is skipped.</p>
+            <p className="mt-1 text-xs text-muted-foreground">{messages.otherwiseSkipped}</p>
+          )}
+        </PanelBlock>
+      ) : null}
+      {policy?.attempts !== undefined ? (
+        <PanelBlock label={messages.sections.policy} icon={<RotateCcw className={SECTION_ICON} />}>
+          <p className="text-sm text-foreground">{messages.sections.retries(policy.attempts)}</p>
+          {policy.timeoutMs === undefined ? null : (
+            <p className="mt-1 text-xs text-muted-foreground">
+              {messages.sections.limitPerAttempt(formatSpan(policy.timeoutMs))}
+            </p>
           )}
         </PanelBlock>
       ) : null}
@@ -1229,84 +1435,72 @@ function NodePanelSections({ node }: { node: WorkflowNode }) {
 }
 
 function NodeKindSections({ node }: { node: WorkflowNode }) {
+  const messages = useWorkflowMessages().canvas
+  const sections = messages.sections
+
   if (node.type === "end") return null
   if (node.type === "action") {
     return (
       <>
-        <PanelBlock label="Scope" icon={<Crosshair className={SECTION_ICON} />}>
-          <span className="inline-flex items-center gap-1.5 rounded-md bg-muted/60 px-2 py-1 text-xs font-medium text-foreground">
-            <Box className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-            {node.objectTypeId ?? "global"}
-          </span>
-        </PanelBlock>
+        {node.objectTypeId ? (
+          <PanelBlock label={sections.scope} icon={<Crosshair className={SECTION_ICON} />}>
+            <span className="inline-flex items-center gap-1.5 rounded-md bg-muted/60 px-2 py-1 text-xs font-medium text-foreground">
+              <Box className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+              {node.objectTypeId}
+            </span>
+          </PanelBlock>
+        ) : null}
         <PanelBlock
-          label="Params"
+          label={sections.params}
           count={fieldCount(node.params)}
           icon={<SlidersHorizontal className={SECTION_ICON} />}
         >
-          <SchemaShape fields={node.params} emptyLabel="No params" />
-        </PanelBlock>
-      </>
-    )
-  }
-  if (node.type === "agent") {
-    return (
-      <>
-        <PanelBlock
-          label="Input"
-          count={fieldCount(node.input)}
-          icon={<ArrowDownToLine className={SECTION_ICON} />}
-        >
-          <SchemaShape fields={node.input} emptyLabel="No input fields" />
-        </PanelBlock>
-        <PanelBlock
-          label="Structured output"
-          count={fieldCount(node.output)}
-          icon={<ArrowUpFromLine className={SECTION_ICON} />}
-        >
-          <SchemaShape fields={node.output} emptyLabel="No output fields" />
+          <SchemaShape fields={node.params} emptyLabel={sections.noParams} />
         </PanelBlock>
       </>
     )
   }
   if (node.type === "workflow" || node.type === "forEach") {
     return (
-      <PanelBlock label="Runs" icon={<GitBranch className={SECTION_ICON} />}>
+      <PanelBlock label={sections.runs} icon={<GitBranch className={SECTION_ICON} />}>
         <Link
-          className="text-sm text-foreground underline-offset-4 hover:underline"
+          className="inline-flex items-center gap-1 text-sm text-foreground underline-offset-4 hover:underline"
           to={workflowHref(node.workflowId)}
         >
-          {humanize(node.workflowId)}
+          {workflowLabel(node.workflowId)}
+          <ArrowUpRight aria-hidden className="h-3.5 w-3.5 text-muted-foreground" />
         </Link>
       </PanelBlock>
     )
   }
   if (node.type === "sleep") {
     return (
-      <PanelBlock label="Wakes" icon={<Hourglass className={SECTION_ICON} />}>
+      <PanelBlock label={sections.wakes} icon={<Hourglass className={SECTION_ICON} />}>
         <p className="text-sm text-foreground">
           {node.durationMs === undefined
-            ? "At the time the workflow computes from its steps"
-            : `After ${formatSpan(node.durationMs)}`}
+            ? sections.wakesAt
+            : sections.wakesAfter(formatSpan(node.durationMs))}
         </p>
       </PanelBlock>
     )
   }
+
+  // A step and an AI task both read an input and write an output.
   return (
     <>
       <PanelBlock
-        label="Input"
+        label={sections.input}
         count={fieldCount(node.input)}
         icon={<ArrowDownToLine className={SECTION_ICON} />}
       >
-        <SchemaShape fields={node.input} emptyLabel="No input fields" />
+        <SchemaShape fields={node.input} emptyLabel={sections.noInputFields} />
       </PanelBlock>
       <PanelBlock
-        label="Output"
+        label={node.type === "agent" ? sections.structuredOutput : sections.output}
         count={fieldCount(node.output)}
         icon={<ArrowUpFromLine className={SECTION_ICON} />}
       >
-        <SchemaShape fields={node.output} emptyLabel="No output fields" />
+        <SchemaShape fields={node.output} emptyLabel={sections.noOutputFields} />
       </PanelBlock>
     </>
   )
@@ -1325,6 +1519,7 @@ function PanelBlock({
   icon?: ReactNode
   children: ReactNode
 }) {
+  const messages = useWorkflowMessages().canvas.sections
   return (
     <div className="overflow-hidden rounded-lg border border-border/60 bg-background/30">
       <div className="flex items-center justify-between gap-3 border-b border-border/60 bg-muted/20 px-3 py-2">
@@ -1336,7 +1531,7 @@ function PanelBlock({
         </div>
         {typeof count === "number" ? (
           <span className="text-xs tabular-nums text-muted-foreground">
-            {count} {count === 1 ? "field" : "fields"}
+            {messages.fields(count)}
           </span>
         ) : null}
       </div>
@@ -1346,6 +1541,7 @@ function PanelBlock({
 }
 
 function TriggerRow({ trigger }: { trigger: WorkflowTrigger }) {
+  const messages = useWorkflowMessages().canvas.sections
   const isSchedule = trigger.type === "schedule"
   return (
     <li className="flex items-center gap-3 py-2 first:pt-0 last:pb-0">
@@ -1358,7 +1554,7 @@ function TriggerRow({ trigger }: { trigger: WorkflowTrigger }) {
       </span>
       <div className="min-w-0">
         <p className="text-sm font-medium text-foreground">
-          {isSchedule ? "Schedule" : trigger.type}
+          {isSchedule ? messages.schedule : trigger.type}
         </p>
         {isSchedule ? (
           <p className="truncate font-mono text-xs text-muted-foreground">{trigger.scheduleId}</p>
@@ -1373,16 +1569,21 @@ function TriggerRow({ trigger }: { trigger: WorkflowTrigger }) {
 // --------------------------------------------------------------------------
 
 function RunsListPanel({
-  workflowId,
+  workflow,
   onSelectRun,
   onClose,
 }: {
-  workflowId: string
+  workflow: WorkflowDetail
   onSelectRun: (runId: string) => void
   onClose: () => void
 }) {
+  const messages = useWorkflowMessages().canvas.runsPanel
+  const runTime = useRunTime()
   const runsQuery = useQuery(
-    listWorkflowRunsOptions({ query: { workflowId, limit: "50", order: "desc" } })
+    listWorkflowRunsOptions({
+      // Top-level runs: the ones it starts as a child show on their parent's page.
+      query: { workflowId: workflow.id, limit: "50", order: "desc" },
+    })
   )
   const runs = runsQuery.data?.runs ?? []
 
@@ -1390,7 +1591,7 @@ function RunsListPanel({
     <>
       <PanelHeader
         icon={<History className={PANEL_ICON} />}
-        eyebrow="Runs"
+        eyebrow={messages.eyebrow}
         badge={
           runs.length > 0 ? (
             <Badge variant="secondary" className="rounded px-1.5 py-0 text-[10px] tabular-nums">
@@ -1398,8 +1599,8 @@ function RunsListPanel({
             </Badge>
           ) : null
         }
-        title="Run history"
-        description="Select a run to inspect it on the canvas."
+        title={messages.title}
+        description={messages.description}
         onClose={onClose}
       />
       <div className="min-h-0 flex-1 overflow-y-auto [scrollbar-width:thin]">
@@ -1420,15 +1621,19 @@ function RunsListPanel({
             ))}
           </ul>
         ) : isUnrecorded(runsQuery.error) ? (
-          <UnrecordedHistory what="Workflow runs" />
+          <UnrecordedHistory what={messages.title} />
         ) : runsQuery.isError ? (
           <p className="px-4 py-8 text-center text-sm text-muted-foreground">
-            Could not load runs for this workflow.
+            {messages.loadFailed}
           </p>
         ) : runs.length === 0 ? (
-          <p className="px-4 py-8 text-center text-xs text-muted-foreground">
-            No runs yet. Trigger one with the Run workflow button.
-          </p>
+          <div className="flex flex-col items-center px-6 py-10 text-center">
+            <History aria-hidden className="h-5 w-5 text-muted-foreground" />
+            <p className="mt-3 text-sm font-medium text-foreground">{messages.emptyTitle}</p>
+            <p className="mt-1 max-w-[32ch] text-xs leading-5 text-muted-foreground">
+              {workflow.triggers.length > 0 ? messages.emptySchedule : messages.emptyManual}
+            </p>
+          </div>
         ) : (
           <ul className="divide-y divide-border/40">
             {runs.map((run) => (
@@ -1436,17 +1641,24 @@ function RunsListPanel({
                 <button
                   type="button"
                   onClick={() => onSelectRun(run.id)}
-                  className="flex w-full items-start justify-between gap-2 px-4 py-3 text-left transition-colors hover:bg-muted/40"
+                  className="flex w-full items-start justify-between gap-2 px-4 py-3 text-left transition-colors outline-none hover:bg-muted/40 focus-visible:bg-muted/60"
                 >
                   <div className="min-w-0">
-                    <p className="truncate font-mono text-[11px] text-foreground">{run.id}</p>
-                    <p className="mt-0.5 text-[11px] text-muted-foreground">
-                      {runTimeLabel(run)} · {formatRunDuration(run)}
+                    {/* Named by what it is about, else by when it moved; the id is on its page. */}
+                    <p className="truncate text-[13px] text-foreground">
+                      {run.subject?.primaryId ?? sentenceStart(runTime(run))}
                     </p>
-                    {run.error ? (
-                      <div className="mt-1">
-                        <FailureSummary failure={run.error} compact />
-                      </div>
+                    <p className="mt-0.5 text-[11px] text-muted-foreground first-letter:uppercase">
+                      {[run.subject ? runTime(run) : null, formatRunDuration(run)]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </p>
+                    {run.error && run.status === "failed" ? (
+                      // What the step's code said, when it said something: the public message
+                      // alone ("node execution failed") tells a row apart from none.
+                      <p className="mt-1 truncate text-[0.75rem] text-red-600 dark:text-red-400">
+                        {failureReason(run.error) ?? run.error.message}
+                      </p>
                     ) : null}
                   </div>
                   <RunStatusPill status={run.status} />
@@ -1465,48 +1677,80 @@ function RunsListPanel({
 // --------------------------------------------------------------------------
 
 function RunSummaryPanel({
-  run,
-  nodes,
+  detail,
   totalSteps,
   onBack,
   onClose,
 }: {
-  run: WorkflowRunDetail
-  nodes: readonly WorkflowRunNode[]
+  detail: RunResult
   totalSteps: number
   onBack: () => void
   onClose: () => void
 }) {
+  const messages = useWorkflowMessages().canvas.runPanel
+  const format = useFormat()
+  const runTime = useRunTime()
+  const now = useRunNowSentence(detail)
+  const { run, nodes } = detail
+  // Relative, so it fits its tile; the run's page has the full times.
+  const date = (value: string | undefined) =>
+    value ? format.relative(value) : messages.notRecorded
+
   return (
     <>
       <PanelHeader
         icon={<History className={PANEL_ICON} />}
-        eyebrow="Run"
+        eyebrow={messages.eyebrow}
         badge={<RunStatusPill status={run.status} />}
-        title={shortRunId(run.id)}
+        title={run.subject?.primaryId ?? sentenceStart(runTime(run))}
         copyValue={run.id}
-        description={runTimeLabel(run)}
+        description={run.subject ? runTime(run) : undefined}
         onBack={onBack}
         onClose={onClose}
       />
       <PanelScroll>
+        {now ? <p className="text-sm font-medium text-foreground">{now}</p> : null}
+
+        <div className="flex flex-wrap gap-2">
+          <WorkflowRunActions detail={detail} />
+          <Button asChild variant="ghost" size="sm">
+            <Link to={workflowRunHref(run.id)}>
+              {messages.openRun}
+              <ArrowUpRight />
+            </Link>
+          </Button>
+        </div>
+
+        {detail.flow?.changed ? (
+          <p className="flex items-start gap-2 rounded-lg bg-muted/40 p-3 text-xs leading-5 text-muted-foreground">
+            <Info aria-hidden className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+            {messages.changed}
+          </p>
+        ) : null}
+
         <div className="grid grid-cols-2 gap-2">
-          <RunStat label="Duration" value={formatRunDuration(run)} />
-          <RunStat label="Started" value={formatRunStartedDate(run)} />
-          <RunStat label="Finished" value={formatDate(run.finishedAt)} />
-          <RunStat label="Queued" value={formatDate(run.queuedAt)} />
+          <RunStat label={messages.duration} value={formatRunDuration(run)} />
+          <RunStat
+            label={messages.started}
+            value={run.status === "queued" ? messages.notStarted : date(run.startedAt)}
+          />
+          <RunStat label={messages.finished} value={date(run.finishedAt)} />
+          <RunStat label={messages.queued} value={date(run.queuedAt)} />
         </div>
 
         <RunProgress status={run.status} nodes={nodes} totalSteps={totalSteps} />
 
-        {run.error ? (
+        {run.error && now ? (
+          // The sentence above already says what failed: only the way to the details is left.
+          <FailureSummary failure={run.error} detailsOnly />
+        ) : run.error ? (
           <div className="rounded-lg border border-destructive/30 bg-destructive/10 p-3">
-            <FailureSummary failure={run.error} />
+            <FailureSummary failure={run.error} quiet />
           </div>
         ) : null}
 
         <p className="rounded-lg bg-muted/30 p-3 text-xs text-muted-foreground">
-          Select a node on the canvas to inspect its input, output, and errors for this run.
+          {messages.selectStep}
         </p>
       </PanelScroll>
     </>
@@ -1535,29 +1779,28 @@ function RunStartPanel({
   onBack: () => void
   onClose: () => void
 }) {
+  const messages = useWorkflowMessages()
   const fileLinks = workflowRunFileLinks(run.id, "input")
 
   return (
     <>
       <PanelHeader
         icon={<Play className={PANEL_ICON} />}
-        eyebrow="Start"
-        badge={
-          <Badge variant="secondary" className="rounded px-1.5 py-0 font-mono text-[10px]">
-            start
-          </Badge>
-        }
-        title="Run input"
-        description="Values this run was started with."
+        eyebrow={messages.kinds.start}
+        title={messages.canvas.runPanel.runInput}
+        description={messages.canvas.runPanel.runInputDescription}
         onBack={onBack}
         onClose={onClose}
       />
       <PanelScroll>
-        <PanelBlock label="Input" icon={<ArrowDownToLine className={SECTION_ICON} />}>
+        <PanelBlock
+          label={messages.canvas.sections.input}
+          icon={<ArrowDownToLine className={SECTION_ICON} />}
+        >
           <ValueTree
             value={run.input}
             schema={inputSchema}
-            emptyLabel="No input"
+            emptyLabel={messages.canvas.runPanel.noInput}
             fileLinks={fileLinks}
           />
         </PanelBlock>
@@ -1569,6 +1812,7 @@ function RunStartPanel({
 function RunNodePanel({
   runNode,
   definitionNode,
+  policy,
   valueTypes,
   index,
   onBack,
@@ -1576,18 +1820,21 @@ function RunNodePanel({
 }: {
   runNode: WorkflowRunNode | undefined
   definitionNode: WorkflowNode | undefined
+  policy: FlowPolicy | undefined
   valueTypes: ValueTypeSchemas
   index: number
   onBack: () => void
   onClose: () => void
 }) {
+  const messages = useWorkflowMessages()
+  const format = useFormat()
   const kind: WorkflowNodeData["kind"] = definitionNode ? definitionNode.type : "step"
   // A node missing from the current definition has nothing declaring its IO,
   // so its recorded values render as open values.
   const io = definitionNode ? workflowNodeIoSchemas(definitionNode) : null
-  const inputSchema = io ? valueSchema(io.input, valueTypes) : undefined
+  const inputSchema = io?.input ? valueSchema(io.input, valueTypes) : undefined
   const outputSchema = io?.output ? valueSchema(io.output, valueTypes) : undefined
-  const title = runNode?.nodeKey ?? definitionNode?.key ?? "Node"
+  const title = stepLabel(runNode?.nodeKey ?? definitionNode?.key ?? kind)
   const fileLinkForRoot = (root: "input" | "output") =>
     runNode ? workflowStepFileLinks(runNode.workflowRunId, runNode.nodeKey, root) : () => null
   const agentExecutionQuery = useQuery({
@@ -1605,7 +1852,7 @@ function RunNodePanel({
     <>
       <PanelHeader
         icon={<NodeKindIcon kind={kind} />}
-        eyebrow={kindLabel(kind)}
+        eyebrow={messages.kinds[kind]}
         badge={
           <span className="flex items-center gap-1.5">
             {index >= 0 ? (
@@ -1627,10 +1874,22 @@ function RunNodePanel({
         {runNode ? (
           <>
             <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground">
-              <span>Started {formatRelativeTime(runNode.startedAt)}</span>
+              <span>{messages.canvas.runPanel.startedAgo(format.relative(runNode.startedAt))}</span>
               <span>{formatNodeDuration(runNode)}</span>
               {runNode.finishedAt ? (
-                <span>Finished {formatRelativeTime(runNode.finishedAt)}</span>
+                <span>
+                  {messages.canvas.runPanel.finishedAgo(format.relative(runNode.finishedAt))}
+                </span>
+              ) : null}
+              {runNode.attempt > 1 ? (
+                <span>
+                  {policy?.attempts && policy.attempts > 1
+                    ? messages.run.attemptOf(
+                        runNode.attempt - (runNode.restartAttempt ?? 1) + 1,
+                        policy.attempts
+                      )
+                    : messages.run.attemptOf(runNode.attempt, runNode.attempt)}
+                </span>
               ) : null}
             </div>
 
@@ -1663,12 +1922,12 @@ function RunNodePanel({
         ) : (
           <>
             <div className="rounded-lg border border-border/60 bg-muted/20 p-3">
-              <p className="text-sm text-foreground">Not run yet</p>
+              <p className="text-sm text-foreground">{messages.canvas.runPanel.notRun}</p>
               <p className="mt-1 text-xs text-muted-foreground">
-                This node did not execute in this run. Its defined shape is shown below.
+                {messages.canvas.runPanel.notRunDescription}
               </p>
             </div>
-            {definitionNode ? <NodePanelSections node={definitionNode} /> : null}
+            {definitionNode ? <NodePanelSections node={definitionNode} policy={policy} /> : null}
           </>
         )}
       </PanelScroll>

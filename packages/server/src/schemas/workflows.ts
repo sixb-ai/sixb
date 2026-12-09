@@ -45,6 +45,8 @@ export const WorkflowRunsQuerySchema = z.object({
   parentRunId: z.string().optional(),
   /** The runs one node of a run started: its node run id. */
   parentNodeRunId: z.string().optional(),
+  /** `true`: only the runs still in progress of workflows no longer deployed. */
+  removedWorkflows: z.enum(["true", "false"]).optional(),
   status: WorkflowRunStatusSchema.optional(),
   startedAfter: z.string().optional(),
   startedBefore: z.string().optional(),
@@ -156,6 +158,40 @@ const WorkflowNodeSchema = z
     })
   )
 
+/**
+ * A workflow's flow as its shape records it: each node's kind, condition and policy, and the
+ * workflow's concurrency. What the Console draws, for the workflow as it is and for the version a
+ * run ran.
+ */
+export const WorkflowFlowSchema = z.object({
+  nodes: z.array(
+    z.object({
+      /** A kind this version knows, or one a newer release recorded, kept as it is. */
+      type: z.string(),
+      id: z.string(),
+      key: z.string(),
+      condition: WorkflowConditionSchema.optional(),
+      /** A step's attempts in all, its first included. */
+      attempts: z.number().int().positive().optional(),
+      /** A step's time limit per attempt. */
+      timeoutMs: z.number().int().positive().optional(),
+      /** The workflow a child or `.forEach()` node runs. */
+      workflowId: z.string().optional(),
+      /** A `.forEach()`'s runs in progress at once. */
+      concurrency: z.number().int().positive().optional(),
+      allowFailures: z.boolean().optional(),
+      /** A sleep's length; absent for one that sleeps until a time it computes. */
+      durationMs: z.number().int().positive().optional(),
+      /** The action an action node requests. */
+      actionId: z.string().optional(),
+    })
+  ),
+  /** At most `limit` runs in progress at once, per key when `keyed`. */
+  concurrency: z
+    .object({ limit: z.number().int().positive(), join: z.boolean(), keyed: z.boolean() })
+    .optional(),
+})
+
 /** Why a waiting run waits, and when it is due once that is known. */
 const WorkflowRunWaitSchema = z.object({
   reason: z.enum(WORKFLOW_WAIT_REASONS),
@@ -173,6 +209,8 @@ export const WorkflowRunSummarySchema = z.object({
   finishedAt: z.string().optional(),
   error: WorkflowRunFailureSchema.optional(),
   requestedBy: PrincipalSchema,
+  /** The object the run is about: the first object reference of its input. */
+  subject: z.object({ objectTypeId: z.string(), primaryId: z.string() }).optional(),
   /** For a run a workflow node started: the run that waits on it. */
   parentRunId: z.string().optional(),
   /** For a `.forEach()` child: its item's place in the node's items, from 0. */
@@ -288,6 +326,8 @@ export const WorkflowSchema = z.object({
   output: WorkflowIOSnapshotSchema.optional(),
   triggers: z.array(WorkflowTriggerSchema),
   nodes: z.array(WorkflowNodeSchema),
+  /** Its nodes' kinds, conditions and policies, and its concurrency. */
+  flow: WorkflowFlowSchema,
   latestRun: WorkflowRunSummarySchema.nullable(),
 })
 
@@ -300,6 +340,16 @@ export const WorkflowRunListResponseSchema = z.object({
 export const WorkflowRunDetailResponseSchema = z.object({
   run: WorkflowRunDetailSchema,
   nodes: z.array(WorkflowNodeRunSchema),
+  /**
+   * The flow the run ran, from the shape it last recorded: `changed` when the workflow deployed
+   * now has another, `removed` when it has none. A run that recorded none gets today's.
+   */
+  flow: WorkflowFlowSchema.extend({
+    changed: z.boolean(),
+    removed: z.boolean(),
+    /** False when the run recorded no shape: this is the workflow as it is now. */
+    recorded: z.boolean(),
+  }).optional(),
 })
 
 export const CancelWorkflowRunResponseSchema = WorkflowRunDetailResponseSchema

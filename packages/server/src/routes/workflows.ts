@@ -13,16 +13,19 @@ import type { WorkflowRunView } from "@sixb/core/internal/request-execution"
 import { isKnownWaitReason } from "@sixb/core/internal/storage"
 import {
   cancelWorkflowRunWithWaits,
+  hashWorkflowShape,
   planWorkflowRunRetry,
   readWorkflowRunRetryState,
   type WorkflowNodeDefinition,
   wakeAfterWorkflowRunEnded,
   workflowConditionShape,
+  workflowShape,
 } from "@sixb/core/internal/workflows"
 import type {
   WorkflowNodeRunRecord,
   WorkflowRunRecord,
   WorkflowRunStorage,
+  WorkflowShape,
 } from "@sixb/core/storage"
 import { AGENT_RUN_FAILURE_CODES, WORKFLOW_RUN_FAILURE_CODES } from "@sixb/core/storage"
 import type { Elysia } from "elysia"
@@ -97,6 +100,7 @@ function serializeWorkflowRunSummary(run: WorkflowRunView) {
     finishedAt: run.finishedAt ? toIsoString(run.finishedAt) : undefined,
     error: run.error,
     requestedBy: serializePrincipal(run.requestedBy ?? SYSTEM_PRINCIPAL),
+    ...runSubject(run.input),
     ...(run.parentRunId === undefined ? {} : { parentRunId: run.parentRunId }),
     ...(run.itemIndex === undefined ? {} : { itemIndex: run.itemIndex }),
     ...(run.status === "waiting" && run.wait && isKnownWaitReason(run.wait.reason)
@@ -120,6 +124,23 @@ function serializeWorkflowRunDetail(run: WorkflowRunView) {
 }
 
 type SerializedWorkflowRun = ReturnType<typeof serializeWorkflowRunSummary>
+
+/**
+ * The object a run is about, from its input: the first object reference among its fields, such as
+ * the ticket a triage run triages. What the Console names a run by, beside its workflow.
+ */
+function runSubject(input: WorkflowRunView["input"]) {
+  for (const value of Object.values(input)) {
+    if (!isRecord(value)) continue
+
+    const { objectTypeId, primaryId } = value
+    if (typeof objectTypeId === "string" && typeof primaryId === "string") {
+      return { subject: { objectTypeId, primaryId } }
+    }
+  }
+
+  return {}
+}
 
 /**
  * A queued run held by its workflow's concurrency limit, with how many runs of its key it waits
@@ -395,8 +416,75 @@ function serializeWorkflow(
       ...serializeWorkflowNode(node),
       ...conditionField(node),
     })),
+    flow: serializeWorkflowFlow(workflowShape(workflow)),
     latestRun,
   })
+}
+
+/**
+ * What the Console draws of a shape: each node's kind, condition and policy, and concurrency.
+ * Read from the shapes runs stored, which a release before or after this one may have written:
+ * every field is read defensively, and a kind this version doesn't know passes through as it is.
+ */
+function serializeWorkflowFlow(shape: WorkflowShape) {
+  return {
+    nodes: shape.nodes.map((stored) => {
+      const node = stored as Partial<Record<string, unknown>> & WorkflowShape["nodes"][number]
+      const retry = node.retry as { attempts?: unknown } | undefined
+      const child = node.workflow as { id?: unknown } | undefined
+      const action = node.action as { id?: unknown } | undefined
+
+      return {
+        type: String(node.type),
+        id: String(node.id),
+        key: String(node.key),
+        ...(node.condition === undefined ? {} : { condition: node.condition }),
+        ...positiveInteger("attempts", retry?.attempts),
+        ...positiveInteger("timeoutMs", node.timeoutMs),
+        ...(typeof child?.id === "string" ? { workflowId: child.id } : {}),
+        ...(node.type === "forEach" ? positiveInteger("concurrency", node.concurrency) : {}),
+        ...(typeof node.allowFailures === "boolean" ? { allowFailures: node.allowFailures } : {}),
+        ...(node.type === "sleep" ? positiveInteger("durationMs", node.durationMs) : {}),
+        ...(typeof action?.id === "string" ? { actionId: action.id } : {}),
+      }
+    }),
+    ...(shape.concurrency === undefined ? {} : { concurrency: shape.concurrency }),
+  }
+}
+
+function positiveInteger(name: string, value: unknown): Record<string, number> {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0
+    ? { [name]: value }
+    : {}
+}
+
+/**
+ * The flow a run ran: the shape it last recorded, which the workflow may have changed since. A run
+ * that recorded none, queued or from before shapes were recorded, gets the workflow's as it is
+ * now, `recorded: false`: its node runs pair with it only where id, kind and key match. A run of a
+ * removed workflow keeps its own, or has no flow.
+ */
+async function runFlow(host: SixbHostView, storage: WorkflowRunStorage, run: WorkflowRunView) {
+  const workflow = host.definitions.workflows.getById(run.workflowId)
+  const current = workflow ? workflowShape(workflow) : null
+
+  const recorded = run.definitionHash
+    ? await storage.definitions.get({ projectId: run.projectId, hash: run.definitionHash })
+    : null
+  const shape = recorded?.shape ?? current
+  if (!shape) return {}
+
+  const changed =
+    recorded !== null && current !== null && hashWorkflowShape(current) !== recorded.hash
+
+  return {
+    flow: {
+      ...serializeWorkflowFlow(shape),
+      changed,
+      removed: workflow === null,
+      recorded: recorded !== null,
+    },
+  }
 }
 
 /** A node's condition, as the workflow's shape records it. */
@@ -510,6 +598,7 @@ async function emitWorkflowRunCancelled(input: {
           status: "cancelled",
           finishedAt: run.finishedAt.toISOString(),
           ...(run.error ? { error: run.error } : {}),
+          ...(run.parentRunId === undefined ? {} : { parentRunId: run.parentRunId }),
         },
       },
     ],
@@ -618,6 +707,7 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
             ...(parsed.parentNodeRunId === undefined
               ? {}
               : { parentNodeRunId: parsed.parentNodeRunId }),
+            ...(parsed.removedWorkflows === "true" ? { removedWorkflows: true } : {}),
             statuses: parsed.status ? [parsed.status] : undefined,
             startedAfter: parseDate(parsed.startedAfter),
             startedBefore: parseDate(parsed.startedBefore),
@@ -677,6 +767,7 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
           if (agentExecution) {
             return WorkflowRunDetailResponseSchema.parse({ run: serializedRun, nodes: [] })
           }
+          const flow = await runFlow(host, storage, run)
 
           const nodes = await sixb.workflows.runs.listNodes(run.id, { order: "asc" })
           if (!nodes) {
@@ -690,6 +781,7 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
             nodes: await Promise.all(
               nodes.nodes.map((node) => serializeWorkflowNodeRunWithChildren(storage, node))
             ),
+            ...flow,
           })
         } catch (error) {
           return handleRouteError(error, set)

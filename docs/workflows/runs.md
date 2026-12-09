@@ -173,6 +173,9 @@ AI task; the runs it started end shortly after, on a worker (see [Cancel](childr
 A step that is already running is not interrupted: what it does on its way happens. Its output is
 not recorded, and no later node starts.
 
+A run of a workflow a deploy removed stays readable, drawn from the version it ran, and can still
+be cancelled. Console › Workflows lists the ones still in progress.
+
 ## Retry a failed run
 
 A failed run can start again where it failed, once what made it fail is fixed: a deploy that fixes

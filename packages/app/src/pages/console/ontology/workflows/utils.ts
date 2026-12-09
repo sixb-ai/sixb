@@ -7,7 +7,6 @@ import type {
 } from "@sixb/client"
 import { formatDuration as formatSpan } from "../../../section-ui"
 import { fieldRecordSchema } from "../../../values"
-import { formatRelativeTime } from "../lib/time"
 
 export type WorkflowSummary = ListWorkflowsResponse[number]
 export type WorkflowDetail = GetWorkflowResponse
@@ -42,24 +41,12 @@ export function formatRunDuration(run: WorkflowRunSummary | WorkflowRunDetail): 
   )
 }
 
-export function formatRunStartedDate(run: WorkflowRunSummary | WorkflowRunDetail): string {
-  return run.status === "queued" ? "Not started" : formatDate(run.startedAt)
-}
-
 export function formatNodeDuration(node: WorkflowRunNode): string {
   return formatDuration(
     node.startedAt,
     node.finishedAt,
     node.status === "running" || node.status === "waiting"
   )
-}
-
-export function runTimeLabel(run: WorkflowRunSummary | WorkflowRunDetail): string {
-  if (run.status === "queued") return `Queued ${formatRelativeTime(run.queuedAt ?? run.startedAt)}`
-  if (run.status === "running") return `Started ${formatRelativeTime(run.startedAt)}`
-  if (run.status === "waiting") return `Waiting since ${formatRelativeTime(run.startedAt)}`
-  if (run.finishedAt) return `Finished ${formatRelativeTime(run.finishedAt)}`
-  return `Started ${formatRelativeTime(run.startedAt)}`
 }
 
 /**

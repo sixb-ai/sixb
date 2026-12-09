@@ -603,8 +603,11 @@ function Leaf({
         className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-md bg-muted/60 px-2 py-0.5 text-xs font-medium transition-colors hover:bg-muted [&>span]:truncate"
       >
         <Box className="size-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
-        {objectTypeId}
-        <span className="font-mono text-muted-foreground" title={primaryId}>
+        {/* In a narrow column the type gives way first: the id says which object it is. */}
+        <span className="min-w-0" title={objectTypeId}>
+          {objectTypeId}
+        </span>
+        <span className="shrink-0 font-mono text-muted-foreground" title={primaryId}>
           {primaryId}
         </span>
       </Link>
