@@ -195,6 +195,10 @@ describe("workflow routes", () => {
           attempt: 1,
         }
       },
+      // What deciding a retry reads: the runs it started.
+      async list() {
+        return { runs: [], hasMore: false, total: 0 }
+      },
       nodes: {
         async list() {
           return {
@@ -226,7 +230,12 @@ describe("workflow routes", () => {
     const response = await app.handle(new Request("http://localhost/api/workflow-runs/run-review"))
     expect(response.status).toBe(200)
     expect(await response.json()).toMatchObject({
-      run: { status: "failed", error: FAILURE },
+      run: {
+        status: "failed",
+        error: FAILURE,
+        // It restarts at the node that ended without succeeding.
+        retry: { retryable: true, nodeIndex: 0, node: { id: step.id } },
+      },
       nodes: [{ status: "cancelled", error: CANCELLED_FAILURE }],
     })
   })

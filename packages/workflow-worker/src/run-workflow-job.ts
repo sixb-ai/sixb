@@ -36,10 +36,13 @@ import type {
 export async function runWorkflowJob(input: RunWorkflowJobInput): Promise<WorkflowRunResult> {
   let session: WorkflowRunSession
   try {
-    session =
-      input.claim.outcome === "resumed"
-        ? await WorkflowRunSession.recoverRunning(input, { executors: workflowNodeExecutors })
-        : WorkflowRunSession.create(input, { executors: workflowNodeExecutors })
+    // A run a retry queued again starts with its node runs, and goes on from them as a run
+    // taken back does: it is the only queued run that has a current node.
+    const goesOn =
+      input.claim.outcome === "resumed" || input.claim.run.currentNodeIndex !== undefined
+    session = goesOn
+      ? await WorkflowRunSession.recoverRunning(input, { executors: workflowNodeExecutors })
+      : WorkflowRunSession.create(input, { executors: workflowNodeExecutors })
   } catch (error) {
     // A worker of an older release leaves the run to the newer one: it is not the run's failure.
     if (!isPutBack(error)) await failRunBeforeItsSession(input, error)

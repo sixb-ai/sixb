@@ -216,6 +216,7 @@ async function announceCancelled(
           status: "cancelled" as const,
           finishedAt: (run.finishedAt ?? input.cancelledAt).toISOString(),
           error: input.error,
+          ...(run.parentRunId === undefined ? {} : { parentRunId: run.parentRunId }),
         },
       })),
       ...(execution ? { correlationId: execution.correlationId } : {}),

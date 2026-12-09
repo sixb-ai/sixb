@@ -17,6 +17,7 @@ export {
   MAX_FOR_EACH_ITEMS,
   type WorkflowParentNodeDefinition,
   wakeAfterWorkflowRunEnded,
+  workflowActionRunId,
   workflowChildRunId,
 } from "./children"
 export { wakeNextWorkflowRun, workflowConcurrencyLimits } from "./concurrency"
@@ -34,7 +35,13 @@ export {
   type FailWaitingWorkflowRunInput,
   failWaitingWorkflowRun,
 } from "./end-waiting-run"
-export { WorkflowDefinitionError, WorkflowStepError, WorkflowValidationError } from "./errors"
+export {
+  WorkflowDefinitionError,
+  WorkflowRunRetryError,
+  type WorkflowRunRetryRefusal,
+  WorkflowStepError,
+  WorkflowValidationError,
+} from "./errors"
 export type { WorkflowNodeFailureIdentity } from "./failure"
 export { createWorkflowNodeFailure, unwrapWorkflowNodeFailure } from "./failure"
 export type {
@@ -56,6 +63,11 @@ export {
   type WorkflowRunDispatcherDependencies,
   type WorkflowRunDispatchPort,
 } from "./run-dispatch"
+export {
+  planWorkflowRunRetry,
+  readWorkflowRunRetryState,
+  type WorkflowRunRetryPlan,
+} from "./run-retry"
 export type {
   WorkflowContractShape,
   WorkflowDefinitionRef,

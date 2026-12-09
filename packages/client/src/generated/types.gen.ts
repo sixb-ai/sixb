@@ -10033,6 +10033,29 @@ export type GetWorkflowRunResponses = {
           | null
       }
       waitingBehind?: number
+      retry?:
+        | {
+            retryable: true
+            nodeIndex: number
+            node?: {
+              type: string
+              id: string
+              key: string
+            }
+          }
+        | {
+            retryable: false
+            reason:
+              | "not_failed"
+              | "workflow_removed"
+              | "workflow_changed"
+              | "agent_step"
+              | "replaced"
+              | "parent_ended"
+              | "parent_busy"
+              | "children_active"
+            message: string
+          }
     }
     nodes: Array<{
       id: string
@@ -10127,6 +10150,7 @@ export type GetWorkflowRunResponses = {
         redacted?: true
         truncated?: true
       }>
+      restartAttempt?: number
       agentExecution?: {
         status: "queued" | "running" | "succeeded" | "failed" | "cancelled"
         attempt: number
@@ -10803,6 +10827,29 @@ export type CancelWorkflowRunResponses = {
           | null
       }
       waitingBehind?: number
+      retry?:
+        | {
+            retryable: true
+            nodeIndex: number
+            node?: {
+              type: string
+              id: string
+              key: string
+            }
+          }
+        | {
+            retryable: false
+            reason:
+              | "not_failed"
+              | "workflow_removed"
+              | "workflow_changed"
+              | "agent_step"
+              | "replaced"
+              | "parent_ended"
+              | "parent_busy"
+              | "children_active"
+            message: string
+          }
     }
     nodes: Array<{
       id: string
@@ -10897,6 +10944,7 @@ export type CancelWorkflowRunResponses = {
         redacted?: true
         truncated?: true
       }>
+      restartAttempt?: number
       agentExecution?: {
         status: "queued" | "running" | "succeeded" | "failed" | "cancelled"
         attempt: number
@@ -10963,6 +11011,167 @@ export type CancelWorkflowRunResponses = {
 }
 
 export type CancelWorkflowRunResponse = CancelWorkflowRunResponses[keyof CancelWorkflowRunResponses]
+
+export type RetryWorkflowRunData = {
+  body: {
+    [key: string]: never
+  }
+  path: {
+    runId: string
+  }
+  query?: never
+  url: "/api/workflow-runs/{runId}/retry"
+}
+
+export type RetryWorkflowRunErrors = {
+  /**
+   * Response for status 400
+   */
+  400: {
+    error: string
+  }
+  /**
+   * Response for status 403
+   */
+  403: {
+    error: string
+  }
+  /**
+   * Response for status 404
+   */
+  404: {
+    error: string
+  }
+  /**
+   * Response for status 409
+   */
+  409: {
+    error: string
+    reason:
+      | "not_failed"
+      | "workflow_removed"
+      | "workflow_changed"
+      | "agent_step"
+      | "replaced"
+      | "parent_ended"
+      | "parent_busy"
+      | "children_active"
+  }
+  /**
+   * Response for status 501
+   */
+  501: {
+    error: string
+  }
+}
+
+export type RetryWorkflowRunError = RetryWorkflowRunErrors[keyof RetryWorkflowRunErrors]
+
+export type RetryWorkflowRunResponses = {
+  /**
+   * Response for status 202
+   */
+  202: {
+    run: {
+      id: string
+      projectId: string
+      workflowId: string
+      status: "queued" | "running" | "waiting" | "succeeded" | "failed" | "cancelled"
+      queuedAt?: string
+      startedAt: string
+      finishedAt?: string
+      error?: {
+        code:
+          | "internal.unexpected"
+          | "runtime.cancelled"
+          | "workflow.node_failed"
+          | "workflow.definition_changed"
+          | "workflow.step_timeout"
+          | "workflow.child_failed"
+          | "ai.usage_limit_exceeded"
+          | "ai.usage_limit_unavailable"
+        message: string
+        retryable: boolean
+        at: string
+        /**
+         * Any JSON-compatible value.
+         */
+        details?:
+          | string
+          | number
+          | boolean
+          | Array<unknown>
+          | {
+              [key: string]: unknown
+            }
+          | null
+        httpStatus?: number
+        redacted?: true
+        truncated?: true
+      }
+      requestedBy: {
+        type: "user" | "serviceAccount" | "system"
+        id: string
+      }
+      parentRunId?: string
+      itemIndex?: number
+      wait?: {
+        reason: "agent" | "sleep" | "retry" | "children"
+        nodeRunId: string
+        wakeAt?: string
+      }
+      input: {
+        [key: string]:
+          | string
+          | number
+          | boolean
+          | Array<unknown>
+          | {
+              [key: string]: unknown
+            }
+          | null
+      }
+      output?: {
+        [key: string]:
+          | string
+          | number
+          | boolean
+          | Array<unknown>
+          | {
+              [key: string]: unknown
+            }
+          | null
+      }
+      waitingBehind?: number
+      retry?:
+        | {
+            retryable: true
+            nodeIndex: number
+            node?: {
+              type: string
+              id: string
+              key: string
+            }
+          }
+        | {
+            retryable: false
+            reason:
+              | "not_failed"
+              | "workflow_removed"
+              | "workflow_changed"
+              | "agent_step"
+              | "replaced"
+              | "parent_ended"
+              | "parent_busy"
+              | "children_active"
+            message: string
+          }
+    }
+    nodeIndex: number
+  }
+}
+
+export type RetryWorkflowRunResponse = RetryWorkflowRunResponses[keyof RetryWorkflowRunResponses]
 
 export type GetWorkflowRunFileContentData = {
   body?: never
@@ -29978,6 +30187,7 @@ export type ListEventsData = {
       | "pipeline.run.step.finished"
       | "pipeline.run.finished"
       | "workflow.run.queued"
+      | "workflow.run.retried"
       | "workflow.run.started"
       | "workflow.run.node.started"
       | "workflow.run.waiting"
@@ -31266,6 +31476,7 @@ export type ListEventsResponses = {
             | "pipeline.run.step.finished"
             | "pipeline.run.finished"
             | "workflow.run.queued"
+            | "workflow.run.retried"
             | "workflow.run.started"
             | "workflow.run.node.started"
             | "workflow.run.waiting"
@@ -31803,6 +32014,10 @@ export type GetActivityVisitTimelineResponses = {
            * Whether the viewer may read the run itself.
            */
           runVisible: boolean
+          /**
+           * The session retried a failed run that another execution had requested.
+           */
+          retried?: true
         }
       | {
           kind: "agent"

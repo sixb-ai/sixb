@@ -2,7 +2,7 @@ import type { ActionSubject } from "@sixb/core"
 import { ActionRunFailedError, isObjectActionDefinition } from "@sixb/core"
 import { createSixbError } from "@sixb/core/internal/errors"
 import type { WorkflowActionNodeDefinition } from "@sixb/core/internal/workflows"
-import { snapshotWorkflowActionInput } from "@sixb/core/internal/workflows"
+import { snapshotWorkflowActionInput, workflowActionRunId } from "@sixb/core/internal/workflows"
 import type { WorkflowNodeExecutor } from "../execution/node-executor"
 import { isRecord } from "../normalize"
 import { callWorkflowMapper } from "./mapper"
@@ -56,7 +56,8 @@ export const actionNodeExecutor: WorkflowNodeExecutor<WorkflowActionNodeDefiniti
       value: prepared.input,
       mode: "mapped",
     })
-    const actionRunId = `${context.job.id}:action:${nodeIndex}`
+    // A retry of the run restarts the node on a later attempt, which asks for the action afresh.
+    const actionRunId = workflowActionRunId(context.job.id, nodeIndex, nodeRun.attempt)
 
     // No `signal`: the run is bounded by its own deadline, and cancelling it would record a run
     // that failed with `runtime.cancelled`, which a redelivery of this node, under the same run

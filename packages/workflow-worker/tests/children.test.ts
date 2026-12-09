@@ -6,12 +6,13 @@ import {
 } from "@sixb/core/internal/workflows"
 import { createTestSixb } from "@sixb/core/testing"
 import {
-  children,
+  announced,
   classify,
   classifyThread,
   createHost,
   EmailThread,
   ended,
+  entered,
   failing,
   gates,
   nodeOf,
@@ -21,7 +22,6 @@ import {
   start,
   threads,
   useChildrenFixture,
-  waitFor,
 } from "./children-fixture"
 
 useChildrenFixture()
@@ -128,8 +128,9 @@ describe(".then(childWorkflow)", () => {
       runId: "route",
       input: threads(["t1"])[0],
     })
+    const running = entered(["t1"])
     await start(host)
-    await waitFor(async () => (await children(host, "route"))[0]?.status === "running")
+    await running
 
     // Ended as the runs pass or a failed resume ends a run, then what every end path does.
     const cancelledAt = new Date()
@@ -149,7 +150,11 @@ describe(".then(childWorkflow)", () => {
     await wakeAfterWorkflowRunEnded(host.queues.workflows, runs(host), run)
 
     // Its resume job ends the child on a worker, while the child's step is still held.
-    await waitFor(async () => (await children(host, "route"))[0]?.status === "cancelled")
+    await announced(
+      host,
+      "workflow.run.finished",
+      (event) => event.payload.runId === "route:workflow:0" && event.payload.status === "cancelled"
+    )
     open()
   })
 })

@@ -110,6 +110,10 @@ export const WORKFLOW_EVENT_DEFINITIONS = defineEventGroup<WorkflowEvent>({
     topic: "workflows",
     partitionKey: (payload) => `${payload.workflowId}:${payload.runId}`,
   },
+  "workflow.run.retried": {
+    topic: "workflows",
+    partitionKey: (payload) => `${payload.workflowId}:${payload.runId}`,
+  },
   "workflow.run.started": {
     topic: "workflows",
     partitionKey: (payload) => `${payload.workflowId}:${payload.runId}`,

@@ -82,9 +82,11 @@ export const stepNodeExecutor: WorkflowNodeExecutor<WorkflowStepNodeDefinition> 
         // A worker that stops is not the step failing: the attempt runs again on recovery. An
         // `AbortError` the step throws itself is: it retries like any other error.
         if (context.signal.aborted) throw error
-        if (current.attempt >= policy.attempts || !isRetryableStepError(error)) throw error
 
-        const delayMs = stepRetryDelayMs(policy, current.attempt)
+        const tried = attemptsSinceStart(current)
+        if (tried >= policy.attempts || !isRetryableStepError(error)) throw error
+
+        const delayMs = stepRetryDelayMs(policy, tried)
 
         current = await context.runtime.workflowRuns.nodes.retry({
           projectId: context.runtime.projectId,
@@ -102,6 +104,14 @@ export const stepNodeExecutor: WorkflowNodeExecutor<WorkflowStepNodeDefinition> 
       }
     }
   },
+}
+
+/**
+ * The attempts the node made since it last started: a retry of its run restarts the count, so the
+ * step gets all of its policy's attempts again. Its `attempt` keeps counting, for `attemptKey`.
+ */
+function attemptsSinceStart(nodeRun: WorkflowNodeRunRecord): number {
+  return nodeRun.attempt - (nodeRun.restartAttempt ?? 1) + 1
 }
 
 /** The step's input, from its mapper or the output before it, checked against its declaration. */

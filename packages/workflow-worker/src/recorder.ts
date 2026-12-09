@@ -28,6 +28,7 @@ export class WorkflowRunRecorder {
   private readonly nodeRuns: WorkflowNodeRunRecord[]
   private activeNodeRunId: string | null = null
   private recoveredNodeConsumed = false
+  private restartConsumed = false
   private started: boolean
   private finished = false
 
@@ -40,6 +41,8 @@ export class WorkflowRunRecorder {
       readonly observer: WorkflowRunObserver
       readonly initialCompletedNodes?: readonly WorkflowNodeRunRecord[]
       readonly initialRunningNode?: WorkflowNodeRunRecord
+      /** The failed node a retry of the run restarts, which runs again on its next attempt. */
+      readonly initialRestartNode?: WorkflowNodeRunRecord
       readonly alreadyStarted?: boolean
       readonly execution?: WorkflowRunExecution
     }
@@ -64,8 +67,14 @@ export class WorkflowRunRecorder {
     return [...this.nodeRuns]
   }
 
-  /** The node a recovered run left running at this index, until the run picks it up again. */
+  /**
+   * The node a recovered run left running at this index, or the one a retry restarts there, until
+   * the run picks it up again: it passed its condition already.
+   */
   recoveredNodeAt(nodeIndex: number): WorkflowNodeRunRecord | undefined {
+    const restart = this.dependencies.initialRestartNode
+    if (restart && !this.restartConsumed && restart.nodeIndex === nodeIndex) return restart
+
     const recovered = this.dependencies.initialRunningNode
     if (!recovered || this.recoveredNodeConsumed || recovered.nodeIndex !== nodeIndex)
       return undefined
@@ -91,6 +100,22 @@ export class WorkflowRunRecorder {
     readonly input: WorkflowIOSnapshot
   }): Promise<WorkflowNodeRunRecord> {
     const nodeRunId = this.nodeRunIdFor(params.nodeIndex)
+
+    // A retry restarts the node that failed, on its next attempt, with the input it starts from.
+    const restart = this.dependencies.initialRestartNode
+    if (restart && !this.restartConsumed && restart.nodeIndex === params.nodeIndex) {
+      const node = await this.dependencies.workflowRuns.nodes.restart({
+        projectId: this.dependencies.projectId,
+        id: restart.id,
+        input: params.input,
+        executionToken: this.dependencies.execution?.token,
+      })
+      this.restartConsumed = true
+      this.activeNodeRunId = node.id
+      await this.notify(() => this.dependencies.observer.onNodeStarted(node, this.nodeContext()))
+      return node
+    }
+
     const recovered = this.dependencies.initialRunningNode
     if (recovered && !this.recoveredNodeConsumed) {
       assertRecoveredNodeMatches({

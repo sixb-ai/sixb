@@ -174,6 +174,7 @@ const SHIPPED_MIGRATIONS = [
   "133-workflow-concurrency-keys",
   "134-workflow-node-conditions",
   "135-workflow-children",
+  "136-workflow-run-retries",
 ]
 
 const steps = postgresStorageMigrations.steps

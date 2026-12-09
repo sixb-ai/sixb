@@ -8,7 +8,7 @@ import {
   type WorkflowIOSnapshot,
   workflowChildRunId,
 } from "@sixb/core/internal/workflows"
-import type { WorkflowRunRecord } from "@sixb/core/storage"
+import type { WorkflowNodeRunRecord, WorkflowRunRecord } from "@sixb/core/storage"
 import { childFailed, runChildren } from "../execution/children"
 import type {
   WorkflowNodeExecutionContext,
@@ -41,16 +41,22 @@ export const workflowNodeExecutor: WorkflowNodeExecutor<WorkflowChildNodeDefinit
   },
 
   execute({ node, nodeIndex, nodeRun, prepared, context }) {
-    const id = workflowChildRunId(context.job.id, nodeIndex)
+    const id = workflowChildRunId(context.job.id, nodeIndex, undefined, nodeRun.attempt)
+    const child = { id, workflow: node.workflow, input: prepared.inputSnapshot }
 
     return runChildren({
       node,
       nodeRun,
       context,
       expected: 1,
-      children: () => [{ id, workflow: node.workflow, input: prepared.inputSnapshot }],
+      children: () => [child],
+      // Restarted by a retry, it asks for its child afresh, however the last one ended.
+      replacements: {
+        among: ["succeeded", "failed", "cancelled"],
+        replace: (earlier) => (earlier.id === id ? null : { ...child, replaces: earlier.id }),
+      },
       finish: async () => {
-        const child = await requireChild(context, id)
+        const child = await requireChild(context, nodeRun)
         if (child.status !== "succeeded") throw childFailed({ context, node, nodeRun, child })
 
         return succeeded(node.key, childOutput(node, context, child))
@@ -107,18 +113,24 @@ function childOutput(
   return output
 }
 
+/**
+ * The node's one child: the run it started, or, for a node a retry restarted, the run of an
+ * earlier attempt that a retry of its own kept in its place.
+ */
 async function requireChild(
   context: WorkflowNodeExecutionContext,
-  id: string
+  nodeRun: WorkflowNodeRunRecord
 ): Promise<WorkflowRunRecord> {
-  const child = await context.runtime.workflowRuns.getById({
+  const { runs } = await context.runtime.workflowRuns.list({
     projectId: context.runtime.projectId,
-    id,
+    parentNodeRunId: nodeRun.id,
+    limit: 1,
   })
+  const child = runs[0]
   if (!child) {
     throw createSixbError(
       "internal.unexpected",
-      `[SixbWorkflowWorker] Workflow run '${context.job.id}' lost its child run '${id}'.`,
+      `[SixbWorkflowWorker] Workflow run '${context.job.id}' lost the child run of node run '${nodeRun.id}'.`,
       { details: { workflowId: context.workflow.id, workflowRunId: context.job.id } }
     )
   }

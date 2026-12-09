@@ -15,8 +15,9 @@ import {
   toStatusSet,
 } from "../run-listing"
 import { withEarlierError } from "./attempts"
-import { WorkflowRunError } from "./errors"
+import { WorkflowReplacedChildRetriedError, WorkflowRunError } from "./errors"
 import {
+  assertMayRetryRun,
   assertQueuesChildren,
   assertWorkflowAgentNodeRunExecution,
   assertWorkflowRunExecution,
@@ -59,10 +60,12 @@ import type {
   RecordWorkflowRunDefinitionInput,
   RecordWorkflowRunJoinInput,
   RegisterWorkflowDefinitionsInput,
+  RestartWorkflowNodeRunInput,
   ResumedWorkflowRun,
   ResumeWorkflowNodeRunInput,
   ResumeWorkflowRunInput,
   RetryWorkflowNodeRunInput,
+  RetryWorkflowRunInput,
   StartWorkflowAgentNodeRunInput,
   StartWorkflowNodeRunInput,
   WakeWorkflowRunInput,
@@ -260,7 +263,10 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
   ): Promise<WorkflowRunRecord | null> {
     const [oldest] = [...this.runs.values()]
       .filter((run) => run.status === "queued" && isInLine(run) && inKey(run, input))
-      .filter((run) => !input.joinable || run.parentRunId === undefined)
+      .filter(
+        (run) =>
+          !input.joinable || (run.parentRunId === undefined && run.currentNodeIndex === undefined)
+      )
       .sort(compareQueued)
 
     return oldest ? cloneRecord(oldest) : null
@@ -315,9 +321,13 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
 
     const queuedAt = new Date(input.queuedAt ?? new Date())
     const queued: WorkflowRunRecord[] = []
+    this.assertReplacesEndedChildren(input)
 
     for (const child of input.runs) {
-      const run = await this.queue({ ...child, projectId: input.projectId, queuedAt })
+      const { replaces, ...request } = child
+      if (replaces !== undefined) this.detachReplacedChild(input, replaces)
+
+      const run = await this.queue({ ...request, projectId: input.projectId, queuedAt })
       const linked: WorkflowRunRecord = {
         ...run,
         parentRunId: input.parentRunId,
@@ -335,6 +345,38 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
     }
 
     return queued.map((run) => cloneRecord(this.requireExistingWorkflowRun(run.projectId, run.id)))
+  }
+
+  /** Before anything is written: a child a retry of its own took up again is not replaced. */
+  private assertReplacesEndedChildren(input: QueueWorkflowChildRunsInput): void {
+    const retried = input.runs.flatMap(({ replaces }) => {
+      const replaced =
+        replaces === undefined ? undefined : this.runs.get(storageKey(input.projectId, replaces))
+      return replaced?.parentNodeRunId === input.parentNodeRunId && isActiveRun(replaced)
+        ? [replaced.id]
+        : []
+    })
+    if (retried.length === 0) return
+
+    throw new WorkflowReplacedChildRetriedError({
+      parentNodeRunId: input.parentNodeRunId,
+      runIds: retried,
+    })
+  }
+
+  /** An ended child of the node a retry restarted leaves it, for the child that replaces it. */
+  private detachReplacedChild(input: QueueWorkflowChildRunsInput, id: string): void {
+    const key = storageKey(input.projectId, id)
+    const replaced = this.runs.get(key)
+
+    if (replaced?.parentNodeRunId !== input.parentNodeRunId || isActiveRun(replaced)) {
+      throw new WorkflowRunError(
+        `[Sixb] Workflow run '${id}' is not an ended child of node run '${input.parentNodeRunId}', so no child replaces it.`
+      )
+    }
+
+    const { parentNodeRunId: _detached, ...detached } = replaced
+    this.runs.set(key, cloneRecord(detached))
   }
 
   /** Admits a node's next queued children, in item order, as many as its limit leaves room for. */
@@ -583,6 +625,61 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
     return { run, nodes }
   }
 
+  async retry(input: RetryWorkflowRunInput): Promise<WorkflowRunRecord> {
+    assertNonNegativeInteger(input.nodeIndex, "nodeIndex")
+    const key = storageKey(input.projectId, input.id)
+    const existing = this.requireExistingWorkflowRun(input.projectId, input.id)
+
+    const { parentRunId, parentNodeRunId } = existing
+    assertMayRetryRun({
+      run: existing,
+      parent:
+        parentRunId === undefined
+          ? undefined
+          : (this.runs.get(storageKey(input.projectId, parentRunId)) ?? null),
+      parentNode:
+        parentNodeRunId === undefined
+          ? undefined
+          : await this.nodes.getById({ projectId: input.projectId, id: parentNodeRunId }),
+      siblingsActive:
+        parentNodeRunId === undefined
+          ? 0
+          : this.childrenOf({ projectId: input.projectId, parentNodeRunId }).filter(isActiveRun)
+              .length,
+      activeChildren: [...this.runs.values()].filter(
+        (run) =>
+          run.projectId === input.projectId && run.parentRunId === input.id && isActiveRun(run)
+      ).length,
+    })
+
+    const retriedAt = new Date(input.retriedAt ?? new Date())
+    const {
+      finishedAt: _finishedAt,
+      error: _error,
+      output: _output,
+      execution: _execution,
+      wait: _wait,
+      admittedAt: _admittedAt,
+      ...kept
+    } = existing
+    const run: WorkflowRunRecord = {
+      ...kept,
+      status: "queued",
+      queuedAt: retriedAt,
+      attempt: 0,
+      currentNodeIndex: input.nodeIndex,
+    }
+    this.runs.set(key, cloneRecord(run))
+    this.nodes.requestRestart(input.projectId, input.id, input.nodeIndex, retriedAt)
+
+    // A `.forEach()` child takes its turn among its node's children again.
+    if (parentNodeRunId !== undefined && run.siblingLimit !== undefined) {
+      this.admitChildren(input.projectId, parentNodeRunId, run.siblingLimit, retriedAt)
+    }
+
+    return cloneRecord(this.requireExistingWorkflowRun(input.projectId, input.id))
+  }
+
   async listDue(input: ListDueWorkflowRunsInput): Promise<readonly WorkflowRunRecord[]> {
     return [...this.runs.values()]
       .filter((run) => run.projectId === input.projectId && run.status === "waiting")
@@ -686,6 +783,7 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
       .filter((record) => record.projectId === input.projectId)
       .filter((record) => (input.workflowId ? record.workflowId === input.workflowId : true))
       .filter((record) => (workflowIds ? workflowIds.has(record.workflowId) : true))
+      .filter((record) => !input.excludeWorkflowIds?.includes(record.workflowId))
       .filter((record) =>
         input.parentRunId === undefined ? true : (record.parentRunId ?? null) === input.parentRunId
       )
@@ -901,6 +999,41 @@ export class InMemoryWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
     return cloneRecord(next)
   }
 
+  async restart(input: RestartWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord> {
+    const existing = this.nodes.get(storageKey(input.projectId, input.id))
+    const ended = existing?.status === "failed" || existing?.status === "cancelled"
+    if (!existing || !ended || existing.restartRequestedAt === undefined) {
+      throw new WorkflowRunError(
+        `[Sixb] Workflow node run '${input.id}' for project '${input.projectId}' restarts only once a retry of its run asked for it.`
+      )
+    }
+    this.workflowRuns.requireRunningWorkflowRun(input.projectId, existing.workflowRunId)
+    this.workflowRuns.assertExecutionOwnership(
+      input.projectId,
+      existing.workflowRunId,
+      input.executionToken
+    )
+
+    const attempt = existing.attempt + 1
+    const {
+      finishedAt: _finishedAt,
+      output: _output,
+      restartRequestedAt: _requested,
+      ...kept
+    } = existing
+    const next: WorkflowNodeRunRecord = {
+      ...kept,
+      status: "running",
+      input: cloneRecord(input.input),
+      startedAt: new Date(input.startedAt ?? new Date()),
+      attempt,
+      restartAttempt: attempt,
+    }
+
+    this.nodes.set(storageKey(input.projectId, input.id), cloneRecord(next))
+    return cloneRecord(next)
+  }
+
   async finish(input: FinishWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord> {
     const existing = this.requireActiveNodeRun(input.projectId, input.id)
     this.workflowRuns.assertExecutionOwnership(
@@ -930,6 +1063,23 @@ export class InMemoryWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
 
     this.nodes.set(storageKey(input.projectId, input.id), cloneRecord(next))
     return cloneRecord(next)
+  }
+
+  /** The retry's mark on the node it restarts at, when that node started. */
+  requestRestart(projectId: string, workflowRunId: string, nodeIndex: number, at: Date): void {
+    const node = [...this.nodes.values()].find(
+      (candidate) =>
+        candidate.projectId === projectId &&
+        candidate.workflowRunId === workflowRunId &&
+        candidate.nodeIndex === nodeIndex &&
+        (candidate.status === "failed" || candidate.status === "cancelled")
+    )
+    if (!node) return
+
+    this.nodes.set(
+      storageKey(projectId, node.id),
+      cloneRecord({ ...node, restartRequestedAt: new Date(at) })
+    )
   }
 
   activeIds(projectId: string, workflowRunId: string): string[] {

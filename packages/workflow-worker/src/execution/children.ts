@@ -33,6 +33,14 @@ export async function runChildren(input: {
   readonly expected: number
   /** The children from item `from` on, for the ones not started yet. */
   readonly children: (from: number) => readonly WorkflowChildRunRequest[]
+  /**
+   * For a node a retry restarted: the children of its earlier attempts it starts again, the
+   * statuses to look among, and the run that replaces one, or null to keep it.
+   */
+  readonly replacements?: {
+    readonly among: readonly WorkflowRunRecord["status"][]
+    readonly replace: (child: WorkflowRunRecord) => WorkflowChildRunRequest | null
+  }
   readonly siblingLimit?: number
   readonly finish: (counts: WorkflowChildRunCounts) => Promise<WorkflowNodeOutcome>
 }): Promise<WorkflowNodeOutcome> {
@@ -44,9 +52,7 @@ export async function runChildren(input: {
       parentNodeRunId: nodeRun.id,
     })
 
-  let counts = await count()
-
-  if (counts.total < input.expected) {
+  const dispatch = async (children: readonly WorkflowChildRunRequest[]) => {
     await dispatchWorkflowChildren({
       projectId: runtime.projectId,
       storage: runtime.storage,
@@ -59,9 +65,23 @@ export async function runChildren(input: {
         executionToken: job.execution.token,
       },
       ...(input.siblingLimit === undefined ? {} : { siblingLimit: input.siblingLimit }),
-      children: input.children(counts.total),
+      children,
     })
     context.markSideEffectBoundaryPassed()
+  }
+
+  // Each replacement takes its child's place in one transaction: a node recovered mid-way finds
+  // the children still to replace where they were, and no item twice. A child retried alone since
+  // this read stays the node's, in its item's place, and its replacement is never queued.
+  if (nodeRun.restartAttempt !== undefined && input.replacements) {
+    const replacing = await childrenToReplace(context, nodeRun, input.replacements)
+    if (replacing.length > 0) await dispatch(replacing)
+  }
+
+  let counts = await count()
+
+  if (counts.total < input.expected) {
+    await dispatch(input.children(counts.total))
     counts = await count()
   }
 
@@ -84,6 +104,36 @@ export async function runChildren(input: {
   })
 
   return { status: "waiting", park }
+}
+
+/** Children read at a time, looking for the ones a restarted node replaces. */
+const REPLACEMENT_PAGE = 500
+
+async function childrenToReplace(
+  context: WorkflowNodeExecutionContext,
+  nodeRun: WorkflowNodeRunRecord,
+  replacements: NonNullable<Parameters<typeof runChildren>[0]["replacements"]>
+): Promise<readonly WorkflowChildRunRequest[]> {
+  const { runtime } = context
+  const replacing: WorkflowChildRunRequest[] = []
+
+  for (let offset = 0; ; offset += REPLACEMENT_PAGE) {
+    const page = await runtime.workflowRuns.list({
+      projectId: runtime.projectId,
+      parentNodeRunId: nodeRun.id,
+      statuses: replacements.among,
+      order: "asc",
+      limit: REPLACEMENT_PAGE,
+      offset,
+    })
+
+    for (const child of page.runs) {
+      const replacement = replacements.replace(child)
+      if (replacement) replacing.push(replacement)
+    }
+
+    if (!page.hasMore) return replacing
+  }
 }
 
 /** `workflow.child_failed`, naming the child that did not succeed. */
