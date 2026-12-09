@@ -268,7 +268,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
 
   async park(input: ParkWorkflowRunInput): Promise<ParkedWorkflowRun> {
     return runPgTransaction(this.sql, async (tx) => {
-      // The node, then the run: the order every writer of both takes them in.
+      // The node, then the run: the order every writer of both takes them in, a resume included.
       const [parked] = await tx<WorkflowNodeRunDatabaseRow[]>`
         SELECT * FROM workflow_node_runs
         WHERE project_id = ${input.projectId}
@@ -438,6 +438,16 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
 
   async resume(input: ResumeWorkflowRunInput): Promise<ResumedWorkflowRun> {
     return runPgTransaction(this.sql, async (tx) => {
+      // The node, then the run, as every writer of both: the worker moves the node on in this
+      // transaction, and a cancel or a park that took the node first would wait on the run here.
+      if (input.nodeRunId !== undefined) {
+        await tx`
+          SELECT 1 FROM workflow_node_runs
+          WHERE project_id = ${input.projectId} AND id = ${input.nodeRunId}
+          FOR UPDATE
+        `
+      }
+
       const existing = rowToWorkflowRunRecord(await lockWorkflowRun(tx, input.projectId, input.id))
 
       const plan = planWorkflowRunResume(existing, input)

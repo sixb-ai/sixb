@@ -317,7 +317,11 @@ export interface CancelledWorkflowRun {
 export interface ResumeWorkflowRunInput {
   readonly id: string
   readonly projectId: string
-  /** The node the resume picks up. A run that no longer waits on it is not resumed. */
+  /**
+   * The node the resume picks up. A run that no longer waits on it is not resumed. The node is
+   * locked before the run, as every writer of both does, so the caller may move it on in the same
+   * transaction.
+   */
   readonly nodeRunId?: string
   readonly resumedAt?: Date
   readonly execution?: WorkflowRunExecution
