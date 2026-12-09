@@ -24,6 +24,7 @@ import { AlertCircle, Loader2, Play } from "lucide-react"
 import { type SubmitEvent, useCallback, useState } from "react"
 import { useNavigate } from "react-router-dom"
 import { workflowCanvasHref } from "../../../routes"
+import { notify } from "../../../section-page"
 import { useWorkflowMessages } from "./messages"
 import {
   buildWorkflowInput,
@@ -36,7 +37,8 @@ import {
 import type { WorkflowDetail } from "./utils"
 
 export function RequestWorkflowRunDialog({ workflow }: { workflow: WorkflowDetail }) {
-  const messages = useWorkflowMessages().request
+  const workflowMessages = useWorkflowMessages()
+  const messages = workflowMessages.request
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const [open, setOpen] = useState(false)
@@ -59,6 +61,9 @@ export function RequestWorkflowRunDialog({ workflow }: { workflow: WorkflowDetai
         }),
       ])
       setOpen(false)
+
+      // The run shown is then one an earlier request queued, not a new one.
+      if (!response.created) notify.success(workflowMessages.concurrency.joined)
       navigate(workflowCanvasHref(workflow.id, response.runId))
     },
   })

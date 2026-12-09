@@ -80,7 +80,8 @@ export function WorkflowRunActions({
   readonly detail: RunDetail
   readonly size?: "sm" | "default"
 }) {
-  const messages = useWorkflowMessages().run
+  const workflowMessages = useWorkflowMessages()
+  const messages = workflowMessages.run
   const stepName = useStepName()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
@@ -122,7 +123,9 @@ export function WorkflowRunActions({
   const again = useMutation({
     ...requestWorkflowRunMutation(),
     onSuccess: (started) => {
-      notify.success(messages.actions.started)
+      notify.success(
+        started.created ? messages.actions.started : workflowMessages.concurrency.joined
+      )
       navigate(workflowRunHref(started.runId))
     },
     onError: () => notify.error(messages.actions.runAgainFailed),
