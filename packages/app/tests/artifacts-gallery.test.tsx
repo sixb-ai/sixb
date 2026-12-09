@@ -3,7 +3,7 @@ import { client, type ListArtifactsResponse } from "@sixb/client"
 import { listArtifactsInfiniteQueryKey } from "@sixb/client/hooks"
 import type { ArtifactKind } from "@sixb/core/artifacts"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { act, fireEvent, render, waitFor } from "@testing-library/react"
+import { act, fireEvent, render, waitFor, within } from "@testing-library/react"
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
 import { ArtifactsPage } from "../src/artifacts/gallery"
 import { artifactVersion, seedVersion } from "./helpers/artifacts"
@@ -49,14 +49,24 @@ const artifact = (
   updatedAt: "2026-10-17T15:00:00.000Z",
 })
 
-/** The list as the page asks for it: 24 at a time, of one kind when filtered. */
+/**
+ * The list as the page asks for it: 24 at a time, of one kind when filtered, and those shared with
+ * the reader when `shared`.
+ */
 function seed(
   cache: QueryClient,
   kind: string | undefined,
-  artifacts: ListArtifactsResponse["artifacts"]
+  artifacts: ListArtifactsResponse["artifacts"],
+  shared = false
 ) {
   cache.setQueryData(
-    listArtifactsInfiniteQueryKey({ query: { limit: "24", ...(kind ? { kind } : {}) } } as never),
+    listArtifactsInfiniteQueryKey({
+      query: {
+        limit: "24",
+        ...(kind ? { kind } : {}),
+        ...(shared ? { sharedWithMe: "true" } : {}),
+      },
+    } as never),
     { pages: [{ artifacts, hasMore: false, total: artifacts.length }], pageParams: ["0"] }
   )
 }
@@ -146,6 +156,32 @@ describe("the artifacts gallery", () => {
     expect(cards()).toHaveLength(3)
   })
 
+  test("shows the artifacts others shared with the reader, from the URL", async () => {
+    const cache = new QueryClient({ defaultOptions: { queries: { enabled: false } } })
+    seed(cache, undefined, [artifact("art_q3rep9rt00", "document", "Q3 report")])
+    seed(cache, undefined, [artifact("art_m3tr1csq3a", "sheet", "Q3 service metrics")], true)
+    seed(cache, "file", [], true)
+    const { ui, cards } = renderGallery(cache)
+    expect(cards().map((card) => card.getAttribute("href"))).toEqual(["/artifacts/art_q3rep9rt00"])
+
+    await act(async () => {
+      fireEvent.click(ui.getByRole("radio", { name: "Shared with you" }))
+    })
+    expect(ui.container.querySelector("[data-location]")?.textContent).toBe(
+      "/artifacts?shared=true"
+    )
+    expect(cards().map((card) => card.getAttribute("href"))).toEqual(["/artifacts/art_m3tr1csq3a"])
+
+    // The kind filters what is shared, as it filters the reader's own.
+    await act(async () => {
+      fireEvent.click(ui.getByRole("radio", { name: "Files" }))
+    })
+    expect(ui.container.querySelector("[data-location]")?.textContent).toBe(
+      "/artifacts?shared=true&kind=file"
+    )
+    expect(ui.getByText("No files yet")).toBeTruthy()
+  })
+
   test("filters by kind from one tab stop, stepped through with the arrow keys", async () => {
     // Reproduce with a group of plain buttons, as before: each kind is its own tab stop, and the
     // arrow keys do nothing.
@@ -153,8 +189,8 @@ describe("the artifacts gallery", () => {
     seed(cache, undefined, [])
     const { ui } = renderGallery(cache)
     // No kind is a stop of its own: the group is, and it hands focus on to the chosen kind.
-    expect(ui.getByRole("radiogroup", { name: "Filter by kind" })).toBeTruthy()
-    expect(ui.getAllByRole("radio").map((radio) => radio.getAttribute("tabindex"))).toEqual(
+    const kinds = within(ui.getByRole("radiogroup", { name: "Filter by kind" }))
+    expect(kinds.getAllByRole("radio").map((radio) => radio.getAttribute("tabindex"))).toEqual(
       Array.from({ length: 8 }, () => "-1")
     )
     const all = ui.getByRole("radio", { name: "All" })

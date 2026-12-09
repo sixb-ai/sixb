@@ -334,9 +334,10 @@ await sixb.artifacts.resolveComment(artifact.id, comment.id)
 - Each comment names its author in `authorName`, as their profile does, or `null` for someone the
   project no longer knows. One the Agent wrote for its author has `origin`, its run and
   conversation.
-- A visitor of a [shared link](../auth/shared-access.md#share-an-objects-artifacts) to an object
-  that holds the artifact comments as a guest: `author.type` is `guest` and `authorName` the name
-  they gave. Only someone who may change the artifact resolves or deletes a guest's comment.
+- A visitor of a [link to the artifact](#share-a-link), or of a
+  [shared link](../auth/shared-access.md#share-an-objects-artifacts) to an object that holds it,
+  comments as a guest: `author.type` is `guest` and `authorName` the name they gave. Only someone
+  who may change the artifact resolves or deletes a guest's comment.
 - A guest reads only the threads started by a guest of the same link, with every reply in them,
   yours included. Threads your team starts stay internal: to a guest, they do not exist.
 - Each change sends `artifact.commented` to whoever reads its thread. In a guest's thread, it
@@ -1076,6 +1077,107 @@ link copied from an earlier version stays on it.
 
 An artifact belongs to its owner. Server code that runs as the system, outside any user's request,
 reaches every artifact in the project.
+
+## Share an artifact
+
+An artifact is its owner's until they share it. Four things share one:
+
+| Shared through | Who reaches it | What they may do |
+| --- | --- | --- |
+| [Its owner](#share-with-people), from its page | the people, groups, or project they add | editors change it, viewers read it |
+| [A link](#share-a-link) | anyone holding it | read its latest version |
+| [A conversation](#shared-in-a-conversation) the agent published it in | everyone who reads the conversation | participants change it, observers read it |
+| [An object](#hold-an-artifact-in-an-object) that holds it | whoever reads the object | those who may edit the object change it |
+
+Each reader gets the most any of these gives them. `sixb.artifacts.sharing(id)` lists them all for
+the artifact's page: its owner, whom they shared it with, its links, and the conversations and
+objects the caller reads that reach it. It answers `null` for an artifact the caller cannot read.
+
+### Share with people
+
+The Share button in an artifact's header lets its owner add people by name or email, their
+groups, and everyone in the project, each as a viewer or an editor. Everyone else who reads the
+artifact opens the same dialog to see who has access, and to copy the artifact page's link, which
+opens for those people only. Your code does the same:
+
+```ts
+await sixb.artifacts.share(artifact.id, [
+  { principal: { type: "user", email: "ava@example.com" }, role: "editor" },
+  { principal: { type: "group", id: "finance" }, role: "viewer" },
+  { principal: { type: "project" }, role: "viewer" },
+])
+
+await sixb.artifacts.unshare(artifact.id, { type: "group", id: "finance" })
+```
+
+| | Owner | Editor | Viewer |
+| --- | --- | --- | --- |
+| Read every version, comment | ✓ | ✓ | ✓ |
+| Change it, create versions, restore it | ✓ | ✓ | – |
+| Share it, make links, delete it | ✓ | – | – |
+
+- What others shared with you is under Shared with you in `/artifacts`, and
+  `sixb.artifacts.list({ sharedWithMe: true })` lists it (`GET /api/artifacts?sharedWithMe=true`).
+- Sharing with someone again replaces their role. Removing them applies at their next request.
+- Only its owner shares it: anyone else who reads it is refused with 403 `not_allowed`, and
+  someone it isn't shared with with 403 `not_shared`. An unknown or inactive user, an unknown
+  group, or the owner themselves is refused with 400 `invalid_share`.
+- Every credential reaches what is shared this way, an access token included, as it reaches what
+  its principal owns.
+- The agent revises an artifact shared with you as an editor in any conversation, which then
+  shares it too.
+
+| To | HTTP |
+| --- | --- |
+| List whom it is shared with, its links, conversations, and objects | `GET /api/artifacts/{id}/sharing` |
+| Share it, or change a role | `POST /api/artifacts/{id}/sharing/people` with `{ entries }` |
+| Stop sharing it | `DELETE /api/artifacts/{id}/sharing/people?type=group&id=finance` |
+
+### Share a link
+
+Its owner turns on "Anyone with the link" in the Share dialog, under General access, and copies
+the link. Whoever opens
+it reads the artifact without signing in. It needs no [Share definition](../auth/shared-access.md)
+and no role: any owner may share their own artifact this way. From a custom app:
+
+```ts
+import { createArtifactLink, revokeArtifactLink } from "@sixb/client"
+
+const { data } = await createArtifactLink({ path: { artifactId }, throwOnError: true })
+data.link.url // https://share.northline.com/Xk3f9aB2qLm7Rt4vW8yZ1c
+
+await revokeArtifactLink({ path: { linkId: data.link.id }, throwOnError: true })
+```
+
+`url` is the link to send: your app's origin, `/s/`, and the link's secret, or the secret at the
+root of your [share domain](../auth/shared-access.md#open-links-on-a-domain-of-their-own) when
+you set one. Whoever may change the artifact can copy it again at any time: `sharing` lists each
+link with its `url` for them. Resetting the link revokes it and makes a new one, so the old
+address stops opening. In server code, `sixb.artifacts.links.create(id)` returns the link with its
+`secret`, and `sixb.artifacts.links.revoke(linkId)` revokes it.
+
+| To | HTTP |
+| --- | --- |
+| Make a link | `POST /api/artifacts/{id}/links`, 201 with `{ link }` |
+| Revoke it | `POST /api/artifacts/links/{linkId}/revoke`, or 404 `link_not_found` |
+
+- **It follows the latest version.** Every change, the agent's included, reaches the guest live,
+  as it reaches your team. Nothing needs sharing again.
+- **Only the latest.** A guest has no version menu and no restore points: what you take out of the
+  artifact is gone from their view too. A frame a deck or page opened in keeps showing its version
+  until it expires, within an hour.
+- **Whoever changes it knows.** While a link is on, a globe shows on Share for everyone who may
+  change it, and `sharing` lists the link for them. The agent is told before it writes to it.
+- **Guests read none of your data.** A live sheet's rows, a page's queries, and a designed
+  document's fields show to a guest as they do to someone who may not read that data. Everything
+  else is the artifact's own content and shows in full, including a designed document's version
+  once it is created: it keeps the values it showed then.
+- **Guests comment** under a name they give, in threads only guests of the same link read, with
+  your team's replies, as they do on [an object's artifact](../auth/shared-access.md#share-an-objects-artifacts).
+- **It lasts until it is revoked.** Revoking it closes a guest's live connection within seconds.
+  It stops opening, and Share stops showing it, once its owner leaves the project; deleting the
+  artifact revokes it. A page left hidden signs its guest out after the inactivity window, as any
+  shared link does; opening the link again lets them back in.
 
 ### Shared in a conversation
 

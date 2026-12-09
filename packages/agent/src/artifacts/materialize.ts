@@ -91,6 +91,8 @@ interface ManifestEntry {
   readonly edited?: true
   /** The requester reads it, through an object that holds it, and cannot change it. */
   readonly readOnly?: true
+  /** Anyone with its link may view it: each update reaches them too. */
+  readonly linked?: true
 }
 
 /**
@@ -215,7 +217,7 @@ export class InstalledArtifacts implements MaterializedArtifacts {
     published: { readonly artifact: ArtifactRecord; readonly version: ArtifactVersionRecord },
     files: readonly PublishedArtifactFile[],
     signal: AbortSignal,
-    options: { readonly edited?: boolean; readonly readOnly?: boolean } = {}
+    options: ReplaceOptions = {}
   ): Promise<string | undefined> {
     const update = this.#updates.then(() =>
       this.#replace(handle, published, files, signal, options)
@@ -232,7 +234,7 @@ export class InstalledArtifacts implements MaterializedArtifacts {
     }: { readonly artifact: ArtifactRecord; readonly version: ArtifactVersionRecord },
     files: readonly PublishedArtifactFile[],
     signal: AbortSignal,
-    options: { readonly edited?: boolean; readonly readOnly?: boolean }
+    options: ReplaceOptions
   ): Promise<string | undefined> {
     const { sandbox } = handle
     const { directory: root, manifestPath, maxBytes } = this.layout
@@ -293,9 +295,13 @@ export class InstalledArtifacts implements MaterializedArtifacts {
     // The copy, the folder and the base move together: until both are written, the next update
     // starts from the revision before, which the folder still holds.
     const previous = this.#bases.get(artifact.id) ?? []
+    // Whether a link reaches it is known when it is opened or listed: an update keeps saying so.
+    const linked =
+      options.linked ?? this.#entries.find((entry) => entry.id === artifact.id)?.linked === true
     const entries = [
       manifestEntry(artifact, version, install ? directory : undefined, {
         ...options,
+        linked,
         ...(media ? { media: media.media } : {}),
       }),
       ...this.#entries.filter((entry) => entry.id !== artifact.id),
@@ -440,6 +446,13 @@ function publishedSize(file: PublishedArtifactFile): number {
 /** What a turn reads of its conversation's artifacts, as its requester, through its session. */
 export type TurnArtifacts = Pick<AgentRunArtifacts, "getVersion" | "list" | "turnWrites">
 
+interface ReplaceOptions {
+  readonly edited?: boolean
+  readonly readOnly?: boolean
+  /** Anyone with its link may view it; by default, what its entry said. */
+  readonly linked?: boolean
+}
+
 /** What is derived of a video's recordings, which its copy lists in their place. */
 type MediaReader = Pick<AgentRunArtifacts, "media">
 
@@ -453,7 +466,7 @@ type MediaReader = Pick<AgentRunArtifacts, "media">
 export async function materializeThreadArtifacts(input: {
   /** The conversation's thread, whose artifacts a copy published elsewhere is edited from. */
   readonly threadId: string
-  readonly artifacts: TurnArtifacts & MediaReader
+  readonly artifacts: TurnArtifacts & MediaReader & Pick<AgentRunArtifacts, "linked">
   readonly blobStorage: AgentRunFileStore
   /** As the agent names it: relative to the working directory, or absolute. */
   readonly directory: string
@@ -471,6 +484,7 @@ export async function materializeThreadArtifacts(input: {
   const installed = new Map<string, number>()
   const bases = new Map<string, readonly ArtifactFile[]>()
   const artifacts = await input.artifacts.list({ limit: MATERIALIZE_MAX_ARTIFACTS })
+  const linked = new Set(await input.artifacts.linked(artifacts.map((artifact) => artifact.id)))
   let installedBytes = 0
   for (const artifact of artifacts) {
     signal.throwIfAborted()
@@ -522,6 +536,7 @@ export async function materializeThreadArtifacts(input: {
     entries.push(
       manifestEntry(artifact, version, install ? directory : undefined, {
         edited: version.origin?.threadId !== input.threadId,
+        linked: linked.has(artifact.id),
         ...(media ? { media: media.media } : {}),
       })
     )
@@ -602,10 +617,12 @@ function manifestEntry(
   {
     edited = false,
     readOnly = false,
+    linked = false,
     media,
   }: {
     readonly edited?: boolean
     readonly readOnly?: boolean
+    readonly linked?: boolean
     /** A video's recordings, their derived files' paths relative to its copy. */
     readonly media?: readonly ManifestMedia[]
   } = {}
@@ -629,6 +646,7 @@ function manifestEntry(
     ...(media ? { media: media.map((each) => installedMedia(each, directory)) } : {}),
     ...(edited ? { edited: true as const } : {}),
     ...(readOnly ? { readOnly: true as const } : {}),
+    ...(linked ? { linked: true as const } : {}),
   }
 }
 

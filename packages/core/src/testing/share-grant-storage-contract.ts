@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import { createHash } from "node:crypto"
 import type { CreateShareGrantInput, ShareGrantStorage } from "../storage/share-grants"
 
 export interface ShareGrantStorageContractSuiteOptions<
@@ -198,6 +199,94 @@ export function runShareGrantStorageContractSuite<TStorage extends ShareGrantSto
       })
     })
 
+    test("keeps a link to an artifact, which lasts until it is revoked", async () => {
+      await withStorage(async (storage) => {
+        await storage.create(grantInput({ id: "object", tokenHash: "b".repeat(64) }))
+        await storage.create(artifactGrantInput({ id: "artifact", linkSecret: secret("c") }))
+        await storage.create(
+          artifactGrantInput({ id: "other-artifact", linkSecret: secret("d"), artifactId: "art_2" })
+        )
+
+        const stored = await storage.getById({ projectId, id: "artifact" })
+        expect(stored).toMatchObject({
+          definitionId: "sixb:artifact",
+          target: { artifactId: "art_1" },
+          linkSecret: secret("c"),
+          authoritySnapshot: {
+            access: { grants: [{ kind: "artifact.read", artifactId: "art_1" }] },
+          },
+        })
+        expect(stored?.target).not.toHaveProperty("objectTypeId")
+        expect(stored).not.toHaveProperty("expiresAt")
+        const object = await storage.getById({ projectId, id: "object" })
+        expect(object).not.toHaveProperty("linkSecret")
+
+        // Long after the link to the object expired, the one to the artifact still holds.
+        const later = new Date("2036-08-19T12:00:00.000Z")
+        const listed = await storage.list({ projectId, now: later })
+        expect(listed.grants.map((grant) => grant.id)).toEqual(["other-artifact", "artifact"])
+        const byArtifact = await storage.list({
+          projectId,
+          target: { artifactId: "art_1" },
+          now: later,
+        })
+        expect(byArtifact.grants.map((grant) => grant.id)).toEqual(["artifact"])
+        const byObject = await storage.list({
+          projectId,
+          target: { objectTypeId: "Report", primaryId: "report-1" },
+          now: createdAt,
+        })
+        expect(byObject.grants.map((grant) => grant.id)).toEqual(["object"])
+      })
+    })
+
+    // Guard proof: drop the `definesTarget` check from normalizeShareGrantCreate; a link to an
+    // artifact under a project's definition is then kept, and a session trusts its access.
+    test("refuses a link whose authority or definition does not match its target", async () => {
+      await withStorage(async (storage) => {
+        const objectSnapshot = grantInput().authoritySnapshot
+        const artifactSnapshot = artifactGrantInput().authoritySnapshot
+
+        await expect(
+          storage.create(artifactGrantInput({ authoritySnapshot: objectSnapshot }))
+        ).rejects.toMatchObject({ code: "invalid_input" })
+        await expect(
+          storage.create(
+            artifactGrantInput({ artifactId: "art_2", authoritySnapshot: artifactSnapshot })
+          )
+        ).rejects.toMatchObject({ code: "invalid_input" })
+        await expect(
+          storage.create(grantInput({ authoritySnapshot: artifactSnapshot }))
+        ).rejects.toMatchObject({ code: "invalid_input" })
+
+        // Sixb issues every link to an artifact, and its definition opens nothing else.
+        await expect(
+          storage.create(artifactGrantInput({ definitionId: "report" }))
+        ).rejects.toMatchObject({ code: "invalid_input" })
+        await expect(
+          storage.create(grantInput({ definitionId: "sixb:artifact" }))
+        ).rejects.toMatchObject({ code: "invalid_input" })
+      })
+    })
+
+    // Guard proof: drop the hash comparison in keptSecret; a secret that opens a different link
+    // is then kept, and copying the link hands out the wrong one.
+    test("keeps only the secret of the link to an artifact", async () => {
+      await withStorage(async (storage) => {
+        await expect(
+          storage.create(artifactGrantInput({ linkSecret: secret("a"), tokenHash: "f".repeat(64) }))
+        ).rejects.toMatchObject({ code: "invalid_input" })
+        await expect(storage.create(grantInput({ linkSecret: secret("a") }))).rejects.toMatchObject(
+          { code: "invalid_input" }
+        )
+
+        const { linkSecret: _linkSecret, ...withoutSecret } = artifactGrantInput()
+        await expect(storage.create(withoutSecret)).rejects.toMatchObject({
+          code: "invalid_input",
+        })
+      })
+    })
+
     test("keeps the first concurrent revocation and makes later calls idempotent", async () => {
       await withStorage(async (storage) => {
         await storage.create(grantInput())
@@ -291,7 +380,10 @@ function grantInput(
   overrides: Partial<CreateShareGrantInput> & { readonly targetPrimaryId?: string } = {}
 ): CreateShareGrantInput {
   const targetPrimaryId = overrides.targetPrimaryId ?? "report-1"
-  const target = overrides.target ?? { objectTypeId: "Report", primaryId: targetPrimaryId }
+  const target =
+    overrides.target && !("artifactId" in overrides.target)
+      ? overrides.target
+      : { objectTypeId: "Report", primaryId: targetPrimaryId }
   const base: CreateShareGrantInput = {
     id: "shr_1",
     projectId,
@@ -334,6 +426,34 @@ function authoritySnapshot(
       ],
     },
   }
+}
+
+/** A link to an artifact: Sixb's own definition, read at the latest version, no expiry. */
+function artifactGrantInput(
+  overrides: Partial<CreateShareGrantInput> & { readonly artifactId?: string } = {}
+): CreateShareGrantInput {
+  const { artifactId = "art_1", linkSecret = secret("a"), ...recordOverrides } = overrides
+  return {
+    id: "shr_1",
+    projectId,
+    definitionId: "sixb:artifact",
+    target: { artifactId },
+    issuedBy: { type: "user", id: "usr_1" },
+    authoritySnapshot: {
+      version: 1,
+      access: { grants: [{ kind: "artifact.read", artifactId }] },
+    },
+    linkSecret,
+    tokenHash: createHash("sha256").update(linkSecret).digest("hex"),
+    destinationPath: `/artifacts/${artifactId}`,
+    createdAt: new Date(createdAt),
+    ...recordOverrides,
+  }
+}
+
+/** A link's secret: 22 base62 characters, all `character`. */
+function secret(character: string): string {
+  return character.repeat(22)
 }
 
 export function createShareGrantStorageContractInput(

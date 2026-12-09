@@ -2,6 +2,9 @@ export type { ArtifactLatestVersion, ArtifactStorageErrorCode } from "./errors"
 export { ArtifactStorageError } from "./errors"
 export { InMemoryArtifactStorage } from "./in-memory"
 export type {
+  ArtifactAccessEntry,
+  ArtifactAccessPrincipal,
+  ArtifactAccessRole,
   ArtifactBoardPreviewRecord,
   ArtifactBoardPreviewSize,
   ArtifactCommentAnchor,
@@ -29,6 +32,7 @@ export type {
   ArtifactReference,
   ArtifactRestorePointReason,
   ArtifactRestorePointRecord,
+  ArtifactSharedWith,
   ArtifactStateEntry,
   ArtifactStateKeyInput,
   ArtifactStateScope,
@@ -45,6 +49,7 @@ export type {
   CopyArtifactInput,
   CreateArtifactCommentInput,
   CreateArtifactInput,
+  DeleteArtifactAccessInput,
   DeleteArtifactInput,
   DeleteExpiredArtifactFrameGrantsInput,
   FindArtifactFrameGrantInput,
@@ -63,6 +68,7 @@ export type {
   ListReferencingVersionsInput,
   PublishArtifactVersionInput,
   PublishedArtifactVersion,
+  PutArtifactAccessInput,
   PutArtifactBoardPreviewsInput,
   ResolveArtifactCommentInput,
   RestoreArtifactInput,

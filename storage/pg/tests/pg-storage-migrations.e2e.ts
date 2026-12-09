@@ -166,6 +166,8 @@ const SHIPPED_MIGRATIONS = [
   "125-compact-replacement-plans",
   "126-drop-rule-states",
   "127-drop-workflow-interventions",
+  "128-artifact-access",
+  "129-artifact-links",
 ]
 
 const steps = postgresStorageMigrations.steps

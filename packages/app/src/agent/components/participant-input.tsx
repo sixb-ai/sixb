@@ -1,6 +1,6 @@
 import { cn } from "@sixb/ui/lib/utils"
-import { Mail, X } from "lucide-react"
-import { type KeyboardEvent, type Ref, useId, useState } from "react"
+import { Mail, Users, X } from "lucide-react"
+import { type KeyboardEvent, type Ref, useEffect, useId, useRef, useState } from "react"
 import { PersonAvatar } from "../../artifacts/person-avatar"
 import { type PersonSuggestion, usePeopleSuggestions } from "../hooks/use-people-suggestions"
 import { useAgentMessages } from "../i18n"
@@ -20,14 +20,29 @@ export interface ParticipantInputProps {
   readonly disabled?: boolean
   /** Where focus goes back once someone is added or removed. */
   readonly inputRef?: Ref<HTMLInputElement>
+  /** Groups the field suggests too, after the people, where the owner may share with them. */
+  readonly groups?: readonly GroupChoice[]
+  readonly stagedGroups?: readonly GroupChoice[]
+  readonly onAddGroup?: (group: GroupChoice) => void
+  readonly onRemoveGroup?: (group: GroupChoice) => void
+}
+
+/** A group the owner picked to add. */
+export interface GroupChoice {
+  readonly id: string
+  readonly label: string
 }
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const SEPARATORS = /[\s,;]+/
 
-/** A row of the list: a suggested person, or the email as typed. */
+/** The most groups the list shows at once. */
+const GROUP_SUGGESTIONS = 4
+
+/** A row of the list: a suggested person, a group, or the email as typed. */
 type Option =
   | { readonly kind: "person"; readonly person: PersonSuggestion }
+  | { readonly kind: "group"; readonly group: GroupChoice }
   | { readonly kind: "email"; readonly email: string }
 
 /**
@@ -42,6 +57,10 @@ export function ParticipantInput({
   onRemove,
   disabled = false,
   inputRef,
+  groups = [],
+  stagedGroups = [],
+  onAddGroup,
+  onRemoveGroup,
 }: ParticipantInputProps) {
   const messages = useAgentMessages().sharing
   const id = useId()
@@ -52,6 +71,7 @@ export function ParticipantInput({
   const [invalid, setInvalid] = useState(false)
   // Nothing is chosen until the reader types or moves: a stray Enter adds no one.
   const [active, setActive] = useState<number | null>(null)
+  const pointer = usePointerPress()
 
   const stagedIds = staged.flatMap((choice) => (choice.kind === "user" ? [choice.id] : []))
   const { suggestions, canSearch } = usePeopleSuggestions({
@@ -59,8 +79,16 @@ export function ParticipantInput({
     exclude: new Set([...exclude, ...stagedIds]),
   })
   const typed = text.trim()
+  const groupOptions = groups
+    .filter(
+      (group) =>
+        !stagedGroups.some((staged) => staged.id === group.id) &&
+        group.label.toLowerCase().includes(typed.toLowerCase())
+    )
+    .slice(0, GROUP_SUGGESTIONS)
   const options: Option[] = [
     ...suggestions.map((person) => ({ kind: "person" as const, person })),
+    ...groupOptions.map((group) => ({ kind: "group" as const, group })),
     ...(EMAIL.test(typed) &&
     !suggestions.some((person) => person.email?.toLowerCase() === typed.toLowerCase())
       ? [{ kind: "email" as const, email: typed }]
@@ -70,11 +98,13 @@ export function ParticipantInput({
   const current = open && active !== null ? Math.min(active, options.length - 1) : -1
 
   const choose = (option: Option) => {
-    onAdd(
-      option.kind === "person"
-        ? { kind: "user", id: option.person.id, displayName: option.person.name }
-        : { kind: "email", email: option.email }
-    )
+    if (option.kind === "group") onAddGroup?.(option.group)
+    else
+      onAdd(
+        option.kind === "person"
+          ? { kind: "user", id: option.person.id, displayName: option.person.name }
+          : { kind: "email", email: option.email }
+      )
     setText("")
     setInvalid(false)
     setActive(null)
@@ -125,8 +155,11 @@ export function ParticipantInput({
       return
     }
 
+    if (event.key !== "Backspace" || text !== "") return
+    const lastGroup = stagedGroups.at(-1)
     const last = staged.at(-1)
-    if (event.key === "Backspace" && text === "" && last) onRemove(last)
+    if (lastGroup) onRemoveGroup?.(lastGroup)
+    else if (last) onRemove(last)
   }
 
   return (
@@ -143,7 +176,7 @@ export function ParticipantInput({
           disabled && "opacity-60"
         )}
       >
-        {staged.length > 0 ? (
+        {staged.length + stagedGroups.length > 0 ? (
           <ul aria-label={messages.staged} className="contents">
             {staged.map((choice) => (
               <StagedChip
@@ -151,6 +184,15 @@ export function ParticipantInput({
                 label={participantChoiceLabel(choice)}
                 disabled={disabled}
                 onRemove={() => onRemove(choice)}
+              />
+            ))}
+            {stagedGroups.map((group) => (
+              <StagedChip
+                key={`group:${group.id}`}
+                label={group.label}
+                group
+                disabled={disabled}
+                onRemove={() => onRemoveGroup?.(group)}
               />
             ))}
           </ul>
@@ -171,11 +213,13 @@ export function ParticipantInput({
           spellCheck={false}
           enterKeyHint="done"
           placeholder={
-            staged.length > 0
+            staged.length + stagedGroups.length > 0
               ? messages.addMore
-              : canSearch
-                ? messages.addPlaceholder
-                : messages.addByEmail
+              : groups.length > 0
+                ? messages.addWithGroups
+                : canSearch
+                  ? messages.addPlaceholder
+                  : messages.addByEmail
           }
           aria-invalid={invalid || undefined}
           aria-describedby={invalid ? errorId : undefined}
@@ -187,8 +231,12 @@ export function ParticipantInput({
           }}
           onKeyDown={onKeyDown}
           onFocus={() => setFocused(true)}
-          onBlur={() => {
-            setFocused(false)
+          onBlur={(event) => {
+            // A press elsewhere takes the focus before it ends. Closing the list then would move
+            // what sits under the pointer, a role menu or Share, and the release would land on
+            // something else: the list closes once the press is over.
+            const field = event.currentTarget
+            pointer.afterRelease(() => setFocused(document.activeElement === field))
             if (EMAIL.test(typed) || typed.includes(",")) commitEmails()
           }}
           className="h-8 min-w-[10rem] flex-1 bg-transparent px-1.5 text-sm outline-none placeholder:text-muted-foreground"
@@ -205,7 +253,7 @@ export function ParticipantInput({
         {open
           ? options.map((option, index) => (
               <li
-                key={option.kind === "person" ? option.person.id : `email:${option.email}`}
+                key={optionKey(option)}
                 id={`${listId}-${index}`}
                 role="option"
                 aria-selected={index === current}
@@ -232,6 +280,20 @@ export function ParticipantInput({
                       ) : null}
                     </span>
                   </>
+                ) : option.kind === "group" ? (
+                  <>
+                    <span className="grid size-8 shrink-0 place-items-center rounded-full bg-muted-foreground/15 text-foreground/70">
+                      <Users className="size-4" aria-hidden="true" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-medium text-foreground">
+                        {option.group.label}
+                      </span>
+                      <span className="block truncate text-xs text-muted-foreground">
+                        {messages.group}
+                      </span>
+                    </span>
+                  </>
                 ) : (
                   <>
                     <span className="grid size-8 shrink-0 place-items-center rounded-full bg-muted-foreground/15 text-foreground/70">
@@ -256,12 +318,53 @@ export function ParticipantInput({
   )
 }
 
+/**
+ * Whether a pointer is pressed anywhere on the page, and a way to wait for its release: right away
+ * when nothing is pressed, after the press's click otherwise.
+ */
+function usePointerPress() {
+  const pressed = useRef(false)
+  useEffect(() => {
+    const press = () => {
+      pressed.current = true
+    }
+    const release = () => {
+      pressed.current = false
+    }
+    window.addEventListener("pointerdown", press, true)
+    window.addEventListener("pointerup", release, true)
+    window.addEventListener("pointercancel", release, true)
+    return () => {
+      window.removeEventListener("pointerdown", press, true)
+      window.removeEventListener("pointerup", release, true)
+      window.removeEventListener("pointercancel", release, true)
+    }
+  }, [])
+
+  return {
+    afterRelease(then: () => void) {
+      if (!pressed.current) return then()
+
+      const done = () => {
+        window.removeEventListener("pointerup", done, true)
+        window.removeEventListener("pointercancel", done, true)
+        // The click that ends the press comes right after its release: let it land first.
+        setTimeout(then, 0)
+      }
+      window.addEventListener("pointerup", done, true)
+      window.addEventListener("pointercancel", done, true)
+    },
+  }
+}
+
 function StagedChip({
   label,
+  group = false,
   disabled,
   onRemove,
 }: {
   readonly label: string
+  readonly group?: boolean
   readonly disabled: boolean
   readonly onRemove: () => void
 }) {
@@ -269,7 +372,13 @@ function StagedChip({
 
   return (
     <li className="flex h-7 max-w-full items-center gap-1.5 rounded-full bg-background pr-1 pl-1 text-xs font-medium text-foreground shadow-[0_0_0_1px_rgb(0_0_0/0.06)] dark:shadow-[0_0_0_1px_rgb(255_255_255/0.1)]">
-      <PersonAvatar name={label} size="xs" />
+      {group ? (
+        <span className="grid size-5 shrink-0 place-items-center rounded-full bg-muted-foreground/15 text-foreground/70">
+          <Users className="size-3" aria-hidden="true" />
+        </span>
+      ) : (
+        <PersonAvatar name={label} size="xs" />
+      )}
       <span className="min-w-0 truncate">{label}</span>
       <button
         type="button"
@@ -282,6 +391,14 @@ function StagedChip({
       </button>
     </li>
   )
+}
+
+function optionKey(option: Option): string {
+  return option.kind === "person"
+    ? option.person.id
+    : option.kind === "group"
+      ? `group:${option.group.id}`
+      : `email:${option.email}`
 }
 
 export function participantChoiceKey(choice: ParticipantChoice): string {

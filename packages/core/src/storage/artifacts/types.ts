@@ -2,7 +2,7 @@ import type { ArtifactKind } from "../../artifacts/kinds"
 import type { ArtifactOutline } from "../../artifacts/outline"
 import type { ArtifactReference } from "../../artifacts/references"
 import type { ArtifactThemeMode } from "../../artifacts/theme"
-import type { Principal } from "../../auth"
+import type { Principal, UserPrincipal } from "../../auth"
 import type { FileRef } from "../../blob-storage"
 
 export type { ArtifactKind, ArtifactOutline, ArtifactReference, ArtifactThemeMode }
@@ -262,10 +262,54 @@ export interface ListArtifactsInput {
   readonly owner?: Principal
   /** Only artifacts shared in this thread. */
   readonly threadId?: string
+  /**
+   * Only artifacts someone else owns that are shared directly with this user: with them, with one
+   * of their groups, or with everyone in the project.
+   */
+  readonly sharedWith?: ArtifactSharedWith
   /** Only artifacts of this kind. */
   readonly kind?: ArtifactKind
   readonly limit?: number
   readonly offset?: number
+}
+
+/** A user, with the groups they belong to, whom artifacts are shared with directly. */
+export interface ArtifactSharedWith {
+  readonly user: UserPrincipal
+  readonly groupIds: readonly string[]
+}
+
+/**
+ * Whom an artifact is shared with directly: one user, the members of one group, or everyone in the
+ * project.
+ */
+export type ArtifactAccessPrincipal =
+  | { readonly type: "user"; readonly id: string }
+  | { readonly type: "group"; readonly id: string }
+  | { readonly type: "project" }
+
+/** A viewer reads the artifact; an editor may also change it. */
+export type ArtifactAccessRole = "viewer" | "editor"
+
+/** One principal an artifact is shared with directly, and who shared it with them, when. */
+export interface ArtifactAccessEntry {
+  readonly principal: ArtifactAccessPrincipal
+  readonly role: ArtifactAccessRole
+  readonly addedBy: Principal
+  readonly addedAt: Date
+}
+
+export interface PutArtifactAccessInput {
+  readonly projectId: string
+  readonly artifactId: string
+  /** Each replaces what the artifact gave its principal before. */
+  readonly entries: readonly ArtifactAccessEntry[]
+}
+
+export interface DeleteArtifactAccessInput {
+  readonly projectId: string
+  readonly artifactId: string
+  readonly principal: ArtifactAccessPrincipal
 }
 
 export interface ListArtifactsResult {
@@ -826,8 +870,17 @@ export interface ArtifactStorage {
   /** Deletes a comment and its replies. `false` when there is no such comment. */
   deleteComment(input: ArtifactCommentKey): Promise<boolean>
   /**
-   * Deletes the artifact, every version, its restore points, its comments, its frame grants, and
-   * what it keeps for its readers. `false` when it does not exist.
+   * Deletes the artifact, every version, its restore points, its comments, its frame grants, whom
+   * it is shared with, and what it keeps for its readers. `false` when it does not exist.
    */
   delete(input: DeleteArtifactInput): Promise<boolean>
+  /**
+   * Whom the artifact is shared with directly, users first, then groups, then the project, each in
+   * id order. Empty for an artifact that does not exist.
+   */
+  listAccess(input: GetArtifactInput): Promise<ArtifactAccessEntry[]>
+  /** Shares the artifact with each entry's principal. Throws `artifact_not_found`. */
+  putAccess(input: PutArtifactAccessInput): Promise<void>
+  /** Stops sharing the artifact with the principal; `false` when it was not shared with them. */
+  deleteAccess(input: DeleteArtifactAccessInput): Promise<boolean>
 }

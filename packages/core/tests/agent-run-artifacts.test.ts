@@ -60,6 +60,10 @@ async function setup() {
   const deps = createTestRuntimeDeps()
   const host = new SixbHost({ id: projectId, ontology: [Task, Brief], ...deps, sandboxes })
   const { storage } = deps
+  // Members of the project: a link opens, and is listed, only while its owner is one.
+  for (const user of [alice, bob]) {
+    await storage.auth.users.create({ projectId, id: user.id, email: `${user.id}@example.com` })
+  }
 
   // Alice's conversation, with Bob taking part, and a turn Bob asked for running in it.
   await storage.agents.threads.create({ id: "thr_alice", projectId, ownerPrincipal: alice })
@@ -231,6 +235,28 @@ describe("a run's artifacts", () => {
       })
       .catch((error: unknown) => error)
     expect(refused).toMatchObject({ code: "artifact_not_found" })
+  })
+
+  // Guard proof: drop the `updatable` check from `linked`; Alice's notes, which the turn cannot
+  // write, are then named. Drop the link check, and the conversation's other plan is named too.
+  test("names what it may write that anyone with a link may view", async () => {
+    const { artifacts, as, document } = await setup()
+    const create = async (title: string) =>
+      (await artifacts.publish({ kind: "document", title, files: await document(`# ${title}\n`) }))
+        .artifact.id
+    const linked = await create("Plan")
+    const unlinked = await create("Other plan")
+    const elsewhere = (
+      await as(alice).artifacts.create({
+        kind: "document",
+        title: "Notes",
+        files: await document("# Notes\n"),
+      })
+    ).artifact.id
+    await as(alice).artifacts.links.create(linked)
+    await as(alice).artifacts.links.create(elsewhere)
+
+    expect(await artifacts.linked([linked, unlinked, elsewhere])).toEqual([linked])
   })
 
   // Guard proof: drop the holders from publishAccess in createArtifactAccessRule; Bob's turn then

@@ -113,6 +113,8 @@ const OPERATIONS: Readonly<Record<string, Operation>> = {
     session.artifacts.media(...(args as Parameters<AgentRunSession["artifacts"]["media"]>)),
   "artifacts.updatable": (session, [artifactId]) =>
     session.artifacts.updatable(artifactId as string),
+  "artifacts.linked": (session, [artifactIds]) =>
+    session.artifacts.linked(artifactIds as readonly string[]),
   "artifacts.publish": (session, [input]) =>
     session.artifacts.publish(input as Parameters<AgentRunSession["artifacts"]["publish"]>[0]),
   "artifacts.turnWrites": (session) => session.artifacts.turnWrites(),

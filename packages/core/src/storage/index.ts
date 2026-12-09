@@ -344,6 +344,9 @@ export type {
 } from "./ai-usage"
 export { AiUsageStorageError, aggregateAiModelCallUsage, InMemoryAiUsageStorage } from "./ai-usage"
 export type {
+  ArtifactAccessEntry,
+  ArtifactAccessPrincipal,
+  ArtifactAccessRole,
   ArtifactBoardPreviewRecord,
   ArtifactBoardPreviewSize,
   ArtifactCommentAnchor,
@@ -372,6 +375,7 @@ export type {
   ArtifactReference,
   ArtifactRestorePointReason,
   ArtifactRestorePointRecord,
+  ArtifactSharedWith,
   ArtifactStateEntry,
   ArtifactStateKeyInput,
   ArtifactStateScope,
@@ -390,6 +394,7 @@ export type {
   CopyArtifactInput,
   CreateArtifactCommentInput,
   CreateArtifactInput,
+  DeleteArtifactAccessInput,
   DeleteArtifactInput,
   DeleteExpiredArtifactFrameGrantsInput,
   FindArtifactFrameGrantInput,
@@ -408,6 +413,7 @@ export type {
   ListReferencingVersionsInput,
   PublishArtifactVersionInput,
   PublishedArtifactVersion,
+  PutArtifactAccessInput,
   PutArtifactBoardPreviewsInput,
   ResolveArtifactCommentInput,
   RestoreArtifactInput,
@@ -979,11 +985,13 @@ export type {
   ListShareGrantsInput,
   ListShareGrantsResult,
   RevokeShareGrantInput,
+  ShareArtifactTarget,
   ShareAuthoritySnapshot,
   ShareAuthoritySnapshotV1,
   ShareGrantRecord,
   ShareGrantStorage,
   ShareGrantStorageErrorCode,
+  ShareGrantTarget,
 } from "./share-grants"
 export { InMemoryShareGrantStorage, ShareGrantStorageError } from "./share-grants"
 export type {

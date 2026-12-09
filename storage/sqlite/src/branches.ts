@@ -113,6 +113,7 @@ export const SQLITE_BRANCH_EMPTIED_TABLES = [
   "agent_memory_files",
   "agent_memory_revisions",
   "agent_token_rates",
+  "artifact_access",
   "artifact_comments",
   "artifact_threads",
   "artifact_turn_writes",

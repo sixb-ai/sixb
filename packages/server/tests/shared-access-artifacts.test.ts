@@ -209,12 +209,14 @@ async function setup() {
     return { grantId, invitation, cookie, guestId: session.guestId, request, name, nameLive }
   }
 
+  // Her browser sends its CSRF token with every request, as it must with a change.
   const asMarie = (method: string, path: string, body?: unknown) =>
     app.fetch(
       new Request(`http://api.localhost${path}`, {
         method,
         headers: {
-          cookie: marieCookie,
+          cookie: `${marieCookie}; sixb_csrf_app=csrf_1`,
+          "x-sixb-csrf": "csrf_1",
           ...(body === undefined ? {} : { "content-type": "application/json" }),
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -285,7 +287,10 @@ describe("a shared link's guest", () => {
 
     const read = await guest.request("GET", `/api/artifacts/${canvasId}`)
     expect(read.status).toBe(200)
-    expect(await read.json()).toMatchObject({ artifact: { id: canvasId }, access: "read" })
+    const detail = await read.json()
+    expect(detail).toMatchObject({ artifact: { id: canvasId }, access: "read" })
+    // Its link opens an object, whose artifacts it reads at every version.
+    expect(detail).not.toHaveProperty("latestOnly")
     expect(read.headers.get("cache-control")).toBe("no-store")
 
     const version = await guest.request("GET", `/api/artifacts/${canvasId}/versions/latest`)
@@ -870,3 +875,115 @@ function guestStateOf(
   }
   return undefined
 }
+
+describe("a link to an artifact", () => {
+  // Guard proof: drop `readsLatestOnly` from the getArtifact route (routes/artifacts.ts); the
+  // guest is then listed both versions.
+  test("lets its guest read the artifact's latest version until its owner revokes it", async () => {
+    const { marie, asMarie, visit, put, canvasId, otherId } = await setup()
+    await marie.artifacts.freeze(otherId)
+    await marie.artifacts.update(otherId, {
+      kind: "document",
+      title: "Budget, final",
+      files: await put({ "document.md": "# Budget, final\n" }),
+    })
+
+    const created = await asMarie("POST", `/api/artifacts/${otherId}/links`)
+    expect(created.status).toBe(201)
+    expect(created.headers.get("cache-control")).toBe("no-store")
+    const { link } = (await created.json()) as {
+      link: { id: string; artifactId: string; url: string }
+    }
+    expect(link.artifactId).toBe(otherId)
+    const secret = link.url.slice(link.url.lastIndexOf("/") + 1)
+    expect(link.url).toEndWith(`/s/${secret}`)
+
+    // Whoever may change the artifact can copy the link again.
+    const sharing = await asMarie("GET", `/api/artifacts/${otherId}/sharing`)
+    expect(await sharing.json()).toMatchObject({
+      links: [{ id: link.id, artifactId: otherId, url: link.url }],
+    })
+
+    const guest = await visit({ grant: { id: link.id }, secret } as Parameters<typeof visit>[0])
+    const read = await guest.request("GET", `/api/artifacts/${otherId}`)
+    expect(read.status).toBe(200)
+    const body = (await read.json()) as {
+      access: string
+      versions: { version: number }[]
+      latestOnly?: boolean
+    }
+    expect(body.access).toBe("read")
+    expect(body.versions.map((version) => version.version)).toEqual([2])
+    expect(body.latestOnly).toBe(true)
+    expect((await guest.request("GET", `/api/artifacts/${otherId}/versions/1`)).status).toBe(404)
+    expect((await guest.request("GET", `/api/artifacts/${otherId}/versions/2`)).status).toBe(200)
+    // The canvas the meeting holds is not what this link opens.
+    expect((await guest.request("GET", `/api/artifacts/${canvasId}`)).status).toBe(403)
+    // A guest makes no link of their own.
+    expect((await guest.request("POST", `/api/artifacts/${otherId}/links`)).status).toBe(403)
+
+    const revoked = await asMarie("POST", `/api/artifacts/links/${link.id}/revoke`)
+    expect(revoked.status).toBe(200)
+    const gone = (await revoked.json()) as { link: { id: string; revokedAt?: string } }
+    expect(gone.link).toMatchObject({ id: link.id, revokedAt: expect.any(String) })
+    expect(gone.link).not.toHaveProperty("url")
+    expect((await guest.request("GET", `/api/artifacts/${otherId}`)).status).toBe(401)
+    expect((await asMarie("POST", "/api/artifacts/links/shr_missing/revoke")).status).toBe(404)
+  })
+
+  test("lets its guest read none of the data the artifact queries", async () => {
+    const { marie, asMarie, visit, put } = await setup()
+    const live = await marie.artifacts.create({
+      kind: "canvas",
+      title: "Every meeting",
+      files: await put({
+        [CANVAS_FILE]: JSON.stringify({
+          items: [
+            { id: "agenda", type: "board", file: "boards/agenda.html", x: 0, y: 0, w: 390, h: 844 },
+          ],
+        }),
+        "boards/agenda.html": "<main><h1>Meetings</h1></main>\n",
+        "queries/meetings.json": JSON.stringify({ kind: "start", objectTypeId: "Meeting" }),
+      }),
+    })
+    const { link } = (await (
+      await asMarie("POST", `/api/artifacts/${live.artifact.id}/links`)
+    ).json()) as { link: { id: string; url: string } }
+    const guest = await visit({
+      grant: { id: link.id },
+      secret: link.url.slice(link.url.lastIndexOf("/") + 1),
+    } as Parameters<typeof visit>[0])
+
+    const query = `/api/artifacts/${live.artifact.id}/versions/1/queries/meetings`
+    const mine = (await (await asMarie("GET", query)).json()) as { objects: unknown[] }
+    expect(mine.objects).toHaveLength(2)
+    // The link opens the artifact alone: the meetings it reads stay the team's.
+    expect((await guest.request("GET", query)).status).toBe(403)
+  })
+
+  test("lets its guest comment under a name, in threads the team's own stay out of", async () => {
+    const { marie, asMarie, visit, otherId } = await setup()
+    const { link } = (await (await asMarie("POST", `/api/artifacts/${otherId}/links`)).json()) as {
+      link: { id: string; url: string }
+    }
+    const guest = await visit({
+      grant: { id: link.id },
+      secret: link.url.slice(link.url.lastIndexOf("/") + 1),
+    } as Parameters<typeof visit>[0])
+    const path = `/api/artifacts/${otherId}/comments`
+    await marie.artifacts.addComment(otherId, { body: "Team only" })
+
+    expect((await guest.name("Ava Martin")).status).toBe(200)
+    const added = await guest.request("POST", path, { body: "Is this final?" })
+    expect(added.status).toBe(201)
+    const comment = (await added.json()) as { id: string }
+    await marie.artifacts.addComment(otherId, { body: "Yes", parentId: comment.id })
+
+    const bodies = async (response: Response) =>
+      ((await response.json()) as { comments: { body: string }[] }).comments.map(
+        (each) => each.body
+      )
+    expect(await bodies(await guest.request("GET", path))).toEqual(["Is this final?", "Yes"])
+    expect(await bodies(await asMarie("GET", path))).toEqual(["Team only", "Is this final?", "Yes"])
+  })
+})

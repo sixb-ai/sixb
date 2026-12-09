@@ -39,10 +39,12 @@ export {
 } from "./ai-usage/record"
 export { normalizeAiModelCallUsage } from "./ai-usage/usage"
 export {
+  artifactAccessPrincipalId,
   artifactStateBytes,
   artifactStorageErrors,
   checkArtifactStateWrite,
   othersCommented,
+  parseArtifactAccessRow,
   parseArtifactBoardPreviewRow,
   parseArtifactCommentRow,
   parseArtifactFrameGrantRow,

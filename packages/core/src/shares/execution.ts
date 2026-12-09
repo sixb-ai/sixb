@@ -38,11 +38,17 @@ export class ShareError extends Error {
 type ShareTargetObjectTypeId<TDefinition extends ShareDefinition> =
   TDefinition["target"]["objectTypeId"]
 
-/** Public lifecycle view. Durable secrets and authority internals never cross this boundary. */
+/**
+ * Public lifecycle view of a link to an object. Durable secrets and authority internals never
+ * cross this boundary.
+ */
 export type SharedAccessGrant = Omit<
   ShareGrantRecord,
-  "projectId" | "authoritySnapshot" | "authorityDigest" | "tokenHash"
->
+  "projectId" | "authoritySnapshot" | "authorityDigest" | "tokenHash" | "target" | "expiresAt"
+> & {
+  readonly target: ObjectRef
+  readonly expiresAt: Date
+}
 
 export interface SharedAccessInvitation {
   readonly grant: SharedAccessGrant
@@ -329,7 +335,8 @@ export function createSharesRuntime(
       } catch (error) {
         throw storageFailure("load for revocation", error)
       }
-      if (!current) return null
+      // A link to an artifact is its owner's to revoke, through the artifact.
+      if (!current || "artifactId" in current.target) return null
       // Do not turn grant ids into an existence oracle. Missing definitions and grants outside the
       // caller's management authority are indistinguishable from missing grants. Trusted code
       // manages every Share.
@@ -463,9 +470,18 @@ function publicGrant(record: ShareGrantRecord): SharedAccessGrant {
     authoritySnapshot: _authoritySnapshot,
     authorityDigest: _authorityDigest,
     tokenHash: _tokenHash,
+    target,
+    expiresAt,
     ...grant
   } = record
-  return structuredClone(grant)
+  // A Share definition's link opens an object and expires: `sixb:` ids are the framework's.
+  if ("artifactId" in target || expiresAt === undefined) {
+    throw new ShareError(
+      "storage_failure",
+      `[Sixb] Share grant '${record.id}' is not a link to an object.`
+    )
+  }
+  return structuredClone({ ...grant, target, expiresAt })
 }
 
 function storageFailure(operation: string, cause?: unknown): ShareError {

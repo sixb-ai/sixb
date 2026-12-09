@@ -468,6 +468,14 @@ describe("Share definitions", () => {
     expect(() =>
       validateSharesAtStartup({ shares: [ProposalShare, ProposalShare], ...runtime })
     ).toThrow("Duplicate Share id: proposal")
+    // `sixb:` ids are the framework's own, such as every link to an artifact.
+    const reserved = defineShare("sixb:artifact", {
+      target: Proposal,
+      grants: ({ target }) => [can.view(target)],
+    })
+    expect(() => validateSharesAtStartup({ shares: [reserved], ...runtime })).toThrow(
+      "Share id 'sixb:artifact' starts with 'sixb:'"
+    )
 
     const managers = defineGroup("share-managers")
     const role = defineRole("proposal-sharer", {

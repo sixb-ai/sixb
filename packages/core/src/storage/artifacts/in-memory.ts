@@ -12,6 +12,8 @@ import {
   turnUndoable,
 } from "./record"
 import type {
+  ArtifactAccessEntry,
+  ArtifactAccessPrincipal,
   ArtifactBoardPreviewRecord,
   ArtifactCommentKey,
   ArtifactCommentRecord,
@@ -22,6 +24,7 @@ import type {
   ArtifactRecord,
   ArtifactRestorePointReason,
   ArtifactRestorePointRecord,
+  ArtifactSharedWith,
   ArtifactStateEntry,
   ArtifactStateKeyInput,
   ArtifactStateScope,
@@ -36,6 +39,7 @@ import type {
   CopyArtifactInput,
   CreateArtifactCommentInput,
   CreateArtifactInput,
+  DeleteArtifactAccessInput,
   DeleteArtifactInput,
   DeleteExpiredArtifactFrameGrantsInput,
   FindArtifactFrameGrantInput,
@@ -54,6 +58,7 @@ import type {
   ListReferencingVersionsInput,
   PublishArtifactVersionInput,
   PublishedArtifactVersion,
+  PutArtifactAccessInput,
   PutArtifactBoardPreviewsInput,
   ResolveArtifactCommentInput,
   RestoreArtifactInput,
@@ -76,6 +81,8 @@ interface StoredArtifact {
   readonly turnWrites: ReadonlyMap<string, ArtifactTurnWriteRecord>
   /** Oldest first. */
   readonly comments: readonly ArtifactCommentRecord[]
+  /** Whom it is shared with directly, by {@link accessKey}. */
+  readonly access: ReadonlyMap<string, ArtifactAccessEntry>
 }
 
 interface ThreadLink {
@@ -156,6 +163,7 @@ export class InMemoryArtifactStorage implements ArtifactStorage {
           restorePoints: [],
           turnWrites: new Map(),
           comments: [],
+          access: new Map(),
         },
         content,
         input.turnRunId
@@ -352,11 +360,12 @@ export class InMemoryArtifactStorage implements ArtifactStorage {
   async list(input: ListArtifactsInput): Promise<ListArtifactsResult> {
     const matching = [...this.artifacts.values()]
       .filter(
-        ({ record, threads }) =>
-          record.projectId === input.projectId &&
-          (!input.owner || principalsEqual(record.owner, input.owner)) &&
-          (input.kind === undefined || record.kind === input.kind) &&
-          (input.threadId === undefined || threads.has(input.threadId))
+        (stored) =>
+          stored.record.projectId === input.projectId &&
+          (!input.owner || principalsEqual(stored.record.owner, input.owner)) &&
+          (input.kind === undefined || stored.record.kind === input.kind) &&
+          (input.threadId === undefined || stored.threads.has(input.threadId)) &&
+          (input.sharedWith === undefined || sharedWith(stored, input.sharedWith))
       )
       .map(({ record }) => record)
       .sort(
@@ -432,8 +441,9 @@ export class InMemoryArtifactStorage implements ArtifactStorage {
       threads: new Map([[input.threadId, { sharedAt, copied: true }]]),
       restorePoints: [],
       turnWrites: new Map(),
-      // Comments stay with the original.
+      // Comments, and whom it is shared with, stay with the original.
       comments: [],
+      access: new Map(),
     })
     return structuredClone(record)
   }
@@ -717,6 +727,35 @@ export class InMemoryArtifactStorage implements ArtifactStorage {
     return this.deleteArtifact(artifactKey(input.projectId, input.id))
   }
 
+  async listAccess(input: GetArtifactInput): Promise<ArtifactAccessEntry[]> {
+    const stored = this.artifacts.get(artifactKey(input.projectId, input.id))
+    const entries = [...(stored?.access.values() ?? [])]
+    return structuredClone(entries.sort((left, right) => compareAccess(left, right)))
+  }
+
+  async putAccess(input: PutArtifactAccessInput): Promise<void> {
+    const key = artifactKey(input.projectId, input.artifactId)
+    const stored = this.artifacts.get(key)
+    if (!stored) throw artifactStorageErrors.notFound(input.artifactId)
+
+    const access = new Map(stored.access)
+    for (const entry of input.entries) {
+      access.set(accessKey(entry.principal), structuredClone(entry))
+    }
+    this.artifacts.set(key, { ...stored, access })
+  }
+
+  async deleteAccess(input: DeleteArtifactAccessInput): Promise<boolean> {
+    const key = artifactKey(input.projectId, input.artifactId)
+    const stored = this.artifacts.get(key)
+    if (!stored?.access.has(accessKey(input.principal))) return false
+
+    const access = new Map(stored.access)
+    access.delete(accessKey(input.principal))
+    this.artifacts.set(key, { ...stored, access })
+    return true
+  }
+
   snapshot(): InMemoryArtifactSnapshot {
     return structuredClone({
       artifacts: this.artifacts,
@@ -755,6 +794,33 @@ export class InMemoryArtifactStorage implements ArtifactStorage {
     }
     return this.artifacts.delete(key)
   }
+}
+
+function accessKey(principal: ArtifactAccessPrincipal): string {
+  return principal.type === "project" ? "project" : `${principal.type}\0${principal.id}`
+}
+
+const ACCESS_ORDER = { user: 0, group: 1, project: 2 } as const
+
+/** Users first, then groups, then the project, each in code-unit order, as SQLite sorts text. */
+function compareAccess(left: ArtifactAccessEntry, right: ArtifactAccessEntry): number {
+  const byType = ACCESS_ORDER[left.principal.type] - ACCESS_ORDER[right.principal.type]
+  if (byType !== 0) return byType
+  const leftId = "id" in left.principal ? left.principal.id : ""
+  const rightId = "id" in right.principal ? right.principal.id : ""
+  return leftId < rightId ? -1 : leftId > rightId ? 1 : 0
+}
+
+/** Someone else's artifact, shared directly with the user, one of their groups, or the project. */
+function sharedWith(stored: StoredArtifact, reader: ArtifactSharedWith): boolean {
+  if (principalsEqual(stored.record.owner, reader.user)) return false
+  return [...stored.access.values()].some(({ principal }) =>
+    principal.type === "project"
+      ? true
+      : principal.type === "user"
+        ? principal.id === reader.user.id
+        : reader.groupIds.includes(principal.id)
+  )
 }
 
 function latestOf(stored: StoredArtifact): ArtifactVersionRecord {

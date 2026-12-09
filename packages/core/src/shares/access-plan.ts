@@ -11,7 +11,10 @@ const MAX_SCOPED_ACTION_SUBJECTS = 4_096
 const MAX_SCOPED_ACTION_IDENTIFIER_CHARACTERS = 1_000_000
 
 /** One capability paired with the exact resources it authorizes. */
-export type ShareScopedGrant = ShareScopedViewGrant | ShareScopedActionGrant
+export type ShareScopedGrant =
+  | ShareScopedViewGrant
+  | ShareScopedActionGrant
+  | ShareScopedArtifactGrant
 
 export interface ShareScopedViewGrant {
   readonly kind: "object.view"
@@ -22,6 +25,12 @@ export interface ShareScopedActionGrant {
   readonly kind: "action.apply"
   readonly actionId: string
   readonly subjects: readonly ObjectRef[]
+}
+
+/** Reading one artifact, at its latest version, as a link to it lets its guest. */
+export interface ShareScopedArtifactGrant {
+  readonly kind: "artifact.read"
+  readonly artifactId: string
 }
 
 /** Internal authority compiled from a delegation such as a shared-access grant. */
@@ -35,7 +44,7 @@ interface CapturedViewGrant {
   readonly rootCount: number
 }
 
-type CapturedGrant = CapturedViewGrant | ShareScopedActionGrant
+type CapturedGrant = CapturedViewGrant | ShareScopedActionGrant | ShareScopedArtifactGrant
 
 interface ActionCaptureBudget {
   subjectCount: number
@@ -83,6 +92,14 @@ function captureAccessPlanGrants(input: ShareAccessPlan): {
         break
       case "action.apply":
         grants.push(captureActionGrant(grant, index, budget))
+        break
+      case "artifact.read":
+        grants.push(
+          Object.freeze({
+            kind: "artifact.read",
+            artifactId: nonEmpty(grant.artifactId, `Scoped grant ${index} artifact id`),
+          })
+        )
         break
       default:
         throw new Error(`[Sixb] Unknown scoped grant kind '${String(kind)}'.`)
@@ -189,7 +206,7 @@ function assembleAccessPlanSnapshot(
   selection: SelectedObjectReadScope
 ): ShareAccessPlan {
   const grants = capturedGrants.map((grant): ShareScopedGrant => {
-    if (grant.kind === "action.apply") return grant
+    if (grant.kind !== "object.view") return grant
     const roots = Object.freeze(
       selection.roots.slice(grant.rootStart, grant.rootStart + grant.rootCount)
     )
@@ -211,6 +228,13 @@ export function objectReadScopeForAccessPlan(plan: ShareAccessPlan): SelectedObj
       )
     ),
   })
+}
+
+/** The artifacts a plan lets its holder read. */
+export function artifactReadsForAccessPlan(plan: ShareAccessPlan): readonly string[] {
+  return Object.freeze(
+    plan.grants.flatMap((grant) => (grant.kind === "artifact.read" ? [grant.artifactId] : []))
+  )
 }
 
 function nonEmpty(value: unknown, label: string): string {

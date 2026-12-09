@@ -7,6 +7,8 @@ import {
   normalizeRevokeShareGrantInput,
   normalizeShareGrantCreate,
   parseShareGrantRecord,
+  shareGrantExpired,
+  shareGrantOpens,
 } from "./record"
 import type {
   CreateShareGrantInput,
@@ -70,11 +72,9 @@ export class InMemoryShareGrantStorage implements ShareGrantStorage {
           record.projectId === normalized.projectId &&
           (normalized.definitionId === undefined ||
             record.definitionId === normalized.definitionId) &&
-          (normalized.target === undefined ||
-            (record.target.objectTypeId === normalized.target.objectTypeId &&
-              record.target.primaryId === normalized.target.primaryId)) &&
+          (normalized.target === undefined || shareGrantOpens(record, normalized.target)) &&
           (normalized.includeRevoked || record.revokedAt === undefined) &&
-          (normalized.includeExpired || record.expiresAt.getTime() > normalized.now.getTime())
+          (normalized.includeExpired || !shareGrantExpired(record, normalized.now))
       )
       .sort(compareShareGrants)
 

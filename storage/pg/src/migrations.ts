@@ -502,6 +502,8 @@ export const postgresStorageMigrations = defineStorageMigrations<PostgresMigrati
     pgSql("125-compact-replacement-plans", compactReplacementPlansSql),
     pgSql("126-drop-rule-states", dropRuleStatesSql),
     pgSql("127-drop-workflow-interventions", dropWorkflowInterventionsSql),
+    pgSql("128-artifact-access", artifactAccessSql),
+    pgSql("129-artifact-links", artifactLinksSql),
   ],
 })
 
@@ -651,3 +653,5 @@ import dropRuleStatesSql from "./migrations/126-drop-rule-states.sql" with { typ
 import dropWorkflowInterventionsSql from "./migrations/127-drop-workflow-interventions.sql" with {
   type: "text",
 }
+import artifactAccessSql from "./migrations/128-artifact-access.sql" with { type: "text" }
+import artifactLinksSql from "./migrations/129-artifact-links.sql" with { type: "text" }

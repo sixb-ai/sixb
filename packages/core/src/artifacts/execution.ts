@@ -9,8 +9,11 @@ import type { SharedAccessDelegationRef } from "../execution/types"
 import type { ObjectQuery } from "../objects/query/ir"
 import type { PropertyToken } from "../ontology/tokens"
 import type { SixbRuntimeContext } from "../runtime/types"
+import type { SecurityDefinitionCatalog } from "../security"
 import { ArtifactStorageError } from "../storage/artifacts/errors"
 import type {
+  ArtifactAccessEntry,
+  ArtifactAccessPrincipal,
   ArtifactCommentAuthor,
   ArtifactFile,
   ArtifactGuest,
@@ -41,6 +44,14 @@ import { type DocumentQueryResult, documentData } from "./frames/document-data"
 import { type ArtifactHolding, readableHoldings } from "./holders"
 import type { ArtifactKind } from "./kinds"
 import { ARTIFACT_HOLDERS_LIMIT, ARTIFACT_LIMITS, ARTIFACT_STATE_LIMITS } from "./limits"
+import {
+  type ArtifactLink,
+  createArtifactLink,
+  getArtifactLink,
+  listArtifactLinks,
+  revokeArtifactLink,
+  revokeArtifactLinks,
+} from "./links"
 import { firstArtifactDocument, keepsDocument } from "./live/state"
 import {
   isMediaFile,
@@ -78,6 +89,14 @@ import {
   parseArtifactQuery,
 } from "./queries"
 import { runArtifactQuery } from "./run-query"
+import {
+  type ArtifactShareEntry,
+  assertSharer,
+  assertWithinSharingLimit,
+  checkShareEntries,
+  directAccessOf,
+  shareablePrincipal,
+} from "./sharing"
 import {
   requestVideoExport,
   resolveVideoMedia,
@@ -164,6 +183,11 @@ export interface ListArtifactsRuntimeInput {
    * the conversation; otherwise the caller's own among them.
    */
   readonly threadId?: string
+  /**
+   * Only the artifacts others shared with the caller directly: with them, one of their groups, or
+   * everyone in the project. Only a user has any.
+   */
+  readonly sharedWithMe?: boolean
   /** Only artifacts of this kind. */
   readonly kind?: ArtifactKind
   readonly limit?: number
@@ -171,9 +195,53 @@ export interface ListArtifactsRuntimeInput {
 }
 
 /**
- * The artifacts the caller reaches: its own, those shared in a conversation it reads, and those
- * held by an object it reads, as {@link ArtifactAccess} says. System code reaches every artifact in
- * the project, and an access token no conversation's.
+ * Whom an artifact is shared with, and what else reaches it, as the caller sees it. The app shows
+ * each of them where it can be removed: a person or link in the Share dialog, a conversation or an
+ * object where it is opened.
+ */
+export interface ArtifactSharing {
+  /** Who owns it, and alone shares it. */
+  readonly owner: Principal
+  /** Whom its owner shared it with directly, users first, then groups, then the project. */
+  readonly people: readonly ArtifactAccessEntry[]
+  /** The conversations the caller reads that share it. */
+  readonly conversations: readonly ArtifactSharingConversation[]
+  /** The objects the caller reads that hold it, as `holders` lists them. */
+  readonly holders: ArtifactHolders
+  /**
+   * The links that let anyone holding one read it, newest first: whoever may change it sees them,
+   * so they know who reads each change. Only its owner creates or revokes one.
+   */
+  readonly links: readonly ArtifactLink[]
+}
+
+/** The links that let anyone holding one read an artifact. Only its owner manages them. */
+export interface ArtifactLinksRuntime {
+  /**
+   * Creates a link to the artifact: whoever opens it reads the artifact's latest version, and
+   * follows it as it changes, until the link is revoked or its owner leaves the project. Throws
+   * `artifact_not_found`, `not_shared` for whoever cannot read it, and `not_allowed` for anyone
+   * else but its owner.
+   */
+  create(artifactId: string): Promise<ArtifactLink>
+  /**
+   * Revokes a link: whoever opened it reads nothing more from their next request on, and their
+   * live connection closes within seconds. Revoking it again returns its first revocation; `null`
+   * when there is no such link, or it is not the caller's to revoke.
+   */
+  revoke(linkId: string): Promise<ArtifactLink | null>
+}
+
+/** A conversation that shares an artifact. */
+export interface ArtifactSharingConversation {
+  readonly threadId: string
+  readonly title?: string
+}
+
+/**
+ * The artifacts the caller reaches: its own, those shared with it directly, those shared in a
+ * conversation it reads, and those held by an object it reads, as {@link ArtifactAccess} says.
+ * System code reaches every artifact in the project, and an access token no conversation's.
  */
 export interface ArtifactsRuntime extends ArtifactCommentsRuntime {
   /** Creates an artifact owned by the caller, with its first version. */
@@ -212,10 +280,31 @@ export interface ArtifactsRuntime extends ArtifactCommentsRuntime {
   /** `null` when the caller cannot read it. */
   get(artifactId: string): Promise<ArtifactRecord | null>
   /**
-   * The caller's own artifacts, or a conversation's, most recently updated first. One the caller
-   * reaches only through an object is opened from that object: see `holders`.
+   * The caller's own artifacts, a conversation's, or those shared with the caller directly, most
+   * recently updated first. One the caller reaches only through an object is opened from that
+   * object: see `holders`.
    */
   list(input?: ListArtifactsRuntimeInput): Promise<ListArtifactsResult>
+  /**
+   * Whom the artifact is shared with, and the conversations and objects the caller reads that
+   * reach it. `null` when the caller cannot read the artifact.
+   */
+  sharing(artifactId: string): Promise<ArtifactSharing | null>
+  /**
+   * Shares the artifact with users, by id or by email, groups, or everyone in the project, each as
+   * a viewer or an editor; sharing with someone again replaces their role. Only its owner can.
+   * Returns whom it is shared with now. Throws `artifact_not_found`, `not_shared` for whoever
+   * cannot read it, `not_allowed` for anyone else but its owner, and `invalid_share` for an
+   * inactive or unknown user, an unknown group, or its owner.
+   */
+  share(artifactId: string, entries: readonly ArtifactShareEntry[]): Promise<ArtifactAccessEntry[]>
+  /**
+   * Stops sharing the artifact with a user, a group, or the project: it applies at their next
+   * request. Only its owner can. `false` when it was not shared with them; throws as `share` does.
+   */
+  unshare(artifactId: string, principal: ArtifactAccessPrincipal): Promise<boolean>
+  /** The links that let anyone holding one read an artifact. */
+  readonly links: ArtifactLinksRuntime
   /**
    * The objects that hold the artifact in a property, among those the caller reads with that
    * property: the first {@link ARTIFACT_HOLDERS_LIMIT}, in a stable order. `null` when the caller
@@ -521,6 +610,15 @@ function accessRuleIn(
       if (await threads.read(threadId)) return "update"
       return isRuntimeAllowed(runtime, { kind: "agentThreads.observe" }) ? "read" : null
     },
+    direct: async (artifact) => {
+      // A link to the artifact lets its guest read it.
+      if (authority.type === "delegated") {
+        return authority.artifactRead.includes(artifact.id) ? "read" : null
+      }
+      if (authority.type !== "principal") return null
+      const entries = await artifacts.listAccess({ projectId: runtime.projectId, id: artifact.id })
+      return directAccessOf(entries, authority.context)
+    },
     holders: async (artifact) => {
       let access: HolderAccess = null
       const holdings = readableHoldings({
@@ -577,6 +675,13 @@ export function createArtifactsRuntime(
     readonly rendersInSandboxes?: boolean
     /** The project has a transcription model, which transcribes what its media say. */
     readonly transcribesMedia?: boolean
+    /** The groups the project defines, which an artifact is shared with by id. */
+    readonly security?: SecurityDefinitionCatalog
+    /**
+     * People sign in only through production's handover, for sessions it caps: a link, anonymous
+     * and long-lived, would let them in without it.
+     */
+    readonly signsInThroughProduction?: boolean
   } = {}
 ): ArtifactsRuntime {
   const authority = resolveRuntimeAuthorizationForProject(runtime)
@@ -827,10 +932,20 @@ export function createArtifactsRuntime(
     return reached && reached.access !== "none" ? reached.artifact : null
   }
 
+  /**
+   * A link to the artifact shows its guest only the latest version: what its owner removes is gone
+   * from their view too.
+   */
+  const latestOnly = (artifactId: string): boolean =>
+    authority.type === "delegated" && authority.artifactRead.includes(artifactId)
+
   /** The version with its artifact; `null` when the caller cannot read it or there is none. */
   const readVersion = async (artifactId: string, number: number | "latest") => {
     const artifact = await getReadable(artifactId)
     if (!artifact) return null
+    if (number !== "latest" && number !== artifact.latestVersion && latestOnly(artifactId)) {
+      return null
+    }
 
     const version = await requireStorage().getVersion({
       projectId: runtime.projectId,
@@ -1070,11 +1185,12 @@ export function createArtifactsRuntime(
 
     async listRestorePoints(artifactId) {
       if (!(await getReadable(artifactId))) return null
+      if (latestOnly(artifactId)) return []
       return requireStorage().listRestorePoints({ projectId: runtime.projectId, id: artifactId })
     },
 
     async getRestorePoint(artifactId, revision) {
-      if (!(await getReadable(artifactId))) return null
+      if (!(await getReadable(artifactId)) || latestOnly(artifactId)) return null
       return requireStorage().getRestorePoint({
         projectId: runtime.projectId,
         artifactId,
@@ -1127,6 +1243,19 @@ export function createArtifactsRuntime(
     async list(input = {}) {
       if (!caller) return { artifacts: [], hasMore: false, total: 0 }
 
+      if (input.sharedWithMe === true) {
+        const context = authority.type === "principal" ? authority.context : null
+        if (context?.principal.type !== "user") return { artifacts: [], hasMore: false, total: 0 }
+        return requireStorage().list({
+          projectId: runtime.projectId,
+          sharedWith: { user: context.principal, groupIds: context.groupIds },
+          ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
+          ...(input.kind === undefined ? {} : { kind: input.kind }),
+          ...(input.limit === undefined ? {} : { limit: input.limit }),
+          ...(input.offset === undefined ? {} : { offset: input.offset }),
+        })
+      }
+
       // Whoever reads a conversation reads every artifact it shares; anyone else, their own in it.
       const everyShared =
         input.threadId !== undefined && (await rule().conversation(input.threadId)) !== null
@@ -1159,6 +1288,107 @@ export function createArtifactsRuntime(
         holders.push(holderObject(runtime, holding))
       }
       return { holders, hasMore: false }
+    },
+
+    async sharing(artifactId) {
+      const access = rule()
+      const artifact = await requireStorage().get({ projectId: runtime.projectId, id: artifactId })
+      const reaches = artifact ? await access.accessTo(artifact) : "none"
+      if (!artifact || reaches === "none") return null
+
+      const conversations: ArtifactSharingConversation[] = []
+      const threadIds = await requireStorage().listThreadIds({
+        projectId: runtime.projectId,
+        id: artifactId,
+      })
+      const readable: string[] = []
+      for (const threadId of threadIds) {
+        if ((await access.conversation(threadId)) !== null) readable.push(threadId)
+      }
+      if (readable.length > 0 && runtime.storage.agents) {
+        const threads = await runtime.storage.agents.threads.getByIds({
+          projectId: runtime.projectId,
+          ids: readable,
+        })
+        const titles = new Map(threads.map((thread) => [thread.id, thread.title]))
+        for (const threadId of readable) {
+          const title = titles.get(threadId)
+          conversations.push({ threadId, ...(title ? { title } : {}) })
+        }
+      }
+
+      const [people, holders, links] = await Promise.all([
+        requireStorage().listAccess({ projectId: runtime.projectId, id: artifactId }),
+        artifacts.holders(artifactId),
+        reaches === "owner" || reaches === "update" ? listArtifactLinks(runtime, artifactId) : [],
+      ])
+      return {
+        owner: artifact.owner,
+        people,
+        conversations,
+        holders: holders ?? { holders: [], hasMore: false },
+        links,
+      }
+    },
+
+    async share(artifactId, entries) {
+      const sharer = requireCaller()
+      const reached = await reach(artifactId)
+      if (!reached) throw notFound(artifactId)
+      assertSharer(artifactId, reached.access)
+
+      const checked = await checkShareEntries({
+        runtime,
+        security: options.security,
+        artifact: reached.artifact,
+        entries,
+      })
+      const storage = requireStorage()
+      assertWithinSharingLimit(
+        await storage.listAccess({ projectId: runtime.projectId, id: artifactId }),
+        checked
+      )
+
+      const addedAt = new Date()
+      await storage.putAccess({
+        projectId: runtime.projectId,
+        artifactId,
+        entries: checked.map((entry) => ({ ...entry, addedBy: sharer, addedAt })),
+      })
+      return storage.listAccess({ projectId: runtime.projectId, id: artifactId })
+    },
+
+    async unshare(artifactId, principal) {
+      const reached = await reach(artifactId)
+      if (!reached) throw notFound(artifactId)
+      assertSharer(artifactId, reached.access)
+
+      return requireStorage().deleteAccess({
+        projectId: runtime.projectId,
+        artifactId,
+        principal: shareablePrincipal(principal),
+      })
+    },
+
+    links: {
+      async create(artifactId) {
+        const reached = await reach(artifactId)
+        if (!reached) throw notFound(artifactId)
+        assertSharer(artifactId, reached.access)
+
+        return createArtifactLink({
+          runtime,
+          artifact: reached.artifact,
+          signsInThroughProduction: options.signsInThroughProduction ?? false,
+        })
+      },
+
+      async revoke(linkId) {
+        const link = await getArtifactLink(runtime, linkId)
+        // Not the caller's to revoke reads as no link at all.
+        if (!link || (await reach(link.artifactId))?.access !== "owner") return null
+        return revokeArtifactLink(runtime, link.id, requireCaller())
+      },
     },
 
     async getVersion(artifactId, version) {
@@ -1321,12 +1551,23 @@ export function createArtifactsRuntime(
 
     async listVersions(artifactId, input = {}) {
       if (!(await getReadable(artifactId))) return null
+      if (latestOnly(artifactId)) {
+        const latest = await readVersion(artifactId, "latest")
+        const versions = latest && (input.offset ?? 0) === 0 ? [latest.version] : []
+        return { versions, hasMore: false, total: latest ? 1 : 0 }
+      }
       return requireStorage().listVersions({ projectId: runtime.projectId, artifactId, ...input })
     },
 
     async delete(artifactId) {
       if ((await reach(artifactId))?.access !== "owner") return false
-      return requireStorage().delete({ projectId: runtime.projectId, id: artifactId })
+      const deleted = await requireStorage().delete({
+        projectId: runtime.projectId,
+        id: artifactId,
+      })
+      // Its links open nothing now; revoked, they say so wherever they are listed.
+      if (deleted) await revokeArtifactLinks(runtime, artifactId, requireCaller())
+      return deleted
     },
 
     state(artifactId) {

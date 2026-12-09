@@ -1011,10 +1011,11 @@ async function open(
   const artifact = await input.artifacts.get(artifactId)
   if (!artifact) throw publishError(OPEN_TOOL, `there is no artifact '${artifactId}' you can read`)
 
-  const [installed, updatable, latest] = await Promise.all([
+  const [installed, updatable, latest, linked] = await Promise.all([
     input.installed,
     input.artifacts.updatable(artifactId),
     input.artifacts.getVersion(artifactId, artifact.latestVersion),
+    input.artifacts.linked([artifactId]).then((ids) => ids.includes(artifactId)),
   ])
   if (!latest) {
     throw new Error(`[SixbAgent] Version ${artifact.latestVersion} of '${artifactId}' is missing.`)
@@ -1026,6 +1027,7 @@ async function open(
     await installed.replace(handle, { artifact, version: latest }, storedFiles(latest), signal, {
       edited: latest.origin?.threadId !== input.threadId,
       readOnly,
+      linked,
     })
   } catch (error) {
     if (signal.aborted) throw error
@@ -1047,6 +1049,7 @@ async function open(
     version: latest.version,
     revision: latest.revision,
     readOnly,
+    ...(linked ? { linked: true } : {}),
     ...(directory ? { directory } : {}),
   }
 }

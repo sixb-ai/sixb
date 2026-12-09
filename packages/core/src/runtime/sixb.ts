@@ -156,6 +156,8 @@ function createExecutionFacades<TParams extends Record<string, unknown>>(
   const artifacts = createArtifactsRuntime(runtime, dependencies.blobStorage, {
     rendersInSandboxes: dependencies.rendersInSandboxes,
     transcribesMedia: dependencies.definitions.models?.audio?.transcription !== undefined,
+    security: dependencies.definitions.security,
+    signsInThroughProduction: dependencies.signsInThroughProduction,
   })
   // An Action run this caller requests, from `actions` or from an object, reaches artifacts as
   // the caller does.

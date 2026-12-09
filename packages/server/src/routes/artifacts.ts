@@ -1,6 +1,7 @@
 import {
   type ArtifactAccess,
   type ArtifactContentInput,
+  type ArtifactLink,
   type ArtifactMedia,
   type ArtifactMediaPart,
   type ArtifactRecord,
@@ -32,6 +33,7 @@ import {
   videoSceneStills,
 } from "@sixb/core/internal/artifacts/publish"
 import type {
+  ArtifactAccessEntry,
   ArtifactCommentRecord,
   ArtifactRestorePointRecord,
   PublishedArtifactVersion,
@@ -39,6 +41,7 @@ import type {
 import type { Elysia } from "elysia"
 import { ZodError } from "zod"
 import { accessTokenSecurityRequirement } from "../auth/access-token-boundary"
+import type { ResolvedSixbApiBrowserPolicy } from "../auth/browser-origin"
 import { requestActor, requestAuthState, requireRequestSixb } from "../auth/scope"
 import {
   createFileContentResponse,
@@ -58,6 +61,7 @@ import {
   ArtifactErrorResponseSchema,
   ArtifactFrameResponseSchema,
   ArtifactHolderListResponseSchema,
+  ArtifactLinkParamsSchema,
   ArtifactListQuerySchema,
   ArtifactListResponseSchema,
   ArtifactMediaContentQuerySchema,
@@ -67,11 +71,13 @@ import {
   ArtifactPdfDownloadQuerySchema,
   ArtifactPdfQuerySchema,
   ArtifactPdfResponseSchema,
+  ArtifactPeopleResponseSchema,
   ArtifactQueryParamsSchema,
   ArtifactResponseSchema,
   ArtifactRestorePointListResponseSchema,
   ArtifactRestorePointParamsSchema,
   ArtifactRestorePointSchema,
+  ArtifactSharingResponseSchema,
   ArtifactStateParamsSchema,
   ArtifactStateResponseSchema,
   ArtifactThreadListResponseSchema,
@@ -81,6 +87,7 @@ import {
   ArtifactVideoExportResponseSchema,
   ArtifactVideoStillParamsSchema,
   ClearArtifactStateResponseSchema,
+  CreateArtifactLinkResponseSchema,
   DeleteArtifactCommentResponseSchema,
   DeleteArtifactResponseSchema,
   DeleteArtifactStateResponseSchema,
@@ -89,14 +96,19 @@ import {
   PublishedArtifactResponseSchema,
   ResolveArtifactCommentBodySchema,
   RestoreArtifactBodySchema,
+  RevokeArtifactLinkResponseSchema,
   SetArtifactStateBodySchema,
   SetArtifactStateResponseSchema,
+  ShareArtifactBodySchema,
+  UnshareArtifactQuerySchema,
+  UnshareArtifactResponseSchema,
   UpdateArtifactBodySchema,
 } from "../schemas/artifacts"
 import { FileContentQuerySchema, ShareGrantQuerySchema } from "../schemas/files"
 import { handleRouteError, parseOptionalInt, toIsoString } from "../utils/http"
 import { serializeThreads } from "./agents"
 import { handleObjectQueryError } from "./objects"
+import { setNoStore, shareLinkUrl } from "./share-grants"
 
 type RouteSet = { status?: number | string }
 
@@ -341,6 +353,29 @@ async function restorePointRefusal(context: unknown, artifactId: string, set: Ro
   return { error: "Restore point not found", code: "restore_point_not_found" as const }
 }
 
+/**
+ * Whom an artifact is shared with, as the API returns them: a user with their display name and
+ * nothing else of their profile, never an email; a group with its label.
+ */
+function peopleBody(host: SixbHostView, people: readonly ArtifactAccessEntry[]) {
+  return Promise.all(
+    people.map(async (entry) => {
+      const { principal } = entry
+      const name =
+        principal.type === "user"
+          ? await userName(host, principal.id)
+          : principal.type === "group"
+            ? host.definitions.security.getGroupById(principal.id)?.label
+            : undefined
+      return { ...entry, ...(name ? { name } : {}), addedAt: toIsoString(entry.addedAt) }
+    })
+  )
+}
+
+async function userName(host: SixbHostView, id: string): Promise<string | undefined> {
+  return (await host.storage.auth?.users.getById({ projectId: host.id, id }))?.displayName
+}
+
 /** The refusal for what the caller may do with an artifact, once that is known. */
 function refusalFor(access: ArtifactAccess | null, set: RouteSet) {
   if (access !== "none") return notFound(set)
@@ -349,6 +384,19 @@ function refusalFor(access: ArtifactAccess | null, set: RouteSet) {
   return {
     error: "Artifact not shared with you",
     code: "not_shared" as const,
+  }
+}
+
+/** A link to an artifact as the API returns it: its address while it still opens. */
+function linkBody(link: ArtifactLink, browser: ResolvedSixbApiBrowserPolicy) {
+  return {
+    id: link.id,
+    artifactId: link.artifactId,
+    owner: link.owner,
+    ...(link.revokedAt === undefined ? { url: shareLinkUrl(browser, link.secret) } : {}),
+    createdAt: link.createdAt.toISOString(),
+    ...(link.revokedAt === undefined ? {} : { revokedAt: link.revokedAt.toISOString() }),
+    ...(link.revokedBy === undefined ? {} : { revokedBy: link.revokedBy }),
   }
 }
 
@@ -369,6 +417,7 @@ function handleArtifactRouteError(error: unknown, set: RouteSet) {
         break
       case "invalid_artifact":
       case "invalid_comment":
+      case "invalid_share":
       case "invalid_state":
       case "name_required":
         set.status = 400
@@ -842,6 +891,12 @@ async function artifactMediaContentResponse(
   }
 }
 
+/** Whether the caller is a guest of a link to the artifact, which shows only its latest version. */
+function readsLatestOnly(context: unknown, artifactId: string): boolean {
+  const grants = requestAuthState(context).sharedSession?.access.grants ?? []
+  return grants.some((grant) => grant.kind === "artifact.read" && grant.artifactId === artifactId)
+}
+
 /**
  * Whether the caller sees the pictures of a version's boards. A version that holds queries has its
  * boards pictured with its author's answers, which a shared link's guest, whose link grants its
@@ -883,7 +938,11 @@ function boardRenderKey(
   return item?.type === "board" ? item.renderKey : undefined
 }
 
-export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
+export function registerArtifactRoutes(
+  app: Elysia,
+  host: SixbHostView,
+  browser: ResolvedSixbApiBrowserPolicy
+) {
   return app
     .get(
       "/api/artifacts",
@@ -894,6 +953,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
           const offset = parseOptionalInt(query.offset)
           const result = await requireRequestSixb(context).artifacts.list({
             ...(query.thread === undefined ? {} : { threadId: query.thread }),
+            ...(query.sharedWithMe === "true" ? { sharedWithMe: true } : {}),
             ...(query.kind === undefined ? {} : { kind: query.kind }),
             ...(limit === undefined ? {} : { limit }),
             ...(offset === undefined ? {} : { offset }),
@@ -917,7 +977,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
         detail: {
           summary: "List artifacts",
           description:
-            "The caller's artifacts, most recently updated first. With thread, every artifact the conversation shares, for whoever reads it.",
+            "The caller's artifacts, most recently updated first. With thread, every artifact the conversation shares, for whoever reads it. With sharedWithMe=true, the artifacts others shared with the caller directly.",
           tags: [OPENAPI_TAGS.artifacts.name],
           operationId: "listArtifacts",
           security: accessTokenSecurityRequirement("listArtifacts"),
@@ -972,10 +1032,16 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
           // Deleted since the decision.
           if (!artifact) return notFound(context.set)
 
+          // A guest of a link to the artifact sees only its latest version.
+          const latestOnly = readsLatestOnly(context, artifactId)
+          const shown = latestOnly
+            ? versions.versions.filter((version) => version.version === artifact.latestVersion)
+            : versions.versions
           return ArtifactResponseSchema.parse({
             artifact: artifactBody(artifact),
-            versions: versions.versions.map(versionBody),
+            versions: shown.map(versionBody),
             access,
+            ...(latestOnly ? { latestOnly: true } : {}),
           })
         } catch (error) {
           return handleArtifactRouteError(error, context.set)
@@ -1025,6 +1091,179 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
           tags: [OPENAPI_TAGS.artifacts.name],
           operationId: "listArtifactHolders",
           security: accessTokenSecurityRequirement("listArtifactHolders"),
+        },
+      }
+    )
+    .get(
+      "/api/artifacts/:artifactId/sharing",
+      async (context) => {
+        try {
+          const { artifactId } = context.params
+          const sharing = await requireRequestSixb(context).artifacts.sharing(artifactId)
+          if (!sharing) return await refusal(context, artifactId, context.set)
+
+          const ownerName =
+            sharing.owner.type === "user" ? await userName(host, sharing.owner.id) : undefined
+          return ArtifactSharingResponseSchema.parse({
+            ...sharing,
+            owner: { principal: sharing.owner, ...(ownerName ? { name: ownerName } : {}) },
+            people: await peopleBody(host, sharing.people),
+            links: sharing.links.map((link) => linkBody(link, browser)),
+          })
+        } catch (error) {
+          return handleArtifactRouteError(error, context.set)
+        }
+      },
+      {
+        params: ArtifactParamsSchema,
+        response: {
+          200: ArtifactSharingResponseSchema,
+          403: ArtifactErrorResponseSchema,
+          404: ArtifactErrorResponseSchema,
+          501: ArtifactErrorResponseSchema,
+        },
+        detail: {
+          summary: "Get whom an artifact is shared with",
+          description:
+            "Whom its owner shared the artifact with directly, and the conversations and objects you read that also reach it. Whoever reads the artifact may ask.",
+          tags: [OPENAPI_TAGS.artifacts.name],
+          operationId: "getArtifactSharing",
+          security: accessTokenSecurityRequirement("getArtifactSharing"),
+        },
+      }
+    )
+    .post(
+      "/api/artifacts/:artifactId/sharing/people",
+      async (context) => {
+        try {
+          const { entries } = ShareArtifactBodySchema.parse(context.body)
+          const people = await requireRequestSixb(context).artifacts.share(
+            context.params.artifactId,
+            entries
+          )
+          return ArtifactPeopleResponseSchema.parse({ people: await peopleBody(host, people) })
+        } catch (error) {
+          return handleArtifactRouteError(error, context.set)
+        }
+      },
+      {
+        params: ArtifactParamsSchema,
+        body: ShareArtifactBodySchema,
+        response: {
+          200: ArtifactPeopleResponseSchema,
+          400: ArtifactErrorResponseSchema,
+          403: ArtifactErrorResponseSchema,
+          404: ArtifactErrorResponseSchema,
+          501: ArtifactErrorResponseSchema,
+        },
+        detail: {
+          summary: "Share an artifact",
+          description:
+            "Shares the artifact with users, groups, or everyone in the project, each as a viewer or an editor. Sharing with someone again replaces their role. Only its owner can.",
+          tags: [OPENAPI_TAGS.artifacts.name],
+          operationId: "shareArtifact",
+          security: accessTokenSecurityRequirement("shareArtifact"),
+        },
+      }
+    )
+    .delete(
+      "/api/artifacts/:artifactId/sharing/people",
+      async (context) => {
+        try {
+          const query = UnshareArtifactQuerySchema.parse(context.query)
+          const removed = await requireRequestSixb(context).artifacts.unshare(
+            context.params.artifactId,
+            query.type === "project"
+              ? { type: "project" }
+              : { type: query.type, id: query.id ?? "" }
+          )
+          return UnshareArtifactResponseSchema.parse({ removed })
+        } catch (error) {
+          return handleArtifactRouteError(error, context.set)
+        }
+      },
+      {
+        params: ArtifactParamsSchema,
+        query: UnshareArtifactQuerySchema,
+        response: {
+          200: UnshareArtifactResponseSchema,
+          400: ArtifactErrorResponseSchema,
+          403: ArtifactErrorResponseSchema,
+          404: ArtifactErrorResponseSchema,
+          501: ArtifactErrorResponseSchema,
+        },
+        detail: {
+          summary: "Stop sharing an artifact",
+          description:
+            "Stops sharing the artifact with a user, a group, or the project; it applies at their next request. Only its owner can.",
+          tags: [OPENAPI_TAGS.artifacts.name],
+          operationId: "unshareArtifact",
+          security: accessTokenSecurityRequirement("unshareArtifact"),
+        },
+      }
+    )
+    .post(
+      "/api/artifacts/:artifactId/links",
+      async (context) => {
+        setNoStore(context.set)
+        try {
+          const created = await requireRequestSixb(context).artifacts.links.create(
+            context.params.artifactId
+          )
+          context.set.status = 201
+          return CreateArtifactLinkResponseSchema.parse({ link: linkBody(created, browser) })
+        } catch (error) {
+          return handleArtifactRouteError(error, context.set)
+        }
+      },
+      {
+        params: ArtifactParamsSchema,
+        response: {
+          201: CreateArtifactLinkResponseSchema,
+          403: ArtifactErrorResponseSchema,
+          404: ArtifactErrorResponseSchema,
+          501: ArtifactErrorResponseSchema,
+        },
+        detail: {
+          summary: "Create a link to an artifact",
+          description:
+            "Creates a link that lets anyone holding it read the artifact's latest version, and follow it as it changes, until the link is revoked or the artifact's owner leaves the project. Only its owner can; whoever may change the artifact can copy the link again from its sharing.",
+          tags: [OPENAPI_TAGS.artifacts.name],
+          operationId: "createArtifactLink",
+          security: accessTokenSecurityRequirement("createArtifactLink"),
+        },
+      }
+    )
+    .post(
+      "/api/artifacts/links/:linkId/revoke",
+      async (context) => {
+        try {
+          const link = await requireRequestSixb(context).artifacts.links.revoke(
+            context.params.linkId
+          )
+          if (!link) {
+            context.set.status = 404
+            return { error: "[SixbServer] Artifact link not found.", code: "link_not_found" }
+          }
+          return RevokeArtifactLinkResponseSchema.parse({ link: linkBody(link, browser) })
+        } catch (error) {
+          return handleArtifactRouteError(error, context.set)
+        }
+      },
+      {
+        params: ArtifactLinkParamsSchema,
+        response: {
+          200: RevokeArtifactLinkResponseSchema,
+          404: ArtifactErrorResponseSchema,
+          501: ArtifactErrorResponseSchema,
+        },
+        detail: {
+          summary: "Revoke a link to an artifact",
+          description:
+            "Revokes the link: whoever opened it reads nothing more from their next request on, and their live connection closes within seconds. Revoking it again returns its first revocation. Only the artifact's owner can; for anyone else it is not found.",
+          tags: [OPENAPI_TAGS.artifacts.name],
+          operationId: "revokeArtifactLink",
+          security: accessTokenSecurityRequirement("revokeArtifactLink"),
         },
       }
     )

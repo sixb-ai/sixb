@@ -5,6 +5,9 @@ import { compileShareAccessPlan } from "./compiler"
 import { ShareDefinitionError } from "./errors"
 import type { ShareDefinition } from "./types"
 
+/** Ids Sixb keeps for links it defines itself, such as `sixb:artifact`. */
+const FRAMEWORK_SHARE_PREFIX = "sixb:"
+
 /** Cross-validate discovered Share definitions after ontology and Actions are registered. */
 export function validateSharesAtStartup(input: {
   readonly shares: readonly ShareDefinition[]
@@ -16,6 +19,11 @@ export function validateSharesAtStartup(input: {
     const share = snapshotShareDefinition(authoredShare)
     if (byId.has(share.id)) {
       throw invalid(`Duplicate Share id: ${share.id}`)
+    }
+    if (share.id.startsWith(FRAMEWORK_SHARE_PREFIX)) {
+      throw invalid(
+        `Share id '${share.id}' starts with '${FRAMEWORK_SHARE_PREFIX}', which Sixb keeps for its own links. Rename the Share.`
+      )
     }
     compileShareAccessPlan({
       share,

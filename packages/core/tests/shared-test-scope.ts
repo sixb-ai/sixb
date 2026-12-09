@@ -1,6 +1,7 @@
 import { createDelegatedRequestScope } from "../src/execution/scopes"
 import type { SharedAccessDelegationRef } from "../src/execution/types"
 import {
+  artifactReadsForAccessPlan,
   objectReadScopeForAccessPlan,
   type ShareAccessPlan,
   snapshotShareAccessPlan,
@@ -30,6 +31,7 @@ export function createSharedTestScope(input: {
         ? grant.subjects.map((subject) => ({ actionId: grant.actionId, subject }))
         : []
     ),
+    artifactRead: artifactReadsForAccessPlan(access),
     delegation: input.delegation,
   })
 }

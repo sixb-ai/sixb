@@ -1121,6 +1121,8 @@ export const fr: Translation<AgentMessages> = {
     addPlaceholder: "Ajouter des personnes par nom ou e-mail",
     addByEmail: "Ajouter des personnes par e-mail",
     addMore: "Ajouter d’autres personnes",
+    addWithGroups: "Ajouter des personnes ou des groupes",
+    group: "Groupe",
     suggestions: "Personnes",
     addEmail: (email) => `Ajouter ${email}`,
     invalidEmail: "Saisissez une adresse e-mail, par exemple collegue@example.com.",

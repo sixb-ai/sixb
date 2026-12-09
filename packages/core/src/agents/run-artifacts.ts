@@ -8,6 +8,7 @@ import {
   artifactTransactionRules,
 } from "../artifacts/execution"
 import type { ArtifactKind } from "../artifacts/kinds"
+import { artifactHasLink } from "../artifacts/links"
 import { appendArtifactLive, changedBoards } from "../artifacts/live/presence"
 import { firstArtifactDocument } from "../artifacts/live/state"
 import { withMergedWrite } from "../artifacts/publish/merge"
@@ -58,6 +59,11 @@ export interface AgentRunArtifacts {
    * writing it here would share it in this one.
    */
   updatable(artifactId: string): Promise<ArtifactRecord | null>
+  /**
+   * Of these artifacts, those the run may write that anyone with a link may view: each version it
+   * publishes reaches the link's guests too.
+   */
+  linked(artifactIds: readonly string[]): Promise<readonly string[]>
   /**
    * Publish as the run: a new artifact owned by the conversation's owner, or the latest version of
    * an updatable one, authored by the requester, with the run and its conversation as origin. A
@@ -149,6 +155,18 @@ export function agentRunArtifacts(
     query: async (...args) => (await sdk()).artifacts.query(...args),
     media: async (...args) => (await sdk()).artifacts.media(...args),
     updatable,
+
+    async linked(artifactIds) {
+      const reached = await Promise.all(
+        artifactIds.map(async (artifactId) =>
+          (await artifactHasLink(storage, projectId, artifactId)) &&
+          (await updatable(artifactId)) !== null
+            ? artifactId
+            : null
+        )
+      )
+      return reached.filter((artifactId) => artifactId !== null)
+    },
 
     async publish(input) {
       const [{ threadId, owner }, { artifacts: reader, blobs, execution }] = await Promise.all([

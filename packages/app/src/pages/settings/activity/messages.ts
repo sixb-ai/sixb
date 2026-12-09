@@ -36,6 +36,7 @@ export const en = {
     moreFailed: "The next visits could not be loaded.",
     sharedLink: "Shared link",
     sharedLinkId: (suffix: string) => `Link ending ${suffix}`,
+    artifactLink: "Artifact",
     pageViews: (count: number, formatted: string) =>
       plural("en", count, { one: "1 page view", other: `${formatted} page views` }),
     interactions: (count: number, formatted: string) =>
@@ -171,6 +172,7 @@ export const fr: Translation<ActivityMessages> = {
     moreFailed: "Les visites suivantes n’ont pas pu être chargées.",
     sharedLink: "Lien partagé",
     sharedLinkId: (suffix: string) => `Lien finissant par ${suffix}`,
+    artifactLink: "Artefact",
     pageViews: (count: number, formatted: string) =>
       plural("fr", count, { one: `${formatted} page vue`, other: `${formatted} pages vues` }),
     interactions: (count: number, formatted: string) =>

@@ -4,6 +4,7 @@ import type { AuthorizablePrincipal } from "../../execution/types"
 import { stableJsonStringify } from "../../json"
 import type { ObjectRef } from "../../ontology"
 import { snapshotShareAccessPlan } from "../../shares/access-plan"
+import { SHARE_LINK_SECRET_PATTERN } from "../../shares/link"
 import { ShareGrantStorageError } from "./errors"
 import type {
   CreateShareGrantInput,
@@ -14,6 +15,7 @@ import type {
   RevokeShareGrantInput,
   ShareAuthoritySnapshot,
   ShareGrantRecord,
+  ShareGrantTarget,
 } from "./types"
 
 const DEFAULT_LIST_LIMIT = 50
@@ -22,21 +24,27 @@ const MAX_DESTINATION_PATH_LENGTH = 4_096
 const SHA256_HEX = /^[0-9a-f]{64}$/
 const SHARED_APP_PATH_PREFIX = "/s"
 
+/** The definition of every link to an artifact, which Sixb issues: no project's Share has it. */
+export const ARTIFACT_LINK_DEFINITION_ID = "sixb:artifact"
+
 /** Normalize, detach, and derive every persisted field owned by Share grant storage. */
 export function normalizeShareGrantCreate(input: CreateShareGrantInput): ShareGrantRecord {
   if (!isRecord(input)) throw invalidInput("Share grant create input must be an object.")
   const projectId = identifier(input.projectId, "Project id")
   const id = identifier(input.id, "Share grant id")
   const definitionId = identifier(input.definitionId, "Share definition id")
-  const target = normalizeObjectRef(input.target, "Share target")
+  const target = normalizeTarget(input.target)
+  if (!definesTarget(definitionId, target)) throw invalidInput(DEFINITION_TARGET_MISMATCH)
   const issuedBy = normalizeAuthorizablePrincipal(input.issuedBy, "Share issuer")
   const authoritySnapshot = normalizeAuthoritySnapshot(input.authoritySnapshot, target)
   const tokenHash = sha256(input.tokenHash, "Share token hash")
+  const linkSecret = keptSecret(input.linkSecret, target, tokenHash, invalidInput)
   const destinationPath = normalizeDestinationPath(input.destinationPath)
   const createdAt = inputDate(input.createdAt, "Share creation time")
-  const expiresAt = inputDate(input.expiresAt, "Share expiry time")
+  const expiresAt =
+    input.expiresAt === undefined ? undefined : inputDate(input.expiresAt, "Share expiry time")
 
-  if (expiresAt.getTime() <= createdAt.getTime()) {
+  if (expiresAt && expiresAt.getTime() <= createdAt.getTime()) {
     throw invalidInput("Share expiry time must be later than creation time.")
   }
 
@@ -49,9 +57,10 @@ export function normalizeShareGrantCreate(input: CreateShareGrantInput): ShareGr
     authoritySnapshot,
     authorityDigest: shareAuthorityDigest(authoritySnapshot),
     tokenHash,
+    ...(linkSecret === undefined ? {} : { linkSecret }),
     destinationPath,
     createdAt,
-    expiresAt,
+    ...(expiresAt === undefined ? {} : { expiresAt }),
   }
 }
 
@@ -63,7 +72,8 @@ export function parseShareGrantRecord(input: unknown): ShareGrantRecord {
     const projectId = identifier(input.projectId, "Project id")
     const id = identifier(input.id, "Share grant id")
     const definitionId = identifier(input.definitionId, "Share definition id")
-    const target = normalizeObjectRef(input.target, "Share target")
+    const target = normalizeTarget(input.target)
+    if (!definesTarget(definitionId, target)) throw invalidRecord(DEFINITION_TARGET_MISMATCH)
     const issuedBy = normalizeAuthorizablePrincipal(input.issuedBy, "Share issuer")
     const authoritySnapshot = normalizeAuthoritySnapshot(input.authoritySnapshot, target)
     const authorityDigest = sha256(input.authorityDigest, "Share authority digest")
@@ -72,10 +82,15 @@ export function parseShareGrantRecord(input: unknown): ShareGrantRecord {
       throw invalidRecord("Share authority digest does not match its snapshot.")
     }
     const tokenHash = sha256(input.tokenHash, "Share token hash")
+    const linkSecret = keptSecret(input.linkSecret, target, tokenHash, invalidRecord)
     const destinationPath = normalizeDestinationPath(input.destinationPath)
     const createdAt = storedDate(input.createdAt, "Share creation time")
-    const expiresAt = storedDate(input.expiresAt, "Share expiry time")
-    if (expiresAt.getTime() <= createdAt.getTime()) {
+    if (input.expiresAt === null) {
+      throw invalidRecord("A Share's expiry must be omitted rather than null.")
+    }
+    const expiresAt =
+      input.expiresAt === undefined ? undefined : storedDate(input.expiresAt, "Share expiry time")
+    if (expiresAt && expiresAt.getTime() <= createdAt.getTime()) {
       throw invalidRecord("Share expiry time must be later than creation time.")
     }
 
@@ -107,9 +122,10 @@ export function parseShareGrantRecord(input: unknown): ShareGrantRecord {
       authoritySnapshot,
       authorityDigest,
       tokenHash,
+      ...(linkSecret === undefined ? {} : { linkSecret }),
       destinationPath,
       createdAt,
-      expiresAt,
+      ...(expiresAt === undefined ? {} : { expiresAt }),
       ...(revokedAt === undefined ? {} : { revokedAt }),
       ...(revokedBy === undefined ? {} : { revokedBy }),
     }
@@ -151,8 +167,7 @@ export function normalizeListShareGrantsInput(
     input.definitionId === undefined
       ? undefined
       : identifier(input.definitionId, "Share definition id")
-  const target =
-    input.target === undefined ? undefined : normalizeObjectRef(input.target, "Share target")
+  const target = input.target === undefined ? undefined : normalizeTarget(input.target)
   const includeRevoked = optionalBoolean(input.includeRevoked, "includeRevoked")
   const includeExpired = optionalBoolean(input.includeExpired, "includeExpired")
   const now = inputDate(input.now, "Share grant list time")
@@ -199,7 +214,10 @@ export function shareAuthorityDigest(snapshot: ShareAuthoritySnapshot): string {
   return createHash("sha256").update(stableJsonStringify(snapshot)).digest("hex")
 }
 
-function normalizeAuthoritySnapshot(value: unknown, target: ObjectRef): ShareAuthoritySnapshot {
+function normalizeAuthoritySnapshot(
+  value: unknown,
+  target: ShareGrantTarget
+): ShareAuthoritySnapshot {
   if (!isRecord(value) || value.version !== 1 || !isRecord(value.access)) {
     throw invalidInput("Share authority snapshot version is unsupported.")
   }
@@ -215,8 +233,23 @@ function normalizeAuthoritySnapshot(value: unknown, target: ObjectRef): ShareAut
   return Object.freeze({ version: 1, access })
 }
 
-function assertAccessTargets(access: ShareAuthoritySnapshot["access"], target: ObjectRef): void {
+function assertAccessTargets(
+  access: ShareAuthoritySnapshot["access"],
+  target: ShareGrantTarget
+): void {
+  if ("artifactId" in target) {
+    for (const grant of access.grants) {
+      if (grant.kind !== "artifact.read" || grant.artifactId !== target.artifactId) {
+        throw invalidInput("A link to an artifact only reads that artifact.")
+      }
+    }
+    return
+  }
+
   for (const grant of access.grants) {
+    if (grant.kind === "artifact.read") {
+      throw invalidInput("A link to an object reads no artifact of its own.")
+    }
     if (grant.kind === "object.view") {
       for (const root of grant.selection.roots) {
         if (!sameObjectRef(root.anchor, target)) {
@@ -231,6 +264,74 @@ function assertAccessTargets(access: ShareAuthoritySnapshot["access"], target: O
       }
     }
   }
+}
+
+/** Whether a grant opens `target`: the same artifact, or the same object. */
+export function shareGrantOpens(grant: ShareGrantRecord, target: ShareGrantTarget): boolean {
+  if ("artifactId" in grant.target || "artifactId" in target) {
+    return (
+      "artifactId" in grant.target &&
+      "artifactId" in target &&
+      grant.target.artifactId === target.artifactId
+    )
+  }
+  return sameObjectRef(grant.target, target)
+}
+
+/** Whether a grant has expired by `now`; one without an expiry never does. */
+export function shareGrantExpired(grant: ShareGrantRecord, now: Date): boolean {
+  return grant.expiresAt !== undefined && grant.expiresAt.getTime() <= now.getTime()
+}
+
+/**
+ * A row's target columns as a grant's target: the artifact when it has one, the object
+ * otherwise.
+ */
+export function shareGrantTargetFromColumns(columns: {
+  readonly objectTypeId: unknown
+  readonly primaryId: unknown
+  readonly artifactId: unknown
+}): unknown {
+  return columns.artifactId === null || columns.artifactId === undefined
+    ? { objectTypeId: columns.objectTypeId, primaryId: columns.primaryId }
+    : { artifactId: columns.artifactId }
+}
+
+const DEFINITION_TARGET_MISMATCH = `A Share grant targets an artifact exactly when its definition is '${ARTIFACT_LINK_DEFINITION_ID}'.`
+
+/**
+ * A link to an artifact keeps its secret, which must be the one its hash finds; a link to an object
+ * keeps none.
+ */
+function keptSecret(
+  value: unknown,
+  target: ShareGrantTarget,
+  tokenHash: string,
+  refuse: (message: string) => ShareGrantStorageError
+): string | undefined {
+  if (!("artifactId" in target)) {
+    if (value !== undefined && value !== null) throw refuse("A link to an object keeps no secret.")
+    return undefined
+  }
+  if (typeof value !== "string" || !SHARE_LINK_SECRET_PATTERN.test(value)) {
+    throw refuse("A link to an artifact keeps its secret.")
+  }
+  if (createHash("sha256").update(value).digest("hex") !== tokenHash) {
+    throw refuse("A link's secret must be the one its token hash finds.")
+  }
+  return value
+}
+
+/** A link to an artifact is Sixb's own, and nothing else is: its access is trusted as stored. */
+function definesTarget(definitionId: string, target: ShareGrantTarget): boolean {
+  return "artifactId" in target === (definitionId === ARTIFACT_LINK_DEFINITION_ID)
+}
+
+function normalizeTarget(value: unknown): ShareGrantTarget {
+  if (isRecord(value) && "artifactId" in value) {
+    return Object.freeze({ artifactId: identifier(value.artifactId, "Share target artifact id") })
+  }
+  return normalizeObjectRef(value, "Share target")
 }
 
 function sameObjectRef(left: ObjectRef, right: ObjectRef): boolean {

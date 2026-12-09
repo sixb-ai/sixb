@@ -28,17 +28,23 @@ const PAGE_SIZE = 24
 const ALL = "all"
 
 /**
- * Every artifact the reader can open, most recently updated first, as cards with a preview of
- * each, filtered by kind (`?kind=sheet`). More load as the reader scrolls to the end.
+ * The reader's artifacts, or those others shared with them (`?shared=true`), most recently updated
+ * first, as cards with a preview of each, filtered by kind (`?kind=sheet`). More load as the reader
+ * scrolls to the end.
  */
 export function ArtifactsPage() {
   const { gallery: messages, viewer } = useArtifactMessages()
   usePageTitle(messages.title)
   const [params, setParams] = useSearchParams()
   const kind = ARTIFACT_KINDS.find((candidate) => candidate === params.get("kind"))
+  const shared = params.get("shared") === "true"
   const list = useInfiniteQuery({
     ...listArtifactsInfiniteOptions({
-      query: { limit: String(PAGE_SIZE), ...(kind ? { kind } : {}) },
+      query: {
+        limit: String(PAGE_SIZE),
+        ...(kind ? { kind } : {}),
+        ...(shared ? { sharedWithMe: "true" as const } : {}),
+      },
     }),
     // The next page's offset, as the query carries it.
     initialPageParam: "0",
@@ -63,6 +69,13 @@ export function ArtifactsPage() {
     setParams(updated, { replace: true })
   }
 
+  const chooseWhose = (next: boolean) => {
+    const updated = new URLSearchParams(params)
+    if (next) updated.set("shared", "true")
+    else updated.delete("shared")
+    setParams(updated, { replace: true })
+  }
+
   return (
     <div className="mx-auto flex w-full max-w-[76rem] flex-col gap-8 px-4 pt-8 pb-16 sm:px-6 sm:pt-12 lg:px-10">
       <header className="flex flex-col gap-2">
@@ -74,9 +87,12 @@ export function ArtifactsPage() {
 
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
         <KindFilter kind={kind} onChange={choose} />
-        <span className="text-[13px] text-muted-foreground tabular-nums" aria-live="polite">
-          {total === undefined ? null : messages.count(total, kind)}
-        </span>
+        <div className="flex items-center gap-3">
+          <span className="text-[13px] text-muted-foreground tabular-nums" aria-live="polite">
+            {total === undefined ? null : messages.count(total, kind)}
+          </span>
+          <WhoseFilter shared={shared} onChange={chooseWhose} />
+        </div>
       </div>
 
       {list.isError ? (
@@ -97,7 +113,9 @@ export function ArtifactsPage() {
           ))}
         </Grid>
       ) : artifacts.length === 0 ? (
-        kind ? (
+        shared && !kind ? (
+          <Message title={messages.emptyShared} description={messages.emptySharedDescription} />
+        ) : kind ? (
           <Message
             title={messages.emptyKind(kind)}
             action={messages.showAll}
@@ -171,6 +189,43 @@ function KindFilter({
         ))}
       </ToggleGroup>
     </div>
+  )
+}
+
+/** The reader's own artifacts, or those others shared with them. */
+function WhoseFilter({
+  shared,
+  onChange,
+}: {
+  readonly shared: boolean
+  readonly onChange: (shared: boolean) => void
+}) {
+  const messages = useArtifactMessages().gallery
+  return (
+    <ToggleGroup
+      type="single"
+      value={shared ? "shared" : "yours"}
+      onValueChange={(next) => {
+        if (next) onChange(next === "shared")
+      }}
+      aria-label={messages.whose}
+      spacing={0.5}
+      className="shrink-0 rounded-full border border-border/70 bg-muted/50 p-1"
+    >
+      {(["yours", "shared"] as const).map((option) => (
+        <ToggleGroupItem
+          key={option}
+          value={option}
+          className={cn(
+            "h-7 rounded-full px-3 text-[13px] font-normal text-muted-foreground transition-[background-color,color,box-shadow] hover:bg-transparent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring data-[state=on]:bg-background data-[state=on]:font-medium data-[state=on]:text-foreground",
+            (option === "shared") === shared &&
+              "shadow-[0_1px_2px_rgb(0_0_0/0.08)] ring-1 ring-border/60"
+          )}
+        >
+          {option === "shared" ? messages.sharedWithYou : messages.yours}
+        </ToggleGroupItem>
+      ))}
+    </ToggleGroup>
   )
 }
 

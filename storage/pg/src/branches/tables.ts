@@ -126,8 +126,10 @@ export const PG_BRANCH_EMPTY_TABLES: readonly string[] = [
   "agent_memory_revisions",
   "agent_token_rates",
 
-  // An artifact's comments are a conversation, as are the threads it is shared in; the Agent turns
-  // that wrote it are run history. Frame grants are credentials, and export asks pending work.
+  // An artifact's comments are a conversation, as are the threads it is shared in, and whom it is
+  // shared with is the production team's; the Agent turns that wrote it are run history. Frame
+  // grants are credentials, and export asks pending work.
+  "artifact_access",
   "artifact_comments",
   "artifact_threads",
   "artifact_turn_writes",

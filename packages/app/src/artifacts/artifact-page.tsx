@@ -56,12 +56,17 @@ export function ArtifactPage() {
       <AgentDraftContext.Provider value={guest ? null : draftForAgent}>
         <Viewer
           target={target}
-          chrome={{
-            // Back to where the link was followed from, or into the app for a link opened cold:
-            // for a guest, the page their link opens.
-            onBack: () =>
-              canGoBack() ? navigate(-1) : navigate(guest ? guest.destinationPath : "/"),
-          }}
+          chrome={
+            // A guest whose link opens this page, cold, has nowhere else in the app to go back to.
+            guest?.destinationPath === `/artifacts/${artifactId}` && !canGoBack()
+              ? {}
+              : {
+                  // Back to where the link was followed from, or into the app for a link opened
+                  // cold: for a guest, the page their link opens.
+                  onBack: () =>
+                    canGoBack() ? navigate(-1) : navigate(guest ? guest.destinationPath : "/"),
+                }
+          }
           // A version or part of this artifact replaces the address; it is the same page.
           onTargetChange={(next) => {
             if (next.type !== "artifact") return

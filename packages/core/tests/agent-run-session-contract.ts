@@ -967,6 +967,8 @@ export function describeAgentRunSessionContract(claim: ClaimAgentRunSession): vo
       expect(await session.artifacts.updatable(published.artifact.id)).toMatchObject({
         id: published.artifact.id,
       })
+      // No link reaches it; the run's own tests prove one that does.
+      expect(await session.artifacts.linked([published.artifact.id])).toEqual([])
       expect(await session.artifacts.get(published.artifact.id)).toMatchObject({
         id: published.artifact.id,
         createdAt: expect.any(Date),

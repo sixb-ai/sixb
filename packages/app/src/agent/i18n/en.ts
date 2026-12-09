@@ -1087,6 +1087,8 @@ export const en = {
     addPlaceholder: "Add people by name or email",
     addByEmail: "Add people by email",
     addMore: "Add more",
+    addWithGroups: "Add people or groups",
+    group: "Group",
     suggestions: "People",
     addEmail: (email: string) => `Add ${email}`,
     invalidEmail: "Enter an email address, such as colleague@example.com.",

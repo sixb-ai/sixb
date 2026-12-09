@@ -16,8 +16,9 @@ import {
 } from "../src/pages/console/action-run"
 import { ConsoleLogsPage } from "../src/pages/console/logs"
 import { ConsoleActionsPage } from "../src/pages/console/ontology/actions"
+import { en as activityMessages } from "../src/pages/settings/activity/messages"
 import { SettingsActivityPage } from "../src/pages/settings/activity/page"
-import { VisitEntries } from "../src/pages/settings/activity/timeline"
+import { sharedLinkName, VisitEntries } from "../src/pages/settings/activity/timeline"
 import { useActivityUsers } from "../src/pages/settings/activity/users"
 import { SettingsUsagePage } from "../src/pages/settings/usage/page"
 import { installDom } from "./helpers/dom"
@@ -568,6 +569,18 @@ describe("Activity", () => {
     await waitFor(() => expect([...result.current.names.values()]).toEqual(["Alex", "Blake"]))
     expect(result.current.hasMore).toBe(false)
     queryClient.clear()
+  })
+
+  test("names a link to an artifact as one, never by Sixb's own definition id", () => {
+    // Reproduce by dropping the artifact case from sharedLinkName: it reads "sixb:artifact".
+    const name = (definitionId?: string) =>
+      sharedLinkName(
+        { grantId: "shr_ab12cd", ...(definitionId ? { definitionId } : {}) },
+        activityMessages.visits
+      )
+    expect(name("sixb:artifact")).toBe("Artifact")
+    expect(name("invoiceShare")).toBe("invoiceShare")
+    expect(name()).toBe("Link ending ab12cd")
   })
 
   // Removal proof: invalidate every activity query as well as moving the period; each period

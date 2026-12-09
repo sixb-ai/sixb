@@ -88,7 +88,7 @@ export function registerHttpRoutes(app: Elysia, host: SixbHostView, options: Htt
   registerAgentApprovalRoutes(app, host)
   registerObservedAgentThreadRoutes(app, host)
   registerAgentMemoryRoutes(app)
-  registerArtifactRoutes(app, host)
+  registerArtifactRoutes(app, host, options.browserPolicy)
   registerArtifactFrameRoutes(app, host, options.browserPolicy)
   registerModelRoutes(app, host)
   registerLinkRoutes(app, host)

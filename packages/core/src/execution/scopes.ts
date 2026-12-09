@@ -65,10 +65,12 @@ export function createDelegatedRequestScope(input: {
     readonly limits: ObjectReadExecutionLimits
   }
   readonly actionApply?: readonly DelegatedActionApplyTarget[]
+  readonly artifactRead?: readonly string[]
   readonly delegation?: Extract<AuthorizationRef, { readonly type: "delegated" }>["delegation"]
 }): ExecutionScope {
   const execution = createRequestExecution(input)
   const actionApply = input.actionApply
+  const artifactRead = input.artifactRead
   const delegation = input.delegation
   return Object.freeze({
     execution,
@@ -76,6 +78,7 @@ export function createDelegatedRequestScope(input: {
       execution,
       objectRead: input.objectRead,
       ...(actionApply === undefined ? {} : { actionApply }),
+      ...(artifactRead === undefined ? {} : { artifactRead }),
       ...(delegation === undefined ? {} : { delegation }),
     }),
   })

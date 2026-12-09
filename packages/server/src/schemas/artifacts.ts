@@ -1,4 +1,9 @@
-import { ARTIFACT_HOLDERS_LIMIT, ARTIFACT_KINDS, ARTIFACT_STATE_LIMITS } from "@sixb/core/artifacts"
+import {
+  ARTIFACT_HOLDERS_LIMIT,
+  ARTIFACT_KINDS,
+  ARTIFACT_SHARING_LIMIT,
+  ARTIFACT_STATE_LIMITS,
+} from "@sixb/core/artifacts"
 import { ARTIFACT_RESTORE_POINTS } from "@sixb/core/internal/storage"
 import { z } from "zod"
 import { AgentThreadSchema } from "./agents"
@@ -483,6 +488,12 @@ export const ArtifactListQuerySchema = z
       .min(1)
       .optional()
       .describe("Only artifacts this conversation shares: the Agent wrote them in it"),
+    sharedWithMe: z
+      .enum(["true", "false"])
+      .optional()
+      .describe(
+        "true: only artifacts others shared with you directly, with you, one of your groups, or everyone in the project"
+      ),
     kind: ArtifactKindSchema.optional().describe("Only artifacts of this kind"),
     limit: z.string().optional(),
     offset: z.string().optional(),
@@ -502,6 +513,12 @@ export const ArtifactResponseSchema = z.object({
     .enum(["owner", "update", "read"])
     .describe(
       "What the caller may do with it: everything as its owner, publish and keep page data as a participant of a conversation that shares it or an editor of an object that holds it, or only read as an observer of such a conversation or a reader of such an object"
+    ),
+  latestOnly: z
+    .literal(true)
+    .optional()
+    .describe(
+      "Set for a guest of a link to the artifact, who reads its latest version alone: `versions` holds only that one"
     ),
 })
 
@@ -597,6 +614,97 @@ export const ArtifactHolderListResponseSchema = z.object({
   hasMore: z.boolean().describe("More objects you read hold it"),
 })
 
+const ArtifactAccessPrincipalSchema = z
+  .discriminatedUnion("type", [
+    z.object({ type: z.literal("user"), id: z.string().min(1) }),
+    z.object({ type: z.literal("group"), id: z.string().min(1) }),
+    z.object({ type: z.literal("project") }),
+  ])
+  .describe("One user, the members of one group, or everyone in the project")
+
+const ArtifactAccessRoleSchema = z
+  .enum(["viewer", "editor"])
+  .describe("A viewer reads the artifact; an editor may also change it")
+
+const ArtifactAccessEntrySchema = z.object({
+  principal: ArtifactAccessPrincipalSchema,
+  name: z
+    .string()
+    .optional()
+    .describe("The user's display name, or the group's label, when it has one"),
+  role: ArtifactAccessRoleSchema,
+  addedBy: PrincipalSchema.describe("Who shared it with them"),
+  addedAt: z.string(),
+})
+
+export const ArtifactPeopleResponseSchema = z.object({
+  people: z
+    .array(ArtifactAccessEntrySchema)
+    .describe("Whom the artifact is shared with: users first, then groups, then the project"),
+})
+
+const ArtifactLinkSchema = z.object({
+  id: z.string(),
+  artifactId: z.string(),
+  owner: PrincipalSchema.describe("The artifact's owner, whose link it is"),
+  url: z
+    .string()
+    .optional()
+    .describe(
+      "The link to send: whoever holds it reads the artifact's latest version until the link is revoked. Absent once it is revoked"
+    ),
+  createdAt: z.string(),
+  revokedAt: z.string().optional(),
+  revokedBy: PrincipalSchema.optional(),
+})
+
+export const ArtifactSharingResponseSchema = ArtifactPeopleResponseSchema.extend({
+  owner: z
+    .object({ principal: PrincipalSchema, name: z.string().optional() })
+    .describe("Who owns it, by name where one is known"),
+  conversations: z
+    .array(z.object({ threadId: z.string(), title: z.string().optional() }))
+    .describe("The conversations you read that share the artifact"),
+  holders: ArtifactHolderListResponseSchema.describe("The objects you read that hold it"),
+  links: z
+    .array(ArtifactLinkSchema)
+    .describe(
+      "The links that let anyone holding one read it, newest first; only whoever may change it sees them"
+    ),
+})
+
+export const ArtifactLinkParamsSchema = z.object({ linkId: z.string().min(1) })
+
+export const CreateArtifactLinkResponseSchema = z.object({ link: ArtifactLinkSchema })
+
+export const RevokeArtifactLinkResponseSchema = z.object({ link: ArtifactLinkSchema })
+
+const ArtifactSharePrincipalSchema = z
+  .union([
+    ArtifactAccessPrincipalSchema,
+    z.object({ type: z.literal("user"), email: z.string().min(1) }),
+  ])
+  .describe("One user, by id or by their account's email, one group, or everyone in the project")
+
+export const ShareArtifactBodySchema = z.object({
+  entries: z
+    .array(z.object({ principal: ArtifactSharePrincipalSchema, role: ArtifactAccessRoleSchema }))
+    .min(1)
+    .max(ARTIFACT_SHARING_LIMIT)
+    .describe("Whom to share it with; sharing with someone again replaces their role"),
+})
+
+export const UnshareArtifactQuerySchema = z
+  .object({
+    type: z.enum(["user", "group", "project"]),
+    id: z.string().min(1).optional().describe("The user's or the group's id; none for the project"),
+  })
+  .strict()
+
+export const UnshareArtifactResponseSchema = z.object({
+  removed: z.boolean().describe("false when it was not shared with them"),
+})
+
 export const ArtifactThreadListResponseSchema = z.object({
   threads: z
     .array(AgentThreadSchema)
@@ -667,7 +775,7 @@ export const ArtifactErrorResponseSchema = ErrorResponseSchema.extend({
     .string()
     .optional()
     .describe(
-      "Stable machine-readable failure code: artifact_not_found, artifact_kind_mismatch, artifact_moved, restore_point_not_found, comment_not_found, invalid_artifact, invalid_comment, invalid_state, name_required (a shared link's guest gives their name before commenting), state_full, comments_full, not_allowed, not_shared (it exists but neither a conversation nor an object you read shares it), read_only (you only read it), query_not_found, holder_not_found (no one object of the type a designed document names that you read holds it), query_invalid (the ontology no longer admits the query), preview_not_found (the board has no preview yet, or will have none), pdf_not_found (the document is not printed yet: ask for it first), pdf_unavailable (the project has no sandboxes to print in), video_not_found (the video is not rendered yet: ask for it first), video_unavailable (the project has no sandboxes to render in), still_not_found (the scene is not snapshotted yet, or will not be), media_not_found (the part of a media is not derived yet, or will not be), execution_lost (a run token's run ended or moved to another runner), or storage_unavailable."
+      "Stable machine-readable failure code: artifact_not_found, artifact_kind_mismatch, artifact_moved, restore_point_not_found, comment_not_found, invalid_artifact, invalid_comment, invalid_share (a user or group it cannot be shared with), invalid_state, name_required (a shared link's guest gives their name before commenting), state_full, comments_full, not_allowed, not_shared (it exists but neither a conversation nor an object you read shares it), read_only (you only read it), link_not_found (no link to an artifact you own has that id), query_not_found, holder_not_found (no one object of the type a designed document names that you read holds it), query_invalid (the ontology no longer admits the query), preview_not_found (the board has no preview yet, or will have none), pdf_not_found (the document is not printed yet: ask for it first), pdf_unavailable (the project has no sandboxes to print in), video_not_found (the video is not rendered yet: ask for it first), video_unavailable (the project has no sandboxes to render in), still_not_found (the scene is not snapshotted yet, or will not be), media_not_found (the part of a media is not derived yet, or will not be), execution_lost (a run token's run ended or moved to another runner), or storage_unavailable."
     ),
   latest: z
     .object({
