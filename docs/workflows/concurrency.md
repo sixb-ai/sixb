@@ -27,7 +27,8 @@ export const classifyThread = defineWorkflow("classify-thread")
   succeeded, failed or cancelled, the next one starts.
 - A key belongs to its workflow. Another workflow keyed by the same thread is not held back, so a
   workflow can request another one with the same key.
-- A held run says so on its page in the Console: "Waiting behind 2 runs with the same key."
+- A held run says so on its page in the Console: "Waits for the other run on T-1042 to finish.", or
+  "Waits for 2 other runs with the same key to finish." when the run names no object.
 
 ## Join a run that has not started
 
