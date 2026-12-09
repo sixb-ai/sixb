@@ -1,4 +1,3 @@
-import type { WorkflowDefinition } from "@sixb/core"
 import { defineAgentStep, defineWorkflow, stringEnum } from "@sixb/core"
 import { lookupResponsePolicy } from "../ai/tools"
 
@@ -33,8 +32,6 @@ recommend a priority, response window, and whether Northline should dispatch a t
   )
 
 /** Manual workflow used to exercise and inspect a complete agentic workflow-node execution. */
-export const agentServiceAssessmentWorkflow: WorkflowDefinition = defineWorkflow(
-  "agent-service-assessment"
-)
+export const agentServiceAssessmentWorkflow = defineWorkflow("agent-service-assessment")
   .input(serviceAssessmentInput)
   .then(assessServiceCase)

@@ -587,6 +587,30 @@ describe("runWorkflowJob", () => {
     })
   })
 
+  // Before the fix the next step got every field and rejected `amount`: reproduce by making
+  // `resolveNodeInput` in nodes/mapper.ts return `context.state.current` unchanged.
+  test("hands a step only the fields it declares from the step before it", async () => {
+    const workflow = defineWorkflow("prepare-then-match")
+      .input({ transaction: ref(Transaction) })
+      .then(prepareInvoice)
+      .then(findBestInvoice)
+    const sixb = createSixb({ workflows: [workflow] })
+
+    const result = await runWorkflowJob({
+      runtime: createRuntime(sixb),
+      job: {
+        id: "wfrun_declared_fields",
+        workflowId: workflow.id,
+        input: { transaction: { objectTypeId: "Transaction", primaryId: "txn_1" } },
+      },
+    })
+
+    expect(result.run.status).toBe("succeeded")
+    expect(result.nodes[1]?.input).toEqual({
+      transaction: { objectTypeId: "Transaction", primaryId: "txn_1" },
+    })
+  })
+
   test("parks at an agent node and resumes from its validated structured output", async () => {
     const finance = defineGroup("finance")
     const configuredStep = defineAgentStep("resolve-invoice-with-agent", {
