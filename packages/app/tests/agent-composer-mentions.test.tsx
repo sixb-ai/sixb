@@ -1,6 +1,9 @@
 import { afterAll, afterEach, describe, expect, test } from "bun:test"
 import { client } from "@sixb/client"
-import type { AgentContextEntryInput } from "@sixb/core/agents/context"
+import {
+  type AgentContextEntryInput,
+  MAX_AGENT_CONTEXT_LABEL_LENGTH,
+} from "@sixb/core/agents/context"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { cleanup, fireEvent, render, waitFor } from "@testing-library/react"
 import { Composer } from "../src/agent/components/composer"
@@ -50,6 +53,9 @@ const PEOPLE = [
   { id: "t-2", name: "Dana Okafor", email: "okafor@example.com" },
 ]
 
+/** A work order named by its whole scope: longer than a context label may be. */
+const LONG_ORDER = { id: "wo-9", title: `Replace ${"the filter and ".repeat(20)}the pump` }
+
 /** The searches the composer made, as `objectTypeId:q`. */
 function api(searches: string[]) {
   return async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -77,6 +83,17 @@ function api(searches: string[]) {
               detail: person.email,
             }))
           : []
+      if (
+        terms.length > 0 &&
+        terms.every((term) => LONG_ORDER.title.toLowerCase().includes(term))
+      ) {
+        items.push({
+          ref: { objectTypeId: "WorkOrder", primaryId: LONG_ORDER.id },
+          label: `Work order: ${LONG_ORDER.title} (${LONG_ORDER.id})`,
+          title: LONG_ORDER.title,
+          detail: "",
+        })
+      }
       return Response.json({ items })
     }
     return Response.json({ error: "Not found" }, { status: 404 })
@@ -151,6 +168,21 @@ describe("@ mentions", () => {
     expect(sentRefs(view.sent[0]?.context ?? [])).toEqual([
       { objectTypeId: "Technician", primaryId: "t-1" },
     ])
+  })
+
+  // Guard proof: write `result.title` as the label in the composer's selectContextResult; the
+  // label runs past what the API takes, which refuses the whole message.
+  test("write a long name cut to what a context label holds", async () => {
+    const view = renderComposer()
+    await pick(view, "Check @replace the filter", "Replace the filter")
+    fireEvent.keyDown(view.input(), { key: "Enter" })
+
+    const [entry] = view.sent[0]?.context ?? []
+    const label = entry?.context.kind === "object" ? entry.context.label : undefined
+    expect(label?.endsWith("…")).toBe(true)
+    expect(label?.length).toBeLessThanOrEqual(MAX_AGENT_CONTEXT_LABEL_LENGTH)
+    // The text names it by the same label, so the message shows it as a mention.
+    expect(view.sent[0]?.text).toBe(`Check @${label}`)
   })
 
   // Guard proof: drop the Backspace branch from the composer's handleKeyDown; Backspace takes one

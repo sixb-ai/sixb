@@ -1,11 +1,15 @@
 import { describe, expect, test } from "bun:test"
-import type { AgentContextEntryInput } from "@sixb/core/agents/context"
+import {
+  type AgentContextEntryInput,
+  MAX_AGENT_CONTEXT_LABEL_LENGTH,
+} from "@sixb/core/agents/context"
 import {
   entriesAfterEdit,
   entriesBesideText,
   inlineMentions,
   inlineSegments,
   mentionAtCaret,
+  mentionLabel,
 } from "../src/agent/utils/inline-mentions"
 
 function picked(primaryId: string, label: string): AgentContextEntryInput {
@@ -67,5 +71,34 @@ describe("objects written in the text", () => {
     expect(mentionAtCaret(mentions, 4, "Backspace")).toBeNull()
     expect(mentionAtCaret(mentions, 4, "Delete")?.start).toBe(4)
     expect(mentionAtCaret(mentions, 15, "Delete")).toBeNull()
+  })
+})
+
+describe("the label an object is written under", () => {
+  const free = () => false
+
+  test("is its name, with its id when the message writes another under that name", () => {
+    expect(mentionLabel("Dana Reyes", "t-1", free)).toBe("Dana Reyes")
+    expect(mentionLabel("Dana Reyes", "t-2", (label) => label === "Dana Reyes")).toBe(
+      "Dana Reyes (t-2)"
+    )
+  })
+
+  // Guard proof: return `title` uncut from mentionLabel; the label runs past the limit, and the
+  // API refuses the message that carries it.
+  test("never runs past what a context label holds, and keeps the id it needs", () => {
+    const long = `Replace ${"the filter and ".repeat(20)}the pump`
+
+    const alone = mentionLabel(long, "wo-9", free)
+    expect(alone.length).toBeLessThanOrEqual(MAX_AGENT_CONTEXT_LABEL_LENGTH)
+    expect(alone.endsWith("…")).toBe(true)
+
+    const withId = mentionLabel(long, "wo-9", (label) => label === alone)
+    expect(withId.length).toBeLessThanOrEqual(MAX_AGENT_CONTEXT_LABEL_LENGTH)
+    expect(withId.endsWith("… (wo-9)")).toBe(true)
+
+    // An id that fills the label by itself names the object alone.
+    const endless = "x".repeat(MAX_AGENT_CONTEXT_LABEL_LENGTH)
+    expect(mentionLabel(long, endless, () => true)).toHaveLength(MAX_AGENT_CONTEXT_LABEL_LENGTH)
   })
 })

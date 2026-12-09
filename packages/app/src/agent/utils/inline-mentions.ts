@@ -1,4 +1,8 @@
-import { type AgentContextEntryInput, agentContextIdentity } from "@sixb/core/agents/context"
+import {
+  type AgentContextEntryInput,
+  agentContextIdentity,
+  MAX_AGENT_CONTEXT_LABEL_LENGTH,
+} from "@sixb/core/agents/context"
 
 /**
  * An object the reader picked with `@`, written where they picked it: `@` and its label, in the
@@ -20,6 +24,31 @@ export type InlineSegment =
 /** How an object picked with `@` is written in the text. */
 export function mentionToken(label: string): string {
   return `@${label}`
+}
+
+/**
+ * The label an object picked with `@` is written under: its name, with its id when the message
+ * already writes another object under that name, so each token names one object. It never runs
+ * past what a context label holds, which the API refuses with the whole message: a long name is
+ * cut, and keeps its id when it needs one.
+ */
+export function mentionLabel(
+  title: string,
+  primaryId: string,
+  taken: (label: string) => boolean
+): string {
+  const name = cut(title, MAX_AGENT_CONTEXT_LABEL_LENGTH)
+  if (!taken(name)) return name
+
+  const id = ` (${primaryId})`
+  const room = MAX_AGENT_CONTEXT_LABEL_LENGTH - id.length
+  // An id that leaves the name no room names the object by itself.
+  return room > 0 ? `${cut(title, room)}${id}` : cut(primaryId, MAX_AGENT_CONTEXT_LABEL_LENGTH)
+}
+
+function cut(text: string, maxLength: number): string {
+  const trimmed = text.trim()
+  return trimmed.length <= maxLength ? trimmed : `${trimmed.slice(0, maxLength - 1).trimEnd()}…`
 }
 
 /**

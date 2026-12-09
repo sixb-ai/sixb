@@ -62,6 +62,7 @@ import {
   inlineMentions,
   inlineSegments,
   mentionAtCaret,
+  mentionLabel,
   mentionToken,
 } from "../utils/inline-mentions"
 import { readRecentContext, rememberContext } from "../utils/recent-context"
@@ -1068,12 +1069,7 @@ export const Composer = memo(function Composer({
       )
     const written =
       context.kind === "object"
-        ? {
-            ...context,
-            label: sameName(result.title)
-              ? `${result.title} (${context.ref.primaryId})`
-              : result.title,
-          }
+        ? { ...context, label: mentionLabel(result.title, context.ref.primaryId, sameName) }
         : null
     setContextEntries([...withoutDuplicate, { context: written ?? context, origin: "explicit" }])
     dismissedAmbientRef.current.delete(identity)
