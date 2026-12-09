@@ -394,11 +394,11 @@ type DirectActionDataflowGuard<
   TCurrent extends Record<string, unknown>,
   TAction extends WorkflowActionDefinition,
 > = TAction extends GlobalActionDefinition
-  ? TCurrent extends InferActionParams<TAction["params"]>
+  ? [TCurrent] extends [InferActionParams<TAction["params"]>]
     ? unknown
     : never
   : TAction extends ObjectActionDefinition
-    ? TCurrent extends DirectObjectActionInput<TAction>
+    ? [TCurrent] extends [DirectObjectActionInput<TAction>]
       ? unknown
       : never
     : never

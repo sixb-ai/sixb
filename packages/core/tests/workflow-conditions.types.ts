@@ -54,6 +54,11 @@ const fileInvoice = defineAction("file-invoice")
   .params({ thread: param("string") })
   .edits(() => {})
 
+/** Takes what only `recordInvoice` returns, as `sendReceipt` does. */
+const fileReceipt = defineAction("file-receipt")
+  .params({ invoiceId: param("string") })
+  .edits(() => {})
+
 const classified = defineWorkflow("classify-thread")
   .input({ thread: ref(EmailThread), priority: "integer" })
   .then(loadThread)
@@ -105,6 +110,13 @@ invoiced.then(sendReceipt, ({ steps }) => {
 invoiced.then(notify)
 // @ts-expect-error classify's output, when the invoice was skipped, has no invoiceId
 invoiced.then(sendReceipt)
+// The same for an action: without a mapper, the run would call it without its params.
+// Removal proof: compare `TCurrent` bare in `DirectActionDataflowGuard` and this compiles.
+// @ts-expect-error classify's output, when the invoice was skipped, has no invoiceId
+invoiced.then(fileReceipt)
+invoiced.then(fileReceipt, ({ steps }) => ({
+  params: { invoiceId: steps.recordInvoice?.invoiceId ?? "none" },
+}))
 
 // An action or a sleep on a condition changes nothing the next node reads.
 classified
