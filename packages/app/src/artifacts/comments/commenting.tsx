@@ -1,7 +1,7 @@
 import type { VideoOutline } from "@sixb/core/artifacts"
 import { cn } from "@sixb/ui/lib/utils"
 import { useQueryClient } from "@tanstack/react-query"
-import { MessageSquare, MessageSquarePlus, X } from "lucide-react"
+import { MessageSquarePlus, X } from "lucide-react"
 import { useCallback, useMemo, useState } from "react"
 import { useCurrentUser } from "../../session"
 import { commentsContext } from "../comments-context"
@@ -161,66 +161,6 @@ export type ArtifactCommenting = ReturnType<typeof useArtifactCommenting>
 /** Whether a thread is among those the panel lists: the open ones, or those resolved. */
 export function listed(thread: CommentThread, filter: CommentFilter): boolean {
   return Boolean(thread.comment.resolvedAt) === (filter === "resolved")
-}
-
-/**
- * The comment tool and the panel's toggle, side by side: the tool places a comment where the
- * reader clicks next, as C does; the toggle shows how many are open.
- */
-export function CommentTools({
-  commenting,
-  onToggle,
-  className,
-}: {
-  readonly commenting: Pick<ArtifactCommenting, "commenting" | "open" | "panel" | "setPanel">
-  /** Starts or stops placing a comment. */
-  readonly onToggle: () => void
-  readonly className?: string
-}) {
-  const messages = useArtifactMessages().comments
-  const active = commenting.commenting
-  return (
-    <div
-      className={cn(
-        "flex items-center gap-0.5 rounded-xl border border-border bg-background/95 p-1 shadow-[0_1px_2px_rgb(0_0_0/0.06),0_8px_24px_-12px_rgb(0_0_0/0.25)] backdrop-blur",
-        className
-      )}
-      role="group"
-      aria-label={messages.title}
-    >
-      <button
-        type="button"
-        aria-label={messages.tool}
-        title={messages.toolHint}
-        aria-pressed={active}
-        aria-keyshortcuts="C"
-        onClick={onToggle}
-        className={cn(
-          "flex size-8 items-center justify-center rounded-lg text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4",
-          active &&
-            "bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
-        )}
-      >
-        <MessageSquarePlus aria-hidden="true" />
-      </button>
-      <button
-        type="button"
-        aria-label={messages.toggle(commenting.open)}
-        title={messages.toggle(commenting.open)}
-        aria-pressed={commenting.panel}
-        onClick={() => commenting.setPanel(!commenting.panel)}
-        className={cn(
-          "flex h-8 items-center gap-1.5 rounded-lg px-2 text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-4",
-          commenting.panel && "bg-muted text-foreground"
-        )}
-      >
-        <MessageSquare aria-hidden="true" />
-        {commenting.open > 0 ? (
-          <span className="text-xs font-medium tabular-nums">{commenting.open}</span>
-        ) : null}
-      </button>
-    </div>
-  )
 }
 
 /**
