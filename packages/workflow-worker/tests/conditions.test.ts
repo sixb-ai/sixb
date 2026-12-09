@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from "bun:test"
 import {
+  decimal,
   defineAgentStep,
   defineObjectType,
   defineWorkflow,
@@ -374,6 +375,50 @@ describe("a node on a condition", () => {
       "archive:succeeded",
     ])
     expect(calls).not.toContain("record-invoice")
+  })
+})
+
+// Remove the `decimal` case of `snapshotSchemaValue` to watch the run record "1250.00" as given,
+// which no canonical decimal compares with: the invoice is skipped, and archived as not 1250.
+describe("a condition on a decimal", () => {
+  async function requestAmount(target: Project, runId: string, amount: string): Promise<void> {
+    await createTestSixb(target.host).workflows.requestById({
+      workflowId: target.workflow.id,
+      runId,
+      input: { thread: { objectTypeId: "EmailThread", primaryId: runId }, amount },
+    })
+  }
+
+  test("compares an amount given with trailing zeros", async () => {
+    const target = project(
+      defineWorkflow("record-large-invoice")
+        .input({ thread: ref(EmailThread), amount: "decimal" })
+        .if(({ input }) => input.p.amount.gt(decimal("500")))
+        .then(recordInvoice)
+    )
+    await requestAmount(target, "thread-417", "1250.00")
+
+    expect((await deliver(target, "thread-417")).status).toBe("succeeded")
+    expect(statuses(await readNodes(target, "thread-417"))).toEqual(["record-invoice:succeeded"])
+    expect((await readRun(target, "thread-417")).input).toMatchObject({ amount: "1250" })
+  })
+
+  test("finds it equal to the same amount written without them", async () => {
+    const target = project(
+      defineWorkflow("record-exact-invoice")
+        .input({ thread: ref(EmailThread), amount: "decimal" })
+        .if(({ input }) => input.p.amount.eq(decimal("1250")))
+        .then(recordInvoice)
+        .if(({ input }) => input.p.amount.notEq(decimal("1250")))
+        .then(archive)
+    )
+    await requestAmount(target, "thread-417", "1250.00")
+
+    expect((await deliver(target, "thread-417")).status).toBe("succeeded")
+    expect(statuses(await readNodes(target, "thread-417"))).toEqual([
+      "record-invoice:succeeded",
+      "archive:skipped",
+    ])
   })
 })
 

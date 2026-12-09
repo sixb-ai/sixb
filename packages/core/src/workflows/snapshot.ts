@@ -1,6 +1,7 @@
 import type { ActionSubject } from "../actions"
 import { isPlainRecord, type JsonValue } from "../json"
 import { isObjectRefSchema, type Schema, type SchemaOrRef, type ValueType } from "../ontology"
+import { normalizeDecimalValue } from "../ontology/decimal"
 import { WorkflowValidationError } from "./errors"
 import type {
   AgentStepDefinition,
@@ -180,11 +181,16 @@ function snapshotSchemaValue(params: {
       case "date":
       case "timestamp":
         return value instanceof Date ? snapshotDate(value, path) : snapshotJsonValue(value, path)
+      // Canonical, as an object records it: a condition compares canonical decimals only, so
+      // "1250.00" must be recorded as "1250" for `gt(decimal("500"))` to hold.
+      case "decimal":
+        return typeof value === "string"
+          ? normalizeDecimalValue(value)
+          : snapshotJsonValue(value, path)
       case "string":
       case "uuid":
       case "integer":
       case "double":
-      case "decimal":
       case "boolean":
       case "fileRef":
       case "userRef":

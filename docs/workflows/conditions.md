@@ -41,7 +41,7 @@ A condition reads the workflow `input` and the outputs of the nodes before it, i
 | Write | Holds when |
 | --- | --- |
 | `steps.classify.p.kind.eq("invoice")` | the field equals the value; `notEq` for the opposite |
-| `input.p.amount.gt(500)` | `gt`, `gte`, `lt`, `lte`: numbers and decimals (`"12.50"`) |
+| `input.p.amount.gt(500)` | `gt`, `gte`, `lt`, `lte`: numbers and decimals (`decimal("12.50")`) |
 | `steps.recordInvoice.p.invoiceId.isPresent()` | the field has a value; `isMissing()` for none |
 | `all(a, b)`, `any(a, b)`, `not(a)` | combine conditions, across steps too |
 
