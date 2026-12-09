@@ -60,6 +60,10 @@ async function setup() {
   const deps = createTestRuntimeDeps()
   const host = new SixbHost({ id: projectId, ontology: [Task, Brief], ...deps, sandboxes })
   const { storage } = deps
+  // Members of the project: a link opens, and is listed, only while its owner is one.
+  for (const user of [alice, bob]) {
+    await storage.auth.users.create({ projectId, id: user.id, email: `${user.id}@example.com` })
+  }
 
   // Alice's conversation, with Bob taking part, and a turn Bob asked for running in it.
   await storage.agents.threads.create({ id: "thr_alice", projectId, ownerPrincipal: alice })

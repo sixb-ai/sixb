@@ -3,9 +3,9 @@ import { formatSessionCookieValue, parseSessionCookieValue } from "../auth/sessi
 import type { SixbHostView } from "../runtime"
 import type { ShareGrantRecord, ShareSessionRecord, Storage } from "../storage"
 import { ShareSessionStorageError } from "../storage"
-import { shareGrantExpired } from "../storage/share-grants/record"
 import { type ShareAccessPlan, snapshotShareAccessPlan } from "./access-plan"
 import { compileShareAccessPlan } from "./compiler"
+import { holdingShareGrant } from "./grant-holds"
 import { intersectShareAccessPlans } from "./intersection"
 import { SHARE_LINK_SECRET_PATTERN } from "./link"
 
@@ -78,7 +78,7 @@ export class SharedSessionProtocol {
       const sessionId = `shs_${randomUUID()}`
       try {
         const result = await this.host.storage.transaction(async (tx) => {
-          const grant = await active(
+          const grant = await holdingShareGrant(
             tx,
             await tx.shareGrants?.getByTokenHash({ projectId: this.host.projectId, tokenHash }),
             now
@@ -293,27 +293,11 @@ async function activeGrant(
   grantId: string,
   now: Date
 ): Promise<ShareGrantRecord | null> {
-  return active(storage, await storage.shareGrants?.getById({ projectId, id: grantId }), now)
-}
-
-/**
- * The grant while it holds: not revoked, not expired, and for a link to an artifact, while the
- * artifact's owner, whose link it is, is still an active member of the project.
- */
-async function active(
-  storage: Storage,
-  grant: ShareGrantRecord | null | undefined,
-  now: Date
-): Promise<ShareGrantRecord | null> {
-  if (!grant || grant.revokedAt !== undefined || shareGrantExpired(grant, now)) return null
-  if (!("artifactId" in grant.target) || !storage.auth) return grant
-
-  const at = { projectId: grant.projectId, id: grant.issuedBy.id }
-  const owner =
-    grant.issuedBy.type === "user"
-      ? await storage.auth.users.getById(at)
-      : await storage.auth.serviceAccounts.getById(at)
-  return owner?.status === "active" ? grant : null
+  return holdingShareGrant(
+    storage,
+    await storage.shareGrants?.getById({ projectId, id: grantId }),
+    now
+  )
 }
 
 /** A session ends with its link: at the link's expiry, when it has one. */

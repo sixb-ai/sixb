@@ -3,8 +3,14 @@ import type { Principal } from "../auth"
 import { branchRefusals } from "../branch-mode/refusals"
 import type { AuthorizablePrincipal } from "../execution/types"
 import type { SixbRuntimeContext } from "../runtime/types"
+import { holdingShareGrant } from "../shares/grant-holds"
 import { createShareGrantId, createShareLinkSecret } from "../shares/link"
-import { type ShareGrantRecord, type ShareGrantStorage, ShareGrantStorageError } from "../storage"
+import {
+  type ShareGrantRecord,
+  type ShareGrantStorage,
+  ShareGrantStorageError,
+  type Storage,
+} from "../storage"
 import type { ArtifactRecord } from "../storage/artifacts/types"
 import { ARTIFACT_LINK_DEFINITION_ID } from "../storage/share-grants/record"
 import { ArtifactRequestError } from "./errors"
@@ -84,45 +90,67 @@ export async function createArtifactLink(input: {
   throw new Error("[Sixb] Could not create a link to the artifact.")
 }
 
-/** The artifact's links that hold now, newest first. */
+/** The artifact's links that hold now, newest first: none once its owner has left the project. */
 export async function listArtifactLinks(
   runtime: SixbRuntimeContext,
   artifactId: string
 ): Promise<ArtifactLink[]> {
-  const storage = runtime.storage.shareGrants
+  const now = new Date()
+  const grants = await listLinkGrants(runtime.storage.shareGrants, runtime.projectId, artifactId)
+  const holding = await Promise.all(
+    grants.map((grant) => holdingShareGrant(runtime.storage, grant, now))
+  )
+  return holding.flatMap((grant) => (grant ? [artifactLink(grant)] : []))
+}
+
+/** Whether anyone with a link may view the artifact: a link to it opens. */
+export async function artifactHasLink(
+  storage: Pick<Storage, "auth" | "shareGrants">,
+  projectId: string,
+  artifactId: string
+): Promise<boolean> {
+  const now = new Date()
+  for (const grant of await listLinkGrants(storage.shareGrants, projectId, artifactId)) {
+    if (await holdingShareGrant(storage, grant, now)) return true
+  }
+  return false
+}
+
+/**
+ * Revokes every link to the artifact not revoked yet, its owner's departure aside: a deleted
+ * artifact's links say so wherever they are listed, even if its owner comes back.
+ */
+export async function revokeArtifactLinks(
+  runtime: SixbRuntimeContext,
+  artifactId: string,
+  revokedBy: Principal
+): Promise<void> {
+  const grants = await listLinkGrants(runtime.storage.shareGrants, runtime.projectId, artifactId)
+  for (const grant of grants) await revokeArtifactLink(runtime, grant.id, revokedBy)
+}
+
+/** The artifact's links neither revoked nor expired, newest first. */
+async function listLinkGrants(
+  storage: ShareGrantStorage | undefined,
+  projectId: string,
+  artifactId: string
+): Promise<ShareGrantRecord[]> {
   if (!storage) return []
 
-  const links: ArtifactLink[] = []
+  const grants: ShareGrantRecord[] = []
   for (let offset = 0; ; ) {
     const page = await storage.list({
-      projectId: runtime.projectId,
+      projectId,
       definitionId: ARTIFACT_LINK_DEFINITION_ID,
       target: { artifactId },
       now: new Date(),
       offset,
       limit: 200,
     })
-    links.push(...page.grants.map(artifactLink))
-    if (!page.hasMore) return links
+    grants.push(...page.grants)
+    if (!page.hasMore) return grants
     offset += page.grants.length
   }
-}
-
-/** Whether anyone with a link may view the artifact: a link to it opens. */
-export async function artifactHasLink(
-  storage: ShareGrantStorage | undefined,
-  projectId: string,
-  artifactId: string
-): Promise<boolean> {
-  if (!storage) return false
-  const page = await storage.list({
-    projectId,
-    definitionId: ARTIFACT_LINK_DEFINITION_ID,
-    target: { artifactId },
-    now: new Date(),
-    limit: 1,
-  })
-  return page.grants.length > 0
 }
 
 /** The link to an artifact `linkId` names; `null` for anything else or nothing. */

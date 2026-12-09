@@ -2186,6 +2186,8 @@ describe("materializeThreadArtifacts", () => {
     }
     expect(JSON.parse((await install()).manifestJson).artifacts[0]).not.toHaveProperty("linked")
 
+    // A link holds while its owner is a member of the project.
+    await storage.auth.users.create({ projectId, id: owner.id, email: "owner@example.com" })
     await readerFor(owner).links.create(artifactId)
     const installed = install()
     expect(JSON.parse((await installed).manifestJson).artifacts[0]).toMatchObject({ linked: true })

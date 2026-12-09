@@ -1175,9 +1175,9 @@ address stops opening. In server code, `sixb.artifacts.links.create(id)` returns
 - **Guests comment** under a name they give, in threads only guests of the same link read, with
   your team's replies, as they do on [an object's artifact](../auth/shared-access.md#share-an-objects-artifacts).
 - **It lasts until it is revoked.** Revoking it closes a guest's live connection within seconds.
-  It stops opening once its owner leaves the project, and deleting the artifact revokes it. A
-  page left hidden signs its guest out after the inactivity window, as any shared link does;
-  opening the link again lets them back in.
+  It stops opening, and Share stops showing it, once its owner leaves the project; deleting the
+  artifact revokes it. A page left hidden signs its guest out after the inactivity window, as any
+  shared link does; opening the link again lets them back in.
 
 ### Shared in a conversation
 

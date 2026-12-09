@@ -50,6 +50,7 @@ import {
   getArtifactLink,
   listArtifactLinks,
   revokeArtifactLink,
+  revokeArtifactLinks,
 } from "./links"
 import { firstArtifactDocument, keepsDocument } from "./live/state"
 import {
@@ -1565,11 +1566,7 @@ export function createArtifactsRuntime(
         id: artifactId,
       })
       // Its links open nothing now; revoked, they say so wherever they are listed.
-      if (deleted) {
-        for (const link of await listArtifactLinks(runtime, artifactId)) {
-          await revokeArtifactLink(runtime, link.id, requireCaller())
-        }
-      }
+      if (deleted) await revokeArtifactLinks(runtime, artifactId, requireCaller())
       return deleted
     },
 

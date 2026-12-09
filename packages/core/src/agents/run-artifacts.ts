@@ -159,7 +159,7 @@ export function agentRunArtifacts(
     async linked(artifactIds) {
       const reached = await Promise.all(
         artifactIds.map(async (artifactId) =>
-          (await artifactHasLink(storage.shareGrants, projectId, artifactId)) &&
+          (await artifactHasLink(storage, projectId, artifactId)) &&
           (await updatable(artifactId)) !== null
             ? artifactId
             : null

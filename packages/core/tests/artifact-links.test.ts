@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { ArtifactRequestError, SixbHost } from "../src"
+import { artifactHasLink } from "../src/artifacts/links"
 import type { AuthorizationContext } from "../src/authorization"
 import { emptyGrantIndex } from "../src/authorization/types"
 import { bindRequestExecution } from "../src/execution/request"
@@ -185,10 +186,10 @@ describe("sixb.artifacts.links", () => {
     expect((await alice.artifacts.sharing(artifactId))?.links).toEqual([])
   })
 
-  // Guard proof: drop the owner's status check from `active` (shares/session-protocol.ts); the
-  // link then still opens once Alice is suspended.
+  // Guard proof: drop the owner's status check from `holdingShareGrant` (shares/grant-holds.ts);
+  // the link then still opens once Alice is suspended, and Bob still sees it on.
   test("stops when its owner leaves the project, and when the artifact is deleted", async () => {
-    const { deps, alice, guestOf, document } = await setup()
+    const { deps, as, alice, guestOf, document } = await setup()
     const kept = await guestOf((await alice.artifacts.links.create(await document("Kept"))).secret)
     expect(kept).not.toBeNull()
 
@@ -200,13 +201,21 @@ describe("sixb.artifacts.links", () => {
     const grant = await deps.storage.shareGrants.getById({ projectId: PROJECT, id: link.id })
     expect(grant?.revokedBy).toEqual({ type: "user", id: "usr_alice" })
 
-    const { secret: another } = await alice.artifacts.links.create(await document("Another"))
+    const anotherId = await document("Another")
+    await alice.artifacts.share(anotherId, [
+      { principal: { type: "user", id: "usr_bob" }, role: "editor" },
+    ])
+    const { secret: another } = await alice.artifacts.links.create(anotherId)
+    expect((await as("usr_bob").artifacts.sharing(anotherId))?.links).toHaveLength(1)
     await deps.storage.auth.users.updateStatus({
       projectId: PROJECT,
       id: "usr_alice",
       status: "suspended",
     })
     expect(await guestOf(another)).toBeNull()
+    // Bob, who may change it, is no longer shown a link to copy that opens nothing, nor is the agent.
+    expect((await as("usr_bob").artifacts.sharing(anotherId))?.links).toEqual([])
+    expect(await artifactHasLink(deps.storage, PROJECT, anotherId)).toBe(false)
   })
 
   // Guard proof: show links to the owner alone in `sharing` (artifacts/execution.ts); Bob, an

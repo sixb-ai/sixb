@@ -27,7 +27,10 @@ export interface ShareGrantRecord {
   /** A project's Share definition, or `sixb:artifact` for a link to an artifact. */
   readonly definitionId: string
   readonly target: ShareGrantTarget
-  /** Audit attribution only. The issuer never contributes ambient authority to the Share. */
+  /**
+   * Who issued it. Their rights never widen the Share; for a link to an artifact it is the
+   * artifact's owner, and the link opens only while they are an active member of the project.
+   */
   readonly issuedBy: AuthorizablePrincipal
   readonly authoritySnapshot: ShareAuthoritySnapshot
   /** SHA-256 of the canonical authority snapshot. */
