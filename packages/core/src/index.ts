@@ -875,6 +875,7 @@ export type {
   WorkflowConditionSubject,
   WorkflowDefinition,
   WorkflowDraftBuilder,
+  WorkflowForEachOptions,
   WorkflowMapperContext,
   WorkflowRunRequestOptions,
   WorkflowRunRequestResult,

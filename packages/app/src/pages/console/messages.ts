@@ -30,9 +30,18 @@ export const en = {
       sleep: "Sleep",
       end: "End",
       workflow: "Workflow",
+      forEach: "For each",
     },
-    /** The run a  node started. */
+    /** A node that runs workflows: "37 of 120 runs done". */
+    childrenDone: (done: number, total: number) =>
+      plural("en", total, {
+        one: `${done} of 1 run done`,
+        other: `${done} of ${total} runs done`,
+      }),
     children: "Runs it started",
+    childrenPage: (from: number, to: number, total: number) => `${from}–${to} of ${total}`,
+    previous: "Previous",
+    next: "Next",
     /** Why a node was skipped: "kind = invoice was false". */
     conditionFalse: (condition: string) => `${condition} was false`,
     /** Why a run waits on the node, with when it is due: "Retrying in 8s". */
@@ -168,8 +177,17 @@ export const fr: Translation<ConsoleMessages> = {
       sleep: "Pause",
       end: "Fin",
       workflow: "Workflow",
+      forEach: "Pour chaque",
     },
+    childrenDone: (done: number, total: number) =>
+      plural("fr", total, {
+        one: `${done} exécution sur 1 terminée`,
+        other: `${done} exécutions sur ${total} terminées`,
+      }),
     children: "Exécutions lancées",
+    childrenPage: (from: number, to: number, total: number) => `${from}–${to} sur ${total}`,
+    previous: "Précédentes",
+    next: "Suivantes",
     conditionFalse: (condition: string) => `${condition} : faux`,
     retryingIn: (wait: string) => `Nouvelle tentative dans ${wait}`,
     retryingNow: "Nouvelle tentative imminente",

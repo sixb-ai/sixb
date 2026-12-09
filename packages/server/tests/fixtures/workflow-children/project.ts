@@ -12,8 +12,9 @@ import {
 } from "@sixb/core"
 import { PostgresStorage } from "../../../../../storage/pg/src"
 
-// A mailbox's threads classified one by one: a parent runs the classification of its thread as a
-// child, and reports. Shared by the e2e test and the worker processes it kills.
+// A mailbox's history classified thread by thread: a parent lists the threads, and runs one
+// classification per thread, or one for a single thread, and reports. Shared by the e2e test and
+// the worker processes it kills.
 
 export const EmailThread = defineObjectType({
   id: "EmailThread",
@@ -71,10 +72,34 @@ export const settleThread = defineWorkflow("settle-thread")
   .then(classify)
   .sleep(60 * 60_000)
 
+const listThreads = defineWorkflowStep("list-threads")
+  .input({ count: "integer" })
+  .output({ ids: { type: "array", items: "string" } })
+  .run(({ input }) => ({ ids: Array.from({ length: input.count }, (_, index) => `t${index}`) }))
+
 const report = defineWorkflowStep("report")
   .input({ succeeded: "integer", failed: "integer" })
   .output({ line: "string" })
   .run(({ input }) => ({ line: `${input.succeeded} classified, ${input.failed} failed` }))
+
+function threadsOf(ids: readonly string[]) {
+  return ids.map((id) => ({ thread: { objectTypeId: EmailThread.id, primaryId: id } }))
+}
+
+function history(id: string, options: { concurrency: number; allowFailures?: boolean }) {
+  return defineWorkflow(id)
+    .input({ count: "integer" })
+    .then(listThreads)
+    .forEach(classifyThread, ({ steps }) => threadsOf(steps.listThreads.ids), options)
+    .then(report)
+}
+
+export const classifyHistory = history("classify-history", { concurrency: 10 })
+export const classifyHistoryLenient = history("classify-history-lenient", {
+  concurrency: 10,
+  allowFailures: true,
+})
+export const classifyHistoryWide = history("classify-history-wide", { concurrency: 50 })
 
 /** One thread, its classification run as a child, then reported. */
 export const routeThread = defineWorkflow("route-thread")
@@ -108,7 +133,15 @@ export function createProjectHost(options: ProjectOptions) {
   const host = new SixbHost({
     id: "mailbox",
     ontology: [EmailThread],
-    workflows: [classifyThread, settleThread, routeThread, routeSettled],
+    workflows: [
+      classifyThread,
+      settleThread,
+      classifyHistory,
+      classifyHistoryLenient,
+      classifyHistoryWide,
+      routeThread,
+      routeSettled,
+    ],
     storage,
     queues: options.queues ?? new InMemoryQueues(),
     broker: new InMemoryBroker(),

@@ -9,6 +9,7 @@ import type { SandboxFactory } from "../sandboxes"
 import type { ScheduleDefinition, ScheduleDefinitionForEvent } from "../schedules"
 import { isScheduleDefinition } from "../schedules"
 import { isGroupDefinition } from "../security"
+import { forEachPolicy } from "./children"
 import { workflowConcurrency } from "./concurrency"
 import { buildWorkflowCondition, validateWorkflowCondition } from "./conditions"
 import { WorkflowDefinitionError } from "./errors"
@@ -25,6 +26,7 @@ import type {
   WorkflowConcurrencyDefinition,
   WorkflowDefinition,
   WorkflowEndNodeDefinition,
+  WorkflowForEachNodeDefinition,
   WorkflowNodeDefinition,
   WorkflowScheduleMapper,
   WorkflowSleepNodeDefinition,
@@ -65,6 +67,7 @@ type RuntimeWorkflowDraftBuilder = {
   readonly sleep: RuntimeWorkflowSleep
   readonly if: (...args: unknown[]) => unknown
   readonly endIf: (...args: unknown[]) => WorkflowChainDefinition
+  readonly forEach: (...args: unknown[]) => WorkflowChainDefinition
 }
 
 /** Steps try 100 times at most: past that, a step is waiting on something, not retrying. */
@@ -424,6 +427,7 @@ function createWorkflowDraftBuilder(draft: RuntimeWorkflowDraft): RuntimeWorkflo
     sleep: (wake, ...extraArgs) => appendSleepNode(chain, [wake, ...extraArgs]),
     if: (...args) => conditionalBuilder(chain, args),
     endIf: (...args) => appendEndNode(chain, args),
+    forEach: (...args) => appendForEachNode(chain, args),
   }
 }
 
@@ -487,6 +491,7 @@ function conditionalBuilder(chain: RuntimeWorkflowChain, args: readonly unknown[
     // biome-ignore lint/suspicious/noThenProperty: Workflows intentionally expose a chainable .then(...) DSL.
     then: (...thenArgs: unknown[]) => appendWorkflowNode(chain, thenArgs, condition),
     sleep: (...sleepArgs: unknown[]) => appendSleepNode(chain, sleepArgs, condition),
+    forEach: (...forEachArgs: unknown[]) => appendForEachNode(chain, forEachArgs, condition),
   }
 }
 
@@ -612,6 +617,46 @@ function createNode(
   throw new WorkflowDefinitionError(`Invalid workflow "${workflowId}" .then(...) call.`)
 }
 
+/**
+ * `.forEach(childWorkflow, items, options)`: a node named after the child workflow, as
+ * `.then(childWorkflow)` is, with its policy checked here, once.
+ */
+function appendForEachNode(
+  chain: RuntimeWorkflowChain,
+  args: readonly unknown[],
+  condition?: unknown
+): WorkflowChainDefinition {
+  const [workflow, items, options, ...extraArgs] = args
+  const { id: workflowId, nodes } = chain
+
+  if (extraArgs.length > 0 || !isWorkflowDefinition(workflow)) {
+    throw new WorkflowDefinitionError(
+      `Workflow "${workflowId}" .forEach(workflow, items, options) takes a workflow first.`
+    )
+  }
+  if (typeof items !== "function") {
+    throw new WorkflowDefinitionError(
+      `Workflow "${workflowId}" .forEach(${workflow.id}, items) takes a function that returns the items, such as ({ steps }) => steps.listThreads.threads.`
+    )
+  }
+
+  const { id, key } = childNodeIdentity(workflowId, nodes, workflow)
+  const node = withCondition(
+    chain,
+    {
+      type: "forEach",
+      id,
+      key,
+      workflow,
+      items,
+      ...forEachPolicy({ workflowId, childId: workflow.id, options }),
+    } satisfies WorkflowForEachNodeDefinition,
+    condition
+  )
+
+  return createWorkflowDefinition({ ...chain, nodes: Object.freeze([...nodes, node]) })
+}
+
 /** A child node is named after the workflow it runs, as a step node is after its step. */
 function childNodeIdentity(
   workflowId: string,
@@ -639,6 +684,7 @@ function createWorkflowDefinition(chain: RuntimeWorkflowChain): WorkflowChainDef
     sleep: (...args: unknown[]) => appendSleepNode(chain, args),
     if: (...args: unknown[]) => conditionalBuilder(chain, args),
     endIf: (...args: unknown[]) => appendEndNode(chain, args),
+    forEach: (...args: unknown[]) => appendForEachNode(chain, args),
   } as unknown as WorkflowChainDefinition
 }
 

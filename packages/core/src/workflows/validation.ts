@@ -18,7 +18,7 @@ import {
 import { SandboxError } from "../sandboxes/errors"
 import type { ScheduleDefinition } from "../schedules"
 import type { SecurityDefinitionCatalog } from "../security"
-import { assertWorkflowChildren, childNodeOutputFields } from "./children"
+import { assertWorkflowChildren, childNodeOutputFields, forEachPolicy } from "./children"
 import { workflowConcurrency } from "./concurrency"
 import { validateWorkflowCondition } from "./conditions"
 import { WorkflowDefinitionError, WorkflowValidationError } from "./errors"
@@ -30,6 +30,7 @@ import type {
   WorkflowChildNodeDefinition,
   WorkflowDefinition,
   WorkflowEndNodeDefinition,
+  WorkflowForEachNodeDefinition,
   WorkflowNodeDefinition,
   WorkflowSleepNodeDefinition,
   WorkflowStepNodeDefinition,
@@ -192,6 +193,7 @@ function guaranteedOutputFields(
     case "agent":
       return node.agentStep.output
     case "workflow":
+    case "forEach":
       return childNodeOutputFields(node)
     case "action":
     case "sleep":
@@ -473,7 +475,7 @@ function validateWorkflowNodeDefinition(workflowId: string, node: WorkflowNodeDe
     return
   }
 
-  if (node.type === "workflow") {
+  if (node.type === "workflow" || node.type === "forEach") {
     validateChildNodeDefinition(workflowId, node)
     return
   }
@@ -481,18 +483,32 @@ function validateWorkflowNodeDefinition(workflowId: string, node: WorkflowNodeDe
   throw new WorkflowDefinitionError(`Workflow "${workflowId}" contains an unsupported node type.`)
 }
 
-function validateChildNodeDefinition(workflowId: string, node: WorkflowChildNodeDefinition): void {
+function validateChildNodeDefinition(
+  workflowId: string,
+  node: WorkflowChildNodeDefinition | WorkflowForEachNodeDefinition
+): void {
   if (!isWorkflowDefinition(node.workflow) || node.workflow.id !== node.id) {
     throw new WorkflowDefinitionError(
       `Workflow "${workflowId}" node "${node.id}" must run the workflow it is named after.`
     )
   }
 
-  if (node.mapper !== undefined && typeof node.mapper !== "function") {
+  if (node.type === "workflow") {
+    if (node.mapper !== undefined && typeof node.mapper !== "function") {
+      throw new WorkflowDefinitionError(
+        `Workflow "${workflowId}" node "${node.id}" mapper must be a function.`
+      )
+    }
+    return
+  }
+
+  if (typeof node.items !== "function") {
     throw new WorkflowDefinitionError(
-      `Workflow "${workflowId}" node "${node.id}" mapper must be a function.`
+      `Workflow "${workflowId}" .forEach(${node.id}, items) takes a function that returns the items.`
     )
   }
+  const { concurrency, results, allowFailures } = node
+  forEachPolicy({ workflowId, childId: node.id, options: { concurrency, results, allowFailures } })
 }
 
 function validateEndNodeDefinition(workflowId: string, node: WorkflowEndNodeDefinition): void {

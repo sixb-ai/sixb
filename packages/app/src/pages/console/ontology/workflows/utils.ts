@@ -92,7 +92,8 @@ export function workflowNodeIoSchemas(node: WorkflowNode): {
       // Records what the run ended with: the workflow's declared output, if any.
       return { input: fieldRecordSchema({}), output: null }
     case "workflow":
-      // The child's input, and what it gave back: the child workflow declares them.
+    case "forEach":
+      // The child's input, or `{ items }`, and what it gave back: the child workflow declares them.
       return { input: null, output: null }
   }
 }

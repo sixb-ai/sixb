@@ -246,6 +246,7 @@ function nodeOutputShape(node: WorkflowNodeDefinition): Readonly<Record<string, 
     case "agent":
       return node.agentStep.output
     case "workflow":
+    case "forEach":
       return childNodeOutputFields(node)
     case "action":
     case "sleep":
