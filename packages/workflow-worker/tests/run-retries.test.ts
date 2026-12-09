@@ -223,6 +223,34 @@ describe("retrying a failed run", () => {
     expect(outage.calls).toBe(1)
   })
 
+  // A parked attempt reads its input back from the node; a retried run must not, or a deploy that
+  // fixed the mapper changes nothing. Removal proof: drop the `nodeRun.status !== "running"` check
+  // of the step executor's `restore`, and the restarted step gets the subject it failed on.
+  test("a restarted step gets its input from its mapper again", async () => {
+    resetOutage()
+    let mapping = 0
+    const stamped = defineWorkflow("classify-stamped")
+      .input({ thread: ref(EmailThread) })
+      .then(loadThread)
+      .then(classify, ({ steps }) => {
+        mapping += 1
+        return { subject: `${steps.loadThread.subject} (mapping ${mapping})` }
+      })
+    const sixbHost = host([stamped])
+    await failedRun(sixbHost, stamped, { thread })
+
+    outage.down = false
+    const { run } = await retried(sixbHost)
+
+    expect(run.status).toBe("succeeded")
+    expect(mapping).toBe(2)
+    const node = await runs(sixbHost).nodes.getById({
+      projectId: sixbHost.id,
+      id: "run-1:node:1",
+    })
+    expect(node?.input).toEqual({ subject: "Invoice thread-417 (mapping 2)" })
+  })
+
   // Removal proof: drop the `restartRequestedAt` conditions in `analyzeRunningWorkflowHistory` and in
   // the in-memory store's `restart`; the node a dead execution failed restarts as if retried, and
   // the run succeeds.
