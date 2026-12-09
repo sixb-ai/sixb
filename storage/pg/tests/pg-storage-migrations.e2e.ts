@@ -169,6 +169,7 @@ const SHIPPED_MIGRATIONS = [
   "128-artifact-access",
   "129-artifact-links",
   "130-workflow-run-waits",
+  "131-workflow-definitions",
 ]
 
 const steps = postgresStorageMigrations.steps
@@ -612,6 +613,49 @@ describe("Postgres storage migrations", () => {
     })
   })
 
+  test("a run in progress before 131 is at the last node it started", async () => {
+    // Removal proof: drop 131's UPDATE; the waiting run reads with no current node.
+    const index = indexOf("131-workflow-definitions")
+    await withDatabase({ migrateThrough: index }, async ({ storage, sql, migrateThrough }) => {
+      const run = async (runId: string, status: string, nodes: number) => {
+        const executionId = await createTestWorkflowExecution(storage.executions, {
+          projectId: "p",
+          workflowId: "resolve-invoice",
+          runId,
+        })
+        await storage.workflowRuns.queue({
+          id: runId,
+          projectId: "p",
+          executionId,
+          workflowId: "resolve-invoice",
+          input: {},
+        })
+        await sql.unsafe("UPDATE workflow_runs SET status = $1 WHERE id = $2", [status, runId])
+        for (let nodeIndex = 0; nodeIndex < nodes; nodeIndex++) {
+          await sql.unsafe(
+            `INSERT INTO workflow_node_runs (project_id, id, workflow_run_id, workflow_id,
+               node_index, node_type, node_id, node_key, status, input, started_at)
+             VALUES ('p', $1, $2, 'resolve-invoice', $3, 'step', 'node', 'node', 'succeeded',
+               '{}', now())`,
+            [`${runId}:node:${nodeIndex}`, runId, nodeIndex]
+          )
+        }
+      }
+      await run("waiting", "waiting", 3)
+      await run("finished", "succeeded", 2)
+      await run("queued", "queued", 0)
+
+      await migrateThrough(index + 1)
+
+      const rows = await sql`SELECT id, current_node_index FROM workflow_runs ORDER BY id`
+      expect([...rows]).toEqual([
+        { id: "finished", current_node_index: null },
+        { id: "queued", current_node_index: null },
+        { id: "waiting", current_node_index: 2 },
+      ])
+    })
+  })
+
   test("a run waiting from before 130 waits on its agent step, due once the step ended", async () => {
     // Removal proof: drop 130's UPDATE; every run below reads with no wait, and the finished agent
     // step has no wake time for the runs pass to find. Make it set now(): the run is due on upgrade
@@ -633,22 +677,16 @@ describe("Postgres storage migrations", () => {
           input: {},
         })
         await startTestRun(runs, { projectId: "project-a", id: runId })
-        await runs.nodes.start({
-          id: `${runId}:node:0`,
-          projectId: "project-a",
-          workflowRunId: runId,
-          workflowId: "resolve-invoice",
-          nodeIndex: 0,
-          nodeType,
-          nodeId: "resolve-invoice",
-          nodeKey: "resolveInvoice",
-          input: {},
-        })
 
-        // What the older version's two separate waits wrote.
-        await sql.unsafe("UPDATE workflow_node_runs SET status = 'waiting' WHERE id = $1", [
-          `${runId}:node:0`,
-        ])
+        // What the older version's start and its two separate waits wrote: this version's
+        // `nodes.start` also writes a column 130 doesn't have yet.
+        await sql.unsafe(
+          `INSERT INTO workflow_node_runs (project_id, id, workflow_run_id, workflow_id, node_index,
+             node_type, node_id, node_key, status, input, started_at)
+           VALUES ('project-a', $1, $2, 'resolve-invoice', 0, $3, 'resolve-invoice',
+             'resolveInvoice', 'waiting', '{}', now())`,
+          [`${runId}:node:0`, runId, nodeType]
+        )
         await sql.unsafe(
           `UPDATE workflow_runs SET status = 'waiting', execution_token = NULL,
              execution_queue_lease_expires_at = NULL WHERE id = $1`,

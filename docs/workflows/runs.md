@@ -45,7 +45,8 @@ answers, the run is due and resumes on the next free worker.
   sending an email, is too late by then.
 - A run that can no longer resume ends `failed`, and its error names the node. This happens when a
   deploy changed the workflow so that what the run stored no longer fits, such as an AI task's
-  output without a field the new output requires.
+  output without a field the new output requires. See
+  [Change a workflow while runs wait](overview.md#change-a-workflow-while-runs-wait).
 
 ## Cancel a run
 

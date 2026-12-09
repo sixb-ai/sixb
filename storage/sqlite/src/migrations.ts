@@ -356,6 +356,7 @@ export const sqliteStorageMigrations = defineStorageMigrations({
     sqliteSql("122-artifact-access", artifactAccessSql),
     sqliteSql("123-artifact-links", artifactLinksSql),
     sqliteSql("124-workflow-run-waits", workflowRunWaitsSql),
+    sqliteSql("125-workflow-definitions", workflowDefinitionsSql),
   ],
 })
 
@@ -835,3 +836,4 @@ import dropWorkflowInterventionsSql from "./migrations/121-drop-workflow-interve
 import artifactAccessSql from "./migrations/122-artifact-access.sql" with { type: "text" }
 import artifactLinksSql from "./migrations/123-artifact-links.sql" with { type: "text" }
 import workflowRunWaitsSql from "./migrations/124-workflow-run-waits.sql" with { type: "text" }
+import workflowDefinitionsSql from "./migrations/125-workflow-definitions.sql" with { type: "text" }

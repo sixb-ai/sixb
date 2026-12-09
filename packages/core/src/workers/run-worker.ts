@@ -206,7 +206,9 @@ export abstract class RunWorker<
         signal
       )
     } catch (error) {
-      if (delivery.state !== "lost") await this.handBack(claim.run.id, execution, signal)
+      if (delivery.state !== "lost") {
+        await this.handBack(claim.run.id, execution, !signal.aborted && this.spendsAttempt(error))
+      }
       throw error
     } finally {
       stopProjectingLease()
@@ -252,6 +254,14 @@ export abstract class RunWorker<
   }
 
   /**
+   * Whether an execution that failed with `error` used up one of the run's attempts. A primitive
+   * says no for a run it hands to another worker untried.
+   */
+  protected spendsAttempt(_error: unknown): boolean {
+    return true
+  }
+
+  /**
    * Gives up holding the run, so the job that comes back does not wait out this execution's lease.
    * A worker that was stopped spent nothing; an attempt that failed did. Storage ignores this once
    * the run has ended or moved on. If this write is lost, the lease simply runs out.
@@ -259,14 +269,14 @@ export abstract class RunWorker<
   private async handBack(
     runId: string,
     execution: RunExecution,
-    signal: AbortSignal
+    spentAttempt: boolean
   ): Promise<void> {
     await this.runs
       .releaseExecution({
         projectId: this.config.projectId,
         id: runId,
         executionToken: execution.token,
-        spentAttempt: !signal.aborted,
+        spentAttempt,
       })
       .catch((error) => {
         console.error(`[SixbQueueWorker] Could not hand back run '${runId}'.`, error)

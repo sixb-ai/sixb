@@ -62,6 +62,12 @@ const checkPaymentWithNote = defineAgentStep("check-payment", {
   .output({ approved: "boolean", note: "string" })
   .prompt(({ input }) => `Check the payment of invoice '${input.invoice.primaryId}'.`)
 
+/** Another deploy checks the supplier before the payment, in the payment check's place. */
+const checkSupplier = defineWorkflowStep("check-supplier")
+  .input({ invoice: ref(Invoice), amount: "double", supplier: "string" })
+  .output({ invoice: ref(Invoice), amount: "double" })
+  .run(({ input }) => ({ invoice: input.invoice, amount: input.amount }))
+
 const recordCheck = defineWorkflowStep("record-check")
   .input({ approved: "boolean" })
   .output({ recorded: "boolean" })
@@ -70,14 +76,17 @@ const recordCheck = defineWorkflowStep("record-check")
     return { recorded: input.approved }
   })
 
-export function checkInvoice(version: "v1" | "v2" = "v1"): WorkflowDefinition {
+export type ProjectVersion = "v1" | "v2" | "v3"
+
+export function checkInvoice(version: ProjectVersion = "v1"): WorkflowDefinition {
   const draft = defineWorkflow("check-invoice")
     .input({ invoice: ref(Invoice) })
     .then(matchInvoice)
 
-  return version === "v1"
-    ? draft.then(checkPayment).then(recordCheck)
-    : draft.then(checkPaymentWithNote).then(recordCheck)
+  if (version === "v2") return draft.then(checkPaymentWithNote).then(recordCheck)
+  if (version === "v3") return draft.then(checkSupplier).then(checkPayment).then(recordCheck)
+
+  return draft.then(checkPayment).then(recordCheck)
 }
 
 /** Holds the last part of a batch until the test lets it go: the moment its worker is stopped. */
@@ -112,7 +121,7 @@ export const reconcileBatch = defineWorkflow("reconcile-batch")
 export interface ProjectOptions {
   readonly connectionString: string
   readonly schemaName: string
-  readonly version?: "v1" | "v2"
+  readonly version?: ProjectVersion
   /** Shared by the hosts that stand for workers of one deployment, as one queue service. */
   readonly queues?: InMemoryQueues
   readonly extraWorkflows?: readonly WorkflowDefinition[]

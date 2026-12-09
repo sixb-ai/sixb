@@ -1,6 +1,9 @@
 import type { ClaimRunInput, ReleaseRunExecutionInput, RunClaim, RunExecution } from "../storage"
 import type { HeldRunClaim } from "../workers/run-worker"
 
+/** A store's claim: a workflow run's may also say its workflow is `unknown` to the claimer. */
+type TestRunClaim<TRun> = RunClaim<TRun> | { readonly outcome: "unknown"; readonly run: TRun }
+
 /** An execution that holds a run for as long as a fixture needs it. */
 export function testRunExecution(runId: string, token = `test_token:${runId}`): RunExecution {
   return { token, queueLeaseExpiresAt: new Date(Date.now() + 60_000) }
@@ -8,7 +11,7 @@ export function testRunExecution(runId: string, token = `test_token:${runId}`): 
 
 /** Claim a run the way a worker's delivery does, and hold it. */
 export async function claimTestRun<TRun>(
-  runs: { startOrReclaim(input: ClaimRunInput): Promise<RunClaim<TRun>> },
+  runs: { startOrReclaim(input: ClaimRunInput): Promise<TestRunClaim<TRun>> },
   input: { readonly projectId: string; readonly id: string; readonly token?: string }
 ): Promise<HeldRunClaim<TRun>> {
   const execution = testRunExecution(input.id, input.token)
@@ -31,7 +34,7 @@ export async function claimTestRun<TRun>(
  */
 export async function startTestRun<TRun>(
   runs: {
-    startOrReclaim(input: ClaimRunInput): Promise<RunClaim<TRun>>
+    startOrReclaim(input: ClaimRunInput): Promise<TestRunClaim<TRun>>
     releaseExecution(input: ReleaseRunExecutionInput): Promise<void>
     getById(params: { projectId: string; id: string }): Promise<TRun | null>
   },

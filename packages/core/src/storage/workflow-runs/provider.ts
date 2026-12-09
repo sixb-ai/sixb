@@ -1,7 +1,35 @@
 import { agentServiceAccountId } from "../../agents/authority"
 import type { ExecutionStorage } from "../executions"
 import { findAgentRunExecution, findPrimitiveRunExecution } from "../executions/run-link"
+import { planRunClaim, type RunClaimPlan } from "../run-claim"
 import { WorkflowRunError } from "./errors"
+import type { ClaimWorkflowRunInput, WorkflowRunClaim, WorkflowRunRecord } from "./types"
+
+/** What a delivery does with a workflow run, and the shape it records when it starts the run. */
+export type WorkflowRunClaimPlan =
+  | (Extract<RunClaimPlan<WorkflowRunRecord>, { readonly take: true }> & {
+      readonly definitionHash?: string
+    })
+  | { readonly take: false; readonly claim: WorkflowRunClaim }
+
+/**
+ * `planRunClaim`, and then the workflow: a run this worker would take, of a workflow it doesn't
+ * define, stays as it is. Only a run that would be taken is asked about, so a finished or held run
+ * of a removed workflow still settles or waits as any other.
+ */
+export function planWorkflowRunClaim(
+  run: WorkflowRunRecord,
+  input: ClaimWorkflowRunInput
+): WorkflowRunClaimPlan {
+  const plan = planRunClaim(run, input)
+  if (!plan.take || !input.definitionHashes) return plan
+
+  const definitionHash = input.definitionHashes.get(run.workflowId)
+  if (definitionHash === undefined) return { take: false, claim: { outcome: "unknown", run } }
+
+  // A run taken back is checked against the shape first, and records it only once it passes.
+  return plan.outcome === "started" ? { ...plan, definitionHash } : plan
+}
 
 /** Validate the semantic link between a durable workflow run and its immutable execution. */
 export async function assertWorkflowRunExecution(input: {

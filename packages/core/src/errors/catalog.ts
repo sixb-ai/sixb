@@ -249,6 +249,10 @@ export const SIXB_ERROR_DEFINITIONS = {
     publicMessage: "Workflow node execution failed.",
     retryable: false,
   },
+  "workflow.definition_changed": {
+    publicMessage: "The workflow changed in a way this run can't resume on.",
+    retryable: false,
+  },
 } as const satisfies Readonly<Record<string, SixbErrorDefinition>>
 
 type CatalogErrorCode = keyof typeof SIXB_ERROR_DEFINITIONS

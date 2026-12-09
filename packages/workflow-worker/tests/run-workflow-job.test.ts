@@ -1045,17 +1045,15 @@ describe("runWorkflowJob", () => {
       job: { id: runId, workflowId: workflow.id, nodeRunId: `${runId}:node:0` },
     }).catch((caught: unknown) => caught)
 
-    expect(error).toBeInstanceOf(WorkflowValidationError)
+    expect(error).toMatchObject({ code: "workflow.definition_changed" })
 
     const run = await sixb.storage.workflowRuns!.getById({ projectId: sixb.id, id: runId })
 
     expect(run).toMatchObject({
       status: "failed",
       error: {
-        code: "workflow.node_failed",
-        message:
-          "Workflow node execution failed. It could not resume at node 'resolve-invoice-with-agent'.",
-        details: { nodeId: "resolve-invoice-with-agent", nodeRunId: `${runId}:node:0` },
+        code: "workflow.definition_changed",
+        details: { nodeId: "resolve-invoice-with-agent", nodeIndex: 0 },
       },
     })
     expect(run?.wait).toBeUndefined()
