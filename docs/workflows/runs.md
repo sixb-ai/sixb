@@ -155,6 +155,7 @@ An [AI task](overview.md#add-an-ai-task), a sleep or a step's next attempt frees
 the run waits. Once the task answers, or the time comes, the run is due and resumes on the next
 free worker.
 
+- The run emits `workflow.run.waiting` when it pauses and `workflow.run.resumed` when it goes on.
 - If the resume request is lost, Sixb finds the due run within about a minute and resumes it.
 - A run still not resumed a week after it was due ends `cancelled`: what it would do next, such as
   sending an email, is too late by then.

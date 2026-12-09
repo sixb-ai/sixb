@@ -122,6 +122,10 @@ export const WORKFLOW_EVENT_DEFINITIONS = defineEventGroup<WorkflowEvent>({
     topic: "workflows",
     partitionKey: (payload) => `${payload.workflowId}:${payload.runId}`,
   },
+  "workflow.run.resumed": {
+    topic: "workflows",
+    partitionKey: (payload) => `${payload.workflowId}:${payload.runId}`,
+  },
   "workflow.run.node.waiting": {
     topic: "workflows",
     partitionKey: (payload) => `${payload.workflowId}:${payload.runId}`,

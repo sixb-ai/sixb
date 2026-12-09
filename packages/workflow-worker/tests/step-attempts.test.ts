@@ -685,6 +685,54 @@ describe(".sleep()", () => {
     ])
   })
 
+  // Removal proof: drop `announceResumed` from createForTimedResume, or `parentRunId` from the
+  // observer's waiting or resumed event; the wake goes unsaid, or a child's parent goes unnamed.
+  test("says when the run waits and when it wakes, a child naming the run that waits on it", async () => {
+    const target = project(
+      defineWorkflow("follow-up")
+        .input({ thread: ref(EmailThread) })
+        .sleep(5 * 60_000)
+        .then(remind)
+    )
+    await request(target, "run-1")
+    await deliver(target, "run-1")
+
+    const wakeAt = new Date(NOW.getTime() + 5 * 60_000)
+    jest.setSystemTime(wakeAt)
+    await resume(target, "run-1")
+
+    const events = await target.host.events.read({ topics: ["workflows"] })
+    expect(events.map((event) => event.type)).toEqual([
+      "workflow.run.queued",
+      "workflow.run.started",
+      "workflow.run.node.started",
+      "workflow.run.node.waiting",
+      "workflow.run.waiting",
+      "workflow.run.resumed",
+      "workflow.run.node.finished",
+      "workflow.run.node.started",
+      "workflow.run.node.finished",
+      "workflow.run.finished",
+    ])
+    expect(events[5]?.payload).toEqual({
+      workflowId: "follow-up",
+      runId: "run-1",
+      resumedAt: wakeAt.toISOString(),
+    })
+
+    // A child's waits and wakes reach its parent's page, as its start and end do.
+    const child = { ...(await readRun(target, "run-1")), parentRunId: "run-parent" }
+    const observer = new EventsRuntimeWorkflowRunObserver(target.host.events)
+    await observer.onRunWaiting(child, { waitingAt: NOW, reason: "sleep" })
+    await observer.onRunResumed(child, { resumedAt: wakeAt })
+
+    const childEvents = (await target.host.events.read({ topics: ["workflows"] })).slice(-2)
+    expect(childEvents).toMatchObject([
+      { type: "workflow.run.waiting", payload: { parentRunId: "run-parent" } },
+      { type: "workflow.run.resumed", payload: { parentRunId: "run-parent" } },
+    ])
+  })
+
   test("sleeps until the time a mapper reads from the steps, and not at all once it passed", async () => {
     const target = project(
       defineWorkflow("follow-up")

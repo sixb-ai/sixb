@@ -56,6 +56,22 @@ export interface WorkflowRunWaitingEvent extends EventEnvelope {
     workflowId: string
     runId: string
     waitingAt: string
+    /** For a run a workflow node started: the run that waits on it, whose page shows it. */
+    parentRunId?: string
+  }
+}
+
+/** A waiting run takes up again: its sleep or retry is due, its Agent step or children ended. */
+export interface WorkflowRunResumedEvent extends EventEnvelope {
+  type: "workflow.run.resumed"
+  topic: "workflows"
+  partitionKey: string
+  payload: {
+    workflowId: string
+    runId: string
+    resumedAt: string
+    /** For a run a workflow node started: the run that waits on it, whose page shows it. */
+    parentRunId?: string
   }
 }
 
@@ -135,6 +151,7 @@ export type WorkflowEvent =
   | WorkflowRunStartedEvent
   | WorkflowRunNodeStartedEvent
   | WorkflowRunWaitingEvent
+  | WorkflowRunResumedEvent
   | WorkflowRunNodeWaitingEvent
   | WorkflowRunNodeSkippedEvent
   | WorkflowRunNodeFinishedEvent

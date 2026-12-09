@@ -17,6 +17,7 @@ export const noopWorkflowRunObserver: WorkflowRunObserver = {
   onRunStarted: async () => undefined,
   onNodeStarted: async () => undefined,
   onRunWaiting: async () => undefined,
+  onRunResumed: async () => undefined,
   onNodeWaiting: async () => undefined,
   onNodeSkipped: async () => undefined,
   onNodeFinished: async () => undefined,
@@ -74,6 +75,12 @@ export class WorkflowRunRecorder {
 
   async announceStarted(run: WorkflowRunRecord): Promise<void> {
     await this.notify(() => this.dependencies.observer.onRunStarted(run))
+  }
+
+  async announceResumed(run: WorkflowRunRecord, resumedAt: Date): Promise<void> {
+    await this.notify(async () => {
+      await this.dependencies.observer.onRunResumed?.(run, { resumedAt })
+    })
   }
 
   async startNode(params: {
