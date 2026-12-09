@@ -58,6 +58,28 @@ iPhone's status bar; `statusBar: "below"` starts it below ([On a Phone](./mobile
 Only the root layout supplies metadata. It is loaded during app generation, so do not access
 `window` or `document` at module scope.
 
+### Page titles
+
+The browser tab shows the page first, then the app's title: "Fix RTU-2 · My app". Sixb's own pages
+name themselves, such as a conversation by its title and an artifact by its name. Name yours with
+`usePageTitle`:
+
+File: `app/sites/[id]/page.tsx`
+
+```tsx
+import { usePageTitle } from "@sixb/app"
+import { useParams } from "react-router-dom"
+
+export default function SitePage() {
+  const { id } = useParams()
+  usePageTitle(`Site ${id}`)
+  return <h1>Site {id}</h1>
+}
+```
+
+When a layout and its page both name the tab, the page wins. A page that names nothing, or passes
+`null` while its name loads, shows the layout's title, or the app's title alone.
+
 Your app's document language follows the project's
 [`locale`](../runtime/overview.md#language-and-time-zone), so browsers and screen readers handle
 your content in the right language. The HTML is built without the project, so it starts as

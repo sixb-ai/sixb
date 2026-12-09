@@ -58,6 +58,7 @@ describe("custom app metadata and manifest generation", () => {
       background_color: "#ffffff",
     })
     expect(html).toContain("<title>Sixb</title>")
+    expect(html).toContain('<meta name="application-name" content="Sixb" />')
     expect(html).toContain('<meta name="theme-color" content="#ffffff" />')
     expect(html).toContain('<link rel="manifest" href="/app.webmanifest" />')
     expect(html).not.toContain('name="description"')
@@ -95,6 +96,9 @@ describe("custom app metadata and manifest generation", () => {
     const manifest = JSON.parse(await readFile(manifestPath, "utf-8"))
 
     expect(html).toContain('<title>Sixb &lt;Counter&gt; &amp; "Tools"</title>')
+    expect(html).toContain(
+      '<meta name="application-name" content="Sixb &lt;Counter&gt; &amp; &quot;Tools&quot;" />'
+    )
     expect(html).toContain('content="Count &lt;things&gt; &amp; call them &quot;done&quot;"')
     expect(html).toContain('content="#0b0b0f&quot; data-test=&quot;nope"')
     expect(html).toContain('href="/favicon.svg?label=&quot;sixb&quot;&amp;mode=app"')

@@ -1,6 +1,7 @@
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@sixb/ui/components"
 import { type ReactNode, useState } from "react"
 import { Link } from "react-router-dom"
+import { appName } from "./page-title"
 
 export interface BrandProps {
   /** Defaults to the title from `metadata` in `app/layout.tsx`. */
@@ -12,8 +13,7 @@ export interface BrandProps {
 
 /** The app's name and mark at the top of the sidebar, linking home. */
 export function Brand({ title, icon, href = "/" }: BrandProps) {
-  // The build writes `metadata` into the document head. Read it once, before any page changes the
-  // document title.
+  // The build writes `metadata` into the document head, and nothing changes it after.
   const [identity] = useState(readDocumentIdentity)
   const name = title ?? identity.title
   const mark =
@@ -43,5 +43,5 @@ export function Brand({ title, icon, href = "/" }: BrandProps) {
 export function readDocumentIdentity(): { readonly title: string; readonly iconHref?: string } {
   if (typeof document === "undefined") return { title: "" }
   const icon = document.querySelector<HTMLLinkElement>('link[rel~="icon"]')
-  return { title: document.title, ...(icon?.href ? { iconHref: icon.href } : {}) }
+  return { title: appName(), ...(icon?.href ? { iconHref: icon.href } : {}) }
 }

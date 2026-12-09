@@ -57,7 +57,8 @@ test("home asks the project's agent when the project has one", () => {
 })
 
 test("home shows the app's name when there is no agent to ask", () => {
-  browser.document.title = "Sentinel-6B Mission Tracker"
+  browser.document.head.innerHTML =
+    '<meta name="application-name" content="Sentinel-6B Mission Tracker" />'
 
   const view = renderHome(null)
 

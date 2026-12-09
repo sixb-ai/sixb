@@ -1,18 +1,22 @@
 import { Button } from "@sixb/ui/components"
 import { cn } from "@sixb/ui/lib/utils"
+import { useQuery } from "@tanstack/react-query"
 import { ArrowLeft } from "lucide-react"
 import { useCallback, useMemo } from "react"
 import { useNavigate, useParams, useSearchParams } from "react-router-dom"
+import { useArtifactTitle } from "../artifacts/artifact-page"
 import {
   type ArtifactTarget,
   artifactTargetFromSearch,
   withArtifactTarget,
 } from "../artifacts/target"
+import { usePageTitle } from "../shell/page-title"
 import { AgentChat, type AgentChatProps } from "./agent-chat"
 import { useRegisteredAgentContext } from "./agent-context-provider"
 import { AgentThreads } from "./components/agent-threads"
+import { threadQueryOptions } from "./hooks/thread-queries"
 import { useAgentMessages } from "./i18n"
-import { THREADS_PATH, threadPath } from "./thread-navigation"
+import { agentThreadTitle, THREADS_PATH, threadPath } from "./thread-navigation"
 
 export type { AgentFileRef } from "./types"
 
@@ -35,7 +39,8 @@ export function AgentChatPage({
   conversationHeaderActions,
   ...props
 }: AgentChatPageProps) {
-  const messages = useAgentMessages().surface
+  const agentMessages = useAgentMessages()
+  const messages = agentMessages.surface
   const navigate = useNavigate()
   const registeredContext = useRegisteredAgentContext()
   const { threadId: routeThreadId } = useParams()
@@ -53,6 +58,14 @@ export function AgentChatPage({
     },
     [setSearchParams]
   )
+
+  // The tab names the artifact open over the conversation, and the conversation otherwise.
+  const thread = useQuery({
+    ...threadQueryOptions(routeThreadId ?? "").thread,
+    enabled: routeThreadId !== undefined,
+  }).data
+  const artifactTitle = useArtifactTitle(artifactTarget?.artifactId ?? null)
+  usePageTitle(artifactTitle ?? (thread ? agentThreadTitle(thread, agentMessages.threads) : null))
 
   const onNavigateHome = useCallback(() => {
     navigate("/")
@@ -115,8 +128,10 @@ function normalizeRouteBase(routeBase: string): string {
  * another.
  */
 export function AgentThreadsPage() {
-  const messages = useAgentMessages().surface
+  const agentMessages = useAgentMessages()
+  const messages = agentMessages.surface
   const navigate = useNavigate()
+  usePageTitle(agentMessages.threads.title)
 
   return (
     <section className="fixed inset-x-0 top-[var(--app-top-inset,0px)] z-50 flex h-[calc(var(--viewport-height)-var(--app-top-inset,0px))] min-h-0 flex-col overflow-hidden bg-background pt-[max(0px,calc(env(safe-area-inset-top,0px)-var(--app-top-inset,0px)))] text-foreground">

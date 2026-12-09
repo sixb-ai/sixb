@@ -140,6 +140,7 @@ export {
   NavItems,
   type NavItemsProps,
 } from "./shell/nav-items"
+export { usePageTitle } from "./shell/page-title"
 export { useBack } from "./shell/phone/back"
 export {
   PhoneMoreGroup,
