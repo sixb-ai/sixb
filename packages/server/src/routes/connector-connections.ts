@@ -54,7 +54,7 @@ export function registerConnectorConnectionRoutes(app: Elysia, host: SixbHostVie
         },
         detail: {
           summary: "List connector connections",
-          tags: [OPENAPI_TAGS.connectorConnections.name],
+          tags: [OPENAPI_TAGS.connections.name],
           operationId: "listConnectorConnections",
         },
       }
@@ -91,7 +91,7 @@ export function registerConnectorConnectionRoutes(app: Elysia, host: SixbHostVie
         },
         detail: {
           summary: "Disconnect a connector account",
-          tags: [OPENAPI_TAGS.connectorConnections.name],
+          tags: [OPENAPI_TAGS.connections.name],
           operationId: "disconnectConnectorConnection",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
@@ -129,7 +129,7 @@ export function registerConnectorConnectionRoutes(app: Elysia, host: SixbHostVie
         },
         detail: {
           summary: "Revoke a connector authorization",
-          tags: [OPENAPI_TAGS.connectorConnections.name],
+          tags: [OPENAPI_TAGS.connections.name],
           operationId: "revokeConnectorConnection",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },

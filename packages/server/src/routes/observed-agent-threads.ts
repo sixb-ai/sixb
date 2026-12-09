@@ -70,7 +70,7 @@ export function registerObservedAgentThreadRoutes(app: Elysia, host: SixbHostVie
         detail: {
           summary: "Read another user's agent thread",
           description: OBSERVED,
-          tags: [OPENAPI_TAGS.agentThreads.name],
+          tags: [OPENAPI_TAGS.observedAgentThreads.name],
           operationId: "getObservedAgentThread",
         },
       }
@@ -102,7 +102,7 @@ export function registerObservedAgentThreadRoutes(app: Elysia, host: SixbHostVie
         detail: {
           summary: "List another user's agent thread messages",
           description: `${OBSERVED} \`authors\` names who wrote the page's messages.`,
-          tags: [OPENAPI_TAGS.agentThreads.name],
+          tags: [OPENAPI_TAGS.observedAgentThreads.name],
           operationId: "listObservedAgentThreadMessages",
         },
       }
@@ -125,7 +125,7 @@ export function registerObservedAgentThreadRoutes(app: Elysia, host: SixbHostVie
         detail: {
           summary: "Get a file of another user's agent message",
           description: OBSERVED,
-          tags: [OPENAPI_TAGS.agentThreads.name],
+          tags: [OPENAPI_TAGS.observedAgentThreads.name],
           operationId: "getObservedAgentMessageFileContent",
           responses: fileContentGetResponses({ optionalStorage: true }),
         },
@@ -173,7 +173,7 @@ export function registerObservedAgentThreadRoutes(app: Elysia, host: SixbHostVie
         detail: {
           summary: "List another user's agent thread runs",
           description: OBSERVED,
-          tags: [OPENAPI_TAGS.agentRuns.name],
+          tags: [OPENAPI_TAGS.observedAgentThreads.name],
           operationId: "listObservedAgentThreadRuns",
         },
       }
@@ -208,7 +208,7 @@ export function registerObservedAgentThreadRoutes(app: Elysia, host: SixbHostVie
         detail: {
           summary: "List the sub-agents of another user's agent conversation",
           description: OBSERVED,
-          tags: [OPENAPI_TAGS.agentThreads.name],
+          tags: [OPENAPI_TAGS.observedAgentThreads.name],
           operationId: "listObservedAgentThreadChildren",
         },
       }
@@ -231,7 +231,7 @@ export function registerObservedAgentThreadRoutes(app: Elysia, host: SixbHostVie
         detail: {
           summary: "Get a file of another user's sub-agent",
           description: OBSERVED,
-          tags: [OPENAPI_TAGS.agentThreads.name],
+          tags: [OPENAPI_TAGS.observedAgentThreads.name],
           operationId: "getObservedAgentChildFileContent",
           responses: fileContentGetResponses({ optionalStorage: true }),
         },

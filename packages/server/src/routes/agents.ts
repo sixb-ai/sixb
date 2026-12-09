@@ -684,7 +684,7 @@ export function registerAgentRoutes(app: Elysia, host: SixbHostView) {
         response: { 200: AgentDescriptorSchema, 404: ErrorResponseSchema },
         detail: {
           summary: "Get the project Agent",
-          tags: [OPENAPI_TAGS.agents.name],
+          tags: [OPENAPI_TAGS.agentSettings.name],
           operationId: "getAgent",
         },
       }
@@ -1105,7 +1105,7 @@ export function registerAgentRoutes(app: Elysia, host: SixbHostView) {
         },
         detail: {
           summary: "List agent thread messages",
-          tags: [OPENAPI_TAGS.agentThreads.name],
+          tags: [OPENAPI_TAGS.agentMessages.name],
           operationId: "listAgentThreadMessages",
           security: accessTokenSecurityRequirement("listAgentThreadMessages"),
         },
@@ -1120,7 +1120,7 @@ export function registerAgentRoutes(app: Elysia, host: SixbHostView) {
         query: FileContentQuerySchema,
         detail: {
           summary: "Get agent message file content",
-          tags: ["Agents"],
+          tags: [OPENAPI_TAGS.agentMessages.name],
           operationId: "getAgentMessageFileContent",
           security: accessTokenSecurityRequirement("getAgentMessageFileContent"),
           responses: fileContentGetResponses({ optionalStorage: true }),
@@ -1135,7 +1135,7 @@ export function registerAgentRoutes(app: Elysia, host: SixbHostView) {
         query: FileContentQuerySchema,
         detail: {
           summary: "Head agent message file content",
-          tags: ["Agents"],
+          tags: [OPENAPI_TAGS.agentMessages.name],
           operationId: "headAgentMessageFileContent",
           security: accessTokenSecurityRequirement("headAgentMessageFileContent"),
           responses: fileContentHeadResponses({ optionalStorage: true }),
@@ -1203,7 +1203,7 @@ export function registerAgentRoutes(app: Elysia, host: SixbHostView) {
         },
         detail: {
           summary: "Post an agent thread message",
-          tags: [OPENAPI_TAGS.agentThreads.name],
+          tags: [OPENAPI_TAGS.agentMessages.name],
           operationId: "postAgentThreadMessage",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
@@ -1237,7 +1237,7 @@ export function registerAgentRoutes(app: Elysia, host: SixbHostView) {
         },
         detail: {
           summary: "List agent thread inbox messages",
-          tags: [OPENAPI_TAGS.agentThreads.name],
+          tags: [OPENAPI_TAGS.agentInbox.name],
           operationId: "listAgentThreadInbox",
           security: accessTokenSecurityRequirement("listAgentThreadInbox"),
         },
@@ -1275,7 +1275,7 @@ export function registerAgentRoutes(app: Elysia, host: SixbHostView) {
         },
         detail: {
           summary: "Update a waiting agent thread message",
-          tags: [OPENAPI_TAGS.agentThreads.name],
+          tags: [OPENAPI_TAGS.agentInbox.name],
           operationId: "updateAgentThreadInboxItem",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
@@ -1311,7 +1311,7 @@ export function registerAgentRoutes(app: Elysia, host: SixbHostView) {
         },
         detail: {
           summary: "Withdraw a waiting agent thread message",
-          tags: [OPENAPI_TAGS.agentThreads.name],
+          tags: [OPENAPI_TAGS.agentInbox.name],
           operationId: "withdrawAgentThreadInboxItem",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
@@ -1369,7 +1369,7 @@ export function registerAgentRoutes(app: Elysia, host: SixbHostView) {
           summary: "Edit an agent thread message and restart from that turn",
           description:
             "Replaces a user-authored message in place, removes any messages and compaction summaries from that turn onward, and starts a new turn from the edited message. While a turn runs, the edit stops it and waits in the thread's inbox: the turn's end rewinds the thread and starts the edited message.",
-          tags: [OPENAPI_TAGS.agentThreads.name],
+          tags: [OPENAPI_TAGS.agentMessages.name],
           operationId: "editAgentThreadMessage",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },

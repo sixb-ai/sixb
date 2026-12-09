@@ -57,7 +57,7 @@ import {
   SIXB_SHARED_GRANT_SECURITY_SCHEME,
   SIXB_SHARED_GRANT_SECURITY_SCHEME_ID,
 } from "./openapi/security"
-import { OPENAPI_TAG_METADATA } from "./openapi/tags"
+import { OPENAPI_DOCUMENT_TAGS } from "./openapi/tags"
 import { registerHttpRoutes } from "./registerRoutes"
 import { agentRunSessionHandler, startLapsedRunSweeper } from "./routes/agent-runners"
 import { registerAuthRoutes } from "./routes/auth"
@@ -76,6 +76,14 @@ import {
   type SixbRequestTimingOptions,
   timeRequest,
 } from "./utils/request-timing"
+
+const API_DESCRIPTION = [
+  "The HTTP API of a Sixb project: its ontology, data, Agent, and content.",
+  "Browsers authenticate with the session cookie and send the CSRF header on every write. " +
+    "Scripts and services send an access token, on the operations that accept one.",
+  "Live updates stream over WebSockets, which this reference does not list: " +
+    "`/ws/events`, `/ws/logs`, `/ws/agents`, and `/ws/artifacts`.",
+].join("\n\n")
 
 // Clients send only subscription messages; Bun's default would buffer up to 16 MB for one.
 export const MAX_WEBSOCKET_MESSAGE_BYTES = 64 * 1024
@@ -554,14 +562,24 @@ export function createSixbApi(server: SixbServer) {
   app.use(
     openapi({
       path: "/docs",
-      provider: "swagger-ui",
+      provider: "scalar",
+      scalar: {
+        cdn: "https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.82.1/dist/browser/standalone.js",
+        // Scalar's own toolbar, and its hosted assistant, which would receive the document.
+        showDeveloperTools: "never",
+        agent: { disabled: true },
+        // Its default, "Models", reads as the AI group's Models tag.
+        modelsSectionLabel: "Schemas",
+      },
       // openApiJsonSchema below emits OpenAPI 3.0 nullable schemas.
       openapiVersion: "3.0.3",
+      // OpenAPI cannot describe a WebSocket, so API_DESCRIPTION names the sockets instead.
+      exclude: { methods: ["options", "ws"] },
       documentation: {
         info: {
           title: "Sixb API",
           version: "0.1.0",
-          description: "Ontology-first digital twins runtime API",
+          description: API_DESCRIPTION,
         },
         components: {
           securitySchemes: {
@@ -574,10 +592,7 @@ export function createSixbApi(server: SixbServer) {
         },
         // Every operation needs a session unless it says otherwise; public ones declare `[]`.
         security: SIXB_SESSION_SECURITY_REQUIREMENT,
-        tags: OPENAPI_TAG_METADATA,
-      },
-      swagger: {
-        withCredentials: true,
+        ...OPENAPI_DOCUMENT_TAGS,
       },
       mapJsonSchema: {
         zod: openApiJsonSchema,

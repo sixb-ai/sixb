@@ -133,7 +133,7 @@ export function registerOntologyRoutes(app: Elysia, host: SixbHostView) {
         response: { 200: ObjectTypeSchema.array() },
         detail: {
           summary: "List registered object types",
-          tags: [OPENAPI_TAGS.ontology.name],
+          tags: [OPENAPI_TAGS.objectTypes.name],
           operationId: "listObjectTypes",
           security: accessTokenSecurityRequirement("listObjectTypes"),
         },
@@ -162,7 +162,7 @@ export function registerOntologyRoutes(app: Elysia, host: SixbHostView) {
         response: { 200: ObjectTypeSchema, 404: ErrorResponseSchema },
         detail: {
           summary: "Get object type definition",
-          tags: [OPENAPI_TAGS.ontology.name],
+          tags: [OPENAPI_TAGS.objectTypes.name],
           operationId: "getObjectType",
           security: accessTokenSecurityRequirement("getObjectType"),
         },

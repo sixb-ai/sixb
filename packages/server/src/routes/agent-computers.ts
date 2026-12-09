@@ -154,7 +154,7 @@ export function registerAgentComputerRoutes(app: Elysia, host: SixbHostView) {
           summary: "List your computers with sixb open now",
           description:
             "Each of your computers with a live session, and the folders `sixb` is open in there: a thread created to run in one of them runs there now.",
-          tags: [OPENAPI_TAGS.agentThreads.name],
+          tags: [OPENAPI_TAGS.agentComputers.name],
           operationId: "listAgentComputers",
           security: SIXB_SESSION_SECURITY_REQUIREMENT,
         },
@@ -190,7 +190,7 @@ export function registerAgentComputerRoutes(app: Elysia, host: SixbHostView) {
           summary: "Move a thread to one of your computers, in a folder there",
           description:
             "Its turns run there alone from now on, in that folder: only `sixb` open in it claims them. Its owner moves it from the cloud or from another folder or computer, as often as they need; files from where it ran before stay there. Refused while a turn runs or waits on approvals.",
-          tags: [OPENAPI_TAGS.agentThreads.name],
+          tags: [OPENAPI_TAGS.agentComputers.name],
           operationId: "moveAgentThreadToComputer",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
@@ -224,7 +224,7 @@ export function registerAgentComputerRoutes(app: Elysia, host: SixbHostView) {
           summary: "Move a thread from your computer to the cloud",
           description:
             "Its turns run in the cloud from now on, starting with the one waiting for the computer, if any, and its owner can move it to a computer or folder again later. The files it worked on stay on the computer. Refused while a turn runs there or waits on approvals.",
-          tags: [OPENAPI_TAGS.agentThreads.name],
+          tags: [OPENAPI_TAGS.agentComputers.name],
           operationId: "moveAgentThreadToCloud",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
@@ -305,7 +305,7 @@ export function registerAgentComputerRoutes(app: Elysia, host: SixbHostView) {
           summary: "Open or renew a computer session",
           description:
             "`sixb` holds one while it is open: your threads on this computer, in this folder, read as online, and you can continue them from anywhere. It lapses a minute after its last renewal. It reports the background commands it runs for your threads; the answer lists the turns waiting for it, and the commands someone asked to stop.",
-          tags: [OPENAPI_TAGS.agentThreads.name],
+          tags: [OPENAPI_TAGS.agentComputers.name],
           operationId: "holdAgentComputerSession",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
@@ -392,7 +392,7 @@ export function registerAgentComputerRoutes(app: Elysia, host: SixbHostView) {
           summary: "Stop a background command on your computer",
           description:
             "A command the agent ran in the background on your computer keeps running after its turn. `sixb` there stops it, and everything it started, at its next renewal, which this asks for at once. The thread's owner alone stops it.",
-          tags: [OPENAPI_TAGS.agentThreads.name],
+          tags: [OPENAPI_TAGS.agentComputers.name],
           operationId: "stopAgentBackgroundCommand",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
@@ -428,7 +428,7 @@ export function registerAgentComputerRoutes(app: Elysia, host: SixbHostView) {
         detail: {
           summary: "Close a computer session",
           description: "`sixb` closes its session when it quits.",
-          tags: [OPENAPI_TAGS.agentThreads.name],
+          tags: [OPENAPI_TAGS.agentComputers.name],
           operationId: "releaseAgentComputerSession",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },

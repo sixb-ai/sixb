@@ -91,7 +91,7 @@ export function registerAgentApprovalRoutes(app: Elysia, host: SixbHostView) {
         },
         detail: {
           summary: "Get your Agent preferences",
-          tags: [OPENAPI_TAGS.agents.name],
+          tags: [OPENAPI_TAGS.agentSettings.name],
           operationId: "getAgentPreferences",
         },
       }
@@ -122,7 +122,7 @@ export function registerAgentApprovalRoutes(app: Elysia, host: SixbHostView) {
           summary: "Update your Agent preferences",
           description:
             "`approvalMode` is your default in the threads where you chose none: `manual` asks before every action and workflow, `accept-edits` runs the actions that only change Sixb, `auto` runs everything.",
-          tags: [OPENAPI_TAGS.agents.name],
+          tags: [OPENAPI_TAGS.agentSettings.name],
           operationId: "updateAgentPreferences",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
@@ -165,7 +165,7 @@ export function registerAgentApprovalRoutes(app: Elysia, host: SixbHostView) {
           summary: "Choose your approval mode in an agent thread",
           description:
             "Applies to your next turns in the thread; other participants keep theirs. `null` follows your default again. A message can still pass its own `approvalMode`.",
-          tags: [OPENAPI_TAGS.agentThreads.name],
+          tags: [OPENAPI_TAGS.agentApprovals.name],
           operationId: "setAgentThreadApprovalMode",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
@@ -211,7 +211,7 @@ export function registerAgentApprovalRoutes(app: Elysia, host: SixbHostView) {
         detail: {
           summary: "List an agent thread's held calls",
           description: "Oldest first. Whoever reads the thread reads its approvals.",
-          tags: [OPENAPI_TAGS.agentThreads.name],
+          tags: [OPENAPI_TAGS.agentApprovals.name],
           operationId: "listAgentThreadApprovals",
         },
       }
@@ -255,7 +255,7 @@ export function registerAgentApprovalRoutes(app: Elysia, host: SixbHostView) {
         detail: {
           summary: "Approve or deny a held agent call",
           description: DECIDING,
-          tags: [OPENAPI_TAGS.agentRuns.name],
+          tags: [OPENAPI_TAGS.agentApprovals.name],
           operationId: "decideAgentApproval",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
@@ -291,7 +291,7 @@ export function registerAgentApprovalRoutes(app: Elysia, host: SixbHostView) {
         detail: {
           summary: "List the calls held for your decision",
           description: "Your own, across threads, oldest first.",
-          tags: [OPENAPI_TAGS.agentRuns.name],
+          tags: [OPENAPI_TAGS.agentApprovals.name],
           operationId: "listAgentApprovals",
         },
       }

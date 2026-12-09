@@ -236,7 +236,7 @@ export function registerSyncRoutes(app: Elysia, host: SixbHostView) {
           summary: "List a connector's accounts and how they synced",
           description:
             "On an OAuth connector, each connected account you may see, with the latest run of each of its syncs you may run. Empty for a static connector.",
-          tags: [OPENAPI_TAGS.connectorConnections.name],
+          tags: [OPENAPI_TAGS.connections.name],
           operationId: "listConnectorAccounts",
           security: accessTokenSecurityRequirement("listConnectorAccounts"),
         },
@@ -257,7 +257,7 @@ export function registerSyncRoutes(app: Elysia, host: SixbHostView) {
           summary: "Latest sync runs of a connection",
           description:
             "The latest run of each sync of one connection: your own, or anyone's with can.manage on its connector. Empty for a connection you don't see.",
-          tags: [OPENAPI_TAGS.connectorConnections.name],
+          tags: [OPENAPI_TAGS.connections.name],
           operationId: "listConnectorConnectionSyncRuns",
         },
       }

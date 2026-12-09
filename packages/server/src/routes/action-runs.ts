@@ -166,7 +166,7 @@ export function registerActionRunRoutes(app: Elysia, host: SixbHostView) {
         error: handleFileContentQueryValidationError,
         detail: {
           summary: "Get action run file content",
-          tags: ["Actions"],
+          tags: [OPENAPI_TAGS.actionRuns.name],
           operationId: "getActionRunFileContent",
           security: accessTokenSecurityRequirement("getActionRunFileContent"),
           responses: fileContentGetResponses({ optionalStorage: true }),
@@ -182,7 +182,7 @@ export function registerActionRunRoutes(app: Elysia, host: SixbHostView) {
         error: handleFileContentQueryValidationError,
         detail: {
           summary: "Head action run file content",
-          tags: ["Actions"],
+          tags: [OPENAPI_TAGS.actionRuns.name],
           operationId: "headActionRunFileContent",
           security: accessTokenSecurityRequirement("headActionRunFileContent"),
           responses: fileContentHeadResponses({ optionalStorage: true }),

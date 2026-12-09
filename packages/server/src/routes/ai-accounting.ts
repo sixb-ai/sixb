@@ -372,7 +372,7 @@ export function registerAiAccountingRoutes(app: Elysia, host: SixbHostView) {
       },
       detail: {
         summary: "Get project AI usage and cost analytics",
-        tags: [OPENAPI_TAGS.aiAccounting.name],
+        tags: [OPENAPI_TAGS.aiUsage.name],
         operationId: "getAiAccountingOverview",
         security: accessTokenSecurityRequirement("getAiAccountingOverview"),
       },
@@ -421,7 +421,7 @@ export function registerAiAccountingRoutes(app: Elysia, host: SixbHostView) {
       },
       detail: {
         summary: "List project AI model-call accounting records",
-        tags: [OPENAPI_TAGS.aiAccounting.name],
+        tags: [OPENAPI_TAGS.aiUsage.name],
         operationId: "listAiModelCalls",
         security: accessTokenSecurityRequirement("listAiModelCalls"),
       },
@@ -459,7 +459,7 @@ export function registerAiAccountingRoutes(app: Elysia, host: SixbHostView) {
       },
       detail: {
         summary: "List project AI usage-limit policies",
-        tags: [OPENAPI_TAGS.aiAccounting.name],
+        tags: [OPENAPI_TAGS.aiLimits.name],
         operationId: "listAiLimitPolicies",
         security: accessTokenSecurityRequirement("listAiLimitPolicies"),
       },
@@ -498,7 +498,7 @@ export function registerAiAccountingRoutes(app: Elysia, host: SixbHostView) {
       },
       detail: {
         summary: "Get current project AI usage-limit status",
-        tags: [OPENAPI_TAGS.aiAccounting.name],
+        tags: [OPENAPI_TAGS.aiLimits.name],
         operationId: "getAiLimitStatus",
         security: accessTokenSecurityRequirement("getAiLimitStatus"),
       },
@@ -528,7 +528,7 @@ export function registerAiAccountingRoutes(app: Elysia, host: SixbHostView) {
         summary: "Get selectable AI usage-limit subjects",
         description:
           "Lists registered groups and auth principals available for AI usage-limit policies.",
-        tags: [OPENAPI_TAGS.aiAccounting.name],
+        tags: [OPENAPI_TAGS.aiLimits.name],
         operationId: "getAiLimitSubjectOptions",
         security: accessTokenSecurityRequirement("getAiLimitSubjectOptions"),
       },
@@ -562,7 +562,7 @@ export function registerAiAccountingRoutes(app: Elysia, host: SixbHostView) {
       },
       detail: {
         summary: "Create an AI usage-limit policy",
-        tags: [OPENAPI_TAGS.aiAccounting.name],
+        tags: [OPENAPI_TAGS.aiLimits.name],
         operationId: "createAiLimitPolicy",
         security: accessTokenSecurityRequirement("createAiLimitPolicy"),
       },
@@ -600,7 +600,7 @@ export function registerAiAccountingRoutes(app: Elysia, host: SixbHostView) {
       },
       detail: {
         summary: "Update an AI usage-limit policy",
-        tags: [OPENAPI_TAGS.aiAccounting.name],
+        tags: [OPENAPI_TAGS.aiLimits.name],
         operationId: "updateAiLimitPolicy",
         security: accessTokenSecurityRequirement("updateAiLimitPolicy"),
       },
@@ -638,7 +638,7 @@ export function registerAiAccountingRoutes(app: Elysia, host: SixbHostView) {
       },
       detail: {
         summary: "Delete an AI usage-limit policy",
-        tags: [OPENAPI_TAGS.aiAccounting.name],
+        tags: [OPENAPI_TAGS.aiLimits.name],
         operationId: "deleteAiLimitPolicy",
         security: accessTokenSecurityRequirement("deleteAiLimitPolicy"),
       },
@@ -690,7 +690,7 @@ export function registerAiAccountingRoutes(app: Elysia, host: SixbHostView) {
       },
       detail: {
         summary: "List AI model calls grouped by initiating execution",
-        tags: [OPENAPI_TAGS.aiAccounting.name],
+        tags: [OPENAPI_TAGS.aiUsage.name],
         operationId: "listAiModelCallGroups",
         security: accessTokenSecurityRequirement("listAiModelCallGroups"),
       },

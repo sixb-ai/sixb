@@ -1132,7 +1132,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
           summary: "Read what a page keeps",
           description:
             "Every value the artifact keeps for the caller as its reader, as a page keeps it with sixb.state, across its versions.",
-          tags: [OPENAPI_TAGS.artifacts.name],
+          tags: [OPENAPI_TAGS.artifactState.name],
           operationId: "getArtifactState",
           security: accessTokenSecurityRequirement("getArtifactState"),
         },
@@ -1169,7 +1169,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
           summary: "Keep a value for a page",
           description:
             "Keeps a JSON value under the key for the caller, replacing one there. Refused with 413 state_full past the limits.",
-          tags: [OPENAPI_TAGS.artifacts.name],
+          tags: [OPENAPI_TAGS.artifactState.name],
           operationId: "setArtifactState",
           security: accessTokenSecurityRequirement("setArtifactState"),
         },
@@ -1198,7 +1198,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
         },
         detail: {
           summary: "Delete a value a page keeps",
-          tags: [OPENAPI_TAGS.artifacts.name],
+          tags: [OPENAPI_TAGS.artifactState.name],
           operationId: "deleteArtifactStateValue",
           security: accessTokenSecurityRequirement("deleteArtifactStateValue"),
         },
@@ -1227,7 +1227,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
         detail: {
           summary: "Reset what a page keeps",
           description: "Deletes every value the artifact keeps for the caller.",
-          tags: [OPENAPI_TAGS.artifacts.name],
+          tags: [OPENAPI_TAGS.artifactState.name],
           operationId: "clearArtifactState",
           security: accessTokenSecurityRequirement("clearArtifactState"),
         },
@@ -1329,7 +1329,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
           summary: "List an artifact's comments",
           description:
             "Every comment and reply, oldest first, resolved ones included. Whoever reads the artifact reads them; a shared link's guest reads only the threads started by a guest of the same link, with every reply in them.",
-          tags: [OPENAPI_TAGS.artifacts.name],
+          tags: [OPENAPI_TAGS.artifactComments.name],
           operationId: "listArtifactComments",
           security: accessTokenSecurityRequirement("listArtifactComments"),
         },
@@ -1373,7 +1373,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
           summary: "Comment on an artifact",
           description:
             "Adds a comment, or a reply with parentId, as the caller. Whoever reads the artifact may, a shared link's guest included, under the name they gave its session (400 name_required until they give one), and replies only in a thread they read (404 comment_not_found otherwise). A canvas's comment can be about one of its boards, or an element of a board by its address. Readers of the thread receive artifact.commented.",
-          tags: [OPENAPI_TAGS.artifacts.name],
+          tags: [OPENAPI_TAGS.artifactComments.name],
           operationId: "addArtifactComment",
           security: accessTokenSecurityRequirement("addArtifactComment"),
         },
@@ -1410,7 +1410,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
           summary: "Resolve an artifact's comment",
           description:
             "Marks the comment resolved, or, with resolved false, opens it again. Its author, or whoever may update the artifact, may; anyone else is refused with 403 not_allowed. A guest's comment is resolved only by whoever may update the artifact.",
-          tags: [OPENAPI_TAGS.artifacts.name],
+          tags: [OPENAPI_TAGS.artifactComments.name],
           operationId: "resolveArtifactComment",
           security: accessTokenSecurityRequirement("resolveArtifactComment"),
         },
@@ -1441,7 +1441,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
           summary: "Delete an artifact's comment",
           description:
             "Deletes the comment and its replies. Its author, or whoever may update the artifact, may.",
-          tags: [OPENAPI_TAGS.artifacts.name],
+          tags: [OPENAPI_TAGS.artifactComments.name],
           operationId: "deleteArtifactComment",
           security: accessTokenSecurityRequirement("deleteArtifactComment"),
         },
@@ -1474,7 +1474,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
           summary: "List an artifact's restore points",
           description:
             "What the artifact's latest version held before each Agent turn's first write to it, and before each restore, newest first. They are not versions: restoring one puts its content back in the latest version.",
-          tags: [OPENAPI_TAGS.artifacts.name],
+          tags: [OPENAPI_TAGS.artifactRestorePoints.name],
           operationId: "listArtifactRestorePoints",
           security: accessTokenSecurityRequirement("listArtifactRestorePoints"),
         },
@@ -1514,7 +1514,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
           summary: "Get an artifact's restore point",
           description:
             "Its files, outline, and references, as the latest version held them. Read a file's bytes with GET /api/artifacts/{artifactId}/restore-points/{revision}/content.",
-          tags: [OPENAPI_TAGS.artifacts.name],
+          tags: [OPENAPI_TAGS.artifactRestorePoints.name],
           operationId: "getArtifactRestorePoint",
           security: accessTokenSecurityRequirement("getArtifactRestorePoint"),
         },
@@ -1528,7 +1528,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
         query: FileContentQuerySchema,
         detail: {
           summary: "Get a file of an artifact's restore point",
-          tags: [OPENAPI_TAGS.artifacts.name],
+          tags: [OPENAPI_TAGS.artifactRestorePoints.name],
           operationId: "getArtifactRestorePointFileContent",
           security: accessTokenSecurityRequirement("getArtifactRestorePointFileContent"),
           responses: fileContentGetResponses({ optionalStorage: true }),
@@ -1566,7 +1566,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
           summary: "Restore an artifact",
           description:
             "Puts a restore point's content back in the latest version, as an update writes it: in place while it is open, as the next version when it is frozen. What it replaces becomes a restore point, so the restore can be undone. Whoever may update the artifact may restore it. With baseRevision, it is refused with 409 artifact_moved when the artifact changed since.",
-          tags: [OPENAPI_TAGS.artifacts.name],
+          tags: [OPENAPI_TAGS.artifactRestorePoints.name],
           operationId: "restoreArtifact",
           security: accessTokenSecurityRequirement("restoreArtifact"),
         },
@@ -1614,7 +1614,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
           summary: "Open a version in a frame",
           description:
             "A short-lived path that serves the files of a version that opens in a sandboxed frame, as slides do, at the revision it has now: once the version is written again, the path serves nothing and a new one is needed. It expires within an hour. A kind that does not open in a frame is refused with 409 artifact_kind_mismatch.",
-          tags: [OPENAPI_TAGS.artifacts.name],
+          tags: [OPENAPI_TAGS.artifactVersions.name],
           operationId: "createArtifactFrame",
           security: accessTokenSecurityRequirement("createArtifactFrame"),
         },
@@ -1650,7 +1650,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
         detail: {
           summary: "Get an artifact version",
           description: 'Its files, outline, and references. Use "latest" for the newest version.',
-          tags: [OPENAPI_TAGS.artifacts.name],
+          tags: [OPENAPI_TAGS.artifactVersions.name],
           operationId: "getArtifactVersion",
           security: accessTokenSecurityRequirement("getArtifactVersion"),
         },
@@ -1688,7 +1688,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
           summary: "Print a designed document to PDF",
           description:
             "Answers ready once the version is printed, and printing until then, having asked for it: ask again after a few seconds, then get it. Failed with why when it could not be printed; retry=true asks again. A document that shows live data answers with a key: ask again and get it with that key, which names the values the first ask printed. It prints as its stylesheets' @page rule lays it out, in a sandbox of the project. Whoever reads the artifact may ask. 400 invalid_artifact when the version is not a designed document; 501 pdf_unavailable in a project without sandboxes.",
-          tags: [OPENAPI_TAGS.artifacts.name],
+          tags: [OPENAPI_TAGS.artifactRenders.name],
           operationId: "printArtifactPdf",
           security: accessTokenSecurityRequirement("printArtifactPdf"),
         },
@@ -1704,7 +1704,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
           summary: "Get a designed document's PDF",
           description:
             "The version printed to PDF, with the values its fields read as the caller reads them, as a download named after the title it printed with: for a document that shows live data, those its POST's key names. 404 pdf_not_found until it is printed: ask for it with POST first. A frozen version's PDF never changes, and is cached as such.",
-          tags: [OPENAPI_TAGS.artifacts.name],
+          tags: [OPENAPI_TAGS.artifactRenders.name],
           operationId: "getArtifactPdf",
           security: accessTokenSecurityRequirement("getArtifactPdf"),
           responses: {
@@ -1751,7 +1751,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
           summary: "Render a video to MP4",
           description:
             "Answers ready once the version is rendered, and rendering with how many of its segments are done until then, having asked for it: ask again every few seconds, then get it. It renders scene by scene in sandboxes of the project, about as long as the video for a light one, and keeps each scene's segment, so a version that changes one scene renders only that scene again. Failed with why when it could not be rendered; retry=true asks again; render=false reads where it stands without asking, idle when no one asked for it yet. The artifact: files it plays are those the caller reads. Whoever reads the artifact may ask. 400 invalid_artifact when the version is not a video; 501 video_unavailable in a project without sandboxes.",
-          tags: [OPENAPI_TAGS.artifacts.name],
+          tags: [OPENAPI_TAGS.artifactRenders.name],
           operationId: "exportArtifactVideo",
           security: accessTokenSecurityRequirement("exportArtifactVideo"),
         },
@@ -1766,7 +1766,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
           summary: "Get a video's MP4",
           description:
             "The version rendered to MP4, H.264 and AAC, its index first, as a download named after the version's title, with the artifact: files it plays as the caller reads them. Ranges are served. 404 video_not_found until it is rendered: ask for it with POST first.",
-          tags: [OPENAPI_TAGS.artifacts.name],
+          tags: [OPENAPI_TAGS.artifactRenders.name],
           operationId: "getArtifactVideo",
           security: accessTokenSecurityRequirement("getArtifactVideo"),
           responses: {
@@ -1795,7 +1795,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
           summary: "Get the still of a video's scene",
           description:
             "A JPEG of the scene at the middle of its chapter, until the next scene starts, at most 1280 pixels wide, which a player shows for its chapter; the first scene's is the video's poster. It shows what the scene plays from other artifacts as the version's publisher reads it, so a shared link's guest gets none of a scene that plays any. A frozen version's still never changes, and is cached as such. 404 still_not_found until it is snapshotted, a few seconds after the video is published, or when it never will be.",
-          tags: [OPENAPI_TAGS.artifacts.name],
+          tags: [OPENAPI_TAGS.artifactRenders.name],
           operationId: "getArtifactVideoStill",
           security: accessTokenSecurityRequirement("getArtifactVideoStill"),
           responses: {
@@ -1819,7 +1819,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
           summary: "Get a video's poster",
           description:
             "A JPEG of the video before it plays, at most 1280 pixels wide: the instant its root's data-poster names, else its first scene's still. Cached and refused as a scene's still is. 404 still_not_found until it is snapshotted.",
-          tags: [OPENAPI_TAGS.artifacts.name],
+          tags: [OPENAPI_TAGS.artifactRenders.name],
           operationId: "getArtifactVideoPoster",
           security: accessTokenSecurityRequirement("getArtifactVideoPoster"),
           responses: {
@@ -1844,7 +1844,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
           summary: "Get the preview of a canvas's board",
           description:
             "A picture of the board as its version shows it, in the reader's mode: a PNG at its own size, or with size=small a WebP at most 480 pixels wide, which a viewer shows until the board is opened. It shows the data the version's author can see. A frozen version's preview never changes, and is cached as such, as is one asked for at a revision; an open version's otherwise, and \"latest\", are revalidated. 404 preview_not_found until it is rendered, when it never will be, or when revision is not the version's current one: the version says which.",
-          tags: [OPENAPI_TAGS.artifacts.name],
+          tags: [OPENAPI_TAGS.artifactRenders.name],
           operationId: "getArtifactBoardPreview",
           security: accessTokenSecurityRequirement("getArtifactBoardPreview"),
           responses: {
@@ -1889,7 +1889,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
           summary: "Run an artifact's query",
           description:
             'Runs the version\'s queries/<name>.json as the caller, with their rights: a type they cannot view is refused with 403, and a marked property they are not cleared for is left out of each row. Rows are serialized as POST /api/objects/query returns them, beside the schema of what they hold as the caller may view it. Use "latest" for the newest version. A query the ontology no longer admits is refused with 409 query_invalid. A designed document\'s "holder" is the object that holds it, of the type it names, with the links its fields read through: 404 holder_not_found when no one such object the caller reads holds it.',
-          tags: [OPENAPI_TAGS.artifacts.name],
+          tags: [OPENAPI_TAGS.artifactVersions.name],
           operationId: "getArtifactQuery",
           security: accessTokenSecurityRequirement("getArtifactQuery"),
           // Declared in OpenAPI, not zod, as the query route declares its own: the rows take the
@@ -1925,7 +1925,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
         query: ArtifactFileContentQuerySchema,
         detail: {
           summary: "Get a file of an artifact version",
-          tags: [OPENAPI_TAGS.artifacts.name],
+          tags: [OPENAPI_TAGS.artifactVersions.name],
           operationId: "getArtifactFileContent",
           security: accessTokenSecurityRequirement("getArtifactFileContent"),
           responses: fileContentGetResponses({ optionalStorage: true }),
@@ -1940,7 +1940,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
         query: ArtifactFileContentQuerySchema,
         detail: {
           summary: "Head a file of an artifact version",
-          tags: [OPENAPI_TAGS.artifacts.name],
+          tags: [OPENAPI_TAGS.artifactVersions.name],
           operationId: "headArtifactFileContent",
           security: accessTokenSecurityRequirement("headArtifactFileContent"),
           responses: fileContentHeadResponses({ optionalStorage: true }),
@@ -1980,7 +1980,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
           summary: "Get what is derived of a video or a sound",
           description:
             "What Sixb derives once from a video or a sound among the version's files: what it holds, a proxy that plays and scrubs in its place, a poster, a filmstrip, its peaks, its cuts, and its transcript. Each part is ready, with the URL of its file when it has one, pending, or unavailable or failed with why; retry=true derives each failed part again. A file published since it was last derived from is asked for: ask again after a few seconds. In a project without sandboxes, each part is unavailable. Whoever reads the artifact may ask. 400 invalid_artifact when the version holds no video or sound at path.",
-          tags: [OPENAPI_TAGS.artifacts.name],
+          tags: [OPENAPI_TAGS.artifactRenders.name],
           operationId: "getArtifactMedia",
           security: accessTokenSecurityRequirement("getArtifactMedia"),
         },
@@ -1996,7 +1996,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
           summary: "Get a part of what is derived of a video or a sound",
           description:
             "The file of one part, as its URL in GET .../media names it: served inline, with Range, and cached for good when asked for by that URL. 404 media_not_found until it is derived, and when it will not be.",
-          tags: [OPENAPI_TAGS.artifacts.name],
+          tags: [OPENAPI_TAGS.artifactRenders.name],
           operationId: "getArtifactMediaContent",
           security: accessTokenSecurityRequirement("getArtifactMediaContent"),
           responses: fileContentGetResponses({ optionalStorage: true }),
@@ -2011,7 +2011,7 @@ export function registerArtifactRoutes(app: Elysia, host: SixbHostView) {
         query: ArtifactMediaContentQuerySchema,
         detail: {
           summary: "Head a part of what is derived of a video or a sound",
-          tags: [OPENAPI_TAGS.artifacts.name],
+          tags: [OPENAPI_TAGS.artifactRenders.name],
           operationId: "headArtifactMediaContent",
           security: accessTokenSecurityRequirement("headArtifactMediaContent"),
           responses: fileContentHeadResponses({ optionalStorage: true }),

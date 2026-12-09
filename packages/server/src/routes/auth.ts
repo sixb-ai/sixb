@@ -220,7 +220,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         response: { 201: CreateDeviceAuthorizationResponseSchema, 429: ErrorResponseSchema },
         detail: {
           summary: "Start device authorization",
-          tags: [OPENAPI_TAGS.authSessions.name],
+          tags: [OPENAPI_TAGS.sessions.name],
           operationId: "createDeviceAuthorization",
           security: [],
         },
@@ -284,7 +284,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         response: { 200: ExchangeDeviceAuthorizationResponseSchema },
         detail: {
           summary: "Exchange an approved device authorization",
-          tags: [OPENAPI_TAGS.authSessions.name],
+          tags: [OPENAPI_TAGS.sessions.name],
           operationId: "exchangeDeviceAuthorization",
           security: [],
         },
@@ -306,7 +306,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         response: { 200: BearerSessionTokensSchema, 401: ErrorResponseSchema },
         detail: {
           summary: "Refresh a native client's session tokens",
-          tags: [OPENAPI_TAGS.authSessions.name],
+          tags: [OPENAPI_TAGS.sessions.name],
           operationId: "refreshAuthSession",
           security: [],
         },
@@ -633,7 +633,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         response: { 200: AuthSessionResponseSchema },
         detail: {
           summary: "Get current auth session",
-          tags: [OPENAPI_TAGS.authSessions.name],
+          tags: [OPENAPI_TAGS.sessions.name],
           operationId: "getAuthSession",
           security: SIXB_OPTIONAL_SESSION_SECURITY_REQUIREMENT,
         },
@@ -670,7 +670,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         },
         detail: {
           summary: "Sign out current auth session",
-          tags: [OPENAPI_TAGS.authSessions.name],
+          tags: [OPENAPI_TAGS.sessions.name],
           operationId: "signOut",
           security: SIXB_OPTIONAL_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
@@ -708,7 +708,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         },
         detail: {
           summary: "List active sessions for the current user",
-          tags: [OPENAPI_TAGS.authSessions.name],
+          tags: [OPENAPI_TAGS.sessions.name],
           operationId: "listAuthSessions",
         },
       }
@@ -742,7 +742,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         },
         detail: {
           summary: "Revoke one of the current user's sessions",
-          tags: [OPENAPI_TAGS.authSessions.name],
+          tags: [OPENAPI_TAGS.sessions.name],
           operationId: "revokeAuthSession",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
@@ -770,7 +770,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         },
         detail: {
           summary: "Sign out the current user everywhere (all devices and apps)",
-          tags: [OPENAPI_TAGS.authSessions.name],
+          tags: [OPENAPI_TAGS.sessions.name],
           operationId: "signOutAll",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
@@ -798,7 +798,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         },
         detail: {
           summary: "Get the current user's profile",
-          tags: [OPENAPI_TAGS.authProfile.name],
+          tags: [OPENAPI_TAGS.profile.name],
           operationId: "getAuthProfile",
         },
       }
@@ -834,7 +834,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
           summary: "Update the current user's name or picture",
           description:
             "Fields the identity provider manages, listed in `managedFields`, are refused with 403.",
-          tags: [OPENAPI_TAGS.authProfile.name],
+          tags: [OPENAPI_TAGS.profile.name],
           operationId: "updateAuthProfile",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
@@ -872,7 +872,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         },
         detail: {
           summary: "Get auth access-token management options",
-          tags: [OPENAPI_TAGS.authAccessTokens.name],
+          tags: [OPENAPI_TAGS.accessTokens.name],
           operationId: "getAuthAccessManagementOptions",
           security: accessTokenSecurityRequirement("getAuthAccessManagementOptions"),
         },
@@ -906,7 +906,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         },
         detail: {
           summary: "List personal access tokens for the current user",
-          tags: [OPENAPI_TAGS.authAccessTokens.name],
+          tags: [OPENAPI_TAGS.accessTokens.name],
           operationId: "listAuthAccessTokens",
           security: accessTokenSecurityRequirement("listAuthAccessTokens"),
         },
@@ -952,7 +952,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         },
         detail: {
           summary: "Create a personal access token",
-          tags: [OPENAPI_TAGS.authAccessTokens.name],
+          tags: [OPENAPI_TAGS.accessTokens.name],
           operationId: "createAuthPersonalAccessToken",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
@@ -989,7 +989,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         },
         detail: {
           summary: "Revoke one of the current user's personal access tokens",
-          tags: [OPENAPI_TAGS.authAccessTokens.name],
+          tags: [OPENAPI_TAGS.accessTokens.name],
           operationId: "revokeAuthAccessToken",
           security: accessTokenSecurityRequirement("revokeAuthAccessToken"),
         },
@@ -1023,7 +1023,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         },
         detail: {
           summary: "List auth service accounts",
-          tags: [OPENAPI_TAGS.authServiceAccounts.name],
+          tags: [OPENAPI_TAGS.serviceAccounts.name],
           operationId: "listAuthServiceAccounts",
           security: accessTokenSecurityRequirement("listAuthServiceAccounts"),
         },
@@ -1066,7 +1066,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         },
         detail: {
           summary: "Create an auth service account",
-          tags: [OPENAPI_TAGS.authServiceAccounts.name],
+          tags: [OPENAPI_TAGS.serviceAccounts.name],
           operationId: "createAuthServiceAccount",
           security: accessTokenSecurityRequirement("createAuthServiceAccount"),
         },
@@ -1101,7 +1101,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         },
         detail: {
           summary: "Disable an auth service account",
-          tags: [OPENAPI_TAGS.authServiceAccounts.name],
+          tags: [OPENAPI_TAGS.serviceAccounts.name],
           operationId: "disableAuthServiceAccount",
           security: accessTokenSecurityRequirement("disableAuthServiceAccount"),
         },
@@ -1141,7 +1141,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         },
         detail: {
           summary: "List access tokens for an auth service account",
-          tags: [OPENAPI_TAGS.authServiceAccounts.name],
+          tags: [OPENAPI_TAGS.serviceAccounts.name],
           operationId: "listAuthServiceAccountAccessTokens",
           security: accessTokenSecurityRequirement("listAuthServiceAccountAccessTokens"),
         },
@@ -1188,7 +1188,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         },
         detail: {
           summary: "Create an access token for an auth service account",
-          tags: [OPENAPI_TAGS.authServiceAccounts.name],
+          tags: [OPENAPI_TAGS.serviceAccounts.name],
           operationId: "createAuthServiceAccountAccessToken",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
@@ -1228,7 +1228,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         },
         detail: {
           summary: "Revoke an access token for an auth service account",
-          tags: [OPENAPI_TAGS.authServiceAccounts.name],
+          tags: [OPENAPI_TAGS.serviceAccounts.name],
           operationId: "revokeAuthServiceAccountAccessToken",
           security: accessTokenSecurityRequirement("revokeAuthServiceAccountAccessToken"),
         },
@@ -1282,7 +1282,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         },
         detail: {
           summary: "Create an auth invitation",
-          tags: [OPENAPI_TAGS.authInvitations.name],
+          tags: [OPENAPI_TAGS.invitations.name],
           operationId: "createAuthInvitation",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
@@ -1306,7 +1306,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         },
         detail: {
           summary: "Get auth invitation options",
-          tags: [OPENAPI_TAGS.authInvitations.name],
+          tags: [OPENAPI_TAGS.invitations.name],
           operationId: "getAuthInvitationOptions",
         },
       }
@@ -1349,7 +1349,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         },
         detail: {
           summary: "List auth invitations",
-          tags: [OPENAPI_TAGS.authInvitations.name],
+          tags: [OPENAPI_TAGS.invitations.name],
           operationId: "listAuthInvitations",
         },
       }
@@ -1386,7 +1386,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         },
         detail: {
           summary: "Revoke an auth invitation",
-          tags: [OPENAPI_TAGS.authInvitations.name],
+          tags: [OPENAPI_TAGS.invitations.name],
           operationId: "revokeAuthInvitation",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
@@ -1410,7 +1410,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         },
         detail: {
           summary: "Get auth membership management options",
-          tags: [OPENAPI_TAGS.authMembers.name],
+          tags: [OPENAPI_TAGS.membership.name],
           operationId: "getAuthMembershipOptions",
         },
       }
@@ -1449,7 +1449,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         },
         detail: {
           summary: "List auth members",
-          tags: [OPENAPI_TAGS.authMembers.name],
+          tags: [OPENAPI_TAGS.membership.name],
           operationId: "listAuthMembers",
         },
       }
@@ -1484,7 +1484,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         },
         detail: {
           summary: "Update an auth member's groups",
-          tags: [OPENAPI_TAGS.authMembers.name],
+          tags: [OPENAPI_TAGS.membership.name],
           operationId: "updateAuthMemberGroups",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
@@ -1514,7 +1514,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         },
         detail: {
           summary: "Suspend an auth member",
-          tags: [OPENAPI_TAGS.authMembers.name],
+          tags: [OPENAPI_TAGS.membership.name],
           operationId: "suspendAuthMember",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },
@@ -1544,7 +1544,7 @@ export function registerAuthRoutes(app: Elysia, host: SixbHostView, options: Aut
         },
         detail: {
           summary: "Reactivate an auth member",
-          tags: [OPENAPI_TAGS.authMembers.name],
+          tags: [OPENAPI_TAGS.membership.name],
           operationId: "reactivateAuthMember",
           security: SIXB_SESSION_MUTATION_SECURITY_REQUIREMENT,
         },

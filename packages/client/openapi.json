@@ -1,7 +1,7 @@
 {
   "info": {
     "title": "Sixb API",
-    "description": "Ontology-first digital twins runtime API",
+    "description": "The HTTP API of a Sixb project: its ontology, data, Agent, and content.\n\nBrowsers authenticate with the session cookie and send the CSRF header on every write. Scripts and services send an access token, on the operations that accept one.\n\nLive updates stream over WebSockets, which this reference does not list: `/ws/events`, `/ws/logs`, `/ws/agents`, and `/ws/artifacts`.",
     "version": "0.1.0"
   },
   "components": {
@@ -1912,184 +1912,301 @@
   ],
   "tags": [
     {
-      "name": "Project",
-      "description": "Current project metadata"
-    },
-    {
-      "name": "Status",
-      "description": "Runtime status"
-    },
-    {
-      "name": "AI Accounting",
-      "description": "Project AI token usage, cost analytics, and model-call accounting"
-    },
-    {
-      "name": "Ontology",
-      "description": "Object type definitions"
-    },
-    {
-      "name": "Connectors",
-      "description": "Connector metadata"
-    },
-    {
-      "name": "Connector Connections",
-      "description": "Connected external accounts"
-    },
-    {
-      "name": "Connector Connection Runs",
-      "description": "Interactive OAuth connection runs"
-    },
-    {
-      "name": "Webhooks",
-      "description": "Webhook run history"
+      "name": "Overview",
+      "description": "The project this API serves, and whether its runtime is up"
     },
     {
       "name": "Branches",
       "description": "Git branches production runs next to itself, on a copy of its data"
     },
     {
-      "name": "Datasets",
-      "description": "Dataset definitions"
-    },
-    {
-      "name": "Dataset Versions",
-      "description": "Dataset version history"
-    },
-    {
-      "name": "Dataset Rows",
-      "description": "Dataset row previews"
-    },
-    {
-      "name": "Syncs",
-      "description": "Sync metadata"
-    },
-    {
-      "name": "Sync Runs",
-      "description": "Sync run history and requests"
-    },
-    {
-      "name": "Pipelines",
-      "description": "Pipeline metadata"
-    },
-    {
-      "name": "Pipeline Runs",
-      "description": "Pipeline run history and requests"
-    },
-    {
-      "name": "Schedules",
-      "description": "Cron schedules run on request"
-    },
-    {
-      "name": "Workflows",
-      "description": "Workflow metadata"
-    },
-    {
-      "name": "Workflow Runs",
-      "description": "Workflow run history and requests"
-    },
-    {
-      "name": "Projections",
-      "description": "Projection definitions"
-    },
-    {
-      "name": "Projection Runs",
-      "description": "Projection run history"
-    },
-    {
-      "name": "Objects",
-      "description": "Twin objects and state"
-    },
-    {
-      "name": "Object Files",
-      "description": "Object-backed file content"
-    },
-    {
-      "name": "Actions",
-      "description": "Action metadata and requests"
-    },
-    {
-      "name": "Action Runs",
-      "description": "Action run history"
-    },
-    {
-      "name": "Agents",
-      "description": "Agent catalog"
-    },
-    {
-      "name": "Models",
-      "description": "Project model catalog"
-    },
-    {
-      "name": "Agent Threads",
-      "description": "Agent conversation threads and messages"
-    },
-    {
-      "name": "Agent Runs",
-      "description": "Agent run state and cancellation"
-    },
-    {
-      "name": "Agent Memory",
-      "description": "What the Agent remembers across conversations"
-    },
-    {
-      "name": "Files",
-      "description": "File uploads and file references"
-    },
-    {
-      "name": "Artifacts",
-      "description": "Versioned documents, sheets, slides, pages, and files"
-    },
-    {
-      "name": "Links",
-      "description": "Object relationship links"
-    },
-    {
-      "name": "Telemetry",
-      "description": "Telemetry history and appends"
-    },
-    {
-      "name": "Events",
-      "description": "Domain event stream"
-    },
-    {
-      "name": "Logs",
-      "description": "Run log stream"
+      "name": "Users",
+      "description": "The project's members, as anyone in it sees them"
     },
     {
       "name": "Activity",
       "description": "Visits and page views in the project's app and its shared links"
     },
     {
-      "name": "Auth Sessions",
-      "description": "Authentication sessions and sign-out"
+      "name": "Sessions",
+      "description": "Signing in and out: browser sessions, device login, and token refresh"
     },
     {
-      "name": "Auth Profile",
-      "description": "The signed-in user's own profile"
+      "name": "Profile",
+      "description": "The signed-in user's own name and picture"
     },
     {
-      "name": "Auth Members",
-      "description": "User membership administration"
+      "name": "Access Tokens",
+      "description": "Personal access tokens, for scripts that act as you"
     },
     {
-      "name": "Users",
-      "description": "Project member directory"
+      "name": "Service Accounts",
+      "description": "Service accounts and their access tokens, for services that act as themselves"
     },
     {
-      "name": "Auth Invitations",
-      "description": "User invitations"
+      "name": "Membership",
+      "description": "Managing members: their groups, suspension, and reactivation"
     },
     {
-      "name": "Auth Access Tokens",
-      "description": "Personal access-token management"
-    },
-    {
-      "name": "Auth Service Accounts",
-      "description": "Service accounts and service-account access tokens"
+      "name": "Invitations",
+      "description": "Inviting people into the project"
     },
     {
       "name": "Shared Access",
-      "description": "Scoped shared-access grant lifecycle"
+      "description": "Links that open one thing to people outside the project, and their sessions"
+    },
+    {
+      "name": "Object Types",
+      "description": "The ontology's object types and their properties"
+    },
+    {
+      "name": "Objects",
+      "description": "Reading, querying, and searching objects, and the files they hold"
+    },
+    {
+      "name": "Links",
+      "description": "Relationships between objects"
+    },
+    {
+      "name": "Telemetry",
+      "description": "Time series recorded on object properties"
+    },
+    {
+      "name": "Actions",
+      "description": "The actions objects offer, and requesting one"
+    },
+    {
+      "name": "Action Runs",
+      "description": "What requested actions did, and the files they wrote"
+    },
+    {
+      "name": "Connectors",
+      "description": "The external systems the project connects to"
+    },
+    {
+      "name": "Connections",
+      "description": "Connected accounts of each connector"
+    },
+    {
+      "name": "Connection Runs",
+      "description": "Connecting an account interactively, through the provider's sign-in"
+    },
+    {
+      "name": "Datasets",
+      "description": "Datasets, their rows, and how the lake stores them"
+    },
+    {
+      "name": "Dataset Versions",
+      "description": "Each dataset's versions and what they were computed from"
+    },
+    {
+      "name": "Syncs",
+      "description": "Syncs that copy external data into datasets"
+    },
+    {
+      "name": "Sync Runs",
+      "description": "Sync run history, and requesting a run"
+    },
+    {
+      "name": "Pipelines",
+      "description": "Pipelines that compute datasets from other datasets"
+    },
+    {
+      "name": "Pipeline Runs",
+      "description": "Pipeline run history, and requesting a run"
+    },
+    {
+      "name": "Projections",
+      "description": "Projections that turn datasets into objects, links, and telemetry"
+    },
+    {
+      "name": "Projection Runs",
+      "description": "Projection run history"
+    },
+    {
+      "name": "Workflows",
+      "description": "Workflows the project defines"
+    },
+    {
+      "name": "Workflow Runs",
+      "description": "Workflow run history, requesting and cancelling a run, and the files runs wrote"
+    },
+    {
+      "name": "Schedules",
+      "description": "Running a cron schedule now"
+    },
+    {
+      "name": "Webhooks",
+      "description": "Webhook run history"
+    },
+    {
+      "name": "Agent Settings",
+      "description": "The project's Agent, and your preferences for it"
+    },
+    {
+      "name": "Agent Threads",
+      "description": "Conversations with the Agent: creating, finding, sharing, and forking them"
+    },
+    {
+      "name": "Agent Messages",
+      "description": "A thread's messages and the files they carry"
+    },
+    {
+      "name": "Agent Inbox",
+      "description": "Messages waiting for the Agent to finish its current turn"
+    },
+    {
+      "name": "Agent Runs",
+      "description": "Each turn the Agent takes: its state, cancelling it, and retrying it"
+    },
+    {
+      "name": "Agent Approvals",
+      "description": "Calls the Agent holds for your decision, and how it asks"
+    },
+    {
+      "name": "Sub-agents",
+      "description": "The sub-agents a thread starts, and the files they write"
+    },
+    {
+      "name": "Agent Computers",
+      "description": "Running a thread on your own computer instead of in the cloud"
+    },
+    {
+      "name": "Agent Memory",
+      "description": "What the Agent remembers across conversations"
+    },
+    {
+      "name": "Observed Agent Threads",
+      "description": "Other users' threads, read-only, for those allowed to observe them"
+    },
+    {
+      "name": "Files",
+      "description": "Uploading files"
+    },
+    {
+      "name": "Artifacts",
+      "description": "The project's versioned documents, sheets, slides, pages, and more"
+    },
+    {
+      "name": "Artifact Versions",
+      "description": "Reading an artifact's versions, their files, and their queries"
+    },
+    {
+      "name": "Artifact Renders",
+      "description": "PDFs, videos, stills, posters, and previews made from a version"
+    },
+    {
+      "name": "Artifact Comments",
+      "description": "Comments on an artifact"
+    },
+    {
+      "name": "Artifact Restore Points",
+      "description": "Earlier states of an artifact, and restoring one"
+    },
+    {
+      "name": "Artifact State",
+      "description": "Values a page artifact keeps between visits"
+    },
+    {
+      "name": "Models",
+      "description": "The project's models of every kind, with their options and prices"
+    },
+    {
+      "name": "Generations",
+      "description": "Calling a model directly: text, images, video, speech, and transcription"
+    },
+    {
+      "name": "AI Usage",
+      "description": "Token use and cost, and each model call with the files it produced"
+    },
+    {
+      "name": "AI Limits",
+      "description": "Limits on AI use, and where each stands"
+    },
+    {
+      "name": "Events",
+      "description": "The domain event log"
+    },
+    {
+      "name": "Logs",
+      "description": "Run logs"
+    }
+  ],
+  "x-tagGroups": [
+    {
+      "name": "Project",
+      "tags": ["Overview", "Branches", "Users", "Activity"]
+    },
+    {
+      "name": "Access",
+      "tags": [
+        "Sessions",
+        "Profile",
+        "Access Tokens",
+        "Service Accounts",
+        "Membership",
+        "Invitations",
+        "Shared Access"
+      ]
+    },
+    {
+      "name": "Ontology",
+      "tags": ["Object Types", "Objects", "Links", "Telemetry", "Actions", "Action Runs"]
+    },
+    {
+      "name": "Data",
+      "tags": [
+        "Connectors",
+        "Connections",
+        "Connection Runs",
+        "Datasets",
+        "Dataset Versions",
+        "Syncs",
+        "Sync Runs",
+        "Pipelines",
+        "Pipeline Runs",
+        "Projections",
+        "Projection Runs"
+      ]
+    },
+    {
+      "name": "Automation",
+      "tags": ["Workflows", "Workflow Runs", "Schedules", "Webhooks"]
+    },
+    {
+      "name": "Agent",
+      "tags": [
+        "Agent Settings",
+        "Agent Threads",
+        "Agent Messages",
+        "Agent Inbox",
+        "Agent Runs",
+        "Agent Approvals",
+        "Sub-agents",
+        "Agent Computers",
+        "Agent Memory",
+        "Observed Agent Threads"
+      ]
+    },
+    {
+      "name": "Content",
+      "tags": [
+        "Files",
+        "Artifacts",
+        "Artifact Versions",
+        "Artifact Renders",
+        "Artifact Comments",
+        "Artifact Restore Points",
+        "Artifact State"
+      ]
+    },
+    {
+      "name": "AI",
+      "tags": ["Models", "Generations", "AI Usage", "AI Limits"]
+    },
+    {
+      "name": "Streams",
+      "tags": ["Events", "Logs"]
     }
   ],
   "openapi": "3.0.3",
@@ -2097,7 +2214,7 @@
     "/api/auth/device-authorizations": {
       "post": {
         "summary": "Start device authorization",
-        "tags": ["Auth Sessions"],
+        "tags": ["Sessions"],
         "operationId": "createDeviceAuthorization",
         "security": [],
         "requestBody": {
@@ -2210,7 +2327,7 @@
     "/api/auth/device-authorizations/token": {
       "post": {
         "summary": "Exchange an approved device authorization",
-        "tags": ["Auth Sessions"],
+        "tags": ["Sessions"],
         "operationId": "exchangeDeviceAuthorization",
         "security": [],
         "requestBody": {
@@ -2328,7 +2445,7 @@
     "/api/auth/refresh": {
       "post": {
         "summary": "Refresh a native client's session tokens",
-        "tags": ["Auth Sessions"],
+        "tags": ["Sessions"],
         "operationId": "refreshAuthSession",
         "security": [],
         "requestBody": {
@@ -2422,7 +2539,7 @@
     "/api/auth/session": {
       "get": {
         "summary": "Get current auth session",
-        "tags": ["Auth Sessions"],
+        "tags": ["Sessions"],
         "operationId": "getAuthSession",
         "security": [
           {
@@ -2574,7 +2691,7 @@
     "/api/auth/sign-out": {
       "post": {
         "summary": "Sign out current auth session",
-        "tags": ["Auth Sessions"],
+        "tags": ["Sessions"],
         "operationId": "signOut",
         "security": [
           {
@@ -2626,7 +2743,7 @@
     "/api/auth/sessions": {
       "get": {
         "summary": "List active sessions for the current user",
-        "tags": ["Auth Sessions"],
+        "tags": ["Sessions"],
         "operationId": "listAuthSessions",
         "responses": {
           "200": {
@@ -2700,7 +2817,7 @@
     "/api/auth/sessions/{sessionId}/revoke": {
       "post": {
         "summary": "Revoke one of the current user's sessions",
-        "tags": ["Auth Sessions"],
+        "tags": ["Sessions"],
         "operationId": "revokeAuthSession",
         "security": [
           {
@@ -2796,7 +2913,7 @@
     "/api/auth/sign-out-all": {
       "post": {
         "summary": "Sign out the current user everywhere (all devices and apps)",
-        "tags": ["Auth Sessions"],
+        "tags": ["Sessions"],
         "operationId": "signOutAll",
         "security": [
           {
@@ -2867,7 +2984,7 @@
     "/api/auth/profile": {
       "get": {
         "summary": "Get the current user's profile",
-        "tags": ["Auth Profile"],
+        "tags": ["Profile"],
         "operationId": "getAuthProfile",
         "responses": {
           "200": {
@@ -2953,7 +3070,7 @@
       "patch": {
         "summary": "Update the current user's name or picture",
         "description": "Fields the identity provider manages, listed in `managedFields`, are refused with 403.",
-        "tags": ["Auth Profile"],
+        "tags": ["Profile"],
         "operationId": "updateAuthProfile",
         "security": [
           {
@@ -3135,7 +3252,7 @@
     "/api/auth/access-management-options": {
       "get": {
         "summary": "Get auth access-token management options",
-        "tags": ["Auth Access Tokens"],
+        "tags": ["Access Tokens"],
         "operationId": "getAuthAccessManagementOptions",
         "security": [
           {
@@ -3219,7 +3336,7 @@
     "/api/auth/access-tokens": {
       "get": {
         "summary": "List personal access tokens for the current user",
-        "tags": ["Auth Access Tokens"],
+        "tags": ["Access Tokens"],
         "operationId": "listAuthAccessTokens",
         "security": [
           {
@@ -3355,7 +3472,7 @@
       },
       "post": {
         "summary": "Create a personal access token",
-        "tags": ["Auth Access Tokens"],
+        "tags": ["Access Tokens"],
         "operationId": "createAuthPersonalAccessToken",
         "security": [
           {
@@ -3604,7 +3721,7 @@
     "/api/auth/access-tokens/{tokenId}/revoke": {
       "post": {
         "summary": "Revoke one of the current user's personal access tokens",
-        "tags": ["Auth Access Tokens"],
+        "tags": ["Access Tokens"],
         "operationId": "revokeAuthAccessToken",
         "security": [
           {
@@ -3787,7 +3904,7 @@
     "/api/auth/service-accounts": {
       "get": {
         "summary": "List auth service accounts",
-        "tags": ["Auth Service Accounts"],
+        "tags": ["Service Accounts"],
         "operationId": "listAuthServiceAccounts",
         "security": [
           {
@@ -3902,7 +4019,7 @@
       },
       "post": {
         "summary": "Create an auth service account",
-        "tags": ["Auth Service Accounts"],
+        "tags": ["Service Accounts"],
         "operationId": "createAuthServiceAccount",
         "security": [
           {
@@ -4122,7 +4239,7 @@
     "/api/auth/service-accounts/{serviceAccountId}/disable": {
       "post": {
         "summary": "Disable an auth service account",
-        "tags": ["Auth Service Accounts"],
+        "tags": ["Service Accounts"],
         "operationId": "disableAuthServiceAccount",
         "security": [
           {
@@ -4267,7 +4384,7 @@
     "/api/auth/service-accounts/{serviceAccountId}/access-tokens": {
       "get": {
         "summary": "List access tokens for an auth service account",
-        "tags": ["Auth Service Accounts"],
+        "tags": ["Service Accounts"],
         "operationId": "listAuthServiceAccountAccessTokens",
         "security": [
           {
@@ -4448,7 +4565,7 @@
       },
       "post": {
         "summary": "Create an access token for an auth service account",
-        "tags": ["Auth Service Accounts"],
+        "tags": ["Service Accounts"],
         "operationId": "createAuthServiceAccountAccessToken",
         "security": [
           {
@@ -4725,7 +4842,7 @@
     "/api/auth/service-accounts/{serviceAccountId}/access-tokens/{tokenId}/revoke": {
       "post": {
         "summary": "Revoke an access token for an auth service account",
-        "tags": ["Auth Service Accounts"],
+        "tags": ["Service Accounts"],
         "operationId": "revokeAuthServiceAccountAccessToken",
         "security": [
           {
@@ -4917,7 +5034,7 @@
     "/api/auth/invitations": {
       "post": {
         "summary": "Create an auth invitation",
-        "tags": ["Auth Invitations"],
+        "tags": ["Invitations"],
         "operationId": "createAuthInvitation",
         "security": [
           {
@@ -5211,7 +5328,7 @@
       },
       "get": {
         "summary": "List auth invitations",
-        "tags": ["Auth Invitations"],
+        "tags": ["Invitations"],
         "operationId": "listAuthInvitations",
         "parameters": [
           {
@@ -5418,7 +5535,7 @@
     "/api/auth/invitation-options": {
       "get": {
         "summary": "Get auth invitation options",
-        "tags": ["Auth Invitations"],
+        "tags": ["Invitations"],
         "operationId": "getAuthInvitationOptions",
         "responses": {
           "200": {
@@ -5537,7 +5654,7 @@
     "/api/auth/invitations/{invitationId}/revoke": {
       "post": {
         "summary": "Revoke an auth invitation",
-        "tags": ["Auth Invitations"],
+        "tags": ["Invitations"],
         "operationId": "revokeAuthInvitation",
         "security": [
           {
@@ -5710,7 +5827,7 @@
     "/api/auth/membership-options": {
       "get": {
         "summary": "Get auth membership management options",
-        "tags": ["Auth Members"],
+        "tags": ["Membership"],
         "operationId": "getAuthMembershipOptions",
         "responses": {
           "200": {
@@ -5824,7 +5941,7 @@
     "/api/auth/members": {
       "get": {
         "summary": "List auth members",
-        "tags": ["Auth Members"],
+        "tags": ["Membership"],
         "operationId": "listAuthMembers",
         "parameters": [
           {
@@ -6002,7 +6119,7 @@
     "/api/auth/members/{userId}/groups": {
       "patch": {
         "summary": "Update an auth member's groups",
-        "tags": ["Auth Members"],
+        "tags": ["Membership"],
         "operationId": "updateAuthMemberGroups",
         "security": [
           {
@@ -6230,7 +6347,7 @@
     "/api/auth/members/{userId}/suspend": {
       "post": {
         "summary": "Suspend an auth member",
-        "tags": ["Auth Members"],
+        "tags": ["Membership"],
         "operationId": "suspendAuthMember",
         "security": [
           {
@@ -6388,7 +6505,7 @@
     "/api/auth/members/{userId}/reactivate": {
       "post": {
         "summary": "Reactivate an auth member",
-        "tags": ["Auth Members"],
+        "tags": ["Membership"],
         "operationId": "reactivateAuthMember",
         "security": [
           {
@@ -6546,7 +6663,7 @@
     "/api/ai/accounting/overview": {
       "get": {
         "summary": "Get project AI usage and cost analytics",
-        "tags": ["AI Accounting"],
+        "tags": ["AI Usage"],
         "operationId": "getAiAccountingOverview",
         "security": [
           {
@@ -8823,7 +8940,7 @@
     "/api/ai/model-calls": {
       "get": {
         "summary": "List project AI model-call accounting records",
-        "tags": ["AI Accounting"],
+        "tags": ["AI Usage"],
         "operationId": "listAiModelCalls",
         "security": [
           {
@@ -9905,7 +10022,7 @@
     "/api/ai/limits": {
       "get": {
         "summary": "List project AI usage-limit policies",
-        "tags": ["AI Accounting"],
+        "tags": ["AI Limits"],
         "operationId": "listAiLimitPolicies",
         "security": [
           {
@@ -10148,7 +10265,7 @@
       },
       "post": {
         "summary": "Create an AI usage-limit policy",
-        "tags": ["AI Accounting"],
+        "tags": ["AI Limits"],
         "operationId": "createAiLimitPolicy",
         "security": [
           {
@@ -10741,7 +10858,7 @@
     "/api/ai/limits/status": {
       "get": {
         "summary": "Get current project AI usage-limit status",
-        "tags": ["AI Accounting"],
+        "tags": ["AI Limits"],
         "operationId": "getAiLimitStatus",
         "security": [
           {
@@ -11225,7 +11342,7 @@
       "get": {
         "summary": "Get selectable AI usage-limit subjects",
         "description": "Lists registered groups and auth principals available for AI usage-limit policies.",
-        "tags": ["AI Accounting"],
+        "tags": ["AI Limits"],
         "operationId": "getAiLimitSubjectOptions",
         "security": [
           {
@@ -11355,7 +11472,7 @@
     "/api/ai/limits/{limitId}": {
       "put": {
         "summary": "Update an AI usage-limit policy",
-        "tags": ["AI Accounting"],
+        "tags": ["AI Limits"],
         "operationId": "updateAiLimitPolicy",
         "security": [
           {
@@ -11774,7 +11891,7 @@
       },
       "delete": {
         "summary": "Delete an AI usage-limit policy",
-        "tags": ["AI Accounting"],
+        "tags": ["AI Limits"],
         "operationId": "deleteAiLimitPolicy",
         "security": [
           {
@@ -11890,7 +12007,7 @@
     "/api/ai/model-call-groups": {
       "get": {
         "summary": "List AI model calls grouped by initiating execution",
-        "tags": ["AI Accounting"],
+        "tags": ["AI Usage"],
         "operationId": "listAiModelCallGroups",
         "security": [
           {
@@ -12635,7 +12752,7 @@
     "/api/ai/model-calls/{callId}/files": {
       "get": {
         "summary": "Get the files a model call produced",
-        "tags": ["Models"],
+        "tags": ["AI Usage"],
         "operationId": "getAiModelCallFiles",
         "security": [
           {
@@ -12730,7 +12847,7 @@
     "/api/ai/model-calls/{callId}/files/content": {
       "get": {
         "summary": "Get model call file content",
-        "tags": ["Models"],
+        "tags": ["AI Usage"],
         "operationId": "getAiModelCallFileContent",
         "security": [
           {
@@ -12832,7 +12949,7 @@
       },
       "head": {
         "summary": "Head model call file content",
-        "tags": ["Models"],
+        "tags": ["AI Usage"],
         "operationId": "headAiModelCallFileContent",
         "security": [
           {
@@ -12920,7 +13037,7 @@
     "/api/models/language/generations": {
       "post": {
         "summary": "Generate text with a language model",
-        "tags": ["Models"],
+        "tags": ["Generations"],
         "operationId": "generateText",
         "security": [
           {
@@ -13398,7 +13515,7 @@
     "/api/models/image/generations": {
       "post": {
         "summary": "Generate images with an image model",
-        "tags": ["Models"],
+        "tags": ["Generations"],
         "operationId": "generateImages",
         "security": [
           {
@@ -13936,7 +14053,7 @@
     "/api/models/video/generations": {
       "post": {
         "summary": "Start generating videos with a video model; poll the generation until it ends",
-        "tags": ["Models"],
+        "tags": ["Generations"],
         "operationId": "startVideoGeneration",
         "security": [
           {
@@ -14652,7 +14769,7 @@
     "/api/models/video/generations/{callId}": {
       "get": {
         "summary": "Get a video generation, checking with the provider while it runs",
-        "tags": ["Models"],
+        "tags": ["Generations"],
         "operationId": "getVideoGeneration",
         "security": [
           {
@@ -14878,7 +14995,7 @@
     "/api/models/audio/speech": {
       "post": {
         "summary": "Generate speech with a speech model",
-        "tags": ["Models"],
+        "tags": ["Generations"],
         "operationId": "generateSpeech",
         "security": [
           {
@@ -15314,7 +15431,7 @@
     "/api/models/audio/transcriptions": {
       "post": {
         "summary": "Transcribe audio with a transcription model",
-        "tags": ["Models"],
+        "tags": ["Generations"],
         "operationId": "transcribeAudio",
         "security": [
           {
@@ -15712,7 +15829,7 @@
     "/api/project": {
       "get": {
         "summary": "Get current project metadata",
-        "tags": ["Project"],
+        "tags": ["Overview"],
         "operationId": "getProjectInfo",
         "security": [
           {
@@ -15773,7 +15890,7 @@
     "/api/status": {
       "get": {
         "summary": "Get runtime status",
-        "tags": ["Status"],
+        "tags": ["Overview"],
         "operationId": "getStatus",
         "responses": {
           "200": {
@@ -16079,7 +16196,7 @@
     "/api/connectors/{connectorId}/connections": {
       "get": {
         "summary": "List connector connections",
-        "tags": ["Connector Connections"],
+        "tags": ["Connections"],
         "operationId": "listConnectorConnections",
         "parameters": [
           {
@@ -16273,7 +16390,7 @@
     "/api/connectors/{connectorId}/connections/{connectionId}": {
       "delete": {
         "summary": "Disconnect a connector account",
-        "tags": ["Connector Connections"],
+        "tags": ["Connections"],
         "operationId": "disconnectConnectorConnection",
         "security": [
           {
@@ -16441,7 +16558,7 @@
     "/api/connectors/{connectorId}/connections/{connectionId}/revoke": {
       "post": {
         "summary": "Revoke a connector authorization",
-        "tags": ["Connector Connections"],
+        "tags": ["Connections"],
         "operationId": "revokeConnectorConnection",
         "security": [
           {
@@ -16725,7 +16842,7 @@
     "/api/connectors/{connectorId}/connection-runs": {
       "get": {
         "summary": "List the initiating user's pending connector connection runs",
-        "tags": ["Connector Connection Runs"],
+        "tags": ["Connection Runs"],
         "operationId": "listPendingConnectorConnectionRuns",
         "parameters": [
           {
@@ -17467,7 +17584,7 @@
       },
       "post": {
         "summary": "Start a connector connection run",
-        "tags": ["Connector Connection Runs"],
+        "tags": ["Connection Runs"],
         "operationId": "startConnectorConnectionRun",
         "security": [
           {
@@ -17820,7 +17937,7 @@
     "/api/connectors/{connectorId}/connection-runs/{runId}": {
       "get": {
         "summary": "Get a connector connection run",
-        "tags": ["Connector Connection Runs"],
+        "tags": ["Connection Runs"],
         "operationId": "getConnectorConnectionRun",
         "parameters": [
           {
@@ -18563,7 +18680,7 @@
     "/api/connectors/{connectorId}/connections/{connectionId}/connection-runs": {
       "post": {
         "summary": "Add a connector connection from an existing authorization",
-        "tags": ["Connector Connection Runs"],
+        "tags": ["Connection Runs"],
         "operationId": "addConnectorConnection",
         "security": [
           {
@@ -19401,7 +19518,7 @@
     "/api/connectors/{connectorId}/connection-runs/{runId}/selection": {
       "post": {
         "summary": "Select a connector account",
-        "tags": ["Connector Connection Runs"],
+        "tags": ["Connection Runs"],
         "operationId": "selectConnectorConnectionRunAccount",
         "security": [
           {
@@ -20233,7 +20350,7 @@
     "/api/connectors/{connectorId}/connections/{connectionId}/reauthorize": {
       "post": {
         "summary": "Reauthorize a connector connection",
-        "tags": ["Connector Connection Runs"],
+        "tags": ["Connection Runs"],
         "operationId": "reauthorizeConnectorConnection",
         "security": [
           {
@@ -21555,7 +21672,7 @@
     "/api/datasets/{datasetId}/rows": {
       "get": {
         "summary": "Preview dataset rows",
-        "tags": ["Dataset Rows"],
+        "tags": ["Datasets"],
         "operationId": "listDatasetRows",
         "security": [
           {
@@ -22708,7 +22825,7 @@
       "get": {
         "summary": "List a connector's accounts and how they synced",
         "description": "On an OAuth connector, each connected account you may see, with the latest run of each of its syncs you may run. Empty for a static connector.",
-        "tags": ["Connector Connections"],
+        "tags": ["Connections"],
         "operationId": "listConnectorAccounts",
         "security": [
           {
@@ -22956,7 +23073,7 @@
       "get": {
         "summary": "Latest sync runs of a connection",
         "description": "The latest run of each sync of one connection: your own, or anyone's with can.manage on its connector. Empty for a connection you don't see.",
-        "tags": ["Connector Connections"],
+        "tags": ["Connections"],
         "operationId": "listConnectorConnectionSyncRuns",
         "parameters": [
           {
@@ -31669,7 +31786,7 @@
     "/api/workflow-runs/{runId}/files/content": {
       "get": {
         "summary": "Get workflow run file content",
-        "tags": ["Workflows"],
+        "tags": ["Workflow Runs"],
         "operationId": "getWorkflowRunFileContent",
         "security": [
           {
@@ -31781,7 +31898,7 @@
       },
       "head": {
         "summary": "Head workflow run file content",
-        "tags": ["Workflows"],
+        "tags": ["Workflow Runs"],
         "operationId": "headWorkflowRunFileContent",
         "security": [
           {
@@ -31879,7 +31996,7 @@
     "/api/workflow-runs/{runId}/nodes/{nodeKey}/files/content": {
       "get": {
         "summary": "Get workflow node run file content",
-        "tags": ["Workflows"],
+        "tags": ["Workflow Runs"],
         "operationId": "getWorkflowNodeRunFileContent",
         "security": [
           {
@@ -32000,7 +32117,7 @@
       },
       "head": {
         "summary": "Head workflow node run file content",
-        "tags": ["Workflows"],
+        "tags": ["Workflow Runs"],
         "operationId": "headWorkflowNodeRunFileContent",
         "security": [
           {
@@ -33780,7 +33897,7 @@
     "/api/object-types": {
       "get": {
         "summary": "List registered object types",
-        "tags": ["Ontology"],
+        "tags": ["Object Types"],
         "operationId": "listObjectTypes",
         "security": [
           {
@@ -34161,7 +34278,7 @@
     "/api/object-types/{objectTypeId}": {
       "get": {
         "summary": "Get object type definition",
-        "tags": ["Ontology"],
+        "tags": ["Object Types"],
         "operationId": "getObjectType",
         "security": [
           {
@@ -35321,7 +35438,7 @@
     "/api/objects/{objectTypeId}/{objectId}/files/content": {
       "get": {
         "summary": "Get object file content",
-        "tags": ["Object Files"],
+        "tags": ["Objects"],
         "operationId": "getObjectFileContent",
         "security": [
           {
@@ -35443,7 +35560,7 @@
       },
       "head": {
         "summary": "Head object file content",
-        "tags": ["Object Files"],
+        "tags": ["Objects"],
         "operationId": "headObjectFileContent",
         "security": [
           {
@@ -39321,7 +39438,7 @@
     "/api/action-runs/{runId}/files/content": {
       "get": {
         "summary": "Get action run file content",
-        "tags": ["Actions"],
+        "tags": ["Action Runs"],
         "operationId": "getActionRunFileContent",
         "security": [
           {
@@ -39433,7 +39550,7 @@
       },
       "head": {
         "summary": "Head action run file content",
-        "tags": ["Actions"],
+        "tags": ["Action Runs"],
         "operationId": "headActionRunFileContent",
         "security": [
           {
@@ -39531,7 +39648,7 @@
     "/api/agent": {
       "get": {
         "summary": "Get the project Agent",
-        "tags": ["Agents"],
+        "tags": ["Agent Settings"],
         "operationId": "getAgent",
         "responses": {
           "200": {
@@ -43667,7 +43784,7 @@
     "/api/agent-threads/{threadId}/messages": {
       "get": {
         "summary": "List agent thread messages",
-        "tags": ["Agent Threads"],
+        "tags": ["Agent Messages"],
         "operationId": "listAgentThreadMessages",
         "security": [
           {
@@ -44880,7 +44997,7 @@
       },
       "post": {
         "summary": "Post an agent thread message",
-        "tags": ["Agent Threads"],
+        "tags": ["Agent Messages"],
         "operationId": "postAgentThreadMessage",
         "security": [
           {
@@ -47162,7 +47279,7 @@
     "/api/agent-threads/{threadId}/messages/{messageId}/files/content": {
       "get": {
         "summary": "Get agent message file content",
-        "tags": ["Agents"],
+        "tags": ["Agent Messages"],
         "operationId": "getAgentMessageFileContent",
         "security": [
           {
@@ -47282,7 +47399,7 @@
       },
       "head": {
         "summary": "Head agent message file content",
-        "tags": ["Agents"],
+        "tags": ["Agent Messages"],
         "operationId": "headAgentMessageFileContent",
         "security": [
           {
@@ -47388,7 +47505,7 @@
     "/api/agent-threads/{threadId}/inbox": {
       "get": {
         "summary": "List agent thread inbox messages",
-        "tags": ["Agent Threads"],
+        "tags": ["Agent Inbox"],
         "operationId": "listAgentThreadInbox",
         "security": [
           {
@@ -48533,7 +48650,7 @@
     "/api/agent-threads/{threadId}/inbox/{itemId}": {
       "patch": {
         "summary": "Update a waiting agent thread message",
-        "tags": ["Agent Threads"],
+        "tags": ["Agent Inbox"],
         "operationId": "updateAgentThreadInboxItem",
         "security": [
           {
@@ -49922,7 +50039,7 @@
       },
       "delete": {
         "summary": "Withdraw a waiting agent thread message",
-        "tags": ["Agent Threads"],
+        "tags": ["Agent Inbox"],
         "operationId": "withdrawAgentThreadInboxItem",
         "security": [
           {
@@ -50062,7 +50179,7 @@
       "post": {
         "summary": "Edit an agent thread message and restart from that turn",
         "description": "Replaces a user-authored message in place, removes any messages and compaction summaries from that turn onward, and starts a new turn from the edited message. While a turn runs, the edit stops it and waits in the thread's inbox: the turn's end rewinds the thread and starts the edited message.",
-        "tags": ["Agent Threads"],
+        "tags": ["Agent Messages"],
         "operationId": "editAgentThreadMessage",
         "security": [
           {
@@ -55278,7 +55395,7 @@
       "get": {
         "summary": "List the sub-agents of an agent conversation",
         "description": "A sub-agent is visible exactly when its conversation is: to the thread's owner and participants; observers read it through the observed routes. What it did is its thread's messages, at `GET /api/agent-threads/:threadId/messages` with its `threadId`. `runId` keeps those one turn spawned. Each lists every run it took, the one at work by `activeRunId`.",
-        "tags": ["Agent Threads"],
+        "tags": ["Sub-agents"],
         "operationId": "listAgentThreadChildren",
         "parameters": [
           {
@@ -55379,7 +55496,7 @@
       "get": {
         "summary": "Get a file of a sub-agent",
         "description": "A sub-agent is visible exactly when its conversation is: to the thread's owner and participants; observers read it through the observed routes. What it did is its thread's messages, at `GET /api/agent-threads/:threadId/messages` with its `threadId`. `threadId` is the sub-agent's thread, `run` one of its runs, and `path` points into it: `/handedFiles/0/fileRef`, or `/files/0/fileRef` for what the run returned.",
-        "tags": ["Agent Threads"],
+        "tags": ["Sub-agents"],
         "operationId": "getAgentChildFileContent",
         "security": [
           {
@@ -55500,7 +55617,7 @@
       },
       "head": {
         "summary": "Head a file of a sub-agent",
-        "tags": ["Agent Threads"],
+        "tags": ["Sub-agents"],
         "operationId": "headAgentChildFileContent",
         "security": [
           {
@@ -55608,7 +55725,7 @@
       "get": {
         "summary": "List your computers with sixb open now",
         "description": "Each of your computers with a live session, and the folders `sixb` is open in there: a thread created to run in one of them runs there now.",
-        "tags": ["Agent Threads"],
+        "tags": ["Agent Computers"],
         "operationId": "listAgentComputers",
         "security": [
           {
@@ -55676,7 +55793,7 @@
       "post": {
         "summary": "Move a thread to one of your computers, in a folder there",
         "description": "Its turns run there alone from now on, in that folder: only `sixb` open in it claims them. Its owner moves it from the cloud or from another folder or computer, as often as they need; files from where it ran before stay there. Refused while a turn runs or waits on approvals.",
-        "tags": ["Agent Threads"],
+        "tags": ["Agent Computers"],
         "operationId": "moveAgentThreadToComputer",
         "security": [
           {
@@ -56254,7 +56371,7 @@
       "delete": {
         "summary": "Move a thread from your computer to the cloud",
         "description": "Its turns run in the cloud from now on, starting with the one waiting for the computer, if any, and its owner can move it to a computer or folder again later. The files it worked on stay on the computer. Refused while a turn runs there or waits on approvals.",
-        "tags": ["Agent Threads"],
+        "tags": ["Agent Computers"],
         "operationId": "moveAgentThreadToCloud",
         "security": [
           {
@@ -56736,7 +56853,7 @@
       "put": {
         "summary": "Open or renew a computer session",
         "description": "`sixb` holds one while it is open: your threads on this computer, in this folder, read as online, and you can continue them from anywhere. It lapses a minute after its last renewal. It reports the background commands it runs for your threads; the answer lists the turns waiting for it, and the commands someone asked to stop.",
-        "tags": ["Agent Threads"],
+        "tags": ["Agent Computers"],
         "operationId": "holdAgentComputerSession",
         "security": [
           {
@@ -57081,7 +57198,7 @@
       "delete": {
         "summary": "Close a computer session",
         "description": "`sixb` closes its session when it quits.",
-        "tags": ["Agent Threads"],
+        "tags": ["Agent Computers"],
         "operationId": "releaseAgentComputerSession",
         "security": [
           {
@@ -57136,7 +57253,7 @@
       "post": {
         "summary": "Stop a background command on your computer",
         "description": "A command the agent ran in the background on your computer keeps running after its turn. `sixb` there stops it, and everything it started, at its next renewal, which this asks for at once. The thread's owner alone stops it.",
-        "tags": ["Agent Threads"],
+        "tags": ["Agent Computers"],
         "operationId": "stopAgentBackgroundCommand",
         "security": [
           {
@@ -57352,7 +57469,7 @@
     "/api/agent/preferences": {
       "get": {
         "summary": "Get your Agent preferences",
-        "tags": ["Agents"],
+        "tags": ["Agent Settings"],
         "operationId": "getAgentPreferences",
         "responses": {
           "200": {
@@ -57419,7 +57536,7 @@
       "put": {
         "summary": "Update your Agent preferences",
         "description": "`approvalMode` is your default in the threads where you chose none: `manual` asks before every action and workflow, `accept-edits` runs the actions that only change Sixb, `auto` runs everything.",
-        "tags": ["Agents"],
+        "tags": ["Agent Settings"],
         "operationId": "updateAgentPreferences",
         "security": [
           {
@@ -57560,7 +57677,7 @@
       "put": {
         "summary": "Choose your approval mode in an agent thread",
         "description": "Applies to your next turns in the thread; other participants keep theirs. `null` follows your default again. A message can still pass its own `approvalMode`.",
-        "tags": ["Agent Threads"],
+        "tags": ["Agent Approvals"],
         "operationId": "setAgentThreadApprovalMode",
         "security": [
           {
@@ -58069,7 +58186,7 @@
       "get": {
         "summary": "List an agent thread's held calls",
         "description": "Oldest first. Whoever reads the thread reads its approvals.",
-        "tags": ["Agent Threads"],
+        "tags": ["Agent Approvals"],
         "operationId": "listAgentThreadApprovals",
         "parameters": [
           {
@@ -58663,7 +58780,7 @@
       "post": {
         "summary": "Approve or deny a held agent call",
         "description": "Only whoever asked for the turn decides: an approved call runs now, as the turn, with the rights their request carries, and the approval comes back with its outcome. A turn paused on its calls resumes once all of them are decided: `run` is the turn that continues it, and the Agent reads how each call ended. Once the call ran, the decision never fails: when the turn cannot resume, `resume` says why, and whether Sixb tries again, as it does once an AI limit resets. A new message sets the calls still waiting aside. None of these routes is reachable from the Agent's sandbox.",
-        "tags": ["Agent Runs"],
+        "tags": ["Agent Approvals"],
         "operationId": "decideAgentApproval",
         "security": [
           {
@@ -59717,7 +59834,7 @@
       "get": {
         "summary": "List the calls held for your decision",
         "description": "Your own, across threads, oldest first.",
-        "tags": ["Agent Runs"],
+        "tags": ["Agent Approvals"],
         "operationId": "listAgentApprovals",
         "parameters": [
           {
@@ -60276,7 +60393,7 @@
       "get": {
         "summary": "Read another user's agent thread",
         "description": "Read-only, whoever owns the thread. Takes can.observe(agent.threads); the response matches the owner's route.",
-        "tags": ["Agent Threads"],
+        "tags": ["Observed Agent Threads"],
         "operationId": "getObservedAgentThread",
         "parameters": [
           {
@@ -60721,7 +60838,7 @@
       "get": {
         "summary": "List another user's agent thread messages",
         "description": "Read-only, whoever owns the thread. Takes can.observe(agent.threads); the response matches the owner's route. `authors` names who wrote the page's messages.",
-        "tags": ["Agent Threads"],
+        "tags": ["Observed Agent Threads"],
         "operationId": "listObservedAgentThreadMessages",
         "parameters": [
           {
@@ -61946,7 +62063,7 @@
       "get": {
         "summary": "Get a file of another user's agent message",
         "description": "Read-only, whoever owns the thread. Takes can.observe(agent.threads); the response matches the owner's route.",
-        "tags": ["Agent Threads"],
+        "tags": ["Observed Agent Threads"],
         "operationId": "getObservedAgentMessageFileContent",
         "responses": {
           "200": {
@@ -62061,7 +62178,7 @@
       "get": {
         "summary": "List another user's agent thread runs",
         "description": "Read-only, whoever owns the thread. Takes can.observe(agent.threads); the response matches the owner's route.",
-        "tags": ["Agent Runs"],
+        "tags": ["Observed Agent Threads"],
         "operationId": "listObservedAgentThreadRuns",
         "parameters": [
           {
@@ -62574,7 +62691,7 @@
       "get": {
         "summary": "List the sub-agents of another user's agent conversation",
         "description": "Read-only, whoever owns the thread. Takes can.observe(agent.threads); the response matches the owner's route.",
-        "tags": ["Agent Threads"],
+        "tags": ["Observed Agent Threads"],
         "operationId": "listObservedAgentThreadChildren",
         "parameters": [
           {
@@ -62692,7 +62809,7 @@
       "get": {
         "summary": "Get a file of another user's sub-agent",
         "description": "Read-only, whoever owns the thread. Takes can.observe(agent.threads); the response matches the owner's route.",
-        "tags": ["Agent Threads"],
+        "tags": ["Observed Agent Threads"],
         "operationId": "getObservedAgentChildFileContent",
         "responses": {
           "200": {
@@ -66467,7 +66584,7 @@
       "get": {
         "summary": "Read what a page keeps",
         "description": "Every value the artifact keeps for the caller as its reader, as a page keeps it with sixb.state, across its versions.",
-        "tags": ["Artifacts"],
+        "tags": ["Artifact State"],
         "operationId": "getArtifactState",
         "security": [
           {
@@ -66723,7 +66840,7 @@
       "delete": {
         "summary": "Reset what a page keeps",
         "description": "Deletes every value the artifact keeps for the caller.",
-        "tags": ["Artifacts"],
+        "tags": ["Artifact State"],
         "operationId": "clearArtifactState",
         "security": [
           {
@@ -66968,7 +67085,7 @@
       "put": {
         "summary": "Keep a value for a page",
         "description": "Keeps a JSON value under the key for the caller, replacing one there. Refused with 413 state_full past the limits.",
-        "tags": ["Artifacts"],
+        "tags": ["Artifact State"],
         "operationId": "setArtifactState",
         "security": [
           {
@@ -67397,7 +67514,7 @@
       },
       "delete": {
         "summary": "Delete a value a page keeps",
-        "tags": ["Artifacts"],
+        "tags": ["Artifact State"],
         "operationId": "deleteArtifactStateValue",
         "security": [
           {
@@ -69875,7 +69992,7 @@
       "get": {
         "summary": "List an artifact's comments",
         "description": "Every comment and reply, oldest first, resolved ones included. Whoever reads the artifact reads them; a shared link's guest reads only the threads started by a guest of the same link, with every reply in them.",
-        "tags": ["Artifacts"],
+        "tags": ["Artifact Comments"],
         "operationId": "listArtifactComments",
         "security": [
           {
@@ -70266,7 +70383,7 @@
       "post": {
         "summary": "Comment on an artifact",
         "description": "Adds a comment, or a reply with parentId, as the caller. Whoever reads the artifact may, a shared link's guest included, under the name they gave its session (400 name_required until they give one), and replies only in a thread they read (404 comment_not_found otherwise). A canvas's comment can be about one of its boards, or an element of a board by its address. Readers of the thread receive artifact.commented.",
-        "tags": ["Artifacts"],
+        "tags": ["Artifact Comments"],
         "operationId": "addArtifactComment",
         "security": [
           {
@@ -71018,7 +71135,7 @@
       "post": {
         "summary": "Resolve an artifact's comment",
         "description": "Marks the comment resolved, or, with resolved false, opens it again. Its author, or whoever may update the artifact, may; anyone else is refused with 403 not_allowed. A guest's comment is resolved only by whoever may update the artifact.",
-        "tags": ["Artifacts"],
+        "tags": ["Artifact Comments"],
         "operationId": "resolveArtifactComment",
         "security": [
           {
@@ -71519,7 +71636,7 @@
       "delete": {
         "summary": "Delete an artifact's comment",
         "description": "Deletes the comment and its replies. Its author, or whoever may update the artifact, may.",
-        "tags": ["Artifacts"],
+        "tags": ["Artifact Comments"],
         "operationId": "deleteArtifactComment",
         "security": [
           {
@@ -71774,7 +71891,7 @@
       "get": {
         "summary": "List an artifact's restore points",
         "description": "What the artifact's latest version held before each Agent turn's first write to it, and before each restore, newest first. They are not versions: restoring one puts its content back in the latest version.",
-        "tags": ["Artifacts"],
+        "tags": ["Artifact Restore Points"],
         "operationId": "listArtifactRestorePoints",
         "security": [
           {
@@ -72101,7 +72218,7 @@
       "get": {
         "summary": "Get an artifact's restore point",
         "description": "Its files, outline, and references, as the latest version held them. Read a file's bytes with GET /api/artifacts/{artifactId}/restore-points/{revision}/content.",
-        "tags": ["Artifacts"],
+        "tags": ["Artifact Restore Points"],
         "operationId": "getArtifactRestorePoint",
         "security": [
           {
@@ -72817,7 +72934,7 @@
     "/api/artifacts/{artifactId}/restore-points/{revision}/content": {
       "get": {
         "summary": "Get a file of an artifact's restore point",
-        "tags": ["Artifacts"],
+        "tags": ["Artifact Restore Points"],
         "operationId": "getArtifactRestorePointFileContent",
         "security": [
           {
@@ -72941,7 +73058,7 @@
       "post": {
         "summary": "Restore an artifact",
         "description": "Puts a restore point's content back in the latest version, as an update writes it: in place while it is open, as the next version when it is frozen. What it replaces becomes a restore point, so the restore can be undone. Whoever may update the artifact may restore it. With baseRevision, it is refused with 409 artifact_moved when the artifact changed since.",
-        "tags": ["Artifacts"],
+        "tags": ["Artifact Restore Points"],
         "operationId": "restoreArtifact",
         "security": [
           {
@@ -73944,7 +74061,7 @@
       "post": {
         "summary": "Open a version in a frame",
         "description": "A short-lived path that serves the files of a version that opens in a sandboxed frame, as slides do, at the revision it has now: once the version is written again, the path serves nothing and a new one is needed. It expires within an hour. A kind that does not open in a frame is refused with 409 artifact_kind_mismatch.",
-        "tags": ["Artifacts"],
+        "tags": ["Artifact Versions"],
         "operationId": "createArtifactFrame",
         "security": [
           {
@@ -74272,7 +74389,7 @@
       "get": {
         "summary": "Get an artifact version",
         "description": "Its files, outline, and references. Use \"latest\" for the newest version.",
-        "tags": ["Artifacts"],
+        "tags": ["Artifact Versions"],
         "operationId": "getArtifactVersion",
         "security": [
           {
@@ -75018,7 +75135,7 @@
       "post": {
         "summary": "Print a designed document to PDF",
         "description": "Answers ready once the version is printed, and printing until then, having asked for it: ask again after a few seconds, then get it. Failed with why when it could not be printed; retry=true asks again. A document that shows live data answers with a key: ask again and get it with that key, which names the values the first ask printed. It prints as its stylesheets' @page rule lays it out, in a sandbox of the project. Whoever reads the artifact may ask. 400 invalid_artifact when the version is not a designed document; 501 pdf_unavailable in a project without sandboxes.",
-        "tags": ["Artifacts"],
+        "tags": ["Artifact Renders"],
         "operationId": "printArtifactPdf",
         "security": [
           {
@@ -75410,7 +75527,7 @@
       "get": {
         "summary": "Get a designed document's PDF",
         "description": "The version printed to PDF, with the values its fields read as the caller reads them, as a download named after the title it printed with: for a document that shows live data, those its POST's key names. 404 pdf_not_found until it is printed: ask for it with POST first. A frozen version's PDF never changes, and is cached as such.",
-        "tags": ["Artifacts"],
+        "tags": ["Artifact Renders"],
         "operationId": "getArtifactPdf",
         "security": [
           {
@@ -75496,7 +75613,7 @@
       "post": {
         "summary": "Render a video to MP4",
         "description": "Answers ready once the version is rendered, and rendering with how many of its segments are done until then, having asked for it: ask again every few seconds, then get it. It renders scene by scene in sandboxes of the project, about as long as the video for a light one, and keeps each scene's segment, so a version that changes one scene renders only that scene again. Failed with why when it could not be rendered; retry=true asks again; render=false reads where it stands without asking, idle when no one asked for it yet. The artifact: files it plays are those the caller reads. Whoever reads the artifact may ask. 400 invalid_artifact when the version is not a video; 501 video_unavailable in a project without sandboxes.",
-        "tags": ["Artifacts"],
+        "tags": ["Artifact Renders"],
         "operationId": "exportArtifactVideo",
         "security": [
           {
@@ -75917,7 +76034,7 @@
       "get": {
         "summary": "Get a video's MP4",
         "description": "The version rendered to MP4, H.264 and AAC, its index first, as a download named after the version's title, with the artifact: files it plays as the caller reads them. Ranges are served. 404 video_not_found until it is rendered: ask for it with POST first.",
-        "tags": ["Artifacts"],
+        "tags": ["Artifact Renders"],
         "operationId": "getArtifactVideo",
         "security": [
           {
@@ -76007,7 +76124,7 @@
       "get": {
         "summary": "Get the still of a video's scene",
         "description": "A JPEG of the scene at the middle of its chapter, until the next scene starts, at most 1280 pixels wide, which a player shows for its chapter; the first scene's is the video's poster. It shows what the scene plays from other artifacts as the version's publisher reads it, so a shared link's guest gets none of a scene that plays any. A frozen version's still never changes, and is cached as such. 404 still_not_found until it is snapshotted, a few seconds after the video is published, or when it never will be.",
-        "tags": ["Artifacts"],
+        "tags": ["Artifact Renders"],
         "operationId": "getArtifactVideoStill",
         "security": [
           {
@@ -76093,7 +76210,7 @@
       "get": {
         "summary": "Get a video's poster",
         "description": "A JPEG of the video before it plays, at most 1280 pixels wide: the instant its root's data-poster names, else its first scene's still. Cached and refused as a scene's still is. 404 still_not_found until it is snapshotted.",
-        "tags": ["Artifacts"],
+        "tags": ["Artifact Renders"],
         "operationId": "getArtifactVideoPoster",
         "security": [
           {
@@ -76169,7 +76286,7 @@
       "get": {
         "summary": "Get the preview of a canvas's board",
         "description": "A picture of the board as its version shows it, in the reader's mode: a PNG at its own size, or with size=small a WebP at most 480 pixels wide, which a viewer shows until the board is opened. It shows the data the version's author can see. A frozen version's preview never changes, and is cached as such, as is one asked for at a revision; an open version's otherwise, and \"latest\", are revalidated. 404 preview_not_found until it is rendered, when it never will be, or when revision is not the version's current one: the version says which.",
-        "tags": ["Artifacts"],
+        "tags": ["Artifact Renders"],
         "operationId": "getArtifactBoardPreview",
         "security": [
           {
@@ -76331,7 +76448,7 @@
       "get": {
         "summary": "Run an artifact's query",
         "description": "Runs the version's queries/<name>.json as the caller, with their rights: a type they cannot view is refused with 403, and a marked property they are not cleared for is left out of each row. Rows are serialized as POST /api/objects/query returns them, beside the schema of what they hold as the caller may view it. Use \"latest\" for the newest version. A query the ontology no longer admits is refused with 409 query_invalid. A designed document's \"holder\" is the object that holds it, of the type it names, with the links its fields read through: 404 holder_not_found when no one such object the caller reads holds it.",
-        "tags": ["Artifacts"],
+        "tags": ["Artifact Versions"],
         "operationId": "getArtifactQuery",
         "security": [
           {
@@ -76442,7 +76559,7 @@
     "/api/artifacts/{artifactId}/versions/{version}/content": {
       "get": {
         "summary": "Get a file of an artifact version",
-        "tags": ["Artifacts"],
+        "tags": ["Artifact Versions"],
         "operationId": "getArtifactFileContent",
         "security": [
           {
@@ -76575,7 +76692,7 @@
       },
       "head": {
         "summary": "Head a file of an artifact version",
-        "tags": ["Artifacts"],
+        "tags": ["Artifact Versions"],
         "operationId": "headArtifactFileContent",
         "security": [
           {
@@ -76695,7 +76812,7 @@
       "get": {
         "summary": "Get what is derived of a video or a sound",
         "description": "What Sixb derives once from a video or a sound among the version's files: what it holds, a proxy that plays and scrubs in its place, a poster, a filmstrip, its peaks, its cuts, and its transcript. Each part is ready, with the URL of its file when it has one, pending, or unavailable or failed with why; retry=true derives each failed part again. A file published since it was last derived from is asked for: ask again after a few seconds. In a project without sandboxes, each part is unavailable. Whoever reads the artifact may ask. 400 invalid_artifact when the version holds no video or sound at path.",
-        "tags": ["Artifacts"],
+        "tags": ["Artifact Renders"],
         "operationId": "getArtifactMedia",
         "security": [
           {
@@ -77651,7 +77768,7 @@
       "get": {
         "summary": "Get a part of what is derived of a video or a sound",
         "description": "The file of one part, as its URL in GET .../media names it: served inline, with Range, and cached for good when asked for by that URL. 404 media_not_found until it is derived, and when it will not be.",
-        "tags": ["Artifacts"],
+        "tags": ["Artifact Renders"],
         "operationId": "getArtifactMediaContent",
         "security": [
           {
@@ -77786,7 +77903,7 @@
       },
       "head": {
         "summary": "Head a part of what is derived of a video or a sound",
-        "tags": ["Artifacts"],
+        "tags": ["Artifact Renders"],
         "operationId": "headArtifactMediaContent",
         "security": [
           {
@@ -94412,26 +94529,6 @@
             }
           }
         }
-      }
-    },
-    "/ws/events": {
-      "ws": {
-        "operationId": "wsWsEvents"
-      }
-    },
-    "/ws/logs": {
-      "ws": {
-        "operationId": "wsWsLogs"
-      }
-    },
-    "/ws/agents": {
-      "ws": {
-        "operationId": "wsWsAgents"
-      }
-    },
-    "/ws/artifacts": {
-      "ws": {
-        "operationId": "wsWsArtifacts"
       }
     }
   }
