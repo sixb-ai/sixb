@@ -12,6 +12,7 @@ import {
   Background,
   BackgroundVariant,
   Controls,
+  type FitViewOptions,
   Handle,
   MiniMap,
   type Node,
@@ -23,6 +24,8 @@ import {
   useEdgesState,
   useNodesState,
   useReactFlow,
+  useStore,
+  useStoreApi,
   type Edge as XYEdge,
 } from "@xyflow/react"
 import {
@@ -47,7 +50,7 @@ import {
   X,
   Zap,
 } from "lucide-react"
-import { type ReactNode, useEffect, useMemo } from "react"
+import { type ReactNode, type RefObject, useEffect, useMemo, useRef } from "react"
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { useCanvasColorMode } from "../../canvas-mode"
 import { folderBack } from "../../folders"
@@ -117,6 +120,7 @@ export function ConsoleWorkflowPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const messages = useWorkflowMessages()
   const runTime = useRunTime()
+  const headerRef = useRef<HTMLDivElement>(null)
 
   // Panel state lives in the URL so runs are deep-linkable and the browser's
   // back/forward buttons move between views.
@@ -288,6 +292,7 @@ export function ConsoleWorkflowPage() {
         <ReactFlowProvider>
           <div className="relative min-w-0 flex-1">
             <WorkflowHeader
+              cardsRef={headerRef}
               workflowId={workflow.id}
               onBack={() => navigate(back.href)}
               facts={
@@ -359,6 +364,7 @@ export function ConsoleWorkflowPage() {
               runStatusByFlowId={runStatusByFlowId}
               onSelect={handleSelect}
               panelOpen={panelOpen}
+              header={headerRef}
             />
           </div>
 
@@ -373,11 +379,14 @@ export function ConsoleWorkflowPage() {
 
 /** The cards floating over the canvas: the way back, the workflow's name and facts, and actions. */
 function WorkflowHeader({
+  cardsRef,
   workflowId,
   onBack,
   facts,
   actions,
 }: {
+  /** The canvas fits its view below them. */
+  cardsRef?: RefObject<HTMLDivElement | null>
   workflowId: string
   onBack: () => void
   facts: ReactNode
@@ -386,7 +395,10 @@ function WorkflowHeader({
   const messages = useWorkflowMessages().canvas
   return (
     // On a phone the two cards are one: the actions sit under the name instead of beside it.
-    <div className="pointer-events-none absolute left-4 right-4 top-4 z-10 flex flex-wrap items-start justify-between gap-3 max-md:pointer-events-auto max-md:flex-col max-md:flex-nowrap max-md:items-stretch max-md:gap-0 max-md:overflow-hidden max-md:rounded-lg max-md:border max-md:border-border max-md:bg-card max-md:shadow-sm">
+    <div
+      ref={cardsRef}
+      className="pointer-events-none absolute left-4 right-4 top-4 z-10 flex flex-wrap items-start justify-between gap-3 max-md:pointer-events-auto max-md:flex-col max-md:flex-nowrap max-md:items-stretch max-md:gap-0 max-md:overflow-hidden max-md:rounded-lg max-md:border max-md:border-border max-md:bg-card max-md:shadow-sm"
+    >
       <div className="pointer-events-auto min-w-0 max-w-full overflow-hidden rounded-lg border border-border bg-card shadow-sm max-md:rounded-none max-md:border-0 max-md:shadow-none">
         <div className="flex items-center gap-3 px-3 py-2">
           <Button
@@ -901,16 +913,43 @@ function isNarrow(): boolean {
   return typeof window !== "undefined" && window.innerWidth < 768
 }
 
+/** Below half size a card's title stops reading; the overview shows the whole flow instead. */
+const MIN_ZOOM = 0.5
+/** Room between the canvas's edges, its header's bottom included, and the nodes a fit shows. */
+const FIT_GAP_TOP = 32
+const FIT_GAP_BOTTOM = 48
+
 /**
- * Room for the cards floating over the canvas's top edge, so they never cover its start. On a
- * phone they wrap onto more lines.
+ * How a fit shows the flow's first nodes: below the cards floating over the canvas's top edge, at
+ * their height as laid out, which grows when their facts wrap.
+ *
+ * It takes no more rows than show at the smallest zoom. React Flow centres what it cannot fit, and
+ * a tall flow's start would slide under the cards.
  */
-function fitPadding(panelOpen: boolean) {
+function fitOptions({
+  nodes,
+  header,
+  height,
+  panelOpen,
+}: {
+  nodes: readonly WorkflowFlowNode[]
+  header: HTMLElement | null
+  height: number
+  panelOpen: boolean
+}): FitViewOptions {
+  const top = (header ? header.offsetTop + header.offsetHeight : 0) + FIT_GAP_TOP
+  const reach = (height - top - FIT_GAP_BOTTOM) / MIN_ZOOM
+  const first = nodes[0]?.position.y ?? 0
+  const shown =
+    height > 0
+      ? nodes.filter((node, index) => index === 0 || node.position.y - first + NODE_GAP_Y <= reach)
+      : nodes
+
   return {
-    top: isNarrow() ? "190px" : "140px",
-    bottom: "48px",
-    x: panelOpen ? "32px" : "48px",
-  } as const
+    padding: { top: `${top}px`, bottom: `${FIT_GAP_BOTTOM}px`, x: panelOpen ? "32px" : "48px" },
+    maxZoom: 1.1,
+    nodes: shown.map((node) => ({ id: node.id })),
+  }
 }
 
 export function WorkflowCanvas({
@@ -919,12 +958,15 @@ export function WorkflowCanvas({
   runStatusByFlowId,
   onSelect,
   panelOpen,
+  header,
 }: {
   workflow: WorkflowDetail
   selectedNodeId: string | null
   runStatusByFlowId: Map<string, WorkflowNodeStatus> | null
   onSelect: (id: string | null) => void
   panelOpen: boolean
+  /** The cards floating over the canvas's top edge. */
+  header: RefObject<HTMLElement | null>
 }) {
   const messages = useWorkflowMessages()
   const colorMode = useCanvasColorMode()
@@ -932,6 +974,8 @@ export function WorkflowCanvas({
   const [nodes, setNodes, onNodesChange] = useNodesState<WorkflowFlowNode>(built.nodes)
   const [edges, setEdges, onEdgesChange] = useEdgesState<XYEdge>(built.edges)
   const { fitView } = useReactFlow()
+  const store = useStoreApi()
+  const height = useStore((state) => state.height)
 
   // Edges only depend on the graph shape.
   useEffect(() => {
@@ -963,18 +1007,23 @@ export function WorkflowCanvas({
   // workflow, its latest run, and re-fitting then would pull the view from under someone panning.
   const shape = [...built.nodes, ...built.edges].map((item) => item.id).join("\n")
   // biome-ignore lint/correctness/useExhaustiveDependencies: the shape stands for the graph.
-  const fitted = useMemo(() => {
-    const count = isNarrow() ? FIT_NODES_NARROW : FIT_NODES
-    return built.nodes.length > count
-      ? { nodes: built.nodes.slice(0, count).map((node) => ({ id: node.id })) }
-      : {}
-  }, [shape])
+  const fitted = useMemo(
+    () => built.nodes.slice(0, isNarrow() ? FIT_NODES_NARROW : FIT_NODES),
+    [shape]
+  )
   useEffect(() => {
     const timer = setTimeout(() => {
-      fitView({ duration: 320, padding: fitPadding(panelOpen), maxZoom: 1.1, ...fitted })
+      const { height } = store.getState()
+      fitView({
+        duration: 320,
+        ...fitOptions({ nodes: fitted, header: header.current, height, panelOpen }),
+      })
     }, 320)
     return () => clearTimeout(timer)
-  }, [panelOpen, fitView, fitted])
+  }, [panelOpen, fitView, fitted, store, header])
+
+  // The first fit, and the controls' own, show the same view.
+  const viewOptions = fitOptions({ nodes: fitted, header: header.current, height, panelOpen })
 
   return (
     <ReactFlow
@@ -989,9 +1038,8 @@ export function WorkflowCanvas({
       onPaneClick={() => onSelect(null)}
       nodeTypes={nodeTypes}
       fitView
-      fitViewOptions={{ padding: fitPadding(false), maxZoom: 1.1, ...fitted }}
-      // Below half size a card's title stops reading; the overview shows the whole flow instead.
-      minZoom={0.5}
+      fitViewOptions={viewOptions}
+      minZoom={MIN_ZOOM}
       maxZoom={1.6}
       proOptions={{ hideAttribution: true }}
       panOnScroll
@@ -1008,6 +1056,7 @@ export function WorkflowCanvas({
       <Controls
         className="!rounded-xl !border !border-border !bg-card !shadow-sm"
         showInteractive={false}
+        fitViewOptions={viewOptions}
       />
       {built.nodes.length > FIT_NODES ? (
         <MiniMap

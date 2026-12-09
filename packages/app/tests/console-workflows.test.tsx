@@ -3,7 +3,7 @@ import { client, type ListWorkflowRunsResponse } from "@sixb/client"
 import { getAuthSessionQueryKey } from "@sixb/client/hooks"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
 import { act, render } from "@testing-library/react"
-import { ReactFlowProvider, useStoreApi } from "@xyflow/react"
+import { type FitViewOptions, ReactFlowProvider, useStoreApi } from "@xyflow/react"
 import { MemoryRouter } from "react-router-dom"
 import { SectionsProvider } from "../src/pages"
 import { WorkflowCanvas } from "../src/pages/console/ontology/workflow"
@@ -134,6 +134,7 @@ describe("a workflow's canvas", () => {
       store = useStoreApi()
       return null
     }
+    const header = { current: null }
     const canvas = (shown: WorkflowDetail) => (
       <ReactFlowProvider>
         <Store />
@@ -143,6 +144,7 @@ describe("a workflow's canvas", () => {
           runStatusByFlowId={null}
           onSelect={() => {}}
           panelOpen={false}
+          header={header}
         />
       </ReactFlowProvider>
     )
@@ -170,6 +172,68 @@ describe("a workflow's canvas", () => {
     view.rerender(canvas(flowOf(["classify", "archive", "notify"])))
     await settle()
     expect(fits).toBe(1)
+    unsubscribe?.()
+    view.unmount()
+  })
+
+  // Removal proof: pad the fit's top by a fixed 140px again, drop the rows past what shows at the
+  // smallest zoom, or leave the controls without `fitViewOptions`, and the start lands under the
+  // header: React Flow centres a flow it cannot fit, and its own button fits everything at 10%.
+  test("fits the start below the header, from its first fit and from its fit button", async () => {
+    jest.useFakeTimers()
+    let store: ReturnType<typeof useStoreApi> | undefined
+    function Store() {
+      store = useStoreApi()
+      return null
+    }
+
+    // Its facts wrapped onto more lines: 166px from the canvas's top edge.
+    const header = document.createElement("div")
+    Object.defineProperty(header, "offsetTop", { value: 16 })
+    Object.defineProperty(header, "offsetHeight", { value: 150 })
+
+    const view = render(
+      <ReactFlowProvider>
+        <Store />
+        <WorkflowCanvas
+          workflow={flowOf(["load", "classify", "route", "enrich", "notify", "archive"])}
+          selectedNodeId={null}
+          runStatusByFlowId={null}
+          onSelect={() => {}}
+          panelOpen={false}
+          header={{ current: header }}
+        />
+      </ReactFlowProvider>
+    )
+
+    // Each fit queues its options, and each render of the canvas sets its own again.
+    const queued: (FitViewOptions | undefined)[] = []
+    const unsubscribe = store?.subscribe((state, previous) => {
+      if (state.fitViewOptions !== previous.fitViewOptions) queued.push(state.fitViewOptions)
+    })
+
+    // 500px tall: 286px under the header at half size holds 3 rows of 132, the start's included.
+    await act(async () => {
+      store?.setState({ height: 500 })
+      jest.advanceTimersByTime(1_000)
+    })
+    const fitted: FitViewOptions = {
+      padding: { top: "198px", bottom: "48px", x: "48px" },
+      maxZoom: 1.1,
+      nodes: [{ id: "start" }, { id: "node:load" }, { id: "node:classify" }],
+    }
+    const fits = queued.filter((options) => options?.duration !== undefined)
+    expect(fits).toEqual([{ duration: 320, ...fitted }])
+
+    const button = view.container.querySelector(".react-flow__controls-fitview")
+    if (!(button instanceof HTMLElement)) throw new Error("The canvas has no fit button.")
+    // Read as the button queues its fit, before a render queues the canvas's own options again.
+    let clicked: FitViewOptions | undefined
+    act(() => {
+      button.click()
+      clicked = store?.getState().fitViewOptions
+    })
+    expect(clicked).toEqual(fitted)
     unsubscribe?.()
     view.unmount()
   })
