@@ -15,7 +15,10 @@ const workflow = {
     { type: "agent", id: "four", key: "summarizeVisit", input: {}, output: {} },
     { type: "step", id: "five", key: "recordOutcome", input: {}, output: {} },
     { type: "step", id: "six", key: "notifyCustomer", input: {}, output: {} },
+    // An end is not a step: the card still says six.
+    { type: "end", id: "seven", key: "done" },
   ],
+  flow: { nodes: [], concurrency: { limit: 1, join: false, keyed: true } },
   latestRun: null,
 } satisfies WorkflowSummary
 
@@ -26,10 +29,10 @@ test("workflow cards keep the catalog summary compact", () => {
     </MemoryRouter>
   )
 
-  expect(markup).toContain("Service Response")
+  expect(markup).toContain("Service response")
   expect(markup).toContain('href="/console/workflows/service-response"')
-  expect(markup).toContain("6 nodes · 1 trigger · 1 input field")
-  expect(markup).toContain("No runs recorded")
+  expect(markup).toContain("6 steps · 1 trigger · One run at a time per key")
+  expect(markup).toContain("No runs yet")
   expect(markup).not.toContain("Structure")
   expect(markup).not.toContain("Run workflow")
 })

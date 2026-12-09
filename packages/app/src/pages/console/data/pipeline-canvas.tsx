@@ -18,6 +18,7 @@ import {
 } from "@xyflow/react"
 import { Braces, Database, FileCode2, type LucideIcon } from "lucide-react"
 import { useEffect, useMemo } from "react"
+import { useCanvasColorMode } from "../../canvas-mode"
 import { humanize, type RunStatus, useRunStatusLabels } from "../../section-ui"
 import { useDataMessages } from "./messages"
 
@@ -58,6 +59,7 @@ export default function PipelineCanvas(props: PipelineCanvasProps) {
 }
 
 function Canvas({ pipeline, stepStatus, selectedDatasetId, onSelectDataset }: PipelineCanvasProps) {
+  const colorMode = useCanvasColorMode()
   const graph = useMemo(() => layoutPipeline(pipeline), [pipeline])
   const { getNodes, getNodesBounds, setViewport } = useReactFlow()
 
@@ -115,6 +117,7 @@ function Canvas({ pipeline, stepStatus, selectedDatasetId, onSelectDataset }: Pi
       panOnScroll
       proOptions={{ hideAttribution: true }}
       className="sixb-canvas"
+      colorMode={colorMode}
     >
       <Controls showInteractive={false} position="bottom-left" />
     </ReactFlow>

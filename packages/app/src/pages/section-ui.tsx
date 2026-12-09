@@ -40,6 +40,8 @@ export const en = {
     open: "Open in production",
   },
   tryAgain: "Try again in a moment.",
+  retry: "Try again",
+  justNow: "just now",
   status: {
     queued: "Queued",
     running: "Running",
@@ -89,6 +91,8 @@ export const fr: Translation<typeof en> = {
   denied:
     "Votre rôle ne le permet pas. Demandez à un administrateur si vous devriez y avoir accès.",
   tryAgain: "Réessayez dans un instant.",
+  retry: "Réessayer",
+  justNow: "à l’instant",
   status: {
     queued: "En file",
     running: "En cours",
@@ -119,7 +123,7 @@ export const fr: Translation<typeof en> = {
 }
 
 const sectionUiMessages = defineMessages<typeof en>({ en, fr })
-const useSectionUiMessages = sectionUiMessages.useMessages
+export const useSectionUiMessages = sectionUiMessages.useMessages
 
 /**
  * What the API said went wrong, for a person to read: the server's own message, or `fallback`
@@ -165,11 +169,16 @@ export function useLoadFailure(
     readonly denied?: string
     /** What to say when the server gave no reason. */
     readonly fallback?: string
+    /** What to say when nothing has that id, in place of the generic sentence. */
+    readonly notFound?: string
   } = {}
 ): { readonly title: string; readonly description: string } {
   const messages = useSectionUiMessages()
   if (isSixbApiError(error) && error.status === 404 && options.id !== undefined) {
-    return { title: messages.notFoundTitle, description: messages.notFound(options.id) }
+    return {
+      title: messages.notFoundTitle,
+      description: options.notFound ?? messages.notFound(options.id),
+    }
   }
   if (isSixbApiError(error) && error.status === 403) {
     return { title: messages.deniedTitle, description: options.denied ?? messages.denied }
@@ -191,7 +200,7 @@ const DURATION_UNITS: Readonly<Record<string, string>> = {
 /** Dates and times in the reader's locale. */
 export function useFormat() {
   const locale = useLocale()
-  const unknown = useSectionUiMessages().unknown
+  const { unknown, justNow } = useSectionUiMessages()
   return useMemo(() => {
     const relativeFormat = new Intl.RelativeTimeFormat(locale, { numeric: "auto" })
     const parse = (timestamp: string) => {
@@ -221,7 +230,7 @@ export function useFormat() {
           unitDisplay: "long",
         }).format(Number(amount))
       },
-      /** "now", "5 minutes ago", "yesterday", in the reader's language. */
+      /** "just now", "5 minutes ago", "yesterday", in the reader's language. */
       relative(timestamp: string): string {
         const date = parse(timestamp)
         if (!date) return unknown
@@ -229,13 +238,13 @@ export function useFormat() {
         const minutes = Math.round(seconds / 60)
         const hours = Math.round(minutes / 60)
         const days = Math.round(hours / 24)
-        if (Math.abs(seconds) < 60) return relativeFormat.format(0, "second")
+        if (Math.abs(seconds) < 60) return justNow
         if (Math.abs(minutes) < 60) return relativeFormat.format(minutes, "minute")
         if (Math.abs(hours) < 24) return relativeFormat.format(hours, "hour")
         return relativeFormat.format(days, "day")
       },
     }
-  }, [locale, unknown])
+  }, [locale, unknown, justNow])
 }
 
 // ---------------------------------------------------------------------------
@@ -753,7 +762,8 @@ const statusTones: Record<RunStatus, Tone> = {
   waiting: "warn",
   succeeded: "ok",
   failed: "error",
-  cancelled: "warn",
+  // Someone stopped it: nothing went wrong, and nothing needs anyone.
+  cancelled: "muted",
   superseded: "muted",
   skipped: "muted",
 }
@@ -826,27 +836,37 @@ interface Failure {
 export function FailureSummary({
   failure,
   compact = false,
+  quiet = false,
+  detailsOnly = false,
 }: {
   readonly failure: Failure
   /** One line, for rows; the full message is in the dialog. */
   readonly compact?: boolean
+  /** For readers who aren't developers: the code moves into the details. */
+  readonly quiet?: boolean
+  /** Only the way to the details: the page says what failed in its own words. */
+  readonly detailsOnly?: boolean
 }) {
   const messages = useSectionUiMessages().failure
   return (
     <div className="min-w-0">
-      <p
-        className={cn(
-          "text-[0.8125rem] text-red-600 dark:text-red-400",
-          compact ? "truncate" : "break-words whitespace-pre-wrap"
-        )}
-        title={compact ? failure.message : undefined}
-      >
-        {failure.message}
-      </p>
+      {detailsOnly ? null : (
+        <p
+          className={cn(
+            "text-[0.8125rem] text-red-600 dark:text-red-400",
+            compact ? "truncate" : "break-words whitespace-pre-wrap"
+          )}
+          title={compact ? failure.message : undefined}
+        >
+          {failure.message}
+        </p>
+      )}
       <div className="mt-0.5 flex items-center gap-2">
-        <span className="truncate font-mono text-[0.6875rem] text-muted-foreground">
-          {failure.code}
-        </span>
+        {quiet || detailsOnly ? null : (
+          <span className="truncate font-mono text-[0.6875rem] text-muted-foreground">
+            {failure.code}
+          </span>
+        )}
         <Dialog>
           <DialogTrigger asChild>
             <Button
@@ -879,7 +899,7 @@ export function FailureSummary({
                   <span className="font-mono text-xs">{failure.httpStatus}</span>
                 </Fact>
               ) : null}
-              {failure.retryable !== undefined ? (
+              {failure.retryable !== undefined && !quiet && !detailsOnly ? (
                 <Fact label={messages.retry}>
                   {failure.retryable ? messages.retryable : messages.notRetryable}
                 </Fact>

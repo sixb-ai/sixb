@@ -41,3 +41,14 @@
 .sixb-canvas .react-flow__controls-button svg {
   fill: currentColor;
 }
+
+/* A node the keyboard reaches shows it: React Flow draws no focus of its own. */
+.sixb-canvas .react-flow__node:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 3px;
+  border-radius: 0.75rem;
+}
+
+.sixb-canvas .react-flow__minimap {
+  --xy-minimap-background-color-default: var(--card);
+}
