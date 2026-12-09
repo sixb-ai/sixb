@@ -33,6 +33,7 @@ import type {
   WorkflowRunResult,
 } from "../types"
 import {
+  assertRecordedStepInputFits,
   assertStartedNodesUnchanged,
   unlessNewerRelease,
   whereStoredValuesFit,
@@ -170,6 +171,14 @@ export class WorkflowRunSession {
         workflowRunId: run.id,
         nodeRuns: listed.nodes,
       })
+      if (recovery.running) {
+        assertRecordedStepInputFits({
+          workflow,
+          workflowRunId: run.id,
+          nodeRun: recovery.running,
+          valueTypesById,
+        })
+      }
       const state = reconstructWorkflowState({
         workflow,
         run,
@@ -452,6 +461,7 @@ export class WorkflowRunSession {
 
     // The sleep or step it waits on included: a deploy may have moved what the run already did.
     assertStartedNodesUnchanged({ workflow, workflowRunId: run.id, nodeRuns: nodeRuns.nodes })
+    assertRecordedStepInputFits({ workflow, workflowRunId: run.id, nodeRun, valueTypesById })
 
     const sleeps = nodeRun.nodeType === "sleep"
     const state = reconstructWorkflowState({

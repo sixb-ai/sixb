@@ -27,7 +27,8 @@ always did: `start`, then `finish`.
   and the wake time. A worker that stops between the two leaves the node running on its next
   attempt, which recovery runs at once: the backoff is lost, not the attempt. The resume
   (`createForTimedResume` in `workflow-run-session.ts`) takes the run and moves the node back to
-  running in one transaction, then runs the node from its recorded attempt.
+  running in one transaction, then runs the node from its recorded attempt, on the input it
+  recorded (`restore`): a mapper that reads the clock or makes an id is not called again.
 - A worker that stops is not a failed attempt: an abort is rethrown before anything is counted, so
   `attemptKey` (`<runId>:<nodeKey>:attempt:<n>`) is the same when the attempt runs again. Its
   `attempt` segment is no kind of id the engine derives (`:node:`, `:action:`), so no node key, an

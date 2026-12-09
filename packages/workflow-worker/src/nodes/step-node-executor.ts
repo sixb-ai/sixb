@@ -13,7 +13,9 @@ import {
 import type { SixbFailure, WorkflowNodeRunRecord, WorkflowRunFailureCode } from "@sixb/core/storage"
 import { WORKFLOW_RUN_FAILURE_CODES } from "@sixb/core/storage"
 import { bindToAttempt } from "../execution/attempt-facade"
+import { readRecordedStepInput } from "../execution/definition-check"
 import type {
+  PreparedWorkflowNode,
   WorkflowNodeExecutionContext,
   WorkflowNodeExecutor,
   WorkflowNodeOutcome,
@@ -33,35 +35,26 @@ export const stepNodeExecutor: WorkflowNodeExecutor<WorkflowStepNodeDefinition> 
   type: "step",
 
   prepare({ node, context }) {
-    const rawInput = resolveNodeInput({
-      mapper: node.mapper,
-      declared: node.step.input,
-      nodeId: node.id,
-      context,
-    })
-    const nodeInput = requireRecordInput({
-      value: rawInput,
-      workflowId: context.workflow.id,
+    return prepareStepInput(node, context)
+  },
+
+  /**
+   * The input a running node was given, read back when its run recovers or wakes for its next
+   * attempt: a mapper that reads the clock or makes an id would compute another. A node that ended
+   * and runs again, through a run retry, is prepared anew on the workflow deployed now.
+   */
+  restore({ node, nodeRun, context }) {
+    if (nodeRun.status !== "running") return prepareStepInput(node, context)
+
+    const stepInput = readRecordedStepInput({
+      workflow: context.workflow,
       workflowRunId: context.job.id,
-      nodeId: node.id,
-    })
-    const stepInput = validateWorkflowStepInput({
-      workflowId: context.workflow.id,
-      step: node.step,
-      value: nodeInput,
-      valueTypesById: context.valueTypesById,
-    })
-    const inputSnapshot = snapshotWorkflowStepInput({
-      workflowId: context.workflow.id,
-      step: node.step,
-      value: stepInput,
+      node,
+      nodeRun,
       valueTypesById: context.valueTypesById,
     })
 
-    return {
-      input: stepInput,
-      inputSnapshot,
-    }
+    return { input: stepInput, inputSnapshot: nodeRun.input }
   },
 
   /**
@@ -108,6 +101,42 @@ export const stepNodeExecutor: WorkflowNodeExecutor<WorkflowStepNodeDefinition> 
       }
     }
   },
+}
+
+/** The step's input, from its mapper or the output before it, checked against its declaration. */
+function prepareStepInput(
+  node: WorkflowStepNodeDefinition,
+  context: WorkflowNodeExecutionContext
+): PreparedWorkflowNode {
+  const rawInput = resolveNodeInput({
+    mapper: node.mapper,
+    declared: node.step.input,
+    nodeId: node.id,
+    context,
+  })
+  const nodeInput = requireRecordInput({
+    value: rawInput,
+    workflowId: context.workflow.id,
+    workflowRunId: context.job.id,
+    nodeId: node.id,
+  })
+  const stepInput = validateWorkflowStepInput({
+    workflowId: context.workflow.id,
+    step: node.step,
+    value: nodeInput,
+    valueTypesById: context.valueTypesById,
+  })
+  const inputSnapshot = snapshotWorkflowStepInput({
+    workflowId: context.workflow.id,
+    step: node.step,
+    value: stepInput,
+    valueTypesById: context.valueTypesById,
+  })
+
+  return {
+    input: stepInput,
+    inputSnapshot,
+  }
 }
 
 async function runStepAttempt(input: {
