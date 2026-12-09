@@ -904,6 +904,85 @@ describe("PgWorkflowRunStorage cancel of a run whose node starts meanwhile", () 
   })
 })
 
+describe("PgWorkflowRunStorage resume of a parked run", () => {
+  // Before the fix the resume locked the run, then the worker moved its node on in the same
+  // transaction, while a cancel locks the node, then the run: PostgreSQL ended one of them with
+  // `deadlock detected`. Reproduce by dropping the node `SELECT ... FOR UPDATE` in `resume`.
+  test("locks the node before the run, as a cancel does", async () => {
+    const { storage, connectionString, schemaName } = await createTestStorage()
+    const sql = createPgClient({ connectionString, schemaName, max: 2 })
+    const projectId = "my-app"
+    const runId = "wf-run-resumed-mid-cancel"
+    const nodeRunId = `${runId}:node:0`
+
+    try {
+      const executionId = await createTestWorkflowExecution(storage.executions, {
+        projectId,
+        workflowId: "send-reminder",
+        runId,
+      })
+      await storage.workflowRuns.queue({
+        id: runId,
+        projectId,
+        executionId,
+        workflowId: "send-reminder",
+        input: {},
+      })
+      const later = new Date(Date.now() + 60_000)
+      const parked = { token: "parked", queueLeaseExpiresAt: later }
+      await storage.workflowRuns.startOrReclaim({ projectId, id: runId, execution: parked })
+      await storage.workflowRuns.nodes.start({
+        id: nodeRunId,
+        projectId,
+        workflowRunId: runId,
+        workflowId: "send-reminder",
+        nodeIndex: 0,
+        nodeType: "step",
+        nodeId: "send",
+        nodeKey: "send",
+        input: {},
+        executionToken: "parked",
+      })
+      await storage.workflowRuns.park({
+        projectId,
+        id: runId,
+        nodeRunId,
+        reason: "retry",
+        wakeAt: new Date(),
+        executionToken: "parked",
+      })
+
+      // A cancel has the node, and is about to take the run.
+      const cancel = await sql.reserve()
+      await cancel.unsafe("BEGIN")
+      await cancel.unsafe("SELECT id FROM workflow_node_runs WHERE id = $1 FOR UPDATE", [nodeRunId])
+
+      // The worker's wake: the run, and its node, in one transaction.
+      const execution = { token: "woken", queueLeaseExpiresAt: later }
+      const resuming = storage.transaction(async (tx) => {
+        await tx.workflowRuns!.resume({ projectId, id: runId, nodeRunId, execution })
+        return tx.workflowRuns!.nodes.resume({ projectId, id: nodeRunId, executionToken: "woken" })
+      })
+      await waitForLockWait(sql)
+
+      await cancel.unsafe("SET LOCAL lock_timeout = '3s'")
+      const runLock = await cancel
+        .unsafe("SELECT id FROM workflow_runs WHERE id = $1 FOR UPDATE", [runId])
+        .then(() => "taken")
+        .catch((error: unknown) => (error instanceof Error ? error.message : String(error)))
+      await cancel.unsafe("COMMIT")
+      cancel.release()
+
+      const node = await resuming.catch((error: unknown) => error)
+      expect(runLock).toBe("taken")
+      expect(node).toMatchObject({ id: nodeRunId, status: "running" })
+    } finally {
+      await sql.end()
+      await disposeTestStorage(storage)
+    }
+  })
+})
+
 /** Until another session of this database waits on a row lock. */
 async function waitForLockWait(sql: ReturnType<typeof createPgClient>): Promise<void> {
   const deadline = Date.now() + 5_000

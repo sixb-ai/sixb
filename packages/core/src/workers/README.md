@@ -72,8 +72,8 @@ What stays specific, and why:
   a job still waiting or running (`replace: "settled"`), and ends one due for a week. Of two
   deliveries of one wake, `resume` lets one take the run; the other finds it held, or moved on,
   and leaves it. A resume that cannot succeed ends the run `failed`, naming the node, but only
-  while the run still waits on that node. Everything that ends a wait takes its locks in one
-  order: the agent step's row, the node, then the run.
+  while the run still waits on that node. Everything that ends a wait, the resume included, takes
+  its locks in one order: the agent step's row, the node, then the run.
 - **Projections** run on `RunWorker`, but the job takes the run, under the token `RunWorker` made:
   the materializer fences its commits with that token, a claim also asserts the run's immutable
   identity, and a replay answers from the run's outcome. A run that fails transiently retries without
