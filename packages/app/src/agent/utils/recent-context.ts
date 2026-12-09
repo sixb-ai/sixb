@@ -33,6 +33,15 @@ export function rememberContext(entry: RecentContext): void {
   }
 }
 
+/** Forget them: whoever signs in next on this browser starts with none. */
+export function forgetRecentContext(): void {
+  try {
+    globalThis.localStorage?.removeItem(STORAGE_KEY)
+  } catch {
+    // Storage blocked: nothing was kept either.
+  }
+}
+
 function isRecentContext(value: unknown): value is RecentContext {
   if (typeof value !== "object" || value === null) return false
   const { context, title, detail } = value as Record<string, unknown>

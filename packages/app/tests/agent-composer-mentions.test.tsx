@@ -1,12 +1,14 @@
-import { afterAll, afterEach, describe, expect, test } from "bun:test"
+import { afterAll, afterEach, describe, expect, spyOn, test } from "bun:test"
 import { client } from "@sixb/client"
 import {
   type AgentContextEntryInput,
   MAX_AGENT_CONTEXT_LABEL_LENGTH,
 } from "@sixb/core/agents/context"
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query"
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react"
+import { cleanup, fireEvent, render, renderHook, waitFor } from "@testing-library/react"
 import { Composer } from "../src/agent/components/composer"
+import { readRecentContext } from "../src/agent/utils/recent-context"
+import { useSignOut } from "../src/session"
 import { installDom } from "./helpers/dom"
 
 const browser = installDom([
@@ -271,5 +273,23 @@ describe("@ mentions", () => {
 
     expect(await view.findByText("Recent")).toBeDefined()
     expect(view.getByRole("option", { name: /Dana Okafor/ })).toBeDefined()
+  })
+
+  // Guard proof: drop forgetRecentContext from useSignOut; whoever signs in next on this browser
+  // is offered Dana, whom they may not be allowed to read.
+  test("forget what the reader picked when they sign out", async () => {
+    const view = renderComposer()
+    await pick(view, "Ask @Dana Re", "Dana Reyes")
+    expect(readRecentContext().map((recent) => recent.title)).toEqual(["Dana Reyes"])
+
+    client.setConfig({
+      fetch: Object.assign(async () => Response.json({}), { preconnect: fetch.preconnect }),
+    })
+    const reload = spyOn(window.location, "reload").mockImplementation(() => {})
+    const { result } = renderHook(() => useSignOut())
+    await result.current()
+    reload.mockRestore()
+
+    expect(readRecentContext()).toEqual([])
   })
 })
