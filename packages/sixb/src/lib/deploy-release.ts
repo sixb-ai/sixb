@@ -29,7 +29,6 @@ const ROLE_SERVICES = {
   api: "api",
   app: "app",
   orchestrator: "orchestrator",
-  rules: "rules",
   "worker-group": "workers",
   // A deployment co-hosts its workers in one `worker-group`; `workers.process.instances` scales it.
   worker: null,
@@ -44,7 +43,6 @@ const SERVICE_ROLES: { readonly [Service in DeployServiceName]: RoleOf<Service> 
   api: "api",
   app: "app",
   orchestrator: "orchestrator",
-  rules: "rules",
   workers: "worker-group",
 }
 

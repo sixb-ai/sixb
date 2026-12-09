@@ -8,7 +8,7 @@ bun sixb dev                    # the API, app and workers, restarting as you ed
 bun sixb check                  # configuration and provider health
 bun sixb build                  # the runtime and the app, into .sixb/dist
 bun sixb deploy                 # to the server sixb.deploy.ts describes
-bun sixb serve <role>           # a production role: api, app, orchestrator, rules, worker, worker-group
+bun sixb serve <role>           # a production role: api, app, orchestrator, worker, worker-group
 bun sixb objects list           # any API command, as @sixb/cli runs it
 ```
 

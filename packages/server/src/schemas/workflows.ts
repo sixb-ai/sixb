@@ -28,10 +28,6 @@ export const WorkflowRunParamsSchema = z.object({
   runId: z.string().min(1),
 })
 
-export const WorkflowInterventionParamsSchema = z.object({
-  interventionId: z.string().min(1),
-})
-
 export const WorkflowRunStatusSchema = z.enum([
   "queued",
   "running",
@@ -41,33 +37,11 @@ export const WorkflowRunStatusSchema = z.enum([
   "cancelled",
 ])
 
-export const WorkflowInterventionStatusSchema = z.enum([
-  "pending",
-  "submitted",
-  "cancelled",
-  "expired",
-])
-
 export const WorkflowRunsQuerySchema = z.object({
   workflowId: z.string().optional(),
   status: WorkflowRunStatusSchema.optional(),
   startedAfter: z.string().optional(),
   startedBefore: z.string().optional(),
-  limit: z.string().optional(),
-  offset: z.string().optional(),
-  order: z.enum(["asc", "desc"]).optional(),
-})
-
-export const WorkflowInterventionsQuerySchema = z.object({
-  workflowId: z.string().optional(),
-  workflowRunId: z.string().optional(),
-  nodeRunId: z.string().optional(),
-  nodeId: z.string().optional(),
-  nodeKey: z.string().optional(),
-  interventionId: z.string().optional(),
-  status: WorkflowInterventionStatusSchema.optional(),
-  requestedAfter: z.string().optional(),
-  requestedBefore: z.string().optional(),
   limit: z.string().optional(),
   offset: z.string().optional(),
   order: z.enum(["asc", "desc"]).optional(),
@@ -82,12 +56,6 @@ export const RequestWorkflowRunBodySchema = z
   .default({})
 
 export const CancelWorkflowRunBodySchema = z.object({}).default({})
-
-export const SubmitWorkflowInterventionBodySchema = z.object({
-  response: WorkflowIOSnapshotSchema,
-})
-
-export const CancelWorkflowInterventionBodySchema = z.object({}).default({})
 
 const WorkflowTriggerSchema = z.object({
   type: z.literal("schedule"),
@@ -108,14 +76,6 @@ const WorkflowNodeSchema = z.union([
     key: z.string(),
     objectTypeId: z.string().optional(),
     params: WorkflowIOSnapshotSchema,
-  }),
-  z.object({
-    type: z.literal("intervention"),
-    id: z.string(),
-    key: z.string(),
-    input: WorkflowIOSnapshotSchema,
-    response: WorkflowIOSnapshotSchema,
-    description: z.string().optional(),
   }),
   z.object({
     type: z.literal("agent"),
@@ -172,7 +132,7 @@ export const WorkflowNodeRunSchema = z.object({
   workflowRunId: z.string(),
   workflowId: z.string(),
   nodeIndex: z.number(),
-  nodeType: z.enum(["step", "action", "intervention", "agent"]),
+  nodeType: z.enum(["step", "action", "agent"]),
   nodeId: z.string(),
   nodeKey: z.string(),
   status: z.enum(["running", "waiting", "succeeded", "failed", "cancelled"]),
@@ -182,29 +142,6 @@ export const WorkflowNodeRunSchema = z.object({
   output: WorkflowIOSnapshotSchema.optional(),
   error: WorkflowRunFailureSchema.optional(),
   agentExecution: WorkflowAgentNodeExecutionSummarySchema.optional(),
-})
-
-export const WorkflowInterventionSchema = z.object({
-  id: z.string(),
-  projectId: z.string(),
-  workflowId: z.string(),
-  workflowRunId: z.string(),
-  nodeRunId: z.string(),
-  nodeIndex: z.number(),
-  nodeId: z.string(),
-  nodeKey: z.string(),
-  interventionId: z.string(),
-  input: WorkflowIOSnapshotSchema,
-  defaultResponse: WorkflowIOSnapshotSchema,
-  status: WorkflowInterventionStatusSchema,
-  requestedAt: z.string(),
-  expiresAt: z.string().optional(),
-  submittedAt: z.string().optional(),
-  submittedBy: PrincipalSchema.optional(),
-  response: WorkflowIOSnapshotSchema.optional(),
-  cancelledAt: z.string().optional(),
-  cancelledBy: PrincipalSchema.optional(),
-  expiredAt: z.string().optional(),
 })
 
 export const WorkflowSchema = z.object({
@@ -228,21 +165,6 @@ export const WorkflowRunDetailResponseSchema = z.object({
 })
 
 export const CancelWorkflowRunResponseSchema = WorkflowRunDetailResponseSchema
-
-export const WorkflowInterventionListResponseSchema = z.object({
-  interventions: z.array(WorkflowInterventionSchema),
-  hasMore: z.boolean(),
-  total: z.number(),
-})
-
-export const SubmitWorkflowInterventionResponseSchema = z.object({
-  intervention: WorkflowInterventionSchema,
-  jobId: z.string(),
-})
-
-export const CancelWorkflowInterventionResponseSchema = z.object({
-  intervention: WorkflowInterventionSchema,
-})
 
 export const RequestWorkflowRunResponseSchema = z.object({
   runId: z.string(),

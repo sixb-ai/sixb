@@ -23,7 +23,6 @@ export const sections: readonly SectionDef[] = [
   { folder: "models", title: "Models" },
   { folder: "artifacts", title: "Artifacts" },
   { folder: "schedules", title: "Schedules" },
-  { folder: "rules", title: "Rules" },
   { folder: "auth", title: "Security" },
   { folder: "client", title: "Client SDK" },
   { folder: "runtime", title: "Runtime" },

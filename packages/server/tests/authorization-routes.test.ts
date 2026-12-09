@@ -270,39 +270,6 @@ async function seedSession(
   }
 }
 
-async function seedRuleStates(storage: InMemoryStorage) {
-  await storage.rules.applyTriggered({
-    id: "evt_rule_contract",
-    cursor: "evt_rule_contract",
-    schemaVersion: 1,
-    projectId: "test-project",
-    type: "rule.triggered",
-    topic: "rules",
-    partitionKey: "contract-review:contract:c1",
-    payload: {
-      ruleId: "contract-review",
-      subject: { kind: "object", objectTypeId: "contract", primaryId: "c1" },
-      triggeredAt: "2026-05-16T10:35:00.000Z",
-    },
-    occurredAt: "2026-05-16T10:35:00.000Z",
-  })
-  await storage.rules.applyTriggered({
-    id: "evt_rule_invoice",
-    cursor: "evt_rule_invoice",
-    schemaVersion: 1,
-    projectId: "test-project",
-    type: "rule.triggered",
-    topic: "rules",
-    partitionKey: "invoice-review:invoice:i1",
-    payload: {
-      ruleId: "invoice-review",
-      subject: { kind: "object", objectTypeId: "invoice", primaryId: "i1" },
-      triggeredAt: "2026-05-16T10:40:00.000Z",
-    },
-    occurredAt: "2026-05-16T10:40:00.000Z",
-  })
-}
-
 describe("authorized object routes", () => {
   test("object type metadata narrows to viewable types", async () => {
     const { app, storage } = await createApp()
@@ -749,49 +716,6 @@ describe("authorized adjacent read routes", () => {
     expect(hiddenLatest.status).toBe(404)
   })
 
-  test("rule states narrow to viewable object types before pagination", async () => {
-    const { app, storage } = await createApp()
-    await seedRuleStates(storage)
-    const operator = await seedSession(storage, ["commercial"], "usr_op")
-    const runner = await seedSession(storage, ["operations"], "usr_run")
-    const admin = await seedSession(storage, ["admins"], "usr_admin")
-
-    const operatorStates = await app.fetch(
-      new Request("http://localhost/api/rule-states?limit=1", { headers: operator.headers })
-    )
-    expect(await operatorStates.json()).toEqual({
-      states: [
-        expect.objectContaining({
-          ruleId: "contract-review",
-          subject: { kind: "object", objectTypeId: "contract", primaryId: "c1" },
-        }),
-      ],
-      hasMore: false,
-      total: 1,
-    })
-
-    const hiddenFilter = await app.fetch(
-      new Request("http://localhost/api/rule-states?objectTypeId=invoice", {
-        headers: operator.headers,
-      })
-    )
-    expect(await hiddenFilter.json()).toEqual({ states: [], hasMore: false, total: 0 })
-
-    const runnerStates = await app.fetch(
-      new Request("http://localhost/api/rule-states", { headers: runner.headers })
-    )
-    expect(await runnerStates.json()).toEqual({ states: [], hasMore: false, total: 0 })
-
-    const adminStates = await app.fetch(
-      new Request("http://localhost/api/rule-states", { headers: admin.headers })
-    )
-    expect(
-      (
-        (await adminStates.json()) as { states: { subject: { objectTypeId: string } }[] }
-      ).states.map((state) => state.subject.objectTypeId)
-    ).toEqual(["invoice", "contract"])
-  })
-
   test("projection reads inherit object visibility", async () => {
     const { app, storage } = await createApp()
     const operator = await seedSession(storage, ["commercial"], "usr_op")
@@ -1178,7 +1102,7 @@ describe("authorized event and workflow routes", () => {
     expect(runnerBody.events.filter((event) => event.type === "object.created")).toEqual([])
   })
 
-  test("workflow run history and interventions inherit workflow run visibility", async () => {
+  test("workflow run history inherits workflow run visibility", async () => {
     const { app, storage } = await createApp()
     const runner = await seedSession(storage, ["operations"], "usr_run")
     const operator = await seedSession(storage, ["commercial"], "usr_op")
@@ -1204,34 +1128,6 @@ describe("authorized event and workflow routes", () => {
       workflowId: "hidden-workflow",
       input: {},
       queuedAt: new Date("2099-01-01T00:00:00.000Z"),
-    })
-    await storage.workflowInterventions.create({
-      id: "wi_1",
-      projectId: "test-project",
-      workflowId: "renew-contract",
-      workflowRunId: requested.runId,
-      nodeRunId: "node_1",
-      nodeIndex: 0,
-      nodeId: "approval",
-      nodeKey: "approval",
-      interventionId: "approval",
-      input: {},
-      defaultResponse: {},
-      requestedAt: new Date("2026-05-16T10:00:00.000Z"),
-    })
-    await storage.workflowInterventions.create({
-      id: "wi_hidden",
-      projectId: "test-project",
-      workflowId: "hidden-workflow",
-      workflowRunId: "wf_hidden",
-      nodeRunId: "node_hidden",
-      nodeIndex: 0,
-      nodeId: "approval",
-      nodeKey: "approval",
-      interventionId: "approval",
-      input: {},
-      defaultResponse: {},
-      requestedAt: new Date("2099-01-01T00:00:00.000Z"),
     })
 
     const runnerRuns = await app.fetch(
@@ -1259,28 +1155,5 @@ describe("authorized event and workflow routes", () => {
       })
     )
     expect(hiddenRun.status).toBe(404)
-
-    const runnerInterventions = await app.fetch(
-      new Request("http://localhost/api/workflow-interventions?limit=1", {
-        headers: runner.headers,
-      })
-    )
-    expect(await runnerInterventions.json()).toMatchObject({
-      interventions: [expect.objectContaining({ id: "wi_1" })],
-      hasMore: false,
-      total: 1,
-    })
-
-    const operatorInterventions = await app.fetch(
-      new Request("http://localhost/api/workflow-interventions", { headers: operator.headers })
-    )
-    expect(await operatorInterventions.json()).toMatchObject({ interventions: [], total: 0 })
-
-    const hiddenIntervention = await app.fetch(
-      new Request("http://localhost/api/workflow-interventions/wi_1", {
-        headers: operator.headers,
-      })
-    )
-    expect(hiddenIntervention.status).toBe(404)
   })
 })

@@ -1,4 +1,4 @@
-import { useObjectsQuery } from "@sixb/client/hooks"
+import { useActionRunMutation, useObjectsQuery } from "@sixb/client/hooks"
 import { objects } from "@sixb/client/query"
 import { cn } from "@sixb/ui/lib/utils"
 import { ArrowRight, Check, ChevronLeft, ChevronRight, LoaderCircle } from "lucide-react"
@@ -22,15 +22,8 @@ import {
   StatusBadge,
   StatusIndicator,
 } from "../_components/ui"
-import {
-  type Intervention,
-  type InterventionResponse,
-  refValue,
-  textValue,
-  useInterventionReviews,
-} from "../_lib/interventions"
 import type { QueryRow } from "../_lib/query-types"
-import { casePath, openServiceCases, openWorkOrders } from "../_lib/service-cases"
+import { casePath, openWorkOrders } from "../_lib/service-cases"
 
 const techniciansQuery = objects(Technician).query().orderBy(Technician.p.name, "asc").limit(50)
 
@@ -41,7 +34,10 @@ const workOrdersQuery = openWorkOrders
   .orderBy(WorkOrder.p.scheduledStart, "asc")
   .limit(100)
 
-const serviceCasesQuery = openServiceCases
+// Cases in triage wait on a dispatch decision.
+const triageCasesQuery = objects(ServiceCase)
+  .query()
+  .where((serviceCase) => serviceCase.p.status.eq("triage"))
   .expand(ServiceCase.l.customer)
   .expand(ServiceCase.l.facility)
   .expand(ServiceCase.l.equipment)
@@ -56,6 +52,10 @@ const timelineHourWidth = 80
 const timelineTechnicianColumnWidth = 224
 const timelineDefaultWorkDurationMinutes = 90
 
+const recommendedTechnicianId = "technician-elena-park"
+const recommendedLeadMinutes = 20
+const recommendedVisitMinutes = 90
+
 interface TimelineRange {
   startMinutes: number
   endMinutes: number
@@ -64,7 +64,16 @@ interface TimelineRange {
 
 type TechnicianRow = QueryRow<typeof techniciansQuery>
 type WorkOrderRow = QueryRow<typeof workOrdersQuery>
-type ServiceCaseRow = QueryRow<typeof serviceCasesQuery>
+type ServiceCaseRow = QueryRow<typeof triageCasesQuery>
+
+/** Northline's recommended technician and window for a case in triage. */
+interface DispatchRecommendation {
+  serviceCase: ServiceCaseRow
+  equipmentId: string | undefined
+  technician: TechnicianRow | undefined
+  scheduledStart: Date
+  scheduledEnd: Date
+}
 
 export default function DispatchPage() {
   // Until someone picks a day, the board opens on today, or on the first day with work.
@@ -74,13 +83,14 @@ export default function DispatchPage() {
   const [reviewingId, setReviewingId] = useState<string>()
   const technicians = useObjectsQuery(techniciansQuery)
   const workOrders = useObjectsQuery(workOrdersQuery)
-  const serviceCases = useObjectsQuery(serviceCasesQuery)
-  const { reviews, pending, approve, submitting, failed } = useInterventionReviews(
-    "review-dispatch",
-    () => setReviewingId(undefined)
-  )
+  const serviceCases = useObjectsQuery(triageCasesQuery)
+  const pending = useMemo(() => {
+    const now = new Date()
+    return (serviceCases.data?.objects ?? []).map((serviceCase) =>
+      recommend(serviceCase, technicians.data?.objects ?? [], now)
+    )
+  }, [serviceCases.data?.objects, technicians.data?.objects])
 
-  const caseRows = serviceCases.data?.objects ?? []
   const activeWork = workOrders.data?.objects
   const selectedDate = useMemo(
     () => pickedDate ?? openingDate(activeWork ?? []),
@@ -121,8 +131,8 @@ export default function DispatchPage() {
     (technician) => technician.properties.availability === "available"
   ).length
 
-  const reviewsLoading = reviews.isLoading || serviceCases.isLoading
-  const reviewsError = reviews.isError || serviceCases.isError
+  const reviewsLoading = serviceCases.isLoading || technicians.isLoading
+  const reviewsError = serviceCases.isError || technicians.isError
 
   return (
     <div className="pb-8">
@@ -140,7 +150,7 @@ export default function DispatchPage() {
       >
         <dl className="flex flex-wrap gap-x-9 gap-y-3">
           <Fact label="Needs assignment">
-            {reviews.isLoading ? (
+            {reviewsLoading ? (
               "—"
             ) : pending.length === 0 ? (
               "Nothing waiting"
@@ -177,25 +187,16 @@ export default function DispatchPage() {
 
           {!reviewsLoading && !reviewsError && pending.length > 0 ? (
             <ul className="flex flex-col gap-4">
-              {pending.map((intervention) => {
-                const caseId = refValue(intervention.input.serviceCase)?.primaryId
-                const serviceCase = caseRows.find((item) => item.primaryId === caseId)
-                const technicianId = recommendation(intervention).technician?.primaryId
-                const recommended = technicianRows.find(
-                  (technician) => technician.primaryId === technicianId
-                )
+              {pending.map((recommendation) => {
+                const caseId = recommendation.serviceCase.primaryId
                 return (
-                  <li key={intervention.id}>
+                  <li key={caseId}>
                     <DispatchDecision
-                      intervention={intervention}
-                      serviceCase={serviceCase}
-                      recommended={recommended}
-                      reviewing={reviewingId === intervention.id}
-                      submitting={submitting(intervention)}
-                      failed={failed(intervention)}
-                      onReview={() => setReviewingId(intervention.id)}
+                      recommendation={recommendation}
+                      reviewing={reviewingId === caseId}
+                      onReview={() => setReviewingId(caseId)}
                       onCancel={() => setReviewingId(undefined)}
-                      onApprove={(response) => approve(intervention, response)}
+                      onApproved={() => setReviewingId(undefined)}
                     />
                   </li>
                 )
@@ -352,31 +353,52 @@ function ViewButton({
   )
 }
 
-/** One pending dispatch review, framed like the service case's next step. */
+/** One case waiting on dispatch, framed like the service case's next step. */
 function DispatchDecision({
-  intervention,
-  serviceCase,
-  recommended,
+  recommendation,
   reviewing,
-  submitting,
-  failed,
   onReview,
   onCancel,
-  onApprove,
+  onApproved,
 }: {
-  intervention: Intervention
-  serviceCase: ServiceCaseRow | undefined
-  recommended: TechnicianRow | undefined
+  recommendation: DispatchRecommendation
   reviewing: boolean
-  submitting: boolean
-  failed: boolean
   onReview(): void
   onCancel(): void
-  onApprove(response: InterventionResponse): void
+  onApproved(): void
 }) {
-  const { technician, scheduledStart, scheduledEnd } = recommendation(intervention)
-  const equipment = serviceCase?.links.equipment?.properties
+  const {
+    serviceCase,
+    equipmentId,
+    technician: recommended,
+    scheduledStart,
+    scheduledEnd,
+  } = recommendation
+  const dispatch = useActionRunMutation<{
+    equipment: { objectTypeId: "Equipment"; primaryId: string }
+    technician: { objectTypeId: "Technician"; primaryId: string }
+    scheduledStart: string
+    scheduledEnd: string
+  }>({
+    actionId: "dispatch-work-order",
+    subject: { objectType: ServiceCase, primaryId: serviceCase.primaryId },
+    invalidateOnCommit: true,
+    onSuccess: onApproved,
+  })
+  const equipment = serviceCase.links.equipment?.properties
   const duration = durationLabel(scheduledStart, scheduledEnd)
+  const ready = Boolean(recommended && equipmentId)
+  const submitting = dispatch.isPending
+
+  function approve() {
+    if (!recommended || !equipmentId) return
+    dispatch.mutate({
+      equipment: { objectTypeId: "Equipment", primaryId: equipmentId },
+      technician: { objectTypeId: "Technician", primaryId: recommended.primaryId },
+      scheduledStart: scheduledStart.toISOString(),
+      scheduledEnd: scheduledEnd.toISOString(),
+    })
+  }
 
   return (
     <article className={cn("flex flex-col gap-5 p-6 max-sm:p-5", decisionRingClass)}>
@@ -391,34 +413,28 @@ function DispatchDecision({
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
             <span className="text-[12px] font-semibold text-primary">Dispatch recommendation</span>
             <span className="flex items-center gap-2.5">
-              {serviceCase ? (
-                <CaseClockText
-                  serviceCase={serviceCase.properties}
-                  className="text-[13px] font-medium text-foreground/70"
-                />
-              ) : (
-                <span className="text-[13px] font-medium text-foreground/70">Needs review</span>
-              )}
-              <StatusBadge value={serviceCase?.properties.severity ?? "urgent"} />
+              <CaseClockText
+                serviceCase={serviceCase.properties}
+                className="text-[13px] font-medium text-foreground/70"
+              />
+              <StatusBadge value={serviceCase.properties.severity} />
             </span>
           </div>
           <h3 className="text-[22px] leading-7 font-semibold tracking-[-0.015em] text-balance max-sm:text-[19px] max-sm:leading-6">
             <Link
-              to={serviceCase ? casePath(serviceCase.primaryId) : "/service-cases"}
+              to={casePath(serviceCase.primaryId)}
               className="rounded-[4px] transition-colors hover:text-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
-              {serviceCase?.properties.title ??
-                textValue(intervention.input.title, "Dispatch review")}
+              {serviceCase.properties.title}
             </Link>
           </h3>
           <p className="text-[14px] leading-5 text-pretty text-muted-foreground">
             <span className="font-semibold text-foreground/70 tabular-nums">
-              {serviceCase?.properties.number ??
-                textValue(intervention.input.caseNumber, "Service case")}
+              {serviceCase.properties.number}
             </span>
             {" · "}
-            {serviceCase?.links.customer?.properties.name ?? "Customer"} ·{" "}
-            {serviceCase?.links.facility?.properties.name ?? "Facility"} ·{" "}
+            {serviceCase.links.customer?.properties.name ?? "Customer"} ·{" "}
+            {serviceCase.links.facility?.properties.name ?? "Facility"} ·{" "}
             {equipment?.name ?? "Equipment"}
           </p>
         </div>
@@ -468,15 +484,17 @@ function DispatchDecision({
               Why this technician
             </span>
             <p className="max-w-2xl text-[15px] leading-6 text-pretty text-foreground/80">
-              {textValue(intervention.input.recommendation, "Review the recommended assignment.")}
+              {recommended
+                ? `${recommended.properties.name} is available in North Jersey and holds the rooftop-unit certification required for this equipment.`
+                : "Review the recommended assignment."}
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2.5">
             <button
               type="button"
               className={pillClass("primary")}
-              disabled={submitting || !technician}
-              onClick={() => technician && onApprove({ technician, scheduledStart, scheduledEnd })}
+              disabled={submitting || !ready}
+              onClick={approve}
             >
               {submitting ? (
                 <LoaderCircle className="size-4 animate-spin" />
@@ -494,14 +512,16 @@ function DispatchDecision({
               Cancel
             </button>
           </div>
-          {failed ? <ErrorLine>The approval could not be sent. Try again.</ErrorLine> : null}
+          {dispatch.isError ? (
+            <ErrorLine>The approval could not be sent. Try again.</ErrorLine>
+          ) : null}
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
             className={pillClass("primary")}
-            disabled={!technician}
+            disabled={!ready}
             onClick={onReview}
           >
             Review assignment
@@ -583,7 +603,7 @@ function ScheduleTimeline({
   date: Date
   technicians: TechnicianRow[]
   workOrders: WorkOrderRow[]
-  pending: Intervention[]
+  pending: DispatchRecommendation[]
 }) {
   const now = new Date()
   const range = createTimelineRange(date, workOrders)
@@ -853,23 +873,16 @@ function availabilityStyle(start: Date, date: Date, range: TimelineRange): CSSPr
 
 function recommendedAvailabilityStart(
   technician: TechnicianRow,
-  pending: Intervention[],
+  pending: DispatchRecommendation[],
   date: Date,
   now: Date
 ): Date | undefined {
   if (technician.properties.availability !== "available") return undefined
 
-  const recommendedStart = pending
-    .map(recommendation)
-    .find(
-      (recommended) => recommended.technician?.primaryId === technician.primaryId
-    )?.scheduledStart
-  if (
-    (typeof recommendedStart === "string" || recommendedStart instanceof Date) &&
-    isSameDay(new Date(recommendedStart), date)
-  ) {
-    return new Date(recommendedStart)
-  }
+  const recommendedStart = pending.find(
+    (recommended) => recommended.technician?.primaryId === technician.primaryId
+  )?.scheduledStart
+  if (recommendedStart && isSameDay(recommendedStart, date)) return recommendedStart
   if (isSameDay(date, now)) return now
 
   const start = new Date(date)
@@ -1021,12 +1034,26 @@ function isToday(date: Date): boolean {
   return isSameDay(date, new Date())
 }
 
-/** The technician and window to approve: the reviewer's edit, else Northline's recommendation. */
-function recommendation(intervention: Intervention) {
-  const { defaultResponse: chosen, input } = intervention
+/**
+ * Northline's recommendation for a case in triage: the case's equipment, Elena Park while she is
+ * available (she holds the rooftop-unit certification), on site in 20 minutes for 90.
+ */
+function recommend(
+  serviceCase: ServiceCaseRow,
+  technicians: readonly TechnicianRow[],
+  now: Date
+): DispatchRecommendation {
+  const technician = technicians.find(
+    (candidate) =>
+      candidate.primaryId === recommendedTechnicianId &&
+      candidate.properties.availability === "available"
+  )
+  const scheduledStart = new Date(now.getTime() + recommendedLeadMinutes * 60_000)
   return {
-    technician: refValue(chosen.technician) ?? refValue(input.recommendedTechnician),
-    scheduledStart: chosen.scheduledStart ?? input.scheduledStart,
-    scheduledEnd: chosen.scheduledEnd ?? input.scheduledEnd,
+    serviceCase,
+    equipmentId: serviceCase.links.equipment?.primaryId,
+    technician,
+    scheduledStart,
+    scheduledEnd: new Date(scheduledStart.getTime() + recommendedVisitMinutes * 60_000),
   }
 }

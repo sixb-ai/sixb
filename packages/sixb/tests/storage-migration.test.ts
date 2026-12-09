@@ -61,7 +61,7 @@ describe("migrateStorageForRole", () => {
   test("stays quiet when the configured storage has no migrators", async () => {
     const sixb = runtimeWithMigrators([])
 
-    const migration = await migrateStorageForRole(sixb, { role: "rules", env: {} })
+    const migration = await migrateStorageForRole(sixb, { role: "orchestrator", env: {} })
 
     // An in-memory runtime has no schema to bring up to date, so a "Storage" panel here
     // would be a line that means nothing.

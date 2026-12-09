@@ -5,8 +5,7 @@ For contributors working on Sixb internals. Application setup and usage are docu
 
 ## Failure notification contracts
 
-Sixb can notify project code when background runs, rule evaluation, or durable event delivery
-fails. Configure an `onError` callback on `createSixb()` and route the notification to the service
+Sixb can notify project code when background runs or durable event delivery fail. Configure an `onError` callback on `createSixb()` and route the notification to the service
 your project uses.
 
 ```ts
@@ -22,7 +21,7 @@ export const sixb = await createSixb({
           ? `action ${context.actionId} ${context.phase} phase`
         : context.type === "event.delivery.failed"
           ? `delivery of ${context.eventTypes.join(", ")}`
-          : `${context.source} rule evaluation`
+          : context.type
     await sendToSlack({
       deduplicationKey: context.notificationId,
       message: `${subject} failed with ${context.failure.code}: ${error.message}`,
@@ -35,8 +34,8 @@ When `onError` is omitted, Sixb reports the same failures to `console.error`; th
 Configuring `onError` replaces that default console destination, so each failure is reported once.
 
 The callback covers failed action, agent, pipeline, projection, sync, workflow, and webhook runs;
-post-commit Action effects failures; failed ontology-outbox publication attempts; Rules evaluation
-passes; failed maintenance passes; and jobs the orchestrator dropped or keeps failing to dispatch.
+post-commit Action effects failures; failed ontology-outbox publication attempts; failed maintenance
+passes; and jobs the orchestrator dropped or keeps failing to dispatch.
 It does not run for successes, cancellations, retries that remain recoverable, workflow nodes or
 pipeline steps separately, or routine webhook 4xx rejections.
 
@@ -73,18 +72,6 @@ interface SixbEventDeliveryFailedContext {
   readonly eventIds?: readonly string[]
 }
 
-interface SixbRuleEvaluationFailedContext {
-  readonly type: "rule.evaluation.failed"
-  readonly notificationId: string
-  readonly projectId: string
-  readonly occurredAt: string
-  readonly failure: SixbFailure<"internal.unexpected">
-  readonly source: "live" | "reconciliation"
-  readonly eventIds: readonly string[]
-  readonly ruleId?: string
-  readonly subject?: { readonly objectTypeId: string; readonly primaryId: string }
-}
-
 interface SixbActionPhaseFailedContext {
   readonly type: "action.phase.failed"
   readonly notificationId: string
@@ -103,7 +90,7 @@ lifecycle phase in `failure.details`, while every other primitive exposes its ex
 without a cast. Every `run` carries a `runId`.
 
 `action.phase.failed` is separate because an `effects` failure happens after commit: its failure is
-stored, but the Action run remains succeeded. Rules are also separate because they have no run record.
+stored, but the Action run remains succeeded.
 
 `failure` is the machine-readable contract. For run failures and persisted outbox attempts it is the
 same object sent to durable storage, not a second normalization. The first `error` argument remains the
@@ -114,8 +101,7 @@ record therefore share one canonical failure timestamp.
 ### Lost events
 
 `event.delivery.failed` means a batch of domain events never reached its subscribers. That matters
-because every event Sixb publishes can be a trigger edge — a rule's `.when()`, an event schedule, a
-workflow wait node — so a lost batch is a handler that silently never runs.
+because every event Sixb publishes can be a trigger edge — an event schedule, a workflow wait node — so a lost batch is a handler that silently never runs.
 
 Two paths report it, which is why `eventIds` is optional:
 
@@ -128,21 +114,6 @@ Two paths report it, which is why `eventIds` is optional:
 For persisted outbox attempts, `failure` is the exact record stored with the envelopes. A rejected
 framework emit has no storage record, so Sixb normalizes it once when reporting the terminal loss.
 
-### Rule evaluations
-
-`source` is the field to alert on. A failing `live` evaluation is recoverable: the periodic
-reconciliation pass rebuilds rule state from committed objects, so affected subjects are re-evaluated
-within one interval. A failing `reconciliation` pass is not — it *is* the repair path, so while it
-keeps failing, rule state stops converging.
-
-`ruleId` and `subject` are present when the failure was attributed to a single candidate. They are
-absent when a whole batch or pass died before any one rule could be blamed, which is the more serious
-case rather than the vaguer one.
-
-Rule evaluation failures currently use `internal.unexpected`. The context deliberately does not claim
-a retry policy until the evaluator can distinguish a deterministic rule defect from a transient
-dependency failure.
-
 Narrow `context.runKind` to access the definition identifier and exact failure for that run:
 
 ```ts
@@ -153,11 +124,6 @@ onError(error, context) {
       context.eventTypes,
       error,
     )
-    return
-  }
-
-  if (context.type === "rule.evaluation.failed") {
-    console.error(`Rules ${context.source} evaluation failed`, context.ruleId ?? "", error)
     return
   }
 

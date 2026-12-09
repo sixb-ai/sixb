@@ -8106,7 +8106,7 @@ describe("AgentWorker", () => {
       workflowRunId: runId,
       workflowId: workflow.id,
       nodeIndex: 1,
-      nodeType: "intervention",
+      nodeType: "agent",
       nodeId: "approve",
       nodeKey: "approve",
       input: {},

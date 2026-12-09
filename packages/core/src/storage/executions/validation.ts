@@ -501,7 +501,6 @@ const TRUSTED_PRIMITIVE_KINDS = new Set([
   "action",
   "pipeline",
   "projection",
-  "rule",
   "sync",
   "webhook",
   "workflow",

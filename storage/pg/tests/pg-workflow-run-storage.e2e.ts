@@ -153,7 +153,7 @@ describe("PgWorkflowRunStorage", () => {
     ).resolves.toMatchObject({ status: "running" })
   })
 
-  test("waits and resumes workflow and intervention node runs", async () => {
+  test("waits and resumes workflow and agent node runs", async () => {
     await storage.workflowRuns.start({
       id: "wf-run-waiting",
       projectId: "my-app",
@@ -166,7 +166,7 @@ describe("PgWorkflowRunStorage", () => {
       workflowRunId: "wf-run-waiting",
       workflowId: "review-workflow",
       nodeIndex: 0,
-      nodeType: "intervention",
+      nodeType: "agent",
       nodeId: "review-draft",
       nodeKey: "reviewDraft",
       input: { draftId: "draft-1" },

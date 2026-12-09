@@ -28,9 +28,7 @@ export interface Logger {
  * producer from here. A kind is listed as soon as the run record exists, even when nothing writes logs
  * for it yet — adding a writer later is additive, widening this union is not.
  *
- * The test is whether the thing has a run with an id. Rules do not: they are evaluated live, per
- * subject, and Sixb keeps no record of an evaluation, which is why they are absent here and report
- * through `SixbRuleEvaluationFailedContext` instead.
+ * The test is whether the thing has a run with an id.
  */
 export const SIXB_RUN_KINDS = [
   "action",

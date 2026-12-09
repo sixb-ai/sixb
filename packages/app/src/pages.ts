@@ -35,7 +35,6 @@ export {
   ConsoleObjectTypesPage,
 } from "./pages/console/ontology/object-types"
 export { ConsoleObjectsPage } from "./pages/console/ontology/objects"
-export { ConsoleRulePage, ConsoleRulesPage } from "./pages/console/ontology/rules"
 export { ConsoleWorkflowPage } from "./pages/console/ontology/workflow"
 export { ConsoleWorkflowsPage } from "./pages/console/ontology/workflows"
 export { ConsoleWorkflowRunPage } from "./pages/console/workflow-run"

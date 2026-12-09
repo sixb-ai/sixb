@@ -48,8 +48,7 @@ projections/   map dataset rows into objects + telemetry
 connectors/    connections to external systems
 schedules/     cron triggers
 pipelines/     transform datasets
-rules/         continuous evaluation over object state
-workflows/     multi-step processes (with human-in-the-loop)
+workflows/     multi-step processes
 security/      groups/ roles/ markings/ policies/
 migrations/    what stored objects do when an object type changes (defineMigration)
 skills/        Agent Skills (<name>/SKILL.md) for the chat agent and AI workflow steps
@@ -73,7 +72,7 @@ definitions.
 - **Actions** — `defineAction(...)`: typed, validated commands; the sanctioned way to mutate state.
 - **Schedules** — `defineSchedule(id).cron(expr, { timezone })`, attached to a sync/pipeline/workflow
   via `.when(...)`.
-- **Workflows** — `defineWorkflow(id).input(...).then(step)`; pause for approvals with interventions.
+- **Workflows** — `defineWorkflow(id).input(...).then(step)`.
 - **Apps & client** — use query option builders and mutations from `@sixb/client/hooks`, then pass
   those options to TanStack Query for typed reads and writes.
 

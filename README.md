@@ -157,7 +157,7 @@ Every app comes with the pages you need to run it, before you write one of your 
 
 - **Agent**: ask about your data and get work done, in threads you can share.
 - **Console**: your connectors, syncs, datasets, pipelines and projections, with every run; your
-  types, objects, links, actions, workflows and rules; and the logs runs write.
+  types, objects, links, actions and workflows; and the logs runs write.
 - **Settings**: your profile, tokens and memory; project members, service accounts, AI usage and
   activity.
 

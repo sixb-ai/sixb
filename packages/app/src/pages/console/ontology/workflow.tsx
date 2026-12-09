@@ -36,7 +36,6 @@ import {
   Loader2,
   Play,
   SlidersHorizontal,
-  UserCheck,
   Webhook,
   Workflow,
   X,
@@ -68,7 +67,6 @@ import { PillSkeleton, SkeletonBlock } from "../skeletons"
 import { useWorkflowLiveUpdates } from "./hooks/workflow-live-updates"
 import { formatRelativeTime } from "./lib/time"
 import { AgentExecutionPanel } from "./workflows/agent-execution-panel"
-import { WorkflowInterventionPanel } from "./workflows/intervention-panel"
 import { WorkflowNodeExecutionPanel } from "./workflows/node-execution-panel"
 import { RequestWorkflowRunDialog } from "./workflows/request-run-dialog"
 import { RunProgress } from "./workflows/run-progress"
@@ -432,13 +430,6 @@ interface ActionNodeData extends BaseNodeData {
   global: boolean
   scopeLabel: string
 }
-interface InterventionNodeData extends BaseNodeData {
-  kind: "intervention"
-  index: number
-  label: string
-  inputCount: number
-  responseCount: number
-}
 interface AgentNodeData extends BaseNodeData {
   kind: "agent"
   index: number
@@ -447,12 +438,7 @@ interface AgentNodeData extends BaseNodeData {
   outputCount: number
 }
 
-type WorkflowNodeData =
-  | StartNodeData
-  | StepNodeData
-  | ActionNodeData
-  | InterventionNodeData
-  | AgentNodeData
+type WorkflowNodeData = StartNodeData | StepNodeData | ActionNodeData | AgentNodeData
 type WorkflowFlowNode = Node<WorkflowNodeData>
 
 function fieldCount(shape: Readonly<Record<string, unknown>> | undefined): number {
@@ -468,15 +454,6 @@ function toNodeData(node: WorkflowNode, index: number): WorkflowNodeData {
       label: node.key,
       global,
       scopeLabel: node.objectTypeId ?? "global",
-    }
-  }
-  if (node.type === "intervention") {
-    return {
-      kind: "intervention",
-      index,
-      label: node.key,
-      inputCount: fieldCount(node.input),
-      responseCount: fieldCount(node.response),
     }
   }
   if (node.type === "agent") {
@@ -630,13 +607,6 @@ function NodeMetaLine({ data }: { data: WorkflowNodeData }) {
       </p>
     )
   }
-  if (data.kind === "intervention") {
-    return (
-      <p className="mt-0.5 truncate text-[11px] tabular-nums text-muted-foreground">
-        {data.inputCount} in · {data.responseCount} resp
-      </p>
-    )
-  }
   if (data.kind === "agent") {
     return (
       <p className="mt-0.5 truncate text-[11px] tabular-nums text-muted-foreground">
@@ -658,7 +628,6 @@ function cardTitle(data: WorkflowNodeData): string {
 function kindLabel(kind: WorkflowNodeData["kind"]): string {
   if (kind === "start") return "Start"
   if (kind === "action") return "Action"
-  if (kind === "intervention") return "Human"
   if (kind === "agent") return "Agent"
   return "Step"
 }
@@ -667,7 +636,6 @@ function NodeKindIcon({ kind }: { kind: WorkflowNodeData["kind"] }) {
   const className = "h-3 w-3 text-muted-foreground"
   if (kind === "start") return <Play className={className} />
   if (kind === "action") return <Zap className={className} />
-  if (kind === "intervention") return <UserCheck className={className} />
   if (kind === "agent") return <Bot className={className} />
   return <Workflow className={className} />
 }
@@ -1052,13 +1020,6 @@ function nodeHeader(node: WorkflowNode): {
           : `Sends an action request to ${node.objectTypeId}.`,
     }
   }
-  if (node.type === "intervention") {
-    return {
-      title: node.key,
-      kind: "intervention",
-      description: node.description ?? "Waits for a human response.",
-    }
-  }
   if (node.type === "agent") {
     return {
       title: node.key,
@@ -1115,26 +1076,6 @@ function NodePanelSections({ node }: { node: WorkflowNode }) {
           icon={<SlidersHorizontal className={SECTION_ICON} />}
         >
           <SchemaShape fields={node.params} emptyLabel="No params" />
-        </PanelBlock>
-      </>
-    )
-  }
-  if (node.type === "intervention") {
-    return (
-      <>
-        <PanelBlock
-          label="Input"
-          count={fieldCount(node.input)}
-          icon={<ArrowDownToLine className={SECTION_ICON} />}
-        >
-          <SchemaShape fields={node.input} emptyLabel="No input fields" />
-        </PanelBlock>
-        <PanelBlock
-          label="Response"
-          count={fieldCount(node.response)}
-          icon={<ArrowUpFromLine className={SECTION_ICON} />}
-        >
-          <SchemaShape fields={node.response} emptyLabel="No response fields" />
         </PanelBlock>
       </>
     )
@@ -1514,10 +1455,6 @@ function RunNodePanel({
                 loading={agentExecutionQuery.isLoading}
                 failed={agentExecutionQuery.isError}
               />
-            ) : null}
-
-            {runNode.nodeType === "intervention" && runNode.status === "waiting" ? (
-              <WorkflowInterventionPanel node={runNode} />
             ) : null}
 
             {runNode.nodeType === "agent" ? null : (

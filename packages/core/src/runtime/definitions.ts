@@ -7,7 +7,6 @@ import type { ModelCatalog } from "../models"
 import type { OntologyDefinitionCatalog } from "../ontology"
 import type { PipelineDefinition } from "../pipelines"
 import type { ProjectionDefinitionCatalog } from "../projections"
-import type { RuleDefinition } from "../rules"
 import type { ScheduleDefinition } from "../schedules"
 import type { SecurityDefinitionCatalog } from "../security"
 import type { ShareDefinition } from "../shares"
@@ -33,7 +32,6 @@ export interface SixbDefinitions {
   readonly models?: ModelCatalog
   readonly pipelines: DefinitionCatalog<PipelineDefinition>
   readonly projections: ProjectionDefinitionCatalog
-  readonly rules: DefinitionCatalog<RuleDefinition>
   readonly schedules: DefinitionCatalog<ScheduleDefinition>
   readonly security: SecurityDefinitionCatalog
   readonly shares: DefinitionCatalog<ShareDefinition>
@@ -53,7 +51,6 @@ export type DefinitionFolderFamily =
   | "objectTypes"
   | "pipelines"
   | "projections"
-  | "rules"
   | "syncs"
   | "workflows"
 

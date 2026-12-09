@@ -5,7 +5,6 @@ import { registerActionRunRoutes } from "../src/routes/action-runs"
 import { registerAgentRoutes } from "../src/routes/agents"
 import { registerPipelineRoutes } from "../src/routes/pipelines"
 import { registerProjectionRoutes } from "../src/routes/projections"
-import { registerRuleRoutes } from "../src/routes/rules"
 import { registerWebhookRunRoutes } from "../src/routes/webhook-runs"
 import { registerWorkflowRoutes } from "../src/routes/workflows"
 
@@ -16,7 +15,6 @@ function sixbWithoutRunHistory(): SixbHostView {
     id: "my-app",
     storage: {},
     definitions: {
-      rules: { list: () => [], getById: () => null },
       pipelines: { list: () => [], getById: () => null },
       projections: {
         list: () => [],
@@ -76,22 +74,10 @@ const ROUTES: ReadonlyArray<{
     role: "Workflow run storage",
   },
   {
-    name: "workflow interventions",
-    register: registerWorkflowRoutes,
-    request: "http://localhost/api/workflow-interventions",
-    role: "Workflow intervention storage",
-  },
-  {
     name: "agent threads",
     register: registerAgentRoutes,
     request: "http://localhost/api/agent-threads",
     role: "Agent storage",
-  },
-  {
-    name: "rule states",
-    register: registerRuleRoutes,
-    request: "http://localhost/api/rule-states",
-    role: "Rule state storage",
   },
   {
     name: "webhook runs",

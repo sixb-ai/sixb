@@ -38,7 +38,6 @@ import type { ModelsRuntime } from "../models/generation-types"
 import { createObjectsRuntime, type ObjectsRuntime } from "../objects/execution"
 import { createPipelinesRuntime, type PipelinesRuntime } from "../pipelines/execution"
 import { createProjectionsRuntime, type ProjectionsRuntime } from "../projections/execution"
-import { createRulesRuntime, type RulesRuntime } from "../rules/execution"
 import type { SandboxDefinition } from "../sandboxes/configuration"
 import { createSchedulesRuntime, type SchedulesRuntime } from "../schedules/execution"
 import type { DatasetVersionMarkings } from "../security/dataset-version-markings"
@@ -66,7 +65,6 @@ export interface Sixb<TParams extends Record<string, unknown> = Record<string, u
   readonly syncs: SyncsRuntime
   readonly pipelines: PipelinesRuntime
   readonly projections: ProjectionsRuntime
-  readonly rules: RulesRuntime
   readonly agent: AgentRuntime<TParams>
   readonly artifacts: ArtifactsRuntime
   readonly models: ModelsRuntime
@@ -203,7 +201,6 @@ function createExecutionFacades<TParams extends Record<string, unknown>>(
     syncs: createSyncsRuntime(runtime, execution, dependencies.definitions.syncs, syncConnections),
     pipelines: createPipelinesRuntime(runtime, execution, dependencies.definitions.pipelines),
     projections: createProjectionsRuntime(runtime, dependencies.definitions.projections),
-    rules: createRulesRuntime(runtime, dependencies.definitions.rules),
     agent,
     artifacts,
     models: createModelsRuntime(

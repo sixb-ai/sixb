@@ -51,7 +51,7 @@ Flags for `sixb` go before the script's path; everything after it goes to the sc
 With the in-memory broker and queues of a local setup, a script runs beside `sixb dev`, not inside
 it:
 
-- Its changes are saved at once, but rules, live updates and other event subscribers see them only
+- Its changes are saved at once, but live updates and other event subscribers see them only
   when `sixb dev` next picks up pending events, within a minute, or when it next starts.
 - It cannot append events of its own with `sixb.events`, which no other process would receive.
 - It cannot start workflows, syncs or pipelines, nor can an action it applies, since they would

@@ -500,6 +500,8 @@ export const postgresStorageMigrations = defineStorageMigrations<PostgresMigrati
     pgSql("123-ontology-migration-runs", ontologyMigrationRunsSql),
     pgSql("124-ontology-migration-staged-values", ontologyMigrationStagedValuesSql),
     pgSql("125-compact-replacement-plans", compactReplacementPlansSql),
+    pgSql("126-drop-rule-states", dropRuleStatesSql),
+    pgSql("127-drop-workflow-interventions", dropWorkflowInterventionsSql),
   ],
 })
 
@@ -643,5 +645,9 @@ import ontologyMigrationStagedValuesSql from "./migrations/124-ontology-migratio
   type: "text",
 }
 import compactReplacementPlansSql from "./migrations/125-compact-replacement-plans.sql" with {
+  type: "text",
+}
+import dropRuleStatesSql from "./migrations/126-drop-rule-states.sql" with { type: "text" }
+import dropWorkflowInterventionsSql from "./migrations/127-drop-workflow-interventions.sql" with {
   type: "text",
 }

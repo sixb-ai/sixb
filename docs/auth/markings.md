@@ -159,7 +159,7 @@ Reads return only the properties an object type declares. A value an object stil
 | Search without `fields` | Searches the other default text fields |
 | Object events | `amount` omitted from `properties` and `propertyChanges` |
 | Object updates and deletions, when a dataset column is marked | Projected properties omitted unless the reader holds every marking a column declares |
-| Events, action runs, and rule states on a type or link the reader cannot read | Not delivered or listed |
+| Events and action runs on a type or link the reader cannot read | Not delivered or listed |
 | File stored in `amount` | Not found |
 
 Dataset rows follow the same contract. Marked columns are left out of `columns` and of every row, even when requested:
@@ -191,4 +191,4 @@ Sixb checks these rules at startup.
 
 ## Trusted code
 
-Actions, workflows, rules, and other [trusted executions](authorization.md#permissions-during-execution) read every property and column. What they return or log to a caller is up to your code.
+Actions, workflows, and other [trusted executions](authorization.md#permissions-during-execution) read every property and column. What they return or log to a caller is up to your code.

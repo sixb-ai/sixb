@@ -14,9 +14,7 @@ type _everyRunKindHasFailureContract = Expect<Equal<keyof SixbRunFailureByKind, 
 
 /**
  * Every variant carries a `runId`, which is what makes the invariant above meaningful: a kind that
- * cannot name its run does not belong on the list. Rules are the case that proved it — evaluated live
- * per subject with no run record, so they are not a run kind and report through
- * `rule.evaluation.failed` instead.
+ * cannot name its run does not belong on the list.
  */
 type _everyFailedRunIsIdentifiable = Expect<Equal<SixbFailedRun["run"]["runId"], string>>
 
@@ -36,7 +34,6 @@ type _errorContextIsDiscriminated = Expect<
     | "action.phase.failed"
     | "run.failed"
     | "event.delivery.failed"
-    | "rule.evaluation.failed"
     | "vector.indexing.failed"
     | "agent.turn_indexing.failed"
     | "maintenance.pass.failed"

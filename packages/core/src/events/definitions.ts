@@ -6,7 +6,6 @@ import type { DomainEvent, DomainEventDraft } from "./types/index"
 import type { LinkEvent } from "./types/links"
 import type { ObjectEvent } from "./types/objects"
 import type { PipelineEvent } from "./types/pipelines"
-import type { RuleEvent } from "./types/rules"
 import type { ScheduleEvent } from "./types/schedules"
 import type { SyncEvent } from "./types/syncs"
 import type { TelemetryEvent } from "./types/telemetry"
@@ -76,19 +75,6 @@ export const SCHEDULE_EVENT_DEFINITIONS = defineEventGroup<ScheduleEvent>({
   },
 })
 
-export const RULE_EVENT_DEFINITIONS = defineEventGroup<RuleEvent>({
-  "rule.triggered": {
-    topic: "rules",
-    partitionKey: (payload) =>
-      `${payload.ruleId}:${payload.subject.objectTypeId}:${payload.subject.primaryId}`,
-  },
-  "rule.resolved": {
-    topic: "rules",
-    partitionKey: (payload) =>
-      `${payload.ruleId}:${payload.subject.objectTypeId}:${payload.subject.primaryId}`,
-  },
-})
-
 export const SYNC_EVENT_DEFINITIONS = defineEventGroup<SyncEvent>({
   "sync.run.started": {
     topic: "syncs",
@@ -145,22 +131,6 @@ export const WORKFLOW_EVENT_DEFINITIONS = defineEventGroup<WorkflowEvent>({
     partitionKey: (payload) => `${payload.workflowId}:${payload.runId}`,
   },
   "workflow.run.finished": {
-    topic: "workflows",
-    partitionKey: (payload) => `${payload.workflowId}:${payload.runId}`,
-  },
-  "workflow.intervention.requested": {
-    topic: "workflows",
-    partitionKey: (payload) => `${payload.workflowId}:${payload.runId}`,
-  },
-  "workflow.intervention.submitted": {
-    topic: "workflows",
-    partitionKey: (payload) => `${payload.workflowId}:${payload.runId}`,
-  },
-  "workflow.intervention.cancelled": {
-    topic: "workflows",
-    partitionKey: (payload) => `${payload.workflowId}:${payload.runId}`,
-  },
-  "workflow.intervention.expired": {
     topic: "workflows",
     partitionKey: (payload) => `${payload.workflowId}:${payload.runId}`,
   },
@@ -230,7 +200,6 @@ export const EVENT_DEFINITIONS = {
   ...PIPELINE_EVENT_DEFINITIONS,
   ...WORKFLOW_EVENT_DEFINITIONS,
   ...DATASET_EVENT_DEFINITIONS,
-  ...RULE_EVENT_DEFINITIONS,
   ...USER_EVENT_DEFINITIONS,
   ...ARTIFACT_EVENT_DEFINITIONS,
   ...CONNECTOR_EVENT_DEFINITIONS,

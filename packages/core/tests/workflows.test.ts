@@ -4,16 +4,13 @@ import {
   defineAgentStep,
   defineAgentTool,
   defineGroup,
-  defineIntervention,
   defineObjectType,
   defineSchedule,
   defineValueType,
   defineWorkflow,
   defineWorkflowStep,
   events,
-  interventionField,
   isAgentStepDefinition,
-  isInterventionDefinition,
   isStepDefinition,
   isWorkflowDefinition,
   param,
@@ -23,7 +20,6 @@ import {
   type SandboxConfig,
   type SandboxFactory,
   SixbHost,
-  stringEnum,
   valueTypeRef,
   type WorkflowDefinition,
   WorkflowDefinitionError,
@@ -125,20 +121,6 @@ const attachInvoice = defineAction("attach-invoice")
     invoice: param(ref(Invoice)),
   })
   .writeback(async () => {})
-
-const approveInvoiceMatch = defineIntervention("approve-invoice-match", {
-  description: "Approve the proposed invoice match before attaching it.",
-})
-  .input({
-    transaction: ref(Transaction),
-    invoice: ref(Invoice),
-    confidence: "double",
-  })
-  .response({
-    decision: interventionField(stringEnum(["approve", "reject"]), { required: true }),
-    invoice: ref(Invoice),
-    reviewerNote: interventionField("string", { required: false }),
-  })
 
 const highValueTransaction = defineSchedule("transaction.high-value")
   .on(events.object(Transaction).updated())
@@ -422,75 +404,9 @@ describe("schemaRecordToJsonSchema", () => {
   })
 })
 
-describe("defineIntervention", () => {
-  test("builds an inert intervention definition", () => {
-    expect(approveInvoiceMatch.kind).toBe("intervention")
-    expect(approveInvoiceMatch.id).toBe("approve-invoice-match")
-    expect(approveInvoiceMatch.description).toBe(
-      "Approve the proposed invoice match before attaching it."
-    )
-    expect(approveInvoiceMatch.input).toEqual({
-      transaction: { type: "objectRef", objectTypeId: "Transaction" },
-      invoice: { type: "objectRef", objectTypeId: "Invoice" },
-      confidence: "double",
-    })
-    expect(approveInvoiceMatch.response).toEqual({
-      decision: {
-        schema: { type: "enum", valueType: "string", values: ["approve", "reject"] },
-        required: true,
-      },
-      invoice: { type: "objectRef", objectTypeId: "Invoice" },
-      reviewerNote: { schema: "string", required: false },
-    })
-    expect(isInterventionDefinition(approveInvoiceMatch)).toBe(true)
-  })
-
-  test("computes default responses, and an empty one when .defaults(...) is not called", async () => {
-    const intervention = defineIntervention("review-with-defaults")
-      .input({
-        invoice: ref(Invoice),
-        proposedDecision: stringEnum(["approve", "reject"]),
-      })
-      .response({
-        decision: stringEnum(["approve", "reject"]),
-        note: interventionField("string", { required: false }),
-      })
-      .defaults(({ input }) => ({ decision: input.proposedDecision }))
-    const invoice = { objectTypeId: "Invoice", primaryId: "invoice:1" } as const
-
-    await expect(
-      Promise.resolve(
-        intervention.defaults?.({
-          input: { invoice, proposedDecision: "approve" },
-          workflowInput: {},
-          steps: {},
-        })
-      )
-    ).resolves.toEqual({ decision: "approve" })
-    await expect(
-      Promise.resolve(
-        approveInvoiceMatch.defaults?.({
-          input: {
-            transaction: { objectTypeId: "Transaction", primaryId: "transaction:1" },
-            invoice,
-            confidence: 0.98,
-          },
-          workflowInput: {},
-          steps: {},
-        })
-      )
-    ).resolves.toEqual({})
-  })
-})
-
 describe("defineWorkflow", () => {
   test.each([
     { name: "step", define: defineWorkflowStep, message: "Step id must not be empty" },
-    {
-      name: "intervention",
-      define: defineIntervention,
-      message: "Intervention id must not be empty",
-    },
     { name: "workflow", define: defineWorkflow, message: "Workflow id must not be empty" },
   ])("rejects empty $name ids", ({ define, message }) => {
     const defineEmpty = () => (define as unknown as (id: string) => unknown)("")
@@ -535,7 +451,6 @@ describe("defineWorkflow", () => {
         invoice: { objectTypeId: "Invoice", primaryId: "invoice:1" },
         confidence: 0.98,
       }))
-      .then(approveInvoiceMatch)
       .then(resolveInvoice)
       .then(attachInvoice, () => ({
         subject: { objectTypeId: "Transaction", primaryId: "transaction:1" },
@@ -553,7 +468,6 @@ describe("defineWorkflow", () => {
     expect(workflow.nodes.map((node) => [node.type, node.id, node.key])).toEqual([
       ["step", "find-best-invoice", "findBestInvoice"],
       ["step", "review-invoice-match", "reviewInvoiceMatch"],
-      ["intervention", "approve-invoice-match", "approveInvoiceMatch"],
       ["agent", "resolve-invoice", "resolveInvoice"],
       ["action", "attach-invoice", "attachInvoice"],
     ])
@@ -561,12 +475,10 @@ describe("defineWorkflow", () => {
       "undefined",
       "function",
       "undefined",
-      "undefined",
       "function",
     ])
     expect(workflow.nodes[0]).not.toHaveProperty("mapper")
-    expect(workflow.nodes[2]).toMatchObject({ intervention: approveInvoiceMatch })
-    expect(workflow.nodes[3]).toMatchObject({ agentStep: resolveInvoice })
+    expect(workflow.nodes[2]).toMatchObject({ agentStep: resolveInvoice })
     expect(direct.nodes).toHaveLength(1)
     expect(direct.nodes[0]).toMatchObject({
       type: "action",
@@ -597,20 +509,6 @@ describe("defineWorkflow", () => {
           transaction: { objectTypeId: "Transaction", primaryId: "transaction:1" },
         }))
     }).toThrow('Duplicate workflow node id "find-best-invoice"')
-
-    expect(() => {
-      runtimeDefineWorkflow("duplicate-intervention-node-id")
-        .input({
-          transaction: ref(Transaction),
-        })
-        .then(findBestInvoice)
-        .then(approveInvoiceMatch)
-        .then(approveInvoiceMatch, () => ({
-          transaction: { objectTypeId: "Transaction", primaryId: "transaction:1" },
-          invoice: { objectTypeId: "Invoice", primaryId: "invoice:1" },
-          confidence: 0.98,
-        }))
-    }).toThrow('Duplicate workflow node id "approve-invoice-match"')
   })
 
   test("rejects duplicate derived node keys", () => {
@@ -660,7 +558,6 @@ describe("defineWorkflow", () => {
     expect(() => then(attachInvoice, "alias")).toThrow(WorkflowDefinitionError)
     expect(() => then(findBestInvoice, "alias")).toThrow(WorkflowDefinitionError)
     expect(() => then(findBestInvoice, () => ({}), "alias")).toThrow(WorkflowDefinitionError)
-    expect(() => then(approveInvoiceMatch, "alias")).toThrow(WorkflowDefinitionError)
   })
 
   test("rejects invalid runtime .when(...) overloads", () => {
@@ -720,8 +617,7 @@ describe("SixbHost workflow registration", () => {
       reconcile,
       defineWorkflow("review-match")
         .input({ transaction: ref(Transaction) })
-        .then(findBestInvoice)
-        .then(approveInvoiceMatch),
+        .then(findBestInvoice),
       defineWorkflow("agent-resolution")
         .input({ transaction: ref(Transaction) })
         .then(resolveInvoice),

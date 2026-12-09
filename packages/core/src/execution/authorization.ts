@@ -934,7 +934,6 @@ function isTrustedPrimitiveKind(value: string): value is TrustedPrimitiveKind {
     value === "action" ||
     value === "pipeline" ||
     value === "projection" ||
-    value === "rule" ||
     value === "sync" ||
     value === "webhook" ||
     value === "workflow"

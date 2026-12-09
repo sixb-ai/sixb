@@ -1,6 +1,5 @@
 import type { LinkToken, ObjectRef, ObjectTypeWithTokens, Property } from "../../ontology"
 import type { InferPropertyValue } from "../../ontology/inference"
-import type { RuleDefinition } from "../../rules"
 import type { PropertyChangeOperation } from "../property-changes"
 import type {
   ConnectorEvent,
@@ -27,17 +26,6 @@ export type LinkEventSelectorContext<
   readonly kind: "link"
   readonly objectType: TObjectType
   readonly link: TLink
-}
-
-export type RuleEventSelectorOperation = "triggered" | "resolved"
-
-export type RuleEventSelectorContext<
-  TRule extends RuleDefinition = RuleDefinition,
-  TOperation extends RuleEventSelectorOperation = RuleEventSelectorOperation,
-> = {
-  readonly kind: "rule"
-  readonly rule: TRule
-  readonly operation: TOperation
 }
 
 export type DatasetEventToken<TId extends string = string> = {
@@ -113,7 +101,6 @@ export type ConnectorEventSelectorContext<
 export type EventSelectorContext =
   | ObjectEventSelectorContext
   | LinkEventSelectorContext
-  | RuleEventSelectorContext
   | DatasetEventSelectorContext
   | SyncEventSelectorContext
   | PipelineEventSelectorContext
@@ -135,22 +122,17 @@ export type EventSelectorEvent<TContext> =
     ? ObjectEventSelectorEvent<TObjectType>
     : TContext extends LinkEventSelectorContext<infer TObjectType, infer TLink>
       ? LinkEventSelectorEvent<TObjectType, TLink>
-      : TContext extends RuleEventSelectorContext<infer TRule, infer TOperation>
-        ? RuleEventSelectorEvent<TRule, TOperation>
-        : TContext extends DatasetEventSelectorContext<infer TDataset>
-          ? DatasetEventSelectorEvent<TDataset>
-          : TContext extends SyncEventSelectorContext<infer TSync, infer TOperation>
-            ? SyncEventSelectorEvent<TSync, TOperation>
-            : TContext extends PipelineEventSelectorContext<infer TPipeline, infer TOperation>
-              ? PipelineEventSelectorEvent<TPipeline, TOperation>
-              : TContext extends UserEventSelectorContext<infer TOperation>
-                ? UserEventSelectorEvent<TOperation>
-                : TContext extends ConnectorEventSelectorContext<
-                      infer _TConnector,
-                      infer TOperation
-                    >
-                  ? ConnectorEventSelectorEvent<TOperation>
-                  : never
+      : TContext extends DatasetEventSelectorContext<infer TDataset>
+        ? DatasetEventSelectorEvent<TDataset>
+        : TContext extends SyncEventSelectorContext<infer TSync, infer TOperation>
+          ? SyncEventSelectorEvent<TSync, TOperation>
+          : TContext extends PipelineEventSelectorContext<infer TPipeline, infer TOperation>
+            ? PipelineEventSelectorEvent<TPipeline, TOperation>
+            : TContext extends UserEventSelectorContext<infer TOperation>
+              ? UserEventSelectorEvent<TOperation>
+              : TContext extends ConnectorEventSelectorContext<infer _TConnector, infer TOperation>
+                ? ConnectorEventSelectorEvent<TOperation>
+                : never
 
 export interface ObjectEventSelectorEvent<TObjectType extends ObjectTypeWithTokens> {
   readonly object: {
@@ -170,14 +152,6 @@ export interface LinkEventSelectorEvent<
     readonly id: TLink["id"]
     readonly p: LinkPropertyValues<TLink>
   }
-}
-
-export type RuleEventSelectorEvent<
-  TRule extends RuleDefinition = RuleDefinition,
-  _TOperation extends RuleEventSelectorOperation = RuleEventSelectorOperation,
-> = {
-  readonly ruleId: TRule["id"]
-  readonly subject: ObjectRef<RuleSubjectTypeId<TRule>>
 }
 
 export type DatasetEventSelectorEvent<TDataset extends DatasetEventToken = DatasetEventToken> =
@@ -228,7 +202,6 @@ export interface EventSelectorSpec<TContext = EventSelectorContext> {
   readonly propertyId?: string
   readonly propertyOperation?: PropertyChangeOperation
   readonly linkId?: string
-  readonly ruleId?: string
   readonly datasetId?: string
   readonly syncId?: string
   readonly pipelineId?: string
@@ -255,6 +228,3 @@ type ResolveTargetTypeId<TTarget> = TTarget extends readonly string[]
   : TTarget extends string
     ? TTarget
     : string
-
-type RuleSubjectTypeId<TRule extends RuleDefinition> =
-  TRule extends RuleDefinition<string, infer TObjectType> ? TObjectType["id"] : string

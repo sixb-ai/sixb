@@ -65,60 +65,27 @@ export class WorkflowNodeRunner {
     }
 
     if (outcome.status === "waiting") {
-      if ("agentExecution" in outcome) {
-        if (outcome.agentExecution.nodeRunId !== nodeRun.id || outcome.nodeRun.id !== nodeRun.id) {
-          throw createSixbError(
-            "internal.unexpected",
-            `[SixbWorkflowWorker] Workflow '${input.context.workflow.id}' agent node '${input.node.id}' parked a different node run.`,
-            {
-              details: {
-                agentStepId: input.node.id,
-                workflowId: input.context.workflow.id,
-                workflowRunId: input.context.job.id,
-                nodeId: input.node.id,
-                nodeRunId: nodeRun.id,
-              },
-            }
-          )
-        }
-        await this.dependencies.recorder.recordParkedNode({
-          node: outcome.nodeRun,
-          run: outcome.run,
-          waitingAt: outcome.waitingAt,
-        })
-        return { status: "waiting", run: outcome.run }
-      }
-
-      if (outcome.intervention.nodeRunId !== nodeRun.id) {
+      if (outcome.agentExecution.nodeRunId !== nodeRun.id || outcome.nodeRun.id !== nodeRun.id) {
         throw createSixbError(
           "internal.unexpected",
-          `[SixbWorkflowWorker] Workflow '${input.context.workflow.id}' intervention node '${input.node.id}' returned an intervention for a different node run.`,
+          `[SixbWorkflowWorker] Workflow '${input.context.workflow.id}' agent node '${input.node.id}' parked a different node run.`,
           {
             details: {
+              agentStepId: input.node.id,
               workflowId: input.context.workflow.id,
               workflowRunId: input.context.job.id,
               nodeId: input.node.id,
               nodeRunId: nodeRun.id,
-              interventionId: outcome.intervention.interventionId,
-              interventionRecordId: outcome.intervention.id,
             },
           }
         )
       }
-
-      await this.dependencies.recorder.recordInterventionRequested(outcome.intervention)
-      await this.dependencies.recorder.waitActiveNode({
-        nodeRunId: nodeRun.id,
-        waitingAt: outcome.intervention.requestedAt,
+      await this.dependencies.recorder.recordParkedNode({
+        node: outcome.nodeRun,
+        run: outcome.run,
+        waitingAt: outcome.waitingAt,
       })
-      const run = await this.dependencies.recorder.waitRun({
-        waitingAt: outcome.intervention.requestedAt,
-      })
-
-      return {
-        status: "waiting",
-        run,
-      }
+      return { status: "waiting", run: outcome.run }
     }
 
     const details = {
@@ -200,8 +167,6 @@ function workflowNodeFailureChild(
       }
     case "agent":
       return { type: "agent", agentStepId: node.agentStep.id }
-    case "intervention":
-      return { type: "intervention", interventionId: node.intervention.id }
   }
 }
 

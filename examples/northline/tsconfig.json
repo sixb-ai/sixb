@@ -17,7 +17,6 @@
     "ontology/**/*.ts",
     "pipelines/**/*.ts",
     "projections/**/*.ts",
-    "rules/**/*.ts",
     "schedules/**/*.ts",
     "scripts/**/*.ts",
     "syncs/**/*.ts",

@@ -75,8 +75,6 @@ export function workflowNodeIoSchemas(node: WorkflowNode): {
     case "step":
     case "agent":
       return { input: fieldRecordSchema(node.input), output: fieldRecordSchema(node.output) }
-    case "intervention":
-      return { input: fieldRecordSchema(node.input), output: fieldRecordSchema(node.response) }
     case "action":
       // Recorded as `{ params, subject? }`. The subject is the run's own
       // `{ kind, objectTypeId, primaryId }` record, not a declared value.

@@ -32,7 +32,6 @@ describe("deploy config validation", () => {
         api: { domain: "api.example.com", env: { POSTGRES_POOL_MAX: "6" }, process: {} },
         app: true,
         orchestrator: { process: { killTimeoutMs: 30_000 } },
-        rules: { env: { RULES_DEBUG: "1" } },
         workers: {
           types: ["sync", "agent", "workflow"],
           concurrency: { sync: 2, agent: 8 },

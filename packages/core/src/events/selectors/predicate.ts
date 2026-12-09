@@ -13,7 +13,6 @@ export function eventSelectorSpec(selector: EventSelectorSpec<unknown>): EventSe
       ? { propertyOperation: selector.propertyOperation }
       : {}),
     ...(selector.linkId !== undefined ? { linkId: selector.linkId } : {}),
-    ...(selector.ruleId !== undefined ? { ruleId: selector.ruleId } : {}),
     ...(selector.datasetId !== undefined ? { datasetId: selector.datasetId } : {}),
     ...(selector.syncId !== undefined ? { syncId: selector.syncId } : {}),
     ...(selector.pipelineId !== undefined ? { pipelineId: selector.pipelineId } : {}),
@@ -38,7 +37,6 @@ export function buildEventSelectorPredicate(
       return false
     if (filter.primaryId !== undefined && scope.primaryId !== filter.primaryId) return false
     if (filter.linkId !== undefined && scope.linkId !== filter.linkId) return false
-    if (filter.ruleId !== undefined && scope.ruleId !== filter.ruleId) return false
     if (filter.runId !== undefined && scope.runId !== filter.runId) return false
     if (filter.datasetId !== undefined && scope.datasetId !== filter.datasetId) return false
     if (filter.syncId !== undefined && scope.syncId !== filter.syncId) return false

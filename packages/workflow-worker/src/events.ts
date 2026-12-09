@@ -1,6 +1,5 @@
 import type { DomainEventLog, EventDraft } from "@sixb/core"
 import type {
-  WorkflowInterventionRecord,
   WorkflowNodeRunRecord,
   WorkflowRunRecord,
   WorkflowRunStatus,
@@ -82,7 +81,7 @@ export class EventsRuntimeWorkflowRunObserver implements WorkflowRunObserver {
     node: WorkflowNodeRunRecord,
     context: WorkflowNodeLifecycleContext & WorkflowWaitingLifecycleContext
   ): Promise<void> {
-    if (node.nodeType !== "intervention" && node.nodeType !== "agent") {
+    if (node.nodeType !== "agent") {
       throw new Error(
         `[SixbWorkflowWorker] Workflow node run '${node.id}' is waiting, but is not a waitable node.`
       )
@@ -101,22 +100,6 @@ export class EventsRuntimeWorkflowRunObserver implements WorkflowRunObserver {
           nodeId: node.nodeId,
           nodeKey: node.nodeKey,
           waitingAt: context.waitingAt.toISOString(),
-        },
-      },
-    ])
-  }
-
-  async onInterventionRequested(intervention: WorkflowInterventionRecord): Promise<void> {
-    await this.emit([
-      {
-        type: "workflow.intervention.requested",
-        payload: {
-          workflowId: intervention.workflowId,
-          runId: intervention.workflowRunId,
-          nodeRunId: intervention.nodeRunId,
-          interventionId: intervention.interventionId,
-          pendingInterventionId: intervention.id,
-          requestedAt: intervention.requestedAt.toISOString(),
         },
       },
     ])

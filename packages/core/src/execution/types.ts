@@ -8,7 +8,6 @@ export type TrustedPrimitiveKind =
   | "action"
   | "pipeline"
   | "projection"
-  | "rule"
   | "sync"
   | "webhook"
   | "workflow"

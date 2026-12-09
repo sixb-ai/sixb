@@ -1,5 +1,4 @@
 import type { LinkToken, ObjectTypeWithTokens, Property, PropertyToken } from "../../ontology"
-import type { RuleDefinition } from "../../rules"
 import type { DomainEvent } from "../types"
 import type {
   ConnectorEventSelectorContext,
@@ -12,7 +11,6 @@ import type {
   ObjectEventSelectorContext,
   PipelineEventSelectorContext,
   PipelineEventToken,
-  RuleEventSelectorContext,
   RunEventSelectorOperation,
   SyncEventSelectorContext,
   SyncEventToken,
@@ -72,12 +70,6 @@ export interface EventPropertySelector<TContext = unknown> extends EventSelector
   created(): EventSelectorSpec<TContext>
   updated(): EventSelectorSpec<TContext>
   cleared(): EventSelectorSpec<TContext>
-}
-
-export interface RuleEventSelectorBuilder<TRule extends RuleDefinition>
-  extends EventSelectorSpec<RuleEventSelectorContext<TRule>> {
-  triggered(): EventSelectorSpec<RuleEventSelectorContext<TRule, "triggered">>
-  resolved(): EventSelectorSpec<RuleEventSelectorContext<TRule, "resolved">>
 }
 
 export interface DatasetEventSelectorBuilder<TDataset extends DatasetEventToken>
@@ -148,10 +140,6 @@ abstract class EventSelectorSpecView<TContext> implements EventSelectorSpec<TCon
 
   get linkId(): EventSelectorSpec["linkId"] {
     return this.spec.linkId
-  }
-
-  get ruleId(): EventSelectorSpec["ruleId"] {
-    return this.spec.ruleId
   }
 
   get datasetId(): EventSelectorSpec["datasetId"] {
@@ -337,27 +325,6 @@ class EventPropertySelectorImpl<TContext>
   }
 }
 
-class RuleEventSelectorBuilderImpl<TRule extends RuleDefinition>
-  extends EventSelectorSpecView<RuleEventSelectorContext<TRule>>
-  implements RuleEventSelectorBuilder<TRule>
-{
-  triggered(): EventSelectorSpec<RuleEventSelectorContext<TRule, "triggered">> {
-    return this.withType("rule.triggered")
-  }
-
-  resolved(): EventSelectorSpec<RuleEventSelectorContext<TRule, "resolved">> {
-    return this.withType("rule.resolved")
-  }
-
-  private withType<TOperation extends "triggered" | "resolved">(
-    type: `rule.${TOperation}`
-  ): EventSelectorSpec<RuleEventSelectorContext<TRule, TOperation>> {
-    return { ...this.spec, types: [type] } as EventSelectorSpec<
-      RuleEventSelectorContext<TRule, TOperation>
-    >
-  }
-}
-
 class DatasetEventSelectorBuilderImpl<TDataset extends DatasetEventToken>
   extends EventSelectorSpecView<DatasetEventSelectorContext<TDataset>>
   implements DatasetEventSelectorBuilder<TDataset>
@@ -480,7 +447,6 @@ export interface EventSelectors {
   object<TObjectType extends ObjectTypeWithTokens>(
     objectType: TObjectType
   ): ObjectEventSelectorBuilder<TObjectType>
-  rule<TRule extends RuleDefinition>(rule: TRule): RuleEventSelectorBuilder<TRule>
   dataset<TDataset extends DatasetEventToken>(
     dataset: TDataset
   ): DatasetEventSelectorBuilder<TDataset>
@@ -499,12 +465,6 @@ export const events: EventSelectors = {
     objectType: TObjectType
   ): ObjectEventSelectorBuilder<TObjectType> {
     return new ObjectEventSelectorBuilderImpl(objectType, { objectTypeId: objectType.id })
-  },
-  rule<TRule extends RuleDefinition>(rule: TRule): RuleEventSelectorBuilder<TRule> {
-    return new RuleEventSelectorBuilderImpl({
-      topic: "rules",
-      ruleId: rule.id,
-    } as EventSelectorSpec<RuleEventSelectorContext<TRule>>)
   },
   dataset<TDataset extends DatasetEventToken>(
     dataset: TDataset
