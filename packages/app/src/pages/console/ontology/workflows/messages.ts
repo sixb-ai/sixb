@@ -66,6 +66,8 @@ export const en = {
           ? `Up to ${limit} runs at a time per key`
           : `Up to ${limit} runs at a time`,
     join: "A new request joins the run waiting to start.",
+    /** Said when a request joined that run instead of starting its own. */
+    joined: "Joined the run waiting to start.",
   },
   canvas: {
     eyebrow: "Workflow",
@@ -402,6 +404,7 @@ export const fr: Translation<WorkflowMessages> = {
           ? `Jusqu’à ${limit} exécutions à la fois par clé`
           : `Jusqu’à ${limit} exécutions à la fois`,
     join: "Une nouvelle demande rejoint l’exécution en attente de départ.",
+    joined: "La demande a rejoint l’exécution en attente de départ.",
   },
   canvas: {
     eyebrow: "Workflow",
