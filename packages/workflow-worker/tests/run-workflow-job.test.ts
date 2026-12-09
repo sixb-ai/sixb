@@ -28,6 +28,7 @@ import { RunOwnedElsewhereError } from "@sixb/core/internal/workers"
 import { snapshotWorkflowInput, workflowAgentStepActorId } from "@sixb/core/internal/workflows"
 import type { LanguageModel } from "@sixb/core/models"
 import type { ActionRunRecord, QueueWorkflowRunInput, WorkflowRunStorage } from "@sixb/core/storage"
+import { StorageTransactionError } from "@sixb/core/storage"
 import {
   claimTestRun,
   createTestSixb,
@@ -1264,6 +1265,85 @@ describe("runWorkflowJob", () => {
         runId: "wfrun_bookkeeping_failed",
       },
     })
+  })
+
+  // A child's end crossing its parent's recheck made PostgreSQL abort one of them as a deadlock,
+  // and the child, every node succeeded, ended `failed`. Removal proof: call the finish once in
+  // `finishRunSucceeded` (recorder.ts) and the run ends `failed` with the conflict.
+  test("writes a succeeded run's end again when the storage reports a conflict", async () => {
+    const workflow = defineWorkflow("conflicted-finish-workflow")
+      .input({
+        transaction: ref(Transaction),
+      })
+      .then(findBestInvoice)
+    const sixb = createSixb({ workflows: [workflow] })
+    const runtime = createRuntime(sixb)
+    const finish = runtime.workflowRuns.finish.bind(runtime.workflowRuns)
+    let conflicts = 0
+    runtime.workflowRuns.finish = async (input) => {
+      if (input.status === "succeeded" && conflicts === 0) {
+        conflicts += 1
+        throw new StorageTransactionError("deadlock detected", { code: "serialization_failure" })
+      }
+      return finish(input)
+    }
+
+    const result = await runWorkflowJob({
+      runtime,
+      job: {
+        id: "wfrun_conflicted_finish",
+        workflowId: workflow.id,
+        input: { transaction: transactionRef },
+      },
+    })
+
+    expect(conflicts).toBe(1)
+    expect(result.status).toBe("succeeded")
+    const run = await runtime.workflowRuns.getById({
+      projectId: sixb.id,
+      id: "wfrun_conflicted_finish",
+    })
+    expect(run?.status).toBe("succeeded")
+  })
+
+  // A failed run's end loses the same race, and the run stayed `running` until its lease was
+  // reclaimed. Removal proof: call the finish once in `finishRunAfterError` (recorder.ts) and the
+  // run is still `running`, the job throwing a bookkeeping error.
+  test("writes a failed run's end again when the storage reports a conflict", async () => {
+    const workflow = defineWorkflow("conflicted-failed-finish-workflow")
+      .input({
+        transaction: ref(Transaction),
+      })
+      .then(invalidOutputStep)
+    const sixb = createSixb({ workflows: [workflow] })
+    const runtime = createRuntime(sixb)
+    const finish = runtime.workflowRuns.finish.bind(runtime.workflowRuns)
+    let conflicts = 0
+    runtime.workflowRuns.finish = async (input) => {
+      if (input.status === "failed" && conflicts === 0) {
+        conflicts += 1
+        throw new StorageTransactionError("deadlock detected", { code: "serialization_failure" })
+      }
+      return finish(input)
+    }
+
+    const error = await runWorkflowJob({
+      runtime,
+      job: {
+        id: "wfrun_conflicted_failed_finish",
+        workflowId: workflow.id,
+        input: { transaction: transactionRef },
+      },
+    }).catch((reason: unknown) => reason)
+
+    expect(conflicts).toBe(1)
+    const run = await runtime.workflowRuns.getById({
+      projectId: sixb.id,
+      id: "wfrun_conflicted_failed_finish",
+    })
+    expect(run?.status).toBe("failed")
+    expect(run?.error?.code).toBe("workflow.node_failed")
+    expect(error).toBeInstanceOf(WorkflowValidationError)
   })
 
   test("keeps node finalization failures out of the node-failed vocabulary", async () => {

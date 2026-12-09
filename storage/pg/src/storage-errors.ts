@@ -1,4 +1,5 @@
 import { createSixbError } from "@sixb/core/internal/errors"
+import { StorageTransactionError } from "@sixb/core/storage"
 
 // Map thrown errors to their PostgreSQL/porsager meaning by code rather than by matching
 // message text. Database errors arrive in the native Postgres format with a SQLSTATE on
@@ -104,6 +105,20 @@ export function isForeignKeyViolation(error: unknown): boolean {
 export function isRetryableTransactionConflict(error: unknown): boolean {
   const code = pgErrorCode(error)
   return code !== undefined && RETRYABLE_TRANSACTION_CONFLICT_CODES.has(code)
+}
+
+/**
+ * A retryable conflict as every provider reports it, the error callers retry on whatever the
+ * storage: a `StorageTransactionError` with code `serialization_failure`. Anything else is returned
+ * as it was.
+ */
+export function asStorageTransactionConflict(error: unknown): unknown {
+  if (!isRetryableTransactionConflict(error)) return error
+
+  return new StorageTransactionError(
+    "[SixbPg] Storage transaction failed due to a serialization conflict or deadlock and may be retried.",
+    { cause: error, code: "serialization_failure" }
+  )
 }
 
 /** Another session held a lock this one gave up on, or PostgreSQL broke a lock cycle. */
