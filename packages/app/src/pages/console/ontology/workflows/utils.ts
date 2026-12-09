@@ -7,6 +7,7 @@ import type {
 } from "@sixb/client"
 import { formatDuration as formatSpan } from "../../../section-ui"
 import { fieldRecordSchema } from "../../../values"
+import type { WorkflowMessages } from "./messages"
 
 export type WorkflowSummary = ListWorkflowsResponse[number]
 export type WorkflowDetail = GetWorkflowResponse
@@ -86,6 +87,7 @@ export function workflowNodeIoSchemas(node: WorkflowNode): {
 }
 
 type WorkflowCondition = NonNullable<WorkflowNode["condition"]>
+type ConditionMessages = WorkflowMessages["condition"]
 
 const CONDITION_OPERATORS: Record<string, string> = {
   eq: "=",
@@ -100,26 +102,26 @@ const CONDITION_OPERATORS: Record<string, string> = {
  * A node's condition in a line, as its edge on the canvas shows it: "kind = invoice". A field is
  * named without the step it comes from; the node's panel says more.
  */
-export function conditionLabel(condition: WorkflowCondition): string {
+export function conditionLabel(condition: WorkflowCondition, messages: ConditionMessages): string {
   switch (condition.kind) {
     case "all":
     case "any":
       return condition.predicates
         .map((child) => {
-          const label = conditionLabel(child as WorkflowCondition)
+          const label = conditionLabel(child as WorkflowCondition, messages)
           return isCombined(child) ? `(${label})` : label
         })
-        .join(condition.kind === "all" ? " and " : " or ")
+        .join(` ${condition.kind === "all" ? messages.and : messages.or} `)
     case "not":
-      return `not (${conditionLabel(condition.predicate as WorkflowCondition)})`
+      return messages.not(conditionLabel(condition.predicate as WorkflowCondition, messages))
     case "property": {
       const field = condition.propertyId.split(".").at(-1) ?? condition.propertyId
-      if (condition.op === "isPresent") return `${field} is set`
-      if (condition.op === "isMissing") return `${field} is missing`
+      if (condition.op === "isPresent") return messages.isSet(field)
+      if (condition.op === "isMissing") return messages.isMissing(field)
       return `${field} ${CONDITION_OPERATORS[condition.op] ?? condition.op} ${String(condition.value)}`
     }
     default:
-      return "a condition"
+      return messages.unknown
   }
 }
 

@@ -50,6 +50,7 @@ import {
 import { useWorkflowRunLiveUpdates } from "./live-updates"
 import { RunLogs } from "./logs"
 import { useConsoleMessages } from "./messages"
+import { useWorkflowMessages } from "./ontology/workflows/messages"
 import { conditionLabel, workflowNodeIoSchemas, workflowSchemas } from "./ontology/workflows/utils"
 import { PillSkeleton, StatsSkeleton } from "./skeletons"
 import { ChildRuns, childrenEnded, childrenExpected } from "./workflow-run-children"
@@ -247,6 +248,7 @@ function StepRow({
   readonly valueTypes: ValueTypeSchemas
 }) {
   const messages = useConsoleMessages().run
+  const conditionMessages = useWorkflowMessages().condition
   // A failed or waiting step is what the reader came for, so it starts open.
   const [open, setOpen] = useState(node.status === "failed" || node.status === "waiting")
   const Icon = nodeIcons[node.nodeType]
@@ -291,7 +293,7 @@ function StepRow({
               <>
                 <MetaDot />
                 <span className="truncate">
-                  {messages.conditionFalse(conditionLabel(definition.condition))}
+                  {messages.conditionFalse(conditionLabel(definition.condition, conditionMessages))}
                 </span>
               </>
             ) : node.finishedAt ? (

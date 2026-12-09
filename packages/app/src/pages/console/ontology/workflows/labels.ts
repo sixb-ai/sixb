@@ -1,5 +1,6 @@
 import type { GetWorkflowRunResponse } from "@sixb/client"
 import { humanize } from "../../../section-ui"
+import type { WorkflowMessages } from "./messages"
 import type { WorkflowNodeKind } from "./node-kinds"
 import { conditionLabel, type WorkflowNode } from "./utils"
 
@@ -62,17 +63,20 @@ const NEGATED: Readonly<Record<string, string>> = {
 }
 
 /** Why a node was skipped, as the opposite of its condition: "kind ≠ refund". */
-export function skippedBecause(condition: Condition): string {
+export function skippedBecause(
+  condition: Condition,
+  messages: WorkflowMessages["condition"]
+): string {
   if (condition.kind === "property") {
     const field = condition.propertyId.split(".").at(-1) ?? condition.propertyId
-    if (condition.op === "isPresent") return `${field} is missing`
-    if (condition.op === "isMissing") return `${field} is set`
+    if (condition.op === "isPresent") return messages.isMissing(field)
+    if (condition.op === "isMissing") return messages.isSet(field)
 
     const negated = NEGATED[condition.op]
     if (negated) return `${field} ${negated} ${String(condition.value)}`
   }
 
-  return `not (${conditionLabel(condition)})`
+  return messages.not(conditionLabel(condition, messages))
 }
 
 /** A run named for people: its workflow, and the object it is about. */

@@ -69,6 +69,15 @@ export const en = {
     /** Said when a request joined that run instead of starting its own. */
     joined: "Joined the run waiting to start.",
   },
+  /** A step's condition in a line: "kind = invoice and amount is set". */
+  condition: {
+    and: "and",
+    or: "or",
+    not: (condition: string) => `not (${condition})`,
+    isSet: (field: string) => `${field} is set`,
+    isMissing: (field: string) => `${field} is missing`,
+    unknown: "a condition",
+  },
   canvas: {
     eyebrow: "Workflow",
     back: "Back to workflows",
@@ -405,6 +414,14 @@ export const fr: Translation<WorkflowMessages> = {
           : `Jusqu’à ${limit} exécutions à la fois`,
     join: "Une nouvelle demande rejoint l’exécution en attente de départ.",
     joined: "La demande a rejoint l’exécution en attente de départ.",
+  },
+  condition: {
+    and: "et",
+    or: "ou",
+    not: (condition: string) => `non (${condition})`,
+    isSet: (field: string) => `${field} est renseigné`,
+    isMissing: (field: string) => `${field} n’est pas renseigné`,
+    unknown: "une condition",
   },
   canvas: {
     eyebrow: "Workflow",

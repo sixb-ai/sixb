@@ -638,7 +638,7 @@ function buildWorkflowGraph(
     // A node that runs on a condition says it on the edge into it: "kind = invoice". An end that
     // branches off leaves its step by the side, so its label sits beside the step, never on the
     // line of the main edge's.
-    const label = node.condition ? conditionLabel(node.condition) : undefined
+    const label = node.condition ? conditionLabel(node.condition, messages.condition) : undefined
     edges.push({
       id: `e:${mainId}->${id}`,
       source: mainId,
@@ -672,7 +672,9 @@ function nodeAriaLabel(
   const canvas = messages.canvas
   const facts: string[] = []
 
-  if (node.condition) facts.push(`${canvas.runsWhen} ${conditionLabel(node.condition)}`)
+  if (node.condition) {
+    facts.push(`${canvas.runsWhen} ${conditionLabel(node.condition, messages.condition)}`)
+  }
   if (data.attempts !== undefined && data.attempts !== STEP_DEFAULT_ATTEMPTS) {
     facts.push(canvas.attempts(data.attempts))
   }
@@ -1410,6 +1412,7 @@ function NodePanelSections({
   policy: FlowPolicy | undefined
 }) {
   const messages = useWorkflowMessages().canvas
+  const conditionMessages = useWorkflowMessages().condition
 
   return (
     <>
@@ -1418,7 +1421,9 @@ function NodePanelSections({
           label={node.type === "end" ? messages.endsWhen : messages.runsWhen}
           icon={<GitBranch className={SECTION_ICON} />}
         >
-          <p className="text-sm text-foreground">{conditionLabel(node.condition)}</p>
+          <p className="text-sm text-foreground">
+            {conditionLabel(node.condition, conditionMessages)}
+          </p>
           {node.type === "end" ? null : (
             <p className="mt-1 text-xs text-muted-foreground">{messages.otherwiseSkipped}</p>
           )}
