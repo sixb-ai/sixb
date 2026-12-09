@@ -237,7 +237,7 @@ describe("a condition", () => {
           .then(recordInvoice)
       )
     ).toBe(
-      `${where} steps.classify.amount cannot equal 500: it is a decimal, compared with a string such as "12.50".`
+      `${where} steps.classify.amount cannot equal 500: it is a decimal, compared with a decimal such as decimal("12.50").`
     )
   })
 

@@ -361,7 +361,7 @@ function describeComparison(comparison: FieldComparison): string {
     case "enum":
       return `it is one of ${comparison.values?.map((value) => JSON.stringify(value)).join(", ")}`
     case "decimal":
-      return 'it is a decimal, compared with a string such as "12.50"'
+      return 'it is a decimal, compared with a decimal such as decimal("12.50")'
     case "integer":
       return "it is a whole number"
     default:
