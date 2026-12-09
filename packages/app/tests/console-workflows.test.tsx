@@ -8,7 +8,12 @@ import { MemoryRouter } from "react-router-dom"
 import { SectionsProvider } from "../src/pages"
 import { WorkflowCanvas } from "../src/pages/console/ontology/workflow"
 import { ConsoleWorkflowsPage } from "../src/pages/console/ontology/workflows"
+import {
+  en as workflowEn,
+  fr as workflowFr,
+} from "../src/pages/console/ontology/workflows/messages"
 import type { WorkflowDetail } from "../src/pages/console/ontology/workflows/utils"
+import { en as sectionUiEn, fr as sectionUiFr } from "../src/pages/section-ui"
 import { installDom } from "./helpers/dom"
 import { stubWebSockets } from "./helpers/offline-sockets"
 
@@ -108,6 +113,23 @@ describe("Console › Workflows", () => {
     expect(removed.closest("a")?.getAttribute("href")).toBe("/console/workflows/runs/wfr_1")
     view.unmount()
     queryClient.clear()
+  })
+
+  // Removal proof: write the French sentences "Ignorée : …" again, and a skipped row reads "Ignoré"
+  // on its pill beside "Ignorée : status ≠ new".
+  test("says a node was skipped in the word of the status pill beside it", () => {
+    // "Ignoré : status ≠ new" opens with "Ignoré".
+    const opening = (sentence: string) => sentence.split(/\s?:/)[0]
+
+    for (const [ui, { run }] of [
+      [sectionUiEn, workflowEn],
+      [sectionUiFr, workflowFr],
+    ] as const) {
+      const pill = ui.status.skipped
+
+      expect(opening(run.skipped("status ≠ new"))).toBe(pill)
+      expect(opening(run.skippedEnded)).toBe(pill)
+    }
   })
 })
 
