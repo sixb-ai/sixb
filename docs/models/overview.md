@@ -639,6 +639,17 @@ pins a model, and `selectedModel` is unset; `resetModelSelection()` returns to A
 Types such as `AgentThread`, `AgentConversationMessage`, `AgentFileRef`, `AgentInboxItem` and
 `AgentMessageDelivery` are exported alongside them.
 
+To draw the chat without the DOM, such as in a React Native app, import from `@sixb/app/agent`. It
+holds the pieces `useAgentConversation` is built from, and needs only React and `@sixb/client`:
+
+| Part | Use it for |
+| --- | --- |
+| `threadQueryOptions` | The thread, its messages and its runs, read as the built-in chat reads them |
+| `selectActiveRunId`, `useThreadStream` | The run to follow, and its live reply |
+| `pendingSendStoreFor`, `usePendingSends` | The message just sent and its turn, shown before the thread's reads hold them |
+| `presentActiveTurn`, `conversationMessages`, `conversationTurn` | Everything above as one list of messages and the state of the newest turn: the same `AgentConversationMessage` and `AgentConversationTurn` the built-in chat draws |
+| `offersContinue`, `isAwaitingApproval`, `shouldShowExtendedWaitingStatus` | Whether to offer Continue, whether the turn waits on approvals, and whether a queued answer has waited longer than usual |
+
 #### Slash commands
 
 A message that is one slash word is a command: `/auto`, one per model (`/claude-opus-5-5`), and
