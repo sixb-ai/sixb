@@ -2,10 +2,28 @@
 
 Sixb packages are versioned independently. Each release entry names the packages that shipped.
 
-## Unreleased
+## 2026-12-10 — Sixb 0.2.13
+
+0.2.13 lets an object type change under stored objects, with migrations a deploy checks and runs.
+Workflow steps retry, sleep, branch on conditions and start other workflows, and a failed run can
+be retried where it failed. Artifacts can be shared with people, groups, the project or a link,
+and the lake runs on DuckDB 2.0.1.
 
 ### Breaking changes
 
+- A deploy refuses an object type change the stored objects don't fit, such as a property removed
+  or made required, and writes the migration to add. See [Migrations](docs/ontology/migrations.md)
+  and [Changing object types](docs/deployment/object-type-changes.md).
+- Rules and workflow interventions are removed: `defineRule`, `defineIntervention`, `rule.*` and
+  `workflow.intervention.*` events, `/api/rules`, `/api/workflow-interventions`, `sixb rules`, the
+  `sixb serve rules` role, the `rules` deploy service and the `@sixb/rules-worker` package. Run an
+  action directly where a rule or an intervention approved one. The migrations drop their tables.
+- Share links take the form `<app>/s/<secret>`. Links issued before stop opening, and `/shared/…`
+  answers 404: issue them again. Apps reserve `app/s/` instead of `app/shared/`. In
+  `@sixb/client`, `exchangeSixbSharedLink(config, secret)` replaces the controller's `exchange` and
+  `establish`.
+- A workflow chain is a value: `.then()` returns a new chain and leaves the one it extends as it was.
+  Code that called `.then()` without using what it returned built a workflow without those nodes.
 - `@sixb/ducklake` runs on DuckDB 2.0.1, from 1.5.6. DuckDB 2.0 reads some SQL differently, in
   pipelines and in `setupSql`:
 
@@ -22,6 +40,62 @@ Sixb packages are versioned independently. Each release entry names the packages
 
 ### Highlights
 
+- Migrations say what happens to stored objects when their type changes. They live in
+  `migrations/` and have no version number: each step runs only while the stored objects still
+  need it.
+
+  ```ts
+  export const jobGateCode = defineMigration("job-gate-code", Job)
+    .renameProperty("gate", "gateCode")
+    .removeProperty("legacyNote")
+    .fillProperty("crewLead", ({ object }) => String(object.assignedTo ?? "unassigned"))
+    .convertProperty("hours", ({ value }) => Number(value))
+  ```
+
+  `sixb db migrate --check` says whether a deploy must stop the live release, and `sixb db migrate`
+  or `sixb check --migrate` runs what is pending, on PostgreSQL and SQLite. Every fill and convert
+  runs and is checked before anything is written, so a failing object stops the deploy with
+  nothing changed, each object named. A branch runs its own migrations on its copy.
+- Reads return only the properties an object's type declares, less those the reader cannot read.
+  A value still stored under a removed or renamed property no longer reaches readers.
+- A workflow step retries when it throws: 3 attempts by default, set with
+  `defineWorkflowStep(id, { retry, timeoutMs })`. `.sleep(ms)` and
+  `.sleep(({ steps }) => ({ until }))` pause a run without holding a worker, and so does a retry's
+  wait past 10 seconds.
+- `.if(condition).then(node)` runs a node only when its condition holds, `.endIf(condition)` ends
+  the run early, and `.output({…})` declares what a run returns.
+- `.then(childWorkflow)` runs another workflow and waits for it. `.forEach(childWorkflow, items,
+  { concurrency })` runs one per item, up to 10,000, at most 100 at once.
+- `.concurrency({ key, limit, join })` runs a workflow one run at a time per key, or `limit` at a
+  time. With `join`, a request for a key whose run waits to start returns that run, and the run
+  request's response says so with `created`.
+- A failed run is retried where it failed with `sixb workflow-runs retry <run-id>`,
+  `sixb.workflows.runs.retry(runId)` or `POST /api/workflow-runs/:runId/retry`, on the workflow as
+  deployed now. A `.forEach()` keeps the children that succeeded.
+- A waiting run always wakes, even after its resume job is lost, and a run checks that the workflow
+  it resumes on still fits what it ran. If not, it fails with `workflow.definition_changed`.
+- Console › Workflows draws each workflow's flow, its conditions and policies, in light and dark
+  mode, and a run's page opens on one sentence saying where the run stands. Runs can be cancelled
+  and retried from there, and runs of a workflow a deploy removed stay listed, to cancel them.
+  Both read in English and French.
+- Share an artifact with people, groups or everyone in the project, each as a viewer or an editor,
+  from its Share button or with `sixb.artifacts.share`, `unshare` and `sharing`. Its owner can turn
+  on a link that anyone may read the latest version with, live, until it is turned off.
+  `/artifacts` lists Yours and Shared with you.
+- `shares: { domain }` in `sixb.deploy.ts` gives share links a domain of their own:
+  `https://share.example.com/<secret>`.
+- The Agent's prompts are half the size in every mode, and its errors name the call to make. On a
+  benchmark of lookups, an action and a memory save, runs passed as often, with 43% fewer input
+  tokens, 32% lower cost and 62% fewer failed commands. A refused filter or lookup names what the
+  type accepts, from what the caller may discover.
+- A message shows the moment you send it, and its answer from Enter. `@` finds people by their
+  whole name, keeps to an object type, offers recent picks, and writes the mention into the text.
+  Object search ranks its matches by how well their title fits.
+- A canvas is edited where it is read, with no Edit or Done. Its tools sit in one toolbar at its
+  foot, its surface follows the app's light or dark mode, and its theme styles only its boards.
+  Boards a zoom shows again paint at once.
+- Browser tabs name the page they show.
+- `/docs` serves the API reference in Scalar, grouped by area.
 - `@sixb/ducklake` can keep its catalog on a Quack server, DuckDB's own: every process sees the same
   lake, as on PostgreSQL, with only DuckDB to run. `catalog: { type: "quack", host, token }`; see
   the package README for running the server and taking backups.
@@ -38,12 +112,26 @@ Sixb packages are versioned independently. Each release entry names the packages
 - Projections publish to PostgreSQL faster with `@sixb/pg`: a full projection of 50k objects takes
   8.3 s instead of 11.1 s, and one of 50k links about 30% less time. Plans in flight when it
   migrates start over.
+- A BullMQ worker that is stopping claims no new job.
+- On an iPhone, the installed app's composer no longer loses its keyboard after a tap.
 - Read and write a ProjectMark CRM with the new `@sixb/connector-projectmark`: opportunities and
   their stages, projects, companies, contacts and professionals, with their custom fields,
   addresses, teams and links, and the webhooks ProjectMark posts to.
+- Work with Canva on behalf of a connected Canva user with the new `@sixb/connector-canva`: list
+  designs and export them to images, PDF or video, comment on them, upload assets, browse folders,
+  fill brand templates, resize designs and import files as designs.
 
 ### Upgrade notes
 
+- Run `sixb db migrate`: PostgreSQL `121-ontology-type-shapes` to `136-workflow-run-retries`,
+  SQLite `116-ontology-type-shapes` to `130-workflow-run-retries`. They delete the rules' state and
+  the workflow interventions.
+- The first `sixb db migrate` reads every stored object once and records the shape each type's
+  objects fit. A type that already holds objects stops the live release for it. Run
+  `sixb db migrate --check` first: it fails on any change the stored objects don't fit.
+- Remove `@sixb/rules-worker`, and any process that runs `sixb serve rules`.
+- Third-party queues must honor `replace: "settled"` on a new job: it replaces a settled job of
+  that id, and leaves one that is waiting or claimed as it is.
 - A host installs the DuckDB 2.0.1 extensions the first time it opens the lake, over the network.
 - Existing lakes keep DuckLake's 1.0 format, so you can roll a release back on a PostgreSQL or
   SQLite catalog. A new lake gets the 1.1 format, which earlier releases cannot open. A DuckDB-file
@@ -53,6 +141,16 @@ Sixb packages are versioned independently. Each release entry names the packages
   stop this one before you roll back. While both releases write to one lake, a key can be stored
   twice and deleted rows can come back. `sixb deploy` runs the two side by side for a few minutes:
   run `sixb deploy stop` first.
+
+### Package versions
+
+- `0.2.13`: `@sixb/core`, `@sixb/client`, `@sixb/server`, `@sixb/app`, `@sixb/ui`, `@sixb/cli`,
+  `@sixb/sixb`, `@sixb/agent`, `@sixb/orchestrator`, `@sixb/pg`, `@sixb/sqlite`, `@sixb/ducklake`,
+  `@sixb/agent-worker`, `@sixb/branch-worker`, `@sixb/lake-worker`, `@sixb/pipeline-worker`,
+  `@sixb/projection-worker`, `@sixb/render-worker`, `@sixb/sync-worker`, `@sixb/workflow-worker`,
+  `@sixb/deploy-ssh`, `create-sixb`.
+- `0.2.12`: `@sixb/queues-bullmq`.
+- `0.1.0` (new): `@sixb/connector-projectmark`, `@sixb/connector-canva`.
 
 ## 2026-12-04 — Sixb 0.2.12
 
@@ -126,9 +224,6 @@ meaning, and moves the document editors to Sixb's own engine. It replaces 0.2.11
 - ⌘K's link field keeps the focus, so the address typed next goes into it rather than over the
   selected words.
 - The composer's model chip folds to an icon on narrow screens.
-- Work with Canva on behalf of a connected Canva user with the new `@sixb/connector-canva`: list
-  designs and export them to images, PDF or video, comment on them, upload assets, browse folders,
-  fill brand templates, resize designs and import files as designs.
 
 ### Upgrade notes
 
