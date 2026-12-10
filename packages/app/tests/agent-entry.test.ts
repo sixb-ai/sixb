@@ -42,7 +42,8 @@ function reached(entry: string): { files: string[]; packages: string[] } {
 
 describe("@sixb/app/agent", () => {
   // Reproduce by importing `toolViewProps` in agent/conversation.ts from tool-views/registry.tsx
-  // again, or by exporting a component from src/agent.ts: a native app then loads the web chat.
+  // again, `folderName` in useAgentConversation from components/computer-place.tsx, or by
+  // exporting a component from src/agent.ts: a native app then loads the web chat.
   test("loads no component, and no package but React and TanStack Query", () => {
     const { files, packages } = reached(join(appSrc, "agent.ts"))
     const components = files

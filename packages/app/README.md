@@ -281,7 +281,7 @@ Three entries, split by where the code runs:
 | Entry | Runs in | Exports |
 | --- | --- | --- |
 | `@sixb/app` | The browser, and Bun when the build imports `app/layout.tsx` | `AppMetadata`, `publicEnv`, the auth experience props, the shell (`AppShell`, `AppShellProvider`, `Brand`, `NavItems`, `SectionNav`, `UserMenu`), `useCurrentUser`, `useSignOut` and `useSections`, and the agent components, context and hooks |
-| `@sixb/app/agent` | Any React renderer, React Native included | The agent conversation without its screens: `threadQueryOptions`, `useThreadStream`, the pending-send store, `selectActiveRunId`, `presentActiveTurn`, `conversationMessages` and `conversationTurn`, the pieces `useAgentConversation` composes. It imports no DOM, which `tests/agent-entry.test.ts` checks |
+| `@sixb/app/agent` | Any React renderer, React Native included | The agent conversation without its screens: `useAgentConversation`, and the pieces it composes (`threadQueryOptions`, `useThreadStream`, the pending-send store, `presentActiveTurn`, `conversationMessages`, `conversationTurn`). It imports no DOM, which `tests/agent-entry.test.ts` checks |
 | `@sixb/app/server` | Bun only, for the `sixb` CLI | `createCustomApp(options)` |
 
 The generated entry also imports `@sixb/app/pages` (the built-in agent, Home and section pages,

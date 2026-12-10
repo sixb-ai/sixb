@@ -3,6 +3,7 @@ import { ChevronDown, Cloud, Folder, FolderPlus, Laptop, X } from "lucide-react"
 import { Fragment, useState } from "react"
 import type { NewThreadPlace } from "../hooks/use-new-thread-place"
 import { useAgentMessages } from "../i18n"
+import { folderName, shownFolder } from "../utils/folders"
 import {
   COMPOSER_MENU_ROW_CLASS_NAME,
   COMPOSER_MENU_ROW_SELECTED_CLASS_NAME,
@@ -11,7 +12,6 @@ import {
   ComposerMenuHeader,
   ComposerMenuScroll,
 } from "./composer-menu"
-import { folderName, shownFolder } from "./computer-place"
 
 /**
  * Where a new conversation runs, as a quiet line under the input: set once for the conversation, and
