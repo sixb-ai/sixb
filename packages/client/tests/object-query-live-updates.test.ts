@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test"
 import type { ObjectQuery } from "@sixb/core"
-import { QueryClient, type QueryKey, QueryObserver } from "@tanstack/react-query"
+import { focusManager, QueryClient, type QueryKey, QueryObserver } from "@tanstack/react-query"
 import { createClient, createConfig } from "../src/generated/client"
 import {
   listenToObjectQueryChanges,
@@ -72,27 +72,22 @@ describe("object query live updates", () => {
     expect(invalidated(client, "Site")).toBe(true)
   })
 
-  test("waits for a hidden page to show again", () => {
+  // Removal proof: read `document.visibilityState` again in `refreshWhenVisible`. There is no
+  // document here, as in React Native, so the change refreshes while the app is away.
+  test("waits for a hidden page, or an app in the background, to show again", () => {
     const client = clientWith("Quote")
     rememberObjectQueryReads(undefined, query("Quote"), ["Quote"])
-    const listeners: (() => void)[] = []
-    const original = globalThis.document
-    const fake = {
-      visibilityState: "hidden",
-      addEventListener: (_: string, listener: () => void) => listeners.push(listener),
-      removeEventListener: () => {},
-    }
-    Object.defineProperty(globalThis, "document", { value: fake, configurable: true })
+    // What a browser's visibilitychange, or React Native's AppState, reports.
+    focusManager.setFocused(false)
     try {
       noteObjectTypesChanged(client, ["Quote"])
       jest.advanceTimersByTime(1_000)
       expect(invalidated(client, "Quote")).toBe(false)
 
-      fake.visibilityState = "visible"
-      listeners[0]?.()
+      focusManager.setFocused(true)
       expect(invalidated(client, "Quote")).toBe(true)
     } finally {
-      Object.defineProperty(globalThis, "document", { value: original, configurable: true })
+      focusManager.setFocused(undefined)
     }
   })
 

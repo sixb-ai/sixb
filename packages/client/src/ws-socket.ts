@@ -354,18 +354,39 @@ type HeaderWebSocketConstructor = new (
   options: { readonly protocols?: string[]; readonly headers: Record<string, string> }
 ) => WebSocket
 
+// React Native takes them in a third argument, after the protocols. Given Bun's shape, it reads the
+// options object as protocols, drops it, and opens the socket without the token.
+type ReactNativeWebSocketConstructor = new (
+  url: string,
+  protocols: string[] | null,
+  options: { readonly headers: Record<string, string> }
+) => WebSocket
+
 function openWebSocket(
   url: string,
   protocols: readonly string[] | undefined,
   accessToken: string | null
 ): WebSocket {
   if (accessToken) {
+    const headers = { authorization: `Bearer ${accessToken}` }
+    if (isReactNative()) {
+      return new (WebSocket as unknown as ReactNativeWebSocketConstructor)(
+        url,
+        protocols ? [...protocols] : null,
+        { headers }
+      )
+    }
     return new (WebSocket as unknown as HeaderWebSocketConstructor)(url, {
       ...(protocols ? { protocols: [...protocols] } : {}),
-      headers: { authorization: `Bearer ${accessToken}` },
+      headers,
     })
   }
   return protocols ? new WebSocket(url, [...protocols]) : new WebSocket(url)
+}
+
+/** React Native names itself in `navigator.product`; browsers say "Gecko", Bun and Node nothing. */
+function isReactNative(): boolean {
+  return globalThis.navigator?.product === "ReactNative"
 }
 
 /** Build the `ws(s)://.../<path>` URL for a Sixb WebSocket stream from the client's API base URL. */

@@ -9,6 +9,7 @@
       "@sixb/typesafe": ["./models/typesafe/src/index.ts"],
       "@sixb/azure-ai-foundry": ["./models/azure-ai-foundry/src/index.ts"],
       "@sixb/app": ["./packages/app/src/index.ts"],
+      "@sixb/app/agent": ["./packages/app/src/agent.ts"],
       "@sixb/app/locale": ["./packages/app/src/locale.ts"],
       "@sixb/app/pages": ["./packages/app/src/pages.ts"],
       "@sixb/app/server": ["./packages/app/src/server.ts"],
