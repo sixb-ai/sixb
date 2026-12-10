@@ -1,6 +1,6 @@
-import { folderName, shownFolder } from "./components/computer-place"
 import type { AgentMessages } from "./i18n"
 import type { AgentMessage, AgentRun, AgentThread } from "./types"
+import { folderName, shownFolder } from "./utils/folders"
 
 /**
  * Where a turn runs: the cloud, or a folder on one of its owner's computers. A computer's turn whose
