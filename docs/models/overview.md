@@ -640,7 +640,10 @@ Types such as `AgentThread`, `AgentConversationMessage`, `AgentFileRef`, `AgentI
 `AgentMessageDelivery` are exported alongside them.
 
 To draw the chat without the DOM, such as in a React Native app, import from `@sixb/app/agent`. It
-holds the pieces `useAgentConversation` is built from, and needs only React and `@sixb/client`:
+needs only React and `@sixb/client`. Its `useAgentConversation` is the same hook: use its
+`messages`, `turn`, `send`, `stop`, `retry`, `continue`, `approvals` and `decide`, draw them with
+your own components, and ignore the props meant for the web's. The pieces it is built from are
+exported too, for a chat that composes them differently:
 
 | Part | Use it for |
 | --- | --- |

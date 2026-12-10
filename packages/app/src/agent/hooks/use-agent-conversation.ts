@@ -52,7 +52,7 @@ import {
 } from "../approvals"
 import type { TranscriptBackground } from "../background/context"
 import type { ComposerProps } from "../components/composer"
-import { type ComputerOfflineNoticeProps, folderName } from "../components/computer-place"
+import type { ComputerOfflineNoticeProps } from "../components/computer-place"
 import type { PendingMessagesProps } from "../components/pending-messages"
 import type { SandboxRecoveryProps } from "../components/sandbox-recovery"
 import type { TranscriptProps } from "../components/transcript"
@@ -110,6 +110,7 @@ import type {
   AgentThreadSandboxParams,
   LanguageModel,
 } from "../types"
+import { folderName } from "../utils/folders"
 import { markThreadReadsStale, threadQueryOptions } from "./thread-queries"
 import {
   ComputerUnavailableError,
@@ -1209,8 +1210,10 @@ export function useAgentConversation({
     writeModelPins(pins)
   }
 
-  // Another tab chose a model, pinned one, or went back to Auto.
+  // Another tab chose a model, pinned one, or went back to Auto. React Native has no other tab, and
+  // a `window` without events.
   useEffect(() => {
+    if (typeof window.addEventListener !== "function") return
     const follow = (event: StorageEvent) => {
       if (event.key === MODEL_PINS_KEY) setModelPins(readModelPins() ?? {})
       if (event.key === MODEL_PREFERENCE_KEY) setModelPreference(readModelPreference())
