@@ -9,8 +9,7 @@ import {
   toolResultFiles,
 } from "./parts"
 import type { ActiveTurnPresentation } from "./run-presentation"
-import type { AgentToolViewProps } from "./tool-views/define"
-import { toolViewProps } from "./tool-views/registry"
+import { type AgentToolViewProps, toolViewProps } from "./tool-views/define"
 import type {
   AgentContextEntryInput,
   AgentContextInput,

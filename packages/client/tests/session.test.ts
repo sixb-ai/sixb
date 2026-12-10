@@ -332,6 +332,40 @@ describe("native sessions over WebSockets", () => {
     expect(ws?.init).toBeUndefined()
   })
 
+  // Guards the `isReactNative()` branch of `openWebSocket` in ws-socket.ts: without it, React Native
+  // receives Bun's options object as its protocols and opens the socket without the token.
+  test("hands React Native the token in its third argument", async () => {
+    const opened: unknown[][] = []
+    globalThis.WebSocket = class extends HeaderRecordingWebSocket {
+      constructor(...args: [string, ...unknown[]]) {
+        super(args[0])
+        opened.push(args)
+      }
+    } as unknown as typeof WebSocket
+    const navigator = Object.getOwnPropertyDescriptor(globalThis, "navigator")
+    Object.defineProperty(globalThis, "navigator", {
+      value: { product: "ReactNative" },
+      configurable: true,
+    })
+
+    try {
+      const { store } = memoryStore(tokens(1, 10 * 60_000))
+      const client = createSixbClient({ baseUrl, auth: { kind: "session", store } })
+
+      const socket = createEventSocket({ client, baseUrl, reconnect: false, onEvent: () => {} })
+      await waitFor(() => opened.length === 1)
+      socket.close()
+    } finally {
+      if (navigator) Object.defineProperty(globalThis, "navigator", navigator)
+    }
+
+    expect(opened[0]).toEqual([
+      "wss://api.example.com/ws/events",
+      null,
+      { headers: { authorization: "Bearer access-1" } },
+    ])
+  })
+
   // Guards the empty-store check in ws-socket.ts.
   test("does not connect without a stored session", async () => {
     const { store } = memoryStore(null)

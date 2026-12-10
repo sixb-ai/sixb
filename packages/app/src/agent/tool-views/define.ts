@@ -1,5 +1,6 @@
 import type { AgentToolDefinition, InferAgentToolInput, InferAgentToolOutput } from "@sixb/core"
 import type { ReactNode } from "react"
+import type { NormalizedTool } from "../parts"
 
 /** Where a tool's view shows in the chat: in place of its row in the work, or in the answer. */
 export type AgentToolViewPlacement = "work" | "answer"
@@ -147,4 +148,28 @@ export function agentToolViews(
   })
 
   return registry
+}
+
+type Input = InferAgentToolInput<AgentToolDefinition>
+type Output = InferAgentToolOutput<AgentToolDefinition>
+
+// The browser has the tool's types, not its schema: the view takes what the server saved or
+// streamed for the call as the tool's input and output.
+export function toolViewProps(tool: NormalizedTool): AgentToolViewProps {
+  switch (tool.state) {
+    case "input-streaming":
+      return tool.inputText === undefined
+        ? { state: tool.state }
+        : { state: tool.state, inputText: tool.inputText }
+    case "input-available":
+      return { state: tool.state, input: tool.input as Input }
+    case "output-available":
+      return { state: tool.state, input: tool.input as Input, output: tool.output as Output }
+    case "output-error":
+      return {
+        state: tool.state,
+        ...(tool.input === undefined ? {} : { input: tool.input }),
+        errorText: tool.errorText ?? "",
+      }
+  }
 }

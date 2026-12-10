@@ -1,4 +1,4 @@
-import { type Query, type QueryClient, useQueryClient } from "@tanstack/react-query"
+import { focusManager, type Query, type QueryClient, useQueryClient } from "@tanstack/react-query"
 import { startTransition, useEffect, useRef } from "react"
 import { useSixbProviderClient } from "./client-provider"
 import { events } from "./events"
@@ -62,6 +62,10 @@ export interface UseObjectQueryLiveUpdatesOptions {
  * it reads one of them, through its filters, traversals or expansions. Changes gather for the
  * window, and for as long as the page is hidden, so a burst of writes refreshes each query at most
  * once per window. A query already fetching finishes first, then reads again.
+ *
+ * Hidden is TanStack Query's `focusManager`: the page's visibility in a browser. In React Native,
+ * report AppState to it, as TanStack's React Native guide shows, and changes wait for the app to
+ * come back to the foreground.
  *
  * In a standalone browser app, wrap this in `SixbEventsProvider` so its two subscriptions share one
  * connection.
@@ -222,18 +226,19 @@ function schedule(queryClient: QueryClient, state: LiveUpdates): void {
 }
 
 function refreshWhenVisible(queryClient: QueryClient, state: LiveUpdates): void {
-  if (globalThis.document?.visibilityState !== "hidden") {
+  if (focusManager.isFocused()) {
     refresh(queryClient, state)
     return
   }
 
-  const showAgain = () => {
+  const stop = focusManager.subscribe((focused) => {
+    if (!focused) return
+    stop()
     state.cancel = undefined
     refreshWhenVisible(queryClient, state)
-  }
-  document.addEventListener("visibilitychange", showAgain, { once: true })
+  })
   state.cancel = () => {
-    document.removeEventListener("visibilitychange", showAgain)
+    stop()
     state.cancel = undefined
   }
 }

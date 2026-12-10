@@ -40,6 +40,12 @@
       "import": "./dist/server.js",
       "default": "./dist/server.js"
     },
+    "./agent": {
+      "types": "./dist/agent.d.ts",
+      "bun": "./src/agent.ts",
+      "import": "./dist/agent.js",
+      "default": "./dist/agent.js"
+    },
     "./locale": {
       "types": "./dist/locale.d.ts",
       "bun": "./src/locale.ts",
