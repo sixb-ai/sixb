@@ -50,6 +50,51 @@ export const githubAppConnector = defineConnector(
 )
 ```
 
+### A GitHub App on several accounts
+
+Leave out `installationId` when the App is installed on more than one account, such as your
+organization and the clients whose repositories you work in. Each request then uses the
+installation of the repository (`/repos/{owner}/{repo}/...`) or organization (`/orgs/{org}/...`)
+it addresses, looked up once per account:
+
+```ts
+export const githubConnector = defineConnector(
+  "github",
+  github({
+    auth: {
+      app: {
+        appId: process.env.GITHUB_APP_ID!,
+        privateKey: process.env.GITHUB_APP_PRIVATE_KEY!,
+      },
+    },
+  })
+)
+```
+
+The client also lists the App's installations and pins a client to one of them:
+
+```ts
+let pageToken: string | undefined
+do {
+  const page = await gh.installations.list({ pageToken })
+  for (const installation of page.items) {
+    const repositories = await gh.installation(installation.id).repositories.list()
+  }
+  pageToken = page.nextPageToken
+} while (pageToken)
+```
+
+- A request that addresses neither a repository nor an organization, such as
+  `gh.users.getAuthenticated()`, fails: send it through `gh.installation(id)`.
+- A repository whose account has not installed the App fails with "The GitHub App is not installed
+  on owner/repo", without retrying. The next request looks again, so a new installation works at
+  once.
+- When an account uninstalls the App, its next token request fails and the account is forgotten;
+  a reinstall is found on the request after.
+- Make the App public (its settings, **Advanced**, **Make public**) so that other accounts can
+  install it. An account that installs it reaches nothing of yours, but its repositories become
+  readable by your project: decide in your syncs which installations to read.
+
 ### Managed OAuth connections
 
 Register `https://<sixb-api-origin>/auth/connectors/callback` as a Callback URL on your GitHub App
@@ -76,7 +121,7 @@ export const githubConnector = defineConnector(
 | Option          | Description                                                              |
 | --------------- | ------------------------------------------------------------------------ |
 | `token`         | Static GitHub token (or pass `auth: { token }`).                         |
-| `auth.app`      | GitHub App installation credentials (`appId`, `privateKey`, `installationId`). |
+| `auth.app`      | GitHub App credentials (`appId`, `privateKey`, and an optional `installationId`). |
 | `auth.oauth`    | OAuth client credentials (`clientId`, `clientSecret`, optional `webBaseUrl`, `scopes`, `pkce`). |
 | `baseUrl`       | API base URL for GitHub Enterprise Cloud or Server.                      |
 | `webhookSecret` | Secret used to verify inbound webhooks. See [Webhooks](#webhooks).       |

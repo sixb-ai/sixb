@@ -22,6 +22,13 @@ export type {
   RerunWorkflowRunOptions,
   WorkflowRunAttemptOptions,
 } from "./actions"
+export type {
+  GitHubAppClient,
+  GitHubAppInstallationsApi,
+  GitHubInstallation,
+  GitHubInstallationClient,
+  GitHubInstallationRepositoriesApi,
+} from "./apps"
 export type { ListAssigneesOptions, RepositoryAssigneesApi } from "./assignees"
 export type {
   GitHubAttachment,
@@ -143,6 +150,7 @@ export type {
 export type { ListMilestonesOptions, RepositoryMilestonesApi } from "./milestones"
 export type {
   GitHubAppAuthOptions,
+  GitHubAppConnectorOptions,
   GitHubCommonOptions,
   GitHubConnectorOptions,
   GitHubOAuthAuthOptions,
