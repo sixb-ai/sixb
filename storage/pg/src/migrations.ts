@@ -511,6 +511,7 @@ export const postgresStorageMigrations = defineStorageMigrations<PostgresMigrati
     pgSql("134-workflow-node-conditions", workflowNodeConditionsSql),
     pgSql("135-workflow-children", workflowChildrenSql),
     pgSql("136-workflow-run-retries", workflowRunRetriesSql),
+    pgSql("137-links-full-key-indexes", linksFullKeyIndexesSql),
   ],
 })
 
@@ -675,3 +676,6 @@ import workflowNodeConditionsSql from "./migrations/134-workflow-node-conditions
 }
 import workflowChildrenSql from "./migrations/135-workflow-children.sql" with { type: "text" }
 import workflowRunRetriesSql from "./migrations/136-workflow-run-retries.sql" with { type: "text" }
+import linksFullKeyIndexesSql from "./migrations/137-links-full-key-indexes.sql" with {
+  type: "text",
+}
