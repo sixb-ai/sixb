@@ -73,9 +73,10 @@ useInvalidateOnEvent(
 
 To keep every cached object query current, mount `useObjectQueryLiveUpdates` once near the root. A
 query refreshes only when a type it reads changes, through its filters, traversals or expansions.
-Changes gather for a second, and while the page is hidden, so a burst of writes refreshes each query
-at most once a second. A query already fetching finishes first, then reads again, and a reconnect
-refreshes everything:
+Changes gather for a second, and while the page is hidden (in React Native, while the app is in the
+background, once [AppState reaches `focusManager`](overview.md#tools-outside-the-browser)), so a burst
+of writes refreshes each query at most once a second. A query already fetching finishes first, then
+reads again, and a reconnect refreshes everything:
 
 ```tsx
 import { useObjectQueryLiveUpdates } from "@sixb/client/hooks"

@@ -1,7 +1,6 @@
-import type { AgentToolDefinition, InferAgentToolInput, InferAgentToolOutput } from "@sixb/core"
 import { Component, createContext, memo, type ReactNode, useContext, useMemo } from "react"
 import type { NormalizedPart, NormalizedTool } from "../parts"
-import { type AgentToolView, type AgentToolViewProps, agentToolViews } from "./define"
+import { type AgentToolView, agentToolViews, toolViewProps } from "./define"
 
 type AgentToolViews = ReadonlyMap<string, AgentToolView>
 
@@ -89,30 +88,6 @@ export function ProjectToolView({
       <View {...toolViewProps(tool)} />
     </ToolViewBoundary>
   )
-}
-
-type Input = InferAgentToolInput<AgentToolDefinition>
-type Output = InferAgentToolOutput<AgentToolDefinition>
-
-// The browser has the tool's types, not its schema: the view takes what the server saved or
-// streamed for the call as the tool's input and output.
-export function toolViewProps(tool: NormalizedTool): AgentToolViewProps {
-  switch (tool.state) {
-    case "input-streaming":
-      return tool.inputText === undefined
-        ? { state: tool.state }
-        : { state: tool.state, inputText: tool.inputText }
-    case "input-available":
-      return { state: tool.state, input: tool.input as Input }
-    case "output-available":
-      return { state: tool.state, input: tool.input as Input, output: tool.output as Output }
-    case "output-error":
-      return {
-        state: tool.state,
-        ...(tool.input === undefined ? {} : { input: tool.input }),
-        errorText: tool.errorText ?? "",
-      }
-  }
 }
 
 /**

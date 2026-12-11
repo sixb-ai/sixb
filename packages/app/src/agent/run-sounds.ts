@@ -114,7 +114,8 @@ const followed = new Map<string, ReconnectingSocket>()
  * end. Call it where the turn starts, close to the reader's click or key.
  */
 export function watchRun(run: { readonly id: string; readonly threadId: string }) {
-  if (typeof window === "undefined" || followed.has(run.id) || readRunSound() === "off") return
+  // Only a page tells whether the reader watched the turn end; React Native has none to ask.
+  if (typeof document === "undefined" || followed.has(run.id) || readRunSound() === "off") return
   audioContext()
 
   // Closing the socket drops what it still receives, so a run ends once.

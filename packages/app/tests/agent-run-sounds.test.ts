@@ -191,6 +191,20 @@ describe("a sound when the agent's turn ends", () => {
     expect(notes).toEqual(DONE)
   })
 
+  // Removal proof: check for `window` again at the top of watchRun. React Native has one, so the run
+  // is followed, and its end reads `document`, which React Native lacks.
+  test("follows nothing where there is a window but no page, as in React Native", () => {
+    const page = Object.getOwnPropertyDescriptor(globalThis, "document")
+    Reflect.deleteProperty(globalThis, "document")
+    try {
+      watchRun({ id: "run_native", threadId: "thread" })
+    } finally {
+      if (page) Object.defineProperty(globalThis, "document", page)
+    }
+
+    expect(sockets).toEqual([])
+  })
+
   test("says a call waits for you, and nothing for a turn someone stopped", () => {
     focused = false
     watchRun({ id: "run_held", threadId: "thread" })

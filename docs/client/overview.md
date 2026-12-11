@@ -88,6 +88,15 @@ await signOutSixbSession({ baseUrl, store })
 
 The access token lasts 15 minutes. The client refreshes it before it expires, and once more if the API rejects it, so the user stays signed in while the tool is used. The session ends after the API's idle timeout without use, or when it is signed out or revoked; the client then clears the store and calls `onSessionEnded`. The session appears under the tool's name in the user's sessions, on **Settings › Personal** in the app.
 
+A React Native app signs in the same way and keeps the session in the Keychain or Keystore. Live subscriptions use it too. To hold [live object queries](events.md) while the app is in the background, report AppState to TanStack Query's `focusManager`, as its React Native guide shows:
+
+```ts
+import { focusManager } from "@tanstack/react-query"
+import { AppState } from "react-native"
+
+AppState.addEventListener("change", (status) => focusManager.setFocused(status === "active"))
+```
+
 ## Call the API
 
 API functions accept `path`, `query`, and `body` options matching the endpoint. Set `throwOnError` to reject failed requests:

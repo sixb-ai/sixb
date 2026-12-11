@@ -244,9 +244,10 @@ export function apiFileUrl(address: string): string {
  */
 function contentUrl(routePath: string, query: Record<string, string>, baseUrl?: string): string {
   const params = new URLSearchParams(query)
-  const base = baseUrl ?? client.getConfig().baseUrl
-  if (!base && typeof window === "undefined") return withSharedAccess(`${routePath}?${params}`)
-  const url = new URL(routePath, base ?? window.location.origin)
+  // React Native has a `window` without a location, so ask for the location itself.
+  const base = baseUrl ?? client.getConfig().baseUrl ?? globalThis.location?.origin
+  if (!base) return withSharedAccess(`${routePath}?${params}`)
+  const url = new URL(routePath, base)
   url.search = params.toString()
   return withSharedAccess(url.toString())
 }

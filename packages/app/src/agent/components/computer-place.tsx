@@ -17,6 +17,7 @@ import type { PlaceComputer } from "../hooks/use-new-thread-place"
 import type { ThreadPlace, ThreadPlaceBusy } from "../hooks/use-thread-place"
 import { useAgentMessages } from "../i18n"
 import type { AgentThread } from "../types"
+import { folderName, shownFolder } from "../utils/folders"
 import {
   COMPOSER_MENU_ROW_CLASS_NAME,
   COMPOSER_MENU_ROW_SELECTED_CLASS_NAME,
@@ -29,19 +30,6 @@ import {
 
 /** Where a conversation runs on its owner's computer, as its owner reads it. */
 export type ThreadComputer = NonNullable<AgentThread["computer"]>
-
-/** A folder as its owner reads it: their home folder as `~`. */
-export function shownFolder(folder: string): string {
-  return folder.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~")
-}
-
-/**
- * A folder by its name, as a place reads everywhere in running text: its path is only the menu's
- * second line and a tooltip.
- */
-export function folderName(folder: string): string {
-  return folder.split("/").filter(Boolean).at(-1) ?? folder
-}
 
 /**
  * A computer and the folder there, as the header writes them: the computer's name capped so the
