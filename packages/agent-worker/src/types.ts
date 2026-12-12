@@ -13,6 +13,7 @@ import type { AgentExecutionHost } from "@sixb/core/internal/agent-execution"
 import type { StreamSink } from "@sixb/core/internal/agents"
 import type { SandboxConnectionTokenAccess } from "@sixb/core/internal/connector-connections"
 import type { LoggingService } from "@sixb/core/internal/logging"
+import type { WorkerBudget } from "@sixb/core/internal/workers"
 import type {
   AgentStorage,
   AiCostStorage,
@@ -88,6 +89,8 @@ export interface AgentWorkerOptions {
    * run in its worker, under its lease. Defaults to 4.
    */
   readonly subagentConcurrencyPerRun?: number
+  /** Holds the worker to its memory, as one started on its own is. Its work has no size. */
+  readonly budget?: WorkerBudget
   /** Stream routing seam. Defaults to broker backed. */
   readonly streamSink?: StreamSink
 }

@@ -42,7 +42,7 @@ the host requirements (`src/check/`) and ships releases.
   `ExecStart` is the slot's launcher, `deploy/<slot>`: its release's supervisor
   (`src/server/supervisor.ts`) with that release's Bun, over `deploy/<slot>.json`. Lingering starts
   the live slot at boot. Stopping a slot's service signals only the supervisor (`KillMode=mixed`),
-  which gives the API and workers up to five minutes to finish their work; the next deploy gives
+  which gives the API up to five minutes to finish its work; the next deploy gives
   a slot still draining ten seconds more before it takes the slot over.
 - **The supervisor** restarts a process that exits, waiting `restartDelayMs` times its restart
   count up to a cap, restarts one past `maxMemory`, and rotates logs at 20 MB. A manifest with

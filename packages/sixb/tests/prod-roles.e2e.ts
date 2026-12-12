@@ -115,6 +115,7 @@ function eventTypes(logEntries: readonly Record<string, unknown>[]): string[] {
   return logEntries.map((entry) => String(entry.type))
 }
 
+/** Runs `sixb <args>` against the fixture, such as `["serve", "api"]` or `["worker", "sync"]`. */
 async function startRole(
   args: readonly string[],
   options: {
@@ -127,7 +128,7 @@ async function startRole(
   tempDirs.push(tempDir)
 
   return startRoleUntilReadyThenStop({
-    cmd: ["bun", cliEntry, "serve", ...args, "--entry", options.entry ?? fixtureEntry],
+    cmd: ["bun", cliEntry, ...args, "--entry", options.entry ?? fixtureEntry],
     cwd: repoRoot,
     logPath,
     whileReady: options.whileReady,
@@ -156,7 +157,7 @@ const backgroundRoles: Array<{
   command: readonly string[]
   expectProviderClose?: boolean
 }> = [
-  { name: "orchestrator", command: ["orchestrator"] },
+  { name: "serve orchestrator", command: ["serve", "orchestrator"] },
   { name: "worker sync", command: ["worker", "sync"], expectProviderClose: true },
   { name: "worker lake", command: ["worker", "lake"], expectProviderClose: true },
 ]
@@ -198,6 +199,7 @@ describe("role startup connection budget", () => {
     async () => {
       const [appPort, apiPort] = await getFreePorts(2)
       const { ready, logEntries } = await startRole([
+        "serve",
         "api",
         "--port",
         String(appPort),
@@ -249,6 +251,7 @@ describe("role startup connection budget", () => {
       // panel, and requiring it made the documented production command exit non-zero.
       const { ready, logEntries } = await startRole(
         [
+          "serve",
           "app",
           "--port",
           String(appPort),
@@ -297,6 +300,7 @@ describe("role startup connection budget", () => {
 
       const { ready } = await startRole(
         [
+          "serve",
           "app",
           "--port",
           String(port),
@@ -337,7 +341,7 @@ describe("role startup connection budget", () => {
   test(
     "sixb serve orchestrator --no-migrate starts without migrating storage",
     async () => {
-      const { ready, logEntries } = await startRole(["orchestrator", "--no-migrate"])
+      const { ready, logEntries } = await startRole(["serve", "orchestrator", "--no-migrate"])
 
       expect(ready).toBe(true)
       expect(logEntries.some((entry) => entry.type === "storage:migrate")).toBe(false)

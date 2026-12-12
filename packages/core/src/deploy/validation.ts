@@ -1,9 +1,4 @@
-import {
-  DEPLOY_SERVICES,
-  DEPLOY_WORKER_TYPES,
-  isDeployHttpService,
-  isDeploySingletonService,
-} from "./services"
+import { DEPLOY_SERVICES, isDeployHttpService } from "./services"
 import type { DeployConfig } from "./types"
 
 type UnknownRecord = Record<string, unknown>
@@ -65,6 +60,9 @@ function services(value: unknown): void {
   knownKeys(config, DEPLOY_SERVICES, "services", {
     atlas: "Atlas's pages are part of the app now; remove the setting and configure `app`.",
     scheduler: "The orchestrator runs cron schedules now; remove the setting.",
+    workers:
+      "The orchestrator starts a worker when work waits, so workers are no service; remove the " +
+      "setting. The `workers` provider in `createSixb` says where they run and how much room they get.",
   })
 
   for (const service of DEPLOY_SERVICES) {
@@ -83,21 +81,12 @@ function services(value: unknown): void {
           instances: "HTTP services run one process each.",
         })
       }
-    } else if (isDeploySingletonService(service)) {
+    } else {
       knownKeys(options, ["env", "process"], path)
       if (options.process !== undefined) {
         processOptions(options.process, `${path}.process`, PROCESS_OPTIONS, {
           instances: `The ${service} runs exactly one process: a second would duplicate its work.`,
         })
-      }
-    } else {
-      knownKeys(options, ["types", "concurrency", "env", "process"], path)
-      if (options.types !== undefined) workerTypes(options.types, `${path}.types`)
-      if (options.concurrency !== undefined) {
-        workerConcurrency(options.concurrency, `${path}.concurrency`)
-      }
-      if (options.process !== undefined) {
-        processOptions(options.process, `${path}.process`, SCALABLE_PROCESS_OPTIONS)
       }
     }
 
@@ -128,49 +117,6 @@ function processes(value: unknown): void {
       processOptions(options.process, `${path}.process`, SCALABLE_PROCESS_OPTIONS)
     }
   }
-}
-
-function workerTypes(value: unknown, path: string): void {
-  if (value === "all") return
-  if (!Array.isArray(value) || value.length === 0) {
-    throw new Error(`[SixbDeploy] ${path} must be "all" or a non-empty list of worker types.`)
-  }
-  const seen = new Set<string>()
-  for (const workerType of value) {
-    if (workerType === "action") throw removedActionWorker(path)
-    if (!(DEPLOY_WORKER_TYPES as readonly unknown[]).includes(workerType)) {
-      throw new Error(
-        `[SixbDeploy] ${path} has unknown worker type ${JSON.stringify(workerType)}. ` +
-          `Available: ${DEPLOY_WORKER_TYPES.join(", ")}.`
-      )
-    }
-    if (seen.has(workerType)) {
-      throw new Error(`[SixbDeploy] ${path} lists ${workerType} more than once.`)
-    }
-    seen.add(workerType)
-  }
-}
-
-function workerConcurrency(value: unknown, path: string): void {
-  const config = record(value, path)
-  for (const [workerType, concurrency] of Object.entries(config)) {
-    if (workerType === "action") throw removedActionWorker(path)
-    if (!(DEPLOY_WORKER_TYPES as readonly string[]).includes(workerType)) {
-      throw new Error(
-        `[SixbDeploy] ${path} has unknown worker type "${workerType}". ` +
-          `Available: ${DEPLOY_WORKER_TYPES.join(", ")}.`
-      )
-    }
-    positiveInteger(concurrency, `${path}.${workerType}`)
-  }
-}
-
-/** `"action"` was a worker type until Actions ran in the process that requests them. */
-function removedActionWorker(path: string): Error {
-  return new Error(
-    `[SixbDeploy] ${path} names "action", which is no longer a worker type: Actions run in the ` +
-      "process that requests them (API, workflows, syncs). Remove it."
-  )
 }
 
 function processOptions(

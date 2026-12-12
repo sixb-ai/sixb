@@ -4,8 +4,8 @@ Job worker for lake work that must not run in the process that asks for it: rete
 writing ingested changes. It claims their `jobs` rows, so lake work never takes a slot from the
 syncs and pipelines that write the lake, and the orchestrator never touches the catalog.
 
-You normally do not import it. `sixb serve worker lake` and `sixb serve worker-group` construct it
-for you, and `sixb dev` starts it when lake retention runs on its own or a dataset can be ingested.
+You normally do not import it. `sixb worker lake`, which the orchestrator starts as lake work
+waits, constructs it for you, and `sixb dev` starts it when lake retention runs on its own or a dataset can be ingested.
 
 ## What it runs
 
@@ -64,9 +64,8 @@ await worker.start()
 When retention does not run on its own and no dataset can be ingested, nothing requests any work
 and the worker idles, so a deployment can always list it.
 
-Four jobs run at once by default, so the flushes of several datasets run together and beside a long
-retention run, of which there is one at a time. Set `--concurrency` on `sixb serve worker lake`, or
-`SIXB_LAKE_WORKER_CONCURRENCY`.
+Four jobs run at once (`lakeWorkerKind.slots`), so the flushes of several datasets run together and
+beside a long retention run, of which there is one at a time.
 
 ## Verification
 

@@ -3,6 +3,7 @@ export { JOB_MAX_ATTEMPTS } from "./plan"
 export type {
   ClaimedJob,
   ClaimNextJobInput,
+  CountReadyJobsInput,
   JobExecution,
   JobLeaseInput,
   JobRecord,

@@ -11,7 +11,7 @@ function logFixtureEvent(entry: Record<string, unknown>): void {
  * A broker that behaves like `InMemoryBroker` and declares `scope: "shared"`, which is what lets
  * a production-role fixture boot past the shareability guard on a single-process test host.
  *
- * Shared by the `prod-roles` and `worker-group` fixtures.
+ * Shared by the `prod-roles` and `worker` fixtures.
  */
 export class SharedBroker implements Broker {
   readonly scope = "shared" as const

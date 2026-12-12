@@ -123,7 +123,6 @@ describe("deploy release", () => {
       ["api", "http"],
       ["app", "http"],
       ["orchestrator", "singleton"],
-      ["workers", "workers"],
     ])
     expect(built.bunVersion).toBe("1.4.2")
     expect(commandLine(built, "api")).toBe(
@@ -132,7 +131,6 @@ describe("deploy release", () => {
     expect(service(built, "api").http?.readinessPath).toBe("/ready")
     expect(commandLine(built, "app")).toBe("sixb serve app --host 127.0.0.1 --port 3001")
     expect(commandLine(built, "orchestrator")).toBe("sixb serve orchestrator --no-migrate")
-    expect(commandLine(built, "workers")).toBe("sixb serve worker-group --no-migrate")
     // No `env` step: a project without a source keeps its own `.env`.
     expect(built.steps).toEqual({
       build: [{ program: "sixb", args: ["build"] }],
@@ -140,22 +138,14 @@ describe("deploy release", () => {
     })
   })
 
-  // Reproduce: rename `--no-migrate` or `--concurrency` in command-line.ts, or drop an
+  // Reproduce: rename `--no-migrate` in command-line.ts, or drop an
   // option from a role's command, and this fails for the release that uses it.
   test("starts every Sixb service with a command the CLI accepts", () => {
-    const built = release({
-      services: {
-        workers: {
-          types: ["sync", "agent"],
-          concurrency: { sync: 2, agent: 8 },
-        },
-      },
-    })
+    const built = release()
     const roles: Readonly<Record<string, ProductionRole>> = {
       api: "api",
       app: "app",
       orchestrator: "orchestrator",
-      workers: "worker-group",
     }
 
     for (const entry of built.services) {
@@ -180,16 +170,13 @@ describe("deploy release", () => {
       kind: "command",
       id: "env:pull",
     })
-    expect(commandLine(built, "workers")).toBe(
-      "sixb serve worker-group sync agent --concurrency sync=2 --concurrency agent=8 --no-migrate"
-    )
   })
 
-  // The API and the workers run Actions in process, and wait for those in flight before closing
-  // storage. Guard proof: drop either service from `ACTION_HOST_SERVICES` in
-  // `src/lib/deploy-release.ts`, or raise the drain bound in core past the default, and a graceful
-  // restart kills Actions that service was still running.
-  test("lets a stopping API or worker group finish the Actions it is running", () => {
+  // The API waits for the Actions in flight before closing storage, and the orchestrator for its
+  // workers, which finish within the same bound. Guard proof: drop either service from
+  // `DRAINING_SERVICES` in `src/lib/deploy-release.ts`, or raise the drain bound in core past the
+  // default, and a graceful restart kills work that service was still letting finish.
+  test("lets a stopping API or orchestrator finish the work it holds", () => {
     const built = release()
 
     expect(
@@ -200,17 +187,16 @@ describe("deploy release", () => {
     ).toEqual([
       ["api", true],
       ["app", false],
-      ["orchestrator", false],
-      ["workers", true],
+      ["orchestrator", true],
     ])
     const overridden = release({
       services: {
         api: { process: { killTimeoutMs: 60_000 } },
-        workers: { process: { killTimeoutMs: 5_000 } },
+        orchestrator: { process: { killTimeoutMs: 5_000 } },
       },
     })
     expect(service(overridden, "api").process.killTimeoutMs).toBe(60_000)
-    expect(service(overridden, "workers").process.killTimeoutMs).toBe(5_000)
+    expect(service(overridden, "orchestrator").process.killTimeoutMs).toBe(5_000)
   })
 
   test("gives every service the public origins, then its own environment", () => {
@@ -230,7 +216,7 @@ describe("deploy release", () => {
       SIXB_ERROR_EMAIL_TO: "ops@example.com",
     })
     expect(service(built, "api").env).toEqual({ ...built.env, POSTGRES_POOL_MAX: "6" })
-    expect(service(built, "workers").env).toEqual(built.env)
+    expect(service(built, "app").env).toEqual(built.env)
     expect(service(built, "app").http).toEqual({
       host: "127.0.0.1",
       port: 3001,
@@ -350,21 +336,14 @@ describe("deploy source", () => {
 })
 
 describe("lake retention in a deploy config", () => {
-  test("says nothing when both halves deploy", () => {
+  test("says nothing while the orchestrator deploys", () => {
     expect(lakeRetentionDetails(undefined)).toEqual([])
-    expect(lakeRetentionDetails({ workers: { types: "all" } })).toEqual([])
-    expect(lakeRetentionDetails({ workers: { types: ["sync", "lake"] } })).toEqual([])
+    expect(lakeRetentionDetails({ api: false })).toEqual([])
   })
 
-  test("names a worker list that leaves `lake` out", () => {
-    expect(lakeRetentionDetails({ workers: { types: ["sync"] } })).toEqual([
-      "Not deployed: a `lake` worker runs it.",
-    ])
-  })
-
-  test("names turned off workers and a turned off orchestrator together", () => {
-    expect(lakeRetentionDetails({ orchestrator: false, workers: false })).toEqual([
-      "Not deployed: the orchestrator requests it, and a `lake` worker runs it.",
+  test("names a turned off orchestrator, which starts the `lake` worker too", () => {
+    expect(lakeRetentionDetails({ orchestrator: false })).toEqual([
+      "Not deployed: the orchestrator requests it, and starts the `lake` worker that runs it.",
     ])
   })
 })
@@ -596,12 +575,12 @@ export default {
     expect(logs.output).toContain("northline api tail=5 follow=false")
 
     const restart = await deploy(env, () =>
-      runDeployControl({ action: "restart", service: "workers", cwd: root })
+      runDeployControl({ action: "restart", service: "orchestrator", cwd: root })
     )
     expect(restart.error).toBeUndefined()
     expect(restart.output).toContain("northline is running")
     expect(await records(recordPath)).toEqual([
-      { action: "restart", service: "workers", name: "northline" },
+      { action: "restart", service: "orchestrator", name: "northline" },
     ])
   })
 
@@ -625,20 +604,20 @@ export default {
   })
 
   // Reproduce: leave `lakeWorkChecks` out of runDeployCheck, or `warnings` out of the views.
-  test("shows a worker list without `lake` in the check, the dry run and the deploy", async () => {
+  test("shows a turned off orchestrator in the check, the dry run and the deploy", async () => {
     const root = await repository({
       "package.json": JSON.stringify({ packageManager: "bun@1.4.2" }),
       "sixb.deploy.ts": recordingConfig.replace(
         'name: "northline",',
-        'name: "northline",\n  services: { workers: { types: ["sync", "pipeline"] } },'
+        'name: "northline",\n  services: { orchestrator: false },'
       ),
     })
     const env = { DEPLOY_RECORD: join(await tempDir(), "record.jsonl") }
 
     const check = await deploy(env, () => runDeployCheck({ cwd: root }))
     expect(check.exitCode ?? 0).toBe(0)
-    expect(check.output).toContain("Not deployed: a `lake` worker runs it.")
-    expect(check.output).toContain("Not deployed: a `lake` worker writes what `ingest` stores.")
+    expect(check.output).toContain("starts the `lake` worker that runs it.")
+    expect(check.output).toContain("starts the `lake` worker that writes what `ingest` stores.")
     expect(check.output).toContain("2 to look at")
 
     const dryRun = await deploy(env, () => runDeploy({ cwd: root, dryRun: true }))
@@ -657,12 +636,7 @@ export default {
     expect(result.error).toBeUndefined()
     const built = JSON.parse(result.output) as DeployRelease
     expect(built.target).toEqual({ kind: "ssh", location: "sixb@203.0.113.10" })
-    expect(built.services.map((entry) => entry.name)).toEqual([
-      "api",
-      "app",
-      "orchestrator",
-      "workers",
-    ])
+    expect(built.services.map((entry) => entry.name)).toEqual(["api", "app", "orchestrator"])
     expect(service(built, "api").http?.port).toBe(3002)
     expect(service(built, "app").http?.publicOrigin).toBe("https://ops.example.com")
   })

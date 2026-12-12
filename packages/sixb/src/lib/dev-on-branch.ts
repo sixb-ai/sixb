@@ -483,7 +483,7 @@ const WORKER_WAIT_MS = 60_000
 export function waitingText(branch: BranchSummary, elapsedMs: number): string {
   const waited = elapsedMs >= 5_000 ? ` ${Math.round(elapsedMs / 1000)} s` : ""
   if (!branch.claimed && elapsedMs >= WORKER_WAIT_MS) {
-    return `Waiting for production's branch worker…${waited} Check that 'sixb serve worker branches' runs next to production.`
+    return `Waiting for production's branch worker…${waited} Check production's orchestrator: it starts the branch worker, and its output says why none runs.`
   }
   return `Copying production's data…${waited}`
 }

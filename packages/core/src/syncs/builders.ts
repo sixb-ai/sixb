@@ -6,6 +6,7 @@ import {
 import type { DatasetDefinition } from "../datasets"
 import type { ScheduleDefinition, ScheduleReference } from "../schedules"
 import { isScheduleDefinition } from "../schedules"
+import { workerSizeOf } from "../workers/sizes"
 import { SyncValidationError } from "./errors"
 import type {
   BatchSyncConfig,
@@ -41,7 +42,10 @@ function assertConnectorMode(syncId: string, connector: ConnectorDefinition, mod
   )
 }
 
-function normalizeBatchSyncConfig(options: BatchSyncConfig | undefined): BatchSyncDefinitionConfig {
+function normalizeBatchSyncConfig(
+  id: string,
+  options: BatchSyncConfig | undefined
+): BatchSyncDefinitionConfig {
   const mode = options?.mode ?? "snapshot"
 
   if (mode !== "snapshot" && mode !== "append" && mode !== "merge") {
@@ -53,6 +57,7 @@ function normalizeBatchSyncConfig(options: BatchSyncConfig | undefined): BatchSy
   return {
     kind: "batch",
     mode,
+    size: workerSizeOf(options?.resources, `Sync '${id}'`),
   }
 }
 
@@ -82,7 +87,7 @@ export function defineSync<TId extends string>(
 ): SyncBuilder<TId, never, SyncMode> {
   assertNonEmpty(id, "id")
 
-  const config = normalizeBatchSyncConfig(options)
+  const config = normalizeBatchSyncConfig(id, options)
   const triggers: ScheduleReference[] = []
 
   function createBuilder<TCheckpoint>(): SyncBuilder<TId, TCheckpoint, SyncMode> {

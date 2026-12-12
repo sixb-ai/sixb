@@ -5,6 +5,7 @@ import { assertSyncRunExecution } from "@sixb/core/internal/sync-run-storage-pro
 import type {
   CancelLostRunInput,
   ClaimNextRunInput,
+  CountReadyInput,
   ExecutionStorage,
   FinishSyncRunInput,
   HandBackRunInput,
@@ -17,6 +18,7 @@ import type {
   OldestQueuedSyncRunInput,
   PrepareSyncRunCommitInput,
   QueueSyncRunInput,
+  ReadyCount,
   RenewRunInput,
   RequestedRun,
   SyncRunRecord,
@@ -29,6 +31,7 @@ import type { SqlParameter } from "./pg-client"
 import {
   cancelLostPgRun,
   claimNextPgRun,
+  countReadyPgRuns,
   handBackPgRun,
   listLostPgRuns,
   lockHeldPgRun,
@@ -55,6 +58,7 @@ const ONE_RUN_PER_SYNC: PgRunGroup<SyncRunRecord> = {
 const SYNC_RUNS: PgRunTable<DatabaseRow, SyncRunRecord> = {
   name: "sync_runs",
   returning: "*, checkpoint IS NOT NULL AS checkpoint_present",
+  sized: true,
   group: ONE_RUN_PER_SYNC,
   toRun: rowToSyncRunRecord,
   notFound: (projectId, id) =>
@@ -97,6 +101,7 @@ export class PgSyncRunStorage implements SyncRunStorage {
           connection_id,
           dataset_id,
           mode,
+          size,
           status,
           queued_at,
           started_at,
@@ -110,6 +115,7 @@ export class PgSyncRunStorage implements SyncRunStorage {
           ${input.connectionId ?? null},
           ${input.datasetId},
           ${input.mode},
+          ${input.size ?? "small"},
           ${"queued"},
           ${input.queuedAt ?? new Date()},
           ${null},
@@ -132,7 +138,11 @@ export class PgSyncRunStorage implements SyncRunStorage {
   }
 
   async claimNext(input: ClaimNextRunInput): Promise<TakenRun<SyncRunRecord> | null> {
-    return claimNextPgRun(this.sql, SYNC_RUNS, input.projectId)
+    return claimNextPgRun(this.sql, SYNC_RUNS, input)
+  }
+
+  countReady(input: CountReadyInput): Promise<readonly ReadyCount[]> {
+    return countReadyPgRuns(this.sql, SYNC_RUNS, input)
   }
 
   async renew(input: RenewRunInput): Promise<boolean> {
@@ -437,6 +447,7 @@ function rowToSyncRunRecord(row: DatabaseRow): SyncRunRecord {
     ...(row.connection_id === null ? {} : { connectionId: row.connection_id }),
     datasetId: row.dataset_id,
     mode: row.mode,
+    size: row.size,
     status: row.status,
     ...pgRunExecutionFields(row),
     availableAt: row.available_at ? new Date(row.available_at) : undefined,
@@ -476,6 +487,7 @@ interface DatabaseRow extends PgRunExecutionColumns {
   connection_id: string | null
   dataset_id: string
   mode: SyncRunRecord["mode"]
+  size: SyncRunRecord["size"]
   status: SyncRunRecord["status"]
   available_at: Date | string | null
   commit_prepared_at: Date | string | null

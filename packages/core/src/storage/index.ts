@@ -640,6 +640,7 @@ export { InMemoryStorage } from "./in-memory"
 export type {
   ClaimedJob,
   ClaimNextJobInput,
+  CountReadyJobsInput,
   JobExecution,
   JobLeaseInput,
   JobRecord,
@@ -985,9 +986,11 @@ export {
 export type {
   CancelLostRunInput,
   ClaimNextRunInput,
+  CountReadyInput,
   HandBackRunInput,
   ListLostRunsInput,
   LostRunBounds,
+  ReadyCount,
   RenewRunInput,
   RunExecution,
   TakenRun,
@@ -1080,6 +1083,7 @@ export type {
   CancelWorkflowAgentNodeRunInput,
   CancelWorkflowRunInput,
   ClaimNextWorkflowRunInput,
+  CountReadyWorkflowRunsInput,
   CreateWorkflowAgentNodeRunInput,
   FinishWorkflowAgentNodeRunInput,
   FinishWorkflowNodeRunInput,

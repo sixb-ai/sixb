@@ -59,12 +59,82 @@ so a run taken twice is impossible rather than a duplicate to detect.
 
 `keepLease` is the renewal and the giving up, shared by `RunClaimWorker`, `JobWorker` and the agent
 worker; `holdClaim` holds one claimed run or workflow agent node through it, and `claimLoop` runs
-the slots and the idle look. Storage renews only a live lease under the same token, so a renewal
+the slots and the idle look for all three. The agent worker also wakes its loop when a turn is
+queued (`ClaimWake`), so an answer starts without waiting out the look. Storage renews only a live lease under the same token, so a renewal
 that returns false means the run is no longer this worker's: another claim took it, or its lease
 ended, or it was handed back. The execution aborts and hands nothing back. A worker with nothing to take looks again a second later, or as soon as a run it held
 ends, since that may leave the next run of the same sync ready. Runs of one pipeline or projection
 have no such rule: a pipeline's run side by side, each step committing against the version it read,
 and a projection's each replace against their own dataset version.
+
+### A worker started for one size
+
+A worker started for one size (`sixb worker <kind> --size <size>`) gets a `WorkerBudget`: its size,
+the memory it may use (the size's, or less: its container's limit, or the cap its provider sets in
+`SIXB_WORKER_MEMORY_MB`, as `LocalWorkers` does on a machine with less to spare), and a reading of
+its resident memory. `claimLoop` holds it to that. Without a budget, as in `sixb dev`, a worker claims every size
+and none of this applies.
+
+| | The worker |
+| --- | --- |
+| A claim | takes only its size (`claimNext({ size })`); work with no size, such as jobs and agent nodes, ignores it |
+| Holding anything | claims first tries only (`firstTryOnly`): a retry waits for a worker of its own |
+| Holding a retry | claims nothing else, so work that failed once can't take other work down with it again |
+| Over 60% of its memory | claims nothing more, lets what it holds finish, and its run ends `finished`; one that starts over it runs one thing first, so a small machine still gets work done |
+| Over all of its memory | aborts what it holds with `WorkerOutOfMemoryError`, which spends each attempt, then ends `finished` |
+
+Memory is read before every claim and every tenth of a second. A run that allocates fast holds the
+worker's thread, so it can grow past its memory before the worker reads it; `LocalWorkers` reads its
+workers' memory from outside and kills one a tenth past it (see its README). A claim still pending after 60 s counts as
+failed: postgres.js can leave a query pending for good across a server restart, and a worker
+waiting on one would never go idle or drain. A stop hands its claims back at no cost; an
+out-of-memory abort is a failed attempt (`stoppedByWorker`), so its run retries after its backoff,
+alone, in a fresh worker. A hand-back gives its attempt back, so a run a deploy stopped is still a
+first try. DuckDB in such a worker gets the size's CPUs as `threads` and 40% of its memory as
+`memory_limit`, read from `SIXB_WORKER_SIZE` and the cap.
+
+`sixb worker` stops three ways. SIGTERM drains: what it holds gets 60 s, then is handed back.
+SIGUSR2 retires: it claims nothing more and lets what it holds finish however long it takes, which
+is how the orchestrator makes room. A parent that is gone drains, as SIGTERM does. Once told to
+stop or drain, it exits 5 s past the drain whatever is still open, since an orphan has no one to
+kill it. Retired or orphaned while it loads, it exits before it claims anything.
+
+### Starting workers on demand
+
+In production nothing runs a worker until work waits for one. `OnDemandWorkers`, in the
+orchestrator, looks every 2 s, and at once when a kind's `wakeOn` fires (a queued turn): it asks each
+kind what its claims would take (`ready`, the store's `countReady`), and asks the project's
+`WorkerProvider` for workers, the longest-waiting kind and size first.
+
+| | Workers it starts for a kind and size |
+| --- | --- |
+| None polling | enough for everything ready (`count`): a cold start waits for nothing |
+| Some polling | enough for what they left (`waited`): work ready for 2 s, past their 1 s poll |
+| Of those, retries | one each: a worker holding a retry claims nothing beside it |
+| The rest | `ceil(rest / slots)` |
+| Some still starting (under 10 s), started since the work was ready | that many fewer: each will claim a slot's worth. One started before was started for older work, which it took: it polls |
+
+A start the provider has no room for (`null`) holds back the newer work of that kind, of every size,
+so small pipelines can't take the room a large one waits for; other kinds go on. It also makes room
+(`provider.retire`): it retires the workers past their start whose kind and size has nothing
+waiting, which would sit idle for up to 30 s holding room, and those of its own kind with newer
+work, which it holds back. A kind whose work could not be counted is left alone. Once that work has found no room for 60 s, it goes first: newer work of every kind waits,
+and the workers doing it are retired too, until it starts. A retired worker finishes what it holds
+however long that takes, and exits; nothing is cut off.
+
+A size the provider can never run (`cannotRun`) is said once, and its work holds nothing back. A
+worker that fails while starting (exits non-zero, or is killed), or that the provider could not
+start, backs its kind and size off, 1 s doubling to 60 s (once for workers that fail together),
+until one lives past its start. One that
+exits 0 that soon is no failure: a run filled it. A kind whose work cannot be counted keeps no
+other from starting; the failure is logged once, and the next look tries again. A look waits on no
+count once the orchestrator stops, so a database that never answers can't hold up its stop.
+
+Each worker exits on its own (idle, or full), so nothing depends on one being alive. One branch
+worker looks after every branch: its `ready` asks for one whenever the project has a branch and
+none runs, and it stays while any branch does, reading the remote for those nobody holds too.
+`sixb dev` keeps every other kind in its own process instead, as a DuckDB file catalog can't be
+shared.
 
 ### What each primitive supplies
 
@@ -100,8 +170,8 @@ What stays specific, and why:
   matches; the projections pass admits a run for the current revision from the lake.
 - **Agents** claim queued conversation turns with `claimNextAgentRun`, which starts the oldest one
   the cloud runs through the run session, under a lease on the run's own clock. A running turn is
-  never claimed again: the agent worker's repair pass ends a lost one, children and held approvals
-  with it, once its lease lapsed. Turns and workflow agent nodes share the worker's slots, and its
+  never claimed again: the orchestrator's `agents` pass ends a lost one, children and held
+  approvals with it, once its lease lapsed. Turns and workflow agent nodes share the worker's slots, and its
   claims alternate between the two tables. A queued turn's activity on the broker wakes an idle
   worker, so a conversation does not wait for the poll.
 - **Webhooks** have no worker, so the API process renews a lease of its own while the handler runs:
@@ -246,7 +316,7 @@ trigger join one: a join is kept for good, and that run never reads what the tri
 | Waiting workflow run | due 7 days ago (`listDue`), with what it waits for | the next claim of a worker that can resume it, before then |
 | Workflow child | its parent ended and its cascade did not reach it (`children.listOrphaned`) | the parent's cascade (`endWorkflowRunChildren`, a bounded batch inline) |
 | Projection | queued 7 days ago (`cancelQueued`, which leaves a run a claim took) | its claim, once running, however long ago its lease lapsed: only the token releases its candidate, and a run whose commit landed must not fail |
-| Agent turn | never here | the agent worker's repair pass, which ends a lapsed turn `cancelled` (`interrupted`) with its children and held approvals, through a run session the orchestrator does not have |
+| Agent turn | never here | the orchestrator's `agents` pass, which ends a lapsed turn `cancelled` (`interrupted`) with its children and held approvals, through a run session (`repairAgents`) |
 
 It asks each store for those runs alone (`listLost`, `listDue`, `listQueued`), from the
 `(project_id, status, ...)` index: queued and running rows are few however long the history, so a

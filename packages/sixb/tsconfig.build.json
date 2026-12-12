@@ -59,6 +59,9 @@
     },
     {
       "path": "../../sandboxes/local/tsconfig.build.json"
+    },
+    {
+      "path": "../../workers/local/tsconfig.build.json"
     }
   ]
 }

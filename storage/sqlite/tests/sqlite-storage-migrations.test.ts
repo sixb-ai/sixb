@@ -253,6 +253,7 @@ const shippedMigrationIds = [
   "131-sync-pipeline-run-joins",
   "132-run-claims",
   "133-jobs",
+  "134-run-sizes",
 ]
 
 afterEach(async () => {

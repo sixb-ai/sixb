@@ -3,6 +3,7 @@ import { type Principal, principalsEqual, type UserPrincipal } from "../../auth"
 import { parseSixbFailure } from "../../errors/internal"
 import type { SixbFailure } from "../../errors/types"
 import type { ExecutionStorage } from "../executions"
+import { type CountReadyInput, type ReadyCount, tallyReady } from "../run-claim"
 import { AgentStorageError } from "./errors"
 import {
   agentApprovalCallKey,
@@ -1106,6 +1107,21 @@ class InMemoryAgentRunStore implements AgentRunStore {
       }
     }
     return [...latest.values()].map(clone)
+  }
+
+  async countReady(input: CountReadyInput): Promise<readonly ReadyCount[]> {
+    const ready = [...this.state.runs.values()].filter(
+      (run) =>
+        run.projectId === input.projectId &&
+        run.kind === "conversation" &&
+        run.status === "queued" &&
+        run.spec?.runsOn !== "computer"
+    )
+    return tallyReady(
+      ready.map((run) => ({ group: run.id, readySince: run.createdAt, retry: false })),
+      input,
+      new Date()
+    )
   }
 
   async list(input: ListAgentRunsInput): Promise<ListAgentRunsResult> {

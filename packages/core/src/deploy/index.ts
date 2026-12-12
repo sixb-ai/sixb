@@ -32,6 +32,4 @@ export type {
   DeploySourceArchive,
   DeployStatus,
   DeployTarget,
-  DeployWorkersConfig,
-  DeployWorkerType,
 } from "./types"

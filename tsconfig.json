@@ -184,6 +184,7 @@
       "@sixb/core/security": ["./packages/core/src/security/public.ts"],
       "@sixb/core/storage": ["./packages/core/src/storage/index.ts"],
       "@sixb/core/testing": ["./packages/core/src/testing/index.ts"],
+      "@sixb/core/workers": ["./packages/core/src/workers/provider.ts"],
       "@sixb/deploy-ssh": ["./deploy/ssh/src/index.ts"],
       "@sixb/env-azure-key-vault": ["./env/azure-key-vault/src/index.ts"],
       "@sixb/env-doppler": ["./env/doppler/src/index.ts"],
@@ -227,7 +228,8 @@
       "@sixb/ui/lib/speech": ["./packages/ui/src/lib/speech/index.ts"],
       "@sixb/ui/lib/utils": ["./packages/ui/src/lib/utils.ts"],
       "@sixb/vercel-ai-gateway": ["./models/vercel-ai-gateway/src/index.ts"],
-      "@sixb/workflow-worker": ["./packages/workflow-worker/src/index.ts"]
+      "@sixb/workflow-worker": ["./packages/workflow-worker/src/index.ts"],
+      "@sixb/workers-local": ["./workers/local/src/index.ts"]
     }
   }
 }

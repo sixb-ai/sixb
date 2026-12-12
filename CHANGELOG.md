@@ -20,6 +20,23 @@ Sixb packages are versioned independently. Each release entry names the packages
 - `sixb check` no longer prints a Queues row.
 - Run `sixb db migrate`: it adds the `jobs` table and renames each run's lease column. Work held
   by workers of the previous release is redone after its lease.
+- Workers start on demand: the orchestrator starts a worker when work of its kind and size waits,
+  and the worker exits after 30 s idle. `sixb serve worker-group` is gone; `sixb worker <kind>`
+  runs one worker, as the orchestrator does.
+- Where workers run is a provider: `createSixb({ workers: new LocalWorkers({ maxCpu, maxMemoryGb })
+  })` from `@sixb/workers-local`, the default, which runs them as child processes within every CPU
+  of the machine or its container, and its memory less a quarter (at least 1 GB, half of a machine
+  under 2 GB, at most 4) for the orchestrator, the API and the database. `services.workers` is gone from `sixb.deploy.ts`, and the
+  orchestrator's kill timeout is 70 s, as it lets its workers finish what they hold.
+- Work that has waited a minute for room goes first: newer work of every kind waits, and the
+  workers doing it finish what they hold and exit, until it starts.
+- A sync or pipeline step that needs more than 1 CPU and 2 GB says so: `resources: "large"`, or
+  `{ cpu, memoryGb }`. The orchestrator refuses to start when its provider can never run a size a
+  sync or pipeline asks for.
+- Slots are fixed per kind: `--concurrency` and every `SIXB_*_WORKER_CONCURRENCY` are gone.
+- `@sixb/ducklake` defaults DuckDB's `threads` and `memory_limit` to the worker's size.
+- The repairs of agent turns moved from the agent worker and the API to the orchestrator.
+- Run `sixb db migrate`: it adds a size to sync and pipeline runs.
 
 ## 2026-12-10 — Sixb 0.2.13
 

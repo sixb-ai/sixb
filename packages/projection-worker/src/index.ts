@@ -1,3 +1,4 @@
+export { projectionWorkerKind } from "./kind"
 export {
   type VectorIndexingJobHost,
   vectorIndexingJobHandlers,

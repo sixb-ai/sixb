@@ -1,11 +1,14 @@
 import type { SixbErrorCode, SixbFailure } from "../../errors/types"
 import type { JsonValue } from "../../json"
 import type { DatasetVersionRef, DatasetWriteMode } from "../../lake-storage"
+import type { WorkerSize } from "../../workers/sizes"
 import type {
   CancelLostRunInput,
   ClaimNextRunInput,
+  CountReadyInput,
   HandBackRunInput,
   ListLostRunsInput,
+  ReadyCount,
   RenewRunInput,
   RunExecution,
   TakenRun,
@@ -35,6 +38,8 @@ export interface SyncRunRecord {
   readonly connectionId?: string
   readonly datasetId: string
   readonly mode: SyncRunMode
+  /** The size of worker that claims it, recorded when it is queued. */
+  readonly size: WorkerSize
   readonly status: SyncRunStatus
   /** Executions this run has used up. 0 until one takes it. */
   readonly attempt: number
@@ -65,6 +70,8 @@ export interface QueueSyncRunInput {
   readonly connectionId?: string
   readonly datasetId: string
   readonly mode: SyncRunMode
+  /** Defaults to `small`. */
+  readonly size?: WorkerSize
   readonly queuedAt?: Date
   readonly expectedLatestVersionId?: string
   readonly commitMessage?: string
@@ -174,6 +181,11 @@ export interface SyncRunStorage {
    * one dataset, and a merge run's commit fails if anything committed since its read began.
    */
   claimNext(input: ClaimNextRunInput): Promise<TakenRun<SyncRunRecord> | null>
+  /**
+   * What `claimNext` would take now, per size, as the orchestrator reads it to start workers. A
+   * sync counts once, since its runs go one at a time.
+   */
+  countReady(input: CountReadyInput): Promise<readonly ReadyCount[]>
   /** Extends the lease by `RUN_LEASE_MS`. False once the token no longer holds a running run. */
   renew(input: RenewRunInput): Promise<boolean>
   /**

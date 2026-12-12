@@ -28,12 +28,7 @@ class ProcessLocalStorage {
   readonly scope = "process" as const
 }
 
-const EVENT_PLANE_ROLES: readonly ProductionRole[] = [
-  "api",
-  "orchestrator",
-  "worker",
-  "worker-group",
-]
+const EVENT_PLANE_ROLES: readonly ProductionRole[] = ["api", "orchestrator", "worker"]
 
 describe("assertShareableProviders", () => {
   // Reproduce: drop the storage slot, and a worker starts on rows only its own process writes.

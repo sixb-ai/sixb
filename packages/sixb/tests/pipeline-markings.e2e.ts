@@ -505,10 +505,7 @@ async function deploy(
   let stop: () => Promise<void>
 
   if (role === "dev") {
-    const runtime = await startSixbRuntime(host, {
-      cohostWorkers: true,
-      workerConcurrency: { pipeline: 4, projection: 4 },
-    })
+    const runtime = await startSixbRuntime(host, { cohostWorkers: true })
     stop = () => runtime.stop()
   } else {
     const projections = new ProjectionWorker(host, { concurrency: 4 })

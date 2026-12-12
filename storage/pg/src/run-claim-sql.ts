@@ -8,10 +8,14 @@ import {
   STALE_RUN_AFTER_MS,
   type TakeRunPlan,
 } from "@sixb/core/internal/storage"
+import { isWorkerSize } from "@sixb/core/internal/workers"
 import type {
   CancelLostRunInput,
+  ClaimNextRunInput,
+  CountReadyInput,
   HandBackRunInput,
   ListLostRunsInput,
+  ReadyCount,
   RenewRunInput,
   RunExecution,
   TakenRun,
@@ -29,6 +33,8 @@ export interface PgRunExecutionColumns {
 export interface PgRunTable<TRow extends PgRunExecutionColumns, TRun> {
   readonly name: "sync_runs" | "pipeline_runs" | "workflow_runs" | "projection_runs"
   readonly returning: string
+  /** Set where runs record the size of worker that claims them (syncs, pipelines). */
+  readonly sized?: boolean
   /** Runs of one group run one at a time. */
   readonly group?: PgRunGroup<TRun>
   /**
@@ -98,14 +104,16 @@ const CLAIM_CANDIDATES = 8
  * locked alone and locked rows are skipped, so concurrent claims take different runs. A run whose
  * group has a running run is not ready: its sibling's lease, even a lapsed one, holds the group
  * until the sibling resumes or ends. A run lost for `STALE_RUN_AFTER_MS` is not: the sweeper ends
- * it.
+ * it. `input` narrows it to one size, and to runs no execution has spent an attempt on.
  */
 export function claimNextPgRun<TRow extends PgRunExecutionColumns, TRun extends ClaimableRun>(
   sql: PgStoreClient,
   table: PgRunTable<TRow, TRun>,
-  projectId: string
+  input: ClaimNextRunInput
 ): Promise<TakenRun<TRun> | null> {
   const { group } = table
+  const { projectId } = input
+  const bySize = table.sized && input.size !== undefined
 
   return runPgTransaction(sql, async (tx) => {
     const passed: string[] = []
@@ -114,14 +122,14 @@ export function claimNextPgRun<TRow extends PgRunExecutionColumns, TRun extends 
       const [row] = await tx.unsafe<(TRow & { readonly claimed_at: Date | string })[]>(
         `SELECT ${table.returning}, clock_timestamp() AS claimed_at FROM ${table.name} r
          WHERE project_id = $1
-           AND ${readySql(table)}
-           AND (available_at IS NULL OR available_at <= now())
-           ${group ? `AND (status = 'running' OR NOT EXISTS (${groupRunningSql(table, group)}))` : ""}
+           AND ${claimableSql(table)}
+           ${input.firstTryOnly ? "AND attempt = 0" : ""}
+           ${bySize ? "AND size = $4" : ""}
            AND id <> ALL($2::text[])
          ORDER BY queued_at, id
          LIMIT 1
          FOR UPDATE OF r SKIP LOCKED`,
-        [projectId, passed, STALE_RUN_AFTER_MS]
+        [projectId, passed, STALE_RUN_AFTER_MS, ...(bySize ? [input.size] : [])]
       )
       if (!row) return null
 
@@ -142,6 +150,79 @@ export function claimNextPgRun<TRow extends PgRunExecutionColumns, TRun extends 
 
     return null
   })
+}
+
+/**
+ * What `claimNextPgRun` would take now, per size: the same rows, a group counted once. A run became
+ * ready at the latest of when it was queued, when its hand-back's delay ended, and when its last
+ * lease did; one with none of them counts as ready all along.
+ */
+export async function countReadyPgRuns<TRow extends PgRunExecutionColumns, TRun>(
+  sql: PgStoreClient,
+  table: PgRunTable<TRow, TRun>,
+  input: CountReadyInput
+): Promise<readonly ReadyCount[]> {
+  const { group } = table
+  const counted = `r.${group?.column ?? "id"}`
+
+  const rows = await sql.unsafe<PgReadyCountRow[]>(
+    `SELECT ${table.sized ? "size" : "'small'"} AS size,
+       COUNT(DISTINCT ${counted}) AS count,
+       COUNT(DISTINCT ${counted}) FILTER (WHERE ${READY_SINCE_SQL} <= ${waitedBySql("$2")}) AS waited,
+       COUNT(DISTINCT ${counted}) FILTER (WHERE attempt > 0) AS retries,
+       MIN(${READY_SINCE_SQL}) AS oldest
+     FROM ${table.name} r
+     WHERE project_id = $1 AND ${claimableSql(table)}
+     GROUP BY 1
+     ORDER BY oldest`,
+    [input.projectId, input.waitedMs, STALE_RUN_AFTER_MS]
+  )
+  return toReadyCounts(rows)
+}
+
+/**
+ * What makes a run one `claimNextPgRun` may take, and `countReadyPgRuns` counts: ready, past its
+ * hand-back's delay, and not behind a running run of its group. `$3` is `STALE_RUN_AFTER_MS`.
+ */
+function claimableSql<TRow extends PgRunExecutionColumns, TRun>(
+  table: PgRunTable<TRow, TRun>
+): string {
+  const { group } = table
+  return `${readySql(table)}
+    AND (available_at IS NULL OR available_at <= now())
+    ${group ? `AND (status = 'running' OR NOT EXISTS (${groupRunningSql(table, group)}))` : ""}`
+}
+
+const READY_SINCE_SQL =
+  "COALESCE(GREATEST(queued_at, available_at, execution_lease_expires_at), to_timestamp(0))"
+
+/** Ready since before this, `waitedMs` (the parameter named) ago. */
+export function waitedBySql(parameter: string): string {
+  return `now() - ${parameter} * interval '1 millisecond'`
+}
+
+/** A `countReady` query's rows: one per size. */
+export interface PgReadyCountRow {
+  readonly size: string
+  readonly count: number | string
+  readonly waited: number | string
+  readonly retries: number | string
+  readonly oldest: Date | string
+}
+
+export function toReadyCounts(rows: readonly PgReadyCountRow[]): readonly ReadyCount[] {
+  return rows.map((row) => ({
+    size: requireWorkerSize(row.size),
+    count: Number(row.count),
+    waited: Number(row.waited),
+    retries: Number(row.retries),
+    oldest: new Date(row.oldest),
+  }))
+}
+
+function requireWorkerSize(value: string): ReadyCount["size"] {
+  if (isWorkerSize(value)) return value
+  throw new Error(`[SixbPg] A run has unknown size '${value}'.`)
 }
 
 /**

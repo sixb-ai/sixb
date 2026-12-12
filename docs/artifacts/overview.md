@@ -451,8 +451,8 @@ const pdf = await sixb.artifacts.pdf(artifactId) // { status: "printing" }, then
   `POST /api/artifacts/{id}/versions/{version}/pdf` answers the same, and `GET` on the same path
   downloads it.
 - The [`render` worker](../cli/overview.md) prints it in a sandbox of the project, whose image needs
-  Node.js and Playwright's Chromium, as the Sixb agent image has. `sixb dev` and
-  `sixb serve worker-group` start the worker when the project has a sandbox provider. A sandbox
+  Node.js and Playwright's Chromium, as the Sixb agent image has. `sixb dev` and the orchestrator
+  start the worker when the project has a sandbox provider. A sandbox
   without a browser is a failure that says so.
 - A PDF is kept for what the version prints: a version restored or frozen as it was finds it, and
   a change to any of its files prints it anew.

@@ -111,7 +111,7 @@ const SETUP_SNIPPETS: Partial<Record<Unavailable["code"], string>> = {
 const SETUP_GUIDE = "https://docs.sixb.ai/deployment/branches"
 
 /** The command that runs branches next to production. */
-const WORKER_COMMAND = "sixb serve worker branches"
+const WORKER_COMMAND = "sixb worker branches"
 
 /**
  * How long a branch nobody uses stays: the branch worker deletes it then, data and all

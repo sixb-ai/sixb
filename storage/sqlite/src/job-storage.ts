@@ -18,13 +18,16 @@ import {
 import type {
   ClaimedJob,
   ClaimNextJobInput,
+  CountReadyJobsInput,
   JobLeaseInput,
   JobRecord,
   JobRef,
   JobStorage,
   PutJobInput,
+  ReadyCount,
   RetryJobInput,
 } from "@sixb/core/storage"
+import { readySinceSql, type SqliteReadyCountRow, toReadyCounts } from "./run-claim-sql"
 import type { SqliteStoreConnection } from "./transactions"
 
 /** How many ready jobs one claim looks at before it gives up. */
@@ -68,6 +71,7 @@ export class SqliteJobStorage implements JobStorage {
                AND state IN ('waiting', 'running')
                AND ((state = 'waiting' AND available_at <= ?)
                  OR (state = 'running' AND execution_lease_expires_at <= ?))
+               ${input.firstTryOnly ? "AND attempt = 0" : ""}
              ORDER BY available_at, kind, key
              LIMIT ${CLAIM_CANDIDATES}`
           )
@@ -81,6 +85,34 @@ export class SqliteJobStorage implements JobStorage {
         return null
       })
       .immediate()
+  }
+
+  async countReady(input: CountReadyJobsInput): Promise<readonly ReadyCount[]> {
+    if (input.kinds.length === 0) return []
+
+    const since = readySinceSql(["available_at", "execution_lease_expires_at"])
+    const now = new Date()
+    const at = now.toISOString()
+    const rows = this.db
+      .query(
+        `SELECT 'small' AS size, COUNT(*) AS count,
+           COUNT(*) FILTER (WHERE ${since} <= ?) AS waited,
+           COUNT(*) FILTER (WHERE attempt > 0) AS retries,
+           MIN(${since}) AS oldest
+         FROM jobs
+         WHERE project_id = ? AND kind IN (${input.kinds.map(() => "?").join(", ")})
+           AND ((state = 'waiting' AND available_at <= ?)
+             OR (state = 'running' AND execution_lease_expires_at <= ?))
+         HAVING COUNT(*) > 0`
+      )
+      .all(
+        new Date(now.getTime() - input.waitedMs).toISOString(),
+        input.projectId,
+        ...input.kinds,
+        at,
+        at
+      ) as SqliteReadyCountRow[]
+    return toReadyCounts(rows)
   }
 
   async renew(input: JobLeaseInput): Promise<boolean> {

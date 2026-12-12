@@ -8,10 +8,14 @@ import {
   STALE_RUN_AFTER_MS,
   type TakeRunPlan,
 } from "@sixb/core/internal/storage"
+import { isWorkerSize } from "@sixb/core/internal/workers"
 import type {
   CancelLostRunInput,
+  ClaimNextRunInput,
+  CountReadyInput,
   HandBackRunInput,
   ListLostRunsInput,
+  ReadyCount,
   RenewRunInput,
   RunExecution,
   TakenRun,
@@ -27,6 +31,8 @@ export interface SqliteRunExecutionColumns {
 /** One table of recoverable runs. Only its name, and how a row reads, differ between primitives. */
 export interface SqliteRunTable<TRow extends SqliteRunExecutionColumns, TRun> {
   readonly name: "sync_runs" | "pipeline_runs" | "workflow_runs" | "projection_runs"
+  /** Set where runs record the size of worker that claims them (syncs, pipelines). */
+  readonly sized?: boolean
   /** Runs of one group run one at a time. */
   readonly group?: SqliteRunGroup<TRun>
   /**
@@ -93,13 +99,19 @@ const CLAIM_CANDIDATES = 8
  * database's one write lock from its first read and no other claim can interleave. A run whose
  * group has a running run is not ready: its sibling's lease, even a lapsed one, holds the group
  * until the sibling resumes or ends. A run lost for `STALE_RUN_AFTER_MS` is not: the sweeper ends
- * it. A run with no queue time sorts last, as PostgreSQL sorts it.
+ * it. A run with no queue time sorts last, as PostgreSQL sorts it. `input` narrows it to one size,
+ * and to runs no execution has spent an attempt on.
  */
 export function claimNextSqliteRun<
   TRow extends SqliteRunExecutionColumns,
   TRun extends ClaimableRun,
->(db: Database, table: SqliteRunTable<TRow, TRun>, projectId: string): TakenRun<TRun> | null {
-  const { group } = table
+>(
+  db: Database,
+  table: SqliteRunTable<TRow, TRun>,
+  input: ClaimNextRunInput
+): TakenRun<TRun> | null {
+  const { projectId } = input
+  const bySize = table.sized && input.size !== undefined
 
   return db
     .transaction((): TakenRun<TRun> | null => {
@@ -109,9 +121,9 @@ export function claimNextSqliteRun<
           `
           SELECT * FROM ${table.name} r
           WHERE project_id = ?1
-            AND ${readySql(table)}
-            AND (available_at IS NULL OR available_at <= ?2)
-            ${group ? `AND (status = 'running' OR NOT EXISTS (${groupRunningSql(table, group)}))` : ""}
+            AND ${claimableSql(table)}
+            ${input.firstTryOnly ? "AND attempt = 0" : ""}
+            ${bySize ? "AND size = ?4" : ""}
           ORDER BY queued_at IS NULL, queued_at, id
           LIMIT ${CLAIM_CANDIDATES}
           `
@@ -119,7 +131,8 @@ export function claimNextSqliteRun<
         .all(
           projectId,
           now.toISOString(),
-          new Date(now.getTime() - STALE_RUN_AFTER_MS).toISOString()
+          new Date(now.getTime() - STALE_RUN_AFTER_MS).toISOString(),
+          ...(bySize ? [input.size ?? null] : [])
         ) as TRow[]
 
       for (const row of rows) {
@@ -133,6 +146,85 @@ export function claimNextSqliteRun<
       return null
     })
     .immediate()
+}
+
+/**
+ * What `claimNextSqliteRun` would take now, per size: the same rows, a group counted once. A run
+ * became ready at the latest of when it was queued, when its hand-back's delay ended, and when its
+ * last lease did; one with none of them counts as ready all along.
+ */
+export function countReadySqliteRuns<TRow extends SqliteRunExecutionColumns, TRun>(
+  db: Database,
+  table: SqliteRunTable<TRow, TRun>,
+  input: CountReadyInput
+): readonly ReadyCount[] {
+  const { group } = table
+  const counted = `r.${group?.column ?? "id"}`
+  const since = readySinceSql(["queued_at", "available_at", "execution_lease_expires_at"])
+  const now = new Date()
+
+  const rows = db
+    .query(
+      `
+      SELECT ${table.sized ? "size" : "'small'"} AS size,
+        COUNT(DISTINCT ${counted}) AS count,
+        COUNT(DISTINCT ${counted}) FILTER (WHERE ${since} <= ?4) AS waited,
+        COUNT(DISTINCT ${counted}) FILTER (WHERE attempt > 0) AS retries,
+        MIN(${since}) AS oldest
+      FROM ${table.name} r
+      WHERE project_id = ?1 AND ${claimableSql(table)}
+      GROUP BY 1
+      ORDER BY oldest
+      `
+    )
+    .all(
+      input.projectId,
+      now.toISOString(),
+      new Date(now.getTime() - STALE_RUN_AFTER_MS).toISOString(),
+      new Date(now.getTime() - input.waitedMs).toISOString()
+    ) as SqliteReadyCountRow[]
+  return toReadyCounts(rows)
+}
+
+/**
+ * What makes a run one `claimNextSqliteRun` may take, and `countReadySqliteRuns` counts: ready,
+ * past its hand-back's delay, and not behind a running run of its group. `?2` is now, `?3` the
+ * stale bound.
+ */
+function claimableSql<TRow extends SqliteRunExecutionColumns, TRun>(
+  table: SqliteRunTable<TRow, TRun>
+): string {
+  const { group } = table
+  return `${readySql(table)}
+    AND (available_at IS NULL OR available_at <= ?2)
+    ${group ? `AND (status = 'running' OR NOT EXISTS (${groupRunningSql(table, group)}))` : ""}`
+}
+
+/**
+ * The latest of these times, as SQL. SQLite's `MAX` is null when any argument is, and times are ISO
+ * strings, which sort as they read; with none, the start of time.
+ */
+export function readySinceSql(columns: readonly string[]): string {
+  const latest = `MAX(${columns.map((column) => `COALESCE(${column}, '')`).join(", ")})`
+  return `COALESCE(NULLIF(${latest}, ''), '1970-01-01T00:00:00.000Z')`
+}
+
+/** A `countReady` query's rows: one per size. */
+export interface SqliteReadyCountRow {
+  readonly size: string
+  readonly count: number
+  readonly waited: number
+  readonly retries: number
+  readonly oldest: string
+}
+
+export function toReadyCounts(rows: readonly SqliteReadyCountRow[]): readonly ReadyCount[] {
+  return rows.map((row) => {
+    if (!isWorkerSize(row.size))
+      throw new Error(`[SixbSqlite] A run has unknown size '${row.size}'.`)
+    const { size, count, waited, retries } = row
+    return { size, count, waited, retries, oldest: new Date(row.oldest) }
+  })
 }
 
 /**

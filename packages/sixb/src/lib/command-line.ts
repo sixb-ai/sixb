@@ -33,11 +33,6 @@ export const CLI_OPTION_DEFINITIONS = {
     summary: "Public API origin",
     kind: "string",
   },
-  concurrency: {
-    syntax: "--concurrency <value>",
-    summary: "Concurrent jobs: count for worker; repeat type=count for dev/worker-group",
-    kind: "string",
-  },
   "subagent-concurrency": {
     syntax: "--subagent-concurrency <count>",
     summary: "Child agents an agent worker runs at once (default: 4)",
@@ -46,6 +41,11 @@ export const CLI_OPTION_DEFINITIONS = {
   "subagent-concurrency-per-run": {
     syntax: "--subagent-concurrency-per-run <count>",
     summary: "Child agents one Agent turn keeps at work at once (default: 4)",
+    kind: "string",
+  },
+  size: {
+    syntax: "--size <size>",
+    summary: "Worker size: small (default), medium, large, xlarge",
     kind: "string",
   },
   "app-public-origin": {
@@ -182,8 +182,7 @@ export type LocalCommandId =
   | "serve:api"
   | "serve:app"
   | "serve:orchestrator"
-  | "serve:worker"
-  | "serve:worker-group"
+  | "worker"
   | "check"
   | "run"
   | "typegen"
@@ -229,7 +228,6 @@ const commandTree: readonly CommandNode[] = [
       "api-port",
       "api-host",
       "api-public-origin",
-      "concurrency",
       "subagent-concurrency",
       "subagent-concurrency-per-run",
       "app-public-origin",
@@ -237,12 +235,11 @@ const commandTree: readonly CommandNode[] = [
       "branch",
       "take-over",
     ],
-    repeatable: ["concurrency"],
   }),
   {
     name: "serve",
-    summary: "Run production roles: api, app, orchestrator, worker, worker-group",
-    usage: "sixb serve <api|app|orchestrator|worker|worker-group> [options]",
+    summary: "Run production roles: api, app, orchestrator",
+    usage: "sixb serve <api|app|orchestrator> [options]",
     children: [
       command("serve:api", "Start the production API, docs, and event stream", {
         path: ["serve", "api"],
@@ -270,40 +267,14 @@ const commandTree: readonly CommandNode[] = [
           options: ["entry", "no-migrate"],
         }
       ),
-      command(
-        "serve:worker",
-        "Start one queue worker: sync, agent, pipeline, projection, workflow",
-        {
-          path: ["serve", "worker"],
-          usage: "sixb serve worker <sync|agent|pipeline|projection|workflow> [options]",
-          options: [
-            "entry",
-            "no-migrate",
-            "api-public-origin",
-            "concurrency",
-            "subagent-concurrency",
-            "subagent-concurrency-per-run",
-          ],
-          minimumPositionals: 1,
-          maximumPositionals: 1,
-        }
-      ),
-      command("serve:worker-group", "Run several queue workers in one process", {
-        path: ["serve", "worker-group"],
-        usage: "sixb serve worker-group [types...] [options]",
-        options: [
-          "entry",
-          "no-migrate",
-          "api-public-origin",
-          "concurrency",
-          "subagent-concurrency",
-          "subagent-concurrency-per-run",
-        ],
-        repeatable: ["concurrency"],
-        maximumPositionals: Number.POSITIVE_INFINITY,
-      }),
     ],
   },
+  command("worker", "Run one kind of work at one size, until it is idle", {
+    usage: "sixb worker <sync|agent|pipeline|projection|workflow|lake|render|branches> [options]",
+    options: ["entry", "size", "no-migrate", "api-public-origin"],
+    minimumPositionals: 1,
+    maximumPositionals: 1,
+  }),
   command("connect", "Run messages from the web in folders on this computer", {
     usage: "sixb connect [folder...] [--yes] [--no-keep-awake] [--forget <folder>] [--json]",
     options: ["api-url", "profile", "yes", "no-keep-awake", "forget", "json"],
@@ -499,11 +470,6 @@ export function stringOption(options: ParsedCliOptions, name: CliOptionName): st
 
 export function booleanOption(options: ParsedCliOptions, name: CliOptionName): boolean {
   return options[name] === true
-}
-
-export function repeatedOption(options: ParsedCliOptions, name: CliOptionName): readonly string[] {
-  const value = options[name]
-  return Array.isArray(value) ? value : typeof value === "string" ? [value] : []
 }
 
 /**

@@ -2,7 +2,6 @@ import { appendFileSync } from "node:fs"
 import type { LanguageModel } from "@sixb/core"
 import {
   col,
-  type DatasetDefinition,
   defineConnector,
   defineDataset,
   defineObjectType,
@@ -23,7 +22,7 @@ import { SharedBroker } from "../shared/sharedBroker"
 const sandboxes: SandboxFactory = {
   supportsRequestCredentials: true,
   async create() {
-    throw new Error("The worker-group fixture does not execute agent runs.")
+    throw new Error("The worker fixture does not execute agent runs.")
   },
 }
 
@@ -70,26 +69,16 @@ function logFixtureEvent(entry: Record<string, unknown>): void {
   appendFileSync(logPath, `${JSON.stringify(entry)}\n`, "utf-8")
 }
 
-class TrackingLakeStorage extends InMemoryLakeStorage {
-  // Logs every definition probe so the group's startup can be shown not to open the lake
-  // catalog. Co-hosting pipeline and projection workers makes this the role most likely to
-  // regress into a startup-time lake attach.
-  override async assertDatasetDefinitionsCompatible(
-    definitions: readonly DatasetDefinition[]
-  ): Promise<void> {
-    for (const definition of definitions) {
-      logFixtureEvent({ type: "lake:assert", datasetId: definition.id })
-    }
-    return super.assertDatasetDefinitionsCompatible(definitions)
-  }
-
+class ClosingLakeStorage extends InMemoryLakeStorage {
   async close(): Promise<void> {
+    // A close that takes a while, as a real one does, for a test of what can kill it midway.
+    await Bun.sleep(Number(process.env.SIXB_CLI_TEST_CLOSE_DELAY_MS ?? 0))
     logFixtureEvent({ type: "lake-storage:close" })
   }
 }
 
-// Logs a worker type's first claim from its run table. Workers claim as soon as they start, so this
-// reveals exactly which workers a `worker-group` invocation booted, without relying on its output.
+// Logs a worker's first claim from its run table, with the size it claims. Workers claim as soon as
+// they start, so a test sees what a worker claims without relying on its output.
 function claimLogging<TInput, TResult>(
   claimNext: (input: TInput) => Promise<TResult>,
   runs: object,
@@ -99,7 +88,9 @@ function claimLogging<TInput, TResult>(
   return (input) => {
     if (!logged) {
       logged = true
-      logFixtureEvent({ type: "claim", workerType })
+      // The size a worker started for one size claims; absent for a worker that claims any.
+      const { size } = input as { readonly size?: string }
+      logFixtureEvent({ type: "claim", workerType, ...(size ? { size } : {}) })
     }
     return claimNext.call(runs, input)
   }
@@ -161,12 +152,12 @@ function loggingStorage() {
 }
 
 export const sixb = new SixbHost({
-  id: "cli-worker-group",
+  id: "cli-worker",
   ontology: [Order],
   connectors: [erpDb],
   broker: new SharedBroker(),
   storage: loggingStorage(),
-  lakeStorage: new TrackingLakeStorage(),
+  lakeStorage: new ClosingLakeStorage(),
   blobStorage: new InMemoryBlobStorage(),
   datasets: [rawOrders, canonicalOrders],
   syncs: [ordersSync],

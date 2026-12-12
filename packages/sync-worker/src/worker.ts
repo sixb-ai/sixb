@@ -6,7 +6,7 @@ import {
   type PrimitiveExecutionHost,
 } from "@sixb/core/internal/primitive-execution"
 import { resolveSyncConnectorSources } from "@sixb/core/internal/syncs"
-import { type HeldRun, RunClaimWorker } from "@sixb/core/internal/workers"
+import { type HeldRun, RunClaimWorker, type WorkerBudget } from "@sixb/core/internal/workers"
 import type { DatasetVersion } from "@sixb/core/lake-storage"
 import type {
   SyncRunFailureCode,
@@ -30,6 +30,8 @@ export interface SyncWorkerHost extends PrimitiveExecutionHost {
 export interface SyncWorkerOptions {
   /** Sync runs this worker executes at once. Defaults to 1. */
   readonly concurrency?: number
+  /** Holds the worker to its size and memory, as one started for a size is. */
+  readonly budget?: WorkerBudget
 }
 
 export class SyncWorker extends RunClaimWorker<SyncRunRecord> {
@@ -45,6 +47,7 @@ export class SyncWorker extends RunClaimWorker<SyncRunRecord> {
       runs: requireSyncRuns(host),
       executions: host.storage.executions,
       concurrency: options.concurrency,
+      budget: options.budget,
     })
 
     this.host = host

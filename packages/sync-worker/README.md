@@ -3,8 +3,8 @@
 Worker that runs Sixb syncs.
 
 `SyncWorker` claims queued sync runs, reads each sync's source into one lake dataset version, and
-records the run in `storage.syncRuns`. You normally do not import it: `sixb serve worker sync` and
-`sixb serve worker-group` construct it for you.
+records the run in `storage.syncRuns`. You normally do not import it: `sixb worker sync`, which
+the orchestrator starts as syncs wait, constructs it for you.
 
 ## A run
 

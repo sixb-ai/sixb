@@ -150,7 +150,7 @@ describe("migrateStorageForRole", () => {
       migrateStorageForRole(sixb, { role: "worker", env: {} })
     )
 
-    expect(failure.message).toContain("`sixb serve worker`")
+    expect(failure.message).toContain("`sixb worker`")
     expect(failure.message).toContain("no cross-process migration lock")
     // The driver's own words are kept: they are what an operator will search for.
     expect(failure.message).toContain("SQLITE_BUSY")

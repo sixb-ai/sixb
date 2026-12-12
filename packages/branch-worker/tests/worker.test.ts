@@ -31,6 +31,27 @@ function hostWith(host: SixbHostView, overrides: Partial<SixbHostView>): SixbHos
 }
 
 describe("the branch worker", () => {
+  // One the orchestrator started holds room until it exits. Reproduce: return `undefined` rather
+  // than "finished" from `BranchWorker.run`, and it outlives the last branch.
+  test("is done once the project has had no branch for its idle time", async () => {
+    const { host, bo } = await setup({ started: false })
+    const worker = new BranchWorker(host, { ...options, idleExitMs: 30_000 })
+    let done = false
+    await worker.start()
+    void worker.wait().then(() => {
+      done = true
+    })
+
+    await bo.branches.delete(NAME)
+    await until(row(host), (branch) => branch === null)
+    await pass(21_000)
+    expect(done).toBe(false)
+
+    // Its last read of the remote is a real `git ls-remote`, which it lets finish.
+    await settled(worker.wait())
+    expect(done).toBe(true)
+  })
+
   // A branch is its data and its sandbox: one nobody used for 14 days goes whole, as a delete
   // does. Guard check: drop the `unused` case from `settleStopped` (`worker.ts`).
   test("deletes a branch nobody used for 14 days: its sandbox, its data and its row", async () => {

@@ -23,25 +23,25 @@ async function tempLogPath(): Promise<string> {
   return join(tempDir, "operations.log")
 }
 
-describe("sixb serve worker", () => {
+describe("sixb worker", () => {
   // Rejected before the runtime loads: valid-project uses in-memory storage, so validating after
   // loading would end in that refusal and `process.exit(1)` instead of this error.
   test.each([
     [
       "an unknown worker type",
       { workerType: "missing" },
-      "Unknown worker 'missing'. Available: sync, agent, pipeline, projection, workflow, lake",
+      "Unknown worker 'missing'. Available: projection, pipeline, workflow, sync, lake, render",
+    ],
+    [
+      "an unknown size",
+      { workerType: "sync", size: "huge" },
+      "[SixbWorker] Unknown size 'huge'. Use one of small, medium, large, xlarge.",
     ],
     [
       "the action worker",
       { workerType: "action" },
-      "[SixbWorker] 'action' is no longer a worker type: Actions run in the process that " +
+      "[SixbWorker] 'action' is no longer a worker kind: Actions run in the process that " +
         "requests them (API, workflows, syncs). Remove it from the command.",
-    ],
-    [
-      "an invalid concurrency",
-      { workerType: "sync", concurrency: "0" },
-      "Invalid worker concurrency '0'",
     ],
   ])("rejects %s before loading the runtime", async (_case, options, message) => {
     const result = await runInProcess(() => runWorker({ entry: validProject, ...options }))
@@ -68,7 +68,7 @@ describe("sixb serve worker", () => {
     const result = await runInProcess(() => {
       process.env.SIXB_CLI_TEST_LOG = logPath
       delete process.env.SIXB_API_PUBLIC_ORIGIN
-      return runWorker({ entry: fixtureEntry("worker-group"), workerType: "agent" })
+      return runWorker({ entry: fixtureEntry("worker"), workerType: "agent" })
     })
 
     expect(result.exitCode).toBe(1)
@@ -85,7 +85,6 @@ describe("sixb serve worker", () => {
       cmd: [
         "bun",
         resolve(import.meta.dir, "..", "src", "index.ts"),
-        "serve",
         "worker",
         "projection",
         "--entry",

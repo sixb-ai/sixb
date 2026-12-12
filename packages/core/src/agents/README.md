@@ -26,9 +26,10 @@ agent node is claimed from its table (`agentNodes.claimNext`), and
 
 A run is held by whoever renews its lease. Once the lease recorded on it lapses, its run token
 fails closed, and `endLapsedAgentRuns` (`run-liveness.ts`) may end it: it reclaims the run, which
-rotates its token, then records it `cancelled` and `interrupted`. A worker's repair pass runs it,
-and so does the API server every 30 seconds, for runners with no worker behind them: nothing
-claims a running turn again, so this is how a lost one ends.
+rotates its token, then records it `cancelled` and `interrupted`. The orchestrator runs it every
+30 seconds, in its `agents` pass (`repairAgents` in `repairs.ts`), for every runner, in a worker or
+on a computer: nothing claims a running turn again, so this is how a lost one ends. No agent worker
+may be running, so none of the repairs is a worker's.
 
 What follows a turn's end, its children still at work stopped, its unread steers released and a turn
 paused on calls already decided resumed, is `afterAgentRunFinished` (`run-after-finish.ts`): the worker's session host and

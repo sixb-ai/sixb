@@ -69,14 +69,35 @@ Run each needed command as a separate managed process or container:
 | --- | --- |
 | `bun sixb serve api` | Serve the HTTP API, WebSockets, and API docs. |
 | `bun sixb serve app` | Serve your app, with its built-in pages. |
-| `bun sixb serve orchestrator` | Run cron schedules, dispatch event-triggered work, and keep the project healthy. |
-| `bun sixb serve worker-group` | Run workers for the project's registered work, [lake cleanup](../datasets/overview.md#storage-maintenance) and [ingested changes](../datasets/ingestion.md) included. |
+| `bun sixb serve orchestrator` | Run cron schedules, dispatch event-triggered work, start [workers](#workers) as work waits, and keep the project healthy. |
 
 `app` serves the built bundle without loading `sixb.config.ts`, so it needs only the API's public origin, not the project's secrets or database access.
 
-Keep the orchestrator running even when the project has no schedules: it delivers events that could not be delivered when they were saved, repairs triggers that were lost, purges expired records, and requests lake cleanup. Start workers before the orchestrator. On shutdown, stop producers before workers.
+Keep the orchestrator running even when the project has no schedules: it delivers events that could not be delivered when they were saved, repairs triggers and agent turns that were lost, purges expired records, and requests lake cleanup. It starts every worker, [lake cleanup](../datasets/overview.md#storage-maintenance) and [ingested changes](../datasets/ingestion.md) included, so no worker is a service of its own. Stopping, it lets its workers finish what they hold, which takes up to about a minute: give it as long as the API before your process manager kills it.
 
 In development, `bun sixb dev` starts these services together. Use the separate commands in production so your process manager can restart and scale them independently.
+
+## Workers
+
+The orchestrator starts a worker when work waits: one process for one kind of work at one size, which exits once it has had nothing to do for 30 seconds. Five syncs, six pipelines and five workflows queued together run at once when they fit, and the rest as workers free up.
+
+By default, workers run as child processes of the orchestrator, on its machine. Each takes its size's CPU and memory (`small` is 1 CPU and 2 GB) from a budget: every CPU of the machine, or of the orchestrator's container, and its memory less a quarter (at least 1 GB, or half of a machine under 2 GB, and at most 4 GB) kept for the orchestrator, the API and the database. A machine too small for that still runs one worker at a time, held to what it can spare. Set the budget with `@sixb/workers-local`:
+
+```ts
+import { LocalWorkers } from "@sixb/workers-local"
+
+export const sixb = createSixb({
+  workers: new LocalWorkers({ maxCpu: 6, maxMemoryGb: 24 }),
+})
+```
+
+When the budget is full, work waits, longest-waiting first, and the orchestrator makes room: workers with nothing left to do, and workers doing newer work of the same kind, finish what they hold and exit. So small pipelines don't keep passing a large one. Other kinds go on, until the waiting work has waited a minute: then newer work of every kind waits too, and the workers doing it finish what they hold and exit, until it starts. Nothing is cut off to make room. The orchestrator refuses to start when a sync or pipeline asks for a size the budget can never hold.
+
+Stopping the orchestrator stops its workers: each lets what it holds finish for up to a minute, and hands the rest back to run again. Give the orchestrator at least 75 seconds before your process manager kills it; `sixb deploy` does. In Docker, set `stop_grace_period: 75s` and `init: true`. A worker whose orchestrator is gone drains the same way on its own.
+
+Each process keeps its own PostgreSQL pool of up to 10 connections, workers included; a busy worker uses about 7. Allow PostgreSQL about `10 + 7 × CPUs` connections for the orchestrator and its workers, plus 10 per API replica: past PostgreSQL's default `max_connections` of 100 from about 12 CPUs. Raise `max_connections`, or lower `max` in the [PostgreSQL storage options](https://github.com/sixb-ai/sixb/tree/main/storage/pg).
+
+While the project has [branches](branches.md), the orchestrator also keeps one branch worker running, which looks after every branch.
 
 ## Migrations
 
@@ -86,9 +107,9 @@ PostgreSQL serializes concurrent migrations. With SQLite, run migrations separat
 
 ## Scaling and health
 
-API and browser services can run multiple replicas. Workers can also scale through replicas or [concurrency settings](../cli/overview.md#worker-options).
+API and browser services can run multiple replicas. Workers scale on their own: the orchestrator starts as many as its [budget](#workers) holds.
 
-Run only **one orchestrator** per project. Multiple instances can duplicate work. Two orchestrators overlapping during a rollout are safe: the broker keeps one event per cron occurrence, within its window of two minutes by default.
+Run only **one orchestrator** per project. Multiple instances can duplicate work. Two orchestrators overlapping during a rollout are safe: the broker keeps one event per cron occurrence, within its window of two minutes by default, and each counts the other's workers against its budget when they share a machine.
 
 `GET /api/status` reports whether the orchestrator keeps up: `degraded` when it stopped reporting or one of its passes keeps failing, `unknown` when it never reported, which is what a deployment with no orchestrator shows.
 

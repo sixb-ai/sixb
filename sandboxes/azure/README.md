@@ -157,9 +157,8 @@ Use a development project with synthetic data: this tunnel exposes its local API
 For a separately deployed agent worker, point it at your deployed API:
 
 ```sh
-bun sixb serve worker agent \
-  --api-public-origin https://api.example.com \
-  --concurrency 2
+bun sixb worker agent \
+  --api-public-origin https://api.example.com
 ```
 
 The worker automatically requests restricted access to the API origin, installs the

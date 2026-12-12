@@ -11,6 +11,7 @@ export type {
   CancelWorkflowAgentNodeRunInput,
   CancelWorkflowRunInput,
   ClaimNextWorkflowRunInput,
+  CountReadyWorkflowRunsInput,
   CreateWorkflowAgentNodeRunInput,
   FinishWorkflowAgentNodeRunInput,
   FinishWorkflowNodeRunInput,

@@ -1279,6 +1279,30 @@ export function runAgentStorageContractSuite<TStorage extends AgentStorageContra
       })
     })
 
+    // Guard proof: leave the computer filter out of a store's count; the orchestrator starts cloud
+    // workers for turns only a closed computer can take.
+    test("counts the queued turns a worker would start, without the ones waiting for a computer", async () => {
+      await withStorage(async (storage, fixture) => {
+        const model = { provider: "test", modelId: "large" }
+        await storage.threads.create(threadInput({ runsOn: "computer", computer: laptop }))
+        await storage.threads.create(threadInput({ id: "thr_cloud" }))
+        await createRun(
+          storage,
+          fixture,
+          runInput({ id: "run_computer", spec: { model, runsOn: "computer" } })
+        )
+        const cloud = await createRun(
+          storage,
+          fixture,
+          runInput({ id: "run_cloud", threadId: "thr_cloud", spec: { model } })
+        )
+
+        expect(await storage.runs.countReady({ projectId, waitedMs: 0 })).toEqual([
+          { size: "small", count: 1, waited: 1, retries: 0, oldest: cloud.createdAt },
+        ])
+      })
+    })
+
     // Guard proof: drop `workspace` from a store's fork; a fork of a computer's conversation reads
     // its local paths as if they were in its cloud workspace.
     test("forks a computer's thread into the cloud, as a move", async () => {

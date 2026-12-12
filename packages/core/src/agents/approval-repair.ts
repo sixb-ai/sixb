@@ -1,18 +1,25 @@
-import { bindDurableAgentExecution } from "@sixb/core/internal/agent-execution"
+import type { Broker } from "../broker"
+import { type AgentExecutionHost, bindDurableAgentExecution } from "../execution/agent"
+import type { AgentApprovalCursor, AgentApprovalRecord, AgentStorage } from "../storage"
+import { resumeDecidedAgentTurn } from "./approval-continuation"
+import { getAgentApprovalExecutor } from "./approval-executor"
 import {
   AGENT_APPROVAL_EXECUTION_LEASE_MS,
-  AgentRunScopeError,
   announceAgentApprovals,
-  getAgentApprovalExecutor,
   isAwaitingApprovalRun,
   listTurnApprovals,
-  resolveAgentRunExecutionScope,
-  resumeDecidedAgentTurn,
   stopAgentTurn,
   turnResumeReadiness,
-} from "@sixb/core/internal/agents"
-import type { AgentApprovalCursor, AgentApprovalRecord, AgentStorage } from "@sixb/core/storage"
-import type { AgentWorkerHost } from "./types"
+} from "./approvals"
+import {
+  AgentRunScopeError,
+  type AgentRunScopeHost,
+  resolveAgentRunExecutionScope,
+} from "./run-scope"
+
+/** The host the repair runs held calls and resumes turns on. */
+export type AgentApprovalRepairHost = AgentRunScopeHost &
+  AgentExecutionHost & { readonly broker: Broker }
 
 const REPAIR_PAGE_SIZE = 100
 
@@ -25,7 +32,7 @@ const REPAIR_PAGE_SIZE = 100
  *   no turn is tried again and again. The thread's next message reports their calls.
  */
 export async function repairAgentApprovals(input: {
-  readonly host: AgentWorkerHost
+  readonly host: AgentApprovalRepairHost
   readonly agents: AgentStorage
   readonly now?: Date
 }): Promise<void> {
@@ -66,7 +73,7 @@ export async function repairAgentApprovals(input: {
       await repairTurn({ host, agents, runId, approvals, now, staleBefore })
     } catch (error) {
       console.error(
-        `[SixbAgentWorker] Could not repair the approvals of Agent run '${runId}'; retrying.`,
+        `[Sixb] Could not repair the approvals of Agent run '${runId}'; retrying.`,
         error
       )
     }
@@ -74,7 +81,7 @@ export async function repairAgentApprovals(input: {
 }
 
 async function repairTurn(input: {
-  readonly host: AgentWorkerHost
+  readonly host: AgentApprovalRepairHost
   readonly agents: AgentStorage
   readonly runId: string
   readonly approvals: readonly AgentApprovalRecord[]
@@ -100,7 +107,7 @@ async function repairTurn(input: {
   if (run?.kind !== "conversation") return
   const stop = async (why: string) => {
     await stopAgentTurn(agents, host.broker, run)
-    console.warn(`[SixbAgentWorker] Agent run '${run.id}' will not resume: ${why}`)
+    console.warn(`[Sixb] Agent run '${run.id}' will not resume: ${why}`)
   }
 
   if (!isAwaitingApprovalRun(run)) return stop("it did not pause for approval.")

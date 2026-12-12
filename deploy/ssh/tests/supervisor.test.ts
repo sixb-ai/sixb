@@ -94,8 +94,8 @@ async function startSupervisor(preload?: string): Promise<{ manifestPath: string
         restartDelayMs: 100,
       },
       {
-        name: "workers",
-        processName: "northline-workers",
+        name: "watcher",
+        processName: "northline-watcher",
         command: process.execPath,
         args: ["-e", 'console.error("boom"); process.exit(1)'],
         env: {},
@@ -253,20 +253,20 @@ describe("supervisor", () => {
     // instance ran. Removal proof: empty the restart timer in the supervisor's `handleExit`.
     const report = await until(
       () => status(manifestPath),
-      (value) => value.processes.some((entry) => entry.service === "workers" && entry.restarts > 1)
+      (value) => value.processes.some((entry) => entry.service === "watcher" && entry.restarts > 1)
     )
     expect(report.running).toBe(true)
     expect(report.release?.commit).toBe("abc123")
     expect(report.processes.map((entry) => `${entry.service}#${entry.instance}`)).toEqual([
       "api#0",
-      "workers#0",
-      "workers#1",
+      "watcher#0",
+      "watcher#1",
     ])
     expect(report.processes[0]?.status).toBe("running")
 
     const check = await ctl(manifestPath, "status", "--check")
     expect(check.exitCode).toBe(1)
-    expect(check.stderr).toContain("workers")
+    expect(check.stderr).toContain("watcher")
     expect(check.stderr).not.toContain("api")
 
     const logs = await until(
@@ -438,23 +438,23 @@ describe("supervisor", () => {
 })
 
 describe("log lines", () => {
-  const path = "/home/deploy/northline/run/logs/northline-workers-0.log"
+  const path = "/home/deploy/northline/run/logs/northline-watcher-0.log"
   const render = (line: string) =>
-    renderProcessLogLine({ path, line }, { label: "workers", labelWidth: 8 })
+    renderProcessLogLine({ path, line }, { label: "watcher", labelWidth: 8 })
 
   test("print compactly in local time", () => {
     const at = new Date(2026, 8, 30, 18, 13, 55).toISOString()
-    expect(render(`[${at}] [stdout] sync running`)).toBe("18:13:55 workers  sync running")
+    expect(render(`[${at}] [stdout] sync running`)).toBe("18:13:55 watcher  sync running")
     expect(render(`[${at}] [stderr] database failed`)).toBe(
-      "18:13:55 workers  stderr database failed"
+      "18:13:55 watcher  stderr database failed"
     )
-    expect(render(`[${at}] start northline-workers#0 pid=20738`)).toBe(
-      "18:13:55 workers  started pid=20738"
+    expect(render(`[${at}] start northline-watcher#0 pid=20738`)).toBe(
+      "18:13:55 watcher  started pid=20738"
     )
-    expect(render(`[${at}] exit code=1 signal=null`)).toBe("18:13:55 workers  exited code=1")
+    expect(render(`[${at}] exit code=1 signal=null`)).toBe("18:13:55 watcher  exited code=1")
     expect(render(`[${at}] [stdout] `)).toBeNull()
     expect(render(`[${at}] [stdout] \x1B[2K\x1B[1A\x1B[2K\x1B[GSixb API started`)).toBe(
-      "18:13:55 workers  Sixb API started"
+      "18:13:55 watcher  Sixb API started"
     )
     expect(render(`[${at}] [stdout] \x1B[2K\x1B[1A`)).toBeNull()
   })

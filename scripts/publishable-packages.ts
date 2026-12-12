@@ -58,6 +58,7 @@ const workspaceRoots = [
   "loggers",
   "sandboxes",
   "storage",
+  "workers",
 ]
 
 /**

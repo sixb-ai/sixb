@@ -106,6 +106,21 @@ A step's output inherits the [markings](../auth/markings.md#markings-through-pip
 columns it reads. A `.run()` step inherits every one of them, so picking only what it needs keeps
 sensitive columns out of its output. The output of a step is always the whole dataset.
 
+## Give a step more room
+
+Each step gets 1 CPU and 2 GB of memory. A step that needs more says so with `resources`, a size
+or the numbers it needs, rounded up to a size:
+
+```ts
+const joinOrders = definePipelineStep("join-orders", { resources: { cpu: 4, memoryGb: 16 } })
+  .inputs({ orders: rawOrders, customers: rawCustomers })
+  .output(customerOrders)
+  .sql(({ orders, customers }) => `select * from ${orders} join ${customers} using (customer_id)`)
+```
+
+The sizes are `small` (1 CPU, 2 GB, the default), `medium` (2, 8 GB), `large` (4, 16 GB) and
+`xlarge` (8, 32 GB). A pipeline's run runs every step, so it gets its largest step's size.
+
 ## Next steps
 
 - [Projections](../projections/overview.md): Map the output to your domain model.

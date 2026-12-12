@@ -14,7 +14,7 @@ sixb.branches.create(name)      branches row (wanted: stopped): its data is copi
 sixb.branches.start(name)       wanted: running, its sandbox runs it once the data is copied
 sixb.branches.attach(name)      a lease for a person's machine, once the data is copied
         │
-sixb serve worker branches      reads the remote's heads (git ls-remote, every 10 s)
+sixb worker branches      reads the remote's heads (git ls-remote, every 10 s)
   │                             claims a row with work: a copy, a sandbox, a delete (lease, revision)
   ├─ every 20 s   renew the lease; past it unrenewed, let the branch go
   ├─ copy         as the creator, who may still manage the source: storage, lake, then blob

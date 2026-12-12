@@ -6,6 +6,7 @@ import type { DatasetVersionRef } from "@sixb/core/lake-storage"
 import type {
   CancelLostRunInput,
   ClaimNextRunInput,
+  CountReadyInput,
   ExecutionStorage,
   FinishPipelineRunInput,
   FinishPipelineStepRunInput,
@@ -22,6 +23,7 @@ import type {
   PipelineRunStorage,
   PipelineStepRunRecord,
   QueuePipelineRunInput,
+  ReadyCount,
   RenewRunInput,
   RequestedRun,
   StartPipelineStepRunInput,
@@ -32,6 +34,7 @@ import { queryLatestRunsByOwnerId } from "./latest-run-query"
 import {
   cancelLostSqliteRun,
   claimNextSqliteRun,
+  countReadySqliteRuns,
   handBackSqliteRun,
   listLostSqliteRuns,
   renewSqliteRun,
@@ -65,6 +68,7 @@ export interface SqlitePipelineRunStorageOptions {
 
 const PIPELINE_RUNS: SqliteRunTable<PipelineRunDatabaseRow, PipelineRunRecord> = {
   name: "pipeline_runs",
+  sized: true,
   toRun: rowToPipelineRunRecord,
   notFound: (projectId, id) =>
     new PipelineRunError(`[SixbSqlite] Pipeline run '${id}' not found for project '${projectId}'.`),
@@ -110,10 +114,11 @@ export class SqlitePipelineRunStorage implements PipelineRunStorage {
             id,
             execution_id,
             pipeline_id,
+            size,
             status,
             queued_at,
             started_at
-          ) VALUES (?, ?, ?, ?, ?, ?, NULL)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, NULL)
         `
         )
         .run(
@@ -121,6 +126,7 @@ export class SqlitePipelineRunStorage implements PipelineRunStorage {
           input.id,
           input.executionId,
           input.pipelineId,
+          input.size ?? "small",
           "queued",
           queuedAt.toISOString()
         )
@@ -145,7 +151,11 @@ export class SqlitePipelineRunStorage implements PipelineRunStorage {
   }
 
   async claimNext(input: ClaimNextRunInput): Promise<TakenRun<PipelineRunRecord> | null> {
-    return claimNextSqliteRun(this.db, PIPELINE_RUNS, input.projectId)
+    return claimNextSqliteRun(this.db, PIPELINE_RUNS, input)
+  }
+
+  async countReady(input: CountReadyInput): Promise<readonly ReadyCount[]> {
+    return countReadySqliteRuns(this.db, PIPELINE_RUNS, input)
   }
 
   async renew(input: RenewRunInput): Promise<boolean> {
@@ -578,6 +588,7 @@ function rowToPipelineRunRecord(row: PipelineRunDatabaseRow): PipelineRunRecord 
     projectId: row.project_id,
     executionId: row.execution_id,
     pipelineId: row.pipeline_id,
+    size: row.size,
     status: row.status,
     ...sqliteRunExecutionFields(row),
     availableAt: row.available_at ? new Date(row.available_at) : undefined,
@@ -632,6 +643,7 @@ interface PipelineRunDatabaseRow extends SqliteRunExecutionColumns {
   id: string
   execution_id: string
   pipeline_id: string
+  size: PipelineRunRecord["size"]
   status: PipelineRunRecord["status"]
   available_at: string | null
   queued_at: string

@@ -195,6 +195,7 @@ function syncRunStore(
         ...(input.connectionId === undefined ? {} : { connectionId: input.connectionId }),
         datasetId: sync.target.dataset.id,
         mode: sync.config.mode,
+        size: sync.config.size,
         queuedAt: run.queuedAt,
         expectedLatestVersionId: input.expectedLatestVersionId,
         commitMessage: input.commitMessage,

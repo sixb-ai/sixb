@@ -15,6 +15,7 @@ import {
 import {
   AgentExecutionLostError,
   AgentRunRefusedError,
+  agentRunSessionHost,
   claimAgentRunChildOverHttp,
   claimAgentRunOverHttp,
   claimNextAgentRun,
@@ -27,7 +28,6 @@ import { captureSixbFailure } from "@sixb/core/internal/errors"
 import { AGENT_RUN_FAILURE_CODES } from "@sixb/core/storage"
 import { createTestAgentExecution } from "@sixb/core/testing"
 import { AGENT_RUN_SESSION_BODY_MAX_BYTES } from "../../core/src/agents/run-session-serve"
-import { agentRunSessionHost, startLapsedRunSweeper } from "../src/routes/agent-runners"
 import { createSixbApi, SixbServer } from "../src/server"
 import { limitRequestBody } from "../src/utils/request-body"
 import { createTestBrowserPolicy } from "./helpers"
@@ -1360,29 +1360,6 @@ describe("a runner outside the worker", () => {
       status: "cancelled",
     })
     await turn.close()
-  })
-
-  // Removal proof: drop startLapsedRunSweeper from SixbServer.start, or its first sweep; the run
-  // whose runner stopped renewing stays running for good.
-  test("ends a run its runner stopped renewing", async () => {
-    const { person, ask, claim, storage, host } = await setup()
-    const ava = await person("ava")
-    const runId = await ask(ava, "Run until I stop.")
-    const session = await claim(ava, runId, new Date(Date.now() - 1_000).toISOString())
-    if (!session) throw new Error("Expected the turn to be claimed.")
-
-    const stop = startLapsedRunSweeper(host)
-    try {
-      let run = await storage.agents.runs.getById({ projectId, id: runId })
-      for (let turn = 0; turn < 100 && run?.status === "running"; turn += 1) {
-        await new Promise((resolve) => setImmediate(resolve))
-        run = await storage.agents.runs.getById({ projectId, id: runId })
-      }
-      expect(run).toMatchObject({ status: "cancelled", finishReason: "interrupted" })
-    } finally {
-      stop()
-      await session.close()
-    }
   })
 
   // Guard proof: require runsOn === "computer" in moveToComputer; a cloud conversation refuses

@@ -5,15 +5,21 @@ import { AGENT_RUN_FAILURE_CODES } from "../agents"
 import type { ExecutionStorage } from "../executions"
 import {
   type ClaimNextRunInput,
+  type CountReadyInput,
   cancelLostRun,
   type HandBackRunInput,
   handedBackRun,
   holdsRun,
+  isClaimableBy,
+  isRetry,
   mayFinishRun,
   newRunExecution,
+  type ReadyCount,
   type RenewRunInput,
+  readySince,
   renewedRun,
   type TakenRun,
+  tallyReady,
 } from "../run-claim"
 import {
   cloneRecord,
@@ -50,6 +56,7 @@ import type {
   CancelWorkflowAgentNodeRunInput,
   CancelWorkflowRunInput,
   ClaimNextWorkflowRunInput,
+  CountReadyWorkflowRunsInput,
   CreateWorkflowAgentNodeRunInput,
   FinishWorkflowAgentNodeRunInput,
   FinishWorkflowNodeRunInput,
@@ -238,6 +245,41 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
 
   async claimNext(input: ClaimNextWorkflowRunInput): Promise<TakenRun<WorkflowRunRecord> | null> {
     const now = new Date()
+
+    for (const { run } of this.readyRuns(input, now)) {
+      const taken = this.claim(run, this.claimInput(input, run, now))
+      if (taken) return taken
+    }
+
+    return null
+  }
+
+  /** The runs `claimNext` would take one of, each decided as its claim decides it. */
+  async countReady(input: CountReadyWorkflowRunsInput): Promise<readonly ReadyCount[]> {
+    const now = new Date()
+    const ready = this.readyRuns(input, now).filter(
+      ({ run }) => this.planClaim(run, this.claimInput(input, run, now)).take
+    )
+
+    return tallyReady(
+      ready.map(({ run, readyAt }) => ({
+        group: run.id,
+        readySince: readySince({ ...run, queuedAt: readyAt }),
+        retry: isRetry(run),
+      })),
+      input,
+      now
+    )
+  }
+
+  /** `claimNext`'s candidates, earliest ready first: `workflowRunReadyAt` says when each became so. */
+  private readyRuns(
+    input: Pick<
+      ClaimNextWorkflowRunInput,
+      "projectId" | "definitionHashes" | "size" | "firstTryOnly"
+    >,
+    now: Date
+  ): readonly { readonly run: WorkflowRunRecord; readonly readyAt: Date }[] {
     const runs = [...this.runs.values()].filter((run) => run.projectId === input.projectId)
     const keyOf = (run: WorkflowRunRecord) => JSON.stringify([run.workflowId, run.concurrencyKey])
     const keyEnds = new Map<string, WorkflowRunRecord[]>()
@@ -246,9 +288,9 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
       keyEnds.set(keyOf(run), [...(keyEnds.get(keyOf(run)) ?? []), run])
     }
 
-    const ready = runs
+    return runs
       .flatMap((run) => {
-        if (!input.definitionHashes.has(run.workflowId)) return []
+        if (!input.definitionHashes.has(run.workflowId) || !isClaimableBy(run, input)) return []
 
         const ends = run.concurrencyKey === undefined ? undefined : keyEnds.get(keyOf(run))
         const readyAt = workflowRunReadyAt(run, now, ends && lastEnd(ends))
@@ -258,18 +300,14 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
         (left, right) =>
           left.readyAt.getTime() - right.readyAt.getTime() || compareQueued(left.run, right.run)
       )
+  }
 
-    for (const { run } of ready) {
-      const taken = this.claim(run, {
-        ...input,
-        id: run.id,
-        execution: newRunExecution(now),
-        claimedAt: now,
-      })
-      if (taken) return taken
-    }
-
-    return null
+  private claimInput(
+    input: Pick<ClaimNextWorkflowRunInput, "projectId" | "definitionHashes" | "concurrencyLimits">,
+    run: WorkflowRunRecord,
+    now: Date
+  ): WorkflowRunClaimInput {
+    return { ...input, id: run.id, execution: newRunExecution(now), claimedAt: now }
   }
 
   async renew(input: RenewRunInput): Promise<boolean> {
@@ -301,15 +339,7 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
     existing: WorkflowRunRecord,
     input: WorkflowRunClaimInput
   ): TakenRun<WorkflowRunRecord> | null {
-    const limit = workflowRunConcurrencyLimit(existing, input)
-    const ahead = limit === undefined ? [] : this.runsAhead(existing).slice(0, limit)
-
-    const parent =
-      existing.parentRunId === undefined
-        ? undefined
-        : (this.runs.get(storageKey(input.projectId, existing.parentRunId)) ?? null)
-
-    const plan = planWorkflowRunClaim(cloneRecord(existing), input, ahead, parent)
+    const plan = this.planClaim(existing, input)
     if (!plan.take) return null
 
     const { outcome, status, startedAt, attempt, execution, definitionHash } = plan
@@ -327,6 +357,19 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
 
     this.runs.set(storageKey(input.projectId, input.id), cloneRecord(run))
     return { outcome, run: cloneRecord(run) }
+  }
+
+  /** What a claim of `existing` would write, read beside the runs ahead of it and its parent. */
+  private planClaim(existing: WorkflowRunRecord, input: WorkflowRunClaimInput) {
+    const limit = workflowRunConcurrencyLimit(existing, input)
+    const ahead = limit === undefined ? [] : this.runsAhead(existing).slice(0, limit)
+
+    const parent =
+      existing.parentRunId === undefined
+        ? undefined
+        : (this.runs.get(storageKey(input.projectId, existing.parentRunId)) ?? null)
+
+    return planWorkflowRunClaim(cloneRecord(existing), input, ahead, parent)
   }
 
   async listLost(input: ListLostWorkflowRunsInput): Promise<readonly LostWorkflowRunRecord[]> {
@@ -1367,7 +1410,12 @@ export class InMemoryWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRun
   async claimNext(input: ClaimNextRunInput): Promise<TakenRun<WorkflowAgentNodeRunRecord> | null> {
     const now = new Date()
     const [ready] = [...this.runs.values()]
-      .filter((run) => run.projectId === input.projectId && isReadyAgentNode(run, now))
+      .filter(
+        (run) =>
+          run.projectId === input.projectId &&
+          isClaimableBy(run, input) &&
+          isReadyAgentNode(run, now)
+      )
       .sort(
         (left, right) =>
           left.createdAt.getTime() - right.createdAt.getTime() ||
@@ -1385,6 +1433,22 @@ export class InMemoryWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRun
       startedAt: ready.startedAt ?? now,
     })
     return { outcome, run: taken }
+  }
+
+  async countReady(input: CountReadyInput): Promise<readonly ReadyCount[]> {
+    const now = new Date()
+    const ready = [...this.runs.values()].filter(
+      (run) => run.projectId === input.projectId && isReadyAgentNode(run, now)
+    )
+    return tallyReady(
+      ready.map((run) => ({
+        group: run.nodeRunId,
+        readySince: readySince({ ...run, queuedAt: run.createdAt }),
+        retry: run.attempt > 0,
+      })),
+      input,
+      now
+    )
   }
 
   async renew(input: RenewWorkflowAgentNodeRunInput): Promise<boolean> {

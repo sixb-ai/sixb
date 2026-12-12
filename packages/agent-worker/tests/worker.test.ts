@@ -89,6 +89,7 @@ import {
   publishAgentRunCancel,
   readAgentRunDelegation,
   readAgentRunPlan,
+  repairAgents,
   type WorkflowAgentNodeSession,
 } from "@sixb/core/internal/agents"
 import { agentRunStreamId } from "@sixb/core/internal/agents/streams"
@@ -200,6 +201,7 @@ import type {
 import { workflowStepTools } from "../src/workflow-node-execution"
 import * as workspaceFiles from "../src/workspace-files"
 import { WorkspaceRunFilesConflictError } from "../src/workspace-files"
+import { startAgentRepairs } from "./agent-repairs"
 import { realLoopTurn, settleUnderFakeTime, underFakeTime } from "./fake-time"
 import { expectReplayedPrefix, withJsonbKeyOrder } from "./replay-bytes"
 import { STATUS_SCRIPT, sandboxStatus } from "./sandbox-status"
@@ -2730,6 +2732,7 @@ function withFlakyAgentFinishStorage(storage: Storage, failTimes: number): Stora
       listThreadSubagents: (input) => agents.runs.listThreadSubagents(input),
       latestByThread: (input) => agents.runs.latestByThread(input),
       list: (input) => agents.runs.list(input),
+      countReady: (input) => agents.runs.countReady(input),
       finish: (input) => {
         if (fails < failTimes) {
           fails += 1
@@ -2783,6 +2786,7 @@ function withAlwaysFailingTransactionalFinish(storage: Storage): Storage {
       listThreadSubagents: (input) => agents.runs.listThreadSubagents(input),
       latestByThread: (input) => agents.runs.latestByThread(input),
       list: (input) => agents.runs.list(input),
+      countReady: (input) => agents.runs.countReady(input),
       finish: () => Promise.reject(new Error("storage down after message generation")),
     },
   })
@@ -11588,13 +11592,14 @@ describe("AgentWorker", () => {
     true,
     false,
   ])("ends a child its runner left running once its lease lapsed (parent ended: %s)", async (parentEnded) => {
-    // Removal proof: drop endLapsedAgentRuns from the repair pass, and the child is only sent a
+    // Removal proof: drop endLapsedAgentRuns from repairAgents, and the child is only sent a
     // cancel no runner hears: it never ends.
     const model = answerModel()
     const sixb = buildSixb(model)
     const storage = agentStorageOf(sixb)
     const worker = new AgentWorker(sixb, workerOptions())
     const modelCalls = spyOn(model, "stream")
+    let stopRepairs = () => {}
 
     jest.useFakeTimers()
     try {
@@ -11620,6 +11625,7 @@ describe("AgentWorker", () => {
       }
 
       await worker.start()
+      stopRepairs = startAgentRepairs(sixb)
       const child = await underFakeTime(
         () => terminalRun(storage, spawned.runId),
         "orphaned child terminal"
@@ -11638,6 +11644,7 @@ describe("AgentWorker", () => {
       expect(child.completedAt?.getTime()).toBeGreaterThanOrEqual(leaseExpiresAt.getTime())
       expect(modelCalls).not.toHaveBeenCalled()
     } finally {
+      stopRepairs()
       await stopUnderFakeTime(worker)
       jest.useRealTimers()
       modelCalls.mockRestore()
@@ -12437,7 +12444,7 @@ describe("AgentWorker", () => {
     }
   })
 
-  // Removal proof: keep `turnsFirst` true in AgentWorker.claimLoop; with one slot, the second turn
+  // Removal proof: keep `turnsFirst` true in AgentWorker.run; with one slot, the second turn
   // runs before the workflow's node, and a busy conversation starves workflows.
   test("alternates its claims between conversation turns and workflow agent nodes", async () => {
     const started: string[] = []
@@ -12559,6 +12566,7 @@ describe("AgentWorker", () => {
     const request = await requestAgent(sixb, { text: "recover" })
     jest.useFakeTimers()
     const worker = new AgentWorker(sixb, workerOptions())
+    let stopRepairs = () => {}
     try {
       await worker.start()
       await underFakeTime(() => started.count === 1, "model stream started", 0)
@@ -12568,6 +12576,7 @@ describe("AgentWorker", () => {
         id: request.run.id,
         execution: freshTestExecution(),
       })
+      stopRepairs = startAgentRepairs(sixb)
 
       const finalRun = await underFakeTime(
         () => terminalRun(storage, request.run.id),
@@ -12575,7 +12584,7 @@ describe("AgentWorker", () => {
         1_000
       )
 
-      // Taken by the other execution, then by the repair pass that ended it.
+      // Taken by the other execution, then by the repairs that ended it.
       expect(finalRun).toMatchObject({
         status: "cancelled",
         finishReason: "interrupted",
@@ -12589,6 +12598,7 @@ describe("AgentWorker", () => {
       await reporter.flush()
       expect(reportCount).toBe(0)
     } finally {
+      stopRepairs()
       await stopUnderFakeTime(worker)
       jest.useRealTimers()
       logged.mockRestore()
@@ -14430,7 +14440,7 @@ describe("AgentWorker", () => {
   })
 
   test("ends a turn whose runner stopped renewing it once its lease lapses", async () => {
-    // Removal proof: drop endLapsedAgentRuns from the repair pass; the turn stays running and its
+    // Removal proof: drop endLapsedAgentRuns from repairAgents; the turn stays running and its
     // thread locked.
     const model = answerModel()
     const sixb = buildSixb(model)
@@ -14450,6 +14460,7 @@ describe("AgentWorker", () => {
 
     const worker = new AgentWorker(sixb, workerOptions())
     await worker.start()
+    const stopRepairs = startAgentRepairs(sixb)
     try {
       expect(await waitForTerminalRun(storage, request.run.id)).toMatchObject({
         status: "cancelled",
@@ -14478,6 +14489,7 @@ describe("AgentWorker", () => {
         .catch((caught: unknown) => caught)
       expect(error).toBeInstanceOf(AgentStorageError)
     } finally {
+      stopRepairs()
       await worker.stop()
       modelCalls.mockRestore()
     }
@@ -18213,7 +18225,7 @@ runRunRecoveryContractSuite("Agent", async () => {
   return {
     afterCrash: "ends",
     afterShutdown: "ends",
-    // The repair pass ends a lapsed turn: a worker runs it as it starts.
+    // The orchestrator's repairs end a lapsed turn.
     leaseMs: DEFAULT_AGENT_LEASE_MS,
 
     async begin() {
@@ -18228,14 +18240,10 @@ runRunRecoveryContractSuite("Agent", async () => {
     firstExecutionEnded: async () => first.ended,
     stop: () => first.stop(),
 
+    // No worker takes a turn up again: the orchestrator's repairs end it.
     async redeliver() {
-      const worker = new AgentWorker(sixb, workerOptions())
-      await worker.start()
-      try {
-        await waitFor(isOver, { label: "the run ended" })
-      } finally {
-        await worker.stop()
-      }
+      await repairAgents(sixb)
+      await waitFor(isOver, { label: "the run ended" })
     },
 
     // A second worker looks for work while the first holds the turn.

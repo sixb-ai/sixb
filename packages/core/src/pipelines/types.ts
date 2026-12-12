@@ -14,6 +14,7 @@ import {
 import type { Logger } from "../logging"
 import type { ScheduleDefinition, ScheduleReference } from "../schedules"
 import { isScheduleReference } from "../schedules"
+import type { WorkerResources, WorkerSize } from "../workers/sizes"
 
 // ── Step execution ─────────────────────────────────────────
 
@@ -67,6 +68,14 @@ export interface PipelineStepDefinition<
   readonly output: DatasetDefinition
   readonly mode: DatasetWriteMode
   readonly executor: PipelineStepExecutor
+  /** The size of worker the step needs. A pipeline's run takes its largest step's. */
+  readonly size: WorkerSize
+}
+
+/** Options accepted by `definePipelineStep(...)`. */
+export interface PipelineStepOptions {
+  /** The worker it runs in: a size, or `{ cpu, memoryGb }` rounded up to one. Defaults to `small`. */
+  readonly resources?: WorkerResources
 }
 
 // ── Pipeline definition ────────────────────────────────────

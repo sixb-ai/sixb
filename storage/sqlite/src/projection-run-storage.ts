@@ -30,6 +30,7 @@ import type {
   CancelQueuedProjectionRunInput,
   ClaimedProjectionRun,
   ClaimNextRunInput,
+  CountReadyInput,
   ExecutionStorage,
   FindSupersedingProjectionRunInput,
   FinishProjectionRunInput,
@@ -46,6 +47,7 @@ import type {
   ProjectionRunStatus,
   ProjectionRunStorage,
   QueueProjectionRunInput,
+  ReadyCount,
   RecordProjectionAttemptFailureInput,
   RecordProjectionMissingTargetInput,
   RenewRunInput,
@@ -58,6 +60,7 @@ import { PROJECTION_RUN_FAILURE_CODES, ProjectionRunError } from "@sixb/core/sto
 import { queryLatestRunsByOwnerId } from "./latest-run-query"
 import {
   claimNextSqliteRun,
+  countReadySqliteRuns,
   handBackSqliteRun,
   renewSqliteRun,
   type SqliteRunTable,
@@ -118,12 +121,16 @@ export class SqliteProjectionRunStorage implements ProjectionRunStorage {
   }
 
   async claimNext(input: ClaimNextRunInput): Promise<TakenRun<ClaimedProjectionRun> | null> {
-    const taken = claimNextSqliteRun(this.db, PROJECTION_RUNS, input.projectId)
+    const taken = claimNextSqliteRun(this.db, PROJECTION_RUNS, input)
     if (!taken) return null
 
     const { execution } = taken.run
     if (!execution) throw staleProjectionRunExecution(taken.run.id)
     return { outcome: taken.outcome, run: { ...taken.run, execution } }
+  }
+
+  async countReady(input: CountReadyInput): Promise<readonly ReadyCount[]> {
+    return countReadySqliteRuns(this.db, PROJECTION_RUNS, input)
   }
 
   async renew(input: RenewRunInput): Promise<boolean> {

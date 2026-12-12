@@ -2,11 +2,13 @@ import { describe, expect, setSystemTime, test } from "bun:test"
 import type { SixbFailure } from "../errors/types"
 import type {
   ClaimNextRunInput,
+  CountReadyInput,
   HandBackRunInput,
   ListLostRunsInput,
   LostRunBounds,
   PipelineRunRecord,
   PipelineRunStorage,
+  ReadyCount,
   RenewRunInput,
   RunExecution,
   Storage,
@@ -18,6 +20,7 @@ import type {
   WorkflowRunStorage,
 } from "../storage"
 import { ORPHANED_RUN_AFTER_MS, planRunClaim, STALE_RUN_AFTER_MS } from "../storage/run-claim"
+import type { WorkerSize } from "../workers/sizes"
 import { createTestAgentExecution } from "./agent-execution"
 import { queueTestPipelineRun } from "./pipeline-execution"
 import { claimTestRun } from "./run-claim"
@@ -94,6 +97,8 @@ interface ClaimableRecord {
 interface QueueOptions {
   readonly queuedAt?: Date
   readonly projectId?: string
+  /** Kept by syncs and pipelines only. */
+  readonly size?: WorkerSize
 }
 
 /** The operations every recoverable run has, whichever store holds it. */
@@ -110,6 +115,7 @@ interface RunClaimContractPrimitive<TRun extends ClaimableRecord> {
 /** How a worker that claims its runs from their table takes, keeps and gives up the run it holds. */
 interface TableClaims<TRun extends ClaimableRecord> {
   claimNext(input: ClaimNextRunInput): Promise<TakenRun<TRun> | null>
+  countReady(input: CountReadyInput): Promise<readonly ReadyCount[]>
   renew(input: RenewRunInput): Promise<boolean>
   handBack(input: HandBackRunInput): Promise<boolean>
 }
@@ -130,6 +136,7 @@ function syncPrimitive(
         ...options,
       }),
     claimNext: (input) => runs.claimNext(input),
+    countReady: (input) => runs.countReady(input),
     renew: (input) => runs.renew(input),
     handBack: (input) => runs.handBack(input),
     listLost: (input) => runs.listLost({ ...input, projectId }),
@@ -151,6 +158,7 @@ function pipelinePrimitive(
     queue: (id, _sync, options = {}) =>
       queueTestPipelineRun(storage, { id, projectId, pipelineId: "customers", ...options }),
     claimNext: (input) => runs.claimNext(input),
+    countReady: (input) => runs.countReady(input),
     renew: (input) => runs.renew(input),
     handBack: (input) => runs.handBack(input),
     listLost: (input) => runs.listLost({ ...input, projectId }),
@@ -186,6 +194,7 @@ function workflowPrimitive(
       })
     },
     claimNext: (input) => runs.claimNext({ ...input, definitionHashes: REVIEW_HASHES }),
+    countReady: (input) => runs.countReady({ ...input, definitionHashes: REVIEW_HASHES }),
     renew: (input) => runs.renew(input),
     handBack: (input) => runs.handBack(input),
     listLost: (input) => runs.listLost({ ...input, projectId }),
@@ -269,6 +278,7 @@ function agentNodePrimitive(
       )
     },
     claimNext: async (input) => asTaken(await runs.agentNodes.claimNext(input)),
+    countReady: (input) => runs.agentNodes.countReady(input),
     renew: ({ id, ...input }) => runs.agentNodes.renew({ ...input, nodeRunId: id }),
     handBack: ({ id, ...input }) => runs.agentNodes.handBack({ ...input, nodeRunId: id }),
     async getById({ id, ...params }) {
@@ -347,6 +357,8 @@ export function runRunClaimStorageContractSuite<TStorage extends RunClaimStorage
     describeTableClaims("Pipeline", withStorage, pipelinePrimitive)
     describeTableClaims("Workflow", withStorage, workflowPrimitive)
     describeTableClaims("Workflow agent node", withStorage, agentNodePrimitive)
+    describeSizedClaims("Sync", withStorage, syncPrimitive)
+    describeSizedClaims("Pipeline", withStorage, pipelinePrimitive)
     describeWorkflowClaims(withStorage)
 
     test("Sync: a commit is prepared by the execution that holds the run, and survives it", async () => {
@@ -586,6 +598,28 @@ export function runRunClaimStorageContractSuite<TStorage extends RunClaimStorage
         const next = await runs.claimNext({ projectId })
         expect(next?.outcome).toBe("started")
         expect(next?.run.id).toBe(running.id === "first" ? "second" : "first")
+      })
+    })
+
+    // Reproduce: count runs instead of Syncs, or drop the sibling clause from the count; the
+    // orchestrator starts a worker for a run that has to wait for its Sync's.
+    test("Sync: countReady counts a Sync once, and not while one of its runs is running", async () => {
+      await withStorage(async (storage) => {
+        const runs = requireRuns(storage.syncRuns)
+        const { queue } = syncPrimitive(storage)
+        const minutesAgo = minutesBeforeNow()
+        await queue("first", "orders", { queuedAt: minutesAgo(3) })
+        await queue("second", "orders", { queuedAt: minutesAgo(2) })
+        await queue("other", "customers", { queuedAt: minutesAgo(1) })
+
+        expect(await runs.countReady({ projectId, waitedMs: 0 })).toEqual([
+          { size: "small", count: 2, waited: 2, retries: 0, oldest: minutesAgo(3) },
+        ])
+
+        await expect(runs.claimNext({ projectId })).resolves.toMatchObject({ run: { id: "first" } })
+        expect(await runs.countReady({ projectId, waitedMs: 0 })).toEqual([
+          { size: "small", count: 1, waited: 1, retries: 0, oldest: minutesAgo(1) },
+        ])
       })
     })
 
@@ -1193,6 +1227,143 @@ function describeTableClaims<
       await expect(runs.getById({ projectId, id: "run" })).resolves.toMatchObject({ attempt: 1 })
     })
   })
+
+  // Reproduce: drop `firstTryOnly`'s filter from the claim; the retry is taken with the others.
+  // Count every run as a retry, or none, to watch `countReady` miscount them.
+  test(`${name}: a claim for first tries leaves a run whose attempt was spent`, async () => {
+    await withStorage(async (storage) => {
+      const runs = primitiveOf(storage)
+      const at = (minute: number) => new Date(`2100-06-01T12:0${minute}:00.000Z`)
+      await runs.queue("failed", "failed", { queuedAt: at(1) })
+      await runs.queue("stopped", "stopped", { queuedAt: at(2) })
+      await runs.queue("fresh", "fresh", { queuedAt: at(3) })
+      for (const spentAttempt of [true, false]) {
+        const taken = await runs.claimNext({ projectId })
+        await runs.handBack({
+          projectId,
+          id: taken?.run.id as string,
+          executionToken: taken?.run.execution?.token as string,
+          spentAttempt,
+        })
+      }
+
+      // A worker holds a retry alone, so the orchestrator starts one for each.
+      expect(await runs.countReady({ projectId, waitedMs: 0 })).toMatchObject([
+        { size: "small", count: 3, retries: 1 },
+      ])
+
+      // A stopped worker gave its attempt back, so its run is still a first try.
+      await expect(runs.claimNext({ projectId, firstTryOnly: true })).resolves.toMatchObject({
+        run: { id: "stopped", attempt: 1 },
+      })
+      await expect(runs.claimNext({ projectId, firstTryOnly: true })).resolves.toMatchObject({
+        run: { id: "fresh" },
+      })
+      expect(await runs.claimNext({ projectId, firstTryOnly: true })).toBeNull()
+      await expect(runs.claimNext({ projectId })).resolves.toMatchObject({
+        run: { id: "failed", attempt: 2 },
+      })
+    })
+  })
+
+  // Reproduce: count from the run's queue time alone; a run a worker handed back just now counts as
+  // waiting for minutes, and the orchestrator starts a worker for what the running one will take.
+  test(`${name}: countReady counts what a claim would take, and since when each is ready`, async () => {
+    await withStorage(async (storage) => {
+      const runs = primitiveOf(storage)
+      const minutesAgo = minutesBeforeNow()
+      await runs.queue("older", "older", { queuedAt: minutesAgo(3) })
+      await runs.queue("newer", "newer", { queuedAt: minutesAgo(2) })
+      await runs.queue("elsewhere", "elsewhere", {
+        queuedAt: minutesAgo(4),
+        projectId: "another-project",
+      })
+      await runs.queue("cancelled", "cancelled", { queuedAt: minutesAgo(4) })
+      await runs.cancel("cancelled")
+
+      expect(await runs.countReady({ projectId, waitedMs: 150_000 })).toEqual([
+        { size: "small", count: 2, waited: 1, retries: 0, oldest: minutesAgo(3) },
+      ])
+
+      const older = await runs.claimNext({ projectId })
+      expect(await runs.countReady({ projectId, waitedMs: 60_000 })).toEqual([
+        { size: "small", count: 1, waited: 1, retries: 0, oldest: minutesAgo(2) },
+      ])
+
+      // A run handed back after a failure waits out its delay; one a stop handed back is ready at
+      // once, from the hand-back.
+      const held = (taken: TakenRun<TRun> | null) => ({
+        projectId,
+        id: taken?.run.id as string,
+        executionToken: taken?.run.execution?.token as string,
+      })
+      const newer = await runs.claimNext({ projectId })
+      await runs.handBack({ ...held(newer), spentAttempt: true, retryAfterMs: 60_000 })
+      expect(await runs.countReady({ projectId, waitedMs: 0 })).toEqual([])
+
+      await runs.handBack({ ...held(older), spentAttempt: false })
+      const [ready] = await runs.countReady({ projectId, waitedMs: 60_000 })
+      expect(ready).toMatchObject({ size: "small", count: 1, waited: 0 })
+      expect(Date.now() - (ready?.oldest.getTime() ?? 0)).toBeLessThan(60_000)
+    })
+  })
+}
+
+/**
+ * Times so many minutes before now, each read against the same now and on a whole second, which
+ * every store keeps exactly.
+ */
+function minutesBeforeNow(): (minutes: number) => Date {
+  const now = Math.floor(Date.now() / 1_000) * 1_000
+  return (minutes) => new Date(now - minutes * 60_000)
+}
+
+/** Syncs and pipelines record the size of worker that claims each run. */
+function describeSizedClaims<
+  TRun extends ClaimableRecord & { readonly size: WorkerSize },
+  TStorage extends RunClaimStorageContractStorage,
+>(
+  name: string,
+  withStorage: (body: (storage: TStorage) => Promise<void>) => Promise<void>,
+  primitiveOf: (
+    storage: RunClaimStorageContractStorage
+  ) => Pick<RunClaimContractPrimitive<TRun>, "queue"> & TableClaims<TRun>
+): void {
+  // Reproduce: drop the size filter from the claim; the large worker takes the older small run.
+  test(`${name}: a claim for one size takes only runs of that size`, async () => {
+    await withStorage(async (storage) => {
+      const runs = primitiveOf(storage)
+      const at = (minute: number) => new Date(`2100-06-01T12:0${minute}:00.000Z`)
+      await runs.queue("small", "small", { queuedAt: at(1) })
+      await runs.queue("large", "large", { queuedAt: at(2), size: "large" })
+
+      expect(await runs.claimNext({ projectId, size: "medium" })).toBeNull()
+      await expect(runs.claimNext({ projectId, size: "large" })).resolves.toMatchObject({
+        run: { id: "large", size: "large" },
+      })
+      expect(await runs.claimNext({ projectId, size: "large" })).toBeNull()
+      // A claim that names no size takes any, as `sixb dev` does.
+      await expect(runs.claimNext({ projectId })).resolves.toMatchObject({
+        run: { id: "small", size: "small" },
+      })
+    })
+  })
+
+  // Reproduce: count every size as one; the orchestrator starts small workers for a large run.
+  test(`${name}: countReady counts each size apart, the longest-waiting first`, async () => {
+    await withStorage(async (storage) => {
+      const runs = primitiveOf(storage)
+      const minutesAgo = minutesBeforeNow()
+      await runs.queue("large", "large", { queuedAt: minutesAgo(3), size: "large" })
+      await runs.queue("small", "small", { queuedAt: minutesAgo(2) })
+      await runs.queue("another-large", "another-large", { queuedAt: minutesAgo(1), size: "large" })
+
+      expect(await runs.countReady({ projectId, waitedMs: 90_000 })).toEqual([
+        { size: "large", count: 2, waited: 1, retries: 0, oldest: minutesAgo(3) },
+        { size: "small", count: 1, waited: 1, retries: 0, oldest: minutesAgo(2) },
+      ])
+    })
+  })
 }
 
 /** The workflows a claiming worker defines, by id: the contract's runs are all of `review`. */
@@ -1296,6 +1467,31 @@ function describeWorkflowClaims<TStorage extends RunClaimStorageContractStorage>
       const second = await claimNext(runs)
       expect(second).toMatchObject({ run: { status: "waiting", attempt: 2, wait: { nodeRunId } } })
       expect(second?.run.execution?.token).not.toBe(first?.run.execution?.token)
+    })
+  })
+
+  // Reproduce: drop `firstTryOnly`'s filter from the waiting branch of `claimNext`; the failed
+  // resume is taken again by a claim for first tries.
+  test("Workflow: a due run is a first try until a claim of it is handed back spent", async () => {
+    await withWaitingRun({ reason: "agent" }, async (runs, nodeRunId) => {
+      await runs.wake({ projectId, id: "run", nodeRunId })
+      const firstTries = () =>
+        runs.claimNext({ projectId, definitionHashes: REVIEW_HASHES, firstTryOnly: true })
+
+      // A stopped worker gave its attempt back: the run is still a first try.
+      for (const spentAttempt of [false, true]) {
+        const taken = await firstTries()
+        expect(taken).toMatchObject({ run: { status: "waiting", attempt: 1 } })
+        await runs.handBack({
+          projectId,
+          id: "run",
+          executionToken: taken?.run.execution?.token as string,
+          spentAttempt,
+        })
+      }
+
+      expect(await firstTries()).toBeNull()
+      await expect(claimNext(runs)).resolves.toMatchObject({ run: { attempt: 2 } })
     })
   })
 
@@ -1407,6 +1603,107 @@ function describeWorkflowClaims<TStorage extends RunClaimStorageContractStorage>
       await expect(claimNext(runs, limits)).resolves.toMatchObject({ run: { id: "second" } })
     })
   })
+  // Reproduce: count workflow runs from the generic run predicate instead of the claim's own
+  // candidates; the full key's next run, the stale run and the sleep count, and the orchestrator
+  // starts workers for runs no claim takes.
+  test("Workflow: countReady counts exactly what successive claims take", async () => {
+    await withStorage(async (storage) => {
+      const runs = requireRuns(storage.workflowRuns)
+      const limits = new Map([["review", 1]])
+      const minutesAgo = minutesBeforeNow()
+      const queue = async (id: string, queuedAt: Date, concurrencyKey?: string) => {
+        const executionId = await createTestWorkflowExecution(storage.executions, {
+          projectId,
+          workflowId: "review",
+          runId: id,
+        })
+        await runs.queue({
+          id,
+          projectId,
+          executionId,
+          workflowId: "review",
+          input: {},
+          queuedAt,
+          ...(concurrencyKey ? { concurrencyKey } : {}),
+        })
+      }
+      // Started by the claim, then parked on its first node as a workflow worker parks it.
+      const startAndPark = async (
+        id: string,
+        wait: { reason: "agent" | "sleep"; wakeAt?: Date }
+      ) => {
+        const started = await claimNext(runs, limits)
+        expect(started?.run.id).toBe(id)
+        const executionToken = started?.run.execution?.token as string
+        const nodeRunId = `${id}:node:0`
+        await runs.nodes.start({
+          id: nodeRunId,
+          projectId,
+          workflowRunId: id,
+          workflowId: "review",
+          nodeIndex: 0,
+          nodeType: wait.reason,
+          nodeId: "wait",
+          nodeKey: "wait",
+          input: {},
+          executionToken,
+        })
+        await runs.park({ projectId, id, nodeRunId, executionToken, ...wait })
+        return nodeRunId
+      }
+
+      // A key whose one place a running run holds, and the run queued behind it.
+      await queue("holding", minutesAgo(10), "full")
+      await expect(claimNext(runs, limits)).resolves.toMatchObject({ run: { id: "holding" } })
+      await queue("behind", minutesAgo(9), "full")
+      // A wait that ended, and one that ends in an hour.
+      await queue("due", minutesAgo(8))
+      await runs.wake({
+        projectId,
+        id: "due",
+        nodeRunId: await startAndPark("due", { reason: "agent" }),
+      })
+      await queue("sleeping", minutesAgo(7))
+      await startAndPark("sleeping", { reason: "sleep", wakeAt: new Date(Date.now() + 3_600_000) })
+      // Runs the sweeper ends, waiting and queued, one with nothing in its way, and a key with room.
+      const staleAt = new Date(Date.now() - STALE_RUN_AFTER_MS - 60_000)
+      await queue("stale-wait", minutesAgo(7))
+      await startAndPark("stale-wait", { reason: "sleep", wakeAt: staleAt })
+      await queue("stale", staleAt)
+      await queue("plain", minutesAgo(6))
+      await queue("room", minutesAgo(5), "open")
+
+      const counted = await runs.countReady({
+        projectId,
+        waitedMs: 60_000,
+        definitionHashes: REVIEW_HASHES,
+        concurrencyLimits: limits,
+      })
+      // "due" became ready when it woke, just now: it has not waited a minute.
+      expect(counted).toEqual([
+        { size: "small", count: 3, waited: 2, retries: 0, oldest: minutesAgo(6) },
+      ])
+
+      const taken: string[] = []
+      for (
+        let claim = await claimNext(runs, limits);
+        claim;
+        claim = await claimNext(runs, limits)
+      ) {
+        taken.push(claim.run.id)
+      }
+      expect(taken.sort()).toEqual(["due", "plain", "room"])
+      await expect(
+        runs.countReady({
+          projectId,
+          waitedMs: 0,
+          definitionHashes: REVIEW_HASHES,
+          concurrencyLimits: limits,
+        })
+      ).resolves.toEqual([])
+    })
+  })
+
   // Reproduce: drop the wake bound (`wake_at > …`) from the waiting branch of `claimNext`, or
   // from `workflowRunReadyAt`; a sleep due a week ago resumes instead of being ended.
   test("Workflow: a claim takes no run due longer ago than the sweeper waits", async () => {

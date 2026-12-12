@@ -28,3 +28,20 @@ export class WorkerUnhealthyError extends Error {
     )
   }
 }
+
+/**
+ * Why a worker over its memory aborts what it holds. Unlike a stop, it spends each claim's
+ * attempt: the work that filled the worker may be the one that would fill the next, so it retries
+ * as a retry does, in a worker of its own.
+ */
+export class WorkerOutOfMemoryError extends Error {
+  readonly name = "WorkerOutOfMemoryError"
+}
+
+/**
+ * Whether a held claim's signal aborted because its worker stopped, which hands the claim back at
+ * no cost. An out-of-memory abort is a failed attempt.
+ */
+export function stoppedByWorker(signal: AbortSignal): boolean {
+  return signal.aborted && !(signal.reason instanceof WorkerOutOfMemoryError)
+}

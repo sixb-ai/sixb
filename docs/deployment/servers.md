@@ -34,7 +34,7 @@ export default defineDeploy({
 })
 ```
 
-This serves the API at `shop-api.example.com` and your app at `shop-app.example.com`. It runs the orchestrator and workers alongside them.
+This serves the API at `shop-api.example.com` and your app at `shop-app.example.com`. It runs the orchestrator alongside them, which starts [workers](overview.md#workers) as work waits.
 
 Preview what will run, without connecting to the server:
 
@@ -76,23 +76,19 @@ export default defineDeploy({
   target: new SshTarget({ host: "203.0.113.10" }),
   services: {
     app: { domain: "shop.example.com" },
-    workers: {
-      concurrency: { sync: 4 },
-      process: { instances: 2, maxMemory: "1G" },
-    },
+    api: { process: { maxMemory: "1G" } },
   },
 })
 ```
 
-Keep the orchestrator on: it runs cron schedules, delivers events whose first delivery failed, ends runs no worker will take back, and requests [storage maintenance](../datasets/overview.md#storage-maintenance), which runs in the `lake` worker. A worker takes back a run that lost its worker; the orchestrator ends one lost for a week, or left running by an older version. Without it such a sync run stays `running`, and later runs of that sync wait behind it. `sixb deploy` warns when a deployment leaves either out. The `lake` worker also writes the changes [`ingest`](../datasets/ingestion.md) stores, with or without the orchestrator; without that worker they wait, and Console › Lake health shows them.
+Keep the orchestrator on: it starts every worker, runs cron schedules, delivers events whose first delivery failed, ends runs no worker will take back, and requests [storage maintenance](../datasets/overview.md#storage-maintenance). Without it nothing runs syncs, pipelines, workflows or Agent turns, and the changes [`ingest`](../datasets/ingestion.md) stores wait; `sixb deploy` warns when a deployment turns it off. Where its workers run and how much room they get is the `workers` provider in `createSixb`, not a service.
 
 | Service | Settings |
 | --- | --- |
 | `api`, `app` | `domain`, `env`, `process` |
 | `orchestrator` | `env`, `process`. It always runs as one process. |
-| `workers` | `types` (default: every type the project registers work for), `concurrency` per type, `env`, `process` |
 
-`process` sets `maxMemory` (restart a process that grows past a size such as `"512M"`), `killTimeoutMs` (how long a stopping process may take; default 10000, and 70000 for `api` and `workers`, which first wait up to 65 seconds for the Actions they are running and their effects), and `restartDelayMs` (the wait before restarting a process that exited, growing with each restart; default 1000). For `workers` and your own processes, `instances` runs several copies.
+`process` sets `maxMemory` (restart a process that grows past a size such as `"512M"`), `killTimeoutMs` (how long a stopping process may take; default 10000, and 70000 for `api` and `orchestrator`: the API first waits up to 65 seconds for the Actions it is running and their effects, the orchestrator for its workers to finish what they hold), and `restartDelayMs` (the wait before restarting a process that exited, growing with each restart; default 1000). For your own processes, `instances` runs several copies.
 
 ### Your own processes
 

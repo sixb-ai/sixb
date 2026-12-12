@@ -85,14 +85,11 @@ export function renderProcessManifest(
 }
 
 /**
- * A retiring `api` or `workers` drains until the supervisor's SIGINT, so it finishes its work on
- * its own rather than being cut short. The window follows the service's own kill timeout.
+ * A retiring `api` drains until the supervisor's SIGINT, so it finishes its work on its own rather
+ * than being cut short. The window follows the service's own kill timeout.
  */
 function serviceEnvWithDrain(service: DeployReleaseService): Record<string, string> {
-  if (
-    (service.name === "api" || service.name === "workers") &&
-    service.env.SIXB_DRAIN_TIMEOUT_MS === undefined
-  ) {
+  if (service.name === "api" && service.env.SIXB_DRAIN_TIMEOUT_MS === undefined) {
     const drainTimeoutMs = drainKillTimeoutMs(service.process.killTimeoutMs) - INTERRUPT_LEAD_MS
 
     return {
@@ -134,7 +131,8 @@ function renderServerCommand(
 /**
  * The slot service's template: `sixb-<name>@blue` and `sixb-<name>@green` each run their slot's
  * launcher. Lingering starts the live slot's at boot. Stopping one signals only the supervisor,
- * which lets its HTTP services and workers drain before systemd's stop timeout.
+ * which lets its HTTP services drain, and the orchestrator its workers, before systemd's stop
+ * timeout.
  */
 export function renderSlotUnit(release: DeployRelease, layout: DeploymentLayout): string {
   const killTimeoutMs = Math.max(

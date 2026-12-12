@@ -1022,6 +1022,9 @@ describe("runSyncJob", () => {
       claimNext(input) {
         return delegate.claimNext(input)
       },
+      countReady(input) {
+        return delegate.countReady(input)
+      },
       renew(input) {
         return delegate.renew(input)
       },

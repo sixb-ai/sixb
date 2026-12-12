@@ -22,6 +22,7 @@ import {
   AgentStorageError,
   type ConfirmAgentRunExecutionOwnershipInput,
   type ConversationAgentRunRecord,
+  type CountReadyInput,
   type CreateAgentRunInput,
   type CreateSubagentRunInput,
   type ExecutionStorage,
@@ -31,11 +32,13 @@ import {
   type ListAgentRunsResult,
   type ListLatestAgentRunsInput,
   type ListThreadSubagentsInput,
+  type ReadyCount,
   type ReclaimAgentRunInput,
   type RequestAgentRunCancelInput,
   type StartAgentRunInput,
   type SubagentRunRecord,
 } from "@sixb/core/storage"
+import { type SqliteReadyCountRow, toReadyCounts } from "../run-claim-sql"
 import {
   appendRunListFilters,
   hasEmptyStatuses,
@@ -623,6 +626,25 @@ export class SqliteAgentRunStore implements AgentRunStore {
       .all(input.projectId, JSON.stringify(input.threadIds)) as AgentRunRow[]
 
     return rows.map(rowToRunRecord)
+  }
+
+  async countReady(input: CountReadyInput): Promise<readonly ReadyCount[]> {
+    const rows = this.db
+      .query(
+        `SELECT 'small' AS size, COUNT(*) AS count,
+           COUNT(*) FILTER (WHERE created_at <= ?2) AS waited,
+           0 AS retries,
+           MIN(created_at) AS oldest
+         FROM agent_runs
+         WHERE project_id = ?1 AND kind = 'conversation' AND status = 'queued'
+           AND json_extract(spec, '$.runsOn') IS NOT 'computer'
+         HAVING COUNT(*) > 0`
+      )
+      .all(
+        input.projectId,
+        new Date(Date.now() - input.waitedMs).toISOString()
+      ) as SqliteReadyCountRow[]
+    return toReadyCounts(rows)
   }
 
   async list(input: ListAgentRunsInput): Promise<ListAgentRunsResult> {

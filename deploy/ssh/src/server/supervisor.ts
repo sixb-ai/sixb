@@ -30,7 +30,7 @@ const LINUX_CLOCK_TICKS_PER_SECOND = 100
 /** How often memory, CPU, and log sizes are checked. */
 const SAMPLE_INTERVAL_MS = 5_000
 const MAX_RESTART_DELAY_MS = 30_000
-/** How long a retiring slot's `api` and `workers` may finish their work once its service stops. */
+/** How long a retiring slot's HTTP services may finish their work once its service stops. */
 const DRAIN_TIMEOUT_MS = 300_000
 /** SIGINT comes this long before SIGKILL, so a draining role can still record its partial work. */
 export const INTERRUPT_LEAD_MS = 10_000
@@ -84,7 +84,7 @@ interface CpuSample {
 /**
  * Runs every process one slot's manifest lists, restarting any that exit, and answers control
  * requests. One per slot, started by the slot's `systemd --user` service; stopping that service
- * lets the HTTP services and workers finish their work for up to five minutes.
+ * lets the HTTP services finish their work for up to five minutes.
  *
  * Requests arrive as files in `run/control` followed by `SIGUSR2`, so a caller needs nothing but
  * the file system and the supervisor's pid from `run/state.json`. The supervisor answers in
@@ -394,7 +394,7 @@ class Supervisor {
     this.shuttingDown = true
     if (this.sampleTimer) clearInterval(this.sampleTimer)
 
-    // A slot stops when it retires: its HTTP services and workers finish what they are doing.
+    // A slot stops when it retires: its HTTP services finish what they are doing.
     await Promise.all(
       [...this.managed.values()].map((managed) =>
         this.stopManaged(

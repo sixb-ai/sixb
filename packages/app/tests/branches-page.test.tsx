@@ -632,7 +632,7 @@ describe("Console › Branches", () => {
         "Waiting for a free worker: the branch carries on as soon as one is free. If it keeps waiting, ask a developer to check the branch worker:"
       )
     ).toBeDefined()
-    expect(view.getByText("sixb serve worker branches")).toBeDefined()
+    expect(view.getByText("sixb worker branches")).toBeDefined()
     expect(view.container.querySelector("[class*='animate-spin']")).toBeNull()
   })
 
@@ -675,7 +675,7 @@ describe("Console › Branches", () => {
     ).toBeDefined()
     expect(view.queryByRole("button", { name: "Try again" })).toBeNull()
     expect(view.queryByRole("list", { name: "Progress" })).toBeNull()
-    expect(view.queryByText("sixb serve worker branches")).toBeNull()
+    expect(view.queryByText("sixb worker branches")).toBeNull()
 
     fireEvent.click(view.getByRole("button", { name: "Details" }))
     expect(view.getByText("fatal: could not read Username for 'https://github.com'")).toBeDefined()
@@ -690,7 +690,7 @@ describe("Console › Branches", () => {
 
     expect(view.getAllByText(/waiting for a free worker/)).toHaveLength(1)
     expect(view.getByText(/^2 branches are waiting for a free worker/)).toBeDefined()
-    expect(view.getAllByText("sixb serve worker branches")).toHaveLength(1)
+    expect(view.getAllByText("sixb worker branches")).toHaveLength(1)
   })
 
   // A branch stopped at its time limit keeps its data: Start comes first, and Refresh waits in the

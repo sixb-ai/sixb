@@ -10,9 +10,11 @@ import {
 import {
   type Job,
   type JobHandler,
+  type JobHandlers,
   JobWorker,
   jobHandlers,
   RetryLater,
+  type WorkerBudget,
 } from "@sixb/core/internal/workers"
 import { renderBoardPreviews } from "./board-previews"
 import { failDocumentPdf, printDocumentPdf } from "./document-pdf"
@@ -26,6 +28,16 @@ import { failVideoStills, renderVideoStills } from "./video-stills"
 /** Two at a time: each render is a sandbox and a browser. */
 const DEFAULT_CONCURRENCY = 2
 
+/** The jobs a render worker runs: what its kind counts to start one. */
+export const RENDER_JOBS = [
+  "artifact.pdf",
+  "artifact.previews",
+  "artifact.media",
+  "artifact.video.export",
+  "artifact.video.segment",
+  "artifact.video.stills",
+] as const
+
 export interface RenderWorkerHost extends RenderHost, RenderDownloadHost {
   readonly storage: RenderHost["storage"] & RenderDownloadHost["storage"] & Pick<Storage, "jobs">
   readonly blobStorage: RenderHost["blobStorage"] & RenderDownloadHost["blobStorage"]
@@ -34,6 +46,8 @@ export interface RenderWorkerHost extends RenderHost, RenderDownloadHost {
 export interface RenderWorkerOptions {
   /** Maximum renders this worker runs at once. Defaults to 2. */
   readonly concurrency?: number
+  /** Holds the worker to its size and memory, as one started for a size is. */
+  readonly budget?: WorkerBudget
 }
 
 /** How a render that failed goes on: tried again after its backoff, or given up on. */
@@ -112,19 +126,14 @@ export class RenderWorker extends JobWorker {
           giveUp: () => failVideoStills({ host, job }),
           unkept: `keep why ${name(job)} was not snapshotted`,
         })),
-      }),
+      } satisfies Required<Pick<JobHandlers, RenderKind>>),
       slots: options.concurrency ?? DEFAULT_CONCURRENCY,
+      budget: options.budget,
     })
   }
 }
 
-type RenderKind =
-  | "artifact.pdf"
-  | "artifact.previews"
-  | "artifact.media"
-  | "artifact.video.export"
-  | "artifact.video.segment"
-  | "artifact.video.stills"
+type RenderKind = (typeof RENDER_JOBS)[number]
 
 interface Render {
   readonly run: (signal: AbortSignal) => Promise<void>

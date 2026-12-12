@@ -8,7 +8,6 @@ const PRODUCTION_ROLES = {
   api: { onEventPlane: true, usesStorageSchema: true },
   orchestrator: { onEventPlane: true, usesStorageSchema: true },
   worker: { onEventPlane: true, usesStorageSchema: true },
-  "worker-group": { onEventPlane: true, usesStorageSchema: true },
   app: { onEventPlane: false, usesStorageSchema: false },
 } as const satisfies Record<string, ProductionRoleFacts>
 

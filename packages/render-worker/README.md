@@ -4,8 +4,8 @@ Job worker for what Sixb renders in a sandbox: the pictures of a canvas's boards
 document's PDF, what is derived of a video or a sound, and a video's stills and MP4. It claims the
 `artifact.*` rows of `jobs`, so a render never waits behind an agent's run or takes its slot.
 
-You normally do not import it. `sixb serve worker render` and `sixb serve worker-group` construct it
-for you, and `sixb dev` starts it when the project has a sandbox provider.
+You normally do not import it. `sixb worker render`, which the orchestrator starts as renders
+wait, constructs it for you, and `sixb dev` starts it when the project has a sandbox provider.
 
 ## What it runs
 
@@ -112,8 +112,8 @@ at the middle of its segment, and the poster at the instant the root's `data-pos
 `hyperframes snapshot`, from a project that holds those scenes and the ones on screen with them, as
 JPEGs at most 1,280 pixels wide. After three attempts, the scenes keep none.
 
-How many renders run at once is the worker's concurrency, two by default
-(`workerConcurrency.render`), for each worker process. There is no per-project limit, so a project
+How many renders run at once is the worker's slots, two (`renderWorkerKind.slots`), for each worker
+process. There is no per-project limit, so a project
 renders as many segments at once as its render workers claim: four workers of one, or two of two,
 render four. Each job's lease is renewed every 20 seconds while it runs, so a render that takes an
 hour is never claimed twice; one whose worker died is claimed again a minute later.
@@ -153,7 +153,7 @@ ways (`src/sandbox.ts`):
   may take, and the sandbox fetches it with curl from the API's public origin, four files at a
   time; the URLs are revoked once the fetch is over. The sandbox must be opened to that origin: pass
   `renderApiOrigin(host)` as `reach` to `inRenderSandbox`. A worker of its own learns the origin
-  from `SIXB_API_PUBLIC_ORIGIN`, and `sixb serve worker render` refuses to start without it.
+  from `SIXB_API_PUBLIC_ORIGIN`, and `sixb worker render` refuses to start without it.
 - Out: `storeSandboxFile` streams a file the render wrote into blob storage, read back a piece at a
   time, a few pieces ahead.
 

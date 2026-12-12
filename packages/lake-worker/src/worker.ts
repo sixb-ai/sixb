@@ -11,9 +11,11 @@ import {
   type BackoffPolicy,
   backoffDelay,
   type Job,
+  type JobHandlers,
   JobWorker,
   jobHandlers,
   putJobAgain,
+  type WorkerBudget,
 } from "@sixb/core/internal/workers"
 import type { LakeRetentionReport } from "@sixb/core/lake-storage"
 import type { JobStorage } from "@sixb/core/storage"
@@ -22,6 +24,9 @@ const FAILURE_CODES = ["internal.unexpected", "runtime.cancelled"] as const
 
 /** Four at a time, so the flushes of several datasets run together and beside a long retention run. */
 const DEFAULT_CONCURRENCY = 4
+
+/** The jobs a lake worker runs: what its kind counts to start one. */
+export const LAKE_JOBS = ["lake.retention", "dataset.ingest.flush"] as const
 
 /**
  * A failed flush is tried again sooner at first, then every minute, for as long as it fails: its
@@ -43,6 +48,8 @@ export interface LakeWorkerHost {
 export interface LakeWorkerOptions {
   /** Maximum lake jobs this worker claims and executes at once. Defaults to 4. */
   readonly concurrency?: number
+  /** Holds the worker to its size and memory, as one started for a size is. */
+  readonly budget?: WorkerBudget
 }
 
 /**
@@ -62,8 +69,9 @@ export class LakeWorker extends JobWorker {
       kinds: jobHandlers({
         "lake.retention": { run: (job, signal) => this.runRetention(job, signal) },
         "dataset.ingest.flush": { run: (job, signal) => this.flush(job, signal) },
-      }),
+      } satisfies Required<Pick<JobHandlers, (typeof LAKE_JOBS)[number]>>),
       slots: options.concurrency ?? DEFAULT_CONCURRENCY,
+      budget: options.budget,
     })
 
     this.host = host

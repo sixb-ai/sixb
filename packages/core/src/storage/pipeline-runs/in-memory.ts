@@ -4,7 +4,9 @@ import type { ExecutionStorage } from "../executions"
 import {
   type CancelLostRunInput,
   type ClaimNextRunInput,
+  type CountReadyInput,
   cancelLostRun,
+  countReadyRuns,
   type HandBackRunInput,
   handedBackRun,
   holdsRun,
@@ -12,6 +14,7 @@ import {
   mayFinishRun,
   newRunExecution,
   planRunClaim,
+  type ReadyCount,
   type RenewRunInput,
   renewedRun,
   selectClaimCandidates,
@@ -123,6 +126,7 @@ export class InMemoryPipelineRunStorage implements PipelineRunStorage {
       projectId: input.projectId,
       executionId: input.executionId,
       pipelineId: input.pipelineId,
+      size: input.size ?? "small",
       status: "queued",
       attempt: 0,
       queuedAt,
@@ -135,7 +139,7 @@ export class InMemoryPipelineRunStorage implements PipelineRunStorage {
   async claimNext(input: ClaimNextRunInput): Promise<TakenRun<PipelineRunRecord> | null> {
     const now = new Date()
 
-    for (const candidate of selectClaimCandidates(this.runs.values(), input.projectId, now)) {
+    for (const candidate of selectClaimCandidates(this.runs.values(), input, now)) {
       const plan = planRunClaim(cloneRecord(candidate), {
         execution: newRunExecution(now),
         claimedAt: now,
@@ -144,6 +148,10 @@ export class InMemoryPipelineRunStorage implements PipelineRunStorage {
     }
 
     return null
+  }
+
+  async countReady(input: CountReadyInput): Promise<readonly ReadyCount[]> {
+    return countReadyRuns(this.runs.values(), input, new Date())
   }
 
   async renew(input: RenewRunInput): Promise<boolean> {

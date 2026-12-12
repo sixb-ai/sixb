@@ -16,6 +16,7 @@ const run = (
   connectionId: "connection",
   datasetId: syncId,
   mode: "merge",
+  size: "small",
   status,
   attempt: 1,
   queuedAt: new Date("2026-10-07T08:00:00.000Z"),
