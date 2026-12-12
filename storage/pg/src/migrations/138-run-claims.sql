@@ -13,6 +13,11 @@ CREATE INDEX idx_workflow_runs_project_claimable
   ON workflow_runs (project_id, queued_at, (COALESCE(item_index, 0)), id)
   WHERE status = 'queued' AND (sibling_limit IS NULL OR admitted_at IS NOT NULL);
 
+-- The keys in use, which a claim reads once: from here alone, however many runs are queued.
+CREATE INDEX idx_workflow_runs_project_key_active
+  ON workflow_runs (project_id, workflow_id, concurrency_key)
+  WHERE concurrency_key IS NOT NULL AND status IN ('running', 'waiting');
+
 -- A sync claim skips a source whose run is running; each candidate looks that run up.
 CREATE INDEX idx_sync_runs_project_sync_running ON sync_runs (project_id, sync_id)
   WHERE status = 'running';
