@@ -9,8 +9,8 @@ export interface DeployConfig {
    */
   readonly name: string
   /**
-   * Parent domain for HTTP services without their own `domain`: `<name>-<service>.<domain>`.
-   * Required unless every enabled HTTP service sets `domain`.
+   * Parent domain for HTTP services without their own `domain`: `<name>.<domain>`.
+   * Required unless `services.web.domain` is set or `services.web` is `false`.
    */
   readonly domain?: string
   /** Where the services run, such as `new SshTarget({ host })` from `@sixb/deploy-ssh`. */
@@ -26,8 +26,8 @@ export interface DeployConfig {
   readonly processes?: Readonly<Record<string, DeployProcessDefinition>>
   /**
    * Where shared links open, such as `{ domain: "share.northline.com" }`: a link is then
-   * `https://share.northline.com/<secret>`. Without it, links open on the app's domain under `/s/`.
-   * Needs both the API and the app.
+   * `https://share.northline.com/<secret>`. Without it, links open on the web domain under `/s/`.
+   * Needs the web service with the app enabled.
    */
   readonly shares?: DeploySharesConfig
 }
@@ -40,7 +40,7 @@ export interface DeploySharesConfig {
 export type DeployEnv = Readonly<Record<string, string>>
 
 /** The services a browser or client reaches through a public domain. */
-export type DeployHttpServiceName = "api" | "app"
+export type DeployHttpServiceName = "web"
 
 /** The services that must run as exactly one process: a second would duplicate their work. */
 export type DeploySingletonServiceName = "orchestrator"
@@ -58,15 +58,16 @@ export type DeployWorkerType =
   | "branches"
 
 export interface DeployServicesConfig {
-  readonly api?: boolean | DeployHttpServiceConfig
-  readonly app?: boolean | DeployHttpServiceConfig
+  readonly web?: boolean | DeployHttpServiceConfig
   readonly orchestrator?: boolean | DeploySingletonServiceConfig
   readonly workers?: boolean | DeployWorkersConfig
 }
 
 export interface DeployHttpServiceConfig {
-  /** Public hostname. Defaults to `<name>-<service>.<domain>`. */
+  /** Public hostname. Defaults to `<name>.<domain>`. */
   readonly domain?: string
+  /** Serve only the HTTP API and WebSockets, without the built browser app. */
+  readonly apiOnly?: boolean
   /** Added to the deployment's `env` for this service only. */
   readonly env?: DeployEnv
   readonly process?: DeployProcessOptions

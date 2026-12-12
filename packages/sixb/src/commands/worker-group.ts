@@ -31,7 +31,7 @@ export interface WorkerGroupOptions {
   entry?: string
   noMigrate?: boolean
   workerTypes?: readonly string[]
-  apiPublicOrigin?: string
+  publicOrigin?: string
   concurrency?: readonly string[]
   subagentConcurrency?: string
   subagentConcurrencyPerRun?: string
@@ -74,7 +74,7 @@ export async function runWorkerGroup(options: WorkerGroupOptions = {}) {
 
   try {
     sixb = await loadSixbFromEntry(entry)
-    recordApiPublicOrigin(sixb, options.apiPublicOrigin)
+    recordApiPublicOrigin(sixb, options.publicOrigin)
 
     assertShareableProviders(sixb, "worker-group")
 
@@ -88,7 +88,7 @@ export async function runWorkerGroup(options: WorkerGroupOptions = {}) {
     assertWorkerInputs({
       agentApiRequired: agentRuntimeRequired(sixb.definitions),
       workerTypes,
-      options: { agentApiBaseUrl: options.apiPublicOrigin },
+      options: { agentApiBaseUrl: options.publicOrigin },
       autoSelected: requestedTypes.length === 0,
       sixb,
     })
@@ -104,7 +104,7 @@ export async function runWorkerGroup(options: WorkerGroupOptions = {}) {
     const host = sixb
     workers = workerTypes.map((workerType) =>
       createWorkerForType(host, workerType, {
-        agentApiBaseUrl: options.apiPublicOrigin,
+        agentApiBaseUrl: options.publicOrigin,
         workerConcurrency,
         ...subagents,
       })

@@ -250,7 +250,7 @@ describe("files a render fetches into its sandbox", () => {
   })
 
   test("need the API's origin, which the render's sandbox is opened to", async () => {
-    expect(() => renderApiOrigin({})).toThrow("SIXB_API_PUBLIC_ORIGIN")
+    expect(() => renderApiOrigin({})).toThrow("SIXB_PUBLIC_ORIGIN")
 
     const networks: (SandboxNetworkPolicy | undefined)[] = []
     const factory = {

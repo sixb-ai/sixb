@@ -41,8 +41,7 @@ export function startBranchFront(input: {
   readonly key: string
   readonly host: string
   readonly port: number
-  readonly apiPort: number
-  readonly appPort: number
+  readonly webPort: number
   readonly root: string
 }): { readonly listener: DevListener; readonly port: number; stop(): Promise<void> } {
   let status: BranchRuntimeStatus = {
@@ -58,11 +57,7 @@ export function startBranchFront(input: {
     const given = Buffer.from(request.headers.get(BRANCH_KEY_HEADER) ?? "")
     return given.length === key.length && timingSafeEqual(given, key)
   }
-  const api = `127.0.0.1:${input.apiPort}`
-  const app = `127.0.0.1:${input.appPort}`
-  // The app's dev server, once the generation reports one: a project may have no app.
-  let serving = false
-  const upstream = (pathname: string) => (serving && !isBranchApiPath(pathname) ? app : api)
+  const target = `127.0.0.1:${input.webPort}`
   const statusResponse = (httpStatus = 200) =>
     Response.json(status, { status: httpStatus, headers: { "cache-control": "no-store" } })
   // What a person sees while the branch restarts: nothing of its errors, which are production's.
@@ -91,7 +86,6 @@ export function startBranchFront(input: {
       }
 
       const path = `${url.pathname}${url.search}`
-      const target = upstream(url.pathname)
       const signedIn = request.headers.has("cookie") || request.headers.has("authorization")
       if (request.headers.get("upgrade")?.toLowerCase() === "websocket") {
         const handshake = forwardedHandshake(request, (name) => name !== BRANCH_KEY_HEADER)
@@ -148,7 +142,6 @@ export function startBranchFront(input: {
   const listener: DevListener = {
     message(message: DevChildMessage) {
       if (message.type === "ready") {
-        serving = message.app !== null
         const generation = status.generation
         update({ state: "ready", error: null })
         console.log(`[SixbDev] Branch ${input.branch} ready (generation ${generation}).`)

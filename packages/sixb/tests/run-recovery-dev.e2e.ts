@@ -91,26 +91,13 @@ async function untilEnded(stateDir: string, table: string) {
 async function runDevUntilEnded(stateDir: string, table: string) {
   let output = ""
   const ports = freePorts()
-  const dev = Bun.spawn(
-    [
-      "bun",
-      CLI,
-      "dev",
-      "--entry",
-      CONFIG,
-      "--port",
-      String(ports.app),
-      "--api-port",
-      String(ports.api),
-    ],
-    {
-      cwd: import.meta.dir,
-      env: { ...process.env, SIXB_E2E_DIR: stateDir },
-      stdin: "ignore",
-      stdout: "pipe",
-      stderr: "pipe",
-    }
-  )
+  const dev = Bun.spawn(["bun", CLI, "dev", "--entry", CONFIG, "--port", String(ports.app)], {
+    cwd: import.meta.dir,
+    env: { ...process.env, SIXB_E2E_DIR: stateDir },
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  })
   const logs = Promise.all(
     [dev.stdout, dev.stderr].map(async (stream) => {
       for await (const chunk of stream) output += new TextDecoder().decode(chunk)

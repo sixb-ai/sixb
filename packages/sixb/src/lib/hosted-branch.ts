@@ -5,11 +5,11 @@ import {
   BRANCH_PUBLIC_ORIGIN_ENV,
 } from "@sixb/core/internal/branches"
 
-/** A hosted branch's runtime: its front on its port, its API on the next, its app after. */
+/** A hosted branch's runtime: its front on its port, its unified web server on the next. */
 export interface HostedBranchRuntime {
   readonly branch: string
   readonly key: string
-  readonly ports: { readonly front: number; readonly api: number; readonly app: number }
+  readonly ports: { readonly front: number; readonly web: number }
   /** Where the front is reached from outside the sandbox. */
   readonly publicOrigin: string
   /** Production's app, when the deployment says where: the banner's Refresh opens it. */
@@ -39,7 +39,7 @@ export function hostedBranchRuntime(): HostedBranchRuntime | null {
   }
 
   const front = Number(port)
-  if (!Number.isInteger(front) || front < 1 || front > 65_533) {
+  if (!Number.isInteger(front) || front < 1 || front > 65_534) {
     throw new Error(
       `[SixbDev] ${BRANCH_PORT_ENV} must be the port production reaches the branch on.`
     )
@@ -48,7 +48,7 @@ export function hostedBranchRuntime(): HostedBranchRuntime | null {
   return {
     branch,
     key,
-    ports: { front, api: front + 1, app: front + 2 },
+    ports: { front, web: front + 1 },
     publicOrigin: process.env[BRANCH_PUBLIC_ORIGIN_ENV] || `http://127.0.0.1:${front}`,
     productionOrigin: process.env[BRANCH_PRODUCTION_ORIGIN_ENV] || null,
   }

@@ -192,10 +192,11 @@ class FakeServer implements ReleaseHost {
     })
   }
 
-  /** Where Caddy sends the app's domain. */
+  /** Where Caddy sends the web domain. */
   routedPort() {
     return (
-      this.routes?.match(/^example\.com \{\n\treverse_proxy 127\.0\.0\.1:(\d+)/m)?.[1] ?? "none"
+      this.routes?.match(/^example\.com \{[\s\S]*?\treverse_proxy 127\.0\.0\.1:(\d+)/m)?.[1] ??
+      "none"
     )
   }
 
@@ -303,7 +304,7 @@ describe("a first deploy", () => {
     // Nothing is live, so nothing needs to stop while the schema migrates.
     expect(server.calls[1]).toBe("bun sixb check --migrate --lake")
     expect(server.calls).toContain("systemctl start sixb-northline@blue.service")
-    expect(server.calls).toContain("ready http://127.0.0.1:3002/ready")
+    expect(server.calls).toContain("ready http://127.0.0.1:3001/ready")
     expect(server.routedPort()).toBe("3001")
     expect(await readlink(layout.currentLink)).toBe("releases/r2")
     expect(await readFile(layout.liveSlotFile, "utf8")).toBe("blue\n")
@@ -339,7 +340,7 @@ describe("a deploy beside the live release", () => {
       "bun sixb check --migrate --lake",
       "systemctl daemon-reload",
       "systemctl start sixb-northline@green.service",
-      "ready http://127.0.0.1:3012/ready",
+      "ready http://127.0.0.1:3011/ready",
       "reload caddy -> 3011",
       "blue stop orchestrator",
       "blue stop watcher",
@@ -382,7 +383,7 @@ describe("a deploy beside the live release", () => {
       (failure: unknown) => failure
     )
 
-    expect(String(error)).toContain("The API did not answer http://127.0.0.1:3012/ready")
+    expect(String(error)).toContain("The API did not answer http://127.0.0.1:3011/ready")
     expect(String(error)).toContain("The previous release is still serving.")
     expect(server.routedPort()).toBe("3001")
     expect(server.active).toEqual(new Set(["sixb-northline@blue.service"]))
@@ -393,13 +394,13 @@ describe("a deploy beside the live release", () => {
   test("a process that exits as it starts fails the check before any traffic moves", async () => {
     const server = new FakeServer()
     await liveInBlue(server)
-    server.crashes.add("app")
+    server.crashes.add("web")
 
     const error = await runRelease(plan(), server, { home, user: "deploy" }).catch(
       (failure: unknown) => failure
     )
 
-    expect(String(error)).toContain("app did not stay up")
+    expect(String(error)).toContain("web did not stay up")
     expect(server.routedPort()).toBe("3001")
     expect(server.active.has("sixb-northline@green.service")).toBe(false)
   })
@@ -626,7 +627,7 @@ describe("a release with storage migrations", () => {
     const server = new FakeServer()
     await liveInBlue(server)
     server.pendingMigrations = true
-    server.crashes.add("api")
+    server.crashes.add("web")
 
     const error = await runRelease(plan(), server, { home, user: "deploy" }).catch(
       (failure: unknown) => failure
@@ -636,7 +637,7 @@ describe("a release with storage migrations", () => {
       "The previous release, stopped for the migration, didn't start again: see why above."
     )
     expect(String(error)).not.toContain("has started again")
-    expect(server.printed.join("\n")).toContain("[SshTarget] api did not stay up.")
+    expect(server.printed.join("\n")).toContain("[SshTarget] web did not stay up.")
   })
 
   // Reproduce: drop the marker read in `runRelease`; blue then starts again on objects a run has

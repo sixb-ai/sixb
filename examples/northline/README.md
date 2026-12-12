@@ -99,7 +99,7 @@ Then start the hosted example with smolvm selected and an API origin reachable f
 ```bash
 SIXB_SANDBOX_PROVIDER=smolvm \
 SIXB_AGENT_IMAGE=/opt/sixb/agent.tar \
-SIXB_API_PUBLIC_ORIGIN=https://api.example.com \
+SIXB_PUBLIC_ORIGIN=https://api.example.com \
 AI_GATEWAY_API_KEY=your_key \
 bun --filter @sixb/example-northline dev
 ```

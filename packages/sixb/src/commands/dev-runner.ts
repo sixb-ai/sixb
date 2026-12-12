@@ -1,13 +1,7 @@
 import { dirname, relative, resolve, sep } from "node:path"
-import {
-  AppPackagesMissingError,
-  type CustomAppDevOptions,
-  type CustomAppDevServer,
-  type CustomAppInstance,
-  createCustomApp,
-} from "@sixb/app/server"
+import { AppPackagesMissingError, type CustomAppInstance, createCustomApp } from "@sixb/app/server"
 import { branchRuntimeOf } from "@sixb/core/internal/branches"
-import { createSixbServer, requestTimingOptionsFromEnv } from "@sixb/server"
+import { createSixbServer, requestTimingOptionsFromEnv, type SixbWebAppMount } from "@sixb/server"
 import { assertBranchServing, unreachable } from "../lib/branch-runtime"
 import {
   apiDocsUrl,
@@ -30,10 +24,7 @@ export interface DevOptions {
   entry?: string
   port?: string
   host?: string
-  apiPort?: string
-  apiHost?: string
-  apiPublicOrigin?: string
-  appPublicOrigin?: string
+  publicOrigin?: string
   concurrency?: readonly string[]
   subagentConcurrency?: string
   subagentConcurrencyPerRun?: string
@@ -59,7 +50,7 @@ export async function runDevRuntime(options: DevOptions = {}) {
   const send = (message: DevChildMessage) => process.send?.(message)
   const task = startTask("dev", "Generating types")
 
-  let customAppServer: CustomAppDevServer | null = null
+  let devAppMount: SixbWebAppMount | null = null
   let sixb: LoadedSixbHost | null = null
   /** `sixb dev --branch`: a connection the project cannot make is the developer's network. */
   let laptopBranch = false
@@ -82,27 +73,21 @@ export async function runDevRuntime(options: DevOptions = {}) {
 
     // A branch production runs: this runtime in branch mode, with production's values.
     const hosted = hostedBranchRuntime()
-    // A hosted branch's API and app listen only where its front, on the port, forwards to; the
-    // app reaches the API through the front, as a browser does.
+    // A hosted branch's unified server listens only where its front forwards to, and browsers
+    // reach both the app and the API through the front's public origin.
     const topology = resolveBrowserTopology(
       hosted
         ? {
             role: "dev",
             host: "127.0.0.1",
-            apiHost: "127.0.0.1",
-            port: String(hosted.ports.app),
-            apiPort: String(hosted.ports.api),
-            apiPublicOrigin: hosted.publicOrigin,
-            appPublicOrigin: hosted.publicOrigin,
+            port: String(hosted.ports.web),
+            publicOrigin: hosted.publicOrigin,
           }
         : {
             role: "dev",
             host: options.host,
-            apiHost: options.apiHost,
             port: options.port,
-            apiPort: options.apiPort,
-            apiPublicOrigin: options.apiPublicOrigin,
-            appPublicOrigin: options.appPublicOrigin,
+            publicOrigin: options.publicOrigin,
           }
     )
     // Or `sixb dev --branch`: this computer runs a branch production runs otherwise. Either way,
@@ -119,7 +104,7 @@ export async function runDevRuntime(options: DevOptions = {}) {
 
     const customApp = await createCustomApp({
       rootDir: projectRoot,
-      apiBaseUrl: topology.apiPublicOrigin,
+      apiBaseUrl: topology.publicOrigin,
       authEnabled: host.auth.isEnabled(),
     })
     const authExperience = (await customApp.prepareAuthExperience()) ?? {
@@ -127,19 +112,28 @@ export async function runDevRuntime(options: DevOptions = {}) {
     }
 
     abort.signal.throwIfAborted()
+    task.step("Preparing app")
+    const devApp = await prepareDevApp(
+      customApp,
+      process.env.SIXB_BRANCH ? { builtIn: resolve(projectRoot, ".sixb", "branch", "app") } : {}
+    )
+    devAppMount = devApp.mount
+    abort.signal.throwIfAborted()
+
     const server = createSixbServer({
       host,
-      port: topology.apiPort,
-      hostname: topology.apiHost,
+      port: topology.port,
+      hostname: topology.host,
       quiet: true,
       // The orchestrator this process co-hosts owns it.
       ontologyMaintenance: false,
       // So does the lake worker.
       ingestFlush: false,
       browser: {
-        publicOrigin: topology.apiPublicOrigin,
+        publicOrigin: topology.publicOrigin,
         allowedOrigins: topology.allowedBrowserOrigins,
       },
+      ...(devApp.mount ? { webApp: devApp.mount } : {}),
       authExperience,
       // Always on while developing, so a slow request can be read from the Network tab.
       timing: { ...requestTimingOptionsFromEnv(), header: true },
@@ -155,19 +149,10 @@ export async function runDevRuntime(options: DevOptions = {}) {
         },
         stop: () => server.stop({ timeoutMs: 0 }),
       },
-      agentApiBaseUrl: topology.apiPublicOrigin,
+      agentApiBaseUrl: topology.publicOrigin,
       workerConcurrency,
       ...subagents,
     })
-    abort.signal.throwIfAborted()
-
-    task.step("Starting app")
-    const devApp = await startDevApp(
-      customApp,
-      { host: topology.host, port: topology.appPort },
-      process.env.SIXB_BRANCH ? { builtIn: resolve(projectRoot, ".sixb", "branch", "app") } : {}
-    )
-    customAppServer = devApp.server
     abort.signal.throwIfAborted()
 
     const view = {
@@ -175,7 +160,7 @@ export async function runDevRuntime(options: DevOptions = {}) {
       apiUrl: apiUrl(topology),
       apiDocsUrl: apiDocsUrl(topology),
       wsUrl: apiEventsUrl(topology),
-      appUrl: customAppServer ? servedUrl(topology) : null,
+      appUrl: devApp.mount ? servedUrl(topology) : null,
       workers: [
         { type: "agent", worker: runtime.agentWorker },
         { type: "projection", worker: runtime.projectionWorker },
@@ -199,10 +184,8 @@ export async function runDevRuntime(options: DevOptions = {}) {
     process.env.SIXB_DEV_READY = "1"
     send({
       type: "ready",
-      watchesApp: customAppServer?.watchesSources ?? false,
-      app: customAppServer
-        ? { url: servedUrl(topology), apiOrigin: topology.apiPublicOrigin }
-        : null,
+      watchesApp: devApp.watchesSources,
+      app: devApp.mount ? { url: servedUrl(topology), apiOrigin: topology.publicOrigin } : null,
     })
 
     await Promise.race([stopped, runtime.waitForWorkerFailure()])
@@ -227,8 +210,8 @@ export async function runDevRuntime(options: DevOptions = {}) {
   } finally {
     process.env.SIXB_DEV_READY = ""
     task.stop()
-    await stopQuietly(() => customAppServer?.stop() ?? Promise.resolve())
     await stopQuietly(() => runtime?.stop() ?? Promise.resolve())
+    await stopQuietly(() => devAppMount?.stop?.() ?? Promise.resolve())
     if (sixb && !runtimeOwnsProviders) await stopSixbProviders(sixb)
     process.off("SIGINT", requestShutdown)
     process.off("SIGTERM", requestShutdown)
@@ -236,32 +219,43 @@ export async function runDevRuntime(options: DevOptions = {}) {
 }
 
 /**
- * Starts the app's dev server. A project missing the packages the app is bundled from still gets
- * its API, with the install command as a warning; `sixb build` refuses instead.
+ * Prepares the app mount for the unified dev server. A project missing the packages the app is
+ * bundled from still gets its API, with the install command as a warning; `sixb build` refuses
+ * instead.
  *
  * On a branch (`builtIn`), the app is built and served as production serves it. A branch runs
  * with production's `NODE_ENV`, which Bun's dev bundler would inline into a page it compiles for
  * development: React's production `jsxDEV` is undefined, and the page fails before it renders.
  * The supervisor restarts the runtime when the app's sources change, which builds it again.
  */
-export async function startDevApp(
-  customApp: Pick<CustomAppInstance, "dev" | "build" | "start">,
-  options: CustomAppDevOptions,
+export async function prepareDevApp(
+  customApp: Pick<CustomAppInstance, "createDevMount" | "build" | "createHandler">,
   { builtIn }: { readonly builtIn?: string } = {}
-): Promise<{ readonly server: CustomAppDevServer | null; readonly warning?: string }> {
+): Promise<{
+  readonly mount: SixbWebAppMount | null
+  readonly watchesSources: boolean
+  readonly warning?: string
+}> {
   try {
-    if (!builtIn) return { server: await customApp.dev(options) }
+    if (!builtIn) {
+      const mount = await customApp.createDevMount()
+      return { mount, watchesSources: mount.watchesSources }
+    }
 
     const built = await customApp.build({ outdir: builtIn })
     if (!built.success) {
       throw new Error(`[SixbDev] Could not build the app: ${(built.logs ?? []).join("\n")}`)
     }
 
-    const server = await customApp.start({ ...options, outdir: builtIn })
-    return { server: Object.assign(server, { watchesSources: false }) }
+    const mount = await customApp.createHandler({ outdir: builtIn })
+    return { mount, watchesSources: false }
   } catch (error) {
     if (!(error instanceof AppPackagesMissingError)) throw error
-    return { server: null, warning: error.message.replace("[SixbCustomApp] ", "") }
+    return {
+      mount: null,
+      watchesSources: false,
+      warning: error.message.replace("[SixbCustomApp] ", ""),
+    }
   }
 }
 

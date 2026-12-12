@@ -433,8 +433,8 @@ function warnIfLoopbackApi(policy: SandboxNetworkPolicy): void {
   const loopback = policy.allow.find((target) => isLoopbackOrigin(target.origin))
   if (loopback) {
     console.warn(
-      `[Sandbox] smolvm runs in a VM and cannot reach the Sixb API at ${loopback.origin} over localhost. ` +
-        "Set the API public origin to the host's LAN IP (e.g. SIXB_API_PUBLIC_ORIGIN=http://<lan-ip>:<port>)."
+      `[Sandbox] smolvm runs in a VM and cannot reach the Sixb server at ${loopback.origin} over localhost. ` +
+        "Set the public origin to the host's LAN IP (e.g. SIXB_PUBLIC_ORIGIN=http://<lan-ip>:<port>)."
     )
   }
 }

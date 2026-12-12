@@ -91,12 +91,40 @@ export const MAX_WEBSOCKET_MESSAGE_BYTES = 64 * 1024
 /** RFC 6455 Service Restart: tells clients to hand off immediately to the new release. */
 const SERVICE_RESTART_CLOSE_CODE = 1012
 
+export interface SixbWebAppAttachRuntime {
+  /** Loopback URL where this server listens, for dev HTML bundle self-fetches. */
+  readonly internalOrigin: string
+  /** Re-applies the server's routes after an in-place dev rebuild. */
+  reload(): void
+}
+
+/**
+ * Optional browser app mounted onto the same `Bun.serve` instance as the Sixb API.
+ *
+ * Keeps `@sixb/server` free of any `@sixb/app` dependency: callers provide a built-app static
+ * handler in production or a dev HTML-bundle mount in `sixb dev`.
+ */
+export interface SixbWebAppMount {
+  /** Enables Bun's development HTML bundling and HMR on the shared server. */
+  readonly development?: boolean
+  /** Bun static/HTMLBundle routes matched before `fetch` (for example dev bundles and public assets). */
+  routes?(): NonNullable<Parameters<typeof Bun.serve>[0]["routes"]>
+  /** Handles any request outside Sixb's API namespaces (`/api`, `/ws`, `/auth`, `/docs`, `/health`, `/ready`). */
+  fetch(request: Request): Response | Promise<Response>
+  /** Called once `Bun.serve` is listening, with its loopback origin and a route reload hook. */
+  attach?(runtime: SixbWebAppAttachRuntime): void | Promise<void>
+  /** Releases watchers and compilers when the server stops. */
+  stop?(): void | Promise<void>
+}
+
 export interface SixbServerOptions {
   host: SixbHostView
   port?: number
   hostname?: string
   quiet?: boolean
   browser: SixbApiBrowserPolicy
+  /** Optional browser app served on the same port and origin as the API. */
+  webApp?: SixbWebAppMount
   /** Optional custom-app auth bundle mounted under the API's `/auth` routes. */
   authExperience?: SixbAuthExperienceOptions
   /** Optional server limits for short-lived shared-access sessions. */
@@ -141,6 +169,7 @@ export class SixbServer {
   private readonly apiBrowserPolicy: ResolvedSixbApiBrowserPolicy
   private readonly authContextResolver: ResolveRequestAuthContext
   private readonly authRedirectContextResolver: ResolveAuthRedirectContext
+  private readonly webApp?: SixbWebAppMount
   private readonly authExperience?: SixbAuthExperienceOptions
   private readonly sharedAccessOptions: SixbSharedAccessOptions
   private readonly resolveClientAddress: ClientAddressResolver
@@ -176,6 +205,7 @@ export class SixbServer {
     this.authRedirectContextResolver = createApiBrowserAuthRedirectContextResolver(
       this.apiBrowserPolicy
     )
+    this.webApp = options.webApp
     this.authExperience = options.authExperience
     this.sharedAccessOptions = options.sharedAccess ?? {}
     this.resolveClientAddress = createClientAddressResolver(
@@ -261,12 +291,15 @@ export class SixbServer {
 
     try {
       this.app = createSixbApi(this)
-      const started = startApiServer(this.app, {
+      const started = await startApiServer(this.app, {
         host: this.hostname,
         port: this.port,
         resolveClientAddress: this.resolveClientAddress,
         timing: this.timing,
         preview: new BranchPreview(this.hostRuntime),
+        webApp: this.webApp,
+        servesThisComputerOnly:
+          this.hostRuntime.branch !== null && !branchRuntimeOf(this.hostRuntime)?.origin,
       })
       this.bunServer = started.bunServer
       this.closeWebSockets = started.closeWebSockets
@@ -334,10 +367,14 @@ export class SixbServer {
       }
     }
 
-    if (bunServer) {
-      await drainBunServer(bunServer, deadline, stopAppAndSockets)
-    } else {
-      await stopAppAndSockets()
+    try {
+      if (bunServer) {
+        await drainBunServer(bunServer, deadline, stopAppAndSockets)
+      } else {
+        await stopAppAndSockets()
+      }
+    } finally {
+      await this.webApp?.stop?.()
     }
 
     const maintenance = this.maintenance
@@ -711,7 +748,24 @@ function rejectDisallowedBrowserOrigin(
 
 export type SixbApp = ReturnType<typeof createSixbApi>
 
-function startApiServer(
+const SERVER_ROUTE_PREFIXES = ["/api/", "/auth/", "/ws/", "/docs/"]
+const SERVER_ROUTE_EXACT = new Set(["/api", "/auth", "/docs", "/health", "/ready"])
+
+/** Whether `pathname` belongs to Sixb's API/WebSocket/Auth/Status server rather than the web app. */
+export function isServerRoutePath(pathname: string): boolean {
+  let decoded = pathname
+  try {
+    decoded = decodeURIComponent(pathname)
+  } catch {
+    // Keep raw pathname when percent-encoding is invalid.
+  }
+  return (
+    SERVER_ROUTE_EXACT.has(decoded) ||
+    SERVER_ROUTE_PREFIXES.some((prefix) => decoded.startsWith(prefix))
+  )
+}
+
+async function startApiServer(
   app: SixbApp,
   options: {
     readonly host: string
@@ -720,51 +774,102 @@ function startApiServer(
     readonly timing: SixbRequestTimingOptions
     /** Answers a branch's preview host, the branch's and never production's. */
     readonly preview: BranchPreview
+    readonly webApp?: SixbWebAppMount
+    readonly servesThisComputerOnly: boolean
   }
 ) {
   const openSockets = new Set<ServerWebSocket<unknown>>()
-  const bunServer = Bun.serve({
-    port: options.port,
-    hostname: options.host,
-    // No route reads more than a staged upload's content, so Bun rejects anything larger with 413.
-    // Every other body is refused below when it declares more than its route reads, and capped by
-    // `limitRequestBody` as it streams.
-    maxRequestBodySize: MAX_FILE_UPLOAD_BYTES,
-    fetch: (incoming: Request, server: Server<unknown>) => {
-      // A branch's preview host is the branch's, never production's: it goes to the branch whole.
-      const preview = options.preview.fetch(incoming, server)
-      if (preview !== null) return preview
+  const websocket = getElysiaWsHandler(app, openSockets, options.preview)
+  const buildServeOptions = (): Parameters<typeof Bun.serve>[0] =>
+    ({
+      port: options.port,
+      hostname: options.host,
+      ...(options.webApp?.development ? { development: true } : {}),
+      ...(options.webApp?.routes ? { routes: options.webApp.routes() } : {}),
+      // No route reads more than a staged upload's content, so Bun rejects anything larger with 413.
+      // Every other body is refused below when it declares more than its route reads, and capped by
+      // `limitRequestBody` as it streams.
+      maxRequestBodySize: MAX_FILE_UPLOAD_BYTES,
+      fetch: (incoming: Request, server: Server<unknown>) => {
+        // A branch's preview host is the branch's, never production's: it goes to the branch whole.
+        const preview = options.preview.fetch(incoming, server)
+        if (preview !== null) return preview
 
-      const tooLarge = declaredBodyTooLarge(incoming)
-      if (tooLarge) return Response.json({ error: tooLarge.message }, { status: 413 })
+        if (options.webApp && !isServerRoutePath(new URL(incoming.url).pathname)) {
+          if (options.servesThisComputerOnly && !isLoopbackHost(incoming)) {
+            return jsonForbiddenResponse("A branch answers this computer only")
+          }
+          return options.webApp.fetch(incoming)
+        }
 
-      const socketAddress = server.requestIP(incoming)?.address
-      // Elysia parses a body before the auth guard runs, so cap it here, as it streams. The capped
-      // request replaces this one before any state is keyed to it.
-      const request = limitRequestBody(incoming)
-      if (socketAddress) {
-        const forwardedFor = request.headers.get("x-forwarded-for")
-        setRequestClientAddress(request, options.resolveClientAddress(socketAddress, forwardedFor))
-      }
-      return timeRequest(request, options.timing, () => app.fetch(request))
-    },
-    websocket: getElysiaWsHandler(app, openSockets, options.preview),
-  } as Parameters<typeof Bun.serve>[0])
+        const tooLarge = declaredBodyTooLarge(incoming)
+        if (tooLarge) return Response.json({ error: tooLarge.message }, { status: 413 })
+
+        const socketAddress = server.requestIP(incoming)?.address
+        // Elysia parses a body before the auth guard runs, so cap it here, as it streams. The capped
+        // request replaces this one before any state is keyed to it.
+        const request = limitRequestBody(incoming)
+        if (socketAddress) {
+          const forwardedFor = request.headers.get("x-forwarded-for")
+          setRequestClientAddress(
+            request,
+            options.resolveClientAddress(socketAddress, forwardedFor)
+          )
+        }
+        return timeRequest(request, options.timing, () => app.fetch(request))
+      },
+      websocket,
+    }) as Parameters<typeof Bun.serve>[0]
+
+  const bunServer = Bun.serve(buildServeOptions())
 
   attachBunServer(app, bunServer)
+  const closeWebSockets = () => {
+    for (const ws of [...openSockets]) {
+      try {
+        ws.close(SERVICE_RESTART_CLOSE_CODE, "Service Restart")
+      } catch {
+        // Already closed.
+      }
+    }
+    openSockets.clear()
+  }
+
+  if (options.webApp?.attach) {
+    try {
+      const boundPort = bunServer.port ?? options.port
+      await options.webApp.attach({
+        internalOrigin: serverInternalOrigin(options.host, boundPort),
+        reload: () => {
+          bunServer.reload(buildServeOptions())
+        },
+      })
+    } catch (error) {
+      closeWebSockets()
+      await bunServer.stop(true)
+      throw error
+    }
+  }
+
   return {
     bunServer,
-    closeWebSockets: () => {
-      for (const ws of [...openSockets]) {
-        try {
-          ws.close(SERVICE_RESTART_CLOSE_CODE, "Service Restart")
-        } catch {
-          // Already closed.
-        }
-      }
-      openSockets.clear()
-    },
+    closeWebSockets,
   }
+}
+
+function serverInternalOrigin(host: string, port: number): string {
+  const normalized = host.trim()
+  if (
+    normalized === "" ||
+    normalized === "0.0.0.0" ||
+    normalized === "::" ||
+    normalized === "[::]"
+  ) {
+    return `http://127.0.0.1:${port}`
+  }
+  const urlHost =
+    normalized.includes(":") && !normalized.startsWith("[") ? `[${normalized}]` : normalized
+  return `http://${urlHost}:${port}`
 }
 
 function getElysiaWsHandler(

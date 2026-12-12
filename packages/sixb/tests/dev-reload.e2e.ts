@@ -54,7 +54,7 @@ test.concurrent("dev reloads backend modules, rediscovers files, recovers, and k
   const fixture = await createDevFixture()
   const port = freePortBlock()
   const app = `http://127.0.0.1:${port}`
-  const api = `http://127.0.0.1:${port + 1}`
+  const api = app
   let output = ""
   const proc = Bun.spawn(
     [

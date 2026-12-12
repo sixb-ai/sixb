@@ -230,7 +230,7 @@ describe("sixb run --deployed", () => {
     const target: DeployTarget = {
       kind: "test",
       location: "sixb@test-server",
-      listenAddress: (service) => ({ host: "127.0.0.1", port: service === "app" ? 3001 : 3002 }),
+      listenAddress: () => ({ host: "127.0.0.1", port: 3001 }),
       deploy: async () => {},
       status: async () => status,
       logs: async () => {},

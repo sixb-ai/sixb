@@ -114,10 +114,7 @@ async function main(): Promise<void> {
         entry: getFlag("entry"),
         port: getFlag("port"),
         host: getFlag("host"),
-        apiPort: getFlag("api-port"),
-        apiHost: getFlag("api-host"),
-        apiPublicOrigin: getFlag("api-public-origin"),
-        appPublicOrigin: getFlag("app-public-origin"),
+        publicOrigin: getFlag("public-origin"),
         concurrency: getFlags("concurrency"),
         subagentConcurrency: getFlag("subagent-concurrency"),
         subagentConcurrencyPerRun: getFlag("subagent-concurrency-per-run"),
@@ -134,7 +131,7 @@ async function main(): Promise<void> {
         entry: getFlag("entry"),
         noMigrate: hasFlag("no-migrate"),
         workerType: positionals[0],
-        apiPublicOrigin: getFlag("api-public-origin"),
+        publicOrigin: getFlag("public-origin"),
         concurrency: getFlag("concurrency"),
         subagentConcurrency: getFlag("subagent-concurrency"),
         subagentConcurrencyPerRun: getFlag("subagent-concurrency-per-run"),
@@ -148,7 +145,7 @@ async function main(): Promise<void> {
         entry: getFlag("entry"),
         noMigrate: hasFlag("no-migrate"),
         workerTypes: positionals,
-        apiPublicOrigin: getFlag("api-public-origin"),
+        publicOrigin: getFlag("public-origin"),
         concurrency: getFlags("concurrency"),
         subagentConcurrency: getFlag("subagent-concurrency"),
         subagentConcurrencyPerRun: getFlag("subagent-concurrency-per-run"),
@@ -156,30 +153,16 @@ async function main(): Promise<void> {
       break
     }
 
-    case "serve:api": {
-      const { runApi } = await import("./commands/api")
-      await runApi({
+    case "serve:web": {
+      const { runWeb } = await import("./commands/web")
+      await runWeb({
         entry: getFlag("entry"),
         noMigrate: hasFlag("no-migrate"),
         port: getFlag("port"),
         host: getFlag("host"),
-        apiPort: getFlag("api-port"),
-        apiHost: getFlag("api-host"),
-        apiPublicOrigin: getFlag("api-public-origin"),
-        appPublicOrigin: getFlag("app-public-origin"),
+        publicOrigin: getFlag("public-origin"),
+        apiOnly: hasFlag("api-only"),
         trustedProxies: getFlag("trusted-proxies"),
-      })
-      break
-    }
-
-    case "serve:app": {
-      const { runApp } = await import("./commands/app")
-      await runApp({
-        entry: getFlag("entry"),
-        port: getFlag("port"),
-        host: getFlag("host"),
-        apiPublicOrigin: getFlag("api-public-origin"),
-        appPublicOrigin: getFlag("app-public-origin"),
       })
       break
     }
@@ -229,8 +212,7 @@ async function main(): Promise<void> {
     case "desktop:build": {
       const { runDesktopBuild } = await import("./commands/desktop")
       await runDesktopBuild({
-        apiPublicOrigin: getFlag("api-public-origin"),
-        appPublicOrigin: getFlag("app-public-origin"),
+        publicOrigin: getFlag("public-origin"),
       })
       break
     }

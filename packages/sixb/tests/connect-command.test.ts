@@ -53,7 +53,7 @@ async function project() {
       XDG_CONFIG_HOME: root,
       SIXB_API_URL: `http://127.0.0.1:${server.port}`,
       SIXB_API_TOKEN: "sixb_pat_test.secret",
-      SIXB_API_PUBLIC_ORIGIN: undefined,
+      SIXB_PUBLIC_ORIGIN: undefined,
       SIXB_PROFILE: undefined,
     },
   }
@@ -98,7 +98,7 @@ describe("sixb connect", () => {
         XDG_CONFIG_HOME: root,
         SIXB_API_URL: undefined,
         SIXB_API_TOKEN: undefined,
-        SIXB_API_PUBLIC_ORIGIN: undefined,
+        SIXB_PUBLIC_ORIGIN: undefined,
         SIXB_PROFILE: undefined,
         SIXB_RUN_ID: undefined,
       },

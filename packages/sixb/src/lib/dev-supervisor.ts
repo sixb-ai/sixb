@@ -479,8 +479,7 @@ function branchFrontOptions(options: DevOptions, hosted: HostedBranchRuntime) {
     key: hosted.key,
     host: options.host ?? "127.0.0.1",
     port: hosted.ports.front,
-    apiPort: hosted.ports.api,
-    appPort: hosted.ports.app,
+    webPort: hosted.ports.web,
   }
 }
 
