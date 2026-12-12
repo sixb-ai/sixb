@@ -183,8 +183,9 @@ describe("SmolvmSandbox functional (faithful guest emulation)", () => {
       await sandbox.destroy()
       expect(warn).toHaveBeenCalledTimes(1)
       expect(String(warn.mock.calls[0]?.[0])).toContain(
-        "cannot reach the Sixb API at http://127.0.0.1:3002 over localhost"
+        "cannot reach the Sixb server at http://127.0.0.1:3002 over localhost"
       )
+      expect(String(warn.mock.calls[0]?.[0])).toContain("SIXB_PUBLIC_ORIGIN")
     } finally {
       warn.mockRestore()
     }
