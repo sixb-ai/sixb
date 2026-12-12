@@ -21,6 +21,7 @@ import {
 import {
   AGENT_APPROVAL_EXECUTION_LEASE_MS,
   holdAgentApprovalCall,
+  repairAgentApprovals,
 } from "@sixb/core/internal/agents"
 import { emptyGrantIndex } from "@sixb/core/internal/authorization"
 import { bindRequestExecution } from "@sixb/core/internal/request-execution"
@@ -31,7 +32,6 @@ import { commandScript } from "../../agent/tests/command-script"
 import { waitFor as pollFor } from "../../agent/tests/helpers"
 import { testStream, WorkerTestModel } from "../../agent/tests/worker-model-fixture"
 import { AgentWorker } from "../src"
-import { repairAgentApprovals } from "../src/approval-repair"
 import { expectReplayedPrefix, withJsonbKeyOrder } from "./replay-bytes"
 import { STATUS_SCRIPT, sandboxStatus } from "./sandbox-status"
 
