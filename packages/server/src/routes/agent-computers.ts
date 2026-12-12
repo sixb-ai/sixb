@@ -5,8 +5,11 @@ import {
   stableJsonStringify,
 } from "@sixb/core"
 import { sameComputerPlace } from "@sixb/core/internal/agent-run-storage-provider"
-import type { AgentRunSessionHost } from "@sixb/core/internal/agents"
-import { publishAgentComputerActivity } from "@sixb/core/internal/agents/streams"
+import {
+  type AgentRunSessionHost,
+  announceComputer,
+  announceComputersOffline,
+} from "@sixb/core/internal/agents"
 import type {
   AgentComputerBackgroundCommand,
   AgentComputerSessionRecord,
@@ -39,12 +42,7 @@ import {
 } from "../schemas/agents"
 import { ErrorResponseSchema } from "../schemas/common"
 import { unconfiguredStorageResponse } from "../utils/http"
-import {
-  handleAgentRouteError,
-  principalKey,
-  sameBackgroundCommand,
-  serializeThreadRead,
-} from "./agents"
+import { handleAgentRouteError, sameBackgroundCommand, serializeThreadRead } from "./agents"
 
 // A thread runs in the cloud, or on one of its owner's computers in one folder there: only
 // `sixb` open in that folder claims the turns of one that runs there. Each open `sixb` holds a
@@ -114,14 +112,6 @@ export async function computerClaiming(
       },
     },
   }
-}
-
-/** End the sessions no `sixb` renewed, and say so for each folder left with none. */
-export async function endLapsedComputerSessions(host: SixbHostView): Promise<void> {
-  const agents = host.storage.agents
-  if (!agents) return
-  const lapsed = await agents.computers.removeLapsed({ projectId: host.id, now: new Date() })
-  await announceOffline(host, agents, lapsed)
 }
 
 export function registerAgentComputerRoutes(app: Elysia, host: SixbHostView) {
@@ -274,7 +264,7 @@ export function registerAgentComputerRoutes(app: Elysia, host: SixbHostView) {
             reported ||
             !before.some((session) => sameComputerPlace(session.computer, computer))
           ) {
-            await announce(host, ownerPrincipal, computer, true)
+            await announceComputer(host, ownerPrincipal, computer, true)
           }
 
           // What was asked to stop, as long as it runs: a lost answer leaves it for the next one.
@@ -368,7 +358,7 @@ export function registerAgentComputerRoutes(app: Elysia, host: SixbHostView) {
           }
 
           // Its sixb hears it and renews at once: the stop is in the answer.
-          await announce(host, ownerPrincipal, running.session.computer, true)
+          await announceComputer(host, ownerPrincipal, running.session.computer, true)
 
           set.status = 202
           return StopAgentBackgroundCommandResponseSchema.parse({
@@ -412,7 +402,7 @@ export function registerAgentComputerRoutes(app: Elysia, host: SixbHostView) {
             id: params.sessionId,
             ownerPrincipal: requestActor(sixb),
           })
-          if (released) await announceOffline(host, agents, [released])
+          if (released) await announceComputersOffline(host, agents, [released])
           set.status = 204
           return
         } catch (error) {
@@ -487,57 +477,4 @@ async function waitingTurns(
         run.kind === "conversation" && run.status === "queued" && run.spec?.runsOn === "computer"
     )
     .map((run) => run.id)
-}
-
-/**
- * For each folder these sessions held, say it went offline when no other session holds it, and
- * that its background commands stopped when the session that ended ran some.
- */
-async function announceOffline(
-  host: SixbHostView,
-  agents: AgentStorage,
-  ended: readonly AgentComputerSessionRecord[]
-): Promise<void> {
-  const now = new Date()
-  const byOwner = new Map<string, AgentComputerSessionRecord[]>()
-  for (const session of ended) {
-    const key = principalKey(session.ownerPrincipal)
-    const sessions = byOwner.get(key)
-    if (sessions) sessions.push(session)
-    else byOwner.set(key, [session])
-  }
-  for (const [first, ...rest] of byOwner.values()) {
-    if (!first) continue
-    const { ownerPrincipal } = first
-    const live = await agents.computers.listLive({ projectId: host.id, ownerPrincipal, now })
-    const announced: AgentThreadComputer[] = []
-    for (const { computer, backgroundCommands = [] } of [first, ...rest]) {
-      if (announced.some((other) => sameComputerPlace(other, computer))) continue
-
-      // Another sixb still holds the folder: the web reads it again for the commands that stopped.
-      const online = live.some((other) => sameComputerPlace(other.computer, computer))
-      if (online && backgroundCommands.length === 0) continue
-
-      announced.push(computer)
-      await announce(host, ownerPrincipal, computer, online)
-    }
-  }
-}
-
-/** Presence is a hint the web follows: a lost announcement only delays its badge. */
-async function announce(
-  host: SixbHostView,
-  ownerPrincipal: Principal,
-  computer: AgentThreadComputer,
-  online: boolean
-): Promise<void> {
-  await publishAgentComputerActivity(host.broker, {
-    projectId: host.id,
-    ownerPrincipal,
-    computerId: computer.id,
-    folder: computer.folder,
-    online,
-  }).catch((error: unknown) => {
-    console.error("[SixbServer] Could not announce a computer session.", error)
-  })
 }
