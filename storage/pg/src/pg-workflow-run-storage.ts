@@ -84,6 +84,7 @@ import type {
   WorkflowRunJoinRecord,
   WorkflowRunJoinStorage,
   WorkflowRunRecord,
+  WorkflowRunSimulation,
   WorkflowRunStorage,
   WorkflowRunWait,
   WorkflowShape,
@@ -163,6 +164,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
           workflow_id,
           status,
           input,
+          simulate,
           queued_at,
           started_at,
           attempt,
@@ -174,6 +176,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
           ${input.workflowId},
           ${"queued"},
           ${serializeRecord(input.input)}::text::jsonb,
+          ${input.simulate === undefined ? null : JSON.stringify(input.simulate)}::text::jsonb,
           ${queuedAt},
           ${queuedAt},
           ${0},
@@ -456,7 +459,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
         AND status = 'queued'
         AND (sibling_limit IS NULL OR admitted_at IS NOT NULL)
         AND (${input.joinable !== true} OR (
-          parent_run_id IS NULL AND current_node_index IS NULL
+          parent_run_id IS NULL AND current_node_index IS NULL AND simulate IS NULL
           -- From when its key last had room, as the claim and the sweeper count it.
           AND COALESCE(GREATEST(queued_at, admitted_at, (
             SELECT max(ended.finished_at) FROM workflow_runs AS ended
@@ -1087,6 +1090,7 @@ export class PgWorkflowChildRunStorage implements WorkflowChildRunStorage {
           execution_id: run.executionId,
           workflow_id: run.workflowId,
           input: run.input,
+          simulate: run.simulate ?? null,
           concurrency_key: run.concurrencyKey ?? null,
           item_index: run.itemIndex ?? null,
         }))
@@ -1095,17 +1099,18 @@ export class PgWorkflowChildRunStorage implements WorkflowChildRunStorage {
           // One statement for the batch, the rows in the order they were given.
           await tx`
             INSERT INTO workflow_runs (
-              project_id, id, execution_id, workflow_id, status, input, queued_at, started_at,
-              attempt, concurrency_key, parent_run_id, parent_node_run_id, item_index, sibling_limit
+              project_id, id, execution_id, workflow_id, status, input, simulate, queued_at,
+              started_at, attempt, concurrency_key, parent_run_id, parent_node_run_id, item_index,
+              sibling_limit
             )
             SELECT
               ${input.projectId}, child.id, child.execution_id, child.workflow_id, 'queued',
-              child.input, ${queuedAt}, ${queuedAt}, 0, child.concurrency_key,
+              child.input, child.simulate, ${queuedAt}, ${queuedAt}, 0, child.concurrency_key,
               ${input.parentRunId}, ${input.parentNodeRunId}, child.item_index,
               ${input.siblingLimit ?? null}::integer
             FROM jsonb_to_recordset(${JSON.stringify(rows)}::text::jsonb) AS child (
               position INTEGER, id TEXT, execution_id TEXT, workflow_id TEXT, input JSONB,
-              concurrency_key TEXT, item_index INTEGER
+              simulate JSONB, concurrency_key TEXT, item_index INTEGER
             )
             ORDER BY child.position
           `
@@ -1858,6 +1863,10 @@ function parseRecord(value: WorkflowIOSnapshot | string): WorkflowIOSnapshot {
   return typeof value === "string" ? (JSON.parse(value) as WorkflowIOSnapshot) : value
 }
 
+function parseSimulation(value: WorkflowRunSimulation | string): WorkflowRunSimulation {
+  return typeof value === "string" ? (JSON.parse(value) as WorkflowRunSimulation) : value
+}
+
 /** One lock per key of a workflow: what a claim of its runs, and a request joining one, take. */
 async function lockConcurrencyKey(
   tx: PgStoreClient,
@@ -1987,6 +1996,7 @@ function rowToWorkflowRunRecord(row: WorkflowRunDatabaseRow): WorkflowRunRecord 
     workflowId: row.workflow_id,
     status: row.status,
     input: parseRecord(row.input),
+    ...(row.simulate == null ? {} : { simulate: parseSimulation(row.simulate) }),
     output: row.output ? parseRecord(row.output) : undefined,
     queuedAt: row.queued_at ? new Date(row.queued_at) : undefined,
     startedAt: new Date(row.started_at),
@@ -2374,6 +2384,8 @@ interface WorkflowRunDatabaseRow extends PgRunExecutionColumns {
   workflow_id: string
   status: WorkflowRunRecord["status"]
   input: WorkflowIOSnapshot | string
+  /** Absent when read from a schema before migration 143. */
+  simulate?: WorkflowRunSimulation | string | null
   output: WorkflowIOSnapshot | string | null
   queued_at: Date | string | null
   started_at: Date | string

@@ -889,6 +889,7 @@ export type {
   WorkflowRuntimeFacade,
   WorkflowScheduleMapper,
   WorkflowScheduleTriggerDefinition,
+  WorkflowSimulationOf,
   WorkflowSleepUntil,
   WorkflowStepMapper,
   WorkflowStepOutputs,

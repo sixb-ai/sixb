@@ -25,7 +25,7 @@ import {
   type WorkflowRunRequestResult,
 } from "./request"
 import { retryWorkflowRun } from "./run-retry"
-import type { WorkflowDefinition } from "./types"
+import type { WorkflowDefinition, WorkflowSimulationOf } from "./types"
 
 export interface WorkflowRunsRuntime {
   getById(runId: string): Promise<WorkflowRunView | null>
@@ -99,9 +99,15 @@ export interface WorkflowNodeRunListResult extends Omit<ListWorkflowNodeRunsResu
 export interface WorkflowsRuntime {
   list(): readonly WorkflowDefinition[]
   getById(workflowId: string): WorkflowDefinition | null
-  request(
-    workflow: WorkflowDefinition,
-    options?: WorkflowRunRequestOptions
+  request<TWorkflow extends WorkflowDefinition>(
+    workflow: TWorkflow,
+    options?: Omit<WorkflowRunRequestOptions, "simulate"> & {
+      /**
+       * On a branch, what the writebacks of the actions its steps request do instead of each
+       * action's `.simulate()`, by step key. Production refuses it.
+       */
+      readonly simulate?: NoInfer<WorkflowSimulationOf<TWorkflow>>
+    }
   ): Promise<WorkflowRunRequestResult>
   requestById(input: RequestWorkflowRunInput): Promise<WorkflowRunRequestResult>
   readonly runs: WorkflowRunsRuntime
@@ -181,7 +187,9 @@ export function createWorkflowsRuntime(
       const workflow = source.getById(workflowId)
       return workflow && allowed(workflowId) ? workflow : null
     },
-    request: (workflow, options) => requestWorkflowRun(runtime, execution, workflow, options),
+    request: (workflow, options) =>
+      // The typed decision is a `WorkflowRunSimulation` with the workflow's own step keys.
+      requestWorkflowRun(runtime, execution, workflow, options as WorkflowRunRequestOptions),
     requestById: async (input) => {
       assertAuthorized(runtime, { kind: "workflow.run", workflowId: input.workflowId })
       const workflow = source.getById(input.workflowId)

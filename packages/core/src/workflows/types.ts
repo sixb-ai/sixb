@@ -1,5 +1,6 @@
 import type {
   ActionDefinition,
+  ActionSimulationOf,
   GlobalActionDefinition,
   InferActionParams,
   ObjectActionDefinition,
@@ -29,6 +30,7 @@ import type { ScheduleDefinition, ScheduleDefinitionForEvent } from "../schedule
 import type { SchedulesRuntime } from "../schedules/execution"
 import type { GroupDefinition } from "../security"
 import type { TrustedSharesRuntime } from "../shares/execution"
+import type { WorkflowRunSimulation } from "../storage/workflow-runs/types"
 import type { SyncsRuntime } from "../syncs/execution"
 import type { UsersRuntime } from "../users"
 import type { WorkflowsRuntime } from "./execution"
@@ -634,6 +636,39 @@ export interface WorkflowDefinition<
   readonly concurrency?: WorkflowConcurrencyDefinition
   readonly nodes: TNodes
 }
+
+/**
+ * What a run's request may decide, on a branch, for the writebacks of the actions its steps
+ * request, by step key: an action step with a writeback takes its action's decision, and a child or
+ * `.forEach()` step the decision of its child workflow. Every key is optional.
+ */
+export type WorkflowSimulationOf<TWorkflow> = TWorkflow extends {
+  readonly nodes: infer TNodes extends readonly unknown[]
+}
+  ? number extends TNodes["length"]
+    ? // A workflow typed only as `WorkflowDefinition`, whose steps are unknown. A request's
+      // inference reads it this way first: its child steps' `WorkflowDefinition` would recurse.
+      WorkflowRunSimulation
+    : { readonly [TNode in TNodes[number] as SimulatedStepKey<TNode>]?: StepSimulation<TNode> }
+  : never
+
+/** A step's key when a request can decide a writeback through it, `never` otherwise. */
+type SimulatedStepKey<TNode> = [StepSimulation<TNode>] extends [never]
+  ? never
+  : TNode extends { readonly key: infer TKey extends string }
+    ? TKey
+    : never
+
+type StepSimulation<TNode> = TNode extends {
+  readonly type: "action"
+  readonly action: infer TAction
+}
+  ? ActionSimulationOf<TAction>
+  : TNode extends { readonly type: "workflow" | "forEach"; readonly workflow: infer TChild }
+    ? keyof WorkflowSimulationOf<TChild> extends never
+      ? never
+      : WorkflowSimulationOf<TChild>
+    : never
 
 export type InferWorkflowInput<TWorkflow extends WorkflowDefinition> =
   TWorkflow extends WorkflowDefinition<string, infer TInput, readonly WorkflowNodeDefinition[]>

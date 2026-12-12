@@ -517,6 +517,7 @@ export const postgresStorageMigrations = defineStorageMigrations<PostgresMigrati
     pgSql("140-jobs", jobsSql),
     pgSql("141-simulated-action-writebacks", simulatedActionWritebacksSql),
     pgSql("142-action-run-simulations", actionRunSimulationsSql),
+    pgSql("143-workflow-run-simulations", workflowRunSimulationsSql),
   ],
 })
 
@@ -693,5 +694,8 @@ import simulatedActionWritebacksSql from "./migrations/141-simulated-action-writ
   type: "text",
 }
 import actionRunSimulationsSql from "./migrations/142-action-run-simulations.sql" with {
+  type: "text",
+}
+import workflowRunSimulationsSql from "./migrations/143-workflow-run-simulations.sql" with {
   type: "text",
 }

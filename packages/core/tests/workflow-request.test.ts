@@ -11,6 +11,7 @@ import {
   WorkflowValidationError,
 } from "../src"
 import { emptyGrantIndex } from "../src/authorization"
+import { isSixbError } from "../src/errors/internal"
 import { WorkflowRunError } from "../src/storage"
 import { createTestSixb } from "../src/testing"
 import { WorkflowRunDispatcher } from "../src/workflows/run-dispatch"
@@ -178,6 +179,32 @@ describe("sixb.workflows.request", () => {
     expect(run).toBeNull()
     expect(await queuedRuns(host)).toHaveLength(0)
     expect(await sixb.events.read({ types: ["workflow.run.queued"] })).toHaveLength(0)
+  })
+
+  // A branch answers a request's decision: `simulated-writebacks.branch.ts` in the workflow
+  // worker's tests. Guard check: drop the `!branch` refusal in `admitWorkflowSimulation`
+  // (`workflows/simulation.ts`): the request is refused for its unknown step instead.
+  test("refuses in production a request that decides its writebacks, and queues nothing", async () => {
+    const { host, sixb } = createSixb()
+
+    const error = await sixb.workflows
+      .requestById({
+        workflowId: "draft-invoice",
+        runId: "run_fixed",
+        input: validInput(),
+        simulate: { findBestInvoice: { fail: "No invoice" } },
+      })
+      .catch((caught: unknown) => caught)
+
+    expect(isSixbError(error) && error.code).toBe("action.simulated_in_production")
+    expect((error as Error).message).toBe(
+      "[Sixb] Workflow 'draft-invoice': production calls its actions' writebacks, so a request " +
+        "cannot simulate them. Simulate them on a branch."
+    )
+    expect(await host.storage.workflowRuns?.getById({ projectId: host.id, id: "run_fixed" })).toBe(
+      null
+    )
+    expect(await queuedRuns(host)).toHaveLength(0)
   })
 
   test("throws for an unknown workflow", async () => {

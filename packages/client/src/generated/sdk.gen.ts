@@ -2613,6 +2613,8 @@ export const headWorkflowNodeRunFileContent = <ThrowOnError extends boolean = fa
 
 /**
  * Request a workflow run
+ *
+ * Queues a run of the workflow. On a branch, `simulate` decides, by step key, what the writebacks of the actions its steps request do instead of each action's `.simulate()`: production answers it with 409.
  */
 export const requestWorkflowRun = <ThrowOnError extends boolean = false>(
   options: Options<RequestWorkflowRunData, ThrowOnError>

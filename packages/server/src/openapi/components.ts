@@ -6,6 +6,7 @@ import {
   type OverrideCallback,
   zodToJsonSchema,
 } from "zod-to-json-schema"
+import { WorkflowRunSimulationSchema } from "../schemas/actions"
 import {
   AgentChildAwaitingSchema,
   AgentChildEndedSchema,
@@ -17,7 +18,8 @@ import { jsonValueOpenApiOverride } from "../schemas/common"
 
 // The spec inlines every schema (`$refStrategy: "none"`), so a large shape several routes return
 // repeats in each, and the generated client repeats its type. The schemas named here are emitted
-// once under `components.schemas`, and a `$ref` wherever a route's schema holds one of them.
+// once under `components.schemas`, and a `$ref` wherever a route's schema holds one of them. A
+// recursive schema is named too: its reference to itself becomes a `$ref`.
 
 const NAMED: readonly (readonly [string, ZodTypeAny])[] = [
   ["AgentChild", AgentChildSchema],
@@ -25,6 +27,7 @@ const NAMED: readonly (readonly [string, ZodTypeAny])[] = [
   ["AgentChildFile", AgentChildFileSchema],
   ["AgentChildAwaiting", AgentChildAwaitingSchema],
   ["AgentChildEnded", AgentChildEndedSchema],
+  ["WorkflowRunSimulation", WorkflowRunSimulationSchema],
 ]
 
 const nameOf = new Map<ZodTypeDef, string>(NAMED.map(([name, schema]) => [schema._def, name]))
@@ -35,7 +38,9 @@ export function openApiOverride(except?: ZodTypeDef): OverrideCallback {
     const json = jsonValueOpenApiOverride(def, refs, seen, forceResolution)
     if (json !== ignoreOverride) return json
 
-    const name = def === except ? undefined : nameOf.get(def)
+    // The named schema itself, at its root only: deeper, a recursive one refers to itself.
+    const root = def === except && refs.currentPath.length <= 1
+    const name = root ? undefined : nameOf.get(def)
     return name === undefined
       ? ignoreOverride
       : ({ $ref: `#/components/schemas/${name}` } as JsonSchema7Type)

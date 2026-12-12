@@ -402,6 +402,86 @@ export function runWorkflowRunChildrenContractSuite<
       })
     })
 
+    // Guard check: drop `simulate` from a store's insert of a run, or of its children, or from its
+    // row reading; the decision comes back missing.
+    test("a run and a child keep what their request decided for the writebacks", async () => {
+      await withRuns(async ({ runs, startParent, executionFor, tokenOf }) => {
+        const simulate = {
+          createInvoice: { fail: "Customer not found" },
+          remind: { sendEmail: { writeback: { id: "m_1" } } },
+        }
+        await startParent()
+
+        const queued = await runs.queue({
+          projectId,
+          id: "decided",
+          executionId: await executionFor("decided"),
+          workflowId: "classify-thread",
+          input: {},
+          simulate,
+        })
+
+        const [child] = await runs.children.queue({
+          projectId,
+          parentRunId: "history",
+          parentNodeRunId: parentNode,
+          executionToken: tokenOf("history"),
+          runs: [
+            {
+              id: childId(0),
+              executionId: await executionFor(childId(0)),
+              workflowId: "classify-thread",
+              input: { item: 0 },
+              itemIndex: 0,
+              simulate: simulate.remind,
+            },
+          ],
+        })
+
+        expect(queued.simulate).toEqual(simulate)
+        expect(child?.simulate).toEqual(simulate.remind)
+
+        const requested = await runs.getRequested({ projectId, id: "decided" })
+        expect(requested.run?.simulate).toEqual(simulate)
+        expect((await runs.getById({ projectId, id: childId(0) }))?.simulate).toEqual(
+          simulate.remind
+        )
+
+        const undecided = await runs.getById({ projectId, id: "history" })
+        expect(undecided !== null && !("simulate" in undecided)).toBe(true)
+      })
+    })
+
+    // Guard check: drop the `simulate` condition from a store's `oldestQueued`; a request joins the
+    // run another request decided the writebacks of.
+    test("a request never joins a queued run whose request decided its writebacks", async () => {
+      await withRuns(async ({ runs, executionFor }) => {
+        const key = { projectId, workflowId: "classify-thread", concurrencyKey: "thread-1" }
+
+        await runs.queue({
+          ...key,
+          id: "decided",
+          executionId: await executionFor("decided"),
+          input: {},
+          simulate: { createInvoice: { writeback: { id: "in_1" } } },
+          queuedAt,
+        })
+        await runs.queue({
+          ...key,
+          id: "plain",
+          executionId: await executionFor("plain"),
+          input: {},
+          queuedAt: later,
+        })
+
+        await expect(runs.oldestQueued({ ...key, joinable: true })).resolves.toMatchObject({
+          id: "plain",
+        })
+        // The end of a run of the key still wakes it.
+        await expect(runs.oldestQueued(key)).resolves.toMatchObject({ id: "decided" })
+      })
+    })
+
     // Removal proof: drop `admitted_at` from a store's lost children; every queued child is lost.
     test("a child its node has not admitted is never lost; one admitted, without a job, is", async () => {
       await withRuns(async ({ runs, startParent, queueChildren, claim }) => {
