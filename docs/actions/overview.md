@@ -278,6 +278,28 @@ export const recordPayment = defineAction("recordPayment")
 The run records its writeback as `{ status: "simulated", source: "declared", result }`, with
 `result: null` when there is no `.simulate()`. Its effects are recorded as skipped, as on any branch.
 
+To try another reply, or a failure, decide it when you request the run:
+
+```ts
+await sixb.objects(Invoice).requestAction({
+  id: "inv-1",
+  action: recordPayment,
+  params: {},
+  simulate: { writeback: { receiptId: "rcpt_declined" } }, // or { fail: "Card declined" }
+})
+```
+
+```bash
+sixb actions request recordPayment --subject inv-1 --writeback '{"receiptId":"rcpt_declined"}'
+sixb actions request recordPayment --subject inv-1 --fail "Card declined"
+```
+
+- `writeback` is typed as the writeback's reply. `fail` fails the run as a failed writeback would:
+  in its writeback phase, with no edits.
+- It works without `.simulate()` too, and the run records `source: "request"`.
+- Production calls the writeback: it refuses `simulate` with
+  [`action.simulated_in_production`](../errors/overview.md#error-catalog).
+
 ### Use an artifact
 
 `sixb.artifacts` in `.writeback()` and `.effects()` reaches [artifacts](../artifacts/overview.md)

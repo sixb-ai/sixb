@@ -10,6 +10,7 @@ import type {
   ActionRunEffectsRecord,
   ActionRunPhase,
   ActionRunRecord,
+  ActionRunSimulation,
   ActionRunStatus,
   ActionRunStorage,
   ActionRunWritebackRecord,
@@ -74,13 +75,14 @@ export class SqliteActionRunStorage implements ActionRunStorage {
           finished_at,
           params,
           idempotency_key,
+          simulate,
           writeback_status,
           writeback_completed_at,
           writeback_result,
           writeback_source,
           writeback_error,
           error
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT DO NOTHING
       `
       )
@@ -98,6 +100,7 @@ export class SqliteActionRunStorage implements ActionRunStorage {
         record.finishedAt.toISOString(),
         JSON.stringify(record.params),
         record.idempotencyKey,
+        record.simulate === undefined ? null : JSON.stringify(record.simulate),
         record.writeback?.status ?? null,
         record.writeback?.completedAt.toISOString() ?? null,
         record.writeback && record.writeback.status !== "failed"
@@ -392,6 +395,9 @@ function rowToActionRunRecord(row: DatabaseRow): ActionRunRecord {
     finishedAt: new Date(row.finished_at),
     params: JSON.parse(row.params) as ActionRunRecord["params"],
     idempotencyKey: row.idempotency_key,
+    ...(typeof row.simulate === "string"
+      ? { simulate: JSON.parse(row.simulate) as ActionRunSimulation }
+      : {}),
     ...(writeback === undefined ? {} : { writeback }),
     ...(effects === undefined ? {} : { effects }),
   }
@@ -430,6 +436,7 @@ interface DatabaseRow {
   finished_at: string
   params: string
   idempotency_key: string
+  simulate: string | null
   writeback_status: ActionRunWritebackRecord["status"] | null
   writeback_completed_at: string | null
   writeback_result: string | null

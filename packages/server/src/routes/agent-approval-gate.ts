@@ -123,6 +123,7 @@ async function prepareActionCall(input: AgentApiGateInput): Promise<AgentApprova
       actionId: pathParam(input.upstreamPath),
       ...(body.subject === undefined ? {} : { subject: body.subject }),
       ...(body.params === undefined ? {} : { params: body.params }),
+      ...(body.simulate === undefined ? {} : { simulate: body.simulate }),
     })
     return { kind: "action", ...prepared, actionRunId }
   } catch (error) {

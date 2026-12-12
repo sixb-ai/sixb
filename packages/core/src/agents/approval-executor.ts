@@ -263,6 +263,7 @@ async function runCall(sixb: Sixb, call: AgentApprovalCall): Promise<AgentApprov
       subject: call.subject,
       params: call.params,
       runId: call.actionRunId,
+      ...(call.simulate === undefined ? {} : { simulate: call.simulate }),
     })
   )
 }

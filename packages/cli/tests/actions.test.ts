@@ -99,3 +99,117 @@ describe("a request held for approval", () => {
     ])
   })
 })
+
+/** A fake API: answers each action's descriptor from `actions`, and records the requests. */
+function serveActions(actions: Record<string, { objectTypeId?: string }>) {
+  const requests: Array<{ readonly path: string; readonly body?: unknown }> = []
+  server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const path = new URL(request.url).pathname
+      if (request.method === "GET") {
+        requests.push({ path })
+        return Response.json({ id: path.split("/").at(-1), ...actions[path.split("/").at(-1)!] })
+      }
+      requests.push({ path, body: await request.json() })
+      return Response.json({ status: "succeeded" })
+    },
+  })
+  const api = createInstanceApiClient({
+    baseUrl: `http://127.0.0.1:${server.port}`,
+    token: "sixb_pat_test.secret",
+  })
+  return { api, requests }
+}
+
+describe("actions request --subject", () => {
+  test("names the object in the action's own type, or in the subtype --type names", async () => {
+    const { api, requests } = serveActions({ "mark-paid": { objectTypeId: "Invoice" } })
+    const stdout = spyOn(process.stdout, "write").mockImplementation(() => true)
+
+    try {
+      await actions(api, ["request", "mark-paid", "--subject", "inv/1", "--run-id", "act_1"])
+      await actions(api, [
+        "request",
+        "mark-paid",
+        "--subject",
+        "inv/2",
+        "--type",
+        "CreditNote",
+        "--run-id",
+        "act_2",
+      ])
+    } finally {
+      stdout.mockRestore()
+    }
+
+    expect(requests).toEqual([
+      { path: "/api/actions/mark-paid" },
+      {
+        path: "/api/actions/mark-paid",
+        body: {
+          params: {},
+          subject: { kind: "object", objectTypeId: "Invoice", primaryId: "inv/1" },
+          runId: "act_1",
+        },
+      },
+      {
+        path: "/api/actions/mark-paid",
+        body: {
+          params: {},
+          subject: { kind: "object", objectTypeId: "CreditNote", primaryId: "inv/2" },
+          runId: "act_2",
+        },
+      },
+    ])
+  })
+
+  test("refuses a subject for an action that acts on no object", async () => {
+    const { api, requests } = serveActions({ "close-month": {} })
+
+    const error = await actions(api, ["request", "close-month", "--subject", "inv/1"]).catch(
+      (caught: unknown) => caught
+    )
+
+    expect((error as CliError).body.message).toBe(
+      "Action 'close-month' acts on no object: request it without --subject."
+    )
+    expect(requests).toEqual([{ path: "/api/actions/close-month" }])
+  })
+})
+
+describe("actions request --writeback and --fail", () => {
+  test.each([
+    [["--writeback", '{"externalId":"qb_7"}'], { writeback: { externalId: "qb_7" } }],
+    [["--writeback", "null"], { writeback: null }],
+    [["--fail", "Customer not found"], { fail: "Customer not found" }],
+  ])("send what the request decides for the writeback (%p)", async (flags, simulate) => {
+    const { api, requests } = serveActions({})
+    const stdout = spyOn(process.stdout, "write").mockImplementation(() => true)
+
+    try {
+      await actions(api, ["request", "send-invoice", "--run-id", "act_1", ...flags])
+    } finally {
+      stdout.mockRestore()
+    }
+
+    expect(requests).toEqual([
+      { path: "/api/actions/send-invoice", body: { params: {}, runId: "act_1", simulate } },
+    ])
+  })
+
+  test.each([
+    [["--writeback", "{}", "--fail", "no"], "--writeback and --fail each decide the writeback"],
+    [["--writeback", "{oops"], "--writeback must be the writeback's reply as JSON"],
+  ])("refuse %p before calling the API", async (flags, message) => {
+    const { api, requests } = serveActions({})
+
+    const error = await actions(api, ["request", "send-invoice", ...flags]).catch(
+      (caught: unknown) => caught
+    )
+
+    expect((error as CliError).body.message).toStartWith(message)
+    expect(requests).toEqual([])
+  })
+})

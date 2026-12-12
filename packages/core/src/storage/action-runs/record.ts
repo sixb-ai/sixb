@@ -1,10 +1,11 @@
-import { assertJsonValue, cloneJsonValue } from "../../json"
+import { assertJsonValue, cloneJsonValue, type JsonValue } from "../../json"
 import { ActionRunError } from "./errors"
 import { parseActionRunFailure } from "./failure"
 import { actionRunPhaseRecordsEqual } from "./idempotency"
 import type {
   ActionRunEffectsRecord,
   ActionRunRecord,
+  ActionRunSimulation,
   ActionRunWritebackRecord,
   RecordActionEffectsInput,
   RecordActionRunInput,
@@ -53,6 +54,9 @@ export function normalizeRecordActionRunInput(input: RecordActionRunInput): Reco
     finishedAt,
     params: structuredClone(input.params),
     idempotencyKey: input.idempotencyKey,
+    ...(input.simulate === undefined
+      ? {}
+      : { simulate: normalizeActionRunSimulation(input.simulate, label) }),
     ...(input.writeback === undefined
       ? {}
       : { writeback: normalizeWriteback(input.writeback, label) }),
@@ -102,6 +106,30 @@ export function resolveActionRunEffects(
     )
   }
   return { run: existing, effects }
+}
+
+/** Validate what a request decided for its run's writeback, and detach it from the caller. */
+export function normalizeActionRunSimulation(
+  simulate: ActionRunSimulation,
+  label: string
+): ActionRunSimulation {
+  const keys = typeof simulate === "object" && simulate !== null ? Object.keys(simulate) : []
+
+  if (keys.length === 1 && keys[0] === "writeback") {
+    assertJsonValue(simulate.writeback, `${label} simulated writeback`)
+    return { writeback: cloneJsonValue(simulate.writeback as JsonValue) }
+  }
+
+  if (keys.length === 1 && keys[0] === "fail") {
+    if (typeof simulate.fail !== "string" || simulate.fail.trim().length === 0) {
+      throw new ActionRunError(`${label} simulated failure must be a nonblank message.`)
+    }
+    return { fail: simulate.fail }
+  }
+
+  throw new ActionRunError(
+    `${label} simulate must be { writeback: <reply> } or { fail: "<message>" }.`
+  )
 }
 
 function normalizeWriteback(

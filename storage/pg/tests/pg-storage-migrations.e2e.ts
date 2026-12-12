@@ -180,6 +180,7 @@ const SHIPPED_MIGRATIONS = [
   "139-run-claims",
   "140-jobs",
   "141-simulated-action-writebacks",
+  "142-action-run-simulations",
 ]
 
 const steps = postgresStorageMigrations.steps

@@ -118,7 +118,8 @@ const UNREPORTED_FAILURE_CODES: ReadonlySet<string> = new Set([
 
 /**
  * Record a failed run, and report its failure to `onError` once this request recorded it, unless
- * it is one of the {@link UNREPORTED_FAILURE_CODES}.
+ * it is one of the {@link UNREPORTED_FAILURE_CODES}, or the writeback failure its request asked
+ * for.
  */
 async function recordFailure(
   runtime: ActionRunContext,
@@ -126,7 +127,9 @@ async function recordFailure(
   error: unknown
 ): Promise<ActionRunOutcome> {
   const outcome = await recordRun(runtime, record)
-  if (outcome.recorded && !UNREPORTED_FAILURE_CODES.has(record.error.code)) {
+  const requested =
+    record.simulate?.fail !== undefined && record.error.details.phase === "writeback"
+  if (outcome.recorded && !requested && !UNREPORTED_FAILURE_CODES.has(record.error.code)) {
     reportRunFailure(runtime.errorReporterHost, unwrapActionPhaseError(error), {
       projectId: runtime.id,
       runKind: "action",

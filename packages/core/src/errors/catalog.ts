@@ -34,6 +34,13 @@ export const SIXB_ERROR_DEFINITIONS = {
     publicMessage: "The Action run is already in progress.",
     retryable: true,
   },
+  // A request decided what an Action's writeback does, and production calls the writeback: only a
+  // branch simulates one. The message says so.
+  "action.simulated_in_production": {
+    publicMessage: "Production calls the writeback, so a request cannot simulate it.",
+    retryable: false,
+    explanationIsMessage: true,
+  },
   // Not retryable: the deadline aborts a writeback whose external call may still have landed.
   "action.timeout": {
     publicMessage: "The Action exceeded its 30-second time limit.",

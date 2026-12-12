@@ -324,6 +324,9 @@ export type ActionRunMutationObjectSubject<
 
 export type ActionRunMutationSubject = ActionRunMutationWireSubject | ActionRunMutationObjectSubject
 
+/** On a branch, what the writeback does instead of the action's `.simulate()`. */
+export type ActionRunMutationSimulation = NonNullable<RequestActionData["body"]["simulate"]>
+
 type ActionRunMutationRequestBody = Omit<RequestActionData["body"], "subject"> & {
   readonly subject?: ActionRunMutationSubject
 }
@@ -349,6 +352,8 @@ export interface ConfiguredActionRunMutationOptions<
   readonly actionId: string
   readonly subject?: ActionRunMutationSubject
   readonly runId?: string
+  /** On a branch, what the writeback does instead of the action's `.simulate()`. */
+  readonly simulate?: ActionRunMutationSimulation
 }
 
 export interface DynamicActionRunMutationOptions<TContext = unknown>
@@ -356,6 +361,7 @@ export interface DynamicActionRunMutationOptions<TContext = unknown>
   readonly actionId?: never
   readonly subject?: never
   readonly runId?: never
+  readonly simulate?: never
 }
 
 type InternalActionRunMutationOptions<TVariables, TContext> = ActionRunMutationBaseOptions<
@@ -365,6 +371,7 @@ type InternalActionRunMutationOptions<TVariables, TContext> = ActionRunMutationB
   readonly actionId?: string
   readonly subject?: ActionRunMutationSubject
   readonly runId?: string
+  readonly simulate?: ActionRunMutationSimulation
 }
 
 export function actionRunMutationOptions<
@@ -389,6 +396,7 @@ function createActionRunMutationOptions<TVariables, TContext>(
     actionId,
     subject,
     runId,
+    simulate,
     client,
     invalidateOnCommit = false,
     queryClient,
@@ -403,7 +411,7 @@ function createActionRunMutationOptions<TVariables, TContext>(
       // The API answers with the terminal run. A failed or cancelled run is the mutation's error,
       // and any other answer throws the API's error response.
       const { data: run } = await requestAction<true>({
-        ...buildActionRunMutationRequest(variables, { actionId, subject, runId, client }),
+        ...buildActionRunMutationRequest(variables, { actionId, subject, runId, simulate, client }),
         throwOnError: true,
       })
       if (isFailedActionRun(run)) {
@@ -455,6 +463,7 @@ function buildActionRunMutationRequest<TVariables>(
     readonly actionId?: string
     readonly subject?: ActionRunMutationSubject
     readonly runId?: string
+    readonly simulate?: ActionRunMutationSimulation
     readonly client?: Client
   }
 ): Options<RequestActionData> {
@@ -468,6 +477,7 @@ function buildActionRunMutationRequest<TVariables>(
         ...(subject ? { subject } : {}),
         ...(params ? { params } : {}),
         ...(options.runId ? { runId: options.runId } : {}),
+        ...(options.simulate ? { simulate: options.simulate } : {}),
       },
     }
   }
@@ -481,6 +491,7 @@ function buildActionRunMutationRequest<TVariables>(
         ...(subject ? { subject } : {}),
         ...(variables.body.params ? { params: variables.body.params } : {}),
         ...(variables.body.runId ? { runId: variables.body.runId } : {}),
+        ...(variables.body.simulate ? { simulate: variables.body.simulate } : {}),
       },
     }
   }

@@ -10,6 +10,7 @@ import type {
   ActionRunParams,
   ActionRunPhase,
   ActionRunRecord,
+  ActionRunSimulation,
   ActionRunStatus,
   ActionRunStorage,
   ActionRunWritebackRecord,
@@ -59,6 +60,7 @@ export class PgActionRunStorage implements ActionRunStorage {
         finished_at,
         params,
         idempotency_key,
+        simulate,
         writeback_status,
         writeback_completed_at,
         writeback_result,
@@ -79,6 +81,7 @@ export class PgActionRunStorage implements ActionRunStorage {
         ${record.finishedAt},
         ${JSON.stringify(record.params)}::text::jsonb,
         ${record.idempotencyKey},
+        ${record.simulate === undefined ? null : JSON.stringify(record.simulate)}::text::jsonb,
         ${record.writeback?.status ?? null},
         ${record.writeback?.completedAt ?? null},
         ${record.writeback && record.writeback.status !== "failed" ? JSON.stringify(record.writeback.result) : null}::text::jsonb,
@@ -346,6 +349,7 @@ function rowToActionRunRecord(row: DatabaseRow): ActionRunRecord {
     finishedAt: new Date(row.finished_at),
     params: row.params,
     idempotencyKey: row.idempotency_key,
+    ...(row.simulate == null ? {} : { simulate: row.simulate }),
     ...(writeback === undefined ? {} : { writeback }),
     ...(effects === undefined ? {} : { effects }),
   }
@@ -384,6 +388,7 @@ interface DatabaseRow {
   finished_at: Date | string
   params: ActionRunParams
   idempotency_key: string
+  simulate: ActionRunSimulation | null
   writeback_status: ActionRunWritebackRecord["status"] | null
   writeback_completed_at: Date | string | null
   writeback_result: JsonValue | null

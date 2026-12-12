@@ -254,6 +254,7 @@ const shippedMigrationIds = [
   "132-run-claims",
   "133-jobs",
   "134-simulated-action-writebacks",
+  "135-action-run-simulations",
 ]
 
 afterEach(async () => {

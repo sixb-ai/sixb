@@ -5,7 +5,12 @@
  * Each level narrows generic parameters so downstream code stays type-safe.
  */
 
-import type { ActionDefinitionCatalog, ActionParamsConfig, InferActionParams } from "../actions"
+import type {
+  ActionDefinitionCatalog,
+  ActionParamsConfig,
+  ActionSimulationOf,
+  InferActionParams,
+} from "../actions"
 import type { AuthorizationContext } from "../authorization"
 import type { OpenedFileRef } from "../blob-storage"
 import type { SixbBranch } from "../branch-mode"
@@ -47,7 +52,13 @@ import type {
   PropertyToken,
 } from "../ontology/tokens"
 import type { CurrentUserRef, UserRef } from "../ontology/user-ref"
-import type { ActionRunRecord, ObjectLinkRow, Redactions, Storage } from "../storage"
+import type {
+  ActionRunRecord,
+  ActionRunSimulation,
+  ObjectLinkRow,
+  Redactions,
+  Storage,
+} from "../storage"
 import type { UserProfile } from "../users"
 // ── Shared runtime context ──────────────────────────────────
 
@@ -955,6 +966,8 @@ export interface ObjectByIdHandle<TObjectType extends ObjectTypeWithPropertyToke
     actionId: string
     params?: Record<string, unknown>
     runId?: string
+    /** On a branch, what the writeback does instead of the action's `.simulate()`. */
+    simulate?: ActionRunSimulation
     signal?: AbortSignal
   }): Promise<ActionRunRecord>
 
@@ -966,6 +979,8 @@ export interface ObjectByIdHandle<TObjectType extends ObjectTypeWithPropertyToke
     action: TAction
     params: NoInfer<TypedActionParams<TAction>>
     runId?: string
+    /** On a branch, what the writeback does instead of the action's `.simulate()`. */
+    simulate?: NoInfer<ActionSimulationOf<TAction>>
     signal?: AbortSignal
   }): Promise<ActionRunRecord>
 
@@ -1016,6 +1031,8 @@ export interface ObjectSet<TObjectType extends ObjectTypeWithPropertyTokens>
     actionId: string
     params?: Record<string, unknown>
     runId?: string
+    /** On a branch, what the writeback does instead of the action's `.simulate()`. */
+    simulate?: ActionRunSimulation
     signal?: AbortSignal
   }): Promise<ActionRunRecord>
 
@@ -1028,6 +1045,8 @@ export interface ObjectSet<TObjectType extends ObjectTypeWithPropertyTokens>
     action: TAction
     params: NoInfer<TypedActionParams<TAction>>
     runId?: string
+    /** On a branch, what the writeback does instead of the action's `.simulate()`. */
+    simulate?: NoInfer<ActionSimulationOf<TAction>>
     signal?: AbortSignal
   }): Promise<ActionRunRecord>
 

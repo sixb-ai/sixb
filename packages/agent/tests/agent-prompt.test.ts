@@ -507,7 +507,7 @@ describe("agent system prompt", () => {
     expect(prompt).toContain("keep each objectTypeId and primaryId byte for byte")
     expect(prompt).toContain("read its inputSchema with `sixb actions get <id>`")
     expect(prompt).toContain('{"objectTypeId":"Type","primaryId":"opaque:id"}')
-    expect(prompt).toContain("request <id> [--subject-type <type> --subject-id <id>] --file -")
+    expect(prompt).toContain("request <id> [--subject <id>] --file -")
     expect(prompt).toContain('{"kind":"filter","input":{"kind":"start","objectTypeId":"Customer"}')
     expect(prompt).toContain(
       "Find object and user ids with `sixb`, never from environment variables."

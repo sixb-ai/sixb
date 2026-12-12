@@ -32968,6 +32968,7 @@
                                               "action.read_conflict",
                                               "action.rejected",
                                               "action.run_in_progress",
+                                              "action.simulated_in_production",
                                               "action.timeout",
                                               "agent.approval_authority_lost",
                                               "agent.context_limit_exceeded",
@@ -40654,7 +40655,7 @@
       },
       "post": {
         "summary": "Request an action",
-        "description": "Runs the action and returns its terminal run. A run that fails is returned with status `failed`. Its effects run after the response, which does not wait for them. An error response usually means no run was requested, but a 500 can follow a run that started: request again with the same `runId` to get its record if it was written. A `runId` that was already recorded returns that run, and 409 while this server still runs it. 503 means the server is stopping and started nothing.",
+        "description": "Runs the action and returns its terminal run. A run that fails is returned with status `failed`. Its effects run after the response, which does not wait for them. An error response usually means no run was requested, but a 500 can follow a run that started: request again with the same `runId` to get its record if it was written. A `runId` that was already recorded returns that run, and 409 while this server still runs it. On a branch, `simulate` decides what the writeback does instead of the action's `.simulate()`: production answers it with 409. 503 means the server is stopping and started nothing.",
         "tags": ["Actions"],
         "operationId": "requestAction",
         "security": [
@@ -40731,6 +40732,51 @@
                   "runId": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "simulate": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "writeback": {
+                            "description": "Any JSON-compatible value.",
+                            "nullable": true,
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "boolean"
+                              },
+                              {
+                                "type": "array",
+                                "items": {}
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": true
+                              }
+                            ]
+                          }
+                        },
+                        "required": ["writeback"],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "fail": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "required": ["fail"],
+                        "additionalProperties": false
+                      }
+                    ]
                   }
                 },
                 "additionalProperties": false
@@ -40781,6 +40827,51 @@
                   "runId": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "simulate": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "writeback": {
+                            "description": "Any JSON-compatible value.",
+                            "nullable": true,
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "boolean"
+                              },
+                              {
+                                "type": "array",
+                                "items": {}
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": true
+                              }
+                            ]
+                          }
+                        },
+                        "required": ["writeback"],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "fail": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "required": ["fail"],
+                        "additionalProperties": false
+                      }
+                    ]
                   }
                 },
                 "additionalProperties": false
@@ -40831,6 +40922,51 @@
                   "runId": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "simulate": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "writeback": {
+                            "description": "Any JSON-compatible value.",
+                            "nullable": true,
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "boolean"
+                              },
+                              {
+                                "type": "array",
+                                "items": {}
+                              },
+                              {
+                                "type": "object",
+                                "additionalProperties": true
+                              }
+                            ]
+                          }
+                        },
+                        "required": ["writeback"],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "fail": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        },
+                        "required": ["fail"],
+                        "additionalProperties": false
+                      }
+                    ]
                   }
                 },
                 "additionalProperties": false
@@ -40967,6 +41103,51 @@
                     "params": {
                       "type": "object",
                       "additionalProperties": {}
+                    },
+                    "simulate": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "writeback": {
+                              "description": "Any JSON-compatible value.",
+                              "nullable": true,
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "boolean"
+                                },
+                                {
+                                  "type": "array",
+                                  "items": {}
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          "required": ["writeback"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "fail": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": ["fail"],
+                          "additionalProperties": false
+                        }
+                      ]
                     },
                     "writeback": {
                       "anyOf": [
@@ -41312,7 +41493,7 @@
                     },
                     "code": {
                       "type": "string",
-                      "enum": ["action.run_in_progress"],
+                      "enum": ["action.run_in_progress", "action.simulated_in_production"],
                       "description": "Stable machine-readable failure code for programmatic handling."
                     }
                   },
@@ -41339,6 +41520,7 @@
                         "action.read_conflict",
                         "action.rejected",
                         "action.run_in_progress",
+                        "action.simulated_in_production",
                         "action.timeout",
                         "agent.approval_authority_lost",
                         "agent.context_limit_exceeded",
@@ -42943,6 +43125,51 @@
                     "params": {
                       "type": "object",
                       "additionalProperties": {}
+                    },
+                    "simulate": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "writeback": {
+                              "description": "Any JSON-compatible value.",
+                              "nullable": true,
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "boolean"
+                                },
+                                {
+                                  "type": "array",
+                                  "items": {}
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            }
+                          },
+                          "required": ["writeback"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "fail": {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          },
+                          "required": ["fail"],
+                          "additionalProperties": false
+                        }
+                      ]
                     },
                     "writeback": {
                       "anyOf": [
@@ -47996,6 +48223,7 @@
                                                     "action.read_conflict",
                                                     "action.rejected",
                                                     "action.run_in_progress",
+                                                    "action.simulated_in_production",
                                                     "action.timeout",
                                                     "agent.approval_authority_lost",
                                                     "agent.context_limit_exceeded",
@@ -50237,6 +50465,7 @@
                                                   "action.read_conflict",
                                                   "action.rejected",
                                                   "action.run_in_progress",
+                                                  "action.simulated_in_production",
                                                   "action.timeout",
                                                   "agent.approval_authority_lost",
                                                   "agent.context_limit_exceeded",
@@ -51688,6 +51917,7 @@
                                                     "action.read_conflict",
                                                     "action.rejected",
                                                     "action.run_in_progress",
+                                                    "action.simulated_in_production",
                                                     "action.timeout",
                                                     "agent.approval_authority_lost",
                                                     "agent.context_limit_exceeded",
@@ -53049,6 +53279,7 @@
                                                   "action.read_conflict",
                                                   "action.rejected",
                                                   "action.run_in_progress",
+                                                  "action.simulated_in_production",
                                                   "action.timeout",
                                                   "agent.approval_authority_lost",
                                                   "agent.context_limit_exceeded",
@@ -55413,6 +55644,7 @@
                                                   "action.read_conflict",
                                                   "action.rejected",
                                                   "action.run_in_progress",
+                                                  "action.simulated_in_production",
                                                   "action.timeout",
                                                   "agent.approval_authority_lost",
                                                   "agent.context_limit_exceeded",
@@ -62232,6 +62464,51 @@
                                       ]
                                     }
                                   },
+                                  "simulate": {
+                                    "anyOf": [
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "writeback": {
+                                            "description": "Any JSON-compatible value.",
+                                            "nullable": true,
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "number"
+                                              },
+                                              {
+                                                "type": "boolean"
+                                              },
+                                              {
+                                                "type": "array",
+                                                "items": {}
+                                              },
+                                              {
+                                                "type": "object",
+                                                "additionalProperties": true
+                                              }
+                                            ]
+                                          }
+                                        },
+                                        "required": ["writeback"],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "fail": {
+                                            "type": "string",
+                                            "minLength": 1
+                                          }
+                                        },
+                                        "required": ["fail"],
+                                        "additionalProperties": false
+                                      }
+                                    ]
+                                  },
                                   "actionRunId": {
                                     "type": "string"
                                   },
@@ -62440,6 +62717,7 @@
                                           "action.read_conflict",
                                           "action.rejected",
                                           "action.run_in_progress",
+                                          "action.simulated_in_production",
                                           "action.timeout",
                                           "agent.approval_authority_lost",
                                           "agent.context_limit_exceeded",
@@ -62866,6 +63144,51 @@
                                     ]
                                   }
                                 },
+                                "simulate": {
+                                  "anyOf": [
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "writeback": {
+                                          "description": "Any JSON-compatible value.",
+                                          "nullable": true,
+                                          "anyOf": [
+                                            {
+                                              "type": "string"
+                                            },
+                                            {
+                                              "type": "number"
+                                            },
+                                            {
+                                              "type": "boolean"
+                                            },
+                                            {
+                                              "type": "array",
+                                              "items": {}
+                                            },
+                                            {
+                                              "type": "object",
+                                              "additionalProperties": true
+                                            }
+                                          ]
+                                        }
+                                      },
+                                      "required": ["writeback"],
+                                      "additionalProperties": false
+                                    },
+                                    {
+                                      "type": "object",
+                                      "properties": {
+                                        "fail": {
+                                          "type": "string",
+                                          "minLength": 1
+                                        }
+                                      },
+                                      "required": ["fail"],
+                                      "additionalProperties": false
+                                    }
+                                  ]
+                                },
                                 "actionRunId": {
                                   "type": "string"
                                 },
@@ -63074,6 +63397,7 @@
                                         "action.read_conflict",
                                         "action.rejected",
                                         "action.run_in_progress",
+                                        "action.simulated_in_production",
                                         "action.timeout",
                                         "agent.approval_authority_lost",
                                         "agent.context_limit_exceeded",
@@ -63868,6 +64192,51 @@
                                       ]
                                     }
                                   },
+                                  "simulate": {
+                                    "anyOf": [
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "writeback": {
+                                            "description": "Any JSON-compatible value.",
+                                            "nullable": true,
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "number"
+                                              },
+                                              {
+                                                "type": "boolean"
+                                              },
+                                              {
+                                                "type": "array",
+                                                "items": {}
+                                              },
+                                              {
+                                                "type": "object",
+                                                "additionalProperties": true
+                                              }
+                                            ]
+                                          }
+                                        },
+                                        "required": ["writeback"],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "fail": {
+                                            "type": "string",
+                                            "minLength": 1
+                                          }
+                                        },
+                                        "required": ["fail"],
+                                        "additionalProperties": false
+                                      }
+                                    ]
+                                  },
                                   "actionRunId": {
                                     "type": "string"
                                   },
@@ -64076,6 +64445,7 @@
                                           "action.read_conflict",
                                           "action.rejected",
                                           "action.run_in_progress",
+                                          "action.simulated_in_production",
                                           "action.timeout",
                                           "agent.approval_authority_lost",
                                           "agent.context_limit_exceeded",
@@ -65066,6 +65436,7 @@
                                                     "action.read_conflict",
                                                     "action.rejected",
                                                     "action.run_in_progress",
+                                                    "action.simulated_in_production",
                                                     "action.timeout",
                                                     "agent.approval_authority_lost",
                                                     "agent.context_limit_exceeded",

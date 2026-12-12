@@ -163,7 +163,7 @@ export function renderAgentCliCatalog(options: AgentCliCatalogOptions = {}): str
     "sixb objects query | count | exists | facets --file <file|->",
     "sixb telemetry latest <type> <id> <prop> | history <type> <id> <prop>",
     "sixb telemetry query --file <file|->",
-    "sixb actions list | get <id> | request <id> [--subject-type <type> --subject-id <id>] --file -",
+    "sixb actions list | get <id> | request <id> [--subject <id>] --file -",
     "sixb workflows list | get <id> | start <id> [--file -]",
     "sixb action-runs, workflow-runs, datasets, syncs, sync-runs, pipelines, pipeline-runs, files, users, threads",
     `sixb ${otherGroups.join(", ")}`,
@@ -370,13 +370,18 @@ History options:
   actions: `Usage:
   sixb actions list [--type <object-type>]
   sixb actions get <action-id>
-  sixb actions request <action-id> [--subject-type <type> --subject-id <id>] [--file <path|->] [--run-id <id>]
+  sixb actions request <action-id> [--subject <id> [--type <object-type>]] [--file <path|->] [--run-id <id>]
+                                  [--writeback <json> | --fail <message>]
 
 \`actions get\` includes inputSchema, the exact JSON shape accepted by the Action. The JSON file
 contains that parameter object; use - to read standard input. \`actions request\` runs the Action
 and prints its finished run, with its status and any error. It waits at most 25 seconds: a run that
 takes longer keeps running, and the error names the run to read with \`action-runs get\`. A request
-that waits for the user's approval prints \`"status": "awaiting_approval"\` and exits with code 4.`,
+that waits for the user's approval prints \`"status": "awaiting_approval"\` and exits with code 4.
+
+--subject names the object the Action acts on, in the Action's type; --type names its subtype when
+it has one. On a branch, --writeback answers the Action's writeback with that JSON reply, and
+--fail fails it with that message, instead of the Action's \`.simulate()\`.`,
   "action-runs": `Usage:
   sixb action-runs list [options]
   sixb action-runs get <run-id>

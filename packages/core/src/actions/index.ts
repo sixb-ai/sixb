@@ -25,6 +25,7 @@ export type {
   ActionSimulateContext,
   ActionSimulatedWriteback,
   ActionSimulateHandler,
+  ActionSimulationOf,
   ActionSimulationTools,
   ActionSubject,
   ActionTargetObject,
