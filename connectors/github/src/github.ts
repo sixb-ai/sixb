@@ -1,4 +1,11 @@
-import { type RestConnectorOptions, type RestRequestContext, rest } from "@sixb/connector-rest"
+import {
+  type RestClient,
+  type RestConnectorOptions,
+  type RestRequestContext,
+  type RestRetryContext,
+  rest,
+  shouldRetryRestRequest,
+} from "@sixb/connector-rest"
 import {
   type ConnectorAccessToken,
   type ConnectorAdapter,
@@ -6,13 +13,22 @@ import {
   type OAuthConnectorAdapter,
   resolveWebhookVerification,
 } from "@sixb/core"
-import { createAppInstallationTokenSource, type InstallationTokenHandle } from "./app-auth"
+import {
+  type AppInstallations,
+  type AppInstallationTokenSource,
+  AppInstallationUnavailableError,
+  createAppInstallations,
+  type InstallationTokenHandle,
+} from "./app-auth"
 import { createGitHubClient } from "./client"
 import { assertNonEmpty } from "./http"
 import { createGitHubOAuth } from "./oauth"
 import { registerGitHubOAuthClient } from "./oauth-client"
+import { createAppInstallationsApi, createInstallationRepositoriesApi } from "./resources/apps"
+import type { GitHubAppClient, GitHubInstallationClient } from "./types/apps"
 import type { GitHubClient } from "./types/client"
 import type {
+  GitHubAppConnectorOptions,
   GitHubCommonOptions,
   GitHubConnectorOptions,
   GitHubOAuthConnectorOptions,
@@ -24,16 +40,22 @@ const GITHUB_API_VERSION = "2022-11-28"
 
 export type GitHubConnector = ConnectorAdapter<"github", GitHubClient>
 export type GitHubOAuthConnector = OAuthConnectorAdapter<"github", GitHubClient>
+export type GitHubAppConnector = ConnectorAdapter<"github", GitHubAppClient>
 
 type GitHubRequestAuth = Pick<RestConnectorOptions, "headers" | "onUnauthorized">
 
 /** GitHub REST API and webhooks, authenticated by Sixb-managed OAuth connections. */
 export function github(options: GitHubOAuthConnectorOptions): GitHubOAuthConnector
+/**
+ * GitHub REST API and webhooks, authenticated as a GitHub App: through one installation, or
+ * through whichever installation covers each request's repository or organization.
+ */
+export function github(options: GitHubAppConnectorOptions): GitHubAppConnector
 /** GitHub REST API and webhooks, authenticated by a static token or GitHub App installation. */
 export function github(options: GitHubConnectorOptions): GitHubConnector
 export function github(
   options: GitHubConnectorOptions | GitHubOAuthConnectorOptions
-): GitHubConnector | GitHubOAuthConnector {
+): GitHubConnector | GitHubOAuthConnector | GitHubAppConnector {
   if (options.token !== undefined && options.auth !== undefined) {
     throw new Error("[SixbGitHub] Specify either token or auth, not both.")
   }
@@ -72,25 +94,18 @@ export function github(
   }
 
   if (options.auth && "app" in options.auth && options.auth.app !== undefined) {
-    const source = createAppInstallationTokenSource(options.auth.app, apiBaseUrl)
-    return {
+    const installations = createAppInstallations(options.auth.app, apiBaseUrl)
+    const adapter: GitHubAppConnector = {
       type: "github",
       webhooks,
       connect(context) {
-        const requestTokens = new WeakMap<RestRequestContext, InstallationTokenHandle>()
-        return connectGitHub(context, baseUrl, apiBaseUrl, {
-          async headers(request) {
-            const token = await source.get(request.init.signal ?? undefined)
-            requestTokens.set(request, token)
-            return githubHeaders(token.accessToken)
-          },
-          onUnauthorized: (request) => requestTokens.get(request)?.invalidate(),
-        })
+        return connectGitHubApp(context, baseUrl, apiBaseUrl, installations)
       },
       async disconnect() {
-        await source.revokeCurrent()
+        await installations.revokeAll()
       },
     }
+    return adapter
   }
 
   const token = options.auth && "token" in options.auth ? options.auth.token : options.token
@@ -118,6 +133,85 @@ async function connectGitHub(
     retry: { maxRetries: 2 },
   })
   return createGitHubClient(await http.connect(context), apiBaseUrl)
+}
+
+/**
+ * The App's client: requests use the configured installation or the one covering their
+ * repository or organization, `installations` reads with the App's JWT, and `installation(id)`
+ * pins every request to one installation.
+ */
+function connectGitHubApp(
+  context: ConnectorContext,
+  baseUrl: string,
+  apiBaseUrl: URL,
+  installations: AppInstallations
+): GitHubAppClient {
+  const retry = {
+    maxRetries: 2,
+    shouldRetry: (attempt: RestRetryContext) =>
+      !(attempt.error instanceof AppInstallationUnavailableError) &&
+      shouldRetryRestRequest(attempt),
+  }
+  const connectRest = (auth: GitHubRequestAuth) =>
+    lazyRestClient(() => rest({ baseUrl, ...auth, retry }).connect(context))
+
+  const routed = connectRest(
+    installationAuth((request) =>
+      installations.sourceFor(request.path, request.init.signal ?? undefined)
+    )
+  )
+  const app = connectRest({ headers: () => githubHeaders(installations.signer.signJwt()) })
+  const pinned = new Map<string, GitHubInstallationClient>()
+
+  return {
+    ...createGitHubClient(routed, apiBaseUrl),
+    installations: createAppInstallationsApi({ http: app, apiBaseUrl }),
+    installation(id) {
+      // Validates the ID before any request is made.
+      installations.source(id)
+      const key = String(id)
+      let client = pinned.get(key)
+      if (!client) {
+        const http = connectRest(installationAuth(async () => installations.source(id)))
+        client = {
+          ...createGitHubClient(http, apiBaseUrl),
+          repositories: createInstallationRepositoriesApi({ http, apiBaseUrl }),
+        }
+        pinned.set(key, client)
+      }
+      return client
+    },
+  }
+}
+
+/** Sends each request with a token from the installation `select` picks for it. */
+function installationAuth(
+  select: (request: RestRequestContext) => Promise<AppInstallationTokenSource>
+): GitHubRequestAuth {
+  const requestTokens = new WeakMap<RestRequestContext, InstallationTokenHandle>()
+  return {
+    async headers(request) {
+      const source = await select(request)
+      const token = await source.get(request.init.signal ?? undefined)
+      requestTokens.set(request, token)
+      return githubHeaders(token.accessToken)
+    },
+    onUnauthorized: (request) => requestTokens.get(request)?.invalidate(),
+  }
+}
+
+/** A REST client connected on its first request, so that a client can be handed out at once. */
+function lazyRestClient(connect: () => RestClient | Promise<RestClient>): RestClient {
+  let connected: Promise<RestClient> | undefined
+  const client = () => {
+    connected ??= Promise.resolve(connect())
+    return connected
+  }
+  return {
+    request: async (...args) => (await client()).request(...args),
+    get: async (...args) => (await client()).get(...args),
+    post: async (...args) => (await client()).post(...args),
+  }
 }
 
 function githubHeaders(token: string): Record<string, string> {

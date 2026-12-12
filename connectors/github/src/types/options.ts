@@ -5,8 +5,12 @@ export interface GitHubAppAuthOptions {
   readonly appId: string
   /** PEM-encoded RSA private key. Escaped `\n` newlines are accepted. */
   readonly privateKey: string
-  /** Numeric GitHub App installation ID used for this connector's API calls. */
-  readonly installationId: string | number
+  /**
+   * Numeric GitHub App installation ID used for every API call. Omit it to serve every account
+   * the App is installed on: each request then uses the installation of the repository or
+   * organization it addresses.
+   */
+  readonly installationId?: string | number
 }
 
 export interface GitHubOAuthOptions {
@@ -67,6 +71,16 @@ export type GitHubConnectorOptions = GitHubCommonOptions &
         readonly token?: never
       }
   )
+
+/** A GitHub connector authenticated as a GitHub App. */
+export interface GitHubAppConnectorOptions extends GitHubCommonOptions {
+  readonly auth: {
+    readonly app: GitHubAppAuthOptions
+    readonly token?: never
+    readonly oauth?: never
+  }
+  readonly token?: never
+}
 
 /** A GitHub connector whose accounts are connected through Sixb-managed OAuth. */
 export interface GitHubOAuthConnectorOptions extends GitHubCommonOptions {
