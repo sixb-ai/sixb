@@ -109,6 +109,10 @@ and the lake runs on DuckDB 2.0.1.
   conflict.
 - On a SQLite catalog, lake cleanup deletes a file as soon as it is due, and follows `limit`. It used
   to wait up to a day.
+- A process that reads a lake no longer keeps every copy of the catalog DuckLake caches, one per
+  schema version it met and 1.7 MB each for 155 tables, until DuckDB reached `memory_limit`.
+  `@sixb/ducklake` frees them once they have grown by 64 MiB (`duckdb.maxCatalogCacheBytes`): a
+  process that followed 400 versions that changed no rows kept 727 MB of them, and now 72 MB.
 - Projections publish to PostgreSQL faster with `@sixb/pg`: a full projection of 50k objects takes
   8.3 s instead of 11.1 s, and one of 50k links about 30% less time. Plans in flight when it
   migrates start over.

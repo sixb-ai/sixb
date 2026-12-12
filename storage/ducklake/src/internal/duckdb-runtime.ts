@@ -59,6 +59,11 @@ export interface DuckDbRuntime extends DuckDbQueryRuntime {
    * runtime does this on its own once it has been idle for `releaseMemoryAfterIdleMs`.
    */
   releaseMemory(): Promise<void>
+  /**
+   * The bytes DuckDB counts for its object cache, at their estimated size: where DuckLake keeps
+   * its copies of the catalog. It reads DuckDB only, never the catalog.
+   */
+  objectCacheBytes(): Promise<number>
   close(): Promise<void>
 }
 
@@ -269,6 +274,17 @@ class NodeDuckDbRuntime implements DuckDbRuntime {
       )
       this.reportedMemoryLimit = await this.currentMemoryLimit()
     }, false)
+  }
+
+  objectCacheBytes(): Promise<number> {
+    return this.enqueue(async () => {
+      const reader = await this.connection.runAndReadAll(
+        "SELECT coalesce(sum(memory_usage_bytes), 0)::BIGINT AS bytes FROM duckdb_memory() WHERE tag = 'OBJECT_CACHE'"
+      )
+      const [row] = reader.convertRowObjects(sixbDuckDbValueConverter)
+
+      return Number(row?.bytes ?? 0)
+    })
   }
 
   private async currentMemoryLimit(): Promise<string> {
