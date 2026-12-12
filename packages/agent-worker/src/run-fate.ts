@@ -14,10 +14,12 @@ export function isTerminalRun(run: AgentRunRecord): boolean {
   return run.status !== "queued" && run.status !== "running"
 }
 
+/** Waits `ms`, or until `signal` aborts. With `ms` not finite, only for the abort. */
 export async function waitForAbort(ms: number, signal: AbortSignal): Promise<void> {
   if (signal.aborted) return
   await new Promise<void>((resolve) => {
-    const timer = setTimeout(finish, ms)
+    // A timer clamps what it cannot hold to 1 ms: Infinity would end the wait at once.
+    const timer = Number.isFinite(ms) ? setTimeout(finish, ms) : undefined
     function finish(): void {
       clearTimeout(timer)
       signal.removeEventListener("abort", finish)
