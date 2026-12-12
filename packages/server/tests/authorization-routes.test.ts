@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setSystemTime, test } from "bun:test"
 import {
   can,
   col,
@@ -18,7 +18,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   link,
   type PipelineDefinition,
@@ -37,6 +36,16 @@ import {
 } from "@sixb/core/testing"
 import { createSixbApi, SixbServer } from "../src/server"
 import { createTestBrowserPolicy } from "./helpers"
+
+/** Runs `start` with the clock pinned at `time`, so the run it starts has exact times. */
+async function pinnedAt<T>(time: Date, start: () => Promise<T>): Promise<T> {
+  setSystemTime(time)
+  try {
+    return await start()
+  } finally {
+    setSystemTime()
+  }
+}
 
 const Invoice = defineObjectType({
   id: "invoice",
@@ -189,7 +198,6 @@ async function createRuntime(options: { readonly auth?: boolean } = {}) {
     storage,
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     actions: [sendContract],
     workflows: [renewContract],
     groups: [commercial, operations, admins, writers, reviewers],
@@ -972,22 +980,24 @@ describe("authorized sync routes", () => {
     const operator = await seedSession(storage, ["commercial"], "usr_op")
     const admin = await seedSession(storage, ["admins"], "usr_admin")
 
-    await startTestSyncRun(storage, {
-      id: "run-orders",
-      projectId: "test-project",
-      syncId: "sync-orders",
-      datasetId: "raw.erp.orders",
-      mode: "snapshot",
-      startedAt: new Date("2026-05-16T12:00:00.000Z"),
-    })
-    await startTestSyncRun(storage, {
-      id: "run-customers",
-      projectId: "test-project",
-      syncId: "sync-customers",
-      datasetId: "raw.crm.customers",
-      mode: "snapshot",
-      startedAt: new Date("2026-05-16T13:00:00.000Z"),
-    })
+    await pinnedAt(new Date("2026-05-16T12:00:00.000Z"), () =>
+      startTestSyncRun(storage, {
+        id: "run-orders",
+        projectId: "test-project",
+        syncId: "sync-orders",
+        datasetId: "raw.erp.orders",
+        mode: "snapshot",
+      })
+    )
+    await pinnedAt(new Date("2026-05-16T13:00:00.000Z"), () =>
+      startTestSyncRun(storage, {
+        id: "run-customers",
+        projectId: "test-project",
+        syncId: "sync-customers",
+        datasetId: "raw.crm.customers",
+        mode: "snapshot",
+      })
+    )
 
     const runnerRuns = await app.fetch(
       new Request("http://localhost/api/sync-runs", { headers: runner.headers })
@@ -1024,18 +1034,20 @@ describe("authorized pipeline routes", () => {
     const operator = await seedSession(storage, ["commercial"], "usr_op")
     const admin = await seedSession(storage, ["admins"], "usr_admin")
 
-    await startTestPipelineRun(storage, {
-      id: "run-orders",
-      projectId: "test-project",
-      pipelineId: "pipeline-orders",
-      startedAt: new Date("2026-05-16T12:00:00.000Z"),
-    })
-    await startTestPipelineRun(storage, {
-      id: "run-customers",
-      projectId: "test-project",
-      pipelineId: "pipeline-customers",
-      startedAt: new Date("2026-05-16T13:00:00.000Z"),
-    })
+    await pinnedAt(new Date("2026-05-16T12:00:00.000Z"), () =>
+      startTestPipelineRun(storage, {
+        id: "run-orders",
+        projectId: "test-project",
+        pipelineId: "pipeline-orders",
+      })
+    )
+    await pinnedAt(new Date("2026-05-16T13:00:00.000Z"), () =>
+      startTestPipelineRun(storage, {
+        id: "run-customers",
+        projectId: "test-project",
+        pipelineId: "pipeline-customers",
+      })
+    )
 
     const runnerRuns = await app.fetch(
       new Request("http://localhost/api/pipeline-runs", { headers: runner.headers })

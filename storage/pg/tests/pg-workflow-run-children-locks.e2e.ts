@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from "bun:test"
 import { WorkflowReplacedChildRetriedError } from "@sixb/core/storage"
-import { createTestWorkflowExecution } from "@sixb/core/testing"
+import { claimTestWorkflowRun, createTestWorkflowExecution } from "@sixb/core/testing"
 import { SQL } from "bun"
 import type { PostgresStorage } from "../src"
 import { createTestStorage, disposeTestStorage, waitForLockWait } from "./helpers"
@@ -10,15 +10,16 @@ import { createTestStorage, disposeTestStorage, waitForLockWait } from "./helper
 // retry holding the ended child a batch replaces.
 
 const projectId = "children-locks"
-const claimedAt = new Date("2100-06-01T12:00:00.000Z")
-const later = new Date("2100-06-01T12:10:00.000Z")
 const cleanups: (() => Promise<void>)[] = []
 
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
 })
 
-/** A parent running node 0, with `items` children queued under `siblingLimit`. */
+/**
+ * A parent running node 0, with `items` children queued under `siblingLimit`: the token its claim
+ * holds it under.
+ */
 async function parentWithChildren(storage: PostgresStorage, items: number, siblingLimit?: number) {
   const runs = storage.workflowRuns
   const exec = (id: string, workflowId: string) =>
@@ -31,12 +32,7 @@ async function parentWithChildren(storage: PostgresStorage, items: number, sibli
     projectId,
     input: {},
   })
-  await runs.startOrReclaim({
-    projectId,
-    id: "p",
-    execution: { token: "p", queueLeaseExpiresAt: later },
-    claimedAt,
-  })
+  const parent = await claimTestWorkflowRun(runs, { projectId, id: "p" })
   await runs.nodes.start({
     projectId,
     id: "p:node:0",
@@ -47,7 +43,7 @@ async function parentWithChildren(storage: PostgresStorage, items: number, sibli
     nodeId: "child",
     nodeKey: "child",
     input: {},
-    executionToken: "p",
+    executionToken: parent.execution.token,
   })
 
   const children = []
@@ -65,10 +61,12 @@ async function parentWithChildren(storage: PostgresStorage, items: number, sibli
     projectId,
     parentRunId: "p",
     parentNodeRunId: "p:node:0",
-    executionToken: "p",
+    executionToken: parent.execution.token,
     ...(siblingLimit === undefined ? {} : { siblingLimit }),
     runs: children,
   })
+
+  return parent.execution.token
 }
 
 /** Another session's open transaction, holding what `statement` locked until `commit()`. */
@@ -100,16 +98,17 @@ test("an admitted child's claim waits for a cancel of its parent, and leaves the
     connectionString,
     `UPDATE "${schemaName}".workflow_runs SET status = 'cancelled', finished_at = now() WHERE id = 'p'`
   )
-  const claim = storage.workflowRuns.startOrReclaim({
+  const claim = storage.workflowRuns.claimNext({
     projectId,
-    id: "p:workflow:0:0",
-    execution: { token: "child", queueLeaseExpiresAt: later },
-    claimedAt,
+    definitionHashes: new Map([["child", "child-shape"]]),
   })
   await waitForLockWait(connectionString, claim)
   await commit()
 
-  await expect(claim).resolves.toMatchObject({ outcome: "settled" })
+  expect(await claim).toBeNull()
+  await expect(
+    storage.workflowRuns.getById({ projectId, id: "p:workflow:0:0" })
+  ).resolves.toMatchObject({ status: "queued" })
 }, 60_000)
 
 // Reproduce: drop `FOR UPDATE SKIP LOCKED` from `admitChildren` (pg-workflow-run-storage.ts). The
@@ -118,11 +117,9 @@ test("a child's end admits past a queued sibling a cancel holds, without waiting
   const { storage, connectionString, schemaName } = await createTestStorage()
   cleanups.push(() => disposeTestStorage(storage))
   await parentWithChildren(storage, 3, 1)
-  await storage.workflowRuns.startOrReclaim({
+  const { execution: c0 } = await claimTestWorkflowRun(storage.workflowRuns, {
     projectId,
     id: "p:workflow:0:0",
-    execution: { token: "c0", queueLeaseExpiresAt: later },
-    claimedAt,
   })
 
   const commit = await holding(
@@ -134,7 +131,7 @@ test("a child's end admits past a queued sibling a cancel holds, without waiting
     .finish({
       projectId,
       id: "p:workflow:0:0",
-      executionToken: "c0",
+      executionToken: c0.token,
       status: "succeeded",
       output: {},
     })
@@ -165,19 +162,14 @@ test("a child's end admits past a queued sibling a cancel holds, without waiting
 test("a batch that replaces a child waits for a retry of that child, before it takes the node", async () => {
   const { storage, connectionString, schemaName } = await createTestStorage()
   cleanups.push(() => disposeTestStorage(storage))
-  await parentWithChildren(storage, 1, 1)
+  const parentToken = await parentWithChildren(storage, 1, 1)
   const runs = storage.workflowRuns
   const child = "p:workflow:0:0"
-  await runs.startOrReclaim({
-    projectId,
-    id: child,
-    execution: { token: "c0", queueLeaseExpiresAt: later },
-    claimedAt,
-  })
+  const { execution: c0 } = await claimTestWorkflowRun(runs, { projectId, id: child })
   await runs.finish({
     projectId,
     id: child,
-    executionToken: "c0",
+    executionToken: c0.token,
     status: "failed",
     error: {
       code: "workflow.node_failed",
@@ -203,7 +195,7 @@ test("a batch that replaces a child waits for a retry of that child, before it t
     projectId,
     parentRunId: "p",
     parentNodeRunId: "p:node:0",
-    executionToken: "p",
+    executionToken: parentToken,
     siblingLimit: 1,
     runs: [
       {

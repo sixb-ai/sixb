@@ -6,7 +6,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   noopLoggerProvider,
   SixbHost,
@@ -109,7 +108,6 @@ function createHost(storage: InMemoryStorage, groups: readonly GroupDefinition[]
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     logger: noopLoggerProvider,
     groups,
   })
@@ -156,7 +154,7 @@ async function createSubagentApp(viewer?: { id: string; canRun: boolean }) {
     projectId,
     execution: {
       token: "parent-token",
-      queueLeaseExpiresAt: new Date("2100-01-01T00:00:00.000Z"),
+      leaseExpiresAt: new Date("2100-01-01T00:00:00.000Z"),
     },
   })
   const childExecutionId = await createTestAgentExecution(storage, {

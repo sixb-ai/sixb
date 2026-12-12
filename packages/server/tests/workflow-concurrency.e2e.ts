@@ -1,9 +1,7 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test"
 import { createHash, randomUUID } from "node:crypto"
 import { join } from "node:path"
-import { InMemoryQueues, migrateStorage, type SixbHost } from "@sixb/core"
-import { republishLostRuns } from "@sixb/core/internal/workers"
-import { enqueueWorkflowResume } from "@sixb/core/internal/workflows"
+import { migrateStorage, type SixbHost } from "@sixb/core"
 import type { WorkflowRunRecord } from "@sixb/core/storage"
 import { isStorageSerializationFailure } from "@sixb/core/storage"
 import { createTestSixb } from "@sixb/core/testing"
@@ -30,8 +28,6 @@ import { createTestBrowserPolicy } from "./helpers"
 // when the test saw something. To see what each guard proves, remove it and run this file:
 // - the lock in `oldestQueued` (pg-workflow-run-storage.ts): "five changes with join" queues more
 //   than one run behind the first.
-// - `wakeNextWorkflowRun` in `WorkflowWorkerObserver`: each run behind another starts only at its
-//   next look, a minute later, and every scenario times out.
 // Two runs of one key claimed at once are the shared contract's case
 // (`workflow-run-concurrency-contract.ts`): here, runs of one thread arrive a thousand requests
 // apart, as in a real import, and never race.
@@ -76,14 +72,12 @@ async function createSchema(): Promise<string> {
 /** A process of the deployment: its host, its worker, and its API when it serves one. */
 async function startProcess(options: {
   readonly schemaName: string
-  readonly queues: InMemoryQueues
   readonly concurrency?: number
   readonly api?: boolean
 }) {
   const { host, storage } = createProjectHost({
     connectionString,
     schemaName: options.schemaName,
-    queues: options.queues,
     poolSize: 6,
   })
   cleanups.push(() => storage.close())
@@ -217,8 +211,7 @@ async function waitForAll(schemaName: string, workflowId: string, runs: number, 
 describe("an email thread classified on every change", () => {
   test("five changes, one at a time: five runs, one after another", async () => {
     const schemaName = await createSchema()
-    const queues = new InMemoryQueues()
-    const { host, storage } = await startProcess({ schemaName, queues, concurrency: 4 })
+    const { host, storage } = await startProcess({ schemaName, concurrency: 4 })
 
     const started = Promise.withResolvers<void>()
     onHeld.started = () => started.resolve()
@@ -240,8 +233,7 @@ describe("an email thread classified on every change", () => {
 
   test("five changes with join: the first run, and one more the other four share", async () => {
     const schemaName = await createSchema()
-    const queues = new InMemoryQueues()
-    const { host } = await startProcess({ schemaName, queues, concurrency: 4 })
+    const { host } = await startProcess({ schemaName, concurrency: 4 })
 
     const started = Promise.withResolvers<void>()
     onHeld.started = () => started.resolve()
@@ -307,7 +299,7 @@ describe("on a database that defaults to REPEATABLE READ", () => {
     expect(runs).toHaveLength(1)
   })
 
-  // Reproduce: drop `{ isolation: "readCommitted" }` from `PgWorkflowRunStorage.startOrReclaim`.
+  // Reproduce: drop `{ isolation: "readCommitted" }` from `PgWorkflowRunStorage.claimNext`.
   // The first claim's snapshot, taken at its row lock, misses the run requested before it that
   // committed while it waited for the key, and both start.
   test("two claims of one key, one waiting for the other's commit, start one run", async () => {
@@ -324,15 +316,14 @@ describe("on a database that defaults to REPEATABLE READ", () => {
       ),
     ])
 
-    const claim = (id: string) =>
-      storage.workflowRuns.startOrReclaim({
+    const claim = () =>
+      storage.workflowRuns.claimNext({
         projectId,
-        id,
-        execution: { token: id, queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+        definitionHashes: new Map([[classifyThread.id, "classify-thread-shape"]]),
         concurrencyLimits: new Map([[classifyThread.id, 1]]),
       })
 
-    const later = claim("later")
+    const later = claim()
     await waitForAdvisoryWaiters(url, 1)
 
     // Requested before it, committed after its snapshot: a slow requester, or a clock behind.
@@ -342,14 +333,13 @@ describe("on a database that defaults to REPEATABLE READ", () => {
         "UPDATE workflow_runs SET queued_at = queued_at - interval '1 minute' WHERE id = 'earlier'"
       )
     )
-    const earlier = claim("earlier")
+    const earlier = claim()
     await waitForAdvisoryWaiters(url, 2)
 
     await holder.unsafe("COMMIT")
-    const outcomes = await Promise.all([later, earlier])
+    const taken = await Promise.all([later, earlier])
 
-    expect(outcomes.map((claimed) => claimed.outcome).sort()).toEqual(["started", "waiting"])
-    expect(outcomes.find((claimed) => claimed.outcome === "started")?.run.id).toBe("earlier")
+    expect(taken.flatMap((claimed) => (claimed ? [claimed.run.id] : []))).toEqual(["earlier"])
   })
 })
 
@@ -435,9 +425,8 @@ describe("a bulk load", () => {
     "13,000 requests over 1,000 threads all run, never two of a thread at once",
     async () => {
       const schemaName = await createSchema()
-      const queues = new InMemoryQueues()
       const processes = await Promise.all(
-        Array.from({ length: 4 }, () => startProcess({ schemaName, queues, concurrency: 4 }))
+        Array.from({ length: 4 }, () => startProcess({ schemaName, concurrency: 4 }))
       )
 
       const requests = Array.from({ length: 13_000 }, (_, index) => ({
@@ -482,22 +471,20 @@ describe("a thread's run", () => {
       clearTimeout(killTimer)
     }
 
-    // The process is gone with its queue. The next change waits behind the run it left running.
-    const queues = new InMemoryQueues()
-    const { host, storage } = await startProcess({ schemaName, queues })
+    // The process is gone. The next change waits behind the run it left running.
+    const { host, storage } = await startProcess({ schemaName })
     await requestRun(host, classifyThread.id, "thread-acme", "classify-next")
 
     expect(await readRun(storage, runId)).toMatchObject({ status: "running" })
     expect(await readRun(storage, "classify-next")).toMatchObject({ status: "queued" })
 
-    // Its lease lapses; the runs pass brings it back, and its end starts the next one.
+    // Its lease lapses; the next claim takes it back, and its end lets the next one start.
     await withSql(schemaName, (sql) =>
       sql.unsafe(
-        "UPDATE workflow_runs SET execution_queue_lease_expires_at = now() - interval '1 hour' WHERE id = $1",
+        "UPDATE workflow_runs SET execution_lease_expires_at = now() - interval '1 hour' WHERE id = $1",
         [runId]
       )
     )
-    expect(await runRunsPass(host)).toMatchObject({ republished: 1 })
 
     await waitForRun(storage, "classify-next", (run) => run?.status === "succeeded")
     expect(await keyRecord(schemaName, classifyThread.id)).toEqual({
@@ -510,17 +497,14 @@ describe("a thread's run", () => {
 
   test("parked on a sleep still holds its thread, and its end or cancel lets the next go", async () => {
     const schemaName = await createSchema()
-    const queues = new InMemoryQueues()
-    const retried = watchRetries(queues)
-    const { host, storage, baseUrl } = await startProcess({ schemaName, queues, api: true })
+    const { host, storage, baseUrl } = await startProcess({ schemaName, api: true })
 
     await requestRun(host, followUpThread.id, "thread-acme", "follow-up-1")
     await waitForRun(storage, "follow-up-1", (run) => run?.status === "waiting")
     await requestRun(host, followUpThread.id, "thread-acme", "follow-up-2")
     await requestRun(host, followUpThread.id, "thread-acme", "follow-up-3")
 
-    // A worker looked at both and left them queued; the run page says why.
-    await waitForLooks(retried, ["follow-up-2", "follow-up-3"])
+    // No claim takes a run behind a full key: both stay queued, and the run page says why.
     expect(await runDetail(baseUrl, "follow-up-2")).toMatchObject({
       status: "queued",
       waitingBehind: 1,
@@ -534,7 +518,6 @@ describe("a thread's run", () => {
       nodeRunId: "follow-up-1:node:1",
     })
     if (!woken) throw new Error("[Test] Run 'follow-up-1' was not sleeping.")
-    await enqueueWorkflowResume(queues.workflows, { projectId, run: woken.run })
 
     await waitForRun(storage, "follow-up-1", (run) => run?.status === "succeeded")
     await waitForRun(storage, "follow-up-2", (run) => run?.status === "waiting")
@@ -555,33 +538,4 @@ async function runDetail(baseUrl: string, runId: string): Promise<Record<string,
   const response = await fetch(new URL(`api/workflow-runs/${runId}`, baseUrl))
   const body = (await response.json()) as { readonly run: Record<string, unknown> }
   return body.run
-}
-
-/** The jobs a worker has sent back for later, by id: a held run's look ends there. */
-function watchRetries(queues: InMemoryQueues): Set<string> {
-  const retried = new Set<string>()
-  const retry = queues.workflows.retry.bind(queues.workflows)
-  queues.workflows.retry = async (input) => {
-    retried.add(input.jobId)
-    return retry(input)
-  }
-  return retried
-}
-
-async function waitForLooks(retried: ReadonlySet<string>, jobIds: readonly string[]) {
-  const deadline = Date.now() + 15_000
-  while (!jobIds.every((id) => retried.has(id))) {
-    if (Date.now() > deadline) throw new Error("[Test] The held runs were never looked at.")
-    await Bun.sleep(20)
-  }
-}
-
-function runRunsPass(host: SixbHost) {
-  return republishLostRuns({
-    projectId: host.id,
-    storage: host.storage,
-    queues: host.queues,
-    events: host.events,
-    now: new Date(),
-  })
 }

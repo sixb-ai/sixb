@@ -175,7 +175,7 @@ export async function runStep(input: RunStepInput): Promise<PipelineStepRunResul
     if (committedVersion || signal.aborted) throw error
 
     // A commit can land and still answer with an error, and a redo can lose its guard to the commit
-    // it was redoing: only the lake can say. If it cannot, the run stays open for the next delivery.
+    // it was redoing: only the lake can say. If it cannot, the run stays open for the next claim.
     const landed = await findLandedStep(input, outputDataset, startedStepRun.startedAt).catch(
       (cause: unknown) => {
         throw new CommitNotRecordedError(

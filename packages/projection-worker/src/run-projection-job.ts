@@ -23,7 +23,6 @@ import {
   type ProjectionRunFailureCode,
   type ProjectionRunRecord,
 } from "@sixb/core/storage"
-import { collectIdentityMismatches } from "./identity-mismatch"
 import { prepareIncrementalReplacement } from "./incremental-replacement"
 import {
   assertProjectionJobId,
@@ -42,58 +41,47 @@ import type {
   RunProjectionJobInput,
 } from "./types"
 
+/** A held run, and the job its identity describes. */
+type HeldProjectionJob = RunProjectionJobInput & { readonly job: ProjectionJob }
+
 export async function runProjectionJob(input: RunProjectionJobInput): Promise<ProjectionJobResult> {
   const signal = input.signal ?? new AbortController().signal
-  assertProjectionJobId(input.runtime.projectId, input.job)
-  const terminal = await findMatchingTerminalRun(input)
-  if (terminal) return terminalResult(terminal)
+  const execution = input.claim
+  const held: HeldProjectionJob = {
+    ...input,
+    job: { id: execution.run.id, ...execution.run.identity },
+  }
 
-  const execution = await claimOrReplaySettledRun(input)
-  if ("replayedTerminal" in execution) return execution
-
-  // Outside the try below: a supersession that fails is retried by the next delivery, never
-  // turned into a failed run.
-  if (await supersedeStaleRun(input, execution)) {
-    return { run: await requireRun(input), replayedTerminal: false }
+  // Outside the try below: a supersession that fails is retried by the next claim, never turned
+  // into a failed run.
+  if (await supersedeStaleRun(held, execution)) {
+    return { run: await requireRun(held), replayedTerminal: false }
   }
   try {
-    const validated = await validateProjectionJob(input.runtime, input.job)
-    const completion = await materializeProjection(input, validated, execution, signal)
-    await finishProjection(input, execution, { ...completion, status: "succeeded" })
-    return { run: await requireRun(input), replayedTerminal: false }
+    assertProjectionJobId(input.runtime.projectId, held.job)
+    const validated = await validateProjectionJob(input.runtime, held.job)
+    const completion = await materializeProjection(held, validated, execution, signal)
+    await finishProjection(held, execution, { ...completion, status: "succeeded" })
+    return { run: await requireRun(held), replayedTerminal: false }
   } catch (error) {
-    const settled = await findSettledRun(input)
+    const settled = await findSettledRun(held)
     if (settled) return terminalResult(settled)
 
     if (isExplicitCancellation(error)) {
-      await finishProjection(input, execution, projectionFailure(input, error, "cancelled"))
+      await finishProjection(held, execution, projectionFailure(held, error, "cancelled"))
       throw error
     }
-    const permanent = await isPermanentFailure(input, execution, error)
+    const permanent = await isPermanentFailure(held, execution, error)
     if (permanent && !signal.aborted) {
-      const decision = projectionFailure(input, error, "failed")
-      await finishProjection(input, execution, decision)
-      const run = await requireRun(input)
+      const decision = projectionFailure(held, error, "failed")
+      await finishProjection(held, execution, decision)
+      const run = await requireRun(held)
       input.onRunFailed?.(error, run, decision.error)
     } else if (!signal.aborted) {
-      await recordAttemptFailure(input, execution, error)
+      await recordAttemptFailure(held, execution, error)
     }
-    // Transient errors, delivery loss, shutdown, and stale executions deliberately leave the run
-    // running so the next QueueDelivery can reclaim it with a fresh token.
-    throw error
-  }
-}
-
-async function claimOrReplaySettledRun(
-  input: RunProjectionJobInput
-): Promise<ClaimedProjectionExecution | ProjectionJobResult> {
-  try {
-    return await claimExecution(input)
-  } catch (error) {
-    // Another delivery may have settled the run after our initial terminal read but before the
-    // claim.
-    const settled = await findSettledRun(input)
-    if (settled) return terminalResult(settled)
+    // Transient errors, a lost lease, shutdown, and stale executions deliberately leave the run
+    // running: the worker hands it back, or its lease lapses, and the next claim resumes it.
     throw error
   }
 }
@@ -101,11 +89,11 @@ async function claimOrReplaySettledRun(
 /**
  * Ends a replacement run without materializing it when a run of a later dataset version stands
  * to replace the source anyway: its output would be stale on arrival, and on a large projection
- * producing it can take hours. Checked on every delivery, so a run that is retrying also stops
+ * producing it can take hours. Checked on every claim, so a run that is retrying also stops
  * once a newer version arrives. The materializer checks again under the finish transaction.
  */
 async function supersedeStaleRun(
-  input: RunProjectionJobInput,
+  input: HeldProjectionJob,
   execution: ClaimedProjectionExecution
 ): Promise<boolean> {
   if (input.job.protocol !== "replacement") return false
@@ -122,86 +110,8 @@ async function supersedeStaleRun(
   return true
 }
 
-async function findMatchingTerminalRun(
-  input: RunProjectionJobInput
-): Promise<ProjectionRunRecord | null> {
-  const run = await input.runtime.projectionRunsStorage.getById({
-    projectId: input.runtime.projectId,
-    id: input.job.id,
-  })
-  if (!run) return null
-  assertRunMatchesJob(run, input.job)
-  if (run.status === "queued" || run.status === "running") return null
-  if (isSettled(run)) return run
-  throw createSixbError(
-    "projection.run_already_terminal",
-    `[SixbProjectionWorker] Projection run '${run.id}' is already '${run.status}'.`,
-    {
-      details: {
-        projectionId: run.identity.projectionId,
-        runId: run.id,
-        datasetId: run.identity.datasetVersion.datasetId,
-        versionId: run.identity.datasetVersion.versionId,
-        status: run.status,
-      },
-    }
-  )
-}
-
-async function claimExecution(input: RunProjectionJobInput): Promise<ClaimedProjectionExecution> {
-  const run = await requireRun(input)
-  assertRunMatchesJob(run, input.job)
-  const common = { projectId: run.projectId, id: run.id }
-  switch (run.identity.projectionKind) {
-    case "object": {
-      if (!("objectTypeId" in run.target)) throw inconsistentRunTarget(run)
-      return input.runtime.projectionRunsStorage.startOrReclaim({
-        ...common,
-        identity: run.identity,
-        target: run.target,
-        execution: input.execution,
-      })
-    }
-    case "link": {
-      if (!("sourceObjectTypeId" in run.target)) throw inconsistentRunTarget(run)
-      return input.runtime.projectionRunsStorage.startOrReclaim({
-        ...common,
-        identity: run.identity,
-        target: run.target,
-        execution: input.execution,
-      })
-    }
-    case "telemetry": {
-      if (!("objectTypeId" in run.target) || !run.telemetryCheckpoint) {
-        throw inconsistentRunTarget(run)
-      }
-      return input.runtime.projectionRunsStorage.startOrReclaim({
-        ...common,
-        identity: run.identity,
-        target: run.target,
-        fixedBatchSize: input.telemetryBatchSize ?? run.telemetryCheckpoint.fixedBatchSize,
-        execution: input.execution,
-      })
-    }
-  }
-}
-
-function inconsistentRunTarget(run: ProjectionRunRecord): ReturnType<typeof createSixbError> {
-  return createSixbError(
-    "internal.unexpected",
-    `[SixbProjectionWorker] Projection run '${run.id}' has inconsistent target metadata.`,
-    {
-      details: {
-        projectionId: run.identity.projectionId,
-        projectionKind: run.identity.projectionKind,
-        runId: run.id,
-      },
-    }
-  )
-}
-
 async function materializeProjection(
-  input: RunProjectionJobInput,
+  input: HeldProjectionJob,
   validated: ValidatedProjectionJob,
   execution: ClaimedProjectionExecution,
   signal: AbortSignal
@@ -257,7 +167,7 @@ async function materializeProjection(
 
 /** Only a projection that removes what its dataset misses needs to know when it was read. */
 async function missingRemovalReadAt(
-  input: RunProjectionJobInput,
+  input: HeldProjectionJob,
   validated: ValidatedProjectionJob
 ): Promise<string | undefined> {
   if (validated.kind !== "object" || validated.projection.missing !== "remove") return undefined
@@ -272,7 +182,7 @@ async function missingRemovalReadAt(
 }
 
 async function replacementEntries(
-  input: RunProjectionJobInput,
+  input: HeldProjectionJob,
   projection: Exclude<ProjectionDefinition, { readonly _tag: "TelemetryProjectionDefinition" }>,
   dataset: ValidatedProjectionJob["dataset"],
   execution: ClaimedProjectionExecution,
@@ -301,11 +211,11 @@ async function replacementEntries(
 
 /**
  * Every terminal transition goes through the materializer, including a failure found before
- * materialization began: an earlier delivery of the same run may have left a candidate, and only
+ * materialization began: an earlier attempt of the same run may have left a candidate, and only
  * the materializer's finish releases it in the same transaction.
  */
 async function finishProjection(
-  input: RunProjectionJobInput,
+  input: HeldProjectionJob,
   execution: ClaimedProjectionExecution,
   decision: ProjectionRunTerminalDecision & { readonly finishedAt?: Date }
 ): Promise<void> {
@@ -318,12 +228,12 @@ async function finishProjection(
 }
 
 /**
- * Keeps the failure of an attempt the queue will retry on the run, so a projection that keeps
+ * Keeps the failure of an attempt that will be retried on the run, so a projection that keeps
  * failing says why while it is still running. Best effort: the error that caused the retry is
  * what propagates, and the next attempt records its own failure.
  */
 async function recordAttemptFailure(
-  input: RunProjectionJobInput,
+  input: HeldProjectionJob,
   execution: ClaimedProjectionExecution,
   error: unknown
 ): Promise<void> {
@@ -336,7 +246,7 @@ async function recordAttemptFailure(
       error: projectionFailure(input, error, "failed").error,
     })
   } catch (writeError) {
-    // Another delivery reclaimed the run: the failure it records is the latest one now.
+    // Another claim took the run: the failure it records is the latest one now.
     if (isLostExecution(writeError)) return
     console.warn(
       `[SixbProjectionWorker] Projection run '${input.job.id}' could not record the failure of its attempt; it will be retried.`,
@@ -346,7 +256,7 @@ async function recordAttemptFailure(
 }
 
 function projectionFailure(
-  input: RunProjectionJobInput,
+  input: HeldProjectionJob,
   error: unknown,
   status: "failed" | "cancelled"
 ): ProjectionRunTerminalDecision & {
@@ -369,7 +279,7 @@ function projectionFailure(
   }
 }
 
-function translateProjectionExecutionError(input: RunProjectionJobInput, error: unknown): unknown {
+function translateProjectionExecutionError(input: HeldProjectionJob, error: unknown): unknown {
   if (
     isSixbError(error) &&
     (error.code === "internal.unexpected" ||
@@ -418,12 +328,12 @@ type ProjectionSuccessfulCompletion =
   | { readonly protocol: "replacement" }
   | { readonly protocol: "telemetry"; readonly inputExhausted: true }
 
-/** A run that ended without a failure: a redelivery has nothing left to do or report. */
+/** A run that ended without a failure: nothing is left to do or report. */
 function isSettled(run: ProjectionRunRecord): boolean {
   return run.status === "succeeded" || run.status === "superseded"
 }
 
-async function findSettledRun(input: RunProjectionJobInput): Promise<ProjectionRunRecord | null> {
+async function findSettledRun(input: HeldProjectionJob): Promise<ProjectionRunRecord | null> {
   try {
     const run = await input.runtime.projectionRunsStorage.getById({
       projectId: input.runtime.projectId,
@@ -435,7 +345,7 @@ async function findSettledRun(input: RunProjectionJobInput): Promise<ProjectionR
   }
 }
 
-async function requireRun(input: RunProjectionJobInput): Promise<ProjectionRunRecord> {
+async function requireRun(input: HeldProjectionJob): Promise<ProjectionRunRecord> {
   const run = await input.runtime.projectionRunsStorage.getById({
     projectId: input.runtime.projectId,
     id: input.job.id,
@@ -444,70 +354,12 @@ async function requireRun(input: RunProjectionJobInput): Promise<ProjectionRunRe
   throw new Error(`[SixbProjectionWorker] Projection run '${input.job.id}' disappeared.`)
 }
 
-function assertRunMatchesJob(run: ProjectionRunRecord, job: ProjectionJob): void {
-  const identityMismatches = collectIdentityMismatches([
-    {
-      field: "projectionId",
-      expected: job.projectionId,
-      actual: run.identity.projectionId,
-    },
-    {
-      field: "projectionKind",
-      expected: job.projectionKind,
-      actual: run.identity.projectionKind,
-    },
-    { field: "protocol", expected: job.protocol, actual: run.identity.protocol },
-    {
-      field: "datasetId",
-      expected: job.datasetVersion.datasetId,
-      actual: run.identity.datasetVersion.datasetId,
-    },
-    {
-      field: "versionId",
-      expected: job.datasetVersion.versionId,
-      actual: run.identity.datasetVersion.versionId,
-    },
-    {
-      field: "versionCreatedAt",
-      expected: job.datasetVersion.createdAt,
-      actual: run.identity.datasetVersion.createdAt,
-    },
-    {
-      field: "ontologyRevision",
-      expected: job.ontologyRevision,
-      actual: run.identity.ontologyRevision,
-    },
-    {
-      field: "projectionRevision",
-      expected: job.projectionRevision,
-      actual: run.identity.projectionRevision,
-    },
-    {
-      field: "ownershipHash",
-      expected: job.ownershipHash,
-      actual: run.identity.ownershipHash,
-    },
-  ])
-  if (identityMismatches.length === 0) return
-  throw createSixbError(
-    "projection.run_identity_mismatch",
-    `[SixbProjectionWorker] Projection run '${run.id}' has a different durable identity.`,
-    {
-      details: {
-        projectionId: job.projectionId,
-        runId: run.id,
-        identityMismatches,
-      },
-    }
-  )
-}
-
 function terminalResult(run: ProjectionRunRecord): ProjectionJobResult {
   return { run, replayedTerminal: true }
 }
 
 async function isPermanentFailure(
-  input: RunProjectionJobInput,
+  input: HeldProjectionJob,
   execution: ClaimedProjectionExecution,
   error: unknown
 ): Promise<boolean> {
@@ -535,39 +387,27 @@ function isExplicitCancellation(error: unknown): error is MaterializationCancell
 }
 
 /**
- * The worker's read, on the one path where no run exists — `failureDecision` reads the run first
- * and retries whatever it left `running`. A target cannot be missing from a run that never
- * started, so there is no wait to measure.
- */
-export function isPermanentProjectionFailure(error: unknown): boolean {
-  return (
-    (!(error instanceof MaterializationObjectNotFoundError) && isPermanentProjectionError(error)) ||
-    isExplicitCancellation(error)
-  )
-}
-
-/**
  * Whether a telemetry target has been missing long enough to give up on.
  *
  * `MaterializationObjectNotFoundError` extends `MaterializationValidationError`, which is the
  * right reading for a caller appending telemetry by hand and the wrong one for a projection: its
  * dataset can legitimately be materialized before the objects it references. Failing on the first
- * delivery turned a wait of milliseconds into a permanent hole — nothing retries a failed run, and
+ * attempt turned a wait of milliseconds into a permanent hole — nothing retries a failed run, and
  * re-running the sync produces no new version when the source has not changed.
  *
- * The first delivery to find this object missing records the wait; later ones read it back and
+ * The first attempt to find this object missing records the wait; later ones read it back and
  * compare. The batch it names is the run's own next ordinal, because the batch that failed is by
  * definition the one that did not commit.
  */
 async function missingTargetWaitedLongEnough(
-  input: RunProjectionJobInput,
+  input: HeldProjectionJob,
   execution: ClaimedProjectionExecution,
   error: MaterializationObjectNotFoundError
 ): Promise<boolean> {
   // Read and write both propagate. A storage failure here is not a wait that has run out: it
   // means the wait was never written down, and swallowing it would restart the window on every
-  // delivery and leave the run running forever. Thrown, it reaches `failureDecision`, which
-  // re-reads the run and redelivers.
+  // attempt and leave the run running forever. Thrown, it leaves the run running, and the worker
+  // hands it back to be tried again.
   const run = await input.runtime.projectionRunsStorage.getById({
     projectId: input.runtime.projectId,
     id: input.job.id,
@@ -591,7 +431,7 @@ async function missingTargetWaitedLongEnough(
 }
 
 async function startMissingTargetWait(
-  input: RunProjectionJobInput,
+  input: HeldProjectionJob,
   execution: ClaimedProjectionExecution,
   error: MaterializationObjectNotFoundError,
   batchOrdinal: number
@@ -610,7 +450,7 @@ async function startMissingTargetWait(
       },
     })
   } catch (writeError) {
-    // One expected loss: another delivery reclaimed this run between the failure and this
+    // One expected loss: another claim took this run between the failure and this
     // write, so it owns the wait now and will record its own. Everything else — an unreachable
     // database, a rejected invariant, a provider bug — is a real failure and stays one.
     if (!isLostExecution(writeError)) throw writeError

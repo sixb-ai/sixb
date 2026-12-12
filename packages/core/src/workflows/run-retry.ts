@@ -218,28 +218,6 @@ export async function retryWorkflowRun(
       throw await refusalSince(storage, run, workflow)
     })
 
-  // A child waits for its node to admit it, which asks for its job then.
-  if (retried.siblingLimit === undefined || retried.admittedAt !== undefined) {
-    await runtime.queues.workflows
-      .enqueue({
-        projectId: run.projectId,
-        jobs: [
-          {
-            id: run.id,
-            type: "workflow.run.requested",
-            payload: { runId: run.id },
-            replace: true,
-          },
-        ],
-      })
-      .catch((error: unknown) => {
-        console.error(
-          `[Sixb] Could not queue the retry of workflow run '${run.id}'; the runs pass will.`,
-          error
-        )
-      })
-  }
-
   await runtime.events.emit(
     {
       events: [

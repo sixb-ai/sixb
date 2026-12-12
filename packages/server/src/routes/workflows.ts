@@ -7,17 +7,17 @@ import {
   type WorkflowNodeRunView,
   WorkflowRunRetryError,
 } from "@sixb/core"
-import { publishAgentRunCancel } from "@sixb/core/internal/agents"
 import { createSixbError, toSixbFailure } from "@sixb/core/internal/errors"
 import type { WorkflowRunView } from "@sixb/core/internal/request-execution"
 import { isKnownWaitReason } from "@sixb/core/internal/storage"
 import {
   cancelWorkflowRunWithWaits,
+  endWorkflowRunChildren,
   hashWorkflowShape,
   planWorkflowRunRetry,
   readWorkflowRunRetryState,
+  signalAgentNodes,
   type WorkflowNodeDefinition,
-  wakeAfterWorkflowRunEnded,
   workflowConditionShape,
   workflowShape,
 } from "@sixb/core/internal/workflows"
@@ -88,6 +88,12 @@ const WorkflowNodeFileContentQuerySchema = FileContentQuerySchema.extend({
 const WorkflowNodeFileContentParamsSchema = WorkflowRunParamsSchema.extend({
   nodeKey: z.string().min(1),
 })
+
+/**
+ * Children a cancel ends before it answers: a tree this small ends with the request, and a bigger
+ * one's rest is the runs pass's, each child of a parent that ended.
+ */
+const CANCEL_CHILDREN_BUDGET = 100
 
 function serializeWorkflowRunSummary(run: WorkflowRunView) {
   return {
@@ -908,22 +914,14 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
           })
 
           await emitWorkflowRunCancelled({ host, workflow, ...result })
-          await wakeAfterWorkflowRunEnded(host.queues.workflows, storage, result.run)
+          await signalAgentNodes(host.broker, host.id, result.nodes)
 
-          // The run is fenced: it starts no child from here, and a claim refuses its queued ones.
-          // What it started ends on a worker, in batches, from the job its end asked for.
-          const agentNodes = result.nodes.filter((cancelled) => cancelled.nodeType === "agent")
-          for (const node of agentNodes) {
-            await publishAgentRunCancel(host.broker, {
-              projectId: host.id,
-              runId: node.id,
-            }).catch((error) => {
-              console.error(
-                `[SixbServer] Could not signal cancellation for workflow agent node '${node.id}'.`,
-                error
-              )
-            })
-          }
+          // The run is fenced: it starts no child from here, and a claim takes none of its queued
+          // ones. What it started ends here, a first batch of it, and the runs pass ends the rest.
+          await endWorkflowRunChildren(host, result.run, {
+            source: "SixbServer",
+            budget: CANCEL_CHILDREN_BUDGET,
+          })
           const nodes = await sixb.workflows.runs.listNodes(existing.id, { order: "asc" })
           if (!nodes) {
             throw new Error(
@@ -1094,7 +1092,6 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
           set.status = 202
           return RequestWorkflowRunResponseSchema.parse({
             runId: result.runId,
-            jobId: result.jobId ?? "",
             workflowId: result.workflowId,
             queuedAt: result.queuedAt,
             created: result.created,

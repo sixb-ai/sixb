@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setSystemTime, test } from "bun:test"
 import {
   col,
   type DatasetDefinition,
@@ -11,13 +11,11 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   integerEnum,
   type LakeStorage,
   link,
   MaterializationCancellationError,
-  MaterializationConflictError,
   MaterializationValidationError,
   type ProjectionDefinition,
   prop,
@@ -49,17 +47,19 @@ import type {
   AbandonRunSourceMaterializationInput,
   AbandonSourceMaterializationCandidateInput,
   OntologySourceRecord,
+  ProjectionRunClaim,
   ProjectionRunRecord,
   ProjectionRunStorage,
 } from "@sixb/core/storage"
-import { createTestSixb, queueTestProjectionRun } from "@sixb/core/testing"
-import { MISSING_TARGET_GRACE_MS } from "../src/retry-backoff"
 import {
-  isPermanentProjectionFailure,
-  runProjectionJob as runCanonicalProjectionJob,
-} from "../src/run-projection-job"
+  createTestSixb,
+  queueTestProjectionRun,
+  reclaimTestProjectionRun,
+  takeTestProjectionRun,
+} from "@sixb/core/testing"
+import { MISSING_TARGET_GRACE_MS } from "../src/retry-backoff"
+import { runProjectionJob as runCanonicalProjectionJob } from "../src/run-projection-job"
 import type {
-  ProjectionJob,
   ProjectionJobResult,
   ProjectionWorkerContext,
   RunProjectionJobInput,
@@ -264,7 +264,6 @@ interface TestRuntimeDeps {
   readonly storage: InMemoryStorage
   readonly lakeStorage: InMemoryLakeStorage
   readonly blobStorage: InMemoryBlobStorage
-  readonly queues: InMemoryQueues
 }
 
 function createDeps(): TestRuntimeDeps {
@@ -273,7 +272,6 @@ function createDeps(): TestRuntimeDeps {
     storage: new InMemoryStorage(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
   }
 }
 
@@ -346,22 +344,57 @@ interface LegacyTestProjectionJob {
 
 const canonicalRunIds = new Map<string, string>()
 
+/** Each store's last claim of a run, which the next delivery of that run takes over. */
+const lastClaims = new WeakMap<object, Map<string, ProjectionRunClaim>>()
+
+/**
+ * Claims the run as the next delivery's worker does. A run an earlier delivery left running is
+ * taken over the way a worker does after it: handed back with its attempt spent, then claimed.
+ */
+async function claimForDelivery(
+  runs: ProjectionRunStorage,
+  run: ProjectionRunRecord
+): Promise<ProjectionRunClaim> {
+  let claims = lastClaims.get(runs)
+  if (!claims) {
+    claims = new Map()
+    lastClaims.set(runs, claims)
+  }
+  const earlier = claims.get(run.id)
+  const claim =
+    run.status === "running" && earlier
+      ? await reclaimTestProjectionRun(runs, {
+          projectId: run.projectId,
+          execution: earlier.execution,
+        })
+      : await takeTestProjectionRun(runs, { projectId: run.projectId, id: run.id })
+  claims.set(run.id, claim)
+  return claim
+}
+
+/**
+ * Queues the job's run unless it exists, and runs it the way a worker that claimed it does. A run
+ * that already ended is not claimed: it is answered as it stands.
+ */
 async function runProjectionJob(
-  input: Omit<RunProjectionJobInput, "runtime" | "job"> & {
+  input: Omit<RunProjectionJobInput, "runtime" | "claim"> & {
     readonly runtime: TestProjectionWorkerContext
     readonly job: LegacyTestProjectionJob
     readonly batchSize?: number
   }
 ): Promise<ProjectionJobResult> {
-  const { id, identity } = await queueProjectionJob(input)
-  const { batchSize, runtime, ...canonicalInput } = input
+  const { id } = await queueProjectionJob(input)
+  const { batchSize: _batchSize, job: _job, runtime, ...canonicalInput } = input
   const run = await runtime.projectionRunsStorage.getById({ projectId: runtime.projectId, id })
   if (!run) throw new Error(`Projection run '${id}' was not queued.`)
+  if (run.status !== "queued" && run.status !== "running") {
+    return { run, replayedTerminal: true }
+  }
+
   return runCanonicalProjectionJob({
     ...canonicalInput,
     runtime: await bindRuntimeToRun(runtime, run),
-    job: { id, ...identity },
-    ...(batchSize === undefined ? {} : { telemetryBatchSize: batchSize }),
+    claim: await claimForDelivery(runtime.projectionRunsStorage, run),
   })
 }
 
@@ -498,44 +531,6 @@ async function waitForNextDatasetWatermark(
 }
 
 describe("runProjectionJob", () => {
-  test("classifies catalog policy and only terminal materialization conflicts as permanent", () => {
-    expect(
-      isPermanentProjectionFailure(
-        createSixbError("internal.unexpected", "Projection invariant failed.")
-      )
-    ).toBe(true)
-    expect(
-      isPermanentProjectionFailure(
-        createSixbError("dataset.version_read_inconsistent", "Dataset read was incomplete.")
-      )
-    ).toBe(false)
-    expect(
-      isPermanentProjectionFailure(
-        createSixbError("projection.definition_invalid", "Projection definition is invalid.")
-      )
-    ).toBe(true)
-    expect(
-      isPermanentProjectionFailure(
-        new MaterializationConflictError("projection-fence", "A newer version is active.")
-      )
-    ).toBe(true)
-    expect(
-      isPermanentProjectionFailure(
-        new MaterializationConflictError("run-correlation", "Identity mismatch.")
-      )
-    ).toBe(true)
-    expect(
-      isPermanentProjectionFailure(
-        new MaterializationConflictError("execution-lost", "Delivery was reclaimed.")
-      )
-    ).toBe(false)
-    expect(
-      isPermanentProjectionFailure(
-        new MaterializationConflictError("effective-state", "Concurrent state changed.")
-      )
-    ).toBe(false)
-  })
-
   test("materializes an object projection from the exact dataset version", async () => {
     const deps = createDeps()
     const sixb = createSixb(
@@ -731,65 +726,9 @@ describe("runProjectionJob", () => {
     expect(await history("targetTemperature")).toMatchObject([{ value: 21, unit: "degreeCelsius" }])
   })
 
-  test("replays a terminal run without reading registry or lake state", async () => {
-    const deps = createDeps()
-    const sixb = createSixb({ datasets: [roomsDataset], projections: [roomProjection] }, deps)
-    const version = await commitDatasetVersion(deps.lakeStorage, roomsDataset, [
-      { room_id: "r1", room_name: "Kitchen", building_ref: null },
-    ])
-    const descriptor = getProjectionRegistry(sixb).resolveDispatch(roomProjection.id)
-    if (descriptor.projectionKind !== "object") throw new Error("Expected object projection.")
-    const identity = {
-      projectionId: descriptor.projectionId,
-      projectionKind: "object" as const,
-      protocol: "replacement" as const,
-      datasetVersion: {
-        datasetId: version.datasetId,
-        versionId: version.versionId,
-        createdAt: version.createdAt.toISOString(),
-      },
-      ontologyRevision: descriptor.ontologyRevision,
-      projectionRevision: descriptor.projectionRevision,
-      ownershipHash: descriptor.ownershipHash,
-    }
-    const job: ProjectionJob = {
-      id: createProjectionRunId(sixb.id, identity),
-      ...identity,
-    }
-    const runtime = createRuntime(sixb)
-    await queueTestProjectionRun(sixb.storage, {
-      id: job.id,
-      projectId: sixb.id,
-      identity,
-      target: { objectTypeId: Room.id },
-    })
-    const run = await runtime.projectionRunsStorage.getById({
-      projectId: runtime.projectId,
-      id: job.id,
-    })
-    if (!run) throw new Error(`Projection run '${job.id}' was not queued.`)
-    const boundRuntime = await bindRuntimeToRun(runtime, run)
-    await runCanonicalProjectionJob({ runtime: boundRuntime, job })
-
-    const unavailable = () => {
-      throw new Error("terminal replay accessed current configuration or lake state")
-    }
-    const replayRuntime: ProjectionWorkerContext = {
-      ...boundRuntime,
-      lakeStorage: new Proxy(boundRuntime.lakeStorage, { get: unavailable }),
-      datasets: { getById: unavailable },
-      projections: { getById: unavailable },
-    }
-
-    await expect(runCanonicalProjectionJob({ runtime: replayRuntime, job })).resolves.toMatchObject(
-      {
-        run: { id: job.id, status: "succeeded" },
-        replayedTerminal: true,
-      }
-    )
-  })
-
-  test("rejects a noncanonical run id with a coded identity error", async () => {
+  // Reproduce: move `assertProjectionJobId` out of the `try` in `runProjectionJob`; the run stays
+  // running, to be claimed and refused again without end.
+  test("fails a run whose id is not the one its identity makes", async () => {
     const deps = createDeps()
     const sixb = createSixb({ datasets: [roomsDataset], projections: [roomProjection] }, deps)
     const version = await commitDatasetVersion(deps.lakeStorage, roomsDataset, [
@@ -811,9 +750,18 @@ describe("runProjectionJob", () => {
       ownershipHash: descriptor.ownershipHash,
     }
     const expectedRunId = createProjectionRunId(sixb.id, identity)
+    const run = await queueTestProjectionRun(deps.storage, {
+      id: "not-the-canonical-run-id",
+      projectId: sixb.id,
+      identity,
+      target: { objectTypeId: Room.id },
+    })
     const error = await runCanonicalProjectionJob({
-      runtime: createRuntime(sixb),
-      job: { id: "not-the-canonical-run-id", ...identity },
+      runtime: await bindRuntimeToRun(createRuntime(sixb), run),
+      claim: await takeTestProjectionRun(deps.storage.projectionRuns, {
+        projectId: sixb.id,
+        id: run.id,
+      }),
     }).catch((caught: unknown) => caught)
 
     expect(error).toMatchObject({
@@ -832,12 +780,10 @@ describe("runProjectionJob", () => {
         ],
       },
     })
+    // Retrying would only fail the same way, forever.
     expect(
-      await deps.storage.projectionRuns.getById({
-        projectId: sixb.id,
-        id: expectedRunId,
-      })
-    ).toBeNull()
+      await deps.storage.projectionRuns.getById({ projectId: sixb.id, id: run.id })
+    ).toMatchObject({ status: "failed", error: { retryable: false } })
   })
 
   // Reverting the worker to finish such a run through projection run storage directly (as it did
@@ -871,11 +817,9 @@ describe("runProjectionJob", () => {
       identity,
       target: { objectTypeId: Room.id },
     })
-    const earlier = await deps.storage.projectionRuns.startOrReclaim({
-      id: runId,
+    const earlier = await takeTestProjectionRun(deps.storage.projectionRuns, {
       projectId: sixb.id,
-      identity,
-      target: { objectTypeId: Room.id },
+      id: runId,
     })
     await deps.storage.ontology.sources.beginMaterialization({
       projectId: sixb.id,
@@ -893,7 +837,11 @@ describe("runProjectionJob", () => {
 
     const error = await runCanonicalProjectionJob({
       runtime: await bindRuntimeToRun(createRuntime(sixb), run),
-      job: { id: runId, ...identity },
+      // A later delivery takes the run over from the one that left the candidate.
+      claim: await reclaimTestProjectionRun(deps.storage.projectionRuns, {
+        projectId: sixb.id,
+        execution: earlier.execution,
+      }),
     }).catch((caught: unknown) => caught)
 
     // Only the fields that differ from the registry are reported.
@@ -1561,6 +1509,13 @@ describe("runProjectionJob", () => {
       datasetId: roomsDataset.id,
       versionId,
     })
+    // The stale run waits longest, so it is the one a worker claims first.
+    setSystemTime(new Date(Date.now() - 60_000))
+    try {
+      await queueProjectionJob({ runtime, job: job("projrun-stale", stale.versionId) })
+    } finally {
+      setSystemTime()
+    }
     await queueProjectionJob({ runtime, job: job("projrun-latest", latest.versionId) })
 
     const superseded = await runProjectionJob({
@@ -2016,23 +1971,6 @@ describe("runProjectionJob", () => {
       },
     })
     expect(run?.error?.at).toBe(run?.finishedAt?.toISOString())
-
-    const terminalError = await runProjectionJob({
-      runtime: createRuntime(sixb),
-      job,
-    }).catch((caught: unknown) => caught)
-    expect(terminalError).toMatchObject({
-      code: "projection.run_already_terminal",
-      retryable: false,
-      message: expect.stringContaining("is already 'failed'"),
-      details: {
-        projectionId: deviceProjection.id,
-        runId: canonicalRunId(job.id),
-        datasetId: devicesDataset.id,
-        versionId: version.versionId,
-        status: "failed",
-      },
-    })
   })
 
   test("fails a run whose objects share a unique value and names both", async () => {

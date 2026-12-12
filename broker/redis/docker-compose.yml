@@ -1,8 +1,8 @@
 services:
   redis:
     image: redis:7.2-alpine
-    # Custom port (26380) so local dev Redis instances and the BullMQ test
-    # Redis on 26379 do not collide with this broker test server.
+    # Custom port (26380) so local dev Redis instances do not collide with this
+    # broker test server.
     command: ["redis-server", "--port", "26380"]
     ports:
       - "127.0.0.1:26380:26380"

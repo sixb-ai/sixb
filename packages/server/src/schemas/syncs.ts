@@ -141,7 +141,6 @@ export const SyncRunListResponseSchema = z.object({
 
 const RequestedSyncRunSchema = z.object({
   runId: z.string(),
-  jobId: z.string(),
   syncId: z.string(),
   /** The connection the run reads, on a sync of an OAuth connector. */
   connectionId: z.string().optional(),

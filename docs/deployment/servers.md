@@ -8,7 +8,7 @@ You need:
 
 - **A server** that meets the [host requirements](host-requirements.md): Ubuntu or Debian with systemd, Caddy, and an account you can reach over SSH. The page has a cloud-init script that sets a new server up.
 - **A domain** whose DNS you control. Each service gets its own name under it, so one wildcard record such as `*.example.com` pointing at the server covers them all. Ports 80 and 443 must be open; the server gets an HTTPS certificate for each name automatically.
-- **Production providers.** The services run as separate processes, so they need storage, a broker, and queues they can share, such as PostgreSQL and Redis, and [authentication](../auth/authentication.md) configured for production. See [Prepare your configuration](overview.md#prepare-your-configuration). The databases can run on the server or anywhere it can reach.
+- **Production providers.** The services run as separate processes, so they need storage and a broker they can share, such as PostgreSQL and Redis, and [authentication](../auth/authentication.md) configured for production. See [Prepare your configuration](overview.md#prepare-your-configuration). The databases can run on the server or anywhere it can reach.
 
 Add the SSH target to the project:
 
@@ -84,7 +84,7 @@ export default defineDeploy({
 })
 ```
 
-Keep the orchestrator on: it runs cron schedules, delivers events whose first delivery failed, brings back runs that lost their worker, and requests [storage maintenance](../datasets/overview.md#storage-maintenance), which runs in the `lake` worker. Without it a lost sync run stays `running`, and later runs of that sync wait behind it. `sixb deploy` warns when a deployment leaves either out. The `lake` worker also writes the changes [`ingest`](../datasets/ingestion.md) stores, with or without the orchestrator; without that worker they wait, and Console › Lake health shows them.
+Keep the orchestrator on: it runs cron schedules, delivers events whose first delivery failed, ends runs no worker will take back, and requests [storage maintenance](../datasets/overview.md#storage-maintenance), which runs in the `lake` worker. A worker takes back a run that lost its worker; the orchestrator ends one lost for a week, or left running by an older version. Without it such a sync run stays `running`, and later runs of that sync wait behind it. `sixb deploy` warns when a deployment leaves either out. The `lake` worker also writes the changes [`ingest`](../datasets/ingestion.md) stores, with or without the orchestrator; without that worker they wait, and Console › Lake health shows them.
 
 | Service | Settings |
 | --- | --- |

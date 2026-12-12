@@ -41,7 +41,7 @@ class CommitAlreadyLandedError extends Error {
 
 /**
  * Another writer moved the dataset between this run's guard and its commit. Nothing was written, so
- * the run stays running and the next delivery reads its source again.
+ * the run stays running and the next claim reads its source again.
  */
 class CommitLostRaceError extends Error {
   override readonly name = "CommitLostRaceError"
@@ -53,7 +53,7 @@ function createBookkeepingError(options: {
   version: DatasetVersion
   cause: unknown
 }): Error {
-  // The lake commit is already durable here: the run stays running, and the next delivery finds it.
+  // The lake commit is already durable here: the run stays running, and the next claim finds it.
   return createSixbError(
     "internal.unexpected",
     `[SixbSyncWorker] Sync '${options.syncId}' committed dataset version '${options.version.versionId}', but failed to finalize sync run '${options.runId}'.`,
@@ -157,13 +157,13 @@ interface SyncExecution {
 }
 
 /**
- * Run what is left of one Sync run this delivery holds, and record how it ended.
+ * Run what is left of one Sync run this worker holds, and record how it ended.
  *
  * Dispatch owns identity and queueing, and the worker owns the claim. A run reads its whole source
  * into one lake commit, so what is left is either that commit, from the last succeeded run's
  * checkpoint, or nothing but its record: a run that resumes asks the lake which.
  *
- * A stopped worker writes nothing here: the run stays running, and the next delivery takes it up.
+ * A stopped worker writes nothing here: the run stays running, and the next claim takes it up.
  */
 export async function runSyncJob(input: RunSyncJobInput): Promise<SyncRunResult> {
   const { runtime, claim } = input
@@ -378,7 +378,7 @@ function readByEarlierExecution(run: SyncRunRecord): LandedRead {
 
 /**
  * A commit can land and still answer with an error, so only the lake can say what happened. If it
- * cannot say either, this throws, and the run stays open for the next delivery to ask.
+ * cannot say either, this throws, and the run stays open for the next claim to ask.
  */
 async function settleFailure(execution: SyncExecution, caught: unknown): Promise<SyncRunResult> {
   const { run, signal, committedVersion } = execution
@@ -442,7 +442,7 @@ async function recordFailed(execution: SyncExecution, error: unknown): Promise<v
     await notifyRunFinished(onRunFinished, failedRun)
     onRunFailed?.(error, failedRun, failure)
   } catch {
-    // The run did not transition: a later delivery, or the execution that holds it, ends it.
+    // The run did not transition: a later claim, or the execution that holds it, ends it.
   }
 }
 
@@ -466,7 +466,7 @@ async function recordCancelled(execution: SyncExecution, reason: Error): Promise
 
     await notifyRunFinished(onRunFinished, cancelled)
   } catch {
-    // The run did not transition: a later delivery, or the execution that holds it, ends it.
+    // The run did not transition: a later claim, or the execution that holds it, ends it.
   }
 }
 

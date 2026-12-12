@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, spyOn, test } from "bun:test"
 import {
   col,
   defineDataset,
@@ -8,14 +8,15 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   SixbHost,
 } from "@sixb/core"
 import { ProjectionRunDispatcher } from "@sixb/core/internal/projections"
+import { JobWorker } from "@sixb/core/internal/workers"
 import { createTestSixb } from "@sixb/core/testing"
-import { ProjectionWorker } from "../src"
+import { InMemoryJobStorage } from "../../core/src/storage/jobs"
+import { ProjectionWorker, vectorIndexingJobHandlers } from "../src"
 
 async function waitFor<T>(read: () => Promise<T>, accept: (value: T) => boolean) {
   const deadline = Date.now() + 2000
@@ -27,7 +28,7 @@ async function waitFor<T>(read: () => Promise<T>, accept: (value: T) => boolean)
   }
 }
 
-test("projection completion is independent of inference; the same worker maintains vectors", async () => {
+test("projection completion is independent of inference; vector jobs maintain vectors", async () => {
   const entered = Promise.withResolvers<void>()
   const release = Promise.withResolvers<void>()
   let calls = 0
@@ -72,9 +73,22 @@ test("projection completion is independent of inference; the same worker maintai
     lakeStorage,
     broker: new InMemoryBroker(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
   })
   const worker = new ProjectionWorker(host)
+  // Storage hands out a proxy of its job store, so the store's own method is watched.
+  const put = spyOn(InMemoryJobStorage.prototype, "put")
+  const asked = () => put.mock.calls.filter(([job]) => job.kind === "vector.index").length
+  // A job worker looks at once as it starts, and then each second: one starts per wave of work.
+  let jobs: JobWorker | undefined
+  const runJobs = async () => {
+    await jobs?.stop()
+    jobs = new JobWorker({
+      projectId: host.id,
+      jobs: storage.jobs,
+      kinds: vectorIndexingJobHandlers(host),
+    })
+    await jobs.start()
+  }
   try {
     await lakeStorage.createDataset(dataset)
     const write = await lakeStorage.beginWrite({
@@ -96,9 +110,17 @@ test("projection completion is independent of inference; the same worker maintai
       },
     })
     await worker.start()
+    const runs = await waitFor(
+      () => storage.projectionRuns.list({ projectId: host.id }),
+      (list) => list.runs[0]?.status === "succeeded"
+    )
+    expect(runs.runs).toHaveLength(1)
+    await waitFor(
+      async () => asked(),
+      (n) => n === 1
+    )
+    await runJobs()
     await entered.promise
-    const runs = await storage.projectionRuns.list({ projectId: host.id })
-    expect(runs.runs[0]?.status).toBe("succeeded")
     expect(
       await storage.ontology.vectors!.list({
         projectId: host.id,
@@ -121,6 +143,11 @@ test("projection completion is independent of inference; the same worker maintai
       .objects(Product)
       .upsert({ properties: { id: "p", description: "second" } })
     await waitFor(
+      async () => asked(),
+      (n) => n === 2
+    )
+    await runJobs()
+    await waitFor(
       async () => calls,
       (n) => n === 2
     )
@@ -135,6 +162,8 @@ test("projection completion is independent of inference; the same worker maintai
     expect(sizes).toEqual([2, 1])
   } finally {
     release.resolve()
+    put.mockRestore()
+    await jobs?.stop()
     await worker.stop()
     await host.closeBroker()
   }

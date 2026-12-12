@@ -1725,7 +1725,7 @@ describe("a model call its reader does not finish", () => {
   test("fails the loop with a record that failed while it was cancelled", async () => {
     const { model, waiting } = waitingModel()
     const cancel = new AbortController()
-    const failed = new ModelUsageRecordingError("exec-1", "call-1", false)
+    const failed = new ModelUsageRecordingError("exec-1", "call-1")
     const result = runModelLoop({
       model: reportModelCalls(model, () => {
         throw failed

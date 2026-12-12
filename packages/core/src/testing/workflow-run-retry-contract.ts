@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import type { RunExecution, Storage, WorkflowRunRecord, WorkflowRunStorage } from "../storage"
+import type { Storage, TakenRun, WorkflowRunRecord, WorkflowRunStorage } from "../storage"
 import { WorkflowReplacedChildRetriedError, WorkflowRunError } from "../storage"
 import { createTestWorkflowExecution } from "./workflow-execution"
 
@@ -17,25 +17,28 @@ export interface WorkflowRunRetryContractSuiteOptions<
 }
 
 const projectId = "workflow-retry-contract"
-// In the future, so the leases these claims take are live whatever the clock says.
-const claimedAt = new Date("2100-06-01T12:00:00.000Z")
-const later = new Date("2100-06-01T12:10:00.000Z")
-const queuedAt = new Date("2026-06-01T12:00:00.000Z")
-const retriedAt = new Date("2026-06-02T09:00:00.000Z")
+// In the future, so that no claim counts these runs as long lost.
+const queuedAt = new Date("2100-06-01T12:00:00.000Z")
+const retriedAt = new Date("2100-06-02T09:00:00.000Z")
 const failure = {
   code: "workflow.node_failed" as const,
   message: "The classifier answered 503.",
   retryable: false,
-  at: "2026-06-01T12:01:00.000Z",
+  at: "2100-06-01T12:01:00.000Z",
 }
+/** The workflows the claiming worker defines. */
+const definitionHashes: ReadonlyMap<string, string> = new Map([
+  ["classify", "classify-shape"],
+  ["classify-thread", "classify-thread-shape"],
+])
+
+type Claimed = TakenRun<WorkflowRunRecord> | null
 
 interface RetryContext {
   readonly runs: WorkflowRunStorage
   queue(id: string, options?: { readonly concurrencyKey?: string }): Promise<void>
-  claim(
-    id: string,
-    limits?: ReadonlyMap<string, number>
-  ): ReturnType<WorkflowRunStorage["startOrReclaim"]>
+  /** The next claim, which takes `id` or nothing: `null` while it may not start. */
+  claim(id: string, limits?: ReadonlyMap<string, number>): Promise<Claimed>
   /** Starts node `index` of a running run, of `type`. */
   startNode(runId: string, index: number, type?: "step" | "forEach"): Promise<void>
   /** A run that ran `succeeded` nodes, then failed at the next one. */
@@ -47,10 +50,6 @@ interface RetryContext {
     options?: { readonly siblingLimit?: number; readonly replaces?: boolean }
   ): Promise<void>
   fail(id: string): Promise<WorkflowRunRecord>
-}
-
-function held(token: string): RunExecution {
-  return { token, queueLeaseExpiresAt: later }
 }
 
 function childId(parent: string, item: number, attempt = 1): string {
@@ -69,7 +68,38 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
   label: string,
   options: WorkflowRunRetryContractSuiteOptions<TStorage>
 ): void {
+  // The token each claim took its run under, by run id: tests run one at a time.
+  let tokens = new Map<string, string>()
+  const tokenOf = (id: string): string => {
+    const token = tokens.get(id)
+    if (!token) throw new Error(`[Test] Run '${id}' was never claimed.`)
+    return token
+  }
+
+  /** The next claim must take `id`, if it takes anything. */
+  const claimNext = async (
+    runs: WorkflowRunStorage,
+    id: string,
+    input: {
+      readonly limits?: ReadonlyMap<string, number>
+      readonly definitionHashes?: ReadonlyMap<string, string>
+    } = {}
+  ): Promise<Claimed> => {
+    const taken = await runs.claimNext({
+      projectId,
+      definitionHashes: input.definitionHashes ?? definitionHashes,
+      ...(input.limits ? { concurrencyLimits: input.limits } : {}),
+    })
+    if (!taken) return null
+    if (taken.run.id !== id) {
+      throw new Error(`[Test] The next claim took '${taken.run.id}', not '${id}'.`)
+    }
+    if (taken.run.execution) tokens.set(id, taken.run.execution.token)
+    return taken
+  }
+
   const withRuns = async (body: (context: RetryContext) => Promise<void>): Promise<void> => {
+    tokens = new Map()
     const storage = await options.createStorage()
     const runs = storage.workflowRuns
     if (!runs) throw new Error("[Test] Workflow run storage is not configured for this suite.")
@@ -87,6 +117,8 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
       )
     }
 
+    // Each run is queued a second after the one before, so claims take them in that order.
+    let queuedRuns = 0
     const queue: RetryContext["queue"] = async (id, queued = {}) => {
       const executionId = await execution(id, "classify")
       await runs.queue({
@@ -95,19 +127,13 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
         executionId,
         workflowId: "classify",
         input: { thread: id },
-        queuedAt,
+        queuedAt: new Date(queuedAt.getTime() + queuedRuns++ * 1_000),
         ...(queued.concurrencyKey === undefined ? {} : { concurrencyKey: queued.concurrencyKey }),
       })
     }
 
     const claim: RetryContext["claim"] = (id, limits) =>
-      runs.startOrReclaim({
-        projectId,
-        id,
-        execution: held(id),
-        claimedAt,
-        ...(limits ? { concurrencyLimits: limits } : {}),
-      })
+      claimNext(runs, id, limits ? { limits } : {})
 
     const startNode: RetryContext["startNode"] = async (runId, index, type = "step") => {
       const run = await runs.getById({ projectId, id: runId })
@@ -121,7 +147,7 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
         nodeId: type === "forEach" ? "classify-thread" : `step-${index}`,
         nodeKey: type === "forEach" ? "classifyThread" : `step${index}`,
         input: type === "forEach" ? { items: 3 } : {},
-        executionToken: runId,
+        executionToken: tokenOf(runId),
       })
     }
 
@@ -137,11 +163,17 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
           id: node.id,
           status: "failed",
           error: failure,
-          executionToken: id,
+          executionToken: tokenOf(id),
         })
       }
 
-      return runs.finish({ projectId, id, status: "failed", error: failure, executionToken: id })
+      return runs.finish({
+        projectId,
+        id,
+        status: "failed",
+        error: failure,
+        executionToken: tokenOf(id),
+      })
     }
 
     const failedRun: RetryContext["failedRun"] = async (id, shape = {}) => {
@@ -156,7 +188,7 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
           id: `${id}:node:${index}`,
           status: "succeeded",
           output: { index },
-          executionToken: id,
+          executionToken: tokenOf(id),
         })
       }
       await startNode(id, succeeded)
@@ -182,7 +214,7 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
         projectId,
         parentRunId: parent,
         parentNodeRunId: `${parent}:node:1`,
-        executionToken: parent,
+        executionToken: tokenOf(parent),
         queuedAt,
         ...(queued.siblingLimit === undefined ? {} : { siblingLimit: queued.siblingLimit }),
         runs: children,
@@ -206,13 +238,16 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
       id: "history:node:0",
       status: "succeeded",
       output: {},
-      executionToken: "history",
+      executionToken: tokenOf("history"),
     })
     await context.startNode("history", 1, "forEach")
   }
 
-  const claimChild = (context: RetryContext, id: string) =>
-    context.runs.startOrReclaim({ projectId, id, execution: held(id), claimedAt })
+  const claimChild = async (context: RetryContext, id: string) => {
+    const taken = await claimNext(context.runs, id)
+    if (!taken) throw new Error(`[Test] Child '${id}' was not ready to claim.`)
+    return taken
+  }
 
   describe(label, () => {
     test("a failed run goes back to the queue under its id, at the node it restarts at", async () => {
@@ -252,13 +287,7 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
     test("a retried run's claim keeps the shape it ran on until the worker checks it", async () => {
       await withRuns(async ({ runs, queue }) => {
         const claimOn = (hash: string) =>
-          runs.startOrReclaim({
-            projectId,
-            id: "thread-1",
-            execution: held("thread-1"),
-            claimedAt,
-            definitionHashes: new Map([["classify", hash]]),
-          })
+          claimNext(runs, "thread-1", { definitionHashes: new Map([["classify", hash]]) })
 
         await queue("thread-1")
         await expect(claimOn("v1")).resolves.toMatchObject({ run: { definitionHash: "v1" } })
@@ -267,7 +296,7 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
           id: "thread-1",
           status: "failed",
           error: failure,
-          executionToken: "thread-1",
+          executionToken: tokenOf("thread-1"),
         })
         await runs.retry({ projectId, id: "thread-1", nodeIndex: 0 })
 
@@ -280,7 +309,6 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
 
     test("only a failed run goes back", async () => {
       await withRuns(async ({ runs, queue, claim }) => {
-        await queue("queued")
         await queue("running")
         await claim("running")
         await queue("succeeded")
@@ -290,8 +318,9 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
           id: "succeeded",
           status: "succeeded",
           output: {},
-          executionToken: "succeeded",
+          executionToken: tokenOf("succeeded"),
         })
+        await queue("queued")
 
         for (const id of ["queued", "running", "succeeded"]) {
           const refused = await runs
@@ -334,14 +363,14 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
           id: "first",
           status: "failed",
           error: failure,
-          executionToken: "first",
+          executionToken: tokenOf("first"),
         })
         await queue("second", { concurrencyKey: "thread-1" })
         await claim("second", limits)
 
         await runs.retry({ projectId, id: "first", nodeIndex: 0, retriedAt })
 
-        await expect(claim("first", limits)).resolves.toMatchObject({ outcome: "waiting" })
+        expect(await claim("first", limits)).toBeNull()
         await expect(runs.countAhead({ projectId, id: "first" })).resolves.toBe(1)
       })
     })
@@ -358,7 +387,7 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
           id: "first",
           status: "failed",
           error: failure,
-          executionToken: "first",
+          executionToken: tokenOf("first"),
         })
         await runs.retry({ projectId, id: "first", nodeIndex: 0, retriedAt })
 
@@ -384,7 +413,7 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
           id: "history",
           nodeRunId: "history:node:1",
           reason: "children",
-          executionToken: "history",
+          executionToken: tokenOf("history"),
         })
 
         await claimChild(retry, childId("history", 0))
@@ -393,7 +422,7 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
           id: childId("history", 0),
           status: "failed",
           error: failure,
-          executionToken: childId("history", 0),
+          executionToken: tokenOf(childId("history", 0)),
         })
 
         const child = await runs.retry({
@@ -418,7 +447,7 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
           id: childId("history", 1),
           status: "succeeded",
           output: {},
-          executionToken: childId("history", 1),
+          executionToken: tokenOf(childId("history", 1)),
         })
         const admitted = await runs.children.admitted({
           projectId,
@@ -440,7 +469,7 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
           id: childId("history", 0),
           status: "failed",
           error: failure,
-          executionToken: childId("history", 0),
+          executionToken: tokenOf(childId("history", 0)),
         })
         await fail("history")
 
@@ -462,7 +491,7 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
           id: "thread-1:node:1",
           input: { fixed: true },
           startedAt: retriedAt,
-          executionToken: "thread-1",
+          executionToken: tokenOf("thread-1"),
         })
         expect(restarted).toMatchObject({
           status: "running",
@@ -481,7 +510,7 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
           projectId,
           id: "thread-1:node:1",
           error: failure,
-          executionToken: "thread-1",
+          executionToken: tokenOf("thread-1"),
         })
         expect(next).toMatchObject({ attempt: 3, restartAttempt: 2 })
       })
@@ -499,12 +528,17 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
           id: "crashed:node:0",
           status: "failed",
           error: failure,
-          executionToken: "crashed",
+          executionToken: tokenOf("crashed"),
         })
 
         // The execution died before it failed the run, which is still running.
         const refused = await runs.nodes
-          .restart({ projectId, id: "crashed:node:0", input: {}, executionToken: "crashed" })
+          .restart({
+            projectId,
+            id: "crashed:node:0",
+            input: {},
+            executionToken: tokenOf("crashed"),
+          })
           .catch((error: unknown) => error)
         expect(refused).toBeInstanceOf(WorkflowRunError)
         await expect(
@@ -520,7 +554,12 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
         await claim("thread-1")
 
         const succeeded = await runs.nodes
-          .restart({ projectId, id: "thread-1:node:0", input: {}, executionToken: "thread-1" })
+          .restart({
+            projectId,
+            id: "thread-1:node:0",
+            input: {},
+            executionToken: tokenOf("thread-1"),
+          })
           .catch((error: unknown) => error)
         expect(succeeded).toBeInstanceOf(WorkflowRunError)
 
@@ -546,7 +585,7 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
           await runs.finish({
             projectId,
             id: childId("history", item),
-            executionToken: childId("history", item),
+            executionToken: tokenOf(childId("history", item)),
             ...(item === 1
               ? { status: "succeeded" as const, output: {} }
               : { status: "failed" as const, error: failure }),
@@ -559,7 +598,7 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
           projectId,
           id: "history:node:1",
           input: { items: 3 },
-          executionToken: "history",
+          executionToken: tokenOf("history"),
         })
 
         await queueChildren("history", [0, 2], { replaces: true })
@@ -595,7 +634,7 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
         await runs.finish({
           projectId,
           id: childId("history", item),
-          executionToken: childId("history", item),
+          executionToken: tokenOf(childId("history", item)),
           ...(item === 1
             ? { status: "succeeded" as const, output: {} }
             : { status: "failed" as const, error: failure }),
@@ -609,7 +648,7 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
         projectId,
         id: "history:node:1",
         input: { items: 3 },
-        executionToken: "history",
+        executionToken: tokenOf("history"),
       })
     }
 
@@ -649,14 +688,15 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
         ).resolves.toMatchObject({ admittedAt: expect.any(Date) })
 
         // The node counts each once: the parent wakes when the last of the two ends, not before.
+        // Claims take the replacement first: it was queued before the retry.
         await runs.park({
           projectId,
           id: "history",
           nodeRunId: "history:node:1",
           reason: "children",
-          executionToken: "history",
+          executionToken: tokenOf("history"),
         })
-        for (const id of [childId("history", 0), childId("history", 2, 2)]) {
+        for (const id of [childId("history", 2, 2), childId("history", 0)]) {
           const before = await runs.getById({ projectId, id: "history" })
           expect(before?.wait?.wakeAt).toBeUndefined()
 
@@ -666,7 +706,7 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
             id,
             status: "succeeded",
             output: {},
-            executionToken: id,
+            executionToken: tokenOf(id),
           })
         }
         const parent = await runs.getById({ projectId, id: "history" })
@@ -714,7 +754,7 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
           await runs.finish({
             projectId,
             id: childId("history", item),
-            executionToken: childId("history", item),
+            executionToken: tokenOf(childId("history", item)),
             ...(item === 1
               ? { status: "succeeded" as const, output: {} }
               : { status: "failed" as const, error: failure }),
@@ -736,7 +776,7 @@ export function runWorkflowRunRetryContractSuite<TStorage extends WorkflowRunRet
           id: "history",
           nodeRunId: "history:node:1",
           reason: "children",
-          executionToken: "history",
+          executionToken: tokenOf("history"),
         })
         await expect(
           runs.retry({ projectId, id: childId("history", 0), nodeIndex: 0, retriedAt })

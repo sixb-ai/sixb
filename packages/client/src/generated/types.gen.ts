@@ -7815,7 +7815,6 @@ export type RequestSyncRunResponses = {
   202: {
     runs: Array<{
       runId: string
-      jobId: string
       syncId: string
       connectionId?: string
       queuedAt: string
@@ -8351,7 +8350,6 @@ export type RequestPipelineRunResponses = {
    */
   202: {
     runId: string
-    jobId: string
     pipelineId: string
     queuedAt: string
     created: boolean
@@ -11843,7 +11841,6 @@ export type RequestWorkflowRunResponses = {
    */
   202: {
     runId: string
-    jobId: string
     workflowId: string
     queuedAt: string
     created: boolean

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import type { RunExecution, Storage, WorkflowRunRecord, WorkflowRunStorage } from "../storage"
+import type { Storage, TakenRun, WorkflowRunRecord, WorkflowRunStorage } from "../storage"
 import { WorkflowRunError } from "../storage"
 import { createTestWorkflowExecution } from "./workflow-execution"
 
@@ -17,11 +17,16 @@ export interface WorkflowRunChildrenContractSuiteOptions<
 }
 
 const projectId = "workflow-children-contract"
-// In the future, so the leases these claims take are live whatever the clock says.
-const claimedAt = new Date("2100-06-01T12:00:00.000Z")
+// In the future, so that no claim counts these runs as long lost.
+const queuedAt = new Date("2100-06-01T11:00:00.000Z")
+const lostBy = new Date("2100-06-01T12:00:00.000Z")
 const later = new Date("2100-06-01T12:10:00.000Z")
-const queuedAt = new Date("2026-06-01T12:00:00.000Z")
 const parentNode = "history:node:1"
+/** The workflows the claiming worker defines: the parent's and its children's. */
+const definitionHashes: ReadonlyMap<string, string> = new Map([
+  ["classify-history", "classify-history-shape"],
+  ["classify-thread", "classify-thread-shape"],
+])
 
 interface ChildrenContext {
   readonly runs: WorkflowRunStorage
@@ -34,12 +39,11 @@ interface ChildrenContext {
   ): Promise<void>
   /** The execution a child of this id runs under. */
   executionFor(id: string): Promise<string>
-  claim(id: string): Promise<Awaited<ReturnType<WorkflowRunStorage["startOrReclaim"]>>>
+  /** The next run a worker claims, if any, with each workflow's concurrency limit. */
+  claim(limits?: ReadonlyMap<string, number>): Promise<TakenRun<WorkflowRunRecord> | null>
+  /** The token the claim of this run holds it under. */
+  tokenOf(id: string): string
   succeed(id: string): Promise<WorkflowRunRecord>
-}
-
-function held(token: string): RunExecution {
-  return { token, queueLeaseExpiresAt: later }
 }
 
 function childId(item: number): string {
@@ -68,10 +72,27 @@ export function runWorkflowRunChildrenContractSuite<
       return { id, executionId, workflowId }
     }
 
+    const tokens = new Map<string, string>()
+    const tokenOf = (id: string) => {
+      const token = tokens.get(id)
+      if (!token) throw new Error(`[Test] Run '${id}' was never claimed.`)
+      return token
+    }
+
+    const claim = async (limits?: ReadonlyMap<string, number>) => {
+      const taken = await runs.claimNext({
+        projectId,
+        definitionHashes,
+        ...(limits ? { concurrencyLimits: limits } : {}),
+      })
+      if (taken?.run.execution) tokens.set(taken.run.id, taken.run.execution.token)
+      return taken
+    }
+
     const startParent = async () => {
       const parent = await queueRun("history", "classify-history")
       await runs.queue({ ...parent, projectId, input: {}, queuedAt })
-      await runs.startOrReclaim({ projectId, id: "history", execution: held("history"), claimedAt })
+      expect(await claim()).toMatchObject({ outcome: "started", run: { id: "history" } })
       await runs.nodes.start({
         projectId,
         id: parentNode,
@@ -82,7 +103,7 @@ export function runWorkflowRunChildrenContractSuite<
         nodeId: "classify-thread",
         nodeKey: "classifyThread",
         input: { items: 3 },
-        executionToken: "history",
+        executionToken: tokenOf("history"),
       })
     }
 
@@ -105,23 +126,20 @@ export function runWorkflowRunChildrenContractSuite<
         projectId,
         parentRunId: "history",
         parentNodeRunId: parentNode,
-        executionToken: "history",
+        executionToken: tokenOf("history"),
         queuedAt,
         ...(queued.siblingLimit === undefined ? {} : { siblingLimit: queued.siblingLimit }),
         runs: children,
       })
     }
 
-    const claim = (id: string) =>
-      runs.startOrReclaim({ projectId, id, execution: held(id), claimedAt })
-
     const succeed = (id: string) =>
-      runs.finish({ projectId, id, executionToken: id, status: "succeeded", output: {} })
+      runs.finish({ projectId, id, executionToken: tokenOf(id), status: "succeeded", output: {} })
 
     try {
       const executionFor = async (id: string) => (await queueRun(id, "classify-thread")).executionId
 
-      await body({ runs, startParent, queueChildren, executionFor, claim, succeed })
+      await body({ runs, startParent, queueChildren, executionFor, claim, tokenOf, succeed })
     } finally {
       await options.cleanup?.(storage)
     }
@@ -186,9 +204,9 @@ export function runWorkflowRunChildrenContractSuite<
       await withRuns(async ({ runs, startParent, queueChildren, claim, succeed }) => {
         await startParent()
         await queueChildren([0, 1, 2])
-        await claim(childId(0))
+        expect(await claim()).toMatchObject({ run: { id: childId(0) } })
         await succeed(childId(0))
-        await claim(childId(1))
+        expect(await claim()).toMatchObject({ run: { id: childId(1) } })
 
         await expect(
           runs.children.count({ projectId, parentNodeRunId: parentNode })
@@ -217,10 +235,16 @@ export function runWorkflowRunChildrenContractSuite<
         })
         expect(first.map((run) => run.id)).toEqual([childId(0), childId(1)])
 
-        // Not admitted yet: its delivery settles, and it holds no place anywhere.
-        await expect(claim(childId(2))).resolves.toMatchObject({ outcome: "settled" })
-        await expect(claim(childId(0))).resolves.toMatchObject({ outcome: "started" })
-        await expect(claim(childId(1))).resolves.toMatchObject({ outcome: "started" })
+        // Not admitted yet: no claim takes it, and it holds no place anywhere.
+        await expect(claim()).resolves.toMatchObject({
+          outcome: "started",
+          run: { id: childId(0) },
+        })
+        await expect(claim()).resolves.toMatchObject({
+          outcome: "started",
+          run: { id: childId(1) },
+        })
+        expect(await claim()).toBeNull()
 
         const ended = await succeed(childId(0))
         const next = await runs.children.admitted({
@@ -229,7 +253,10 @@ export function runWorkflowRunChildrenContractSuite<
           admittedAt: ended.finishedAt ?? new Date(0),
         })
         expect(next.map((run) => run.id)).toEqual([childId(2)])
-        await expect(claim(childId(2))).resolves.toMatchObject({ outcome: "started" })
+        await expect(claim()).resolves.toMatchObject({
+          outcome: "started",
+          run: { id: childId(2) },
+        })
       })
     })
 
@@ -237,36 +264,19 @@ export function runWorkflowRunChildrenContractSuite<
     // not admitted in it. Item 2 then waits on the key behind item 100, which waits for a slot of
     // its node behind item 2, and no claim ever starts one.
     test("children sharing a key and a node's limit never wait on each other for good", async () => {
-      await withRuns(async ({ runs, startParent, queueChildren }) => {
+      await withRuns(async ({ startParent, queueChildren, claim, succeed }) => {
         await startParent()
         const items = Array.from({ length: 120 }, (_, item) => item)
         await queueChildren(items, { siblingLimit: 2, concurrencyKey: "thread-1" })
 
         const limits = new Map([["classify-thread", 1]])
         const started: string[] = []
-        for (let round = 0; started.length < items.length && round < 400; round++) {
-          const before = started.length
-          for (const item of items) {
-            const id = childId(item)
-            const claimed = await runs.startOrReclaim({
-              projectId,
-              id,
-              execution: held(id),
-              claimedAt,
-              concurrencyLimits: limits,
-            })
-            if (claimed.outcome !== "started") continue
+        for (let round = 0; round < items.length; round++) {
+          const claimed = await claim(limits)
+          if (!claimed) break
 
-            started.push(id)
-            await runs.finish({
-              projectId,
-              id,
-              executionToken: id,
-              status: "succeeded",
-              output: {},
-            })
-          }
-          expect(started.length).toBeGreaterThan(before)
+          started.push(claimed.run.id)
+          await succeed(claimed.run.id)
         }
 
         expect(started).toEqual(items.map(childId))
@@ -279,7 +289,7 @@ export function runWorkflowRunChildrenContractSuite<
         await queueChildren([0])
         await runs.cancel({ projectId, id: "history" })
 
-        await expect(claim(childId(0))).resolves.toMatchObject({ outcome: "settled" })
+        expect(await claim()).toBeNull()
         await expect(runs.getById({ projectId, id: childId(0) })).resolves.toMatchObject({
           status: "queued",
         })
@@ -288,7 +298,7 @@ export function runWorkflowRunChildrenContractSuite<
 
     // Removal proof: return early from the store's wake of a parent; its run keeps no wake time.
     test("the last child to end makes its waiting parent due, and only the last", async () => {
-      await withRuns(async ({ runs, startParent, queueChildren, claim, succeed }) => {
+      await withRuns(async ({ runs, startParent, queueChildren, claim, tokenOf, succeed }) => {
         await startParent()
         await queueChildren([0, 1])
         await runs.park({
@@ -296,19 +306,19 @@ export function runWorkflowRunChildrenContractSuite<
           id: "history",
           nodeRunId: parentNode,
           reason: "children",
-          executionToken: "history",
+          executionToken: tokenOf("history"),
         })
 
-        await claim(childId(0))
+        expect(await claim()).toMatchObject({ run: { id: childId(0) } })
         await succeed(childId(0))
         const first = await runs.getById({ projectId, id: "history" })
         expect(first?.wait?.wakeAt).toBeUndefined()
 
-        await claim(childId(1))
+        expect(await claim()).toMatchObject({ run: { id: childId(1) } })
         await runs.finish({
           projectId,
           id: childId(1),
-          executionToken: childId(1),
+          executionToken: tokenOf(childId(1)),
           status: "failed",
         })
         const parent = await runs.getById({ projectId, id: "history" })
@@ -318,10 +328,10 @@ export function runWorkflowRunChildrenContractSuite<
     })
 
     test("a parent still running keeps the wake of its last child for its park", async () => {
-      await withRuns(async ({ runs, startParent, queueChildren, claim, succeed }) => {
+      await withRuns(async ({ runs, startParent, queueChildren, claim, tokenOf, succeed }) => {
         await startParent()
         await queueChildren([0])
-        await claim(childId(0))
+        expect(await claim()).toMatchObject({ run: { id: childId(0) } })
         await succeed(childId(0))
 
         const parked = await runs.park({
@@ -330,7 +340,7 @@ export function runWorkflowRunChildrenContractSuite<
           nodeRunId: parentNode,
           reason: "children",
           wakeAt: new Date("2100-06-01T13:00:00.000Z"),
-          executionToken: "history",
+          executionToken: tokenOf("history"),
         })
         expect(parked.run.wait?.wakeAt?.getTime()).toBeLessThan(
           new Date("2100-06-01T13:00:00.000Z").getTime()
@@ -400,16 +410,17 @@ export function runWorkflowRunChildrenContractSuite<
 
         const lostWindow = {
           projectId,
-          queuedBefore: claimedAt,
-          lapsedBy: queuedAt,
-          orphanedBefore: queuedAt,
+          queuedBefore: lostBy,
+          // Long before the lease the claim below takes, which runs from the clock's now.
+          lapsedBy: new Date(0),
+          orphanedBefore: new Date(0),
           limit: 10,
         }
 
         const idle = await runs.listLost(lostWindow)
         expect(idle.filter((run) => run.parentRunId).map((run) => run.id)).toEqual([childId(0)])
 
-        await claim(childId(0))
+        expect(await claim()).toMatchObject({ run: { id: childId(0) } })
         const busy = await runs.listLost(lostWindow)
         expect(busy.filter((run) => run.parentRunId)).toEqual([])
       })

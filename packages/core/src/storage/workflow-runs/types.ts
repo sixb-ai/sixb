@@ -7,12 +7,13 @@ import type { WorkflowIOSnapshot } from "../../workflows/types"
 import type { AgentExecutionStatus, AgentRunFailureCode, AgentRunFinishReason } from "../agents"
 import type { DurableExecutionSource } from "../executions/types"
 import type {
-  ClaimRunInput,
-  ConfirmRunExecutionInput,
+  CancelLostRunInput,
+  ClaimNextRunInput,
+  HandBackRunInput,
   ListLostRunsInput,
-  ReleaseRunExecutionInput,
-  RunClaim,
+  RenewRunInput,
   RunExecution,
+  TakenRun,
 } from "../run-claim"
 
 export type {
@@ -50,7 +51,7 @@ export type WorkflowWaitReason = (typeof WORKFLOW_WAIT_REASONS)[number]
 
 /**
  * Why a run waits, on which node, and when it is due. Whatever makes it due sets `wakeAt` in the
- * transaction that does so, so a run whose resume job is lost is still found and woken.
+ * transaction that does so, and a claim takes the run once that time has come.
  */
 export interface WorkflowRunWait {
   /**
@@ -98,8 +99,12 @@ export interface WorkflowAgentNodeRunRecord {
   readonly trace?: readonly AgentMessagePart[]
   readonly diagnostics?: readonly JsonValue[]
   readonly error?: SixbFailure<AgentRunFailureCode>
+  /** Executions this node has used up. 0 until one takes it. */
   readonly attempt: number
+  /** Absent unless a worker holds the node. */
   readonly execution?: WorkflowAgentNodeRunExecution
+  /** Until when a hand-back holds the node back from the next claim. */
+  readonly availableAt?: Date
   readonly createdAt: Date
   readonly startedAt?: Date
   readonly completedAt?: Date
@@ -114,25 +119,17 @@ export interface CreateWorkflowAgentNodeRunInput {
   readonly createdAt?: Date
 }
 
-export interface StartWorkflowAgentNodeRunInput {
-  readonly projectId: string
-  readonly nodeRunId: string
-  readonly modelId?: string
-  readonly execution: WorkflowAgentNodeRunExecution
-  readonly startedAt?: Date
-}
-
-export interface ReclaimWorkflowAgentNodeRunInput {
-  readonly projectId: string
-  readonly nodeRunId: string
-  readonly execution: WorkflowAgentNodeRunExecution
-}
-
-export interface ConfirmWorkflowAgentNodeRunExecutionOwnershipInput {
+export interface RenewWorkflowAgentNodeRunInput {
   readonly projectId: string
   readonly nodeRunId: string
   readonly executionToken: string
-  readonly queueLeaseExpiresAt: Date
+}
+
+export interface HandBackWorkflowAgentNodeRunInput extends RenewWorkflowAgentNodeRunInput {
+  /** False hands the node back as if this execution had not happened, as a deploy's stop does. */
+  readonly spentAttempt: boolean
+  /** How long the node waits before a claim may take it again. Defaults to 0. */
+  readonly retryAfterMs?: number
 }
 
 interface FinishWorkflowAgentNodeRunBaseInput {
@@ -192,6 +189,8 @@ export interface WorkflowRunRecord {
   /** Executions this stretch of the run has used up: a resume from `waiting` starts over at 1. */
   readonly attempt: number
   readonly execution?: WorkflowRunExecution
+  /** Until when a hand-back holds the run back from the next claim. */
+  readonly availableAt?: Date
   /** Set while the run is `waiting`. A run parked by an older version may have none. */
   readonly wait?: WorkflowRunWait
   /**
@@ -282,20 +281,20 @@ export interface QueueWorkflowRunInput {
   readonly concurrencyKey?: string
 }
 
-export type ConfirmWorkflowRunExecutionOwnershipInput = ConfirmRunExecutionInput
-
-export interface ClaimWorkflowRunInput extends ClaimRunInput {
+/** `claimNext` for workflow runs, with what the claiming worker knows of the workflows it runs. */
+export interface ClaimNextWorkflowRunInput extends ClaimNextRunInput {
   /**
    * The shape hash of every workflow the claiming worker defines, by workflow id. A run it starts
    * records its workflow's; one it takes back records it once checked (`recordDefinition`). A run
-   * of any other workflow is left as it is, `unknown`: the workflow was removed, or is newer than
-   * this worker. Without it, nothing is checked or recorded.
+   * of any other workflow is left as it is, for a worker that defines it: the workflow was removed,
+   * or is newer than this worker.
    */
-  readonly definitionHashes?: ReadonlyMap<string, string>
+  readonly definitionHashes: ReadonlyMap<string, string>
   /**
    * How many runs of each workflow may be in progress per concurrency key, by workflow id. A queued
    * run with a key starts only while fewer than that many runs of its key are running or waiting,
-   * or queued before it; otherwise it is `waiting`, and keeps its job. Without it, nothing waits.
+   * or queued before it; otherwise it stays queued, and the run that ends makes room for it.
+   * Without it, nothing waits.
    */
   readonly concurrencyLimits?: ReadonlyMap<string, number>
 }
@@ -306,6 +305,11 @@ export interface ListLostWorkflowRunsInput extends ListLostRunsInput {
    * are in progress. A workflow left out counts as limit 1: its key's next run is looked at once
    * nothing of its key is in progress.
    */
+  readonly concurrencyLimits?: ReadonlyMap<string, number>
+}
+
+/** `cancelLost` of a workflow run, which judges a queued run with a key as `listLost` does. */
+export interface CancelLostWorkflowRunInput extends CancelLostRunInput {
   readonly concurrencyLimits?: ReadonlyMap<string, number>
 }
 
@@ -324,11 +328,6 @@ export interface WorkflowConcurrencyKeyInput {
   readonly workflowId: string
   readonly concurrencyKey: string
 }
-
-/** A claim, or `unknown`: the run would have been taken, but its workflow isn't one the worker knows. */
-export type WorkflowRunClaim =
-  | RunClaim<WorkflowRunRecord>
-  | { readonly outcome: "unknown"; readonly run: WorkflowRunRecord }
 
 /**
  * Parks a running run on one of its running nodes. Both become `waiting` in one transaction, which
@@ -735,7 +734,7 @@ export interface WorkflowChildRunStorage {
   }): Promise<WorkflowChildRunCounts>
   /**
    * The children of a node admitted at `admittedAt` and still queued: the ones a batch queued, or
-   * a child's end, admitted. Their jobs are asked for after that commit, and only theirs.
+   * a child's end, admitted.
    */
   admitted(params: {
     readonly projectId: string
@@ -759,22 +758,34 @@ export interface WorkflowRunStorage {
   readonly joins: WorkflowRunJoinStorage
 
   queue(input: QueueWorkflowRunInput): Promise<WorkflowRunRecord>
-  /** Takes the run for one execution, or says why this delivery cannot. */
-  startOrReclaim(input: ClaimWorkflowRunInput): Promise<WorkflowRunClaim>
-  /** Projects a renewed queue lease onto the run. */
-  confirmExecutionOwnership(
-    input: ConfirmWorkflowRunExecutionOwnershipInput
-  ): Promise<WorkflowRunRecord>
-  /** Hands the run back. Does nothing once the token no longer holds a running run. */
-  releaseExecution(input: ReleaseRunExecutionInput): Promise<void>
+  /**
+   * Takes the oldest run of the project that is ready, on the store's clock, of a workflow the
+   * worker defines: a queued run its parent and its concurrency key let start, a running one whose
+   * lease ended, or a waiting one that is due (`wait.wakeAt`), which it takes as it waits, for its
+   * resume to check what woke it. The claim holds it for `RUN_LEASE_MS`. A hand-back
+   * (`availableAt`) holds a run back until its time. Concurrent claims take different runs.
+   */
+  claimNext(input: ClaimNextWorkflowRunInput): Promise<TakenRun<WorkflowRunRecord> | null>
+  /** Extends the lease by `RUN_LEASE_MS` from now. False once the token no longer holds the run. */
+  renew(input: RenewRunInput): Promise<boolean>
+  /**
+   * Ends the lease now, so the next claim takes the run, running or waiting, after `retryAfterMs`.
+   * False once it is not the token's.
+   */
+  handBack(input: HandBackRunInput): Promise<boolean>
   /**
    * `ListLostRuns`, with one rule of its own: a queued run with a concurrency key is lost only
    * when it is the oldest queued run of its key, fewer runs of its key than its workflow's limit
    * are running or waiting, and that has been so since before `queuedBefore` (`roomSince`). A run
-   * held behind others is not lost, however long it waits: the run that ends wakes it.
+   * held behind others is not lost, however long it waits: the run that ends makes room for it.
    */
   listLost(input: ListLostWorkflowRunsInput): Promise<readonly LostWorkflowRunRecord[]>
-  /** Runs left waiting past their wake time: the ones whose resume job may have been lost. */
+  /**
+   * Ends the run and its active nodes in one transaction, only while `listLost` would still list it:
+   * null when a claim took it since. Its children are the caller's.
+   */
+  cancelLost(input: CancelLostWorkflowRunInput): Promise<WorkflowRunRecord | null>
+  /** Runs left waiting past their wake time: the runs pass ends those due for a week. */
   listDue(input: ListDueWorkflowRunsInput): Promise<readonly WorkflowRunRecord[]>
   /** Parks the run on a running node, fenced by the execution's token. */
   park(input: ParkWorkflowRunInput): Promise<ParkedWorkflowRun>
@@ -791,8 +802,7 @@ export interface WorkflowRunStorage {
   /** Takes a waiting run back to `running` for the execution that resumes it. */
   resume(input: ResumeWorkflowRunInput): Promise<ResumedWorkflowRun>
   /**
-   * The queued run of a key that starts next, oldest requested first: the one a run that ends
-   * wakes, and the one a request joins. In a transaction it locks the key first, until the
+   * The queued run of a key that starts next, oldest requested first: the one a request joins. In a transaction it locks the key first, until the
    * transaction ends, as a claim of a run of that key does: two requests that both find nothing
    * cannot both queue a run, and a run cannot start between a request joining it and its commit.
    *
@@ -835,11 +845,16 @@ export interface WorkflowRunStorage {
 
 export interface WorkflowAgentNodeRunStorage {
   create(input: CreateWorkflowAgentNodeRunInput): Promise<WorkflowAgentNodeRunRecord>
-  start(input: StartWorkflowAgentNodeRunInput): Promise<WorkflowAgentNodeRunRecord>
-  reclaim(input: ReclaimWorkflowAgentNodeRunInput): Promise<WorkflowAgentNodeRunRecord>
-  confirmExecutionOwnership(
-    input: ConfirmWorkflowAgentNodeRunExecutionOwnershipInput
-  ): Promise<WorkflowAgentNodeRunRecord>
+  /**
+   * Takes the oldest node of the project that is ready, on the store's clock: a queued node starts,
+   * and a running one whose lease ended resumes under a new token, unless a hand-back holds it back.
+   * The claim holds it for `RUN_LEASE_MS`. Concurrent claims take different nodes.
+   */
+  claimNext(input: ClaimNextRunInput): Promise<TakenRun<WorkflowAgentNodeRunRecord> | null>
+  /** Extends the lease by `RUN_LEASE_MS` from now. False once the token no longer holds the node. */
+  renew(input: RenewWorkflowAgentNodeRunInput): Promise<boolean>
+  /** Ends the lease now, so the next claim takes the node. False once it is not the token's. */
+  handBack(input: HandBackWorkflowAgentNodeRunInput): Promise<boolean>
   cancel(input: CancelWorkflowAgentNodeRunInput): Promise<WorkflowAgentNodeRunRecord>
   finish(input: FinishWorkflowAgentNodeRunInput): Promise<WorkflowAgentNodeRunRecord>
   getByNodeRunId(params: {

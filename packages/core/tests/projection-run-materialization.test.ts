@@ -1,12 +1,11 @@
 import { describe, expect, test } from "bun:test"
 import type { ProjectionMaterializationIdentity } from "../src/materialization/model"
-import type { ExecutionStorage } from "../src/storage/executions/types"
 import { InMemoryStorage } from "../src/storage/in-memory/index"
-import type {
-  ProjectionRunStorage,
-  StartOrReclaimProjectionRunInput,
-} from "../src/storage/projection-runs/types"
-import { createTestActionRunRecord } from "../src/testing"
+import {
+  createTestActionRunRecord,
+  reclaimTestProjectionRun,
+  startTestProjectionRun,
+} from "../src/testing"
 
 function actionRunInput(id: string) {
   return {
@@ -59,8 +58,7 @@ test("telemetry runs move progress only through bounded, unexhausted checkpoints
     target: { objectTypeId: "Device" },
     fixedBatchSize: 2,
   } as const
-  await admitProjectionRun(storage.executions, storage.projectionRuns, input)
-  const { execution } = await storage.projectionRuns.startOrReclaim(input)
+  const { execution } = await startTestProjectionRun(storage, input)
   const batch = {
     id: "telemetry-run",
     projectId: "project",
@@ -102,30 +100,6 @@ test("telemetry runs move progress only through bounded, unexhausted checkpoints
   ).rejects.toThrow("already exhausted")
 })
 
-async function admitProjectionRun(
-  executions: ExecutionStorage,
-  projectionRuns: ProjectionRunStorage,
-  input: StartOrReclaimProjectionRunInput
-): Promise<void> {
-  const executionId = `execution:${input.id}`
-  await executions.create({
-    id: executionId,
-    projectId: input.projectId,
-    executor: { type: "primitive", kind: "projection", runId: input.id },
-    source: {
-      type: "datasetVersion",
-      datasetId: input.identity.datasetVersion.datasetId,
-      versionId: input.identity.datasetVersion.versionId,
-    },
-    correlationId: input.id,
-    authorizationRef: {
-      type: "trustedPrimitive",
-      primitive: { kind: "projection", id: input.identity.projectionId, runId: input.id },
-    },
-  })
-  await projectionRuns.queue({ ...input, executionId })
-}
-
 describe("in-memory run root lock", () => {
   test("fences source staging with the current projection execution token", async () => {
     const storage = new InMemoryStorage()
@@ -135,8 +109,7 @@ describe("in-memory run root lock", () => {
       identity: replacementIdentity,
       target: { objectTypeId: "Device" },
     } as const
-    await admitProjectionRun(storage.executions, storage.projectionRuns, start)
-    const first = await storage.projectionRuns.startOrReclaim(start)
+    const first = await startTestProjectionRun(storage, start)
     const source = { projectionId: replacementIdentity.projectionId }
     await storage.ontology.sources.beginMaterialization({
       projectId: "project",
@@ -152,7 +125,10 @@ describe("in-memory run root lock", () => {
       createdAt: "2026-01-01T00:00:01.000Z",
     })
 
-    const reclaimed = await storage.projectionRuns.startOrReclaim(start)
+    const reclaimed = await reclaimTestProjectionRun(storage.projectionRuns, {
+      projectId: "project",
+      execution: first.execution,
+    })
     await expect(
       storage.ontology.sources.stageRows({
         projectId: "project",
@@ -181,8 +157,7 @@ describe("in-memory run root lock", () => {
       identity: replacementIdentity,
       target: { objectTypeId: "Device" },
     } as const
-    await admitProjectionRun(storage.executions, storage.projectionRuns, projectionInput)
-    const projection = await storage.projectionRuns.startOrReclaim(projectionInput)
+    const projection = await startTestProjectionRun(storage, projectionInput)
     const actionRun = await createTestActionRunRecord(
       storage.executions,
       actionRunInput("action-run")

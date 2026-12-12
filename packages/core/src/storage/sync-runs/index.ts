@@ -1,5 +1,4 @@
 export { SyncRunError } from "./errors"
-export { canRequeueSyncRunAfterEnqueueFailure } from "./idempotency"
 export { InMemorySyncRunStorage } from "./in-memory"
 export type {
   FinishSyncRunInput,

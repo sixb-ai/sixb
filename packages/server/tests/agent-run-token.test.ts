@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setSystemTime, test } from "bun:test"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
@@ -21,7 +21,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   link,
   param,
@@ -57,13 +56,23 @@ import {
   createTestAgentExecution,
   createTestSixb,
   createTestWorkflowExecution,
-  startTestRun,
+  startTestWorkflowRun,
 } from "@sixb/core/testing"
 import { Elysia } from "elysia"
 import { registerAgentApprovalRoutes } from "../src/routes/agent-approvals"
 import { registerAgentRoutes } from "../src/routes/agents"
 import { createSixbApi, SixbServer } from "../src/server"
 import { createTestBrowserPolicy } from "./helpers"
+
+/** Runs `start` with the clock pinned at `time`, so the run it starts has exact times. */
+async function pinnedAt<T>(time: Date, start: () => Promise<T>): Promise<T> {
+  setSystemTime(time)
+  try {
+    return await start()
+  } finally {
+    setSystemTime()
+  }
+}
 
 const PROJECT_ID = "agent-run-token-tests"
 const NOW = new Date("2026-06-28T12:00:00.000Z")
@@ -762,7 +771,7 @@ describe("run tokens", () => {
 
     const execution = {
       token: createAgentRunExecutionToken(),
-      queueLeaseExpiresAt: new Date(Date.now() + 60_000),
+      leaseExpiresAt: new Date(Date.now() + 60_000),
     }
     await storage.agents.runs.reclaim({ projectId: PROJECT_ID, id: "parent-run-1", execution })
     await storage.agents.runs.finish({
@@ -1286,7 +1295,7 @@ describe("run tokens", () => {
       await storage.agents.runs.start({
         id: "run-2",
         projectId: PROJECT_ID,
-        execution: { token: "exec-run-2", queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+        execution: { token: "exec-run-2", leaseExpiresAt: new Date(Date.now() + 60_000) },
       })
       await storage.agents.runs.createSubagent({
         id: "child-of-run-2",
@@ -1488,7 +1497,7 @@ describe("run tokens", () => {
 
   test("rejects a run token after its projected queue ownership expires", async () => {
     const { app, apiBaseUrl } = await createRunTokenRuntime({
-      queueLeaseExpiresAt: new Date(Date.now() - 1),
+      leaseExpiresAt: new Date(Date.now() - 1),
     })
 
     const response = await app.fetch(new Request(`${apiBaseUrl}/api/object-types`))
@@ -2756,7 +2765,7 @@ async function createRunTokenRuntime(
   options: {
     readonly auth?: boolean
     readonly executionKind?: "conversation" | "subagent" | "workflow"
-    readonly queueLeaseExpiresAt?: Date
+    readonly leaseExpiresAt?: Date
     /** A workflow AI task's delivery attempt: above 1, the task was redelivered. */
     readonly attempt?: number
     /** Replaces how the device embedding model embeds, keeping its identity. */
@@ -2810,7 +2819,6 @@ async function createRunTokenRuntime(
     storage,
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: options.blobStorage ?? new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     auth: options.auth === false ? undefined : { id: "test", kind: "dev" as const },
   })
 
@@ -2844,11 +2852,12 @@ async function createRunTokenRuntime(
     input: { document: fileRefJson(completedWorkflowOutput) },
     queuedAt: NOW,
   })
-  await startTestRun(storage.workflowRuns, {
-    id: "completed-workflow-run",
-    projectId: PROJECT_ID,
-    startedAt: NOW,
-  })
+  await pinnedAt(NOW, () =>
+    startTestWorkflowRun(storage.workflowRuns, {
+      id: "completed-workflow-run",
+      projectId: PROJECT_ID,
+    })
+  )
   await storage.workflowRuns.nodes.start({
     id: "completed-workflow-node",
     projectId: PROJECT_ID,
@@ -2903,9 +2912,9 @@ async function createRunTokenRuntime(
       : options.executionKind === "subagent"
         ? "child-run-1"
         : "run-1"
-  const execution = {
+  let execution = {
     token: createAgentRunExecutionToken(),
-    queueLeaseExpiresAt: options.queueLeaseExpiresAt ?? new Date(Date.now() + 60_000),
+    leaseExpiresAt: options.leaseExpiresAt ?? new Date(Date.now() + 60_000),
   }
   let agentExecutionId: string
   if (options.executionKind === "workflow") {
@@ -2937,11 +2946,12 @@ async function createRunTokenRuntime(
       input: {},
       queuedAt: NOW,
     })
-    await startTestRun(storage.workflowRuns, {
-      id: "parent-workflow-run",
-      projectId: PROJECT_ID,
-      startedAt: NOW,
-    })
+    await pinnedAt(NOW, () =>
+      startTestWorkflowRun(storage.workflowRuns, {
+        id: "parent-workflow-run",
+        projectId: PROJECT_ID,
+      })
+    )
     await storage.workflowRuns.nodes.start({
       id: runId,
       projectId: PROJECT_ID,
@@ -2968,25 +2978,26 @@ async function createRunTokenRuntime(
       prompt: "Inspect devices.",
       createdAt: NOW,
     })
-    await storage.workflowRuns.agentNodes.start({
-      projectId: PROJECT_ID,
-      nodeRunId: runId,
-      execution,
-      startedAt: NOW,
-    })
-    for (let attempt = 1; attempt < (options.attempt ?? 1); attempt += 1) {
-      await storage.workflowRuns.agentNodes.reclaim({
+    // A worker claims the node; each attempt past the first follows a failed one handed back.
+    const agentNodes = storage.workflowRuns.agentNodes
+    let claimed = (await agentNodes.claimNext({ projectId: PROJECT_ID }))?.run.execution
+    for (let attempt = 1; attempt < (options.attempt ?? 1) && claimed; attempt += 1) {
+      await agentNodes.handBack({
         projectId: PROJECT_ID,
         nodeRunId: runId,
-        execution,
+        executionToken: claimed.token,
+        spentAttempt: true,
       })
+      claimed = (await agentNodes.claimNext({ projectId: PROJECT_ID }))?.run.execution
     }
+    if (!claimed) throw new Error("Expected the workflow agent node to be claimed.")
+    execution = claimed
   } else if (options.executionKind === "subagent") {
     const parentRunId = "parent-run-1"
     const parentExecutionId = await createMainAgentExecution(storage, parentRunId, options)
     const parentExecution = {
       token: createAgentRunExecutionToken(),
-      queueLeaseExpiresAt: new Date(Date.now() + 60_000),
+      leaseExpiresAt: new Date(Date.now() + 60_000),
     }
     await storage.agents.threads.create({
       id: threadId,

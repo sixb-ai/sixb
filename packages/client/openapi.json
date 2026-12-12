@@ -23636,9 +23636,6 @@
                           "runId": {
                             "type": "string"
                           },
-                          "jobId": {
-                            "type": "string"
-                          },
                           "syncId": {
                             "type": "string"
                           },
@@ -23652,7 +23649,7 @@
                             "type": "boolean"
                           }
                         },
-                        "required": ["runId", "jobId", "syncId", "queuedAt", "created"],
+                        "required": ["runId", "syncId", "queuedAt", "created"],
                         "additionalProperties": false
                       }
                     }
@@ -25186,9 +25183,6 @@
                     "runId": {
                       "type": "string"
                     },
-                    "jobId": {
-                      "type": "string"
-                    },
                     "pipelineId": {
                       "type": "string"
                     },
@@ -25199,7 +25193,7 @@
                       "type": "boolean"
                     }
                   },
-                  "required": ["runId", "jobId", "pipelineId", "queuedAt", "created"],
+                  "required": ["runId", "pipelineId", "queuedAt", "created"],
                   "additionalProperties": false
                 }
               }
@@ -36135,9 +36129,6 @@
                     "runId": {
                       "type": "string"
                     },
-                    "jobId": {
-                      "type": "string"
-                    },
                     "workflowId": {
                       "type": "string"
                     },
@@ -36148,7 +36139,7 @@
                       "type": "boolean"
                     }
                   },
-                  "required": ["runId", "jobId", "workflowId", "queuedAt", "created"],
+                  "required": ["runId", "workflowId", "queuedAt", "created"],
                   "additionalProperties": false
                 }
               }

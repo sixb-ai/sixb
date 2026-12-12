@@ -1,13 +1,10 @@
 import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 import { SYSTEM_PRINCIPAL } from "../auth"
-import { reportRunFailure } from "../error-reporting/capability"
-import { captureSixbFailure } from "../errors/internal"
 import type { DomainEventLog } from "../events"
 import type { RunDispatcher } from "../execution/dispatch"
 import { createPrimitiveExecutionRecord } from "../execution/durable"
 import type { SchemaOrRef, ValueType } from "../ontology"
-import type { Queues } from "../queues"
 import type { SixbDefinitions } from "../runtime/definitions"
 import { assertParamArtifactsUpdatable } from "../shared/params/artifact-refs"
 import { assertParamUsersActive } from "../shared/params/user-refs"
@@ -18,10 +15,9 @@ import type {
   WorkflowRunRecord,
   WorkflowRunStorage,
 } from "../storage"
-import { WORKFLOW_RUN_FAILURE_CODES, WorkflowRunError } from "../storage"
-import { joinJobId } from "../workers/job-ids"
-import { runAdmissionTransaction } from "../workers/queued-run-dispatch"
-import { wakeNextWorkflowRun, workflowRunConcurrencyKey } from "./concurrency"
+import { WorkflowRunError } from "../storage"
+import { runAdmissionTransaction } from "../workers/run-admission"
+import { workflowRunConcurrencyKey } from "./concurrency"
 import { WorkflowValidationError } from "./errors"
 import type { WorkflowRunRequestResult } from "./request"
 import { snapshotWorkflowInput } from "./snapshot"
@@ -39,7 +35,6 @@ export interface AutomaticWorkflowRunDispatchInput {
   readonly scheduleId: string
   readonly source: AutomaticWorkflowExecutionSource
   readonly correlationId: string
-  readonly metadata?: Readonly<Record<string, string>>
 }
 
 export type WorkflowRunDispatchPort = RunDispatcher<
@@ -51,29 +46,25 @@ export interface WorkflowRunDispatcherDependencies {
   readonly id: string
   readonly definitions: Pick<SixbDefinitions, "ontology" | "workflows">
   readonly storage: Storage
-  readonly queues: Pick<Queues, "workflows">
   readonly events: DomainEventLog
 }
 
 interface DispatchWorkflowRunInput {
-  readonly errorReporterHost: object
   readonly projectId: string
   readonly workflow: WorkflowDefinition
   readonly valueTypesById: ReadonlyMap<string, ValueType>
   readonly storage: Storage
-  readonly queue: Queues["workflows"]
   readonly events: DomainEventLog
   readonly runId?: string
   readonly input?: Readonly<Record<string, unknown>>
   readonly source?: WorkflowRunSource
-  readonly metadata?: Readonly<Record<string, string>>
   /**
    * The artifacts among these that the run's requester may change, to check a new run's input as
    * them.
    * Automatic runs have no requester: their input is stored data, never checked against a reader.
    */
   readonly updatableArtifacts?: (artifactIds: ReadonlySet<string>) => Promise<ReadonlySet<string>>
-  /** Automatic callers own publication retries; validate provenance before any replay effect. */
+  /** An automatic run names its run: one it already created must carry its provenance. */
   readonly validateExistingRun?: (run: WorkflowRunRecord) => Promise<void>
   /** The same, for a join an earlier delivery of an automatic request recorded. */
   readonly validateExistingJoin?: (join: WorkflowRunJoinRecord) => void
@@ -120,12 +111,10 @@ export class WorkflowRunDispatcher implements WorkflowRunDispatchPort {
     }
 
     return dispatchWorkflowRun({
-      errorReporterHost: this.dependencies,
       projectId: this.dependencies.id,
       workflow,
       valueTypesById: this.dependencies.definitions.ontology.getValueTypesById(),
       storage: this.dependencies.storage,
-      queue: this.dependencies.queues.workflows,
       events: this.dependencies.events,
       runId: input.runId,
       input: input.input,
@@ -135,7 +124,6 @@ export class WorkflowRunDispatcher implements WorkflowRunDispatchPort {
         eventId: input.source.eventId,
         principal: SYSTEM_PRINCIPAL,
       },
-      metadata: input.metadata,
       validateExistingRun: (run) => assertAutomaticExecutionIdentity(this.dependencies, input, run),
       validateExistingJoin: (join) => assertAutomaticJoinIdentity(input, join),
       createExecution: async (executionId, runId) =>
@@ -153,24 +141,22 @@ export class WorkflowRunDispatcher implements WorkflowRunDispatchPort {
   }
 }
 
-/** Persist a workflow execution and run before publishing its queue job. */
+/**
+ * Persist a workflow execution and its queued run, join a queued run of its key, or find what
+ * already answers this request. The run is the work: a workflow worker claims it from its table.
+ */
 export async function dispatchWorkflowRun(
   input: DispatchWorkflowRunInput
 ): Promise<WorkflowRunRequestResult> {
   const request = prepareWorkflowRun(input)
   const persisted = await persistWorkflowRun(input, request)
-  if ("joined" in persisted) return joinWorkflowRun(input, persisted)
+  if ("joined" in persisted) return existingWorkflowRunResult(persisted.run)
 
   if (!persisted.created) {
     await input.validateExistingRun?.(persisted.run)
-    if (input.validateExistingRun && persisted.run.status === "queued") {
-      // A queued run is also the recoverable intent when publication never completed.
-      // Reuse the provider job identity, including after a successful but unacknowledged enqueue.
-      await enqueueWorkflowRun(input, persisted.run)
-    }
     return existingWorkflowRunResult(persisted.run)
   }
-  return publishWorkflowRun(input, persisted)
+  return announceWorkflowRun(input, persisted)
 }
 
 function prepareWorkflowRun(input: DispatchWorkflowRunInput): PreparedWorkflowRun {
@@ -349,54 +335,10 @@ async function answerJoin(
   return { run, created: false, joined: true, join, replayed: true }
 }
 
-/**
- * A request that joined a queued run gets that run back. Its own job may be gone, so the request
- * brings one under the join id: however many join, the run gets one more job, as syncs do. A
- * repeat of a request that joined asks for that job again only as a trigger does, for a run still
- * queued: a caller repeating itself is answered, as for any run it already has.
- */
-async function joinWorkflowRun(
-  input: DispatchWorkflowRunInput,
-  joined: Extract<PersistedWorkflowRun, { readonly joined: true }>
-): Promise<WorkflowRunRequestResult> {
-  const { run } = joined
-  const republish = !joined.replayed || (input.validateExistingJoin && run.status === "queued")
-  if (!republish) return existingWorkflowRunResult(run)
-
-  const jobId = joinJobId(run.id)
-
-  const [job] = await input.queue.enqueue({
-    projectId: input.projectId,
-    jobs: [
-      {
-        id: jobId,
-        type: "workflow.run.requested",
-        payload: { runId: run.id },
-        ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
-      },
-    ],
-  })
-  if (!job || job.id !== jobId) {
-    throw new WorkflowRunError(`[Sixb] Queue did not acknowledge workflow run '${run.id}'.`)
-  }
-
-  return { ...existingWorkflowRunResult(run), jobId }
-}
-
-async function publishWorkflowRun(
+async function announceWorkflowRun(
   input: DispatchWorkflowRunInput,
   persisted: Extract<PersistedWorkflowRun, { readonly created: true }>
 ): Promise<WorkflowRunRequestResult> {
-  let job: Awaited<ReturnType<Queues["workflows"]["enqueue"]>>[number] | undefined
-  try {
-    job = await enqueueWorkflowRun(input, persisted.run)
-  } catch (error) {
-    // Automatic dispatch retries the same run. Do not turn an uncertain enqueue into
-    // a terminal business failure: the queue may have accepted it before losing the reply.
-    if (!input.validateExistingRun) await failWorkflowRunPublication(input, persisted.run, error)
-    throw error
-  }
-
   await input.events.emit(
     {
       events: [
@@ -406,7 +348,6 @@ async function publishWorkflowRun(
             workflowId: persisted.run.workflowId,
             runId: persisted.run.id,
             queuedAt: persisted.queuedAt.toISOString(),
-            ...(job?.id ? { jobId: job.id } : {}),
             ...(input.source === undefined ? {} : { source: input.source }),
             ...(persisted.run.concurrencyKey === undefined
               ? {}
@@ -423,61 +364,8 @@ async function publishWorkflowRun(
     workflowId: persisted.run.workflowId,
     runId: persisted.run.id,
     queuedAt: persisted.queuedAt.toISOString(),
-    jobId: job?.id,
     created: true,
   }
-}
-
-async function enqueueWorkflowRun(
-  input: DispatchWorkflowRunInput,
-  run: WorkflowRunRecord
-): Promise<Awaited<ReturnType<Queues["workflows"]["enqueue"]>>[number]> {
-  const [job] = await input.queue.enqueue({
-    projectId: input.projectId,
-    jobs: [
-      {
-        // Stable, so publishing a run's job twice leaves one job in the queue.
-        id: run.id,
-        type: "workflow.run.requested",
-        payload: { runId: run.id },
-        ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
-      },
-    ],
-  })
-  if (!job || job.id !== run.id) {
-    throw new WorkflowRunError(`[Sixb] Queue did not acknowledge workflow run '${run.id}'.`)
-  }
-  return job
-}
-
-async function failWorkflowRunPublication(
-  input: DispatchWorkflowRunInput,
-  run: WorkflowRunRecord,
-  error: unknown
-): Promise<void> {
-  const workflowRuns = input.storage.workflowRuns
-  if (!workflowRuns) {
-    throw new WorkflowValidationError("[Sixb] Workflow run storage is not configured.")
-  }
-  const failure = captureSixbFailure(error, {
-    allowedCodes: WORKFLOW_RUN_FAILURE_CODES,
-    defaultCode: "internal.unexpected",
-    details: { workflowId: run.workflowId, runId: run.id },
-  })
-  const failed = await workflowRuns.finish({
-    projectId: input.projectId,
-    id: run.id,
-    status: "failed",
-    error: failure,
-  })
-  // A younger run of its key may wait behind it, as a run requested before it.
-  await wakeNextWorkflowRun(input.queue, workflowRuns, failed)
-  reportRunFailure(input.errorReporterHost, error, {
-    projectId: input.projectId,
-    runKind: "workflow",
-    run: { runId: run.id, workflowId: run.workflowId },
-    failure,
-  })
 }
 
 function resolveWorkflowRunId(runId: string | undefined): string {

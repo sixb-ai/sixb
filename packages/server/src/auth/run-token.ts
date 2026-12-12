@@ -201,7 +201,7 @@ async function resolveRunState(
     tokenState.run.status !== "running" ||
     ("cancelRequestedAt" in tokenState.run && tokenState.run.cancelRequestedAt) ||
     !tokenState.run.execution ||
-    tokenState.run.execution.queueLeaseExpiresAt.getTime() <= Date.now() ||
+    tokenState.run.execution.leaseExpiresAt.getTime() <= Date.now() ||
     !isValidAgentRunToken({
       projectId: host.id,
       runId,

@@ -16,6 +16,7 @@ import { emptyGrantIndex } from "../src/authorization/types"
 import { bindDurableAgentExecution } from "../src/execution/agent"
 import { bindRequestExecution } from "../src/execution/request"
 import { createTestAgentExecution, createTestSixb } from "../src/testing"
+import { takeJobs } from "./ready-jobs"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
 // The rules a run publishes by, wherever it runs: the session holds them in a worker, and the API
@@ -87,7 +88,7 @@ async function setup() {
   const started = await storage.agents.runs.start({
     projectId,
     id: "run_bob",
-    execution: { token: "exec_bob", queueLeaseExpiresAt: new Date("2099-01-01") },
+    execution: { token: "exec_bob", leaseExpiresAt: new Date("2099-01-01") },
   })
 
   // Signed in with a session, as a person asking in the app is.
@@ -323,14 +324,9 @@ describe("a run's artifacts", () => {
     expect(query).toHaveBeenCalledTimes(1)
 
     jest.setSystemTime(new Date(Date.now() + BOARD_PREVIEW_JOB.settleMs))
-    const [claimed] = await deps.queues.renders.claim({
-      projectId,
-      workerId: "test",
-      limit: 10,
-      leaseMs: 3_600_000,
-    })
-    expect(claimed?.job).toMatchObject({
-      type: "artifact.previews.requested",
+    const [claimed] = await takeJobs(deps.storage.jobs, projectId)
+    expect(claimed).toMatchObject({
+      kind: "artifact.previews",
       payload: {
         artifactId: published.artifact.id,
         version: 1,
@@ -423,7 +419,7 @@ describe("a run's artifacts", () => {
     const startedChild = await storage.agents.runs.start({
       projectId,
       id: "run_bob_child",
-      execution: { token: "exec_child", queueLeaseExpiresAt: new Date("2099-01-01") },
+      execution: { token: "exec_child", leaseExpiresAt: new Date("2099-01-01") },
     })
     const child = agentRunArtifacts(
       { projectId, storage, domainEvents: { emit: async () => {} }, broker: new InMemoryBroker() },

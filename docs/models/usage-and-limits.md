@@ -34,10 +34,8 @@ interrupted while it streamed stays in usage with its usage unknown, since the p
 billed it. Under a limit, that unknown
 usage blocks the calls after it, as any call that fails mid-stream does.
 
-Keep the [workers](../deployment/overview.md#start-services) running so accounting can recover
-from temporary storage failures. `sixb dev` and automatic `sixb serve worker-group` selection
-include the required worker. If you select worker types explicitly, include `agent`, even
-for projects that only use decision, embedding, or audio models. Accounting recovery does not require a sandbox.
+Every call is recorded before its answer is returned. When storage cannot record it after a few
+quick retries, the call fails, and the agent run or request that made it fails with it.
 
 ## Set a monthly limit
 

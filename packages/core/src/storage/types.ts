@@ -12,6 +12,7 @@ import type { DatasetIngestStorage } from "./dataset-ingest"
 import type { ExecutionStorage } from "./executions"
 import type { FileDownloadGrantStorage } from "./file-download-grants"
 import type { FileUploadSessionStore } from "./file-upload-sessions"
+import type { JobStorage } from "./jobs"
 import type { LakeRetentionRunStorage } from "./lake-retention-runs"
 import type { MaintenanceHeartbeatStorage } from "./maintenance-heartbeats"
 import type { ObjectStorage } from "./objects/types"
@@ -213,10 +214,10 @@ export type {
 export { PipelineRunError } from "./pipeline-runs"
 export type {
   AdvanceProjectionTelemetryCheckpointInput,
+  ClaimedProjectionRun,
   FinishProjectionRunInput,
   LinkProjectionRunRecord,
   LinkProjectionTarget,
-  ListLapsedProjectionRunsInput,
   ListProjectionRunsInput,
   ListProjectionRunsResult,
   LockProjectionRunForMaterializationInput,
@@ -231,14 +232,12 @@ export type {
   ProjectionRunStorage,
   ProjectionTarget,
   ProjectionTelemetryCheckpoint,
-  StartOrReclaimProjectionRunInput,
   TelemetryProjectionRunRecord,
   UpdateProjectionRunInput,
 } from "./projection-runs"
 export {
   PROJECTION_RUN_FAILURE_CODES,
   ProjectionRunError,
-  ProjectionRunHeldError,
 } from "./projection-runs"
 export type {
   CreateShareGrantInput,
@@ -300,16 +299,16 @@ export type {
 } from "./webhook-runs"
 export { WEBHOOK_RUN_FAILURE_CODES, WebhookRunError } from "./webhook-runs"
 export type {
+  CancelLostWorkflowRunInput,
   CancelledWorkflowRun,
   CancelWorkflowAgentNodeRunInput,
   CancelWorkflowRunInput,
-  ClaimWorkflowRunInput,
-  ConfirmWorkflowAgentNodeRunExecutionOwnershipInput,
-  ConfirmWorkflowRunExecutionOwnershipInput,
+  ClaimNextWorkflowRunInput,
   CreateWorkflowAgentNodeRunInput,
   FinishWorkflowAgentNodeRunInput,
   FinishWorkflowNodeRunInput,
   FinishWorkflowRunInput,
+  HandBackWorkflowAgentNodeRunInput,
   ListDueWorkflowRunsInput,
   ListLostWorkflowRunsInput,
   ListWorkflowAgentNodeRunsInput,
@@ -322,13 +321,12 @@ export type {
   ParkedWorkflowRun,
   ParkWorkflowRunInput,
   QueueWorkflowRunInput,
-  ReclaimWorkflowAgentNodeRunInput,
   RecordWorkflowRunDefinitionInput,
   RecordWorkflowRunJoinInput,
   RegisterWorkflowDefinitionsInput,
+  RenewWorkflowAgentNodeRunInput,
   ResumedWorkflowRun,
   ResumeWorkflowRunInput,
-  StartWorkflowAgentNodeRunInput,
   StartWorkflowNodeRunInput,
   WakeWorkflowRunInput,
   WokenWorkflowRun,
@@ -348,7 +346,6 @@ export type {
   WorkflowNodeRunStorage,
   WorkflowNodeRunType,
   WorkflowNodeShape,
-  WorkflowRunClaim,
   WorkflowRunExecution,
   WorkflowRunFailureCode,
   WorkflowRunJoinRecord,
@@ -367,6 +364,7 @@ export {
 } from "./workflow-runs"
 
 import type { Branches } from "../provider-branches"
+import type { ProviderScope } from "../provider-scope"
 
 export interface StorageTransactionOptions {
   /**
@@ -378,6 +376,12 @@ export interface StorageTransactionOptions {
 }
 
 export interface Storage {
+  /**
+   * `"process"` when no other process can read these rows. Work waits in them, so production roles
+   * refuse to start on such a storage: a worker there would claim only what its own process wrote.
+   * A storage that leaves it out is taken to reach every process that opens it.
+   */
+  readonly scope?: ProviderScope
   objects: ObjectStorage
   timeseries: TimeseriesStorage
   ontology: OntologyStorage
@@ -403,6 +407,8 @@ export interface Storage {
   hostedBranches?: HostedBranchStorage
   maintenanceHeartbeats?: MaintenanceHeartbeatStorage
   lakeRetentionRuns?: LakeRetentionRunStorage
+  /** Work that belongs to no run, claimed and leased as runs are. */
+  jobs: JobStorage
   connectorConnections?: ConnectorConnectionStorage
   activity?: ActivityStorage
 

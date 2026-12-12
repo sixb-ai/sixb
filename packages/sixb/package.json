@@ -57,7 +57,6 @@
     "@sixb/desktop": "workspace:*",
     "@sixb/ducklake": "workspace:*",
     "@sixb/pg": "workspace:*",
-    "@sixb/queues-bullmq": "workspace:*",
     "@sixb/sqlite": "workspace:*",
     "@types/bun": "latest",
     "typescript": "^5.7.0"

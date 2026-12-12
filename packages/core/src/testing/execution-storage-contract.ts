@@ -11,6 +11,7 @@ import type { ShareGrantStorage } from "../storage/share-grants"
 import type { ShareSessionStorage } from "../storage/share-sessions"
 import type { Storage } from "../storage/types"
 import type { WorkflowRunStorage } from "../storage/workflow-runs"
+import { claimTestRun } from "./run-claim"
 
 export type ExecutionStorageContractStorage = Storage & {
   readonly auth: AuthStorage
@@ -738,11 +739,10 @@ async function queueChildRuns(
   const parentNodeRunId = `${parentRunId}:node:1`
 
   await queueRun(storage, parent)
-  await runs.startOrReclaim({
+  const { execution } = await claimTestRun(runs, {
     projectId,
     id: parentRunId,
-    execution: { token: parentRunId, queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
-    claimedAt: new Date(),
+    definitionHashes: new Map([["contract.workflow", "contract-shape"]]),
   })
   await runs.nodes.start({
     projectId,
@@ -754,13 +754,13 @@ async function queueChildRuns(
     nodeId: "child",
     nodeKey: "child",
     input: {},
-    executionToken: parentRunId,
+    executionToken: execution.token,
   })
   await runs.children.queue({
     projectId,
     parentRunId,
     parentNodeRunId,
-    executionToken: parentRunId,
+    executionToken: execution.token,
     runs: children.map((child) => ({
       id: runIdOf(child),
       executionId: child.id,

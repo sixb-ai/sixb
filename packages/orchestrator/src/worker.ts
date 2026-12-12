@@ -7,10 +7,10 @@ import { type DispatchJob, JobDispatch } from "./job-dispatch"
 import { RETRY_BACKOFF } from "./retry-backoff"
 import { routeKeysForEvent } from "./route-key"
 import type {
+  OrchestratorDispatch,
   OrchestratorDispatchers,
   OrchestratorEventScheduleBinding,
   OrchestratorEventScheduleTarget,
-  OrchestratorJob,
   OrchestratorRoutes,
   OrchestratorRuntimeOptions,
 } from "./types"
@@ -31,10 +31,10 @@ export class OrchestratorWorker extends Worker {
 
   /** One subscription per event type, so a job that keeps failing holds its own type at most. */
   protected async run(signal: AbortSignal): Promise<void> {
-    const { directJobTypes, eventScheduleTypes } = deriveSubscribedTypes(this.options.routes)
+    const { directEventTypes, eventScheduleTypes } = deriveSubscribedTypes(this.options.routes)
     const consumers: Promise<void>[] = []
 
-    for (const eventType of directJobTypes) {
+    for (const eventType of directEventTypes) {
       consumers.push(consumeLiveJobs(this.options, eventType, signal))
     }
     for (const eventType of eventScheduleTypes) {
@@ -46,19 +46,19 @@ export class OrchestratorWorker extends Worker {
 }
 
 function deriveSubscribedTypes(routes: OrchestratorRoutes): {
-  readonly directJobTypes: readonly DomainEvent["type"][]
+  readonly directEventTypes: readonly DomainEvent["type"][]
   readonly eventScheduleTypes: readonly DomainEvent["type"][]
 } {
-  const directJobTypes = new Set<DomainEvent["type"]>()
+  const directEventTypes = new Set<DomainEvent["type"]>()
   const eventScheduleTypes = new Set<DomainEvent["type"]>()
 
   for (const route of routes.values()) {
-    if (route.jobs.length > 0) directJobTypes.add(route.eventType)
+    if (route.dispatches.length > 0) directEventTypes.add(route.eventType)
     if ((route.eventSchedules?.length ?? 0) > 0) eventScheduleTypes.add(route.eventType)
   }
 
   return {
-    directJobTypes: [...directJobTypes],
+    directEventTypes: [...directEventTypes],
     eventScheduleTypes: [...eventScheduleTypes],
   }
 }
@@ -134,10 +134,10 @@ function directJobs(
 ): readonly DispatchJob[] {
   return events.flatMap((event) =>
     routeKeysForEvent(event).flatMap((key) =>
-      (options.routes.get(key)?.jobs ?? []).map((item) => ({
+      (options.routes.get(key)?.dispatches ?? []).map((item) => ({
         event,
-        target: directJobTarget(item),
-        dispatch: () => enqueueDirectJob(options, event, item),
+        target: directTarget(item),
+        dispatch: () => dispatchDirect(options, event, item),
       }))
     )
   )
@@ -160,22 +160,22 @@ function eventScheduleJobs(
   )
 }
 
-function directJobTarget(item: OrchestratorJob): string {
-  switch (item.queue) {
-    case "syncRuns":
-      return `sync:${item.job.payload.syncId}`
+function directTarget(item: OrchestratorDispatch): string {
+  switch (item.dispatcher) {
+    case "syncs":
+      return `sync:${item.request.payload.syncId}`
     case "pipelines":
-      return `pipeline:${item.job.payload.pipelineId}`
+      return `pipeline:${item.request.payload.pipelineId}`
     case "projections":
-      return `projection:${item.job.payload.projectionId}`
+      return `projection:${item.request.payload.projectionId}`
     case "workflows":
-      return `workflow:${item.job.payload.workflowId}`
+      return `workflow:${item.request.payload.workflowId}`
   }
 }
 
 function eventScheduleTarget(target: OrchestratorEventScheduleTarget): string {
-  switch (target.queue) {
-    case "syncRuns":
+  switch (target.dispatcher) {
+    case "syncs":
       return `sync:${target.syncId}`
     case "pipelines":
       return `pipeline:${target.pipelineId}`
@@ -196,7 +196,7 @@ async function dispatchEventSchedule(
   )
   if (!match) return
 
-  await enqueueEventScheduleTarget(options, sourceEvent, scheduleId, match.event, target)
+  await dispatchEventScheduleTarget(options, sourceEvent, scheduleId, match.event, target)
 }
 
 /**
@@ -228,14 +228,13 @@ function readsEvent<T>(
   }
 }
 
-async function enqueueDirectJob(
+async function dispatchDirect(
   options: OrchestratorRuntimeOptions,
   sourceEvent: StoredDomainEvent,
-  item: OrchestratorJob
+  item: OrchestratorDispatch
 ): Promise<void> {
-  const metadata = buildMetadata(sourceEvent)
-  switch (item.queue) {
-    case "syncRuns": {
+  switch (item.dispatcher) {
+    case "syncs": {
       if (sourceEvent.type !== "schedule.triggered") {
         throw createSixbError(
           "internal.unexpected",
@@ -245,11 +244,15 @@ async function enqueueDirectJob(
       }
       const scheduleId = sourceEvent.payload.scheduleId
       await requireDispatcher(options, "syncs").dispatch({
-        syncId: item.job.payload.syncId,
-        runId: scheduleConsumerRunId("sync", item.job.payload.syncId, scheduleId, sourceEvent.id),
+        syncId: item.request.payload.syncId,
+        runId: scheduleConsumerRunId(
+          "sync",
+          item.request.payload.syncId,
+          scheduleId,
+          sourceEvent.id
+        ),
         source: { type: "schedule", eventId: sourceEvent.id },
         correlationId: correlationIdForEvent(sourceEvent),
-        metadata,
       })
       return
     }
@@ -263,16 +266,15 @@ async function enqueueDirectJob(
       }
       const scheduleId = sourceEvent.payload.scheduleId
       await requireDispatcher(options, "pipelines").dispatch({
-        pipelineId: item.job.payload.pipelineId,
+        pipelineId: item.request.payload.pipelineId,
         runId: scheduleConsumerRunId(
           "pipeline",
-          item.job.payload.pipelineId,
+          item.request.payload.pipelineId,
           scheduleId,
           sourceEvent.id
         ),
         source: { type: "schedule", eventId: sourceEvent.id },
         correlationId: correlationIdForEvent(sourceEvent),
-        metadata,
       })
       return
     }
@@ -280,41 +282,40 @@ async function enqueueDirectJob(
       if (sourceEvent.type !== "dataset.version.committed") {
         throw createSixbError(
           "internal.unexpected",
-          `[SixbOrchestrator] Projection jobs can only be dispatched from dataset.version.committed events, got '${sourceEvent.type}'.`,
+          `[SixbOrchestrator] Projections can only be dispatched from dataset.version.committed events, got '${sourceEvent.type}'.`,
           {
             details: {
               projectId: options.projectId,
-              projectionId: item.job.payload.projectionId,
+              projectionId: item.request.payload.projectionId,
               sourceEventId: sourceEvent.id,
               sourceEventType: sourceEvent.type,
             },
           }
         )
       }
-      if (item.job.payload.datasetId !== sourceEvent.payload.datasetId) {
+      if (item.request.payload.datasetId !== sourceEvent.payload.datasetId) {
         throw createSixbError(
           "internal.unexpected",
-          `[SixbOrchestrator] Projection route for dataset '${item.job.payload.datasetId}' received dataset '${sourceEvent.payload.datasetId}'.`,
+          `[SixbOrchestrator] Projection route for dataset '${item.request.payload.datasetId}' received dataset '${sourceEvent.payload.datasetId}'.`,
           {
             details: {
               projectId: options.projectId,
-              projectionId: item.job.payload.projectionId,
+              projectionId: item.request.payload.projectionId,
               sourceEventId: sourceEvent.id,
               sourceEventType: sourceEvent.type,
-              expectedDatasetId: item.job.payload.datasetId,
+              expectedDatasetId: item.request.payload.datasetId,
               actualDatasetId: sourceEvent.payload.datasetId,
             },
           }
         )
       }
       await requireDispatcher(options, "projections").dispatch({
-        projectionId: item.job.payload.projectionId,
+        projectionId: item.request.payload.projectionId,
         datasetVersion: {
           datasetId: sourceEvent.payload.datasetId,
           versionId: sourceEvent.payload.versionId,
           createdAt: sourceEvent.payload.createdAt,
         },
-        metadata,
       })
       return
     }
@@ -326,7 +327,7 @@ async function enqueueDirectJob(
           {
             details: {
               projectId: options.projectId,
-              workflowId: item.job.payload.workflowId,
+              workflowId: item.request.payload.workflowId,
               sourceEventId: sourceEvent.id,
               sourceEventType: sourceEvent.type,
             },
@@ -335,40 +336,37 @@ async function enqueueDirectJob(
       }
       const scheduleId = sourceEvent.payload.scheduleId
       await requireDispatcher(options, "workflows").dispatch({
-        workflowId: item.job.payload.workflowId,
+        workflowId: item.request.payload.workflowId,
         runId: scheduleConsumerRunId(
           "workflow",
-          item.job.payload.workflowId,
+          item.request.payload.workflowId,
           scheduleId,
           sourceEvent.id
         ),
-        input: item.job.payload.input,
+        input: item.request.payload.input,
         scheduleId,
         source: { type: "schedule", eventId: sourceEvent.id },
         correlationId: correlationIdForEvent(sourceEvent),
-        metadata,
       })
       return
     }
   }
 }
 
-async function enqueueEventScheduleTarget(
+async function dispatchEventScheduleTarget(
   options: OrchestratorRuntimeOptions,
   sourceEvent: StoredDomainEvent,
   scheduleId: string,
   event: unknown,
   target: OrchestratorEventScheduleTarget
 ): Promise<void> {
-  const metadata = { ...buildMetadata(sourceEvent), scheduleId }
-  switch (target.queue) {
-    case "syncRuns":
+  switch (target.dispatcher) {
+    case "syncs":
       await requireDispatcher(options, "syncs").dispatch({
         syncId: target.syncId,
         runId: scheduleConsumerRunId("sync", target.syncId, scheduleId, sourceEvent.id),
         source: { type: "event", eventId: sourceEvent.id },
         correlationId: correlationIdForEvent(sourceEvent),
-        metadata,
         // A connection that just became usable runs alone, so its backfill waits on no one.
         ...(sourceEvent.type === "connector.connection.connected"
           ? {
@@ -386,7 +384,6 @@ async function enqueueEventScheduleTarget(
         runId: scheduleConsumerRunId("pipeline", target.pipelineId, scheduleId, sourceEvent.id),
         source: { type: "event", eventId: sourceEvent.id },
         correlationId: correlationIdForEvent(sourceEvent),
-        metadata,
       })
       return
     case "workflows": {
@@ -415,7 +412,6 @@ async function enqueueEventScheduleTarget(
         scheduleId,
         source: { type: "event", eventId: sourceEvent.id },
         correlationId: correlationIdForEvent(sourceEvent),
-        metadata,
       })
       return
     }
@@ -429,48 +425,6 @@ function scheduleConsumerRunId(
   eventId: string
 ): string {
   return `${kind}:${consumerId}:schedule:${scheduleId}:event:${eventId}`
-}
-
-function buildMetadata(event: StoredDomainEvent): Record<string, string> {
-  const base = { sourceEventId: event.id, sourceEventType: event.type }
-  switch (event.type) {
-    case "schedule.triggered":
-      return {
-        ...base,
-        scheduleId: event.payload.scheduleId,
-        occurrenceKey: event.payload.occurrenceKey,
-      }
-    case "sync.run.finished":
-      return {
-        ...base,
-        syncId: event.payload.syncId,
-        runId: event.payload.runId,
-        status: event.payload.status,
-      }
-    case "pipeline.run.finished":
-      return {
-        ...base,
-        pipelineId: event.payload.pipelineId,
-        runId: event.payload.runId,
-        status: event.payload.status,
-      }
-    case "dataset.version.committed": {
-      const metadata: Record<string, string> = {
-        ...base,
-        datasetId: event.payload.datasetId,
-        versionId: event.payload.versionId,
-        datasetVersionCreatedAt: event.payload.createdAt,
-        producerKind: event.payload.producer.kind,
-      }
-      if (event.payload.producer.id !== undefined) metadata.producerId = event.payload.producer.id
-      if (event.payload.producer.runId !== undefined) {
-        metadata.producerRunId = event.payload.producer.runId
-      }
-      return metadata
-    }
-    default:
-      return base
-  }
 }
 
 function correlationIdForEvent(event: StoredDomainEvent): string {
@@ -492,12 +446,11 @@ function hasDispatcherRoutes(
   routes: OrchestratorRoutes,
   key: keyof OrchestratorDispatchers
 ): boolean {
-  const queue = key === "syncs" ? "syncRuns" : key
   for (const route of routes.values()) {
-    if (route.jobs.some((item) => item.queue === queue)) return true
+    if (route.dispatches.some((item) => item.dispatcher === key)) return true
     if (
       route.eventSchedules?.some((binding) =>
-        binding.targets.some((target) => target.queue === queue)
+        binding.targets.some((target) => target.dispatcher === key)
       )
     ) {
       return true

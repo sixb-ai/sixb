@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import {
   change,
   col,
@@ -9,7 +9,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   type SixbErrorContext,
@@ -90,15 +89,15 @@ function createSixbForSync(sync: SyncDefinition, onError?: SixbErrorHandler) {
     storage,
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     datasets: [sync.target.dataset],
     syncs: [sync],
     onError,
   })
 }
 
-async function enqueueSyncRun(
-  sixb: Pick<SixbHost, "id" | "storage" | "queues" | "definitions">,
+/** Queues a run as dispatch does: the run itself is the work a worker claims. */
+async function queueSyncRun(
+  sixb: Pick<SixbHost, "id" | "storage" | "definitions">,
   input: { readonly syncId: string; readonly runId: string }
 ) {
   const sync = sixb.definitions.syncs.getById(input.syncId)
@@ -122,16 +121,6 @@ async function enqueueSyncRun(
     syncId: input.syncId,
     datasetId: sync.target.dataset.id,
     mode: sync.config.mode,
-  })
-  return sixb.queues.syncRuns.enqueue({
-    projectId: sixb.id,
-    jobs: [
-      {
-        id: input.runId,
-        type: "sync.run.requested",
-        payload: { runId: input.runId },
-      },
-    ],
   })
 }
 
@@ -161,15 +150,9 @@ describe("SyncWorker", () => {
     const sixb = createSixbForSync(sync, (error, context) => {
       reports.push({ error, context })
     })
-    let settledFailure: unknown
-    const fail = sixb.queues.syncRuns.fail.bind(sixb.queues.syncRuns)
-    sixb.queues.syncRuns.fail = async (input) => {
-      settledFailure = input.failure
-      await fail(input)
-    }
     const worker = new SyncWorker(sixb)
 
-    await enqueueSyncRun(sixb, { syncId: sync.id, runId: "run-failed" })
+    await queueSyncRun(sixb, { syncId: sync.id, runId: "run-failed" })
 
     await worker.start()
     try {
@@ -180,10 +163,6 @@ describe("SyncWorker", () => {
       await waitFor(
         async () => reports.length,
         (count) => count === 1
-      )
-      await waitFor(
-        async () => settledFailure,
-        (failure) => failure !== undefined
       )
 
       expect(run?.error).toMatchObject({
@@ -209,13 +188,7 @@ describe("SyncWorker", () => {
         },
         failure: run!.error!,
       })
-      expect(settledFailure).toEqual(run!.error)
-
-      const claimed = await sixb.queues.syncRuns.claim({
-        projectId: sixb.id,
-        workerId: "observer",
-      })
-      expect(claimed).toHaveLength(0)
+      expect(await sixb.storage.syncRuns!.claimNext({ projectId: sixb.id })).toBeNull()
     } finally {
       await worker.stop()
     }
@@ -248,7 +221,7 @@ describe("SyncWorker", () => {
     const sixb = createSixbForSync(sync)
     const worker = new SyncWorker(sixb)
 
-    await enqueueSyncRun(sixb, { syncId: "sync-logged", runId: "run-log" })
+    await queueSyncRun(sixb, { syncId: "sync-logged", runId: "run-log" })
 
     await worker.start()
     await waitFor(
@@ -301,10 +274,7 @@ describe("SyncWorker", () => {
     })
     const worker = new SyncWorker(sixb)
 
-    const [queued] = await enqueueSyncRun(sixb, {
-      syncId: "sync-orders",
-      runId: "run-retry",
-    })
+    await queueSyncRun(sixb, { syncId: "sync-orders", runId: "run-retry" })
 
     await worker.start()
 
@@ -317,15 +287,13 @@ describe("SyncWorker", () => {
 
     const stopped = await sixb.storage.syncRuns!.getById({ projectId: sixb.id, id: "run-retry" })
     expect(stopped).toMatchObject({ status: "running", attempt: 0 })
-    expect(stopped?.execution?.queueLeaseExpiresAt.getTime()).toBeLessThanOrEqual(Date.now())
+    expect(stopped?.execution?.leaseExpiresAt.getTime()).toBeLessThanOrEqual(Date.now())
 
-    const [retried] = await sixb.queues.syncRuns.claim({
-      projectId: sixb.id,
-      workerId: "observer",
+    // Handed back at no cost: the next claim resumes it as its first attempt.
+    expect(await sixb.storage.syncRuns!.claimNext({ projectId: sixb.id })).toMatchObject({
+      outcome: "resumed",
+      run: { id: "run-retry", attempt: 1 },
     })
-
-    expect(retried?.job.id).toBe(queued?.id)
-    expect(retried?.job.attempt).toBe(2)
     expect(await sixb.events.read({ types: ["sync.run.finished"] })).toEqual([])
     expect(reportCount).toBe(0)
   })
@@ -338,7 +306,7 @@ describe("SyncWorker", () => {
     const sixb = createSixbForSync(sync)
     const worker = new SyncWorker(sixb)
 
-    await enqueueSyncRun(sixb, { syncId: "sync-orders", runId: "run-emit" })
+    await queueSyncRun(sixb, { syncId: "sync-orders", runId: "run-emit" })
 
     await worker.start()
 
@@ -407,14 +375,14 @@ describe("SyncWorker", () => {
     const sixb = createSixbForSync(sync)
     const worker = new SyncWorker(sixb)
 
-    await enqueueSyncRun(sixb, { syncId: sync.id, runId: "run-merge-created" })
+    await queueSyncRun(sixb, { syncId: sync.id, runId: "run-merge-created" })
     await worker.start()
     const createdRun = await waitFor(
       () => sixb.storage.syncRuns!.getById({ projectId: sixb.id, id: "run-merge-created" }),
       (run) => run?.status === "succeeded"
     )
 
-    await enqueueSyncRun(sixb, { syncId: sync.id, runId: "run-merge-noop" })
+    await queueSyncRun(sixb, { syncId: sync.id, runId: "run-merge-noop" })
     const events = await waitForFinishedEvents(sixb, 2)
     await worker.stop()
     const noOpRun = await sixb.storage.syncRuns!.getById({
@@ -462,10 +430,10 @@ describe("SyncWorker", () => {
     const sixb = createSixbForSync(sync)
     const worker = new SyncWorker(sixb)
 
-    await enqueueSyncRun(sixb, { syncId: sync.id, runId: "run-rows" })
+    await queueSyncRun(sixb, { syncId: sync.id, runId: "run-rows" })
     await worker.start()
     await waitForFinishedEvents(sixb, 1)
-    await enqueueSyncRun(sixb, { syncId: sync.id, runId: "run-ordering" })
+    await queueSyncRun(sixb, { syncId: sync.id, runId: "run-ordering" })
     const events = await waitForFinishedEvents(sixb, 2)
     await worker.stop()
 
@@ -495,7 +463,7 @@ describe("SyncWorker", () => {
     const sixb = createSixbForSync(sync)
     const worker = new SyncWorker(sixb)
 
-    await enqueueSyncRun(sixb, { syncId: sync.id, runId: "run-first-empty" })
+    await queueSyncRun(sixb, { syncId: sync.id, runId: "run-first-empty" })
 
     await worker.start()
     const events = await waitForFinishedEvents(sixb, 1)
@@ -515,54 +483,30 @@ describe("SyncWorker", () => {
     })
   })
 
-  // Automatic dispatch joins a queued run, so its job must not end while the run stays queued, and
-  // the job's delivery count says nothing about a run that has spent nothing. Fail the run from
-  // `onExecutionError` to watch every trigger that joined it get dropped by one storage error.
-  test.each([
-    [1, 1_000],
-    [2, 2_000],
-    [40, 60_000],
-  ])("retries attempt %i of a job that could not take its run after %i ms", async (attempt, delayMs) => {
+  // Drop the hand-back from `RunClaimWorker.hold` to watch the run wait out its lease instead. How
+  // long it waits is `RunClaimWorker`'s to prove.
+  test("leaves a run it could not execute to a later claim, without reporting it", async () => {
     const fixture = await createUnstartedRunFixture()
-    fixture.failBeforeStart()
-    await fixture.spendAttempts(attempt - 1)
+    fixture.sixb.storage.executions.getById = () => Promise.reject(new Error("storage unavailable"))
+    const logged = spyOn(console, "error").mockImplementation(() => {})
 
-    const before = Date.now()
-    await fixture.runWorkerUntilSettled()
-    const after = Date.now()
+    try {
+      const run = await fixture.runWorkerUntil((run) => run?.availableAt !== undefined)
 
-    expect(fixture.settled).toEqual([{ kind: "retry", availableAt: expect.any(String) }])
-    const availableAt = Date.parse(fixture.settled[0]?.availableAt ?? "")
-    expect(availableAt).toBeGreaterThanOrEqual(before + delayMs)
-    expect(availableAt).toBeLessThanOrEqual(after + delayMs)
-    expect(await fixture.readRun()).toMatchObject({ status: "queued" })
-    expect(fixture.reports).toEqual([])
-  })
-
-  // Treat a settled claim as a start in `execute` to watch the late job run the sync again.
-  test("completes the job of a trigger that joined a run another job already ran", async () => {
-    const fixture = await createUnstartedRunFixture()
-    await fixture.sixb.queues.syncRuns.enqueue({
-      projectId: fixture.sixb.id,
-      jobs: [
-        {
-          id: "run-never-starts:join:event-2",
-          type: "sync.run.requested",
-          payload: { runId: "run-never-starts" },
-        },
-      ],
-    })
-
-    await fixture.runWorkerUntilSettled(2)
-
-    expect(await fixture.readRun()).toMatchObject({ status: "succeeded" })
-    expect(fixture.settled).toEqual([{ kind: "complete" }, { kind: "complete" }])
-    expect(await fixture.sixb.events.read({ types: ["sync.run.started"] })).toHaveLength(1)
-    expect(fixture.reports).toEqual([])
+      expect(run).toMatchObject({ status: "running", attempt: 1 })
+      expect(run?.availableAt?.getTime()).toBeGreaterThan(Date.now())
+      expect(fixture.reports).toEqual([])
+      expect(logged).toHaveBeenCalledWith(
+        "[SixbWorker] Run 'run-never-starts' did not finish; it will be tried again.",
+        expect.any(Error)
+      )
+    } finally {
+      logged.mockRestore()
+    }
   })
 })
 
-/** One queued Sync run with its own job, and a record of how the worker settles its jobs. */
+/** One queued Sync run, and what the project reported about it. */
 async function createUnstartedRunFixture() {
   const reports: SixbErrorContext[] = []
   const sync = defineSync("sync-never-started")
@@ -573,64 +517,24 @@ async function createUnstartedRunFixture() {
     reports.push(context)
   })
   const syncRuns = sixb.storage.syncRuns!
-  const queue = sixb.queues.syncRuns
-  await enqueueSyncRun(sixb, { syncId: sync.id, runId: "run-never-starts" })
+  await queueSyncRun(sixb, { syncId: sync.id, runId: "run-never-starts" })
 
-  const settled: SettledJob[] = []
-  const complete = queue.complete.bind(queue)
-  const retry = queue.retry.bind(queue)
-  const fail = queue.fail.bind(queue)
-  queue.complete = async (input) => {
-    settled.push({ kind: "complete" })
-    await complete(input)
-  }
-  queue.retry = async (input) => {
-    settled.push({ kind: "retry", availableAt: input.availableAt })
-    await retry(input)
-  }
-  queue.fail = async (input) => {
-    settled.push({ kind: "fail", failure: input.failure })
-    await fail(input)
-  }
+  const readRun = () => syncRuns.getById({ projectId: sixb.id, id: "run-never-starts" })
 
   return {
     sixb,
-    sync,
     reports,
-    settled,
-    readRun: () => syncRuns.getById({ projectId: sixb.id, id: "run-never-starts" }),
+    readRun,
 
-    failBeforeStart() {
-      syncRuns.startOrReclaim = () => Promise.reject(new Error("storage unavailable"))
-    },
-
-    /** Claim and release the job as earlier deliveries would, so the worker sees a later attempt. */
-    async spendAttempts(count: number) {
-      for (let spent = 0; spent < count; spent += 1) {
-        const [claimed] = await queue.claim({ projectId: sixb.id, workerId: "earlier" })
-        if (!claimed) throw new Error("[Test] Expected the run's job to be claimable.")
-        await retry({ projectId: sixb.id, jobId: claimed.job.id, leaseId: claimed.leaseId })
-      }
-    },
-
-    async runWorkerUntilSettled(count = 1) {
+    async runWorkerUntil(predicate: (run: Awaited<ReturnType<typeof readRun>>) => boolean) {
       const worker = new SyncWorker(sixb)
       await worker.start()
 
       try {
-        await waitFor(
-          async () => settled.length,
-          (settledCount) => settledCount >= count
-        )
+        return await waitFor(readRun, predicate)
       } finally {
         await worker.stop()
       }
     },
   }
-}
-
-interface SettledJob {
-  readonly kind: "complete" | "retry" | "fail"
-  readonly availableAt?: string
-  readonly failure?: unknown
 }

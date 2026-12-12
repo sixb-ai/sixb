@@ -88,8 +88,8 @@ function compile(overrides: Partial<CompileRoutesParams> = {}) {
   })
 }
 
-function jobsFor(overrides: Partial<CompileRoutesParams>, key: OrchestratorRouteKey) {
-  return compile(overrides).get(key)?.jobs ?? []
+function dispatchesFor(overrides: Partial<CompileRoutesParams>, key: OrchestratorRouteKey) {
+  return compile(overrides).get(key)?.dispatches ?? []
 }
 
 describe("compileRoutes", () => {
@@ -111,18 +111,18 @@ describe("compileRoutes", () => {
       workflows: [makeWorkflow("inspect-rooms", daily)],
     })
 
-    expect(routes.get("schedule.triggered:daily")?.jobs).toEqual([
+    expect(routes.get("schedule.triggered:daily")?.dispatches).toEqual([
       {
-        queue: "syncRuns",
-        job: { type: "sync.run.requested", payload: { syncId: "sync-rooms" } },
+        dispatcher: "syncs",
+        request: { type: "sync.run.requested", payload: { syncId: "sync-rooms" } },
       },
       {
-        queue: "pipelines",
-        job: { type: "pipeline.run.requested", payload: { pipelineId: "clean-rooms" } },
+        dispatcher: "pipelines",
+        request: { type: "pipeline.run.requested", payload: { pipelineId: "clean-rooms" } },
       },
       {
-        queue: "workflows",
-        job: {
+        dispatcher: "workflows",
+        request: {
           type: "workflow.run.requested",
           payload: { workflowId: "inspect-rooms", input: {} },
         },
@@ -148,7 +148,7 @@ describe("compileRoutes", () => {
     expect(route?.eventType).toBe("object.updated")
     expect(route?.eventSchedules).toHaveLength(1)
     expect(route?.eventSchedules?.[0]?.schedule.id).toBe(highTemperature.id)
-    expect(route?.eventSchedules?.[0]?.targets.map((target) => target.queue)).toEqual([
+    expect(route?.eventSchedules?.[0]?.targets.map((target) => target.dispatcher)).toEqual([
       "workflows",
       "workflows",
     ])
@@ -239,10 +239,12 @@ describe("compileRoutes", () => {
       ownershipHash: "rooms-projection-ownership",
     }
 
-    expect(jobsFor({ projections: [descriptor] }, "dataset.version.committed:raw.rooms")).toEqual([
+    expect(
+      dispatchesFor({ projections: [descriptor] }, "dataset.version.committed:raw.rooms")
+    ).toEqual([
       {
-        queue: "projections",
-        job: {
+        dispatcher: "projections",
+        request: {
           type: "projection.dispatch",
           payload: descriptor,
         },

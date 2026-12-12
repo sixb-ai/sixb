@@ -3,7 +3,6 @@ import type {
   BlobStorage,
   Broker,
   DomainEventLog,
-  Queues,
   SandboxDefinition,
   SandboxFactory,
   Sixb,
@@ -14,7 +13,6 @@ import type { AgentExecutionHost } from "@sixb/core/internal/agent-execution"
 import type { StreamSink } from "@sixb/core/internal/agents"
 import type { SandboxConnectionTokenAccess } from "@sixb/core/internal/connector-connections"
 import type { LoggingService } from "@sixb/core/internal/logging"
-import type { RecoverAiModelCall } from "@sixb/core/internal/model-execution"
 import type {
   AgentStorage,
   AiCostStorage,
@@ -46,7 +44,6 @@ export interface AgentWorkerHost extends AgentExecutionHost {
   readonly broker: Broker
   readonly events: DomainEventLog
   readonly storage: Storage
-  readonly queues: Queues
   /** Where a video generation's clips are stored once a scheduled check sees it end. */
   readonly blobStorage?: BlobStorage
   readonly definitions: Pick<
@@ -66,8 +63,6 @@ export interface AgentWorkerContext extends AgentRunSettings {
   readonly sandboxes: SandboxFactory
   readonly sandboxConnectionTokens?: SandboxConnectionTokenAccess
   readonly streamSink: StreamSink
-  /** Durable fallback used only when the direct model-call ledger append remains unavailable. */
-  readonly recoverAiModelCall: RecoverAiModelCall
 }
 
 /**
@@ -75,15 +70,13 @@ export interface AgentWorkerContext extends AgentRunSettings {
  * state through its session; the worker's storage is not part of it.
  */
 export interface AgentWorkerOptions {
-  /** Queue visibility duration, renewed automatically while a turn executes. Defaults to 60s. */
-  readonly leaseMs?: number
   /**
    * Sixb server origin the run's commands call with their run token, for example
    * `http://localhost:3001`.
    */
-  /** Not required when the worker only processes accounting recovery. */
+  /** Not required when the project has no agent work. */
   readonly apiBaseUrl?: string
-  /** Maximum number of primary agent jobs this worker executes at once. Defaults to 8. */
+  /** Conversation turns and workflow agent nodes this worker runs at once. Defaults to 8. */
   readonly concurrency?: number
   /**
    * Maximum number of child agents this worker runs at once, across its turns. A child over it
@@ -92,7 +85,7 @@ export interface AgentWorkerOptions {
   readonly subagentConcurrency?: number
   /**
    * Maximum number of child agents one conversation turn may have queued or running at once. They
-   * run in its worker, under its delivery. Defaults to 4.
+   * run in its worker, under its lease. Defaults to 4.
    */
   readonly subagentConcurrencyPerRun?: number
   /** Stream routing seam. Defaults to broker backed. */

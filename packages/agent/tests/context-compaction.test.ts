@@ -49,7 +49,7 @@ describe("agent conversation context estimation", () => {
       projectId,
       execution: {
         token: "execution_1",
-        queueLeaseExpiresAt: new Date("2026-08-27T12:05:00.000Z"),
+        leaseExpiresAt: new Date("2026-08-27T12:05:00.000Z"),
       },
     })
     const assistant = await agents.messages.append({

@@ -3,7 +3,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type SandboxFactory,
   SixbHost,
@@ -39,7 +38,6 @@ function createApp(options: { readonly sandboxes?: boolean } = {}) {
     storage,
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage,
-    queues: new InMemoryQueues(),
     ...(options.sandboxes === false ? {} : { sandboxes }),
     auth: { id: "test", kind: "dev" as const },
   })

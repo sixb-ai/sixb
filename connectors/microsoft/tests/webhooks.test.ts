@@ -4,7 +4,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -45,7 +44,6 @@ function runtime(onEvent: MicrosoftEventHandler) {
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     onError: () => {},
   })
   const app = createSixbApi(

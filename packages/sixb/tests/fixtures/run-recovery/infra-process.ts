@@ -1,5 +1,5 @@
 /**
- * One process of `run-recovery-infra.e2e.ts`: real workers on PostgreSQL, Redis and DuckLake with a
+ * One process of `run-recovery-infra.e2e.ts`: real workers on PostgreSQL and DuckLake with a
  * PostgreSQL catalog. Nothing here is told about any other process: what it finds, it finds in
  * those services.
  *
@@ -20,11 +20,10 @@ import {
   migrateStorage,
   SixbHost,
 } from "@sixb/core"
-import { republishLostRuns } from "@sixb/core/internal/workers"
+import { endLostRuns } from "@sixb/core/internal/workers"
 import { DuckLakeStorage } from "@sixb/ducklake"
 import { PostgresStorage } from "@sixb/pg"
 import { PipelineWorker } from "@sixb/pipeline-worker"
-import { BullMqQueues } from "@sixb/queues-bullmq"
 import { SyncWorker } from "@sixb/sync-worker"
 
 const [primitive, phase] = process.argv.slice(2) as ["sync" | "pipeline", string]
@@ -33,9 +32,6 @@ const stateDir = requireEnv("RECOVERY_STATE_DIR")
 
 const projectId = "recovery-infra"
 const runId = "run-1"
-
-/** Short enough for a real lease to run out while the test waits, in the process that dies. */
-const CRASHING_LEASE_MS = 1_500
 
 function requireEnv(name: string): string {
   const value = process.env[name]
@@ -79,11 +75,6 @@ const storage = new PostgresStorage({
   max: 5,
 })
 
-const queues = new BullMqQueues({
-  connection: requireEnv("RECOVERY_REDIS_URL"),
-  stalledInterval: 500,
-})
-
 const lakeStorage = new DuckLakeStorage({
   catalog: {
     type: "postgres",
@@ -105,7 +96,6 @@ const host = new SixbHost({
   storage,
   lakeStorage,
   blobStorage: new InMemoryBlobStorage(),
-  queues,
   datasets: [source, orders],
   syncs: [ordersSync],
   pipelines: [pipeline],
@@ -152,21 +142,6 @@ async function queueRun(): Promise<void> {
   })
 }
 
-async function publishJob(id = runId): Promise<void> {
-  if (primitive === "sync") {
-    await queues.syncRuns.enqueue({
-      projectId,
-      jobs: [{ id, type: "sync.run.requested", payload: { runId } }],
-    })
-    return
-  }
-
-  await queues.pipelines.enqueue({
-    projectId,
-    jobs: [{ id, type: "pipeline.run.requested", payload: { runId } }],
-  })
-}
-
 async function seedSource(): Promise<void> {
   await lakeStorage.createDataset(source)
   const seed = await lakeStorage.beginWrite({ dataset: source, mode: "snapshot" })
@@ -190,18 +165,23 @@ function killRightAfterCommit(): void {
   }
 }
 
-/** A worker takes a real, short queue lease here. It never gets to renew it. */
-function shortenTheQueueLease(): void {
-  const lane = primitive === "sync" ? queues.syncRuns : queues.pipelines
-  const claim = lane.claim.bind(lane)
+const table = primitive === "sync" ? "sync_runs" : "pipeline_runs"
 
-  lane.claim = (input) => claim({ ...input, leaseMs: CRASHING_LEASE_MS }) as never
+/**
+ * A run's lease lasts a minute on the database's clock, too long for this test to wait out. It ends
+ * here, as it would have by then.
+ */
+async function letTheLeaseRunOut(): Promise<void> {
+  const sql = new Bun.SQL(requireEnv("RECOVERY_POSTGRES_URL"))
+  await sql.unsafe(
+    `UPDATE sixb.${table} SET execution_lease_expires_at = now() WHERE id = '${runId}'`
+  )
+  await sql.close()
 }
 
 /** What a worker of the previous version wrote when it started a run: no token, and no lease. */
 async function writeAsAnOldWorker(startedAt: string): Promise<void> {
   const sql = new Bun.SQL(requireEnv("RECOVERY_POSTGRES_URL"))
-  const table = primitive === "sync" ? "sync_runs" : "pipeline_runs"
 
   await sql.unsafe(
     `UPDATE sixb.${table} SET status = 'running', started_at = ${startedAt}, attempt = 1
@@ -244,10 +224,8 @@ if (phase === "crash") {
   await seedSource()
 
   killRightAfterCommit()
-  shortenTheQueueLease()
 
   await queueRun()
-  await publishJob()
   await createWorker().start()
   await settled()
 
@@ -255,33 +233,43 @@ if (phase === "crash") {
 }
 
 if (phase === "resume") {
+  await letTheLeaseRunOut()
   await createWorker().start()
   await settled()
 
   report({ run: await readRun(), orders: await readOrders() })
 }
 
+/** Counts how often a worker of this version looked for a run and left this one alone. */
+function countPassesOver(): () => number {
+  let passes = 0
+  const counted =
+    <TInput, TTaken>(claimNext: (input: TInput) => Promise<TTaken | null>) =>
+    async (input: TInput) => {
+      const taken = await claimNext(input)
+      if (!taken) passes += 1
+      return taken
+    }
+
+  if (primitive === "sync") syncRuns.claimNext = counted(syncRuns.claimNext.bind(syncRuns))
+  else pipelineRuns.claimNext = counted(pipelineRuns.claimNext.bind(pipelineRuns))
+
+  return () => passes
+}
+
 /**
  * A rolling deploy: a worker of the previous version holds this run, and wrote what it knew how to
- * write. A job for the run reaches a worker of this version, which must leave it alone.
+ * write. A worker of this version claims from the run's table, and must leave it alone.
  */
 if (phase === "old-worker") {
   await queueRun()
   await writeAsAnOldWorker("now()")
 
-  const lane = primitive === "sync" ? queues.syncRuns : queues.pipelines
-  const retry = lane.retry.bind(lane)
-  let duplicatesHeld = 0
-  lane.retry = async (input) => {
-    duplicatesHeld += 1
-    return retry(input)
-  }
-
-  await publishJob(`${runId}:from-the-old-dispatcher`)
+  const passes = countPassesOver()
 
   const worker = createWorker()
   await worker.start()
-  while (duplicatesHeld === 0) await Bun.sleep(25)
+  while (passes() === 0) await Bun.sleep(25)
   await worker.stop()
 
   const whileHeld = await readRun()
@@ -301,10 +289,9 @@ if (phase === "orphan") {
   await queueRun()
   await writeAsAnOldWorker("now() - interval '25 hours'")
 
-  const result = await republishLostRuns({
+  const result = await endLostRuns({
     projectId,
     storage,
-    queues,
     events: host.events,
     now: new Date(),
   })

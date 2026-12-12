@@ -85,17 +85,23 @@ export function parkWakeAt(
 export const LEGACY_WAIT_REASON: WorkflowWaitReason = "agent"
 
 /**
- * What a resume does with the run it found, in the transaction that holds it. Two deliveries of one
- * wake both get here: the first takes the run, and the second finds it held, or moved on.
+ * What a resume does with the run it found, in the transaction that holds it. The claim that took
+ * the run as it waits resumes it under its own token; any other execution that still holds the run
+ * keeps it, and a resume that finds the run moved on changes nothing.
  */
 export function planWorkflowRunResume(
   run: WorkflowRunRecord,
-  input: Pick<ResumeWorkflowRunInput, "nodeRunId" | "resumedAt">
+  input: Pick<ResumeWorkflowRunInput, "nodeRunId" | "resumedAt" | "execution">
 ): Exclude<ResumedWorkflowRun, { readonly outcome: "resumed" }> | { readonly outcome: "resume" } {
   const now = input.resumedAt ?? new Date()
 
-  if (run.status === "running" && run.execution && !holdsRun(run, undefined, now)) {
-    return { outcome: "held", run, ownedUntil: run.execution.queueLeaseExpiresAt }
+  const active = run.status === "running" || run.status === "waiting"
+  const heldElsewhere =
+    run.execution !== undefined &&
+    run.execution.token !== input.execution?.token &&
+    !holdsRun(run, undefined, now)
+  if (active && heldElsewhere && run.execution) {
+    return { outcome: "held", run, ownedUntil: run.execution.leaseExpiresAt }
   }
 
   const waits =

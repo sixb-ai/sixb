@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setSystemTime, test } from "bun:test"
 import {
   col,
   type DomainEventLog,
@@ -17,7 +17,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   link,
   param,
   prop,
@@ -27,18 +26,29 @@ import {
   type WorkflowDefinition,
 } from "@sixb/core"
 import {
+  claimTestWorkflowRun,
   createTestAgentExecution,
   createTestSixb,
   createTestWorkflowExecution,
   recordTestActionRun,
   startTestPipelineRun,
-  startTestRun,
   startTestSyncRun,
   startTestWebhookRun,
+  startTestWorkflowRun,
 } from "@sixb/core/testing"
 import { SqliteStorage } from "@sixb/sqlite"
 import { SixbServer } from "../src/server"
 import { createTestBrowserPolicy } from "./helpers"
+
+/** Runs `start` with the clock pinned at `time`, so the run it starts has exact times. */
+async function pinnedAt<T>(time: Date, start: () => Promise<T>): Promise<T> {
+  setSystemTime(time)
+  try {
+    return await start()
+  } finally {
+    setSystemTime()
+  }
+}
 
 function createSixbInstance(options: SixbHostOptions): SixbHost {
   return new SixbHost(options)
@@ -185,7 +195,6 @@ describe("SixbServer HTTP contract", () => {
       storage,
       lakeStorage,
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
       connectors: [githubConnector],
       schedules: [nightlyGithub, deviceUpdated, githubEventsUpdated],
       datasets: [githubEventsDataset, auditLogDataset, cleanGithubEventsDataset],
@@ -232,15 +241,16 @@ describe("SixbServer HTTP contract", () => {
     ])
     const committedVersion = await write.commit({ commitMessage: "previous import" })
 
-    await startTestSyncRun(sixb.storage, {
-      id: "run-previous",
-      projectId: "contract-project",
-      syncId: "sync-github-events",
-      datasetId: "raw.github.events",
-      mode: "append",
-      startedAt: new Date("2026-02-18T09:00:00.000Z"),
-      commitMessage: "previous import",
-    })
+    await pinnedAt(new Date("2026-02-18T09:00:00.000Z"), () =>
+      startTestSyncRun(sixb.storage, {
+        id: "run-previous",
+        projectId: "contract-project",
+        syncId: "sync-github-events",
+        datasetId: "raw.github.events",
+        mode: "append",
+        commitMessage: "previous import",
+      })
+    )
     await sixb.storage.syncRuns!.finish({
       id: "run-previous",
       projectId: "contract-project",
@@ -254,12 +264,13 @@ describe("SixbServer HTTP contract", () => {
       checkpoint: { cursor: "secret-sync-cursor" },
     })
 
-    await startTestPipelineRun(sixb.storage, {
-      id: "pipeline-run-previous",
-      projectId: "contract-project",
-      pipelineId: "github-events-pipeline",
-      startedAt: new Date("2026-02-18T09:05:00.000Z"),
-    })
+    await pinnedAt(new Date("2026-02-18T09:05:00.000Z"), () =>
+      startTestPipelineRun(sixb.storage, {
+        id: "pipeline-run-previous",
+        projectId: "contract-project",
+        pipelineId: "github-events-pipeline",
+      })
+    )
     await sixb.storage.pipelineRuns!.startStep({
       id: "pipeline-step-run-previous",
       projectId: "contract-project",
@@ -306,11 +317,12 @@ describe("SixbServer HTTP contract", () => {
       input: { deviceId: "fan-1" },
       queuedAt: new Date("2026-02-18T09:06:59.000Z"),
     })
-    await startTestRun(sixb.storage.workflowRuns!, {
-      id: "workflow-run-previous",
-      projectId: "contract-project",
-      startedAt: new Date("2026-02-18T09:07:00.000Z"),
-    })
+    await pinnedAt(new Date("2026-02-18T09:07:00.000Z"), () =>
+      startTestWorkflowRun(sixb.storage.workflowRuns!, {
+        id: "workflow-run-previous",
+        projectId: "contract-project",
+      })
+    )
     await sixb.storage.workflowRuns!.nodes.start({
       id: "workflow-node-run-previous",
       projectId: "contract-project",
@@ -1578,7 +1590,7 @@ describe("SixbServer HTTP contract", () => {
         workflowId: "review-device-health-workflow",
         input: { deviceId: "fan-1" },
       })
-      await startTestRun(runs, { id: runId, projectId: sixb.id })
+      await startTestWorkflowRun(runs, { id: runId, projectId: sixb.id })
 
       const executionIds: string[] = []
       for (const index of [0, 1]) {
@@ -1671,7 +1683,7 @@ describe("SixbServer HTTP contract", () => {
         workflowId: "review-device-health-workflow",
         input: { deviceId: "fan-1" },
       })
-      await startTestRun(runs, { id: runId, projectId: sixb.id })
+      await startTestWorkflowRun(runs, { id: runId, projectId: sixb.id })
       await runs.nodes.start({
         id: nodeRunId,
         projectId: sixb.id,
@@ -1697,15 +1709,9 @@ describe("SixbServer HTTP contract", () => {
         prompt: "Resolve fan-1.",
       })
       await runs.park({ projectId: sixb.id, id: runId, nodeRunId: nodeRunId, reason: "agent" })
-      await runs.agentNodes.start({
-        projectId: sixb.id,
-        nodeRunId,
-        modelId: "test-model",
-        execution: {
-          token: "secret-execution-token",
-          queueLeaseExpiresAt: new Date(Date.now() + 60_000),
-        },
-      })
+      const executionToken = (await runs.agentNodes.claimNext({ projectId: sixb.id }))?.run
+        .execution?.token
+      if (!executionToken) throw new Error("expected the agent node to be claimed")
       const aiUsage = sixb.storage.aiUsage
       if (!aiUsage) throw new Error("expected AI usage storage")
       await aiUsage.recordModelCall({
@@ -1731,7 +1737,6 @@ describe("SixbServer HTTP contract", () => {
         nodeRunId,
         status: "running",
         prompt: "Resolve fan-1.",
-        modelId: "test-model",
         usage: {
           inputTokens: 15,
           outputTokens: 5,
@@ -1747,7 +1752,7 @@ describe("SixbServer HTTP contract", () => {
         },
       })
       expect("actorId" in detail).toBe(false)
-      expect(JSON.stringify(detail)).not.toContain("secret-execution-token")
+      expect(JSON.stringify(detail)).not.toContain(executionToken)
 
       Object.defineProperty(sixb.storage, "aiCosts", { value: undefined })
       const unavailableResponse = await fetch(
@@ -1850,10 +1855,9 @@ describe("SixbServer HTTP contract", () => {
           },
         ],
       })
-      await runs.startOrReclaim({
+      const { execution } = await claimTestWorkflowRun(runs, {
         projectId: sixb.id,
         id: runId,
-        execution: { token: "old-release", queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
         definitionHashes: new Map([["removed-workflow", "removed-hash"]]),
       })
       await runs.nodes.start({
@@ -1866,7 +1870,7 @@ describe("SixbServer HTTP contract", () => {
         nodeId: "review",
         nodeKey: "review",
         input: {},
-        executionToken: "old-release",
+        executionToken: execution.token,
       })
 
       const response = await fetch(`${baseUrl}/api/workflow-runs/${runId}/cancel`, {
@@ -1904,7 +1908,7 @@ describe("SixbServer HTTP contract", () => {
         workflowId: "review-device-health-workflow",
         input: { deviceId: "fan-1" },
       })
-      await startTestRun(runs, { id: runId, projectId: sixb.id })
+      await startTestWorkflowRun(runs, { id: runId, projectId: sixb.id })
       await runs.nodes.start({
         id: nodeRunId,
         projectId: sixb.id,
@@ -1930,19 +1934,13 @@ describe("SixbServer HTTP contract", () => {
         prompt: "Resolve fan-1.",
       })
       await runs.park({ projectId: sixb.id, id: runId, nodeRunId: nodeRunId, reason: "agent" })
-      await runs.agentNodes.start({
-        projectId: sixb.id,
-        nodeRunId,
-        modelId: "test-model",
-        execution: {
-          token: "failed-trace-token",
-          queueLeaseExpiresAt: new Date(Date.now() + 60_000),
-        },
-      })
+      const executionToken = (await runs.agentNodes.claimNext({ projectId: sixb.id }))?.run
+        .execution?.token
+      if (!executionToken) throw new Error("expected the agent node to be claimed")
       await runs.agentNodes.finish({
         projectId: sixb.id,
         nodeRunId,
-        executionToken: "failed-trace-token",
+        executionToken,
         status: "failed",
         modelId: "test-model",
         trace: [
@@ -2192,11 +2190,10 @@ describe("SixbServer HTTP contract", () => {
       const {
         runs: [requestSyncRunBody],
       } = (await requestSyncRunResponse.json()) as {
-        runs: [{ runId: string; jobId: string; syncId: string; created: boolean }]
+        runs: [{ runId: string; syncId: string; created: boolean }]
       }
       expect(requestSyncRunBody.runId).toStartWith("run_")
       expect(requestSyncRunBody.created).toBe(true)
-      expect(requestSyncRunBody.jobId).toBeTruthy()
       expect(requestSyncRunBody.syncId).toBe("sync-github-events")
 
       const durableSyncRun = await sixb.storage.syncRuns!.getById({
@@ -2221,13 +2218,10 @@ describe("SixbServer HTTP contract", () => {
         },
       })
 
-      const [queuedSyncRun] = await sixb.queues.syncRuns.claim({
-        projectId: sixb.id,
-        workerId: "contract-test",
-      })
-      expect(queuedSyncRun?.job.payload).toEqual({
-        runId: requestSyncRunBody.runId,
-      })
+      // A sync worker claims the queued run from storage.
+      expect(
+        await sixb.storage.syncRuns!.getById({ projectId: sixb.id, id: requestSyncRunBody.runId })
+      ).toMatchObject({ status: "queued" })
 
       const requestPipelineRunResponse = await fetch(
         `${baseUrl}/api/pipelines/github-events-pipeline/runs`,
@@ -2236,13 +2230,11 @@ describe("SixbServer HTTP contract", () => {
       expect(requestPipelineRunResponse.status).toBe(202)
       const requestPipelineRunBody = (await requestPipelineRunResponse.json()) as {
         runId: string
-        jobId: string
         pipelineId: string
         created: boolean
       }
       expect(requestPipelineRunBody.runId).toStartWith("run_")
       expect(requestPipelineRunBody.created).toBe(true)
-      expect(requestPipelineRunBody.jobId).toBeTruthy()
       expect(requestPipelineRunBody.pipelineId).toBe("github-events-pipeline")
 
       const durablePipelineRun = await sixb.storage.pipelineRuns!.getById({
@@ -2267,13 +2259,9 @@ describe("SixbServer HTTP contract", () => {
         },
       })
 
-      const [queuedPipelineRun] = await sixb.queues.pipelines.claim({
-        projectId: sixb.id,
-        workerId: "contract-test",
-      })
-      expect(queuedPipelineRun?.job.payload).toEqual({
-        runId: requestPipelineRunBody.runId,
-      })
+      // A pipeline worker claims the queued run from storage.
+      const claimedPipelineRun = await sixb.storage.pipelineRuns!.claimNext({ projectId: sixb.id })
+      expect(claimedPipelineRun?.run.id).toBe(requestPipelineRunBody.runId)
 
       const requestWorkflowRunResponse = await fetch(
         `${baseUrl}/api/workflows/inspect-device-workflow/runs`,
@@ -2286,13 +2274,12 @@ describe("SixbServer HTTP contract", () => {
       expect(requestWorkflowRunResponse.status).toBe(202)
       const requestWorkflowRunBody = (await requestWorkflowRunResponse.json()) as {
         runId: string
-        jobId: string
         workflowId: string
         created: boolean
       }
       expect(requestWorkflowRunBody.runId).toStartWith("run_")
       expect(requestWorkflowRunBody.created).toBe(true)
-      expect(requestWorkflowRunBody.jobId).toBeTruthy()
+      expect(requestWorkflowRunBody).not.toHaveProperty("jobId")
       expect(requestWorkflowRunBody.workflowId).toBe("inspect-device-workflow")
 
       const queuedWorkflowRunRecord = await sixb.storage.workflowRuns!.getById({
@@ -2306,12 +2293,6 @@ describe("SixbServer HTTP contract", () => {
         input: { deviceId: "fan-2" },
       })
 
-      const [queuedWorkflowRun] = await sixb.queues.workflows.claim({
-        projectId: sixb.id,
-        workerId: "contract-test",
-      })
-      expect(queuedWorkflowRun?.job.payload).toEqual({ runId: requestWorkflowRunBody.runId })
-
       const workflowEvents = await events.read({
         topics: ["workflows"],
         types: ["workflow.run.queued"],
@@ -2323,7 +2304,6 @@ describe("SixbServer HTTP contract", () => {
           payload: expect.objectContaining({
             workflowId: "inspect-device-workflow",
             runId: requestWorkflowRunBody.runId,
-            jobId: requestWorkflowRunBody.jobId,
             source: { type: "manual" },
           }),
         }),
@@ -2348,8 +2328,10 @@ describe("SixbServer HTTP contract", () => {
         created: false,
       })
       expect(
-        await sixb.queues.workflows.claim({ projectId: sixb.id, workerId: "contract-test" })
-      ).toEqual([])
+        (
+          await sixb.storage.workflowRuns!.list({ projectId: sixb.id, statuses: ["queued"] })
+        ).runs.map((run) => run.id)
+      ).toEqual([requestWorkflowRunBody.runId])
     })
   })
 

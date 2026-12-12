@@ -41,13 +41,14 @@ opening with the request. Sub-agents' threads are never indexed.
 
 ## Jobs
 
-`agent.thread.index.requested` runs on its own lane, `queues.turnIndexing`, which the agent worker
-consumes beside its own, at most two at a time (`agent-worker/src/turn-indexing-worker.ts`). An
-embedding model's latency or a back-fill of every conversation never takes the slot a turn waits
-for. There is one job id per thread, always asked for with `replace`: a waiting job takes the newest
-ask, and a claimed one keeps its delivery while the ask waits behind it. So two workers never index
-one thread at once, and never pay twice for the same turns. A lease on the index state would do the
-same with one more write per job; the queue already holds the id.
+An `agent.thread.index` job runs in the orchestrator's job worker (`agent-worker/src/jobs.ts`), so
+an embedding model's latency or a back-fill of every conversation never takes the slot a turn
+waits for. There is one job per thread, keyed by its id and always asked for with `replace`: a
+waiting job takes the newest ask, and a claimed one keeps running while the ask waits behind it.
+So two workers never index one thread at once, and never pay twice for the same turns. A lease on
+the index state would do the same with one more write per job; the job's key already holds it. A
+thread that has to wait, for an AI limit or after a failure, records until when, and its job is
+asked for again for that time.
 
 A turn's end asks for its thread (`afterAgentRunFinished`, after the next turn has started). The
 worker's 30-second repair pass asks for up to 200 idle conversations behind, most recently active

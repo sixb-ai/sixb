@@ -7,7 +7,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type LogRunRef,
   noopLoggerProvider,
@@ -301,7 +300,6 @@ function createTestSixb(
     storage: options.storage ?? new InMemoryStorage(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     observability: { logs: { level: "debug" } },
     logger: noopLoggerProvider,
     ...(options.auth

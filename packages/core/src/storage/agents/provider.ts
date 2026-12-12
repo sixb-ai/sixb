@@ -129,7 +129,7 @@ export function transitionAgentThreadSandbox(
     thread.activeRunId !== run.id ||
     run.id !== input.runId ||
     run.execution?.token !== input.executionToken ||
-    run.execution.queueLeaseExpiresAt.getTime() <= Date.now()
+    run.execution.leaseExpiresAt.getTime() <= Date.now()
   ) {
     throw new AgentStorageError("execution_lost", "[Sixb] Sandbox execution ownership was lost.")
   }

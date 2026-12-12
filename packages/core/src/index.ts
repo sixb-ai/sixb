@@ -612,13 +612,6 @@ export type {
 } from "./lake-storage"
 export { InMemoryLakeStorage } from "./lake-storage"
 
-// ── Queues ─────────────────────────────────────────────────
-// Config contract + in-memory dev provider. The full queue-provider contract lives at
-// `@sixb/core/queues`.
-
-export type { Queue, Queues } from "./queues"
-export { InMemoryQueues } from "./queues"
-
 // ── Sandboxes ──────────────────────────────────────────────
 
 export type {

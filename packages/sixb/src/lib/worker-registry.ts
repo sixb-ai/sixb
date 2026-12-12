@@ -27,7 +27,7 @@ export const WORKER_TYPES = [
 export type WorkerType = (typeof WORKER_TYPES)[number]
 
 export type WorkerConcurrency = Readonly<Partial<Record<WorkerType, number>>>
-export type QueueWorkerProcess = Worker & {
+export type WorkerProcess = Worker & {
   readonly concurrency: number
   drain(timeoutMs?: number): Promise<boolean>
 }
@@ -35,13 +35,12 @@ export type QueueWorkerProcess = Worker & {
 export interface WorkerCreationOptions {
   readonly agentApiBaseUrl?: string
   readonly workerConcurrency?: WorkerConcurrency
-  readonly vectorConcurrency?: number
   readonly subagentConcurrency?: number
   readonly subagentConcurrencyPerRun?: number
 }
 
 interface WorkerFactory {
-  readonly create: (sixb: LoadedSixbHost, options: WorkerCreationOptions) => QueueWorkerProcess
+  readonly create: (sixb: LoadedSixbHost, options: WorkerCreationOptions) => WorkerProcess
   /**
    * Why this worker cannot be constructed with the given options, or `null` when it can.
    * Asked before anything is constructed, so a group names every reason at once.
@@ -89,7 +88,6 @@ const workerFactories: Record<WorkerType, WorkerFactory> = {
     create: (sixb, options) =>
       new ProjectionWorker(sixb, {
         concurrency: options.workerConcurrency?.projection,
-        vectorConcurrency: options.vectorConcurrency,
       }),
   },
   workflow: {
@@ -125,7 +123,7 @@ export function createWorkerForType(
   sixb: LoadedSixbHost,
   workerType: string,
   options: WorkerCreationOptions = {}
-): QueueWorkerProcess {
+): WorkerProcess {
   const factory = isWorkerType(workerType) ? workerFactories[workerType] : undefined
   if (!factory) {
     throw new Error(`[SixbWorker] Unknown worker '${workerType}'. Available: ${knownWorkers()}`)
@@ -316,14 +314,12 @@ export function omittedWorkerWarnings(
   ]
 }
 
-/** Explicit model calls can enqueue accounting recovery without a model catalog. */
+/** An agent worker runs turns and workflow agent nodes, which need agent storage to wait in. */
 export function agentWorkerRequired(sixb: LoadedSixbHost): boolean {
-  const { storage } = sixb
-  const canRecoverAccounting = Boolean(storage.aiUsage && storage.aiCosts && storage.aiLimits)
-  return canRecoverAccounting || (agentRuntimeRequired(sixb.definitions) && Boolean(storage.agents))
+  return agentRuntimeRequired(sixb.definitions) && Boolean(sixb.storage.agents)
 }
 
-/** Only agent execution needs a sandbox and an API origin; accounting recovery does not. */
+/** A language model or a workflow agent node: what an agent worker runs. */
 export function agentRuntimeRequired(definitions: LoadedSixbHost["definitions"]): boolean {
   return (
     definitions.models?.language !== undefined ||

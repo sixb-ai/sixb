@@ -1,8 +1,7 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test"
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
-import { InMemoryQueues, migrateStorage } from "@sixb/core"
-import { republishLostRuns } from "@sixb/core/internal/workers"
+import { migrateStorage } from "@sixb/core"
 import type { WorkflowNodeRunRecord, WorkflowRunRecord } from "@sixb/core/storage"
 import { createTestSixb } from "@sixb/core/testing"
 import { SQL } from "bun"
@@ -65,7 +64,6 @@ async function startProcess(options: {
   const { host, storage } = createProjectHost({
     connectionString,
     schemaName: options.schemaName,
-    queues: new InMemoryQueues(),
     version: options.version,
   })
   cleanups.push(() => storage.close())
@@ -187,7 +185,7 @@ describe("conditions on PostgreSQL", () => {
     }
 
     // v2 records quotes: its condition would now hold for this thread.
-    const { host, storage } = await startProcess({ schemaName, version: "v2" })
+    const { storage } = await startProcess({ schemaName, version: "v2" })
     expect(await readNodes(storage, runId)).toEqual([
       "load-thread:succeeded",
       "end:skipped",
@@ -197,13 +195,6 @@ describe("conditions on PostgreSQL", () => {
     ])
 
     await letLeaseRunOut(schemaName, runId)
-    await republishLostRuns({
-      projectId,
-      storage: host.storage,
-      queues: host.queues,
-      events: host.events,
-      now: new Date(Date.now() + 31_000),
-    })
     const run = await waitForRun(storage, runId, succeeded)
 
     expect(run?.output).toEqual({ outcome: "archived" })
@@ -218,11 +209,11 @@ describe("conditions on PostgreSQL", () => {
   })
 })
 
-/** The killed worker's lease, as if it had run out: the runs pass may take the run. */
+/** The killed worker's lease, as if it had run out: the next claim takes the run. */
 async function letLeaseRunOut(schemaName: string, runId: string): Promise<void> {
   await withSql(schemaName, (sql) =>
     sql.unsafe(
-      "UPDATE workflow_runs SET execution_queue_lease_expires_at = now() - interval '1 hour' WHERE id = $1",
+      "UPDATE workflow_runs SET execution_lease_expires_at = now() - interval '1 hour' WHERE id = $1",
       [runId]
     )
   )

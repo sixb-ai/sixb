@@ -10,7 +10,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   SixbHost,
@@ -65,7 +64,6 @@ function createHost(raw: DatasetDefinition = rawInvoices) {
     storage: new InMemoryStorage(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
   })
 }
 
@@ -129,7 +127,7 @@ async function commitVersion(
   return version
 }
 
-/** Projects the version with a running worker, counting how the queue job ended. */
+/** Projects the version with a running worker, counting the times it handed the run back. */
 async function project(sixb: Host, version: DatasetVersion) {
   const { runId } = await new ProjectionRunDispatcher(sixb).dispatch({
     projectionId: invoiceProjection.id,
@@ -140,27 +138,25 @@ async function project(sixb: Host, version: DatasetVersion) {
     },
   })
 
-  const queue = { failed: 0, retried: 0 }
-  const projections = sixb.queues.projections
-  const fail = projections.fail.bind(projections)
-  const retry = projections.retry.bind(projections)
-  projections.fail = async (input) => {
-    queue.failed += 1
-    return fail(input)
-  }
-  projections.retry = async (input) => {
-    queue.retried += 1
-    return retry(input)
+  const runs = sixb.storage.projectionRuns!
+  const handBack = runs.handBack.bind(runs)
+  let handedBack = 0
+  runs.handBack = async (input) => {
+    const held = await handBack(input)
+    if (held) handedBack += 1
+    return held
   }
 
   const worker = new ProjectionWorker(sixb)
   await worker.start()
   try {
-    return { run: await waitForSettledRun(sixb, runId), queue }
+    const run = await waitForSettledRun(sixb, runId)
+    // The execution that settled the run ends before the count is read.
+    await worker.stop()
+    return { run, handedBack }
   } finally {
     await worker.stop()
-    projections.fail = fail
-    projections.retry = retry
+    runs.handBack = handBack
   }
 }
 
@@ -190,7 +186,7 @@ describe("projecting a pipeline version", () => {
     const sixb = createHost()
     const version = await commitPipelineVersion(sixb, amountInTitle)
 
-    const { run, queue } = await project(sixb, version)
+    const { run, handedBack } = await project(sixb, version)
 
     expect(run).toMatchObject({
       status: "failed",
@@ -200,7 +196,7 @@ describe("projecting a pipeline version", () => {
         message: `Projection execution failed. [Sixb] Projection 'invoices' cannot read version '${version.versionId}' of dataset 'invoices': property 'Invoice.title' is projected from column 'invoices.title', which carries [financial] in this version. Add markings: [financial] to the property. If the code that writes 'invoices' no longer derives these markings, rerun its pipeline.`,
       },
     })
-    expect(queue).toEqual({ failed: 1, retried: 0 })
+    expect(handedBack).toBe(0)
     expect(await readInvoice(sixb)).toBeNull()
   })
 

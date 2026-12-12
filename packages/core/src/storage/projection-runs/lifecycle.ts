@@ -10,25 +10,26 @@ import type {
   ProjectionTarget,
 } from "../../projections/types"
 import { PROJECTION_RUN_FAILURE_CODES } from "../../projections/types"
-import { ProjectionRunError, ProjectionRunHeldError } from "./errors"
+import type { ClaimableRun, RunExecution } from "../run-claim"
+import { ProjectionRunError } from "./errors"
 import type {
   AdvanceProjectionTelemetryCheckpointInput,
-  FailProjectionRunEnqueueInput,
+  ClaimedProjectionRun,
   FinishProjectionRunInput,
   ProjectionMissingTarget,
-  ProjectionRunClaim,
   ProjectionRunProgress,
   ProjectionRunRecord,
   ProjectionRunStatus,
   ProjectionTelemetryCheckpoint,
   QueueProjectionRunInput,
-  StartOrReclaimProjectionRunInput,
   TelemetryProjectionRunRecord,
 } from "./types"
 import { PROJECTION_RUN_PROGRESS_KEYS, zeroProjectionRunProgress } from "./types"
 
 export type StoredProjectionRunRecord = ProjectionRunRecord & {
   readonly executionToken?: string
+  /** Set by a hand-back: a claim leaves the run alone until then. */
+  readonly availableAt?: Date
 }
 
 export interface PersistedProjectionRunRecord {
@@ -53,7 +54,8 @@ export interface PersistedProjectionRunRecord {
   readonly finishedAt?: Date
   readonly attempt: number
   readonly executionToken?: string
-  readonly queueLeaseExpiresAt?: Date
+  readonly leaseExpiresAt?: Date
+  readonly availableAt?: Date
   readonly fixedBatchSize?: number
   readonly nextBatchOrdinal?: number
   readonly nextRowOffset?: number
@@ -154,13 +156,6 @@ export function assertProjectionRunTargetMatches(
   )
 }
 
-export function assertProjectionRunStartInput(input: StartOrReclaimProjectionRunInput): void {
-  assertProjectionRunNonEmpty(input.id, "id")
-  assertProjectionRunNonEmpty(input.projectId, "projectId")
-  assertProjectionRunIdentityAndTarget(input)
-  if (input.startedAt) assertProjectionRunDate(input.startedAt, "startedAt")
-}
-
 export function assertProjectionRunQueueInput(input: QueueProjectionRunInput): void {
   assertProjectionRunNonEmpty(input.id, "id")
   assertProjectionRunNonEmpty(input.projectId, "projectId")
@@ -169,9 +164,7 @@ export function assertProjectionRunQueueInput(input: QueueProjectionRunInput): v
   if (input.queuedAt) assertProjectionRunDate(input.queuedAt, "queuedAt")
 }
 
-function assertProjectionRunIdentityAndTarget(
-  input: QueueProjectionRunInput | StartOrReclaimProjectionRunInput
-): void {
+function assertProjectionRunIdentityAndTarget(input: QueueProjectionRunInput): void {
   assertProjectionRunIdentity(input.identity)
   assertProjectionTarget(input.identity.projectionKind, input.target)
   if (input.identity.projectionKind === "telemetry") {
@@ -182,31 +175,6 @@ function assertProjectionRunIdentityAndTarget(
       "[Sixb] Replacement projection runs cannot declare a telemetry fixedBatchSize."
     )
   }
-}
-
-export function planProjectionRunReclaim(
-  record: StoredProjectionRunRecord,
-  input: StartOrReclaimProjectionRunInput
-): { readonly attempt: number } {
-  if (record.status !== "queued" && record.status !== "running") {
-    throw new ProjectionRunError(
-      `[Sixb] Projection run '${record.id}' cannot start from status '${record.status}'.`
-    )
-  }
-  assertProjectionRunIdentityMatches(record, input.identity)
-  assertProjectionRunTargetMatches(record, input.target)
-  if (record.telemetryCheckpoint?.fixedBatchSize !== input.fixedBatchSize) {
-    throw new ProjectionRunError(
-      `[Sixb] Projection run '${input.id}' fixed batch size does not match.`
-    )
-  }
-
-  const ownedUntil = record.status === "running" ? record.queueLeaseExpiresAt : undefined
-  if (ownedUntil && ownedUntil.getTime() > (input.startedAt ?? new Date()).getTime()) {
-    throw new ProjectionRunHeldError(record.id, ownedUntil)
-  }
-
-  return { attempt: record.status === "queued" ? 1 : nextProjectionRunAttempt(record.attempt) }
 }
 
 // ── Lifecycle transitions ───────────────────────────────────
@@ -278,11 +246,6 @@ export function assertProjectionRunAttempt(
   if (record.executionToken !== input.executionToken) {
     throw staleProjectionRunExecution(input.id)
   }
-}
-
-export function nextProjectionRunAttempt(current: number): number {
-  assertProjectionRunCounter(current, "attempt")
-  return addProjectionRunCounter(current, 1, "attempt")
 }
 
 export function mergeProjectionRunProgress(
@@ -423,29 +386,21 @@ export function finishProjectionRunRecord(
   return { ...record, ...terminal }
 }
 
-export function failProjectionRunEnqueue(
+/**
+ * Ends a run no claim took. Nothing holds it, so no token is checked. A run that ended has a start,
+ * so it starts and ends at once, with no attempt.
+ */
+export function cancelQueuedProjectionRunRecord(
   record: StoredProjectionRunRecord,
-  input: FailProjectionRunEnqueueInput,
+  error: SixbFailure<ProjectionRunFailureCode>,
   now: Date = new Date()
 ): StoredProjectionRunRecord {
-  if (record.status !== "queued") {
-    throw new ProjectionRunError(
-      `[Sixb] Projection run '${record.id}' cannot fail enqueue from status '${record.status}'.`
-    )
-  }
-  const error = parseSixbFailure(input.error, PROJECTION_RUN_FAILURE_CODES)
-  if (error.code !== "queue.enqueue_failed") {
-    throw new ProjectionRunError(
-      `[Sixb] Projection run '${record.id}' enqueue failure must use code 'queue.enqueue_failed'.`
-    )
-  }
-  const finishedAt = new Date(input.finishedAt ?? now)
-  assertProjectionRunDate(finishedAt, "finishedAt")
   return {
     ...record,
-    status: "failed",
-    finishedAt,
-    error,
+    status: "cancelled",
+    startedAt: now,
+    finishedAt: now,
+    error: parseSixbFailure(error, PROJECTION_RUN_FAILURE_CODES),
   }
 }
 
@@ -456,21 +411,6 @@ export function parseProjectionAttemptFailure(
 ): SixbFailure<ProjectionRunFailureCode> {
   assertProjectionRunRunning(record)
   return parseSixbFailure(error, PROJECTION_RUN_FAILURE_CODES)
-}
-
-export function canRequeueProjectionRunAfterEnqueueFailure(
-  record: ProjectionRunRecord,
-  input: QueueProjectionRunInput
-): boolean {
-  return (
-    record.status === "failed" &&
-    record.error?.code === "queue.enqueue_failed" &&
-    record.error.retryable &&
-    record.executionId === input.executionId &&
-    projectionRunIdentitiesEqual(record.identity, input.identity) &&
-    projectionTargetsEqual(record.target, input.target) &&
-    record.telemetryCheckpoint?.fixedBatchSize === input.fixedBatchSize
-  )
 }
 
 /**
@@ -531,7 +471,8 @@ export function restoreProjectionRun(row: PersistedProjectionRunRecord): StoredP
         ? undefined
         : parseSixbFailure(row.error, PROJECTION_RUN_FAILURE_CODES),
     executionToken: row.executionToken,
-    queueLeaseExpiresAt: row.queueLeaseExpiresAt,
+    leaseExpiresAt: row.leaseExpiresAt,
+    availableAt: row.availableAt,
   }
 
   if (identity.projectionKind === "link") {
@@ -577,16 +518,33 @@ export function restoreProjectionRun(row: PersistedProjectionRunRecord): StoredP
 export function publicProjectionRunRecord(record: StoredProjectionRunRecord): ProjectionRunRecord {
   const cloned = structuredClone(record)
   Reflect.deleteProperty(cloned, "executionToken")
+  Reflect.deleteProperty(cloned, "availableAt")
   return cloned
 }
 
-export function createProjectionRunClaim(record: StoredProjectionRunRecord): ProjectionRunClaim {
+/** The execution holding a run, as the shared claim rules read it. */
+export function projectionRunExecution(
+  record: StoredProjectionRunRecord
+): RunExecution | undefined {
+  return record.executionToken && record.leaseExpiresAt
+    ? { token: record.executionToken, leaseExpiresAt: record.leaseExpiresAt }
+    : undefined
+}
+
+/** A stored run as `planRunClaim` reads it. */
+export function claimableProjectionRun(
+  record: StoredProjectionRunRecord
+): ClaimableRun & StoredProjectionRunRecord {
+  return { ...record, execution: projectionRunExecution(record) }
+}
+
+/** The run a claim took, with the token only its claimer may see. */
+export function claimedProjectionRun(record: StoredProjectionRunRecord): ClaimedProjectionRun {
   assertProjectionRunRunning(record)
-  const executionToken = requireProjectionRunExecutionToken(record)
-  return {
-    run: publicProjectionRunRecord(record),
-    execution: { projectionRunId: record.id, executionToken },
-  }
+  const execution = projectionRunExecution(record)
+  if (!execution) throw incompleteProjectionRun(record.id)
+
+  return { ...publicProjectionRunRecord(record), execution }
 }
 
 export function requireProjectionRunExecutionToken(record: StoredProjectionRunRecord): string {
@@ -656,9 +614,10 @@ function assertPersistedLifecycle(row: PersistedProjectionRunRecord): void {
     return
   }
 
+  // A stopped worker gives its attempt back, so a run may wait at attempt 0, and end there.
   if (row.status === "running") {
     if (
-      row.attempt < 1 ||
+      row.attempt < 0 ||
       row.startedAt === undefined ||
       row.finishedAt !== undefined ||
       row.executionToken === undefined
@@ -686,7 +645,7 @@ function assertPersistedLifecycle(row: PersistedProjectionRunRecord): void {
     }
   }
   if (
-    row.attempt < 1 ||
+    row.attempt < 0 ||
     row.startedAt === undefined ||
     ((row.status === "succeeded" || row.status === "superseded") && hasError) ||
     (row.status === "superseded" && row.protocol !== "replacement")
@@ -974,7 +933,7 @@ export function requireTelemetryProjectionRun<TRecord extends ProjectionRunRecor
 }
 
 type ProjectionRunIdentityInput<TKind extends ProjectionKind> = Extract<
-  QueueProjectionRunInput | StartOrReclaimProjectionRunInput,
+  QueueProjectionRunInput,
   { readonly identity: { readonly projectionKind: TKind } }
 >
 

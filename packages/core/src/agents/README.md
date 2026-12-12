@@ -16,17 +16,19 @@ workflow-node-session.ts   WorkflowAgentNodeSession: workflow agent steps
 
 ## Claiming
 
-`claimAgentRun` starts a queued run, or reclaims one whose last delivery's lease lapsed, with a
-fresh execution token. `openAgentRunSession` opens the session of a run already claimed. A step's
-`claimWorkflowAgentNode` does both for its agent node.
+`claimAgentRun` starts a queued run, or reclaims one whose lease lapsed, with a fresh execution
+token, and `claimNextAgentRun` does it for the oldest queued conversation turn the cloud runs: the
+agent worker's claim. `openAgentRunSession` opens the session of a run already claimed. A workflow
+agent node is claimed from its table (`agentNodes.claimNext`), and
+`openWorkflowAgentNodeSession` opens its session.
 
 ## Liveness
 
 A run is held by whoever renews its lease. Once the lease recorded on it lapses, its run token
 fails closed, and `endLapsedAgentRuns` (`run-liveness.ts`) may end it: it reclaims the run, which
 rotates its token, then records it `cancelled` and `interrupted`. A worker's repair pass runs it,
-and so does the API server every 30 seconds, for runners with no worker behind them: a run ends
-without a queue job coming back for it.
+and so does the API server every 30 seconds, for runners with no worker behind them: nothing
+claims a running turn again, so this is how a lost one ends.
 
 What follows a turn's end, its children still at work stopped, its unread steers released and a turn
 paused on calls already decided resumed, is `afterAgentRunFinished` (`run-after-finish.ts`): the worker's session host and
@@ -41,7 +43,7 @@ child's end, stay in it (`FamilyMailbox` in `@sixb/agent`).
 
 ## Fencing
 
-Every durable write carries the session's token, and storage refuses it once another delivery
+Every durable write carries the session's token, and storage refuses it once another execution
 reclaimed the run: finishing, the context checkpoint, workspace transitions, spawning a child and
 clearing a child's dead attempt. `assertOwned` checks the same before a side effect storage cannot
 fence, such as a sandbox action.
@@ -147,6 +149,6 @@ binds the project, and a persistent workspace moves only in the worker, on its r
 
 ## Outside the session
 
-The worker's loops stay its own: dispatching queued runs, repairing approvals, recovering model-call
-records and finishing runs that never started. A workflow agent step runs only in the cloud, so the
+The worker's loops stay its own: claiming queued turns and nodes, repairing approvals, recovering
+model-call records and ending runs whose lease lapsed. A workflow agent step runs only in the cloud, so the
 worker runs its project tools itself, through the same `runAgentTool`.

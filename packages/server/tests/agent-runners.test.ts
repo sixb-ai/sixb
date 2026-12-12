@@ -1,4 +1,4 @@
-import { describe, expect, spyOn, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 import type { LanguageModel } from "@sixb/core"
 import {
   agent,
@@ -9,7 +9,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -18,6 +17,7 @@ import {
   AgentRunRefusedError,
   claimAgentRunChildOverHttp,
   claimAgentRunOverHttp,
+  claimNextAgentRun,
   createAgentRunToken,
   createHttpAgentRunSession,
   encodeWireValue,
@@ -27,7 +27,7 @@ import { captureSixbFailure } from "@sixb/core/internal/errors"
 import { AGENT_RUN_FAILURE_CODES } from "@sixb/core/storage"
 import { createTestAgentExecution } from "@sixb/core/testing"
 import { AGENT_RUN_SESSION_BODY_MAX_BYTES } from "../../core/src/agents/run-session-serve"
-import { startLapsedRunSweeper } from "../src/routes/agent-runners"
+import { agentRunSessionHost, startLapsedRunSweeper } from "../src/routes/agent-runners"
 import { createSixbApi, SixbServer } from "../src/server"
 import { limitRequestBody } from "../src/utils/request-body"
 import { createTestBrowserPolicy } from "./helpers"
@@ -107,7 +107,6 @@ async function setup() {
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     groups: [runners],
     roles: [defineRole("runner", { grantedTo: [runners], grants: [can.run(agent)] })],
     auth: { id: "test", kind: "dev" },
@@ -214,10 +213,20 @@ async function setup() {
     })
   }
 
+  /** The turn an agent worker would claim now, if any: claimed, so the test knows it ran. */
+  async function workerClaim(): Promise<string | null> {
+    const sessions = agentRunSessionHost(host)
+    if (!sessions) throw new Error("Expected agent storage.")
+    const session = await claimNextAgentRun(sessions, { leaseExpiresAt: "2099-01-01T00:00:00Z" })
+    await session?.close()
+    return session?.run.id ?? null
+  }
+
   return {
     app,
     storage,
     host,
+    workerClaim,
     send,
     call,
     post,
@@ -348,22 +357,16 @@ describe("a runner outside the worker", () => {
     await session.close()
   })
 
-  // Removal proof: dispatch a computer's turn as any other; the worker's queue holds its job.
+  // Removal proof: drop the computer check from claimNextAgentRun; an agent worker claims the turn.
   test("leaves a turn on a computer's thread to its owner's computer", async () => {
-    const { person, ask, claim, post, host, storage } = await setup()
+    const { person, ask, claim, post, storage, workerClaim } = await setup()
     const ava = await person("ava")
     const bob = await person("bob")
     const runId = await ask(ava, "Tidy the notes in this folder.")
     const run = await storage.agents.runs.getById({ projectId, id: runId })
     expect(run).toMatchObject({ status: "queued", spec: { runsOn: "computer" } })
 
-    const jobs = await host.queues.agents.claim({
-      projectId,
-      workerId: "probe",
-      limit: 10,
-      signal: AbortSignal.timeout(50),
-    })
-    expect(jobs).toEqual([])
+    expect(await workerClaim()).toBeNull()
 
     // It runs as its owner, so nobody else may message it, even someone it was shared with.
     const threadId = run?.threadId ?? ""
@@ -866,7 +869,7 @@ describe("a runner outside the worker", () => {
   // Guard proof: drop the dispatch from the route that moves a thread to the cloud; the turn that
   // waited for the computer waits for a worker that never hears of it.
   test("moves a computer's thread to the cloud, with the turn waiting for it, which a worker runs", async () => {
-    const { person, ask, call, claim, host, storage } = await setup()
+    const { person, ask, call, claim, host, storage, workerClaim } = await setup()
     const ava = await person("ava")
     const bob = await person("bob")
     const runId = await ask(ava, "Tidy the notes in this folder.")
@@ -903,17 +906,11 @@ describe("a runner outside the worker", () => {
     expect((await storage.agents.runs.getById({ projectId, id: runId }))?.spec).not.toHaveProperty(
       "runsOn"
     )
-    const jobs = await host.queues.agents.claim({
-      projectId,
-      workerId: "probe",
-      limit: 10,
-      signal: AbortSignal.timeout(50),
-    })
-    expect(jobs.map((claimed) => claimed.job.payload)).toEqual([{ runId }])
-    // The laptop that comes back takes it no more.
+    // The laptop that comes back takes it no more: an agent worker does.
     expect(await claim(ava, runId).catch((error: unknown) => error)).toBeInstanceOf(
       AgentRunRefusedError
     )
+    expect(await workerClaim()).toBe(runId)
   })
 
   // Guard proof: drop assertMovableToCloud's running check; the thread moves while its turn runs on
@@ -1023,27 +1020,6 @@ describe("a runner outside the worker", () => {
     expect((await runs.getById({ projectId, id: runId }))?.status).toBe("queued")
   })
 
-  // Guard proof: call dispatchQueuedAgentRuns bare in moveToCloud; the thread moved, but its owner is
-  // told it didn't, and each try again fails, as it runs in the cloud already.
-  test("answers a move that committed, whatever its dispatch does", async () => {
-    const { person, ask, call, storage } = await setup()
-    const ava = await person("ava")
-    const runId = await ask(ava, "Tidy the notes in this folder.")
-    const threadId = (await storage.agents.runs.getById({ projectId, id: runId }))?.threadId ?? ""
-    const runs = storage.agents.runs
-    const getByIds = runs.getByIds.bind(runs)
-    runs.getByIds = async () => {
-      throw new Error("The database blinked.")
-    }
-    const logged = spyOn(console, "error").mockImplementation(() => {})
-
-    const moved = await call(ava, "DELETE", `/api/agent-threads/${threadId}/computer`)
-    runs.getByIds = getByIds
-    expect(moved.status).toBe(200)
-    expect(logged).toHaveBeenCalled()
-    logged.mockRestore()
-  })
-
   // Removal proof: drop the runsOn check from the claim route; Ava's own runner takes her cloud
   // turn from the worker.
   test("claims no cloud turn: the worker runs it", async () => {
@@ -1060,7 +1036,7 @@ describe("a runner outside the worker", () => {
   // Removal proof: retry from a fresh spec without inPlace, as a model that left the catalog makes
   // a resumed turn do; the retry goes to the agent queue.
   test("runs a computer's turn again on the computer", async () => {
-    const { person, ask, claim, post, host, storage } = await setup()
+    const { person, ask, claim, post, storage, workerClaim } = await setup()
     const ava = await person("ava")
     const runId = await ask(ava, "Tidy the notes in this folder.")
     const session = await claim(ava, runId)
@@ -1080,14 +1056,7 @@ describe("a runner outside the worker", () => {
       readonly run?: { readonly id: string; readonly runsOn?: string }
     }
     expect(retried.run).toMatchObject({ runsOn: "computer" })
-    expect(
-      await host.queues.agents.claim({
-        projectId,
-        workerId: "probe",
-        limit: 10,
-        signal: AbortSignal.timeout(50),
-      })
-    ).toEqual([])
+    expect(await workerClaim()).toBeNull()
   })
 
   // Removal proof: compare the path's run with the token's in admitRunner no more; a runner token
@@ -1210,7 +1179,7 @@ describe("a runner outside the worker", () => {
     )
     expect(stop.status).toBe(202)
     const leased = async () =>
-      (await storage.agents.runs.getById({ projectId, id: runId }))?.execution?.queueLeaseExpiresAt
+      (await storage.agents.runs.getById({ projectId, id: runId }))?.execution?.leaseExpiresAt
     const lease = await leased()
 
     const paid = await session
@@ -1493,7 +1462,7 @@ async function workspaceToRecover(storage: InMemoryStorage): Promise<string> {
     triggerMessageId: "msg_bob",
     spec: { model: { provider: "test", modelId: "test-model" } },
   })
-  const execution = { token: "bob", queueLeaseExpiresAt: new Date(Date.now() + 60_000) }
+  const execution = { token: "bob", leaseExpiresAt: new Date(Date.now() + 60_000) }
   await storage.agents.runs.start({ projectId, id: "run_bob", execution })
 
   await storage.agents.threads.transitionSandbox({

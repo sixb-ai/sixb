@@ -9,7 +9,7 @@ import {
 } from "../src"
 import type { Broker } from "../src/broker"
 import { createScriptScope } from "../src/execution/scopes"
-import type { Queues } from "../src/queues"
+import type { VideoModel } from "../src/models"
 import { bindScript } from "../src/runtime/script"
 import { InMemoryStorage } from "../src/storage"
 import { createTestSixb } from "../src/testing"
@@ -32,12 +32,38 @@ const noop = defineWorkflowStep("noop")
   .run(async () => ({}))
 const reindex = defineWorkflow("reindex").input({}).then(noop)
 
+/** A video model that only counts its starts: each start puts a check job first. */
+function createVideoModel() {
+  const starts: string[] = []
+  const model: VideoModel = {
+    providerId: "test",
+    modelId: "director",
+    definition: {
+      kind: "video",
+      providerId: "test",
+      modelId: "director",
+      maxVideosPerCall: 1,
+      resolutions: ["1280x720"],
+      durations: [4],
+      audio: false,
+    },
+    async start(request) {
+      starts.push(request.callId)
+      return { operation: { job: request.callId } }
+    },
+    async status() {
+      return { status: "pending" }
+    },
+  }
+  return { model, starts }
+}
+
 function createHost(
   input: {
     readonly broker?: (broker: Broker) => Broker
-    readonly queues?: Queues
     readonly storage?: InMemoryStorage
     readonly onError?: (error: unknown) => void
+    readonly video?: VideoModel
   } = {}
 ) {
   const deps = createTestRuntimeDeps()
@@ -46,15 +72,15 @@ function createHost(
     ontology: [Customer],
     workflows: [reindex],
     ...deps,
+    ...(input.video ? { models: { video: [input.video] } } : {}),
     broker: input.broker ? input.broker(deps.broker) : deps.broker,
-    queues: input.queues ?? deps.queues,
     storage: input.storage ?? deps.storage,
     ...(input.onError ? { onError: input.onError } : {}),
   })
 }
 
-/** The same provider, declared as reaching every process, as Redis or BullMQ would. */
-function shared<T extends Broker | Queues>(provider: T): T {
+/** The same broker, declared as reaching every process, as Redis or NATS would. */
+function shared(provider: Broker): Broker {
   return new Proxy(provider, {
     get(target, property) {
       if (property === "scope") return "shared"
@@ -184,43 +210,28 @@ describe("bindScript", () => {
     expect(await pendingEvents(host)).toBe(0)
   })
 
-  // Guard proof: drop the `queues` override in `SixbHost.withScope`, and the workflow is queued in
-  // this process's memory, where nothing will ever claim it.
-  test("refuses to start work on queues only one process can claim", async () => {
-    const host = createHost()
-
-    const error = await run(host, ({ sixb }: ScriptContext) =>
-      sixb.workflows.request(reindex, { input: {} })
-    ).catch((caught: unknown) => caught)
-
-    expect(String(error)).toContain("A script cannot start work on this project's queues")
-  })
-
-  // Guard proof: decide the override per execution again, and the action's own scope queues the
-  // workflow in this process's memory.
-  test("refuses those queues to everything the script process runs, not only the script", async () => {
-    const host = createHost()
+  // A script's work waits in the project's storage, which its workers claim from.
+  test("starts a video: its check is a row the workers claim", async () => {
+    const video = createVideoModel()
+    const host = createHost({ video: video.model })
     bindScript(host, "scripts/fix-customers.ts")
 
-    const error = await createTestSixb(host)
-      .workflows.request(reindex, { input: {} })
-      .catch((caught: unknown) => caught)
+    await createTestSixb(host).models.video.start({ prompt: "a fox" })
 
-    expect(String(error)).toContain("A script cannot start work on this project's queues")
+    expect(video.starts).toHaveLength(1)
   })
 
-  test("starts work on shared queues, and processes without a script keep process queues", async () => {
-    const queued = async (queues: Queues) =>
-      (await queues.workflows.claim({ projectId, workerId: "test" })).length
+  test("requests a workflow: its run is a row the workers claim", async () => {
+    const storage = new InMemoryStorage()
+    const host = createHost({ broker: shared, storage })
 
-    // Production: Redis and BullMQ reach every process.
-    const deps = createTestRuntimeDeps()
-    const host = createHost({ broker: shared, queues: shared(deps.queues) })
-    await run(host, ({ sixb }: ScriptContext) => sixb.workflows.request(reindex, { input: {} }))
-    expect(await queued(deps.queues)).toBe(1)
+    let runId = ""
+    await run(host, async ({ sixb }: ScriptContext) => {
+      runId = (await sixb.workflows.request(reindex, { input: {} })).runId
+    })
 
-    const local = createHost()
-    await createTestSixb(local).workflows.request(reindex, { input: {} })
-    expect(await queued(local.queues)).toBe(1)
+    await expect(storage.workflowRuns.getById({ projectId, id: runId })).resolves.toMatchObject({
+      status: "queued",
+    })
   })
 })

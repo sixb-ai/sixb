@@ -1,11 +1,17 @@
-/**
- * Who holds a running run: the token that fences every write to it, and until when the queue lease
- * behind that token is known to last.
- */
+import { randomUUID } from "node:crypto"
+import type { SixbFailure } from "../errors/types"
+
+/** Who holds a running run: the token that fences every write to it, and until when its lease lasts. */
 export interface RunExecution {
   readonly token: string
-  readonly queueLeaseExpiresAt: Date
+  readonly leaseExpiresAt: Date
 }
+
+/**
+ * How long a claim holds a run, on the store's clock. Its worker renews it well before then; once a
+ * worker stops renewing, the next claim takes the run.
+ */
+export const RUN_LEASE_MS = 60_000
 
 /**
  * A run from before runs held a lease shows nothing that says whether a worker still has it. It is
@@ -15,64 +21,70 @@ export interface RunExecution {
 export const ORPHANED_RUN_AFTER_MS = 24 * 60 * 60_000
 
 /**
- * A run lost for this long is ended rather than brought back: whatever it was asked for is a week
- * old, and a lost job cannot be told from a stopped queue, so the bound sits past a long outage.
+ * A run lost for this long, queued or with a lapsed lease, is ended rather than brought back:
+ * whatever it was asked for is a week old. The bound sits past a long outage of the workers. No
+ * claim takes such a run, so workers back from that outage leave it to the sweeper.
  */
-const STALE_RUN_AFTER_MS = 7 * 24 * 60 * 60_000
+export const STALE_RUN_AFTER_MS = 7 * 24 * 60 * 60_000
 
-export interface ClaimRunInput {
-  readonly projectId: string
-  readonly id: string
-  /** The execution that takes the run, when the run can be taken. */
-  readonly execution: RunExecution
-  /** Defaults to now. */
-  readonly claimedAt?: Date
+/** A run a claim took: the run as it now is, held by the claim's execution. */
+export interface TakenRun<TRun> {
+  /** `started` from the queue, or `resumed` after an execution that ended or lost its lease. */
+  readonly outcome: "started" | "resumed"
+  readonly run: TRun
 }
 
-/**
- * What a delivery found. `started` and `resumed` hand it the run. `held` means a live execution has
- * it until `ownedUntil`, so this delivery is a duplicate. `waiting` means the run has not started
- * and cannot until `sibling` ends. `settled` means nothing is left to do.
- */
-export type RunClaim<TRun> =
-  | { readonly outcome: "started" | "resumed"; readonly run: TRun }
-  | { readonly outcome: "held"; readonly run: TRun; readonly ownedUntil: Date }
-  | { readonly outcome: "waiting"; readonly run: TRun; readonly sibling: ClaimableRun }
-  | { readonly outcome: "settled"; readonly run: TRun }
+export interface ClaimNextRunInput {
+  readonly projectId: string
+}
 
-export interface ConfirmRunExecutionInput {
+export interface RenewRunInput {
   readonly projectId: string
   readonly id: string
   readonly executionToken: string
-  readonly queueLeaseExpiresAt: Date
 }
 
-export interface ReleaseRunExecutionInput {
+export interface HandBackRunInput {
   readonly projectId: string
   readonly id: string
   readonly executionToken: string
   /**
-   * False hands the run back as if this execution had not happened: a deploy stopping a worker
+   * False hands the run back as if this execution had not happened: a worker stopping for a deploy
    * must not use up the attempts a run has against crashes and failures.
    */
   readonly spentAttempt: boolean
-  /** Defaults to now. */
-  readonly releasedAt?: Date
+  /** How long the run waits before a claim may take it again. Defaults to 0. */
+  readonly retryAfterMs?: number
 }
 
-/**
- * What the recovery pass asks a store: the runs no delivery can be counted on to reach. Stores answer
- * from their status index, so a project with nothing lost reads no rows, however many runs it keeps.
- */
-export interface ListLostRunsInput {
-  readonly projectId: string
-  /** Older than this, a queued run's job should have started it. */
+/** When a run counts as lost to the sweeper, on the sweeper's clock. */
+export interface LostRunBounds {
+  /** A run still queued since before this was never claimed in time. */
   readonly queuedBefore: Date
   /** A running run whose lease ended by this has lost its execution. */
   readonly lapsedBy: Date
   /** A running run with no lease, started before this, belongs to an older version that is gone. */
   readonly orphanedBefore: Date
+}
+
+/**
+ * What the sweeper asks a store: the runs it ends. Stores answer from their status index, so a
+ * project with nothing lost reads no rows, however many runs it keeps.
+ */
+export interface ListLostRunsInput extends LostRunBounds {
+  readonly projectId: string
   readonly limit: number
+}
+
+/**
+ * Ends a run `listLost` returned, as `finish` with `cancelled` does, but only while it is still
+ * lost by the same bounds: a claim that took it in between keeps it.
+ */
+export interface CancelLostRunInput {
+  readonly projectId: string
+  readonly id: string
+  readonly lost: LostRunBounds
+  readonly error: SixbFailure<"runtime.cancelled">
 }
 
 export interface ClaimableRun {
@@ -81,21 +93,88 @@ export interface ClaimableRun {
   readonly startedAt?: Date
   readonly attempt: number
   readonly execution?: RunExecution
+  /**
+   * Only a workflow run waits. Whatever ends its wait makes it due (`wakeAt`), and a claim then
+   * takes it while it still waits: its resume checks what woke it before the run goes on.
+   */
+  readonly wait?: { readonly wakeAt?: Date }
 }
 
-export type RunClaimPlan<TRun> =
-  | {
-      readonly take: true
-      readonly outcome: "started" | "resumed"
-      readonly startedAt: Date
-      readonly attempt: number
-      readonly execution: RunExecution
-    }
-  | { readonly take: false; readonly claim: RunClaim<TRun> }
+/** Whether a waiting run is due, on the store's clock: the one kind of waiting run a claim takes. */
+export function isDueRun(run: Pick<ClaimableRun, "status" | "wait">, now: Date): boolean {
+  const wakeAt = run.wait?.wakeAt
+  return run.status === "waiting" && wakeAt !== undefined && wakeAt.getTime() <= now.getTime()
+}
+
+/** The execution a claim made at `now`, on the store's clock, gives the run it takes. */
+export function newRunExecution(now: Date): RunExecution {
+  return { token: randomUUID(), leaseExpiresAt: new Date(now.getTime() + RUN_LEASE_MS) }
+}
+
+type ClaimCandidate = ClaimableRun & {
+  readonly projectId: string
+  readonly queuedAt: Date
+  readonly availableAt?: Date
+}
+
+export interface ClaimCandidateOptions {
+  /**
+   * Set for projection runs: the sweeper ends only their queued runs, so a claim resumes a running
+   * one however long ago its lease lapsed, and releases what it staged.
+   */
+  readonly resumesLapsedRuns?: boolean
+}
+
+/**
+ * `claimNext`'s candidates, over rows held in memory: queued runs, and running runs whose lease
+ * ended, unless a hand-back holds them back. Oldest first. A run the sweeper ends
+ * (`STALE_RUN_AFTER_MS`) is no candidate. Stores that query say the same in SQL.
+ */
+export function selectClaimCandidates<TRun extends ClaimCandidate>(
+  runs: Iterable<TRun>,
+  projectId: string,
+  now: Date,
+  options: ClaimCandidateOptions = {}
+): readonly TRun[] {
+  const stale = now.getTime() - STALE_RUN_AFTER_MS
+  const leaseEnded = (run: TRun) =>
+    run.execution !== undefined && run.execution.leaseExpiresAt.getTime() <= now.getTime()
+  const lapsedLongAgo = (run: TRun) =>
+    !options.resumesLapsedRuns &&
+    run.execution !== undefined &&
+    run.execution.leaseExpiresAt.getTime() <= stale
+
+  return [...runs]
+    .filter(
+      (run) =>
+        run.projectId === projectId &&
+        (run.availableAt === undefined || run.availableAt.getTime() <= now.getTime()) &&
+        ((run.status === "queued" && run.queuedAt.getTime() > stale) ||
+          (run.status === "running" && leaseEnded(run) && !lapsedLongAgo(run)))
+    )
+    .sort(
+      (left, right) =>
+        left.queuedAt.getTime() - right.queuedAt.getTime() || left.id.localeCompare(right.id)
+    )
+}
+
+/** What a store writes when a claim takes a run. */
+export interface TakeRunPlan {
+  readonly take: true
+  readonly outcome: "started" | "resumed"
+  /** A due run stays `waiting` until its resume has checked what it waits on. */
+  readonly status: "running" | "waiting"
+  readonly startedAt: Date
+  readonly attempt: number
+  readonly execution: RunExecution
+}
+
+/** Whether a claim takes the run, and what it writes when it does. */
+export type RunClaimPlan = TakeRunPlan | { readonly take: false }
 
 /** Until when an execution may be holding a running run. */
 function runHeldUntil(run: ClaimableRun): Date | undefined {
-  if (run.execution) return run.execution.queueLeaseExpiresAt
+  if (run.execution) return run.execution.leaseExpiresAt
   return run.startedAt && new Date(run.startedAt.getTime() + ORPHANED_RUN_AFTER_MS)
 }
 
@@ -103,7 +182,7 @@ function runHeldUntil(run: ClaimableRun): Date | undefined {
  * Whether a running run has no execution, and has not for long enough to be lost. Every execution
  * leaves one on the run, and a hand-back only lets its lease lapse, so this is an older version's.
  */
-export function isOrphanedRun(run: ClaimableRun, now: Date): boolean {
+function isOrphanedRun(run: ClaimableRun, now: Date): boolean {
   const heldUntil = runHeldUntil(run)
   return (
     run.status === "running" &&
@@ -114,41 +193,60 @@ export function isOrphanedRun(run: ClaimableRun, now: Date): boolean {
 }
 
 /**
- * The one decision every delivery of a run makes, in the transaction that holds the run: `queued`
- * starts, `running` resumes under a new token once nothing holds it, and anything else is over. A
- * run keeps the time it first started across resumes. An orphaned run is not resumed: nothing says
- * what its old worker did, so only the recovery pass ends it.
+ * The one decision every claim of a run makes, in the transaction that holds the run: `queued`
+ * starts, `running` resumes under a new token once nothing holds it, a due `waiting` run is taken
+ * as it waits, and anything else is over. A run keeps the time it first started across resumes. An
+ * orphaned run is not resumed: nothing says what its old worker did, so only the recovery pass
+ * ends it.
  *
- * `sibling` is a run this one must not overlap. It waits for that run to end, and a trigger that
- * arrives meanwhile joins it, since it has not started.
+ * `sibling` is a run this one must not overlap: a queued run waits for it to end.
  */
-export function planRunClaim<TRun extends ClaimableRun>(
-  run: TRun,
-  input: Pick<ClaimRunInput, "execution" | "claimedAt">,
+export function planRunClaim(
+  run: ClaimableRun,
+  input: { readonly execution: RunExecution; readonly claimedAt: Date },
   sibling?: ClaimableRun
-): RunClaimPlan<TRun> {
-  const now = input.claimedAt ?? new Date()
+): RunClaimPlan {
+  const now = input.claimedAt
+
+  if (isDueRun(run, now)) return planWokenRunClaim(run, input.execution, now)
 
   if ((run.status !== "queued" && run.status !== "running") || isOrphanedRun(run, now)) {
-    return { take: false, claim: { outcome: "settled", run } }
+    return { take: false }
   }
 
   // A sibling with no execution was started by an older version, which never promised this rule.
-  if (run.status === "queued" && sibling?.execution) {
-    return { take: false, claim: { outcome: "waiting", run, sibling } }
-  }
+  if (run.status === "queued" && sibling?.execution) return { take: false }
 
   const heldUntil = runHeldUntil(run)
   if (run.status === "running" && heldUntil && heldUntil.getTime() > now.getTime()) {
-    return { take: false, claim: { outcome: "held", run, ownedUntil: heldUntil } }
+    return { take: false }
   }
 
   return {
     take: true,
     outcome: run.status === "queued" ? "started" : "resumed",
+    status: "running",
     startedAt: run.status === "queued" ? now : (run.startedAt ?? now),
     attempt: run.attempt + 1,
     execution: input.execution,
+  }
+}
+
+/**
+ * A park ends the run's execution, so a due run that has one is held, or was by a claim whose
+ * lease ended. Its attempts start over at each park: only the tries at this resume count.
+ */
+function planWokenRunClaim(run: ClaimableRun, execution: RunExecution, now: Date): RunClaimPlan {
+  const heldUntil = run.execution?.leaseExpiresAt
+  if (heldUntil && heldUntil.getTime() > now.getTime()) return { take: false }
+
+  return {
+    take: true,
+    outcome: "resumed",
+    status: "waiting",
+    startedAt: run.startedAt ?? now,
+    attempt: run.execution ? run.attempt + 1 : 1,
+    execution,
   }
 }
 
@@ -160,16 +258,6 @@ type LostRunCandidate = ClaimableRun & {
    * is lost, and goes stale, from then, not from when it was queued.
    */
   readonly roomSince?: Date
-}
-
-/** Whether a lost run has been lost for so long that it should end, not go on. */
-export function isStaleRun(run: Omit<LostRunCandidate, "projectId">, now: Date): boolean {
-  return isStaleSince(lostSince(run), now)
-}
-
-/** Whether what a run was waiting for, since `since`, is too old to happen now. */
-export function isStaleSince(since: Date | number, now: Date): boolean {
-  return now.getTime() - since.valueOf() >= STALE_RUN_AFTER_MS
 }
 
 /**
@@ -191,14 +279,15 @@ export function selectLostRuns<TRun extends LostRunCandidate>(
     .slice(0, input.limit)
 }
 
-function isLostRun(run: LostRunCandidate, input: ListLostRunsInput): boolean {
+/** Whether the sweeper ends `run`: the rule `listLost` and `cancelLost` share. */
+export function isLostRun(run: Omit<LostRunCandidate, "projectId">, input: LostRunBounds): boolean {
   if (run.status === "queued") {
     const since = run.roomSince ?? run.queuedAt
     return since !== undefined && since.getTime() <= input.queuedBefore.getTime()
   }
   if (run.status !== "running") return false
 
-  if (run.execution) return run.execution.queueLeaseExpiresAt.getTime() <= input.lapsedBy.getTime()
+  if (run.execution) return run.execution.leaseExpiresAt.getTime() <= input.lapsedBy.getTime()
 
   return run.startedAt !== undefined && run.startedAt.getTime() <= input.orphanedBefore.getTime()
 }
@@ -206,12 +295,50 @@ function isLostRun(run: LostRunCandidate, input: ListLostRunsInput): boolean {
 function lostSince(run: Omit<LostRunCandidate, "projectId">): number {
   if (run.status === "queued" && run.roomSince) return run.roomSince.valueOf()
 
-  return (run.execution?.queueLeaseExpiresAt ?? run.startedAt ?? run.queuedAt ?? 0).valueOf()
+  return (run.execution?.leaseExpiresAt ?? run.startedAt ?? run.queuedAt ?? 0).valueOf()
 }
 
-/** A lease only moves forward: confirmations can race, and the latest one must win. */
-export function laterLease(current: Date | undefined, next: Date): Date {
-  return current && current.getTime() > next.getTime() ? current : next
+/** What the in-memory stores keep of a claim on a run. */
+interface LeasedRun {
+  readonly attempt: number
+  readonly execution?: RunExecution
+  readonly availableAt?: Date
+}
+
+/**
+ * `renew` over a run held in memory, which the caller found held by the token: the run with its
+ * lease extended, or undefined once the lease has ended. A hand-back ends it, so a renewal that
+ * lands after one finds nothing to hold.
+ */
+export function renewedRun<TRun extends LeasedRun>(run: TRun, now = Date.now()): TRun | undefined {
+  if (!run.execution || run.execution.leaseExpiresAt.getTime() <= now) return undefined
+  return { ...run, execution: { ...run.execution, leaseExpiresAt: new Date(now + RUN_LEASE_MS) } }
+}
+
+/** `handBack` over a run held in memory, which the caller found held by the token. */
+export function handedBackRun<TRun extends LeasedRun>(
+  run: TRun,
+  input: Pick<HandBackRunInput, "spentAttempt" | "retryAfterMs">,
+  now = Date.now()
+): TRun {
+  return {
+    ...run,
+    ...(run.execution ? { execution: { ...run.execution, leaseExpiresAt: new Date(now) } } : {}),
+    availableAt: new Date(now + (input.retryAfterMs ?? 0)),
+    attempt: input.spentAttempt ? run.attempt : run.attempt - 1,
+  }
+}
+
+/**
+ * `cancelLost` over a run held in memory: `cancel` ends it only while it is still lost. Read and
+ * ended with no `await` between, so no claim can take the run in between.
+ */
+export function cancelLostRun<TRun extends Omit<LostRunCandidate, "projectId">, T>(
+  run: TRun | undefined,
+  lost: LostRunBounds,
+  cancel: (run: TRun) => T
+): T | null {
+  return run && isLostRun(run, lost) ? cancel(run) : null
 }
 
 /**
@@ -224,7 +351,7 @@ export function holdsRun(
   now: Date = new Date()
 ): boolean {
   if (token !== undefined) return run.execution?.token === token
-  return !run.execution || run.execution.queueLeaseExpiresAt.getTime() <= now.getTime()
+  return !run.execution || run.execution.leaseExpiresAt.getTime() <= now.getTime()
 }
 
 /** A cancel with no token comes from outside, and ends the run for whichever execution holds it. */

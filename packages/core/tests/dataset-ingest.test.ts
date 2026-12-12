@@ -6,14 +6,13 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "../src"
 import { emptyGrantIndex } from "../src/authorization"
 import { flushSixbErrors } from "../src/error-reporting/capability"
 import { createPrincipalRequestScope, createTestingScope } from "../src/execution/scopes"
-import type { LakeQueueJob, NewQueueJob } from "../src/queues"
+import type { PutJobInput } from "../src/storage"
 
 const dataset = defineDataset("source.people", {
   schema: [col("id", "string"), col("revision", "int64"), col("name", "string")],
@@ -35,14 +34,13 @@ function setup() {
   const lakeStorage = new InMemoryLakeStorage()
   const storage = new InMemoryStorage()
   const broker = new InMemoryBroker()
-  const queues = new InMemoryQueues()
   const failures: Error[] = []
 
-  const enqueued: NewQueueJob<LakeQueueJob>[] = []
-  const enqueue = queues.lake.enqueue.bind(queues.lake)
-  queues.lake.enqueue = async (input) => {
-    enqueued.push(...input.jobs)
-    return enqueue(input)
+  const asked: PutJobInput[] = []
+  const put = storage.jobs.put.bind(storage.jobs)
+  storage.jobs.put = async (input) => {
+    asked.push(input)
+    return put(input)
   }
 
   const host = new SixbHost({
@@ -52,7 +50,6 @@ function setup() {
     lakeStorage,
     broker,
     storage,
-    queues,
     blobStorage: new InMemoryBlobStorage(),
     onError: (error) => {
       failures.push(error)
@@ -65,8 +62,7 @@ function setup() {
     lakeStorage,
     storage,
     broker,
-    queues,
-    enqueued,
+    asked,
     failures,
     waiting,
     sixb: host.withScope(createTestingScope({ projectId: host.id })),
@@ -74,9 +70,9 @@ function setup() {
 }
 
 test("ingestion stores validated changes for a flush, and one request covers the deliveries after it", async () => {
-  // Regression proof: queue the flush whatever `append` answers in `ingest`; the second delivery
-  // then asks twice, and a burst costs a queue write per delivery.
-  const { host, lakeStorage, sixb, waiting, enqueued } = setup()
+  // Regression proof: ask for the flush whatever `append` answers in `ingest`; the second delivery
+  // then asks twice, and a burst costs a job write per delivery.
+  const { host, lakeStorage, sixb, waiting, asked } = setup()
 
   const first = await sixb.datasets.ingest(dataset, {
     changes: [
@@ -98,21 +94,22 @@ test("ingestion stores validated changes for a flush, and one request covers the
     { datasetId: dataset.id, pendingDeliveries: 2, pendingChanges: 3 },
   ])
 
-  expect(enqueued).toEqual([
+  expect(asked).toEqual([
     {
-      id: `ingest-flush:${dataset.id}:0`,
-      type: "dataset.ingest.flush.requested",
+      projectId: host.id,
+      kind: "dataset.ingest.flush",
+      key: `${dataset.id}:0`,
       payload: { datasetId: dataset.id },
-      metadata: { source: "ingest", correlationId: sixb.execution.correlationId },
+      replace: "failed",
     },
   ])
   // Ingestion publishes nothing: no process has to hear about it for a flush to run.
   expect(await host.events.read()).toEqual([])
 })
 
-test("a burst of deliveries queues one flush", async () => {
+test("a burst of deliveries asks for one flush", async () => {
   // Regression proof: drop the `requested` check in `requestFlushIn`; every delivery then asks.
-  const { sixb, enqueued } = setup()
+  const { sixb, asked } = setup()
 
   await Promise.all(
     Array.from({ length: 20 }, (_, index) =>
@@ -122,15 +119,15 @@ test("a burst of deliveries queues one flush", async () => {
     )
   )
 
-  expect(enqueued.map((job) => job.id)).toEqual([`ingest-flush:${dataset.id}:0`])
+  expect(asked.map((job) => job.key)).toEqual([`${dataset.id}:0`])
 })
 
-test("a queue that refuses the flush fails nothing: the changes are stored", async () => {
-  // Regression proof: call `enqueueIngestFlush` from `ingest`; the call then rejects, and the
-  // webhook source sends again what is already stored.
-  const { sixb, queues, waiting } = setup()
-  queues.lake.enqueue = async () => {
-    throw new Error("queue offline")
+test("storage that refuses the flush's job fails nothing: the changes are stored", async () => {
+  // Regression proof: call `putIngestFlush` from `ingest`; the call then rejects, and the webhook
+  // source sends again what is already stored.
+  const { sixb, storage, waiting } = setup()
+  storage.jobs.put = async () => {
+    throw new Error("storage offline")
   }
 
   const warn = console.warn
@@ -237,7 +234,6 @@ test("ingestion refuses unkeyed datasets and unsupported providers before storin
     lakeStorage,
     broker: new InMemoryBroker(),
     storage,
-    queues: new InMemoryQueues(),
     blobStorage: new InMemoryBlobStorage(),
   })
   const sixb = host.withScope(createTestingScope({ projectId: host.id }))
@@ -253,12 +249,17 @@ test("ingestion refuses unkeyed datasets and unsupported providers before storin
   expect(await refused(dataset)).toContain("merge support")
 })
 
-test("a queue that never answers holds the call for a second at most", async () => {
-  // Regression proof: await the enqueue without its bound in `tryEnqueueIngestFlush`; the call then
-  // never returns. A queue whose Redis is down at start behaves this way.
+test("storage that never answers the flush's job holds the call for a second at most", async () => {
+  // Regression proof: await the put without its bound in `tryPutIngestFlush`; the call then never
+  // returns. A database that stops answering behaves this way.
   jest.useFakeTimers()
-  const { sixb, queues, waiting } = setup()
-  queues.lake.enqueue = () => new Promise(() => {})
+  const { sixb, storage, waiting } = setup()
+  // Held until the call has returned: in-memory storage runs one operation at a time.
+  let answer = () => {}
+  storage.jobs.put = () =>
+    new Promise<void>((resolve) => {
+      answer = resolve
+    })
 
   const warn = console.warn
   console.warn = () => {}
@@ -279,16 +280,17 @@ test("a queue that never answers holds the call for a second at most", async () 
     await ingesting
   } finally {
     console.warn = warn
+    answer()
   }
 
   expect(await waiting()).toMatchObject([{ datasetId: dataset.id, pendingDeliveries: 1 }])
 })
 
-test("a later delivery asks again for a flush the queue lost, after half a minute", async () => {
+test("a later delivery asks again for a flush whose job was lost, after half a minute", async () => {
   // Regression proof: join any open request in `requestFlushIn`; the request then stays open with
   // no job, and only the orchestrator's pass can restart ingestion.
   jest.useFakeTimers()
-  const { sixb, enqueued } = setup()
+  const { sixb, asked } = setup()
   const ingest = (id: string) =>
     sixb.datasets.ingest(dataset, {
       changes: [change.upsert({ id, revision: 1, name: "Sam" })],
@@ -298,22 +300,19 @@ test("a later delivery asks again for a flush the queue lost, after half a minut
 
   jest.advanceTimersByTime(29_999)
   await ingest("2")
-  expect(enqueued).toHaveLength(1)
+  expect(asked).toHaveLength(1)
 
   jest.advanceTimersByTime(1)
   await ingest("3")
   await ingest("4")
 
-  expect(enqueued.map((job) => job.id)).toEqual([
-    `ingest-flush:${dataset.id}:0`,
-    `ingest-flush:${dataset.id}:0`,
-  ])
+  expect(asked.map((job) => job.key)).toEqual([`${dataset.id}:0`, `${dataset.id}:0`])
 })
 
 test("ingestion needs no broker", async () => {
   // Regression proof: announce the request on the event log in `ingest`; the outage is then
   // reported, and a flush waits for whoever had to hear it.
-  const { host, broker, enqueued, failures, sixb, waiting } = setup()
+  const { host, broker, asked, failures, sixb, waiting } = setup()
   broker.append = async () => {
     throw new Error("broker offline")
   }
@@ -323,7 +322,7 @@ test("ingestion needs no broker", async () => {
   })
 
   expect(result.changes).toBe(1)
-  expect(enqueued).toHaveLength(1)
+  expect(asked).toHaveLength(1)
   expect(await waiting()).toMatchObject([{ datasetId: dataset.id, pendingDeliveries: 1 }])
 
   await flushSixbErrors(host)

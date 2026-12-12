@@ -8,7 +8,6 @@ import { updateConfig } from "@sixb/cli"
 import {
   type DatasetDefinition,
   InMemoryBroker,
-  InMemoryQueues,
   resolveAuthorizationContext,
   SixbHost,
 } from "@sixb/core"
@@ -153,7 +152,7 @@ export const roles = [
  */
 const CONFIG = `import { writeFileSync } from "node:fs"
 import { LocalBlobStorage } from "@sixb/blob-local"
-import { createSixb, InMemoryBlobStorage, InMemoryBroker, InMemoryQueues, InMemoryStorage } from "@sixb/core"
+import { createSixb, InMemoryBlobStorage, InMemoryBroker, InMemoryStorage } from "@sixb/core"
 import { DuckLakeStorage } from "@sixb/ducklake"
 import { PostgresStorage } from "@sixb/pg"
 import { doubled, Order, roles, sales, ship, staff, totals } from "./definitions"
@@ -207,7 +206,6 @@ export default createSixb({
   blobStorage: env.FILES_PATH
     ? new LocalBlobStorage({ basePath: env.FILES_PATH })
     : new InMemoryBlobStorage(),
-  queues: new InMemoryQueues(),
 })
 `
 
@@ -351,7 +349,6 @@ beforeAll(async () => {
     }),
     broker: new InMemoryBroker(),
     blobStorage: new LocalBlobStorage({ basePath: productionValues.FILES_PATH }),
-    queues: new InMemoryQueues(),
     auth: { id: "test", kind: "dev" },
   })
   for (const migrator of storage.migrators) await migrator.migrate()

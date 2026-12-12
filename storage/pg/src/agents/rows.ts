@@ -73,7 +73,7 @@ export interface AgentRunRow {
   diagnostics: AgentRunDiagnostic[] | string | null
   attempt: number | string
   execution_token: string | null
-  execution_queue_lease_expires_at: Date | string | null
+  execution_lease_expires_at: Date | string | null
   cancel_requested_at: Date | string | null
   created_at: Date | string
   started_at: Date | string | null
@@ -176,10 +176,10 @@ export function rowToRunRecord(row: AgentRunRow): AgentRunRecord {
     diagnostics: normalizeDiagnostics(row.diagnostics),
     attempt: Number(row.attempt),
     execution:
-      row.execution_token && row.execution_queue_lease_expires_at
+      row.execution_token && row.execution_lease_expires_at
         ? {
             token: row.execution_token,
-            queueLeaseExpiresAt: new Date(row.execution_queue_lease_expires_at),
+            leaseExpiresAt: new Date(row.execution_lease_expires_at),
           }
         : undefined,
     cancelRequestedAt: row.cancel_requested_at ? new Date(row.cancel_requested_at) : undefined,

@@ -61,7 +61,7 @@ export async function runCheck(options: CheckOptions = {}) {
       )
     }
   } finally {
-    // Tear down runtime providers (broker, queues, storage, connectors) so the
+    // Tear down runtime providers (broker, storage, connectors) so the
     // process can exit instead of hanging on open connections. Mirrors lake-check.
     // A provider that cannot reach its server may never finish closing; the report is already
     // out, so a deploy gated on this command gets its answer instead of waiting forever.
@@ -112,7 +112,6 @@ async function probe(
       storage: health.storage,
       timeseries: health.timeseries,
       broker: health.broker,
-      queues: health.queues,
       projectValidation,
       markings,
       ...(shapes ? { shapes } : {}),
@@ -144,7 +143,6 @@ async function probe(
     health.storage,
     health.timeseries,
     health.broker,
-    health.queues,
     markings,
     shapes ?? { ok: true },
   ].some((check) => !check.ok)
@@ -284,8 +282,8 @@ async function stalledIngestDatasets(sixb: LoadedSixbHost): Promise<readonly str
 }
 
 /**
- * What the orchestrator's `runs` pass will do once it starts: runs that lost their job go on, with
- * their side effects, so whoever is upgrading can look at them first.
+ * What the orchestrator's sweeper will end once it starts, so whoever is upgrading can look at
+ * those runs first. A lost run it leaves is taken up by the next claim, and needs no warning.
  */
 async function lostRunWarnings(
   sixb: LoadedSixbHost,
@@ -296,18 +294,14 @@ async function lostRunWarnings(
   const counts = await countLostRuns({
     projectId: sixb.id,
     storage: sixb.storage,
-    queues: sixb.queues,
     events: sixb.events,
     now: new Date(),
     workflowConcurrencyLimits: workflowConcurrencyLimits(sixb.definitions.workflows.list()),
   }).catch(() => [])
 
-  return counts.flatMap(({ primitive, goOn, end }) => [
-    ...(goOn > 0
-      ? [`${goOn} ${primitive} run(s) lost their job and will go on when the orchestrator starts.`]
-      : []),
-    ...(end > 0 ? [`${end} ${primitive} run(s) are too old to go on and will end cancelled.`] : []),
-  ])
+  return counts.flatMap(({ primitive, end }) =>
+    end > 0 ? [`${end} ${primitive} run(s) are too old to go on and will end cancelled.`] : []
+  )
 }
 
 interface MarkingsCheck {

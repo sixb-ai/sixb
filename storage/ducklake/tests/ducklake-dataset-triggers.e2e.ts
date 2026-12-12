@@ -14,7 +14,6 @@ import {
   events,
   InMemoryBlobStorage,
   InMemoryBroker,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   SixbHost,
@@ -87,7 +86,6 @@ describe("dataset triggers on DuckLake", () => {
       projections: [reportProjection],
       schedules: [ordersUpdated],
       broker: new InMemoryBroker(),
-      queues: new InMemoryQueues(),
       storage,
       lakeStorage: lake,
       blobStorage: new InMemoryBlobStorage(),
@@ -125,7 +123,6 @@ describe("dataset triggers on DuckLake", () => {
       id: `read-${versionId}`,
       projectId: "project",
       pipelineId: buildReport.id,
-      startedAt: new Date(clock),
     })
     await storage.pipelineRuns.startStep({
       id: `read-${versionId}:step`,

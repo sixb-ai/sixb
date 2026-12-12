@@ -9,18 +9,18 @@ export {
   type CancelWorkflowRunWithWaitsInput,
   cancelWorkflowChildren,
   cancelWorkflowRunWithWaits,
+  endWorkflowRunChildren,
+  signalAgentNodes,
 } from "./cancel"
 export { dispatchWorkflowChildren, type WorkflowChildRunRequest } from "./child-dispatch"
 export {
-  enqueueChildrenCascade,
   hashForEachItems,
   MAX_FOR_EACH_ITEMS,
   type WorkflowParentNodeDefinition,
-  wakeAfterWorkflowRunEnded,
   workflowActionRunId,
   workflowChildRunId,
 } from "./children"
-export { wakeNextWorkflowRun, workflowConcurrencyLimits } from "./concurrency"
+export { workflowConcurrencyLimits } from "./concurrency"
 export { evaluateWorkflowCondition, workflowConditionShape } from "./conditions"
 export {
   describeNode,
@@ -162,4 +162,3 @@ export {
   validateWorkflowStepOutput,
   validateWorkflowsAtStartup,
 } from "./validation"
-export { enqueueWorkflowResume, workflowResumeJob } from "./wake"

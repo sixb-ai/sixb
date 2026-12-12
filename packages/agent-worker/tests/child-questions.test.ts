@@ -11,7 +11,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   type RunCommandOptions,
@@ -241,7 +240,6 @@ function setup(scripts: {
     storage: new InMemoryStorage(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     sandboxes: {
       supportsRequestCredentials: true,
       create: async () => new TestSandbox(`sandbox-${++sandboxes}`, host, scripts.onListOut),
@@ -1079,6 +1077,7 @@ describe("the Agent's question to the user", () => {
         call === 1 ? toolCalls(["ask", "ask", { questions }]) : answer("2026 it is."),
       west: () => answer(RESULT),
     })
+    jest.useFakeTimers()
     await harness.worker.start()
     try {
       const first = await requestTurn(harness, "How did the west do?")

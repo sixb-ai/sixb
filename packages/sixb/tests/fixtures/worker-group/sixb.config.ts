@@ -12,10 +12,8 @@ import {
   defineSync,
   InMemoryBlobStorage,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
-  type Queues,
   type SandboxFactory,
   SixbHost,
   type StorageMigrator,
@@ -90,51 +88,20 @@ class TrackingLakeStorage extends InMemoryLakeStorage {
   }
 }
 
-// Wraps a queue so the first `claim` poll logs which worker type came online.
-// Workers poll their queue immediately on start, so this reveals exactly which
-// workers a `worker-group` invocation booted — without relying on its printed output.
-function claimLoggingQueue<T extends object>(queue: T, workerType: string): T {
+// Logs a worker type's first claim from its run table. Workers claim as soon as they start, so this
+// reveals exactly which workers a `worker-group` invocation booted, without relying on its output.
+function claimLogging<TInput, TResult>(
+  claimNext: (input: TInput) => Promise<TResult>,
+  runs: object,
+  workerType: string
+): (input: TInput) => Promise<TResult> {
   let logged = false
-  return new Proxy(queue, {
-    get(target, prop, receiver) {
-      const value = Reflect.get(target, prop, receiver)
-      if (prop === "claim" && typeof value === "function") {
-        return (...args: unknown[]) => {
-          if (!logged) {
-            logged = true
-            const params = args[0] as { readonly limit?: unknown } | undefined
-            logFixtureEvent({ type: "claim", workerType, limit: params?.limit })
-          }
-          return (value as (...a: unknown[]) => unknown).apply(target, args)
-        }
-      }
-      return typeof value === "function" ? value.bind(target) : value
-    },
-  })
-}
-
-// Not an `InMemoryQueues` instance, so it passes the shared-queue guard while
-// still backed by real in-memory queues for the workers to poll.
-class SharedQueues implements Queues {
-  readonly scope = "shared" as const
-  private readonly inner = new InMemoryQueues()
-
-  health(): Promise<void> {
-    return this.inner.health()
-  }
-
-  readonly vectorIndexing = this.inner.vectorIndexing
-  readonly turnIndexing = this.inner.turnIndexing
-  readonly lake = this.inner.lake
-  readonly renders = this.inner.renders
-  readonly syncRuns = claimLoggingQueue(this.inner.syncRuns, "sync")
-  readonly pipelines = claimLoggingQueue(this.inner.pipelines, "pipeline")
-  readonly projections = claimLoggingQueue(this.inner.projections, "projection")
-  readonly workflows = claimLoggingQueue(this.inner.workflows, "workflow")
-  readonly agents = claimLoggingQueue(this.inner.agents, "agent")
-
-  async close(): Promise<void> {
-    logFixtureEvent({ type: "queues:close" })
+  return (input) => {
+    if (!logged) {
+      logged = true
+      logFixtureEvent({ type: "claim", workerType })
+    }
+    return claimNext.call(runs, input)
   }
 }
 
@@ -162,7 +129,35 @@ function loggingStorage() {
     },
   }
 
-  return Object.assign(new InMemoryStorage(), { migrators: [migrator] })
+  // Every worker claims its runs from storage. The agent worker looks for a workflow's agent node
+  // whenever no turn is queued, which is always here.
+  const storage = new InMemoryStorage()
+  storage.syncRuns.claimNext = claimLogging(storage.syncRuns.claimNext, storage.syncRuns, "sync")
+  storage.pipelineRuns.claimNext = claimLogging(
+    storage.pipelineRuns.claimNext,
+    storage.pipelineRuns,
+    "pipeline"
+  )
+  storage.projectionRuns.claimNext = claimLogging(
+    storage.projectionRuns.claimNext,
+    storage.projectionRuns,
+    "projection"
+  )
+
+  storage.workflowRuns.agentNodes.claimNext = claimLogging(
+    storage.workflowRuns.agentNodes.claimNext,
+    storage.workflowRuns.agentNodes,
+    "agent"
+  )
+
+  // Declared shared, as the broker is: each test runs one process, and reads only what it starts.
+  return Object.assign(storage, {
+    scope: "shared" as const,
+    migrators: [migrator],
+    close() {
+      logFixtureEvent({ type: "storage:close" })
+    },
+  })
 }
 
 export const sixb = new SixbHost({
@@ -173,7 +168,6 @@ export const sixb = new SixbHost({
   storage: loggingStorage(),
   lakeStorage: new TrackingLakeStorage(),
   blobStorage: new InMemoryBlobStorage(),
-  queues: new SharedQueues(),
   datasets: [rawOrders, canonicalOrders],
   syncs: [ordersSync],
   pipelines: [normalizePipeline],

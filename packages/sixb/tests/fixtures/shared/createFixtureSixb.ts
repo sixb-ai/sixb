@@ -4,7 +4,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type ObjectQueryPreparationPlan,
   prop,
@@ -107,6 +106,5 @@ export function createFixtureSixb(options: FixtureSixbOptions) {
     ),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
   })
 }

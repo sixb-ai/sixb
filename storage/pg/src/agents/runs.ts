@@ -274,7 +274,7 @@ export class PgAgentRunStore implements AgentRunStore {
           model_id = ${input.modelId ?? null},
           attempt = ${1},
           execution_token = ${input.execution.token},
-          execution_queue_lease_expires_at = ${input.execution.queueLeaseExpiresAt},
+          execution_lease_expires_at = ${input.execution.leaseExpiresAt},
           started_at = ${startedAt}
         WHERE project_id = ${input.projectId} AND id = ${input.id}
         RETURNING *
@@ -306,8 +306,8 @@ export class PgAgentRunStore implements AgentRunStore {
       const run = await this.lockRunning(tx, input.projectId, input.id)
       if (
         input.ifLapsedBy &&
-        run.execution_queue_lease_expires_at !== null &&
-        new Date(run.execution_queue_lease_expires_at).getTime() > input.ifLapsedBy.getTime()
+        run.execution_lease_expires_at !== null &&
+        new Date(run.execution_lease_expires_at).getTime() > input.ifLapsedBy.getTime()
       ) {
         throw new AgentStorageError(
           "invalid_state",
@@ -319,7 +319,7 @@ export class PgAgentRunStore implements AgentRunStore {
         SET
           attempt = attempt + 1,
           execution_token = ${input.execution.token},
-          execution_queue_lease_expires_at = ${input.execution.queueLeaseExpiresAt}
+          execution_lease_expires_at = ${input.execution.leaseExpiresAt}
         WHERE project_id = ${input.projectId} AND id = ${input.id}
         RETURNING *
       `
@@ -342,9 +342,9 @@ export class PgAgentRunStore implements AgentRunStore {
 
       const [row] = await tx<AgentRunRow[]>`
         UPDATE agent_runs
-        SET execution_queue_lease_expires_at = GREATEST(
-          execution_queue_lease_expires_at,
-          ${input.queueLeaseExpiresAt}
+        SET execution_lease_expires_at = GREATEST(
+          execution_lease_expires_at,
+          ${input.leaseExpiresAt}
         )
         WHERE project_id = ${input.projectId} AND id = ${input.id}
         RETURNING *
@@ -409,7 +409,7 @@ export class PgAgentRunStore implements AgentRunStore {
           diagnostics = ${input.diagnostics === undefined ? null : JSON.stringify(input.diagnostics)}::text::jsonb,
           result = ${input.status === "succeeded" && input.result !== undefined ? JSON.stringify(input.result) : null}::text::jsonb,
           execution_token = ${null},
-          execution_queue_lease_expires_at = ${null},
+          execution_lease_expires_at = ${null},
           completed_at = ${completedAt}
         WHERE project_id = ${input.projectId} AND id = ${input.id}
         RETURNING *

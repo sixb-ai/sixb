@@ -8,7 +8,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   ref,
@@ -19,7 +18,7 @@ import {
 import { bindDurablePrimitiveExecution } from "@sixb/core/internal/primitive-execution"
 import type { LanguageModel } from "@sixb/core/models"
 import type { WorkflowNodeRunRecord, WorkflowRunRecord } from "@sixb/core/storage"
-import { claimTestRun, createTestSixb, testRunExecution } from "@sixb/core/testing"
+import { claimTestWorkflowRun, createTestSixb, testRunExecution } from "@sixb/core/testing"
 import { EventsRuntimeWorkflowRunObserver } from "../src/events"
 import { runWorkflowJob, runWorkflowResumeJob } from "../src/run-workflow-job"
 import type { WorkflowRunResult, WorkflowWorkerContext } from "../src/types"
@@ -112,7 +111,6 @@ function project(workflow: WorkflowDefinition, storage = new InMemoryStorage()) 
     ontology: [EmailThread],
     workflows: [workflow],
     storage,
-    queues: new InMemoryQueues(),
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
@@ -148,7 +146,6 @@ async function runtimeFor(target: Project, run: WorkflowRunRecord): Promise<Work
     events: target.host.events,
     ontology: target.host.definitions.ontology,
     storage: target.host.storage,
-    queues: target.host.queues,
     workflowRuns: target.runs,
     logging: target.host.logging,
     sixb: bound.sixb,
@@ -159,9 +156,9 @@ async function runtimeFor(target: Project, run: WorkflowRunRecord): Promise<Work
 async function deliver(
   target: Project,
   runId: string,
-  options: { readonly signal?: AbortSignal; readonly token?: string } = {}
+  options: { readonly signal?: AbortSignal } = {}
 ): Promise<WorkflowRunResult> {
-  const claim = await claimTestRun(target.runs, { projectId, id: runId, token: options.token })
+  const claim = await claimTestWorkflowRun(target.runs, { projectId, id: runId })
   const run = claim.run
 
   return runWorkflowJob({
@@ -327,7 +324,7 @@ describe("a node on a condition", () => {
     // A deploy between the stop and the recovery: v2 records quotes, not invoices.
     jest.setSystemTime(new Date(NOW.getTime() + 61_000))
     const v2 = project(routeThread("quote"), storage)
-    const recovered = await deliver(v2, "thread-417", { token: "recovery" })
+    const recovered = await deliver(v2, "thread-417")
 
     expect(recovered.status).toBe("succeeded")
     expect(statuses(await readNodes(v2, "thread-417"))).toEqual([
@@ -365,7 +362,7 @@ describe("a node on a condition", () => {
 
     jest.setSystemTime(new Date(NOW.getTime() + 61_000))
     const v2 = project(routeThread("quote"), storage)
-    const recovered = await deliver(v2, "thread-418", { token: "recovery" })
+    const recovered = await deliver(v2, "thread-418")
 
     expect(recovered.status).toBe("succeeded")
     expect(statuses(await readNodes(v2, "thread-418"))).toEqual([
@@ -456,13 +453,13 @@ describe(".endIf()", () => {
         )
         .then(classify)
     )
-    await request(target, "thread-419")
     await request(target, "thread-418")
-
-    expect((await deliver(target, "thread-419")).run.output).toEqual({ kind: "decided" })
+    await request(target, "thread-419")
 
     // Past the end, the run returns the declared fields of the last output, and drops `thread`.
     expect((await deliver(target, "thread-418")).run.output).toEqual({ kind: "quote" })
+
+    expect((await deliver(target, "thread-419")).run.output).toEqual({ kind: "decided" })
   })
 
   // Make `recoverRunning` resume after the end node instead of at the workflow's end to watch
@@ -486,7 +483,7 @@ describe(".endIf()", () => {
     expect(await readRun(target, "thread-419")).toMatchObject({ status: "running" })
 
     jest.setSystemTime(new Date(NOW.getTime() + 61_000))
-    const recovered = await deliver(target, "thread-419", { token: "recovery" })
+    const recovered = await deliver(target, "thread-419", {})
 
     expect(recovered.status).toBe("succeeded")
     expect(recovered.run.output).toMatchObject({ decided: true })
@@ -528,9 +525,7 @@ test("a run recovered after its end held checks its output against the workflow 
       .endIf(({ steps }) => steps.loadThread.p.decided.eq(true)),
     storage
   )
-  expect(
-    await deliver(v2, "thread-419", { token: "recovery" }).catch((error) => error)
-  ).toBeInstanceOf(Error)
+  expect(await deliver(v2, "thread-419", {}).catch((error) => error)).toBeInstanceOf(Error)
 
   expect(await readRun(v2, "thread-419")).toMatchObject({
     status: "failed",
@@ -565,12 +560,8 @@ test("an agent step whose output ends the run leaves a repeated resume nothing t
   // The agent worker's part, which no model runs here: its step ends, and the run is due.
   const thread = { objectTypeId: "EmailThread", primaryId: "thread-417" }
   const nodeRunId = "thread-417:node:0"
-  const token = `agent-execution:${nodeRunId}`
-  await target.runs.agentNodes.start({
-    projectId,
-    nodeRunId,
-    execution: { token, queueLeaseExpiresAt: new Date(NOW.getTime() + 60_000) },
-  })
+  const token = (await target.runs.agentNodes.claimNext({ projectId }))?.run.execution?.token
+  if (!token) throw new Error("[Test] Expected the agent node to be claimed.")
   await target.runs.agentNodes.finish({
     projectId,
     nodeRunId,

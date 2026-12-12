@@ -178,15 +178,15 @@ describe("role startup connection budget", () => {
         // Roles do not open the lake catalog at startup either.
         expect(logEntries.some((entry) => entry.type === "lake:assert")).toBe(false)
         if (role.expectProviderClose) {
-          expect(logEntries).toContainEqual({ type: "queues:close" })
+          expect(logEntries).toContainEqual({ type: "broker:close" })
           expect(logEntries).toContainEqual({ type: "lake-storage:close" })
           expect(logEntries).toContainEqual({ type: "storage:close" })
 
-          // Order, not just presence. Storage closes last of the three because the
-          // broker's final outbox drain reads from it; closing storage first would
-          // lose whatever that drain had left to publish.
+          // Order, not just presence. Storage closes after the broker because the broker's
+          // final outbox drain reads from it; closing storage first would lose whatever that
+          // drain had left to publish.
           const closes = eventTypes(logEntries).filter((type) => type.endsWith(":close"))
-          expect(closes.indexOf("queues:close")).toBeLessThan(closes.indexOf("storage:close"))
+          expect(closes.indexOf("broker:close")).toBeLessThan(closes.indexOf("storage:close"))
         }
       },
       ROLE_TIMEOUT_MS

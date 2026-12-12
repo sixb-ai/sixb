@@ -39,9 +39,8 @@ export interface SyncRunRequestResult {
   readonly runId: string
   /** The connection the run reads, on a sync of an OAuth connector. */
   readonly connectionId?: string
-  /** Durable time at which the run entered the queue. */
+  /** Durable time at which the run was queued. */
   readonly queuedAt: string
-  readonly jobId?: string
   readonly created: boolean
 }
 
@@ -59,7 +58,8 @@ export interface SyncRunRequestResults {
  * Operates on an already-resolved definition and the shared runtime context, so the HTTP route and
  * the runtime verb cannot drift apart.
  *
- * The immutable child execution and queued run are persisted before queue publication.
+ * The immutable child execution and the queued run are persisted together, and a sync worker
+ * claims the run.
  */
 export async function requestSyncRun(
   runtime: SixbRuntimeContext,
@@ -79,19 +79,12 @@ export async function requestSyncRun(
     throw new SyncValidationError("[Sixb] Sync run storage is not configured.")
   }
 
-  const queue = runtime.queues.syncRuns
-  if (!queue) {
-    throw new SyncValidationError("[Sixb] Sync run queue is not configured.")
-  }
-
   const { connectionId, ...request } = options
   const dispatch = (runId: string | undefined, connection?: string) =>
     dispatchSyncRun({
-      errorReporterHost: runtime,
       projectId: runtime.projectId,
       sync,
       storage: runtime.storage,
-      queue,
       ...request,
       ...(runId === undefined ? {} : { runId }),
       // A run that has not started reads its connection when it starts: a request that arrives

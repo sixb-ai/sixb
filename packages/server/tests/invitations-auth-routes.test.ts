@@ -9,7 +9,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type MembershipPolicyDefinition,
   prop,
@@ -63,7 +62,6 @@ function createRuntime(
     storage,
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     groups: [securityAdmins, commercial, finance],
     membershipPolicies: options.membershipPolicies ?? [
       defineMembershipPolicy("default-membership", {

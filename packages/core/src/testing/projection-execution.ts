@@ -1,9 +1,10 @@
 import type { TrustedPrimitiveRef } from "../execution"
 import type {
+  ProjectionExecution,
   ProjectionRunClaim,
   ProjectionRunRecord,
+  ProjectionRunStorage,
   QueueProjectionRunInput,
-  StartOrReclaimProjectionRunInput,
   Storage,
 } from "../storage"
 import type { ExecutionStorage } from "../storage/executions"
@@ -55,8 +56,7 @@ export async function queueTestProjectionRun(
   storage: Pick<Storage, "projectionRuns" | "executions">,
   input: ProjectionRunQueueFixtureInput
 ): Promise<ProjectionRunRecord> {
-  if (!storage.projectionRuns)
-    throw new Error("Projection run storage is not configured for this test.")
+  const projectionRuns = requireProjectionRuns(storage)
   const executionId = await createTestProjectionExecution(storage.executions, {
     projectId: input.projectId,
     projectionId: input.identity.projectionId,
@@ -64,35 +64,70 @@ export async function queueTestProjectionRun(
     datasetId: input.identity.datasetVersion.datasetId,
     datasetVersionId: input.identity.datasetVersion.versionId,
   })
-  return storage.projectionRuns.queue({ ...input, executionId })
+  return projectionRuns.queue({ ...input, executionId })
 }
 
-/** Start a Projection run after creating its durable execution and queued state. */
+/**
+ * Take a Projection run the way a worker's claim does: the next run `claimNext` takes must be this
+ * one. Claims take the oldest ready run first, and runs queued in the same millisecond by id, so a
+ * test takes its runs in that order or queues them at times of its own.
+ */
+export async function takeTestProjectionRun(
+  projectionRuns: Pick<ProjectionRunStorage, "claimNext">,
+  input: { readonly projectId: string; readonly id: string }
+): Promise<ProjectionRunClaim> {
+  const taken = await projectionRuns.claimNext({ projectId: input.projectId })
+  if (!taken) {
+    throw new Error(`[SixbTest] No Projection run was ready to claim; expected '${input.id}'.`)
+  }
+  if (taken.run.id !== input.id) {
+    throw new Error(
+      `[SixbTest] The next Projection run a worker claims is '${taken.run.id}', not '${input.id}': ` +
+        "claims take the oldest ready run first, then the lowest id."
+    )
+  }
+
+  const { execution, ...run } = taken.run
+  return { run, execution: { projectionRunId: run.id, executionToken: execution.token } }
+}
+
+/** Queue a Projection run, with its durable execution, and take it as a worker's claim does. */
 export async function startTestProjectionRun(
   storage: Pick<Storage, "projectionRuns" | "executions">,
-  input: StartOrReclaimProjectionRunInput
+  input: ProjectionRunQueueFixtureInput
 ): Promise<ProjectionRunClaim> {
-  const projectionRuns = storage.projectionRuns
-  if (!projectionRuns) throw new Error("Projection run storage is not configured for this test.")
-  const { startedAt, ...queuedRun } = input
-  await queueTestProjectionRun(storage, { ...queuedRun, queuedAt: startedAt })
-  return projectionRuns.startOrReclaim(input)
+  const projectionRuns = requireProjectionRuns(storage)
+  await queueTestProjectionRun(storage, input)
+  return takeTestProjectionRun(projectionRuns, input)
 }
 
-/** Claim a queued fixture, or rotate its attempt when the same durable run is reclaimed. */
-export async function claimTestProjectionRun(
-  storage: Pick<Storage, "projectionRuns" | "executions">,
-  input: StartOrReclaimProjectionRunInput
+/**
+ * What a worker that takes over a run its last execution held does: the run is handed back, its
+ * attempt spent, and claimed again under a new token, which fences every write of the old one.
+ */
+export async function reclaimTestProjectionRun(
+  projectionRuns: Pick<ProjectionRunStorage, "claimNext" | "handBack">,
+  input: { readonly projectId: string; readonly execution: ProjectionExecution }
 ): Promise<ProjectionRunClaim> {
+  const { projectId, execution } = input
+  const handedBack = await projectionRuns.handBack({
+    projectId,
+    id: execution.projectionRunId,
+    executionToken: execution.executionToken,
+    spentAttempt: true,
+  })
+  if (!handedBack) {
+    throw new Error(
+      `[SixbTest] Projection run '${execution.projectionRunId}' is no longer held by this execution.`
+    )
+  }
+  return takeTestProjectionRun(projectionRuns, { projectId, id: execution.projectionRunId })
+}
+
+function requireProjectionRuns(
+  storage: Pick<Storage, "projectionRuns">
+): NonNullable<Storage["projectionRuns"]> {
   if (!storage.projectionRuns)
     throw new Error("Projection run storage is not configured for this test.")
-  const existing = await storage.projectionRuns.getById({
-    projectId: input.projectId,
-    id: input.id,
-  })
-  if (!existing) {
-    const { startedAt, ...queuedRun } = input
-    await queueTestProjectionRun(storage, { ...queuedRun, queuedAt: startedAt })
-  }
-  return storage.projectionRuns.startOrReclaim(input)
+  return storage.projectionRuns
 }

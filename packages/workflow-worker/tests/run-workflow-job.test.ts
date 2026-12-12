@@ -12,7 +12,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   param,
   prop,
@@ -24,16 +23,20 @@ import {
 import { drainActionRuns } from "@sixb/core/internal/actions"
 import { agentServiceAccountId } from "@sixb/core/internal/agents"
 import { bindDurablePrimitiveExecution } from "@sixb/core/internal/primitive-execution"
-import { RunOwnedElsewhereError } from "@sixb/core/internal/workers"
-import { snapshotWorkflowInput, workflowAgentStepActorId } from "@sixb/core/internal/workflows"
+import {
+  hashWorkflowShape,
+  snapshotWorkflowInput,
+  workflowAgentStepActorId,
+  workflowShape,
+} from "@sixb/core/internal/workflows"
 import type { LanguageModel } from "@sixb/core/models"
 import type { ActionRunRecord, QueueWorkflowRunInput, WorkflowRunStorage } from "@sixb/core/storage"
 import { StorageTransactionError } from "@sixb/core/storage"
 import {
   claimTestRun,
+  claimTestWorkflowRun,
   createTestSixb,
   createTestWorkflowExecution,
-  startTestRun,
   testRunExecution,
 } from "@sixb/core/testing"
 import { EventsRuntimeWorkflowRunObserver } from "../src/events"
@@ -222,7 +225,6 @@ function createSixb(options: {
     storage: new InMemoryStorage(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     actions: options.actions ?? [],
     groups: options.groups ?? [],
     workflows: options.workflows ?? [],
@@ -247,8 +249,8 @@ async function getActionRun(host: SixbHost, runId: string): Promise<ActionRunRec
 
 function createRuntime(host: WorkflowWorkerHost): WorkflowWorkerContext {
   const workflowId = host.definitions.workflows.list()[0]?.id ?? "missing-workflow"
-  // Direct handler tests use one explicit trusted execution. Queue-worker tests exercise the real
-  // per-delivery workflow id and run id binding in WorkflowWorker.execute.
+  // Direct handler tests use one explicit trusted execution. Worker tests exercise the real per-run
+  // workflow id and run id binding in WorkflowWorker.executeRun.
   const primitive = {
     kind: "workflow" as const,
     id: workflowId,
@@ -272,7 +274,6 @@ function createRuntime(host: WorkflowWorkerHost): WorkflowWorkerContext {
       projectId: host.id,
       ontology: host.definitions.ontology,
       storage: host.storage,
-      queues: host.queues,
       workflowRuns: requireWorkflowRunsStorage(host),
       events: host.events,
       logging: host.logging,
@@ -298,13 +299,10 @@ async function finishAgentStepAndWake(
   output: Readonly<Record<string, JsonValue>>
 ): Promise<void> {
   const nodeRunId = `${runId}:node:${nodeIndex}`
-  const token = `agent-execution:${nodeRunId}`
-
-  await host.storage.workflowRuns!.agentNodes.start({
-    projectId: host.id,
-    nodeRunId,
-    execution: { token, queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
-  })
+  // The agent worker's claim, which gives the node its token.
+  const token = (await host.storage.workflowRuns!.agentNodes.claimNext({ projectId: host.id }))?.run
+    .execution?.token
+  if (!token) throw new Error("[Test] Expected the agent node to be claimed.")
 
   await host.storage.transaction(async (tx) => {
     const runs = tx.workflowRuns!
@@ -345,12 +343,12 @@ type TestJobInput<TInput extends { readonly job: { readonly execution: unknown }
 
 /** A worker claims a run left running before it resumes it; a waiting one wakes by the job. */
 async function runWorkflowResumeJob(input: TestJobInput<RunWorkflowResumeJobInput>) {
-  const execution = input.job.execution ?? testRunExecution(input.job.id)
   const { workflowRuns, projectId } = input.runtime
   const run = await workflowRuns.getById({ projectId, id: input.job.id })
-  if (run?.status === "running") {
-    await workflowRuns.startOrReclaim({ projectId, id: input.job.id, execution })
-  }
+  const execution =
+    run?.status === "running"
+      ? (await claimWorkflowRun(input.runtime, input.job.id)).execution
+      : (input.job.execution ?? testRunExecution(input.job.id))
 
   return executeWorkflowResumeJob({
     ...input,
@@ -359,13 +357,36 @@ async function runWorkflowResumeJob(input: TestJobInput<RunWorkflowResumeJobInpu
   })
 }
 
-async function claimedWorkflowJob(input: TestJobInput<RunWorkflowJobInput>) {
-  const execution = input.job.execution ?? testRunExecution(input.job.id)
-  const claim = await claimTestRun(input.runtime.workflowRuns, {
-    projectId: input.runtime.projectId,
-    id: input.job.id,
-    token: execution.token,
+/**
+ * Claim a run as the worker does: of the workflows it defines, by the hash of their shape. A run of
+ * a workflow it doesn't define is claimed as a worker of the run's release would.
+ */
+async function claimWorkflowRun(
+  runtime: Pick<WorkflowWorkerContext, "projectId" | "sixb" | "workflowRuns">,
+  id: string
+) {
+  const { projectId, workflowRuns } = runtime
+  const hashes = workflowDefinitionHashes(runtime.sixb.workflows.list())
+  const run = await workflowRuns.getById({ projectId, id })
+  const known = run !== null && hashes.has(run.workflowId)
+
+  return claimTestWorkflowRun(workflowRuns, {
+    projectId,
+    id,
+    ...(known ? { definitionHashes: hashes } : {}),
   })
+}
+
+function workflowDefinitionHashes(
+  workflows: readonly WorkflowDefinition[]
+): ReadonlyMap<string, string> {
+  return new Map(
+    workflows.map((workflow) => [workflow.id, hashWorkflowShape(workflowShape(workflow))])
+  )
+}
+
+async function claimedWorkflowJob(input: TestJobInput<RunWorkflowJobInput>) {
+  const claim = await claimWorkflowRun(input.runtime, input.job.id)
 
   return executeWorkflowJob({ ...input, claim, job: { ...input.job, execution: claim.execution } })
 }
@@ -452,12 +473,13 @@ describe("runWorkflowJob", () => {
     const workflowInput = {
       transaction: { objectTypeId: "Transaction", primaryId: "txn_1" },
     }
+    const queuedAt = new Date(Date.now() - 60_000)
     await queueWorkflowRunFixture(sixb, {
       id: "wfrun_observed",
       projectId: sixb.id,
       workflowId: workflow.id,
       input: workflowInput,
-      queuedAt: new Date("2026-05-08T09:59:00.000Z"),
+      queuedAt,
     })
 
     await runWorkflowJob({
@@ -475,7 +497,7 @@ describe("runWorkflowJob", () => {
       id: "wfrun_observed",
     })
 
-    expect(run?.queuedAt?.toISOString()).toBe("2026-05-08T09:59:00.000Z")
+    expect(run?.queuedAt?.toISOString()).toBe(queuedAt.toISOString())
     expect(calls).toEqual([
       "run-started:running",
       "node-started:0/1:running",
@@ -505,12 +527,16 @@ describe("runWorkflowJob", () => {
     })
     expect(first.status).toBe("succeeded")
 
-    const duplicate = await sixb.storage.workflowRuns!.startOrReclaim({
-      projectId: sixb.id,
-      id: job.id,
-      execution: testRunExecution(job.id),
-    })
-    expect(duplicate.outcome).toBe("settled")
+    // A finished run is no claim's to take again.
+    expect(
+      await sixb.storage.workflowRuns!.claimNext({
+        projectId: sixb.id,
+        definitionHashes: workflowDefinitionHashes([workflow]),
+      })
+    ).toBeNull()
+    await expect(
+      sixb.storage.workflowRuns!.getById({ projectId: sixb.id, id: job.id })
+    ).resolves.toMatchObject({ status: "succeeded" })
   })
 
   test("reclaims a running delivery and resumes from its deterministic node", async () => {
@@ -534,13 +560,11 @@ describe("runWorkflowJob", () => {
       workflowId: workflow.id,
       input,
     })
-    await startTestRun(runs, {
-      id: "wfrun_recovered",
+    // An earlier execution took the run and got as far as its second node.
+    const { execution: old } = await claimTestRun(runs, {
       projectId: sixb.id,
-      execution: {
-        token: "workflow-exec-old",
-        queueLeaseExpiresAt: new Date("2026-05-08T10:05:00.000Z"),
-      },
+      id: "wfrun_recovered",
+      definitionHashes: workflowDefinitionHashes([workflow]),
     })
     await runs.nodes.start({
       id: "wfrun_recovered:node:0",
@@ -552,14 +576,14 @@ describe("runWorkflowJob", () => {
       nodeId: findBestInvoice.id,
       nodeKey: "findBestInvoice",
       input,
-      executionToken: "workflow-exec-old",
+      executionToken: old.token,
     })
     await runs.nodes.finish({
       id: "wfrun_recovered:node:0",
       projectId: sixb.id,
       status: "succeeded",
       output: firstOutput,
-      executionToken: "workflow-exec-old",
+      executionToken: old.token,
     })
     await runs.nodes.start({
       id: "wfrun_recovered:node:1",
@@ -571,20 +595,19 @@ describe("runWorkflowJob", () => {
       nodeId: reviewInvoiceMatch.id,
       nodeKey: "reviewInvoiceMatch",
       input: firstOutput,
-      executionToken: "workflow-exec-old",
+      executionToken: old.token,
+    })
+    // It died there: the next worker takes the run over.
+    await runs.handBack({
+      projectId: sixb.id,
+      id: "wfrun_recovered",
+      executionToken: old.token,
+      spentAttempt: true,
     })
 
     const result = await runWorkflowJob({
       runtime: createRuntime(sixb),
-      job: {
-        id: "wfrun_recovered",
-        workflowId: workflow.id,
-        input,
-        execution: {
-          token: "workflow-exec-new",
-          queueLeaseExpiresAt: new Date("2026-05-08T10:10:00.000Z"),
-        },
-      },
+      job: { id: "wfrun_recovered", workflowId: workflow.id, input },
     })
 
     expect(result.status).toBe("succeeded")
@@ -732,24 +755,10 @@ describe("runWorkflowJob", () => {
       nodeRunId: node!.id,
       nodeType: "agent",
     })
-    const [queuedAgentJob] = await sixb.queues.agents.claim({
-      projectId: sixb.id,
-      workerId: "agent-test-worker",
-    })
-    expect(queuedAgentJob?.job).toMatchObject({
-      type: "agent.workflow-node.requested",
-      payload: { nodeRunId: node!.id },
-    })
-
-    const token = "agent_execution_1"
-    await sixb.storage.workflowRuns!.agentNodes.start({
-      projectId: sixb.id,
-      nodeRunId: node!.id,
-      execution: {
-        token,
-        queueLeaseExpiresAt: new Date("2026-05-08T10:15:00.000Z"),
-      },
-    })
+    // The queued agent node is the request: an agent worker claims it from its table.
+    const claimed = await sixb.storage.workflowRuns!.agentNodes.claimNext({ projectId: sixb.id })
+    expect(claimed).toMatchObject({ outcome: "started", run: { nodeRunId: node!.id } })
+    const token = claimed!.run.execution!.token
     const output = {
       invoice: { objectTypeId: "Invoice", primaryId: "inv_1" },
       confidence: 0.97,
@@ -785,7 +794,7 @@ describe("runWorkflowJob", () => {
 
   // Regression proof: remove the later-node check in createForAgentNodeResume. The stale resume
   // then takes the run out of `waiting` and re-runs the confirming agent node after it.
-  test("treats a repeated agent resume as handled once the run waits on a later node", async () => {
+  test("a resume from a node the run no longer waits on changes nothing", async () => {
     const confirmInvoice = defineAgentStep("confirm-resolved-invoice", {
       model: agentStepModel,
       instructions: "Confirm the resolved invoice.",
@@ -809,12 +818,9 @@ describe("runWorkflowJob", () => {
       },
     })
     const agentNode = parked.nodes[0]!
-    const token = "agent_execution_1"
-    await runs.agentNodes.start({
-      projectId: sixb.id,
-      nodeRunId: agentNode.id,
-      execution: { token, queueLeaseExpiresAt: new Date("2026-05-08T10:15:00.000Z") },
-    })
+    const claimed = await runs.agentNodes.claimNext({ projectId: sixb.id })
+    expect(claimed?.run.nodeRunId).toBe(agentNode.id)
+    const token = claimed!.run.execution!.token
     await runs.agentNodes.finish({
       projectId: sixb.id,
       nodeRunId: agentNode.id,
@@ -840,9 +846,10 @@ describe("runWorkflowJob", () => {
       runs.nodes.list({ projectId: sixb.id, workflowRunId: parked.id, order: "asc" })
     const nodesWaitingOnConfirmation = await listNodes()
 
-    const repeated = await runWorkflowResumeJob(resume)
+    // Nothing to resume from it: the claim hands the run back, as it found it.
+    const repeated = await runWorkflowResumeJob(resume).catch((error: unknown) => error)
 
-    expect(repeated.status).toBe("waiting")
+    expect(repeated).toMatchObject({ message: expect.stringContaining("nothing to resume") })
     expect(await runs.getById({ projectId: sixb.id, id: parked.id })).toMatchObject({
       status: "waiting",
     })
@@ -917,9 +924,11 @@ describe("runWorkflowJob", () => {
       })
     }
 
+    // Resumed by a worker that stopped: its lease has lapsed, so the next claim takes the run.
     await sixb.storage.workflowRuns!.resume({
       projectId: sixb.id,
       id: "wfrun_resume_owner",
+      execution: { token: "a-stopped-worker", leaseExpiresAt: new Date(Date.now() - 1_000) },
     })
 
     await expect(
@@ -984,7 +993,7 @@ describe("runWorkflowJob", () => {
 
     gate.resolve()
     expect((await first).status).toBe("succeeded")
-    expect(second).toBeInstanceOf(RunOwnedElsewhereError)
+    expect(second).toMatchObject({ name: "WorkflowRunHeldElsewhereError" })
     expect(attached).toBe(1)
   })
 

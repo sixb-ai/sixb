@@ -64,35 +64,36 @@ export class SqliteAgentRunStore implements AgentRunStore {
       runId: input.id,
     })
 
-    return this.db.transaction(() => {
-      const thread = this.db
-        .query(
-          "SELECT id, kind, active_run_id, runs_on FROM agent_threads WHERE project_id = ? AND id = ?"
-        )
-        .get(input.projectId, input.threadId) as Pick<
-        AgentThreadRow,
-        "id" | "kind" | "active_run_id" | "runs_on"
-      > | null
-
-      if (!thread) {
-        throw new AgentStorageError(
-          "thread_not_found",
-          `[SixbSqlite] Agent thread '${input.threadId}' not found for project '${input.projectId}'.`
-        )
-      }
-      assertConversationThreadRow(thread, "takes turns", "SixbSqlite")
-      if (thread.active_run_id !== null) {
-        throw new AgentStorageError(
-          "active_run_exists",
-          `[SixbSqlite] Agent thread '${input.threadId}' already has an active run '${thread.active_run_id}'.`
-        )
-      }
-      assertTurnInThreadPlace(thread.runs_on, input.spec, input.threadId, "SixbSqlite")
-
-      try {
-        this.db
+    return this.db
+      .transaction(() => {
+        const thread = this.db
           .query(
-            `
+            "SELECT id, kind, active_run_id, runs_on FROM agent_threads WHERE project_id = ? AND id = ?"
+          )
+          .get(input.projectId, input.threadId) as Pick<
+          AgentThreadRow,
+          "id" | "kind" | "active_run_id" | "runs_on"
+        > | null
+
+        if (!thread) {
+          throw new AgentStorageError(
+            "thread_not_found",
+            `[SixbSqlite] Agent thread '${input.threadId}' not found for project '${input.projectId}'.`
+          )
+        }
+        assertConversationThreadRow(thread, "takes turns", "SixbSqlite")
+        if (thread.active_run_id !== null) {
+          throw new AgentStorageError(
+            "active_run_exists",
+            `[SixbSqlite] Agent thread '${input.threadId}' already has an active run '${thread.active_run_id}'.`
+          )
+        }
+        assertTurnInThreadPlace(thread.runs_on, input.spec, input.threadId, "SixbSqlite")
+
+        try {
+          this.db
+            .query(
+              `
             INSERT INTO agent_runs (
               project_id,
               id,
@@ -106,39 +107,42 @@ export class SqliteAgentRunStore implements AgentRunStore {
               created_at
             ) VALUES (?, ?, ?, 'conversation', ?, ?, ?, 'queued', 0, ?)
           `
-          )
-          .run(
-            input.projectId,
-            input.id,
-            input.executionId,
-            input.threadId,
-            input.triggerMessageId,
-            JSON.stringify(input.spec),
-            createdAt.toISOString()
-          )
-      } catch (error) {
-        if (isUniqueConstraintError(error)) {
-          throw new AgentStorageError(
-            "duplicate_id",
-            `[SixbSqlite] Agent run '${input.id}' already exists for project '${input.projectId}'.`
-          )
+            )
+            .run(
+              input.projectId,
+              input.id,
+              input.executionId,
+              input.threadId,
+              input.triggerMessageId,
+              JSON.stringify(input.spec),
+              createdAt.toISOString()
+            )
+        } catch (error) {
+          if (isUniqueConstraintError(error)) {
+            throw new AgentStorageError(
+              "duplicate_id",
+              `[SixbSqlite] Agent run '${input.id}' already exists for project '${input.projectId}'.`
+            )
+          }
+
+          throw error
         }
 
-        throw error
-      }
+        this.db
+          .query(
+            "UPDATE agent_threads SET active_run_id = ?, updated_at = ? WHERE project_id = ? AND id = ?"
+          )
+          .run(input.id, createdAt.toISOString(), input.projectId, input.threadId)
 
-      this.db
-        .query(
-          "UPDATE agent_threads SET active_run_id = ?, updated_at = ? WHERE project_id = ? AND id = ?"
-        )
-        .run(input.id, createdAt.toISOString(), input.projectId, input.threadId)
-
-      const created = this.requireRun(input.projectId, input.id)
-      if (created.kind !== "conversation") {
-        throw new Error(`[SixbSqlite] Agent run insert '${input.id}' returned the wrong run kind.`)
-      }
-      return created
-    })()
+        const created = this.requireRun(input.projectId, input.id)
+        if (created.kind !== "conversation") {
+          throw new Error(
+            `[SixbSqlite] Agent run insert '${input.id}' returned the wrong run kind.`
+          )
+        }
+        return created
+      })
+      .immediate()
   }
 
   async createSubagent(input: CreateSubagentRunInput): Promise<SubagentRunRecord> {
@@ -150,89 +154,90 @@ export class SqliteAgentRunStore implements AgentRunStore {
       runId: input.id,
     })
 
-    return this.db.transaction(() => {
-      const parentRow = this.db
-        .query("SELECT * FROM agent_runs WHERE project_id = ? AND id = ?")
-        .get(input.projectId, input.parentRunId) as AgentRunRow | null
-      if (!parentRow || parentRow.kind !== "conversation") {
-        throw new AgentStorageError(
-          "run_not_found",
-          `[SixbSqlite] Parent Agent run '${input.parentRunId}' was not found.`
-        )
-      }
+    return this.db
+      .transaction(() => {
+        const parentRow = this.db
+          .query("SELECT * FROM agent_runs WHERE project_id = ? AND id = ?")
+          .get(input.projectId, input.parentRunId) as AgentRunRow | null
+        if (!parentRow || parentRow.kind !== "conversation") {
+          throw new AgentStorageError(
+            "run_not_found",
+            `[SixbSqlite] Parent Agent run '${input.parentRunId}' was not found.`
+          )
+        }
 
-      const existingRow = this.db
-        .query("SELECT * FROM agent_runs WHERE project_id = ? AND id = ?")
-        .get(input.projectId, input.id) as AgentRunRow | null
-      if (existingRow) {
-        const existing = rowToRunRecord(existingRow)
-        if (subagentRunMatchesCreateInput(existing, input)) return existing
-        throw new AgentStorageError(
-          "duplicate_id",
-          `[SixbSqlite] Subagent run '${input.id}' already exists with different immutable inputs.`
-        )
-      }
-      if (parentRow.status !== "running") {
-        throw new AgentStorageError(
-          "invalid_state",
-          `[SixbSqlite] Parent Agent run '${parentRow.id}' is not running (status '${parentRow.status}').`
-        )
-      }
-      if (
-        execution.source.type !== "execution" ||
-        execution.source.executionId !== parentRow.execution_id
-      ) {
-        throw new AgentStorageError(
-          "invalid_input",
-          `[SixbSqlite] Subagent execution '${execution.id}' is not a child of parent execution '${parentRow.execution_id}'.`
-        )
-      }
-      if (parentRow.execution_token !== input.parentExecutionToken) {
-        throw new AgentStorageError(
-          "execution_lost",
-          `[SixbSqlite] Parent Agent run '${parentRow.id}' is no longer owned by this execution.`
-        )
-      }
+        const existingRow = this.db
+          .query("SELECT * FROM agent_runs WHERE project_id = ? AND id = ?")
+          .get(input.projectId, input.id) as AgentRunRow | null
+        if (existingRow) {
+          const existing = rowToRunRecord(existingRow)
+          if (subagentRunMatchesCreateInput(existing, input)) return existing
+          throw new AgentStorageError(
+            "duplicate_id",
+            `[SixbSqlite] Subagent run '${input.id}' already exists with different immutable inputs.`
+          )
+        }
+        if (parentRow.status !== "running") {
+          throw new AgentStorageError(
+            "invalid_state",
+            `[SixbSqlite] Parent Agent run '${parentRow.id}' is not running (status '${parentRow.status}').`
+          )
+        }
+        if (
+          execution.source.type !== "execution" ||
+          execution.source.executionId !== parentRow.execution_id
+        ) {
+          throw new AgentStorageError(
+            "invalid_input",
+            `[SixbSqlite] Subagent execution '${execution.id}' is not a child of parent execution '${parentRow.execution_id}'.`
+          )
+        }
+        if (parentRow.execution_token !== input.parentExecutionToken) {
+          throw new AgentStorageError(
+            "execution_lost",
+            `[SixbSqlite] Parent Agent run '${parentRow.id}' is no longer owned by this execution.`
+          )
+        }
 
-      const count = this.db
-        .query(
-          `SELECT COUNT(*) AS count FROM agent_runs
-           WHERE project_id = ? AND parent_run_id = ? AND status IN ('queued', 'running')`
-        )
-        .get(input.projectId, input.parentRunId) as { count: number }
-      if (count.count >= input.maxActiveChildren) {
-        throw new AgentStorageError(
-          "active_child_limit",
-          `[SixbSqlite] Agent run '${parentRow.id}' already has ${count.count} active subagents.`
-        )
-      }
-
-      const createdAt = input.createdAt ?? new Date()
-      try {
-        this.claimChildThread(input, parentRow, createdAt)
-        this.db
+        const count = this.db
           .query(
-            `
+            `SELECT COUNT(*) AS count FROM agent_runs
+           WHERE project_id = ? AND parent_run_id = ? AND status IN ('queued', 'running')`
+          )
+          .get(input.projectId, input.parentRunId) as { count: number }
+        if (count.count >= input.maxActiveChildren) {
+          throw new AgentStorageError(
+            "active_child_limit",
+            `[SixbSqlite] Agent run '${parentRow.id}' already has ${count.count} active subagents.`
+          )
+        }
+
+        const createdAt = input.createdAt ?? new Date()
+        try {
+          this.claimChildThread(input, parentRow, createdAt)
+          this.db
+            .query(
+              `
             INSERT INTO agent_runs (
               project_id, id, execution_id, kind, thread_id, trigger_message_id, parent_run_id,
               spawn_key, spec, status, attempt, created_at
             ) VALUES (?, ?, ?, 'subagent', ?, ?, ?, ?, ?, 'queued', 0, ?)
           `
-          )
-          .run(
-            input.projectId,
-            input.id,
-            input.executionId,
-            input.thread.id,
-            input.trigger.id,
-            input.parentRunId,
-            input.spawnKey,
-            JSON.stringify(input.spec),
-            createdAt.toISOString()
-          )
-        this.db
-          .query(
-            `
+            )
+            .run(
+              input.projectId,
+              input.id,
+              input.executionId,
+              input.thread.id,
+              input.trigger.id,
+              input.parentRunId,
+              input.spawnKey,
+              JSON.stringify(input.spec),
+              createdAt.toISOString()
+            )
+          this.db
+            .query(
+              `
             INSERT INTO agent_messages (
               project_id, id, thread_id, run_id, role, seq, parts, metadata, content_version,
               created_at
@@ -243,179 +248,190 @@ export class SqliteAgentRunStore implements AgentRunStore {
               ?, ?, ?, ?
             )
           `
-          )
-          .run(
-            input.projectId,
-            input.trigger.id,
-            input.thread.id,
-            input.id,
-            input.projectId,
-            input.thread.id,
-            JSON.stringify(input.trigger.parts),
-            input.trigger.metadata === undefined ? null : JSON.stringify(input.trigger.metadata),
-            AGENT_MESSAGE_CONTENT_VERSION,
-            createdAt.toISOString()
-          )
-      } catch (error) {
-        if (isUniqueConstraintError(error)) {
-          throw new AgentStorageError(
-            "duplicate_id",
-            `[SixbSqlite] Subagent run '${input.id}' conflicts with an existing durable spawn.`
-          )
+            )
+            .run(
+              input.projectId,
+              input.trigger.id,
+              input.thread.id,
+              input.id,
+              input.projectId,
+              input.thread.id,
+              JSON.stringify(input.trigger.parts),
+              input.trigger.metadata === undefined ? null : JSON.stringify(input.trigger.metadata),
+              AGENT_MESSAGE_CONTENT_VERSION,
+              createdAt.toISOString()
+            )
+        } catch (error) {
+          if (isUniqueConstraintError(error)) {
+            throw new AgentStorageError(
+              "duplicate_id",
+              `[SixbSqlite] Subagent run '${input.id}' conflicts with an existing durable spawn.`
+            )
+          }
+          throw error
         }
-        throw error
-      }
 
-      const created = this.requireRun(input.projectId, input.id)
-      if (created.kind !== "subagent") {
-        throw new Error(`[SixbSqlite] Subagent insert '${input.id}' returned the wrong run kind.`)
-      }
-      return created
-    })()
+        const created = this.requireRun(input.projectId, input.id)
+        if (created.kind !== "subagent") {
+          throw new Error(`[SixbSqlite] Subagent insert '${input.id}' returned the wrong run kind.`)
+        }
+        return created
+      })
+      .immediate()
   }
 
   async start(input: StartAgentRunInput): Promise<AgentRunRecord> {
     const startedAt = input.startedAt ?? new Date()
-    return this.db.transaction(() => {
-      const run = this.requireStatus(input.projectId, input.id, "queued")
-      if (input.onComputer) {
-        const thread = this.db
-          .query(
-            "SELECT computer_id AS id, computer_folder AS folder FROM agent_threads WHERE project_id = ? AND id = ?"
+    return this.db
+      .transaction(() => {
+        const run = this.requireStatus(input.projectId, input.id, "queued")
+        if (input.onComputer) {
+          const thread = this.db
+            .query(
+              "SELECT computer_id AS id, computer_folder AS folder FROM agent_threads WHERE project_id = ? AND id = ?"
+            )
+            .get(input.projectId, run.thread_id) as { id: string; folder: string } | null
+          assertStartsOnComputer(
+            rowToRunRecord(run),
+            thread?.id ? thread : undefined,
+            input.onComputer,
+            "SixbSqlite"
           )
-          .get(input.projectId, run.thread_id) as { id: string; folder: string } | null
-        assertStartsOnComputer(
-          rowToRunRecord(run),
-          thread?.id ? thread : undefined,
-          input.onComputer,
-          "SixbSqlite"
-        )
-      }
-      this.db
-        .query(
-          `
+        }
+        this.db
+          .query(
+            `
           UPDATE agent_runs
           SET
             status = 'running',
             model_id = ?,
             attempt = 1,
             execution_token = ?,
-            execution_queue_lease_expires_at = ?,
+            execution_lease_expires_at = ?,
             started_at = ?
           WHERE project_id = ? AND id = ?
         `
-        )
-        .run(
-          input.modelId ?? null,
-          input.execution.token,
-          input.execution.queueLeaseExpiresAt.toISOString(),
-          startedAt.toISOString(),
-          input.projectId,
-          input.id
-        )
+          )
+          .run(
+            input.modelId ?? null,
+            input.execution.token,
+            input.execution.leaseExpiresAt.toISOString(),
+            startedAt.toISOString(),
+            input.projectId,
+            input.id
+          )
 
-      return this.requireRun(input.projectId, input.id)
-    })()
+        return this.requireRun(input.projectId, input.id)
+      })
+      .immediate()
   }
 
   async finishQueued(input: FinishQueuedAgentRunInput): Promise<AgentRunRecord> {
     const completedAt = input.completedAt ?? new Date()
-    return this.db.transaction(() => {
-      const run = this.requireStatus(input.projectId, input.id, "queued")
-      this.db
-        .query(
-          `
+    return this.db
+      .transaction(() => {
+        const run = this.requireStatus(input.projectId, input.id, "queued")
+        this.db
+          .query(
+            `
           UPDATE agent_runs
           SET status = ?, error = ?, completed_at = ?
           WHERE project_id = ? AND id = ?
         `
-        )
-        .run(
-          input.status,
-          input.error === undefined
-            ? null
-            : serializeSixbFailure(input.error, AGENT_RUN_FAILURE_CODES),
-          completedAt.toISOString(),
-          input.projectId,
-          input.id
-        )
-      this.releaseThread(run, completedAt)
-      return this.requireRun(input.projectId, input.id)
-    })()
+          )
+          .run(
+            input.status,
+            input.error === undefined
+              ? null
+              : serializeSixbFailure(input.error, AGENT_RUN_FAILURE_CODES),
+            completedAt.toISOString(),
+            input.projectId,
+            input.id
+          )
+        this.releaseThread(run, completedAt)
+        return this.requireRun(input.projectId, input.id)
+      })
+      .immediate()
   }
 
   async reclaim(input: ReclaimAgentRunInput): Promise<AgentRunRecord> {
-    return this.db.transaction(() => {
-      const run = this.requireRunning(input.projectId, input.id)
-      if (
-        input.ifLapsedBy &&
-        run.execution_queue_lease_expires_at !== null &&
-        new Date(run.execution_queue_lease_expires_at).getTime() > input.ifLapsedBy.getTime()
-      ) {
-        throw new AgentStorageError(
-          "invalid_state",
-          `[SixbSqlite] Agent run '${input.id}' is still held by its runner, whose lease has not lapsed.`
-        )
-      }
-      this.db
-        .query(
-          `
+    return this.db
+      .transaction(() => {
+        const run = this.requireRunning(input.projectId, input.id)
+        if (
+          input.ifLapsedBy &&
+          run.execution_lease_expires_at !== null &&
+          new Date(run.execution_lease_expires_at).getTime() > input.ifLapsedBy.getTime()
+        ) {
+          throw new AgentStorageError(
+            "invalid_state",
+            `[SixbSqlite] Agent run '${input.id}' is still held by its runner, whose lease has not lapsed.`
+          )
+        }
+        this.db
+          .query(
+            `
           UPDATE agent_runs
           SET
             attempt = attempt + 1,
             execution_token = ?,
-            execution_queue_lease_expires_at = ?
+            execution_lease_expires_at = ?
           WHERE project_id = ? AND id = ?
         `
-        )
-        .run(
-          input.execution.token,
-          input.execution.queueLeaseExpiresAt.toISOString(),
-          input.projectId,
-          input.id
-        )
+          )
+          .run(
+            input.execution.token,
+            input.execution.leaseExpiresAt.toISOString(),
+            input.projectId,
+            input.id
+          )
 
-      return this.requireRun(input.projectId, input.id)
-    })()
+        return this.requireRun(input.projectId, input.id)
+      })
+      .immediate()
   }
 
   async confirmExecutionOwnership(
     input: ConfirmAgentRunExecutionOwnershipInput
   ): Promise<AgentRunRecord> {
-    return this.db.transaction(() => {
-      const run = this.requireRunning(input.projectId, input.id)
-      if (run.execution_token !== input.executionToken) {
-        throw new AgentStorageError(
-          "execution_lost",
-          `[SixbSqlite] Execution token is no longer current on agent run '${input.id}'.`
-        )
-      }
-      this.db
-        .query(
-          `
+    return this.db
+      .transaction(() => {
+        const run = this.requireRunning(input.projectId, input.id)
+        if (run.execution_token !== input.executionToken) {
+          throw new AgentStorageError(
+            "execution_lost",
+            `[SixbSqlite] Execution token is no longer current on agent run '${input.id}'.`
+          )
+        }
+        this.db
+          .query(
+            `
           UPDATE agent_runs
-          SET execution_queue_lease_expires_at = MAX(execution_queue_lease_expires_at, ?)
+          SET execution_lease_expires_at = MAX(execution_lease_expires_at, ?)
           WHERE project_id = ? AND id = ?
         `
-        )
-        .run(input.queueLeaseExpiresAt.toISOString(), input.projectId, input.id)
-      return this.requireRun(input.projectId, input.id)
-    })()
+          )
+          .run(input.leaseExpiresAt.toISOString(), input.projectId, input.id)
+        return this.requireRun(input.projectId, input.id)
+      })
+      .immediate()
   }
 
   async requestCancel(input: RequestAgentRunCancelInput): Promise<AgentRunRecord> {
-    return this.db.transaction(() => {
-      this.db
-        .query(
-          `
+    return this.db
+      .transaction(() => {
+        this.db
+          .query(
+            `
           UPDATE agent_runs
           SET cancel_requested_at = ?
           WHERE project_id = ? AND id = ? AND status = 'running' AND cancel_requested_at IS NULL
         `
-        )
-        .run((input.at ?? new Date()).toISOString(), input.projectId, input.id)
-      return this.requireRun(input.projectId, input.id)
-    })()
+          )
+          .run((input.at ?? new Date()).toISOString(), input.projectId, input.id)
+        return this.requireRun(input.projectId, input.id)
+      })
+      .immediate()
   }
 
   async finish(input: FinishAgentRunInput): Promise<AgentRunRecord> {
@@ -425,28 +441,29 @@ export class SqliteAgentRunStore implements AgentRunStore {
         ? null
         : serializeSixbFailure(input.error, AGENT_RUN_FAILURE_CODES)
 
-    return this.db.transaction(() => {
-      const run = this.requireRunning(input.projectId, input.id)
+    return this.db
+      .transaction(() => {
+        const run = this.requireRunning(input.projectId, input.id)
 
-      if (run.execution_token !== input.executionToken) {
-        throw new AgentStorageError(
-          "execution_lost",
-          `[SixbSqlite] Execution token is no longer current on agent run '${input.id}'.`
-        )
-      }
-      assertAgentRunFinishPayload(run.kind, input, run.id, "SixbSqlite")
-      if (input.finishReason === "awaiting_approval") {
-        assertAwaitingApprovalFinish({
-          runId: input.id,
-          status: input.status,
-          holdsApproval: sqliteHoldsRun(this.db, input.projectId, input.id),
-          prefix: "SixbSqlite",
-        })
-      }
+        if (run.execution_token !== input.executionToken) {
+          throw new AgentStorageError(
+            "execution_lost",
+            `[SixbSqlite] Execution token is no longer current on agent run '${input.id}'.`
+          )
+        }
+        assertAgentRunFinishPayload(run.kind, input, run.id, "SixbSqlite")
+        if (input.finishReason === "awaiting_approval") {
+          assertAwaitingApprovalFinish({
+            runId: input.id,
+            status: input.status,
+            holdsApproval: sqliteHoldsRun(this.db, input.projectId, input.id),
+            prefix: "SixbSqlite",
+          })
+        }
 
-      this.db
-        .query(
-          `
+        this.db
+          .query(
+            `
           UPDATE agent_runs
           SET
             status = ?,
@@ -456,31 +473,32 @@ export class SqliteAgentRunStore implements AgentRunStore {
             diagnostics = ?,
             result = ?,
             execution_token = NULL,
-            execution_queue_lease_expires_at = NULL,
+            execution_lease_expires_at = NULL,
             completed_at = ?
           WHERE project_id = ? AND id = ?
         `
-        )
-        .run(
-          input.status,
-          input.modelId ?? null,
-          input.finishReason ?? null,
-          errorValue,
-          input.diagnostics === undefined ? null : JSON.stringify(input.diagnostics),
-          input.status === "succeeded" && input.result !== undefined
-            ? JSON.stringify(input.result)
-            : null,
-          completedAt.toISOString(),
-          input.projectId,
-          input.id
-        )
+          )
+          .run(
+            input.status,
+            input.modelId ?? null,
+            input.finishReason ?? null,
+            errorValue,
+            input.diagnostics === undefined ? null : JSON.stringify(input.diagnostics),
+            input.status === "succeeded" && input.result !== undefined
+              ? JSON.stringify(input.result)
+              : null,
+            completedAt.toISOString(),
+            input.projectId,
+            input.id
+          )
 
-      this.releaseThread(run, completedAt)
-      if (agentRunMayHoldCalls(rowToRunRecord(run)))
-        this.settleApprovals(run.kind, input, completedAt)
+        this.releaseThread(run, completedAt)
+        if (agentRunMayHoldCalls(rowToRunRecord(run)))
+          this.settleApprovals(run.kind, input, completedAt)
 
-      return this.requireRun(input.projectId, input.id)
-    })()
+        return this.requireRun(input.projectId, input.id)
+      })
+      .immediate()
   }
 
   /**

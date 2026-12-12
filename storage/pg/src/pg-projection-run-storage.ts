@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto"
 import type { JsonValue } from "@sixb/core"
 import { serializeSixbFailure } from "@sixb/core/internal/errors"
 import {
@@ -11,17 +10,13 @@ import {
   assertProjectionRunNonEmpty,
   assertProjectionRunQueueInput,
   assertProjectionRunRunning,
-  assertProjectionRunStartInput,
-  canRequeueProjectionRunAfterEnqueueFailure,
-  createProjectionRunClaim,
   createProjectionRunRecord,
-  failProjectionRunEnqueue,
   immutableDatasetVersionConflict,
   mergeProjectionRunProgress,
   type PersistedProjectionRunRecord,
   parseProjectionAttemptFailure,
   planProjectionRunFinish,
-  planProjectionRunReclaim,
+  projectionRunExecution,
   projectionRunNotFound,
   publicProjectionRunRecord,
   requireTelemetryProjectionRun,
@@ -30,36 +25,38 @@ import {
   SUPERSEDING_PROJECTION_RUN_STATUSES,
   staleProjectionRunExecution,
 } from "@sixb/core/internal/projection-run-storage-provider"
-import { laterLease } from "@sixb/core/internal/storage"
 import type {
   AdvanceProjectionTelemetryCheckpointInput,
-  ConfirmRunExecutionInput,
+  CancelQueuedProjectionRunInput,
+  ClaimedProjectionRun,
+  ClaimNextRunInput,
   ExecutionStorage,
-  FailProjectionRunEnqueueInput,
   FindSupersedingProjectionRunInput,
   FinishProjectionRunInput,
-  ListLapsedProjectionRunsInput,
+  HandBackRunInput,
   ListLatestProjectionRunsInput,
   ListLatestProjectionRunsResult,
   ListProjectionRunsInput,
   ListProjectionRunsResult,
+  ListQueuedProjectionRunsInput,
   LockProjectionRunForMaterializationInput,
   ProjectionKind,
-  ProjectionRunClaim,
   ProjectionRunRecord,
   ProjectionRunStatus,
   ProjectionRunStorage,
   QueueProjectionRunInput,
   RecordProjectionAttemptFailureInput,
   RecordProjectionMissingTargetInput,
-  ReleaseRunExecutionInput,
-  StartOrReclaimProjectionRunInput,
+  RenewRunInput,
+  RunExecution,
+  TakenRun,
   TelemetryProjectionRunRecord,
   UpdateProjectionRunInput,
 } from "@sixb/core/storage"
 import { PROJECTION_RUN_FAILURE_CODES, ProjectionRunError } from "@sixb/core/storage"
 import { queryLatestRunsByOwnerId } from "./latest-run-query"
 import type { SQLClient, SqlParameter } from "./pg-client"
+import { claimNextPgRun, handBackPgRun, type PgRunTable, renewPgRun } from "./run-claim-sql"
 import { lockAdvisoryKeys, type PgStoreClient, runPgTransaction } from "./transactions"
 
 export class PgProjectionRunStorage implements ProjectionRunStorage {
@@ -95,29 +92,7 @@ export class PgProjectionRunStorage implements ProjectionRunStorage {
         WHERE project_id = ${input.projectId} AND id = ${input.id}
         FOR UPDATE
       `
-      if (existingRow) {
-        if (
-          !canRequeueProjectionRunAfterEnqueueFailure(rowToProjectionRunRecord(existingRow), input)
-        ) {
-          throw duplicateProjectionRun(input)
-        }
-        const [requeued] = await tx<DatabaseRow[]>`
-          UPDATE projection_runs
-          SET status = ${"queued"}, queued_at = ${input.queuedAt ?? new Date()},
-            started_at = ${null}, finished_at = ${null}, attempt = ${0}, execution_token = ${null},
-            next_batch_ordinal = ${input.fixedBatchSize === undefined ? null : 0},
-            next_row_offset = ${input.fixedBatchSize === undefined ? null : 0},
-            input_exhausted = ${input.fixedBatchSize === undefined ? null : false},
-            missing_target_object_type_id = ${null}, missing_target_object_id = ${null},
-            missing_target_batch_ordinal = ${null}, missing_target_first_seen_at = ${null},
-            source_rows_read = ${0}, source_rows_skipped = ${0}, source_changes_read = ${null}, error = ${null}
-          WHERE project_id = ${input.projectId} AND id = ${input.id}
-            AND status = ${"failed"} AND error->>'code' = ${"queue.enqueue_failed"}
-          RETURNING *
-        `
-        if (!requeued) throw duplicateProjectionRun(input)
-        return rowToProjectionRunRecord(requeued)
-      }
+      if (existingRow) throw duplicateProjectionRun(input)
 
       const record = createProjectionRunRecord(input)
       const checkpoint = record.telemetryCheckpoint
@@ -150,108 +125,21 @@ export class PgProjectionRunStorage implements ProjectionRunStorage {
     })
   }
 
-  async startOrReclaim(input: StartOrReclaimProjectionRunInput): Promise<ProjectionRunClaim> {
-    assertProjectionRunStartInput(input)
+  async claimNext(input: ClaimNextRunInput): Promise<TakenRun<ClaimedProjectionRun> | null> {
+    const taken = await claimNextPgRun(this.sql, PROJECTION_RUNS, input.projectId)
+    if (!taken) return null
 
-    return runPgTransaction(this.sql, async (tx) => {
-      await lockAdvisoryKeys(tx, [projectionRunLockKey(input.projectId, input.id)])
-      const [existingRow] = await tx<DatabaseRow[]>`
-        SELECT * FROM projection_runs
-        WHERE project_id = ${input.projectId} AND id = ${input.id}
-        FOR UPDATE
-      `
-      if (!existingRow) throw projectionRunNotFound(input.projectId, input.id)
-      const existing = restoreProjectionRunRow(existingRow)
-      const { attempt } = planProjectionRunReclaim(existing, input)
-      const executionToken =
-        input.execution?.token ?? createFreshExecutionToken(existing.executionToken)
-      const [updated] = await tx<DatabaseRow[]>`
-        UPDATE projection_runs
-        SET status = ${"running"}, started_at = COALESCE(started_at, ${input.startedAt ?? new Date()}),
-          finished_at = ${null}, attempt = ${attempt}, execution_token = ${executionToken},
-          execution_queue_lease_expires_at = ${input.execution?.queueLeaseExpiresAt ?? null}
-        WHERE project_id = ${input.projectId} AND id = ${input.id}
-          AND (
-            (status = ${"queued"} AND execution_token IS NULL)
-            OR (status = ${"running"} AND execution_token = ${existing.executionToken ?? null})
-          )
-        RETURNING *
-      `
-      if (!updated) throw staleProjectionRunExecution(input.id)
-      return projectionRunClaim(updated)
-    })
+    const { execution } = taken.run
+    if (!execution) throw staleProjectionRunExecution(taken.run.id)
+    return { outcome: taken.outcome, run: { ...taken.run, execution } }
   }
 
-  async confirmExecutionOwnership(input: ConfirmRunExecutionInput): Promise<ProjectionRunRecord> {
-    return runPgTransaction(this.sql, async (tx) => {
-      const [existingRow] = await tx<DatabaseRow[]>`
-        SELECT * FROM projection_runs
-        WHERE project_id = ${input.projectId} AND id = ${input.id}
-        FOR UPDATE
-      `
-      if (!existingRow) throw projectionRunNotFound(input.projectId, input.id)
-
-      const existing = restoreProjectionRunRow(existingRow)
-      if (existing.status !== "running" || existing.executionToken !== input.executionToken) {
-        throw staleProjectionRunExecution(input.id)
-      }
-
-      const [updated] = await tx<DatabaseRow[]>`
-        UPDATE projection_runs
-        SET execution_queue_lease_expires_at = ${laterLease(
-          existing.queueLeaseExpiresAt,
-          input.queueLeaseExpiresAt
-        )}
-        WHERE project_id = ${input.projectId} AND id = ${input.id}
-        RETURNING *
-      `
-      return rowToProjectionRunRecord(updated)
-    })
+  renew(input: RenewRunInput): Promise<boolean> {
+    return renewPgRun(this.sql, PROJECTION_RUNS, input)
   }
 
-  /** Starts from `(project_id, status, ...)`: running rows are few however long the history. */
-  async listLapsed(input: ListLapsedProjectionRunsInput): Promise<readonly ProjectionRunRecord[]> {
-    const rows = await this.sql<DatabaseRow[]>`
-      SELECT * FROM projection_runs
-      WHERE project_id = ${input.projectId} AND status = ${"running"}
-        AND execution_queue_lease_expires_at <= ${input.lapsedBy}
-      ORDER BY execution_queue_lease_expires_at
-      LIMIT ${input.limit}
-    `
-
-    return rows.map(rowToProjectionRunRecord)
-  }
-
-  async releaseExecution(input: ReleaseRunExecutionInput): Promise<void> {
-    await this.sql`
-      UPDATE projection_runs SET execution_queue_lease_expires_at = ${input.releasedAt ?? new Date()}
-      WHERE project_id = ${input.projectId} AND id = ${input.id} AND status = ${"running"}
-        AND execution_token = ${input.executionToken}
-    `
-  }
-
-  async failEnqueue(input: FailProjectionRunEnqueueInput): Promise<ProjectionRunRecord> {
-    return runPgTransaction(this.sql, async (tx) => {
-      const [existingRow] = await tx<DatabaseRow[]>`
-        SELECT * FROM projection_runs
-        WHERE project_id = ${input.projectId} AND id = ${input.id}
-        FOR UPDATE
-      `
-      if (!existingRow) throw projectionRunNotFound(input.projectId, input.id)
-      const failed = failProjectionRunEnqueue(restoreProjectionRunRow(existingRow), input)
-      if (!failed.error) {
-        throw new ProjectionRunError(`[SixbPg] Projection run '${input.id}' has no failure.`)
-      }
-      const [updated] = await tx<DatabaseRow[]>`
-        UPDATE projection_runs
-        SET status = ${"failed"}, finished_at = ${failed.finishedAt ?? new Date()},
-          error = ${serializeSixbFailure(failed.error, PROJECTION_RUN_FAILURE_CODES)}::text::jsonb
-        WHERE project_id = ${input.projectId} AND id = ${input.id} AND status = ${"queued"}
-        RETURNING *
-      `
-      if (!updated) throw duplicateProjectionRun(input)
-      return rowToProjectionRunRecord(updated)
-    })
+  handBack(input: HandBackRunInput): Promise<boolean> {
+    return handBackPgRun(this.sql, PROJECTION_RUNS, input)
   }
 
   async lockForMaterialization(
@@ -317,7 +205,7 @@ export class PgProjectionRunStorage implements ProjectionRunStorage {
           status = ${input.status},
           finished_at = ${plan.finishedAt},
           execution_token = ${null},
-          execution_queue_lease_expires_at = ${null},
+          execution_lease_expires_at = ${null},
           source_rows_read = ${plan.progress.sourceRowsRead},
           source_rows_skipped = ${plan.progress.sourceRowsSkipped},
           source_changes_read = ${plan.progress.sourceChangesRead ?? null},
@@ -398,6 +286,34 @@ export class PgProjectionRunStorage implements ProjectionRunStorage {
     `
 
     return row ? rowToProjectionRunRecord(row) : null
+  }
+
+  async listQueued(input: ListQueuedProjectionRunsInput): Promise<readonly ProjectionRunRecord[]> {
+    const rows = await this.sql<DatabaseRow[]>`
+      SELECT * FROM projection_runs
+      WHERE project_id = ${input.projectId}
+        AND status = ${"queued"}
+        AND queued_at <= ${input.queuedBefore}
+      ORDER BY queued_at, id
+      LIMIT ${input.limit}
+    `
+
+    return rows.map(rowToProjectionRunRecord)
+  }
+
+  async cancelQueued(input: CancelQueuedProjectionRunInput): Promise<ProjectionRunRecord | null> {
+    const [updated] = await this.sql<DatabaseRow[]>`
+      UPDATE projection_runs
+      SET
+        status = ${"cancelled"},
+        started_at = now(),
+        finished_at = now(),
+        error = ${serializeSixbFailure(input.error, PROJECTION_RUN_FAILURE_CODES)}::text::jsonb
+      WHERE project_id = ${input.projectId} AND id = ${input.id} AND status = ${"queued"}
+      RETURNING *
+    `
+
+    return updated ? rowToProjectionRunRecord(updated) : null
   }
 
   async list(input: ListProjectionRunsInput): Promise<ListProjectionRunsResult> {
@@ -580,12 +496,6 @@ async function assertDatasetVersionIsImmutable(
   if (conflict) throw immutableDatasetVersionConflict(input.identity)
 }
 
-function createFreshExecutionToken(previous: string | undefined): string {
-  let token = randomUUID()
-  while (token === previous) token = randomUUID()
-  return token
-}
-
 function projectionRunLockKey(projectId: string, id: string): string {
   return `projection-run:${JSON.stringify([projectId, id])}`
 }
@@ -594,12 +504,25 @@ function datasetVersionLockKey(projectId: string, datasetId: string, versionId: 
   return `projection-dataset-version:${JSON.stringify([projectId, datasetId, versionId])}`
 }
 
-function rowToProjectionRunRecord(row: DatabaseRow): ProjectionRunRecord {
-  return publicProjectionRunRecord(restoreProjectionRunRow(row))
+/** A projection's runs share the claim every run table has; any number run side by side. */
+const PROJECTION_RUNS: PgRunTable<
+  DatabaseRow,
+  ProjectionRunRecord & { readonly execution?: RunExecution }
+> = {
+  name: "projection_runs",
+  returning: "*",
+  keepsAttemptError: true,
+  resumesLapsedRuns: true,
+  toRun: (row) => {
+    const record = restoreProjectionRunRow(row)
+    return { ...publicProjectionRunRecord(record), execution: projectionRunExecution(record) }
+  },
+  notFound: projectionRunNotFound,
+  staleExecution: staleProjectionRunExecution,
 }
 
-function projectionRunClaim(row: DatabaseRow): ProjectionRunClaim {
-  return createProjectionRunClaim(restoreProjectionRunRow(row))
+function rowToProjectionRunRecord(row: DatabaseRow): ProjectionRunRecord {
+  return publicProjectionRunRecord(restoreProjectionRunRow(row))
 }
 
 function rowToTelemetryProjectionRunRecord(row: DatabaseRow): TelemetryProjectionRunRecord {
@@ -629,9 +552,10 @@ function restoreProjectionRunRow(row: DatabaseRow): StoredProjectionRunRecord {
     finishedAt: row.finished_at ? new Date(row.finished_at) : undefined,
     attempt: databaseSafeInteger(row.attempt, "attempt"),
     executionToken: row.execution_token ?? undefined,
-    queueLeaseExpiresAt: row.execution_queue_lease_expires_at
-      ? new Date(row.execution_queue_lease_expires_at)
+    leaseExpiresAt: row.execution_lease_expires_at
+      ? new Date(row.execution_lease_expires_at)
       : undefined,
+    availableAt: row.available_at ? new Date(row.available_at) : undefined,
     fixedBatchSize: optionalDatabaseSafeInteger(row.fixed_batch_size, "fixedBatchSize"),
     nextBatchOrdinal: optionalDatabaseSafeInteger(row.next_batch_ordinal, "nextBatchOrdinal"),
     nextRowOffset: optionalDatabaseSafeInteger(row.next_row_offset, "nextRowOffset"),
@@ -691,7 +615,8 @@ interface DatabaseRow {
   finished_at: Date | string | null
   attempt: number | string
   execution_token: string | null
-  execution_queue_lease_expires_at: Date | string | null
+  execution_lease_expires_at: Date | string | null
+  available_at: Date | string | null
   materialization_protocol: "replacement" | "telemetry" | null
   dataset_version_created_at: string | null
   ontology_revision: string | null

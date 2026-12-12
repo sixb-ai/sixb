@@ -10,7 +10,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   objectRef,
   prop,
@@ -81,7 +80,6 @@ async function setup() {
     blobStorage,
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),
-    queues: new InMemoryQueues(),
     auth: { id: "test", kind: "dev" as const },
   })
   const server = new SixbServer({

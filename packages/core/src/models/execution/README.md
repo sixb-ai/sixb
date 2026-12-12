@@ -22,7 +22,7 @@ recorder.wrapModel(model).stream(request)
 
 The model records each call itself, whoever reads its stream: the Agent's loop, direct generation,
 or a server that streams it to a remote runner. A call whose record cannot be written fails before
-its reader sees it finish, and the record goes to recovery.
+its reader sees it finish.
 
 Bindings retry an HTTP refusal (429, 5xx) inside the call: nothing was billed, so it stays one
 call. An interrupted call is ambiguous: a dropped connection, or a response its provider broke off
@@ -57,12 +57,13 @@ Accounting precedes cancellation propagation, vector validation, and the optimis
 a rejected result or stale write does not erase a billable call. Ambiguous provider failures retain
 unknown input usage and unresolved capacity. Inference is never retried here.
 
-## Recovery and boundaries
+## Failures and boundaries
 
-`AiModelCallRecorder` retries the atomic accounting write, then hands persistent failures to
-`queues.agents`. Its failure state prevents further billable calls in the session. Recovery
-replays accounting only, never inference; see the
-[worker recovery contract](../../../../agent-worker/docs/usage-accounting.md).
+`AiModelCallRecorder` retries the atomic accounting write three times, at 50, 200 and 600 ms, and
+not at all when the error is one a retry cannot fix (`isPermanentAccountingError`). A call it still
+cannot record fails with `ModelUsageRecordingError`, and its failure state prevents further
+billable calls in the session. Inference is never retried here; see
+[usage accounting](../../../../agent-worker/docs/usage-accounting.md).
 
 An Agent run binds its own recorder to its SDK, so calls from its tools share the run's admission,
 failure state and cancellation. A request with the run's token is served by the server,
@@ -122,8 +123,7 @@ Input reservation uses serialized UTF-8 bytes divided by four; output reserves t
 must preserve their actual output-token meters even when their output price is zero.
 
 `DecisionModelResponseError` carries accounting metadata when protocol translation fails after
-a billable response. Other errors retain unknown usage. Recovery replays accounting, never
-inference. Decision-only projects use the existing recovery worker without an agent sandbox.
+a billable response. Other errors retain unknown usage.
 
 ## Image flow
 
@@ -184,13 +184,13 @@ Settling is first-wins: two looks that see the end at once record the same ledge
 the first files, and both answer with the first settlement. A look that fails to ask, such as a
 network error, leaves the job pending. `generate` is `start`, then `get` every five seconds.
 
-No client has to come back. The `agent.model-call.check.requested` job `start` queued on the
-agent lane looks at the job with the same code (`../video/check.ts`) in the agent worker, then
-queues the next look, a quarter of the generation's age later, between one and five minutes. Since
-the handle lives in storage and the check in the queue, a process that stops between start and
-end loses nothing: whichever worker claims the check finishes it. A check that cannot ask is
-retried by the worker with backoff, twenty times in a row at most: about seventy minutes, past the
-ceiling below, after which a check that still fails stops, and the next `get` settles it.
+No client has to come back. The `agent.model-call.check` job `start` puts, keyed by the call, looks
+at the job with the same code (`../video/check.ts`) in the orchestrator, then asks for the next
+look, a quarter of the generation's age later, between one and five minutes. Since the handle and
+the check both live in storage, a process that stops between start and end loses nothing: whichever
+orchestrator claims the check finishes it. A check that cannot ask is asked for again with backoff,
+twenty times in a row at most: about seventy minutes, past the ceiling below, after which a check
+that still fails stops, and the next `get` settles it.
 
 A generation is checked with the catalog entry its model has in `models.video`, so `start` takes
 only a listed model. Past `VIDEO_GENERATION_CEILING_MS`, one hour, a look settles a generation

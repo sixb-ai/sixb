@@ -5,7 +5,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type SecurityDefinitionCatalog,
   SixbHost,
@@ -194,7 +193,6 @@ function projectOver(storage: InMemoryStorage, broker: InMemoryBroker) {
     blobStorage: blobs,
     broker,
     lakeStorage: new InMemoryLakeStorage(),
-    queues: new InMemoryQueues(),
   })
   return { session: { sdk, definitions: sdk.definitions, domainEvents: sdk.events }, blobs }
 }
@@ -221,7 +219,6 @@ export async function seedAgentRun(id = "run-1") {
     projectId: PROJECT_ID,
     storage,
     broker,
-    recoverAiModelCall: async () => {},
     events: NOOP_STREAM_SINK,
     security: { groups: [], roles: [] } as unknown as SecurityDefinitionCatalog,
     ...projectOver(storage, broker).session,
@@ -300,7 +297,6 @@ async function seedConversation(claim: ClaimAgentRunSession) {
     projectId: PROJECT_ID,
     storage,
     broker,
-    recoverAiModelCall: async () => {},
     events: published.sink,
     security: SECURITY,
     ...session,

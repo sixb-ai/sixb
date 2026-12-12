@@ -29,7 +29,6 @@ import type { MigrationDefinition } from "../migrations"
 import type { ModelCatalogInput } from "../models"
 import type { PipelineDefinition } from "../pipelines/types"
 import type { ProjectionDefinition } from "../projections/types"
-import type { Queues } from "../queues"
 import type { SandboxFactory } from "../sandboxes"
 import type { ScheduleDefinition } from "../schedules"
 import type {
@@ -62,7 +61,6 @@ export interface CreateSixbOptions<in out TParams extends ParamsConfig = ParamsC
   /** Automatic retention of replaced dataset versions and their files. On by default. */
   lakeMaintenance?: LakeMaintenanceOptions
   blobStorage: BlobStorage
-  queues: Queues
   sandboxes?: SandboxFactory<TParams>
   /** Optional process-level output provider. Omit for broker-only logging. */
   logger?: LoggerProvider
@@ -161,7 +159,6 @@ export async function createSixb<const TParams extends ParamsConfig = ParamsConf
     lakeStorage: providers.lakeStorage,
     lakeMaintenance: options.lakeMaintenance,
     blobStorage: providers.blobStorage,
-    queues: options.queues,
     sandboxes: options.sandboxes,
     logger: options.logger,
     observability: options.observability,

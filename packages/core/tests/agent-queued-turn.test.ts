@@ -4,6 +4,7 @@ import {
   type AgentRunSessionHost,
   afterAgentRunFinished,
   claimAgentRun,
+  claimNextAgentRun,
   NOOP_STREAM_SINK,
   repairAgentInboxes,
 } from "../src/agents"
@@ -44,7 +45,6 @@ function sessionHost(
     projectId: host.id,
     storage: host.storage as AgentRunSessionHost["storage"],
     broker: deps.broker,
-    recoverAiModelCall: async () => {},
     events: NOOP_STREAM_SINK,
     domainEvents: { emit: async () => {} },
     security: host.definitions.security,
@@ -218,10 +218,12 @@ describe("what a finished turn starts", () => {
     expect(trigger?.parts).toEqual([{ type: "text", text: "Then run the tests." }])
     expect(trigger?.authorPrincipal).toEqual({ type: "user", id: "owner" })
     expect(await inbox(host, thread.id)).toEqual([])
-    // Dispatched, so a worker picks it up.
-    expect(
-      await deps.queues.agents.claim({ projectId: host.id, workerId: "w", limit: 1 })
-    ).toHaveLength(1)
+    // Queued for the cloud, so a worker's claim takes it.
+    const claimed = await claimNextAgentRun(sessionHost(host, deps), {
+      leaseExpiresAt: "2099-01-01T00:00:00.000Z",
+    })
+    await claimed?.close()
+    expect(claimed?.run.id).toBe(next.id)
   })
 
   test("starts it where its thread runs now, down to the folder", async () => {
@@ -332,7 +334,7 @@ describe("what a finished turn starts", () => {
     await host.storage.agents!.runs.start({
       projectId: host.id,
       id: "run_lost",
-      execution: { token: "tok_lost", queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
+      execution: { token: "tok_lost", leaseExpiresAt: new Date(Date.now() + 60_000) },
     })
     await host.storage.agents!.inbox.takeSteers({
       projectId: host.id,

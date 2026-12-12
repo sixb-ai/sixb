@@ -1,9 +1,7 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test"
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
-import { InMemoryQueues, migrateStorage, type SixbHost } from "@sixb/core"
-import { republishLostRuns } from "@sixb/core/internal/workers"
-import { enqueueWorkflowResume } from "@sixb/core/internal/workflows"
+import { migrateStorage, type SixbHost } from "@sixb/core"
 import type { WorkflowRunRecord } from "@sixb/core/storage"
 import { createTestSixb } from "@sixb/core/testing"
 import { SQL } from "bun"
@@ -30,8 +28,8 @@ import { createTestBrowserPolicy } from "./helpers"
 // To see what the guards prove, remove one and run this file:
 // - the wake in `settleEndedChildren` (pg-workflow-run-storage.ts): parents wait for their
 //   15-minute recheck, and every scenario times out.
-// - `cascadeFromEndedRun` in `wakeAfterWorkflowRunEnded`: the child runs on after its parent was
-//   cancelled.
+// - `endWorkflowRunChildren` in the cancel route (routes/workflows.ts): the child runs on after its
+//   parent was cancelled.
 
 const STOPPED_PROCESS = join(import.meta.dir, "fixtures/workflow-children/stop-and-hang.ts")
 const PROCESS_BUDGET_MS = 30_000
@@ -77,7 +75,6 @@ async function createSchema(): Promise<string> {
 /** A process of the deployment: its host, its workers, and its API when it serves one. */
 async function startProcess(options: {
   readonly schemaName: string
-  readonly queues: InMemoryQueues
   readonly workers?: number
   readonly concurrency?: number
   readonly api?: boolean
@@ -85,7 +82,6 @@ async function startProcess(options: {
   const { host, storage } = createProjectHost({
     connectionString,
     schemaName: options.schemaName,
-    queues: options.queues,
     poolSize: 12,
   })
   cleanups.push(() => storage.close())
@@ -195,23 +191,15 @@ async function _childrenRecord(schemaName: string, parentRunId: string): Promise
   })
 }
 
-/** A run its worker lost: its lease lapses at once, and the runs pass brings it back. */
-async function recoverLost(schemaName: string, host: SixbHost, runIds: readonly string[]) {
+/** A run its worker lost: its lease lapses at once, and the next claim takes it back. */
+async function recoverLost(schemaName: string, runIds: readonly string[]) {
   await withSql(schemaName, (sql) =>
     sql.unsafe(
-      `UPDATE workflow_runs SET execution_queue_lease_expires_at = now() - interval '1 hour'
+      `UPDATE workflow_runs SET execution_lease_expires_at = now() - interval '1 hour'
        WHERE id = ANY($1::text[]) AND status = 'running'`,
       [runIds]
     )
   )
-  // As the pass runs a minute later: what the killed process had admitted lost its jobs with it.
-  await republishLostRuns({
-    projectId,
-    storage: host.storage,
-    queues: host.queues,
-    events: host.events,
-    now: new Date(Date.now() + 60_000),
-  })
 }
 
 /** Runs the stop-and-hang worker until it reaches `point`, then kills it. */
@@ -235,11 +223,10 @@ async function killAt(schemaName: string, runId: string, point: "child" | "dispa
 }
 
 describe("a thread routed through its classification", () => {
-  test("cancelling a parent ends its child on a worker, after the request returned", async () => {
+  test("cancelling a parent ends its running child", async () => {
     const schemaName = await createSchema()
     const { host, storage, baseUrl } = await startProcess({
       schemaName,
-      queues: new InMemoryQueues(),
       api: true,
     })
     holdThread("t7")
@@ -262,13 +249,13 @@ describe("a thread routed through its classification", () => {
     const schemaName = await createSchema()
     await killAt(schemaName, "route", "child")
 
-    const { host, storage } = await startProcess({ schemaName, queues: new InMemoryQueues() })
+    const { storage } = await startProcess({ schemaName })
     expect(await storage.workflowRuns.getById({ projectId, id: "route" })).toMatchObject({
       status: "waiting",
       wait: { reason: "children" },
     })
 
-    await recoverLost(schemaName, host, ["route:workflow:0"])
+    await recoverLost(schemaName, ["route:workflow:0"])
     const parent = await waitForRun(storage, "route", ended)
 
     expect(parent.status).toBe("succeeded")
@@ -278,7 +265,7 @@ describe("a thread routed through its classification", () => {
   test("a child that retries a flaky provider succeeds on its next attempt", async () => {
     flakyThreads.set("t7", 0)
     const schemaName = await createSchema()
-    const { host, storage } = await startProcess({ schemaName, queues: new InMemoryQueues() })
+    const { host, storage } = await startProcess({ schemaName })
 
     await request(host, routeThread.id, "route", thread("t7"))
     const parent = await waitForRun(storage, "route", ended)
@@ -293,7 +280,7 @@ describe("a thread routed through its classification", () => {
 
   test("a sleeping child holds its parent until its sleep is over", async () => {
     const schemaName = await createSchema()
-    const { host, storage } = await startProcess({ schemaName, queues: new InMemoryQueues() })
+    const { host, storage } = await startProcess({ schemaName })
 
     await request(host, routeSettled.id, "settle", thread("t7"))
     await waitForRun(storage, "settle:workflow:0", (run) => run?.status === "waiting")
@@ -309,7 +296,6 @@ describe("a thread routed through its classification", () => {
       nodeRunId: "settle:workflow:0:node:1",
     })
     if (!woken) throw new Error("[Test] Run 'settle:workflow:0' was not sleeping.")
-    await enqueueWorkflowResume(host.queues.workflows, { projectId, run: woken.run })
 
     const parent = await waitForRun(storage, "settle", ended)
     expect(parent).toMatchObject({ status: "succeeded", output: { kind: "invoice" } })

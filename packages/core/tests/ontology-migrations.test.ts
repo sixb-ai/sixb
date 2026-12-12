@@ -5,7 +5,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type MigrationDefinition,
   OntologyRegistry,
@@ -159,7 +158,6 @@ describe("refused at load: a migration that can never be right", () => {
         migrations: [defineMigration("job", Job).fillProperty("ref", () => "x")],
         storage: new InMemoryStorage(),
         broker: new InMemoryBroker(),
-        queues: new InMemoryQueues(),
         lakeStorage: new InMemoryLakeStorage(),
         blobStorage: new InMemoryBlobStorage(),
       })

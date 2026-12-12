@@ -5,7 +5,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type LakeMaintenanceOptions,
   type ModelCatalogInput,
@@ -57,7 +56,6 @@ describe("assertWorkerInputs", () => {
       broker: new InMemoryBroker(),
       lakeStorage: new InMemoryLakeStorage(),
       blobStorage: new InMemoryBlobStorage(),
-      queues: new InMemoryQueues(),
     })
 
     expect(() =>
@@ -205,19 +203,19 @@ const accountingOnlyModels: Record<string, ModelCatalogInput> = {
 }
 
 for (const [kind, models] of Object.entries(accountingOnlyModels)) {
-  test(`${kind}-only projects start accounting recovery without an API origin`, async () => {
-    // Removal proof: require an origin unconditionally in workerFactories.agent.
+  // Removal proof: select the agent worker for accounting storage alone in agentWorkerRequired, or
+  // require an origin unconditionally in workerFactories.agent.
+  test(`${kind}-only projects select no agent worker, and need no API origin for one`, async () => {
     const host = new SixbHost({
       id: `${kind}s`,
       ontology: [],
       models,
       storage: new InMemoryStorage(),
       broker: new InMemoryBroker(),
-      queues: new InMemoryQueues(),
       blobStorage: new InMemoryBlobStorage(),
       lakeStorage: new InMemoryLakeStorage(),
     })
-    expect(resolveRegisteredWorkerTypes(host)).toContain("agent")
+    expect(resolveRegisteredWorkerTypes(host)).not.toContain("agent")
     expect(() =>
       assertWorkerInputs({
         agentApiRequired: agentRuntimeRequired(host.definitions),
@@ -229,27 +227,6 @@ for (const [kind, models] of Object.entries(accountingOnlyModels)) {
     const worker = createWorkerForType(host, "agent")
     await worker.start()
     await worker.stop()
-  })
-}
-
-for (const capability of ["aiUsage", "aiCosts", "aiLimits"] as const) {
-  test(`does not select recovery when storage lacks ${capability}`, () => {
-    const storage = new InMemoryStorage()
-    const host = new SixbHost({
-      id: "no-accounting",
-      ontology: [],
-      storage: {
-        ...storage,
-        [capability]: undefined,
-        ping: () => storage.ping(),
-        transaction: storage.transaction.bind(storage),
-      },
-      broker: new InMemoryBroker(),
-      queues: new InMemoryQueues(),
-      blobStorage: new InMemoryBlobStorage(),
-      lakeStorage: new InMemoryLakeStorage(),
-    })
-    expect(resolveRegisteredWorkerTypes(host)).not.toContain("agent")
   })
 }
 
@@ -272,7 +249,6 @@ describe("lake retention", () => {
       datasets: [rooms],
       storage: new InMemoryStorage(),
       broker: new InMemoryBroker(),
-      queues: new InMemoryQueues(),
       blobStorage: new InMemoryBlobStorage(),
       lakeStorage: new MaintainedLakeStorage(),
       lakeMaintenance,
@@ -325,7 +301,6 @@ describe("dataset ingestion", () => {
       datasets: [people],
       storage: new InMemoryStorage(),
       broker: new InMemoryBroker(),
-      queues: new InMemoryQueues(),
       blobStorage: new InMemoryBlobStorage(),
       lakeStorage: new InMemoryLakeStorage(),
       lakeMaintenance: { enabled: false },
@@ -351,7 +326,6 @@ describe("renders", () => {
       id: "renders",
       ontology: [],
       storage: new InMemoryStorage(),
-      queues: new InMemoryQueues(),
       broker: new InMemoryBroker(),
       blobStorage: new InMemoryBlobStorage(),
       lakeStorage: new InMemoryLakeStorage(),

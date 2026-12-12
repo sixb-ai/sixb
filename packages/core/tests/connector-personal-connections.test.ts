@@ -812,7 +812,7 @@ describe("sync runs people request", () => {
     expect(second.runs[0]?.created).toBe(false)
   })
 
-  // Removal proof: make `findRequestedRun` (src/workers/queued-run-dispatch.ts) ignore a join. The
+  // Removal proof: make `findRequestedRun` (src/workers/run-admission.ts) ignore a join. The
   // retry then finds no run under its id and nothing queued, and queues a second run.
   test("a request retried after the run it joined started gets that run back", async () => {
     const { inbox, as, connectionOf, storage } = await syncHost()

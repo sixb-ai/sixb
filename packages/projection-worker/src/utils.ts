@@ -8,7 +8,7 @@ export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** Propagates QueueDelivery's exact abort reason; liveness policy depends on its identity. */
+/** Propagates the run's exact abort reason; liveness policy depends on its identity. */
 export function throwIfAborted(signal: AbortSignal): void {
   if (!signal.aborted) return
   throw signal.reason ?? createAbortError()

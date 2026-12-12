@@ -512,6 +512,8 @@ export const postgresStorageMigrations = defineStorageMigrations<PostgresMigrati
     pgSql("135-workflow-children", workflowChildrenSql),
     pgSql("136-workflow-run-retries", workflowRunRetriesSql),
     pgSql("137-sync-pipeline-run-joins", syncPipelineRunJoinsSql),
+    pgSql("138-run-claims", runClaimsSql),
+    pgSql("139-jobs", jobsSql),
   ],
 })
 
@@ -679,3 +681,5 @@ import workflowRunRetriesSql from "./migrations/136-workflow-run-retries.sql" wi
 import syncPipelineRunJoinsSql from "./migrations/137-sync-pipeline-run-joins.sql" with {
   type: "text",
 }
+import runClaimsSql from "./migrations/138-run-claims.sql" with { type: "text" }
+import jobsSql from "./migrations/139-jobs.sql" with { type: "text" }

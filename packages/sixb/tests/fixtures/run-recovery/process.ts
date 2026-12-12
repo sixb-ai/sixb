@@ -5,19 +5,12 @@
  * bun process.ts <state directory> <sync|pipeline> <crash point|resume|lost-reply|queue-only>
  *
  * `lost-reply` kills nothing: the first commit lands and answers with an error, as a connection
- * lost during COMMIT does, and the process runs on. `queue-only` queues the run and exits, and its
- * job goes with the process.
+ * lost during COMMIT does, and the process runs on. `queue-only` queues the run and exits, and the
+ * run waits in its table.
  */
 import { mkdirSync } from "node:fs"
 import { join } from "node:path"
-import {
-  type DatasetRow,
-  InMemoryBlobStorage,
-  InMemoryBroker,
-  InMemoryQueues,
-  SixbHost,
-} from "@sixb/core"
-import { republishLostRuns } from "@sixb/core/internal/workers"
+import { type DatasetRow, InMemoryBlobStorage, InMemoryBroker, SixbHost } from "@sixb/core"
 import { DuckLakeStorage } from "@sixb/ducklake"
 import { PipelineWorker } from "@sixb/pipeline-worker"
 import { migrateSqliteStorage, SqliteStorage } from "@sixb/sqlite"
@@ -90,7 +83,6 @@ const host = new SixbHost({
   storage,
   lakeStorage,
   blobStorage: new InMemoryBlobStorage(),
-  queues: new InMemoryQueues(),
   datasets: [source, orders, published],
   syncs: [ordersSync],
   pipelines: [pipeline],
@@ -116,10 +108,6 @@ async function queueSyncRun(id: string): Promise<void> {
     datasetId: orders.id,
     mode: "append",
   })
-  await host.queues.syncRuns.enqueue({
-    projectId,
-    jobs: [{ id, type: "sync.run.requested", payload: { runId: id } }],
-  })
 }
 
 async function queuePipelineRun(id: string): Promise<void> {
@@ -139,10 +127,6 @@ async function queuePipelineRun(id: string): Promise<void> {
     projectId,
     executionId: `exec:pipeline:${id}`,
     pipelineId: pipeline.id,
-  })
-  await host.queues.pipelines.enqueue({
-    projectId,
-    jobs: [{ id, type: "pipeline.run.requested", payload: { runId: id } }],
   })
 }
 
@@ -202,13 +186,6 @@ async function finishAndReport(): Promise<never> {
 }
 
 if (phase === "resume") {
-  await republishLostRuns({
-    projectId,
-    storage,
-    queues: host.queues,
-    events: host.events,
-    now: new Date(),
-  })
   await worker.start()
   await finishAndReport()
 }

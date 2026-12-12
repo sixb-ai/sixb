@@ -3,7 +3,6 @@ import { InMemoryBlobStorage, InMemoryStorage, SixbHost } from "@sixb/core"
 import { InMemoryBroker } from "@sixb/core/broker"
 import { bindRequestExecution } from "@sixb/core/internal/request-execution"
 import { InMemoryLakeStorage } from "@sixb/core/lake-storage"
-import { InMemoryQueues } from "@sixb/core/queues"
 import { createVercelGateway } from "../src"
 
 const MP4 = new Uint8Array([0, 0, 0, 24, 102, 116, 121, 112, 105, 115, 111, 109])
@@ -413,7 +412,6 @@ test("generates through Sixb: started, checked, downloaded and rated", async () 
     blobStorage,
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),
-    queues: new InMemoryQueues(),
     models: { video: [provider.video("google/veo-3.1-fast-generate-001")] },
   })
   const sixb = bindRequestExecution(host, {

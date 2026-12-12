@@ -1,16 +1,13 @@
 import type { JsonValue } from "@sixb/core"
 import { parseSixbFailure, serializeSixbFailure } from "@sixb/core/internal/errors"
-import {
-  canFinishSyncRun,
-  canRequeueSyncRunAfterEnqueueFailure,
-  mayFinishRun,
-} from "@sixb/core/internal/storage"
+import { canFinishSyncRun } from "@sixb/core/internal/storage"
 import { assertSyncRunExecution } from "@sixb/core/internal/sync-run-storage-provider"
 import type {
-  ClaimRunInput,
-  ConfirmRunExecutionInput,
+  CancelLostRunInput,
+  ClaimNextRunInput,
   ExecutionStorage,
   FinishSyncRunInput,
+  HandBackRunInput,
   ListLatestSyncConnectionRunsInput,
   ListLatestSyncRunsInput,
   ListLatestSyncRunsResult,
@@ -20,34 +17,45 @@ import type {
   OldestQueuedSyncRunInput,
   PrepareSyncRunCommitInput,
   QueueSyncRunInput,
-  ReleaseRunExecutionInput,
+  RenewRunInput,
   RequestedRun,
-  RunClaim,
   SyncRunRecord,
   SyncRunStorage,
+  TakenRun,
 } from "@sixb/core/storage"
 import { SYNC_RUN_FAILURE_CODES, SyncRunError } from "@sixb/core/storage"
 import { queryLatestRunsByOwnerId } from "./latest-run-query"
 import type { SqlParameter } from "./pg-client"
 import {
-  claimPgRun,
-  confirmPgRunExecution,
+  cancelLostPgRun,
+  claimNextPgRun,
+  handBackPgRun,
   listLostPgRuns,
   lockHeldPgRun,
   lockPgRun,
+  mayFinishPgRun,
   type PgRunExecutionColumns,
+  type PgRunGroup,
   type PgRunTable,
   pgRunExecutionFields,
-  releasePgRun,
+  renewPgRun,
 } from "./run-claim-sql"
 import { getPgRequestedRun, lockPgJoinKey, lockPgRunId, PgRunJoinStorage } from "./run-joins-sql"
 import { appendRunListFilters, hasEmptyStatuses, queryRunList } from "./run-list-query"
 import { isUniqueViolation } from "./storage-errors"
-import { lockAdvisoryKeys, type PgStoreClient, runPgTransaction } from "./transactions"
+import { type PgStoreClient, runPgTransaction } from "./transactions"
+
+/** One run of a Sync runs at a time (see `SyncRunStorage.claimNext`). */
+const ONE_RUN_PER_SYNC: PgRunGroup<SyncRunRecord> = {
+  column: "sync_id",
+  of: (run) => run.syncId,
+  lockKey: (projectId, syncId) => `sync-runs:${JSON.stringify([projectId, syncId])}`,
+}
 
 const SYNC_RUNS: PgRunTable<DatabaseRow, SyncRunRecord> = {
   name: "sync_runs",
   returning: "*, checkpoint IS NOT NULL AS checkpoint_present",
+  group: ONE_RUN_PER_SYNC,
   toRun: rowToSyncRunRecord,
   notFound: (projectId, id) =>
     new SyncRunError(`[SixbPg] Sync run '${id}' not found for project '${projectId}'.`),
@@ -108,78 +116,35 @@ export class PgSyncRunStorage implements SyncRunStorage {
           ${input.expectedLatestVersionId ?? null},
           ${input.commitMessage ?? null}
         )
-        ON CONFLICT (project_id, id) DO NOTHING
         RETURNING *, checkpoint IS NOT NULL AS checkpoint_present
       `
-
-      // Inside a transaction a failed insert would abort it, so an id that exists already is
-      // skipped rather than refused, and read under a lock below.
-      if (!row) return this.requeueAfterEnqueueFailure(input)
 
       return rowToSyncRunRecord(row)
     } catch (error) {
       if (isUniqueViolation(error)) {
-        return this.requeueAfterEnqueueFailure(input)
+        throw new SyncRunError(
+          `[SixbPg] Sync run '${input.id}' already exists for project '${input.projectId}'.`
+        )
       }
 
       throw error
     }
   }
 
-  private async requeueAfterEnqueueFailure(input: QueueSyncRunInput): Promise<SyncRunRecord> {
-    return runPgTransaction(this.sql, async (tx) => {
-      const [existing] = await tx<DatabaseRow[]>`
-        SELECT *, checkpoint IS NOT NULL AS checkpoint_present FROM sync_runs
-        WHERE project_id = ${input.projectId} AND id = ${input.id}
-        FOR UPDATE
-      `
-      if (!existing || !canRequeueSyncRunAfterEnqueueFailure(rowToSyncRunRecord(existing), input)) {
-        throw new SyncRunError(
-          `[SixbPg] Sync run '${input.id}' already exists for project '${input.projectId}'.`
-        )
-      }
-
-      const [updated] = await tx<DatabaseRow[]>`
-        UPDATE sync_runs
-        SET status = ${"queued"}, queued_at = ${input.queuedAt ?? new Date()},
-            attempt = ${0}, execution_token = ${null}, execution_queue_lease_expires_at = ${null},
-            commit_prepared_at = ${null}, started_at = ${null}, finished_at = ${null},
-            rows_read = ${null},
-            output_version_id = ${null}, error = ${null}, checkpoint = ${null}
-        WHERE project_id = ${input.projectId} AND id = ${input.id}
-        RETURNING *, checkpoint IS NOT NULL AS checkpoint_present
-      `
-      return rowToSyncRunRecord(updated)
-    })
+  async claimNext(input: ClaimNextRunInput): Promise<TakenRun<SyncRunRecord> | null> {
+    return claimNextPgRun(this.sql, SYNC_RUNS, input.projectId)
   }
 
-  async startOrReclaim(input: ClaimRunInput): Promise<RunClaim<SyncRunRecord>> {
-    return runPgTransaction(this.sql, async (tx) => {
-      const { syncId } = await lockPgRun(tx, SYNC_RUNS, input.projectId, input.id)
-
-      // Two queued runs of one Sync would each see the other not running yet.
-      await lockAdvisoryKeys(tx, [syncRunsLockKey(input.projectId, syncId)])
-
-      const [sibling] = await tx<DatabaseRow[]>`
-        SELECT *, checkpoint IS NOT NULL AS checkpoint_present FROM sync_runs
-        WHERE project_id = ${input.projectId} AND sync_id = ${syncId}
-          AND status = ${"running"} AND id <> ${input.id}
-        LIMIT 1
-      `
-      return claimPgRun(tx, SYNC_RUNS, input, sibling && rowToSyncRunRecord(sibling))
-    })
+  async renew(input: RenewRunInput): Promise<boolean> {
+    return renewPgRun(this.sql, SYNC_RUNS, input)
   }
 
-  async confirmExecutionOwnership(input: ConfirmRunExecutionInput): Promise<SyncRunRecord> {
-    return runPgTransaction(this.sql, (tx) => confirmPgRunExecution(tx, SYNC_RUNS, input))
+  async handBack(input: HandBackRunInput): Promise<boolean> {
+    return handBackPgRun(this.sql, SYNC_RUNS, input)
   }
 
   async listLost(input: ListLostRunsInput): Promise<readonly SyncRunRecord[]> {
     return listLostPgRuns(this.sql, SYNC_RUNS, input)
-  }
-
-  async releaseExecution(input: ReleaseRunExecutionInput): Promise<void> {
-    await releasePgRun(this.sql, SYNC_RUNS, input)
   }
 
   async prepareCommit(input: PrepareSyncRunCommitInput): Promise<SyncRunRecord> {
@@ -199,7 +164,19 @@ export class PgSyncRunStorage implements SyncRunStorage {
   }
 
   async finish(input: FinishSyncRunInput): Promise<SyncRunRecord> {
-    return runPgTransaction(this.sql, async (tx) => {
+    return this.finishOn(this.sql, input)
+  }
+
+  async cancelLost(input: CancelLostRunInput): Promise<SyncRunRecord | null> {
+    const { projectId, id, error } = input
+    return cancelLostPgRun(this.sql, SYNC_RUNS, input, (tx) =>
+      this.finishOn(tx, { projectId, id, status: "cancelled", error })
+    )
+  }
+
+  /** `finish`, in the caller's transaction when `client` is one. */
+  private finishOn(client: PgStoreClient, input: FinishSyncRunInput): Promise<SyncRunRecord> {
+    return runPgTransaction(client, async (tx) => {
       const record = await lockPgRun(tx, SYNC_RUNS, input.projectId, input.id)
 
       if (!canFinishSyncRun(record.status, input)) {
@@ -208,7 +185,7 @@ export class PgSyncRunStorage implements SyncRunStorage {
         )
       }
 
-      if (!mayFinishRun(record, input)) throw staleExecution(input.id)
+      if (!(await mayFinishPgRun(tx, record, input))) throw staleExecution(input.id)
 
       if (input.status === "succeeded") {
         if (input.output && input.output.datasetId !== record.datasetId) {
@@ -230,7 +207,7 @@ export class PgSyncRunStorage implements SyncRunStorage {
               SET
                 status = ${input.status},
                 execution_token = ${null},
-                execution_queue_lease_expires_at = ${null},
+                execution_lease_expires_at = ${null},
                 finished_at = ${input.finishedAt ?? new Date()},
                 rows_read = ${input.rowsRead},
                 output_version_id = ${input.output?.versionId ?? null},
@@ -244,7 +221,7 @@ export class PgSyncRunStorage implements SyncRunStorage {
               SET
                 status = ${input.status},
                 execution_token = ${null},
-                execution_queue_lease_expires_at = ${null},
+                execution_lease_expires_at = ${null},
                 finished_at = ${input.finishedAt ?? new Date()},
                 rows_read = ${input.rowsRead ?? record.rowsRead ?? null},
                 output_version_id = ${null},
@@ -351,6 +328,7 @@ export class PgSyncRunStorage implements SyncRunStorage {
             SELECT *, checkpoint IS NOT NULL AS checkpoint_present FROM sync_runs
             WHERE project_id = ${input.projectId} AND sync_id = ${input.syncId}
               AND connection_id IS NULL AND status = 'queued'
+              AND queued_at > ${input.queuedAfter}
             ORDER BY queued_at, id
             LIMIT 1
           `
@@ -358,6 +336,7 @@ export class PgSyncRunStorage implements SyncRunStorage {
             SELECT *, checkpoint IS NOT NULL AS checkpoint_present FROM sync_runs
             WHERE project_id = ${input.projectId} AND sync_id = ${input.syncId}
               AND connection_id = ${input.connectionId} AND status = 'queued'
+              AND queued_at > ${input.queuedAfter}
             ORDER BY queued_at, id
             LIMIT 1
           `
@@ -445,10 +424,6 @@ function staleExecution(id: string): SyncRunError {
   return new SyncRunError(`[SixbPg] Execution token is no longer current on sync run '${id}'.`)
 }
 
-function syncRunsLockKey(projectId: string, syncId: string): string {
-  return `sync-runs:${JSON.stringify([projectId, syncId])}`
-}
-
 function serializeCheckpoint(checkpoint: JsonValue | undefined): string | null {
   return checkpoint !== undefined ? JSON.stringify(checkpoint) : null
 }
@@ -464,6 +439,7 @@ function rowToSyncRunRecord(row: DatabaseRow): SyncRunRecord {
     mode: row.mode,
     status: row.status,
     ...pgRunExecutionFields(row),
+    availableAt: row.available_at ? new Date(row.available_at) : undefined,
     commitPreparedAt: row.commit_prepared_at ? new Date(row.commit_prepared_at) : undefined,
     queuedAt: new Date(row.queued_at),
     startedAt: row.started_at ? new Date(row.started_at) : undefined,
@@ -501,6 +477,7 @@ interface DatabaseRow extends PgRunExecutionColumns {
   dataset_id: string
   mode: SyncRunRecord["mode"]
   status: SyncRunRecord["status"]
+  available_at: Date | string | null
   commit_prepared_at: Date | string | null
   queued_at: Date | string
   started_at: Date | string | null

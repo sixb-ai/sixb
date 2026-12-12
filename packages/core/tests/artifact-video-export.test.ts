@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, setSystemTime, test } from "bun:test"
+import { afterEach, describe, expect, setSystemTime, spyOn, test } from "bun:test"
 import type { ArtifactFile, Principal, SandboxFactory } from "../src"
 import { ArtifactRequestError, SixbHost } from "../src"
 import type { VideoOutline } from "../src/artifacts/outline"
@@ -13,7 +13,6 @@ import {
 } from "../src/artifacts/video/edit"
 import {
   type VideoExportSource,
-  videoExportJobId,
   videoExportKeys,
   videoExportPlan,
 } from "../src/artifacts/video/export"
@@ -28,11 +27,12 @@ import {
   videoPoster,
   videoSceneStills,
   videoStills,
-  videoStillsJobId,
 } from "../src/artifacts/video/stills"
 import { emptyGrantIndex } from "../src/authorization/types"
 import { inferFileMediaType } from "../src/blob-storage/internal"
+import { InMemoryJobStorage } from "../src/storage/jobs"
 import { createTestSixb } from "../src/testing"
+import { takeJobs } from "./ready-jobs"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
 // A video exports to one MP4 joined from segments kept under their own keys: each scene's frames,
@@ -118,17 +118,7 @@ function setup(options: { readonly sandboxes?: boolean } = {}) {
   }
 
   /** The jobs the render worker would claim now, each done once claimed. */
-  const claimable = async () => {
-    const claims = await deps.queues.renders.claim({
-      projectId: "videos",
-      workerId: "test",
-      limit: 20,
-    })
-    for (const { job, leaseId } of claims) {
-      await deps.queues.renders.complete({ projectId: "videos", jobId: job.id, leaseId })
-    }
-    return claims.map(({ job }) => job)
-  }
+  const claimable = () => takeJobs(deps.storage.jobs, "videos")
   const storage = () => {
     const kept = deps.storage.artifacts
     if (!kept) throw new Error("Expected artifact storage.")
@@ -465,9 +455,7 @@ describe("sixb.artifacts.video()", () => {
       sourceOf(version, [{ address: `artifact:${logo}/logo.png`, file: logoFile }])
     )
     const jobs = await claimable()
-    expect(jobs.map((job) => [job.id, job.type])).toEqual([
-      [videoExportJobId(plan.key), "artifact.video.export.requested"],
-    ])
+    expect(jobs.map((job) => [job.kind, job.key])).toEqual([["artifact.video.export", plan.key]])
     expect(jobs[0]?.payload).toMatchObject({
       artifactId: version.artifactId,
       version: 1,
@@ -525,19 +513,19 @@ describe("sixb.artifacts.video()", () => {
 
   // Reproduce by keeping the ask before `enqueue` in requestVideoExport: an ask that never reached
   // the queue reads as rendering for good, and no one is offered to export it again.
-  test("stays idle when its ask never reached the render queue", async () => {
-    const { sixb, publish, queues, withLogo } = setup()
+  test("stays idle when its ask never reached storage", async () => {
+    const { sixb, publish, withLogo } = setup()
     const { version } = await publish((await withLogo()).LAUNCH)
-    const enqueue = queues.renders.enqueue
-    queues.renders.enqueue = async () => {
-      throw new Error("Queue unavailable.")
-    }
+    // Storage hands out a proxy of its job store, so the store's own method is replaced.
+    const put = spyOn(InMemoryJobStorage.prototype, "put").mockRejectedValue(
+      new Error("Jobs unavailable.")
+    )
 
     try {
       const refused = await sixb.artifacts.video(version.artifactId).catch((error) => error)
-      expect(refused.message).toBe("Queue unavailable.")
+      expect(refused.message).toBe("Jobs unavailable.")
     } finally {
-      queues.renders.enqueue = enqueue
+      put.mockRestore()
     }
     expect(await sixb.artifacts.video(version.artifactId, { render: false })).toEqual({
       status: "idle",
@@ -628,7 +616,7 @@ describe("a video's stills", () => {
     const outline = version.outline as VideoOutline
 
     const stillsOf = (jobs: Awaited<ReturnType<typeof claimable>>, artifactId: string) =>
-      jobs.filter((job) => job.id === videoStillsJobId(artifactId))
+      jobs.filter((job) => job.kind === "artifact.video.stills" && job.key === artifactId)
     expect(stillsOf(await claimable(), version.artifactId)).toEqual([])
     setSystemTime(new Date(Date.now() + VIDEO_STILLS_JOB.settleMs))
     const [asked] = stillsOf(await claimable(), version.artifactId)

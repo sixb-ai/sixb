@@ -11,15 +11,16 @@ import type {
   RecordAiModelCallResult,
   Storage,
 } from "../../storage"
+import { AiCostStorageError, AiLimitStorageError, AiUsageStorageError } from "../../storage"
 import {
   aiModelCallCostMatchesUsage,
   normalizeAiModelCallCostRecord,
 } from "../../storage/ai-cost/provider"
 import { normalizeAiModelCallRecord } from "../../storage/ai-usage/record"
 import type { ModelCostEstimate } from "../pricing"
-import type { ModelCallAccountingStorage, RecoverAiModelCallInput } from "./types"
+import type { ModelCallAccountingInput, ModelCallAccountingStorage } from "./types"
 
-interface RecordAiModelCallAccountingInput extends RecoverAiModelCallInput {
+interface RecordAiModelCallAccountingInput extends ModelCallAccountingInput {
   readonly storage: Pick<ModelCallAccountingStorage, "transaction">
 }
 
@@ -86,10 +87,29 @@ export async function recordAiModelCallAccounting(
   })
 }
 
-/** Sanitize optional enrichment before either persistence or a JSON-safe recovery handoff. */
+/** Invalid input and broken references, which recording the call again cannot fix. */
+export function isPermanentAccountingError(error: unknown): boolean {
+  return (
+    error instanceof TypeError ||
+    (error instanceof AiUsageStorageError &&
+      (error.code === "duplicate_id" || error.code === "missing_execution")) ||
+    (error instanceof AiCostStorageError &&
+      (error.code === "missing_usage" || error.code === "cost_mismatch")) ||
+    (error instanceof AiLimitStorageError &&
+      (error.code === "missing_execution" ||
+        error.code === "missing_reservation" ||
+        error.code === "missing_usage_record" ||
+        error.code === "usage_mismatch" ||
+        error.code === "reservation_conflict" ||
+        error.code === "reconciliation_conflict" ||
+        error.code === "invalid_reservation_state"))
+  )
+}
+
+/** Sanitize optional enrichment before it is recorded. */
 export function normalizeModelCallAccounting(
-  input: RecoverAiModelCallInput
-): RecoverAiModelCallInput {
+  input: ModelCallAccountingInput
+): ModelCallAccountingInput {
   const usage = normalizeAiModelCallRecord(input.usage)
   return {
     ...input,
@@ -103,7 +123,7 @@ export function normalizeModelCallAccounting(
 
 function validatedEstimate(
   cost: ModelCostEstimate,
-  input: RecoverAiModelCallInput,
+  input: ModelCallAccountingInput,
   usage: AiModelCallUsageRecord
 ): ModelCostEstimate {
   try {
@@ -122,7 +142,7 @@ function validatedEstimate(
 }
 
 function modelCostRecord(
-  input: RecoverAiModelCallInput,
+  input: ModelCallAccountingInput,
   usageRecordId: string
 ): AiModelCallCostRecord {
   const billingIdentity = {
@@ -170,8 +190,8 @@ function modelCostRecord(
 }
 
 function costPriceSource(
-  usage: RecoverAiModelCallInput["usage"],
-  cost: Extract<RecoverAiModelCallInput["cost"], { status: "reported" | "rated" }>
+  usage: ModelCallAccountingInput["usage"],
+  cost: Extract<ModelCallAccountingInput["cost"], { status: "reported" | "rated" }>
 ) {
   if (cost.status === "reported") {
     return {
@@ -195,7 +215,7 @@ function costPriceSource(
 }
 
 function normalizeMissingMeters(
-  meters: Extract<RecoverAiModelCallInput["cost"], { status: "unpriceable" }>["missingMeters"]
+  meters: Extract<ModelCallAccountingInput["cost"], { status: "unpriceable" }>["missingMeters"]
 ): readonly AiBillableMeter[] {
   const fallback: readonly AiBillableMeter[] = ["tokens.input.total", "tokens.output.total"]
   return [...new Set<AiBillableMeter>(meters ?? fallback)]

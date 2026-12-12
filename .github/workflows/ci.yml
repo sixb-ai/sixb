@@ -216,8 +216,6 @@ jobs:
             package: "@sixb/broker-redis"
           - name: pg
             package: "@sixb/pg"
-          - name: queues-bullmq
-            package: "@sixb/queues-bullmq"
           # Runs a hosted branch for real: its clone, its `sixb dev` on production's PostgreSQL as
           # its own role, its WebSockets and a push.
           - name: branch-worker

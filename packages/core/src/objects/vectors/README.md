@@ -16,8 +16,8 @@ eligible set after link and property authorization; it never filters a global to
 
 ```text
 Effective object change → invalidate stale vector + persist latest intent (one transaction)
-Commit wake-up (or orchestrator maintenance pass) → durable queue
-ProjectionWorker → project AI admission → provider → save result → fenced commit
+Commit wake-up (or orchestrator maintenance pass) → `vector.index` job
+Orchestrator's job worker → project AI admission → provider → save result → fenced commit
 ```
 
 `materializer/effective/vector-indexing.ts` compares effective source fingerprints after projection
@@ -25,12 +25,12 @@ conflict resolution, including managed overrides. New objects schedule every pro
 changes schedule nothing. Deletion removes intent; each new generation replaces the old id.
 There is no historical scan or configuration-only backfill.
 
-The queue owns delivery leases. Ontology storage owns intent keyed by project/object/profile, plus
+The job owns the claim's lease. Ontology storage owns intent keyed by project/object/profile, plus
 its generation id and `pending → running → ready` state. Dispatch has a separate due time so long
-queues cannot starve later entries. `indexing-dispatch.ts` enqueues due intent after every commit
-in the committing process and pushes its due time 30 seconds out; the orchestrator's maintenance
-pass drains the same path, so intent a crash left undispatched waits at most one pass. Enqueueing
-the same generation twice is safe.
+backlogs cannot starve later entries. `indexing-dispatch.ts` puts a job for due intent after every
+commit in the committing process and pushes its due time 30 seconds out; the orchestrator's
+maintenance pass drains the same path, so intent a crash left undispatched waits at most one pass.
+Asking for the same generation twice is safe.
 
 `indexing.ts` exposes only a core-owned processing capability. Kernel authority cannot bind the
 public domain SDK. `ontology.indexVectors` authorizes only the persisted results of its work item or durable group.
@@ -39,13 +39,13 @@ references the source ontology commit; requester and groups are empty, so only p
 
 The durable `running` fence precedes admission, so superseded work cannot reserve budget. The
 provider starts only after both succeed. An admission rejection returns work to pending for retry.
-Redelivered `running` work has an uncertain provider outcome: fail visibly through `onError`, never
-silently repeat inference. The provider may have billed a lost response. Failures remain inspectable until superseded or explicitly indexed.
+`running` work taken over after its worker's lease lapsed has an uncertain provider outcome: fail
+visibly through `onError`, never silently repeat inference. The provider may have billed a lost response. Failures remain inspectable until superseded or explicitly indexed.
 
 Persist `ready` values before committing. On unrelated edits, reprepare the object revision and reuse
 those values. Source changes, deletion/recreation, or configuration mismatch discard obsolete work.
 A vector-only commit never schedules itself. Manual indexing remains available through authorized
-SDK executions; its valid result also makes queued work unnecessary.
+SDK executions; its valid result also makes a waiting job unnecessary.
 
 Projection replacement assigns `batchId` within each materialization page: same object type,
 profile, configuration and source commit, at most 32 members / 32 KiB of serialized source text.
@@ -72,4 +72,4 @@ token estimate; they do not reject or truncate a text that can still be sent ind
 Terminal failures persist a canonical `SixbFailure` before `onError`: `vector.model_unavailable`,
 `vector.response_invalid`, or `vector.outcome_unknown` for interrupted calls. Unclassified failures
 use `internal.unexpected`. These codes never authorize automatic inference retries. Accounting uses
-`ModelExecutionSession`; its existing recovery consumer can replay accounting without inference.
+`ModelExecutionSession`.

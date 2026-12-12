@@ -3,12 +3,17 @@ import { parseSixbFailure, serializeSixbFailure } from "@sixb/core/internal/erro
 import {
   assertCancelSawNodes,
   holdsRun,
+  isLostRun,
   LEGACY_WAIT_REASON,
   mayFinishRun,
+  newRunExecution,
   parkWakeAt,
   planWake,
   planWorkflowRunResume,
+  RUN_LEASE_MS,
+  STALE_RUN_AFTER_MS,
   WORKFLOW_NODE_EARLIER_ERRORS_LIMIT,
+  WORKFLOW_WAIT_REASONS,
   withEarlierError,
 } from "@sixb/core/internal/storage"
 import {
@@ -17,23 +22,28 @@ import {
   assertWorkflowAgentNodeRunExecution,
   assertWorkflowRunExecution,
   countWorkflowChildren,
+  isInLine,
+  lostWorkflowRunCandidate,
   planWorkflowRunClaim,
+  type WorkflowRunClaimInput,
   workflowRunConcurrencyLimit,
 } from "@sixb/core/internal/workflow-run-storage-provider"
 import type { WorkflowIOSnapshot } from "@sixb/core/internal/workflows"
 import type {
+  CancelLostWorkflowRunInput,
   CancelledWorkflowRun,
   CancelQueuedWorkflowChildRunsInput,
   CancelWorkflowAgentNodeRunInput,
   CancelWorkflowRunInput,
-  ClaimWorkflowRunInput,
-  ConfirmWorkflowAgentNodeRunExecutionOwnershipInput,
-  ConfirmWorkflowRunExecutionOwnershipInput,
+  ClaimNextRunInput,
+  ClaimNextWorkflowRunInput,
   CreateWorkflowAgentNodeRunInput,
   ExecutionStorage,
   FinishWorkflowAgentNodeRunInput,
   FinishWorkflowNodeRunInput,
   FinishWorkflowRunInput,
+  HandBackRunInput,
+  HandBackWorkflowAgentNodeRunInput,
   ListDueWorkflowRunsInput,
   ListLatestWorkflowRunsInput,
   ListLatestWorkflowRunsResult,
@@ -49,19 +59,19 @@ import type {
   ParkWorkflowRunInput,
   QueueWorkflowChildRunsInput,
   QueueWorkflowRunInput,
-  ReclaimWorkflowAgentNodeRunInput,
   RecordWorkflowRunDefinitionInput,
   RecordWorkflowRunJoinInput,
   RegisterWorkflowDefinitionsInput,
-  ReleaseRunExecutionInput,
+  RenewRunInput,
+  RenewWorkflowAgentNodeRunInput,
   RestartWorkflowNodeRunInput,
   ResumedWorkflowRun,
   ResumeWorkflowNodeRunInput,
   ResumeWorkflowRunInput,
   RetryWorkflowNodeRunInput,
   RetryWorkflowRunInput,
-  StartWorkflowAgentNodeRunInput,
   StartWorkflowNodeRunInput,
+  TakenRun,
   WakeWorkflowRunInput,
   WokenWorkflowRun,
   WorkflowAgentNodeRunRecord,
@@ -73,7 +83,6 @@ import type {
   WorkflowDefinitionStorage,
   WorkflowNodeRunRecord,
   WorkflowNodeRunStorage,
-  WorkflowRunClaim,
   WorkflowRunJoinRecord,
   WorkflowRunJoinStorage,
   WorkflowRunRecord,
@@ -88,8 +97,8 @@ import {
 } from "@sixb/core/storage"
 import { queryLatestRunsByOwnerId } from "./latest-run-query"
 import {
-  confirmSqliteRunExecution,
-  releaseSqliteRun,
+  handBackSqliteRun,
+  renewSqliteRun,
   requireSqliteRun,
   type SqliteRunExecutionColumns,
   type SqliteRunTable,
@@ -118,8 +127,12 @@ export interface SqliteWorkflowRunStorageOptions {
   connection?: SqliteStoreConnection
 }
 
+/** How many ready runs one claim looks at before it gives up. */
+const CLAIM_CANDIDATES = 8
+
 const WORKFLOW_RUNS: SqliteRunTable<WorkflowRunDatabaseRow, WorkflowRunRecord> = {
   name: "workflow_runs",
+  wakes: true,
   toRun: rowToWorkflowRunRecord,
   notFound: (projectId, id) =>
     new WorkflowRunError(`[SixbSqlite] Workflow run '${id}' not found for project '${projectId}'.`),
@@ -210,32 +223,178 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
     return this.requireWorkflowRun(input.projectId, input.id)
   }
 
-  async startOrReclaim(input: ClaimWorkflowRunInput): Promise<WorkflowRunClaim> {
-    return this.db.transaction((): WorkflowRunClaim => {
-      const existing = requireSqliteRun(this.db, WORKFLOW_RUNS, input.projectId, input.id)
+  /**
+   * The candidates `PgWorkflowRunStorage.claimNext` reads, in the same order and as lazily, each read
+   * and taken in one write transaction: SQLite runs one at a time, so no other claim takes them meanwhile. Like it,
+   * it leaves the runs the sweeper ends: lost since before `?6` as `listLost` counts it, or due then.
+   */
+  async claimNext(input: ClaimNextWorkflowRunInput): Promise<TakenRun<WorkflowRunRecord> | null> {
+    const workflowIds = JSON.stringify([...input.definitionHashes.keys()])
+    const limits = JSON.stringify(Object.fromEntries(input.concurrencyLimits ?? []))
+    const reasons = JSON.stringify(WORKFLOW_WAIT_REASONS)
 
-      // SQLite runs one write transaction at a time: the runs ahead cannot change under it.
-      const limit = workflowRunConcurrencyLimit(existing, input)
-      const ahead = limit === undefined ? [] : this.readRunsAhead(existing, limit)
+    return this.db
+      .transaction((): TakenRun<WorkflowRunRecord> | null => {
+        const now = new Date()
+        const passed: string[] = []
 
-      // A child starts only while its parent is active.
-      const parent =
-        existing.status === "queued" && existing.parentRunId !== undefined
-          ? (this.db
-              .query("SELECT status FROM workflow_runs WHERE project_id = ? AND id = ?")
-              .get(existing.projectId, existing.parentRunId) as Pick<
-              WorkflowRunRecord,
-              "status"
-            > | null)
-          : undefined
+        while (passed.length < CLAIM_CANDIDATES) {
+          const candidate = this.db
+            .query(
+              `
+              WITH full_keys AS MATERIALIZED (
+                SELECT active.workflow_id, active.concurrency_key
+                FROM workflow_runs AS active
+                WHERE active.project_id = ?1
+                  AND active.workflow_id IN (SELECT value FROM json_each(?2))
+                  AND active.concurrency_key IS NOT NULL
+                  AND active.status IN ('running', 'waiting')
+                GROUP BY active.workflow_id, active.concurrency_key
+                HAVING count(*)
+                  >= coalesce(json_extract(?4, '$."' || active.workflow_id || '"'), 2147483647)
+              ),
+              next_queued AS (
+                SELECT run.id, run.queued_at AS ready_at, coalesce(run.item_index, 0) AS item
+                FROM workflow_runs AS run
+                WHERE run.project_id = ?1
+                  AND run.workflow_id IN (SELECT value FROM json_each(?2))
+                  AND run.id NOT IN (SELECT value FROM json_each(?7))
+                  AND run.status = 'queued'
+                  AND (run.sibling_limit IS NULL OR run.admitted_at IS NOT NULL)
+                  AND (run.available_at IS NULL OR run.available_at <= ?3)
+                  AND (run.concurrency_key IS NULL OR (
+                    (run.workflow_id, run.concurrency_key) NOT IN (
+                      SELECT workflow_id, concurrency_key FROM full_keys
+                    )
+                    AND NOT EXISTS (
+                      SELECT 1 FROM workflow_runs AS ahead
+                      WHERE ahead.project_id = run.project_id
+                        AND ahead.workflow_id = run.workflow_id
+                        AND ahead.concurrency_key = run.concurrency_key
+                        AND ahead.status = 'queued'
+                        AND (ahead.sibling_limit IS NULL OR ahead.admitted_at IS NOT NULL)
+                        AND ahead.queued_at <= run.queued_at
+                        AND (ahead.queued_at, coalesce(ahead.item_index, 0), ahead.id)
+                          < (run.queued_at, coalesce(run.item_index, 0), run.id)
+                    )
+                  ))
+                  -- A keyed run counts from when its key last had room, as the sweeper counts it lost.
+                  AND CASE
+                    WHEN run.concurrency_key IS NULL THEN coalesce(
+                      CASE WHEN run.sibling_limit IS NULL THEN run.queued_at ELSE run.admitted_at END
+                        > ?6,
+                      1
+                    )
+                    WHEN max(run.queued_at, coalesce(run.admitted_at, run.queued_at)) > ?6 THEN 1
+                    ELSE coalesce((
+                      SELECT max(run.queued_at, coalesce(run.admitted_at, run.queued_at),
+                        coalesce(max(ended.finished_at), run.queued_at))
+                      FROM workflow_runs AS ended
+                      WHERE ended.project_id = run.project_id
+                        AND ended.workflow_id = run.workflow_id
+                        AND ended.concurrency_key = run.concurrency_key
+                        AND ended.finished_at IS NOT NULL
+                    ) > ?6, 1)
+                  END
+                  AND (run.parent_run_id IS NULL OR EXISTS (
+                    SELECT 1 FROM workflow_runs AS parent
+                    WHERE parent.project_id = run.project_id AND parent.id = run.parent_run_id
+                      AND parent.status IN ('running', 'waiting')
+                  ))
+                ORDER BY run.queued_at IS NULL, run.queued_at, coalesce(run.item_index, 0), run.id
+                LIMIT 1
+              ),
+              ready AS (
+                SELECT id, ready_at, item FROM next_queued
+                UNION ALL
+                SELECT run.id, run.execution_lease_expires_at, 0
+                FROM workflow_runs AS run
+                WHERE run.project_id = ?1
+                  AND run.workflow_id IN (SELECT value FROM json_each(?2))
+                  AND run.id NOT IN (SELECT value FROM json_each(?7))
+                  AND run.status = 'running'
+                  AND run.execution_lease_expires_at <= ?3
+                  AND run.execution_lease_expires_at > ?6
+                  AND (run.available_at IS NULL OR run.available_at <= ?3)
+                UNION ALL
+                SELECT run.id, run.wake_at, 0
+                FROM workflow_runs AS run
+                WHERE run.project_id = ?1
+                  AND run.workflow_id IN (SELECT value FROM json_each(?2))
+                  AND run.id NOT IN (SELECT value FROM json_each(?7))
+                  AND run.status = 'waiting'
+                  AND run.wake_at <= ?3
+                  AND run.wake_at > ?6
+                  AND run.wait_reason IN (SELECT value FROM json_each(?5))
+                  AND (run.execution_lease_expires_at IS NULL
+                    OR run.execution_lease_expires_at <= ?3)
+                  AND (run.available_at IS NULL OR run.available_at <= ?3)
+              )
+              -- A run with no queue time sorts last, as PostgreSQL sorts it.
+              SELECT id FROM ready ORDER BY ready_at IS NULL, ready_at, item, id LIMIT 1
+            `
+            )
+            .get(
+              input.projectId,
+              workflowIds,
+              now.toISOString(),
+              limits,
+              reasons,
+              new Date(now.getTime() - STALE_RUN_AFTER_MS).toISOString(),
+              JSON.stringify(passed)
+            ) as { id: string } | null
+          if (!candidate) return null
+          passed.push(candidate.id)
 
-      const plan = planWorkflowRunClaim(existing, input, ahead, parent)
-      if (!plan.take) return plan.claim
+          const existing = requireSqliteRun(this.db, WORKFLOW_RUNS, input.projectId, candidate.id)
+          const taken = this.claimRow(existing, {
+            ...input,
+            id: candidate.id,
+            execution: newRunExecution(now),
+            claimedAt: now,
+          })
+          if (taken) return taken
+        }
 
-      return takeSqliteRun(this.db, WORKFLOW_RUNS, input, plan, {
-        definition_hash: plan.definitionHash,
+        return null
       })
-    })()
+      .immediate()
+  }
+
+  async renew(input: RenewRunInput): Promise<boolean> {
+    return renewSqliteRun(this.db, WORKFLOW_RUNS, input)
+  }
+
+  async handBack(input: HandBackRunInput): Promise<boolean> {
+    return handBackSqliteRun(this.db, WORKFLOW_RUNS, input)
+  }
+
+  /** Decides a claim of a run, inside the write transaction that read it, and writes it. */
+  private claimRow(
+    existing: WorkflowRunRecord,
+    input: WorkflowRunClaimInput
+  ): TakenRun<WorkflowRunRecord> | null {
+    // SQLite runs one write transaction at a time: the runs ahead cannot change under it.
+    const limit = workflowRunConcurrencyLimit(existing, input)
+    const ahead = limit === undefined ? [] : this.readRunsAhead(existing, limit)
+
+    // A child starts only while its parent is active.
+    const parent =
+      existing.status === "queued" && existing.parentRunId !== undefined
+        ? (this.db
+            .query("SELECT status FROM workflow_runs WHERE project_id = ? AND id = ?")
+            .get(existing.projectId, existing.parentRunId) as Pick<
+            WorkflowRunRecord,
+            "status"
+          > | null)
+        : undefined
+
+    const plan = planWorkflowRunClaim(existing, input, ahead, parent)
+    if (!plan.take) return null
+
+    return takeSqliteRun(this.db, WORKFLOW_RUNS, input, plan, {
+      definition_hash: plan.definitionHash,
+    })
   }
 
   /**
@@ -296,8 +455,8 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
             AND (
               (status = 'queued' AND concurrency_key IS NULL AND sibling_limit IS NULL
                 AND queued_at <= ?)
-              OR (status = 'running' AND execution_queue_lease_expires_at <= ?)
-              OR (status = 'running' AND execution_queue_lease_expires_at IS NULL AND started_at <= ?)
+              OR (status = 'running' AND execution_lease_expires_at <= ?)
+              OR (status = 'running' AND execution_lease_expires_at IS NULL AND started_at <= ?)
             )
           UNION ALL
           SELECT * FROM heads WHERE room_since <= ?
@@ -306,7 +465,7 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
         )
         SELECT * FROM lost
         ORDER BY status = 'running' DESC,
-          COALESCE(execution_queue_lease_expires_at, room_since, started_at, queued_at)
+          COALESCE(execution_lease_expires_at, room_since, started_at, queued_at)
         LIMIT ?
       `
       )
@@ -443,26 +602,28 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
       )
 
       try {
-        this.db.transaction(() => {
-          this.detachReplacedChildren(input)
+        this.db
+          .transaction(() => {
+            this.detachReplacedChildren(input)
 
-          for (const run of input.runs) {
-            insert.run(
-              input.projectId,
-              run.id,
-              run.executionId,
-              run.workflowId,
-              serializeRecord(run.input),
-              queuedAt,
-              queuedAt,
-              run.concurrencyKey ?? null,
-              input.parentRunId,
-              input.parentNodeRunId,
-              run.itemIndex ?? null,
-              input.siblingLimit ?? null
-            )
-          }
-        })()
+            for (const run of input.runs) {
+              insert.run(
+                input.projectId,
+                run.id,
+                run.executionId,
+                run.workflowId,
+                serializeRecord(run.input),
+                queuedAt,
+                queuedAt,
+                run.concurrencyKey ?? null,
+                input.parentRunId,
+                input.parentNodeRunId,
+                run.itemIndex ?? null,
+                input.siblingLimit ?? null
+              )
+            }
+          })
+          .immediate()
       } catch (error) {
         if (!isUniqueConstraintError(error)) throw error
 
@@ -624,16 +785,17 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
   private cancelQueuedChildren(
     input: CancelQueuedWorkflowChildRunsInput
   ): readonly WorkflowRunRecord[] {
-    return this.db.transaction(() => {
-      const error =
-        input.error === undefined
-          ? null
-          : serializeSixbFailure(input.error, WORKFLOW_RUN_FAILURE_CODES)
+    return this.db
+      .transaction(() => {
+        const error =
+          input.error === undefined
+            ? null
+            : serializeSixbFailure(input.error, WORKFLOW_RUN_FAILURE_CODES)
 
-      // A queued run has no nodes: its row is all there is to end.
-      const cancelled = this.db
-        .query(
-          `
+        // A queued run has no nodes: its row is all there is to end.
+        const cancelled = this.db
+          .query(
+            `
           UPDATE workflow_runs
           SET status = 'cancelled', finished_at = ?, output = NULL, error = ?
           WHERE project_id = ? AND id IN (
@@ -644,23 +806,24 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
           )
           RETURNING *
         `
-        )
-        .all(
-          (input.cancelledAt ?? new Date()).toISOString(),
-          error,
-          input.projectId,
-          input.projectId,
-          input.parentRunId,
-          input.limit
-        ) as WorkflowRunDatabaseRow[]
+          )
+          .all(
+            (input.cancelledAt ?? new Date()).toISOString(),
+            error,
+            input.projectId,
+            input.projectId,
+            input.parentRunId,
+            input.limit
+          ) as WorkflowRunDatabaseRow[]
 
-      const nodes = new Map(cancelled.map((row) => [row.parent_node_run_id, row]))
-      for (const row of nodes.values()) this.settleEndedChild(row)
+        const nodes = new Map(cancelled.map((row) => [row.parent_node_run_id, row]))
+        for (const row of nodes.values()) this.settleEndedChild(row)
 
-      return cancelled
-        .map(rowToWorkflowRunRecord)
-        .sort((left, right) => (left.itemIndex ?? 0) - (right.itemIndex ?? 0))
-    })()
+        return cancelled
+          .map(rowToWorkflowRunRecord)
+          .sort((left, right) => (left.itemIndex ?? 0) - (right.itemIndex ?? 0))
+      })
+      .immediate()
   }
 
   private listOrphanedChildren(params: {
@@ -685,16 +848,6 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
     return rows.map(rowToWorkflowRunRecord)
   }
 
-  async releaseExecution(input: ReleaseRunExecutionInput): Promise<void> {
-    releaseSqliteRun(this.db, WORKFLOW_RUNS, input)
-  }
-
-  async confirmExecutionOwnership(
-    input: ConfirmWorkflowRunExecutionOwnershipInput
-  ): Promise<WorkflowRunRecord> {
-    return this.db.transaction(() => confirmSqliteRunExecution(this.db, WORKFLOW_RUNS, input))()
-  }
-
   async recordDefinition(input: RecordWorkflowRunDefinitionInput): Promise<WorkflowRunRecord> {
     const updated = this.db
       .query(
@@ -716,29 +869,90 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
   }
 
   async finish(input: FinishWorkflowRunInput): Promise<WorkflowRunRecord> {
-    return this.db.transaction(() => {
-      const existing = this.db
-        .query("SELECT * FROM workflow_runs WHERE project_id = ? AND id = ?")
-        .get(input.projectId, input.id) as WorkflowRunDatabaseRow | null
+    return this.finishNow(input)
+  }
 
-      if (!existing) {
-        throw new WorkflowRunError(
-          `[SixbSqlite] Workflow run '${input.id}' not found for project '${input.projectId}'.`
-        )
-      }
+  /** Ends the run with its running nodes, only while `listLost` would still list it. */
+  async cancelLost(input: CancelLostWorkflowRunInput): Promise<WorkflowRunRecord | null> {
+    const { projectId, id, error } = input
 
-      if (!canFinishWorkflowRun(existing.status, input.status)) {
-        throw new WorkflowRunError(
-          `[SixbSqlite] Workflow run '${input.id}' for project '${input.projectId}' cannot be finished from status '${existing.status}'.`
-        )
-      }
-      if (!mayFinishRun(rowToWorkflowRunRecord(existing), input)) {
-        throw WORKFLOW_RUNS.staleExecution(input.id)
-      }
+    return this.db
+      .transaction((): WorkflowRunRecord | null => {
+        const run = rowToWorkflowRunRecord(this.requireWorkflowRunRow(projectId, id))
+        const candidate = lostWorkflowRunCandidate(run, this.readLostKey(run, input))
+        if (!candidate || !isLostRun(candidate, input.lost)) return null
 
-      this.db
-        .query(
-          `
+        const finishedAt = new Date()
+        this.db
+          .query(
+            `UPDATE workflow_node_runs
+             SET status = 'cancelled', finished_at = ?, output = NULL, error = ?
+             WHERE project_id = ? AND workflow_run_id = ? AND status = 'running'`
+          )
+          .run(
+            finishedAt.toISOString(),
+            serializeSixbFailure(error, WORKFLOW_RUN_FAILURE_CODES),
+            projectId,
+            id
+          )
+        return this.finishNow({ projectId, id, status: "cancelled", error, finishedAt })
+      })
+      .immediate()
+  }
+
+  /**
+   * What `lostWorkflowRunCandidate` needs of a queued run's key: the runs ahead of it, one past its
+   * limit, and the latest end of a run of its key.
+   */
+  private readLostKey(
+    run: WorkflowRunRecord,
+    input: Pick<CancelLostWorkflowRunInput, "concurrencyLimits">
+  ): Parameters<typeof lostWorkflowRunCandidate>[1] {
+    const { concurrencyKey } = run
+    if (run.status !== "queued" || concurrencyKey === undefined || !isInLine(run)) return undefined
+
+    const limit = input.concurrencyLimits?.get(run.workflowId) ?? 1
+    const ended = this.db
+      .query(
+        `SELECT max(finished_at) AS last_end FROM workflow_runs
+         WHERE project_id = ? AND workflow_id = ? AND concurrency_key = ?
+           AND finished_at IS NOT NULL`
+      )
+      .get(run.projectId, run.workflowId, concurrencyKey) as { last_end: string | null } | null
+
+    return {
+      limit,
+      ahead: this.readRunsAhead(run, limit + 1),
+      ...(ended?.last_end ? { lastEnd: new Date(ended.last_end) } : {}),
+    }
+  }
+
+  /** `finish`, inside the caller's transaction when there is one. */
+  private finishNow(input: FinishWorkflowRunInput): WorkflowRunRecord {
+    return this.db
+      .transaction(() => {
+        const existing = this.db
+          .query("SELECT * FROM workflow_runs WHERE project_id = ? AND id = ?")
+          .get(input.projectId, input.id) as WorkflowRunDatabaseRow | null
+
+        if (!existing) {
+          throw new WorkflowRunError(
+            `[SixbSqlite] Workflow run '${input.id}' not found for project '${input.projectId}'.`
+          )
+        }
+
+        if (!canFinishWorkflowRun(existing.status, input.status)) {
+          throw new WorkflowRunError(
+            `[SixbSqlite] Workflow run '${input.id}' for project '${input.projectId}' cannot be finished from status '${existing.status}'.`
+          )
+        }
+        if (!mayFinishRun(rowToWorkflowRunRecord(existing), input)) {
+          throw WORKFLOW_RUNS.staleExecution(input.id)
+        }
+
+        this.db
+          .query(
+            `
           UPDATE workflow_runs
           SET
             status = ?,
@@ -746,93 +960,97 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
             output = ?,
             error = ?,
             execution_token = NULL,
-            execution_queue_lease_expires_at = NULL,
+            execution_lease_expires_at = NULL,
             wait_reason = NULL,
             wait_node_run_id = NULL,
             wake_at = NULL
           WHERE project_id = ? AND id = ?
         `
-        )
-        .run(
-          input.status,
-          (input.finishedAt ?? new Date()).toISOString(),
-          input.status === "succeeded" ? serializeRecord(input.output) : null,
-          input.status === "succeeded" || input.error === undefined
-            ? null
-            : serializeSixbFailure(input.error, WORKFLOW_RUN_FAILURE_CODES),
-          input.projectId,
-          input.id
-        )
+          )
+          .run(
+            input.status,
+            (input.finishedAt ?? new Date()).toISOString(),
+            input.status === "succeeded" ? serializeRecord(input.output) : null,
+            input.status === "succeeded" || input.error === undefined
+              ? null
+              : serializeSixbFailure(input.error, WORKFLOW_RUN_FAILURE_CODES),
+            input.projectId,
+            input.id
+          )
 
-      const updated = this.db
-        .query("SELECT * FROM workflow_runs WHERE project_id = ? AND id = ?")
-        .get(input.projectId, input.id) as WorkflowRunDatabaseRow
+        const updated = this.db
+          .query("SELECT * FROM workflow_runs WHERE project_id = ? AND id = ?")
+          .get(input.projectId, input.id) as WorkflowRunDatabaseRow
 
-      this.settleEndedChild(updated)
-      return rowToWorkflowRunRecord(updated)
-    })()
+        this.settleEndedChild(updated)
+        return rowToWorkflowRunRecord(updated)
+      })
+      .immediate()
   }
 
   async park(input: ParkWorkflowRunInput): Promise<ParkedWorkflowRun> {
-    return this.db.transaction(() => {
-      const existing = this.requireWorkflowRunRow(input.projectId, input.id)
-      if (existing.status !== "running") {
-        throw new WorkflowRunError(
-          `[SixbSqlite] Workflow run '${input.id}' for project '${input.projectId}' must be running to park.`
-        )
-      }
-      assertSqliteWorkflowRunOwnership(existing, input.executionToken)
+    return this.db
+      .transaction(() => {
+        const existing = this.requireWorkflowRunRow(input.projectId, input.id)
+        if (existing.status !== "running") {
+          throw new WorkflowRunError(
+            `[SixbSqlite] Workflow run '${input.id}' for project '${input.projectId}' must be running to park.`
+          )
+        }
+        assertSqliteWorkflowRunOwnership(existing, input.executionToken)
 
-      const node = this.db
-        .query(
-          `
+        const node = this.db
+          .query(
+            `
           UPDATE workflow_node_runs
           SET status = 'waiting', finished_at = NULL, output = NULL
           WHERE project_id = ? AND id = ? AND workflow_run_id = ? AND status = 'running'
           RETURNING *
         `
-        )
-        .get(input.projectId, input.nodeRunId, input.id) as WorkflowNodeRunDatabaseRow | null
-      if (!node) {
-        throw new WorkflowRunError(
-          `[SixbSqlite] Workflow run '${input.id}' can only park on one of its running node runs, not '${input.nodeRunId}'.`
-        )
-      }
+          )
+          .get(input.projectId, input.nodeRunId, input.id) as WorkflowNodeRunDatabaseRow | null
+        if (!node) {
+          throw new WorkflowRunError(
+            `[SixbSqlite] Workflow run '${input.id}' can only park on one of its running node runs, not '${input.nodeRunId}'.`
+          )
+        }
 
-      const wakeAt = parkWakeAt(keptWake(existing), input)
-      this.db
-        .query(
-          `
+        const wakeAt = parkWakeAt(keptWake(existing), input)
+        this.db
+          .query(
+            `
           UPDATE workflow_runs
           SET
             status = 'waiting',
             finished_at = NULL,
             error = NULL,
             execution_token = NULL,
-            execution_queue_lease_expires_at = NULL,
+            execution_lease_expires_at = NULL,
+            available_at = NULL,
             wait_reason = ?,
             wait_node_run_id = ?,
             wake_at = ?
           WHERE project_id = ? AND id = ?
         `
-        )
-        .run(
-          input.reason,
-          input.nodeRunId,
-          wakeAt?.toISOString() ?? null,
-          input.projectId,
-          input.id
-        )
+          )
+          .run(
+            input.reason,
+            input.nodeRunId,
+            wakeAt?.toISOString() ?? null,
+            input.projectId,
+            input.id
+          )
 
-      return {
-        run: this.requireWorkflowRun(input.projectId, input.id),
-        node: rowToWorkflowNodeRunRecord(node),
-      }
-    })()
+        return {
+          run: this.requireWorkflowRun(input.projectId, input.id),
+          node: rowToWorkflowNodeRunRecord(node),
+        }
+      })
+      .immediate()
   }
 
   async wake(input: WakeWorkflowRunInput): Promise<WokenWorkflowRun | null> {
-    return this.db.transaction(() => this.wakeRun(input))()
+    return this.db.transaction(() => this.wakeRun(input)).immediate()
   }
 
   /** `wake`, inside the transaction of its caller. */
@@ -894,34 +1112,35 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
   }
 
   async cancel(input: CancelWorkflowRunInput): Promise<CancelledWorkflowRun> {
-    return this.db.transaction((): CancelledWorkflowRun => {
-      const existing = this.requireWorkflowRunRow(input.projectId, input.id)
-      if (!["queued", "running", "waiting"].includes(existing.status)) {
-        throw new WorkflowRunError(
-          `[SixbSqlite] Workflow run '${input.id}' for project '${input.projectId}' cannot be cancelled from status '${existing.status}'.`
-        )
-      }
+    return this.db
+      .transaction((): CancelledWorkflowRun => {
+        const existing = this.requireWorkflowRunRow(input.projectId, input.id)
+        if (!["queued", "running", "waiting"].includes(existing.status)) {
+          throw new WorkflowRunError(
+            `[SixbSqlite] Workflow run '${input.id}' for project '${input.projectId}' cannot be cancelled from status '${existing.status}'.`
+          )
+        }
 
-      const active = this.db
-        .query(
-          `SELECT id FROM workflow_node_runs
+        const active = this.db
+          .query(
+            `SELECT id FROM workflow_node_runs
            WHERE project_id = ? AND workflow_run_id = ? AND status IN ('running', 'waiting')`
+          )
+          .all(input.projectId, input.id) as { id: string }[]
+        assertCancelSawNodes(
+          input,
+          active.map((node) => node.id)
         )
-        .all(input.projectId, input.id) as { id: string }[]
-      assertCancelSawNodes(
-        input,
-        active.map((node) => node.id)
-      )
 
-      const cancelledAt = (input.cancelledAt ?? new Date()).toISOString()
-      const error =
-        input.error === undefined
-          ? null
-          : serializeSixbFailure(input.error, WORKFLOW_RUN_FAILURE_CODES)
+        const cancelledAt = (input.cancelledAt ?? new Date()).toISOString()
+        const error =
+          input.error === undefined
+            ? null
+            : serializeSixbFailure(input.error, WORKFLOW_RUN_FAILURE_CODES)
 
-      this.db
-        .query(
-          `
+        this.db
+          .query(
+            `
           UPDATE workflow_runs
           SET
             status = 'cancelled',
@@ -929,18 +1148,18 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
             output = NULL,
             error = ?,
             execution_token = NULL,
-            execution_queue_lease_expires_at = NULL,
+            execution_lease_expires_at = NULL,
             wait_reason = NULL,
             wait_node_run_id = NULL,
             wake_at = NULL
           WHERE project_id = ? AND id = ?
         `
-        )
-        .run(cancelledAt, error, input.projectId, input.id)
+          )
+          .run(cancelledAt, error, input.projectId, input.id)
 
-      const nodes = this.db
-        .query(
-          `
+        const nodes = this.db
+          .query(
+            `
           UPDATE workflow_node_runs
           SET
             status = 'cancelled',
@@ -962,71 +1181,73 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
           WHERE project_id = ? AND workflow_run_id = ? AND status IN ('running', 'waiting')
           RETURNING *
         `
-        )
-        .all(
-          cancelledAt,
-          error,
-          WORKFLOW_NODE_EARLIER_ERRORS_LIMIT,
-          input.projectId,
-          input.id
-        ) as WorkflowNodeRunDatabaseRow[]
+          )
+          .all(
+            cancelledAt,
+            error,
+            WORKFLOW_NODE_EARLIER_ERRORS_LIMIT,
+            input.projectId,
+            input.id
+          ) as WorkflowNodeRunDatabaseRow[]
 
-      this.settleEndedChild(this.requireWorkflowRunRow(input.projectId, input.id))
+        this.settleEndedChild(this.requireWorkflowRunRow(input.projectId, input.id))
 
-      return {
-        run: this.requireWorkflowRun(input.projectId, input.id),
-        nodes: nodes.map(rowToWorkflowNodeRunRecord).sort((a, b) => a.nodeIndex - b.nodeIndex),
-      }
-    })()
+        return {
+          run: this.requireWorkflowRun(input.projectId, input.id),
+          nodes: nodes.map(rowToWorkflowNodeRunRecord).sort((a, b) => a.nodeIndex - b.nodeIndex),
+        }
+      })
+      .immediate()
   }
 
   async retry(input: RetryWorkflowRunInput): Promise<WorkflowRunRecord> {
     assertNonNegativeInteger(input.nodeIndex, "nodeIndex")
 
-    return this.db.transaction(() => {
-      const existing = this.requireWorkflowRun(input.projectId, input.id)
-      const { parentRunId, parentNodeRunId } = existing
+    return this.db
+      .transaction(() => {
+        const existing = this.requireWorkflowRun(input.projectId, input.id)
+        const { parentRunId, parentNodeRunId } = existing
 
-      const parent =
-        parentRunId === undefined
-          ? undefined
-          : (this.db
-              .query("SELECT status FROM workflow_runs WHERE project_id = ? AND id = ?")
-              .get(input.projectId, parentRunId) as Pick<WorkflowRunRecord, "status"> | null)
-      const parentNode =
-        parentNodeRunId === undefined
-          ? undefined
-          : (this.db
-              .query("SELECT status FROM workflow_node_runs WHERE project_id = ? AND id = ?")
-              .get(input.projectId, parentNodeRunId) as Pick<
-              WorkflowNodeRunRecord,
-              "status"
-            > | null)
-      const active = this.db
-        .query(
-          `SELECT count(*) AS count FROM workflow_runs
+        const parent =
+          parentRunId === undefined
+            ? undefined
+            : (this.db
+                .query("SELECT status FROM workflow_runs WHERE project_id = ? AND id = ?")
+                .get(input.projectId, parentRunId) as Pick<WorkflowRunRecord, "status"> | null)
+        const parentNode =
+          parentNodeRunId === undefined
+            ? undefined
+            : (this.db
+                .query("SELECT status FROM workflow_node_runs WHERE project_id = ? AND id = ?")
+                .get(input.projectId, parentNodeRunId) as Pick<
+                WorkflowNodeRunRecord,
+                "status"
+              > | null)
+        const active = this.db
+          .query(
+            `SELECT count(*) AS count FROM workflow_runs
            WHERE project_id = ? AND parent_run_id = ? AND status IN ('queued', 'running', 'waiting')`
-        )
-        .get(input.projectId, input.id) as { count: number }
-      const siblings = this.db
-        .query(
-          `SELECT count(*) AS count FROM workflow_runs
+          )
+          .get(input.projectId, input.id) as { count: number }
+        const siblings = this.db
+          .query(
+            `SELECT count(*) AS count FROM workflow_runs
            WHERE project_id = ? AND parent_node_run_id = ? AND status IN ('queued', 'running', 'waiting')`
-        )
-        .get(input.projectId, parentNodeRunId ?? null) as { count: number }
+          )
+          .get(input.projectId, parentNodeRunId ?? null) as { count: number }
 
-      assertMayRetryRun({
-        run: existing,
-        parent,
-        parentNode,
-        siblingsActive: siblings.count,
-        activeChildren: active.count,
-      })
+        assertMayRetryRun({
+          run: existing,
+          parent,
+          parentNode,
+          siblingsActive: siblings.count,
+          activeChildren: active.count,
+        })
 
-      const retriedAt = (input.retriedAt ?? new Date()).toISOString()
-      this.db
-        .query(
-          `
+        const retriedAt = (input.retriedAt ?? new Date()).toISOString()
+        this.db
+          .query(
+            `
           UPDATE workflow_runs
           SET
             status = 'queued',
@@ -1036,33 +1257,35 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
             error = NULL,
             attempt = 0,
             execution_token = NULL,
-            execution_queue_lease_expires_at = NULL,
+            execution_lease_expires_at = NULL,
             wait_reason = NULL,
             wait_node_run_id = NULL,
             wake_at = NULL,
             current_node_index = ?,
-            admitted_at = NULL
+            admitted_at = NULL,
+            available_at = NULL
           WHERE project_id = ? AND id = ?
         `
-        )
-        .run(retriedAt, input.nodeIndex, input.projectId, input.id)
+          )
+          .run(retriedAt, input.nodeIndex, input.projectId, input.id)
 
-      // The mark a worker restarts the node by: nothing else makes a failed node run again.
-      this.db
-        .query(
-          `UPDATE workflow_node_runs SET restart_requested_at = ?
+        // The mark a worker restarts the node by: nothing else makes a failed node run again.
+        this.db
+          .query(
+            `UPDATE workflow_node_runs SET restart_requested_at = ?
            WHERE project_id = ? AND workflow_run_id = ? AND node_index = ?
              AND status IN ('failed', 'cancelled')`
-        )
-        .run(retriedAt, input.projectId, input.id, input.nodeIndex)
+          )
+          .run(retriedAt, input.projectId, input.id, input.nodeIndex)
 
-      // A `.forEach()` child takes its turn among its node's children again.
-      if (parentNodeRunId !== undefined && existing.siblingLimit !== undefined) {
-        this.admitChildren(input.projectId, parentNodeRunId, existing.siblingLimit, retriedAt)
-      }
+        // A `.forEach()` child takes its turn among its node's children again.
+        if (parentNodeRunId !== undefined && existing.siblingLimit !== undefined) {
+          this.admitChildren(input.projectId, parentNodeRunId, existing.siblingLimit, retriedAt)
+        }
 
-      return this.requireWorkflowRun(input.projectId, input.id)
-    })()
+        return this.requireWorkflowRun(input.projectId, input.id)
+      })
+      .immediate()
   }
 
   /** Reads `idx_workflow_runs_project_wake`, which holds only waiting runs with a wake time. */
@@ -1082,15 +1305,16 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
   }
 
   async resume(input: ResumeWorkflowRunInput): Promise<ResumedWorkflowRun> {
-    return this.db.transaction((): ResumedWorkflowRun => {
-      const existing = this.requireWorkflowRun(input.projectId, input.id)
+    return this.db
+      .transaction((): ResumedWorkflowRun => {
+        const existing = this.requireWorkflowRun(input.projectId, input.id)
 
-      const plan = planWorkflowRunResume(existing, input)
-      if (plan.outcome !== "resume") return plan
+        const plan = planWorkflowRunResume(existing, input)
+        if (plan.outcome !== "resume") return plan
 
-      this.db
-        .query(
-          `
+        this.db
+          .query(
+            `
           UPDATE workflow_runs
           SET
             status = 'running',
@@ -1098,24 +1322,26 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
             error = NULL,
             attempt = 1,
             execution_token = ?,
-            execution_queue_lease_expires_at = ?,
+            execution_lease_expires_at = ?,
+            available_at = NULL,
             wait_reason = NULL,
             wait_node_run_id = NULL,
             wake_at = NULL,
             definition_hash = COALESCE(?, definition_hash)
           WHERE project_id = ? AND id = ?
         `
-        )
-        .run(
-          input.execution?.token ?? null,
-          input.execution?.queueLeaseExpiresAt.toISOString() ?? null,
-          input.definitionHash ?? null,
-          input.projectId,
-          input.id
-        )
+          )
+          .run(
+            input.execution?.token ?? null,
+            input.execution?.leaseExpiresAt.toISOString() ?? null,
+            input.definitionHash ?? null,
+            input.projectId,
+            input.id
+          )
 
-      return { outcome: "resumed", run: this.requireWorkflowRun(input.projectId, input.id) }
-    })()
+        return { outcome: "resumed", run: this.requireWorkflowRun(input.projectId, input.id) }
+      })
+      .immediate()
   }
 
   async getById(params: { projectId: string; id: string }): Promise<WorkflowRunRecord | null> {
@@ -1350,18 +1576,20 @@ export class SqliteWorkflowDefinitionStorage implements WorkflowDefinitionStorag
     `
     )
 
-    this.db.transaction(() => {
-      for (const definition of input.definitions) {
-        insert.run(
-          input.projectId,
-          definition.hash,
-          definition.workflowId,
-          JSON.stringify(definition.shape),
-          registeredAt,
-          registeredAt
-        )
-      }
-    })()
+    this.db
+      .transaction(() => {
+        for (const definition of input.definitions) {
+          insert.run(
+            input.projectId,
+            definition.hash,
+            definition.workflowId,
+            JSON.stringify(definition.shape),
+            registeredAt,
+            registeredAt
+          )
+        }
+      })
+      .immediate()
   }
 
   async get(params: {
@@ -1457,123 +1685,142 @@ export class SqliteWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunSt
     return this.require(input.projectId, input.nodeRunId)
   }
 
-  async start(input: StartWorkflowAgentNodeRunInput): Promise<WorkflowAgentNodeRunRecord> {
-    return this.db.transaction(() => {
-      this.requireStatus(input.projectId, input.nodeRunId, "queued")
-      this.db
-        .query(`
-        UPDATE workflow_agent_node_runs SET
-          status = ?, model_id = ?, attempt = 1, execution_token = ?,
-          execution_queue_lease_expires_at = ?, started_at = ?
-        WHERE project_id = ? AND node_run_id = ?
-      `)
-        .run(
-          "running",
-          input.modelId ?? null,
-          input.execution.token,
-          input.execution.queueLeaseExpiresAt.toISOString(),
-          (input.startedAt ?? new Date()).toISOString(),
-          input.projectId,
-          input.nodeRunId
-        )
-      return this.require(input.projectId, input.nodeRunId)
-    })()
+  async claimNext(input: ClaimNextRunInput): Promise<TakenRun<WorkflowAgentNodeRunRecord> | null> {
+    // Immediate: the claim holds the one write lock from its first read, so no claim interleaves.
+    return this.db
+      .transaction((): TakenRun<WorkflowAgentNodeRunRecord> | null => {
+        const now = new Date()
+        const ready = this.db
+          .query(
+            `
+            SELECT * FROM workflow_agent_node_runs
+            WHERE project_id = ?1
+              AND status IN ('queued', 'running')
+              AND (available_at IS NULL OR available_at <= ?2)
+              AND (status = 'queued' OR execution_lease_expires_at <= ?2)
+            ORDER BY created_at, node_run_id
+            LIMIT 1
+            `
+          )
+          .get(input.projectId, now.toISOString()) as WorkflowAgentNodeRunDatabaseRow | null
+        if (!ready) return null
+
+        const execution = newRunExecution(now)
+        this.db
+          .query(`
+          UPDATE workflow_agent_node_runs SET
+            status = 'running', attempt = attempt + 1, execution_token = ?,
+            execution_lease_expires_at = ?, available_at = NULL,
+            started_at = COALESCE(started_at, ?)
+          WHERE project_id = ? AND node_run_id = ?
+        `)
+          .run(
+            execution.token,
+            execution.leaseExpiresAt.toISOString(),
+            now.toISOString(),
+            ready.project_id,
+            ready.node_run_id
+          )
+        return {
+          outcome: ready.status === "queued" ? "started" : "resumed",
+          run: this.require(ready.project_id, ready.node_run_id),
+        }
+      })
+      .immediate()
   }
 
-  async reclaim(input: ReclaimWorkflowAgentNodeRunInput): Promise<WorkflowAgentNodeRunRecord> {
-    return this.db.transaction(() => {
-      const row = this.requireStatus(input.projectId, input.nodeRunId, "running")
-      this.db
-        .query(`
-        UPDATE workflow_agent_node_runs SET
-          attempt = ?, execution_token = ?, execution_queue_lease_expires_at = ?
-        WHERE project_id = ? AND node_run_id = ?
+  async renew(input: RenewWorkflowAgentNodeRunInput): Promise<boolean> {
+    const now = Date.now()
+    const { changes } = this.db
+      .query(`
+        UPDATE workflow_agent_node_runs SET execution_lease_expires_at = ?
+        WHERE project_id = ? AND node_run_id = ? AND status = 'running' AND execution_token = ?
+          AND execution_lease_expires_at > ?
       `)
-        .run(
-          Number(row.attempt) + 1,
-          input.execution.token,
-          input.execution.queueLeaseExpiresAt.toISOString(),
-          input.projectId,
-          input.nodeRunId
-        )
-      return this.require(input.projectId, input.nodeRunId)
-    })()
+      .run(
+        new Date(now + RUN_LEASE_MS).toISOString(),
+        input.projectId,
+        input.nodeRunId,
+        input.executionToken,
+        new Date(now).toISOString()
+      )
+    return changes > 0
   }
 
-  async confirmExecutionOwnership(
-    input: ConfirmWorkflowAgentNodeRunExecutionOwnershipInput
-  ): Promise<WorkflowAgentNodeRunRecord> {
-    return this.db.transaction(() => {
-      const row = this.requireStatus(input.projectId, input.nodeRunId, "running")
-      assertSqliteWorkflowAgentNodeOwnership(row, input.executionToken)
-      const current = row.execution_queue_lease_expires_at
-        ? new Date(row.execution_queue_lease_expires_at)
-        : input.queueLeaseExpiresAt
-      this.db
-        .query(`
-        UPDATE workflow_agent_node_runs SET execution_queue_lease_expires_at = ?
-        WHERE project_id = ? AND node_run_id = ?
+  async handBack(input: HandBackWorkflowAgentNodeRunInput): Promise<boolean> {
+    const now = Date.now()
+    const { changes } = this.db
+      .query(`
+        UPDATE workflow_agent_node_runs
+        SET execution_lease_expires_at = ?, available_at = ?, attempt = attempt - ?
+        WHERE project_id = ? AND node_run_id = ? AND status = 'running' AND execution_token = ?
       `)
-        .run(
-          new Date(Math.max(current.getTime(), input.queueLeaseExpiresAt.getTime())).toISOString(),
-          input.projectId,
-          input.nodeRunId
-        )
-      return this.require(input.projectId, input.nodeRunId)
-    })()
+      .run(
+        new Date(now).toISOString(),
+        new Date(now + (input.retryAfterMs ?? 0)).toISOString(),
+        input.spentAttempt ? 0 : 1,
+        input.projectId,
+        input.nodeRunId,
+        input.executionToken
+      )
+    return changes > 0
   }
 
   async finish(input: FinishWorkflowAgentNodeRunInput): Promise<WorkflowAgentNodeRunRecord> {
-    return this.db.transaction(() => {
-      const row = this.requireStatus(input.projectId, input.nodeRunId, "running")
-      assertSqliteWorkflowAgentNodeOwnership(row, input.executionToken)
-      this.db
-        .query(`
+    return this.db
+      .transaction(() => {
+        const row = this.requireStatus(input.projectId, input.nodeRunId, "running")
+        assertSqliteWorkflowAgentNodeOwnership(row, input.executionToken)
+        this.db
+          .query(`
         UPDATE workflow_agent_node_runs SET
           status = ?, model_id = COALESCE(?, model_id), finish_reason = ?, trace = ?,
           diagnostics = ?, error = ?, execution_token = NULL,
-          execution_queue_lease_expires_at = NULL, completed_at = ?
+          execution_lease_expires_at = NULL, available_at = NULL, completed_at = ?
         WHERE project_id = ? AND node_run_id = ?
       `)
-        .run(
-          input.status,
-          input.modelId ?? null,
-          input.finishReason ?? null,
-          input.trace ? JSON.stringify(input.trace) : null,
-          input.diagnostics ? JSON.stringify(input.diagnostics) : null,
-          input.status === "succeeded" || input.error === undefined
-            ? null
-            : serializeSixbFailure(input.error, AGENT_RUN_FAILURE_CODES),
-          (input.completedAt ?? new Date()).toISOString(),
-          input.projectId,
-          input.nodeRunId
-        )
-      return this.require(input.projectId, input.nodeRunId)
-    })()
+          .run(
+            input.status,
+            input.modelId ?? null,
+            input.finishReason ?? null,
+            input.trace ? JSON.stringify(input.trace) : null,
+            input.diagnostics ? JSON.stringify(input.diagnostics) : null,
+            input.status === "succeeded" || input.error === undefined
+              ? null
+              : serializeSixbFailure(input.error, AGENT_RUN_FAILURE_CODES),
+            (input.completedAt ?? new Date()).toISOString(),
+            input.projectId,
+            input.nodeRunId
+          )
+        return this.require(input.projectId, input.nodeRunId)
+      })
+      .immediate()
   }
 
   async cancel(input: CancelWorkflowAgentNodeRunInput): Promise<WorkflowAgentNodeRunRecord> {
-    return this.db.transaction(() => {
-      const existing = this.require(input.projectId, input.nodeRunId)
-      // One that ended meanwhile, by its own finish or another cancel, stays as it ended.
-      if (existing.status !== "queued" && existing.status !== "running") return existing
-      this.db
-        .query(
-          `UPDATE workflow_agent_node_runs SET status = ?, error = ?, execution_token = NULL,
-            execution_queue_lease_expires_at = NULL, completed_at = ?
+    return this.db
+      .transaction(() => {
+        const existing = this.require(input.projectId, input.nodeRunId)
+        // One that ended meanwhile, by its own finish or another cancel, stays as it ended.
+        if (existing.status !== "queued" && existing.status !== "running") return existing
+        this.db
+          .query(
+            `UPDATE workflow_agent_node_runs SET status = ?, error = ?, execution_token = NULL,
+            execution_lease_expires_at = NULL, available_at = NULL, completed_at = ?
            WHERE project_id = ? AND node_run_id = ?`
-        )
-        .run(
-          "cancelled",
-          input.error === undefined
-            ? null
-            : serializeSixbFailure(input.error, AGENT_RUN_FAILURE_CODES),
-          (input.completedAt ?? new Date()).toISOString(),
-          input.projectId,
-          input.nodeRunId
-        )
-      return this.require(input.projectId, input.nodeRunId)
-    })()
+          )
+          .run(
+            "cancelled",
+            input.error === undefined
+              ? null
+              : serializeSixbFailure(input.error, AGENT_RUN_FAILURE_CODES),
+            (input.completedAt ?? new Date()).toISOString(),
+            input.projectId,
+            input.nodeRunId
+          )
+        return this.require(input.projectId, input.nodeRunId)
+      })
+      .immediate()
   }
 
   async getByNodeRunId(params: {
@@ -1647,36 +1894,37 @@ export class SqliteWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
   async start(input: StartWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord> {
     assertNonNegativeInteger(input.nodeIndex, "nodeIndex")
 
-    return this.db.transaction(() => {
-      const workflowRun = this.db
-        .query("SELECT * FROM workflow_runs WHERE project_id = ? AND id = ?")
-        .get(input.projectId, input.workflowRunId) as WorkflowRunDatabaseRow | null
+    return this.db
+      .transaction(() => {
+        const workflowRun = this.db
+          .query("SELECT * FROM workflow_runs WHERE project_id = ? AND id = ?")
+          .get(input.projectId, input.workflowRunId) as WorkflowRunDatabaseRow | null
 
-      if (!workflowRun) {
-        throw new WorkflowRunError(
-          `[SixbSqlite] Workflow run '${input.workflowRunId}' not found for project '${input.projectId}'.`
-        )
-      }
+        if (!workflowRun) {
+          throw new WorkflowRunError(
+            `[SixbSqlite] Workflow run '${input.workflowRunId}' not found for project '${input.projectId}'.`
+          )
+        }
 
-      if (workflowRun.status !== "running") {
-        throw new WorkflowRunError(
-          `[SixbSqlite] Workflow run '${input.workflowRunId}' for project '${input.projectId}' must be running.`
-        )
-      }
-      assertSqliteWorkflowRunOwnership(workflowRun, input.executionToken)
+        if (workflowRun.status !== "running") {
+          throw new WorkflowRunError(
+            `[SixbSqlite] Workflow run '${input.workflowRunId}' for project '${input.projectId}' must be running.`
+          )
+        }
+        assertSqliteWorkflowRunOwnership(workflowRun, input.executionToken)
 
-      if (workflowRun.workflow_id !== input.workflowId) {
-        throw new WorkflowRunError(
-          `[SixbSqlite] Workflow node run '${input.id}' workflow '${input.workflowId}' does not match workflow run '${input.workflowRunId}' workflow '${workflowRun.workflow_id}'.`
-        )
-      }
+        if (workflowRun.workflow_id !== input.workflowId) {
+          throw new WorkflowRunError(
+            `[SixbSqlite] Workflow node run '${input.id}' workflow '${input.workflowId}' does not match workflow run '${input.workflowRunId}' workflow '${workflowRun.workflow_id}'.`
+          )
+        }
 
-      const startedAt = input.startedAt ?? new Date()
+        const startedAt = input.startedAt ?? new Date()
 
-      try {
-        this.db
-          .query(
-            `
+        try {
+          this.db
+            .query(
+              `
             INSERT INTO workflow_node_runs (
               project_id,
               id,
@@ -1692,62 +1940,66 @@ export class SqliteWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
               finished_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
           `
-          )
-          .run(
-            input.projectId,
-            input.id,
-            input.workflowRunId,
-            input.workflowId,
-            input.nodeIndex,
-            input.nodeType,
-            input.nodeId,
-            input.nodeKey,
-            input.status ?? "running",
-            serializeRecord(input.input),
-            startedAt.toISOString(),
-            input.status === "skipped" ? startedAt.toISOString() : null
-          )
-        this.db
-          .query("UPDATE workflow_runs SET current_node_index = ? WHERE project_id = ? AND id = ?")
-          .run(input.nodeIndex, input.projectId, input.workflowRunId)
-      } catch (error) {
-        if (isUniqueConstraintError(error)) {
+            )
+            .run(
+              input.projectId,
+              input.id,
+              input.workflowRunId,
+              input.workflowId,
+              input.nodeIndex,
+              input.nodeType,
+              input.nodeId,
+              input.nodeKey,
+              input.status ?? "running",
+              serializeRecord(input.input),
+              startedAt.toISOString(),
+              input.status === "skipped" ? startedAt.toISOString() : null
+            )
+          this.db
+            .query(
+              "UPDATE workflow_runs SET current_node_index = ? WHERE project_id = ? AND id = ?"
+            )
+            .run(input.nodeIndex, input.projectId, input.workflowRunId)
+        } catch (error) {
+          if (isUniqueConstraintError(error)) {
+            throw new WorkflowRunError(
+              `[SixbSqlite] Workflow node run '${input.id}' already exists for project '${input.projectId}'.`
+            )
+          }
+
+          throw error
+        }
+
+        const row = this.db
+          .query("SELECT * FROM workflow_node_runs WHERE project_id = ? AND id = ?")
+          .get(input.projectId, input.id) as WorkflowNodeRunDatabaseRow | null
+
+        if (!row) {
           throw new WorkflowRunError(
-            `[SixbSqlite] Workflow node run '${input.id}' already exists for project '${input.projectId}'.`
+            `[SixbSqlite] Failed to load workflow node run '${input.id}' for project '${input.projectId}'.`
           )
         }
 
-        throw error
-      }
-
-      const row = this.db
-        .query("SELECT * FROM workflow_node_runs WHERE project_id = ? AND id = ?")
-        .get(input.projectId, input.id) as WorkflowNodeRunDatabaseRow | null
-
-      if (!row) {
-        throw new WorkflowRunError(
-          `[SixbSqlite] Failed to load workflow node run '${input.id}' for project '${input.projectId}'.`
-        )
-      }
-
-      return rowToWorkflowNodeRunRecord(row)
-    })()
+        return rowToWorkflowNodeRunRecord(row)
+      })
+      .immediate()
   }
 
   async finish(input: FinishWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord> {
-    return this.db.transaction(() => {
-      const existing = this.requireNodeRow(input.projectId, input.id)
-      this.assertNodeParentOwnership(existing, input.executionToken)
+    return this.db
+      .transaction(() => {
+        const existing = this.requireNodeRow(input.projectId, input.id)
+        this.assertNodeParentOwnership(existing, input.executionToken)
 
-      if (existing.status !== "running" && existing.status !== "waiting") {
-        throw new WorkflowRunError(
-          `[SixbSqlite] Workflow node run '${input.id}' for project '${input.projectId}' is already terminal.`
-        )
-      }
+        if (existing.status !== "running" && existing.status !== "waiting") {
+          throw new WorkflowRunError(
+            `[SixbSqlite] Workflow node run '${input.id}' for project '${input.projectId}' is already terminal.`
+          )
+        }
 
-      this.db
-        .query(
-          `
+        this.db
+          .query(
+            `
           UPDATE workflow_node_runs
           SET
             status = ?,
@@ -1757,66 +2009,70 @@ export class SqliteWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
             earlier_errors = ?
           WHERE project_id = ? AND id = ?
         `
-        )
-        .run(
-          input.status,
-          (input.finishedAt ?? new Date()).toISOString(),
-          input.status === "succeeded" && input.output ? serializeRecord(input.output) : null,
-          input.status === "succeeded" || input.error === undefined
-            ? null
-            : serializeSixbFailure(input.error, WORKFLOW_RUN_FAILURE_CODES),
-          serializeEarlierErrors(existing),
-          input.projectId,
-          input.id
-        )
+          )
+          .run(
+            input.status,
+            (input.finishedAt ?? new Date()).toISOString(),
+            input.status === "succeeded" && input.output ? serializeRecord(input.output) : null,
+            input.status === "succeeded" || input.error === undefined
+              ? null
+              : serializeSixbFailure(input.error, WORKFLOW_RUN_FAILURE_CODES),
+            serializeEarlierErrors(existing),
+            input.projectId,
+            input.id
+          )
 
-      const updated = this.db
-        .query("SELECT * FROM workflow_node_runs WHERE project_id = ? AND id = ?")
-        .get(input.projectId, input.id) as WorkflowNodeRunDatabaseRow
+        const updated = this.db
+          .query("SELECT * FROM workflow_node_runs WHERE project_id = ? AND id = ?")
+          .get(input.projectId, input.id) as WorkflowNodeRunDatabaseRow
 
-      return rowToWorkflowNodeRunRecord(updated)
-    })()
+        return rowToWorkflowNodeRunRecord(updated)
+      })
+      .immediate()
   }
 
   async retry(input: RetryWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord> {
-    return this.db.transaction(() => {
-      const existing = this.requireNodeRow(input.projectId, input.id)
-      this.assertNodeParentRunning(existing, input.executionToken)
+    return this.db
+      .transaction(() => {
+        const existing = this.requireNodeRow(input.projectId, input.id)
+        this.assertNodeParentRunning(existing, input.executionToken)
 
-      if (existing.status !== "running") {
-        throw new WorkflowRunError(
-          `[SixbSqlite] Workflow node run '${input.id}' for project '${input.projectId}' must be running to try again.`
-        )
-      }
+        if (existing.status !== "running") {
+          throw new WorkflowRunError(
+            `[SixbSqlite] Workflow node run '${input.id}' for project '${input.projectId}' must be running to try again.`
+          )
+        }
 
-      const updated = this.db
-        .query(
-          `
+        const updated = this.db
+          .query(
+            `
           UPDATE workflow_node_runs
           SET attempt = attempt + 1, error = ?, earlier_errors = ?
           WHERE project_id = ? AND id = ?
           RETURNING *
         `
-        )
-        .get(
-          serializeSixbFailure(input.error, WORKFLOW_RUN_FAILURE_CODES),
-          serializeEarlierErrors(existing),
-          input.projectId,
-          input.id
-        ) as WorkflowNodeRunDatabaseRow
+          )
+          .get(
+            serializeSixbFailure(input.error, WORKFLOW_RUN_FAILURE_CODES),
+            serializeEarlierErrors(existing),
+            input.projectId,
+            input.id
+          ) as WorkflowNodeRunDatabaseRow
 
-      return rowToWorkflowNodeRunRecord(updated)
-    })()
+        return rowToWorkflowNodeRunRecord(updated)
+      })
+      .immediate()
   }
 
   async restart(input: RestartWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord> {
-    return this.db.transaction(() => {
-      const existing = this.requireNodeRow(input.projectId, input.id)
-      this.assertNodeParentRunning(existing, input.executionToken)
+    return this.db
+      .transaction(() => {
+        const existing = this.requireNodeRow(input.projectId, input.id)
+        this.assertNodeParentRunning(existing, input.executionToken)
 
-      const updated = this.db
-        .query(
-          `
+        const updated = this.db
+          .query(
+            `
           UPDATE workflow_node_runs
           SET status = 'running', input = ?, started_at = ?, finished_at = NULL, output = NULL,
             attempt = attempt + 1, restart_attempt = attempt + 1, restart_requested_at = NULL
@@ -1824,46 +2080,49 @@ export class SqliteWorkflowNodeRunStorage implements WorkflowNodeRunStorage {
             AND restart_requested_at IS NOT NULL
           RETURNING *
         `
-        )
-        .get(
-          serializeRecord(input.input),
-          (input.startedAt ?? new Date()).toISOString(),
-          input.projectId,
-          input.id
-        ) as WorkflowNodeRunDatabaseRow | null
-      if (!updated) {
-        throw new WorkflowRunError(
-          `[SixbSqlite] Workflow node run '${input.id}' for project '${input.projectId}' restarts only once a retry of its run asked for it (it is ${existing.status}).`
-        )
-      }
+          )
+          .get(
+            serializeRecord(input.input),
+            (input.startedAt ?? new Date()).toISOString(),
+            input.projectId,
+            input.id
+          ) as WorkflowNodeRunDatabaseRow | null
+        if (!updated) {
+          throw new WorkflowRunError(
+            `[SixbSqlite] Workflow node run '${input.id}' for project '${input.projectId}' restarts only once a retry of its run asked for it (it is ${existing.status}).`
+          )
+        }
 
-      return rowToWorkflowNodeRunRecord(updated)
-    })()
+        return rowToWorkflowNodeRunRecord(updated)
+      })
+      .immediate()
   }
 
   async resume(input: ResumeWorkflowNodeRunInput): Promise<WorkflowNodeRunRecord> {
-    return this.db.transaction(() => {
-      const existing = this.requireNodeRow(input.projectId, input.id)
-      this.assertNodeParentRunning(existing, input.executionToken)
+    return this.db
+      .transaction(() => {
+        const existing = this.requireNodeRow(input.projectId, input.id)
+        this.assertNodeParentRunning(existing, input.executionToken)
 
-      if (existing.status !== "waiting") {
-        throw new WorkflowRunError(
-          `[SixbSqlite] Workflow node run '${input.id}' for project '${input.projectId}' must be waiting to resume.`
-        )
-      }
+        if (existing.status !== "waiting") {
+          throw new WorkflowRunError(
+            `[SixbSqlite] Workflow node run '${input.id}' for project '${input.projectId}' must be waiting to resume.`
+          )
+        }
 
-      const updated = this.db
-        .query(
-          `
+        const updated = this.db
+          .query(
+            `
           UPDATE workflow_node_runs SET status = 'running'
           WHERE project_id = ? AND id = ?
           RETURNING *
         `
-        )
-        .get(input.projectId, input.id) as WorkflowNodeRunDatabaseRow
+          )
+          .get(input.projectId, input.id) as WorkflowNodeRunDatabaseRow
 
-      return rowToWorkflowNodeRunRecord(updated)
-    })()
+        return rowToWorkflowNodeRunRecord(updated)
+      })
+      .immediate()
   }
 
   async getById(params: { projectId: string; id: string }): Promise<WorkflowNodeRunRecord | null> {
@@ -2001,6 +2260,7 @@ function rowToWorkflowRunRecord(row: WorkflowRunDatabaseRow): WorkflowRunRecord 
     ...(row.item_index === null ? {} : { itemIndex: row.item_index }),
     ...(row.sibling_limit === null ? {} : { siblingLimit: row.sibling_limit }),
     ...(row.admitted_at === null ? {} : { admittedAt: new Date(row.admitted_at) }),
+    ...(row.available_at ? { availableAt: new Date(row.available_at) } : {}),
   }
 }
 
@@ -2120,6 +2380,7 @@ interface WorkflowRunDatabaseRow extends SqliteRunExecutionColumns {
   item_index: number | null
   sibling_limit: number | null
   admitted_at: string | null
+  available_at: string | null
 }
 
 interface WorkflowNodeRunDatabaseRow {
@@ -2157,7 +2418,8 @@ interface WorkflowAgentNodeRunDatabaseRow {
   error: string | null
   attempt: number
   execution_token: string | null
-  execution_queue_lease_expires_at: string | null
+  execution_lease_expires_at: string | null
+  available_at: string | null
   created_at: string
   started_at: string | null
   completed_at: string | null
@@ -2190,14 +2452,15 @@ function rowToWorkflowAgentNodeRunRecord(
     ...(row.diagnostics ? { diagnostics: JSON.parse(row.diagnostics) } : {}),
     ...(row.error ? { error: parseSixbFailure(row.error, AGENT_RUN_FAILURE_CODES) } : {}),
     attempt: row.attempt,
-    ...(row.execution_token && row.execution_queue_lease_expires_at
+    ...(row.execution_token && row.execution_lease_expires_at
       ? {
           execution: {
             token: row.execution_token,
-            queueLeaseExpiresAt: new Date(row.execution_queue_lease_expires_at),
+            leaseExpiresAt: new Date(row.execution_lease_expires_at),
           },
         }
       : {}),
+    ...(row.available_at ? { availableAt: new Date(row.available_at) } : {}),
     createdAt: new Date(row.created_at),
     ...(row.started_at ? { startedAt: new Date(row.started_at) } : {}),
     ...(row.completed_at ? { completedAt: new Date(row.completed_at) } : {}),

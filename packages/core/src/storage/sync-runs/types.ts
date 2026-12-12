@@ -2,12 +2,13 @@ import type { SixbErrorCode, SixbFailure } from "../../errors/types"
 import type { JsonValue } from "../../json"
 import type { DatasetVersionRef, DatasetWriteMode } from "../../lake-storage"
 import type {
-  ClaimRunInput,
-  ConfirmRunExecutionInput,
+  CancelLostRunInput,
+  ClaimNextRunInput,
+  HandBackRunInput,
   ListLostRunsInput,
-  ReleaseRunExecutionInput,
-  RunClaim,
+  RenewRunInput,
   RunExecution,
+  TakenRun,
 } from "../run-claim"
 import type { RequestedRun, RunJoinStorage } from "../run-joins"
 
@@ -39,6 +40,8 @@ export interface SyncRunRecord {
   readonly attempt: number
   /** Absent unless a worker holds the run. */
   readonly execution?: RunExecution
+  /** Until when a hand-back holds the run back from the next claim. */
+  readonly availableAt?: Date
   /** When an execution last got as far as its commit. Before that, no commit can have landed. */
   readonly commitPreparedAt?: Date
   readonly queuedAt: Date
@@ -165,17 +168,22 @@ export interface SyncRunStorage {
 
   queue(input: QueueSyncRunInput): Promise<SyncRunRecord>
   /**
-   * Takes the run for one execution, or says why this delivery cannot. One run of a Sync runs at a
-   * time, whichever connection it reads: a checkpoint is one cursor, and two runs reading from it
-   * would read the same rows. Runs of different connections also commit to one dataset, and a
-   * merge run's commit fails if anything committed since its read began.
+   * Takes the oldest run a worker can start or resume, or returns null when none is ready. One run
+   * of a Sync runs at a time, whichever connection it reads: a checkpoint is one cursor, and two
+   * runs reading from it would read the same rows. Runs of different connections also commit to
+   * one dataset, and a merge run's commit fails if anything committed since its read began.
    */
-  startOrReclaim(input: ClaimRunInput): Promise<RunClaim<SyncRunRecord>>
-  /** Projects a renewed queue lease onto the run. */
-  confirmExecutionOwnership(input: ConfirmRunExecutionInput): Promise<SyncRunRecord>
-  /** Hands the run back. Does nothing once the token no longer holds a running run. */
-  releaseExecution(input: ReleaseRunExecutionInput): Promise<void>
+  claimNext(input: ClaimNextRunInput): Promise<TakenRun<SyncRunRecord> | null>
+  /** Extends the lease by `RUN_LEASE_MS`. False once the token no longer holds a running run. */
+  renew(input: RenewRunInput): Promise<boolean>
+  /**
+   * Lets the next claim take the run. False, and nothing changes, once the token no longer holds a
+   * running run: the run ended, or another claim took it.
+   */
+  handBack(input: HandBackRunInput): Promise<boolean>
   listLost(input: ListLostRunsInput): Promise<readonly SyncRunRecord[]>
+  /** Null when a claim took the run since `listLost` returned it. */
+  cancelLost(input: CancelLostRunInput): Promise<SyncRunRecord | null>
   prepareCommit(input: PrepareSyncRunCommitInput): Promise<SyncRunRecord>
   finish(input: FinishSyncRunInput): Promise<SyncRunRecord>
   getById(params: { projectId: string; id: string }): Promise<SyncRunRecord | null>
@@ -207,4 +215,6 @@ export interface OldestQueuedSyncRunInput {
   readonly syncId: string
   /** The connection the run reads. Omitted, a run that reads no single connection. */
   readonly connectionId?: string
+  /** Leaves out the runs queued by this: the sweeper ends them, so no claim ever starts one. */
+  readonly queuedAfter: Date
 }

@@ -13,7 +13,7 @@ import {
 import { findProducedVersion } from "@sixb/core/internal/datasets"
 import type { BeginDatasetWriteInput, DatasetVersion } from "@sixb/core/lake-storage"
 import { InMemoryStorage } from "@sixb/core/storage"
-import { queueTestSyncRun } from "@sixb/core/testing"
+import { claimTestRun, queueTestSyncRun } from "@sixb/core/testing"
 import { LakeRetention } from "../../../packages/core/src/maintenance/lake-retention"
 import { createDatasetVersionMarkings } from "../../../packages/core/src/security/dataset-version-markings"
 import { DuckLakeStorage, type DuckLakeStorageOptions } from "../src"
@@ -311,16 +311,14 @@ describe("DuckLakeStorage retention", () => {
       mode: "append",
       queuedAt: preparedAt,
     })
-    await runs.syncRuns.startOrReclaim({
+    const { execution } = await claimTestRun(runs.syncRuns, {
       projectId: "project",
       id: "sync-run",
-      execution: { token: "token", queueLeaseExpiresAt: preparedAt },
-      claimedAt: preparedAt,
     })
     await runs.syncRuns.prepareCommit({
       projectId: "project",
       id: "sync-run",
-      executionToken: "token",
+      executionToken: execution.token,
       rowsRead: 1,
       preparedAt,
     })

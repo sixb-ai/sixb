@@ -7,7 +7,7 @@ import { createTestRuntimeDeps } from "./test-runtime-deps"
 
 const projectId = "agent-run-accounting"
 const at = new Date("2026-10-24T09:00:00.000Z")
-const lease = () => ({ token: "delivery-1", queueLeaseExpiresAt: new Date(Date.now() + 60_000) })
+const lease = () => ({ token: "delivery-1", leaseExpiresAt: new Date(Date.now() + 60_000) })
 
 function setup() {
   const deps = createTestRuntimeDeps()

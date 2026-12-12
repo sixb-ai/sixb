@@ -129,6 +129,10 @@ export {
   runFileUploadSessionStorageContractSuite,
 } from "./file-upload-session-storage-contract"
 export {
+  type JobStorageContractSuiteOptions,
+  runJobStorageContractSuite,
+} from "./jobs-storage-contract"
+export {
   type BranchingLakeStorage,
   type LakeBranchesContractSuiteOptions,
   runLakeBranchesContractSuite,
@@ -198,22 +202,26 @@ export {
   runPipelineRunReadContractSuite,
 } from "./pipeline-run-read-contract"
 export {
-  claimTestProjectionRun,
   queueTestProjectionRun,
+  reclaimTestProjectionRun,
   startTestProjectionRun,
+  takeTestProjectionRun,
 } from "./projection-execution"
 export {
   type ProjectionRunStorageContractSuiteOptions,
   runProjectionRunStorageContractSuite,
 } from "./projection-run-storage-contract"
 export {
-  type QueueContractSuiteOptions,
-  runQueueContractSuite,
-} from "./queues-contract"
-export { claimTestRun, startTestRun, testRunExecution } from "./run-claim"
+  claimTestRun,
+  claimTestWorkflowRun,
+  startTestRun,
+  startTestWorkflowRun,
+  testRunExecution,
+} from "./run-claim"
 export {
   type RunClaimStorageContractStorage,
   type RunClaimStorageContractSuiteOptions,
+  type RunTable,
   runRunClaimStorageContractSuite,
 } from "./run-claim-storage-contract"
 export {

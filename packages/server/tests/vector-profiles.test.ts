@@ -5,7 +5,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   type RerankingModel,
@@ -52,7 +51,6 @@ test("HTTP publishes named profile metadata and preserves cosine scores", async 
     broker: new InMemoryBroker(),
     blobStorage: new InMemoryBlobStorage(),
     lakeStorage: new InMemoryLakeStorage(),
-    queues: new InMemoryQueues(),
   })
   const sdk = createTestSixb(host)
   await sdk.objects(Product).upsert({ properties: { id: "one", title: "Product" } })
@@ -155,7 +153,6 @@ test("HTTP vector search enforces AI limits before inference and exposes Retry-A
     broker: new InMemoryBroker(),
     blobStorage: new InMemoryBlobStorage(),
     lakeStorage: new InMemoryLakeStorage(),
-    queues: new InMemoryQueues(),
   })
   await storage.aiLimits.createPolicy({
     id: "tokens",

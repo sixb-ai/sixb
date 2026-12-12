@@ -19,7 +19,6 @@ function setup() {
     projectId: PROJECT_ID,
     storage,
     broker: new InMemoryBroker(),
-    recoverAiModelCall: async () => {},
     events: {
       ...NOOP_STREAM_SINK,
       async publishRunFinished(run: AgentRunRecord) {
@@ -61,7 +60,7 @@ function setup() {
     return storage.agents.runs.start({
       projectId: PROJECT_ID,
       id,
-      execution: { token: createAgentRunExecutionToken(), queueLeaseExpiresAt: leaseExpiresAt },
+      execution: { token: createAgentRunExecutionToken(), leaseExpiresAt },
     })
   }
   const read = async (id: string) => {

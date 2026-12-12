@@ -160,12 +160,6 @@ class TriggerRecovery {
         versionId: version.versionId,
       },
       correlationId: runId,
-      metadata: {
-        dispatchSource: "lake-reconciliation",
-        scheduleId: trigger.scheduleId,
-        datasetId: version.datasetId,
-        versionId: version.versionId,
-      },
     })
   }
 

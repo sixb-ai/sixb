@@ -1,11 +1,4 @@
-import type {
-  DomainEventLog,
-  LakeStorage,
-  Queues,
-  SixbDefinitions,
-  SixbFailure,
-  Storage,
-} from "@sixb/core"
+import type { DomainEventLog, LakeStorage, SixbDefinitions, SixbFailure, Storage } from "@sixb/core"
 import { reportRunFailure } from "@sixb/core/internal/error-reporting"
 import type { LoggingService } from "@sixb/core/internal/logging"
 import {
@@ -13,17 +6,13 @@ import {
   type PrimitiveExecutionHost,
 } from "@sixb/core/internal/primitive-execution"
 import { resolveSyncConnectorSources } from "@sixb/core/internal/syncs"
-import { type HeldRunClaim, RunWorker, wakeJobId } from "@sixb/core/internal/workers"
+import { type HeldRun, RunClaimWorker } from "@sixb/core/internal/workers"
 import type { DatasetVersion } from "@sixb/core/lake-storage"
-import type { ClaimedQueueJob, SyncRunRequestedQueueJob } from "@sixb/core/queues"
-import {
-  type RunClaim,
-  type RunExecution,
-  SYNC_RUN_FAILURE_CODES,
-  type SyncRunFailureCode,
-  type SyncRunRecord,
-  type SyncRunStatus,
-  type SyncRunStorage,
+import type {
+  SyncRunFailureCode,
+  SyncRunRecord,
+  SyncRunStatus,
+  SyncRunStorage,
 } from "@sixb/core/storage"
 import { runSyncJob } from "./run-sync-job"
 import type { SyncWorkerContext } from "./types"
@@ -34,21 +23,16 @@ export interface SyncWorkerHost extends PrimitiveExecutionHost {
   readonly events?: DomainEventLog
   readonly logging?: LoggingService
   readonly lakeStorage: LakeStorage
-  readonly queues: Queues
   readonly storage: Storage
   readonly definitions: Pick<SixbDefinitions, "syncs" | "datasets">
 }
 
 export interface SyncWorkerOptions {
-  /** Maximum sync run jobs this worker claims and executes at once. Defaults to 1. */
+  /** Sync runs this worker executes at once. Defaults to 1. */
   readonly concurrency?: number
 }
 
-export class SyncWorker extends RunWorker<
-  SyncRunRequestedQueueJob,
-  typeof SYNC_RUN_FAILURE_CODES,
-  SyncRunRecord
-> {
+export class SyncWorker extends RunClaimWorker<SyncRunRecord> {
   private readonly host: SyncWorkerHost
 
   constructor(host: SyncWorkerHost, options: SyncWorkerOptions = {}) {
@@ -58,33 +42,15 @@ export class SyncWorker extends RunWorker<
 
     super({
       projectId: host.id,
-      queue: host.queues.syncRuns,
-      failureCodes: SYNC_RUN_FAILURE_CODES,
-      workerId: `sync-worker-${host.id}`,
-      claimLimit: options.concurrency,
       runs: requireSyncRuns(host),
       executions: host.storage.executions,
+      concurrency: options.concurrency,
     })
 
     this.host = host
   }
 
-  protected claimRun(
-    claimed: ClaimedQueueJob<SyncRunRequestedQueueJob>,
-    execution: RunExecution
-  ): Promise<RunClaim<SyncRunRecord>> {
-    return requireSyncRuns(this.host).startOrReclaim({
-      projectId: this.host.id,
-      id: claimed.job.payload.runId,
-      execution,
-    })
-  }
-
-  protected async executeRun(
-    claim: HeldRunClaim<SyncRunRecord>,
-    _claimed: ClaimedQueueJob<SyncRunRequestedQueueJob>,
-    signal: AbortSignal
-  ): Promise<void> {
+  protected async executeRun(claim: HeldRun<SyncRunRecord>, signal: AbortSignal): Promise<void> {
     const { run } = claim
 
     const durableExecution = await this.requireExecution(run)
@@ -100,15 +66,13 @@ export class SyncWorker extends RunWorker<
       signal,
       onRunStarted: (started) =>
         emitSyncRunStarted(this.host, started, durableExecution.correlationId),
-      onRunFinished: async (finished, createdVersion) => {
-        await emitSyncRunFinishedEvents(
+      onRunFinished: (finished, createdVersion) =>
+        emitSyncRunFinishedEvents(
           this.host,
           finished,
           durableExecution.correlationId,
           createdVersion
-        )
-        await this.wakeNextRun(finished)
-      },
+        ),
       onRunFailed: (error, run, failure) => {
         if (isPersonalReconnect(failure)) return
         reportRunFailure(this.host, error, {
@@ -123,36 +87,6 @@ export class SyncWorker extends RunWorker<
         })
       },
     })
-  }
-
-  /** A run of a Sync that waited for this one need not wait for its next look. */
-  private async wakeNextRun(finished: SyncRunRecord): Promise<void> {
-    try {
-      const { runs } = await requireSyncRuns(this.host).list({
-        projectId: this.host.id,
-        syncId: finished.syncId,
-        statuses: ["queued"],
-        order: "asc",
-        limit: 1,
-      })
-
-      const [next] = runs
-      if (!next) return
-
-      await this.host.queues.syncRuns.enqueue({
-        projectId: this.host.id,
-        jobs: [
-          {
-            id: wakeJobId(next.id, finished.id),
-            type: "sync.run.requested",
-            payload: { runId: next.id },
-          },
-        ],
-      })
-    } catch (error) {
-      // It looks again by itself, a little later.
-      console.error(`[SixbSyncWorker] Could not wake the run after '${finished.id}'.`, error)
-    }
   }
 }
 

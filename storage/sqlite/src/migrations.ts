@@ -363,6 +363,8 @@ export const sqliteStorageMigrations = defineStorageMigrations({
     sqliteSql("129-workflow-children", workflowChildrenSql),
     sqliteSql("130-workflow-run-retries", workflowRunRetriesSql),
     sqliteSql("131-sync-pipeline-run-joins", syncPipelineRunJoinsSql),
+    sqliteSql("132-run-claims", runClaimsSql),
+    sqliteSql("133-jobs", jobsSql),
   ],
 })
 
@@ -857,3 +859,5 @@ import workflowRunRetriesSql from "./migrations/130-workflow-run-retries.sql" wi
 import syncPipelineRunJoinsSql from "./migrations/131-sync-pipeline-run-joins.sql" with {
   type: "text",
 }
+import runClaimsSql from "./migrations/132-run-claims.sql" with { type: "text" }
+import jobsSql from "./migrations/133-jobs.sql" with { type: "text" }

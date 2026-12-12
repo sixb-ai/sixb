@@ -8,7 +8,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   ref,
@@ -23,7 +22,7 @@ import {
 } from "@sixb/core/internal/projections"
 import { registerOntologyMutationRuntime } from "@sixb/core/internal/runtime"
 import { shareDatasetVersionMarkings } from "@sixb/core/internal/security"
-import { queueTestProjectionRun } from "@sixb/core/testing"
+import { queueTestProjectionRun, takeTestProjectionRun } from "@sixb/core/testing"
 import { runProjectionJob } from "../src/run-projection-job"
 import type { ProjectionWorkerContext } from "../src/types"
 
@@ -65,7 +64,6 @@ function fixture(projection = meetingsProjection) {
     datasets: [meetings],
     projections: [projection],
     broker: new InMemoryBroker(),
-    queues: new InMemoryQueues(),
     blobStorage: new InMemoryBlobStorage(),
     lakeStorage: lake,
     storage,
@@ -126,7 +124,8 @@ function fixture(projection = meetingsProjection) {
     shareProjectionRegistry(host, runtime)
     shareDatasetVersionMarkings(host, runtime)
     registerOntologyMutationRuntime(runtime, bound.ontologyMutations)
-    return runProjectionJob({ runtime, job: { id, ...identity } })
+    const claim = await takeTestProjectionRun(storage.projectionRuns, { projectId: host.id, id })
+    return runProjectionJob({ runtime, claim })
   }
 
   const organizer = async (primaryId: string) => {

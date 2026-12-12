@@ -1,8 +1,7 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test"
 import {
   type AgentRunFailureCode,
   type QueueWorkflowRunInput,
-  type RunExecution,
   type SixbFailure,
   WorkflowRunError,
   type WorkflowRunFailureCode,
@@ -11,9 +10,10 @@ import {
   createTestAgentExecution,
   createTestAutomaticWorkflowExecution,
   createTestWorkflowExecution,
-  startTestRun,
+  startTestWorkflowRun,
 } from "@sixb/core/testing"
 import { SqliteStorage } from "../src"
+import { getSqliteStorageTestingAdapter } from "../src/testing"
 import { SqliteWorkflowRunStorage } from "../src/workflow-run-storage"
 
 function failure(
@@ -84,10 +84,6 @@ describe("SqliteWorkflowRunStorage", () => {
   })
 
   test("requires a queued run linked to its matching workflow execution", async () => {
-    await expect(
-      startTestRun(root.workflowRuns, { id: "wf-run-missing", projectId: "my-app" })
-    ).rejects.toBeInstanceOf(WorkflowRunError)
-
     const executionId = await createTestWorkflowExecution(root.executions, {
       projectId: "my-app",
       workflowId: "other-workflow",
@@ -150,6 +146,25 @@ describe("SqliteWorkflowRunStorage", () => {
     await expect(
       storage.getById({ projectId: "my-app", id: "wf-run-claim" })
     ).resolves.toMatchObject({ status: "running" })
+  })
+
+  // SQLite sorts NULL first, PostgreSQL last. Reproduce: drop `ready_at IS NULL` from the claim's
+  // ORDER BY; the run with no queue time is claimed first.
+  test("a claim takes a run with no queue time after the queued ones", async () => {
+    const run = { projectId: "my-app", workflowId: "reconcile-transaction", input: {} }
+    await storage.queue({ ...run, id: "a-before-queues" })
+    await storage.queue({ ...run, id: "b-queued" })
+    getSqliteStorageTestingAdapter(root)
+      .db.query("UPDATE workflow_runs SET queued_at = NULL WHERE id = 'a-before-queues'")
+      .run()
+
+    const claim = {
+      projectId: "my-app",
+      definitionHashes: new Map([["reconcile-transaction", "shape"]]),
+    }
+    const first = await storage.claimNext(claim)
+    const second = await storage.claimNext(claim)
+    expect([first?.run.id, second?.run.id]).toEqual(["b-queued", "a-before-queues"])
   })
 
   test("waits and resumes workflow and agent node runs", async () => {
@@ -637,24 +652,17 @@ describe("SqliteWorkflowRunStorage", () => {
       actorId: "resolver-agent",
       prompt: "Resolve tr_1.",
     })
-    const running = await storage.agentNodes.start({
-      projectId: "my-app",
-      nodeRunId: "wf-run-agent:node:0",
-      modelId: "test-model",
-      execution: {
-        token: "agent-exec-1",
-        queueLeaseExpiresAt: new Date("2026-05-08T10:15:00.000Z"),
-      },
-    })
-    expect(running).toMatchObject({ status: "running", attempt: 1, modelId: "test-model" })
-    await expect(
-      storage.agentNodes.confirmExecutionOwnership({
+    const taken = await storage.agentNodes.claimNext({ projectId: "my-app" })
+    const running = taken?.run
+    if (!running) throw new Error("Expected the agent node to be claimed.")
+    expect(running).toMatchObject({ status: "running", attempt: 1 })
+    expect(
+      await storage.agentNodes.renew({
         projectId: "my-app",
         nodeRunId: running.nodeRunId,
         executionToken: "stale-agent-exec",
-        queueLeaseExpiresAt: new Date("2026-05-08T10:20:00.000Z"),
       })
-    ).rejects.toThrow("Execution token is no longer current")
+    ).toBe(false)
     const cancelled = await storage.agentNodes.cancel({
       projectId: "my-app",
       nodeRunId: running.nodeRunId,
@@ -669,6 +677,43 @@ describe("SqliteWorkflowRunStorage", () => {
   })
 })
 
+describe("claiming from a backlog", () => {
+  // Reproduce: in `claimNext`, drop the `LIMIT 1` of `next_queued`. Each claim then looks up every
+  // queued run's key, and holds the process the whole time.
+  test("a claim stops at the first run it may take, however many are queued behind it", async () => {
+    const root = new SqliteStorage()
+    const { db } = getSqliteStorageTestingAdapter(root)
+
+    try {
+      // Rows only: each run's execution is left out, which no claim reads.
+      db.exec("PRAGMA foreign_keys = OFF")
+      const queuedAt = new Date(Date.now() - 60_000).toISOString()
+      db.query(`
+        WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 4000)
+        INSERT INTO workflow_runs (project_id, id, execution_id, workflow_id, status, input,
+          queued_at, started_at, attempt, concurrency_key)
+        SELECT 'inbox', printf('change-%05d', n), 'execution-' || n, 'classify-thread', 'queued',
+          '{}', ?1, ?1, 0, 'thread-' || n
+        FROM numbers
+      `).run(queuedAt)
+
+      const claimed: (string | undefined)[] = []
+      for (let claim = 0; claim < 3; claim += 1) {
+        const taken = await root.workflowRuns.claimNext({
+          projectId: "inbox",
+          definitionHashes: new Map([["classify-thread", "hash"]]),
+          concurrencyLimits: new Map([["classify-thread", 1]]),
+        })
+        claimed.push(taken?.run.id)
+      }
+
+      expect(claimed).toEqual(["change-00001", "change-00002", "change-00003"])
+    } finally {
+      root.close()
+    }
+  })
+})
+
 type TestQueueWorkflowRunInput = Omit<QueueWorkflowRunInput, "executionId"> & {
   readonly executionId?: string
 }
@@ -676,8 +721,8 @@ type TestQueueWorkflowRunInput = Omit<QueueWorkflowRunInput, "executionId"> & {
 type TestStartWorkflowRunInput = {
   readonly id: string
   readonly projectId: string
+  /** Pins the clock for the queue and the claim, so the run's times are exact. */
   readonly startedAt?: Date
-  readonly execution?: RunExecution
   readonly workflowId?: string
   readonly input?: QueueWorkflowRunInput["input"]
 }
@@ -685,7 +730,6 @@ type TestStartWorkflowRunInput = {
 function createWorkflowRunStorage(root: SqliteStorage) {
   const storage = root.workflowRuns
   const queue = storage.queue.bind(storage)
-  const start = (input: Parameters<typeof startTestRun>[1]) => startTestRun(storage, input)
   const queueFixture = async (input: TestQueueWorkflowRunInput) => {
     const executionId = await createTestWorkflowExecution(root.executions, {
       projectId: input.projectId,
@@ -699,21 +743,21 @@ function createWorkflowRunStorage(root: SqliteStorage) {
   return Object.assign(storage, {
     queue: queueFixture,
     start: async (input: TestStartWorkflowRunInput) => {
-      const existing = await storage.getById({ projectId: input.projectId, id: input.id })
-      if (!existing && input.workflowId && input.input) {
-        await queueFixture({
-          id: input.id,
-          projectId: input.projectId,
-          workflowId: input.workflowId,
-          input: input.input,
-        })
+      if (input.startedAt) setSystemTime(input.startedAt)
+      try {
+        const existing = await storage.getById({ projectId: input.projectId, id: input.id })
+        if (!existing && input.workflowId && input.input) {
+          await queueFixture({
+            id: input.id,
+            projectId: input.projectId,
+            workflowId: input.workflowId,
+            input: input.input,
+          })
+        }
+        return await startTestWorkflowRun(storage, { id: input.id, projectId: input.projectId })
+      } finally {
+        if (input.startedAt) setSystemTime()
       }
-      return start({
-        id: input.id,
-        projectId: input.projectId,
-        ...(input.startedAt === undefined ? {} : { startedAt: input.startedAt }),
-        ...(input.execution === undefined ? {} : { execution: input.execution }),
-      })
     },
   })
 }

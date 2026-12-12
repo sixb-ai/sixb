@@ -251,6 +251,8 @@ const shippedMigrationIds = [
   "129-workflow-children",
   "130-workflow-run-retries",
   "131-sync-pipeline-run-joins",
+  "132-run-claims",
+  "133-jobs",
 ]
 
 afterEach(async () => {
@@ -3009,6 +3011,47 @@ describe("SQLite storage migrations", () => {
           "error",
         ])
       )
+    } finally {
+      db.close()
+    }
+  })
+
+  test("asks for a check of each video generation still pending at the upgrade", () => {
+    // Removal proof: drop the INSERT from 132; a pending generation waits on a queue job that no
+    // longer runs, and its budget stays reserved.
+    const db = replayedDatabase("133-jobs")
+    try {
+      db.run(`
+        INSERT INTO executions (
+          project_id, id, executor_kind, executor_id, source_kind, source_id,
+          correlation_id, authority_kind, authority_primitive_kind, authority_primitive_id,
+          created_at
+        ) VALUES
+          ('project-a', 'execution-1', 'workflow', 'videos', 'event', 'event-1', 'videos', 'trustedPrimitive', 'workflow', 'videos', '2026-11-01T12:00:00.000Z');
+
+        INSERT INTO ai_model_call_operations (
+          project_id, call_id, execution_id, attempt, model_kind, provider_id, model_id,
+          request, reserved, status, error, result, created_at, settled_at
+        ) VALUES
+          ('project-a', 'call-pending', 'execution-1', 1, 'video', 'test', 'director', '{}', 1, 'pending', NULL, NULL, '2026-11-01T12:00:00.000Z', NULL),
+          ('project-a', 'call-failed', 'execution-1', 1, 'video', 'test', 'director', '{}', 1, 'failed', 'gone', '{}', '2026-11-01T12:00:00.000Z', '2026-11-01T12:05:00.000Z');
+      `)
+
+      migration("133-jobs").up(db)
+
+      const rows = db
+        .query("SELECT project_id, kind, key, payload, state, attempt FROM jobs ORDER BY key")
+        .all()
+      expect(rows).toEqual([
+        {
+          project_id: "project-a",
+          kind: "agent.model-call.check",
+          key: "call-pending",
+          payload: '{"callId":"call-pending"}',
+          state: "waiting",
+          attempt: 0,
+        },
+      ])
     } finally {
       db.close()
     }

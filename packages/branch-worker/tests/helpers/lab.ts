@@ -7,7 +7,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   project,
   prop,
@@ -405,7 +404,6 @@ export async function setup(
     lakeStorage: branched(lakeStorage ?? new InMemoryLakeStorage(), "lake", lab),
     blobStorage: branched(new InMemoryBlobStorage(), "files", lab),
     broker: new InMemoryBroker(),
-    queues: new InMemoryQueues(),
   }
 
   const host = new SixbHost({

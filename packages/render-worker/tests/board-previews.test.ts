@@ -7,7 +7,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type Sandbox,
   type SandboxFactory,
@@ -16,7 +15,7 @@ import {
 import { FRAME_CDN_ALLOWLIST } from "@sixb/core/internal/artifacts/frames"
 import { BOARD_PREVIEW_JOB } from "@sixb/core/internal/artifacts/publish"
 import { emptyGrantIndex } from "@sixb/core/internal/authorization"
-import type { ArtifactPreviewsRequestedQueueJob } from "@sixb/core/queues"
+import type { Job } from "@sixb/core/internal/workers"
 import type { ArtifactVersionRecord } from "@sixb/core/storage"
 import { createTestSixb } from "@sixb/core/testing"
 import { LocalSandboxFactory } from "@sixb/sandboxes-local"
@@ -134,7 +133,6 @@ function setup(options: { readonly sandboxes?: PicturingSandboxes } = {}) {
     ontology: [],
     storage,
     blobStorage,
-    queues: new InMemoryQueues(),
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),
     ...(options.sandboxes ? { sandboxes: options.sandboxes } : {}),
@@ -195,12 +193,10 @@ function setup(options: { readonly sandboxes?: PicturingSandboxes } = {}) {
   }
 
   const job = (version: ArtifactVersionRecord) => ({
-    id: "job",
+    key: "job",
     projectId,
-    createdAt: new Date().toISOString(),
-    availableAt: new Date().toISOString(),
     attempt: 1,
-    type: "artifact.previews.requested" as const,
+    kind: "artifact.previews" as const,
     payload: {
       artifactId: version.artifactId,
       version: version.version,
@@ -209,7 +205,7 @@ function setup(options: { readonly sandboxes?: PicturingSandboxes } = {}) {
   })
 
   /** Renders a job in the project's sandboxes, or in `sandboxes`. */
-  const render = (job: ArtifactPreviewsRequestedQueueJob, sandboxes?: PicturingSandboxes) =>
+  const render = (job: Job<"artifact.previews">, sandboxes?: PicturingSandboxes) =>
     renderBoardPreviews({
       host: {
         id: projectId,
@@ -427,9 +423,9 @@ describe("a canvas version's previews", () => {
     expect(await pictures(version)).toHaveLength(4)
   })
 
-  // Reproduce by enqueueing the job on the agents' lane in requestBoardPreviews: the render worker
+  // Reproduce by putting the job under another kind in requestBoardPreviews: the render worker
   // never claims it, and the boards keep their outlines.
-  test("are rendered by the render worker for a version saved in the app, from the renders lane", async () => {
+  test("are rendered by the render worker for a version saved in the app, from its job", async () => {
     const sandboxes = new PicturingSandboxes()
     const { host, canvas, pictures } = setup({ sandboxes })
     const worker = new RenderWorker(host)

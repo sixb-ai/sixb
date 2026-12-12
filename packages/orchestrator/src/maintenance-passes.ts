@@ -29,15 +29,13 @@ export interface MaintenancePassesInput {
 export function createMaintenancePasses(input: MaintenancePassesInput): readonly MaintenancePass[] {
   const { projectId, lakeStorage } = input
 
-  const projections = projectionsOf(input)
-
   return recoveryPasses({
     projectId,
     lakeStorage,
-    projections,
+    projections: projectionsOf(input),
     triggers: triggersOf(input),
     ingest: input.ingest,
-    runs: input.runs && { ...input.runs, projections },
+    runs: input.runs,
   })
 }
 
@@ -84,7 +82,7 @@ export function datasetTriggers(routes: OrchestratorRoutes): readonly DatasetTri
       if (datasetId === undefined) continue
 
       for (const target of targets) {
-        if (target.queue !== "pipelines") continue
+        if (target.dispatcher !== "pipelines") continue
 
         const trigger = { pipelineId: target.pipelineId, scheduleId: schedule.id, datasetId }
         triggers.set(`${trigger.pipelineId}\u0000${trigger.datasetId}`, trigger)
@@ -102,19 +100,19 @@ function projectionDescriptors(
   const descriptors = new Map<string, ProjectionDispatchDescriptor>()
 
   for (const route of routes.values()) {
-    for (const item of route.jobs) {
-      if (item.queue !== "projections") continue
+    for (const item of route.dispatches) {
+      if (item.dispatcher !== "projections") continue
 
-      const existing = descriptors.get(item.job.payload.projectionId)
-      if (existing && !projectionDescriptorsEqual(existing, item.job.payload)) {
+      const existing = descriptors.get(item.request.payload.projectionId)
+      if (existing && !projectionDescriptorsEqual(existing, item.request.payload)) {
         throw createSixbError(
           "internal.unexpected",
-          `[SixbOrchestrator] Projection '${item.job.payload.projectionId}' has conflicting dispatch routes.`,
-          { details: { projectId, projectionId: item.job.payload.projectionId } }
+          `[SixbOrchestrator] Projection '${item.request.payload.projectionId}' has conflicting dispatch routes.`,
+          { details: { projectId, projectionId: item.request.payload.projectionId } }
         )
       }
 
-      descriptors.set(item.job.payload.projectionId, item.job.payload)
+      descriptors.set(item.request.payload.projectionId, item.request.payload)
     }
   }
 

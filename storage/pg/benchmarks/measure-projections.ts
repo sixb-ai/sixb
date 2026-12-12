@@ -5,7 +5,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   migrateStorage,
   prepareObjectQueries,
   SixbHost,
@@ -16,7 +15,7 @@ import type {
 } from "@sixb/core/internal/materialization"
 import { bindDurablePrimitiveExecution } from "@sixb/core/internal/primitive-execution"
 import { getProjectionRegistry } from "@sixb/core/internal/projections"
-import { claimTestProjectionRun, createTestSixb } from "@sixb/core/testing"
+import { createTestSixb, startTestProjectionRun } from "@sixb/core/testing"
 import { PostgresStorage } from "../src"
 import { createPgClient } from "../src/pg-client"
 import { benchmarkOntology, User } from "./ontology"
@@ -82,7 +81,6 @@ for (const mode of ["baseline", "prepared"] as const) {
     projections: [projection],
     storage,
     broker: new InMemoryBroker(),
-    queues: new InMemoryQueues(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
   })
@@ -111,7 +109,7 @@ for (const mode of ["baseline", "prepared"] as const) {
         versionId: `v${pass}`,
         createdAt: new Date(Date.UTC(2026, 9, 1, 0, pass)).toISOString(),
       }
-      const claim = await claimTestProjectionRun(storage, {
+      const claim = await startTestProjectionRun(storage, {
         id: runId,
         projectId: "query-benchmark",
         identity: {

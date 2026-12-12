@@ -3,10 +3,10 @@ import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-// Crash recovery on the infrastructure production runs on: BullMQ on Redis, PostgreSQL storage, and
-// DuckLake with a PostgreSQL catalog. A worker is killed with SIGKILL right after its lake commit.
-// Its queue lease then runs out for real, and BullMQ redelivers the job to the next process, with
-// nothing in this test helping it along.
+// Crash recovery on the infrastructure production runs on: PostgreSQL storage, and DuckLake with a
+// PostgreSQL catalog. A worker is killed with SIGKILL right after its lake commit.
+// A run's lease is on its row, and lasts a minute, so the next process ends it first; its worker
+// then claims the run with nothing else helping it along.
 //
 // The services are throwaway containers of this test's own Compose project.
 //
@@ -25,7 +25,7 @@ const SIGKILL_EXIT_CODE = 137
 
 const compose = ["docker", "compose", "-p", COMPOSE_PROJECT, "-f", COMPOSE_FILE]
 
-const services = { postgresPort: 0, redisPort: 0 }
+const services = { postgresPort: 0 }
 const stateDirs: string[] = []
 let databases = 0
 
@@ -62,7 +62,6 @@ async function publishedPort(service: string, port: number): Promise<number> {
 beforeAll(async () => {
   await dockerCompose(["up", "-d", "--wait"])
   services.postgresPort = await publishedPort("postgres", 5432)
-  services.redisPort = await publishedPort("redis", 6379)
 }, CONTAINERS_BUDGET_MS)
 
 afterAll(async () => {
@@ -73,13 +72,12 @@ afterEach(async () => {
   for (const dir of stateDirs.splice(0)) await rm(dir, { recursive: true, force: true })
 })
 
-/** One project's worth of state: its own database, Redis key space and lake files. */
+/** One project's worth of state: its own database and lake files. */
 async function createEnvironment(): Promise<Record<string, string>> {
   databases += 1
   const database = `recovery_${databases}`
 
   await dockerCompose(["exec", "-T", "postgres", "createdb", "-U", "postgres", database])
-  await dockerCompose(["exec", "-T", "redis", "redis-cli", "flushall"])
 
   const stateDir = await mkdtemp(join(tmpdir(), "sixb-run-recovery-infra-"))
   stateDirs.push(stateDir)
@@ -89,7 +87,6 @@ async function createEnvironment(): Promise<Record<string, string>> {
     RECOVERY_POSTGRES_URL: `postgresql://postgres:test@127.0.0.1:${services.postgresPort}/${database}`,
     RECOVERY_POSTGRES_PORT: String(services.postgresPort),
     RECOVERY_POSTGRES_DATABASE: database,
-    RECOVERY_REDIS_URL: `redis://127.0.0.1:${services.redisPort}`,
   }
 }
 
@@ -150,14 +147,14 @@ describe("a rolling deploy", () => {
   test.each([
     "sync",
     "pipeline",
-  ])("an old worker's %s run that outlived any deploy is settled", async (primitive) => {
+  ])("an old worker's %s run that outlived any deploy ends cancelled", async (primitive) => {
     const env = await createEnvironment()
 
     const result = await runProcess(env, primitive, "orphan")
     expect(result.exitCode, result.stderr).toBe(0)
 
     const { result: pass, run } = parseReport(result.stdout)
-    expect(pass).toEqual({ republished: 0, settled: 1 })
+    expect(pass).toEqual({ ended: 1 })
     expect(run).toMatchObject({ status: "cancelled", error: { code: "runtime.cancelled" } })
   }, 150_000)
 })

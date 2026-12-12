@@ -65,6 +65,18 @@ export { applyBranchChanges, parseBranchRow, serializeBranch } from "./branches/
 export { parseFileDownloadGrantRow } from "./file-download-grants/record"
 export { createFileUploadId, createUploadExpiresAt } from "./file-upload-sessions/utils"
 export {
+  claimedJob,
+  holdsJob,
+  JOB_PURGE_BATCH,
+  JOB_RETENTION_MS,
+  type JobRelease,
+  jobLeaseFrom,
+  planJobClaim,
+  planJobPut,
+  planJobRelease,
+} from "./jobs/plan"
+export { JOB_COLUMNS, type JobRow, jobRowValues, parseJobRow } from "./jobs/record"
+export {
   parseMaintenanceHeartbeatRow,
   serializeMaintenancePasses,
 } from "./maintenance-heartbeats/record"
@@ -88,19 +100,20 @@ export {
   rootKeyEnd,
   rootKeyPrefix,
 } from "./ontology/migrations"
-export { canRequeuePipelineRunAfterEnqueueFailure } from "./pipeline-runs/idempotency"
 export { canFinishPipelineRun } from "./pipeline-runs/transitions"
 export { projectionRunObjectTypesVisible, zeroProjectionRunProgress } from "./projection-runs/types"
 export {
   type ClaimableRun,
   holdsRun,
-  laterLease,
+  isLostRun,
   mayFinishRun,
+  newRunExecution,
   ORPHANED_RUN_AFTER_MS,
   planRunClaim,
-  type RunClaimPlan,
+  RUN_LEASE_MS,
+  STALE_RUN_AFTER_MS,
+  type TakeRunPlan,
 } from "./run-claim"
-export { canRequeueSyncRunAfterEnqueueFailure } from "./sync-runs/idempotency"
 export { canFinishSyncRun } from "./sync-runs/transitions"
 export {
   assertTransactionActive,

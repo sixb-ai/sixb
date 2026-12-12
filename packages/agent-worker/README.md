@@ -1,12 +1,12 @@
 # @sixb/agent-worker
 
-Runs conversation, headless workflow-agent, and model-accounting recovery jobs for a Sixb project.
-It is the cloud runner of the agent harness, [@sixb/agent](../agent/README.md): it claims runs from
-the queues, opens their sessions and sandboxes, and hands them to the harness.
+Runs conversation turns and headless workflow agent nodes for a Sixb project. It is the cloud runner of the agent harness, [@sixb/agent](../agent/README.md): it claims
+turns and nodes from their tables, opens their sessions and sandboxes, and hands them to the
+harness.
 
-The worker claims durable conversation runs created by `sixb.agent.runs.request(...)` and agent workflow
-nodes parked by the workflow worker. It starts or reclaims the execution, renews queue ownership,
-records each completed provider call, and finalizes the conversation or workflow node.
+The worker claims the queued conversation runs `sixb.agent.runs.request(...)` creates and the agent
+workflow nodes the workflow worker parks. Each claim starts the execution under a lease the worker
+renews; the worker records each completed provider call and finalizes the conversation or node.
 
 ## Usage
 
@@ -20,22 +20,22 @@ const worker = new AgentWorker(sixb, {
 await worker.start()
 ```
 
-For agent execution, `sixb` must provide `storage.agents`, `storage.aiUsage`, `storage.aiCosts`, `storage.auth`,
-`queues.agents`, `queues.turnIndexing`, `definitions.models` (or workflow agent steps), `broker`,
-and `sandboxes`.
-
-Embedding-only projects can start `new AgentWorker(sixb, {})` for accounting recovery without a
-sandbox or API origin. See [recovery-only operation](./docs/usage-accounting.md#recovery-only-operation).
+For agent execution, `sixb` must provide `storage.agents`, `storage.aiUsage`, `storage.aiCosts`,
+`storage.auth`, `definitions.models` (or workflow agent steps), `broker`, and `sandboxes`.
 
 ## Execution Model
 
-- User requests atomically persist the user message and a `queued` run before dispatch.
-- The queued run is the dispatch intent, without a parallel outbox table. Requests publish it
-  immediately; when that publication fails, the worker republishes it with the same deterministic
-  queue job id on its next repair pass (at start, then every 30 seconds).
-- A workflow agent step's job is acknowledged only after its workflow resume is queued. A
-  redelivery that finds the step already succeeded only queues the resume.
-- The worker transitions the durable run from `queued` to `running` when it claims the job, through
+- User requests atomically persist the user message and a `queued` run. The queued row is the
+  request: a worker claims it from the table, the oldest first, and nothing else is published for
+  it. A worker with nothing to do looks again every second, at once when a turn's queued activity
+  reaches it on the `agents.activity` stream, and when work it held ends.
+- Turns and workflow agent nodes share the worker's slots (8 by default), and its claims alternate
+  between the two tables, so neither starves the other.
+- A workflow agent node that did not finish is handed back: one that failed is claimed again after
+  a backoff, 1 second doubling to 60, and one whose worker stopped spent nothing. Past its fifth
+  attempt it ends failed, and its workflow run with it. The node's success wakes its workflow run
+  in the same transaction.
+- The worker transitions the durable run from `queued` to `running` when it claims it, through
   core's run session (`claimAgentRun` in `@sixb/core/internal/agents`; see its
   [README](../core/src/agents/README.md)). A turn, a child and a workflow step reach shared state
   only through their session: preparation reads, model calls, live records, children,
@@ -55,12 +55,16 @@ sandbox or API origin. See [recovery-only operation](./docs/usage-accounting.md#
   input leaves of the window, never below the reserve and never above the cap: the binding's
   `maxOutputTokens`, else the model maximum, else the reserve. A call with an attached file gets
   the reserve, since files have no byte-to-token rate.
-- The queue lease is the sole authority for liveness and redelivery; the worker renews it during
-  turns.
-- Each conversation's turn vectors, which the Agent searches earlier conversations by, are kept
-  current on their own lane, `queues.turnIndexing`: the worker consumes it beside its own, two jobs
-  at a time, so indexing never takes a turn's slot. See
-  [turn vectors](../core/src/agents/turn-vectors/README.md).
+- A claim takes a lease on the row for a minute, which the worker renews every 20 seconds, its
+  children's with it. A turn whose runner stopped renewing it is never run again: it streamed and
+  billed already, so the repair pass ends it `cancelled` with `finishReason: "interrupted"` once
+  its lease lapsed, children and held approvals with it, and the user chooses whether to run it
+  again.
+- The jobs an agent's work leaves that need no sandbox, `agent.thread.index` and
+  `agent.model-call.check`, are not this worker's: `agentJobHandlers(sixb)` hands them to the
+  orchestrator's job worker, so they never take a turn's slot. See
+  [turn vectors](../core/src/agents/turn-vectors/README.md) and
+  [model execution](../core/src/models/execution/README.md).
 - Every completed provider call from Sixb's owned model loop is appended to `storage.aiUsage` with
   an immutable valuation in `storage.aiCosts`; API conversation and workflow-agent summaries are
   derived from that ledger. A conversation turn's usage and cost cover everything below its
@@ -68,11 +72,9 @@ sandbox or API origin. See [recovery-only operation](./docs/usage-accounting.md#
   counts even for what it spends after the turn ends. A child that knows fewer counts, cut short
   mid-call, leaves the others' and makes the turn's usage `partial`. Accepted interrupted streams
   are recorded with unknown final usage and cost, retaining received native IDs. Run rows do not store a second usage aggregate.
-- Every delivery rotates a durable execution token that fences stale finalization after redelivery.
-  Usage remains unfenced because a completed provider call is billable even when execution ownership
-  changes afterward. The run also persists the queue-returned lease expiration for run-token
-  admission. That value is a projection of the queue lease—not a separate run lease, timer, or
-  heartbeat—and is extended only from successful queue renewals.
+- Every claim installs a durable execution token that fences a stale runner's finalization. Usage
+  remains unfenced because a completed provider call is billable even when execution ownership
+  changes afterward. The run's lease expiration also admits its run token.
 - The assistant message append and successful run finish happen in one storage transaction.
 - Conversations get `spawn_agent` and `message_agent`; `wait` and `stop` take a child's key
   beside a background command's id. `spawn_agent` takes a tier or one of the exact
@@ -133,10 +135,9 @@ intentionally not fenced: a stale worker cannot finalize the execution, but a pr
 completed remains billable.
 
 The model loop awaits accounting before it can make another billable call. The worker retries the
-idempotent, atomic usage-and-cost transaction and hands any persistent infrastructure failure to a
-durable job in `queues.agents`. Recovery uses bounded backoff and cannot trigger another provider
-call. If the durable handoff also fails, the owning agent run or workflow fails closed rather than
-silently losing usage. This local path cannot close a process-crash window before a completed stream
+idempotent, atomic usage-and-cost transaction, and if storage keeps refusing it, the owning agent
+run or workflow fails closed rather than silently losing usage. A retry never triggers another
+provider call. This local path cannot close a process-crash window before a completed stream
 is observed; provider-side reconciliation is the appropriate later layer for that guarantee.
 
 Recovery also accepts queued jobs from older workers that captured only a pricing context. Their
@@ -168,8 +169,8 @@ for the thread's owner, or an update of one the requester owns or this conversat
 shares, so a turn never shares someone else's artifact in another conversation. The turn installs,
 revises and refers to artifacts through the requester's own `sixb.artifacts`, so it reaches nothing
 they could not. Validation runs first; the write commits in a transaction that checks the run still
-holds its execution token and asks core's access rule again, so a run reclaimed by another
-delivery, or a requester removed meanwhile, writes nothing. A child writes as its parent's turn:
+holds its execution token and asks core's access rule again, so a run another execution took, or
+a requester removed meanwhile, writes nothing. A child writes as its parent's turn:
 the turn's first write to an existing artifact keeps a restore point, and its writes are recorded
 under the turn. The write exists when the tool returns: the conversation shows it mid-turn, a
 cancelled run keeps it, and retrying the run undoes it with the run's messages, unless anyone else
@@ -255,21 +256,19 @@ The terminal run state is stored on the run record:
   `agent.execution_failed`, naming the cause, so a cut-short answer is never passed on as complete
 - Worker shutdown during a conversation turn: `cancelled` with `finishReason: "interrupted"`,
   coherent partial work kept as the assistant message so the user can continue from it
-- Queue ownership lost mid-turn: the turn is aborted and stale durable writes are fenced
-- Conversation turn found `running` on redelivery (its worker crashed or lost the queue lease):
-  `cancelled` with `finishReason: "interrupted"`, recorded without calling the model. It already
-  billed its model calls and may have run actions or published, so it is retried only on request
-  (`POST .../runs/:runId/retry`). A turn or child left running with its lease lapsed and no job
-  coming back for it (a child runs under its parent's lease, a job may have given up) is ended the
-  same way by the repair pass, through core's `endLapsedAgentRuns`; a parent spawns its child
-  again if it still needs it.
-  Workflow agent nodes are replayed instead. A run whose projected queue lease has not lapsed is
-  still owned by a live delivery: a duplicate job leaves it alone and is retried once that lease
-  runs out
+- Lease lost mid-turn (another execution holds the run, or renewals failed until the lease nearly
+  ended): the turn is aborted and its stale durable writes are fenced
+- Conversation turn whose runner stopped renewing it (a crash, a lost lease): once the lease
+  lapsed, the repair pass, through core's `endLapsedAgentRuns`, ends it `cancelled` with
+  `finishReason: "interrupted"` without calling the model. It already billed its model calls and
+  may have run actions or published, so it is retried only on request
+  (`POST .../runs/:runId/retry`). A child left running is ended the same way, as it runs under its
+  parent's lease; a parent spawns its child again if it still needs it.
+  Workflow agent nodes are replayed instead: the next claim takes a node whose lease lapsed
 - Preparation dependency failure (storage, model catalog) before the first model call: retried in
-  place with a short backoff, never through a redelivery
-- Finalization storage failure: job is retried up to a bounded attempt limit; if finalization still
-  cannot be recorded, the job is marked failed and the run remains non-terminal for repair
+  place with a short backoff, up to 10 tries, then `failed`
+- Finalization storage failure: a turn's runner logs it and the repair pass ends the turn
+  interrupted once its lease lapsed; a workflow agent node is handed back and tried again
 
 ## Options
 
@@ -281,13 +280,11 @@ The terminal run state is stored on the run record:
   `SIXB_SKILLS_DIR` and ontology docs into `SIXB_ONTOLOGY_DIR`, and creates the sandbox with a
   restricted network policy allowing the server origin. The run token opens only the routes marked
   `agentApi`, as the run, while the run holds its execution; it carries no other credential.
-- `concurrency`: maximum number of agent run jobs this worker claims and executes at once; defaults
-  to `8`.
+- `concurrency`: conversation turns and workflow agent nodes this worker runs at once; defaults to
+  `8`.
 - `subagentConcurrency`: maximum number of child agents this worker runs at once, across its turns;
-  defaults to `4`. Children run in their parent's worker, under the parent's queue lease; one over
+  defaults to `4`. Children run in their parent's worker, under the parent's lease; one over
   the limit waits queued for a slot.
 - `subagentConcurrencyPerRun`: maximum number of child agents one conversation turn keeps queued or
   running at once; defaults to `4`.
 - `streamSink`: stream sink override; defaults to a broker-backed sink.
-- `leaseMs`: queue visibility duration; defaults to 60 seconds. The worker renews it while the turn
-  runs.

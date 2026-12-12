@@ -7,9 +7,7 @@ import {
   AiModelCallRecorder,
   createAiModelCallLimitController,
   type ModelCallAccountingStorage,
-  type RecoverAiModelCall,
 } from "../models/execution/index"
-import type { Queue, WorkflowQueueJob, WorkflowQueueJobFailureCode } from "../queues"
 import type { SecurityDefinitionCatalog } from "../security"
 import type { Storage } from "../storage"
 import type { AgentRunFailureCode, AgentRunFinishReason } from "../storage/agents"
@@ -22,19 +20,17 @@ import type {
   WorkflowRunRecord,
   WorkflowRunStorage,
 } from "../storage/workflow-runs"
-import { wakeAfterWorkflowRunEnded } from "../workflows/children"
-import { enqueueWorkflowResume } from "../workflows/wake"
+import { endWorkflowRunChildren } from "../workflows/cancel"
 import { resolveAgentExecutionAuthorization } from "./authority"
-import { createAgentRunExecutionToken } from "./ids"
 import type { AgentMessagePart } from "./message"
 import { AgentExecutionLostError } from "./run-fence"
 import { type AgentRunPeople, agentRunPeople, watchAgentRunCancel } from "./run-session"
 
 /**
- * A workflow agent step's session: the step's agent node, claimed with a fresh execution token,
- * and what the step does to shared state. Its finish ends the node and, when it failed, the
- * workflow run, in one transaction fenced by the token, then publishes the outcome and, once the
- * node succeeded, queues the workflow to resume.
+ * A workflow agent step's session: the step's agent node, as a claim took it under a fresh
+ * execution token, and what the step does to shared state. Its finish ends the node in one
+ * transaction fenced by the token, with the workflow run: made due for a claim to resume, once the
+ * node succeeded, or ended with it. Then it publishes the outcome.
  */
 export interface WorkflowAgentNodeSession {
   /** The agent node as the claim left it: `running`, with this session's execution. */
@@ -42,7 +38,8 @@ export interface WorkflowAgentNodeSession {
   readonly executionToken: string
   /** Aborts once the step's node is cancelled. */
   readonly cancelled: AbortSignal
-  renewLease(leaseExpiresAt: string): Promise<void>
+  /** Extends the node's lease. False once another claim holds the node, or it ended. */
+  renew(): Promise<boolean>
   /** Throws {@link AgentExecutionLostError} unless the node still runs under this session. */
   assertOwned(): Promise<void>
   /** Whether someone already cancelled the node, which then ended without this session. */
@@ -58,7 +55,7 @@ export interface WorkflowAgentNodeSession {
     actorId: string,
     ref: AuthorizationRef
   ): ReturnType<typeof resolveAgentExecutionAuthorization>
-  /** The node answered. Throws {@link WorkflowResumeDispatchError} when its resume is not queued. */
+  /** The node answered: its workflow run is due from this commit on. */
   finishSucceeded(input: {
     readonly modelId: string
     readonly finishReason: AgentRunFinishReason
@@ -86,24 +83,8 @@ export interface WorkflowAgentNodeSessionHost {
   readonly projectId: string
   readonly storage: Storage & { readonly auth: AuthStorage } & ModelCallAccountingStorage
   readonly broker: Broker
-  readonly recoverAiModelCall: RecoverAiModelCall
   readonly events: DomainEventLog
-  readonly workflowQueue: Queue<WorkflowQueueJob, WorkflowQueueJobFailureCode>
   readonly security: SecurityDefinitionCatalog
-}
-
-/**
- * A workflow agent node succeeded but its workflow resume could not be queued. The runner leaves
- * the node's job unacknowledged: a redelivery finds the node succeeded and only re-sends the resume.
- */
-export class WorkflowResumeDispatchError extends Error {
-  readonly name = "WorkflowResumeDispatchError"
-  constructor(
-    readonly nodeRunId: string,
-    options?: ErrorOptions
-  ) {
-    super(`[Sixb] Could not queue the workflow resume after agent node '${nodeRunId}'.`, options)
-  }
 }
 
 /** Short in-place retries that absorb a transient storage blip, as a run's finish has. */
@@ -129,28 +110,21 @@ async function retryFinish<T>(
   }
 }
 
-/** Start a queued agent node, or reclaim a running one, and open its session. */
-export async function claimWorkflowAgentNode(
+/** Open the session of an agent node a claim took (`agentNodes.claimNext`). */
+export async function openWorkflowAgentNodeSession(
   host: WorkflowAgentNodeSessionHost,
   input: {
     readonly node: WorkflowAgentNodeRunRecord
     readonly nodeRun: WorkflowNodeRunRecord
-    readonly leaseExpiresAt: string
   }
 ): Promise<WorkflowAgentNodeSession> {
   const { projectId } = host
+  const { node } = input
   if (!host.storage.workflowRuns) {
     throw new Error("[Sixb] Workflow agent nodes require workflow storage.")
   }
   const workflowRuns = host.storage.workflowRuns
   const agentNodes = workflowRuns.agentNodes
-  const execution = {
-    token: createAgentRunExecutionToken(),
-    queueLeaseExpiresAt: new Date(input.leaseExpiresAt),
-  }
-  const claim = { projectId, nodeRunId: input.nodeRun.id, execution }
-  const node =
-    input.node.status === "queued" ? await agentNodes.start(claim) : await agentNodes.reclaim(claim)
   const executionToken = node.execution?.token
   if (!executionToken) {
     throw new Error(`[Sixb] Agent workflow node '${input.nodeRun.id}' has no execution token.`)
@@ -173,19 +147,12 @@ export async function claimWorkflowAgentNode(
     node,
     executionToken,
     cancelled: cancel.signal,
-    async renewLease(leaseExpiresAt) {
-      await agentNodes.confirmExecutionOwnership({
-        ...fence,
-        queueLeaseExpiresAt: new Date(leaseExpiresAt),
-      })
-    },
+    renew: () => agentNodes.renew(fence),
+    // The token is the fence: a lease ends on the store's clock, which this process's may not
+    // match, and the worker's lease aborts the step on this process's clock before it ends.
     async assertOwned() {
       const current = await agentNodes.getByNodeRunId({ projectId, nodeRunId: nodeRun.id })
-      if (
-        current?.status !== "running" ||
-        current.execution?.token !== executionToken ||
-        current.execution.queueLeaseExpiresAt.getTime() <= Date.now()
-      ) {
+      if (current?.status !== "running" || current.execution?.token !== executionToken) {
         throw new AgentExecutionLostError(nodeRun.id)
       }
     },
@@ -229,7 +196,7 @@ export async function claimWorkflowAgentNode(
               output: result.output,
             })
 
-            // The run is due from this commit on, so a lost resume job only delays it.
+            // The run is due from this commit on: the next workflow claim takes it up.
             await runs.wake({ projectId, id: nodeRun.workflowRunId, nodeRunId: nodeRun.id })
 
             return finishedNode
@@ -253,7 +220,6 @@ export async function claimWorkflowAgentNode(
         { events: [nodeFinishedEvent(finished, result.totalNodes, "succeeded")] },
         { source: "SixbAgentWorker" }
       )
-      await enqueueWorkflowAgentNodeResume(host, nodeRun, true)
       return finished
     },
     async finishFailed(input) {
@@ -308,33 +274,10 @@ export async function claimWorkflowAgentNode(
         },
         { source: "SixbAgentWorker" }
       )
-      await wakeAfterWorkflowRunEnded(host.workflowQueue, workflowRuns, failed.run)
+      await endWorkflowRunChildren(host, failed.run, { source: "SixbAgentWorker" })
       return failed
     },
     close: cancel.stop,
-  }
-}
-
-/**
- * Queue the workflow to resume after its agent node succeeded: once by the node's finish, under
- * the run's one resume job, and again by a redelivery that finds the node already succeeded. That
- * one asks only if no job is on its way (`"settled"`), so a resume backing off keeps its tries.
- */
-export async function enqueueWorkflowAgentNodeResume(
-  host: Pick<WorkflowAgentNodeSessionHost, "projectId" | "workflowQueue" | "storage">,
-  node: Pick<WorkflowNodeRunRecord, "id" | "workflowRunId">,
-  replace: true | "settled"
-): Promise<void> {
-  try {
-    const run = await host.storage.workflowRuns?.getById({
-      projectId: host.projectId,
-      id: node.workflowRunId,
-    })
-    if (run) {
-      await enqueueWorkflowResume(host.workflowQueue, { projectId: host.projectId, run, replace })
-    }
-  } catch (error) {
-    throw new WorkflowResumeDispatchError(node.id, { cause: error })
   }
 }
 
@@ -363,7 +306,6 @@ async function openNodeModelCalls(
       requestedBy: execution.requestedBy,
       requesterGroupIds: execution.requesterGroupIds,
     }),
-    recoverAiModelCall: host.recoverAiModelCall,
   })
 }
 

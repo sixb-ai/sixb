@@ -12,14 +12,13 @@ import { migrateStorageForRole } from "../lib/storage-migration"
 import {
   resolveSingleWorkerConcurrency,
   resolveSubagentConcurrency,
-  resolveVectorConcurrency,
 } from "../lib/worker-concurrency"
 import {
   agentRuntimeRequired,
   createWorkerForType,
-  type QueueWorkerProcess,
   resolveWorkerTypeToStart,
   unmetWorkerRequirement,
+  type WorkerProcess,
 } from "../lib/worker-registry"
 import { printStopping, renderCliError, renderStatic, roleView, startTask } from "../ui"
 
@@ -29,7 +28,6 @@ export interface WorkerOptions {
   workerType?: string
   apiPublicOrigin?: string
   concurrency?: string
-  vectorConcurrency?: string
   subagentConcurrency?: string
   subagentConcurrencyPerRun?: string
 }
@@ -39,7 +37,6 @@ export async function runWorker(options: WorkerOptions = {}) {
 
   const workerType = resolveWorkerTypeToStart(options.workerType)
   const workerConcurrency = resolveSingleWorkerConcurrency(workerType, options.concurrency)
-  const vectorConcurrency = resolveVectorConcurrency(options.vectorConcurrency)
   const subagents = resolveSubagentConcurrency({
     perWorker: options.subagentConcurrency,
     perRun: options.subagentConcurrencyPerRun,
@@ -49,7 +46,7 @@ export async function runWorker(options: WorkerOptions = {}) {
   const app = startTask("worker", "Loading runtime")
 
   let sixb: LoadedSixbHost | null = null
-  let worker: QueueWorkerProcess | null = null
+  let worker: WorkerProcess | null = null
 
   try {
     sixb = await loadSixbFromEntry(entry)
@@ -84,7 +81,6 @@ export async function runWorker(options: WorkerOptions = {}) {
     worker = createWorkerForType(sixb, workerType, {
       agentApiBaseUrl: options.apiPublicOrigin,
       workerConcurrency,
-      vectorConcurrency,
       ...subagents,
     })
     await worker.start()

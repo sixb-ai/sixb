@@ -173,6 +173,8 @@ export const SIXB_ERROR_DEFINITIONS = {
     publicMessage: "An unexpected internal error occurred.",
     retryable: false,
   },
+  // Recorded by earlier versions on a run whose job never reached its queue. Nothing records it
+  // now, but those runs keep it, so it stays readable.
   "queue.enqueue_failed": {
     publicMessage: "The job could not be enqueued.",
     retryable: true,
@@ -206,7 +208,7 @@ export const SIXB_ERROR_DEFINITIONS = {
     retryable: false,
   },
   "projection.run_identity_mismatch": {
-    publicMessage: "Projection run identity does not match the queued job.",
+    publicMessage: "Projection run does not match its pinned identity.",
     retryable: false,
   },
   "runtime.cancelled": {

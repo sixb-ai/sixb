@@ -243,7 +243,7 @@ describe("runPipelineJob", () => {
       job: { id: "run_step_finish_failed", pipelineId: pipeline.id },
     }).catch((caught: unknown) => caught)
 
-    // The dataset version is already durable: the run stays open for the next delivery to find it.
+    // The dataset version is already durable: the run stays open for the next claim to find it.
     expect(error).toMatchObject({
       name: "CommitNotRecordedError",
       cause: finishCause,

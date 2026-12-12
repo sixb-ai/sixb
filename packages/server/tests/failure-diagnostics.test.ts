@@ -1,9 +1,8 @@
-import { expect, test } from "bun:test"
+import { expect, setSystemTime, test } from "bun:test"
 import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -15,6 +14,16 @@ import { Elysia } from "elysia"
 import { GoogleApiError } from "../../../connectors/google/src/errors"
 import { registerSyncRoutes } from "../src/routes/syncs"
 
+/** Runs `start` with the clock pinned at `time`, so the run it starts has exact times. */
+async function pinnedAt<T>(time: Date, start: () => Promise<T>): Promise<T> {
+  setSystemTime(time)
+  try {
+    return await start()
+  } finally {
+    setSystemTime()
+  }
+}
+
 // With the base error codec restored, the served failure exposes the API key and lacks
 // httpStatus. SQLite's round trip of a failure is storage/sqlite's sync-run storage test.
 test("stores and serves recognized causes without credentials", async () => {
@@ -24,18 +33,18 @@ test("stores and serves recognized causes without credentials", async () => {
     ontology: [],
     storage,
     broker: new InMemoryBroker(),
-    queues: new InMemoryQueues(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
   })
-  await startTestSyncRun(storage, {
-    projectId: host.id,
-    id: "failed-run",
-    syncId: "google-meet",
-    datasetId: "google.meet.raw",
-    mode: "snapshot",
-    startedAt: new Date("2026-09-09T12:00:00.000Z"),
-  })
+  await pinnedAt(new Date("2026-09-09T12:00:00.000Z"), () =>
+    startTestSyncRun(storage, {
+      projectId: host.id,
+      id: "failed-run",
+      syncId: "google-meet",
+      datasetId: "google.meet.raw",
+      mode: "snapshot",
+    })
+  )
   const failure = captureSixbFailure(
     new GoogleApiError(403, { error: { message: "provider-secret" }, token: "body-secret" }),
     {

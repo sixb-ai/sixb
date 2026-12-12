@@ -7,13 +7,13 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type Sandbox,
   type SandboxFactory,
   SixbHost,
 } from "@sixb/core"
 import { MEDIA_JOB, mediaJobBudget } from "@sixb/core/internal/artifacts/publish"
+import { putJob } from "@sixb/core/internal/workers"
 import type { TranscriptionModel } from "@sixb/core/models"
 import { LocalSandboxFactory } from "@sixb/sandboxes-local"
 import { deriveArtifactMedia, failArtifactMedia } from "../src/media"
@@ -165,7 +165,6 @@ async function setup(
     ontology: [],
     storage,
     blobStorage,
-    queues: new InMemoryQueues(),
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),
     sandboxes,
@@ -180,12 +179,10 @@ async function setup(
     mediaType: "video/mp4",
   })
   const job = (file: FileRef = clip, attempt = 1) => ({
-    id: `art_media_${file.digest.slice(7)}`,
+    key: file.digest,
     projectId,
-    createdAt: new Date().toISOString(),
-    availableAt: new Date().toISOString(),
     attempt,
-    type: "artifact.media.requested" as const,
+    kind: "artifact.media" as const,
     payload: { file },
   })
   const derive = (file?: FileRef, attempt?: number) =>
@@ -481,23 +478,18 @@ describe("what the render worker derives of a media", () => {
     })
   })
 
-  test("is derived by a running worker, from the renders lane", async () => {
+  test("is derived by a running worker, from its job", async () => {
     const { host, sandboxes, clip, kept } = await setup()
+    const derived = sandboxes.destroyedOnce()
+    await putJob(host.storage.jobs, {
+      projectId,
+      kind: "artifact.media",
+      key: clip.digest,
+      payload: { file: clip },
+    })
     const worker = new RenderWorker(host)
     workers.push(worker)
     await worker.start()
-
-    const derived = sandboxes.destroyedOnce()
-    await host.queues.renders.enqueue({
-      projectId,
-      jobs: [
-        {
-          id: `art_media_${clip.digest.slice(7)}`,
-          type: "artifact.media.requested",
-          payload: { file: clip },
-        },
-      ],
-    })
 
     await derived
     // Then transcribed, outside the sandbox.

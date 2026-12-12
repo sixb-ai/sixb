@@ -17,6 +17,7 @@ import {
 import type { UserPrincipal } from "../src/auth"
 import type { FileRef } from "../src/blob-storage/types"
 import type { AgentMessageRecord } from "../src/storage/agents"
+import type { ClaimedJob } from "../src/storage/jobs"
 import { createTestAgentExecution } from "../src/testing"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
@@ -228,7 +229,7 @@ function fixture(batching: EmbeddingModel["batching"] = defaultBatching) {
     await agents.runs.start({
       id: runId,
       projectId,
-      execution: { token: `exec_${runId}`, queueLeaseExpiresAt: new Date(t0 + 3_600_000) },
+      execution: { token: `exec_${runId}`, leaseExpiresAt: new Date(t0 + 3_600_000) },
     })
     await agents.messages.append({
       id: `${threadId}_a${n}`,
@@ -545,18 +546,15 @@ describe("agent turn indexing", () => {
     await f.indexing.request("thr_1")
     const [first] = await claimAll(f)
     expect(first).toMatchObject({
-      type: "agent.thread.index.requested",
+      kind: "agent.thread.index",
+      key: "thr_1",
       payload: { threadId: "thr_1" },
     })
-    await f.queues.turnIndexing.complete({
-      projectId: f.projectId,
-      jobId: first!.id,
-      leaseId: first!.leaseId,
-    })
+    await complete(f, first!)
 
-    // Guard proof: enqueue without `replace`; the completed job absorbs the request.
+    // Guard proof: put without `replace`; the completed job absorbs the request.
     await f.indexing.request("thr_1")
-    expect((await claimAll(f)).map((job) => job.id)).toEqual([first!.id])
+    expect((await claimAll(f)).map((job) => job.key)).toEqual(["thr_1"])
   })
 
   test("the repair pass asks for every conversation behind, and leaves a deferred one waiting", async () => {
@@ -585,8 +583,8 @@ describe("agent turn indexing", () => {
   })
 
   test("one thread is indexed by one worker at a time", async () => {
-    // Guard proof: name each job by the thread's revision again; the second turn's job is claimed
-    // beside the first, and both pay for the same turns.
+    // Guard proof: key each job by the thread's revision; the second turn's job is claimed beside
+    // the first, and both pay for the same turns.
     const f = fixture()
     await f.conversation("thr_1")
     await f.turn("thr_1", 1)
@@ -600,24 +598,29 @@ describe("agent turn indexing", () => {
     await f.turn("thr_1", 2)
     await f.indexing.request("thr_1")
     await f.indexing.repair()
-    expect(await claimAll(f, "other-worker")).toEqual([])
+    expect(await claimAll(f)).toEqual([])
 
-    await f.queues.turnIndexing.complete({
-      projectId: f.projectId,
-      jobId: first!.id,
-      leaseId: first!.leaseId,
-    })
-    expect((await claimAll(f, "other-worker")).map((job) => job.id)).toEqual([first!.id])
+    await complete(f, first!)
+    expect((await claimAll(f)).map((job) => job.key)).toEqual(["thr_1"])
   })
 })
 
-async function claimAll(f: ReturnType<typeof fixture>, workerId = "test") {
-  const claimed = await f.queues.turnIndexing.claim({
-    projectId: f.projectId,
-    workerId,
-    limit: 100,
-  })
-  return claimed.map(({ job, leaseId }) => ({ ...job, leaseId }))
+/** Every thread index job ready now, as claims a worker holds. */
+async function claimAll(f: ReturnType<typeof fixture>) {
+  const claimed: ClaimedJob[] = []
+  for (;;) {
+    const job = await f.storage.jobs.claimNext({
+      projectId: f.projectId,
+      kinds: ["agent.thread.index"],
+    })
+    if (!job) return claimed
+    claimed.push(job)
+  }
+}
+
+async function complete(f: ReturnType<typeof fixture>, job: ClaimedJob) {
+  const { projectId, kind, key, execution } = job
+  await f.storage.jobs.complete({ projectId, kind, key, executionToken: execution.token })
 }
 
 function fileRef(name: string): FileRef {

@@ -211,6 +211,16 @@ export async function lockAdvisoryKeys(sql: SQLClient, keys: readonly string[]):
   `
 }
 
+/** `lockAdvisoryKeys` for one key, without waiting: false when another transaction holds it. */
+export async function tryLockAdvisoryKey(sql: SQLClient, key: string): Promise<boolean> {
+  const [first, second] = advisoryLockParts(key)
+  const [row] = await sql<{ locked: boolean }[]>`
+    SELECT pg_try_advisory_xact_lock(${first}::integer # ${sql.unsafe(PG_LOCK_SCOPE_MASK)}, ${second}::integer) AS locked
+  `
+
+  return row?.locked === true
+}
+
 /** 0 on production's sessions; on a branch's, a hash of its lock scope. */
 export const PG_LOCK_SCOPE_MASK = `coalesce(hashtext(nullif(current_setting('${PG_LOCK_SCOPE_SETTING}', true), '')), 0)`
 

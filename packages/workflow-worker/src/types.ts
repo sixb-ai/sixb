@@ -1,14 +1,13 @@
 import type {
   DomainEventLog,
   OntologyDefinitionCatalog,
-  Queues,
   Sixb,
   SixbFailure,
   Storage,
   WorkflowStepOutputs,
 } from "@sixb/core"
 import type { LoggingService } from "@sixb/core/internal/logging"
-import type { HeldRunClaim } from "@sixb/core/internal/workers"
+import type { HeldRun } from "@sixb/core/internal/workers"
 import type {
   WorkflowNodeRunRecord,
   WorkflowRunExecution,
@@ -24,7 +23,6 @@ export interface WorkflowWorkerContext {
   readonly projectId: string
   readonly ontology: OntologyDefinitionCatalog
   readonly storage: Storage
-  readonly queues: Queues
   readonly workflowRuns: WorkflowRunStorage
   /** Where the children a workflow node starts are announced. */
   readonly events: Pick<DomainEventLog, "emit">
@@ -58,8 +56,8 @@ export type WorkflowRunFailureReporter = (
 
 export interface RunWorkflowJobInput {
   readonly runtime: WorkflowWorkerContext
-  /** The run this delivery holds, and whether an earlier execution already worked on it. */
-  readonly claim: HeldRunClaim<WorkflowRunRecord>
+  /** The run this claim holds, and whether an earlier execution already worked on it. */
+  readonly claim: HeldRun<WorkflowRunRecord>
   readonly job: WorkflowJob
   readonly signal?: AbortSignal
   readonly observer?: WorkflowRunObserver

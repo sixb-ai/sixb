@@ -11,7 +11,7 @@ import {
 } from "@sixb/core/internal/artifacts/publish"
 import { findMediaTranscriber, type MediaTranscriber } from "@sixb/core/internal/runtime"
 import { parseArtifactMediaProbe } from "@sixb/core/internal/storage"
-import type { ArtifactMediaRequestedQueueJob } from "@sixb/core/queues"
+import { type Job, jobName } from "@sixb/core/internal/workers"
 import type {
   ArtifactMediaFilmstrip,
   ArtifactMediaPart,
@@ -67,7 +67,7 @@ const SCRIPT_PARTS: Partial<Record<ArtifactMediaPartName, string>> = {
  */
 export async function deriveArtifactMedia(input: {
   readonly host: MediaHost
-  readonly job: ArtifactMediaRequestedQueueJob
+  readonly job: Job<"artifact.media">
   readonly signal: AbortSignal
 }): Promise<void> {
   const { host, job } = input
@@ -116,7 +116,7 @@ export async function deriveArtifactMedia(input: {
         sandbox,
         signal,
         file,
-        jobId: job.id,
+        jobId: jobName(job),
         probe: before.probe.status === "ready" ? before.probe : undefined,
         keepProbe: (probe) => keep({ probe }),
         // What is left of the attempt once the media is probed, its transcription aside.
@@ -159,7 +159,7 @@ export async function deriveArtifactMedia(input: {
 /** How many attempts were made at a media since it was last asked for, as what is kept says. */
 export async function mediaAttempts(input: {
   readonly host: Pick<RenderHost, "id" | "storage">
-  readonly job: ArtifactMediaRequestedQueueJob
+  readonly job: Job<"artifact.media">
 }): Promise<number> {
   const { digest } = input.job.payload.file
   const [kept] =
@@ -176,7 +176,7 @@ export async function mediaAttempts(input: {
  */
 export async function failArtifactMedia(input: {
   readonly host: Pick<RenderHost, "id" | "storage">
-  readonly job: ArtifactMediaRequestedQueueJob
+  readonly job: Job<"artifact.media">
 }): Promise<void> {
   const artifacts = input.host.storage.artifacts
   if (!artifacts) return
@@ -435,7 +435,7 @@ async function transcribe(input: {
   readonly host: MediaHost
   readonly transcriber: MediaTranscriber
   readonly file: FileRef
-  readonly job: ArtifactMediaRequestedQueueJob
+  readonly job: Job<"artifact.media">
   /** The attempt at the media, which the model's calls are recorded under. */
   readonly attempt: number
   readonly audio: Uint8Array
@@ -445,7 +445,7 @@ async function transcribe(input: {
   try {
     const output = await input.transcriber.transcribe({
       digest: file.digest,
-      jobId: input.job.id,
+      jobId: jobName(input.job),
       attempt: input.attempt,
       audio: { data: input.audio, mediaType: "audio/mpeg" },
       signal: input.signal,

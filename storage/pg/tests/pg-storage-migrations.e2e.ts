@@ -19,9 +19,9 @@ import {
   createTestAgentExecution,
   createTestWorkflowExecution,
   startTestProjectionRun,
-  startTestRun,
   startTestSyncRun,
   startTestWebhookRun,
+  startTestWorkflowRun,
 } from "@sixb/core/testing"
 import { PostgresStorage } from "../src"
 import {
@@ -176,6 +176,8 @@ const SHIPPED_MIGRATIONS = [
   "135-workflow-children",
   "136-workflow-run-retries",
   "137-sync-pipeline-run-joins",
+  "138-run-claims",
+  "139-jobs",
 ]
 
 const steps = postgresStorageMigrations.steps
@@ -670,10 +672,9 @@ describe("Postgres storage migrations", () => {
           runId,
         })
         await queueOlderWorkflowRun(sql, { projectId: "project-a", runId, executionId })
-        await startTestRun(runs, { projectId: "project-a", id: runId })
 
-        // What the older version's start and its two separate waits wrote: this version's
-        // `nodes.start` also writes a column 130 doesn't have yet.
+        // What the older version's start and its two separate waits wrote: this version's claim and
+        // `nodes.start` also write columns 130 doesn't have yet.
         await sql.unsafe(
           `INSERT INTO workflow_node_runs (project_id, id, workflow_run_id, workflow_id, node_index,
              node_type, node_id, node_key, status, input, started_at)
@@ -682,8 +683,8 @@ describe("Postgres storage migrations", () => {
           [`${runId}:node:0`, runId, nodeType]
         )
         await sql.unsafe(
-          `UPDATE workflow_runs SET status = 'waiting', execution_token = NULL,
-             execution_queue_lease_expires_at = NULL WHERE id = $1`,
+          `UPDATE workflow_runs SET status = 'waiting', attempt = 1, started_at = now(),
+             execution_token = NULL, execution_queue_lease_expires_at = NULL WHERE id = $1`,
           [runId]
         )
       }
@@ -2430,6 +2431,45 @@ describe("Postgres storage migrations", () => {
     })
   })
 
+  test("asks for a check of each video generation still pending at the upgrade", async () => {
+    // Removal proof: drop the INSERT from 138; a pending generation waits on a queue job that no
+    // longer runs, and its budget stays reserved.
+    const index = indexOf("139-jobs")
+    await withDatabase({ migrateThrough: index }, async ({ sql, context }) => {
+      await sql.unsafe(`
+        INSERT INTO executions (
+          project_id, id, executor_kind, executor_id, source_kind, source_id,
+          correlation_id, authority_kind, authority_primitive_kind, authority_primitive_id,
+          created_at
+        ) VALUES
+          ('project-a', 'execution-1', 'workflow', 'videos', 'event', 'event-1', 'videos', 'trustedPrimitive', 'workflow', 'videos', '2026-11-01T12:00:00.000Z');
+
+        INSERT INTO ai_model_call_operations (
+          project_id, call_id, execution_id, attempt, model_kind, provider_id, model_id,
+          request, reserved, status, error, result, created_at, settled_at
+        ) VALUES
+          ('project-a', 'call-pending', 'execution-1', 1, 'video', 'test', 'director', '{}', true, 'pending', NULL, NULL, '2026-11-01T12:00:00.000Z', NULL),
+          ('project-a', 'call-failed', 'execution-1', 1, 'video', 'test', 'director', '{}', true, 'failed', 'gone', '{}', '2026-11-01T12:00:00.000Z', '2026-11-01T12:05:00.000Z');
+      `)
+
+      await steps[index]!.up(context)
+
+      const rows = await sql`
+        SELECT project_id, kind, key, payload, state, attempt FROM jobs ORDER BY key
+      `
+      expect([...rows]).toEqual([
+        {
+          project_id: "project-a",
+          kind: "agent.model-call.check",
+          key: "call-pending",
+          payload: { callId: "call-pending" },
+          state: "waiting",
+          attempt: 0,
+        },
+      ])
+    })
+  })
+
   test("dirty migration history blocks storage migrations", async () => {
     // A started row above the applied ones: a dirty history has to block a schema that is
     // otherwise current, which is the case an operator actually meets after a migration was
@@ -2659,13 +2699,11 @@ async function seedExistingStoreRows(storage: PostgresStorage): Promise<void> {
     syncId: "sync-orders",
     datasetId: "raw.orders",
     mode: "snapshot",
-    startedAt: new Date("2026-04-19T12:00:00.000Z"),
   })
   await storage.syncRuns.finish({
     id: "run-1",
     projectId: "project-a",
     status: "succeeded",
-    finishedAt: new Date("2026-04-19T12:00:01.000Z"),
     rowsRead: 10,
     output: {
       datasetId: "raw.orders",
@@ -2690,7 +2728,6 @@ async function seedExistingStoreRows(storage: PostgresStorage): Promise<void> {
       ownershipHash: "ownership-1",
     },
     target: { objectTypeId: "Room" },
-    startedAt: new Date("2026-04-19T12:00:00.000Z"),
   })
   await storage.projectionRuns.finish({
     id: "proj-run-1",
@@ -2699,7 +2736,6 @@ async function seedExistingStoreRows(storage: PostgresStorage): Promise<void> {
     executionToken: projectionRun.execution.executionToken,
     protocol: "replacement",
     status: "succeeded",
-    finishedAt: new Date("2026-04-19T12:00:01.000Z"),
     progress: { sourceRowsRead: 4 },
   })
   const workflowExecutionId = await createTestWorkflowExecution(storage.executions, {
@@ -2715,19 +2751,16 @@ async function seedExistingStoreRows(storage: PostgresStorage): Promise<void> {
     input: {
       transactionId: "txn-1",
     },
-    queuedAt: new Date("2026-04-19T11:59:59.000Z"),
   })
-  await startTestRun(storage.workflowRuns, {
+  await startTestWorkflowRun(storage.workflowRuns, {
     id: "workflow-run-1",
     projectId: "project-a",
-    startedAt: new Date("2026-04-19T12:00:00.000Z"),
   })
   await storage.workflowRuns.finish({
     id: "workflow-run-1",
     projectId: "project-a",
     status: "succeeded",
     output: { transactionId: "txn-1" },
-    finishedAt: new Date("2026-04-19T12:00:01.000Z"),
   })
   await startTestWebhookRun(storage, {
     id: "webhook-run-1",

@@ -3,7 +3,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type SandboxFactory,
   SixbHost,
@@ -28,7 +27,6 @@ const sandboxes: SandboxFactory = {
 function createApp(options: { readonly sandboxes?: boolean } = {}) {
   const storage = new InMemoryStorage()
   const blobStorage = new InMemoryBlobStorage()
-  const queues = new InMemoryQueues()
   const host = new SixbHost({
     id: PROJECT_ID,
     ontology: [],
@@ -36,7 +34,6 @@ function createApp(options: { readonly sandboxes?: boolean } = {}) {
     storage,
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage,
-    queues,
     ...(options.sandboxes === false ? {} : { sandboxes }),
     auth: { id: "test", kind: "dev" as const },
   })
@@ -51,7 +48,7 @@ function createApp(options: { readonly sandboxes?: boolean } = {}) {
       mediaType,
     }),
   })
-  return { app, storage, blobStorage, queues, put }
+  return { app, storage, blobStorage, put }
 }
 
 async function session(storage: InMemoryStorage, userId: string) {

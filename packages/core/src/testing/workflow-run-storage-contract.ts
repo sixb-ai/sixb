@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import type { RunExecution, Storage, WorkflowRunStorage } from "../storage"
 import { isStorageSerializationFailure } from "../storage/errors"
+import { claimTestRun } from "./run-claim"
 import { createTestWorkflowExecution } from "./workflow-execution"
 
 export type WorkflowRunStorageContractStorage = Pick<
@@ -18,6 +19,10 @@ export interface WorkflowRunStorageContractSuiteOptions<
 
 const projectId = "workflow-run-contract"
 const workflowId = "resolve-invoice"
+/** The workflows the claiming worker defines. */
+const definitionHashes: ReadonlyMap<string, string> = new Map([
+  [workflowId, "resolve-invoice-shape"],
+])
 
 // In the future: whether a write with no token may pass reads the clock, and these leases are live.
 const at = (time: string) => new Date(`2100-06-01T${time}:00.000Z`)
@@ -43,12 +48,12 @@ export function runWorkflowRunStorageContractSuite<
     test("a run's node runs come in node order, whenever each started", async () => {
       await withStorage(async (storage) => {
         const runs = requireRuns(storage)
-        await startRun(storage, "run", "worker")
+        const worker = await startRun(storage, "run")
 
         // Twelve nodes in one millisecond, and one whose worker's clock ran behind: by start time
         // and id, `node:10` would come before `node:2`.
         for (let index = 0; index < 12; index++) {
-          await startNode(runs, "run", index, "worker", index === 5 ? at("11:59") : at("12:00"))
+          await startNode(runs, "run", index, worker, index === 5 ? at("11:59") : at("12:00"))
         }
 
         const ascending = await runs.nodes.list({ projectId, workflowRunId: "run", order: "asc" })
@@ -63,8 +68,8 @@ export function runWorkflowRunStorageContractSuite<
     test("a park moves the run and its node to waiting, fenced by the execution's token", async () => {
       await withStorage(async (storage) => {
         const runs = requireRuns(storage)
-        await startRun(storage, "run", "worker")
-        await startNode(runs, "run", 0, "worker")
+        const worker = await startRun(storage, "run")
+        await startNode(runs, "run", 0, worker)
 
         const stale = await runs
           .park({ ...park("run", 0), executionToken: "stale" })
@@ -72,7 +77,7 @@ export function runWorkflowRunStorageContractSuite<
         expect(stale).toBeInstanceOf(Error)
         expect(await runs.getById({ projectId, id: "run" })).toMatchObject({ status: "running" })
 
-        const parked = await runs.park({ ...park("run", 0), executionToken: "worker" })
+        const parked = await runs.park({ ...park("run", 0), executionToken: worker })
 
         expect(parked.run).toMatchObject({
           status: "waiting",
@@ -90,21 +95,21 @@ export function runWorkflowRunStorageContractSuite<
     test("a park needs one of the run's running nodes", async () => {
       await withStorage(async (storage) => {
         const runs = requireRuns(storage)
-        await startRun(storage, "run", "worker")
-        await startNode(runs, "run", 0, "worker")
+        const worker = await startRun(storage, "run")
+        await startNode(runs, "run", 0, worker)
         await runs.nodes.finish({
           projectId,
           id: "run:node:0",
           status: "succeeded",
           output: {},
-          executionToken: "worker",
+          executionToken: worker,
         })
 
         const finished = await runs
-          .park({ ...park("run", 0), executionToken: "worker" })
+          .park({ ...park("run", 0), executionToken: worker })
           .catch((error) => error)
         const unknown = await runs
-          .park({ ...park("run", 1), executionToken: "worker" })
+          .park({ ...park("run", 1), executionToken: worker })
           .catch((error) => error)
 
         expect(finished).toBeInstanceOf(Error)
@@ -116,8 +121,8 @@ export function runWorkflowRunStorageContractSuite<
     test("what a wait needs commits with its park, or neither does", async () => {
       await withStorage(async (storage) => {
         const runs = requireRuns(storage)
-        await startRun(storage, "run", "worker")
-        await startNode(runs, "run", 0, "worker")
+        const worker = await startRun(storage, "run")
+        await startNode(runs, "run", 0, worker)
 
         // What the run waits for is recorded with its park: here, the execution of an agent step.
         const waitedFor = "execution:waited-for"
@@ -137,7 +142,7 @@ export function runWorkflowRunStorageContractSuite<
         expect(stale).toBeInstanceOf(Error)
         expect(await storage.executions.getById({ projectId, id: waitedFor })).toBeNull()
 
-        await parkWithExecution("worker")
+        await parkWithExecution(worker)
 
         expect(await runs.getById({ projectId, id: "run" })).toMatchObject({ status: "waiting" })
         expect(await storage.executions.getById({ projectId, id: waitedFor })).toMatchObject({
@@ -149,13 +154,13 @@ export function runWorkflowRunStorageContractSuite<
     test("a park at a known time is due then", async () => {
       await withStorage(async (storage) => {
         const runs = requireRuns(storage)
-        await startRun(storage, "run", "worker")
-        await startNode(runs, "run", 0, "worker")
+        const worker = await startRun(storage, "run")
+        await startNode(runs, "run", 0, worker)
 
         const { run } = await runs.park({
           ...park("run", 0),
           wakeAt: at("12:05"),
-          executionToken: "worker",
+          executionToken: worker,
         })
 
         expect(run.wait?.wakeAt?.toISOString()).toBe(at("12:05").toISOString())
@@ -220,8 +225,8 @@ export function runWorkflowRunStorageContractSuite<
     test("a wake that lands while the run runs is kept for its park on that node", async () => {
       await withStorage(async (storage) => {
         const runs = requireRuns(storage)
-        await startRun(storage, "run", "worker")
-        await startNode(runs, "run", 0, "worker")
+        const worker = await startRun(storage, "run")
+        await startNode(runs, "run", 0, worker)
 
         // Between a resume and its next park: what the run will wait on has already ended.
         const kept = await runs.wake({
@@ -233,7 +238,7 @@ export function runWorkflowRunStorageContractSuite<
         expect(kept).toMatchObject({ earlier: true, run: { status: "running" } })
         expect(kept?.run.wait).toBeUndefined()
 
-        const { run } = await runs.park({ ...park("run", 0), executionToken: "worker" })
+        const { run } = await runs.park({ ...park("run", 0), executionToken: worker })
 
         expect(run.wait).toMatchObject({ nodeRunId: "run:node:0", wakeAt: at("12:01") })
         expect(await dueIds(runs, at("12:01"))).toEqual(["run"])
@@ -243,11 +248,11 @@ export function runWorkflowRunStorageContractSuite<
     test("a wake kept for one node does not make a park on another due", async () => {
       await withStorage(async (storage) => {
         const runs = requireRuns(storage)
-        await startRun(storage, "run", "worker")
-        await startNode(runs, "run", 0, "worker")
+        const worker = await startRun(storage, "run")
+        await startNode(runs, "run", 0, worker)
 
         await runs.wake({ projectId, id: "run", nodeRunId: "run:node:9", wakeAt: at("12:01") })
-        const { run } = await runs.park({ ...park("run", 0), executionToken: "worker" })
+        const { run } = await runs.park({ ...park("run", 0), executionToken: worker })
 
         expect(run.wait?.wakeAt).toBeUndefined()
         expect(await dueIds(runs, at("13:00"))).toEqual([])
@@ -270,16 +275,16 @@ export function runWorkflowRunStorageContractSuite<
     test("a cancel ends the run and its running and waiting nodes, with no token", async () => {
       await withStorage(async (storage) => {
         const runs = requireRuns(storage)
-        await startRun(storage, "run", "worker")
-        await startNode(runs, "run", 0, "worker")
+        const worker = await startRun(storage, "run")
+        await startNode(runs, "run", 0, worker)
         await runs.nodes.finish({
           projectId,
           id: "run:node:0",
           status: "succeeded",
           output: {},
-          executionToken: "worker",
+          executionToken: worker,
         })
-        await startNode(runs, "run", 1, "worker")
+        await startNode(runs, "run", 1, worker)
 
         const cancelled = await runs.cancel({ projectId, id: "run", cancelledAt: at("12:30") })
         const again = await runs
@@ -291,7 +296,7 @@ export function runWorkflowRunStorageContractSuite<
             id: "run:node:1",
             status: "succeeded",
             output: {},
-            executionToken: "worker",
+            executionToken: worker,
           })
           .catch((error) => error)
 
@@ -422,14 +427,11 @@ function requireRuns(storage: WorkflowRunStorageContractStorage): WorkflowRunSto
 }
 
 function held(token: string): RunExecution {
-  return { token, queueLeaseExpiresAt: lease }
+  return { token, leaseExpiresAt: lease }
 }
 
-async function startRun(
-  storage: WorkflowRunStorageContractStorage,
-  id: string,
-  token: string
-): Promise<void> {
+/** Queues a run and claims it as a worker does: the token its claim holds it under. */
+async function startRun(storage: WorkflowRunStorageContractStorage, id: string): Promise<string> {
   const runs = requireRuns(storage)
   const executionId = await createTestWorkflowExecution(storage.executions, {
     projectId,
@@ -438,7 +440,8 @@ async function startRun(
   })
 
   await runs.queue({ id, projectId, executionId, workflowId, input: {}, queuedAt: at("12:00") })
-  await runs.startOrReclaim({ projectId, id, execution: held(token), claimedAt: at("12:00") })
+  const { execution } = await claimTestRun(runs, { projectId, id, definitionHashes })
+  return execution.token
 }
 
 async function startNode(
@@ -466,9 +469,9 @@ async function startNode(
 /** A run parked on its first node, an agent step that has not ended yet. */
 async function parkedRun(storage: WorkflowRunStorageContractStorage, id: string): Promise<void> {
   const runs = requireRuns(storage)
-  await startRun(storage, id, `worker:${id}`)
-  await startNode(runs, id, 0, `worker:${id}`)
-  await runs.park({ ...park(id, 0), executionToken: `worker:${id}` })
+  const token = await startRun(storage, id)
+  await startNode(runs, id, 0, token)
+  await runs.park({ ...park(id, 0), executionToken: token })
 }
 
 function park(runId: string, nodeIndex: number) {

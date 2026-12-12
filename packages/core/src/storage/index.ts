@@ -637,6 +637,19 @@ export {
 } from "./file-upload-sessions"
 export type { InMemoryStorageOptions } from "./in-memory"
 export { InMemoryStorage } from "./in-memory"
+export type {
+  ClaimedJob,
+  ClaimNextJobInput,
+  JobExecution,
+  JobLeaseInput,
+  JobRecord,
+  JobRef,
+  JobReplacement,
+  JobState,
+  JobStorage,
+  PutJobInput,
+  RetryJobInput,
+} from "./jobs"
 export type { LakeRetentionRunRecord, LakeRetentionRunStorage } from "./lake-retention-runs"
 export type {
   MaintenanceHeartbeatRecord,
@@ -933,16 +946,17 @@ export {
 } from "./pipeline-runs"
 export type {
   AdvanceProjectionTelemetryCheckpointInput,
-  FailProjectionRunEnqueueInput,
+  CancelQueuedProjectionRunInput,
+  ClaimedProjectionRun,
   FindSupersedingProjectionRunInput,
   FinishProjectionRunInput,
   LinkProjectionRunRecord,
   LinkProjectionTarget,
-  ListLapsedProjectionRunsInput,
   ListLatestProjectionRunsInput,
   ListLatestProjectionRunsResult,
   ListProjectionRunsInput,
   ListProjectionRunsResult,
+  ListQueuedProjectionRunsInput,
   LockProjectionRunForMaterializationInput,
   ObjectProjectionRunRecord,
   ObjectProjectionTarget,
@@ -959,7 +973,6 @@ export type {
   QueueProjectionRunInput,
   RecordProjectionAttemptFailureInput,
   RecordProjectionMissingTargetInput,
-  StartOrReclaimProjectionRunInput,
   TelemetryProjectionRunRecord,
   UpdateProjectionRunInput,
 } from "./projection-runs"
@@ -968,15 +981,16 @@ export {
   PROJECTION_RUN_FAILURE_CODES,
   PROJECTION_RUN_PROGRESS_KEYS,
   ProjectionRunError,
-  ProjectionRunHeldError,
 } from "./projection-runs"
 export type {
-  ClaimRunInput,
-  ConfirmRunExecutionInput,
+  CancelLostRunInput,
+  ClaimNextRunInput,
+  HandBackRunInput,
   ListLostRunsInput,
-  ReleaseRunExecutionInput,
-  RunClaim,
+  LostRunBounds,
+  RenewRunInput,
   RunExecution,
+  TakenRun,
 } from "./run-claim"
 export type {
   RecordRunJoinInput,
@@ -1060,17 +1074,17 @@ export {
   WebhookRunError,
 } from "./webhook-runs"
 export type {
+  CancelLostWorkflowRunInput,
   CancelledWorkflowRun,
   CancelQueuedWorkflowChildRunsInput,
   CancelWorkflowAgentNodeRunInput,
   CancelWorkflowRunInput,
-  ClaimWorkflowRunInput,
-  ConfirmWorkflowAgentNodeRunExecutionOwnershipInput,
-  ConfirmWorkflowRunExecutionOwnershipInput,
+  ClaimNextWorkflowRunInput,
   CreateWorkflowAgentNodeRunInput,
   FinishWorkflowAgentNodeRunInput,
   FinishWorkflowNodeRunInput,
   FinishWorkflowRunInput,
+  HandBackWorkflowAgentNodeRunInput,
   ListDueWorkflowRunsInput,
   ListLatestWorkflowRunsInput,
   ListLatestWorkflowRunsResult,
@@ -1087,17 +1101,16 @@ export type {
   QueueWorkflowChildRunInput,
   QueueWorkflowChildRunsInput,
   QueueWorkflowRunInput,
-  ReclaimWorkflowAgentNodeRunInput,
   RecordWorkflowRunDefinitionInput,
   RecordWorkflowRunJoinInput,
   RegisterWorkflowDefinitionsInput,
+  RenewWorkflowAgentNodeRunInput,
   RestartWorkflowNodeRunInput,
   ResumedWorkflowRun,
   ResumeWorkflowNodeRunInput,
   ResumeWorkflowRunInput,
   RetryWorkflowNodeRunInput,
   RetryWorkflowRunInput,
-  StartWorkflowAgentNodeRunInput,
   StartWorkflowNodeRunInput,
   WakeWorkflowRunInput,
   WokenWorkflowRun,
@@ -1119,7 +1132,6 @@ export type {
   WorkflowNodeRunStorage,
   WorkflowNodeRunType,
   WorkflowNodeShape,
-  WorkflowRunClaim,
   WorkflowRunExecution,
   WorkflowRunFailureCode,
   WorkflowRunJoinRecord,

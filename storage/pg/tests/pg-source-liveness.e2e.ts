@@ -7,7 +7,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   prop,
   SixbHost,
 } from "@sixb/core"
@@ -321,7 +320,6 @@ async function devicePublisher() {
     storage,
     lakeStorage: new InMemoryLakeStorage(),
     broker: new InMemoryBroker(),
-    queues: new InMemoryQueues(),
     blobStorage: new InMemoryBlobStorage(),
   })
   await host.closeBroker()

@@ -7,7 +7,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type ProjectionDefinition,
   prop,
@@ -56,7 +55,6 @@ function createDependencies(
 ) {
   const storage = new InMemoryStorage()
   const lakeStorage = new InMemoryLakeStorage()
-  const queues = new InMemoryQueues()
   const host = new SixbHost({
     id: "projection-dispatch-tests",
     ontology: [Device],
@@ -64,12 +62,11 @@ function createDependencies(
     blobStorage: new InMemoryBlobStorage(),
     storage,
     lakeStorage,
-    queues,
     datasets: [devices],
     projections: [projection],
     ...(onError ? { onError } : {}),
   })
-  return { host, lakeStorage, queues, storage }
+  return { host, lakeStorage, storage }
 }
 
 async function commitDevicesVersion(
@@ -160,8 +157,8 @@ describe("ProjectionRunDispatcher", () => {
     })
   })
 
-  test("persists the execution and queued run before publishing their run identity", async () => {
-    const { host, lakeStorage, queues, storage } = createDependencies()
+  test("persists the execution and the queued run, and nothing else", async () => {
+    const { host, lakeStorage, storage } = createDependencies()
     await storage.auth.users.create({
       id: "requester",
       projectId: host.id,
@@ -188,19 +185,6 @@ describe("ProjectionRunDispatcher", () => {
       mode: "snapshot",
     })
     const version = await commitDevicesVersion(lakeStorage)
-    let observedAdmission = false
-    const enqueue = queues.projections.enqueue.bind(queues.projections)
-    queues.projections.enqueue = async (input) => {
-      const runId = input.jobs[0]?.payload.runId
-      const run = runId
-        ? await storage.projectionRuns.getById({ projectId: host.id, id: runId })
-        : null
-      const execution = run
-        ? await storage.executions.getById({ projectId: host.id, id: run.executionId })
-        : null
-      observedAdmission = run?.status === "queued" && execution !== null
-      return enqueue(input)
-    }
 
     const result = await new ProjectionRunDispatcher(host).dispatch(dispatchInput(version))
     const run = await storage.projectionRuns.getById({ projectId: host.id, id: result.runId })
@@ -208,8 +192,12 @@ describe("ProjectionRunDispatcher", () => {
       ? await storage.executions.getById({ projectId: host.id, id: run.executionId })
       : null
 
-    expect(observedAdmission).toBe(true)
-    expect(result).toMatchObject({ jobId: result.runId, created: true })
+    expect(result).toEqual({
+      projectionId: deviceProjection.id,
+      runId: result.runId,
+      queuedAt: run!.queuedAt.toISOString(),
+      created: true,
+    })
     expect(run).toMatchObject({ status: "queued", attempt: 0, executionId: execution?.id })
     expect(execution).toMatchObject({
       requestedBy: { type: "user", id: "requester" },
@@ -225,50 +213,6 @@ describe("ProjectionRunDispatcher", () => {
         primitive: { kind: "projection", id: deviceProjection.id, runId: result.runId },
       },
     })
-    const [claimed] = await queues.projections.claim({ projectId: host.id, workerId: "test" })
-    expect(claimed?.job.payload).toEqual({ runId: result.runId })
-  })
-
-  test.each([
-    false,
-    true,
-  ])("recovers Projection publication (reply lost after enqueue: %s)", async (accepted) => {
-    const reports: SixbErrorContext[] = []
-    const { host, lakeStorage, queues, storage } = createDependencies(
-      deviceProjection,
-      (_error, context) => reports.push(context)
-    )
-    const version = await commitDevicesVersion(lakeStorage)
-    const enqueue = queues.projections.enqueue.bind(queues.projections)
-    let attempts = 0
-    queues.projections.enqueue = async (input) => {
-      attempts += 1
-      if (attempts === 1) {
-        if (accepted) await enqueue(input)
-        throw new Error("queue unavailable")
-      }
-      return enqueue(input)
-    }
-    const dispatcher = new ProjectionRunDispatcher(host)
-
-    await expect(dispatcher.dispatch(dispatchInput(version))).rejects.toThrow("queue unavailable")
-    const pending = (await storage.projectionRuns.list({ projectId: host.id })).runs[0]
-    expect(pending).toMatchObject({ status: "queued", attempt: 0 })
-    expect(pending?.error).toBeUndefined()
-    expect(reports).toEqual([])
-
-    const retried = await dispatcher.dispatch(dispatchInput(version))
-    const replayed = await dispatcher.dispatch(dispatchInput(version))
-    const run = await storage.projectionRuns.getById({ projectId: host.id, id: retried.runId })
-    expect(retried).toMatchObject({ created: false, jobId: retried.runId })
-    expect(replayed).toMatchObject({ created: false })
-    expect(replayed.jobId).toBe(retried.runId)
-    expect(run).toMatchObject({ executionId: pending?.executionId, status: "queued", attempt: 0 })
-    // A queued run may have survived a crash before enqueue. Reconfirm its stable job id.
-    expect(attempts).toBe(3)
-    expect(
-      await queues.projections.claim({ projectId: host.id, workerId: "test", limit: 10 })
-    ).toHaveLength(1)
   })
 
   test("reuses an admitted run without reading its version from the lake again", async () => {
@@ -332,7 +276,6 @@ describe("ProjectionRunDispatcher", () => {
       blobStorage: dependencies.host.blobStorage,
       storage: dependencies.storage,
       lakeStorage: dependencies.lakeStorage,
-      queues: dependencies.queues,
       datasets: [devices],
       projections: [revisedProjection],
     })

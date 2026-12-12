@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import { afterAll, beforeAll, describe, expect, mock, spyOn, test } from "bun:test"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -7,14 +7,15 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
 import { VIDEO_ENGINE, videoStills } from "@sixb/core/internal/artifacts/publish"
 import { emptyGrantIndex } from "@sixb/core/internal/authorization"
+import type { JobPayloads } from "@sixb/core/internal/workers"
 import { createTestSixb } from "@sixb/core/testing"
 import { LocalSandboxFactory } from "@sixb/sandboxes-local"
+import { InMemoryJobStorage } from "../../core/src/storage/jobs"
 import { RenderWorker } from "../src"
 import { startDownloadApi } from "./download-api"
 
@@ -106,14 +107,12 @@ describe.skipIf(!tools)("a video exported scene by scene", () => {
 
       const blobStorage = new InMemoryBlobStorage()
       const storage = new InMemoryStorage()
-      const queues = new InMemoryQueues()
       const host = new SixbHost({
         id: "video",
         ontology: [],
         storage,
         blobStorage,
         sandboxes: new LocalSandboxFactory({ isolation: "none" }),
-        queues,
         broker: new InMemoryBroker(),
         lakeStorage: new InMemoryLakeStorage(),
       })
@@ -128,16 +127,18 @@ describe.skipIf(!tools)("a video exported scene by scene", () => {
 
       // Every segment the worker is asked for, by its scene, or the sound.
       const segments: string[] = []
-      const enqueue = queues.renders.enqueue.bind(queues.renders)
-      queues.renders.enqueue = async (params) => {
-        for (const job of params.jobs) {
-          if (job.type === "artifact.video.segment.requested") {
-            const { segment } = job.payload
-            segments.push(segment.kind === "sound" ? "sound" : segment.scene)
-          }
+      // Storage hands out a proxy of its job store, so the store's own method is watched.
+      const putJob = InMemoryJobStorage.prototype.put
+      spyOn(InMemoryJobStorage.prototype, "put").mockImplementation(async function (
+        this: InMemoryJobStorage,
+        input
+      ) {
+        if (input.kind === "artifact.video.segment") {
+          const { segment } = input.payload as unknown as JobPayloads["artifact.video.segment"]
+          segments.push(segment.kind === "sound" ? "sound" : segment.scene)
         }
-        return enqueue(params)
-      }
+        return putJob.call(this, input)
+      })
 
       const put = async (path: string, body: string | Uint8Array): Promise<ArtifactFile> => ({
         path,
@@ -318,6 +319,7 @@ describe.skipIf(!tools)("a video exported scene by scene", () => {
       } finally {
         await worker.stop()
         api.close()
+        mock.restore()
       }
     },
     { timeout: 600_000 }

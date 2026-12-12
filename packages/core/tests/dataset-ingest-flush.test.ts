@@ -9,7 +9,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type MergeChange,
   type SixbErrorContext,
@@ -89,7 +88,6 @@ function setup(lakeStorage = new InMemoryLakeStorage()) {
   Object.defineProperty(storage, "datasetIngest", { value: new InMemoryDatasetIngestStorage() })
   const blobStorage = new InMemoryBlobStorage()
   const broker = new InMemoryBroker()
-  const queues = new InMemoryQueues()
   const reports: SixbErrorContext[] = []
   const host = new SixbHost({
     id: "ingest-flush-test",
@@ -98,7 +96,6 @@ function setup(lakeStorage = new InMemoryLakeStorage()) {
     lakeStorage,
     broker,
     storage,
-    queues,
     blobStorage,
     onError: (_error, context) => {
       reports.push(context)
@@ -123,11 +120,23 @@ function setup(lakeStorage = new InMemoryLakeStorage()) {
     await flushSixbErrors(host)
     return reports
   }
+  /** The keys of the flushes that wait, each claimed once. */
+  const waitingFlushes = async () => {
+    const keys: string[] = []
+    for (;;) {
+      const job = await storage.jobs.claimNext({
+        projectId: host.id,
+        kinds: ["dataset.ingest.flush"],
+      })
+      if (!job) return keys
+      keys.push(job.key)
+    }
+  }
 
   return {
     host,
     storage,
-    queues,
+    waitingFlushes,
     lakeStorage,
     blobStorage,
     broker,
@@ -367,7 +376,6 @@ test("a worker older than the API never refuses what the API stored", async () =
       lakeStorage,
       broker: new InMemoryBroker(),
       storage,
-      queues: new InMemoryQueues(),
       blobStorage: new InMemoryBlobStorage(),
       onError: (_error, context) => {
         reports.push(context)
@@ -838,7 +846,7 @@ test("a flush that spends its budget asks for the next job and leaves the rest",
   // waits with no request open.
   jest.useFakeTimers()
   const lakeStorage = new InMemoryLakeStorage()
-  const { host, storage, queues, ingest, flush } = setup(lakeStorage)
+  const { host, storage, waitingFlushes, ingest, flush } = setup(lakeStorage)
 
   // Two deliveries that each fill a batch.
   const batchOf = (from: number) =>
@@ -860,11 +868,7 @@ test("a flush that spends its budget asks for the next job and leaves the rest",
     { datasetId: contacts.id, pendingDeliveries: 1, leaseExpiresAt: null },
   ])
 
-  const queued = await queues.lake.claim({ projectId: host.id, workerId: "test", limit: 10 })
-  expect(queued.map(({ job }) => job.id)).toEqual([
-    `ingest-flush:${contacts.id}:0`,
-    `ingest-flush:${contacts.id}:2`,
-  ])
+  expect(await waitingFlushes()).toEqual([`${contacts.id}:0`, `${contacts.id}:2`])
 })
 
 test("an inline flush goes on past its budget, with no job for what remains", async () => {
@@ -872,7 +876,7 @@ test("an inline flush goes on past its budget, with no job for what remains", as
   // in an embedded server, where no worker would consume a job.
   jest.useFakeTimers()
   const lakeStorage = new InMemoryLakeStorage()
-  const { host, storage, queues, ingest } = setup(lakeStorage)
+  const { host, storage, waitingFlushes, ingest } = setup(lakeStorage)
 
   const batchOf = (from: number) =>
     Array.from({ length: 10_000 }, (_, index) =>
@@ -893,17 +897,16 @@ test("an inline flush goes on past its budget, with no job for what remains", as
 
   expect(await storage.datasetIngest.summarize({ projectId: host.id })).toEqual([])
 
-  // Only the job the first `ingest` queued, before the switch.
-  const queued = await queues.lake.claim({ projectId: host.id, workerId: "test", limit: 10 })
-  expect(queued.map(({ job }) => job.id)).toEqual([`ingest-flush:${contacts.id}:0`])
+  // Only the job the first `ingest` asked for, before the switch.
+  expect(await waitingFlushes()).toEqual([`${contacts.id}:0`])
 })
 
-test("a flush that spent its budget ends cleanly when the queue refuses the next job", async () => {
-  // Regression proof: call `enqueueIngestFlush` from `requestAgain`; the batch is committed, yet
-  // the attempt then fails and counts against the dataset.
+test("a flush that spent its budget ends cleanly when storage refuses the next job", async () => {
+  // Regression proof: call `putIngestFlush` from `requestAgain`; the batch is committed, yet the
+  // attempt then fails and counts against the dataset.
   jest.useFakeTimers()
   const lakeStorage = new InMemoryLakeStorage()
-  const { host, storage, queues, ingest, flush } = setup(lakeStorage)
+  const { host, storage, ingest, flush } = setup(lakeStorage)
 
   await ingest(contacts, change.upsert({ id: "1", name: "Ada" }))
   await ingest(contacts, change.upsert({ id: "2", name: "Grace" }))
@@ -911,8 +914,8 @@ test("a flush that spent its budget ends cleanly when the queue refuses the next
   const beginMerge = lakeStorage.beginMerge.bind(lakeStorage)
   lakeStorage.beginMerge = async (input) => {
     jest.setSystemTime(new Date(Date.now() + 31_000))
-    queues.lake.enqueue = async () => {
-      throw new Error("queue offline")
+    storage.jobs.put = async () => {
+      throw new Error("storage offline")
     }
     return beginMerge(input)
   }
@@ -938,11 +941,11 @@ test("a flush that spent its budget ends cleanly when the queue refuses the next
   ])
 })
 
-test("a flush that keeps failing keeps one request, so an outage queues no more jobs", async () => {
+test("a flush that keeps failing keeps one request, so an outage asks for no more jobs", async () => {
   // Regression proof: move the request in `acquire`; each attempt then lets a delivery open a new
   // request, whose job retries beside the others for as long as the outage lasts.
   const lakeStorage = new InMemoryLakeStorage()
-  const { host, queues, ingest, flush } = setup(lakeStorage)
+  const { waitingFlushes, ingest, flush } = setup(lakeStorage)
   lakeStorage.beginMerge = async () => {
     throw new Error("lake offline")
   }
@@ -954,11 +957,7 @@ test("a flush that keeps failing keeps one request, so an outage queues no more 
   await ingest(contacts, change.upsert({ id: "3", name: "Edsger" }))
 
   // Taking the batch closed the first request; the deliveries after it share the next.
-  const queued = await queues.lake.claim({ projectId: host.id, workerId: "test", limit: 10 })
-  expect(queued.map(({ job }) => job.id)).toEqual([
-    `ingest-flush:${contacts.id}:0`,
-    `ingest-flush:${contacts.id}:1`,
-  ])
+  expect(await waitingFlushes()).toEqual([`${contacts.id}:0`, `${contacts.id}:1`])
 })
 
 test("a second flush of the dataset waits for the first", async () => {

@@ -464,14 +464,14 @@ export interface AgentRunDiagnostic {
 }
 
 /**
- * Authorization state for the current queue delivery.
+ * Authorization state for the execution that holds the run.
  *
- * `queueLeaseExpiresAt` is a persisted projection of `ClaimedQueueJob.leaseExpiresAt`, not an
- * independently managed run lease. It may only be extended from a successful queue lease renewal.
+ * `leaseExpiresAt` is when the run's lease ends unless its runner renews it; renewals never
+ * move it backwards.
  */
 export interface AgentRunExecution {
   readonly token: string
-  readonly queueLeaseExpiresAt: Date
+  readonly leaseExpiresAt: Date
 }
 
 interface AgentRunRecordBase {
@@ -486,7 +486,7 @@ interface AgentRunRecordBase {
   readonly diagnostics?: readonly AgentRunDiagnostic[]
   /** Portable failure snapshot when the run did not succeed. */
   readonly error?: SixbFailure<AgentRunFailureCode>
-  /** Execution attempts: `0` while queued, `1` on first start, incremented on redelivery. */
+  /** Execution attempts: `0` while queued, `1` on first start, incremented by each reclaim. */
   readonly attempt: number
   readonly execution?: AgentRunExecution
   /**
@@ -673,7 +673,7 @@ export interface ConfirmAgentRunExecutionOwnershipInput {
   readonly projectId: string
   readonly executionToken: string
   /** Exact expiration returned by the queue claim or its latest successful renewal. */
-  readonly queueLeaseExpiresAt: Date
+  readonly leaseExpiresAt: Date
 }
 
 export interface RequestAgentRunCancelInput {
@@ -939,11 +939,11 @@ export interface AgentRunStore {
    * appends the trigger and the run.
    */
   createSubagent(input: CreateSubagentRunInput): Promise<SubagentRunRecord>
-  /** Transition a queued run to running and install the first delivery's execution token. */
+  /** Transition a queued run to running and install its first execution token. */
   start(input: StartAgentRunInput): Promise<AgentRunRecord>
   /** Finish a queued run before execution and release the thread's single-flight slot. */
   finishQueued(input: FinishQueuedAgentRunInput): Promise<AgentRunRecord>
-  /** Rotate the execution token for a redelivered running job (`attempt++`). */
+  /** Rotate the execution token of a running run another execution takes over (`attempt++`). */
   reclaim(input: ReclaimAgentRunInput): Promise<AgentRunRecord>
   /**
    * Project the queue's latest confirmed ownership expiration onto the current execution.

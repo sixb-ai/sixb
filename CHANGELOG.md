@@ -2,6 +2,25 @@
 
 Sixb packages are versioned independently. Each release entry names the packages that shipped.
 
+## Unreleased
+
+### Breaking changes
+
+- Background work waits in the project's storage, and workers claim it from there. The `queues`
+  slot is gone from `createSixb` and `SixbHost`, with the `Queues` contract, `InMemoryQueues`,
+  `@sixb/core/queues` and the `@sixb/queues-bullmq` package. Remove `queues` from
+  `sixb.config.ts` and `@sixb/queues-bullmq` from `package.json`. Redis is needed only for
+  `@sixb/broker-redis`.
+- Production roles refuse in-memory storage, as they refuse an in-memory broker: a worker on it
+  would claim only what its own process wrote. Use `@sixb/pg`.
+- Run responses and the workflow result no longer carry `jobId`, and neither does
+  `workflow.run.queued`.
+- `SIXB_VECTOR_CONCURRENCY` and `--vector-concurrency` are gone: vector indexing runs as jobs on
+  the orchestrator.
+- `sixb check` no longer prints a Queues row.
+- Run `sixb db migrate`: it adds the `jobs` table and renames each run's lease column. Work held
+  by workers of the previous release is redone after its lease.
+
 ## 2026-12-10 — Sixb 0.2.13
 
 0.2.13 lets an object type change under stored objects, with migrations a deploy checks and runs.

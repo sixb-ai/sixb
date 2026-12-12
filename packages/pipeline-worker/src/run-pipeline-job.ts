@@ -27,12 +27,12 @@ import type {
 } from "./types"
 
 /**
- * Run what is left of one Pipeline run this delivery holds, and record how it ended.
+ * Run what is left of one Pipeline run this worker holds, and record how it ended.
  *
  * A run that resumes goes through the steps in order and skips those on record as succeeded: the
  * first one that is not is where the last execution stopped.
  *
- * A stopped worker writes nothing here: the run stays running, and the next delivery takes it up.
+ * A stopped worker writes nothing here: the run stays running, and the next claim takes it up.
  */
 export async function runPipelineJob(input: RunPipelineJobInput): Promise<PipelineRunResult> {
   const { runtime, claim } = input
@@ -162,7 +162,7 @@ export async function runPipelineJob(input: RunPipelineJobInput): Promise<Pipeli
         if (status === "failed") input.onRunFailed?.(reportedError, run, failure)
         await notifyRunFinished(input.onRunFinished, run)
       } catch {
-        // The run did not transition: a later delivery, or the execution that holds it, ends it.
+        // The run did not transition: a later claim, or the execution that holds it, ends it.
       }
     }
 

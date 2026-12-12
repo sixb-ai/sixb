@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test"
-import { createTestWorkflowExecution } from "@sixb/core/testing"
+import { claimTestWorkflowRun, createTestWorkflowExecution } from "@sixb/core/testing"
 import { SQL } from "bun"
 import { PostgresStorage } from "../src"
 import { createTestStorage, disposeTestStorage, waitForLockWait } from "./helpers"
@@ -14,8 +14,6 @@ import { createTestStorage, disposeTestStorage, waitForLockWait } from "./helper
 // with serialization errors, and so do the batch and the park.
 
 const projectId = "children-isolation"
-const claimedAt = new Date("2100-06-01T12:00:00.000Z")
-const later = new Date("2100-06-01T12:10:00.000Z")
 const cleanups: (() => Promise<void>)[] = []
 
 afterEach(async () => {
@@ -52,7 +50,6 @@ async function parentWithTwoChildren(storage: PostgresStorage) {
   const runs = storage.workflowRuns
   const exec = (id: string, workflowId: string) =>
     createTestWorkflowExecution(storage.executions, { projectId, workflowId, runId: id })
-  const later = new Date("2100-06-01T12:10:00.000Z")
 
   await runs.queue({
     id: "p",
@@ -61,12 +58,7 @@ async function parentWithTwoChildren(storage: PostgresStorage) {
     projectId,
     input: {},
   })
-  await runs.startOrReclaim({
-    projectId,
-    id: "p",
-    execution: { token: "pt", queueLeaseExpiresAt: later },
-    claimedAt,
-  })
+  const pt = (await claimTestWorkflowRun(runs, { projectId, id: "p" })).execution.token
   await runs.nodes.start({
     projectId,
     id: "p:node:0",
@@ -77,7 +69,7 @@ async function parentWithTwoChildren(storage: PostgresStorage) {
     nodeId: "each",
     nodeKey: "each",
     input: { items: 3 },
-    executionToken: "pt",
+    executionToken: pt,
   })
 
   const child = async (item: number) => {
@@ -94,23 +86,18 @@ async function parentWithTwoChildren(storage: PostgresStorage) {
     projectId,
     parentRunId: "p",
     parentNodeRunId: "p:node:0",
-    executionToken: "pt",
+    executionToken: pt,
     siblingLimit: 2,
     runs: [await child(0), await child(1)],
   })
-  await runs.startOrReclaim({
-    projectId,
-    id: "p:workflow:0:0",
-    execution: { token: "c0", queueLeaseExpiresAt: later },
-    claimedAt,
-  })
+  const c0 = (await claimTestWorkflowRun(runs, { projectId, id: "p:workflow:0:0" })).execution.token
 
-  return { child }
+  return { child, pt, c0 }
 }
 
 test("a batch a caller opens as a transaction queues while a sibling ends, at REPEATABLE READ", async () => {
   const { storage, other } = await repeatableReadStorage(10)
-  const { child } = await parentWithTwoChildren(storage)
+  const { child, pt, c0 } = await parentWithTwoChildren(storage)
   const third = await child(2)
 
   // As `dispatchWorkflowChildren` does: one transaction, its snapshot taken before the batch.
@@ -120,7 +107,7 @@ test("a batch a caller opens as a transaction queues while a sibling ends, at RE
       await other.workflowRuns.finish({
         projectId,
         id: "p:workflow:0:0",
-        executionToken: "c0",
+        executionToken: c0,
         status: "succeeded",
         output: {},
       })
@@ -128,7 +115,7 @@ test("a batch a caller opens as a transaction queues while a sibling ends, at RE
         projectId,
         parentRunId: "p",
         parentNodeRunId: "p:node:0",
-        executionToken: "pt",
+        executionToken: pt,
         siblingLimit: 2,
         runs: [third],
       })
@@ -143,7 +130,7 @@ test("a batch a caller opens as a transaction queues while a sibling ends, at RE
 
 test("a park waits for a sibling's end holding the node, at REPEATABLE READ", async () => {
   const { storage, connectionString, schemaName } = await repeatableReadStorage(10)
-  await parentWithTwoChildren(storage)
+  const { pt } = await parentWithTwoChildren(storage)
 
   // A child's end holds the node's row: it took its counters down and has not committed yet.
   const holder = new SQL({ url: connectionString, max: 1 })
@@ -160,7 +147,7 @@ test("a park waits for a sibling's end holding the node, at REPEATABLE READ", as
         id: "p",
         nodeRunId: "p:node:0",
         reason: "children",
-        executionToken: "pt",
+        executionToken: pt,
       })
     )
     .then(
@@ -190,16 +177,17 @@ test("the last of 4 children ending together wakes each of 25 parents at REPEATA
   })
 
   const children: string[] = []
+  // The token each claim took its run under, by run id.
+  const tokens = new Map<string, string>()
+  const tokenOf = (id: string) => tokens.get(id) ?? ""
   for (let parent = 0; parent < 25; parent++) {
     const parentId = `history-${parent}`
     const nodeRunId = `${parentId}:node:0`
     await runs.queue({ ...(await queue(parentId, "history")), projectId, input: {} })
-    await runs.startOrReclaim({
-      projectId,
-      id: parentId,
-      execution: { token: parentId, queueLeaseExpiresAt: later },
-      claimedAt,
-    })
+    tokens.set(
+      parentId,
+      (await claimTestWorkflowRun(runs, { projectId, id: parentId })).execution.token
+    )
     await runs.nodes.start({
       projectId,
       id: nodeRunId,
@@ -210,7 +198,7 @@ test("the last of 4 children ending together wakes each of 25 parents at REPEATA
       nodeId: "classify",
       nodeKey: "classify",
       input: { items: 4 },
-      executionToken: parentId,
+      executionToken: tokenOf(parentId),
     })
 
     const batch = []
@@ -222,17 +210,13 @@ test("the last of 4 children ending together wakes each of 25 parents at REPEATA
       projectId,
       parentRunId: parentId,
       parentNodeRunId: nodeRunId,
-      executionToken: parentId,
+      executionToken: tokenOf(parentId),
       siblingLimit: 4,
       runs: batch,
     })
     for (const child of batch) {
-      await runs.startOrReclaim({
-        projectId,
-        id: child.id,
-        execution: { token: child.id, queueLeaseExpiresAt: later },
-        claimedAt,
-      })
+      const { execution } = await claimTestWorkflowRun(runs, { projectId, id: child.id })
+      tokens.set(child.id, execution.token)
       children.push(child.id)
     }
 
@@ -241,13 +225,13 @@ test("the last of 4 children ending together wakes each of 25 parents at REPEATA
       id: parentId,
       nodeRunId,
       reason: "children",
-      executionToken: parentId,
+      executionToken: tokenOf(parentId),
     })
   }
 
   await Promise.all(
     children.map((id) =>
-      runs.finish({ projectId, id, executionToken: id, status: "succeeded", output: {} })
+      runs.finish({ projectId, id, executionToken: tokenOf(id), status: "succeeded", output: {} })
     )
   )
 
@@ -260,7 +244,7 @@ test("the last of 4 children ending together wakes each of 25 parents at REPEATA
 // the serializable transaction, and decides on a snapshot older than the commits before it.
 test("an operation that needs READ COMMITTED refuses to join a SERIALIZABLE transaction", async () => {
   const { storage } = await repeatableReadStorage(4)
-  await parentWithTwoChildren(storage)
+  const { c0 } = await parentWithTwoChildren(storage)
 
   const refused = await storage
     .transaction(
@@ -268,7 +252,7 @@ test("an operation that needs READ COMMITTED refuses to join a SERIALIZABLE tran
         tx.workflowRuns?.finish({
           projectId,
           id: "p:workflow:0:0",
-          executionToken: "c0",
+          executionToken: c0,
           status: "succeeded",
           output: {},
         }),

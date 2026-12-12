@@ -162,12 +162,12 @@ describe("sixb build", () => {
       const config = `createSixb({
         broker: new InMemoryBroker(), storage: new InMemoryStorage(),
         lakeStorage: new InMemoryLakeStorage(), blobStorage: new InMemoryBlobStorage(),
-        queues: new InMemoryQueues(), tools,
+        tools,
       })`
       const files = {
         "sixb.config.ts": `
           import { createSixb, InMemoryBroker, InMemoryStorage, InMemoryLakeStorage,
-            InMemoryBlobStorage, InMemoryQueues } from "@sixb/core"
+            InMemoryBlobStorage } from "@sixb/core"
           import { tools } from "./connectors/exa"
           ${factory ? `export default async () => { await Promise.resolve(); return ${config} }` : `export const sixb = await ${config}`}
         `,

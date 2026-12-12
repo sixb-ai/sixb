@@ -12,8 +12,8 @@ export function throwIfAborted(signal: AbortSignal): void {
 
 /**
  * How a step or run ends. A step that throws an abort by itself cancelled its own work. Nothing
- * asks this of a worker being stopped, whose signal says only that the delivery ended: the run
- * stays running, and the next delivery takes it up.
+ * asks this of a worker being stopped, whose signal says only that the execution ended: the run
+ * stays running, and the next claim takes it up.
  */
 export function statusForFailure(
   error: unknown
@@ -38,7 +38,7 @@ export function requireFinishedAt(input: {
 }
 
 /**
- * A dataset version is durable but its record is not. The run stays running: the next delivery
+ * A dataset version is durable but its record is not. The run stays running: the next claim
  * finds the version by its producer and records it, so nothing is written twice.
  */
 export class CommitNotRecordedError extends Error {

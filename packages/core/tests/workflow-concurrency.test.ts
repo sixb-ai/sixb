@@ -6,14 +6,13 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   prop,
   ref,
   SixbHost,
   type WorkflowDefinition,
 } from "../src"
-import { createTestSixb } from "../src/testing"
+import { claimTestWorkflowRun, createTestSixb } from "../src/testing"
 import { workflowShape } from "../src/workflows"
 import { WorkflowRunDispatcher } from "../src/workflows/run-dispatch"
 
@@ -45,7 +44,6 @@ function createHost(workflows: readonly WorkflowDefinition[]) {
     storage: new InMemoryStorage(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     workflows,
   })
 }
@@ -185,7 +183,7 @@ describe("requesting a run under a concurrency key", () => {
     const otherThread = await request("thread-2")
 
     expect(first).toMatchObject({ runId: "first", created: true })
-    expect(second).toMatchObject({ runId: "first", created: false, jobId: "first:join" })
+    expect(second).toMatchObject({ runId: "first", created: false })
     expect(otherThread).toMatchObject({ created: true })
     expect(otherThread.runId).not.toBe("first")
 
@@ -212,11 +210,7 @@ describe("requesting a run under a concurrency key", () => {
       runId: "first",
       input: thread("t"),
     })
-    await runs.startOrReclaim({
-      projectId: host.id,
-      id: "first",
-      execution: { token: "first", queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
-    })
+    await claimTestWorkflowRun(runs, { projectId: host.id, id: "first" })
 
     const next = await sixb.workflows.requestById({ workflowId: workflow.id, input: thread("t") })
     expect(next.created).toBe(true)
@@ -231,15 +225,11 @@ describe("a request that joined, delivered again", () => {
     const runs = host.storage.workflowRuns
     if (!runs) throw new Error("[Test] Workflow run storage is not configured.")
 
-    await runs.startOrReclaim({
-      projectId: host.id,
-      id: runId,
-      execution: { token: runId, queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
-    })
+    const { execution } = await claimTestWorkflowRun(runs, { projectId: host.id, id: runId })
     await runs.finish({
       projectId: host.id,
       id: runId,
-      executionToken: runId,
+      executionToken: execution.token,
       status: "succeeded",
       output: {},
     })

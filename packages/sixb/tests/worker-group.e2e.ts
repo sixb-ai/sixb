@@ -19,7 +19,7 @@ const WORKER_GROUP_TIMEOUT_MS = 30_000
 const CLAIM_TIMEOUT_MS = 10_000
 
 /**
- * Starts the group, waits until each expected worker type has claimed from its queue, then stops
+ * Starts the group, waits until each expected worker type has looked for work, then stops
  * it. A worker claims as it starts, before the group reports ready, so the set of types that
  * claimed is final by then: a type missing from it was never started.
  */
@@ -91,15 +91,15 @@ describe("sixb serve worker-group (e2e)", () => {
       // workers in one process must not make that process attach the lake catalog at boot,
       // which is what made starting every role at once stampede a shared DuckLake.
       expect(logEntries.some((entry) => entry.type === "lake:assert")).toBe(false)
-      // Clean shutdown stops queues and lake storage.
-      expect(logEntries).toContainEqual({ type: "queues:close" })
+      // Clean shutdown closes storage and lake storage.
+      expect(logEntries).toContainEqual({ type: "storage:close" })
       expect(logEntries).toContainEqual({ type: "lake-storage:close" })
     },
     WORKER_GROUP_TIMEOUT_MS
   )
 
   test.concurrent(
-    "starts only the selected worker types, each with its own concurrency limit",
+    "starts only the selected worker types",
     async () => {
       const { ready, logEntries } = await startThenStop(
         ["worker-group", "sync", "agent", "--concurrency", "sync=2", "--concurrency", "agent=6"],
@@ -108,13 +108,15 @@ describe("sixb serve worker-group (e2e)", () => {
       )
 
       expect(ready).toBe(true)
-      expect(logEntries).toContainEqual({ type: "claim", workerType: "sync", limit: 2 })
-      expect(logEntries).toContainEqual({ type: "claim", workerType: "agent", limit: 6 })
-      // Registered, but not named on the command line.
+      // Each worker's concurrency is `worker-registry.test.ts`'s to prove: most claim one run at a
+      // time, so a claim no longer shows it.
       const claimed = claimedWorkerTypes(logEntries)
+      expect(claimed.has("sync")).toBe(true)
+      expect(claimed.has("agent")).toBe(true)
+      // Registered, but not named on the command line.
       expect(claimed.has("pipeline")).toBe(false)
       expect(claimed.has("projection")).toBe(false)
-      expect(logEntries).toContainEqual({ type: "queues:close" })
+      expect(logEntries).toContainEqual({ type: "storage:close" })
       expect(logEntries).toContainEqual({ type: "lake-storage:close" })
     },
     WORKER_GROUP_TIMEOUT_MS

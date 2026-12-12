@@ -1,17 +1,14 @@
 import type { Database } from "bun:sqlite"
 import type { JsonValue } from "@sixb/core"
 import { parseSixbFailure, serializeSixbFailure } from "@sixb/core/internal/errors"
-import {
-  canFinishSyncRun,
-  canRequeueSyncRunAfterEnqueueFailure,
-  mayFinishRun,
-} from "@sixb/core/internal/storage"
+import { canFinishSyncRun, mayFinishRun } from "@sixb/core/internal/storage"
 import { assertSyncRunExecution } from "@sixb/core/internal/sync-run-storage-provider"
 import type {
-  ClaimRunInput,
-  ConfirmRunExecutionInput,
+  CancelLostRunInput,
+  ClaimNextRunInput,
   ExecutionStorage,
   FinishSyncRunInput,
+  HandBackRunInput,
   ListLatestSyncConnectionRunsInput,
   ListLatestSyncRunsInput,
   ListLatestSyncRunsResult,
@@ -21,19 +18,20 @@ import type {
   OldestQueuedSyncRunInput,
   PrepareSyncRunCommitInput,
   QueueSyncRunInput,
-  ReleaseRunExecutionInput,
+  RenewRunInput,
   RequestedRun,
-  RunClaim,
   SyncRunRecord,
   SyncRunStorage,
+  TakenRun,
 } from "@sixb/core/storage"
 import { SYNC_RUN_FAILURE_CODES, SyncRunError } from "@sixb/core/storage"
 import { queryLatestRunsByOwnerId } from "./latest-run-query"
 import {
-  claimSqliteRun,
-  confirmSqliteRunExecution,
+  cancelLostSqliteRun,
+  claimNextSqliteRun,
+  handBackSqliteRun,
   listLostSqliteRuns,
-  releaseSqliteRun,
+  renewSqliteRun,
   requireHeldSqliteRun,
   requireSqliteRun,
   type SqliteRunExecutionColumns,
@@ -64,6 +62,8 @@ export interface SqliteSyncRunStorageOptions {
 
 const SYNC_RUNS: SqliteRunTable<DatabaseRow, SyncRunRecord> = {
   name: "sync_runs",
+  // One run of a Sync runs at a time (see `SyncRunStorage.claimNext`).
+  group: { column: "sync_id", of: (run) => run.syncId },
   toRun: rowToSyncRunRecord,
   notFound: (projectId, id) =>
     new SyncRunError(`[SixbSqlite] Sync run '${id}' not found for project '${projectId}'.`),
@@ -135,7 +135,9 @@ export class SqliteSyncRunStorage implements SyncRunStorage {
         )
     } catch (error) {
       if (isUniqueConstraintError(error)) {
-        return this.requeueAfterEnqueueFailure(input, queuedAt)
+        throw new SyncRunError(
+          `[SixbSqlite] Sync run '${input.id}' already exists for project '${input.projectId}'.`
+        )
       }
 
       throw error
@@ -151,127 +153,93 @@ export class SqliteSyncRunStorage implements SyncRunStorage {
     return record
   }
 
-  private async requeueAfterEnqueueFailure(
-    input: QueueSyncRunInput,
-    queuedAt: Date
-  ): Promise<SyncRunRecord> {
-    return this.db.transaction(() => {
-      const existing = this.db
-        .query("SELECT * FROM sync_runs WHERE project_id = ? AND id = ?")
-        .get(input.projectId, input.id) as DatabaseRow | null
-      if (!existing || !canRequeueSyncRunAfterEnqueueFailure(rowToSyncRunRecord(existing), input)) {
-        throw new SyncRunError(
-          `[SixbSqlite] Sync run '${input.id}' already exists for project '${input.projectId}'.`
-        )
-      }
-
-      this.db
-        .query(
-          `
-          UPDATE sync_runs
-          SET status = ?, queued_at = ?, attempt = 0, execution_token = NULL,
-              execution_queue_lease_expires_at = NULL, commit_prepared_at = NULL,
-              started_at = NULL, finished_at = NULL,
-              rows_read = NULL, output_version_id = NULL, error = NULL, checkpoint = NULL
-          WHERE project_id = ? AND id = ?
-        `
-        )
-        .run("queued", queuedAt.toISOString(), input.projectId, input.id)
-
-      const updated = this.db
-        .query("SELECT * FROM sync_runs WHERE project_id = ? AND id = ?")
-        .get(input.projectId, input.id) as DatabaseRow
-      return rowToSyncRunRecord(updated)
-    })()
+  async claimNext(input: ClaimNextRunInput): Promise<TakenRun<SyncRunRecord> | null> {
+    return claimNextSqliteRun(this.db, SYNC_RUNS, input.projectId)
   }
 
-  async startOrReclaim(input: ClaimRunInput): Promise<RunClaim<SyncRunRecord>> {
-    return this.db.transaction((): RunClaim<SyncRunRecord> => {
-      const { syncId } = requireSqliteRun(this.db, SYNC_RUNS, input.projectId, input.id)
-
-      const sibling = this.db
-        .query(
-          "SELECT * FROM sync_runs WHERE project_id = ? AND sync_id = ? AND status = ? AND id <> ?"
-        )
-        .get(input.projectId, syncId, "running", input.id) as DatabaseRow | null
-
-      return claimSqliteRun(
-        this.db,
-        SYNC_RUNS,
-        input,
-        sibling ? rowToSyncRunRecord(sibling) : undefined
-      )
-    })()
+  async renew(input: RenewRunInput): Promise<boolean> {
+    return renewSqliteRun(this.db, SYNC_RUNS, input)
   }
 
-  async confirmExecutionOwnership(input: ConfirmRunExecutionInput): Promise<SyncRunRecord> {
-    return this.db.transaction(() => confirmSqliteRunExecution(this.db, SYNC_RUNS, input))()
+  async handBack(input: HandBackRunInput): Promise<boolean> {
+    return handBackSqliteRun(this.db, SYNC_RUNS, input)
   }
 
   async listLost(input: ListLostRunsInput): Promise<readonly SyncRunRecord[]> {
     return listLostSqliteRuns(this.db, SYNC_RUNS, input)
   }
 
-  async releaseExecution(input: ReleaseRunExecutionInput): Promise<void> {
-    releaseSqliteRun(this.db, SYNC_RUNS, input)
-  }
-
   async prepareCommit(input: PrepareSyncRunCommitInput): Promise<SyncRunRecord> {
-    return this.db.transaction(() => {
-      requireHeldSqliteRun(this.db, SYNC_RUNS, input)
+    return this.db
+      .transaction(() => {
+        requireHeldSqliteRun(this.db, SYNC_RUNS, input)
 
-      this.db
-        .query(
-          `
+        this.db
+          .query(
+            `
           UPDATE sync_runs SET rows_read = ?, checkpoint = ?, commit_prepared_at = ?
           WHERE project_id = ? AND id = ?
         `
-        )
-        .run(
-          input.rowsRead,
-          serializeCheckpoint(input.checkpoint),
-          (input.preparedAt ?? new Date()).toISOString(),
-          input.projectId,
-          input.id
-        )
+          )
+          .run(
+            input.rowsRead,
+            serializeCheckpoint(input.checkpoint),
+            (input.preparedAt ?? new Date()).toISOString(),
+            input.projectId,
+            input.id
+          )
 
-      return requireSqliteRun(this.db, SYNC_RUNS, input.projectId, input.id)
-    })()
+        return requireSqliteRun(this.db, SYNC_RUNS, input.projectId, input.id)
+      })
+      .immediate()
   }
 
   async finish(input: FinishSyncRunInput): Promise<SyncRunRecord> {
-    return this.db.transaction(() => {
-      const existing = requireSqliteRun(this.db, SYNC_RUNS, input.projectId, input.id)
+    return this.finishNow(input)
+  }
 
-      if (!canFinishSyncRun(existing.status, input)) {
-        throw new SyncRunError(
-          `[SixbSqlite] Sync run '${input.id}' cannot finish from status '${existing.status}'.`
-        )
-      }
+  async cancelLost(input: CancelLostRunInput): Promise<SyncRunRecord | null> {
+    const { projectId, id, error } = input
+    return cancelLostSqliteRun(this.db, SYNC_RUNS, input, () =>
+      this.finishNow({ projectId, id, status: "cancelled", error })
+    )
+  }
 
-      if (!mayFinishRun(existing, input)) throw staleExecution(input.id)
+  /** `finish`, inside the caller's transaction when there is one. */
+  private finishNow(input: FinishSyncRunInput): SyncRunRecord {
+    return this.db
+      .transaction(() => {
+        const existing = requireSqliteRun(this.db, SYNC_RUNS, input.projectId, input.id)
 
-      if (input.status === "succeeded") {
-        if (input.output && input.output.datasetId !== existing.datasetId) {
+        if (!canFinishSyncRun(existing.status, input)) {
           throw new SyncRunError(
-            `[SixbSqlite] Sync run '${input.id}' output dataset '${input.output.datasetId}' does not match '${existing.datasetId}'.`
+            `[SixbSqlite] Sync run '${input.id}' cannot finish from status '${existing.status}'.`
           )
         }
-        if (!input.output && input.rowsRead !== 0 && existing.mode !== "merge") {
-          throw new SyncRunError(
-            `[SixbSqlite] Sync run '${input.id}' may omit its output with rows read only for an initial merge no-op.`
-          )
-        }
-      }
 
-      this.db
-        .query(
-          `
+        if (!mayFinishRun(existing, input)) throw staleExecution(input.id)
+
+        if (input.status === "succeeded") {
+          if (input.output && input.output.datasetId !== existing.datasetId) {
+            throw new SyncRunError(
+              `[SixbSqlite] Sync run '${input.id}' output dataset '${input.output.datasetId}' does not match '${existing.datasetId}'.`
+            )
+          }
+          if (!input.output && input.rowsRead !== 0 && existing.mode !== "merge") {
+            throw new SyncRunError(
+              `[SixbSqlite] Sync run '${input.id}' may omit its output with rows read only for an initial merge no-op.`
+            )
+          }
+        }
+
+        this.db
+          .query(
+            `
           UPDATE sync_runs
           SET
             status = ?,
             execution_token = NULL,
-            execution_queue_lease_expires_at = NULL,
+            execution_lease_expires_at = NULL,
             finished_at = ?,
             rows_read = ?,
             output_version_id = ?,
@@ -279,24 +247,25 @@ export class SqliteSyncRunStorage implements SyncRunStorage {
             checkpoint = ?
           WHERE project_id = ? AND id = ?
         `
-        )
-        .run(
-          input.status,
-          (input.finishedAt ?? new Date()).toISOString(),
-          input.status === "succeeded"
-            ? input.rowsRead
-            : (input.rowsRead ?? existing.rowsRead ?? null),
-          input.status === "succeeded" ? (input.output?.versionId ?? null) : null,
-          input.status === "succeeded" || input.error === undefined
-            ? null
-            : serializeSixbFailure(input.error, SYNC_RUN_FAILURE_CODES),
-          input.status === "succeeded" ? serializeCheckpoint(input.checkpoint) : null,
-          input.projectId,
-          input.id
-        )
+          )
+          .run(
+            input.status,
+            (input.finishedAt ?? new Date()).toISOString(),
+            input.status === "succeeded"
+              ? input.rowsRead
+              : (input.rowsRead ?? existing.rowsRead ?? null),
+            input.status === "succeeded" ? (input.output?.versionId ?? null) : null,
+            input.status === "succeeded" || input.error === undefined
+              ? null
+              : serializeSixbFailure(input.error, SYNC_RUN_FAILURE_CODES),
+            input.status === "succeeded" ? serializeCheckpoint(input.checkpoint) : null,
+            input.projectId,
+            input.id
+          )
 
-      return requireSqliteRun(this.db, SYNC_RUNS, input.projectId, input.id)
-    })()
+        return requireSqliteRun(this.db, SYNC_RUNS, input.projectId, input.id)
+      })
+      .immediate()
   }
 
   async getById(params: { projectId: string; id: string }): Promise<SyncRunRecord | null> {
@@ -372,11 +341,17 @@ export class SqliteSyncRunStorage implements SyncRunStorage {
         `
         SELECT * FROM sync_runs
         WHERE project_id = ? AND sync_id = ? AND connection_id IS ? AND status = 'queued'
+          AND queued_at > ?
         ORDER BY queued_at, id
         LIMIT 1
       `
       )
-      .get(input.projectId, input.syncId, input.connectionId ?? null) as DatabaseRow | null
+      .get(
+        input.projectId,
+        input.syncId,
+        input.connectionId ?? null,
+        input.queuedAfter.toISOString()
+      ) as DatabaseRow | null
 
     return row ? rowToSyncRunRecord(row) : null
   }
@@ -481,6 +456,7 @@ function rowToSyncRunRecord(row: DatabaseRow): SyncRunRecord {
     mode: row.mode,
     status: row.status,
     ...sqliteRunExecutionFields(row),
+    availableAt: row.available_at ? new Date(row.available_at) : undefined,
     commitPreparedAt: row.commit_prepared_at ? new Date(row.commit_prepared_at) : undefined,
     queuedAt: new Date(row.queued_at),
     startedAt: row.started_at ? new Date(row.started_at) : undefined,
@@ -512,6 +488,7 @@ interface DatabaseRow extends SqliteRunExecutionColumns {
   dataset_id: string
   mode: SyncRunRecord["mode"]
   status: SyncRunRecord["status"]
+  available_at: string | null
   commit_prepared_at: string | null
   queued_at: string
   started_at: string | null

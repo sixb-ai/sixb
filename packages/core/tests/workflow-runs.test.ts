@@ -1,18 +1,18 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, setSystemTime, test } from "bun:test"
 import { InMemoryStorage } from "../src"
 import {
   type AgentRunFailureCode,
   type QueueWorkflowRunInput,
-  type RunExecution,
   type SixbFailure,
   WorkflowRunError,
   type WorkflowRunFailureCode,
 } from "../src/storage"
 import {
+  claimTestWorkflowRun,
   createTestAgentExecution,
   createTestAutomaticWorkflowExecution,
   createTestWorkflowExecution,
-  startTestRun,
+  startTestWorkflowRun,
 } from "../src/testing"
 
 type TestQueueWorkflowRunInput = Omit<QueueWorkflowRunInput, "executionId"> & {
@@ -23,7 +23,6 @@ type TestStartWorkflowRunInput = {
   readonly id: string
   readonly projectId: string
   readonly startedAt?: Date
-  readonly execution?: RunExecution
   readonly workflowId?: string
   readonly input?: QueueWorkflowRunInput["input"]
 }
@@ -32,7 +31,6 @@ function createWorkflowRunStorage() {
   const root = new InMemoryStorage()
   const storage = root.workflowRuns!
   const queue = storage.queue.bind(storage)
-  const start = (input: Parameters<typeof startTestRun>[1]) => startTestRun(storage, input)
   const queueFixture = async (input: TestQueueWorkflowRunInput) => {
     const executionId = await createTestWorkflowExecution(root.executions, {
       projectId: input.projectId,
@@ -56,12 +54,13 @@ function createWorkflowRunStorage() {
           input: input.input,
         })
       }
-      return start({
-        id: input.id,
-        projectId: input.projectId,
-        ...(input.startedAt === undefined ? {} : { startedAt: input.startedAt }),
-        ...(input.execution === undefined ? {} : { execution: input.execution }),
-      })
+      // A claim starts a run on the process clock: pinned, the run starts at `startedAt`.
+      if (input.startedAt) setSystemTime(input.startedAt)
+      try {
+        return await startTestWorkflowRun(storage, { id: input.id, projectId: input.projectId })
+      } finally {
+        setSystemTime()
+      }
     },
   })
 }
@@ -86,10 +85,6 @@ describe("InMemoryWorkflowRunStorage", () => {
   test("requires a queued run linked to its matching workflow execution", async () => {
     const root = new InMemoryStorage()
     const storage = root.workflowRuns!
-
-    await expect(
-      startTestRun(storage, { id: "wf-run-missing", projectId: "my-app" })
-    ).rejects.toBeInstanceOf(WorkflowRunError)
 
     await root.executions.create({
       id: "orphan-workflow-execution",
@@ -157,23 +152,14 @@ describe("InMemoryWorkflowRunStorage", () => {
       input: {},
     })
 
-    const results = await Promise.allSettled([
-      storage.start({
-        id: "wf-run-claim",
+    const claim = () =>
+      storage.claimNext({
         projectId: "my-app",
-        workflowId: "reconcile-transaction",
-        input: {},
-      }),
-      storage.start({
-        id: "wf-run-claim",
-        projectId: "my-app",
-        workflowId: "reconcile-transaction",
-        input: {},
-      }),
-    ])
+        definitionHashes: new Map([["reconcile-transaction", "reconcile-transaction-shape"]]),
+      })
+    const claims = await Promise.all([claim(), claim()])
 
-    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1)
-    expect(results.filter((result) => result.status === "rejected")).toHaveLength(1)
+    expect(claims.filter((claim) => claim !== null)).toHaveLength(1)
   })
 
   test("queues, starts and finishes workflow runs, keeping their stored input apart", async () => {
@@ -747,24 +733,20 @@ describe("InMemoryWorkflowRunStorage", () => {
       input: {},
     })
     await expect(
-      storage.confirmExecutionOwnership({
+      storage.renew({
         id: "wf-run-unowned",
         projectId: "my-app",
         executionToken: "workflow-exec-invented",
-        queueLeaseExpiresAt: new Date("2026-05-08T10:05:00.000Z"),
       })
-    ).rejects.toThrow("Execution token is no longer current")
+    ).resolves.toBe(false)
 
-    await storage.start({
+    await storage.queue({
       id: "wf-run-fenced",
       projectId: "my-app",
       workflowId: "reconcile-transaction",
       input: {},
-      execution: {
-        token: "workflow-exec-old",
-        queueLeaseExpiresAt: new Date("2026-05-08T10:05:00.000Z"),
-      },
     })
+    const old = await claimTestWorkflowRun(storage, { projectId: "my-app", id: "wf-run-fenced" })
     await storage.nodes.start({
       id: "wf-run-fenced:node:0",
       projectId: "my-app",
@@ -775,25 +757,27 @@ describe("InMemoryWorkflowRunStorage", () => {
       nodeId: "resolve",
       nodeKey: "resolve",
       input: {},
-      executionToken: "workflow-exec-old",
+      executionToken: old.execution.token,
     })
 
-    const { run: reclaimed } = await storage.startOrReclaim({
-      id: "wf-run-fenced",
+    await storage.handBack({
       projectId: "my-app",
-      execution: {
-        token: "workflow-exec-new",
-        queueLeaseExpiresAt: new Date("2026-05-08T10:10:00.000Z"),
-      },
+      id: "wf-run-fenced",
+      executionToken: old.execution.token,
+      spentAttempt: true,
     })
-    expect(reclaimed.attempt).toBe(2)
+    const reclaimed = await claimTestWorkflowRun(storage, {
+      projectId: "my-app",
+      id: "wf-run-fenced",
+    })
+    expect(reclaimed.run.attempt).toBe(2)
     await expect(
       storage.nodes.finish({
         id: "wf-run-fenced:node:0",
         projectId: "my-app",
         status: "succeeded",
         output: {},
-        executionToken: "workflow-exec-old",
+        executionToken: old.execution.token,
       })
     ).rejects.toThrow("Execution token is no longer current")
     await storage.nodes.finish({
@@ -801,7 +785,7 @@ describe("InMemoryWorkflowRunStorage", () => {
       projectId: "my-app",
       status: "succeeded",
       output: {},
-      executionToken: "workflow-exec-new",
+      executionToken: reclaimed.execution.token,
     })
   })
 

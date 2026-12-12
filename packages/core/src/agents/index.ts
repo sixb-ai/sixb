@@ -125,17 +125,6 @@ export {
 export type { AgentThreadContextUse } from "./context-use"
 export { readAgentThreadContextUse } from "./context-use"
 export { agentRunReadsConversation } from "./conversation-search"
-export type {
-  AgentRunDispatchFailure,
-  DispatchedAgentRun,
-  DispatchQueuedAgentRunsInput,
-  DispatchQueuedAgentRunsResult,
-} from "./dispatch"
-export {
-  agentRunQueueJobId,
-  dispatchQueuedAgentRuns,
-  workflowAgentNodeQueueJobId,
-} from "./dispatch"
 export {
   AgentDefinitionError,
   AgentRequestError,
@@ -291,6 +280,7 @@ export {
   AgentFinalizationError,
   agentRunPeople,
   claimAgentRun,
+  claimNextAgentRun,
   openAgentRunSession,
   watchAgentRunCancel,
 } from "./run-session"
@@ -438,8 +428,4 @@ export type {
   WorkflowAgentNodeSession,
   WorkflowAgentNodeSessionHost,
 } from "./workflow-node-session"
-export {
-  claimWorkflowAgentNode,
-  enqueueWorkflowAgentNodeResume,
-  WorkflowResumeDispatchError,
-} from "./workflow-node-session"
+export { openWorkflowAgentNodeSession } from "./workflow-node-session"

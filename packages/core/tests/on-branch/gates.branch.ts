@@ -23,7 +23,6 @@ import { reportMaintenancePassFailure } from "../../src/error-reporting/capabili
 import { isSixbError } from "../../src/errors/internal"
 import { EVENTS_STREAM } from "../../src/events/service"
 import { InMemoryLakeStorage, type LakeMaintenance } from "../../src/lake-storage"
-import { InMemoryQueues } from "../../src/queues"
 import { SyncRunDispatcher } from "../../src/syncs/run-dispatch"
 import { createTestSixb } from "../../src/testing"
 import { rejectionOf } from "../connector-connections.fixture"
@@ -305,14 +304,15 @@ describe("upkeep on a branch", () => {
   // Production runs `cron` and `directory` too (`maintenance.test.ts`). Guard check: put
   // `this.cron` back unconditionally in `startMaintenance`, return the directory pass whatever the
   // branch in `directoryPasses` (`runtime/host.ts`). Lake retention runs: on a branch's lake it
-  // never deletes production's files (`storage/ducklake` README, Branches). The notice leaves out
+  // never deletes production's files (`storage/ducklake` README, Branches), and its finished jobs
+  // are purged with the rest of the branch's. The notice leaves out
   // 'nightly-import', which starts a sync: drop the sync filter from `announceBranchMaintenance`
   // and it names it.
   test("runs no cron schedule and no directory check", async () => {
     const notice = spyOn(console, "info").mockImplementation(() => {})
 
     try {
-      expect(await passesOf(await upkeepHost())).toEqual(["lake-retention", "ontology"])
+      expect(await passesOf(await upkeepHost())).toEqual(["jobs", "lake-retention", "ontology"])
       expect(notice).toHaveBeenCalledTimes(1)
       expect(String(notice.mock.calls[0]?.[0])).toContain(
         "cron schedules do not run on their own clock on a branch ('daily-reminders')"
@@ -420,27 +420,6 @@ describe("what a branch tells and shares", () => {
       (reported) => reported.length === 1
     )
     expect(contexts[0]?.branch).toBe(ON_BRANCH)
-  })
-
-  // Production's workers claim the project's own lanes of the shared queues: the branch's jobs are
-  // never there. Guard check: hand `options.queues` to the branch host unwrapped
-  // (`runtime/host.ts`).
-  test("keeps its jobs from production's workers on shared queues", async () => {
-    const queues = new InMemoryQueues()
-    const host = await branchHost({ queues, ontology: [Invoice] })
-    const job = {
-      id: "branch-run",
-      type: "pipeline.run.requested" as const,
-      payload: { runId: "branch-run" },
-    }
-
-    await host.queues.pipelines.enqueue({ projectId: PROJECT_ID, jobs: [job] })
-
-    const claim = { projectId: PROJECT_ID, workerId: "worker", limit: 10 }
-    expect(await queues.pipelines.claim(claim)).toEqual([])
-    expect(
-      (await host.queues.pipelines.claim(claim)).map(({ job }) => [job.id, job.projectId])
-    ).toEqual([["branch-run", PROJECT_ID]])
   })
 
   // Production's subscribers read the project's own stream of the shared broker: the branch's

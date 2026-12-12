@@ -561,7 +561,11 @@ async function seedWorkflowCall(
     executionId: sourceExecutionId,
     input: {},
   })
-  await startTestRun(storage.workflowRuns, { projectId, id: runId })
+  await startTestRun(storage.workflowRuns, {
+    projectId,
+    id: runId,
+    definitionHashes: new Map([[workflowId, `${workflowId}-shape`]]),
+  })
   const nodeRunId = `${runId}:node:0`
   await storage.workflowRuns.nodes.start({
     projectId,
@@ -645,7 +649,7 @@ async function seed(storage: AiModelCallGroupsContractStorage) {
     await storage.agents.runs.start({
       id: runId,
       projectId,
-      execution: { token: runId, queueLeaseExpiresAt: new Date("2100-01-01T00:00:00Z") },
+      execution: { token: runId, leaseExpiresAt: new Date("2100-01-01T00:00:00Z") },
     })
     if (runId === "parent") {
       const childExecution = await createTestAgentExecution(storage, {

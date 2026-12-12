@@ -27,17 +27,16 @@ export interface WorkflowRunRequestResult {
   readonly workflowId: string
   readonly runId: string
   readonly queuedAt: string
-  readonly jobId?: string
   /**
-   * `false` when a deterministic `runId` already existed for the same workflow, so no second
-   * queue job was enqueued, or when the request joined a run of its concurrency key that had not
-   * started (`.concurrency({ join: true })`): `runId` is then that run's.
+   * `false` when a deterministic `runId` already existed for the same workflow, so no second run
+   * was queued, or when the request joined a run of its concurrency key that had not started
+   * (`.concurrency({ join: true })`): `runId` is then that run's.
    */
   readonly created: boolean
 }
 
 /**
- * Validate, snapshot, persist, queue, and announce a workflow run request.
+ * Validate, snapshot, persist, and announce a workflow run request.
  *
  * Operates on an already-resolved workflow definition and the shared runtime
  * context, so it stays decoupled from how workflows are registered or looked up.
@@ -50,12 +49,10 @@ export async function requestWorkflowRun(
 ): Promise<WorkflowRunRequestResult> {
   admitWorkflowRequest(runtime, execution, workflow, options.input)
   return dispatchWorkflowRun({
-    errorReporterHost: runtime,
     projectId: runtime.projectId,
     workflow,
     valueTypesById: runtime.ontology.getValueTypesById(),
     storage: runtime.storage,
-    queue: runtime.queues.workflows,
     events: runtime.events,
     runId: options.runId,
     input: options.input,

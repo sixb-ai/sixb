@@ -17,7 +17,7 @@ import type { Redactions } from "../security/types"
 import type { MergeChange } from "./changes"
 import { DatasetValidationError } from "./errors"
 import type { DatasetIngestRuntime } from "./ingest-flush"
-import { datasetDefinitionHash, tryEnqueueIngestFlush } from "./ingest-flush-job"
+import { datasetDefinitionHash, tryPutIngestFlush } from "./ingest-flush-job"
 import {
   type DatasetLineage,
   type DatasetLineageInput,
@@ -239,15 +239,12 @@ export function createDatasetsRuntime(
       if (ingestRuntime.writesInline) {
         await ingestRuntime.flushAll(registered.id, input.signal ?? new AbortController().signal)
       } else if (flush.requested) {
-        // Only the delivery that opens a request queues its flush; the others join that request.
-        await tryEnqueueIngestFlush(
-          runtime.queues.lake,
-          runtime.projectId,
-          { datasetId: registered.id, request: flush.request },
-          { source: "ingest", correlationId: execution.correlationId }
-        )
+        // Only the delivery that opens a request asks for its flush; the others join that request.
+        await tryPutIngestFlush(runtime.storage.jobs, runtime.projectId, {
+          datasetId: registered.id,
+          request: flush.request,
+        })
       }
-
       return { deliveryId: delivery.id, changes: changes.length }
     },
   }

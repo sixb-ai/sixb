@@ -1,9 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { createAgentExecutionRecord } from "@sixb/core/internal/agent-execution"
-import {
-  ensureManagedAgentExecutionIdentity,
-  workflowAgentNodeQueueJobId,
-} from "@sixb/core/internal/agents"
+import { ensureManagedAgentExecutionIdentity } from "@sixb/core/internal/agents"
 import { createSixbError } from "@sixb/core/internal/errors"
 import type { WorkflowAgentNodeDefinition } from "@sixb/core/internal/workflows"
 import {
@@ -131,24 +128,8 @@ export const agentNodeExecutor: WorkflowNodeExecutor<WorkflowAgentNodeDefinition
       },
     })
 
+    // The queued agent node is the request: an agent worker claims it from its table.
     context.markSideEffectBoundaryPassed()
-    try {
-      await context.runtime.queues.agents.enqueue({
-        projectId: context.runtime.projectId,
-        jobs: [
-          {
-            id: workflowAgentNodeQueueJobId(nodeRun.id),
-            type: "agent.workflow-node.requested",
-            payload: { nodeRunId: nodeRun.id },
-          },
-        ],
-      })
-    } catch (error) {
-      console.error(
-        `[SixbWorkflowWorker] Could not dispatch agent workflow node '${nodeRun.id}'; the agent worker will retry.`,
-        error
-      )
-    }
 
     return { status: "waiting", park }
   },

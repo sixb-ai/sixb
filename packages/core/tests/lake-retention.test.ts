@@ -13,7 +13,7 @@ import { InMemoryStorage, type Storage } from "../src/storage"
 import type { DatasetIngestStorage } from "../src/storage/dataset-ingest"
 import { InMemoryLakeRetentionRunStorage } from "../src/storage/lake-retention-runs"
 import type { ActiveOntologySource } from "../src/storage/ontology/sources"
-import { queueTestPipelineRun } from "../src/testing"
+import { claimTestRun, queueTestPipelineRun } from "../src/testing"
 import { queueTestSyncRun } from "../src/testing/sync-execution"
 
 const MINUTE = 60_000
@@ -428,6 +428,14 @@ describe("a requested retention run", () => {
 describe("what retention keeps for a commit nobody recorded", () => {
   const threeDaysAgo = new Date(NOW.getTime() - 72 * HOUR)
 
+  /** A worker's claim three days ago: the run started then, and holds whatever it wrote since. */
+  async function claimedThreeDaysAgo(runs: Parameters<typeof claimTestRun>[0], id: string) {
+    jest.setSystemTime(threeDaysAgo)
+    const claim = await claimTestRun(runs, { projectId: "project", id })
+    jest.setSystemTime(NOW)
+    return claim.execution.token
+  }
+
   function passAsked(storage: Pick<Storage, "syncRuns" | "pipelineRuns" | "datasetIngest">) {
     const { maintenance, passes } = fakeMaintenance()
     const retention = runtime({ maintenance, storage })
@@ -450,16 +458,11 @@ describe("what retention keeps for a commit nobody recorded", () => {
       mode: "append",
       queuedAt: threeDaysAgo,
     })
-    await storage.syncRuns.startOrReclaim({
-      projectId: "project",
-      id: "sync-run",
-      execution: { token: "token", queueLeaseExpiresAt: threeDaysAgo },
-      claimedAt: threeDaysAgo,
-    })
+    const executionToken = await claimedThreeDaysAgo(storage.syncRuns, "sync-run")
     await storage.syncRuns.prepareCommit({
       projectId: "project",
       id: "sync-run",
-      executionToken: "token",
+      executionToken,
       rowsRead: 1,
       preparedAt: threeDaysAgo,
     })
@@ -480,12 +483,7 @@ describe("what retention keeps for a commit nobody recorded", () => {
       mode: "append",
       queuedAt: threeDaysAgo,
     })
-    await storage.syncRuns.startOrReclaim({
-      projectId: "project",
-      id: "sync-run",
-      execution: { token: "token", queueLeaseExpiresAt: threeDaysAgo },
-      claimedAt: threeDaysAgo,
-    })
+    await claimedThreeDaysAgo(storage.syncRuns, "sync-run")
 
     const { passes, apply } = passAsked(storage)
     await apply()
@@ -501,12 +499,7 @@ describe("what retention keeps for a commit nobody recorded", () => {
       pipelineId: "customers",
       queuedAt: threeDaysAgo,
     })
-    await storage.pipelineRuns.startOrReclaim({
-      projectId: "project",
-      id: "pipeline-run",
-      execution: { token: "token", queueLeaseExpiresAt: threeDaysAgo },
-      claimedAt: threeDaysAgo,
-    })
+    await claimedThreeDaysAgo(storage.pipelineRuns, "pipeline-run")
 
     const { passes, apply } = passAsked(storage)
     await apply()

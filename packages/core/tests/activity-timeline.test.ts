@@ -9,7 +9,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   project,
   prop,
@@ -19,7 +18,7 @@ import {
 import { describeUserAgent } from "../src/activity/device"
 import type { ActivityTimelineEntry } from "../src/activity/timeline"
 import type { AiCostSummary, CreateExecutionInput, ExecutionRecord, Storage } from "../src/storage"
-import { createTestAgentExecution, createTestSixb } from "../src/testing"
+import { claimTestWorkflowRun, createTestAgentExecution, createTestSixb } from "../src/testing"
 import {
   Customer,
   createAppliedProject,
@@ -81,7 +80,6 @@ async function createFixture() {
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
     auth: { id: "test", kind: "dev" },
     activity: { enabled: true },
   })
@@ -180,7 +178,6 @@ async function queueChildRuns(
     throw new Error("[Test] Expected workflow run storage and a workflow's execution.")
   }
   const parentRunId = parent.executor.runId
-  const token = `delivery-${parentRunId}`
 
   await runs.queue({
     id: parentRunId,
@@ -189,12 +186,7 @@ async function queueChildRuns(
     workflowId: "remindAll",
     input: {},
   })
-  await runs.startOrReclaim({
-    projectId,
-    id: parentRunId,
-    execution: { token, queueLeaseExpiresAt: new Date(Date.now() + minute) },
-    claimedAt: new Date(),
-  })
+  const { token } = (await claimTestWorkflowRun(runs, { projectId, id: parentRunId })).execution
   await runs.nodes.start({
     projectId,
     id: `${parentRunId}:node:0`,
@@ -426,7 +418,7 @@ describe("activity timeline", () => {
     await storage.agents?.runs.start({
       id: "run_chat",
       projectId,
-      execution: { token: "delivery-1", queueLeaseExpiresAt: new Date(Date.now() + minute) },
+      execution: { token: "delivery-1", leaseExpiresAt: new Date(Date.now() + minute) },
     })
     await storage.agents?.runs.createSubagent({
       id: "run_sub",

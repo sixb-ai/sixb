@@ -1,21 +1,17 @@
 import type { SixbBranch } from "../branch-mode"
 import { branchRefusals } from "../branch-mode/refusals"
 import { isOAuthConnectorDefinition } from "../connectors"
-import { reportRunFailure } from "../error-reporting/capability"
-import { toSixbFailure } from "../errors/internal"
 import type { RunDispatcher } from "../execution/dispatch"
 import { createPrimitiveExecutionRecord } from "../execution/durable"
-import type { Queues } from "../queues"
 import type { SixbDefinitions } from "../runtime/definitions"
 import type { CreateExecutionInput, RunJoinRecord, Storage, SyncRunRecord } from "../storage"
-import { SYNC_RUN_FAILURE_CODES, SyncRunError } from "../storage"
+import { SyncRunError } from "../storage"
 import {
-  dispatchQueuedRun,
+  type AdmissionRunStore,
+  admitRun,
   hasAutomaticRunProvenance,
-  type QueuedRunPrimitive,
-  type QueuedRunStore,
-  type RunPublication,
-} from "../workers/queued-run-dispatch"
+  type RunAdmissionPrimitive,
+} from "../workers/run-admission"
 import { findSyncConnections } from "./connections"
 import { SyncValidationError } from "./errors"
 import type { SyncRunRequestOptions, SyncRunRequestResult } from "./request"
@@ -30,7 +26,6 @@ export interface AutomaticSyncRunDispatchInput extends SyncRunRequestOptions {
   readonly runId: string
   readonly source: AutomaticSyncExecutionSource
   readonly correlationId: string
-  readonly metadata?: Readonly<Record<string, string>>
   /**
    * The connection the triggering event is about. A sync of that connection's connector runs for
    * it alone; any other sync runs for every connection as usual.
@@ -53,22 +48,18 @@ export interface SyncRunDispatcherDependencies {
   readonly branch: SixbBranch | null
   readonly definitions: Pick<SixbDefinitions, "syncs">
   readonly storage: Storage
-  readonly queues: Pick<Queues, "syncRuns">
 }
 
 interface DispatchSyncRunInput extends SyncRunRequestOptions {
-  readonly errorReporterHost: object
   readonly projectId: string
   readonly sync: SyncDefinition
   /** The connection this run reads, on a sync of an OAuth connector. */
   readonly connectionId?: string
   readonly storage: Storage
-  readonly queue: Queues["syncRuns"]
-  readonly metadata?: Readonly<Record<string, string>>
   readonly createExecution: (executionId: string, runId: string) => Promise<CreateExecutionInput>
   readonly validateExistingRun?: (run: SyncRunRecord, storage: Storage) => Promise<void>
   readonly validateExistingJoin?: (join: RunJoinRecord) => void
-  /** A trigger, not a caller (see `dispatchQueuedRun`). */
+  /** A trigger, not a caller (see `AdmitRunInput`). */
   readonly automatic?: boolean
   /** Return a matching run of this Sync that has not started yet instead of queueing another one. */
   readonly joinQueuedRun?: boolean
@@ -115,16 +106,13 @@ export class SyncRunDispatcher implements SyncRunDispatchPort {
     connectionId?: string
   ): Promise<SyncRunRequestResult> {
     return dispatchSyncRun({
-      errorReporterHost: this.dependencies,
       projectId: this.dependencies.id,
       sync,
       ...(connectionId === undefined ? {} : { connectionId }),
       storage: this.dependencies.storage,
-      queue: this.dependencies.queues.syncRuns,
       runId,
       expectedLatestVersionId: input.expectedLatestVersionId,
       commitMessage: input.commitMessage,
-      metadata: input.metadata,
       automatic: true,
       validateExistingRun: (run, storage) =>
         assertAutomaticExecutionIdentity(storage, this.dependencies.id, input, run),
@@ -145,68 +133,34 @@ export class SyncRunDispatcher implements SyncRunDispatchPort {
   }
 }
 
-/** Persist a Sync execution and queued run before publishing its queue job. */
+/** Persist a Sync execution and queued run, which a sync worker claims. */
 export async function dispatchSyncRun(input: DispatchSyncRunInput): Promise<SyncRunRequestResult> {
-  return dispatchQueuedRun({
-    primitive: syncRunPrimitive(input),
+  const { run, created } = await admitRun({
+    primitive: syncRunAdmission(input),
     projectId: input.projectId,
     storage: input.storage,
     runId: input.runId,
-    metadata: input.metadata,
     createExecution: input.createExecution,
     validateExistingRun: input.validateExistingRun,
     validateExistingJoin: input.validateExistingJoin,
     automatic: input.automatic,
     joinQueuedRun: input.joinQueuedRun,
   })
-}
-
-function syncRunPrimitive(
-  input: DispatchSyncRunInput
-): QueuedRunPrimitive<SyncRunRecord, SyncRunRequestResult> {
-  const { projectId } = input
 
   return {
-    label: "Sync",
-    failureDetails: (run) => ({ syncId: run.syncId }),
+    syncId: run.syncId,
+    runId: run.id,
+    ...(run.connectionId === undefined ? {} : { connectionId: run.connectionId }),
+    queuedAt: run.queuedAt.toISOString(),
+    created,
+  }
+}
 
+function syncRunAdmission(input: DispatchSyncRunInput): RunAdmissionPrimitive<SyncRunRecord> {
+  return {
+    label: "Sync",
     store: (storage) => syncRunStore(input, requireSyncRunStorage(storage)),
     matches: (run) => runMatchesRequest(run, input),
-
-    async enqueue(job) {
-      const [enqueued] = await input.queue.enqueue({
-        projectId,
-        jobs: [
-          {
-            id: job.id,
-            type: "sync.run.requested",
-            payload: { runId: job.runId },
-            ...(job.metadata === undefined ? {} : { metadata: job.metadata }),
-          },
-        ],
-      })
-      return enqueued
-    },
-
-    async failPublication(run, failure, cause, at) {
-      const syncFailure = toSixbFailure(failure, { allowedCodes: SYNC_RUN_FAILURE_CODES, at })
-      const failed = await requireSyncRunStorage(input.storage).finish({
-        projectId,
-        id: run.id,
-        status: "failed",
-        finishedAt: at,
-        error: syncFailure,
-      })
-      reportRunFailure(input.errorReporterHost, cause, {
-        projectId,
-        runKind: "sync",
-        run: { runId: failed.id, syncId: failed.syncId },
-        failure: syncFailure,
-      })
-    },
-
-    result: toRequestResult,
-
     RunError: SyncRunError,
     RequestError: SyncValidationError,
   }
@@ -215,7 +169,7 @@ function syncRunPrimitive(
 function syncRunStore(
   input: DispatchSyncRunInput,
   runs: NonNullable<Storage["syncRuns"]>
-): QueuedRunStore<SyncRunRecord> {
+): AdmissionRunStore<SyncRunRecord> {
   const { projectId, sync } = input
 
   return {
@@ -224,10 +178,11 @@ function syncRunStore(
     lockRunId: (params) => runs.lockRunId(params),
     joins: runs.joins,
 
-    oldestQueued: () =>
+    oldestQueued: ({ queuedAfter }) =>
       runs.oldestQueued({
         projectId,
         syncId: sync.id,
+        queuedAfter,
         ...(input.connectionId === undefined ? {} : { connectionId: input.connectionId }),
       }),
 
@@ -243,20 +198,6 @@ function syncRunStore(
         queuedAt: run.queuedAt,
         expectedLatestVersionId: input.expectedLatestVersionId,
         commitMessage: input.commitMessage,
-      }),
-
-    requeue: (run, queuedAt) =>
-      runs.queue({
-        projectId,
-        id: run.id,
-        executionId: run.executionId,
-        syncId: run.syncId,
-        ...(run.connectionId === undefined ? {} : { connectionId: run.connectionId }),
-        datasetId: run.datasetId,
-        mode: run.mode,
-        queuedAt,
-        expectedLatestVersionId: run.expectedLatestVersionId,
-        commitMessage: run.commitMessage,
       }),
   }
 }
@@ -280,17 +221,6 @@ function runMatchesRequest(
     existing.expectedLatestVersionId === input.expectedLatestVersionId &&
     existing.commitMessage === input.commitMessage
   )
-}
-
-function toRequestResult(run: SyncRunRecord, publication?: RunPublication): SyncRunRequestResult {
-  return {
-    syncId: run.syncId,
-    runId: run.id,
-    ...(run.connectionId === undefined ? {} : { connectionId: run.connectionId }),
-    queuedAt: (publication?.queuedAt ?? run.queuedAt).toISOString(),
-    ...(publication ? { jobId: publication.jobId } : {}),
-    created: publication?.created ?? false,
-  }
 }
 
 async function listSyncConnectionIds(

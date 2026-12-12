@@ -3,7 +3,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -37,7 +36,6 @@ test.skipIf(!modelId || !filePath || !mediaType || !credential)(
       blobStorage,
       broker: new InMemoryBroker(),
       lakeStorage: new InMemoryLakeStorage(),
-      queues: new InMemoryQueues(),
       models: { audio: { transcription: [gateway.transcription(modelId, { timeoutMs: 40_000 })] } },
     })
     const file = Bun.file(filePath)

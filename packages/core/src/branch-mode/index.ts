@@ -8,4 +8,4 @@ export {
 } from "./mode"
 export { type BranchedProviders, openOnBranch } from "./opened"
 export { branchRefusal, branchRefusals } from "./refusals"
-export { namespaceBroker, namespaceQueues } from "./transport"
+export { namespaceBroker } from "./transport"

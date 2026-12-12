@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test"
+import { expect, setSystemTime, test } from "bun:test"
 import {
   col,
   type DatasetDefinition,
@@ -9,7 +9,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   link,
   type ProjectionDefinition,
@@ -30,7 +29,14 @@ import type {
   ReadDatasetChangesInput,
   ReadDatasetRowsInput,
 } from "@sixb/core/lake-storage"
-import { createTestSixb, queueTestProjectionRun, startTestSyncRun } from "@sixb/core/testing"
+import type { ProjectionRunClaim } from "@sixb/core/storage"
+import {
+  createTestSixb,
+  queueTestProjectionRun,
+  reclaimTestProjectionRun,
+  startTestSyncRun,
+  takeTestProjectionRun,
+} from "@sixb/core/testing"
 import { runProjectionJob } from "../src/run-projection-job"
 
 const Device = defineObjectType({
@@ -100,28 +106,35 @@ function fixture(
     datasets: [sourceDataset],
     projections: [definition],
     broker: new InMemoryBroker(),
-    queues: new InMemoryQueues(),
     blobStorage: new InMemoryBlobStorage(),
     lakeStorage: lake,
     storage,
   })
   let time = Date.parse("2026-01-01T00:00:00.000Z")
+  /** Starts a sync run the way a claim does at `startedAt`: the claim stamps the store's clock. */
+  const startSyncRunAt = async (runId: string, startedAt: Date) => {
+    setSystemTime(startedAt)
+    try {
+      return await startTestSyncRun(storage, {
+        id: runId,
+        projectId: host.id,
+        syncId: "synthetic",
+        datasetId: sourceDataset.id,
+        mode: "snapshot",
+      })
+    } finally {
+      setSystemTime()
+    }
+  }
+  /** Each run's last claim, which the run's next delivery takes over as a worker does. */
+  const claims = new Map<string, ProjectionRunClaim>()
   /** Writes a version as a sync run would; one that `startedAt` gives is recorded as started then. */
   const write = async (rows: readonly DatasetRow[], startedAt?: Date) => {
     await lake.createDataset(sourceDataset)
     const latest = await lake.getLatestVersion(sourceDataset.id)
     while (latest && Date.now() <= latest.createdAt.getTime()) await Bun.sleep(1)
     const runId = `write-${time}`
-    const syncRun = startedAt
-      ? await startTestSyncRun(storage, {
-          id: runId,
-          projectId: host.id,
-          syncId: "synthetic",
-          datasetId: sourceDataset.id,
-          mode: "snapshot",
-          startedAt,
-        })
-      : null
+    const syncRun = startedAt ? await startSyncRunAt(runId, startedAt) : null
     const writer = await lake.beginWrite({
       dataset: sourceDataset,
       mode: "snapshot",
@@ -162,6 +175,10 @@ function fixture(
       } else throw new Error("Unexpected projection target")
       run = await storage.projectionRuns.getById({ projectId: host.id, id })
     }
+    // A version that did not change dispatches the run that already ended: nothing claims it.
+    if (run?.status !== "queued" && run?.status !== "running") {
+      return { run: run!, replayedTerminal: true }
+    }
     const execution = await storage.executions.getById({ projectId: host.id, id: run!.executionId })
     const bound = bindDurablePrimitiveExecution(host, {
       execution: execution!,
@@ -182,7 +199,16 @@ function fixture(
       ...bound.ontologyMutations,
       ...(forceFull ? { getProjectionSource: undefined } : {}),
     })
-    return runProjectionJob({ runtime, job: { id, ...identity } })
+    const earlier = claims.get(id)
+    const claim =
+      run.status === "running" && earlier
+        ? await reclaimTestProjectionRun(storage.projectionRuns, {
+            projectId: host.id,
+            execution: earlier.execution,
+          })
+        : await takeTestProjectionRun(storage.projectionRuns, { projectId: host.id, id })
+    claims.set(id, claim)
+    return runProjectionJob({ runtime, claim })
   }
   return {
     lake,

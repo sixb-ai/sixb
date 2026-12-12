@@ -45,7 +45,6 @@ function createHost(model: WorkerTestModel) {
     projectId,
     storage: storage as AgentRunSessionHost["storage"],
     broker: new InMemoryBroker(),
-    recoverAiModelCall: async () => {},
     events: NOOP_STREAM_SINK,
     security: { groups: [], roles: [] } as unknown as SecurityDefinitionCatalog,
     domainEvents: { emit: async () => {} },

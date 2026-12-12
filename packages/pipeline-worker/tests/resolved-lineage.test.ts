@@ -12,7 +12,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   resolveAuthorizationContext,
   SixbHost,
@@ -90,7 +89,6 @@ function deploy(lakeStorage: LakeStorage, day: Day) {
     storage: new InMemoryStorage(),
     lakeStorage,
     blobStorage: new InMemoryBlobStorage(),
-    queues: new InMemoryQueues(),
   })
 }
 
@@ -129,10 +127,6 @@ async function run(host: SixbHost): Promise<Record<string, DatasetVersion>> {
     projectId: host.id,
     executionId,
     pipelineId: "invoices",
-  })
-  await host.queues.pipelines.enqueue({
-    projectId: host.id,
-    jobs: [{ id: runId, type: "pipeline.run.requested", payload: { runId } }],
   })
 
   const worker = new PipelineWorker(host)

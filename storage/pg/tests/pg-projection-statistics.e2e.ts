@@ -7,7 +7,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   link,
   OntologyRegistry,
   prop,
@@ -254,7 +253,6 @@ async function devicePublisher(storage: PostgresStorage) {
     storage,
     lakeStorage: new InMemoryLakeStorage(),
     broker: new InMemoryBroker(),
-    queues: new InMemoryQueues(),
     blobStorage: new InMemoryBlobStorage(),
   })
   await host.closeBroker()

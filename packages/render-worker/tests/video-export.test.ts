@@ -6,7 +6,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   type Sandbox,
   type SandboxFactory,
@@ -21,17 +20,18 @@ import {
   videoExportPlan,
 } from "@sixb/core/internal/artifacts/publish"
 import { emptyGrantIndex } from "@sixb/core/internal/authorization"
-import type {
-  ArtifactVideoExportRequestedQueueJob,
-  ArtifactVideoSegmentRequestedQueueJob,
-  RenderQueueJob,
-} from "@sixb/core/queues"
+import { type Job, putJob } from "@sixb/core/internal/workers"
 import { createTestSixb } from "@sixb/core/testing"
 import { LocalSandboxFactory } from "@sixb/sandboxes-local"
+import { InMemoryJobStorage } from "../../core/src/storage/jobs"
+import { RENDER_KINDS } from "../../core/tests/ready-jobs"
 import { assembleVideoExport, failVideoExport } from "../src/video-export"
 import { failVideoSegment, renderVideoSegment } from "../src/video-segment"
 import { RenderWorker } from "../src/worker"
 import { startDownloadApi } from "./download-api"
+
+/** A render job, of whichever kind. */
+type RenderJob = { [K in (typeof RENDER_KINDS)[number]]: Job<K> }[(typeof RENDER_KINDS)[number]]
 
 const projectId = "videos"
 
@@ -160,13 +160,11 @@ const LAUNCH: Readonly<Record<string, string>> = {
 async function setup(sandboxes = new VideoSandboxes()) {
   const storage = new InMemoryStorage()
   const blobStorage = new InMemoryBlobStorage()
-  const queues = new InMemoryQueues()
   const sixbHost = new SixbHost({
     id: projectId,
     ontology: [],
     storage,
     blobStorage,
-    queues,
     broker: new InMemoryBroker(),
     lakeStorage: new InMemoryLakeStorage(),
     sandboxes,
@@ -196,12 +194,17 @@ async function setup(sandboxes = new VideoSandboxes()) {
   const { version } = await sixb.artifacts.create({ kind: "video", title: "Launch: Q4", files })
 
   /** The jobs the render worker would claim now, each done once claimed. */
-  const claimable = async (): Promise<RenderQueueJob[]> => {
-    const claims = await queues.renders.claim({ projectId, workerId: "test", limit: 20 })
-    for (const { job, leaseId } of claims) {
-      await queues.renders.complete({ projectId, jobId: job.id, leaseId })
+  const claimable = async (): Promise<RenderJob[]> => {
+    const taken: RenderJob[] = []
+    for (;;) {
+      const job = await storage.jobs.claimNext({ projectId, kinds: RENDER_KINDS })
+      if (!job) return taken
+
+      const { kind, key, payload, attempt, execution } = job
+      await storage.jobs.complete({ projectId, kind, key, executionToken: execution.token })
+      // A kind's jobs are only ever put by `putJob`, with that kind's payload.
+      taken.push({ projectId, kind, key, payload, attempt } as unknown as RenderJob)
     }
-    return claims.map(({ job }) => job)
   }
   // What publishing asked for, the media derived and the stills, is not under test here.
   await claimable()
@@ -209,13 +212,13 @@ async function setup(sandboxes = new VideoSandboxes()) {
   const exportJob = async () => {
     await sixb.artifacts.video(version.artifactId)
     const [job] = await claimable()
-    if (job?.type !== "artifact.video.export.requested") throw new Error("Expected an export.")
+    if (job?.kind !== "artifact.video.export") throw new Error("Expected an export.")
     return job
   }
   const signal = new AbortController().signal
-  const assemble = (job: ArtifactVideoExportRequestedQueueJob) =>
+  const assemble = (job: Job<"artifact.video.export">) =>
     assembleVideoExport({ host: sixbHost, job, signal })
-  const render = (job: ArtifactVideoSegmentRequestedQueueJob) =>
+  const render = (job: Job<"artifact.video.segment">) =>
     renderVideoSegment({ host: sixbHost, job, signal })
   const text = async (file: { readonly blobId: string }) =>
     new Response(await blobStorage.open(file.blobId)).text()
@@ -227,7 +230,6 @@ async function setup(sandboxes = new VideoSandboxes()) {
     host: sixbHost,
     sixb,
     version,
-    queues,
     sandboxes,
     claimable,
     exportJob,
@@ -238,17 +240,20 @@ async function setup(sandboxes = new VideoSandboxes()) {
   }
 }
 
-const segmentsOf = (jobs: readonly RenderQueueJob[]) =>
-  jobs.filter(
-    (job): job is ArtifactVideoSegmentRequestedQueueJob =>
-      job.type === "artifact.video.segment.requested"
-  )
+/**
+ * The segment jobs, in the video's order, the sound last: jobs asked for at once are claimed by
+ * key, which hashes what each is made of.
+ */
+const segmentsOf = (jobs: readonly RenderJob[]) =>
+  jobs
+    .filter((job): job is Job<"artifact.video.segment"> => job.kind === "artifact.video.segment")
+    .sort((left, right) => at(left) - at(right))
 
-const exportsOf = (jobs: readonly RenderQueueJob[]) =>
-  jobs.filter(
-    (job): job is ArtifactVideoExportRequestedQueueJob =>
-      job.type === "artifact.video.export.requested"
-  )
+const at = ({ payload: { segment } }: Job<"artifact.video.segment">) =>
+  segment.kind === "scene" ? segment.startFrame : Number.POSITIVE_INFINITY
+
+const exportsOf = (jobs: readonly RenderJob[]) =>
+  jobs.filter((job): job is Job<"artifact.video.export"> => job.kind === "artifact.video.export")
 
 describe("a video's export in the render worker", () => {
   // Reproduce by putting `index.html` as written in sceneProject, not videoSegmentIndex's: each
@@ -287,10 +292,10 @@ describe("a video's export in the render worker", () => {
     )
 
     // It looks again a few seconds later, asking for nothing then.
-    expect(asked.some((each) => each.type === "artifact.video.export.requested")).toBe(false)
+    expect(asked.some((each) => each.kind === "artifact.video.export")).toBe(false)
     setSystemTime(new Date(Date.now() + VIDEO_EXPORT_JOB.recheckMs))
     const [again] = await claimable()
-    expect(again?.id).toBe(job.id)
+    expect(again?.key).toBe(job.key)
     expect(again?.payload).toMatchObject({ waiting: true })
   })
 
@@ -303,7 +308,7 @@ describe("a video's export in the render worker", () => {
     await assemble({ ...job, payload: { ...job.payload, waiting: true } })
     setSystemTime(new Date(Date.now() + VIDEO_EXPORT_JOB.recheckMs))
     const asked = await claimable()
-    expect(asked.map((each) => each.type)).toEqual(["artifact.video.export.requested"])
+    expect(asked.map((each) => each.kind)).toEqual(["artifact.video.export"])
   })
 
   // Reproduce by leaving out the kept check in renderVideoSegment: the segment renders twice.
@@ -315,7 +320,7 @@ describe("a video's export in the render worker", () => {
     const segments = segmentsOf(await claimable())
 
     for (const segment of segments) await render(segment)
-    await render(segments[0] as ArtifactVideoSegmentRequestedQueueJob)
+    await render(segments[0] as Job<"artifact.video.segment">)
     expect(sandboxes.created).toHaveLength(4)
     expect(sandboxes.ran.map(({ mode }) => mode)).toEqual([
       "segment",
@@ -326,8 +331,8 @@ describe("a video's export in the render worker", () => {
 
     // The last segment kept, the export looks again at once, and joins them.
     const [look] = await claimable()
-    expect(look?.id).toBe(job.id)
-    await assemble(look as ArtifactVideoExportRequestedQueueJob)
+    expect(look?.key).toBe(job.key)
+    await assemble(look as Job<"artifact.video.export">)
     const joined = sandboxes.ran.at(-1)
     // The sound, its time, its frames and their rate, then each scene's segment, in the order
     // they play. Its time sits where every mode's does, which the script reads its deadline from:
@@ -389,9 +394,9 @@ describe("a video's export in the render worker", () => {
     await assemble(job)
     const [intro] = segmentsOf(await claimable())
 
-    await render(intro as ArtifactVideoSegmentRequestedQueueJob)
+    await render(intro as Job<"artifact.video.segment">)
     const [look] = await claimable()
-    expect(look?.id).toBe(job.id)
+    expect(look?.key).toBe(job.key)
     expect(look?.payload).toMatchObject({ key: job.payload.key, waiting: true })
     expect(look?.payload).not.toHaveProperty("retry")
   })
@@ -455,7 +460,7 @@ describe("a video's export in the render worker", () => {
     const job = await exportJob()
     await assemble(job)
     const [intro] = segmentsOf(await claimable())
-    await render(intro as ArtifactVideoSegmentRequestedQueueJob)
+    await render(intro as Job<"artifact.video.segment">)
 
     await assemble(job)
     expect(await sixb.artifacts.video(version.artifactId)).toEqual({
@@ -468,13 +473,13 @@ describe("a video's export in the render worker", () => {
   // Reproduce by asking for the segments without `replace` on a retry: the failed segment's job,
   // settled, answers the ask, and the export waits forever.
   test("names the scene that could not render, and renders it again when asked", async () => {
-    const { sixb, version, queues, exportJob, assemble, claimable, artifacts } = await setup()
+    const { host, sixb, version, exportJob, assemble, claimable, artifacts } = await setup()
     const job = await exportJob()
     await assemble(job)
     const [, demo] = segmentsOf(await claimable())
     if (!demo) throw new Error("Expected the demo's segment.")
     await failVideoSegment({
-      host: { id: projectId, storage: { artifacts: artifacts() }, queues },
+      host: { id: projectId, storage: { artifacts: artifacts(), jobs: host.storage.jobs } },
       job: demo,
     })
 
@@ -484,23 +489,22 @@ describe("a video's export in the render worker", () => {
       reason: "Scene 'The product' could not be rendered. Try again in a moment.",
     })
     // The export that waited for it heard at once.
-    expect((await claimable()).map(({ id }) => id)).toEqual([job.id])
+    expect((await claimable()).map(({ key }) => key)).toEqual([job.key])
 
     await sixb.artifacts.video(version.artifactId, { retry: true })
     const [retried] = await claimable()
     expect(retried?.payload).toMatchObject({ key: job.payload.key, retry: true })
-    await assemble(retried as ArtifactVideoExportRequestedQueueJob)
+    await assemble(retried as Job<"artifact.video.export">)
     const asked = await claimable()
-    expect(segmentsOf(asked).map(({ id }) => id)).toContain(demo.id)
+    expect(segmentsOf(asked).map(({ key }) => key)).toContain(demo.key)
   })
 
-  // Reproduce by asking for a retry in the export's own job, videoExportJobId, as it once was: the
+  // Reproduce by asking for a retry in the export's own job, keyed by the export, as it once was: the
   // intro, kept before the retry runs, takes its place with the export as first asked for, which
   // asks for nothing, and the demo is never rendered again. Reproduce the last look's `askedAt` by
   // returning at once for a segment found kept in renderVideoSegment.
   test("asks again for a scene that failed, though another finishes before the retry runs", async () => {
-    const { sixb, version, queues, exportJob, assemble, render, claimable, artifacts } =
-      await setup()
+    const { host, sixb, version, exportJob, assemble, render, claimable, artifacts } = await setup()
     const job = await exportJob()
     await assemble(job)
     const [intro, demo, outro, sound] = segmentsOf(await claimable())
@@ -508,7 +512,7 @@ describe("a video's export in the render worker", () => {
 
     // The demo fails while the others render, and the export hears so.
     await failVideoSegment({
-      host: { id: projectId, storage: { artifacts: artifacts() }, queues },
+      host: { id: projectId, storage: { artifacts: artifacts(), jobs: host.storage.jobs } },
       job: demo,
     })
     for (const look of exportsOf(await claimable())) await assemble(look)
@@ -523,12 +527,12 @@ describe("a video's export in the render worker", () => {
     const retry = exports.find(({ payload }) => payload.retry)
     for (const each of exports) await assemble(each)
     const asked = segmentsOf(await claimable())
-    expect(asked.map(({ id }) => id)).toEqual([demo.id, outro.id, sound.id])
+    expect(asked.map(({ key }) => key)).toEqual([demo.key, outro.key, sound.key])
 
     // The outro, still rendering as first asked when the retry asked for it again, nudges the
     // export as first asked; its job the retry asked for finds it kept, and nudges as retried.
     await render(outro)
-    await render(asked[1] as ArtifactVideoSegmentRequestedQueueJob)
+    await render(asked[1] as Job<"artifact.video.segment">)
     const [look] = await claimable()
     expect(look?.payload).toMatchObject({ waiting: true, askedAt: retry?.payload.askedAt })
     expect(retry?.payload.askedAt).not.toBe(job.payload.askedAt)
@@ -536,17 +540,21 @@ describe("a video's export in the render worker", () => {
 })
 
 /**
- * A render worker on the project's lane, whose deliveries are counted by type. `until` runs its
- * timers a second at a time, its backoffs included, until `done`, for at most `ms` of them.
+ * A render worker on the project's jobs, whose claims are counted by kind. `until` runs its timers
+ * a second at a time, its backoffs included, until `done`, for at most `ms` of them.
  */
 async function runWorker(host: ConstructorParameters<typeof RenderWorker>[0]) {
   const deliveries = new Map<string, number>()
-  const claim = host.queues.renders.claim.bind(host.queues.renders)
-  host.queues.renders.claim = async (input) => {
-    const claimed = await claim(input)
-    for (const { job } of claimed) deliveries.set(job.type, (deliveries.get(job.type) ?? 0) + 1)
-    return claimed
-  }
+  // Storage hands out a proxy of its job store, so the store's own method is watched.
+  const claimNext = InMemoryJobStorage.prototype.claimNext
+  spyOn(InMemoryJobStorage.prototype, "claimNext").mockImplementation(async function (
+    this: InMemoryJobStorage,
+    input
+  ) {
+    const job = await claimNext.call(this, input)
+    if (job) deliveries.set(job.kind, (deliveries.get(job.kind) ?? 0) + 1)
+    return job
+  })
 
   const worker = new RenderWorker(host)
   workers.push(worker)
@@ -562,20 +570,20 @@ async function runWorker(host: ConstructorParameters<typeof RenderWorker>[0]) {
     }
     throw new Error(`Not done within ${ms / 1_000} seconds of the worker's timers.`)
   }
-  return { worker, until, deliveries: (type: RenderQueueJob["type"]) => deliveries.get(type) ?? 0 }
+  return { worker, until, deliveries: (kind: RenderJob["kind"]) => deliveries.get(kind) ?? 0 }
 }
 
 /** Where an export stands, read without asking for it. */
 const read = { render: false } as const
 
-// Reproduce each by trying its job again without its bound in RenderWorker.onExecutionError, as
-// `if (true) return retry(...)`: the job is delivered again each backoff, a sandbox each time, and
-// nothing ever says it failed.
+// Reproduce each by retrying without the bound in the render worker's `render`, as
+// `if (true) throw new RetryLater(...)`: the job is claimed again each backoff, up to the store's
+// five attempts, a sandbox each time.
 describe("a video's job whose every render fails, in a running worker", () => {
   test("tries a segment VIDEO_SEGMENT_JOB.attempts times, then fails its export", async () => {
     jest.useFakeTimers()
     spyOn(console, "error").mockImplementation(() => {})
-    const { host, sixb, version, queues, exportJob, assemble, claimable } = await setup(
+    const { host, sixb, version, exportJob, assemble, claimable } = await setup(
       new ClosedSandboxes()
     )
     const job = await exportJob()
@@ -588,10 +596,18 @@ describe("a video's job whose every render fails, in a running worker", () => {
 
     // The intro is asked for again, alone: the worker delivers it until it gives up.
     const { worker, until, deliveries } = await runWorker(host)
-    await queues.renders.enqueue({
-      projectId,
-      jobs: [{ id: intro.id, replace: true, type: intro.type, payload: intro.payload }],
-    })
+    await putJob(host.storage.jobs, { ...intro, replace: true })
+
+    // Its first failure waits the segment's own backoff, not the store's second. Reproduce by
+    // throwing the failure itself in the render worker's `render`.
+    const waiting = () => host.storage.jobs.get(intro)
+    await until(async () => (await waiting())?.attempt === 1, 1_000)
+    const again = await waiting()
+    expect(again?.state).toBe("waiting")
+    expect((again?.availableAt.getTime() ?? 0) - Date.now()).toBeGreaterThan(
+      VIDEO_SEGMENT_JOB.backoffMs - 1_000
+    )
+
     await until(
       async () => (await sixb.artifacts.video(version.artifactId, read))?.status === "failed",
       VIDEO_SEGMENT_JOB.attempts * VIDEO_SEGMENT_JOB.backoffMs
@@ -600,7 +616,7 @@ describe("a video's job whose every render fails, in a running worker", () => {
       status: "failed",
       reason: "Scene 'intro' could not be rendered. Try again in a moment.",
     })
-    expect(deliveries("artifact.video.segment.requested")).toBe(VIDEO_SEGMENT_JOB.attempts)
+    expect(deliveries("artifact.video.segment")).toBe(VIDEO_SEGMENT_JOB.attempts)
 
     await worker.stop()
     jest.setSystemTime(Date.now() + VIDEO_EXPORT_JOB.waitMs)
@@ -610,7 +626,7 @@ describe("a video's job whose every render fails, in a running worker", () => {
   test("tries an export VIDEO_EXPORT_JOB.attempts times, then says it could not be put together", async () => {
     jest.useFakeTimers()
     spyOn(console, "error").mockImplementation(() => {})
-    const { host, sixb, version, queues, exportJob, claimable, artifacts } = await setup(
+    const { host, sixb, version, exportJob, claimable, artifacts } = await setup(
       new ClosedSandboxes()
     )
     // Every segment is rendered: what is left is joining them, in a sandbox.
@@ -624,10 +640,7 @@ describe("a video's job whose every render fails, in a running worker", () => {
     await claimable()
 
     const { worker, until, deliveries } = await runWorker(host)
-    await queues.renders.enqueue({
-      projectId,
-      jobs: [{ id: job.id, replace: true, type: job.type, payload: job.payload }],
-    })
+    await putJob(host.storage.jobs, { ...job, replace: true })
     await until(
       async () => (await sixb.artifacts.video(version.artifactId, read))?.status === "failed",
       VIDEO_EXPORT_JOB.attempts * VIDEO_EXPORT_JOB.backoffMs
@@ -636,7 +649,7 @@ describe("a video's job whose every render fails, in a running worker", () => {
       status: "failed",
       reason: "It could not be put together. Try again in a moment.",
     })
-    expect(deliveries("artifact.video.export.requested")).toBe(VIDEO_EXPORT_JOB.attempts)
+    expect(deliveries("artifact.video.export")).toBe(VIDEO_EXPORT_JOB.attempts)
 
     await worker.stop()
     jest.setSystemTime(Date.now() + VIDEO_EXPORT_JOB.waitMs)
@@ -665,7 +678,7 @@ describe("a video's job whose every render fails, in a running worker", () => {
     expect((await kept()).map((each) => "failure" in each && each.failure)).toEqual(
       keys.map(() => "It could not be snapshotted.")
     )
-    expect(deliveries("artifact.video.stills.requested")).toBe(VIDEO_STILLS_JOB.attempts)
+    expect(deliveries("artifact.video.stills")).toBe(VIDEO_STILLS_JOB.attempts)
 
     await worker.stop()
     jest.setSystemTime(Date.now() + VIDEO_EXPORT_JOB.waitMs)

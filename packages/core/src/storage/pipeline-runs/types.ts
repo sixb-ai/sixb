@@ -1,12 +1,13 @@
 import type { SixbErrorCode, SixbFailure } from "../../errors/types"
 import type { DatasetVersionRef, DatasetWriteMode } from "../../lake-storage"
 import type {
-  ClaimRunInput,
-  ConfirmRunExecutionInput,
+  CancelLostRunInput,
+  ClaimNextRunInput,
+  HandBackRunInput,
   ListLostRunsInput,
-  ReleaseRunExecutionInput,
-  RunClaim,
+  RenewRunInput,
   RunExecution,
+  TakenRun,
 } from "../run-claim"
 import type { RequestedRun, RunJoinStorage } from "../run-joins"
 
@@ -32,6 +33,8 @@ export interface PipelineRunRecord {
   readonly attempt: number
   /** Absent unless a worker holds the run. */
   readonly execution?: RunExecution
+  /** Until when a hand-back holds the run back from the next claim. */
+  readonly availableAt?: Date
   readonly queuedAt: Date
   readonly startedAt?: Date
   readonly finishedAt?: Date
@@ -180,13 +183,24 @@ export interface PipelineRunStorage {
   readonly joins: RunJoinStorage
 
   queue(input: QueuePipelineRunInput): Promise<PipelineRunRecord>
-  /** Takes the run for one execution, or says why this delivery cannot. */
-  startOrReclaim(input: ClaimRunInput): Promise<RunClaim<PipelineRunRecord>>
-  /** Projects a renewed queue lease onto the run. */
-  confirmExecutionOwnership(input: ConfirmRunExecutionInput): Promise<PipelineRunRecord>
-  /** Hands the run back. Does nothing once the token no longer holds a running run. */
-  releaseExecution(input: ReleaseRunExecutionInput): Promise<void>
+  /**
+   * Takes the oldest run a worker can start or resume, or returns null when none is ready. Runs of
+   * one pipeline may run side by side: each step commits against the version it read.
+   */
+  claimNext(input: ClaimNextRunInput): Promise<TakenRun<PipelineRunRecord> | null>
+  /** Extends the lease by `RUN_LEASE_MS`. False once the token no longer holds a running run. */
+  renew(input: RenewRunInput): Promise<boolean>
+  /**
+   * Lets the next claim take the run. False, and nothing changes, once the token no longer holds a
+   * running run: the run ended, or another claim took it.
+   */
+  handBack(input: HandBackRunInput): Promise<boolean>
   listLost(input: ListLostRunsInput): Promise<readonly PipelineRunRecord[]>
+  /**
+   * Ends the run and its running steps in one transaction. Null when a claim took the run since
+   * `listLost` returned it.
+   */
+  cancelLost(input: CancelLostRunInput): Promise<PipelineRunRecord | null>
   finish(input: FinishPipelineRunInput): Promise<PipelineRunRecord>
   /**
    * Starting a step an earlier execution left running starts it over on the inputs given. It keeps
@@ -218,4 +232,6 @@ export interface PipelineRunStorage {
 export interface OldestQueuedPipelineRunInput {
   readonly projectId: string
   readonly pipelineId: string
+  /** Leaves out the runs queued by this: the sweeper ends them, so no claim ever starts one. */
+  readonly queuedAfter: Date
 }

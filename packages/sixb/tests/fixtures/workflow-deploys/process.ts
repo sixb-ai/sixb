@@ -1,6 +1,6 @@
 /**
  * One process of `workflow-deploys.e2e.ts`: one release of a project, with a real workflow worker on
- * PostgreSQL and BullMQ. Each release defines `classify-thread` its own way, as a deploy changes
+ * PostgreSQL. Each release defines `classify-thread` its own way, as a deploy changes
  * it; a run started by one release is resumed by the next, on whatever that one defines.
  *
  * bun process.ts <release> <phase> <runId>
@@ -20,11 +20,9 @@ import {
   stringEnum,
   type WorkflowDefinition,
 } from "@sixb/core"
-import { enqueueWorkflowResume } from "@sixb/core/internal/workflows"
 import type { LanguageModel } from "@sixb/core/models"
 import { createTestSixb } from "@sixb/core/testing"
 import { PostgresStorage } from "@sixb/pg"
-import { BullMqQueues } from "@sixb/queues-bullmq"
 import { WorkflowWorker } from "@sixb/workflow-worker"
 
 type Release = "v1" | "adds-a-kind" | "checks-the-sender-first" | "drops-the-workflow"
@@ -135,8 +133,6 @@ const storage = new PostgresStorage({
   max: 5,
 })
 
-const queues = new BullMqQueues({ connection: requireEnv("E2E_REDIS_URL") })
-
 const host = new SixbHost({
   id: projectId,
   ontology: [EmailThread],
@@ -144,7 +140,6 @@ const host = new SixbHost({
   storage,
   lakeStorage: new InMemoryLakeStorage(),
   blobStorage: new InMemoryBlobStorage(),
-  queues,
   workflows: workflows(),
 })
 
@@ -200,13 +195,10 @@ if (phase === "request") {
 /** The agent step ends, as the agent worker ends it, and this release's worker resumes the run. */
 if (phase === "finish-agent-step") {
   const nodeRunId = `${runId}:node:1`
-  const token = `agent-execution:${nodeRunId}`
-
-  await storage.workflowRuns.agentNodes.start({
-    projectId,
-    nodeRunId,
-    execution: { token, queueLeaseExpiresAt: new Date(Date.now() + 60_000) },
-  })
+  // The agent worker's claim, which gives the node its token.
+  const token = (await storage.workflowRuns.agentNodes.claimNext({ projectId }))?.run.execution
+    ?.token
+  if (!token) throw new Error("[Test] Expected the agent node to be claimed.")
 
   const due = await storage.transaction(async (tx) => {
     const runs = tx.workflowRuns
@@ -229,8 +221,6 @@ if (phase === "finish-agent-step") {
   })
   if (!due) throw new Error(`[Test] Run '${runId}' was not waiting on its agent step.`)
 
-  await enqueueWorkflowResume(queues.workflows, { projectId, run: due.run })
-
   const worker = new WorkflowWorker(host)
   await worker.start()
   await waitForRun((status) => status !== "waiting" && status !== "running")
@@ -244,31 +234,23 @@ if (phase === "finish-agent-step") {
   report({ run, nodes: await readNodes(), shapeNodes: shape?.shape.nodes.length ?? null })
 }
 
-/** This release's worker meets the run, and is watched for what it does with the run's job. */
+/** This release's worker looks for runs, and is watched for what its claims take. */
 if (phase === "meet-the-run") {
-  const decisions: {
-    readonly kind: "retry" | "fail"
-    readonly at: string
-    readonly availableAt?: string
-  }[] = []
-  const lane = queues.workflows
-  const retry = lane.retry.bind(lane)
-  const fail = lane.fail.bind(lane)
-  lane.retry = async (input) => {
-    decisions.push({ kind: "retry", at: new Date().toISOString(), availableAt: input.availableAt })
-    return retry(input)
-  }
-  lane.fail = async (input) => {
-    decisions.push({ kind: "fail", at: new Date().toISOString() })
-    return fail(input)
+  const claims: (string | null)[] = []
+  const runs = storage.workflowRuns
+  const claimNext = runs.claimNext.bind(runs)
+  runs.claimNext = async (input) => {
+    const taken = await claimNext(input)
+    claims.push(taken?.run.id ?? null)
+    return taken
   }
 
   const worker = new WorkflowWorker(host)
   await worker.start()
-  while (decisions.length === 0) await Bun.sleep(25)
+  while (claims.length === 0) await Bun.sleep(25)
   await worker.stop()
 
-  report({ decisions, run: await readRun() })
+  report({ claims, run: await readRun() })
 }
 
 /** A worker of a release that defines the run's workflow, up until the run waits or ends. */

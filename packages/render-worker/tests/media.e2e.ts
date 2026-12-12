@@ -6,7 +6,6 @@ import {
   InMemoryBlobStorage,
   InMemoryBroker,
   InMemoryLakeStorage,
-  InMemoryQueues,
   InMemoryStorage,
   SixbHost,
 } from "@sixb/core"
@@ -75,7 +74,6 @@ describe.skipIf(!ffmpeg)("a clip derived with FFmpeg", () => {
         storage,
         blobStorage,
         sandboxes: new LocalSandboxFactory({ isolation: "none" }),
-        queues: new InMemoryQueues(),
         broker: new InMemoryBroker(),
         lakeStorage: new InMemoryLakeStorage(),
         models: {
@@ -109,12 +107,10 @@ describe.skipIf(!ffmpeg)("a clip derived with FFmpeg", () => {
         await deriveArtifactMedia({
           host,
           job: {
-            id: `art_media_${file.digest.slice(7)}`,
+            key: file.digest,
             projectId: "media",
-            createdAt: new Date().toISOString(),
-            availableAt: new Date().toISOString(),
             attempt: 1,
-            type: "artifact.media.requested",
+            kind: "artifact.media" as const,
             payload: { file },
           },
           signal: AbortSignal.timeout(110_000),

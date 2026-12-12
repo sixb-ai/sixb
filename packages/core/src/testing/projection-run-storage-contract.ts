@@ -7,9 +7,8 @@ import type {
   ProjectionRunFailureCode,
   ProjectionRunStorage,
   QueueProjectionRunInput,
-  StartOrReclaimProjectionRunInput,
 } from "../storage/projection-runs"
-import { ProjectionRunHeldError } from "../storage/projection-runs"
+import { reclaimTestProjectionRun, takeTestProjectionRun } from "./projection-execution"
 
 export interface ProjectionRunStorageContractContext<
   TStorage extends ProjectionRunStorage = ProjectionRunStorage,
@@ -136,33 +135,25 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
       })
     })
 
-    test("requeues the same admission after an enqueue failure", async () => {
+    test("lists failed runs by the code of their failure", async () => {
       await withStorage(async (context) => {
-        const input = replacementInput("enqueue-retry-run")
-        const admission = await admitProjectionRun(context, input)
-        await expect(
-          context.projectionRuns.failEnqueue({
-            id: input.id,
-            projectId: input.projectId,
-            error: {
-              code: "queue.enqueue_failed",
-              message: "queue unavailable",
-              retryable: true,
-              at: "2026-06-01T12:00:00.000Z",
-              details: { projectionId: input.identity.projectionId, runId: input.id },
-            },
-          })
-        ).resolves.toMatchObject({
+        const input = replacementInput("failed-by-code")
+        await admitProjectionRun(context, input)
+        const claim = await takeTestProjectionRun(context.projectionRuns, input)
+        await context.projectionRuns.finish({
+          ...executionInput(claim),
+          protocol: "replacement",
           status: "failed",
-          error: { code: "queue.enqueue_failed", message: "queue unavailable" },
+          error: failure,
         })
+
         const failedWith = (errorCodes: ProjectionRunFailureCode[]) =>
           context.projectionRuns.list({
             projectId: input.projectId,
             statuses: ["failed"],
             errorCodes,
           })
-        await expect(failedWith(["queue.enqueue_failed"])).resolves.toMatchObject({
+        await expect(failedWith(["internal.unexpected"])).resolves.toMatchObject({
           runs: [{ id: input.id }],
           total: 1,
         })
@@ -170,14 +161,6 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
           total: 0,
         })
         await expect(failedWith([])).resolves.toMatchObject({ total: 0 })
-
-        const requeued = await context.projectionRuns.queue(admission)
-        expect(requeued).toMatchObject({
-          executionId: admission.executionId,
-          status: "queued",
-          attempt: 0,
-        })
-        expect(requeued.error).toBeUndefined()
       })
     })
 
@@ -186,7 +169,7 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
         const storage = context.projectionRuns
         const input = replacementInput("retried-run")
         await admitProjectionRun(context, input)
-        const first = await storage.startOrReclaim(input)
+        const first = await takeTestProjectionRun(storage, input)
 
         const failed = await storage.recordAttemptFailure({
           ...executionInput(first),
@@ -194,7 +177,10 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
         })
         expect(failed).toMatchObject({ status: "running", error: attemptFailure })
 
-        const second = await storage.startOrReclaim(input)
+        const second = await reclaimTestProjectionRun(storage, {
+          projectId,
+          execution: first.execution,
+        })
         expect(second.run).toMatchObject({ attempt: 2, error: attemptFailure })
         await expect(
           storage.recordAttemptFailure({ ...executionInput(first), error: failure })
@@ -233,8 +219,15 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
             projectionId: "contract.rooms",
           },
         }
-        for (const input of [current, earlier, later, latest, otherProjection]) {
-          await admitProjectionRun(context, input)
+        // Queued in the order the claims below take them: superseding reads dataset versions only.
+        for (const [minute, input] of [
+          latest,
+          later,
+          current,
+          earlier,
+          otherProjection,
+        ].entries()) {
+          await admitProjectionRun(context, input, queuedAt(minute))
         }
         const superseding = () => storage.findSupersedingRun({ projectId, id: current.id })
 
@@ -269,14 +262,11 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
         const storage = context.projectionRuns
         const stale = replacementInput("stale-run")
         const newer = versionedReplacementInput("newer-run", "version-2", "2026-01-02")
-        await admitProjectionRun(context, stale)
-        await admitProjectionRun(context, newer)
+        await admitProjectionRun(context, stale, queuedAt(0))
+        await admitProjectionRun(context, newer, queuedAt(1))
         // Started after the newer run was queued, so it is the most recent by activity.
         // Removal proof: drop the superseded filter from listLatestByProjectionIds.
-        const claim = await storage.startOrReclaim({
-          ...stale,
-          startedAt: new Date("2026-01-01T00:00:05.000Z"),
-        })
+        const claim = await takeTestProjectionRun(storage, stale)
 
         const superseded = await storage.finish({
           ...executionInput(claim),
@@ -306,7 +296,7 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
           fixedBatchSize: 2,
         } as const
         await admitProjectionRun(context, telemetry)
-        const telemetryClaim = await storage.startOrReclaim(telemetry)
+        const telemetryClaim = await takeTestProjectionRun(storage, telemetry)
         await expect(
           storage.finish({
             ...executionInput(telemetryClaim),
@@ -322,8 +312,11 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
         const storage = context.projectionRuns
         const input = replacementInput("fenced-run")
         await admitProjectionRun(context, input)
-        const stale = await storage.startOrReclaim(input)
-        const current = await storage.startOrReclaim(input)
+        const stale = await takeTestProjectionRun(storage, input)
+        const current = await reclaimTestProjectionRun(storage, {
+          projectId,
+          execution: stale.execution,
+        })
 
         expect(stale.run).toMatchObject({ id: input.id, attempt: 1, status: "running" })
         expect(current.run).toMatchObject({ id: input.id, attempt: 2, status: "running" })
@@ -361,132 +354,279 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
       })
     })
 
-    // Drop the lease check from `planProjectionRunReclaim` to watch a duplicate fence a live run.
-    test("leaves a run held by a live lease, and takes it once that lease is gone", async () => {
+    // Reproduce: drop the `ORDER BY` from the claim, or the project filter; another run comes first.
+    test("a claim takes the oldest ready run of its project, under a lease", async () => {
       await withStorage(async (context) => {
         const storage = context.projectionRuns
-        const input = replacementInput("held-run")
-        const startedAt = new Date("2026-06-01T12:00:00.000Z")
-        const queueLeaseExpiresAt = new Date("2026-06-01T12:15:00.000Z")
+        const at = queuedAt
+        const newer = versionedReplacementInput("newer-run", "version-2", "2026-01-02")
+        const older = versionedReplacementInput("older-run", "version-3", "2026-01-03")
+        const elsewhere = { ...replacementInput("elsewhere-run"), projectId: "project-b" } as const
+        const ended = versionedReplacementInput("ended-run", "version-4", "2026-01-04")
+        await admitProjectionRun(context, newer, at(2))
+        await admitProjectionRun(context, older, at(1))
+        await admitProjectionRun(context, elsewhere, at(0))
+        await admitProjectionRun(context, ended, at(0))
+        await finishClaimed(context, ended, "cancelled")
+
+        const before = Date.now()
+        const first = await storage.claimNext({ projectId })
+        expect(first).toMatchObject({
+          outcome: "started",
+          run: { id: "older-run", status: "running", attempt: 1 },
+        })
+        expect(first?.run.execution.token).toEqual(expect.any(String))
+        expect(first?.run.execution.leaseExpiresAt.getTime()).toBeGreaterThan(before)
+
+        // Runs of one projection run side by side.
+        await expect(storage.claimNext({ projectId })).resolves.toMatchObject({
+          run: { id: "newer-run" },
+        })
+        expect(await storage.claimNext({ projectId })).toBeNull()
+      })
+    })
+
+    // Reproduce: return the stored record from `claimNext` in place of the public one.
+    test("shows the token only to the claim that took the run", async () => {
+      await withStorage(async (context) => {
+        const storage = context.projectionRuns
+        const input = replacementInput("private-token-run")
         await admitProjectionRun(context, input)
 
-        const first = await storage.startOrReclaim({
-          ...input,
-          startedAt,
-          execution: { token: "runx_first", queueLeaseExpiresAt },
+        const taken = await storage.claimNext({ projectId })
+        const token = taken?.run.execution.token as string
+        await storage.handBack({
+          projectId,
+          id: input.id,
+          executionToken: token,
+          spentAttempt: true,
         })
-        expect(first.execution.executionToken).toBe("runx_first")
-        expect(first.run.queueLeaseExpiresAt).toEqual(queueLeaseExpiresAt)
 
-        await expect(storage.startOrReclaim({ ...input, startedAt })).rejects.toBeInstanceOf(
-          ProjectionRunHeldError
+        const stored = await storage.getById({ projectId, id: input.id })
+        expect(stored).not.toHaveProperty("executionToken")
+        expect(stored).not.toHaveProperty("availableAt")
+        expect(JSON.stringify(stored)).not.toContain(token)
+      })
+    })
+
+    // Reproduce: lock every candidate at once in the claim; the claims that wait come back empty.
+    test("concurrent claims take different runs", async () => {
+      await withStorage(async (context) => {
+        const storage = context.projectionRuns
+        await Promise.all(
+          ["2", "3", "4"].map((day) =>
+            admitProjectionRun(
+              context,
+              versionedReplacementInput(`run-${day}`, `version-${day}`, `2026-01-0${day}`)
+            )
+          )
         )
 
-        const renewed = new Date("2026-06-01T12:20:00.000Z")
-        await storage.confirmExecutionOwnership({
-          projectId: input.projectId,
-          id: input.id,
-          executionToken: first.execution.executionToken,
-          queueLeaseExpiresAt: renewed,
-        })
-        await expect(
-          storage.startOrReclaim({ ...input, startedAt: queueLeaseExpiresAt })
-        ).rejects.toBeInstanceOf(ProjectionRunHeldError)
+        const claims = await Promise.all([1, 2, 3, 4].map(() => storage.claimNext({ projectId })))
 
-        const reclaimed = await storage.startOrReclaim({ ...input, startedAt: renewed })
-        expect(reclaimed.run.attempt).toBe(2)
-
-        await expect(
-          storage.confirmExecutionOwnership({
-            projectId: input.projectId,
-            id: input.id,
-            executionToken: first.execution.executionToken,
-            queueLeaseExpiresAt: renewed,
-          })
-        ).rejects.toThrow("execution token is stale")
+        const ids = claims.flatMap((claim) => (claim ? [claim.run.id] : []))
+        expect(ids.sort()).toEqual(["run-2", "run-3", "run-4"])
       })
     })
 
-    test("a handed-back run does not wait out its lease", async () => {
+    test("renewing keeps the run only for the execution that holds it", async () => {
       await withStorage(async (context) => {
         const storage = context.projectionRuns
-        const input = replacementInput("released-run")
-        const startedAt = new Date("2026-06-01T12:00:00.000Z")
+        const input = replacementInput("renewed-run")
         await admitProjectionRun(context, input)
 
-        const first = await storage.startOrReclaim({
-          ...input,
-          startedAt,
-          execution: {
-            token: "runx_first",
-            queueLeaseExpiresAt: new Date("2026-06-01T12:15:00.000Z"),
-          },
-        })
+        const taken = await storage.claimNext({ projectId })
+        const token = taken?.run.execution.token as string
+        const lease = taken?.run.execution.leaseExpiresAt as Date
+        const held = { projectId, id: input.id, executionToken: token }
 
-        await storage.releaseExecution({
-          projectId: input.projectId,
+        await expect(storage.renew(held)).resolves.toBe(true)
+        const renewed = await storage.getById({ projectId, id: input.id })
+        expect(renewed?.leaseExpiresAt?.getTime()).toBeGreaterThanOrEqual(lease.getTime())
+        await expect(storage.renew({ ...held, executionToken: "stale" })).resolves.toBe(false)
+
+        await storage.finish({
+          projectId,
           id: input.id,
-          executionToken: first.execution.executionToken,
-          spentAttempt: true,
-          releasedAt: startedAt,
+          identity: replacementIdentity,
+          executionToken: token,
+          protocol: "replacement",
+          status: "succeeded",
         })
-
-        const second = await storage.startOrReclaim({ ...input, startedAt })
-        expect(second.run.attempt).toBe(2)
+        await expect(storage.renew(held)).resolves.toBe(false)
       })
     })
 
-    // List running runs and filter them instead to watch live ones use up the limit.
-    test("lists the runs whose lease lapsed, and only those", async () => {
+    // Reproduce: drop `available_at` from the claim; the failed run is taken again at once. Or
+    // require `attempt >= 1` of a running row again; the attempt a stop gives back cannot be stored.
+    test("a hand-back lets the next claim resume the run, with its progress", async () => {
       await withStorage(async (context) => {
         const storage = context.projectionRuns
-        const lapsed = replacementInput("lapsed-run")
-        const handedBack = versionedReplacementInput("handed-back-run", "version-2", "2026-02-01")
-        const live = versionedReplacementInput("live-run", "version-3", "2026-03-01")
-        const startedAt = new Date("2026-06-01T12:00:00.000Z")
-        const lapsedBy = new Date("2026-06-01T12:15:00.000Z")
-
-        await admitProjectionRun(context, lapsed)
-        await admitProjectionRun(context, handedBack)
-        await admitProjectionRun(context, live)
-
-        const hold = (token: string, queueLeaseExpiresAt: Date) => ({
-          startedAt,
-          execution: { token, queueLeaseExpiresAt },
-        })
-        await storage.startOrReclaim({ ...live, ...hold("live", new Date(lapsedBy.getTime() + 1)) })
-        await storage.startOrReclaim({ ...lapsed, ...hold("lapsed", lapsedBy) })
-        await storage.startOrReclaim({ ...handedBack, ...hold("back", lapsedBy) })
-        await storage.releaseExecution({
-          projectId: handedBack.projectId,
-          id: handedBack.id,
-          executionToken: "back",
-          spentAttempt: false,
-          releasedAt: startedAt,
+        const input = replacementInput("handed-back-run")
+        await admitProjectionRun(context, input)
+        const first = await storage.claimNext({ projectId })
+        const firstToken = first?.run.execution.token as string
+        const firstHeld = { projectId, id: input.id, identity: replacementIdentity }
+        await storage.update({
+          ...firstHeld,
+          executionToken: firstToken,
+          progress: { sourceRowsRead: 4 },
         })
 
-        const found = await storage.listLapsed({ projectId, lapsedBy, limit: 10 })
-        expect(found.map((run) => run.id)).toEqual(["handed-back-run", "lapsed-run"])
+        // A stopped worker's attempt is given back, and the run is ready again at once.
+        await expect(
+          storage.handBack({
+            projectId,
+            id: input.id,
+            executionToken: firstToken,
+            spentAttempt: false,
+          })
+        ).resolves.toBe(true)
+        const resumed = await storage.claimNext({ projectId })
+        expect(resumed).toMatchObject({
+          outcome: "resumed",
+          run: { id: input.id, attempt: 1, progress: { sourceRowsRead: 4 } },
+        })
+        expect(resumed?.run.startedAt).toEqual(first?.run.startedAt)
+        expect(resumed?.run.execution.token).not.toBe(firstToken)
+        await expect(
+          storage.renew({ projectId, id: input.id, executionToken: firstToken })
+        ).resolves.toBe(false)
 
-        const first = await storage.listLapsed({ projectId, lapsedBy, limit: 1 })
-        expect(first.map((run) => run.id)).toEqual(["handed-back-run"])
+        // A failed attempt stays spent, and waits before a claim may take it.
+        await storage.handBack({
+          projectId,
+          id: input.id,
+          executionToken: resumed?.run.execution.token as string,
+          spentAttempt: true,
+          retryAfterMs: 60_000,
+        })
+        expect(await storage.claimNext({ projectId })).toBeNull()
+        // A renewal sent before the hand-back that lands after it holds nothing. Reproduce: drop
+        // the live-lease bound from `renew`; this renews the lease the hand-back ended.
+        await expect(
+          storage.renew({
+            projectId,
+            id: input.id,
+            executionToken: resumed?.run.execution.token as string,
+          })
+        ).resolves.toBe(false)
+        await expect(storage.getById({ projectId, id: input.id })).resolves.toMatchObject({
+          status: "running",
+          attempt: 1,
+        })
+
+        // A hand-back from a token that no longer holds the run changes nothing.
+        await expect(
+          storage.handBack({
+            projectId,
+            id: input.id,
+            executionToken: firstToken,
+            spentAttempt: false,
+          })
+        ).resolves.toBe(false)
+        await expect(storage.getById({ projectId, id: input.id })).resolves.toMatchObject({
+          attempt: 1,
+        })
       })
     })
 
-    test("rejects immutable identity and target drift", async () => {
+    // Reproduce: drop `keepsAttemptError` from the store's run table; the claim clears the error.
+    test("a claim keeps the failure of the attempt before it", async () => {
+      await withStorage(async (context) => {
+        const storage = context.projectionRuns
+        const input = replacementInput("failed-attempt-run")
+        await admitProjectionRun(context, input)
+        const first = await storage.claimNext({ projectId })
+        const token = first?.run.execution.token as string
+        await storage.recordAttemptFailure({
+          projectId,
+          id: input.id,
+          identity: replacementIdentity,
+          executionToken: token,
+          error: attemptFailure,
+        })
+        await storage.handBack({
+          projectId,
+          id: input.id,
+          executionToken: token,
+          spentAttempt: true,
+        })
+
+        await expect(storage.claimNext({ projectId })).resolves.toMatchObject({
+          outcome: "resumed",
+          run: { attempt: 2, error: attemptFailure },
+        })
+      })
+    })
+
+    // Reproduce: drop the status filter from `listQueued`; the claimed and the ended runs show up.
+    test("lists the runs no claim took, oldest first, queued by a given time", async () => {
+      await withStorage(async (context) => {
+        const storage = context.projectionRuns
+        const at = queuedAt
+        await admitProjectionRun(context, replacementInput("claimed-run"), at(0))
+        await storage.claimNext({ projectId })
+        const runs = [
+          ["newer-run", 3],
+          ["older-run", 1],
+          ["ended-run", 1],
+          ["later-run", 5],
+        ] as const
+        for (const [id, minute] of runs) {
+          const day = `2026-01-0${minute + 1}`
+          await admitProjectionRun(context, versionedReplacementInput(id, id, day), at(minute))
+        }
+        await finishClaimed(
+          context,
+          versionedReplacementInput("ended-run", "ended-run", "2026-01-02"),
+          "cancelled"
+        )
+        await admitProjectionRun(
+          context,
+          { ...replacementInput("elsewhere-run"), projectId: "project-b" },
+          at(0)
+        )
+
+        const queued = await storage.listQueued({ projectId, queuedBefore: at(4), limit: 10 })
+        expect(queued.map((run) => run.id)).toEqual(["older-run", "newer-run"])
+
+        const first = await storage.listQueued({ projectId, queuedBefore: at(4), limit: 1 })
+        expect(first.map((run) => run.id)).toEqual(["older-run"])
+      })
+    })
+
+    // Reproduce: drop `status = 'queued'` from `cancelQueued`; it ends the run under its claim.
+    test("cancels a run no claim took, and leaves one a claim holds", async () => {
+      await withStorage(async (context) => {
+        const storage = context.projectionRuns
+        await admitProjectionRun(context, replacementInput("held-run"))
+        await storage.claimNext({ projectId })
+        const queued = versionedReplacementInput("queued-run", "version-2", "2026-01-02")
+        await admitProjectionRun(context, queued)
+
+        const cancelled = await storage.cancelQueued({ projectId, id: queued.id, error: failure })
+        expect(cancelled).toMatchObject({ status: "cancelled", attempt: 0, error: failure })
+        // A run that ended has a start: it starts and ends at once.
+        expect(cancelled?.startedAt).toEqual(cancelled?.finishedAt)
+        await expect(storage.getById({ projectId, id: queued.id })).resolves.toEqual(cancelled)
+
+        expect(await storage.cancelQueued({ projectId, id: queued.id, error: failure })).toBeNull()
+        expect(await storage.cancelQueued({ projectId, id: "held-run", error: failure })).toBeNull()
+        await expect(storage.getById({ projectId, id: "held-run" })).resolves.toMatchObject({
+          status: "running",
+        })
+      })
+    })
+
+    test("rejects identity drift when a run locks for materialization", async () => {
       await withStorage(async (context) => {
         const storage = context.projectionRuns
         const input = replacementInput("identity-run")
         await admitProjectionRun(context, input)
-        const claim = await storage.startOrReclaim(input)
+        const claim = await takeTestProjectionRun(storage, input)
         const changedIdentity = { ...replacementIdentity, ownershipHash: "different-ownership" }
 
-        await expect(
-          storage.startOrReclaim({ ...input, identity: changedIdentity })
-        ).rejects.toThrow("identity does not match")
-        await expect(
-          storage.startOrReclaim({ ...input, target: { objectTypeId: "OtherDevice" } })
-        ).rejects.toThrow("target object types do not match")
         await expect(
           storage.lockForMaterialization({
             ...executionInput(claim),
@@ -500,7 +640,7 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
       await withStorage(async (context) => {
         const storage = context.projectionRuns
         await admitProjectionRun(context, replacementInput("progress-run"))
-        const claim = await storage.startOrReclaim(replacementInput("progress-run"))
+        const claim = await takeTestProjectionRun(storage, replacementInput("progress-run"))
         const execution = executionInput(claim)
         await expect(
           storage.update({
@@ -522,7 +662,7 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
       await withStorage(async (context) => {
         const storage = context.projectionRuns
         await admitProjectionRun(context, replacementInput("delta-progress"))
-        const first = await storage.startOrReclaim(replacementInput("delta-progress"))
+        const first = await takeTestProjectionRun(storage, replacementInput("delta-progress"))
         const updated = await storage.update({
           ...executionInput(first),
           progress: { sourceChangesRead: 12 },
@@ -532,7 +672,10 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
           sourceRowsSkipped: 0,
           sourceChangesRead: 12,
         })
-        const second = await storage.startOrReclaim(replacementInput("delta-progress"))
+        const second = await reclaimTestProjectionRun(storage, {
+          projectId,
+          execution: first.execution,
+        })
         expect(second.run.progress).toEqual(updated.progress)
         await expect(
           storage.update({ ...executionInput(first), progress: { sourceChangesRead: 13 } })
@@ -581,7 +724,7 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
           fixedBatchSize: 3,
         } as const
         await admitProjectionRun(context, input)
-        const claim = await storage.startOrReclaim(input)
+        const claim = await takeTestProjectionRun(storage, input)
         const execution = executionInput(claim)
         expect(claim.run).toMatchObject({
           telemetryCheckpoint: {
@@ -646,7 +789,7 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
           fixedBatchSize: 2,
         } as const
         await admitProjectionRun(context, input)
-        const claim = await storage.startOrReclaim(input)
+        const claim = await takeTestProjectionRun(storage, input)
         const execution = executionInput(claim)
         const firstSeenAt = new Date("2026-06-01T12:00:00.000Z")
         const missingTarget = {
@@ -726,7 +869,7 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
           fixedBatchSize: 10,
         } as const
         await admitProjectionRun(context, input)
-        const claim = await storage.startOrReclaim(input)
+        const claim = await takeTestProjectionRun(storage, input)
 
         await expect(
           storage.finish({
@@ -761,7 +904,7 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
       await withStorage(async (context) => {
         const storage = context.projectionRuns
         await admitProjectionRun(context, replacementInput("failed-run"))
-        const claim = await storage.startOrReclaim(replacementInput("failed-run"))
+        const claim = await takeTestProjectionRun(storage, replacementInput("failed-run"))
         const finished = await storage.finish({
           ...executionInput(claim),
           protocol: "replacement",
@@ -781,7 +924,10 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
         })
 
         await admitProjectionRun(context, replacementInput("invalid-failure-run"))
-        const invalid = await storage.startOrReclaim(replacementInput("invalid-failure-run"))
+        const invalid = await takeTestProjectionRun(
+          storage,
+          replacementInput("invalid-failure-run")
+        )
         await expect(
           storage.finish({
             ...executionInput(invalid),
@@ -800,8 +946,8 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
         const projectB = { ...replacementInput("shared-id"), projectId: "project-b" } as const
         await admitProjectionRun(context, projectA)
         await admitProjectionRun(context, projectB)
-        await storage.startOrReclaim(projectA)
-        await storage.startOrReclaim(projectB)
+        await takeTestProjectionRun(storage, projectA)
+        await takeTestProjectionRun(storage, projectB)
 
         expect(await storage.getById({ projectId: "project-a", id: "shared-id" })).not.toBeNull()
         expect(await storage.getById({ projectId: "project-b", id: "shared-id" })).not.toBeNull()
@@ -811,9 +957,17 @@ export function runProjectionRunStorageContractSuite<TStorage extends Projection
   })
 }
 
+/** A run as a contract test queues it: its execution and queue time come from the helpers. */
+type ContractRunInput = QueueProjectionRunInput extends infer TInput
+  ? TInput extends QueueProjectionRunInput
+    ? Omit<TInput, "executionId" | "queuedAt">
+    : never
+  : never
+
 async function admitProjectionRun<TStorage extends ProjectionRunStorage>(
   context: ProjectionRunStorageContractContext<TStorage>,
-  input: StartOrReclaimProjectionRunInput
+  input: ContractRunInput,
+  at = queuedAt(0)
 ): Promise<QueueProjectionRunInput> {
   const executionId = `execution:${input.projectId}:${input.id}`
   await context.executions.create({
@@ -834,10 +988,20 @@ async function admitProjectionRun<TStorage extends ProjectionRunStorage>(
   const admission = {
     ...input,
     executionId,
-    queuedAt: new Date("2026-01-01T00:00:01.000Z"),
+    queuedAt: at,
   } satisfies QueueProjectionRunInput
   await context.projectionRuns.queue(admission)
   return admission
+}
+
+const QUEUED_FROM = Date.now() - 60 * 60_000
+
+/**
+ * A queue time `minute` minutes after an hour ago: recent enough for a claim to take the run, which
+ * it never does once the run was queued `STALE_RUN_AFTER_MS` ago.
+ */
+function queuedAt(minute: number): Date {
+  return new Date(QUEUED_FROM + minute * 60_000)
 }
 
 function replacementInput(id: string) {
@@ -861,10 +1025,10 @@ function versionedReplacementInput(id: string, versionId: string, day: string) {
 
 async function finishClaimed<TStorage extends ProjectionRunStorage>(
   context: ProjectionRunStorageContractContext<TStorage>,
-  input: StartOrReclaimProjectionRunInput,
+  input: ContractRunInput,
   status: "failed" | "cancelled"
 ): Promise<void> {
-  const claim = await context.projectionRuns.startOrReclaim(input)
+  const claim = await takeTestProjectionRun(context.projectionRuns, input)
   await context.projectionRuns.finish({
     ...executionInput(claim),
     protocol: "replacement",

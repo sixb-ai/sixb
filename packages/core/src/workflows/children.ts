@@ -1,9 +1,5 @@
 import { createHash } from "node:crypto"
 import { stableJsonStringify } from "../json"
-import type { Queue, WorkflowQueueJob } from "../queues"
-import type { WorkflowRunRecord, WorkflowRunStorage } from "../storage/workflow-runs"
-import { resumeJobId } from "../workers/job-ids"
-import { wakeNextWorkflowRun } from "./concurrency"
 import { WorkflowDefinitionError } from "./errors"
 import type {
   WorkflowDefinition,
@@ -12,7 +8,6 @@ import type {
   WorkflowIOSnapshot,
   WorkflowNodeDefinition,
 } from "./types"
-import { enqueueWorkflowResume } from "./wake"
 
 /**
  * The fingerprint of a `.forEach()` node's items, as their children store them: a node recovered
@@ -177,118 +172,6 @@ export function assertWorkflowChildren(workflows: readonly WorkflowDefinition[])
   }
 
   for (const workflow of workflows) visit(workflow, [])
-}
-
-/**
- * What a run that ended lets go on, once its end committed:
- * - the next run of its key;
- * - the children of its node its end admitted, in the same transaction, and only those;
- * - its parent, which its end woke in that transaction when it was the last of its node's
- *   children to end;
- * - its own children, when it ended any other way than with all of them ended: its resume job
- *   ends them in batches, on a worker (see `cancelWorkflowChildren`).
- *
- * A lost ask costs a wait, never the run: the runs pass finds a parent due, a child admitted
- * without a job, and children whose parent has ended.
- */
-export async function wakeAfterWorkflowRunEnded(
-  queue: Pick<Queue<WorkflowQueueJob>, "enqueue">,
-  runs: Pick<WorkflowRunStorage, "oldestQueued" | "children" | "getById" | "list">,
-  run: WorkflowRunRecord
-): Promise<void> {
-  await wakeNextWorkflowRun(queue, runs, run)
-
-  try {
-    await cascadeFromEndedRun(queue, runs, run)
-
-    const { parentRunId, parentNodeRunId } = run
-    if (parentRunId === undefined || parentNodeRunId === undefined) return
-
-    if (run.siblingLimit !== undefined && run.finishedAt) {
-      await enqueueAdmittedChildren(queue, runs, {
-        projectId: run.projectId,
-        parentNodeRunId,
-        admittedAt: run.finishedAt,
-      })
-    }
-
-    const parent = await runs.getById({ projectId: run.projectId, id: parentRunId })
-    if (parent?.status !== "waiting" || parent.wait?.nodeRunId !== parentNodeRunId) return
-
-    const wakeAt = parent.wait.wakeAt
-    if (wakeAt && wakeAt.getTime() <= Date.now()) {
-      await enqueueWorkflowResume(queue, { projectId: run.projectId, run: parent })
-    }
-  } catch (error) {
-    console.error(`[Sixb] Could not wake what waits on workflow run '${run.id}'.`, error)
-  }
-}
-
-/**
- * A run that failed or was cancelled may leave children running: its resume job, which a worker
- * delivers to an ended run only to end them, asks the cascade to go on. A run that succeeded
- * waited for all of them.
- */
-async function cascadeFromEndedRun(
-  queue: Pick<Queue<WorkflowQueueJob>, "enqueue">,
-  runs: Pick<WorkflowRunStorage, "list">,
-  run: WorkflowRunRecord
-): Promise<void> {
-  if (run.status !== "failed" && run.status !== "cancelled") return
-
-  const active = await runs.list({
-    projectId: run.projectId,
-    parentRunId: run.id,
-    statuses: ["queued", "running", "waiting"],
-    limit: 1,
-  })
-  if (active.runs.length > 0) await enqueueChildrenCascade(queue, run)
-}
-
-/** The resume job of an ended run that still has children, which ends a batch of them. */
-export async function enqueueChildrenCascade(
-  queue: Pick<Queue<WorkflowQueueJob>, "enqueue">,
-  run: Pick<WorkflowRunRecord, "projectId" | "id" | "currentNodeIndex">
-): Promise<void> {
-  await queue.enqueue({
-    projectId: run.projectId,
-    jobs: [
-      {
-        id: resumeJobId(run.id),
-        type: "workflow.run.resume.requested",
-        payload: { runId: run.id, nodeRunId: `${run.id}:node:${run.currentNodeIndex ?? 0}` },
-        replace: true,
-      },
-    ],
-  })
-}
-
-/**
- * Asks for the jobs of the children a node admitted at `admittedAt`: in the transaction that
- * queued them, or that ended one of their siblings. Exactly those, under their own ids, with
- * `replace`, so a job a delivery settled before the child was admitted is asked for again.
- */
-export async function enqueueAdmittedChildren(
-  queue: Pick<Queue<WorkflowQueueJob>, "enqueue">,
-  runs: Pick<WorkflowRunStorage, "children">,
-  admission: {
-    readonly projectId: string
-    readonly parentNodeRunId: string
-    readonly admittedAt: Date
-  }
-): Promise<void> {
-  const admitted = await runs.children.admitted(admission)
-  if (admitted.length === 0) return
-
-  await queue.enqueue({
-    projectId: admission.projectId,
-    jobs: admitted.map((child) => ({
-      id: child.id,
-      type: "workflow.run.requested" as const,
-      payload: { runId: child.id },
-      replace: true as const,
-    })),
-  })
 }
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
