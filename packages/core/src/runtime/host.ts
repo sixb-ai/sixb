@@ -689,7 +689,8 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
   /**
    * On a branch handed production's storage, production's connectors: the ones a writeback its
    * request runs for real (`simulate: false`) calls through. They change no connection, and
-   * announce nothing: a token they refresh is production's, as production would refresh it.
+   * announce nothing. The branch's own connector code refreshes an expired token, under
+   * production's lease; a refresh it cannot complete fails the branch's run alone (`borrowed`).
    */
   private reachProductionConnectors(): ConnectorService | undefined {
     if (!this.branch) return undefined
@@ -700,6 +701,7 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
       storage,
       credentialProtector: this.credentialProtector,
       branch: null,
+      borrowed: true,
     })
     return this.productionConnectors
   }

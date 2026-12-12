@@ -53,6 +53,8 @@ export interface ConnectorAuthorizationLifecycleOptions {
   readonly refreshSkewMs: number
   readonly now: () => Date
   readonly events: ConnectorConnectionEvents
+  /** See `ConnectorConnectionServiceOptions.borrowed`. */
+  readonly borrowed: boolean
 }
 
 export interface RevokeConnectorAuthorizationInput {
@@ -119,6 +121,7 @@ export class DefaultConnectorAuthorizationLifecycle implements ConnectorAuthoriz
       mutations: this.mutations,
       refreshSkewMs: options.refreshSkewMs,
       now: options.now,
+      borrowed: options.borrowed,
     })
   }
 

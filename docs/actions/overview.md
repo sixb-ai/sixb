@@ -305,7 +305,8 @@ To call the real system from a branch, request the run with `simulate: false`
 (`sixb actions request … --no-simulate`):
 
 - The writeback runs as in production, through production's connections. The branch stores none
-  of them, and production refreshes their tokens.
+  of them. An expired token is refreshed with the branch's connector code; if that refresh fails,
+  only the branch's run fails, and production's connection stays as it was.
 - Its requester opens only what they open in production: someone else's personal connection
   stays closed.
 - The run records `{ status: "succeeded" }`. Effects are still skipped.

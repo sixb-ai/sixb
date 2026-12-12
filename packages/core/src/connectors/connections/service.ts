@@ -91,6 +91,12 @@ export interface ConnectorConnectionServiceOptions {
   readonly now?: () => Date
   /** Where connection events go. Without it, connecting and disconnecting announce nothing. */
   readonly events?: Pick<DomainEventService, "emit">
+  /**
+   * The connections are another process's, borrowed: a branch's, over production's storage. A
+   * refresh this process cannot complete fails only its own call, and never marks the connection
+   * for reauthorization: the code that refreshes is the branch's, and its bug is not production's.
+   */
+  readonly borrowed?: boolean
 }
 
 /** Process-owned composition of connector connection lookup and OAuth lifecycle state. */
@@ -140,6 +146,7 @@ export class ConnectorConnectionService implements ConnectorConnectionProcess {
       refreshSkewMs: options.refreshSkewMs ?? DEFAULT_REFRESH_SKEW_MS,
       now,
       events: this.events,
+      borrowed: options.borrowed === true,
     })
     this.requests = new ConnectorAuthorizationRequestHandler({
       projectId,

@@ -32,6 +32,8 @@ export interface ConnectorTokenAccessOptions {
   readonly mutations: ConnectorCredentialMutationCoordinator
   readonly refreshSkewMs: number
   readonly now: () => Date
+  /** See `ConnectorConnectionServiceOptions.borrowed`. */
+  readonly borrowed?: boolean
 }
 
 /** Owns revision-aware access-token delivery and refresh. */
@@ -42,6 +44,7 @@ export class ConnectorTokenAccess {
   private readonly mutations: ConnectorCredentialMutationCoordinator
   private readonly refreshSkewMs: number
   private readonly now: () => Date
+  private readonly borrowed: boolean
 
   constructor(options: ConnectorTokenAccessOptions) {
     this.projectId = options.projectId
@@ -50,6 +53,7 @@ export class ConnectorTokenAccess {
     this.mutations = options.mutations
     this.refreshSkewMs = nonNegativeDuration(options.refreshSkewMs, "refresh skew")
     this.now = options.now
+    this.borrowed = options.borrowed === true
   }
 
   requireStableActiveAuthorization(
@@ -156,6 +160,7 @@ export class ConnectorTokenAccess {
           "connector.authorization_required",
           "Connector credentials require reauthorization."
         )
+        if (this.borrowed) return this.releaseBorrowed(claim.authorization, error)
         await recoverConnectorFailure(
           error,
           "Connector authorization could not be marked for reauthorization after finding no refresh token.",
@@ -228,6 +233,16 @@ export class ConnectorTokenAccess {
             { cause: error }
           )
         }
+        if (this.borrowed) {
+          return this.releaseBorrowed(
+            claim.authorization,
+            createConnectorCodedError(
+              "connector.provider_failed",
+              "Connector credential refresh failed here; the connection itself is unchanged.",
+              { cause: error }
+            )
+          )
+        }
         const marked = await recoverConnectorFailure(
           error,
           "Connector authorization could not be failed closed after an ambiguous refresh.",
@@ -254,6 +269,20 @@ export class ConnectorTokenAccess {
       const staged = await this.requireAuthorization(definition.id, authorization.id)
       return this.mutations.finalizeStagedMutation(staged)
     })
+  }
+
+  /**
+   * A borrowed connection's refresh that failed: the claim is released and the call fails, and the
+   * connection stays as its owner left it. Its owner's next refresh decides what it needs.
+   */
+  private async releaseBorrowed(
+    authorization: ConnectorAuthorizationRecord,
+    error: Error
+  ): Promise<never> {
+    await recoverConnectorFailure(error, "Borrowed connector refresh could not be released.", () =>
+      this.mutations.releaseCredentialMutation(authorization)
+    )
+    throw error
   }
 
   private async requireAuthorization(
