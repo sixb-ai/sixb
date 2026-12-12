@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test"
+import type { JsonValue } from "../json"
 import type {
   ActionRunFailure,
   ActionRunPhase,
@@ -163,6 +164,15 @@ export function runActionRunStorageContractSuite<TStorage extends ActionRunStora
             error: failure("another-run", "writeback", "Upstream rejected it"),
           },
           { ...succeeded, finishedAt: new Date(startedAt.getTime() - 1) },
+          {
+            ...succeeded,
+            writeback: {
+              status: "simulated",
+              completedAt: finishedAt,
+              result: null,
+              source: "upstream" as "declared",
+            },
+          },
         ]
         for (const input of invalid) {
           await expect(storage.actionRuns.record(input)).rejects.toThrow()
@@ -233,6 +243,34 @@ export function runActionRunStorageContractSuite<TStorage extends ActionRunStora
         await expect(storage.actionRuns.getById({ projectId, id: "act_effects" })).resolves.toEqual(
           recorded
         )
+      })
+    })
+
+    // A branch simulates a writeback's reply. Guard check: drop 'simulated' from a provider's
+    // writeback mapping or its `writeback_status` check, or stop storing the source, and this fails
+    // for that provider.
+    test("records a simulated writeback with where its reply came from", async () => {
+      await withStorage(async (storage) => {
+        const simulations: readonly {
+          readonly id: string
+          readonly source: "declared" | "request"
+          readonly result: JsonValue
+        }[] = [
+          { id: "act_declared", source: "declared", result: { externalInvoiceId: "sim_1" } },
+          { id: "act_requested", source: "request", result: [1, "two", null] },
+        ]
+
+        for (const { id, source, result } of simulations) {
+          const completedAt = new Date("2026-04-29T10:00:01.500Z")
+          const recorded = await recordTestActionRun(
+            storage,
+            run(id, { writeback: { status: "simulated", completedAt, result, source } })
+          )
+
+          const writeback = { status: "simulated", completedAt, result, source }
+          expect(recorded).toMatchObject({ status: "succeeded", phase: "commit", writeback })
+          await expect(storage.actionRuns.getById({ projectId, id })).resolves.toEqual(recorded)
+        }
       })
     })
 

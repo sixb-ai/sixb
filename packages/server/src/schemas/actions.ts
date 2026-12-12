@@ -62,6 +62,8 @@ export const ActionCatalogItemSchema = z.object({
   phases: z.object({
     validate: z.boolean(),
     writeback: z.boolean(),
+    /** Whether a branch can run the action: its writeback declares what to answer there instead. */
+    simulate: z.boolean(),
     edits: z.boolean(),
     effects: z.boolean(),
   }),
@@ -142,6 +144,14 @@ const ActionRunWritebackRecordSchema = z.discriminatedUnion("status", [
     status: z.literal("failed"),
     completedAt: z.string(),
     error: ActionRunWritebackFailureSchema,
+  }),
+  // On a branch, which calls no external system: the edits used a simulated reply.
+  z.object({
+    status: z.literal("simulated"),
+    completedAt: z.string(),
+    result: JsonValueSchema,
+    /** Where the simulated reply came from: the action's `.simulate()`, or the run's request. */
+    source: z.enum(["declared", "request"]),
   }),
 ])
 

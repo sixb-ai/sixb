@@ -11,6 +11,8 @@ export type ActionParamDescriptor = DeepReadonly<ActionParamsConfig[string]>
 export interface ActionPhaseDescriptor {
   readonly validate: boolean
   readonly writeback: boolean
+  /** Whether a branch can run the action: its writeback declares what to answer there instead. */
+  readonly simulate: boolean
   readonly edits: boolean
   readonly effects: boolean
 }
@@ -41,6 +43,7 @@ export function snapshotActionDescriptor(action: ActionDefinition): ActionDescri
     phases: {
       validate: action.phases.validate.length > 0,
       writeback: action.phases.writeback !== undefined,
+      simulate: action.phases.simulate !== undefined,
       edits: action.phases.edits !== undefined,
       effects: action.phases.effects !== undefined,
     },

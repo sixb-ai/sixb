@@ -77,9 +77,10 @@ export class SqliteActionRunStorage implements ActionRunStorage {
           writeback_status,
           writeback_completed_at,
           writeback_result,
+          writeback_source,
           writeback_error,
           error
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT DO NOTHING
       `
       )
@@ -99,7 +100,10 @@ export class SqliteActionRunStorage implements ActionRunStorage {
         record.idempotencyKey,
         record.writeback?.status ?? null,
         record.writeback?.completedAt.toISOString() ?? null,
-        record.writeback?.status === "succeeded" ? JSON.stringify(record.writeback.result) : null,
+        record.writeback && record.writeback.status !== "failed"
+          ? JSON.stringify(record.writeback.result)
+          : null,
+        record.writeback?.status === "simulated" ? record.writeback.source : null,
         record.writeback?.status === "failed"
           ? serializeActionRunFailure(record.writeback.error, "writeback")
           : null,
@@ -331,6 +335,22 @@ function toActionRunWritebackRecord(row: DatabaseRow): ActionRunWritebackRecord 
     }
   }
 
+  if (row.writeback_status === "simulated") {
+    if (row.writeback_source !== "declared" && row.writeback_source !== "request") {
+      throw new ActionRunError(
+        `[SixbSqlite] Action run '${row.id}' has a simulated writeback without a known source.`
+      )
+    }
+
+    return {
+      status: "simulated",
+      completedAt,
+      result:
+        row.writeback_result === null ? null : (JSON.parse(row.writeback_result) as JsonValue),
+      source: row.writeback_source,
+    }
+  }
+
   return {
     status: "failed",
     completedAt,
@@ -413,6 +433,7 @@ interface DatabaseRow {
   writeback_status: ActionRunWritebackRecord["status"] | null
   writeback_completed_at: string | null
   writeback_result: string | null
+  writeback_source: "declared" | "request" | null
   writeback_error: string | null
   effects_status: ActionRunEffectsRecord["status"] | null
   effects_completed_at: string | null

@@ -24,6 +24,7 @@ test("Action metadata contains no executable handlers or live ontology definitio
   expect(descriptor.phases).toEqual({
     validate: true,
     writeback: false,
+    simulate: false,
     edits: true,
     effects: false,
   })

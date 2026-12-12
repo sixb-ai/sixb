@@ -253,6 +253,7 @@ const shippedMigrationIds = [
   "131-sync-pipeline-run-joins",
   "132-run-claims",
   "133-jobs",
+  "134-simulated-action-writebacks",
 ]
 
 afterEach(async () => {
@@ -1562,6 +1563,113 @@ describe("SQLite storage migrations", () => {
       })
       expect(readMemoryTableColumns(db, "action_runs")).not.toContain("queued_at")
       expect(() => insertRun("late-queued", "queued", "request", started, finished, null)).toThrow()
+      expect(
+        db
+          .query(
+            "SELECT count(*) AS count FROM sqlite_master WHERE type = 'index' AND tbl_name = 'action_runs' AND name LIKE 'idx_%'"
+          )
+          .get()
+      ).toEqual({ count: 4 })
+    } finally {
+      db.close()
+    }
+  })
+
+  // Removal proofs: drop 134's INSERT and the runs recorded before it are gone; drop 'simulated'
+  // from its writeback check, or the source check, and the inserts below stop failing as expected.
+  test("keeps Action runs from before 134 and admits simulated writebacks with their source", async () => {
+    const db = replayedDatabase("134-simulated-action-writebacks")
+    try {
+      const at = "2026-01-01T00:00:01.000Z"
+      // A failed writeback fails its run with the same failure.
+      const failure = JSON.stringify({
+        code: "action.phase_failed",
+        message: "Upstream rejected it.",
+        retryable: false,
+        at,
+        details: { actionId: "send-quote", runId: "failed-writeback", phase: "writeback" },
+      })
+      const insertRun = (
+        id: string,
+        writeback: {
+          readonly status: string
+          readonly result?: string
+          readonly source?: string
+          readonly error?: string
+        },
+        run: { readonly status: string; readonly error: string | null } = {
+          status: "succeeded",
+          error: null,
+        }
+      ) =>
+        db.run(
+          `INSERT INTO action_runs (
+            project_id, id, execution_id, action_id, subject_kind, status, phase, started_at,
+            finished_at, params, idempotency_key, writeback_status, writeback_completed_at,
+            writeback_result, ${writeback.source === undefined ? "" : "writeback_source, "}
+            writeback_error, effects_status, effects_completed_at, error
+          ) VALUES ('p', ?, ?, 'send-quote', 'none', ?, ?, ?, ?, '{"amount":1}', ?, ?, ?, ?,
+            ${writeback.source === undefined ? "" : "?, "}?, ?, ?, ?)`,
+          [
+            id,
+            `execution-${id}`,
+            run.status,
+            run.status === "failed" ? "writeback" : "commit",
+            at,
+            at,
+            `action:p:${id}`,
+            writeback.status,
+            at,
+            writeback.result ?? null,
+            ...(writeback.source === undefined ? [] : [writeback.source]),
+            writeback.error ?? null,
+            run.status === "failed" ? null : "skipped",
+            run.status === "failed" ? null : at,
+            run.error,
+          ]
+        )
+
+      insertRun("succeeded-writeback", { status: "succeeded", result: '{"quoteId":"q_1"}' })
+      insertRun(
+        "failed-writeback",
+        { status: "failed", error: failure },
+        { status: "failed", error: failure }
+      )
+      const actionRuns = new SqliteActionRunStorage({
+        connection: { db, ownsConnection: false },
+        executions: new InMemoryStorage().executions,
+      })
+      const before = (await actionRuns.list({ projectId: "p", limit: 10 })).runs
+      expect(before).toHaveLength(2)
+
+      migration("134-simulated-action-writebacks").up(db)
+
+      expect((await actionRuns.list({ projectId: "p", limit: 10 })).runs).toEqual(before)
+
+      insertRun("declared", {
+        status: "simulated",
+        result: '{"quoteId":"sim"}',
+        source: "declared",
+      })
+      insertRun("requested", { status: "simulated", result: "null", source: "request" })
+      await expect(actionRuns.getById({ projectId: "p", id: "declared" })).resolves.toMatchObject({
+        writeback: { status: "simulated", result: { quoteId: "sim" }, source: "declared" },
+      })
+      await expect(actionRuns.getById({ projectId: "p", id: "requested" })).resolves.toMatchObject({
+        writeback: { status: "simulated", result: null, source: "request" },
+      })
+
+      // A simulated writeback names its source, and only a simulated one has a source.
+      expect(() => insertRun("unsourced", { status: "simulated", result: "1" })).toThrow(
+        "CHECK constraint failed"
+      )
+      expect(() =>
+        insertRun("unknown-source", { status: "simulated", result: "1", source: "upstream" })
+      ).toThrow("CHECK constraint failed")
+      expect(() =>
+        insertRun("sourced-success", { status: "succeeded", result: "1", source: "declared" })
+      ).toThrow("CHECK constraint failed")
+
       expect(
         db
           .query(

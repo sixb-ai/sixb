@@ -113,6 +113,23 @@ function normalizeWriteback(
     assertJsonValue(writeback.result, `${label} writeback result`)
     return { status: "succeeded", completedAt, result: cloneJsonValue(writeback.result) }
   }
+
+  if (writeback.status === "simulated") {
+    assertJsonValue(writeback.result, `${label} writeback result`)
+
+    const source: string = writeback.source
+    if (source !== "declared" && source !== "request") {
+      throw new ActionRunError(`${label} has unknown simulated writeback source '${source}'.`)
+    }
+
+    return { status: "simulated", completedAt, result: cloneJsonValue(writeback.result), source }
+  }
+
+  const status: string = writeback.status
+  if (status !== "failed") {
+    throw new ActionRunError(`${label} has unknown writeback status '${status}'.`)
+  }
+
   return {
     status: "failed",
     completedAt,

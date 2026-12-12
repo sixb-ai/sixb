@@ -1,16 +1,22 @@
 import type { ObjectTypeWithPropertyTokens } from "../../ontology/tokens"
-import { ActionDefinitionError, effectsWithoutEditsMessage } from "../errors"
+import {
+  ActionDefinitionError,
+  effectsWithoutEditsMessage,
+  simulateOutOfOrderMessage,
+} from "../errors"
 import type {
   ActionBuilder,
   ActionEditsHandler,
   ActionEffectsHandler,
   ActionParamsConfig,
+  ActionSimulateHandler,
   ActionValidator,
   ActionWritebackHandler,
   GlobalActionDefinition,
   GlobalActionEditsHandler,
   GlobalActionEffectsHandler,
   GlobalActionPhaseBuilder,
+  GlobalActionSimulateHandler,
   GlobalActionValidator,
   GlobalActionWritebackHandler,
   ObjectActionDefinition,
@@ -146,6 +152,7 @@ function createGlobalDefinition(input: {
   readonly description?: string
   readonly validators: readonly unknown[]
   readonly writeback?: unknown
+  readonly simulate?: unknown
   readonly edits?: unknown
   readonly effects?: unknown
 }): GlobalActionDefinition {
@@ -157,6 +164,7 @@ function createGlobalDefinition(input: {
     phases: {
       validate: [...input.validators],
       ...(input.writeback ? { writeback: input.writeback } : {}),
+      ...(input.simulate ? { simulate: input.simulate } : {}),
       ...(input.edits ? { edits: input.edits } : {}),
       ...(input.effects ? { effects: input.effects } : {}),
     },
@@ -165,6 +173,13 @@ function createGlobalDefinition(input: {
 
   return asPublicActionType<GlobalActionDefinition>(
     Object.assign(definition, {
+      simulate(handler: GlobalActionSimulateHandler<Record<string, unknown>, unknown>) {
+        assertSimulateInOrder(input)
+        return createGlobalDefinition({
+          ...input,
+          simulate: handler,
+        })
+      },
       edits(handler: GlobalActionEditsHandler<Record<string, unknown>, unknown>) {
         return createGlobalDefinition({
           ...input,
@@ -191,6 +206,7 @@ function createObjectDefinition(input: {
   readonly description?: string
   readonly validators: readonly unknown[]
   readonly writeback?: unknown
+  readonly simulate?: unknown
   readonly edits?: unknown
   readonly effects?: unknown
 }): ObjectActionDefinition {
@@ -202,6 +218,7 @@ function createObjectDefinition(input: {
     phases: {
       validate: [...input.validators],
       ...(input.writeback ? { writeback: input.writeback } : {}),
+      ...(input.simulate ? { simulate: input.simulate } : {}),
       ...(input.edits ? { edits: input.edits } : {}),
       ...(input.effects ? { effects: input.effects } : {}),
     },
@@ -210,6 +227,19 @@ function createObjectDefinition(input: {
 
   return asPublicActionType<ObjectActionDefinition>(
     Object.assign(definition, {
+      simulate(
+        handler: ActionSimulateHandler<
+          ObjectTypeWithPropertyTokens,
+          Record<string, unknown>,
+          unknown
+        >
+      ) {
+        assertSimulateInOrder(input)
+        return createObjectDefinition({
+          ...input,
+          simulate: handler,
+        })
+      },
       edits(
         handler: ActionEditsHandler<ObjectTypeWithPropertyTokens, Record<string, unknown>, unknown>
       ) {
@@ -235,6 +265,18 @@ function createObjectDefinition(input: {
       },
     })
   )
+}
+
+// The public builder types already enforce this order; JavaScript callers get the same rule.
+function assertSimulateInOrder(input: {
+  readonly id: string
+  readonly writeback?: unknown
+  readonly simulate?: unknown
+  readonly edits?: unknown
+}): void {
+  if (!input.writeback || input.simulate || input.edits) {
+    throw new ActionDefinitionError(simulateOutOfOrderMessage(input.id))
+  }
 }
 
 // Runtime builders are plain objects; public builder types carry phase-order inference.

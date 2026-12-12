@@ -992,6 +992,7 @@ describe("SixbServer HTTP contract", () => {
           phases: {
             validate: false,
             writeback: true,
+            simulate: false,
             edits: false,
             effects: false,
           },
@@ -1011,6 +1012,7 @@ describe("SixbServer HTTP contract", () => {
           phases: {
             validate: false,
             writeback: false,
+            simulate: false,
             edits: true,
             effects: false,
           },
@@ -1030,6 +1032,7 @@ describe("SixbServer HTTP contract", () => {
           phases: {
             validate: false,
             writeback: true,
+            simulate: false,
             edits: true,
             effects: true,
           },
@@ -1048,6 +1051,7 @@ describe("SixbServer HTTP contract", () => {
           phases: {
             validate: false,
             writeback: true,
+            simulate: false,
             edits: false,
             effects: false,
           },
@@ -1078,6 +1082,7 @@ describe("SixbServer HTTP contract", () => {
         phases: {
           validate: false,
           writeback: true,
+          simulate: false,
           edits: false,
           effects: false,
         },

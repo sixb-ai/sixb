@@ -179,6 +179,7 @@ const SHIPPED_MIGRATIONS = [
   "138-links-full-key-indexes",
   "139-run-claims",
   "140-jobs",
+  "141-simulated-action-writebacks",
 ]
 
 const steps = postgresStorageMigrations.steps
@@ -1387,6 +1388,127 @@ describe("Postgres storage migrations", () => {
           (error: unknown) => (error instanceof Error ? error.message : String(error))
         )
       expect(refusal).toContain("action_runs_status_check")
+    })
+  })
+
+  test("Action runs from before 141 stay, and a writeback can be simulated with its source", async () => {
+    // Removal proofs: drop 141's DO block and its old check rejects the simulated writebacks
+    // below. Drop the source check and the writebacks with a missing, unknown or stray source are
+    // admitted. Drop a NOT VALID and that check validates every row under the lock.
+    const index = indexOf("141-simulated-action-writebacks")
+    await withDatabase({ migrateThrough: index }, async ({ storage, sql, migrateThrough }) => {
+      const at = "2026-01-01T00:00:01.000Z"
+      // A failed writeback fails its run with the same failure.
+      const failure = JSON.stringify({
+        code: "action.phase_failed",
+        message: "Upstream rejected it.",
+        retryable: false,
+        at,
+        details: { actionId: "send-quote", runId: "failed-writeback", phase: "writeback" },
+      })
+      const insertRun = async (
+        id: string,
+        writeback: {
+          readonly status: string
+          readonly result?: string
+          readonly source?: string
+          readonly error?: string
+        }
+      ) => {
+        await sql.unsafe(
+          `
+            INSERT INTO executions (
+              project_id, id, executor_kind, executor_id, source_kind, source_id,
+              correlation_id, authority_kind, authority_primitive_kind, authority_primitive_id,
+              created_at
+            ) VALUES (
+              'p', $1, 'action', $2, 'event', 'event', $1, 'trustedPrimitive', 'action',
+              'send-quote', $3
+            )
+          `,
+          [`execution-${id}`, id, at]
+        )
+
+        const failed = writeback.status === "failed"
+        const source = writeback.source === undefined ? "" : "writeback_source, "
+        await sql.unsafe(
+          `
+            INSERT INTO action_runs (
+              project_id, id, execution_id, action_id, subject_kind, status, phase, started_at,
+              finished_at, params, idempotency_key, writeback_status, writeback_completed_at,
+              writeback_result, writeback_error, ${source} error
+            ) VALUES (
+              'p', $1, $2, 'send-quote', 'none', $3, $4, $5, $5, '{"amount": 1}', $6, $7, $5,
+              $8::text::jsonb, $9::text::jsonb, ${source === "" ? "" : "$11, "} $10::text::jsonb
+            )
+          `,
+          [
+            id,
+            `execution-${id}`,
+            failed ? "failed" : "succeeded",
+            failed ? "writeback" : "commit",
+            at,
+            `action:p:${id}`,
+            writeback.status,
+            writeback.result ?? null,
+            writeback.error ?? null,
+            failed ? failure : null,
+            ...(writeback.source === undefined ? [] : [writeback.source]),
+          ]
+        )
+      }
+      const refusal = (id: string, writeback: Parameters<typeof insertRun>[1]) =>
+        insertRun(id, writeback).then(
+          () => "inserted",
+          (error: unknown) => (error instanceof Error ? error.message : String(error))
+        )
+
+      await insertRun("succeeded-writeback", { status: "succeeded", result: '{"quoteId": "q_1"}' })
+      await insertRun("failed-writeback", { status: "failed", error: failure })
+      const list = async () =>
+        (await storage.actionRuns.list({ projectId: "p", limit: 10, order: "asc" })).runs
+      const before = await list()
+      expect(before).toHaveLength(2)
+      expect(await refusal("early", { status: "simulated", result: "1" })).toContain(
+        "action_runs_writeback_status_check"
+      )
+
+      await migrateThrough(index + 1)
+
+      expect(await list()).toEqual(before)
+
+      await insertRun("declared", {
+        status: "simulated",
+        result: '{"quoteId": "sim"}',
+        source: "declared",
+      })
+      await insertRun("requested", { status: "simulated", result: "null", source: "request" })
+      expect(await storage.actionRuns.getById({ projectId: "p", id: "declared" })).toMatchObject({
+        writeback: { status: "simulated", result: { quoteId: "sim" }, source: "declared" },
+      })
+      expect(await storage.actionRuns.getById({ projectId: "p", id: "requested" })).toMatchObject({
+        writeback: { status: "simulated", result: null, source: "request" },
+      })
+
+      // A simulated writeback names its source, and only a simulated one has a source.
+      for (const [id, writeback] of [
+        ["unsourced", { status: "simulated", result: "1" }],
+        ["unknown-source", { status: "simulated", result: "1", source: "upstream" }],
+        ["sourced-success", { status: "succeeded", result: "1", source: "declared" }],
+      ] as const) {
+        expect(await refusal(id, writeback)).toContain("action_runs_writeback_source_check")
+      }
+
+      const checks = await sql.unsafe<{ conname: string; convalidated: boolean }[]>(
+        `SELECT conname, convalidated FROM pg_constraint
+         WHERE conrelid = 'action_runs'::regclass
+           AND conname IN ('action_runs_writeback_status_check', 'action_runs_writeback_source_check')
+         ORDER BY conname`
+      )
+      expect([...checks]).toEqual([
+        { conname: "action_runs_writeback_source_check", convalidated: false },
+        { conname: "action_runs_writeback_status_check", convalidated: false },
+      ])
     })
   })
 

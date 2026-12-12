@@ -54,6 +54,18 @@ export type ActionRunWritebackRecord =
       readonly result?: never
       readonly error: ActionRunFailure<"writeback">
     }
+  | {
+      /**
+       * The writeback did not call the external system: a branch simulates its reply, and the
+       * edits use `result` as they would use the real one (see `branch-mode/README.md`).
+       */
+      readonly status: "simulated"
+      readonly completedAt: Date
+      readonly result: JsonValue
+      /** Where the simulated reply came from: the action's `.simulate()`, or the run's request. */
+      readonly source: "declared" | "request"
+      readonly error?: never
+    }
 
 export type ActionRunEffectsRecord =
   | {

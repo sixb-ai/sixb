@@ -3,6 +3,7 @@ import {
   ActionDefinitionError,
   effectsWithoutEditsMessage,
   missingActionMutationMessage,
+  simulateOutOfOrderMessage,
 } from "./errors"
 import type { ActionDefinition, ObjectActionDefinition } from "./types"
 import { isObjectActionDefinition } from "./validation"
@@ -68,6 +69,7 @@ export class ActionRegistry implements ActionDefinitionCatalog {
 
   private validatePhases(action: ActionDefinition): void {
     const hasWriteback = action.phases.writeback !== undefined
+    const hasSimulate = action.phases.simulate !== undefined
     const hasEdits = action.phases.edits !== undefined
     const hasEffects = action.phases.effects !== undefined
 
@@ -77,6 +79,10 @@ export class ActionRegistry implements ActionDefinitionCatalog {
 
     if (hasEffects && !hasEdits) {
       throw new ActionDefinitionError(effectsWithoutEditsMessage(action.id))
+    }
+
+    if (hasSimulate && !hasWriteback) {
+      throw new ActionDefinitionError(simulateOutOfOrderMessage(action.id))
     }
   }
 

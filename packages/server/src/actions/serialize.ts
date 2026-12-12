@@ -27,29 +27,10 @@ export function serializeActionRunDetail(
     ...serializeActionRunSummary(run),
     params: run.params,
     writeback: run.writeback
-      ? run.writeback.status === "succeeded"
-        ? {
-            status: "succeeded",
-            completedAt: toIsoString(run.writeback.completedAt),
-            result: run.writeback.result,
-          }
-        : {
-            status: "failed",
-            completedAt: toIsoString(run.writeback.completedAt),
-            error: run.writeback.error,
-          }
+      ? { ...run.writeback, completedAt: toIsoString(run.writeback.completedAt) }
       : undefined,
     effects: run.effects
-      ? run.effects.status === "succeeded"
-        ? {
-            status: "succeeded",
-            completedAt: toIsoString(run.effects.completedAt),
-          }
-        : {
-            status: "failed",
-            completedAt: toIsoString(run.effects.completedAt),
-            error: run.effects.error,
-          }
+      ? { ...run.effects, completedAt: toIsoString(run.effects.completedAt) }
       : undefined,
   })
 }

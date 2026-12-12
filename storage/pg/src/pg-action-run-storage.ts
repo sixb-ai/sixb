@@ -62,6 +62,7 @@ export class PgActionRunStorage implements ActionRunStorage {
         writeback_status,
         writeback_completed_at,
         writeback_result,
+        writeback_source,
         writeback_error,
         error
       ) VALUES (
@@ -80,7 +81,8 @@ export class PgActionRunStorage implements ActionRunStorage {
         ${record.idempotencyKey},
         ${record.writeback?.status ?? null},
         ${record.writeback?.completedAt ?? null},
-        ${record.writeback?.status === "succeeded" ? JSON.stringify(record.writeback.result) : null}::text::jsonb,
+        ${record.writeback && record.writeback.status !== "failed" ? JSON.stringify(record.writeback.result) : null}::text::jsonb,
+        ${record.writeback?.status === "simulated" ? record.writeback.source : null},
         ${record.writeback?.status === "failed" ? serializeActionRunFailure(record.writeback.error, "writeback") : null}::text::jsonb,
         ${record.status === "failed" ? serializeActionRunFailure(record.error) : null}::text::jsonb
       )
@@ -288,6 +290,21 @@ function toActionRunWritebackRecord(row: DatabaseRow): ActionRunWritebackRecord 
     }
   }
 
+  if (row.writeback_status === "simulated") {
+    if (row.writeback_source !== "declared" && row.writeback_source !== "request") {
+      throw new ActionRunError(
+        `[SixbPg] Action run '${row.id}' has a simulated writeback without a known source.`
+      )
+    }
+
+    return {
+      status: "simulated",
+      completedAt,
+      result: row.writeback_result ?? null,
+      source: row.writeback_source,
+    }
+  }
+
   return {
     status: "failed",
     completedAt,
@@ -370,6 +387,7 @@ interface DatabaseRow {
   writeback_status: ActionRunWritebackRecord["status"] | null
   writeback_completed_at: Date | string | null
   writeback_result: JsonValue | null
+  writeback_source: "declared" | "request" | null
   writeback_error: unknown | null
   effects_status: ActionRunEffectsRecord["status"] | null
   effects_completed_at: Date | string | null
