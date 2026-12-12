@@ -110,9 +110,8 @@ Common project options:
 | Option | Purpose |
 | --- | --- |
 | `--entry <path>` | Use a different configuration file. |
-| `--port <port>` | Set a serving command's port; for `dev`, the app's port, with the API on the next one. |
+| `--port <port>` | Set the HTTP port (default: `3000`). |
 | `--host <host>` | Bind host. Development defaults to loopback. |
-| `--api-port <port>` | Set the development API port. |
 | `--outdir <path>` | Change the build output directory. |
 
 ## Production services
@@ -121,8 +120,7 @@ Each command runs one service. See [Deployment](../deployment/overview.md) for t
 
 | Command | Purpose |
 | --- | --- |
-| `sixb serve api` | HTTP API, WebSockets, and OpenAPI docs. |
-| `sixb serve app` | The app. |
+| `sixb serve web` | Unified web server: built app, HTTP API, WebSockets, and OpenAPI docs on one port (`--api-only` serves the API without the app). |
 | `sixb serve orchestrator` | Run cron schedules, dispatch event-triggered work, and keep the project healthy. |
 | `sixb serve worker <type>` | Execute one kind of background job. |
 | `sixb serve worker-group [types...]` | Run several worker types in one process. |
@@ -133,13 +131,12 @@ Public-origin flags have matching environment variables:
 
 | Flag | Environment variable |
 | --- | --- |
-| `--api-public-origin` | `SIXB_API_PUBLIC_ORIGIN` |
-| `--app-public-origin` | `SIXB_APP_PUBLIC_ORIGIN` |
+| `--public-origin` | `SIXB_PUBLIC_ORIGIN` |
 | `--trusted-proxies` | `SIXB_TRUSTED_PROXIES` |
 
-`sixb serve api` accepts `--trusted-proxies` to choose which proxies identify the client address; see [Run behind a proxy](../deployment/overview.md#run-behind-a-proxy).
+`sixb serve web` accepts `--trusted-proxies` to choose which proxies identify the client address; see [Run behind a proxy](../deployment/overview.md#run-behind-a-proxy).
 
-The API requires the API and app origins. The app server, agent workers, render workers, and workers that create [download URLs](../server/overview.md#share-a-file-with-an-external-service) need the API origin. Flags override environment variables.
+The web server, agent workers, render workers, and workers that create [download URLs](../server/overview.md#share-a-file-with-an-external-service) need `SIXB_PUBLIC_ORIGIN`. Flags override environment variables.
 
 Schema-using services migrate storage and prepare declared query structures at startup. Unchanged query declarations are checked without rebuilding. Use `--no-migrate` or `SIXB_SKIP_MIGRATION=1` when `sixb db migrate` ran both steps in a separate release step. Initial PostgreSQL text backfills can block writes; allow maintenance time or prepare before starting the release.
 

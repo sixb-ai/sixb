@@ -57,10 +57,10 @@ interface WorkerFactory {
 }
 
 const AGENT_ORIGIN_REQUIRED =
-  "requires --api-public-origin or SIXB_API_PUBLIC_ORIGIN (agent workers call the API)"
+  "requires --public-origin or SIXB_PUBLIC_ORIGIN (agent workers call the API)"
 
 const RENDER_ORIGIN_REQUIRED =
-  "requires --api-public-origin or SIXB_API_PUBLIC_ORIGIN (render sandboxes fetch their files from the API)"
+  "requires --public-origin or SIXB_PUBLIC_ORIGIN (render sandboxes fetch their files from the API)"
 
 const workerFactories: Record<WorkerType, WorkerFactory> = {
   sync: {
@@ -111,7 +111,7 @@ const workerFactories: Record<WorkerType, WorkerFactory> = {
     create: (sixb, options) =>
       new BranchWorker(sixb, {
         concurrency: options.workerConcurrency?.branches,
-        appPublicOrigin: process.env.SIXB_APP_PUBLIC_ORIGIN || undefined,
+        appPublicOrigin: apiPublicOrigin(options.agentApiBaseUrl) ?? undefined,
         productionEnv: branchProductionEnv(sixb.projectRoot),
       }),
     unmetRequirement: (_options, _agentApiRequired, sixb) =>
@@ -268,7 +268,7 @@ function isWorkerType(value: string): value is WorkerType {
 }
 
 function apiPublicOrigin(value: string | undefined): string | null {
-  return configuredOrigin(value, "SIXB_API_PUBLIC_ORIGIN", "API public origin")
+  return configuredOrigin(value, "SIXB_PUBLIC_ORIGIN", "public origin")
 }
 
 function resolveAgentApiBaseUrl(value: string | undefined): string {

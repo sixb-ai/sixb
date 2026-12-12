@@ -6,6 +6,6 @@ export default defineDeploy({
   domain: "example.com",
   target: new SshTarget({ host: "203.0.113.10" }),
   services: {
-    app: { domain: "ops.example.com" },
+    web: { domain: "ops.example.com" },
   },
 })

@@ -14,8 +14,8 @@ export const SLOTS: readonly DeploySlot[] = ["blue", "green"]
 
 /** The loopback ports each slot's HTTP services listen on. Caddy forwards to the live slot's. */
 export const SLOT_PORTS = {
-  blue: { app: 3001, api: 3002 },
-  green: { app: 3011, api: 3012 },
+  blue: { web: 3001 },
+  green: { web: 3011 },
 } as const satisfies Record<DeploySlot, Record<DeployHttpServiceName, number>>
 
 export function otherSlot(slot: DeploySlot): DeploySlot {

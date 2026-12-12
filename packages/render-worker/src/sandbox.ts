@@ -226,15 +226,15 @@ export interface RenderDownloadHost {
 }
 
 /**
- * The API's public origin, where a render's sandbox fetches its files: pass it to
- * {@link inRenderSandbox} as `reach`. The API records it, and `SIXB_API_PUBLIC_ORIGIN` tells a
+ * The public origin, where a render's sandbox fetches its files: pass it to
+ * {@link inRenderSandbox} as `reach`. The web server records it, and `SIXB_PUBLIC_ORIGIN` tells a
  * worker of its own.
  */
 export function renderApiOrigin(host: object): string {
   const origin = getApiPublicOrigin(host)
   if (!origin) {
     throw new Error(
-      "[SixbRenderWorker] A render that fetches its files needs the API's public origin. Set SIXB_API_PUBLIC_ORIGIN for the worker."
+      "[SixbRenderWorker] A render that fetches its files needs the public origin. Set SIXB_PUBLIC_ORIGIN for the worker."
     )
   }
   return origin

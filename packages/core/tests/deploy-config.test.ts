@@ -29,8 +29,12 @@ describe("deploy config validation", () => {
       target,
       env: { SIXB_ERROR_EMAIL_TO: "ops@example.com" },
       services: {
-        api: { domain: "api.example.com", env: { POSTGRES_POOL_MAX: "6" }, process: {} },
-        app: true,
+        web: {
+          domain: "app.example.com",
+          apiOnly: false,
+          env: { POSTGRES_POOL_MAX: "6" },
+          process: {},
+        },
         orchestrator: { process: { killTimeoutMs: 30_000 } },
         workers: {
           types: ["sync", "agent", "workflow"],
@@ -59,19 +63,27 @@ describe("deploy config validation", () => {
   test("names settings it does not know, and where a moved one went", () => {
     rejects(config({ host: "203.0.113.10" }), "Unknown deploy setting 'host'")
     rejects(
-      config({ services: { api: { port: 3012 } } }),
+      config({ services: { web: { port: 3012 } } }),
       "The target picks the ports; remove the setting."
+    )
+    rejects(
+      config({ services: { api: true } }),
+      "The API and app are one `web` service now; remove `api` and configure `web`."
+    )
+    rejects(
+      config({ services: { app: true } }),
+      "The API and app are one `web` service now; remove `app` and configure `web`."
     )
     rejects(config({ services: { sentinel: true } }), "Unknown deploy setting 'services.sentinel'")
     rejects(
       config({ services: { atlas: false } }),
-      "Atlas's pages are part of the app now; remove the setting and configure `app`."
+      "Atlas's pages are part of the web service now; remove the setting and configure `web`."
     )
   })
 
   test("runs HTTP and single-instance services as one process", () => {
     rejects(
-      config({ services: { api: { process: { instances: 2 } } } }),
+      config({ services: { web: { process: { instances: 2 } } } }),
       "HTTP services run one process each."
     )
     rejects(
@@ -92,8 +104,8 @@ describe("deploy config validation", () => {
     rejects(config({ name: "northline-" }), "name must use lowercase letters")
     rejects(config({ domain: "https://example.com" }), "domain must be a hostname")
     rejects(
-      config({ services: { app: { domain: "bad_host.example.com" } } }),
-      "services.app.domain must be a valid hostname"
+      config({ services: { web: { domain: "bad_host.example.com" } } }),
+      "services.web.domain must be a valid hostname"
     )
     rejects(config({ shares: { domain: "https://share.example.com" } }), "shares.domain must be")
     rejects(config({ shares: {} }), "shares.domain must be a non-empty string")
@@ -135,7 +147,7 @@ describe("deploy config validation", () => {
   test("keeps project processes inside the project and off service names", () => {
     const process = (definition: unknown) => config({ processes: { watcher: definition } })
 
-    rejects(config({ processes: { api: { entrypoint: "api.ts" } } }), "uses the name of a Sixb")
+    rejects(config({ processes: { web: { entrypoint: "web.ts" } } }), "uses the name of a Sixb")
     rejects(process({ entrypoint: "../outside.ts" }), "must be a path inside the project")
     rejects(process({ entrypoint: "/usr/bin/env" }), "must be a path inside the project")
     rejects(process({ entrypoint: "watch.ts", args: [1] }), "args must be an array of strings")

@@ -59,7 +59,7 @@ export async function createFileDownloadUrl(
   const grants = requireGrantStorage(context.storage)
   if (context.apiPublicOrigin === undefined) {
     throw new Error(
-      "[Sixb] blobs.createDownloadUrl() needs the API's public origin. Set SIXB_API_PUBLIC_ORIGIN for the API and every worker."
+      "[Sixb] blobs.createDownloadUrl() needs the public origin. Set SIXB_PUBLIC_ORIGIN for the web server and every worker."
     )
   }
   // Fail here, not when a third party fetches the URL minutes later and gets a bare 404.

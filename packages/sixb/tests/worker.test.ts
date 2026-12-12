@@ -67,12 +67,12 @@ describe("sixb serve worker", () => {
 
     const result = await runInProcess(() => {
       process.env.SIXB_CLI_TEST_LOG = logPath
-      delete process.env.SIXB_API_PUBLIC_ORIGIN
+      delete process.env.SIXB_PUBLIC_ORIGIN
       return runWorker({ entry: fixtureEntry("worker-group"), workerType: "agent" })
     })
 
     expect(result.exitCode).toBe(1)
-    expect(result.output).toContain("requires --api-public-origin")
+    expect(result.output).toContain("requires --public-origin")
     const logEntries = await readLogEntries(logPath)
     expect(logEntries.some((entry) => entry.type === "storage:migrate")).toBe(false)
   })

@@ -90,7 +90,7 @@ describe("blobs.createDownloadUrl", () => {
     const { sixb } = createHost({ origin: null })
     const photo = await storedPhoto(sixb)
 
-    await expect(sixb.blobs.createDownloadUrl(photo)).rejects.toThrow("SIXB_API_PUBLIC_ORIGIN")
+    await expect(sixb.blobs.createDownloadUrl(photo)).rejects.toThrow("SIXB_PUBLIC_ORIGIN")
   })
 
   test("refuses a reference no stored blob matches", async () => {

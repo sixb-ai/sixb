@@ -29,7 +29,7 @@ class ProcessLocalStorage {
 }
 
 const EVENT_PLANE_ROLES: readonly ProductionRole[] = [
-  "api",
+  "web",
   "orchestrator",
   "worker",
   "worker-group",
@@ -65,7 +65,7 @@ describe("assertShareableProviders", () => {
     expect(storageFailure.message).not.toContain("@sixb/pg")
 
     const brokerFailure = expectSixbCliError(() =>
-      assertShareableProviders(sixbWith({ broker: new InMemoryBroker() }), "api")
+      assertShareableProviders(sixbWith({ broker: new InMemoryBroker() }), "web")
     )
     expect(brokerFailure.remediation).toContain("@sixb/broker-redis or @sixb/broker-nats")
   })
@@ -79,17 +79,6 @@ describe("assertShareableProviders", () => {
     expect(() =>
       assertShareableProviders(sixbWith({ storage: new ProcessLocalStorage() }), "worker")
     ).toThrow(/requires a storage provider/)
-  })
-
-  test("lets the UI-only role through", () => {
-    // `app` reads auth.isEnabled() and the project id off the runtime and never publishes or
-    // claims, so refusing to boot would block a valid UI container.
-    expect(() =>
-      assertShareableProviders(
-        sixbWith({ broker: new InMemoryBroker(), storage: new InMemoryStorage() }),
-        "app"
-      )
-    ).not.toThrow()
   })
 
   test("accepts providers that are shareable", () => {

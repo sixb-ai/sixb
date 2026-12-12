@@ -3,13 +3,13 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { basename, join, resolve } from "node:path"
 import * as desktop from "@sixb/desktop"
-import { deployedOrigins } from "../src/commands/desktop"
+import { deployedOrigin } from "../src/commands/desktop"
 import { DESKTOP_RUNNER_ENTRY, loadDesktop, type SixbDesktop } from "../src/lib/desktop"
 import { runDevSupervisor } from "../src/lib/dev-supervisor"
 
 const supervisor = resolve(import.meta.dir, "../src/lib/dev-supervisor.ts")
 const deployProject = resolve(import.meta.dir, "fixtures", "deploy-project")
-const ORIGIN_ENV = ["SIXB_APP_PUBLIC_ORIGIN", "SIXB_API_PUBLIC_ORIGIN"] as const
+const ORIGIN_ENV = ["SIXB_PUBLIC_ORIGIN"] as const
 
 const tempDirs: string[] = []
 const savedEnv = ORIGIN_ENV.map((name) => [name, process.env[name]] as const)
@@ -141,28 +141,23 @@ describe("sixb desktop build", () => {
   test("opens the app where sixb.deploy.ts deploys it", async () => {
     for (const name of ORIGIN_ENV) delete process.env[name]
 
-    expect(await deployedOrigins(deployProject, {})).toEqual({
-      app: "https://ops.example.com",
-      api: "https://northline-api.example.com",
-    })
+    expect(await deployedOrigin(deployProject, {})).toBe("https://ops.example.com")
   })
 
-  test("takes the flags, then the environment, before the deployment", async () => {
-    process.env.SIXB_APP_PUBLIC_ORIGIN = "https://env-app.example.com"
-    process.env.SIXB_API_PUBLIC_ORIGIN = "https://env-api.example.com"
+  test("takes the flag, then the environment, before the deployment", async () => {
+    process.env.SIXB_PUBLIC_ORIGIN = "https://env.example.com"
 
-    expect(
-      await deployedOrigins(deployProject, { appPublicOrigin: "https://flag-app.example.com" })
-    ).toEqual({ app: "https://flag-app.example.com", api: "https://env-api.example.com" })
+    expect(await deployedOrigin(deployProject, {})).toBe("https://env.example.com")
+    expect(await deployedOrigin(deployProject, { publicOrigin: "https://flag.example.com" })).toBe(
+      "https://flag.example.com"
+    )
   })
 
   test("says where to name the deployment when nothing does", async () => {
     for (const name of ORIGIN_ENV) delete process.env[name]
 
-    await expect(deployedOrigins(await tempDir(), {})).rejects.toMatchObject({
-      remediation:
-        "Describe the deployment in sixb.deploy.ts, or set SIXB_APP_PUBLIC_ORIGIN and " +
-        "SIXB_API_PUBLIC_ORIGIN.",
+    await expect(deployedOrigin(await tempDir(), {})).rejects.toMatchObject({
+      remediation: "Describe the deployment in sixb.deploy.ts, or set SIXB_PUBLIC_ORIGIN.",
     })
   })
 })

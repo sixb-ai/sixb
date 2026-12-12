@@ -7,19 +7,18 @@ import { configuredOrigin } from "../lib/public-origin"
 import { keyValueResultView, renderStatic } from "../ui"
 
 export interface DesktopBuildOptions {
-  readonly apiPublicOrigin?: string
-  readonly appPublicOrigin?: string
+  readonly publicOrigin?: string
 }
 
 /** Packages the deployed app as a desktop app for this machine. */
 export async function runDesktopBuild(options: DesktopBuildOptions = {}): Promise<void> {
   const projectRoot = process.cwd()
   const desktop = await loadDesktop(projectRoot)
-  const origins = await deployedOrigins(projectRoot, options)
+  const origin = await deployedOrigin(projectRoot, options)
   const built = await desktop.buildDesktopApp({
     projectRoot,
-    appUrl: origins.app,
-    apiOrigin: origins.api,
+    appUrl: origin,
+    apiOrigin: origin,
     runnerEntry: DESKTOP_RUNNER_ENTRY,
   })
 
@@ -27,7 +26,7 @@ export async function runDesktopBuild(options: DesktopBuildOptions = {}): Promis
     keyValueResultView({
       title: "Built the desktop app",
       items: [
-        { label: "Opens", value: origins.app },
+        { label: "Opens", value: origin },
         { label: "Output", value: built.path },
       ],
       message: built.signed
@@ -38,35 +37,24 @@ export async function runDesktopBuild(options: DesktopBuildOptions = {}): Promis
 }
 
 /**
- * Where the desktop app connects, found the way the production roles find their public origins:
- * flags, then `SIXB_APP_PUBLIC_ORIGIN` and `SIXB_API_PUBLIC_ORIGIN`, then the deployment.
+ * Where the desktop app connects, found the way the production roles find their public origin:
+ * flag, then `SIXB_PUBLIC_ORIGIN`, then the deployment.
  */
-export async function deployedOrigins(
+export async function deployedOrigin(
   projectRoot: string,
   options: DesktopBuildOptions
-): Promise<{ readonly app: string; readonly api: string }> {
-  const app = configuredOrigin(
-    options.appPublicOrigin,
-    "SIXB_APP_PUBLIC_ORIGIN",
-    "app public origin"
-  )
-  const api = configuredOrigin(
-    options.apiPublicOrigin,
-    "SIXB_API_PUBLIC_ORIGIN",
-    "API public origin"
-  )
-  const deployed =
-    (!app || !api) && (await Bun.file(join(projectRoot, DEPLOY_CONFIG_FILE)).exists())
-      ? deployPublicOrigins((await loadDeployConfig(projectRoot)).config)
-      : {}
+): Promise<string> {
+  const explicit = configuredOrigin(options.publicOrigin, "SIXB_PUBLIC_ORIGIN", "public origin")
+  if (explicit) return explicit
 
-  const origins = { app: app ?? deployed.app, api: api ?? deployed.api }
-  if (!origins.app || !origins.api) {
+  const deployed = (await Bun.file(join(projectRoot, DEPLOY_CONFIG_FILE)).exists())
+    ? deployPublicOrigins((await loadDeployConfig(projectRoot)).config)
+    : {}
+
+  if (!deployed.web) {
     throw new SixbCliError("[SixbCLI] The desktop app needs to know where the app is deployed.", {
-      remediation:
-        `Describe the deployment in ${DEPLOY_CONFIG_FILE}, or set SIXB_APP_PUBLIC_ORIGIN and ` +
-        "SIXB_API_PUBLIC_ORIGIN.",
+      remediation: `Describe the deployment in ${DEPLOY_CONFIG_FILE}, or set SIXB_PUBLIC_ORIGIN.`,
     })
   }
-  return { app: origins.app, api: origins.api }
+  return deployed.web
 }

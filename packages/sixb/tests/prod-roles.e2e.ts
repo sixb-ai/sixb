@@ -134,16 +134,6 @@ async function startRole(
   })
 }
 
-/**
- * `app` serves a prebuilt bundle and never loads the project: the page asks the API
- * whether auth is on. Holding the project for the life of a static file server cost about 150 MB
- * per process, and reading it in a short-lived copy delayed startup by a project load. To see
- * this fail, load the project again: its providers then log `storage:close`.
- */
-function expectProjectNeverLoaded(logEntries: readonly Record<string, unknown>[]): void {
-  expect(eventTypes(logEntries)).toEqual(["role:ready"])
-}
-
 /** The runtime config a served page hands the browser bundle. */
 async function servedRuntimeConfig(port: number): Promise<unknown> {
   const html = await (await fetch(`http://127.0.0.1:${port}/`)).text()
@@ -194,44 +184,44 @@ describe("role startup connection budget", () => {
   }
 
   test(
-    "sixb serve api migrates storage before probing the schema, without touching lake storage",
+    "sixb serve web migrates storage before probing the schema, without touching lake storage, and serves both app and API on one port",
     async () => {
-      const [appPort, apiPort] = await getFreePorts(2)
-      const { ready, logEntries } = await startRole([
-        "api",
-        "--port",
-        String(appPort),
-        "--host",
-        "127.0.0.1",
-        "--api-host",
-        "127.0.0.1",
-        "--api-port",
-        String(apiPort),
-        "--api-public-origin",
-        `http://localhost:${apiPort}`,
-        "--app-public-origin",
-        `http://localhost:${appPort}`,
-      ])
+      await writePrebuiltAssets(PREBUILT_APP)
+      const [port] = await getFreePorts(1)
+      let runtimeConfig: unknown = null
+      let healthStatus = 0
+      const { ready, logEntries } = await startRole(
+        [
+          "web",
+          "--port",
+          String(port),
+          "--host",
+          "127.0.0.1",
+          "--public-origin",
+          `http://localhost:${port}`,
+        ],
+        {
+          whileReady: async () => {
+            runtimeConfig = await servedRuntimeConfig(port)
+            healthStatus = (await fetch(`http://127.0.0.1:${port}/health`)).status
+          },
+        }
+      )
 
       expect(ready).toBe(true)
+      expect(healthStatus).toBe(200)
+      expect(runtimeConfig).toMatchObject({
+        api: { baseUrl: `http://localhost:${port}` },
+        auth: { enabled: false },
+      })
       expect(logEntries.some((entry) => entry.type === "lake:assert")).toBe(false)
 
-      // `api` is the only role that probes the schema at boot: startSchemaValidation()
-      // hangs off SixbServer.start(), so the four background roles never reach it. That
-      // makes this the one place the read-only-probe rule can be enforced, and asserting
-      // it in the shared loop above would have been vacuous.
+      // `web` is the only role that probes the schema at boot: startSchemaValidation()
+      // hangs off SixbServer.start(), so the background roles never reach it.
       expect(logEntries).toContainEqual({ type: "storage:status" })
-      // Exactly once, which is the read-only-probe rule stated in the only terms the
-      // migrator contract still has: `migrate()` is now its one member that runs
-      // `CREATE SCHEMA`/`CREATE TABLE` through `ensure()`. The boot is allowed that DDL;
-      // the probe behind a public, unauthenticated /ready is not, so a second one here
-      // would mean the probe brought its own.
       const migrations = logEntries.filter((entry) => entry.type === "storage:migrate")
       expect(migrations).toHaveLength(1)
 
-      // Order, not just presence. The probe answers an unauthenticated /ready, so it has
-      // to observe the schema the migration left behind rather than race it — otherwise
-      // the first /ready of a freshly migrated deployment reports a stale state.
       const types = eventTypes(logEntries)
       expect(types.indexOf("storage:migrate")).toBeGreaterThanOrEqual(0)
       expect(types.indexOf("storage:migrate")).toBeLessThan(types.indexOf("storage:status"))
@@ -240,95 +230,81 @@ describe("role startup connection budget", () => {
   )
 
   test(
-    "sixb serve app serves the built app without touching storage or the lake",
+    "sixb serve web --api-only serves the API without a built app",
     async () => {
-      await writePrebuiltAssets(PREBUILT_APP)
-      const [appPort, apiPort] = await getFreePorts(2)
-      let runtimeConfig: unknown = null
-      // No `--app-public-origin`: the app passes its own origin to nothing but the startup
-      // panel, and requiring it made the documented production command exit non-zero.
-      const { ready, logEntries } = await startRole(
+      const [port] = await getFreePorts(1)
+      let healthStatus = 0
+      let rootStatus = 0
+      const { ready } = await startRole(
         [
-          "app",
+          "web",
+          "--api-only",
           "--port",
-          String(appPort),
+          String(port),
           "--host",
           "127.0.0.1",
-          "--api-public-origin",
-          `http://localhost:${apiPort}`,
+          "--public-origin",
+          `http://localhost:${port}`,
         ],
         {
           whileReady: async () => {
-            runtimeConfig = await servedRuntimeConfig(appPort)
+            healthStatus = (await fetch(`http://127.0.0.1:${port}/health`)).status
+            rootStatus = (await fetch(`http://127.0.0.1:${port}/`)).status
           },
         }
       )
 
       expect(ready).toBe(true)
-      // The fixture disables auth, but the shell cannot know that: `enabled: true` sends the page
-      // to the API's session route, which reports that auth is off.
-      expect(runtimeConfig).toMatchObject({
-        api: { baseUrl: `http://localhost:${apiPort}` },
-        auth: { enabled: true },
-      })
-      // The counterpart of every other role's assertion, and the reason `app` is off the
-      // `StorageSchemaRole` union: it serves a browser bundle, it is the tier that faces the
-      // internet, and a container shipping assets has no business holding a DDL grant.
-      expect(logEntries.some((entry) => entry.type === "storage:migrate")).toBe(false)
-      expect(logEntries.some((entry) => entry.type === "storage:status")).toBe(false)
-      expect(logEntries.some((entry) => entry.type === "lake:assert")).toBe(false)
-      expectProjectNeverLoaded(logEntries)
+      expect(healthStatus).toBe(200)
+      expect(rootStatus).toBe(404)
     },
     ROLE_TIMEOUT_MS
   )
 
   test(
-    "sixb serve app serves a project that cannot load in its environment",
+    "sixb serve web refuses to start without a built app unless --api-only is passed",
     async () => {
-      // A UI container has neither the database URL nor the secrets the project reads at
-      // load time. The role must serve its bundle anyway.
-      const tempDir = await mkdtemp(join(tmpdir(), "sixb-cli-roles-"))
-      tempDirs.push(tempDir)
-      const entry = join(tempDir, "sixb.config.ts")
-      await writeFile(entry, 'throw new Error("fixture: DATABASE_URL is not set")\n')
-      const tempOutdir = join(tempDir, ".sixb", "dist")
-      await writePrebuiltAssets(PREBUILT_APP.map((path) => path.replace(buildOutdir, tempOutdir)))
-      const [port, apiPort] = await getFreePorts(2)
-
-      const { ready } = await startRole(
-        [
-          "app",
+      const [port] = await getFreePorts(1)
+      const result = await runCliToCompletion({
+        cmd: [
+          "bun",
+          cliEntry,
+          "serve",
+          "web",
+          "--entry",
+          fixtureEntry,
           "--port",
           String(port),
-          "--host",
-          "127.0.0.1",
-          "--api-public-origin",
-          `http://localhost:${apiPort}`,
+          "--public-origin",
+          `http://localhost:${port}`,
         ],
-        { entry }
-      )
+        cwd: repoRoot,
+        timeoutMs: ROLE_TIMEOUT_MS,
+      })
 
-      expect(ready).toBe(true)
+      expect(result.exitCode).toBe(1)
+      expect(result.stdout + result.stderr).toContain("No built app found")
+      expect(result.stdout + result.stderr).toContain("--api-only")
     },
     ROLE_TIMEOUT_MS
   )
 
   test(
-    "sixb serve app logs why it could not start when its output is not a terminal",
+    "sixb serve web logs why it could not start when its output is not a terminal",
     async () => {
       await writePrebuiltAssets(PREBUILT_APP)
       const [port] = await getFreePorts(1)
       // Outside a terminal the role prints the failure as plain lines, with the reason.
       const result = await runCliToCompletion({
-        cmd: ["bun", cliEntry, "serve", "app", "--entry", fixtureEntry, "--port", String(port)],
+        cmd: ["bun", cliEntry, "serve", "web", "--entry", fixtureEntry, "--port", String(port)],
         cwd: repoRoot,
-        env: { SIXB_API_PUBLIC_ORIGIN: undefined },
+        env: { SIXB_PUBLIC_ORIGIN: undefined },
         timeoutMs: ROLE_TIMEOUT_MS,
       })
 
       expect(result.exitCode).toBe(1)
       expect(result.stdout + result.stderr).toContain(
-        "Production serving requires SIXB_API_PUBLIC_ORIGIN or --api-public-origin."
+        "Production serving requires SIXB_PUBLIC_ORIGIN or --public-origin."
       )
     },
     ROLE_TIMEOUT_MS

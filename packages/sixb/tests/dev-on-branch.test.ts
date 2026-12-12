@@ -1025,8 +1025,8 @@ describe("what reaches the dev process", () => {
 
     for (const options of [
       { host: "0.0.0.0" },
-      { apiHost: "192.168.1.20" },
-      { appPublicOrigin: "https://dev.shop.dev" },
+      { host: "192.168.1.20" },
+      { publicOrigin: "https://dev.shop.dev" },
     ]) {
       expect(() => assertLoopbackOnly(options)).toThrow("A branch runs on this computer only")
     }
@@ -1166,7 +1166,7 @@ describe("signing in again while this computer holds the branch", () => {
 
     const session = await openDevBranch({
       root: process.cwd(),
-      options: { apiHost: "127.0.0.1", apiPort: String(dev.port) },
+      options: { host: "127.0.0.1", port: String(dev.port) },
       branch: "feature/churn",
       takeOver: false,
       signal: new AbortController().signal,

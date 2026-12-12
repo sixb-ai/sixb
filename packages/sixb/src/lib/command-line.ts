@@ -12,26 +12,21 @@ export const CLI_OPTION_DEFINITIONS = {
     summary: "Start a role without migrating storage (or SIXB_SKIP_MIGRATION=1)",
     kind: "boolean",
   },
-  port: { syntax: "--port <port>", summary: "Role port; dev: the app port", kind: "string" },
+  port: { syntax: "--port <port>", summary: "HTTP port (default: 3000)", kind: "string" },
   host: {
     syntax: "--host <host>",
     summary: "Bind host (dev: 127.0.0.1, production roles: 0.0.0.0)",
     kind: "string",
   },
-  "api-port": {
-    syntax: "--api-port <port>",
-    summary: "API port (default: app port + 1)",
+  "public-origin": {
+    syntax: "--public-origin <origin>",
+    summary: "Public origin where the web server is reached (or SIXB_PUBLIC_ORIGIN)",
     kind: "string",
   },
-  "api-host": {
-    syntax: "--api-host <host>",
-    summary: "API bind host (default: --host)",
-    kind: "string",
-  },
-  "api-public-origin": {
-    syntax: "--api-public-origin <origin>",
-    summary: "Public API origin",
-    kind: "string",
+  "api-only": {
+    syntax: "--api-only",
+    summary: "Serve only the HTTP API and WebSockets, without the built app",
+    kind: "boolean",
   },
   concurrency: {
     syntax: "--concurrency <value>",
@@ -46,11 +41,6 @@ export const CLI_OPTION_DEFINITIONS = {
   "subagent-concurrency-per-run": {
     syntax: "--subagent-concurrency-per-run <count>",
     summary: "Child agents one Agent turn keeps at work at once (default: 4)",
-    kind: "string",
-  },
-  "app-public-origin": {
-    syntax: "--app-public-origin <origin>",
-    summary: "Public app origin",
     kind: "string",
   },
   branch: {
@@ -179,8 +169,7 @@ export type CliOptionName = keyof typeof CLI_OPTION_DEFINITIONS
 export type LocalCommandId =
   | "connect"
   | "dev"
-  | "serve:api"
-  | "serve:app"
+  | "serve:web"
   | "serve:orchestrator"
   | "serve:worker"
   | "serve:worker-group"
@@ -226,13 +215,10 @@ const commandTree: readonly CommandNode[] = [
       "entry",
       "port",
       "host",
-      "api-port",
-      "api-host",
-      "api-public-origin",
+      "public-origin",
       "concurrency",
       "subagent-concurrency",
       "subagent-concurrency-per-run",
-      "app-public-origin",
       "desktop",
       "branch",
       "take-over",
@@ -241,26 +227,20 @@ const commandTree: readonly CommandNode[] = [
   }),
   {
     name: "serve",
-    summary: "Run production roles: api, app, orchestrator, worker, worker-group",
-    usage: "sixb serve <api|app|orchestrator|worker|worker-group> [options]",
+    summary: "Run production roles: web, orchestrator, worker, worker-group",
+    usage: "sixb serve <web|orchestrator|worker|worker-group> [options]",
     children: [
-      command("serve:api", "Start the production API, docs, and event stream", {
-        path: ["serve", "api"],
+      command("serve:web", "Start the production web server: app, API, docs, and event stream", {
+        path: ["serve", "web"],
         options: [
           "entry",
           "no-migrate",
           "port",
           "host",
-          "api-port",
-          "api-host",
-          "api-public-origin",
-          "app-public-origin",
+          "public-origin",
+          "api-only",
           "trusted-proxies",
         ],
-      }),
-      command("serve:app", "Start the production app server", {
-        path: ["serve", "app"],
-        options: ["entry", "port", "host", "api-public-origin", "app-public-origin"],
       }),
       command(
         "serve:orchestrator",
@@ -279,7 +259,7 @@ const commandTree: readonly CommandNode[] = [
           options: [
             "entry",
             "no-migrate",
-            "api-public-origin",
+            "public-origin",
             "concurrency",
             "subagent-concurrency",
             "subagent-concurrency-per-run",
@@ -294,7 +274,7 @@ const commandTree: readonly CommandNode[] = [
         options: [
           "entry",
           "no-migrate",
-          "api-public-origin",
+          "public-origin",
           "concurrency",
           "subagent-concurrency",
           "subagent-concurrency-per-run",
@@ -330,7 +310,7 @@ const commandTree: readonly CommandNode[] = [
     children: [
       command("desktop:build", "Package the deployed app as a desktop app for this machine", {
         path: ["desktop", "build"],
-        options: ["app-public-origin", "api-public-origin"],
+        options: ["public-origin"],
       }),
     ],
   },

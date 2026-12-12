@@ -448,18 +448,15 @@ function devTopology(options: DevOptions): BrowserTopology {
   return resolveBrowserTopology({
     role: "dev",
     host: options.host,
-    apiHost: options.apiHost,
     port: options.port,
-    apiPort: options.apiPort,
-    apiPublicOrigin: options.apiPublicOrigin,
-    appPublicOrigin: options.appPublicOrigin,
+    publicOrigin: options.publicOrigin,
   })
 }
 
-/** The local API at the loopback address it binds, which needs no name resolved. */
+/** The local server at the loopback address it binds, which needs no name resolved. */
 function localApiOrigin(topology: BrowserTopology): string {
-  const host = topology.apiHost.includes(":") ? `[${topology.apiHost}]` : topology.apiHost
-  return `http://${host}:${topology.apiPort}`
+  const host = topology.host.includes(":") ? `[${topology.host}]` : topology.host
+  return `http://${host}:${topology.port}`
 }
 
 /** `work`, or the signal's reason as soon as it aborts: an answer that never comes holds nothing. */

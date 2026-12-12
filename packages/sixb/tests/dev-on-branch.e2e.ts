@@ -504,7 +504,7 @@ async function sixbDev(args: string[], env: Record<string, string> = {}): Promis
   })
 
   return {
-    apiUrl: `http://127.0.0.1:${port + 1}`,
+    apiUrl: `http://127.0.0.1:${port}`,
     seenFile,
     output: () => lines.join("\n"),
     exited,

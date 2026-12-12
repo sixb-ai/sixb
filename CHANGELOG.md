@@ -6,6 +6,14 @@ Sixb packages are versioned independently. Each release entry names the packages
 
 ### Breaking changes
 
+- `sixb serve api` and `sixb serve app` are replaced by one unified `sixb serve web` role that
+  serves the built app, HTTP API, WebSockets, and docs from one `Bun.serve` on one port and one
+  origin (pass `--api-only` for headless APIs). `sixb dev` likewise serves both on `localhost:3000`.
+- `SIXB_API_PUBLIC_ORIGIN` / `--api-public-origin` and `SIXB_APP_PUBLIC_ORIGIN` /
+  `--app-public-origin` are replaced by `SIXB_PUBLIC_ORIGIN` / `--public-origin`. `--api-port` and
+  `--api-host` are removed.
+- In `sixb.deploy.ts`, `services.api` and `services.app` are replaced by `services.web` (with an
+  optional `apiOnly: true` setting), defaulting to `<name>.<domain>`.
 - Background work waits in the project's storage, and workers claim it from there. The `queues`
   slot is gone from `createSixb` and `SixbHost`, with the `Queues` contract, `InMemoryQueues`,
   `@sixb/core/queues` and the `@sixb/queues-bullmq` package. Remove `queues` from

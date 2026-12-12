@@ -15,7 +15,7 @@ export function releaseForSlot(
   return {
     ...release,
     services: release.services.map((service) => {
-      if (!service.http || (service.name !== "api" && service.name !== "app")) {
+      if (!service.http || service.name !== "web") {
         return service
       }
       const port = ports[service.name]
@@ -90,7 +90,7 @@ export function renderProcessManifest(
  */
 function serviceEnvWithDrain(service: DeployReleaseService): Record<string, string> {
   if (
-    (service.name === "api" || service.name === "workers") &&
+    (service.name === "web" || service.name === "workers") &&
     service.env.SIXB_DRAIN_TIMEOUT_MS === undefined
   ) {
     const drainTimeoutMs = drainKillTimeoutMs(service.process.killTimeoutMs) - INTERRUPT_LEAD_MS
@@ -164,21 +164,21 @@ export function renderSlotUnit(release: DeployRelease, layout: DeploymentLayout)
 
 /**
  * One site per HTTP service, forwarded to the active slot's loopback port, and the share domain's,
- * which forwards its `/api` and `/ws` to the API and everything else to the app.
+ * which forwards straight to the web service.
  */
 export function renderCaddySnippet(release: DeployRelease): string {
   const services = release.services.flatMap((service) => {
     if (!service.http) return []
-    const pages = service.name === "app"
+    const isWeb = service.name === "web"
     return [
       [
         `${service.http.domain} {`,
-        ...(service.name === "api" ? compressJson() : []),
+        ...(isWeb ? compressJson() : []),
         `\treverse_proxy ${service.http.host}:${service.http.port} {`,
         "\t\tlb_try_duration 5s",
-        ...(service.name === "api" ? keepWebSocketsThroughReload(service) : []),
+        ...(isWeb ? keepWebSocketsThroughReload(service) : []),
         "\t}",
-        ...(pages ? updatePageOnProxyErrors() : []),
+        ...(isWeb ? updatePageOnProxyErrors() : []),
         "}",
       ].join("\n"),
     ]
@@ -189,27 +189,18 @@ export function renderCaddySnippet(release: DeployRelease): string {
 
 /**
  * Shared cookies are `SameSite=Strict`, so a shared page reaches the API through its own domain:
- * a request to the API's would carry none of them.
+ * the unified web service handles both `/api`, `/ws`, and the shared shell on one port.
  */
 function shareSite(release: DeployRelease): string[] {
-  const api = release.services.find((service) => service.name === "api")
-  const app = release.services.find((service) => service.name === "app")
-  if (!release.shares || !api?.http || !app?.http) return []
+  const web = release.services.find((service) => service.name === "web")
+  if (!release.shares || !web?.http) return []
   return [
     [
       `${release.shares.domain} {`,
-      "\t@api path /api/* /ws/*",
-      "\thandle @api {",
-      ...compressJson().map((line) => `\t${line}`),
-      `\t\treverse_proxy ${api.http.host}:${api.http.port} {`,
-      "\t\t\tlb_try_duration 5s",
-      ...keepWebSocketsThroughReload(api).map((line) => `\t${line}`),
-      "\t\t}",
-      "\t}",
-      "\thandle {",
-      `\t\treverse_proxy ${app.http.host}:${app.http.port} {`,
-      "\t\t\tlb_try_duration 5s",
-      "\t\t}",
+      ...compressJson(),
+      `\treverse_proxy ${web.http.host}:${web.http.port} {`,
+      "\t\tlb_try_duration 5s",
+      ...keepWebSocketsThroughReload(web),
       "\t}",
       ...updatePageOnProxyErrors(),
       "}",

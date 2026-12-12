@@ -96,7 +96,7 @@ export function isBranchApiPath(pathname: string): boolean {
 }
 
 const BRANCH_API_PREFIXES = ["/api/", "/auth/", "/ws/", "/docs/"]
-const BRANCH_API_PATHS = ["/api", "/docs", "/health", "/ready"]
+const BRANCH_API_PATHS = ["/api", "/auth", "/docs", "/health", "/ready"]
 
 /** The header production sends the key in. */
 export const BRANCH_KEY_HEADER = "x-sixb-branch-key"

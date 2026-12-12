@@ -97,12 +97,12 @@ describe("sixb command line", () => {
       expect(parseCliArgs([group])).toMatchObject({ kind: "help", help: { path: [group] } })
     }
     for (const args of [
-      ["serve", "api", "--help"],
-      ["help", "serve", "api"],
+      ["serve", "web", "--help"],
+      ["help", "serve", "web"],
     ]) {
       expect(parseCliArgs(args)).toMatchObject({
         kind: "help",
-        help: { path: ["serve", "api"] },
+        help: { path: ["serve", "web"] },
       })
     }
   })
@@ -113,7 +113,7 @@ describe("sixb command line", () => {
 
     const help = await runInProcess(() => renderHelp(serveHelp.help))
 
-    expect(help.output).toContain("sixb serve <api|app|orchestrator|worker|worker-group> [options]")
+    expect(help.output).toContain("sixb serve <web|orchestrator|worker|worker-group> [options]")
     expect(help.output).not.toContain("Real-time digital twin framework")
   })
 
