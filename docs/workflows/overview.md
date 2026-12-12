@@ -76,23 +76,23 @@ For a global action, return only `params`.
 
 On a [branch](../deployment/branches.md), the action's writeback is
 [simulated](../actions/overview.md#test-on-a-branch). To try other replies, decide them by step key
-when you request the run. A child workflow's steps are nested under its own step's key:
+when you request the run:
 
 ```ts
 await sixb.workflows.request(invoiceReminder, {
   input: { invoice },
   simulate: {
     sendReminder: { fail: "Mailbox full" }, // or { writeback: { … } }
-    escalate: { notifyOwner: { writeback: { messageId: "m_1" } } }, // a child workflow's step
   },
 })
 ```
 
 ```bash
-sixb workflows start invoice-reminder --file input.json --fail sendReminder="Mailbox full" \
-  --writeback escalate.notifyOwner='{"messageId":"m_1"}'
+sixb workflows start invoice-reminder --file input.json --fail sendReminder="Mailbox full"
 ```
 
+- A child workflow's steps nest under its own step's key: `{ escalate: { notifyOwner: { fail: "…" } } }`,
+  or `--fail escalate.notifyOwner="…"`.
 - Steps you leave out use their action's `.simulate()`. The keys and replies are typed by the
   workflow, and the decision applies on every retry of the run.
 - It is part of the request: the same `runId` with another decision is refused, and the run joins
