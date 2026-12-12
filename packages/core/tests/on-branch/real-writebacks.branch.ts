@@ -52,7 +52,7 @@ async function realBranch(
   } = {}
 ) {
   const production = createHarness(options.owners === undefined ? {} : { owners: options.owners })
-  await connectAccount(production)
+  const { authorizationId } = await connectAccount(production)
 
   const calls = { tokens: [] as string[], effects: 0 }
   const sendInvoice = defineAction("sendInvoice")
@@ -105,7 +105,7 @@ async function realBranch(
       ...(simulate === undefined ? {} : { simulate }),
     })
 
-  return { host, sixb, production, branchStorage, calls, request }
+  return { host, sixb, production, authorizationId, branchStorage, calls, request }
 }
 
 /** In production, one person connects their own account to their `default` slot. */
@@ -191,6 +191,60 @@ describe("a writeback its request runs for real on a branch", () => {
     expect(run.error).toMatchObject({ code: "branch.refused" })
     expect(run.error?.message).toContain("does not reach production's connectors")
     expect(calls.tokens).toEqual([])
+  })
+
+  // The branch's connector code refreshes production's expired token. A bug in it is the branch's:
+  // production's connection must come out of it as it went in. Guard check: drop `borrowed: true`
+  // from `reachProductionConnectors` (`runtime/host.ts`): production's grant needs reauthorization.
+  test("fails alone when its refresh fails, and leaves production's connection as it was", async () => {
+    const { production, authorizationId, calls, request } = await realBranch()
+    production.setRefreshError(new TypeError("Cannot read properties of undefined"))
+
+    const run = await request(false)
+
+    expect(run.status).toBe("failed")
+    expect(calls.tokens).toEqual([])
+    const authorization = await production.connectionStorage.getAuthorization({
+      projectId: PROJECT_ID,
+      connectorId: production.connector.id,
+      authorizationId,
+    })
+    expect(authorization?.status).toBe("active")
+    expect(authorization?.credentialMutation).toBeUndefined()
+
+    // Production refreshes it on its next call, with its own code.
+    production.setRefreshError(undefined)
+    const client = await production.service.connectConnection(production.connector, {
+      owner: { type: "project" },
+      slot: "social",
+    })
+    expect(((await client.token()) as { accessToken: string }).accessToken).toBe("rotated-access-2")
+  })
+
+  // Only a writeback its request runs for real reaches production's connectors: any other call
+  // on the branch is refused, though the branch can reach them. Guard check: return
+  // `production?.() ?? service` in `createConnectorRuntime` (`connectors/execution.ts`).
+  test("is the only call that reaches production's connectors", async () => {
+    const { host, production } = await realBranch()
+    const executions = host.storage.executions!
+    const executionId = await createTestActionExecution(executions, {
+      projectId: PROJECT_ID,
+      actionId: "sendInvoice",
+      runId: "run-trusted",
+    })
+    const execution = await executions.getById({ projectId: PROJECT_ID, id: executionId })
+    const { sixb } = bindDurablePrimitiveExecution(host, {
+      execution: execution!,
+      primitive: { kind: "action", id: "sendInvoice", runId: "run-trusted" },
+    })
+
+    const refused = await (async () =>
+      sixb.connector(production.connector, { owner: { type: "project" }, slot: "social" }))().catch(
+      (error) => error
+    )
+
+    expect(refused).toMatchObject({ code: "branch.refused" })
+    expect(production.counts().refreshCount).toBe(0)
   })
 
   // Guard check: create the production runtime with `{ ...execution, requestedBy: undefined }` in
