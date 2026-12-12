@@ -8,13 +8,15 @@ const AT = new Date("2026-12-12T10:00:00.000Z")
 const BRANCH_RUN: ActionRunRecord = {
   id: "act_1",
   projectId: "project",
+  executionId: "exec_1",
   actionId: "sendInvoice",
   subject: { kind: "object", objectTypeId: "Invoice", primaryId: "inv-1" },
   params: {},
   status: "succeeded",
-  phase: "effects",
+  phase: "commit",
   startedAt: AT,
   finishedAt: AT,
+  idempotencyKey: "action:project:act_1",
   writeback: {
     status: "simulated",
     source: "declared",
