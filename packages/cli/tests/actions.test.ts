@@ -262,6 +262,10 @@ describe("workflows start --writeback and --fail", () => {
       ["--writeback", "sendInvoice={}", "--fail", "sendInvoice=No"],
       "Step 'sendInvoice' is decided twice",
     ],
+    [
+      ["--writeback", "remind={}", "--fail", "remind.emailCustomer=No"],
+      "Steps 'remind' and 'remind.emailCustomer' overlap",
+    ],
   ])("refuse %p before calling the API", async (flags, message) => {
     const { api, requests } = serveActions({})
 
