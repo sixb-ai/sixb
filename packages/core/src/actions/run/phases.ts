@@ -47,9 +47,9 @@ export async function executeActionPhases(input: PhasesInput): Promise<Committed
  * Runs the phases up to the commit, and replays them when the commit hits a read conflict.
  *
  * Before the boundary nothing irreversible happened, so the run restarts from validation against
- * current state while its deadline allows. After a succeeded writeback only edits and commit replay,
- * with the same writeback value: the external change happened, and the ontology must still record
- * it.
+ * current state while its deadline allows. After a completed writeback only edits and commit replay,
+ * with the same writeback value: the external change happened, or a branch simulated it, and the
+ * ontology must still record it.
  */
 async function commitWithReplay(
   input: PhasesInput & { readonly logSession: LogSession }
@@ -61,7 +61,7 @@ async function commitWithReplay(
       const replayable =
         isReadConflict(error) &&
         attempt < MAX_COMMIT_ATTEMPTS &&
-        (hasSucceededWriteback(input.state) || !input.signals.beforeBoundary.aborted)
+        (input.state.writebackCompleted || !input.signals.beforeBoundary.aborted)
       if (!replayable) throw error
     }
   }
@@ -72,7 +72,7 @@ async function commitOnce(
 ): Promise<CommittedActionRun | null> {
   const { runtime, action, state, signals, logSession } = input
   const ids = { actionId: action.id, runId: state.run.id }
-  const replayingEdits = hasSucceededWriteback(state)
+  const replayingEdits = state.writebackCompleted
   const signal = replayingEdits ? signals.uninterruptible : signals.beforeBoundary
 
   throwIfAborted(signal)
@@ -129,8 +129,8 @@ async function commitOnce(
     })
   }
 
-  // A succeeded writeback is the boundary: from here on, edits and commit always finish.
-  const editsSignal = hasSucceededWriteback(state) ? signals.uninterruptible : signal
+  // A completed writeback is the boundary: from here on, edits and commit always finish.
+  const editsSignal = state.writebackCompleted ? signals.uninterruptible : signal
   throwIfAborted(editsSignal)
   return runEditsAndCommitPhase({
     runtime,
@@ -141,10 +141,6 @@ async function commitOnce(
     objectTarget,
     reads,
   })
-}
-
-function hasSucceededWriteback(state: ActionRunState): boolean {
-  return state.writeback?.status === "succeeded"
 }
 
 function isReadConflict(error: unknown): boolean {

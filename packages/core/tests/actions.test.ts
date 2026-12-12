@@ -169,6 +169,55 @@ describe("defineAction", () => {
       definition.effects(() => {})
     }).toThrow('Action "effectsWithoutEdits" cannot declare .effects(...) without .edits(...).')
   })
+
+  // The builder types already refuse these: JavaScript callers get the same order.
+  test("rejects .simulate(...) anywhere but once, right after .writeback(...)", () => {
+    const message =
+      'Action "outOfOrder" must declare .simulate(...) once, right after .writeback(...) and ' +
+      "before .edits(...)."
+    type Simulatable = { simulate(handler: () => void): Simulatable }
+    const withoutWriteback = defineAction("outOfOrder")
+      .params({})
+      .edits(() => {}) as unknown as Simulatable
+    const afterEdits = defineAction("outOfOrder")
+      .params({})
+      .writeback(() => {})
+      .edits(() => {}) as unknown as Simulatable
+    const simulated = defineAction("outOfOrder")
+      .params({})
+      .writeback(() => {})
+      .simulate(() => {}) as unknown as Simulatable
+
+    expect(() => withoutWriteback.simulate(() => {})).toThrow(message)
+    expect(() => afterEdits.simulate(() => {})).toThrow(message)
+    expect(() => simulated.simulate(() => {})).toThrow(message)
+  })
+})
+
+describe("an action with .simulate() in production", () => {
+  // Guard check: simulate whatever the branch in `runWritebackPhase` (`actions/run/writeback.ts`).
+  test("calls its writeback, never its simulation, and records the writeback as succeeded", async () => {
+    let simulations = 0
+    const send = defineAction("sendInvoice")
+      .params({})
+      .writeback(async () => ({ externalId: "qb_1042" as string }))
+      .simulate(({ simulated }) => {
+        simulations += 1
+        return { externalId: simulated.id("inv") }
+      })
+    const sixb = createTestSixb({
+      id: "simulate-in-production",
+      ontology: [],
+      actions: [actionDefinition(send)],
+      ...createTestRuntimeDeps(),
+    })
+
+    const run = await sixb.actions.request({ actionId: "sendInvoice", params: {} })
+
+    expect(run.writeback).toMatchObject({ status: "succeeded", result: { externalId: "qb_1042" } })
+    expect(simulations).toBe(0)
+    expect(sixb.actions.getById("sendInvoice")?.phases.simulate).toBeDefined()
+  })
 })
 
 describe("ActionRegistry", () => {

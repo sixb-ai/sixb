@@ -38,19 +38,28 @@ export class ActionRunState {
     return this.writebackRecord
   }
 
-  /** The value a succeeded writeback returned, which edits and effects receive. */
+  /** The value a succeeded or simulated writeback returned, which edits and effects receive. */
   get writebackValue(): JsonValue | undefined {
-    return this.writebackRecord?.status === "succeeded" ? this.writebackRecord.result : undefined
+    return this.writebackCompleted ? this.writebackRecord?.result : undefined
+  }
+
+  /**
+   * True once the writeback succeeded, or was simulated on a branch: a simulated reply stands for
+   * the external change, so the run goes on from it as it would in production.
+   */
+  get writebackCompleted(): boolean {
+    const status = this.writebackRecord?.status
+    return status === "succeeded" || status === "simulated"
   }
 
   /**
    * Whether the run's deadline and caller no longer apply to it.
    *
-   * True once its writeback succeeded, or once its commit started for an Action without one: from
+   * True once its writeback completed, or once its commit started for an Action without one: from
    * there the run either commits or fails on its own merits.
    */
   get pastBoundary(): boolean {
-    return this.writebackRecord?.status === "succeeded" || this.reached === "commit"
+    return this.writebackCompleted || this.reached === "commit"
   }
 
   /** Enter a phase before the commit. The run is recorded before its effects run. */

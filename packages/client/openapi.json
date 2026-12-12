@@ -40505,6 +40505,9 @@
                           "writeback": {
                             "type": "boolean"
                           },
+                          "simulate": {
+                            "type": "boolean"
+                          },
                           "edits": {
                             "type": "boolean"
                           },
@@ -40512,7 +40515,7 @@
                             "type": "boolean"
                           }
                         },
-                        "required": ["validate", "writeback", "edits", "effects"],
+                        "required": ["validate", "writeback", "simulate", "edits", "effects"],
                         "additionalProperties": false
                       }
                     },
@@ -40615,6 +40618,9 @@
                         "writeback": {
                           "type": "boolean"
                         },
+                        "simulate": {
+                          "type": "boolean"
+                        },
                         "edits": {
                           "type": "boolean"
                         },
@@ -40622,7 +40628,7 @@
                           "type": "boolean"
                         }
                       },
-                      "required": ["validate", "writeback", "edits", "effects"],
+                      "required": ["validate", "writeback", "simulate", "edits", "effects"],
                       "additionalProperties": false
                     },
                     "inputSchema": {
@@ -41083,6 +41089,47 @@
                             }
                           },
                           "required": ["status", "completedAt", "error"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "status": {
+                              "type": "string",
+                              "enum": ["simulated"]
+                            },
+                            "completedAt": {
+                              "type": "string"
+                            },
+                            "result": {
+                              "description": "Any JSON-compatible value.",
+                              "nullable": true,
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "boolean"
+                                },
+                                {
+                                  "type": "array",
+                                  "items": {}
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            },
+                            "source": {
+                              "type": "string",
+                              "enum": ["declared", "request"]
+                            }
+                          },
+                          "required": ["status", "completedAt", "result", "source"],
                           "additionalProperties": false
                         }
                       ]
@@ -43018,6 +43065,47 @@
                             }
                           },
                           "required": ["status", "completedAt", "error"],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "status": {
+                              "type": "string",
+                              "enum": ["simulated"]
+                            },
+                            "completedAt": {
+                              "type": "string"
+                            },
+                            "result": {
+                              "description": "Any JSON-compatible value.",
+                              "nullable": true,
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "boolean"
+                                },
+                                {
+                                  "type": "array",
+                                  "items": {}
+                                },
+                                {
+                                  "type": "object",
+                                  "additionalProperties": true
+                                }
+                              ]
+                            },
+                            "source": {
+                              "type": "string",
+                              "enum": ["declared", "request"]
+                            }
+                          },
+                          "required": ["status", "completedAt", "result", "source"],
                           "additionalProperties": false
                         }
                       ]

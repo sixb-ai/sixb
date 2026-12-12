@@ -1,5 +1,6 @@
 import {
   type ActionDefinition,
+  type ActionWritebackOf,
   type AuthorizablePrincipal,
   type DecimalValue,
   decimal,
@@ -621,3 +622,72 @@ void invalidRequestTemperatureParams
 void validNullableParams
 void missingRequiredNullable
 void invalidNonNullableParam
+
+// The writeback's value stays on the action, whatever phase it ends with. Regression check: remove
+// `[actionWritebackValueType]` from `BaseActionDefinition` (actions/types/definitions.ts): the
+// actions ending with `.edits()` or `.simulate()` read as `unknown`, and these fail.
+const issueReceipt = defineAction("issueReceipt")
+  .on(Room)
+  .params({})
+  .writeback(async () => ({ receiptId: "rcpt_1" as string, amount: 12 as number }))
+const issueReceiptSimulated = issueReceipt.simulate(({ simulated }) => ({
+  receiptId: simulated.id("rcpt"),
+  amount: 0,
+}))
+const issueReceiptEdited = issueReceiptSimulated.edits(({ writeback }) => {
+  const receiptId: string = writeback.receiptId
+  void receiptId
+})
+const issueReceiptNotified = issueReceiptEdited.effects(() => {})
+const pressRoomButton = defineAction("pressRoomButton")
+  .on(Room)
+  .params({})
+  .writeback(async () => {})
+  .simulate(() => {})
+  .edits(() => {})
+const renameRoom = defineAction("renameRoom")
+  .on(Room)
+  .params({})
+  .edits(() => {})
+
+type Receipt = { readonly receiptId: string; readonly amount: number }
+type _WritebackAfterWriteback = Expect<Equal<ActionWritebackOf<typeof issueReceipt>, Receipt>>
+type _WritebackAfterSimulate = Expect<
+  Equal<ActionWritebackOf<typeof issueReceiptSimulated>, Receipt>
+>
+type _WritebackAfterEdits = Expect<Equal<ActionWritebackOf<typeof issueReceiptEdited>, Receipt>>
+type _WritebackAfterEffects = Expect<Equal<ActionWritebackOf<typeof issueReceiptNotified>, Receipt>>
+type _WritebackReturningNothing = Expect<Equal<ActionWritebackOf<typeof pressRoomButton>, null>>
+type _NoWriteback = Expect<Equal<ActionWritebackOf<typeof renameRoom>, undefined>>
+
+// `.simulate()` returns what the writeback would: its shape is checked against the writeback's.
+issueReceipt.simulate(({ target, params, read, simulated }) => {
+  const roomName: string = target.properties.name
+  void params
+  void read
+  return { receiptId: simulated.id("rcpt"), amount: roomName.length }
+})
+// @ts-expect-error a simulated reply must hold every field the writeback returns
+issueReceipt.simulate(() => ({ receiptId: "sim_rcpt_1" }))
+// @ts-expect-error a simulated reply must have the writeback's field types
+issueReceipt.simulate(() => ({ receiptId: "sim_rcpt_1", amount: "12" }))
+defineAction("simulateGlobal")
+  .params({ amount: param("double") })
+  .writeback(async ({ params }) => ({ chargedCents: Math.round(params.amount * 100) }))
+  .simulate(async ({ params, simulated }) => {
+    void simulated
+    return { chargedCents: Math.round(params.amount * 100) }
+  })
+  .edits(({ writeback }) => {
+    const chargedCents: number = writeback.chargedCents
+    void chargedCents
+  })
+
+// `.simulate()` comes once, right after `.writeback()`.
+const withoutWriteback = defineAction("simulateWithoutWriteback").params({})
+// @ts-expect-error an action without a writeback has nothing to simulate
+withoutWriteback.simulate(() => null)
+// @ts-expect-error `.simulate()` comes before `.edits()`
+issueReceiptEdited.simulate(() => ({ receiptId: "sim_rcpt_1", amount: 0 }))
+// @ts-expect-error `.simulate()` is declared once
+issueReceiptSimulated.simulate(() => ({ receiptId: "sim_rcpt_1", amount: 0 }))

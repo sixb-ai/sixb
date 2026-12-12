@@ -30,7 +30,7 @@ these refuses with a message that says why:
 | Off | Why |
 |---|---|
 | Connectors and syncs | A connector would first have to declare what it reads and writes. A branch reads what production ingested |
-| Action writebacks and effects, emails | They reach a system outside the project |
+| Action writebacks, unless the action [simulates them](../actions/overview.md#test-on-a-branch); effects, emails | They reach a system outside the project |
 | Inbound webhooks | Providers call production |
 | Cron schedules | They run only when you run one: `sixb schedules run <id>` |
 | Access tokens and share links | A branch lets people in only through production's sign-in |
