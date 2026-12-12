@@ -195,13 +195,17 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
   }
 
   /**
-   * Candidates come from one read, in the order `workflowRunReadyAt` gives, each of them one a claim
-   * may take: a queued run its parent lets start, the head of each key with room under its limit, a
-   * running run whose lease ended, and a due waiting run of a reason this version knows. Each is then
-   * locked alone, skipping one another claim holds, and decided under its lock
-   * (`planWorkflowRunClaim`). A full key, or the queued children of a parent that ended, never take
-   * a candidate's place, nor does a run the sweeper ends: lost for `STALE_RUN_AFTER_MS` as
-   * `listLost` counts it, or due that long.
+   * Takes the first run `workflowRunReadyAt` orders of those a claim may take: a queued run its
+   * parent lets start, the head of each key with room under its limit, a running run whose lease
+   * ended, and a due waiting run of a reason this version knows. Each candidate is read and locked
+   * alone, skipping one another claim holds, and decided under its lock (`planWorkflowRunClaim`). A
+   * full key, or the queued children of a parent that ended, never take a candidate's place, nor
+   * does a run the sweeper ends: lost for `STALE_RUN_AFTER_MS` as `listLost` counts it, or due that
+   * long.
+   *
+   * A claim must not cost what is queued behind it, so the read walks the queue in order and stops
+   * at the first run it may take. The full keys are read once, not looked up for each run it passes:
+   * a key with thousands queued behind its running one would cost thousands of lookups.
    *
    * At READ COMMITTED, asked for explicitly: the runs ahead are read after the key's lock, and must
    * include what the claim before committed, which a snapshot taken at the row lock (a server
@@ -216,93 +220,108 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
     return runPgTransaction(
       this.sql,
       async (tx) => {
-        const candidates = await tx<{ id: string; now: Date | string }[]>`
-          WITH bound AS (
-            SELECT now() - ${STALE_RUN_AFTER_MS}::double precision * interval '1 millisecond'
-              AS stale
-          ),
-          ready AS (
-            SELECT run.id, run.queued_at AS ready_at, COALESCE(run.item_index, 0) AS item
-            FROM workflow_runs AS run
-            WHERE run.project_id = ${input.projectId}
-              AND run.workflow_id = ANY(${workflowIds}::text[])
-              AND run.status = 'queued'
-              AND run.concurrency_key IS NULL
-              AND (run.sibling_limit IS NULL OR run.admitted_at IS NOT NULL)
-              AND (run.available_at IS NULL OR run.available_at <= now())
-              AND COALESCE(
-                CASE WHEN run.sibling_limit IS NULL THEN run.queued_at ELSE run.admitted_at END
-                  > (SELECT stale FROM bound),
-                true
-              )
-              AND (run.parent_run_id IS NULL OR EXISTS (
-                SELECT 1 FROM workflow_runs AS parent
-                WHERE parent.project_id = run.project_id AND parent.id = run.parent_run_id
-                  AND parent.status IN ('running', 'waiting')
-              ))
-            UNION ALL
-            SELECT head.id, head.queued_at, COALESCE(head.item_index, 0)
-            FROM (
-              SELECT DISTINCT ON (queued.workflow_id, queued.concurrency_key) queued.*
-              FROM workflow_runs AS queued
-              WHERE queued.project_id = ${input.projectId}
-                AND queued.workflow_id = ANY(${workflowIds}::text[])
-                AND queued.concurrency_key IS NOT NULL
-                AND (queued.sibling_limit IS NULL OR queued.admitted_at IS NOT NULL)
-                AND queued.status = 'queued'
-              ORDER BY queued.workflow_id, queued.concurrency_key, queued.queued_at,
-                COALESCE(queued.item_index, 0), queued.id
-            ) AS head
-            WHERE (head.available_at IS NULL OR head.available_at <= now())
-              AND (head.parent_run_id IS NULL OR EXISTS (
-                SELECT 1 FROM workflow_runs AS parent
-                WHERE parent.project_id = head.project_id AND parent.id = head.parent_run_id
-                  AND parent.status IN ('running', 'waiting')
-              ))
-              AND (
-                SELECT count(*) FROM workflow_runs AS active
-                WHERE active.project_id = head.project_id
-                  AND active.workflow_id = head.workflow_id
-                  AND active.concurrency_key = head.concurrency_key
-                  AND active.status IN ('running', 'waiting')
-              ) < COALESCE((${limits}::text::jsonb ->> head.workflow_id)::integer, 2147483647)
-              -- Counted from when its key last had room, as the sweeper counts a keyed run lost.
-              AND COALESCE(
-                GREATEST(head.queued_at, head.admitted_at, (
-                  SELECT max(ended.finished_at) FROM workflow_runs AS ended
-                  WHERE ended.project_id = head.project_id
-                    AND ended.workflow_id = head.workflow_id
-                    AND ended.concurrency_key = head.concurrency_key
-                    AND ended.finished_at IS NOT NULL
-                )) > (SELECT stale FROM bound),
-                true
-              )
-            UNION ALL
-            SELECT run.id, run.execution_lease_expires_at, 0
-            FROM workflow_runs AS run
-            WHERE run.project_id = ${input.projectId}
-              AND run.workflow_id = ANY(${workflowIds}::text[])
-              AND run.status = 'running'
-              AND run.execution_lease_expires_at <= now()
-              AND run.execution_lease_expires_at > (SELECT stale FROM bound)
-              AND (run.available_at IS NULL OR run.available_at <= now())
-            UNION ALL
-            SELECT run.id, run.wake_at, 0
-            FROM workflow_runs AS run
-            WHERE run.project_id = ${input.projectId}
-              AND run.workflow_id = ANY(${workflowIds}::text[])
-              AND run.status = 'waiting'
-              AND run.wake_at <= now()
-              AND run.wake_at > (SELECT stale FROM bound)
-              AND run.wait_reason = ANY(${[...WORKFLOW_WAIT_REASONS]}::text[])
-              AND (run.execution_lease_expires_at IS NULL
-                OR run.execution_lease_expires_at <= now())
-              AND (run.available_at IS NULL OR run.available_at <= now())
-          )
-          SELECT id, now() AS now FROM ready ORDER BY ready_at, item, id LIMIT ${CLAIM_CANDIDATES}
-        `
+        const passed: string[] = []
 
-        for (const candidate of candidates) {
+        while (passed.length < CLAIM_CANDIDATES) {
+          const [candidate] = await tx<{ id: string; now: Date | string }[]>`
+            WITH bound AS (
+              SELECT now() - ${STALE_RUN_AFTER_MS}::double precision * interval '1 millisecond'
+                AS stale
+            ),
+            full_keys AS MATERIALIZED (
+              SELECT active.workflow_id, active.concurrency_key
+              FROM workflow_runs AS active
+              WHERE active.project_id = ${input.projectId}
+                AND active.workflow_id = ANY(${workflowIds}::text[])
+                AND active.concurrency_key IS NOT NULL
+                AND active.status IN ('running', 'waiting')
+              GROUP BY active.workflow_id, active.concurrency_key
+              HAVING count(*)
+                >= COALESCE((${limits}::text::jsonb ->> active.workflow_id)::integer, 2147483647)
+            ),
+            next_queued AS (
+              SELECT run.id, run.queued_at AS ready_at, COALESCE(run.item_index, 0) AS item
+              FROM workflow_runs AS run
+              WHERE run.project_id = ${input.projectId}
+                AND run.workflow_id = ANY(${workflowIds}::text[])
+                AND run.id <> ALL(${passed}::text[])
+                AND run.status = 'queued'
+                AND (run.sibling_limit IS NULL OR run.admitted_at IS NOT NULL)
+                AND (run.available_at IS NULL OR run.available_at <= now())
+                AND (run.concurrency_key IS NULL OR (
+                  (run.workflow_id, run.concurrency_key) NOT IN (
+                    SELECT workflow_id, concurrency_key FROM full_keys
+                  )
+                  AND NOT EXISTS (
+                    SELECT 1 FROM workflow_runs AS ahead
+                    WHERE ahead.project_id = run.project_id
+                      AND ahead.workflow_id = run.workflow_id
+                      AND ahead.concurrency_key = run.concurrency_key
+                      AND ahead.status = 'queued'
+                      AND (ahead.sibling_limit IS NULL OR ahead.admitted_at IS NOT NULL)
+                      AND ahead.queued_at <= run.queued_at
+                      AND (ahead.queued_at, COALESCE(ahead.item_index, 0), ahead.id)
+                        < (run.queued_at, COALESCE(run.item_index, 0), run.id)
+                  )
+                ))
+                -- A keyed run counts from when its key last had room, as the sweeper counts it lost.
+                AND CASE
+                  WHEN run.concurrency_key IS NULL THEN COALESCE(
+                    CASE WHEN run.sibling_limit IS NULL THEN run.queued_at ELSE run.admitted_at END
+                      > (SELECT stale FROM bound),
+                    true
+                  )
+                  WHEN GREATEST(run.queued_at, run.admitted_at) > (SELECT stale FROM bound) THEN true
+                  ELSE COALESCE(
+                    GREATEST(run.queued_at, run.admitted_at, (
+                      SELECT max(ended.finished_at) FROM workflow_runs AS ended
+                      WHERE ended.project_id = run.project_id
+                        AND ended.workflow_id = run.workflow_id
+                        AND ended.concurrency_key = run.concurrency_key
+                        AND ended.finished_at IS NOT NULL
+                    )) > (SELECT stale FROM bound),
+                    true
+                  )
+                END
+                AND (run.parent_run_id IS NULL OR EXISTS (
+                  SELECT 1 FROM workflow_runs AS parent
+                  WHERE parent.project_id = run.project_id AND parent.id = run.parent_run_id
+                    AND parent.status IN ('running', 'waiting')
+                ))
+              ORDER BY run.queued_at, COALESCE(run.item_index, 0), run.id
+              LIMIT 1
+            ),
+            ready AS (
+              SELECT id, ready_at, item FROM next_queued
+              UNION ALL
+              SELECT run.id, run.execution_lease_expires_at, 0
+              FROM workflow_runs AS run
+              WHERE run.project_id = ${input.projectId}
+                AND run.workflow_id = ANY(${workflowIds}::text[])
+                AND run.id <> ALL(${passed}::text[])
+                AND run.status = 'running'
+                AND run.execution_lease_expires_at <= now()
+                AND run.execution_lease_expires_at > (SELECT stale FROM bound)
+                AND (run.available_at IS NULL OR run.available_at <= now())
+              UNION ALL
+              SELECT run.id, run.wake_at, 0
+              FROM workflow_runs AS run
+              WHERE run.project_id = ${input.projectId}
+                AND run.workflow_id = ANY(${workflowIds}::text[])
+                AND run.id <> ALL(${passed}::text[])
+                AND run.status = 'waiting'
+                AND run.wake_at <= now()
+                AND run.wake_at > (SELECT stale FROM bound)
+                AND run.wait_reason = ANY(${[...WORKFLOW_WAIT_REASONS]}::text[])
+                AND (run.execution_lease_expires_at IS NULL
+                  OR run.execution_lease_expires_at <= now())
+                AND (run.available_at IS NULL OR run.available_at <= now())
+            )
+            SELECT id, now() AS now FROM ready ORDER BY ready_at, item, id LIMIT 1
+          `
+          if (!candidate) return null
+          passed.push(candidate.id)
+
           const [row] = await tx<WorkflowRunDatabaseRow[]>`
             SELECT * FROM workflow_runs
             WHERE project_id = ${input.projectId} AND id = ${candidate.id}

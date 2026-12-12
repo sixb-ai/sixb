@@ -677,6 +677,43 @@ describe("SqliteWorkflowRunStorage", () => {
   })
 })
 
+describe("claiming from a backlog", () => {
+  // Reproduce: in `claimNext`, drop the `LIMIT 1` of `next_queued`. Each claim then looks up every
+  // queued run's key, and holds the process the whole time.
+  test("a claim stops at the first run it may take, however many are queued behind it", async () => {
+    const root = new SqliteStorage()
+    const { db } = getSqliteStorageTestingAdapter(root)
+
+    try {
+      // Rows only: each run's execution is left out, which no claim reads.
+      db.exec("PRAGMA foreign_keys = OFF")
+      const queuedAt = new Date(Date.now() - 60_000).toISOString()
+      db.query(`
+        WITH RECURSIVE numbers(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM numbers WHERE n < 4000)
+        INSERT INTO workflow_runs (project_id, id, execution_id, workflow_id, status, input,
+          queued_at, started_at, attempt, concurrency_key)
+        SELECT 'inbox', printf('change-%05d', n), 'execution-' || n, 'classify-thread', 'queued',
+          '{}', ?1, ?1, 0, 'thread-' || n
+        FROM numbers
+      `).run(queuedAt)
+
+      const claimed: (string | undefined)[] = []
+      for (let claim = 0; claim < 3; claim += 1) {
+        const taken = await root.workflowRuns.claimNext({
+          projectId: "inbox",
+          definitionHashes: new Map([["classify-thread", "hash"]]),
+          concurrencyLimits: new Map([["classify-thread", 1]]),
+        })
+        claimed.push(taken?.run.id)
+      }
+
+      expect(claimed).toEqual(["change-00001", "change-00002", "change-00003"])
+    } finally {
+      root.close()
+    }
+  })
+})
+
 type TestQueueWorkflowRunInput = Omit<QueueWorkflowRunInput, "executionId"> & {
   readonly executionId?: string
 }
