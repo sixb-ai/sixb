@@ -2,10 +2,12 @@ import type { ObjectTypeWithPropertyTokens } from "../../ontology/tokens"
 import type {
   ActionEditsContext,
   ActionEffectsContext,
+  ActionSimulateContext,
   ActionValidationContext,
   ActionWritebackContext,
   GlobalActionEditsContext,
   GlobalActionEffectsContext,
+  GlobalActionSimulateContext,
   GlobalActionValidationContext,
   GlobalActionWritebackContext,
 } from "./context"
@@ -36,6 +38,26 @@ export type ActionWritebackHandler<
   TParams extends Record<string, unknown>,
   TResult,
 > = (ctx: ActionWritebackContext<TObjectType, TParams>) => MaybePromise<TResult>
+
+/**
+ * What `.simulate()` returns: the value the writeback hands the edits, or nothing for a writeback
+ * that returns nothing.
+ */
+export type ActionSimulatedWriteback<TWriteback> = [TWriteback] extends [null]
+  ? VoidResult | null
+  : TWriteback
+
+export type GlobalActionSimulateHandler<TParams extends Record<string, unknown>, TWriteback> = (
+  ctx: GlobalActionSimulateContext<TParams>
+) => MaybePromise<ActionSimulatedWriteback<TWriteback>>
+
+export type ActionSimulateHandler<
+  TObjectType extends ObjectTypeWithPropertyTokens,
+  TParams extends Record<string, unknown>,
+  TWriteback,
+> = (
+  ctx: ActionSimulateContext<TObjectType, TParams>
+) => MaybePromise<ActionSimulatedWriteback<TWriteback>>
 
 export type GlobalActionEditsHandler<
   TParams extends Record<string, unknown>,

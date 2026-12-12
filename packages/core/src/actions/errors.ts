@@ -9,3 +9,10 @@ export function missingActionMutationMessage(actionId: string): string {
 export function effectsWithoutEditsMessage(actionId: string): string {
   return `Action "${actionId}" cannot declare .effects(...) without .edits(...).`
 }
+
+export function simulateOutOfOrderMessage(actionId: string): string {
+  return (
+    `Action "${actionId}" must declare .simulate(...) once, right after .writeback(...) and ` +
+    "before .edits(...)."
+  )
+}

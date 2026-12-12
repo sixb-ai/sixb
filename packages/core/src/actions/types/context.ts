@@ -259,6 +259,34 @@ export interface ActionWritebackContext<
   readonly read: ActionReadFacade
 }
 
+/**
+ * Made-up values for a simulated writeback, so that nothing it returns is mistaken for a real
+ * system's.
+ */
+export interface ActionSimulationTools {
+  /**
+   * A made-up id, `sim_<prefix>_<suffix>`, standing in for one the external system would assign.
+   * Each call in a run returns another, and the same run, replayed, gets the same ones in order.
+   * `prefix` is lowercase letters and digits, such as `"inv"`.
+   */
+  id(prefix: string): string
+}
+
+export interface GlobalActionSimulateContext<TParams extends Record<string, unknown>>
+  extends BaseActionPhaseContext<TParams> {
+  readonly read: ActionReadFacade
+  readonly simulated: ActionSimulationTools
+}
+
+export interface ActionSimulateContext<
+  TObjectType extends ObjectTypeWithPropertyTokens,
+  TParams extends Record<string, unknown>,
+> extends BaseActionPhaseContext<TParams> {
+  readonly target: ActionTargetObject<TObjectType>
+  readonly read: ActionReadFacade
+  readonly simulated: ActionSimulationTools
+}
+
 export interface GlobalActionEditsContext<TParams extends Record<string, unknown>, TWriteback>
   extends BaseActionPhaseContext<TParams> {
   readonly objects: RecordEditsContext["objects"]

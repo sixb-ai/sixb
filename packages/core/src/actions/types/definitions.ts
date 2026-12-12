@@ -4,11 +4,13 @@ import type {
   ActionEditsHandler,
   ActionEffectsHandler,
   ActionNoResultHandlerResult,
+  ActionSimulateHandler,
   ActionValidator,
   ActionWritebackHandler,
   ActionWritebackValue,
   GlobalActionEditsHandler,
   GlobalActionEffectsHandler,
+  GlobalActionSimulateHandler,
   GlobalActionValidator,
   GlobalActionWritebackHandler,
 } from "./handlers"
@@ -26,19 +28,37 @@ type WritebackJsonValue<T> = T extends ReadonlyJsonValue
 
 type WritebackResult<T> = T extends ReturnType<() => void> ? T : WritebackJsonValue<T>
 
+declare const actionWritebackValueType: unique symbol
+
 export interface BaseActionDefinition<
   TId extends string = string,
   TParams extends ActionParamsConfig = ActionParamsConfig,
+  TWriteback = unknown,
 > {
   readonly kind: "action"
   readonly id: TId
   readonly params: TParams
   readonly description?: string
+  /**
+   * Type only, never set: what the writeback hands the edits. `null` for a writeback that returns
+   * nothing, `undefined` for an action without one. Read it with `ActionWritebackOf`.
+   */
+  readonly [actionWritebackValueType]?: TWriteback
 }
+
+/**
+ * What an action's writeback hands its edits, and what a simulation of it must return: `null` for a
+ * writeback that returns nothing, `undefined` for an action without a writeback.
+ */
+export type ActionWritebackOf<TAction> =
+  TAction extends BaseActionDefinition<string, ActionParamsConfig, infer TWriteback>
+    ? TWriteback
+    : never
 
 export interface GlobalActionPhaseDefinitions<TWriteback = unknown> {
   readonly validate: readonly GlobalActionValidator<Record<string, unknown>>[]
   readonly writeback?: GlobalActionWritebackHandler<Record<string, unknown>, TWriteback>
+  readonly simulate?: GlobalActionSimulateHandler<Record<string, unknown>, TWriteback>
   readonly edits?: GlobalActionEditsHandler<Record<string, unknown>, TWriteback>
   readonly effects?: GlobalActionEffectsHandler<Record<string, unknown>, TWriteback>
 }
@@ -49,6 +69,11 @@ export interface ObjectActionPhaseDefinitions<TWriteback = unknown> {
     Record<string, unknown>
   >[]
   readonly writeback?: ActionWritebackHandler<
+    ObjectTypeWithPropertyTokens,
+    Record<string, unknown>,
+    TWriteback
+  >
+  readonly simulate?: ActionSimulateHandler<
     ObjectTypeWithPropertyTokens,
     Record<string, unknown>,
     TWriteback
@@ -68,8 +93,8 @@ export interface ObjectActionPhaseDefinitions<TWriteback = unknown> {
 export interface GlobalActionDefinition<
   TId extends string = string,
   TParams extends ActionParamsConfig = ActionParamsConfig,
-  _TWriteback = unknown,
-> extends BaseActionDefinition<TId, TParams> {
+  TWriteback = unknown,
+> extends BaseActionDefinition<TId, TParams, TWriteback> {
   readonly binding: { readonly kind: "global" }
   readonly phases: GlobalActionPhaseDefinitions
 }
@@ -78,8 +103,8 @@ export interface ObjectActionDefinition<
   TId extends string = string,
   TObjectType extends ObjectTypeWithPropertyTokens = ObjectTypeWithPropertyTokens,
   TParams extends ActionParamsConfig = ActionParamsConfig,
-  _TWriteback = unknown,
-> extends BaseActionDefinition<TId, TParams> {
+  TWriteback = unknown,
+> extends BaseActionDefinition<TId, TParams, TWriteback> {
   readonly binding: { readonly kind: "object"; readonly objectType: TObjectType }
   readonly phases: ObjectActionPhaseDefinitions
 }
@@ -93,34 +118,48 @@ export type ActionDefinition<
   | GlobalActionDefinition<TId, TParams, TWriteback>
   | ObjectActionDefinition<TId, TObjectType, TParams, TWriteback>
 
+/** After `.writeback()`: what runs on a branch, `.simulate()`, comes next, then `.edits()`. */
 export interface GlobalActionAfterWritebackBuilder<
+  TId extends string,
+  TParams extends ActionParamsConfig,
+  TWriteback,
+> extends GlobalActionAfterSimulateBuilder<TId, TParams, TWriteback> {
+  simulate(
+    handler: GlobalActionSimulateHandler<InferActionParams<TParams>, TWriteback>
+  ): GlobalActionAfterSimulateBuilder<TId, TParams, TWriteback>
+}
+
+export interface GlobalActionAfterSimulateBuilder<
   TId extends string,
   TParams extends ActionParamsConfig,
   TWriteback,
 > extends GlobalActionDefinition<TId, TParams, TWriteback> {
   edits<const TResult extends ActionNoResultHandlerResult>(
-    handler: GlobalActionEditsHandler<
-      InferActionParams<TParams>,
-      ActionWritebackValue<TWriteback>,
-      TResult
-    >
-  ): GlobalActionAfterEditsBuilder<TId, TParams, ActionWritebackValue<TWriteback>>
+    handler: GlobalActionEditsHandler<InferActionParams<TParams>, TWriteback, TResult>
+  ): GlobalActionAfterEditsBuilder<TId, TParams, TWriteback>
 }
 
+/** After `.writeback()`: what runs on a branch, `.simulate()`, comes next, then `.edits()`. */
 export interface ObjectActionAfterWritebackBuilder<
+  TId extends string,
+  TObjectType extends ObjectTypeWithPropertyTokens,
+  TParams extends ActionParamsConfig,
+  TWriteback,
+> extends ObjectActionAfterSimulateBuilder<TId, TObjectType, TParams, TWriteback> {
+  simulate(
+    handler: ActionSimulateHandler<TObjectType, InferActionParams<TParams>, TWriteback>
+  ): ObjectActionAfterSimulateBuilder<TId, TObjectType, TParams, TWriteback>
+}
+
+export interface ObjectActionAfterSimulateBuilder<
   TId extends string,
   TObjectType extends ObjectTypeWithPropertyTokens,
   TParams extends ActionParamsConfig,
   TWriteback,
 > extends ObjectActionDefinition<TId, TObjectType, TParams, TWriteback> {
   edits<const TResult extends ActionNoResultHandlerResult>(
-    handler: ActionEditsHandler<
-      TObjectType,
-      InferActionParams<TParams>,
-      ActionWritebackValue<TWriteback>,
-      TResult
-    >
-  ): ObjectActionAfterEditsBuilder<TId, TObjectType, TParams, ActionWritebackValue<TWriteback>>
+    handler: ActionEditsHandler<TObjectType, InferActionParams<TParams>, TWriteback, TResult>
+  ): ObjectActionAfterEditsBuilder<TId, TObjectType, TParams, TWriteback>
 }
 
 export interface GlobalActionAfterEditsBuilder<
@@ -154,7 +193,7 @@ export interface GlobalActionPhaseBuilder<TId extends string, TParams extends Ac
         InferActionParams<TParams>,
         WritebackResult<NoInfer<Awaited<TResult>>>
       >
-  ): GlobalActionAfterWritebackBuilder<TId, TParams, TResult>
+  ): GlobalActionAfterWritebackBuilder<TId, TParams, ActionWritebackValue<TResult>>
   edits<const TResult extends ActionNoResultHandlerResult>(
     handler: GlobalActionEditsHandler<InferActionParams<TParams>, undefined, TResult>
   ): GlobalActionAfterEditsBuilder<TId, TParams, undefined>
@@ -175,7 +214,7 @@ export interface ObjectActionPhaseBuilder<
         InferActionParams<TParams>,
         WritebackResult<NoInfer<Awaited<TResult>>>
       >
-  ): ObjectActionAfterWritebackBuilder<TId, TObjectType, TParams, TResult>
+  ): ObjectActionAfterWritebackBuilder<TId, TObjectType, TParams, ActionWritebackValue<TResult>>
   edits<const TResult extends ActionNoResultHandlerResult>(
     handler: ActionEditsHandler<TObjectType, InferActionParams<TParams>, undefined, TResult>
   ): ObjectActionAfterEditsBuilder<TId, TObjectType, TParams, undefined>

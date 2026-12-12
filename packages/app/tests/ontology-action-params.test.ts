@@ -21,7 +21,7 @@ function actionWithParam(param: ListActionsResponse[number]["params"][number]) {
     id: "extract",
     name: "Extract",
     params: [param],
-    phases: { validate: true, writeback: false, edits: true, effects: false },
+    phases: { validate: true, writeback: false, simulate: false, edits: true, effects: false },
   } satisfies ListActionsResponse[number]
 }
 

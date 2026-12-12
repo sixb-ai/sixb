@@ -13358,6 +13358,7 @@ export type ListActionsResponses = {
     phases: {
       validate: boolean
       writeback: boolean
+      simulate: boolean
       edits: boolean
       effects: boolean
     }
@@ -13411,6 +13412,7 @@ export type GetActionResponses = {
     phases: {
       validate: boolean
       writeback: boolean
+      simulate: boolean
       edits: boolean
       effects: boolean
     }
@@ -13642,6 +13644,23 @@ export type RequestActionResponses = {
             redacted?: true
             truncated?: true
           }
+        }
+      | {
+          status: "simulated"
+          completedAt: string
+          /**
+           * Any JSON-compatible value.
+           */
+          result:
+            | string
+            | number
+            | boolean
+            | Array<unknown>
+            | {
+                [key: string]: unknown
+              }
+            | null
+          source: "declared" | "request"
         }
     effects?:
       | {
@@ -14246,6 +14265,23 @@ export type GetActionRunResponses = {
             redacted?: true
             truncated?: true
           }
+        }
+      | {
+          status: "simulated"
+          completedAt: string
+          /**
+           * Any JSON-compatible value.
+           */
+          result:
+            | string
+            | number
+            | boolean
+            | Array<unknown>
+            | {
+                [key: string]: unknown
+              }
+            | null
+          source: "declared" | "request"
         }
     effects?:
       | {

@@ -246,6 +246,34 @@ undo the edits or make the committed action fail. If the process stops, or their
 recorded, a succeeded run may never get `run.effects`, so do not wait for it indefinitely. Pass
 `run.idempotencyKey` to these calls as well.
 
+### Test on a branch
+
+A [branch](../deployment/branches.md) reaches no system outside the project, so it never calls a
+writeback. Add `.simulate()` right after `.writeback()` to answer in its place there: it returns
+what the writeback would, and the edits, and everything that reacts to them, run on that reply.
+
+```ts
+export const recordPayment = defineAction("recordPayment")
+  .on(Invoice)
+  .params({})
+  .writeback(async ({ target, sixb, run }) => { … }) // returns { receiptId }
+  .simulate(({ target, simulated }) => ({
+    receiptId: simulated.id("rcpt"),
+  }))
+  .edits(({ objects, subject, writeback }) => { … })
+```
+
+- It gets the writeback's context except `sixb`: `params`, `target`, `run`, `read`. Its reply must
+  have the writeback's type.
+- `simulated.id("rcpt")` returns an id such as `sim_rcpt_3f9c2a71b04e`, so a simulated id is never
+  mistaken for a real one. Each call returns another; a repeated run gets the same ones.
+- In production, `.simulate()` never runs.
+- On a branch, an action with a writeback and no `.simulate()` fails with
+  [`branch.refused`](../errors/overview.md#error-catalog), as before.
+
+The run records its writeback as `{ status: "simulated", source: "declared", result }`. Its effects
+are recorded as skipped, as on any branch.
+
 ### Use an artifact
 
 `sixb.artifacts` in `.writeback()` and `.effects()` reaches [artifacts](../artifacts/overview.md)
@@ -279,7 +307,7 @@ A video renders in about as long as it plays, and a run has 30 seconds: ask for 
 Requested before, it is refused with `Export the edit first.`, as a
 [validator's refusal](#validate-a-request) is.
 
-The order is `validate` → `writeback` → `edits` → `effects`. Only add the handlers you need, with
+The order is `validate` → `writeback` → `simulate` → `edits` → `effects`. Only add the handlers you need, with
 at least `.writeback()` or `.edits()`. The object and link [events](../websockets/overview.md) of the
 saved edits carry `origin: { kind: "action", actionId, runId }`. The run itself emits no event: its
 record is returned to the requester and listed in `GET /api/action-runs`.
@@ -375,7 +403,8 @@ could not be written: request it again with the same `runId` to get the record, 
 action again if it was never written.
 
 A run is recorded once, when it ends. Its record holds the request (`params` and `subject`), how it
-ended (`status`, and `error` when it failed), the last `phase` it reached, its writeback's result,
+ended (`status`, and `error` when it failed), the last `phase` it reached, its writeback's result
+(or, on a branch, its simulated reply),
 and when it started and finished. A run that commits edits is recorded with them, so no edits are
 ever saved without their run. A run cut short, for example by a crash, leaves no record.
 
