@@ -7,6 +7,7 @@ import type { RepositoryCommitsApi } from "./commits"
 import type { GitHubRepositoryTarget } from "./common"
 import type { CompareOptions, CompareRefs, GitHubCompare } from "./compare"
 import type { RepositoryContentsApi } from "./contents"
+import type { RepositoryGitApi } from "./git"
 import type {
   AuthenticatedUserIssuesApi,
   OrganizationIssuesApi,
@@ -53,6 +54,8 @@ export interface GitHubRepositoryScope {
   readonly contents: RepositoryContentsApi
   /** Compare two refs: the commits between them and the files they change. */
   compare(refs: CompareRefs, options?: CompareOptions): Promise<GitHubCompare>
+  /** Git's own objects: a commit's whole tree of files. */
+  readonly git: RepositoryGitApi
   readonly issues: RepositoryIssuesApi
   readonly labels: RepositoryLabelsApi
   readonly milestones: RepositoryMilestonesApi
