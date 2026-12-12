@@ -337,6 +337,9 @@ function admitSimulation(
 ): ActionRunSimulation | undefined {
   if (simulate === undefined) return undefined
 
+  // Production calls the writeback anyway: asking for it is no decision.
+  if (simulate === false && !runtime.branch) return undefined
+
   if (!runtime.branch) {
     throw createSixbError(
       "action.simulated_in_production",
@@ -346,7 +349,7 @@ function admitSimulation(
   }
   if (!action.phases.writeback) {
     throw new OntologyValidationError(
-      `Action '${action.id}' has no writeback, so its request cannot simulate one.`
+      `Action '${action.id}' has no writeback, so its request cannot decide one.`
     )
   }
 

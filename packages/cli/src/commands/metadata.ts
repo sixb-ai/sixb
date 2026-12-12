@@ -371,7 +371,7 @@ History options:
   sixb actions list [--type <object-type>]
   sixb actions get <action-id>
   sixb actions request <action-id> [--subject <id> [--type <object-type>]] [--file <path|->] [--run-id <id>]
-                                  [--writeback <json> | --fail <message>]
+                                  [--writeback <json> | --fail <message> | --no-simulate]
 
 \`actions get\` includes inputSchema, the exact JSON shape accepted by the Action. The JSON file
 contains that parameter object; use - to read standard input. \`actions request\` runs the Action
@@ -381,7 +381,8 @@ that waits for the user's approval prints \`"status": "awaiting_approval"\` and 
 
 --subject names the object the Action acts on, in the Action's type; --type names its subtype when
 it has one. On a branch, --writeback answers the Action's writeback with that JSON reply, and
---fail fails it with that message, instead of the Action's \`.simulate()\`.`,
+--fail fails it with that message, instead of the Action's \`.simulate()\`. --no-simulate calls the
+writeback for real, through production's connections: it reaches the outside system.`,
   "action-runs": `Usage:
   sixb action-runs list [options]
   sixb action-runs get <run-id>
@@ -409,13 +410,15 @@ from disk and checked against its SHA-256; on a terminal, stderr shows how far i
   sixb workflows get <workflow-id>
   sixb workflows start <workflow-id> [--file <path|->] [--run-id <id>]
                                    [--writeback <step>=<json>]... [--fail <step>=<message>]...
+                                   [--no-simulate <step>]...
 
 The JSON file contains the workflow input object. Use - to read standard input. A start that waits
 for the user's approval prints \`"status": "awaiting_approval"\` and exits with code 4.
 
 On a branch, --writeback answers the writeback of the Action a step requests with that JSON reply,
-and --fail fails it with that message, instead of the Action's \`.simulate()\`. Repeat them for
-several steps; name a child workflow's step through its own, such as \`remind.sendEmail\`.`,
+and --fail fails it with that message, instead of the Action's \`.simulate()\`. --no-simulate calls
+it for real, through production's connections. Repeat them for several steps; name a child
+workflow's step through its own, such as \`remind.sendEmail\`.`,
   users: `Usage:
   sixb users list [options]
   sixb users search <text> [options]

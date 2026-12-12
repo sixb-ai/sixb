@@ -63,10 +63,11 @@ export type ActionWritebackOf<TAction> =
 export type ActionSimulationOf<TAction> = [ActionWritebackOf<TAction>] extends [undefined]
   ? never
   : [ActionWritebackOf<TAction>] extends [null]
-    ? SimulatedWritebackFailure
+    ? SimulatedWritebackFailure | false
     :
         | { readonly writeback: ActionWritebackOf<TAction>; readonly fail?: never }
         | SimulatedWritebackFailure
+        | false
 
 type SimulatedWritebackFailure = { readonly fail: string; readonly writeback?: never }
 

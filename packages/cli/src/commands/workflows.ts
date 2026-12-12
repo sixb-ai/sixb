@@ -29,6 +29,7 @@ export async function workflows(api: ApiClient, args: readonly string[]): Promis
         "--run-id": "string",
         "--writeback": "strings",
         "--fail": "strings",
+        "--no-simulate": "strings",
       },
       "workflows start",
       1
@@ -37,7 +38,11 @@ export async function workflows(api: ApiClient, args: readonly string[]): Promis
     if (Array.isArray(input) || typeof input !== "object" || input === null) {
       fail("Workflow input must be a JSON object.")
     }
-    const simulate = parseStepSimulations(options["--writeback"] ?? [], options["--fail"] ?? [])
+    const simulate = parseStepSimulations(
+      options["--writeback"] ?? [],
+      options["--fail"] ?? [],
+      options["--no-simulate"] ?? []
+    )
 
     // Every start names its run, so a repeated request returns the same run instead of another.
     const runId = options["--run-id"] ?? `run_${randomUUID()}`
@@ -53,27 +58,38 @@ export async function workflows(api: ApiClient, args: readonly string[]): Promis
 }
 
 type StepSimulations = {
-  [stepKey: string]: StepSimulations | { writeback: unknown } | { fail: string }
+  [stepKey: string]: StepSimulations | { writeback: unknown } | { fail: string } | false
 }
 
 /**
- * What `--writeback <step>=<json>` and `--fail <step>=<message>` decide, by step key: a dotted path
- * reaches a child workflow's step. The server checks the steps against the workflow.
+ * What `--writeback <step>=<json>`, `--fail <step>=<message>` and `--no-simulate <step>` decide, by
+ * step key: a dotted path reaches a child workflow's step. The server checks the steps against the
+ * workflow.
  */
 function parseStepSimulations(
   writebacks: readonly string[],
-  failures: readonly string[]
+  failures: readonly string[],
+  real: readonly string[]
 ): StepSimulations | undefined {
-  if (writebacks.length === 0 && failures.length === 0) return undefined
+  if (writebacks.length === 0 && failures.length === 0 && real.length === 0) return undefined
 
   const simulate: StepSimulations = {}
   const decided: string[] = []
 
-  const decide = (flag: string, value: string, decision: (text: string) => object) => {
-    const separator = value.indexOf("=")
+  const decide = (
+    flag: string,
+    value: string,
+    decision: (text: string) => StepSimulations[string]
+  ) => {
+    // `--no-simulate` names the step alone; the others give it a value after `=`.
+    const separator = flag === "--no-simulate" ? value.length : value.indexOf("=")
     const path = separator > 0 ? value.slice(0, separator).split(".") : []
     if (path.some((key) => key.length === 0) || path.length === 0) {
-      fail(`${flag} takes <step>=<value>, such as ${flag} createInvoice=${EXAMPLES[flag]}.`)
+      fail(
+        flag === "--no-simulate"
+          ? "--no-simulate takes the step to run for real, such as --no-simulate createInvoice."
+          : `${flag} takes <step>=<value>, such as ${flag} createInvoice=${EXAMPLES[flag]}.`
+      )
     }
 
     // A step is decided once, and a child's step only when its own step is not decided whole.
@@ -91,7 +107,7 @@ function parseStepSimulations(
       parent[key] = child
       parent = child as StepSimulations
     }
-    parent[path.at(-1) ?? ""] = decision(value.slice(separator + 1)) as StepSimulations
+    parent[path.at(-1) ?? ""] = decision(value.slice(separator + 1))
   }
 
   for (const value of writebacks) {
@@ -107,6 +123,7 @@ function parseStepSimulations(
     })
   }
   for (const value of failures) decide("--fail", value, (text) => ({ fail: text }))
+  for (const value of real) decide("--no-simulate", value, () => false)
 
   return simulate
 }

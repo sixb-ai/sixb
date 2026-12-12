@@ -113,6 +113,8 @@ export function normalizeActionRunSimulation(
   simulate: ActionRunSimulation,
   label: string
 ): ActionRunSimulation {
+  if (simulate === false) return false
+
   const keys = typeof simulate === "object" && simulate !== null ? Object.keys(simulate) : []
 
   if (keys.length === 1 && keys[0] === "writeback") {
@@ -128,7 +130,7 @@ export function normalizeActionRunSimulation(
   }
 
   throw new ActionRunError(
-    `${label} simulate must be { writeback: <reply> } or { fail: "<message>" }.`
+    `${label} simulate must be { writeback: <reply> }, { fail: "<message>" } or false.`
   )
 }
 

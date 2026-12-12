@@ -24,6 +24,14 @@ export const branchRefusals = {
         "production. Manage them in production."
     ),
 
+  productionConnectors: (branch: SixbBranch, actionId: string) =>
+    branchRefusal(
+      branch,
+      `action '${actionId}' was requested with simulate: false, but this branch does not reach ` +
+        "production's connectors, which a writeback run for real calls through. A branch " +
+        "createSixb() starts reaches them."
+    ),
+
   sync: (branch: SixbBranch, syncId: string) =>
     branchRefusal(
       branch,

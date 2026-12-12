@@ -13,6 +13,7 @@ import {
 } from "../bootstrap/agent-context"
 import { discoverOntologySources, discoverProjectDefinitions } from "../bootstrap/discovery"
 import { hostBranch, openOnBranch } from "../branch-mode"
+import { attachProductionStorage } from "../branch-mode/production"
 import { branchHandoverAuth } from "../branches/handover"
 import { attachBranchRuntime, branchRuntimeFromEnv } from "../branches/runtime"
 import type { ProjectSource } from "../branches/source"
@@ -199,6 +200,8 @@ export async function createSixb<const TParams extends ParamsConfig = ParamsConf
     source: options.source,
   })
   if (runtime) attachBranchRuntime(host, runtime)
+  // A writeback requested for real calls through production's connections: see `branch-mode`.
+  if (branch) attachProductionStorage(host, options.storage)
 
   return host
 }

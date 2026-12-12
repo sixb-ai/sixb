@@ -31,6 +31,7 @@ import {
   resolveHostBranch,
   type SixbBranch,
 } from "../branch-mode"
+import { productionStorageOf } from "../branch-mode/production"
 import { BRANCH_HANDOVER_STRATEGY_ID } from "../branches/handover"
 import { branchesUnavailable, branchSandboxUnavailable } from "../branches/hosting"
 import { captureProjectSource, type ProjectSource } from "../branches/source"
@@ -40,7 +41,10 @@ import {
   registerConnectorConnectionCallbackProcess,
   registerSandboxConnectionTokenAccess,
 } from "../connectors/connections/capability"
-import { createConnectorCredentialProtectorFromKey } from "../connectors/credentials"
+import {
+  type ConnectorCredentialProtector,
+  createConnectorCredentialProtectorFromKey,
+} from "../connectors/credentials"
 import { assertPersonalConnectionRequester } from "../connectors/execution"
 import { ConnectorService } from "../connectors/service"
 import {
@@ -233,6 +237,10 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
   private readonly onMaintenanceFailure: (error: unknown, failure: MaintenanceFailure) => void
   private readonly storageReadiness: StorageReadiness
   private readonly connectorService: ConnectorService
+  private readonly connectorDefinitions: readonly ConnectorDefinition[]
+  private readonly credentialProtector: ConnectorCredentialProtector | undefined
+  /** On a branch handed production's storage, once a real writeback first reached for it. */
+  private productionConnectors: ConnectorService | undefined
   private readonly materializer: OntologyMaterializerContract
   private readonly datasetVersionMarkings: DatasetVersionMarkings
   private readonly datasetIngest: DatasetIngestRuntime
@@ -363,6 +371,8 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
       hasOAuthConnectors && options.connectorConnections?.encryptionKey !== undefined
         ? createConnectorCredentialProtectorFromKey(options.connectorConnections.encryptionKey)
         : undefined
+    this.connectorDefinitions = connectors
+    this.credentialProtector = credentialProtector
     this.connectorService = new ConnectorService(this.projectId, connectors, {
       storage: this.storage,
       credentialProtector,
@@ -662,6 +672,31 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
   /** Disconnect every lazily created connector client. */
   async closeConnectors(): Promise<void> {
     await this.connectorService.close()
+
+    const production = this.productionConnectors
+    this.productionConnectors = undefined
+    if (production) {
+      await production.close()
+      await productionStorageOf(this)?.close?.()
+    }
+  }
+
+  /**
+   * On a branch handed production's storage, production's connectors: the ones a writeback its
+   * request runs for real (`simulate: false`) calls through. They change no connection, and
+   * announce nothing: a token they refresh is production's, as production would refresh it.
+   */
+  private reachProductionConnectors(): ConnectorService | undefined {
+    if (!this.branch) return undefined
+    const storage = productionStorageOf(this)
+    if (!storage) return undefined
+
+    this.productionConnectors ??= new ConnectorService(this.projectId, this.connectorDefinitions, {
+      storage,
+      credentialProtector: this.credentialProtector,
+      branch: null,
+    })
+    return this.productionConnectors
   }
 
   /** Close blob-provider resources owned by this host. */
@@ -688,6 +723,7 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
       logging: this.logging,
       activity: this.activity,
       connectorService: this.connectorService,
+      productionConnectorService: () => this.reachProductionConnectors(),
       members: this.auth,
       ...(this.connectorService.connectionProcess === undefined
         ? {}

@@ -301,6 +301,16 @@ sixb actions request recordPayment --subject inv-1 --fail "Card declined"
 - Production calls the writeback: it refuses `simulate` with
   [`action.simulated_in_production`](../errors/overview.md#error-catalog).
 
+To call the real system from a branch, request the run with `simulate: false`
+(`sixb actions request … --no-simulate`):
+
+- The writeback runs as in production, through production's connections. The branch stores none
+  of them, and production refreshes their tokens.
+- Its requester opens only what they open in production: someone else's personal connection
+  stays closed.
+- The run records `{ status: "succeeded" }`. Effects are still skipped.
+- Production runs every writeback for real, so it ignores `simulate: false`.
+
 ### Use an artifact
 
 `sixb.artifacts` in `.writeback()` and `.effects()` reaches [artifacts](../artifacts/overview.md)

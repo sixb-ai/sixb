@@ -247,6 +247,29 @@ describe("an action with .simulate() in production", () => {
     expect((refused as Error).message).toContain("Simulate a writeback on a branch")
     expect(writebacks).toBe(0)
   })
+
+  // Guard check: drop the `simulate === false` line from `admitSimulation`: the request is refused.
+  test("calls the writeback of a request that asks for it for real, and stores no decision", async () => {
+    let writebacks = 0
+    const send = defineAction("sendInvoice")
+      .params({})
+      .writeback(async () => {
+        writebacks += 1
+        return { externalId: "qb_1042" as string }
+      })
+    const sixb = createTestSixb({
+      id: "real-in-production",
+      ontology: [],
+      actions: [actionDefinition(send)],
+      ...createTestRuntimeDeps(),
+    })
+
+    const run = await sixb.actions.request({ actionId: "sendInvoice", params: {}, simulate: false })
+
+    expect(run.status).toBe("succeeded")
+    expect(writebacks).toBe(1)
+    expect("simulate" in run).toBe(false)
+  })
 })
 
 describe("ActionRegistry", () => {

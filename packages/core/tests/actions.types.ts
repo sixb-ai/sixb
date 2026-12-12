@@ -807,11 +807,25 @@ type _SimulationOfAction = Expect<
     ActionSimulationOf<typeof issueReceiptEdited>,
     | { readonly writeback: Receipt; readonly fail?: never }
     | { readonly fail: string; readonly writeback?: never }
+    | false
   >
 >
+sixb.objects(Room).requestAction({
+  id: "room:1",
+  action: issueReceiptEdited,
+  params: {},
+  simulate: false,
+})
+sixb.objects(Room).requestAction({
+  id: "room:1",
+  action: renameRoom,
+  params: {},
+  // @ts-expect-error an action without a writeback has no writeback to run for real
+  simulate: false,
+})
 type _SimulationOfNoReply = Expect<
   Equal<
     ActionSimulationOf<typeof pressRoomButton>,
-    { readonly fail: string; readonly writeback?: never }
+    { readonly fail: string; readonly writeback?: never } | false
   >
 >

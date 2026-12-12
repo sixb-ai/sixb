@@ -708,6 +708,7 @@ export type WorkflowRunSimulation = {
     | {
         fail: string
       }
+    | false
     | WorkflowRunSimulation
 }
 
@@ -13497,6 +13498,7 @@ export type RequestActionData = {
       | {
           fail: string
         }
+      | false
   }
   path: {
     actionId: string
@@ -13679,6 +13681,7 @@ export type RequestActionResponses = {
       | {
           fail: string
         }
+      | false
     writeback?:
       | {
           status: "succeeded"
@@ -14318,6 +14321,7 @@ export type GetActionRunResponses = {
       | {
           fail: string
         }
+      | false
     writeback?:
       | {
           status: "succeeded"
@@ -20885,6 +20889,7 @@ export type ListAgentThreadApprovalsResponses = {
               | {
                   fail: string
                 }
+              | false
             actionRunId: string
             effect: "ontology" | "external"
           }
@@ -21149,6 +21154,7 @@ export type DecideAgentApprovalResponses = {
               | {
                   fail: string
                 }
+              | false
             actionRunId: string
             effect: "ontology" | "external"
           }
@@ -21526,6 +21532,7 @@ export type ListAgentApprovalsResponses = {
               | {
                   fail: string
                 }
+              | false
             actionRunId: string
             effect: "ontology" | "external"
           }

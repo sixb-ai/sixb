@@ -1662,7 +1662,7 @@ History options:
   sixb actions list [--type <object-type>]
   sixb actions get <action-id>
   sixb actions request <action-id> [--subject <id> [--type <object-type>]] [--file <path|->] [--run-id <id>]
-                                  [--writeback <json> | --fail <message>]
+                                  [--writeback <json> | --fail <message> | --no-simulate]
 
 \`actions get\` includes inputSchema, the exact JSON shape accepted by the Action. The JSON file
 contains that parameter object; use - to read standard input. \`actions request\` runs the Action
@@ -1672,7 +1672,8 @@ that waits for the user's approval prints \`"status": "awaiting_approval"\` and 
 
 --subject names the object the Action acts on, in the Action's type; --type names its subtype when
 it has one. On a branch, --writeback answers the Action's writeback with that JSON reply, and
---fail fails it with that message, instead of the Action's \`.simulate()\`.`,
+--fail fails it with that message, instead of the Action's \`.simulate()\`. --no-simulate calls the
+writeback for real, through production's connections: it reaches the outside system.`,
   "action-runs": `Usage:
   sixb action-runs list [options]
   sixb action-runs get <run-id>
@@ -1700,13 +1701,15 @@ from disk and checked against its SHA-256; on a terminal, stderr shows how far i
   sixb workflows get <workflow-id>
   sixb workflows start <workflow-id> [--file <path|->] [--run-id <id>]
                                    [--writeback <step>=<json>]... [--fail <step>=<message>]...
+                                   [--no-simulate <step>]...
 
 The JSON file contains the workflow input object. Use - to read standard input. A start that waits
 for the user's approval prints \`"status": "awaiting_approval"\` and exits with code 4.
 
 On a branch, --writeback answers the writeback of the Action a step requests with that JSON reply,
-and --fail fails it with that message, instead of the Action's \`.simulate()\`. Repeat them for
-several steps; name a child workflow's step through its own, such as \`remind.sendEmail\`.`,
+and --fail fails it with that message, instead of the Action's \`.simulate()\`. --no-simulate calls
+it for real, through production's connections. Repeat them for several steps; name a child
+workflow's step through its own, such as \`remind.sendEmail\`.`,
   users: `Usage:
   sixb users list [options]
   sixb users search <text> [options]
@@ -2036,7 +2039,8 @@ async function actions(api, args, requestWaitMs = ACTION_REQUEST_WAIT_MS) {
       "--file": "string",
       "--run-id": "string",
       "--writeback": "string",
-      "--fail": "string"
+      "--fail": "string",
+      "--no-simulate": "boolean"
     }, "actions request", 1);
     const actionId = positionals[0] ?? "";
     const subjectId = options["--subject"];
@@ -2045,7 +2049,7 @@ async function actions(api, args, requestWaitMs = ACTION_REQUEST_WAIT_MS) {
     if (Array.isArray(params) || typeof params !== "object" || params === null) {
       fail("Action params must be a JSON object.");
     }
-    const simulate = parseSimulation(options["--writeback"], options["--fail"]);
+    const simulate = parseSimulation(options["--writeback"], options["--fail"], options["--no-simulate"] === true);
     if (options["--type"] && !subjectId)
       fail("--type names the --subject's type: give both.");
     const subject = subjectId ? await objectSubject(api, actionId, subjectId, options["--type"]) : undefined;
@@ -2056,7 +2060,7 @@ async function actions(api, args, requestWaitMs = ACTION_REQUEST_WAIT_MS) {
         params,
         ...subject ? { subject } : {},
         runId: requestedRunId,
-        ...simulate ? { simulate } : {}
+        ...simulate === undefined ? {} : { simulate }
       }, { signal: waiting }));
     } catch (error) {
       if (!waiting.aborted)
@@ -2079,10 +2083,12 @@ async function objectSubject(api, actionId, primaryId, objectTypeId) {
   }
   return { kind: "object", objectTypeId: action.objectTypeId, primaryId };
 }
-function parseSimulation(writeback, failure) {
-  if (writeback !== undefined && failure !== undefined) {
-    fail("--writeback and --fail each decide the writeback: give one.");
-  }
+function parseSimulation(writeback, failure, real) {
+  const given = [writeback !== undefined, failure !== undefined, real].filter(Boolean).length;
+  if (given > 1)
+    fail("--writeback, --fail and --no-simulate each decide the writeback: give one.");
+  if (real)
+    return false;
   if (failure !== undefined)
     return { fail: failure };
   if (writeback === undefined)
@@ -5303,13 +5309,14 @@ async function workflows(api, args) {
       "--file": "string",
       "--run-id": "string",
       "--writeback": "strings",
-      "--fail": "strings"
+      "--fail": "strings",
+      "--no-simulate": "strings"
     }, "workflows start", 1);
     const input = options["--file"] ? await readJson(options["--file"]) : {};
     if (Array.isArray(input) || typeof input !== "object" || input === null) {
       fail("Workflow input must be a JSON object.");
     }
-    const simulate = parseStepSimulations(options["--writeback"] ?? [], options["--fail"] ?? []);
+    const simulate = parseStepSimulations(options["--writeback"] ?? [], options["--fail"] ?? [], options["--no-simulate"] ?? []);
     const runId = options["--run-id"] ?? `run_${randomUUID4()}`;
     return writeRequestResult(await api.post(`/api/workflows/${idSegment(workflowId)}/runs`, {
       input,
@@ -5319,16 +5326,16 @@ async function workflows(api, args) {
   }
   fail(`Unknown workflows command '${sub}'.`);
 }
-function parseStepSimulations(writebacks, failures) {
-  if (writebacks.length === 0 && failures.length === 0)
+function parseStepSimulations(writebacks, failures, real) {
+  if (writebacks.length === 0 && failures.length === 0 && real.length === 0)
     return;
   const simulate = {};
   const decided = [];
   const decide = (flag, value, decision) => {
-    const separator = value.indexOf("=");
+    const separator = flag === "--no-simulate" ? value.length : value.indexOf("=");
     const path = separator > 0 ? value.slice(0, separator).split(".") : [];
     if (path.some((key) => key.length === 0) || path.length === 0) {
-      fail(`${flag} takes <step>=<value>, such as ${flag} createInvoice=${EXAMPLES[flag]}.`);
+      fail(flag === "--no-simulate" ? "--no-simulate takes the step to run for real, such as --no-simulate createInvoice." : `${flag} takes <step>=<value>, such as ${flag} createInvoice=${EXAMPLES[flag]}.`);
     }
     const step = path.join(".");
     const overlap = decided.find((other) => other === step || step.startsWith(`${other}.`) || other.startsWith(`${step}.`));
@@ -5356,6 +5363,8 @@ function parseStepSimulations(writebacks, failures) {
   }
   for (const value of failures)
     decide("--fail", value, (text) => ({ fail: text }));
+  for (const value of real)
+    decide("--no-simulate", value, () => false);
   return simulate;
 }
 var EXAMPLES = {

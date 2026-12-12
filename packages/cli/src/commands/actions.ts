@@ -43,6 +43,7 @@ export async function actions(
         "--run-id": "string",
         "--writeback": "string",
         "--fail": "string",
+        "--no-simulate": "boolean",
       },
       "actions request",
       1
@@ -55,7 +56,11 @@ export async function actions(
     if (Array.isArray(params) || typeof params !== "object" || params === null) {
       fail("Action params must be a JSON object.")
     }
-    const simulate = parseSimulation(options["--writeback"], options["--fail"])
+    const simulate = parseSimulation(
+      options["--writeback"],
+      options["--fail"],
+      options["--no-simulate"] === true
+    )
 
     if (options["--type"] && !subjectId) fail("--type names the --subject's type: give both.")
     const subject = subjectId
@@ -74,7 +79,7 @@ export async function actions(
             params,
             ...(subject ? { subject } : {}),
             runId: requestedRunId,
-            ...(simulate ? { simulate } : {}),
+            ...(simulate === undefined ? {} : { simulate }),
           },
           { signal: waiting }
         )
@@ -121,11 +126,13 @@ async function objectSubject(
 /** On a branch, what the writeback does instead of the action's `.simulate()`. */
 function parseSimulation(
   writeback: string | undefined,
-  failure: string | undefined
-): { writeback: unknown } | { fail: string } | undefined {
-  if (writeback !== undefined && failure !== undefined) {
-    fail("--writeback and --fail each decide the writeback: give one.")
-  }
+  failure: string | undefined,
+  real: boolean
+): { writeback: unknown } | { fail: string } | false | undefined {
+  const given = [writeback !== undefined, failure !== undefined, real].filter(Boolean).length
+  if (given > 1) fail("--writeback, --fail and --no-simulate each decide the writeback: give one.")
+
+  if (real) return false
   if (failure !== undefined) return { fail: failure }
   if (writeback === undefined) return undefined
 

@@ -10,7 +10,8 @@ import type { WorkflowDefinition } from "./types"
  *
  * Each key names a step: an action step with a writeback takes an action's decision, and a child
  * or `.forEach()` step a decision for its child workflow. Only a branch simulates writebacks:
- * production refuses any. A decision that decides nothing is no decision, so it is not stored.
+ * production calls them all, so it ignores a step asked to run for real (`false`) and refuses any
+ * other decision. A decision that decides nothing is no decision, so it is not stored.
  */
 export function admitWorkflowSimulation(
   branch: SixbBranch | null,
@@ -19,7 +20,8 @@ export function admitWorkflowSimulation(
 ): WorkflowRunSimulation | undefined {
   if (simulate === undefined) return undefined
 
-  if (!branch) {
+  const decided = normalizeWorkflowSimulation(workflow, simulate, workflow.id, !branch)
+  if (decided !== undefined && !branch) {
     throw createSixbError(
       "action.simulated_in_production",
       `[Sixb] Workflow '${workflow.id}': production calls its actions' writebacks, so a request ` +
@@ -27,7 +29,7 @@ export function admitWorkflowSimulation(
     )
   }
 
-  return normalizeWorkflowSimulation(workflow, simulate, workflow.id)
+  return decided
 }
 
 /** The decision a workflow run's request made for one action step, if it made one. */
@@ -51,10 +53,12 @@ function decisionOf(simulate: WorkflowRunSimulation | undefined, stepKey: string
   return simulate !== undefined && Object.hasOwn(simulate, stepKey) ? simulate[stepKey] : undefined
 }
 
+/** In production, a step asked to run for real is dropped: production runs every one for real. */
 function normalizeWorkflowSimulation(
   workflow: WorkflowDefinition,
   simulate: WorkflowRunSimulation,
-  path: string
+  path: string,
+  production: boolean
 ): WorkflowRunSimulation | undefined {
   if (typeof simulate !== "object" || simulate === null || Array.isArray(simulate)) {
     throw new WorkflowValidationError(
@@ -69,7 +73,8 @@ function normalizeWorkflowSimulation(
     const stepPath = `${path}.${stepKey}`
 
     if (node?.type === "action" && node.action.phases.writeback) {
-      decided[stepKey] = normalizeStepDecision(decision as ActionRunSimulation, stepPath)
+      const step = normalizeStepDecision(decision as ActionRunSimulation, stepPath)
+      if (step !== false || !production) decided[stepKey] = step
       continue
     }
 
@@ -77,7 +82,8 @@ function normalizeWorkflowSimulation(
       const child = normalizeWorkflowSimulation(
         node.workflow,
         decision as WorkflowRunSimulation,
-        stepPath
+        stepPath,
+        production
       )
       if (child !== undefined) decided[stepKey] = child
       continue

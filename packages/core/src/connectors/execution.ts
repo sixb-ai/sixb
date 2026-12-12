@@ -50,11 +50,17 @@ export interface ConnectorExecutionSourceResolver {
 }
 
 const sourceResolvers = new WeakMap<ConnectorRuntime, ConnectorExecutionSourceResolver>()
+const productionConnectors = new WeakMap<ConnectorRuntime, () => ConnectorRuntime | null>()
 
+/**
+ * @param production On a branch, production's connectors, when the branch reaches them: what a
+ *   writeback its request runs for real calls through ({@link productionConnectorOf}).
+ */
 export function createConnectorRuntime(
   runtime: SixbRuntimeContext,
   execution: ExecutionContext,
-  service: ConnectorService
+  service: ConnectorService,
+  production?: () => ConnectorService | undefined
 ): ConnectorRuntime {
   const connector = ((definition: ConnectorDefinition, selector?: ConnectorConnectionSelector) => {
     if (isOAuthConnectorDefinition(definition)) {
@@ -120,7 +126,27 @@ export function createConnectorRuntime(
     createConnectorConnections<ConnectorClient<TAdapter>>(resolver, definition, (connection) =>
       mayUsePersonalConnection(execution, connection)
     )
+
+  if (production) {
+    let reached: ConnectorRuntime | null | undefined
+    // The same execution, its requester's rules included, on production's connections.
+    productionConnectors.set(connector, () => {
+      if (reached !== undefined) return reached
+      const service = production()
+      reached = service ? createConnectorRuntime(runtime, execution, service) : null
+      return reached
+    })
+  }
   return connector
+}
+
+/**
+ * On a branch, the connectors as production reaches them, for the same execution: its clients and
+ * its connections, refreshed in production. Null off a branch, or on a branch that does not reach
+ * production's connections.
+ */
+export function productionConnectorOf(connector: ConnectorRuntime): ConnectorRuntime | null {
+  return productionConnectors.get(connector)?.() ?? null
 }
 
 /** The rule `assertPersonalConnectionRequester` enforces, as a filter. */

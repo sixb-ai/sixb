@@ -35,8 +35,9 @@ these refuses with a message that says why:
 | Cron schedules | They run only when you run one: `sixb schedules run <id>` |
 | Access tokens and share links | A branch lets people in only through production's sign-in |
 
-An action's writeback is never called on a branch either: the action
-[answers in its place](../actions/overview.md#test-on-a-branch), and its edits run on that reply.
+An action's writeback is not called on a branch either: the action
+[answers in its place](../actions/overview.md#test-on-a-branch), and its edits run on that reply,
+unless the run asks for the writeback with `simulate: false`.
 
 Your project's own code is not stopped: a `fetch` it makes, or a client it opens with production's
 values, reaches the real service. On `@sixb/sandboxes-smolvm`, a branch goes out through its host,

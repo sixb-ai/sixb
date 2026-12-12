@@ -128,7 +128,10 @@ async function recordFailure(
 ): Promise<ActionRunOutcome> {
   const outcome = await recordRun(runtime, record)
   const requested =
-    record.simulate?.fail !== undefined && record.error.details.phase === "writeback"
+    record.simulate !== undefined &&
+    record.simulate !== false &&
+    record.simulate.fail !== undefined &&
+    record.error.details.phase === "writeback"
   if (outcome.recorded && !requested && !UNREPORTED_FAILURE_CODES.has(record.error.code)) {
     reportRunFailure(runtime.errorReporterHost, unwrapActionPhaseError(error), {
       projectId: runtime.id,

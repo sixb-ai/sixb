@@ -94,6 +94,8 @@ export interface SixbDependencies {
   readonly logging: LoggingService
   readonly activity: ActivityService
   readonly connectorService: ConnectorService
+  /** On a branch, production's connectors, when the branch reaches them: see `branch-mode`. */
+  readonly productionConnectorService?: () => ConnectorService | undefined
   readonly connectorConnections?: ConnectorConnectionProcess
   readonly source: ProjectSource | null
   /** What production lacks to branch its data, or null when it can (`branches/hosting.ts`). */
@@ -240,7 +242,12 @@ function createExecutionFacades<TParams extends Record<string, unknown>>(
       unavailable: dependencies.branchesUnavailable,
       sandboxUnavailable: dependencies.branchSandboxUnavailable,
     }),
-    connector: createConnectorRuntime(runtime, execution, dependencies.connectorService),
+    connector: createConnectorRuntime(
+      runtime,
+      execution,
+      dependencies.connectorService,
+      dependencies.productionConnectorService
+    ),
     blobs: createBlobsRuntime(
       runtime,
       execution,

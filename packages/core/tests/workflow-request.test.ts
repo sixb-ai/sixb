@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import {
   type AuthorizationContext,
+  defineAction,
   defineObjectType,
   defineWorkflow,
   defineWorkflowStep,
@@ -46,6 +47,30 @@ const draftInvoice = defineWorkflow("draft-invoice")
 const reviewTransaction: WorkflowDefinition = defineWorkflow("review-transaction")
   .input({ transaction: ref(Transaction) })
   .then(findBestInvoice)
+
+const sendInvoice = defineAction("sendInvoice")
+  .on(Invoice)
+  .params({})
+  .writeback(async () => ({ externalId: "qb_1" as string }))
+  .edits(() => {})
+
+const billInvoice = defineWorkflow("bill-invoice")
+  .input({ invoice: ref(Invoice) })
+  .then(sendInvoice, ({ input }) => ({ subject: input.invoice, params: {} }))
+
+function createBillingSixb() {
+  const host = new SixbHost({
+    ontology: [Transaction, Invoice],
+    actions: [sendInvoice],
+    workflows: [billInvoice],
+    ...createTestRuntimeDeps(),
+  })
+  return { host, sixb: createTestSixb(host) }
+}
+
+function validInvoiceInput() {
+  return { invoice: { objectTypeId: "Invoice" as const, primaryId: "invoice:1" } }
+}
 
 function createSixb() {
   const workflows: readonly WorkflowDefinition[] = [draftInvoice, reviewTransaction]
@@ -231,28 +256,43 @@ describe("sixb.workflows.request", () => {
 
   // A branch answers a request's decision: `simulated-writebacks.branch.ts` in the workflow
   // worker's tests. Guard check: drop the `!branch` refusal in `admitWorkflowSimulation`
-  // (`workflows/simulation.ts`): the request is refused for its unknown step instead.
+  // (`workflows/simulation.ts`): the run is queued with its decision.
   test("refuses in production a request that decides its writebacks, and queues nothing", async () => {
-    const { host, sixb } = createSixb()
+    const { host, sixb } = createBillingSixb()
 
     const error = await sixb.workflows
-      .requestById({
-        workflowId: "draft-invoice",
+      .request(billInvoice, {
         runId: "run_fixed",
-        input: validInput(),
-        simulate: { findBestInvoice: { fail: "No invoice" } },
+        input: validInvoiceInput(),
+        simulate: { sendInvoice: { fail: "No invoice" } },
       })
       .catch((caught: unknown) => caught)
 
     expect(isSixbError(error) && error.code).toBe("action.simulated_in_production")
     expect((error as Error).message).toBe(
-      "[Sixb] Workflow 'draft-invoice': production calls its actions' writebacks, so a request " +
+      "[Sixb] Workflow 'bill-invoice': production calls its actions' writebacks, so a request " +
         "cannot simulate them. Simulate them on a branch."
     )
     expect(await host.storage.workflowRuns?.getById({ projectId: host.id, id: "run_fixed" })).toBe(
       null
     )
     expect(await claimAll(host)).toHaveLength(0)
+  })
+
+  // Guard check: keep `false` in production in `normalizeWorkflowSimulation`: the request is
+  // refused as if it simulated the step.
+  test("ignores in production a step asked to run for real, which production does anyway", async () => {
+    const { host, sixb } = createBillingSixb()
+
+    const requested = await sixb.workflows.request(billInvoice, {
+      runId: "run_real",
+      input: validInvoiceInput(),
+      simulate: { sendInvoice: false },
+    })
+
+    expect(requested.created).toBe(true)
+    const run = await host.storage.workflowRuns?.getById({ projectId: host.id, id: "run_real" })
+    expect(run !== null && run !== undefined && !("simulate" in run)).toBe(true)
   })
 
   // Guard check: read `simulate[stepKey]` in `decisionOf` (`workflows/simulation.ts`): a step keyed

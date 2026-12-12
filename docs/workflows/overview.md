@@ -82,7 +82,7 @@ when you request the run:
 await sixb.workflows.request(invoiceReminder, {
   input: { invoice },
   simulate: {
-    sendReminder: { fail: "Mailbox full" }, // or { writeback: { … } }
+    sendReminder: { fail: "Mailbox full" }, // or { writeback: { … } }, or false to run it for real
   },
 })
 ```
@@ -97,7 +97,10 @@ sixb workflows start invoice-reminder --file input.json --fail sendReminder="Mai
   workflow, and the decision applies on every retry of the run.
 - It is part of the request: the same `runId` with another decision is refused, and the run joins
   no [queued run](concurrency.md).
-- Production refuses it with [`action.simulated_in_production`](../errors/overview.md#error-catalog).
+- `false` calls a step's writeback [for real](../actions/overview.md#test-on-a-branch)
+  (`--no-simulate sendReminder`).
+- Production refuses any other decision with
+  [`action.simulated_in_production`](../errors/overview.md#error-catalog).
 
 ## Add an AI task
 

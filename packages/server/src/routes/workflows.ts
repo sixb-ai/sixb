@@ -1121,7 +1121,8 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
           description:
             "Queues a run of the workflow. On a branch, `simulate` decides, by step key, what " +
             "the writebacks of the actions its steps request do instead of each action's " +
-            "`.simulate()`: production answers it with 409.",
+            "`.simulate()`, `false` running one for real: production ignores `false` and " +
+            "answers any other decision with 409.",
           tags: [OPENAPI_TAGS.workflowRuns.name],
           operationId: "requestWorkflowRun",
           security: accessTokenSecurityRequirement("requestWorkflowRun"),

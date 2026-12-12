@@ -179,11 +179,12 @@ describe("actions request --subject", () => {
   })
 })
 
-describe("actions request --writeback and --fail", () => {
+describe("actions request --writeback, --fail and --no-simulate", () => {
   test.each([
     [["--writeback", '{"externalId":"qb_7"}'], { writeback: { externalId: "qb_7" } }],
     [["--writeback", "null"], { writeback: null }],
     [["--fail", "Customer not found"], { fail: "Customer not found" }],
+    [["--no-simulate"], false],
   ])("send what the request decides for the writeback (%p)", async (flags, simulate) => {
     const { api, requests } = serveActions({})
     const stdout = spyOn(process.stdout, "write").mockImplementation(() => true)
@@ -200,7 +201,8 @@ describe("actions request --writeback and --fail", () => {
   })
 
   test.each([
-    [["--writeback", "{}", "--fail", "no"], "--writeback and --fail each decide the writeback"],
+    [["--writeback", "{}", "--fail", "no"], "--writeback, --fail and --no-simulate each decide"],
+    [["--fail", "no", "--no-simulate"], "--writeback, --fail and --no-simulate each decide"],
     [["--writeback", "{oops"], "--writeback must be the writeback's reply as JSON"],
   ])("refuse %p before calling the API", async (flags, message) => {
     const { api, requests } = serveActions({})
@@ -214,7 +216,7 @@ describe("actions request --writeback and --fail", () => {
   })
 })
 
-describe("workflows start --writeback and --fail", () => {
+describe("workflows start --writeback, --fail and --no-simulate", () => {
   test("send what the request decides for each step, a child's step by its dotted path", async () => {
     const { api, requests } = serveActions({})
     const stdout = spyOn(process.stdout, "write").mockImplementation(() => true)
@@ -231,6 +233,8 @@ describe("workflows start --writeback and --fail", () => {
         "remind.emailCustomer=null",
         "--fail",
         "remind.notifyOwner=Owner not found",
+        "--no-simulate",
+        "remind.archive",
       ])
     } finally {
       stdout.mockRestore()
@@ -247,6 +251,7 @@ describe("workflows start --writeback and --fail", () => {
             remind: {
               emailCustomer: { writeback: null },
               notifyOwner: { fail: "Owner not found" },
+              archive: false,
             },
           },
         },
@@ -265,6 +270,11 @@ describe("workflows start --writeback and --fail", () => {
     [
       ["--writeback", "remind={}", "--fail", "remind.emailCustomer=No"],
       "Steps 'remind' and 'remind.emailCustomer' overlap",
+    ],
+    [["--no-simulate", "remind."], "--no-simulate takes the step to run for real"],
+    [
+      ["--no-simulate", "sendInvoice", "--fail", "sendInvoice=No"],
+      "Step 'sendInvoice' is decided twice",
     ],
   ])("refuse %p before calling the API", async (flags, message) => {
     const { api, requests } = serveActions({})

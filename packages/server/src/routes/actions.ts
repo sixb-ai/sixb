@@ -144,7 +144,8 @@ export function registerActionRoutes(app: Elysia, host: SixbHostView) {
             "that started: request again with the same `runId` to get its record if it was " +
             "written. A `runId` that was already recorded returns that run, and 409 while this " +
             "server still runs it. On a branch, `simulate` decides what the writeback does " +
-            "instead of the action's `.simulate()`: production answers it with 409. 503 means " +
+            "instead of the action's `.simulate()`, `false` running it for real: production " +
+            "ignores `false` and answers any other decision with 409. 503 means " +
             "the server is stopping and started nothing.",
           tags: [OPENAPI_TAGS.actions.name],
           operationId: "requestAction",

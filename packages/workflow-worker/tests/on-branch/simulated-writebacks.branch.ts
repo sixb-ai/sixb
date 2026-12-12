@@ -16,6 +16,7 @@ import {
 } from "@sixb/core"
 import type { ActionRunRecord, WorkflowRunRecord } from "@sixb/core/storage"
 import { createTestSixb } from "@sixb/core/testing"
+import { attachProductionStorage } from "../../../core/src/branch-mode/production"
 import { onBranch } from "../../../core/tests/helpers/branchable"
 import { WorkflowWorker } from "../../src"
 
@@ -94,6 +95,8 @@ async function branchHost(workflows: readonly WorkflowDefinition[] = [billInvoic
     })
   )
   expect(host.branch).not.toBeNull()
+  // What createSixb() does on a branch: a step run for real reaches production's connectors.
+  attachProductionStorage(host, new InMemoryStorage())
 
   const sixb = createTestSixb(host)
   await sixb.objects(Invoice).upsert({ properties: { id: "inv-1" } })
@@ -189,6 +192,28 @@ describe("a workflow run whose request decides its writebacks on a branch", () =
     expect((await actionRun(host, "sendInvoice")).writeback).toMatchObject({
       status: "simulated",
       source: "declared",
+    })
+  })
+
+  // A real writeback's connectors: `real-writebacks.branch.ts` in core's tests.
+  test("calls the writeback of a step it asks to run for real", async () => {
+    const { host, sixb } = await branchHost()
+    await start(host)
+
+    const requested = await sixb.workflows.request(billInvoice, {
+      input: { invoice },
+      simulate: {
+        sendInvoice: false,
+        remind: { emailCustomer: { writeback: { messageId: "m_1" } } },
+      },
+    })
+
+    expect((await ended(host, requested.runId)).status).toBe("succeeded")
+    expect(calls.writebacks).toBe(1)
+    expect((await sixb.objects(Invoice).get("inv-1"))?.properties.externalId).toBe("qb_live")
+    expect(await actionRun(host, "sendInvoice")).toMatchObject({
+      simulate: false,
+      writeback: { status: "succeeded", result: { externalId: "qb_live" } },
     })
   })
 

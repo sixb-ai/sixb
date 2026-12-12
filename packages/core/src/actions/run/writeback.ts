@@ -1,3 +1,6 @@
+import type { SixbBranch } from "../../branch-mode/mode"
+import { branchRefusals } from "../../branch-mode/refusals"
+import { type ConnectorRuntime, productionConnectorOf } from "../../connectors/execution"
 import { withFailureMessage } from "../../errors/failure-message"
 import { createSixbError } from "../../errors/internal"
 import type { JsonValue } from "../../json"
@@ -27,9 +30,10 @@ type WritebackPhaseInput = PhaseExecutionBase & {
  * Calls the Action's writeback, when it has one, and keeps how it ended on the run's state.
  *
  * A failed writeback fails the run with the writeback's own failure; a succeeded one is the run's
- * irreversible boundary. On a branch the writeback never runs: its `.simulate()` answers in its
- * place, and the run goes on as from a succeeded one, so that what follows behaves as in
- * production.
+ * irreversible boundary. On a branch the writeback runs only when its request asks for it
+ * (`simulate: false`), through production's connectors. Otherwise the request's reply or its
+ * `.simulate()` answers in its place, and the run goes on as from a succeeded one, so that what
+ * follows behaves as in production.
  */
 export async function runWritebackPhase(input: WritebackPhaseInput): Promise<void> {
   const handler = input.action.phases.writeback as RuntimePhaseHandler | undefined
@@ -41,14 +45,17 @@ export async function runWritebackPhase(input: WritebackPhaseInput): Promise<voi
   state.enter("writeback")
 
   const requested = state.run.simulate
+  const real = !branch || requested === false
 
   let result: JsonValue
   try {
     const reply = !branch
-      ? await callWriteback(input, handler)
-      : requested
-        ? answerAsRequested(requested, ids)
-        : await simulateWriteback(input)
+      ? await callWriteback(input, handler, input.runtime.sixb.connector)
+      : requested === false
+        ? await callWriteback(input, handler, productionConnector(input, branch))
+        : requested
+          ? answerAsRequested(requested, ids)
+          : await simulateWriteback(input)
 
     result = normalizeWritebackResult(reply)
   } catch (error) {
@@ -67,21 +74,35 @@ export async function runWritebackPhase(input: WritebackPhaseInput): Promise<voi
 
   const completedAt = new Date()
   state.recordWriteback(
-    branch
-      ? { status: "simulated", source: requested ? "request" : "declared", completedAt, result }
-      : { status: "succeeded", completedAt, result }
+    real
+      ? { status: "succeeded", completedAt, result }
+      : { status: "simulated", source: requested ? "request" : "declared", completedAt, result }
   )
 }
 
-function callWriteback(input: WritebackPhaseInput, handler: RuntimePhaseHandler): unknown {
+function callWriteback(
+  input: WritebackPhaseInput,
+  handler: RuntimePhaseHandler,
+  connector: ConnectorRuntime
+): unknown {
   // Reads are side-effect-free, so the writeback phase can safely enrich its external payload
   // before the edit batch exists. Object, link-scope, and returned query/list rows share the edits
   // phase's recorder and are fenced by the same CAS. Query membership and telemetry history remain
   // call-level snapshots.
   return handler({
     ...phaseContext(input),
-    sixb: toActionRuntimeFacade(input.runtime),
+    sixb: { ...toActionRuntimeFacade(input.runtime), connector },
   })
+}
+
+/**
+ * The connectors a writeback its request runs for real reaches on a branch: production's, which
+ * the branch refuses everything else. Its requester opens only what they open in production.
+ */
+function productionConnector(input: WritebackPhaseInput, branch: SixbBranch): ConnectorRuntime {
+  const connector = productionConnectorOf(input.runtime.sixb.connector)
+  if (!connector) throw branchRefusals.productionConnectors(branch, input.action.id)
+  return connector
 }
 
 /**
@@ -90,7 +111,7 @@ function callWriteback(input: WritebackPhaseInput, handler: RuntimePhaseHandler)
  * requester's: it is the run's request, which whoever reads the run reads already.
  */
 function answerAsRequested(
-  requested: ActionRunSimulation,
+  requested: Exclude<ActionRunSimulation, false>,
   ids: { readonly actionId: string; readonly runId: string }
 ): unknown {
   if (requested.fail === undefined) return requested.writeback

@@ -90,11 +90,13 @@ export type ActionRunEffectsRecord =
 
 /**
  * What a run's request decided for its writeback on a branch, in place of the Action's
- * `.simulate()`: the reply to use, or the failure to fail with. Production refuses both.
+ * `.simulate()`: the reply to use, the failure to fail with, or `false` to call the writeback for
+ * real. Production refuses a reply or a failure, and ignores `false`.
  */
 export type ActionRunSimulation =
   | { readonly writeback: JsonValue; readonly fail?: never }
   | { readonly fail: string; readonly writeback?: never }
+  | false
 
 interface ActionRunRecordFields {
   readonly id: string

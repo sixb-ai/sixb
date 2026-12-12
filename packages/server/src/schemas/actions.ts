@@ -35,17 +35,19 @@ export const ActionSubjectSchema = z.discriminatedUnion("kind", [
 
 /**
  * On a branch, what the writeback does instead of the action's `.simulate()`: answer with
- * `writeback`, or fail with `fail`. Production refuses it.
+ * `writeback`, fail with `fail`, or, with `false`, run for real through production's connections.
+ * Production refuses a reply or a failure, and ignores `false`.
  */
 export const ActionRunSimulationSchema = z.union([
   z.object({ writeback: JsonValueSchema }).strict(),
   z.object({ fail: z.string().trim().min(1) }).strict(),
+  z.literal(false),
 ])
 
 /**
  * On a branch, what the writebacks of the actions a run's steps request do, by step key: an action
- * step's `{ writeback }` or `{ fail }`, or a child step's own decision. The server checks it against
- * the workflow.
+ * step's `{ writeback }`, `{ fail }` or `false`, or a child step's own decision. The server checks
+ * it against the workflow.
  */
 export const WorkflowRunSimulationSchema: z.ZodType<WorkflowRunSimulation> = z.lazy(() =>
   z.record(z.union([ActionRunSimulationSchema, WorkflowRunSimulationSchema]))

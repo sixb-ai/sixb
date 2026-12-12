@@ -16,7 +16,8 @@ import { createSixbApi, SixbServer } from "../src/server"
 import { createTestBrowserPolicy } from "./helpers"
 
 // What the routes answer a request that decides a writeback, in production. A branch runs it:
-// core's and the workflow worker's `on-branch/simulated-writebacks.branch.ts`.
+// core's and the workflow worker's `on-branch/simulated-writebacks.branch.ts`, and core's
+// `on-branch/real-writebacks.branch.ts` for a writeback run for real.
 
 const Invoice = defineObjectType({
   id: "Invoice",
@@ -76,6 +77,18 @@ describe("a request that decides a writeback", () => {
 
     expect(response.status).toBe(409)
     expect(await response.json()).toMatchObject({ code: "action.simulated_in_production" })
+  })
+
+  // Guard check: drop `z.literal(false)` from `ActionRunSimulationSchema` (`schemas/actions.ts`):
+  // both answer 422.
+  test.each([
+    ["/api/actions/sendInvoice", { subject, params: {}, simulate: false }],
+    ["/api/workflows/bill-invoice/runs", { input: { invoice }, simulate: { sendInvoice: false } }],
+  ])("to run for real is what production does, so %s runs it", async (path, body) => {
+    const response = await post(createApp(), path, body)
+
+    expect(response.status).toBeLessThan(300)
+    expect("simulate" in (await response.json())).toBe(false)
   })
 
   test.each([
