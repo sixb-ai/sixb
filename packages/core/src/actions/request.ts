@@ -54,7 +54,8 @@ export interface RequestActionOptions {
   readonly runId?: string
   /**
    * On a branch, what the writeback does instead of the Action's `.simulate()`: answer with
-   * `writeback`, or fail with `fail`. Production calls the writeback, and refuses this.
+   * `writeback`, fail with `fail`, or call the real system with `false`. Production calls the
+   * writeback: it ignores `false` and refuses the rest.
    */
   readonly simulate?: ActionRunSimulation
   /**
