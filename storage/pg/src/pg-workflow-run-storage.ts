@@ -207,6 +207,9 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
    * at the first run it may take. The full keys are read once, not looked up for each run it passes:
    * a key with thousands queued behind its running one would cost thousands of lookups.
    *
+   * A run starts at `clock_timestamp()`, not `now()`: a later read sees what committed since the
+   * transaction began, and a run would be recorded as started before the end that let it start.
+   *
    * At READ COMMITTED, asked for explicitly: the runs ahead are read after the key's lock, and must
    * include what the claim before committed, which a snapshot taken at the row lock (a server
    * defaulting to REPEATABLE READ) would hide.
@@ -317,7 +320,7 @@ export class PgWorkflowRunStorage implements WorkflowRunStorage {
                   OR run.execution_lease_expires_at <= now())
                 AND (run.available_at IS NULL OR run.available_at <= now())
             )
-            SELECT id, now() AS now FROM ready ORDER BY ready_at, item, id LIMIT 1
+            SELECT id, clock_timestamp() AS now FROM ready ORDER BY ready_at, item, id LIMIT 1
           `
           if (!candidate) return null
           passed.push(candidate.id)
@@ -1403,7 +1406,7 @@ export class PgWorkflowAgentNodeRunStorage implements WorkflowAgentNodeRunStorag
       const [ready] = await tx<
         (WorkflowAgentNodeRunDatabaseRow & { readonly claimed_at: Date | string })[]
       >`
-        SELECT *, now() AS claimed_at FROM workflow_agent_node_runs
+        SELECT *, clock_timestamp() AS claimed_at FROM workflow_agent_node_runs
         WHERE project_id = ${input.projectId}
           AND status IN ('queued', 'running')
           AND (available_at IS NULL OR available_at <= now())
