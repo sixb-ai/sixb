@@ -224,8 +224,8 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
   }
 
   /**
-   * The candidates `PgWorkflowRunStorage.claimNext` reads, in the same order, read and taken in one
-   * write transaction: SQLite runs one at a time, so no other claim takes them meanwhile. Like it,
+   * The candidates `PgWorkflowRunStorage.claimNext` reads, in the same order and as lazily, each read
+   * and taken in one write transaction: SQLite runs one at a time, so no other claim takes them meanwhile. Like it,
    * it leaves the runs the sweeper ends: lost since before `?6` as `listLost` counts it, or due then.
    */
   async claimNext(input: ClaimNextWorkflowRunInput): Promise<TakenRun<WorkflowRunRecord> | null> {
@@ -236,106 +236,116 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
     return this.db
       .transaction((): TakenRun<WorkflowRunRecord> | null => {
         const now = new Date()
-        const candidates = this.db
-          .query(
-            `
-            WITH ready AS (
-              SELECT run.id, run.queued_at AS ready_at, coalesce(run.item_index, 0) AS item
-              FROM workflow_runs AS run
-              WHERE run.project_id = ?1
-                AND run.workflow_id IN (SELECT value FROM json_each(?2))
-                AND run.status = 'queued'
-                AND run.concurrency_key IS NULL
-                AND (run.sibling_limit IS NULL OR run.admitted_at IS NOT NULL)
-                AND (run.available_at IS NULL OR run.available_at <= ?3)
-                AND coalesce(
-                  CASE WHEN run.sibling_limit IS NULL THEN run.queued_at ELSE run.admitted_at END
-                    > ?6,
-                  1
-                )
-                AND (run.parent_run_id IS NULL OR EXISTS (
-                  SELECT 1 FROM workflow_runs AS parent
-                  WHERE parent.project_id = run.project_id AND parent.id = run.parent_run_id
-                    AND parent.status IN ('running', 'waiting')
-                ))
-              UNION ALL
-              SELECT head.id, head.queued_at, coalesce(head.item_index, 0)
-              FROM workflow_runs AS head
-              WHERE head.project_id = ?1
-                AND head.workflow_id IN (SELECT value FROM json_each(?2))
-                AND head.concurrency_key IS NOT NULL
-                AND (head.sibling_limit IS NULL OR head.admitted_at IS NOT NULL)
-                AND head.status = 'queued'
-                AND NOT EXISTS (
-                  SELECT 1 FROM workflow_runs AS older
-                  WHERE older.project_id = head.project_id
-                    AND older.workflow_id = head.workflow_id
-                    AND older.concurrency_key = head.concurrency_key
-                    AND older.status = 'queued'
-                    AND (older.sibling_limit IS NULL OR older.admitted_at IS NOT NULL)
-                    AND (older.queued_at, coalesce(older.item_index, 0), older.id)
-                      < (head.queued_at, coalesce(head.item_index, 0), head.id)
-                )
-                AND (head.available_at IS NULL OR head.available_at <= ?3)
-                AND (head.parent_run_id IS NULL OR EXISTS (
-                  SELECT 1 FROM workflow_runs AS parent
-                  WHERE parent.project_id = head.project_id AND parent.id = head.parent_run_id
-                    AND parent.status IN ('running', 'waiting')
-                ))
-                AND (
-                  SELECT count(*) FROM workflow_runs AS active
-                  WHERE active.project_id = head.project_id
-                    AND active.workflow_id = head.workflow_id
-                    AND active.concurrency_key = head.concurrency_key
-                    AND active.status IN ('running', 'waiting')
-                ) < coalesce(json_extract(?4, '$."' || head.workflow_id || '"'), 2147483647)
-                -- Counted from when its key last had room, as the sweeper counts a keyed run lost.
-                AND coalesce((
-                  SELECT max(head.queued_at, coalesce(head.admitted_at, head.queued_at),
-                    coalesce(max(ended.finished_at), head.queued_at))
-                  FROM workflow_runs AS ended
-                  WHERE ended.project_id = head.project_id
-                    AND ended.workflow_id = head.workflow_id
-                    AND ended.concurrency_key = head.concurrency_key
-                    AND ended.finished_at IS NOT NULL
-                ) > ?6, 1)
-              UNION ALL
-              SELECT run.id, run.execution_lease_expires_at, 0
-              FROM workflow_runs AS run
-              WHERE run.project_id = ?1
-                AND run.workflow_id IN (SELECT value FROM json_each(?2))
-                AND run.status = 'running'
-                AND run.execution_lease_expires_at <= ?3
-                AND run.execution_lease_expires_at > ?6
-                AND (run.available_at IS NULL OR run.available_at <= ?3)
-              UNION ALL
-              SELECT run.id, run.wake_at, 0
-              FROM workflow_runs AS run
-              WHERE run.project_id = ?1
-                AND run.workflow_id IN (SELECT value FROM json_each(?2))
-                AND run.status = 'waiting'
-                AND run.wake_at <= ?3
-                AND run.wake_at > ?6
-                AND run.wait_reason IN (SELECT value FROM json_each(?5))
-                AND (run.execution_lease_expires_at IS NULL
-                  OR run.execution_lease_expires_at <= ?3)
-                AND (run.available_at IS NULL OR run.available_at <= ?3)
-            )
-            -- A run with no queue time sorts last, as PostgreSQL sorts it.
-            SELECT id FROM ready ORDER BY ready_at IS NULL, ready_at, item, id
-            LIMIT ${CLAIM_CANDIDATES}
-          `
-          )
-          .all(
-            input.projectId,
-            workflowIds,
-            now.toISOString(),
-            limits,
-            reasons,
-            new Date(now.getTime() - STALE_RUN_AFTER_MS).toISOString()
-          ) as { id: string }[]
+        const passed: string[] = []
 
-        for (const candidate of candidates) {
+        while (passed.length < CLAIM_CANDIDATES) {
+          const candidate = this.db
+            .query(
+              `
+              WITH full_keys AS MATERIALIZED (
+                SELECT active.workflow_id, active.concurrency_key
+                FROM workflow_runs AS active
+                WHERE active.project_id = ?1
+                  AND active.workflow_id IN (SELECT value FROM json_each(?2))
+                  AND active.concurrency_key IS NOT NULL
+                  AND active.status IN ('running', 'waiting')
+                GROUP BY active.workflow_id, active.concurrency_key
+                HAVING count(*)
+                  >= coalesce(json_extract(?4, '$."' || active.workflow_id || '"'), 2147483647)
+              ),
+              next_queued AS (
+                SELECT run.id, run.queued_at AS ready_at, coalesce(run.item_index, 0) AS item
+                FROM workflow_runs AS run
+                WHERE run.project_id = ?1
+                  AND run.workflow_id IN (SELECT value FROM json_each(?2))
+                  AND run.id NOT IN (SELECT value FROM json_each(?7))
+                  AND run.status = 'queued'
+                  AND (run.sibling_limit IS NULL OR run.admitted_at IS NOT NULL)
+                  AND (run.available_at IS NULL OR run.available_at <= ?3)
+                  AND (run.concurrency_key IS NULL OR (
+                    (run.workflow_id, run.concurrency_key) NOT IN (
+                      SELECT workflow_id, concurrency_key FROM full_keys
+                    )
+                    AND NOT EXISTS (
+                      SELECT 1 FROM workflow_runs AS ahead
+                      WHERE ahead.project_id = run.project_id
+                        AND ahead.workflow_id = run.workflow_id
+                        AND ahead.concurrency_key = run.concurrency_key
+                        AND ahead.status = 'queued'
+                        AND (ahead.sibling_limit IS NULL OR ahead.admitted_at IS NOT NULL)
+                        AND ahead.queued_at <= run.queued_at
+                        AND (ahead.queued_at, coalesce(ahead.item_index, 0), ahead.id)
+                          < (run.queued_at, coalesce(run.item_index, 0), run.id)
+                    )
+                  ))
+                  -- A keyed run counts from when its key last had room, as the sweeper counts it lost.
+                  AND CASE
+                    WHEN run.concurrency_key IS NULL THEN coalesce(
+                      CASE WHEN run.sibling_limit IS NULL THEN run.queued_at ELSE run.admitted_at END
+                        > ?6,
+                      1
+                    )
+                    WHEN max(run.queued_at, coalesce(run.admitted_at, run.queued_at)) > ?6 THEN 1
+                    ELSE coalesce((
+                      SELECT max(run.queued_at, coalesce(run.admitted_at, run.queued_at),
+                        coalesce(max(ended.finished_at), run.queued_at))
+                      FROM workflow_runs AS ended
+                      WHERE ended.project_id = run.project_id
+                        AND ended.workflow_id = run.workflow_id
+                        AND ended.concurrency_key = run.concurrency_key
+                        AND ended.finished_at IS NOT NULL
+                    ) > ?6, 1)
+                  END
+                  AND (run.parent_run_id IS NULL OR EXISTS (
+                    SELECT 1 FROM workflow_runs AS parent
+                    WHERE parent.project_id = run.project_id AND parent.id = run.parent_run_id
+                      AND parent.status IN ('running', 'waiting')
+                  ))
+                ORDER BY run.queued_at IS NULL, run.queued_at, coalesce(run.item_index, 0), run.id
+                LIMIT 1
+              ),
+              ready AS (
+                SELECT id, ready_at, item FROM next_queued
+                UNION ALL
+                SELECT run.id, run.execution_lease_expires_at, 0
+                FROM workflow_runs AS run
+                WHERE run.project_id = ?1
+                  AND run.workflow_id IN (SELECT value FROM json_each(?2))
+                  AND run.id NOT IN (SELECT value FROM json_each(?7))
+                  AND run.status = 'running'
+                  AND run.execution_lease_expires_at <= ?3
+                  AND run.execution_lease_expires_at > ?6
+                  AND (run.available_at IS NULL OR run.available_at <= ?3)
+                UNION ALL
+                SELECT run.id, run.wake_at, 0
+                FROM workflow_runs AS run
+                WHERE run.project_id = ?1
+                  AND run.workflow_id IN (SELECT value FROM json_each(?2))
+                  AND run.id NOT IN (SELECT value FROM json_each(?7))
+                  AND run.status = 'waiting'
+                  AND run.wake_at <= ?3
+                  AND run.wake_at > ?6
+                  AND run.wait_reason IN (SELECT value FROM json_each(?5))
+                  AND (run.execution_lease_expires_at IS NULL
+                    OR run.execution_lease_expires_at <= ?3)
+                  AND (run.available_at IS NULL OR run.available_at <= ?3)
+              )
+              -- A run with no queue time sorts last, as PostgreSQL sorts it.
+              SELECT id FROM ready ORDER BY ready_at IS NULL, ready_at, item, id LIMIT 1
+            `
+            )
+            .get(
+              input.projectId,
+              workflowIds,
+              now.toISOString(),
+              limits,
+              reasons,
+              new Date(now.getTime() - STALE_RUN_AFTER_MS).toISOString(),
+              JSON.stringify(passed)
+            ) as { id: string } | null
+          if (!candidate) return null
+          passed.push(candidate.id)
+
           const existing = requireSqliteRun(this.db, WORKFLOW_RUNS, input.projectId, candidate.id)
           const taken = this.claimRow(existing, {
             ...input,

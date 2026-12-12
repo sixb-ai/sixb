@@ -7,10 +7,11 @@ ALTER TABLE workflow_runs ADD COLUMN available_at TIMESTAMPTZ;
 ALTER TABLE projection_runs ADD COLUMN available_at TIMESTAMPTZ;
 ALTER TABLE workflow_agent_node_runs ADD COLUMN available_at TIMESTAMPTZ;
 
--- A workflow claim reads queued runs in queue order, and running ones whose lease ended. Waiting runs
--- are most of what is open: a claim reads the due ones from `idx_workflow_runs_project_wake`.
-CREATE INDEX idx_workflow_runs_project_claimable ON workflow_runs (project_id, queued_at, id)
-  WHERE status IN ('queued', 'running');
+-- A workflow claim walks the queued runs in line from here, oldest first, and stops at the first
+-- it may take: in the order it compares them, so a backlog is never sorted.
+CREATE INDEX idx_workflow_runs_project_claimable
+  ON workflow_runs (project_id, queued_at, (COALESCE(item_index, 0)), id)
+  WHERE status = 'queued' AND (sibling_limit IS NULL OR admitted_at IS NOT NULL);
 
 -- A sync claim skips a source whose run is running; each candidate looks that run up.
 CREATE INDEX idx_sync_runs_project_sync_running ON sync_runs (project_id, sync_id)
