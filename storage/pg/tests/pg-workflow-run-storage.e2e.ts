@@ -964,6 +964,44 @@ describe("PgWorkflowRunStorage resume of a parked run", () => {
   })
 })
 
+describe("claiming from a backlog", () => {
+  // Reproduce: in `claimNext`, read the head of every key first (`DISTINCT ON`) and count each one's
+  // running runs, then order them. With no statistics yet, as after a burst, PostgreSQL 17 reads
+  // every run for each key: 20 s a claim here, past this test's limit.
+  test("a claim costs the same however many keys are queued behind it", async () => {
+    const { storage, schemaName, connectionString } = await createTestStorage()
+    const sql = createPgClient({ connectionString, schemaName, max: 1 })
+
+    try {
+      // Rows only: each run's execution is left out, which no claim reads.
+      await sql.unsafe("SET session_replication_role = replica")
+      await sql.unsafe("ALTER TABLE workflow_runs SET (autovacuum_enabled = false)")
+      await sql.unsafe(`
+        INSERT INTO workflow_runs (project_id, id, execution_id, workflow_id, status, input,
+          queued_at, started_at, attempt, concurrency_key)
+        SELECT 'inbox', 'change-' || n, 'execution-' || n, 'classify-thread', 'queued', '{}',
+          now() - interval '1 hour' + n * interval '1 ms', now(), 0, 'thread-' || n
+        FROM generate_series(1, 13000) AS n
+      `)
+
+      const claimed: (string | undefined)[] = []
+      for (let claim = 0; claim < 3; claim += 1) {
+        const taken = await storage.workflowRuns.claimNext({
+          projectId: "inbox",
+          definitionHashes: new Map([["classify-thread", "hash"]]),
+          concurrencyLimits: new Map([["classify-thread", 1]]),
+        })
+        claimed.push(taken?.run.id)
+      }
+
+      expect(claimed).toEqual(["change-1", "change-2", "change-3"])
+    } finally {
+      await sql.end()
+      await disposeTestStorage(storage)
+    }
+  }, 10_000)
+})
+
 /** Until another session of this database waits on a row lock. */
 async function waitForLockWait(sql: ReturnType<typeof createPgClient>): Promise<void> {
   const deadline = Date.now() + 5_000
