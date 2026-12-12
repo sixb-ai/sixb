@@ -86,7 +86,7 @@ export async function withReservedPgConnection<T>(
   run: (connection: ReservedSQL) => Promise<T>
 ): Promise<T> {
   if (!("reserve" in sql)) return run(sql)
-  const connection = await sql.reserve()
+  const connection = await reserveConnection(sql)
   let usable = true
   try {
     return await run(connection)
@@ -97,6 +97,42 @@ export async function withReservedPgConnection<T>(
     if (usable) {
       connection.release()
     }
+  }
+}
+
+/**
+ * How long to wait for a pool connection. postgres.js 3.4.9 can leave a `reserve()` pending for
+ * good when the server restarts under it, one more each restart, and whatever waits on it then
+ * never ends: a worker never drains. Waiting this long for a connection is an outage either way.
+ */
+const RESERVE_TIMEOUT_MS = 30_000
+
+/**
+ * A pool connection, or `CONNECT_TIMEOUT` past `RESERVE_TIMEOUT_MS`, which reads as unavailable
+ * storage. One handed out after that goes straight back to the pool.
+ */
+async function reserveConnection(sql: SQL): Promise<ReservedSQL> {
+  const reserving = sql.reserve()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      const error = new Error(
+        `[SixbPg] No database connection came free within ${RESERVE_TIMEOUT_MS / 1000} s.`
+      )
+      reject(Object.assign(error, { code: "CONNECT_TIMEOUT" }))
+    }, RESERVE_TIMEOUT_MS)
+  })
+
+  try {
+    return await Promise.race([reserving, timedOut])
+  } catch (error) {
+    void reserving.then(
+      (connection) => connection.release(),
+      () => {}
+    )
+    throw error
+  } finally {
+    clearTimeout(timer)
   }
 }
 
