@@ -689,6 +689,28 @@ export type AgentChildEnded = {
   reason: "superseded" | "expired" | "stopped" | "replaced"
 }
 
+export type WorkflowRunSimulation = {
+  [key: string]:
+    | {
+        /**
+         * Any JSON-compatible value.
+         */
+        writeback:
+          | string
+          | number
+          | boolean
+          | Array<unknown>
+          | {
+              [key: string]: unknown
+            }
+          | null
+      }
+    | {
+        fail: string
+      }
+    | WorkflowRunSimulation
+}
+
 export type CreateDeviceAuthorizationData = {
   body: {
     clientName: string
@@ -10228,6 +10250,7 @@ export type GetWorkflowRunResponses = {
             }
           | null
       }
+      simulate?: WorkflowRunSimulation
       output?: {
         [key: string]:
           | string
@@ -11124,6 +11147,7 @@ export type CancelWorkflowRunResponses = {
             }
           | null
       }
+      simulate?: WorkflowRunSimulation
       output?: {
         [key: string]:
           | string
@@ -11541,6 +11565,7 @@ export type RetryWorkflowRunResponses = {
             }
           | null
       }
+      simulate?: WorkflowRunSimulation
       output?: {
         [key: string]:
           | string
@@ -11801,6 +11826,7 @@ export type RequestWorkflowRunData = {
         | null
     }
     runId?: string
+    simulate?: WorkflowRunSimulation
   }
   path: {
     workflowId: string
@@ -11827,6 +11853,16 @@ export type RequestWorkflowRunErrors = {
    */
   404: {
     error: string
+  }
+  /**
+   * Response for status 409
+   */
+  409: {
+    error: string
+    /**
+     * Stable machine-readable failure code for programmatic handling.
+     */
+    code: "action.simulated_in_production"
   }
   /**
    * Response for status 501
@@ -20866,6 +20902,7 @@ export type ListAgentThreadApprovalsResponses = {
                   }
                 | null
             }
+            simulate?: WorkflowRunSimulation
             workflowRunId: string
           }
       createdAt: string
@@ -21129,6 +21166,7 @@ export type DecideAgentApprovalResponses = {
                   }
                 | null
             }
+            simulate?: WorkflowRunSimulation
             workflowRunId: string
           }
       createdAt: string
@@ -21505,6 +21543,7 @@ export type ListAgentApprovalsResponses = {
                   }
                 | null
             }
+            simulate?: WorkflowRunSimulation
             workflowRunId: string
           }
       createdAt: string

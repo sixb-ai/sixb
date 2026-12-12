@@ -252,6 +252,7 @@ async function runCall(sixb: Sixb, call: AgentApprovalCall): Promise<AgentApprov
       workflowId: call.workflowId,
       input: call.input,
       runId: call.workflowRunId,
+      ...(call.simulate === undefined ? {} : { simulate: call.simulate }),
       source: { type: "manual" },
     })
     return workflowRunOutcome(started.runId, started.queuedAt)

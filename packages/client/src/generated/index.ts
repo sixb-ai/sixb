@@ -1491,4 +1491,5 @@ export type {
   WithdrawAgentThreadInboxItemError,
   WithdrawAgentThreadInboxItemErrors,
   WithdrawAgentThreadInboxItemResponses,
+  WorkflowRunSimulation,
 } from "./types.gen"

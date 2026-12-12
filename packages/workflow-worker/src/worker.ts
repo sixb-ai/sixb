@@ -259,6 +259,7 @@ export class WorkflowWorker extends RunWorker<
           workflowId: run.workflowId,
           // The run names the node it waits on; a job may be older than the run's last park.
           nodeRunId: run.wait?.nodeRunId ?? claimed.job.payload.nodeRunId,
+          ...(run.simulate === undefined ? {} : { simulate: run.simulate }),
           execution,
           definitionHash: this.definitionHashes.get(run.workflowId),
         },
@@ -280,6 +281,7 @@ export class WorkflowWorker extends RunWorker<
         id: run.id,
         workflowId: run.workflowId,
         input: run.input,
+        ...(run.simulate === undefined ? {} : { simulate: run.simulate }),
         execution,
         definitionHash: this.definitionHashes.get(run.workflowId),
       },

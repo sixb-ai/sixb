@@ -140,6 +140,7 @@ async function prepareWorkflowCall(input: AgentApiGateInput): Promise<AgentAppro
     const prepared = prepareBoundWorkflowRequest(boundSixb(input), {
       workflowId: pathParam(input.upstreamPath),
       input: body.input ?? {},
+      ...(body.simulate === undefined ? {} : { simulate: body.simulate }),
     })
     return { kind: "workflow", ...prepared, workflowRunId }
   } catch (error) {

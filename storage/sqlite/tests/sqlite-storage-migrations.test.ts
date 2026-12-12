@@ -253,6 +253,7 @@ const shippedMigrationIds = [
   "131-sync-pipeline-run-joins",
   "132-simulated-action-writebacks",
   "133-action-run-simulations",
+  "134-workflow-run-simulations",
 ]
 
 afterEach(async () => {

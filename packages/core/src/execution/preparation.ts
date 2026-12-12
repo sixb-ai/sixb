@@ -15,6 +15,7 @@ export interface ActionRequestToPrepare {
 export interface WorkflowRequestToPrepare {
   readonly workflowId: string
   readonly input?: Readonly<Record<string, unknown>>
+  readonly simulate?: PreparedWorkflowRequest["simulate"]
 }
 
 /** Admit a request with a bound SDK's authority, as it would run, without running it. */
@@ -43,7 +44,7 @@ export function registerRequestPreparation(
       if (!workflow) {
         throw new WorkflowValidationError(`[Sixb] Unknown workflow '${input.workflowId}'`)
       }
-      return prepareWorkflowRequest(runtime, execution, workflow, input.input)
+      return prepareWorkflowRequest(runtime, execution, workflow, input)
     },
   }
   Object.defineProperty(owner, preparationKey, {

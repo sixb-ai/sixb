@@ -3898,6 +3898,8 @@ export const getWorkflowNodeRunFileContentOptions = (
 
 /**
  * Request a workflow run
+ *
+ * Queues a run of the workflow. On a branch, `simulate` decides, by step key, what the writebacks of the actions its steps request do instead of each action's `.simulate()`: production answers it with 409.
  */
 export const requestWorkflowRunMutation = (
   options?: Partial<Options<RequestWorkflowRunData>>

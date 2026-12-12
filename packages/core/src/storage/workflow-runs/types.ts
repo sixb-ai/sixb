@@ -4,6 +4,7 @@ import type { AuthorizablePrincipal } from "../../execution/types"
 import type { JsonValue } from "../../json"
 import type { WorkflowShape } from "../../workflows/shape"
 import type { WorkflowIOSnapshot } from "../../workflows/types"
+import type { ActionRunSimulation } from "../action-runs/types"
 import type { AgentExecutionStatus, AgentRunFailureCode, AgentRunFinishReason } from "../agents"
 import type { DurableExecutionSource } from "../executions/types"
 import type {
@@ -177,6 +178,15 @@ export interface ListWorkflowAgentNodeRunsResult {
   readonly total: number
 }
 
+/**
+ * What a run's request decided, on a branch, for the writebacks of the actions its steps request,
+ * by step key: an action step's decision, or a child step's own, for its child runs. Part of the
+ * request, as its input is.
+ */
+export interface WorkflowRunSimulation {
+  readonly [stepKey: string]: ActionRunSimulation | WorkflowRunSimulation
+}
+
 export interface WorkflowRunRecord {
   readonly id: string
   readonly projectId: string
@@ -184,6 +194,11 @@ export interface WorkflowRunRecord {
   readonly workflowId: string
   readonly status: WorkflowRunStatus
   readonly input: WorkflowIOSnapshot
+  /**
+   * What its request decided for its steps' writebacks, when it decided. A run with one is its
+   * requester's alone: no other request joins it.
+   */
+  readonly simulate?: WorkflowRunSimulation
   readonly output?: WorkflowIOSnapshot
   readonly queuedAt?: Date
   readonly startedAt: Date
@@ -278,6 +293,7 @@ export interface QueueWorkflowRunInput {
   readonly executionId: string
   readonly workflowId: string
   readonly input: WorkflowIOSnapshot
+  readonly simulate?: WorkflowRunSimulation
   readonly queuedAt?: Date
   readonly concurrencyKey?: string
 }
@@ -671,6 +687,8 @@ export interface QueueWorkflowChildRunInput {
   readonly executionId: string
   readonly workflowId: string
   readonly input: WorkflowIOSnapshot
+  /** Its parent's decision for the node that starts it. */
+  readonly simulate?: WorkflowRunSimulation
   readonly concurrencyKey?: string
   readonly itemIndex?: number
   /**
@@ -798,7 +816,8 @@ export interface WorkflowRunStorage {
    *
    * With `joinable`, only a run no other run started and that has started nothing yet: a child's
    * parent cancels it with its other queued children, and a retried run is queued again with the
-   * nodes it ran; either would leave a joining request's change unprocessed.
+   * nodes it ran; either would leave a joining request's change unprocessed. Nor a run whose
+   * request decided its writebacks (`simulate`): it runs as its requester decided, not as another.
    */
   oldestQueued(
     input: WorkflowConcurrencyKeyInput & { readonly joinable?: boolean }

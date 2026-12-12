@@ -14,6 +14,7 @@ import type {
   WorkflowRunExecution,
   WorkflowRunFailureCode,
   WorkflowRunRecord,
+  WorkflowRunSimulation,
   WorkflowRunStorage,
   WorkflowWaitReason,
 } from "@sixb/core/storage"
@@ -36,6 +37,8 @@ export interface WorkflowJob {
   readonly id: string
   readonly workflowId: string
   readonly input?: Readonly<Record<string, unknown>>
+  /** What the run's request decided for its steps' writebacks, on a branch. */
+  readonly simulate?: WorkflowRunSimulation
   readonly execution: WorkflowRunExecution
   /** This worker's shape hash for the workflow: what the run is checked against and records. */
   readonly definitionHash?: string
@@ -45,6 +48,8 @@ export interface WorkflowResumeJob {
   readonly id: string
   readonly workflowId: string
   readonly nodeRunId: string
+  /** What the run's request decided for its steps' writebacks, on a branch. */
+  readonly simulate?: WorkflowRunSimulation
   readonly execution: WorkflowRunExecution
   /** This worker's shape hash for the workflow: what the run is checked against and records. */
   readonly definitionHash?: string

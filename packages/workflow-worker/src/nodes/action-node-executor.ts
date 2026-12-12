@@ -2,7 +2,11 @@ import type { ActionSubject } from "@sixb/core"
 import { ActionRunFailedError, isObjectActionDefinition } from "@sixb/core"
 import { createSixbError } from "@sixb/core/internal/errors"
 import type { WorkflowActionNodeDefinition } from "@sixb/core/internal/workflows"
-import { snapshotWorkflowActionInput, workflowActionRunId } from "@sixb/core/internal/workflows"
+import {
+  actionStepSimulation,
+  snapshotWorkflowActionInput,
+  workflowActionRunId,
+} from "@sixb/core/internal/workflows"
 import type { WorkflowNodeExecutor } from "../execution/node-executor"
 import { isRecord } from "../normalize"
 import { callWorkflowMapper } from "./mapper"
@@ -67,6 +71,7 @@ export const actionNodeExecutor: WorkflowNodeExecutor<WorkflowActionNodeDefiniti
       subject: mapperResult.subject,
       params: { ...mapperResult.params },
       runId: actionRunId,
+      simulate: actionStepSimulation(context.job.simulate, node.key),
       onRequested: () => context.markSideEffectBoundaryPassed(),
     })
     if (run.status === "failed") {

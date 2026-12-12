@@ -70,6 +70,7 @@ export type {
   WorkflowRunJoinRecord,
   WorkflowRunJoinStorage,
   WorkflowRunRecord,
+  WorkflowRunSimulation,
   WorkflowRunStatus,
   WorkflowRunStorage,
   WorkflowRunWait,

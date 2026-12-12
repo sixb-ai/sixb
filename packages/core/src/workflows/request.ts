@@ -9,13 +9,20 @@ import {
 import type { ExecutionContext } from "../execution/types"
 import { assertValidFileRefs } from "../ontology/validation"
 import type { SixbRuntimeContext } from "../runtime/types"
+import type { WorkflowRunSimulation } from "../storage"
 import { dispatchWorkflowRun } from "./run-dispatch"
+import { admitWorkflowSimulation } from "./simulation"
 import { snapshotWorkflowInput } from "./snapshot"
 import type { WorkflowDefinition, WorkflowIOSnapshot, WorkflowRunSource } from "./types"
 
 export interface WorkflowRunRequestOptions {
   readonly input?: Readonly<Record<string, unknown>>
   readonly runId?: string
+  /**
+   * On a branch, what the writebacks of the actions its steps request do instead of each action's
+   * `.simulate()`, by step key. Production refuses it.
+   */
+  readonly simulate?: WorkflowRunSimulation
   readonly source?: WorkflowRunSource
 }
 
@@ -48,7 +55,7 @@ export async function requestWorkflowRun(
   workflow: WorkflowDefinition,
   options: WorkflowRunRequestOptions = {}
 ): Promise<WorkflowRunRequestResult> {
-  admitWorkflowRequest(runtime, execution, workflow, options.input)
+  const simulate = admitWorkflowRequest(runtime, execution, workflow, options)
   return dispatchWorkflowRun({
     errorReporterHost: runtime,
     projectId: runtime.projectId,
@@ -59,6 +66,7 @@ export async function requestWorkflowRun(
     events: runtime.events,
     runId: options.runId,
     input: options.input,
+    ...(simulate === undefined ? {} : { simulate }),
     source: options.source,
     updatableArtifacts: (artifactIds) => updatableArtifactIds(runtime, artifactIds),
     createExecution: async (executionId, runId) => {
@@ -82,6 +90,8 @@ export async function requestWorkflowRun(
 export interface PreparedWorkflowRequest {
   readonly workflowId: string
   readonly input: WorkflowIOSnapshot
+  /** What the request decided for its steps' writebacks on a branch, when it decided. */
+  readonly simulate?: WorkflowRunSimulation
 }
 
 /**
@@ -93,16 +103,17 @@ export function prepareWorkflowRequest(
   runtime: SixbRuntimeContext,
   execution: ExecutionContext,
   workflow: WorkflowDefinition,
-  input: Readonly<Record<string, unknown>> = {}
+  request: Pick<WorkflowRunRequestOptions, "input" | "simulate"> = {}
 ): PreparedWorkflowRequest {
-  admitWorkflowRequest(runtime, execution, workflow, input)
+  const simulate = admitWorkflowRequest(runtime, execution, workflow, request)
   return {
     workflowId: workflow.id,
     input: snapshotWorkflowInput({
       workflow,
-      value: input,
+      value: request.input ?? {},
       valueTypesById: runtime.ontology.getValueTypesById(),
     }),
+    ...(simulate === undefined ? {} : { simulate }),
   }
 }
 
@@ -110,13 +121,15 @@ function admitWorkflowRequest(
   runtime: SixbRuntimeContext,
   execution: ExecutionContext,
   workflow: WorkflowDefinition,
-  input: Readonly<Record<string, unknown>> | undefined
-): void {
+  request: Pick<WorkflowRunRequestOptions, "input" | "simulate">
+): WorkflowRunSimulation | undefined {
   resolveExecutionScopeAuthorization(runtime.projectId, {
     execution,
     authorization: runtime.runtimeAuthorization,
   })
   assertAuthorized(runtime, { kind: "workflow.run", workflowId: workflow.id })
   // Only caller input: automatic runs carry stored data, which may predate the rule.
-  assertValidFileRefs(input, `Workflow "${workflow.id}" input`)
+  assertValidFileRefs(request.input, `Workflow "${workflow.id}" input`)
+
+  return admitWorkflowSimulation(runtime.branch, workflow, request.simulate)
 }

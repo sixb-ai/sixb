@@ -408,9 +408,14 @@ from disk and checked against its SHA-256; on a terminal, stderr shows how far i
   sixb workflows list
   sixb workflows get <workflow-id>
   sixb workflows start <workflow-id> [--file <path|->] [--run-id <id>]
+                                   [--writeback <step>=<json>]... [--fail <step>=<message>]...
 
 The JSON file contains the workflow input object. Use - to read standard input. A start that waits
-for the user's approval prints \`"status": "awaiting_approval"\` and exits with code 4.`,
+for the user's approval prints \`"status": "awaiting_approval"\` and exits with code 4.
+
+On a branch, --writeback answers the writeback of the Action a step requests with that JSON reply,
+and --fail fails it with that message, instead of the Action's \`.simulate()\`. Repeat them for
+several steps; name a child workflow's step through its own, such as \`remind.sendEmail\`.`,
   users: `Usage:
   sixb users list [options]
   sixb users search <text> [options]

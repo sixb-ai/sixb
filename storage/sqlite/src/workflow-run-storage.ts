@@ -77,6 +77,7 @@ import type {
   WorkflowRunJoinRecord,
   WorkflowRunJoinStorage,
   WorkflowRunRecord,
+  WorkflowRunSimulation,
   WorkflowRunStorage,
   WorkflowRunWait,
 } from "@sixb/core/storage"
@@ -178,11 +179,12 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
             workflow_id,
             status,
             input,
+            simulate,
             queued_at,
             started_at,
             attempt,
             concurrency_key
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `
         )
         .run(
@@ -192,6 +194,7 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
           input.workflowId,
           "queued",
           serializeRecord(input.input),
+          serializeSimulation(input.simulate),
           queuedAt.toISOString(),
           queuedAt.toISOString(),
           0,
@@ -339,7 +342,7 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
         SELECT * FROM workflow_runs
         WHERE project_id = ? AND workflow_id = ? AND concurrency_key = ? AND status = 'queued'
           AND (sibling_limit IS NULL OR admitted_at IS NOT NULL)
-          AND (? = 0 OR (parent_run_id IS NULL AND current_node_index IS NULL))
+          AND (? = 0 OR (parent_run_id IS NULL AND current_node_index IS NULL AND simulate IS NULL))
         ORDER BY queued_at, coalesce(item_index, 0), id
         LIMIT 1
       `
@@ -436,9 +439,10 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
       const insert = this.db.query(
         `
         INSERT INTO workflow_runs (
-          project_id, id, execution_id, workflow_id, status, input, queued_at, started_at,
-          attempt, concurrency_key, parent_run_id, parent_node_run_id, item_index, sibling_limit
-        ) VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, 0, ?, ?, ?, ?, ?)
+          project_id, id, execution_id, workflow_id, status, input, simulate, queued_at,
+          started_at, attempt, concurrency_key, parent_run_id, parent_node_run_id, item_index,
+          sibling_limit
+        ) VALUES (?, ?, ?, ?, 'queued', ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
       `
       )
 
@@ -453,6 +457,7 @@ export class SqliteWorkflowRunStorage implements WorkflowRunStorage {
               run.executionId,
               run.workflowId,
               serializeRecord(run.input),
+              serializeSimulation(run.simulate),
               queuedAt,
               queuedAt,
               run.concurrencyKey ?? null,
@@ -1978,6 +1983,10 @@ function parseRecord(value: string): WorkflowIOSnapshot {
   return JSON.parse(value) as WorkflowIOSnapshot
 }
 
+function serializeSimulation(value: WorkflowRunSimulation | undefined): string | null {
+  return value === undefined ? null : JSON.stringify(value)
+}
+
 function rowToWorkflowRunRecord(row: WorkflowRunDatabaseRow): WorkflowRunRecord {
   return {
     id: row.id,
@@ -1986,6 +1995,9 @@ function rowToWorkflowRunRecord(row: WorkflowRunDatabaseRow): WorkflowRunRecord 
     workflowId: row.workflow_id,
     status: row.status,
     input: parseRecord(row.input),
+    ...(typeof row.simulate === "string"
+      ? { simulate: JSON.parse(row.simulate) as WorkflowRunSimulation }
+      : {}),
     output: row.output ? parseRecord(row.output) : undefined,
     queuedAt: row.queued_at ? new Date(row.queued_at) : undefined,
     startedAt: new Date(row.started_at),
@@ -2104,6 +2116,8 @@ interface WorkflowRunDatabaseRow extends SqliteRunExecutionColumns {
   workflow_id: string
   status: WorkflowRunRecord["status"]
   input: string
+  /** Absent when read from a schema before migration 134. */
+  simulate?: string | null
   output: string | null
   queued_at: string | null
   started_at: string

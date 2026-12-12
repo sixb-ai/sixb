@@ -214,6 +214,7 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
       workflowId: input.workflowId,
       status: "queued",
       input: cloneRecord(input.input),
+      ...(input.simulate === undefined ? {} : { simulate: cloneRecord(input.simulate) }),
       queuedAt,
       startedAt: queuedAt,
       attempt: 0,
@@ -265,7 +266,10 @@ export class InMemoryWorkflowRunStorage implements WorkflowRunStorage {
       .filter((run) => run.status === "queued" && isInLine(run) && inKey(run, input))
       .filter(
         (run) =>
-          !input.joinable || (run.parentRunId === undefined && run.currentNodeIndex === undefined)
+          !input.joinable ||
+          (run.parentRunId === undefined &&
+            run.currentNodeIndex === undefined &&
+            run.simulate === undefined)
       )
       .sort(compareQueued)
 

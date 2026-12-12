@@ -111,6 +111,10 @@ Both start child runs, park with `reason: "children"`, and finish once every chi
   and again only by a run recovered mid-dispatch, which fails with `workflow.definition_changed`
   unless they hash the same.
 - **Ids.** `workflowChildRunId`: `<runId>:workflow:<nodeIndex>` and `…:<itemIndex>`.
+- **Writeback decisions.** On a branch, a run's request may decide its steps' writebacks
+  (`run.simulate`, by step key). The job carries it, resumed or not: an action node passes its own
+  key's decision with its action request, and `runChildren` stores its node key's share on every
+  child, replacements included, which decides for the child's own steps the same way.
 - **Concurrency is admission.** A `forEach` child records its node's `concurrency` as
   `siblingLimit`, and starts only once its node admits it (`admittedAt`). The batch that queues
   children admits the first window; each child that ends admits the next ones its slot frees, in

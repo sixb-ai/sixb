@@ -5,7 +5,12 @@ import {
   AGENT_HOLDING_APPROVAL_MODES,
 } from "@sixb/core/storage"
 import { z } from "zod"
-import { ActionRunFailureSchema, ActionRunSimulationSchema, ActionSubjectSchema } from "./actions"
+import {
+  ActionRunFailureSchema,
+  ActionRunSimulationSchema,
+  ActionSubjectSchema,
+  WorkflowRunSimulationSchema,
+} from "./actions"
 import { JsonValueSchema, PrincipalSchema, sixbFailureSchema } from "./common"
 
 /**
@@ -44,6 +49,8 @@ export const AgentApprovalCallSchema = z.discriminatedUnion("kind", [
     workflowId: z.string(),
     /** As the run stores it. */
     input: z.record(JsonValueSchema),
+    /** What the call decided for its steps' writebacks on a branch, when it decided. */
+    simulate: WorkflowRunSimulationSchema.optional(),
     workflowRunId: z.string(),
   }),
 ])
