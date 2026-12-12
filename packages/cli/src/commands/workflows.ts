@@ -67,6 +67,8 @@ function parseStepSimulations(
   if (writebacks.length === 0 && failures.length === 0) return undefined
 
   const simulate: StepSimulations = {}
+  const decided: string[] = []
+
   const decide = (flag: string, value: string, decision: (text: string) => object) => {
     const separator = value.indexOf("=")
     const path = separator > 0 ? value.slice(0, separator).split(".") : []
@@ -74,16 +76,22 @@ function parseStepSimulations(
       fail(`${flag} takes <step>=<value>, such as ${flag} createInvoice=${EXAMPLES[flag]}.`)
     }
 
+    // A step is decided once, and a child's step only when its own step is not decided whole.
+    const step = path.join(".")
+    const overlap = decided.find(
+      (other) => other === step || step.startsWith(`${other}.`) || other.startsWith(`${step}.`)
+    )
+    if (overlap === step) fail(`Step '${step}' is decided twice: give it once.`)
+    if (overlap !== undefined) fail(`Steps '${overlap}' and '${step}' overlap: decide one.`)
+    decided.push(step)
+
     let parent = simulate
     for (const key of path.slice(0, -1)) {
       const child = parent[key] ?? {}
       parent[key] = child
       parent = child as StepSimulations
     }
-
-    const step = path.at(-1) ?? ""
-    if (parent[step] !== undefined) fail(`Step '${path.join(".")}' is decided twice: give it once.`)
-    parent[step] = decision(value.slice(separator + 1)) as StepSimulations
+    parent[path.at(-1) ?? ""] = decision(value.slice(separator + 1)) as StepSimulations
   }
 
   for (const value of writebacks) {

@@ -35,7 +35,7 @@ export function actionStepSimulation(
   simulate: WorkflowRunSimulation | undefined,
   stepKey: string
 ): ActionRunSimulation | undefined {
-  return simulate?.[stepKey] as ActionRunSimulation | undefined
+  return decisionOf(simulate, stepKey) as ActionRunSimulation | undefined
 }
 
 /** The decision a workflow run's request made for the child runs one of its steps starts. */
@@ -43,7 +43,12 @@ export function childStepSimulation(
   simulate: WorkflowRunSimulation | undefined,
   stepKey: string
 ): WorkflowRunSimulation | undefined {
-  return simulate?.[stepKey] as WorkflowRunSimulation | undefined
+  return decisionOf(simulate, stepKey) as WorkflowRunSimulation | undefined
+}
+
+/** Own keys only: a step named `constructor` or `valueOf` inherits nothing it did not decide. */
+function decisionOf(simulate: WorkflowRunSimulation | undefined, stepKey: string) {
+  return simulate !== undefined && Object.hasOwn(simulate, stepKey) ? simulate[stepKey] : undefined
 }
 
 function normalizeWorkflowSimulation(
