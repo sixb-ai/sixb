@@ -32,7 +32,9 @@ import {
 import { reportEventDeliveryFailure } from "@sixb/core/internal/error-reporting"
 import { SyncRunDispatcher } from "@sixb/core/internal/syncs"
 import type { LakeMaintenance, LakeRetentionOptions } from "@sixb/core/lake-storage"
+import type { Storage } from "@sixb/core/storage"
 import { createTestSixb } from "@sixb/core/testing"
+import { attachProductionStorage } from "../../core/src/branch-mode/production"
 import { createTestingScope } from "../../core/src/execution/scopes"
 import {
   migrateRuntimeStorage,
@@ -817,6 +819,11 @@ describe("startSixbRuntime", () => {
     sixb.closeConnectors = async () => {
       calls.push("connectors:stop")
     }
+    // On a branch, production's storage: closing it closes the branch's own, so it closes last.
+    // Guard check: drop `closeProductionStorage` from `stopSixbProviders` (`src/lib/runtime.ts`):
+    // it stays open.
+    const production = { close: async () => void calls.push("production-storage:stop") }
+    attachProductionStorage(sixb, production as unknown as Storage)
 
     await stopSixbProviders(sixb)
 
@@ -828,6 +835,7 @@ describe("startSixbRuntime", () => {
       "lake-storage:stop",
       "blob-storage:stop",
       "logger:stop",
+      "production-storage:stop",
     ])
   })
 

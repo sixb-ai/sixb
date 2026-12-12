@@ -477,7 +477,7 @@ function buildActionRunMutationRequest<TVariables>(
         ...(subject ? { subject } : {}),
         ...(params ? { params } : {}),
         ...(options.runId ? { runId: options.runId } : {}),
-        ...(options.simulate ? { simulate: options.simulate } : {}),
+        ...(options.simulate === undefined ? {} : { simulate: options.simulate }),
       },
     }
   }
@@ -491,7 +491,7 @@ function buildActionRunMutationRequest<TVariables>(
         ...(subject ? { subject } : {}),
         ...(variables.body.params ? { params: variables.body.params } : {}),
         ...(variables.body.runId ? { runId: variables.body.runId } : {}),
-        ...(variables.body.simulate ? { simulate: variables.body.simulate } : {}),
+        ...(variables.body.simulate === undefined ? {} : { simulate: variables.body.simulate }),
       },
     }
   }

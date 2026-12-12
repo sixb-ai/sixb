@@ -669,16 +669,21 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
     await this.logging.close()
   }
 
-  /** Disconnect every lazily created connector client. */
+  /** Disconnect every lazily created connector client, production's included on a branch. */
   async closeConnectors(): Promise<void> {
     await this.connectorService.close()
 
     const production = this.productionConnectors
     this.productionConnectors = undefined
-    if (production) {
-      await production.close()
-      await productionStorageOf(this)?.close?.()
-    }
+    await production?.close()
+  }
+
+  /**
+   * On a branch, close production's storage, which createSixb() opened the branch from. Last of
+   * all: closing it closes every storage it opened, the branch's own among them.
+   */
+  async closeProductionStorage(): Promise<void> {
+    await productionStorageOf(this)?.close?.()
   }
 
   /**

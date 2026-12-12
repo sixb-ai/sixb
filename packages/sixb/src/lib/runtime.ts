@@ -150,6 +150,8 @@ export async function stopSixbProviders(sixb: LoadedSixbHost): Promise<void> {
   await stopQuietly(() => closeProvider(sixb.lakeStorage))
   await stopQuietly(() => sixb.closeBlobs())
   await stopQuietly(() => sixb.closeLogger())
+  // On a branch, closing production's storage closes the branch's own: nothing may use it after.
+  await stopQuietly(() => sixb.closeProductionStorage())
 }
 
 export async function startOrchestratorRuntime(

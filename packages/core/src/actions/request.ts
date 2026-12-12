@@ -337,6 +337,12 @@ function admitSimulation(
 ): ActionRunSimulation | undefined {
   if (simulate === undefined) return undefined
 
+  if (!action.phases.writeback) {
+    throw new OntologyValidationError(
+      `Action '${action.id}' has no writeback, so its request cannot decide one.`
+    )
+  }
+
   // Production calls the writeback anyway: asking for it is no decision.
   if (simulate === false && !runtime.branch) return undefined
 
@@ -345,11 +351,6 @@ function admitSimulation(
       "action.simulated_in_production",
       `[Sixb] Action '${action.id}': production calls the writeback, so a request cannot ` +
         "simulate it. Simulate a writeback on a branch."
-    )
-  }
-  if (!action.phases.writeback) {
-    throw new OntologyValidationError(
-      `Action '${action.id}' has no writeback, so its request cannot decide one.`
     )
   }
 
