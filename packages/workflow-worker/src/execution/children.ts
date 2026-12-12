@@ -1,5 +1,6 @@
 import { createSixbError, withFailureMessage } from "@sixb/core/internal/errors"
 import {
+  childStepSimulation,
   dispatchWorkflowChildren,
   type WorkflowChildRunRequest,
   type WorkflowParentNodeDefinition,
@@ -52,7 +53,13 @@ export async function runChildren(input: {
       parentNodeRunId: nodeRun.id,
     })
 
-  const dispatch = async (children: readonly WorkflowChildRunRequest[]) => {
+  // Each child runs as the parent's request decided for this node's writebacks.
+  const simulate = childStepSimulation(job.simulate, input.node.key)
+
+  const dispatch = async (requested: readonly WorkflowChildRunRequest[]) => {
+    const children =
+      simulate === undefined ? requested : requested.map((child) => ({ ...child, simulate }))
+
     await dispatchWorkflowChildren({
       projectId: runtime.projectId,
       storage: runtime.storage,

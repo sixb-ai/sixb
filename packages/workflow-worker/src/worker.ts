@@ -176,6 +176,7 @@ export class WorkflowWorker extends RunClaimWorker<WorkflowRunRecord> {
           id: run.id,
           workflowId: run.workflowId,
           nodeRunId: requireWaitNode(run),
+          ...(run.simulate === undefined ? {} : { simulate: run.simulate }),
           execution,
           definitionHash,
         },
@@ -189,7 +190,14 @@ export class WorkflowWorker extends RunClaimWorker<WorkflowRunRecord> {
     await runWorkflowJob({
       runtime: context,
       claim: held,
-      job: { id: run.id, workflowId: run.workflowId, input: run.input, execution, definitionHash },
+      job: {
+        id: run.id,
+        workflowId: run.workflowId,
+        input: run.input,
+        ...(run.simulate === undefined ? {} : { simulate: run.simulate }),
+        execution,
+        definitionHash,
+      },
       signal,
       observer: this.observer,
       onRunFailed,

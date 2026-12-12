@@ -7,6 +7,7 @@ import {
   type QueueWorkflowChildRunInput,
   WorkflowReplacedChildRetriedError,
   type WorkflowRunRecord,
+  type WorkflowRunSimulation,
 } from "../storage/workflow-runs"
 import { workflowRunConcurrencyKey } from "./concurrency"
 import { WorkflowValidationError } from "./errors"
@@ -20,6 +21,8 @@ export interface WorkflowChildRunRequest {
   readonly id: string
   readonly workflow: WorkflowDefinition
   readonly input: WorkflowIOSnapshot
+  /** What its parent's request decided for the writebacks of the node that starts it. */
+  readonly simulate?: WorkflowRunSimulation
   readonly itemIndex?: number
   /** An ended child of the node, from an attempt before a retry, that this one replaces. */
   readonly replaces?: string
@@ -139,6 +142,7 @@ async function queueBatch(
             executionId: executions[index]?.id ?? "",
             workflowId: child.workflow.id,
             input: child.input,
+            ...(child.simulate === undefined ? {} : { simulate: child.simulate }),
             ...(concurrencyKey === undefined ? {} : { concurrencyKey }),
             ...(child.itemIndex === undefined ? {} : { itemIndex: child.itemIndex }),
             ...(child.replaces === undefined ? {} : { replaces: child.replaces }),

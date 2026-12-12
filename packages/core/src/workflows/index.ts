@@ -77,6 +77,7 @@ export type {
   WorkflowShape,
 } from "./shape"
 export { hashWorkflowShape, workflowShape } from "./shape"
+export { actionStepSimulation, childStepSimulation } from "./simulation"
 export {
   snapshotWorkflowActionInput,
   snapshotWorkflowAgentStepInput,
@@ -140,6 +141,7 @@ export type {
   WorkflowRuntimeFacade,
   WorkflowScheduleMapper,
   WorkflowScheduleTriggerDefinition,
+  WorkflowSimulationOf,
   WorkflowSleepNodeDefinition,
   WorkflowSleepUntil,
   WorkflowStepMapper,

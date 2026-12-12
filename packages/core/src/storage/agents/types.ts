@@ -11,6 +11,7 @@ import type {
   LanguageModelTierProbabilities,
 } from "../../models"
 import type { ActionRunFailure, ActionRunParams, ActionRunSimulation } from "../action-runs/types"
+import type { WorkflowRunSimulation } from "../workflow-runs/types"
 
 // ── agent_threads — one conversation with an agent ──────────────────────────────────────────────
 
@@ -1083,6 +1084,8 @@ export type AgentApprovalCall =
       readonly kind: "workflow"
       readonly workflowId: string
       readonly input: JsonObject
+      /** What the call decided for its steps' writebacks on a branch, when it decided. */
+      readonly simulate?: WorkflowRunSimulation
       readonly workflowRunId: string
     }
 

@@ -1902,6 +1902,61 @@
         },
         "required": ["reason"],
         "additionalProperties": false
+      },
+      "WorkflowRunSimulation": {
+        "type": "object",
+        "additionalProperties": {
+          "anyOf": [
+            {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "writeback": {
+                      "description": "Any JSON-compatible value.",
+                      "nullable": true,
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "boolean"
+                        },
+                        {
+                          "type": "array",
+                          "items": {}
+                        },
+                        {
+                          "type": "object",
+                          "additionalProperties": true
+                        }
+                      ]
+                    }
+                  },
+                  "required": ["writeback"],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "fail": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": ["fail"],
+                  "additionalProperties": false
+                }
+              ]
+            },
+            {
+              "$ref": "#/components/schemas/WorkflowRunSimulation"
+            }
+          ]
+        }
       }
     }
   },
@@ -31478,6 +31533,9 @@
                             ]
                           }
                         },
+                        "simulate": {
+                          "$ref": "#/components/schemas/WorkflowRunSimulation"
+                        },
                         "output": {
                           "type": "object",
                           "additionalProperties": {
@@ -34025,6 +34083,9 @@
                             ]
                           }
                         },
+                        "simulate": {
+                          "$ref": "#/components/schemas/WorkflowRunSimulation"
+                        },
                         "output": {
                           "type": "object",
                           "additionalProperties": {
@@ -35315,6 +35376,9 @@
                             ]
                           }
                         },
+                        "simulate": {
+                          "$ref": "#/components/schemas/WorkflowRunSimulation"
+                        },
                         "output": {
                           "type": "object",
                           "additionalProperties": {
@@ -35973,6 +36037,7 @@
     "/api/workflows/{workflowId}/runs": {
       "post": {
         "summary": "Request a workflow run",
+        "description": "Queues a run of the workflow. On a branch, `simulate` decides, by step key, what the writebacks of the actions its steps request do instead of each action's `.simulate()`: production answers it with 409.",
         "tags": ["Workflow Runs"],
         "operationId": "requestWorkflowRun",
         "security": [
@@ -36033,6 +36098,9 @@
                   "runId": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "simulate": {
+                    "$ref": "#/components/schemas/WorkflowRunSimulation"
                   }
                 },
                 "additionalProperties": false,
@@ -36072,6 +36140,9 @@
                   "runId": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "simulate": {
+                    "$ref": "#/components/schemas/WorkflowRunSimulation"
                   }
                 },
                 "additionalProperties": false,
@@ -36111,6 +36182,9 @@
                   "runId": {
                     "type": "string",
                     "minLength": 1
+                  },
+                  "simulate": {
+                    "$ref": "#/components/schemas/WorkflowRunSimulation"
                   }
                 },
                 "additionalProperties": false,
@@ -36192,6 +36266,28 @@
                     }
                   },
                   "required": ["error"],
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Response for status 409",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "code": {
+                      "type": "string",
+                      "enum": ["action.simulated_in_production"],
+                      "description": "Stable machine-readable failure code for programmatic handling."
+                    }
+                  },
+                  "required": ["error", "code"],
                   "additionalProperties": false
                 }
               }
@@ -62563,6 +62659,9 @@
                                       ]
                                     }
                                   },
+                                  "simulate": {
+                                    "$ref": "#/components/schemas/WorkflowRunSimulation"
+                                  },
                                   "workflowRunId": {
                                     "type": "string"
                                   }
@@ -63242,6 +63341,9 @@
                                       }
                                     ]
                                   }
+                                },
+                                "simulate": {
+                                  "$ref": "#/components/schemas/WorkflowRunSimulation"
                                 },
                                 "workflowRunId": {
                                   "type": "string"
@@ -64290,6 +64392,9 @@
                                         }
                                       ]
                                     }
+                                  },
+                                  "simulate": {
+                                    "$ref": "#/components/schemas/WorkflowRunSimulation"
                                   },
                                   "workflowRunId": {
                                     "type": "string"

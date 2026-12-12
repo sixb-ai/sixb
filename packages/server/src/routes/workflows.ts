@@ -39,7 +39,7 @@ import {
   handleFileContentQueryValidationError,
 } from "../files/content"
 import { OPENAPI_TAGS } from "../openapi/tags"
-import { ErrorResponseSchema } from "../schemas/common"
+import { codedErrorResponseSchema, ErrorResponseSchema } from "../schemas/common"
 import { FileContentQuerySchema } from "../schemas/files"
 import {
   CancelWorkflowRunBodySchema,
@@ -125,6 +125,7 @@ function serializeWorkflowRunDetail(run: WorkflowRunView) {
   return {
     ...serializeWorkflowRunSummary(run),
     input: run.input,
+    simulate: run.simulate,
     output: run.output,
   }
 }
@@ -1085,6 +1086,7 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
             workflowId: params.workflowId,
             input: parsedBody.input ?? {},
             ...(parsedBody.runId === undefined ? {} : { runId: parsedBody.runId }),
+            ...(parsedBody.simulate === undefined ? {} : { simulate: parsedBody.simulate }),
             source: { type: "manual" } as const,
           }
           const result = await sixb.workflows.requestById(input)
@@ -1108,10 +1110,15 @@ export function registerWorkflowRoutes(app: Elysia, host: SixbHostView) {
           400: ErrorResponseSchema,
           403: ErrorResponseSchema,
           404: ErrorResponseSchema,
+          409: codedErrorResponseSchema(["action.simulated_in_production"]),
           501: ErrorResponseSchema,
         },
         detail: {
           summary: "Request a workflow run",
+          description:
+            "Queues a run of the workflow. On a branch, `simulate` decides, by step key, what " +
+            "the writebacks of the actions its steps request do instead of each action's " +
+            "`.simulate()`: production answers it with 409.",
           tags: [OPENAPI_TAGS.workflowRuns.name],
           operationId: "requestWorkflowRun",
           security: accessTokenSecurityRequirement("requestWorkflowRun"),

@@ -1699,9 +1699,14 @@ from disk and checked against its SHA-256; on a terminal, stderr shows how far i
   sixb workflows list
   sixb workflows get <workflow-id>
   sixb workflows start <workflow-id> [--file <path|->] [--run-id <id>]
+                                   [--writeback <step>=<json>]... [--fail <step>=<message>]...
 
 The JSON file contains the workflow input object. Use - to read standard input. A start that waits
-for the user's approval prints \`"status": "awaiting_approval"\` and exits with code 4.`,
+for the user's approval prints \`"status": "awaiting_approval"\` and exits with code 4.
+
+On a branch, --writeback answers the writeback of the Action a step requests with that JSON reply,
+and --fail fails it with that message, instead of the Action's \`.simulate()\`. Repeat them for
+several steps; name a child workflow's step through its own, such as \`remind.sendEmail\`.`,
   users: `Usage:
   sixb users list [options]
   sixb users search <text> [options]
@@ -5294,19 +5299,64 @@ async function workflows(api, args) {
     const {
       positionals: [workflowId],
       options
-    } = parseCommandArgs(rest, { "--file": "string", "--run-id": "string" }, "workflows start", 1);
+    } = parseCommandArgs(rest, {
+      "--file": "string",
+      "--run-id": "string",
+      "--writeback": "strings",
+      "--fail": "strings"
+    }, "workflows start", 1);
     const input = options["--file"] ? await readJson(options["--file"]) : {};
     if (Array.isArray(input) || typeof input !== "object" || input === null) {
       fail("Workflow input must be a JSON object.");
     }
+    const simulate = parseStepSimulations(options["--writeback"] ?? [], options["--fail"] ?? []);
     const runId = options["--run-id"] ?? `run_${randomUUID4()}`;
     return writeRequestResult(await api.post(`/api/workflows/${idSegment(workflowId)}/runs`, {
       input,
-      runId
+      runId,
+      ...simulate === undefined ? {} : { simulate }
     }));
   }
   fail(`Unknown workflows command '${sub}'.`);
 }
+function parseStepSimulations(writebacks, failures) {
+  if (writebacks.length === 0 && failures.length === 0)
+    return;
+  const simulate = {};
+  const decide = (flag, value, decision) => {
+    const separator = value.indexOf("=");
+    const path = separator > 0 ? value.slice(0, separator).split(".") : [];
+    if (path.some((key) => key.length === 0) || path.length === 0) {
+      fail(`${flag} takes <step>=<value>, such as ${flag} createInvoice=${EXAMPLES[flag]}.`);
+    }
+    let parent = simulate;
+    for (const key of path.slice(0, -1)) {
+      const child = parent[key] ?? {};
+      parent[key] = child;
+      parent = child;
+    }
+    const step = path.at(-1) ?? "";
+    if (parent[step] !== undefined)
+      fail(`Step '${path.join(".")}' is decided twice: give it once.`);
+    parent[step] = decision(value.slice(separator + 1));
+  };
+  for (const value of writebacks) {
+    decide("--writeback", value, (text) => {
+      try {
+        return { writeback: JSON.parse(text) };
+      } catch {
+        return fail(`--writeback must give the step's writeback reply as JSON, such as ` + `createInvoice=${EXAMPLES["--writeback"]}.`);
+      }
+    });
+  }
+  for (const value of failures)
+    decide("--fail", value, (text) => ({ fail: text }));
+  return simulate;
+}
+var EXAMPLES = {
+  "--writeback": `'{"id":"inv_1"}'`,
+  "--fail": `"Customer not found"`
+};
 
 // src/commands/index.ts
 var COMMANDS = {

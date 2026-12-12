@@ -3,6 +3,7 @@ import {
   ACTION_RUN_FAILURE_CODES,
   ACTION_RUN_PHASES,
   type ActionRunFailure,
+  type WorkflowRunSimulation,
 } from "@sixb/core/storage"
 import { z } from "zod"
 import {
@@ -40,6 +41,15 @@ export const ActionRunSimulationSchema = z.union([
   z.object({ writeback: JsonValueSchema }).strict(),
   z.object({ fail: z.string().trim().min(1) }).strict(),
 ])
+
+/**
+ * On a branch, what the writebacks of the actions a run's steps request do, by step key: an action
+ * step's `{ writeback }` or `{ fail }`, or a child step's own decision. The server checks it against
+ * the workflow.
+ */
+export const WorkflowRunSimulationSchema: z.ZodType<WorkflowRunSimulation> = z.lazy(() =>
+  z.record(z.union([ActionRunSimulationSchema, WorkflowRunSimulationSchema]))
+)
 
 export const RequestActionBodySchema = z.object({
   subject: ActionSubjectSchema.optional(),

@@ -6,6 +6,7 @@ import {
   type WorkflowRunFailureCode,
 } from "@sixb/core/storage"
 import { z } from "zod"
+import { WorkflowRunSimulationSchema } from "./actions"
 import { AgentMessagePartSchema, AgentRunFailureSchema } from "./agents"
 import { AiCostSummarySchema } from "./ai-accounting"
 import { AiUsageSummarySchema } from "./ai-usage"
@@ -60,6 +61,7 @@ export const RequestWorkflowRunBodySchema = z
     input: WorkflowIOSnapshotSchema.optional(),
     /** Names the run: a request repeated with the same id returns that run instead of another. */
     runId: z.string().trim().min(1).optional(),
+    simulate: WorkflowRunSimulationSchema.optional(),
   })
   .default({})
 
@@ -248,6 +250,8 @@ const WorkflowRunRetrySchema = z.union([
 
 export const WorkflowRunDetailSchema = WorkflowRunSummarySchema.extend({
   input: WorkflowIOSnapshotSchema,
+  /** What the request decided for its steps' writebacks on a branch, when it decided. */
+  simulate: WorkflowRunSimulationSchema.optional(),
   output: WorkflowIOSnapshotSchema.optional(),
   /** A queued run held by its workflow's concurrency limit: the runs of its key ahead of it. */
   waitingBehind: z.number().int().positive().optional(),

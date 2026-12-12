@@ -22,19 +22,88 @@ export async function workflows(api: ApiClient, args: readonly string[]): Promis
     const {
       positionals: [workflowId],
       options,
-    } = parseCommandArgs(rest, { "--file": "string", "--run-id": "string" }, "workflows start", 1)
+    } = parseCommandArgs(
+      rest,
+      {
+        "--file": "string",
+        "--run-id": "string",
+        "--writeback": "strings",
+        "--fail": "strings",
+      },
+      "workflows start",
+      1
+    )
     const input: unknown = options["--file"] ? await readJson(options["--file"]) : {}
     if (Array.isArray(input) || typeof input !== "object" || input === null) {
       fail("Workflow input must be a JSON object.")
     }
+    const simulate = parseStepSimulations(options["--writeback"] ?? [], options["--fail"] ?? [])
+
     // Every start names its run, so a repeated request returns the same run instead of another.
     const runId = options["--run-id"] ?? `run_${randomUUID()}`
     return writeRequestResult(
       await api.post(`/api/workflows/${idSegment(workflowId)}/runs`, {
         input,
         runId,
+        ...(simulate === undefined ? {} : { simulate }),
       })
     )
   }
   fail(`Unknown workflows command '${sub}'.`)
+}
+
+type StepSimulations = {
+  [stepKey: string]: StepSimulations | { writeback: unknown } | { fail: string }
+}
+
+/**
+ * What `--writeback <step>=<json>` and `--fail <step>=<message>` decide, by step key: a dotted path
+ * reaches a child workflow's step. The server checks the steps against the workflow.
+ */
+function parseStepSimulations(
+  writebacks: readonly string[],
+  failures: readonly string[]
+): StepSimulations | undefined {
+  if (writebacks.length === 0 && failures.length === 0) return undefined
+
+  const simulate: StepSimulations = {}
+  const decide = (flag: string, value: string, decision: (text: string) => object) => {
+    const separator = value.indexOf("=")
+    const path = separator > 0 ? value.slice(0, separator).split(".") : []
+    if (path.some((key) => key.length === 0) || path.length === 0) {
+      fail(`${flag} takes <step>=<value>, such as ${flag} createInvoice=${EXAMPLES[flag]}.`)
+    }
+
+    let parent = simulate
+    for (const key of path.slice(0, -1)) {
+      const child = parent[key] ?? {}
+      parent[key] = child
+      parent = child as StepSimulations
+    }
+
+    const step = path.at(-1) ?? ""
+    if (parent[step] !== undefined) fail(`Step '${path.join(".")}' is decided twice: give it once.`)
+    parent[step] = decision(value.slice(separator + 1)) as StepSimulations
+  }
+
+  for (const value of writebacks) {
+    decide("--writeback", value, (text) => {
+      try {
+        return { writeback: JSON.parse(text) }
+      } catch {
+        return fail(
+          `--writeback must give the step's writeback reply as JSON, such as ` +
+            `createInvoice=${EXAMPLES["--writeback"]}.`
+        )
+      }
+    })
+  }
+  for (const value of failures) decide("--fail", value, (text) => ({ fail: text }))
+
+  return simulate
+}
+
+const EXAMPLES: Readonly<Record<string, string>> = {
+  "--writeback": `'{"id":"inv_1"}'`,
+  "--fail": `"Customer not found"`,
 }

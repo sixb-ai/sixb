@@ -213,3 +213,63 @@ describe("actions request --writeback and --fail", () => {
     expect(requests).toEqual([])
   })
 })
+
+describe("workflows start --writeback and --fail", () => {
+  test("send what the request decides for each step, a child's step by its dotted path", async () => {
+    const { api, requests } = serveActions({})
+    const stdout = spyOn(process.stdout, "write").mockImplementation(() => true)
+
+    try {
+      await workflows(api, [
+        "start",
+        "bill-invoice",
+        "--run-id",
+        "run_1",
+        "--writeback",
+        'sendInvoice={"externalId":"qb_7"}',
+        "--writeback",
+        "remind.emailCustomer=null",
+        "--fail",
+        "remind.notifyOwner=Owner not found",
+      ])
+    } finally {
+      stdout.mockRestore()
+    }
+
+    expect(requests).toEqual([
+      {
+        path: "/api/workflows/bill-invoice/runs",
+        body: {
+          input: {},
+          runId: "run_1",
+          simulate: {
+            sendInvoice: { writeback: { externalId: "qb_7" } },
+            remind: {
+              emailCustomer: { writeback: null },
+              notifyOwner: { fail: "Owner not found" },
+            },
+          },
+        },
+      },
+    ])
+  })
+
+  test.each([
+    [["--writeback", '{"externalId":"qb_7"}'], "--writeback takes <step>=<value>"],
+    [["--fail", "remind.=No"], "--fail takes <step>=<value>"],
+    [["--writeback", "sendInvoice={oops"], "--writeback must give the step's writeback reply"],
+    [
+      ["--writeback", "sendInvoice={}", "--fail", "sendInvoice=No"],
+      "Step 'sendInvoice' is decided twice",
+    ],
+  ])("refuse %p before calling the API", async (flags, message) => {
+    const { api, requests } = serveActions({})
+
+    const error = await workflows(api, ["start", "bill-invoice", ...flags]).catch(
+      (caught: unknown) => caught
+    )
+
+    expect((error as CliError).body.message).toStartWith(message)
+    expect(requests).toEqual([])
+  })
+})

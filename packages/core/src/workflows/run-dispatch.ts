@@ -13,6 +13,7 @@ import type {
   Storage,
   WorkflowRunJoinRecord,
   WorkflowRunRecord,
+  WorkflowRunSimulation,
   WorkflowRunStorage,
 } from "../storage"
 import { WorkflowRunError } from "../storage"
@@ -57,6 +58,8 @@ interface DispatchWorkflowRunInput {
   readonly events: DomainEventLog
   readonly runId?: string
   readonly input?: Readonly<Record<string, unknown>>
+  /** What the request decided for its steps' writebacks, admitted against the workflow. */
+  readonly simulate?: WorkflowRunSimulation
   readonly source?: WorkflowRunSource
   /**
    * The artifacts among these that the run's requester may change, to check a new run's input as
@@ -74,6 +77,7 @@ interface DispatchWorkflowRunInput {
 interface PreparedWorkflowRun {
   readonly runId: string
   readonly snapshot: WorkflowIOSnapshot
+  readonly simulate?: WorkflowRunSimulation
   /** Computed once, here, and stored with the run. */
   readonly concurrencyKey?: string
 }
@@ -171,6 +175,7 @@ function prepareWorkflowRun(input: DispatchWorkflowRunInput): PreparedWorkflowRu
   return {
     runId: resolveWorkflowRunId(input.runId),
     snapshot,
+    ...(input.simulate === undefined ? {} : { simulate: input.simulate }),
     ...(concurrencyKey === undefined ? {} : { concurrencyKey }),
   }
 }
@@ -211,7 +216,9 @@ async function persistWorkflowRun(
 
   const execution = await input.createExecution(`exec_${randomUUID()}`, request.runId)
   const queuedAt = new Date()
-  const joinKey = input.workflow.concurrency?.join ? request.concurrencyKey : undefined
+  // A request that decided its writebacks runs as it decided: it joins no run, and none joins it.
+  const joins = input.workflow.concurrency?.join && request.simulate === undefined
+  const joinKey = joins ? request.concurrencyKey : undefined
 
   try {
     return await runAdmissionTransaction(
@@ -268,6 +275,7 @@ async function persistWorkflowRun(
           executionId: execution.id,
           workflowId: input.workflow.id,
           input: request.snapshot,
+          ...(request.simulate === undefined ? {} : { simulate: request.simulate }),
           queuedAt,
           ...(request.concurrencyKey === undefined
             ? {}
@@ -300,7 +308,7 @@ async function answerRunId(
   })
 
   if (named.run) {
-    assertExistingWorkflowRun(named.run, input.workflow.id, request.snapshot)
+    assertExistingWorkflowRun(named.run, input.workflow.id, request)
     return { run: named.run, created: false }
   }
 
@@ -318,7 +326,11 @@ async function answerJoin(
   request: PreparedWorkflowRun,
   join: WorkflowRunJoinRecord
 ): Promise<Extract<PersistedWorkflowRun, { readonly joined: true }>> {
-  if (join.workflowId !== input.workflow.id || !isDeepStrictEqual(join.input, request.snapshot)) {
+  const sameRequest =
+    join.workflowId === input.workflow.id &&
+    isDeepStrictEqual(join.input, request.snapshot) &&
+    request.simulate === undefined
+  if (!sameRequest) {
     throw new WorkflowValidationError(
       `[Sixb] Workflow run '${request.runId}' already exists with a different request payload.`
     )
@@ -379,9 +391,13 @@ function resolveWorkflowRunId(runId: string | undefined): string {
 function assertExistingWorkflowRun(
   existing: WorkflowRunRecord,
   workflowId: string,
-  input: WorkflowRunRecord["input"]
+  request: PreparedWorkflowRun
 ): void {
-  if (existing.workflowId !== workflowId || !isDeepStrictEqual(existing.input, input)) {
+  const sameRequest =
+    existing.workflowId === workflowId &&
+    isDeepStrictEqual(existing.input, request.snapshot) &&
+    isDeepStrictEqual(existing.simulate, request.simulate)
+  if (!sameRequest) {
     throw new WorkflowValidationError(
       `[Sixb] Workflow run '${existing.id}' already exists with a different request payload.`
     )

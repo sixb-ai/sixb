@@ -74,6 +74,31 @@ export const invoiceReminder = defineWorkflow("invoice-reminder")
 
 For a global action, return only `params`.
 
+On a [branch](../deployment/branches.md), the action's writeback is
+[simulated](../actions/overview.md#test-on-a-branch). To try other replies, decide them by step key
+when you request the run. A child workflow's steps are nested under its own step's key:
+
+```ts
+await sixb.workflows.request(invoiceReminder, {
+  input: { invoice },
+  simulate: {
+    sendReminder: { fail: "Mailbox full" }, // or { writeback: { … } }
+    escalate: { notifyOwner: { writeback: { messageId: "m_1" } } }, // a child workflow's step
+  },
+})
+```
+
+```bash
+sixb workflows start invoice-reminder --file input.json --fail sendReminder="Mailbox full" \
+  --writeback escalate.notifyOwner='{"messageId":"m_1"}'
+```
+
+- Steps you leave out use their action's `.simulate()`. The keys and replies are typed by the
+  workflow, and the decision applies on every retry of the run.
+- It is part of the request: the same `runId` with another decision is refused, and the run joins
+  no [queued run](concurrency.md).
+- Production refuses it with [`action.simulated_in_production`](../errors/overview.md#error-catalog).
+
 ## Add an AI task
 
 Use `defineAgentStep()` when a task needs an AI model to work with tools. Declare the input and
