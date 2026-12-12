@@ -16,6 +16,7 @@ import { RequestBodyTooLargeError } from "./request-body"
 /** Explicit transport policy for coded failures that are safe to surface as non-500 responses. */
 const HTTP_STATUS_BY_ERROR_CODE: Partial<Record<SixbErrorCode, number>> = {
   "action.run_in_progress": 409,
+  "action.simulated_in_production": 409,
   "agent.search_unavailable": 501,
   "branch.attached": 409,
   "branch.attachment_ended": 409,

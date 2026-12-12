@@ -1,5 +1,11 @@
 import { randomUUID } from "node:crypto"
-import type { ActionRunParams, ActionRunRecord, CreateExecutionInput, Storage } from "../storage"
+import type {
+  ActionRunParams,
+  ActionRunRecord,
+  ActionRunSimulation,
+  CreateExecutionInput,
+  Storage,
+} from "../storage"
 import { ActionRunError } from "../storage"
 import { actionRunRequestsEqual } from "../storage/action-runs/idempotency"
 import type { ExecutionRecord } from "../storage/executions"
@@ -12,12 +18,14 @@ export interface ActionRunRequestPayload {
   readonly actionId: string
   readonly subject: ActionSubject
   readonly params: ActionRunParams
+  /** What the request decided for the writeback on a branch, when it decided. */
+  readonly simulate?: ActionRunSimulation
 }
 
 /** A run that already exists under a requested run id, recorded or still executing. */
 export type ExistingActionRun = Pick<
   ActionRunRecord,
-  "id" | "executionId" | "actionId" | "subject" | "params"
+  "id" | "executionId" | "actionId" | "subject" | "params" | "simulate"
 >
 
 /** Refuses an existing run the requesting caller may not have. */
@@ -98,6 +106,7 @@ export async function persistActionRun(input: PersistActionRunInput): Promise<Pe
       actionId: payload.actionId,
       subject: payload.subject,
       params: payload.params,
+      ...(payload.simulate === undefined ? {} : { simulate: payload.simulate }),
       idempotencyKey: createActionRunIdempotencyKey(projectId, runId),
     },
     execution,

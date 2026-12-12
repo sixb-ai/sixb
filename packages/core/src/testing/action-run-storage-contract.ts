@@ -4,6 +4,7 @@ import type {
   ActionRunFailure,
   ActionRunPhase,
   ActionRunRecord,
+  ActionRunSimulation,
   RecordActionRunInput,
   Storage,
 } from "../storage"
@@ -47,7 +48,7 @@ function failure<TPhase extends ActionRunPhase>(
 type RunOverrides = Partial<
   Pick<
     TestActionRunInput,
-    "actionId" | "subject" | "phase" | "startedAt" | "finishedAt" | "writeback"
+    "actionId" | "subject" | "phase" | "startedAt" | "finishedAt" | "simulate" | "writeback"
   >
 > &
   (
@@ -173,6 +174,8 @@ export function runActionRunStorageContractSuite<TStorage extends ActionRunStora
               source: "upstream" as "declared",
             },
           },
+          { ...succeeded, simulate: { fail: "" } },
+          { ...succeeded, simulate: { writeback: null, fail: "no" } as never },
         ]
         for (const input of invalid) {
           await expect(storage.actionRuns.record(input)).rejects.toThrow()
@@ -271,6 +274,28 @@ export function runActionRunStorageContractSuite<TStorage extends ActionRunStora
           expect(recorded).toMatchObject({ status: "succeeded", phase: "commit", writeback })
           await expect(storage.actionRuns.getById({ projectId, id })).resolves.toEqual(recorded)
         }
+      })
+    })
+
+    // A request decides the writeback on a branch, and the decision is part of its request. Guard
+    // check: stop storing a provider's `simulate` column, and this fails for that provider.
+    test("records what a request decided for the writeback", async () => {
+      await withStorage(async (storage) => {
+        const decisions: readonly ActionRunSimulation[] = [
+          { writeback: { externalInvoiceId: "qb_7", lines: [1, null] } },
+          { fail: "Customer not found" },
+        ]
+
+        for (const [index, simulate] of decisions.entries()) {
+          const id = `act_decided_${index}`
+          const recorded = await recordTestActionRun(storage, run(id, { simulate }))
+
+          expect(recorded.simulate).toEqual(simulate)
+          await expect(storage.actionRuns.getById({ projectId, id })).resolves.toEqual(recorded)
+        }
+
+        const undecided = await recordTestActionRun(storage, run("act_undecided"))
+        expect("simulate" in undecided).toBe(false)
       })
     })
 

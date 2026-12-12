@@ -9,6 +9,7 @@ export interface ActionRequestToPrepare {
   readonly actionId: string
   readonly subject?: PreparedActionRequest["subject"]
   readonly params?: Record<string, unknown>
+  readonly simulate?: PreparedActionRequest["simulate"]
 }
 
 export interface WorkflowRequestToPrepare {

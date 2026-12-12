@@ -1661,13 +1661,18 @@ History options:
   actions: `Usage:
   sixb actions list [--type <object-type>]
   sixb actions get <action-id>
-  sixb actions request <action-id> [--subject-type <type> --subject-id <id>] [--file <path|->] [--run-id <id>]
+  sixb actions request <action-id> [--subject <id> [--type <object-type>]] [--file <path|->] [--run-id <id>]
+                                  [--writeback <json> | --fail <message>]
 
 \`actions get\` includes inputSchema, the exact JSON shape accepted by the Action. The JSON file
 contains that parameter object; use - to read standard input. \`actions request\` runs the Action
 and prints its finished run, with its status and any error. It waits at most 25 seconds: a run that
 takes longer keeps running, and the error names the run to read with \`action-runs get\`. A request
-that waits for the user's approval prints \`"status": "awaiting_approval"\` and exits with code 4.`,
+that waits for the user's approval prints \`"status": "awaiting_approval"\` and exits with code 4.
+
+--subject names the object the Action acts on, in the Action's type; --type names its subtype when
+it has one. On a branch, --writeback answers the Action's writeback with that JSON reply, and
+--fail fails it with that message, instead of the Action's \`.simulate()\`.`,
   "action-runs": `Usage:
   sixb action-runs list [options]
   sixb action-runs get <run-id>
@@ -2021,34 +2026,36 @@ async function actions(api, args, requestWaitMs = ACTION_REQUEST_WAIT_MS) {
   }
   if (sub === "request") {
     const { positionals, options } = parseCommandArgs(rest, {
-      "--subject-type": "string",
-      "--subject-id": "string",
+      "--subject": "string",
+      "--type": "string",
       "--file": "string",
-      "--run-id": "string"
+      "--run-id": "string",
+      "--writeback": "string",
+      "--fail": "string"
     }, "actions request", 1);
     const actionId = positionals[0] ?? "";
-    const subjectType = options["--subject-type"];
-    const subjectId = options["--subject-id"];
-    const paramsSource = options["--file"];
+    const subjectId = options["--subject"];
     const runId = options["--run-id"];
-    if (Boolean(subjectType) !== Boolean(subjectId)) {
-      fail("--subject-type and --subject-id must be provided together.");
-    }
-    const params = paramsSource ? await readJson(paramsSource) : {};
+    const params = options["--file"] ? await readJson(options["--file"]) : {};
     if (Array.isArray(params) || typeof params !== "object" || params === null) {
       fail("Action params must be a JSON object.");
     }
+    const simulate = parseSimulation(options["--writeback"], options["--fail"]);
+    if (options["--type"] && !subjectId)
+      fail("--type names the --subject's type: give both.");
+    const subject = subjectId ? await objectSubject(api, actionId, subjectId, options["--type"]) : undefined;
     const requestedRunId = runId ?? `act_${randomUUID3()}`;
     const waiting = AbortSignal.timeout(requestWaitMs);
     try {
       return writeRequestResult(await api.post(`/api/actions/${idSegment(actionId)}`, {
         params,
-        ...subjectType && subjectId ? { subject: { kind: "object", objectTypeId: subjectType, primaryId: subjectId } } : {},
-        runId: requestedRunId
+        ...subject ? { subject } : {},
+        runId: requestedRunId,
+        ...simulate ? { simulate } : {}
       }, { signal: waiting }));
     } catch (error) {
       if (!waiting.aborted)
-        throw subjectType ? error : withSubjectHint(error);
+        throw subject ? error : withSubjectHint(error);
       throw new CliError({
         code: "action_wait_timeout",
         message: `Action run '${requestedRunId}' did not finish within ${requestWaitMs / 1000} ` + "seconds. It was not cancelled.",
@@ -2058,6 +2065,29 @@ async function actions(api, args, requestWaitMs = ACTION_REQUEST_WAIT_MS) {
   }
   fail(`Unknown actions command '${sub}'.`);
 }
+async function objectSubject(api, actionId, primaryId, objectTypeId) {
+  if (objectTypeId)
+    return { kind: "object", objectTypeId, primaryId };
+  const action = asRecord5(await api.get(`/api/actions/${idSegment(actionId)}`));
+  if (typeof action.objectTypeId !== "string") {
+    fail(`Action '${actionId}' acts on no object: request it without --subject.`);
+  }
+  return { kind: "object", objectTypeId: action.objectTypeId, primaryId };
+}
+function parseSimulation(writeback, failure) {
+  if (writeback !== undefined && failure !== undefined) {
+    fail("--writeback and --fail each decide the writeback: give one.");
+  }
+  if (failure !== undefined)
+    return { fail: failure };
+  if (writeback === undefined)
+    return;
+  try {
+    return { writeback: JSON.parse(writeback) };
+  } catch {
+    fail(`--writeback must be the writeback's reply as JSON, such as '{"id":"inv_1"}'.`);
+  }
+}
 function withSubjectHint(error) {
   if (!(error instanceof CliError) || error.body.hint !== undefined)
     return error;
@@ -2065,7 +2095,7 @@ function withSubjectHint(error) {
     return error;
   return new CliError({
     ...error.body,
-    hint: "Name it with --subject-type <type> --subject-id <id>: the --file JSON holds only its params."
+    hint: "Name it with --subject <id>: the --file JSON holds only its params."
   }, error.exitCode);
 }
 

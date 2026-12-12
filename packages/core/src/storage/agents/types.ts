@@ -10,7 +10,7 @@ import type {
   LanguageModelTier,
   LanguageModelTierProbabilities,
 } from "../../models"
-import type { ActionRunFailure, ActionRunParams } from "../action-runs/types"
+import type { ActionRunFailure, ActionRunParams, ActionRunSimulation } from "../action-runs/types"
 
 // ── agent_threads — one conversation with an agent ──────────────────────────────────────────────
 
@@ -1073,6 +1073,8 @@ export type AgentApprovalCall =
       readonly actionId: string
       readonly subject: ActionSubject
       readonly params: ActionRunParams
+      /** What the call decided for the writeback on a branch, when it decided. */
+      readonly simulate?: ActionRunSimulation
       readonly actionRunId: string
       /** `external` when the action has a writeback or effects: it reaches beyond Sixb. */
       readonly effect: "ontology" | "external"

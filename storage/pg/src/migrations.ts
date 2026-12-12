@@ -516,6 +516,7 @@ export const postgresStorageMigrations = defineStorageMigrations<PostgresMigrati
     pgSql("139-run-claims", runClaimsSql),
     pgSql("140-jobs", jobsSql),
     pgSql("141-simulated-action-writebacks", simulatedActionWritebacksSql),
+    pgSql("142-action-run-simulations", actionRunSimulationsSql),
   ],
 })
 
@@ -689,5 +690,8 @@ import linksFullKeyIndexesSql from "./migrations/138-links-full-key-indexes.sql"
 import runClaimsSql from "./migrations/139-run-claims.sql" with { type: "text" }
 import jobsSql from "./migrations/140-jobs.sql" with { type: "text" }
 import simulatedActionWritebacksSql from "./migrations/141-simulated-action-writebacks.sql" with {
+  type: "text",
+}
+import actionRunSimulationsSql from "./migrations/142-action-run-simulations.sql" with {
   type: "text",
 }

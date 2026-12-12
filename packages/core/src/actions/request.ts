@@ -1,6 +1,7 @@
 import { getCallerArtifacts } from "../artifacts/caller"
 import { updatableArtifactIds } from "../artifacts/execution"
 import { AuthorizationError, assertAuthorized } from "../authorization"
+import { createSixbError } from "../errors/internal"
 import {
   getAuthorizationRef,
   type ResolvedRuntimeAuthorization,
@@ -20,7 +21,13 @@ import type { ObjectTypeWithPropertyTokens } from "../ontology/tokens"
 import type { SixbRuntimeContext } from "../runtime/types"
 import { assertParamArtifactsUpdatable } from "../shared/params/artifact-refs"
 import { assertParamUsersActive } from "../shared/params/user-refs"
-import { type ActionRunRecord, ObjectNotFoundError, objectBatchKey } from "../storage"
+import {
+  type ActionRunRecord,
+  type ActionRunSimulation,
+  ObjectNotFoundError,
+  objectBatchKey,
+} from "../storage"
+import { normalizeActionRunSimulation } from "../storage/action-runs/record"
 import type { ActionRunParams } from "../storage/action-runs/types"
 import {
   assertObjectReadOutputWithinLimit,
@@ -45,6 +52,11 @@ import {
 
 export interface RequestActionOptions {
   readonly runId?: string
+  /**
+   * On a branch, what the writeback does instead of the Action's `.simulate()`: answer with
+   * `writeback`, or fail with `fail`. Production calls the writeback, and refuses this.
+   */
+  readonly simulate?: ActionRunSimulation
   /**
    * Cancels the run before its irreversible boundary: a succeeded writeback, or the commit of an
    * Action without one. Past it, the run finishes whatever this signal does.
@@ -92,7 +104,12 @@ export async function requestAction(
   const executor = getActionRunExecutor(runtime)
   request.signal?.throwIfAborted()
 
-  const payload = { actionId, subject, params: actionParams }
+  const payload = {
+    actionId,
+    subject,
+    params: actionParams,
+    ...(admitted.simulate === undefined ? {} : { simulate: admitted.simulate }),
+  }
   const paramSchemas = Object.fromEntries(
     Object.entries(action.params).map(([paramId, param]) => [paramId, param.schema])
   )
@@ -185,6 +202,8 @@ export interface PreparedActionRequest {
   readonly actionId: string
   readonly subject: ActionSubject
   readonly params: ActionRunParams
+  /** What the request decided for the writeback on a branch, when it decided. */
+  readonly simulate?: ActionRunSimulation
   /** `external` when the Action has a writeback or effects: it reaches beyond Sixb. */
   readonly effect: "ontology" | "external"
 }
@@ -196,14 +215,16 @@ export interface PreparedActionRequest {
 export async function prepareActionRequest(
   runtime: SixbRuntimeContext,
   execution: ExecutionContext,
-  input: Pick<RequestActionInput, "actionId" | "subject" | "params">
+  input: Pick<RequestActionInput, "actionId" | "subject" | "params" | "simulate">
 ): Promise<PreparedActionRequest> {
-  const { action, subject, actionParams } = await admitActionRequest(runtime, execution, input)
+  const admitted = await admitActionRequest(runtime, execution, input)
+  const { action, subject, actionParams, simulate } = admitted
 
   return {
     actionId: action.id,
     subject,
     params: actionParams,
+    ...(simulate === undefined ? {} : { simulate }),
     effect:
       action.phases.writeback !== undefined || action.phases.effects !== undefined
         ? "external"
@@ -279,6 +300,7 @@ async function admitActionRequest(
   }
 
   const actionParams = normalizeActionParams(runtime, action.params, rawParams, pathPrefix)
+  const simulate = admitSimulation(runtime, action, request.simulate)
 
   if (authorization.type !== "delegated") {
     await assertNamedObjectsVisible({
@@ -300,6 +322,38 @@ async function admitActionRequest(
     subject,
     pathPrefix,
     actionParams,
+    simulate,
+  }
+}
+
+/**
+ * What a request decides for the writeback holds only where the writeback is not called: on a
+ * branch, for an Action that has one.
+ */
+function admitSimulation(
+  runtime: SixbRuntimeContext,
+  action: ActionDefinition,
+  simulate: ActionRunSimulation | undefined
+): ActionRunSimulation | undefined {
+  if (simulate === undefined) return undefined
+
+  if (!runtime.branch) {
+    throw createSixbError(
+      "action.simulated_in_production",
+      `[Sixb] Action '${action.id}': production calls the writeback, so a request cannot ` +
+        "simulate it. Simulate a writeback on a branch."
+    )
+  }
+  if (!action.phases.writeback) {
+    throw new OntologyValidationError(
+      `Action '${action.id}' has no writeback, so its request cannot simulate one.`
+    )
+  }
+
+  try {
+    return normalizeActionRunSimulation(simulate, `Action '${action.id}' request`)
+  } catch (error) {
+    throw new OntologyValidationError(error instanceof Error ? error.message : String(error))
   }
 }
 
@@ -448,6 +502,7 @@ function snapshotActionRequest(input: RequestActionInput): {
   readonly subject: ActionSubject
   readonly params: Record<string, unknown>
   readonly runId?: string
+  readonly simulate?: ActionRunSimulation
   readonly signal?: AbortSignal
   readonly onRequested?: (runId: string) => void | Promise<void>
 } {
@@ -455,6 +510,7 @@ function snapshotActionRequest(input: RequestActionInput): {
   const subject = input.subject
   const params = input.params
   const runId = input.runId
+  const simulate = input.simulate
   const signal = input.signal
   const onRequested = input.onRequested
   return {
@@ -463,6 +519,7 @@ function snapshotActionRequest(input: RequestActionInput): {
       subject: subject ?? { kind: "none" },
       params: params ?? {},
       ...(runId === undefined ? {} : { runId }),
+      ...(simulate === undefined ? {} : { simulate }),
     }),
     ...(signal === undefined ? {} : { signal }),
     ...(onRequested === undefined ? {} : { onRequested }),

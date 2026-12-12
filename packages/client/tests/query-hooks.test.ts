@@ -276,6 +276,39 @@ describe("actionRunMutationOptions", () => {
     expect(requests).toEqual([expectedRequest])
   })
 
+  // Guard check: drop `simulate` from either branch of `buildActionRunMutationRequest`
+  // (`query-hooks.ts`): that request goes out without it.
+  test.each([
+    {
+      name: "configured",
+      options: { actionId: "approveQuote", simulate: { fail: "Quote expired" } },
+      variables: undefined,
+    },
+    {
+      name: "dynamic",
+      options: {},
+      variables: {
+        path: { actionId: "approveQuote" },
+        body: { simulate: { fail: "Quote expired" } },
+      },
+    },
+  ] as const)("sends what the request decides for the writeback ($name)", async (row) => {
+    const { client, requests } = createActionTestClient()
+    const options = actionRunMutationOptions({ client, ...row.options } as Parameters<
+      typeof actionRunMutationOptions
+    >[0])
+
+    const mutationFn = options.mutationFn as (variables: unknown) => Promise<ActionRunDetail>
+    await mutationFn(row.variables)
+    expect(requests).toEqual([
+      {
+        method: "POST",
+        path: "/api/actions/approveQuote",
+        body: { simulate: { fail: "Quote expired" } },
+      },
+    ])
+  })
+
   test("rejects with ActionRunFailedError when the run failed", async () => {
     const finished = createActionRun({
       status: "failed",

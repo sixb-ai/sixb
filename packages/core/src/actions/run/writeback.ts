@@ -1,5 +1,8 @@
+import { withFailureMessage } from "../../errors/failure-message"
+import { createSixbError } from "../../errors/internal"
 import type { JsonValue } from "../../json"
 import { assertJsonValue, cloneJsonValue } from "../../json"
+import type { ActionRunSimulation } from "../../storage"
 import type { ActionReadRecorder } from "../read-facade"
 import { isObjectActionDefinition } from "../validation"
 import {
@@ -37,9 +40,15 @@ export async function runWritebackPhase(input: WritebackPhaseInput): Promise<voi
   const branch = input.runtime.branch
   state.enter("writeback")
 
+  const requested = state.run.simulate
+
   let result: JsonValue
   try {
-    const reply = branch ? await simulateWriteback(input) : await callWriteback(input, handler)
+    const reply = !branch
+      ? await callWriteback(input, handler)
+      : requested
+        ? answerAsRequested(requested, ids)
+        : await simulateWriteback(input)
 
     result = normalizeWritebackResult(reply)
   } catch (error) {
@@ -59,7 +68,7 @@ export async function runWritebackPhase(input: WritebackPhaseInput): Promise<voi
   const completedAt = new Date()
   state.recordWriteback(
     branch
-      ? { status: "simulated", source: "declared", completedAt, result }
+      ? { status: "simulated", source: requested ? "request" : "declared", completedAt, result }
       : { status: "succeeded", completedAt, result }
   )
 }
@@ -73,6 +82,24 @@ function callWriteback(input: WritebackPhaseInput, handler: RuntimePhaseHandler)
     ...phaseContext(input),
     sixb: toActionRuntimeFacade(input.runtime),
   })
+}
+
+/**
+ * The writeback as its request decided it: the reply to use, or the failure to fail with. The
+ * failure is a writeback's own, so the run ends as a failed writeback does, and its message is the
+ * requester's: it is the run's request, which whoever reads the run reads already.
+ */
+function answerAsRequested(
+  requested: ActionRunSimulation,
+  ids: { readonly actionId: string; readonly runId: string }
+): unknown {
+  if (requested.fail === undefined) return requested.writeback
+
+  const message = `Simulated writeback failure: ${requested.fail}`
+  throw withFailureMessage(
+    createSixbError("action.phase_failed", message, { details: { ...ids, phase: "writeback" } }),
+    message
+  )
 }
 
 /**

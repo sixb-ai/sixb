@@ -88,6 +88,14 @@ export type ActionRunEffectsRecord =
       readonly error?: never
     }
 
+/**
+ * What a run's request decided for its writeback on a branch, in place of the Action's
+ * `.simulate()`: the reply to use, or the failure to fail with. Production refuses both.
+ */
+export type ActionRunSimulation =
+  | { readonly writeback: JsonValue; readonly fail?: never }
+  | { readonly fail: string; readonly writeback?: never }
+
 interface ActionRunRecordFields {
   readonly id: string
   readonly projectId: string
@@ -100,6 +108,8 @@ interface ActionRunRecordFields {
   readonly finishedAt: Date
   readonly params: ActionRunParams
   readonly idempotencyKey: string
+  /** What the request decided for the writeback, when it decided: part of the request, as params. */
+  readonly simulate?: ActionRunSimulation
   readonly writeback?: ActionRunWritebackRecord
 }
 
