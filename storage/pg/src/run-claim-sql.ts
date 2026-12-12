@@ -112,7 +112,7 @@ export function claimNextPgRun<TRow extends PgRunExecutionColumns, TRun extends 
 
     while (passed.length < CLAIM_CANDIDATES) {
       const [row] = await tx.unsafe<(TRow & { readonly claimed_at: Date | string })[]>(
-        `SELECT ${table.returning}, now() AS claimed_at FROM ${table.name} r
+        `SELECT ${table.returning}, clock_timestamp() AS claimed_at FROM ${table.name} r
          WHERE project_id = $1
            AND ${readySql(table)}
            AND (available_at IS NULL OR available_at <= now())
