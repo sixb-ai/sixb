@@ -5323,22 +5323,27 @@ function parseStepSimulations(writebacks, failures) {
   if (writebacks.length === 0 && failures.length === 0)
     return;
   const simulate = {};
+  const decided = [];
   const decide = (flag, value, decision) => {
     const separator = value.indexOf("=");
     const path = separator > 0 ? value.slice(0, separator).split(".") : [];
     if (path.some((key) => key.length === 0) || path.length === 0) {
       fail(`${flag} takes <step>=<value>, such as ${flag} createInvoice=${EXAMPLES[flag]}.`);
     }
+    const step = path.join(".");
+    const overlap = decided.find((other) => other === step || step.startsWith(`${other}.`) || other.startsWith(`${step}.`));
+    if (overlap === step)
+      fail(`Step '${step}' is decided twice: give it once.`);
+    if (overlap !== undefined)
+      fail(`Steps '${overlap}' and '${step}' overlap: decide one.`);
+    decided.push(step);
     let parent = simulate;
     for (const key of path.slice(0, -1)) {
       const child = parent[key] ?? {};
       parent[key] = child;
       parent = child;
     }
-    const step = path.at(-1) ?? "";
-    if (parent[step] !== undefined)
-      fail(`Step '${path.join(".")}' is decided twice: give it once.`);
-    parent[step] = decision(value.slice(separator + 1));
+    parent[path.at(-1) ?? ""] = decision(value.slice(separator + 1));
   };
   for (const value of writebacks) {
     decide("--writeback", value, (text) => {
