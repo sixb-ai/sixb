@@ -216,14 +216,16 @@ async function persistWorkflowRun(
 
   const execution = await input.createExecution(`exec_${randomUUID()}`, request.runId)
   const queuedAt = new Date()
+  const joining = input.workflow.concurrency?.join === true && request.concurrencyKey !== undefined
   // A request that decided its writebacks runs as it decided: it joins no run, and none joins it.
-  const joins = input.workflow.concurrency?.join && request.simulate === undefined
-  const joinKey = joins ? request.concurrencyKey : undefined
+  // It still takes the run id's lock below, or a request of that id joining at once would record
+  // a join to another run, under the id of the run it queues.
+  const joinKey = joining && request.simulate === undefined ? request.concurrencyKey : undefined
 
   try {
     return await runAdmissionTransaction(
       input.storage,
-      { joinsQueuedRun: joinKey !== undefined },
+      { joinsQueuedRun: joining },
       async (tx): Promise<PersistedWorkflowRun> => {
         if (!tx.workflowRuns) {
           throw new WorkflowValidationError("[Sixb] Workflow run storage is not configured.")
@@ -232,7 +234,7 @@ async function persistWorkflowRun(
         // The same run id, asked for twice at once by a workflow that joins, whatever the key each
         // asks with: the second waits here, then finds what the first recorded, its run or its
         // join. A workflow that never joins records no join, and its run's primary key dedupes.
-        if (joinKey !== undefined) {
+        if (joining) {
           await tx.workflowRuns.lockRunId({ projectId: input.projectId, id: request.runId })
         }
 

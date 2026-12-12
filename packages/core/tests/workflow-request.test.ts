@@ -15,6 +15,7 @@ import { isSixbError } from "../src/errors/internal"
 import { WorkflowRunError } from "../src/storage"
 import { createTestSixb } from "../src/testing"
 import { WorkflowRunDispatcher } from "../src/workflows/run-dispatch"
+import { actionStepSimulation, childStepSimulation } from "../src/workflows/simulation"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
 const Transaction = defineObjectType({
@@ -205,6 +206,16 @@ describe("sixb.workflows.request", () => {
       null
     )
     expect(await queuedRuns(host)).toHaveLength(0)
+  })
+
+  // Guard check: read `simulate[stepKey]` in `decisionOf` (`workflows/simulation.ts`): a step keyed
+  // `constructor` gets `Object`, which its action request then refuses.
+  test("gives a step only what the request decided for it", () => {
+    const simulate = { sendInvoice: { fail: "No" } }
+
+    expect(actionStepSimulation(simulate, "sendInvoice")).toEqual({ fail: "No" })
+    expect(actionStepSimulation(simulate, "constructor")).toBeUndefined()
+    expect(childStepSimulation(simulate, "valueOf")).toBeUndefined()
   })
 
   test("throws for an unknown workflow", async () => {
