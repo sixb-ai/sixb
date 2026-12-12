@@ -5,7 +5,7 @@ import {
   AGENT_HOLDING_APPROVAL_MODES,
 } from "@sixb/core/storage"
 import { z } from "zod"
-import { ActionRunFailureSchema, ActionSubjectSchema } from "./actions"
+import { ActionRunFailureSchema, ActionRunSimulationSchema, ActionSubjectSchema } from "./actions"
 import { JsonValueSchema, PrincipalSchema, sixbFailureSchema } from "./common"
 
 /**
@@ -33,6 +33,8 @@ export const AgentApprovalCallSchema = z.discriminatedUnion("kind", [
     subject: ActionSubjectSchema,
     /** Normalized: what runs once approved. */
     params: z.record(JsonValueSchema),
+    /** What the call decided for the writeback on a branch, when it decided. */
+    simulate: ActionRunSimulationSchema.optional(),
     actionRunId: z.string(),
     /** `external` when the action has a writeback or effects. */
     effect: z.enum(["ontology", "external"]),

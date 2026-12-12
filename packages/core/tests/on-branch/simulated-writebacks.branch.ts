@@ -2,12 +2,14 @@ import { describe, expect, test } from "bun:test"
 import {
   defineAction,
   defineObjectType,
+  OntologyValidationError,
   param,
   prop,
   SixbHost,
   type SixbHostOptions,
 } from "../../src"
 import { drainActionRuns } from "../../src/actions"
+import { flushSixbErrors } from "../../src/error-reporting/internal"
 import { createTestSixb } from "../../src/testing"
 import { onBranch } from "../helpers/branchable"
 import { createTestRuntimeDeps } from "../test-runtime-deps"
@@ -316,5 +318,160 @@ describe("an action without .simulate() on a branch", () => {
       writeback: { status: "simulated", source: "declared", result: null },
     })
     expect(calls).toBe(0)
+  })
+})
+
+describe("a request that decides the writeback on a branch", () => {
+  test("answers with the request's reply, in place of .simulate()", async () => {
+    const calls = { writebacks: 0, simulations: 0, effects: 0 }
+    const host = await branchHost({ actions: [sendInvoiceAction(calls)] })
+    const sixb = createTestSixb(host)
+    await sixb.objects(Invoice).upsert({ properties: { id: "inv-1", number: "F-1" } })
+
+    const run = await sixb.objects(Invoice).requestAction({
+      id: "inv-1",
+      actionId: "sendInvoice",
+      params: {},
+      simulate: { writeback: { externalId: "qb_requested", status: "overdue" } },
+    })
+
+    expect(run).toMatchObject({
+      status: "succeeded",
+      simulate: { writeback: { externalId: "qb_requested", status: "overdue" } },
+      writeback: {
+        status: "simulated",
+        source: "request",
+        result: { externalId: "qb_requested", status: "overdue" },
+      },
+    })
+    expect(calls).toEqual({ writebacks: 0, simulations: 0, effects: 0 })
+    expect((await sixb.objects(Invoice).get("inv-1"))?.properties.status).toBe("overdue")
+  })
+
+  test("answers for an action that declares no .simulate()", async () => {
+    const send = defineAction("sendInvoice")
+      .on(Invoice)
+      .params({})
+      .writeback(async () => ({ externalId: "real" as string }))
+      .edits(({ objects, subject, writeback }) => {
+        objects(Invoice).byId(subject.primaryId).update({ externalId: writeback.externalId })
+      })
+    const host = await branchHost({ actions: [send] })
+    const sixb = createTestSixb(host)
+    await sixb.objects(Invoice).upsert({ properties: { id: "inv-1" } })
+
+    const run = await sixb.objects(Invoice).requestAction({
+      id: "inv-1",
+      action: send,
+      params: {},
+      simulate: { writeback: { externalId: "qb_7" } },
+    })
+
+    expect(run.status).toBe("succeeded")
+    expect((await sixb.objects(Invoice).get("inv-1"))?.properties.externalId).toBe("qb_7")
+  })
+
+  // Guard check: report every failure in `recordFailure` (`actions/run/run-action.ts`): the
+  // requested failure reaches `onError`.
+  test("fails as a failed writeback, in the requester's words, without reporting it", async () => {
+    const calls = { writebacks: 0, simulations: 0, effects: 0 }
+    const reported: unknown[] = []
+    const host = await branchHost({
+      actions: [sendInvoiceAction(calls)],
+      onError: (error) => {
+        reported.push(error)
+      },
+    })
+    const sixb = createTestSixb(host)
+    await sixb.objects(Invoice).upsert({ properties: { id: "inv-1", status: "draft" } })
+
+    const run = await sixb.objects(Invoice).requestAction({
+      id: "inv-1",
+      actionId: "sendInvoice",
+      params: {},
+      simulate: { fail: "Customer not found" },
+    })
+
+    expect(run).toMatchObject({
+      status: "failed",
+      phase: "writeback",
+      simulate: { fail: "Customer not found" },
+      writeback: { status: "failed" },
+      error: {
+        code: "action.phase_failed",
+        message: "Action execution failed. Simulated writeback failure: Customer not found",
+        details: { phase: "writeback" },
+      },
+    })
+    expect(calls.simulations).toBe(0)
+    expect((await sixb.objects(Invoice).get("inv-1"))?.properties.status).toBe("draft")
+    await flushSixbErrors(host)
+    expect(reported).toEqual([])
+  })
+
+  // Guard check: leave `simulate` out of `actionRunRequestsEqual`
+  // (`storage/action-runs/idempotency.ts`): the second request returns the first one's run.
+  test("is part of the run's request: a repeated run id must decide the same", async () => {
+    const calls = { writebacks: 0, simulations: 0, effects: 0 }
+    const host = await branchHost({ actions: [sendInvoiceAction(calls)] })
+    const sixb = createTestSixb(host)
+    await sixb.objects(Invoice).upsert({ properties: { id: "inv-1" } })
+    const request = { id: "inv-1", actionId: "sendInvoice", params: {}, runId: "act_decided" }
+
+    const first = await sixb
+      .objects(Invoice)
+      .requestAction({ ...request, simulate: { fail: "Customer not found" } })
+    const repeated = await sixb
+      .objects(Invoice)
+      .requestAction({ ...request, simulate: { fail: "Customer not found" } })
+    const changed = await sixb
+      .objects(Invoice)
+      .requestAction({ ...request, simulate: { writeback: { externalId: "x", status: "y" } } })
+      .catch((error: unknown) => error)
+
+    expect(repeated).toEqual(first)
+    expect((changed as Error).message).toContain("already exists with a different request")
+  })
+
+  test.each([
+    ["a reply and a failure at once", { writeback: {}, fail: "no" }],
+    ["a blank failure", { fail: " " }],
+    ["a reply that is not JSON", { writeback: { at: new Date(0) } }],
+    ["neither", {}],
+  ])("refuses %s before anything runs", async (_case, simulate) => {
+    const calls = { writebacks: 0, simulations: 0, effects: 0 }
+    const host = await branchHost({ actions: [sendInvoiceAction(calls)] })
+    const sixb = createTestSixb(host)
+    await sixb.objects(Invoice).upsert({ properties: { id: "inv-1" } })
+
+    const refused = await sixb
+      .objects(Invoice)
+      .requestAction({
+        id: "inv-1",
+        actionId: "sendInvoice",
+        params: {},
+        simulate: simulate as never,
+      })
+      .catch((error: unknown) => error)
+
+    expect(refused).toBeInstanceOf(OntologyValidationError)
+    expect((await host.storage.actionRuns?.list({ projectId: PROJECT_ID }))?.runs).toEqual([])
+  })
+
+  test("refuses a simulation for an action without a writeback", async () => {
+    const rename = defineAction("rename")
+      .on(Device)
+      .params({})
+      .edits(() => {})
+    const host = await branchHost({ actions: [rename] })
+    const sixb = createTestSixb(host)
+    await sixb.objects(Device).upsert({ properties: { id: "tv-1" } })
+
+    const refused = await sixb
+      .objects(Device)
+      .requestAction({ id: "tv-1", actionId: "rename", params: {}, simulate: { fail: "no" } })
+      .catch((error: unknown) => error)
+
+    expect((refused as Error).message).toContain("Action 'rename' has no writeback")
   })
 })

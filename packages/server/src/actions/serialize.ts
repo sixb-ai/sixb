@@ -26,6 +26,7 @@ export function serializeActionRunDetail(
   return ActionRunDetailSchema.parse({
     ...serializeActionRunSummary(run),
     params: run.params,
+    simulate: run.simulate,
     writeback: run.writeback
       ? { ...run.writeback, completedAt: toIsoString(run.writeback.completedAt) }
       : undefined,

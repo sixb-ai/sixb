@@ -49,6 +49,7 @@ export type {
   ActionRunParams,
   ActionRunPhase,
   ActionRunRecord,
+  ActionRunSimulation,
   ActionRunStatus,
   ActionRunStorage,
   ActionRunWritebackRecord,

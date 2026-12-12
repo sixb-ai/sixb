@@ -9,9 +9,9 @@ import {
   ActionCatalogItemSchema,
   ActionDetailSchema,
   ActionIdParamsSchema,
+  ActionRequestConflictResponseSchema,
   ActionRequestFailedResponseSchema,
   ActionRunDetailSchema,
-  ActionRunInProgressResponseSchema,
   RequestActionBodySchema,
   RuntimeStoppingResponseSchema,
 } from "../schemas/actions"
@@ -115,6 +115,7 @@ export function registerActionRoutes(app: Elysia, host: SixbHostView) {
             subject: parsedBody.subject,
             params: parsedBody.params,
             runId: parsedBody.runId,
+            simulate: parsedBody.simulate,
           })
 
           return serializeActionRunDetail(run)
@@ -130,7 +131,7 @@ export function registerActionRoutes(app: Elysia, host: SixbHostView) {
           400: ErrorResponseSchema,
           403: ErrorResponseSchema,
           404: ErrorResponseSchema,
-          409: ActionRunInProgressResponseSchema,
+          409: ActionRequestConflictResponseSchema,
           500: ActionRequestFailedResponseSchema,
           503: RuntimeStoppingResponseSchema,
         },
@@ -142,7 +143,9 @@ export function registerActionRoutes(app: Elysia, host: SixbHostView) {
             "An error response usually means no run was requested, but a 500 can follow a run " +
             "that started: request again with the same `runId` to get its record if it was " +
             "written. A `runId` that was already recorded returns that run, and 409 while this " +
-            "server still runs it. 503 means the server is stopping and started nothing.",
+            "server still runs it. On a branch, `simulate` decides what the writeback does " +
+            "instead of the action's `.simulate()`: production answers it with 409. 503 means " +
+            "the server is stopping and started nothing.",
           tags: [OPENAPI_TAGS.actions.name],
           operationId: "requestAction",
           security: accessTokenSecurityRequirement("requestAction"),

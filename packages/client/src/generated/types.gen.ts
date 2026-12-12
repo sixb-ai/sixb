@@ -10696,6 +10696,7 @@ export type GetWorkflowAgentNodeExecutionResponses = {
                     | "action.read_conflict"
                     | "action.rejected"
                     | "action.run_in_progress"
+                    | "action.simulated_in_production"
                     | "action.timeout"
                     | "agent.approval_authority_lost"
                     | "agent.context_limit_exceeded"
@@ -13442,6 +13443,24 @@ export type RequestActionData = {
       [key: string]: unknown
     }
     runId?: string
+    simulate?:
+      | {
+          /**
+           * Any JSON-compatible value.
+           */
+          writeback:
+            | string
+            | number
+            | boolean
+            | Array<unknown>
+            | {
+                [key: string]: unknown
+              }
+            | null
+        }
+      | {
+          fail: string
+        }
   }
   path: {
     actionId: string
@@ -13477,7 +13496,7 @@ export type RequestActionErrors = {
     /**
      * Stable machine-readable failure code for programmatic handling.
      */
-    code: "action.run_in_progress"
+    code: "action.run_in_progress" | "action.simulated_in_production"
   }
   /**
    * Response for status 500
@@ -13492,6 +13511,7 @@ export type RequestActionErrors = {
       | "action.read_conflict"
       | "action.rejected"
       | "action.run_in_progress"
+      | "action.simulated_in_production"
       | "action.timeout"
       | "agent.approval_authority_lost"
       | "agent.context_limit_exceeded"
@@ -13605,6 +13625,24 @@ export type RequestActionResponses = {
     params: {
       [key: string]: unknown
     }
+    simulate?:
+      | {
+          /**
+           * Any JSON-compatible value.
+           */
+          writeback:
+            | string
+            | number
+            | boolean
+            | Array<unknown>
+            | {
+                [key: string]: unknown
+              }
+            | null
+        }
+      | {
+          fail: string
+        }
     writeback?:
       | {
           status: "succeeded"
@@ -14226,6 +14264,24 @@ export type GetActionRunResponses = {
     params: {
       [key: string]: unknown
     }
+    simulate?:
+      | {
+          /**
+           * Any JSON-compatible value.
+           */
+          writeback:
+            | string
+            | number
+            | boolean
+            | Array<unknown>
+            | {
+                [key: string]: unknown
+              }
+            | null
+        }
+      | {
+          fail: string
+        }
     writeback?:
       | {
           status: "succeeded"
@@ -15878,6 +15934,7 @@ export type ListAgentThreadMessagesResponses = {
                       | "action.read_conflict"
                       | "action.rejected"
                       | "action.run_in_progress"
+                      | "action.simulated_in_production"
                       | "action.timeout"
                       | "agent.approval_authority_lost"
                       | "agent.context_limit_exceeded"
@@ -16578,6 +16635,7 @@ export type PostAgentThreadMessageResponses = {
                       | "action.read_conflict"
                       | "action.rejected"
                       | "action.run_in_progress"
+                      | "action.simulated_in_production"
                       | "action.timeout"
                       | "agent.approval_authority_lost"
                       | "agent.context_limit_exceeded"
@@ -17124,6 +17182,7 @@ export type ListAgentThreadInboxResponses = {
                       | "action.read_conflict"
                       | "action.rejected"
                       | "action.run_in_progress"
+                      | "action.simulated_in_production"
                       | "action.timeout"
                       | "agent.approval_authority_lost"
                       | "agent.context_limit_exceeded"
@@ -17660,6 +17719,7 @@ export type UpdateAgentThreadInboxItemResponses = {
                       | "action.read_conflict"
                       | "action.rejected"
                       | "action.run_in_progress"
+                      | "action.simulated_in_production"
                       | "action.timeout"
                       | "agent.approval_authority_lost"
                       | "agent.context_limit_exceeded"
@@ -18347,6 +18407,7 @@ export type EditAgentThreadMessageResponses = {
                       | "action.read_conflict"
                       | "action.rejected"
                       | "action.run_in_progress"
+                      | "action.simulated_in_production"
                       | "action.timeout"
                       | "agent.approval_authority_lost"
                       | "agent.context_limit_exceeded"
@@ -20770,6 +20831,24 @@ export type ListAgentThreadApprovalsResponses = {
                   }
                 | null
             }
+            simulate?:
+              | {
+                  /**
+                   * Any JSON-compatible value.
+                   */
+                  writeback:
+                    | string
+                    | number
+                    | boolean
+                    | Array<unknown>
+                    | {
+                        [key: string]: unknown
+                      }
+                    | null
+                }
+              | {
+                  fail: string
+                }
             actionRunId: string
             effect: "ontology" | "external"
           }
@@ -20837,6 +20916,7 @@ export type ListAgentThreadApprovalsResponses = {
                 | "action.read_conflict"
                 | "action.rejected"
                 | "action.run_in_progress"
+                | "action.simulated_in_production"
                 | "action.timeout"
                 | "agent.approval_authority_lost"
                 | "agent.context_limit_exceeded"
@@ -21014,6 +21094,24 @@ export type DecideAgentApprovalResponses = {
                   }
                 | null
             }
+            simulate?:
+              | {
+                  /**
+                   * Any JSON-compatible value.
+                   */
+                  writeback:
+                    | string
+                    | number
+                    | boolean
+                    | Array<unknown>
+                    | {
+                        [key: string]: unknown
+                      }
+                    | null
+                }
+              | {
+                  fail: string
+                }
             actionRunId: string
             effect: "ontology" | "external"
           }
@@ -21081,6 +21179,7 @@ export type DecideAgentApprovalResponses = {
                 | "action.read_conflict"
                 | "action.rejected"
                 | "action.run_in_progress"
+                | "action.simulated_in_production"
                 | "action.timeout"
                 | "agent.approval_authority_lost"
                 | "agent.context_limit_exceeded"
@@ -21371,6 +21470,24 @@ export type ListAgentApprovalsResponses = {
                   }
                 | null
             }
+            simulate?:
+              | {
+                  /**
+                   * Any JSON-compatible value.
+                   */
+                  writeback:
+                    | string
+                    | number
+                    | boolean
+                    | Array<unknown>
+                    | {
+                        [key: string]: unknown
+                      }
+                    | null
+                }
+              | {
+                  fail: string
+                }
             actionRunId: string
             effect: "ontology" | "external"
           }
@@ -21438,6 +21555,7 @@ export type ListAgentApprovalsResponses = {
                 | "action.read_conflict"
                 | "action.rejected"
                 | "action.run_in_progress"
+                | "action.simulated_in_production"
                 | "action.timeout"
                 | "agent.approval_authority_lost"
                 | "agent.context_limit_exceeded"
@@ -21821,6 +21939,7 @@ export type ListObservedAgentThreadMessagesResponses = {
                       | "action.read_conflict"
                       | "action.rejected"
                       | "action.run_in_progress"
+                      | "action.simulated_in_production"
                       | "action.timeout"
                       | "agent.approval_authority_lost"
                       | "agent.context_limit_exceeded"

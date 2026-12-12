@@ -1,3 +1,4 @@
+import type { ActionRunSimulation } from "../../storage"
 /**
  * ObjectByIdHandle binds operations to a specific object id within an ObjectSet.
  * Created via `sixb.objects(MyType).byId("id-1")`, it provides link/unlink and
@@ -88,6 +89,7 @@ export function createObjectByIdHandle<TObjectType extends ObjectTypeWithPropert
       actionId?: string
       params?: Record<string, unknown>
       runId?: string
+      simulate?: ActionRunSimulation
       signal?: AbortSignal
     }) => {
       const actionId = input.action?.id ?? input.actionId
@@ -100,7 +102,7 @@ export function createObjectByIdHandle<TObjectType extends ObjectTypeWithPropert
         primaryId,
         actionId,
         params: input.params,
-        options: { runId: input.runId, signal: input.signal },
+        options: { runId: input.runId, simulate: input.simulate, signal: input.signal },
       })
     },
 

@@ -5,6 +5,7 @@ import type {
   ActionRunParams,
   ActionRunPhase,
   ActionRunRecord,
+  ActionRunSimulation,
   ActionRunWritebackRecord,
   RecordActionRunInput,
   Storage,
@@ -84,6 +85,7 @@ export type TestActionRunInput = TestActionRunOutcome & {
   readonly startedAt?: Date
   /** Defaults to `startedAt`. */
   readonly finishedAt?: Date
+  readonly simulate?: ActionRunSimulation
   readonly writeback?: ActionRunWritebackRecord
   readonly requesterGroupIds?: readonly string[]
   /** Must name an existing auth principal. The parent request then carries its authority. */
@@ -116,6 +118,7 @@ export async function createTestActionRunRecord(
     idempotencyKey: input.idempotencyKey,
     startedAt,
     finishedAt: input.finishedAt ?? startedAt,
+    ...(input.simulate === undefined ? {} : { simulate: input.simulate }),
     ...(input.writeback === undefined ? {} : { writeback: input.writeback }),
   }
   return input.status === "failed"

@@ -988,10 +988,10 @@ export function runSandboxCliContractSuite(given: SandboxCliContractImplementati
             "actions",
             "request",
             "dispatch/work",
-            "--subject-type",
-            "Customer",
-            "--subject-id",
+            "--subject",
             "customer/1",
+            "--type",
+            "Customer",
             "--file",
             dataPath,
             "--run-id",
@@ -1237,7 +1237,7 @@ export function runSandboxCliContractSuite(given: SandboxCliContractImplementati
 
         expect(JSON.parse(result.stderr).error).toMatchObject({
           message,
-          hint: "Name it with --subject-type <type> --subject-id <id>: the --file JSON holds only its params.",
+          hint: "Name it with --subject <id>: the --file JSON holds only its params.",
         })
       } finally {
         api.close()
@@ -1435,10 +1435,10 @@ export function runSandboxCliProcessSmoke(runtime: SandboxCliProcess): void {
             "actions",
             "request",
             "dispatch-work-order",
-            "--subject-type",
-            "ServiceCase",
-            "--subject-id",
+            "--subject",
             "case-1",
+            "--type",
+            "ServiceCase",
             "--file",
             dataPath
           ),

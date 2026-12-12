@@ -218,6 +218,35 @@ describe("an action with .simulate() in production", () => {
     expect(simulations).toBe(0)
     expect(sixb.actions.getById("sendInvoice")?.phases.simulate).toBeDefined()
   })
+
+  // Guard check: drop the production refusal from `admitSimulation` (`actions/request.ts`): the
+  // run calls the writeback and succeeds.
+  test.each([
+    { writeback: { externalId: "qb_requested" } },
+    { fail: "Customer not found" },
+  ])("refuses a request that decides its writeback (%p), before anything runs", async (simulate) => {
+    let writebacks = 0
+    const send = defineAction("sendInvoice")
+      .params({})
+      .writeback(async () => {
+        writebacks += 1
+        return { externalId: "qb_1042" as string }
+      })
+    const sixb = createTestSixb({
+      id: "simulate-in-production",
+      ontology: [],
+      actions: [actionDefinition(send)],
+      ...createTestRuntimeDeps(),
+    })
+
+    const refused = await sixb.actions
+      .request({ actionId: "sendInvoice", params: {}, simulate })
+      .catch((error: unknown) => error)
+
+    expect(refused).toMatchObject({ code: "action.simulated_in_production" })
+    expect((refused as Error).message).toContain("Simulate a writeback on a branch")
+    expect(writebacks).toBe(0)
+  })
 })
 
 describe("ActionRegistry", () => {

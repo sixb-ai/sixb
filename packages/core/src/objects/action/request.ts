@@ -31,6 +31,7 @@ export async function requestAction(
     },
     params: params.params,
     runId: params.options?.runId,
+    simulate: params.options?.simulate,
     signal: params.options?.signal,
   })
 }

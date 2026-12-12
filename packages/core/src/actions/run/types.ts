@@ -65,7 +65,14 @@ export type ReadSubjectAsRequester = (subject: {
  */
 export type PendingActionRun = Pick<
   ActionRunRecord,
-  "id" | "projectId" | "executionId" | "actionId" | "subject" | "params" | "idempotencyKey"
+  | "id"
+  | "projectId"
+  | "executionId"
+  | "actionId"
+  | "subject"
+  | "params"
+  | "simulate"
+  | "idempotencyKey"
 >
 
 export interface RunActionInput {

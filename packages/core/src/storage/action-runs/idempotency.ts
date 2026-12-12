@@ -13,15 +13,16 @@ export function actionRunParamsEqual(left: unknown, right: unknown): boolean {
   return stableJsonStringify(left) === stableJsonStringify(right)
 }
 
-/** Whether two runs carry the same request: the same Action, subject, and params. */
+/** Whether two runs carry the same request: the same Action, subject, params and simulation. */
 export function actionRunRequestsEqual(
-  left: Pick<ActionRunRecord, "actionId" | "subject" | "params">,
-  right: Pick<ActionRunRecord, "actionId" | "subject" | "params">
+  left: Pick<ActionRunRecord, "actionId" | "subject" | "params" | "simulate">,
+  right: Pick<ActionRunRecord, "actionId" | "subject" | "params" | "simulate">
 ): boolean {
   return (
     left.actionId === right.actionId &&
     actionSubjectsEqual(left.subject, right.subject) &&
-    actionRunParamsEqual(left.params, right.params)
+    actionRunParamsEqual(left.params, right.params) &&
+    actionRunParamsEqual(left.simulate ?? null, right.simulate ?? null)
   )
 }
 

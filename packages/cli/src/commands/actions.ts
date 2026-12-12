@@ -37,26 +37,31 @@ export async function actions(
     const { positionals, options } = parseCommandArgs(
       rest,
       {
-        "--subject-type": "string",
-        "--subject-id": "string",
+        "--subject": "string",
+        "--type": "string",
         "--file": "string",
         "--run-id": "string",
+        "--writeback": "string",
+        "--fail": "string",
       },
       "actions request",
       1
     )
     const actionId = positionals[0] ?? ""
-    const subjectType = options["--subject-type"]
-    const subjectId = options["--subject-id"]
-    const paramsSource = options["--file"]
+    const subjectId = options["--subject"]
     const runId = options["--run-id"]
-    if (Boolean(subjectType) !== Boolean(subjectId)) {
-      fail("--subject-type and --subject-id must be provided together.")
-    }
-    const params = paramsSource ? await readJson(paramsSource) : {}
+
+    const params = options["--file"] ? await readJson(options["--file"]) : {}
     if (Array.isArray(params) || typeof params !== "object" || params === null) {
       fail("Action params must be a JSON object.")
     }
+    const simulate = parseSimulation(options["--writeback"], options["--fail"])
+
+    if (options["--type"] && !subjectId) fail("--type names the --subject's type: give both.")
+    const subject = subjectId
+      ? await objectSubject(api, actionId, subjectId, options["--type"])
+      : undefined
+
     // The API answers once the Action has run, with its terminal run. Every request names its run,
     // so that one this command stops waiting for can still be read: the run is not cancelled.
     const requestedRunId = runId ?? `act_${randomUUID()}`
@@ -67,16 +72,15 @@ export async function actions(
           `/api/actions/${idSegment(actionId)}`,
           {
             params,
-            ...(subjectType && subjectId
-              ? { subject: { kind: "object", objectTypeId: subjectType, primaryId: subjectId } }
-              : {}),
+            ...(subject ? { subject } : {}),
             runId: requestedRunId,
+            ...(simulate ? { simulate } : {}),
           },
           { signal: waiting }
         )
       )
     } catch (error) {
-      if (!waiting.aborted) throw subjectType ? error : withSubjectHint(error)
+      if (!waiting.aborted) throw subject ? error : withSubjectHint(error)
       throw new CliError(
         {
           code: "action_wait_timeout",
@@ -96,6 +100,43 @@ export async function actions(
 }
 
 /**
+ * The object an action acts on: `--subject` names it in the action's own type, read from the
+ * action, unless `--type` names a subtype, which an object of that subtype is found under.
+ */
+async function objectSubject(
+  api: ApiClient,
+  actionId: string,
+  primaryId: string,
+  objectTypeId: string | undefined
+): Promise<{ kind: "object"; objectTypeId: string; primaryId: string }> {
+  if (objectTypeId) return { kind: "object", objectTypeId, primaryId }
+
+  const action = asRecord(await api.get(`/api/actions/${idSegment(actionId)}`))
+  if (typeof action.objectTypeId !== "string") {
+    fail(`Action '${actionId}' acts on no object: request it without --subject.`)
+  }
+  return { kind: "object", objectTypeId: action.objectTypeId, primaryId }
+}
+
+/** On a branch, what the writeback does instead of the action's `.simulate()`. */
+function parseSimulation(
+  writeback: string | undefined,
+  failure: string | undefined
+): { writeback: unknown } | { fail: string } | undefined {
+  if (writeback !== undefined && failure !== undefined) {
+    fail("--writeback and --fail each decide the writeback: give one.")
+  }
+  if (failure !== undefined) return { fail: failure }
+  if (writeback === undefined) return undefined
+
+  try {
+    return { writeback: JSON.parse(writeback) }
+  } catch {
+    fail('--writeback must be the writeback\'s reply as JSON, such as \'{"id":"inv_1"}\'.')
+  }
+}
+
+/**
  * The API names an action's missing subject in its own terms: the hint says how this command
  * takes one, since a subject written into the params file is read as params.
  */
@@ -105,7 +146,7 @@ function withSubjectHint(error: unknown): unknown {
   return new CliError(
     {
       ...error.body,
-      hint: "Name it with --subject-type <type> --subject-id <id>: the --file JSON holds only its params.",
+      hint: "Name it with --subject <id>: the --file JSON holds only its params.",
     },
     error.exitCode
   )

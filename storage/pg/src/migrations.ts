@@ -513,6 +513,7 @@ export const postgresStorageMigrations = defineStorageMigrations<PostgresMigrati
     pgSql("136-workflow-run-retries", workflowRunRetriesSql),
     pgSql("137-sync-pipeline-run-joins", syncPipelineRunJoinsSql),
     pgSql("138-simulated-action-writebacks", simulatedActionWritebacksSql),
+    pgSql("139-action-run-simulations", actionRunSimulationsSql),
   ],
 })
 
@@ -681,5 +682,8 @@ import syncPipelineRunJoinsSql from "./migrations/137-sync-pipeline-run-joins.sq
   type: "text",
 }
 import simulatedActionWritebacksSql from "./migrations/138-simulated-action-writebacks.sql" with {
+  type: "text",
+}
+import actionRunSimulationsSql from "./migrations/139-action-run-simulations.sql" with {
   type: "text",
 }

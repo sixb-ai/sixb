@@ -32,15 +32,29 @@ export const ActionSubjectSchema = z.discriminatedUnion("kind", [
   }),
 ])
 
+/**
+ * On a branch, what the writeback does instead of the action's `.simulate()`: answer with
+ * `writeback`, or fail with `fail`. Production refuses it.
+ */
+export const ActionRunSimulationSchema = z.union([
+  z.object({ writeback: JsonValueSchema }).strict(),
+  z.object({ fail: z.string().trim().min(1) }).strict(),
+])
+
 export const RequestActionBodySchema = z.object({
   subject: ActionSubjectSchema.optional(),
   params: z.record(z.unknown()).optional(),
   runId: z.string().min(1).optional(),
+  simulate: ActionRunSimulationSchema.optional(),
 })
 
-/** A request reused the run id of a run this server is still executing. */
-export const ActionRunInProgressResponseSchema = codedErrorResponseSchema([
+/**
+ * A request reused the run id of a run this server is still executing, or decided the writeback of
+ * a run that production calls.
+ */
+export const ActionRequestConflictResponseSchema = codedErrorResponseSchema([
   "action.run_in_progress",
+  "action.simulated_in_production",
 ])
 
 /**
@@ -177,6 +191,8 @@ const ActionRunEffectsRecordSchema = z.discriminatedUnion("status", [
 
 export const ActionRunDetailSchema = ActionRunSummarySchema.extend({
   params: z.record(z.unknown()),
+  /** What the request decided for the writeback on a branch, when it decided. */
+  simulate: ActionRunSimulationSchema.optional(),
   writeback: ActionRunWritebackRecordSchema.optional(),
   effects: ActionRunEffectsRecordSchema.optional(),
 })

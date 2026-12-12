@@ -1,5 +1,6 @@
 import {
   type ActionDefinition,
+  type ActionSimulationOf,
   type ActionWritebackOf,
   type AuthorizablePrincipal,
   type DecimalValue,
@@ -754,3 +755,49 @@ withoutWriteback.simulate(() => null)
 issueReceiptEdited.simulate(() => ({ receiptId: "sim_rcpt_1", amount: 0 }))
 // @ts-expect-error `.simulate()` is declared once
 issueReceiptSimulated.simulate(() => ({ receiptId: "sim_rcpt_1", amount: 0 }))
+
+// A request decides the writeback with the writeback's own type, and only for an action with one.
+sixb.objects(Room).requestAction({
+  id: "room:1",
+  action: issueReceiptEdited,
+  params: {},
+  simulate: { writeback: { receiptId: "rcpt_requested", amount: 3 } },
+})
+sixb
+  .objects(Room)
+  .byId("room:1")
+  .requestAction({ action: issueReceiptNotified, params: {}, simulate: { fail: "Card declined" } })
+sixb.objects(Room).requestAction({
+  id: "room:1",
+  action: pressRoomButton,
+  params: {},
+  simulate: { writeback: null },
+})
+sixb.objects(Room).requestAction({
+  id: "room:1",
+  action: issueReceiptEdited,
+  params: {},
+  // @ts-expect-error the reply has the writeback's type
+  simulate: { writeback: { receiptId: 7, amount: 3 } },
+})
+sixb.objects(Room).requestAction({
+  id: "room:1",
+  action: issueReceiptEdited,
+  params: {},
+  // @ts-expect-error a request decides a reply or a failure, not both
+  simulate: { writeback: { receiptId: "rcpt", amount: 3 }, fail: "Card declined" },
+})
+sixb.objects(Room).requestAction({
+  id: "room:1",
+  action: renameRoom,
+  params: {},
+  // @ts-expect-error an action without a writeback has nothing to simulate
+  simulate: { fail: "Card declined" },
+})
+type _SimulationOfAction = Expect<
+  Equal<
+    ActionSimulationOf<typeof issueReceiptEdited>,
+    | { readonly writeback: Receipt; readonly fail?: never }
+    | { readonly fail: string; readonly writeback?: never }
+  >
+>

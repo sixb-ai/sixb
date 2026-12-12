@@ -1,3 +1,4 @@
+import type { ActionRunSimulation } from "../../storage"
 /**
  * ObjectSet provides a type-safe collection API for objects of a given type.
  * Created via `sixb.objects(MyType)`, it exposes upsert, query, and telemetry batch operations
@@ -169,6 +170,7 @@ export function createObjectSet<TObjectType extends ObjectTypeWithPropertyTokens
       actionId?: string
       params?: Record<string, unknown>
       runId?: string
+      simulate?: ActionRunSimulation
       signal?: AbortSignal
     }) => {
       const actionId = input.action?.id ?? input.actionId
@@ -181,7 +183,7 @@ export function createObjectSet<TObjectType extends ObjectTypeWithPropertyTokens
         primaryId: input.id,
         actionId,
         params: input.params,
-        options: { runId: input.runId, signal: input.signal },
+        options: { runId: input.runId, simulate: input.simulate, signal: input.signal },
       })
     },
 

@@ -86,7 +86,8 @@ export class ActionRunState {
   }
 
   private recordFields(phase: ActionRunPhase, finishedAt: Date) {
-    const { id, projectId, executionId, actionId, subject, params, idempotencyKey } = this.run
+    const { id, projectId, executionId, actionId, subject, params, simulate, idempotencyKey } =
+      this.run
     return {
       id,
       projectId,
@@ -94,6 +95,7 @@ export class ActionRunState {
       actionId,
       subject,
       params,
+      ...(simulate === undefined ? {} : { simulate }),
       idempotencyKey,
       phase,
       startedAt: this.startedAt,

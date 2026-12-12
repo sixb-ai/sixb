@@ -1743,10 +1743,10 @@ describe("run tokens", () => {
           "actions",
           "request",
           "label-device",
-          "--subject-type",
-          "device",
-          "--subject-id",
+          "--subject",
           "fan-1",
+          "--type",
+          "device",
           "--file",
           actionParamsPath,
         ]),
@@ -2488,10 +2488,10 @@ describe("agent approval gate", () => {
         "actions",
         "request",
         "label-device",
-        "--subject-type",
-        "device",
-        "--subject-id",
+        "--subject",
         "fan-1",
+        "--type",
+        "device",
       ])
 
       expect(held.exitCode).toBe(4)
