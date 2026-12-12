@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { posix } from "node:path"
-import type { FileRef } from "@sixb/core"
+import type { FileRef, SandboxFileRecord } from "@sixb/core"
 import { AgentToolPublicError } from "@sixb/core"
 import type { AgentRunFileStore } from "@sixb/core/internal/agents"
 import { inferFileMediaType } from "@sixb/core/internal/blob-storage"
@@ -16,12 +16,14 @@ import {
 } from "./attachments"
 import {
   listSandboxFiles,
-  readSandboxFile,
+  readSandboxFilesInBatches,
   resolveSandboxEntry,
   resolveSandboxPath,
+  SANDBOX_INLINE_BYTES,
   type SandboxFileEntry,
   SandboxFileError,
   type SandboxFileListing,
+  sandboxFileReadError,
   sandboxRoots,
 } from "./sandbox-files"
 import { type AgentSandboxHandle, contextPath } from "./sandbox-handle"
@@ -113,8 +115,8 @@ export async function listHandedSources(input: {
 }
 
 /**
- * Read and store the files a parent hands its child once it will be admitted, one at a time,
- * against the parent's run budget: `release` them when it is not.
+ * Read and store the files a parent hands its child once it will be admitted, in order, against
+ * the parent's run budget: `release` them when it is not.
  */
 export async function storeHandedFiles(input: {
   readonly files: AgentRunFiles
@@ -135,7 +137,7 @@ export async function storeHandedFiles(input: {
   }
 }
 
-/** The references the files would be stored under, read one at a time and stored nowhere. */
+/** The references the files would be stored under, read in order and stored nowhere. */
 export async function handedFileRefs(input: {
   readonly files: AgentRunFiles
   readonly sources: readonly HandedSource[]
@@ -157,25 +159,35 @@ async function readHandedSources(
   use: (source: HandedSource, bytes: Uint8Array) => Promise<void>
 ): Promise<void> {
   const handle = await input.files.sandbox()
-  let totalBytes = 0
   for (const source of input.sources) {
     if (source.sizeBytes !== undefined && source.sizeBytes > fileMaxBytes) {
       throw fileTooLarge(source.path)
     }
+  }
 
-    const bytes = await readSandboxFile(handle, {
-      path: source.absolutePath,
+  let totalBytes = 0
+  let at = 0
+  try {
+    for await (const read of readSandboxFilesInBatches(handle, {
+      files: input.sources.map((source) => ({
+        path: source.absolutePath,
+        ...(source.sizeBytes === undefined ? {} : { sizeBytes: source.sizeBytes }),
+      })),
       maxBytes: fileMaxBytes,
       signal: input.signal,
       timeoutMs: SANDBOX_TIMEOUT_MS,
-    }).catch((error: unknown) => {
-      throw toHandOffError(error, source.path)
-    })
-    if (bytes.byteLength > fileMaxBytes) throw fileTooLarge(source.path)
+    })) {
+      const source = input.sources[at] as HandedSource
+      if ("error" in read) throw sandboxFileReadError(read.error, fileMaxBytes)
+      if (read.bytes.byteLength > fileMaxBytes) throw fileTooLarge(source.path)
 
-    totalBytes += bytes.byteLength
-    assertWithinTotal(totalBytes)
-    await use(source, bytes)
+      totalBytes += read.bytes.byteLength
+      assertWithinTotal(totalBytes)
+      await use(source, read.bytes)
+      at += 1
+    }
+  } catch (error) {
+    throw toHandOffError(error, (input.sources[at] as HandedSource).path)
   }
 }
 
@@ -279,22 +291,30 @@ export async function storeChildOutputs(input: {
   if (tooMany) return { files: [], error: tooMany }
 
   const kept: { readonly entry: SandboxFileEntry; readonly bytes: Uint8Array }[] = []
-  for (const entry of listing.files) {
-    let bytes: Uint8Array
-    try {
-      bytes = await readSandboxFile(handle, {
+  let at = 0
+  try {
+    for await (const read of readSandboxFilesInBatches(handle, {
+      files: listing.files.map((entry) => ({
         path: posix.join(directory, entry.relativePath),
-        maxBytes: fileMaxBytes,
-        signal,
-        timeoutMs: SANDBOX_TIMEOUT_MS,
-      })
-    } catch (error) {
-      if (!(error instanceof SandboxFileError)) throw error
-      return { files: [], error: outputError(`'out/${entry.relativePath}': ${error.message}`) }
-    }
-    if (handedAt(entry.relativePath)?.digest === `sha256:${sha256(bytes)}`) continue
+        sizeBytes: entry.sizeBytes,
+      })),
+      maxBytes: fileMaxBytes,
+      signal,
+      timeoutMs: SANDBOX_TIMEOUT_MS,
+    })) {
+      if ("error" in read) throw sandboxFileReadError(read.error, fileMaxBytes)
+      const entry = listing.files[at++] as SandboxFileEntry
+      if (handedAt(entry.relativePath)?.digest === `sha256:${sha256(read.bytes)}`) continue
 
-    kept.push({ entry: { relativePath: entry.relativePath, sizeBytes: bytes.byteLength }, bytes })
+      kept.push({
+        entry: { relativePath: entry.relativePath, sizeBytes: read.bytes.byteLength },
+        bytes: read.bytes,
+      })
+    }
+  } catch (error) {
+    if (!(error instanceof SandboxFileError)) throw error
+    const path = listing.files[at]?.relativePath
+    return { files: [], error: outputError(`'out/${path}': ${error.message}`) }
   }
   const pastLimits = outputLimitError(kept.map((file) => file.entry))
   if (pastLimits) return { files: [], error: pastLimits }
@@ -330,13 +350,22 @@ export async function installChildOutputs(input: {
 
   const installed: InstalledChildFile[] = []
   const names = new Set<string>()
+  // Written a batch at a time, up to SANDBOX_INLINE_BYTES: small files share a request, and a
+  // child's files, up to 100 MB, are never all held at once.
+  let batch: SandboxFileRecord[] = []
+  let batchBytes = 0
+  const write = async () => {
+    if (batch.length > 0) await handle.sandbox.writeFiles(batch)
+    batch = []
+    batchBytes = 0
+  }
+
   for (const { path, fileRef } of input.outputs) {
-    // One file at a time: a child's files can hold 100 MB.
     const contents = await readBlob(input.files.blobStorage, fileRef.blobId, signal)
     signal.throwIfAborted()
-    await handle.sandbox.writeFiles([
-      { path: posix.resolve(handle.sandbox.workingDirectory, directory, path), contents },
-    ])
+    if (batchBytes + contents.byteLength > SANDBOX_INLINE_BYTES) await write()
+    batch.push({ path: posix.resolve(handle.sandbox.workingDirectory, directory, path), contents })
+    batchBytes += contents.byteLength
 
     const name = `${childDirectory}-${path.split("/").join("-")}`
     let fileName = name
@@ -348,6 +377,7 @@ export async function installChildOutputs(input: {
       sandboxPath: posix.join(directory, path),
     })
   }
+  await write()
   return installed
 }
 

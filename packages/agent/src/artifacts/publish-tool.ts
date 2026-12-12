@@ -50,9 +50,11 @@ import {
   digestSandboxFile,
   listSandboxFiles,
   readSandboxFile,
+  readSandboxFilesInBatches,
   resolveSandboxPath,
   SANDBOX_INLINE_BYTES,
   SandboxFileError,
+  sandboxFileReadError,
   statSandboxFile,
   uploadSandboxFile,
 } from "../sandbox-files"
@@ -76,6 +78,8 @@ const CREATE_TOOL = "publish_artifact"
 const OPEN_TOOL = "open_artifact"
 type ArtifactToolName = typeof CREATE_TOOL | typeof OPEN_TOOL
 const SANDBOX_TIMEOUT_MS = 30_000
+/** How many files a publish stores in blob storage at once. */
+const PUTS_AT_ONCE = 4
 /** A file of up to 2 GB, uploaded from the sandbox through the API, or hashed there. */
 const SANDBOX_UPLOAD_TIMEOUT_MS = 10 * 60_000
 
@@ -276,8 +280,29 @@ async function publish(
   const contents: PublishedArtifactFile[] = []
   let published: PublishedArtifact
   try {
+    // The small files come back a batch to a command, not a command each.
+    const toRead = sources.filter(
+      (source) => !source.bytes && source.sizeBytes <= SANDBOX_INLINE_BYTES
+    )
+    const read = new Map<(typeof sources)[number], Uint8Array>()
+    let at = 0
+    try {
+      for await (const result of readSandboxFilesInBatches(handle, {
+        files: toRead.map((source) => ({ path: source.absolutePath, sizeBytes: source.sizeBytes })),
+        maxBytes: SANDBOX_INLINE_BYTES,
+        signal,
+        timeoutMs: SANDBOX_TIMEOUT_MS,
+      })) {
+        if ("error" in result) throw sandboxFileReadError(result.error, SANDBOX_INLINE_BYTES)
+        read.set(toRead[at++] as (typeof toRead)[number], result.bytes)
+      }
+    } catch (error) {
+      throw toPublishError(error, tool, toRead[at]?.path)
+    }
+
     const files: ArtifactFile[] = []
-    for (const source of sources) {
+    const puts: (() => Promise<void>)[] = []
+    for (const [index, source] of sources.entries()) {
       // A large file is uploaded by the sandbox itself, unless the version it updates holds it
       // already. It is never one the layout check reads: an entry, a board or a theme is at most
       // 2 MB.
@@ -285,42 +310,41 @@ async function publish(
         const file =
           (await storedAlready(handle, source, base?.files, signal)) ??
           (await uploadSource(input, handle, kind, source, reservation, signal))
-        files.push({ path: source.path, file })
-        contents.push({
+        files[index] = { path: source.path, file }
+        contents[index] = {
           path: source.path,
           sizeBytes: source.sizeBytes,
           sandboxPath: source.absolutePath,
-        })
+        }
         continue
       }
 
-      const bytes =
-        source.bytes ??
-        (await readSandboxFile(handle, {
-          path: source.absolutePath,
-          maxBytes: SANDBOX_INLINE_BYTES,
-          signal,
-          timeoutMs: SANDBOX_TIMEOUT_MS,
-        }).catch((error: unknown) => {
-          throw toPublishError(error, tool, source.path)
-        }))
-      if (bytes.byteLength !== source.sizeBytes) {
+      const bytes = source.bytes ?? read.get(source)
+      if (bytes?.byteLength !== source.sizeBytes) {
         throw publishError(tool, `'${source.path}' changed while it was being read; publish again`)
       }
       // Blob storage keeps identical bytes once, so a file the run already stored, such as one an
       // update keeps, costs the budget nothing again.
       reservation.addContent(createHash("sha256").update(bytes).digest("hex"), bytes.byteLength)
-      const fileName = posix.basename(source.path)
-      const fileRef = await input.blobStorage.put({
-        body: bytes,
-        expectedSizeBytes: bytes.byteLength,
-        signal,
-        fileName,
-        mediaType: inferFileMediaType(fileName, bytes),
+      puts.push(async () => {
+        const fileName = posix.basename(source.path)
+        const fileRef = await input.blobStorage.put({
+          body: bytes,
+          expectedSizeBytes: bytes.byteLength,
+          signal,
+          fileName,
+          mediaType: inferFileMediaType(fileName, bytes),
+        })
+        files[index] = { path: source.path, file: fileRef }
+        contents[index] = { path: source.path, bytes }
       })
-      files.push({ path: source.path, file: fileRef })
-      contents.push({ path: source.path, bytes })
     }
+    // Each store is a request of its own: a few go at once.
+    await Promise.all(
+      Array.from({ length: Math.min(PUTS_AT_ONCE, puts.length) }, async () => {
+        for (let put = puts.shift(); put; put = puts.shift()) await put()
+      })
+    )
 
     // An attachment is stored already: the run stores nothing of it.
     for (const file of attached) {

@@ -1,14 +1,15 @@
+import { posix } from "node:path"
 import type { JsonObject, JsonValue, ModelTool } from "@sixb/core/models"
 import { agentToolErrorText } from "../model-adapters"
 import type { AgentSandboxHandle } from "../sandbox-handle"
 import { objectInput, pathInput } from "./edit"
 import {
   commitSandboxFile,
-  loadSandboxFile,
   MAX_EDITED_FILE_BYTES,
   publicError,
   type SeenFile,
   type SeenFiles,
+  tryCommitSandboxFile,
 } from "./file-writes"
 
 export const WRITE_TOOL_SPEC = {
@@ -60,22 +61,34 @@ export function createWriteTool(
         )
       }
       const handle = await resolveSandbox()
-      const loaded = await loadSandboxFile(handle, { path: input.path, tool: "write", signal })
-      if (loaded.kind === "file") {
-        assertSeenWhole(seenFiles.get(loaded.realPath, callId), loaded.fingerprint, input.path)
-      }
-
-      const written = await commitSandboxFile(handle, {
+      // Written against what the model saw of the file, without loading it first. When the file
+      // is something else, the commit says what, and where it really is: through a link it is
+      // where the model may have read it.
+      const seen = seenFiles.get(posix.resolve(handle.sandbox.workingDirectory, input.path), callId)
+      const attempt = await tryCommitSandboxFile(handle, {
         path: input.path,
-        loaded,
+        target: input.path,
+        expected: seen?.whole ? `missing|${seen.fingerprint}` : "missing",
         bytes,
         tool: "write",
         signal,
       })
+      if (!attempt.ok) {
+        assertSeenWhole(seenFiles.get(attempt.realPath, callId), attempt.current, input.path)
+      }
+      const written = attempt.ok
+        ? attempt
+        : await commitSandboxFile(handle, {
+            path: input.path,
+            loaded: { kind: "file", realPath: attempt.realPath, fingerprint: attempt.current },
+            bytes,
+            tool: "write",
+            signal,
+          })
       seenFiles.recordWrite(written.realPath, written.fingerprint, true)
       return {
         path: input.path,
-        created: loaded.kind === "missing",
+        created: written.created,
         lines: lineCount(input.content),
         bytes: bytes.byteLength,
       } satisfies WriteToolOutput

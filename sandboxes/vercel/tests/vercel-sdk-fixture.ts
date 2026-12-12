@@ -36,6 +36,10 @@ export function fixture(setup?: readonly string[]) {
   let stopGate: Promise<void> | undefined
   let sessionCreatedAt = 1
   let sessionTimeout = 60_000
+  const files = new Map<string, Uint8Array>()
+  let commandResult:
+    | { readonly exitCode: number; readonly stdout: string; readonly stderr: string }
+    | undefined
   // Vercel routes each port the sandbox was created with to a subdomain of its own.
   let ports: number[] = []
   const session = () => ({
@@ -132,7 +136,44 @@ export function fixture(setup?: readonly string[]) {
         return Response.json({ session: session() })
       }
       if (path.endsWith("/fs/write")) return Response.json({})
-      if (path.includes("/cmd")) return failure(410, "session_stopped")
+      if (path.endsWith("/fs/read")) {
+        const requested = typeof body.path === "string" ? body.path : ""
+        const stored = files.get(requested)
+        if (stored === undefined) return new Response("not found", { status: 404 })
+        return new Response(Buffer.from(stored), {
+          status: 200,
+          headers: { "content-type": "application/octet-stream" },
+        })
+      }
+      if (path.includes("/cmd")) {
+        if (commandResult) {
+          // A command run to its end in one request: the command, its output, then how it ended.
+          const command = (ended: { readonly exitCode: number | null; durationMs?: number }) =>
+            JSON.stringify({
+              command: {
+                id: `cmd-${requests.length}`,
+                name: String(body.command ?? ""),
+                args: Array.isArray(body.args) ? body.args : [],
+                cwd: String(body.cwd ?? "/vercel/sandbox"),
+                sessionId: session().id,
+                startedAt: 1,
+                ...ended,
+              },
+            })
+          const { exitCode, stdout, stderr } = commandResult
+          const lines = [
+            command({ exitCode: null }),
+            ...(stdout ? [JSON.stringify({ stream: "stdout", data: stdout })] : []),
+            ...(stderr ? [JSON.stringify({ stream: "stderr", data: stderr })] : []),
+            command({ exitCode, durationMs: 1 }),
+          ]
+          return new Response(`${lines.join("\n")}\n`, {
+            status: 200,
+            headers: { "content-type": "application/x-ndjson" },
+          })
+        }
+        return failure(410, "session_stopped")
+      }
       throw new Error(`Unexpected SDK request: ${method} ${path}`)
     },
     { preconnect() {} }
@@ -189,6 +230,16 @@ export function fixture(setup?: readonly string[]) {
     /** Sessions start now, by the test's clock, with Vercel's 60-second default. */
     startSessionsNow: () => {
       sessionCreatedAt = Date.now()
+    },
+    setFile: (path: string, contents: Uint8Array | string) => {
+      files.set(path, typeof contents === "string" ? new TextEncoder().encode(contents) : contents)
+    },
+    setCommandResult: (result: {
+      readonly exitCode: number
+      readonly stdout: string
+      readonly stderr: string
+    }) => {
+      commandResult = result
     },
   }
 }

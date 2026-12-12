@@ -31,7 +31,7 @@ import {
   VercelSandbox,
   type VercelSandboxClient,
 } from "./vercel-sandbox"
-import { sessionExpiry } from "./vercel-session"
+import { sessionExpiry, sessionRunCommand } from "./vercel-session"
 
 export type VercelSandboxRuntime = "node26" | "node24" | "node22" | "python3.13"
 
@@ -432,15 +432,13 @@ async function ensureWorkingDirectory(input: {
     return
   }
 
-  const command = await input.client.runCommand({
+  const finished = await input.client.runCommand({
     cmd: "mkdir",
     args: ["-p", input.workingDirectory],
     cwd: "/",
     env: {},
-    detached: true,
     timeoutMs: input.setupTimeoutMs,
   })
-  const finished = await command.wait()
   if (finished.exitCode !== 0) {
     throw new SandboxError(
       `[Sandbox] vercel working directory setup failed: ${await safeStderr(finished)}`
@@ -475,7 +473,8 @@ export async function createVercelSandbox(
     },
     extendTimeout: (durationMs) => session.extendTimeout(durationMs),
     domain: (port) => session.domain(port),
-    runCommand: (command) => session.runCommand({ ...command, args: [...(command.args ?? [])] }),
+    runCommand: sessionRunCommand(session),
+    readFile: (file, opts) => session.readFile(file, opts),
     writeFiles: (files, opts) => session.writeFiles([...files], opts),
     stop: (opts) => session.stop(opts),
     updateNetworkPolicy: (policy) => session.update({ networkPolicy: policy }),
