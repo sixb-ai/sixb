@@ -19,8 +19,16 @@ import { subscribeQueuedAgentTurns } from "@sixb/core/internal/agents/streams"
 import { getSandboxConnectionTokenAccess } from "@sixb/core/internal/connector-connections"
 import { reportRunFailure } from "@sixb/core/internal/error-reporting"
 import { createSixbError } from "@sixb/core/internal/errors"
-import { RUN_LEASE_MS } from "@sixb/core/internal/storage"
-import { holdClaim, keepLease, Worker, waitUnlessAborted } from "@sixb/core/internal/workers"
+import { matchesWorkerSizes, RUN_LEASE_MS } from "@sixb/core/internal/storage"
+import {
+  type ClaimWake,
+  claimLoop,
+  createClaimWake,
+  holdClaim,
+  keepLease,
+  Worker,
+  type WorkSource,
+} from "@sixb/core/internal/workers"
 import type {
   AgentRunRecord,
   ConversationAgentRunRecord,
@@ -43,9 +51,6 @@ import { executeWorkflowAgentNode } from "./workflow-node-execution"
 const DEFAULT_AGENT_CONCURRENCY = 8
 const DEFAULT_SUBAGENT_CONCURRENCY = 4
 const DEFAULT_SUBAGENT_CONCURRENCY_PER_RUN = 4
-/** How long a worker with free slots waits before it looks again, when it found nothing ready. */
-const IDLE_MS = 1_000
-const MAX_CONSECUTIVE_CLAIM_FAILURES = 5
 
 /** What one claim took: a conversation's turn, or a workflow's agent node. */
 type AgentWork =
@@ -79,8 +84,6 @@ export class AgentWorker extends Worker {
    * ended). stop() drains these so a graceful shutdown does not leave machines mid-teardown.
    */
   private readonly pendingTeardowns = new Set<Promise<void>>()
-  /** Ends an idle wait early: when a turn is queued, or work this worker held ends. */
-  private wake = new AbortController()
 
   constructor(host: AgentWorkerHost, options: AgentWorkerOptions) {
     super()
@@ -118,6 +121,42 @@ export class AgentWorker extends Worker {
     return this.slots
   }
 
+  /**
+   * Exposes this agent worker for {@link MultiplexedWorker}, or `null` when the project defines no
+   * language models or workflow agent nodes.
+   */
+  asWorkSource(): WorkSource<AgentWork> | null {
+    const context = this.context
+    if (!context) return null
+    let turnsFirst = true
+    let unsubscribe: (() => void) | undefined
+
+    return {
+      kind: "agent",
+      class: "realtime",
+      sized: false,
+      what: "agent work",
+      start: async (wake) => {
+        unsubscribe = await this.wakeOnQueuedTurns(context, wake)
+      },
+      claim: async ({ sizes }) => {
+        if (!matchesWorkerSizes(undefined, sizes)) return null
+        const work = await this.claimNext(context, turnsFirst)
+        turnsFirst = !turnsFirst
+        return work
+      },
+      hold: (work, claimedAt, signal) => this.hold(context, work, claimedAt, signal),
+      stop: async () => {
+        unsubscribe?.()
+        unsubscribe = undefined
+      },
+      drain: async () => {
+        await this.children?.drain()
+        await Promise.allSettled([...this.pendingTeardowns])
+      },
+    }
+  }
+
   protected async run(signal: AbortSignal): Promise<void> {
     const claiming = AbortSignal.any([signal, this.drainSignal])
     try {
@@ -126,9 +165,23 @@ export class AgentWorker extends Worker {
         return
       }
 
-      const unsubscribe = await this.wakeOnQueuedTurns(this.context)
+      const context = this.context
+      const wake = createClaimWake()
+      const unsubscribe = await this.wakeOnQueuedTurns(context, wake)
+      let turnsFirst = true
       try {
-        await this.claimLoop(this.context, claiming, signal)
+        await claimLoop({
+          slots: this.slots,
+          claiming,
+          what: "agent work",
+          wake,
+          claim: async () => {
+            const work = await this.claimNext(context, turnsFirst)
+            turnsFirst = !turnsFirst
+            return work
+          },
+          hold: (work, claimedAt) => this.hold(context, work, claimedAt, signal),
+        })
       } finally {
         unsubscribe()
       }
@@ -164,64 +217,16 @@ export class AgentWorker extends Worker {
     void teardown.finally(() => this.pendingTeardowns.delete(teardown))
   }
 
-  private async claimLoop(
-    context: AgentWorkerContext,
-    claiming: AbortSignal,
-    signal: AbortSignal
-  ): Promise<void> {
-    const inFlight = new Set<Promise<void>>()
-    let failures = 0
-    let turnsFirst = true
-
-    try {
-      while (!claiming.aborted) {
-        if (inFlight.size >= this.slots) {
-          await Promise.race(inFlight)
-          continue
-        }
-
-        const claimedAt = Date.now()
-        let work: AgentWork | null
-        try {
-          work = await this.claimNext(context, turnsFirst, signal)
-          failures = 0
-        } catch (error) {
-          failures += 1
-          if (failures >= MAX_CONSECUTIVE_CLAIM_FAILURES) {
-            throw new Error(
-              `[SixbAgentWorker] Claiming agent work failed ${MAX_CONSECUTIVE_CLAIM_FAILURES} consecutive times.`,
-              { cause: error }
-            )
-          }
-          await waitUnlessAborted(IDLE_MS, claiming)
-          continue
-        }
-
-        // The next claim looks at the other table first.
-        turnsFirst = !turnsFirst
-        if (!work) {
-          await waitUnlessAborted(IDLE_MS, AbortSignal.any([claiming, this.wake.signal]))
-          continue
-        }
-
-        const holding = this.hold(context, work, claimedAt, signal).finally(() => {
-          inFlight.delete(holding)
-          this.wakeUp()
-        })
-        inFlight.add(holding)
-      }
-    } finally {
-      await Promise.allSettled(inFlight)
-    }
-  }
-
   /**
    * A queued turn wakes an idle wait, so a conversation's answer starts without waiting out the
    * poll. Without the activity stream, the poll alone finds it.
    */
-  private async wakeOnQueuedTurns(context: AgentWorkerContext): Promise<() => void> {
+  private async wakeOnQueuedTurns(
+    context: AgentWorkerContext,
+    wake: ClaimWake
+  ): Promise<() => void> {
     try {
-      return await subscribeQueuedAgentTurns(this.host.broker, context.id, () => this.wakeUp())
+      return await subscribeQueuedAgentTurns(this.host.broker, context.id, () => wake.wake())
     } catch (error) {
       console.error(
         "[SixbAgentWorker] Could not watch for queued agent turns; claiming at each poll.",
@@ -231,18 +236,11 @@ export class AgentWorker extends Worker {
     }
   }
 
-  /** Work that ends may leave more ready, such as a thread's next queued turn. */
-  private wakeUp(): void {
-    this.wake.abort()
-    this.wake = new AbortController()
-  }
-
   private async claimNext(
     context: AgentWorkerContext,
-    turnsFirst: boolean,
-    signal: AbortSignal
+    turnsFirst: boolean
   ): Promise<AgentWork | null> {
-    const claims = [() => this.claimTurn(context, signal), () => this.claimNode(context)]
+    const claims = [() => this.claimTurn(context), () => this.claimNode(context)]
     if (!turnsFirst) claims.reverse()
 
     for (const claim of claims) {
@@ -252,14 +250,11 @@ export class AgentWorker extends Worker {
     return null
   }
 
-  private async claimTurn(
-    context: AgentWorkerContext,
-    signal: AbortSignal
-  ): Promise<AgentWork | null> {
+  private async claimTurn(context: AgentWorkerContext): Promise<AgentWork | null> {
     const stop = new AbortController()
     const session = await claimNextAgentRun(this.sessionHost(context), {
       leaseExpiresAt: leaseFromNow(),
-      stop: AbortSignal.any([signal, stop.signal]),
+      stop: stop.signal,
     })
     return session ? { kind: "turn", session, stop } : null
   }
@@ -271,15 +266,24 @@ export class AgentWorker extends Worker {
     return taken ? { kind: "node", node: taken.run } : null
   }
 
-  private hold(
+  private async hold(
     context: AgentWorkerContext,
     work: AgentWork,
     claimedAt: number,
     signal: AbortSignal
   ): Promise<void> {
-    return work.kind === "turn"
-      ? this.holdTurn(context, work, claimedAt, signal)
-      : this.holdNode(context, work.node, claimedAt, signal)
+    if (work.kind === "turn") {
+      const forwardStop = () => work.stop.abort()
+      if (signal.aborted) work.stop.abort()
+      else signal.addEventListener("abort", forwardStop, { once: true })
+      try {
+        await this.holdTurn(context, work, claimedAt, signal)
+      } finally {
+        signal.removeEventListener("abort", forwardStop)
+      }
+      return
+    }
+    await this.holdNode(context, work.node, claimedAt, signal)
   }
 
   /**

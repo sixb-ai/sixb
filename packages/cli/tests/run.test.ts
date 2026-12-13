@@ -45,7 +45,7 @@ describe("instance CLI connections", () => {
     for (const line of [
       "sixb login <api-url>",
       "sixb profile list|show|use",
-      "sixb serve <role>",
+      "sixb serve [role]",
     ]) {
       expect(people).toContain(line)
     }

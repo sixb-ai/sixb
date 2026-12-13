@@ -7,6 +7,7 @@ import {
   stopSixbProviders,
 } from "../lib/runtime"
 import { migrateStorageForRole } from "../lib/storage-migration"
+import { configureRolePoolEnv } from "../lib/worker-options"
 import { printStopping, renderCliError, renderStatic, roleView, startTask } from "../ui"
 
 export interface OrchestratorOptions {
@@ -16,6 +17,7 @@ export interface OrchestratorOptions {
 
 export async function runOrchestrator(options: OrchestratorOptions = {}) {
   process.env.NODE_ENV = "production"
+  configureRolePoolEnv(5)
 
   const loaded = await loadProductionSixb({ entry: options.entry, role: "orchestrator" })
   const app = startTask("orchestrator", "Starting orchestrator")

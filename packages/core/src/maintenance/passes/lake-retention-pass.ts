@@ -58,7 +58,7 @@ export function lakeRetentionPass(input: LakeRetentionPassInput): MaintenancePas
 
       if ((await status()).state === "no-worker") {
         console.warn(
-          "[Sixb] Lake cleanup is requested but no lake worker has run it: run `sixb serve worker lake`, or add `lake` to the worker group."
+          "[Sixb] Lake cleanup is requested but no lake worker has run it: run `sixb serve worker --kinds lake`, or deploy a compute worker."
         )
       }
     },

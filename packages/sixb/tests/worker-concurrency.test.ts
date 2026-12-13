@@ -1,9 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test"
-import {
-  resolveSingleWorkerConcurrency,
-  resolveSubagentConcurrency,
-  resolveWorkerConcurrency,
-} from "../src/lib/worker-concurrency"
+import { resolveSubagentConcurrency, resolveWorkerConcurrency } from "../src/lib/worker-concurrency"
 
 const environmentVariables = [
   "SIXB_SYNC_WORKER_CONCURRENCY",
@@ -35,15 +31,7 @@ describe("worker concurrency configuration", () => {
   })
 
   test("leaves worker defaults in authority when nothing is configured", () => {
-    expect(resolveSingleWorkerConcurrency("agent", undefined)).toEqual({})
     expect(resolveWorkerConcurrency()).toEqual({})
-  })
-
-  test("resolves a scalar for a single worker and lets the flag win over its environment", () => {
-    process.env.SIXB_AGENT_WORKER_CONCURRENCY = "3"
-
-    expect(resolveSingleWorkerConcurrency("agent", undefined)).toEqual({ agent: 3 })
-    expect(resolveSingleWorkerConcurrency("agent", "8")).toEqual({ agent: 8 })
   })
 
   test("does not validate an environment value replaced by a typed CLI override", () => {
@@ -68,16 +56,16 @@ describe("worker concurrency configuration", () => {
 
   test("rejects malformed, zero, fractional, and unsafe concurrency values", () => {
     for (const value of ["", "0", "-1", "1.5", "many", "9007199254740992"]) {
-      expect(() => resolveSingleWorkerConcurrency("sync", value)).toThrow(
+      expect(() => resolveWorkerConcurrency([`sync=${value}`])).toThrow(
         "Invalid worker concurrency"
       )
     }
   })
 
-  test("rejects malformed mappings and unknown worker types", () => {
-    expect(() => resolveWorkerConcurrency(["agent"])).toThrow("type=count")
+  test("rejects malformed mappings and unknown worker kinds", () => {
+    expect(() => resolveWorkerConcurrency(["agent"])).toThrow("kind=count")
     expect(() => resolveWorkerConcurrency(["unknown=2"])).toThrow(
-      "Unknown worker concurrency type 'unknown'"
+      "Unknown worker concurrency kind 'unknown'"
     )
   })
 

@@ -1,5 +1,6 @@
 export { defineDeploy } from "./define"
 export type {
+  DeployBranchesConfig,
   DeployCheck,
   DeployCheckContext,
   DeployCommand,
@@ -32,6 +33,7 @@ export type {
   DeploySourceArchive,
   DeployStatus,
   DeployTarget,
+  DeployWorkerClass,
+  DeployWorkerKind,
   DeployWorkersConfig,
-  DeployWorkerType,
 } from "./types"

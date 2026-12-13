@@ -27,22 +27,25 @@ describe("sixb serve worker", () => {
   // Rejected before the runtime loads: valid-project uses in-memory storage, so validating after
   // loading would end in that refusal and `process.exit(1)` instead of this error.
   test.each([
+    ["an unknown worker class", { workerClass: "heavy" }, "Unknown worker class 'heavy'"],
+    ["an unknown worker kind", { kinds: "missing" }, "Unknown worker kind 'missing'"],
+    ["the removed action worker", { kinds: "sync,action" }, "'action' is no longer a worker kind"],
     [
-      "an unknown worker type",
-      { workerType: "missing" },
-      "Unknown worker 'missing'. Available: sync, agent, pipeline, projection, workflow, lake",
+      "the branches controller",
+      { kinds: "branches" },
+      "Start preview branches with `sixb serve branches`",
     ],
     [
-      "the action worker",
-      { workerType: "action" },
-      "[SixbWorker] 'action' is no longer a worker type: Actions run in the process that " +
-        "requests them (API, workflows, syncs). Remove it from the command.",
+      "an ambiguous scalar concurrency under --class all",
+      { concurrency: "4" },
+      "--concurrency is ambiguous",
     ],
     [
       "an invalid concurrency",
-      { workerType: "sync", concurrency: "0" },
-      "Invalid worker concurrency '0'",
+      { workerClass: "compute", concurrency: "0" },
+      "--concurrency must be a positive integer",
     ],
+    ["an unknown size", { size: "huge" }, "Unknown worker size 'huge'"],
   ])("rejects %s before loading the runtime", async (_case, options, message) => {
     const result = await runInProcess(() => runWorker({ entry: validProject, ...options }))
 
@@ -50,10 +53,8 @@ describe("sixb serve worker", () => {
     expect(String(result.error)).toContain(message)
   })
 
-  test("refuses in-memory storage for a known worker type", async () => {
-    const result = await runInProcess(() =>
-      runWorker({ entry: validProject, workerType: "workflow" })
-    )
+  test("refuses in-memory storage", async () => {
+    const result = await runInProcess(() => runWorker({ entry: validProject, kinds: "workflow" }))
 
     expect(result.exitCode).toBe(1)
     expect(result.output).toContain("requires a storage provider")
@@ -61,18 +62,21 @@ describe("sixb serve worker", () => {
   })
 
   test("refuses without migrating, so a bad command leaves no schema behind", async () => {
-    // A project with agent work requires an API origin before migrating. Accounting-only
-    // workers can start without one.
     const logPath = await tempLogPath()
 
     const result = await runInProcess(() => {
       process.env.SIXB_CLI_TEST_LOG = logPath
       delete process.env.SIXB_PUBLIC_ORIGIN
-      return runWorker({ entry: fixtureEntry("worker-group"), workerType: "agent" })
+      return runWorker({ entry: fixtureEntry("worker-group") })
     })
 
     expect(result.exitCode).toBe(1)
-    expect(result.output).toContain("requires --public-origin")
+    const output = result.output.replace(/[\u2500-\u257f\s]+/g, " ")
+    expect(output).toContain("agent requires --public-origin")
+    expect(output).toContain("render requires --public-origin")
+    expect(output).toContain("4 that were ready (agent-jobs, sync, pipeline, projection)")
+    expect(output).toContain("Try this")
+    expect(output).toContain("sixb serve worker --kinds agent-jobs,sync,pipeline,projection")
     const logEntries = await readLogEntries(logPath)
     expect(logEntries.some((entry) => entry.type === "storage:migrate")).toBe(false)
   })
@@ -87,6 +91,7 @@ describe("sixb serve worker", () => {
         resolve(import.meta.dir, "..", "src", "index.ts"),
         "serve",
         "worker",
+        "--kinds",
         "projection",
         "--entry",
         fixtureEntry("prod-roles"),

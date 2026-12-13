@@ -5,10 +5,11 @@
  * questions here.
  */
 const PRODUCTION_ROLES = {
-  web: { onEventPlane: true, usesStorageSchema: true },
-  orchestrator: { onEventPlane: true, usesStorageSchema: true },
-  worker: { onEventPlane: true, usesStorageSchema: true },
-  "worker-group": { onEventPlane: true, usesStorageSchema: true },
+  serve: { onEventPlane: true, usesStorageSchema: true, singleProcess: true },
+  web: { onEventPlane: true, usesStorageSchema: true, singleProcess: false },
+  orchestrator: { onEventPlane: true, usesStorageSchema: true, singleProcess: false },
+  worker: { onEventPlane: true, usesStorageSchema: true, singleProcess: false },
+  branches: { onEventPlane: true, usesStorageSchema: true, singleProcess: false },
 } as const satisfies Record<string, ProductionRoleFacts>
 
 interface ProductionRoleFacts {
@@ -17,6 +18,9 @@ interface ProductionRoleFacts {
 
   /** Whether the role should bring the storage schema up to date at startup. */
   readonly usesStorageSchema: boolean
+
+  /** Whether this role co-hosts web, orchestrator, and workers in one process (`sixb serve`). */
+  readonly singleProcess: boolean
 }
 
 export type ProductionRole = keyof typeof PRODUCTION_ROLES

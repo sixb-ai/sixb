@@ -1,3 +1,6 @@
+import type { WorkerClass, WorkerKind } from "../workers/multiplexed-worker"
+import type { WorkerSize } from "../workers/sizes"
+
 /**
  * A deployment of this project: which services run, how browsers reach them, and the target that
  * runs them. `sixb deploy` loads it from `sixb.deploy.ts`; the running app never reads it.
@@ -45,22 +48,22 @@ export type DeployHttpServiceName = "web"
 /** The services that must run as exactly one process: a second would duplicate their work. */
 export type DeploySingletonServiceName = "orchestrator"
 
-export type DeployServiceName = DeployHttpServiceName | DeploySingletonServiceName | "workers"
-
-export type DeployWorkerType =
-  | "sync"
-  | "agent"
-  | "pipeline"
-  | "projection"
-  | "workflow"
-  | "lake"
-  | "render"
+export type DeployServiceName =
+  | DeployHttpServiceName
+  | DeploySingletonServiceName
+  | "workers"
   | "branches"
+
+export type DeployWorkerClass = "all" | WorkerClass
+
+export type DeployWorkerKind = WorkerKind
 
 export interface DeployServicesConfig {
   readonly web?: boolean | DeployHttpServiceConfig
   readonly orchestrator?: boolean | DeploySingletonServiceConfig
   readonly workers?: boolean | DeployWorkersConfig
+  /** Opt-in preview-branch controller (`sixb serve branches`). Disabled unless explicitly configured. */
+  readonly branches?: boolean | DeployBranchesConfig
 }
 
 export interface DeployHttpServiceConfig {
@@ -80,14 +83,27 @@ export interface DeploySingletonServiceConfig {
 }
 
 export interface DeployWorkersConfig {
-  /**
-   * The worker types to run. `"all"`, the default, runs every type the project registers work
-   * for.
-   */
-  readonly types?: readonly DeployWorkerType[] | "all"
-  /** Jobs each worker type runs at once inside one process. */
-  readonly concurrency?: Readonly<Partial<Record<DeployWorkerType, number>>>
+  /** Worker class to run: `"all"` (default), `"realtime"`, or `"compute"`. */
+  readonly class?: DeployWorkerClass
+  /** Explicit subset of worker kinds to run instead of an entire class. */
+  readonly kinds?: readonly DeployWorkerKind[]
+  /** Resource sizes this worker claims. Omit to claim all sizes. */
+  readonly size?: WorkerSize | readonly WorkerSize[]
+  /** Concurrent jobs for single-class runs (`--class realtime` or `--class compute`). */
+  readonly concurrency?: number
+  /** Concurrent slots for the realtime pool (default 8). */
+  readonly realtimeConcurrency?: number
+  /** Concurrent slots for the compute pool (default 1). */
+  readonly computeConcurrency?: number
   /** Added to the deployment's `env` for the workers only. */
+  readonly env?: DeployEnv
+  readonly process?: DeployScalableProcessOptions
+}
+
+export interface DeployBranchesConfig {
+  /** Active branches held per process (default 4). */
+  readonly concurrency?: number
+  /** Added to the deployment's `env` for the branches service only. */
   readonly env?: DeployEnv
   readonly process?: DeployScalableProcessOptions
 }

@@ -1,34 +1,28 @@
+import { WORKER_CLASSES, WORKER_KINDS } from "../workers/multiplexed-worker"
 import type {
   DeployHttpServiceName,
   DeployServiceName,
   DeploySingletonServiceName,
-  DeployWorkerType,
+  DeployWorkerClass,
+  DeployWorkerKind,
 } from "./types"
 
-// Records rather than arrays so that each list is total over its union: a service or worker type
+// Records rather than arrays so that each list is total over its union: a service or worker kind
 // added to the types does not compile until it is listed here, and validation accepts it.
 
 const SERVICES = {
   web: "http",
   orchestrator: "singleton",
   workers: "workers",
-} as const satisfies Record<DeployServiceName, "http" | "singleton" | "workers">
-
-const WORKER_TYPES = {
-  sync: true,
-  agent: true,
-  pipeline: true,
-  projection: true,
-  workflow: true,
-  lake: true,
-  render: true,
-  branches: true,
-} as const satisfies Record<DeployWorkerType, true>
+  branches: "opt-in",
+} as const satisfies Record<DeployServiceName, "http" | "singleton" | "workers" | "opt-in">
 
 /** Every service, in the order a deployment lists them. */
 export const DEPLOY_SERVICES = Object.keys(SERVICES) as DeployServiceName[]
 
-export const DEPLOY_WORKER_TYPES = Object.keys(WORKER_TYPES) as DeployWorkerType[]
+export const DEPLOY_WORKER_CLASSES: readonly DeployWorkerClass[] = ["all", ...WORKER_CLASSES]
+
+export const DEPLOY_WORKER_KINDS: readonly DeployWorkerKind[] = [...WORKER_KINDS]
 
 export function isDeployHttpService(service: DeployServiceName): service is DeployHttpServiceName {
   return SERVICES[service] === "http"
@@ -38,4 +32,8 @@ export function isDeploySingletonService(
   service: DeployServiceName
 ): service is DeploySingletonServiceName {
   return SERVICES[service] === "singleton"
+}
+
+export function isDeployOptInService(service: DeployServiceName): boolean {
+  return SERVICES[service] === "opt-in"
 }

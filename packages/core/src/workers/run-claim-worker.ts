@@ -12,6 +12,7 @@ import type {
 import { RUN_LEASE_MS } from "../storage/run-claim"
 import { claimLoop, normalizeSlots } from "./claim-loop"
 import { WorkerAbortError } from "./errors"
+import type { WorkerClass, WorkerKind, WorkSource } from "./multiplexed-worker"
 import { Worker } from "./worker"
 
 /** Where a worker claims its runs from: the run table itself. */
@@ -85,6 +86,27 @@ export abstract class RunClaimWorker<TRun extends ClaimedRun> extends Worker {
   /** Runs this worker executes at once. */
   get concurrency(): number {
     return this.slots
+  }
+
+  /** Exposes this worker's claim and hold mechanics for {@link MultiplexedWorker}. */
+  asWorkSource(meta: {
+    readonly kind: WorkerKind
+    readonly class: WorkerClass
+    readonly sized: boolean
+    readonly what?: string
+  }): WorkSource<TakenRun<TRun>> {
+    return {
+      kind: meta.kind,
+      class: meta.class,
+      sized: meta.sized,
+      what: meta.what ?? `a ${meta.kind} run`,
+      claim: ({ sizes }) =>
+        this.runs.claimNext({
+          projectId: this.projectId,
+          ...(sizes !== undefined ? { sizes } : {}),
+        }),
+      hold: (taken, claimedAt, signal) => this.hold(taken, claimedAt, signal),
+    }
   }
 
   /**

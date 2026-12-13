@@ -11,6 +11,7 @@ import {
   backoffDelay,
   type HeldRun,
   RunClaimWorker,
+  type WorkSource,
 } from "@sixb/core/internal/workers"
 import {
   endWorkflowRunChildren,
@@ -20,6 +21,7 @@ import {
 } from "@sixb/core/internal/workflows"
 import type {
   RegisterWorkflowDefinitionsInput,
+  TakenRun,
   WorkflowRunRecord,
   WorkflowRunStorage,
 } from "@sixb/core/storage"
@@ -106,6 +108,20 @@ export class WorkflowWorker extends RunClaimWorker<WorkflowRunRecord> {
   protected override async run(signal: AbortSignal): Promise<void> {
     await this.registerDefinitions()
     await super.run(signal)
+  }
+
+  /** Exposes this workflow worker for {@link MultiplexedWorker}, registering definitions on start. */
+  override asWorkSource(): WorkSource<TakenRun<WorkflowRunRecord>> {
+    const base = super.asWorkSource({
+      kind: "workflow",
+      class: "realtime",
+      sized: false,
+      what: "a workflow run",
+    })
+    return {
+      ...base,
+      start: () => this.registerDefinitions(),
+    }
   }
 
   /** Once per process: a shape already registered, by this worker or another, costs no write. */

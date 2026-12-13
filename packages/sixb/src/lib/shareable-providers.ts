@@ -50,15 +50,25 @@ export function findProcessLocalProviders(sixb: LoadedSixbHost): readonly Proces
  * Throws rather than warns, because an inert deployment is indistinguishable from an idle one.
  */
 export function assertShareableProviders(sixb: LoadedSixbHost, role: ProductionRole): void {
-  if (!productionRoleFacts(role).onEventPlane) return
+  const facts = productionRoleFacts(role)
+  if (!facts.onEventPlane) return
 
+  const command = role === "serve" ? "sixb serve" : `sixb serve ${role}`
   for (const offender of findProcessLocalProviders(sixb)) {
+    // Single-process `sixb serve` co-hosts web, orchestrator, and workers together, so an in-memory
+    // broker works cleanly while process-local storage is still refused to prevent data loss.
+    if (facts.singleProcess && offender.slot === "broker") continue
+
     throw new SixbCliError(
-      `[SixbCLI] \`sixb serve ${role}\` requires a ${offender.slot} provider that can be shared ` +
-        `across processes, but this project configures ${offender.configured}, which only works ` +
-        `inside one process. Work and events written here would be invisible to every other role.`,
+      facts.singleProcess
+        ? `[SixbCLI] \`${command}\` requires persistent storage, but this project configures ${offender.configured}, which loses all data when the process exits.`
+        : `[SixbCLI] \`${command}\` requires a ${offender.slot} provider that can be shared ` +
+            `across processes, but this project configures ${offender.configured}, which only works ` +
+            `inside one process. Work and events written here would be invisible to every other role.`,
       {
-        remediation: `Use ${offender.replacements}, or keep the in-memory provider for \`sixb dev\` only.`,
+        remediation: facts.singleProcess
+          ? `Use ${offender.replacements} or @sixb/sqlite, or keep the in-memory provider for \`sixb dev\` only.`
+          : `Use ${offender.replacements}, or keep the in-memory provider for \`sixb dev\` only.`,
       }
     )
   }

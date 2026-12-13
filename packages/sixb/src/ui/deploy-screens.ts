@@ -267,10 +267,13 @@ function formatBytes(bytes: number): string {
 function describeDeployProcess(service: DeployRelease["services"][number]): string {
   const count = plural(service.instances, "process", "processes")
   if (service.kind === "script") return `project script · ${count}`
-  // `worker-group` without worker types runs every type the project registers work for.
-  const namesWorkerTypes = service.command.args[1] && !service.command.args[1].startsWith("-")
-  if (service.kind === "workers" && !namesWorkerTypes) {
-    return `${count} · every worker type the project registers`
+  if (service.name === "branches") return `preview branches · ${count}`
+  const narrowsWorker =
+    service.command.args.includes("--class") ||
+    service.command.args.includes("--kinds") ||
+    service.command.args.includes("--size")
+  if (service.kind === "workers" && !narrowsWorker) {
+    return `${count} · every worker kind the project registers`
   }
   return count
 }

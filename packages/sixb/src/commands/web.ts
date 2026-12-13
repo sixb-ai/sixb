@@ -21,6 +21,7 @@ import { builtAppOutdir, hasBuiltApp, loadProductionSixb } from "../lib/producti
 import { resolveDrainTimeoutMs, runUntilSignal, stopQuietly } from "../lib/role-lifecycle"
 import { stopSixbProviders } from "../lib/runtime"
 import { migrateStorageForRole } from "../lib/storage-migration"
+import { configureRolePoolEnv } from "../lib/worker-options"
 import { printStopping, renderCliError, renderStatic, roleView, startTask } from "../ui"
 
 export interface WebOptions {
@@ -35,6 +36,7 @@ export interface WebOptions {
 
 export async function runWeb(options: WebOptions = {}) {
   process.env.NODE_ENV = "production"
+  configureRolePoolEnv(10)
 
   const loaded = await loadProductionSixb({ entry: options.entry, role: "web" })
   const app = startTask("web", "Preparing runtime")

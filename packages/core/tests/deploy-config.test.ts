@@ -37,9 +37,16 @@ describe("deploy config validation", () => {
         },
         orchestrator: { process: { killTimeoutMs: 30_000 } },
         workers: {
-          types: ["sync", "agent", "workflow"],
-          concurrency: { sync: 2, agent: 8 },
+          class: "all",
+          kinds: ["sync", "agent", "workflow"],
+          size: ["small", "medium"],
+          realtimeConcurrency: 8,
+          computeConcurrency: 2,
           process: { instances: 2, maxMemory: "1.5G" },
+        },
+        branches: {
+          concurrency: 4,
+          process: { instances: 1 },
         },
       },
       processes: {
@@ -111,31 +118,42 @@ describe("deploy config validation", () => {
     rejects(config({ shares: {} }), "shares.domain must be a non-empty string")
   })
 
-  test("checks worker types and concurrency", () => {
-    rejects(config({ services: { workers: { types: [] } } }), "non-empty list of worker types")
+  test("checks worker class, kinds, size, and concurrency", () => {
+    rejects(config({ services: { workers: { types: ["sync"] } } }), "uses `class`")
     rejects(
-      config({ services: { workers: { types: ["sync", "sentinel"] } } }),
-      'unknown worker type "sentinel"'
+      config({ services: { workers: { class: "heavy" } } }),
+      "must be one of all, realtime, compute"
+    )
+    rejects(config({ services: { workers: { kinds: [] } } }), "non-empty list of worker kinds")
+    rejects(
+      config({ services: { workers: { kinds: ["sync", "sentinel"] } } }),
+      'unknown worker kind "sentinel"'
     )
     rejects(
-      config({ services: { workers: { types: ["sync", "sync"] } } }),
+      config({ services: { workers: { kinds: ["sync", "sync"] } } }),
       "lists sync more than once"
     )
+    rejects(config({ services: { workers: { kinds: ["branches"] } } }), "services.branches: true")
+    rejects(config({ services: { workers: { size: "huge" } } }), "unknown size 'huge'")
     rejects(
-      config({ services: { workers: { concurrency: { agent: 0 } } } }),
-      "services.workers.concurrency.agent must be a positive integer"
+      config({ services: { workers: { concurrency: { agent: 1 } } } }),
+      "single number for single-class workers"
+    )
+    rejects(
+      config({ services: { workers: { concurrency: 2 } } }),
+      "applies to a single worker class"
+    )
+    rejects(
+      config({ services: { workers: { class: "compute", concurrency: 0 } } }),
+      "services.workers.concurrency must be a positive integer"
     )
   })
 
   test("points a config that still names the action worker to where Actions run", () => {
     const removed = "Actions run in the process that requests them (API, workflows, syncs)."
     rejects(
-      config({ services: { workers: { types: ["sync", "action"] } } }),
-      `services.workers.types names "action", which is no longer a worker type: ${removed}`
-    )
-    rejects(
-      config({ services: { workers: { concurrency: { action: 1 } } } }),
-      `services.workers.concurrency names "action", which is no longer a worker type: ${removed}`
+      config({ services: { workers: { kinds: ["sync", "action"] } } }),
+      `services.workers.kinds names "action", which is no longer a worker type: ${removed}`
     )
   })
 

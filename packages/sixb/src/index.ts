@@ -125,30 +125,51 @@ async function main(): Promise<void> {
       break
     }
 
-    case "serve:worker": {
-      const { runWorker } = await import("./commands/worker")
-      await runWorker({
+    case "serve": {
+      const { runServe } = await import("./commands/serve")
+      await runServe({
         entry: getFlag("entry"),
         noMigrate: hasFlag("no-migrate"),
-        workerType: positionals[0],
+        port: getFlag("port"),
+        host: getFlag("host"),
         publicOrigin: getFlag("public-origin"),
-        concurrency: getFlag("concurrency"),
+        apiOnly: hasFlag("api-only"),
+        trustedProxies: getFlag("trusted-proxies"),
+        realtimeConcurrency: getFlag("realtime-concurrency"),
+        computeConcurrency: getFlag("compute-concurrency"),
         subagentConcurrency: getFlag("subagent-concurrency"),
         subagentConcurrencyPerRun: getFlag("subagent-concurrency-per-run"),
       })
       break
     }
 
-    case "serve:worker-group": {
-      const { runWorkerGroup } = await import("./commands/worker-group")
-      await runWorkerGroup({
+    case "serve:worker": {
+      const { runWorker } = await import("./commands/worker")
+      await runWorker({
         entry: getFlag("entry"),
         noMigrate: hasFlag("no-migrate"),
-        workerTypes: positionals,
+        workerClass: getFlag("class"),
+        kinds: getFlag("kinds"),
+        size: getFlag("size"),
         publicOrigin: getFlag("public-origin"),
-        concurrency: getFlags("concurrency"),
+        concurrency: getFlag("concurrency"),
+        realtimeConcurrency: getFlag("realtime-concurrency"),
+        computeConcurrency: getFlag("compute-concurrency"),
+        idleTimeout: getFlag("idle-timeout"),
+        maxJobs: getFlag("max-jobs"),
         subagentConcurrency: getFlag("subagent-concurrency"),
         subagentConcurrencyPerRun: getFlag("subagent-concurrency-per-run"),
+      })
+      break
+    }
+
+    case "serve:branches": {
+      const { runBranches } = await import("./commands/branches")
+      await runBranches({
+        entry: getFlag("entry"),
+        noMigrate: hasFlag("no-migrate"),
+        publicOrigin: getFlag("public-origin"),
+        concurrency: getFlag("concurrency"),
       })
       break
     }

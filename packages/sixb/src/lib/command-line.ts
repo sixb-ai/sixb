@@ -30,7 +30,42 @@ export const CLI_OPTION_DEFINITIONS = {
   },
   concurrency: {
     syntax: "--concurrency <value>",
-    summary: "Concurrent jobs: count for worker; repeat type=count for dev/worker-group",
+    summary: "Concurrent jobs: count for single-class worker/branches; repeat kind=count for dev",
+    kind: "string",
+  },
+  class: {
+    syntax: "--class <all|realtime|compute>",
+    summary: "Worker class to run (default: all)",
+    kind: "string",
+  },
+  kinds: {
+    syntax: "--kinds <k1,k2,...>",
+    summary: "Comma-separated worker kinds to run (e.g. sync,pipeline)",
+    kind: "string",
+  },
+  size: {
+    syntax: "--size <s1,s2,...>",
+    summary: "Comma-separated worker sizes to claim (small, medium, large, xlarge)",
+    kind: "string",
+  },
+  "realtime-concurrency": {
+    syntax: "--realtime-concurrency <count>",
+    summary: "Concurrent slots for the realtime worker pool (default: 8)",
+    kind: "string",
+  },
+  "compute-concurrency": {
+    syntax: "--compute-concurrency <count>",
+    summary: "Concurrent slots for the compute worker pool (default: 1)",
+    kind: "string",
+  },
+  "idle-timeout": {
+    syntax: "--idle-timeout <duration>",
+    summary: "Exit cleanly once all worker pools stay idle this long (e.g. 60s, 5m)",
+    kind: "string",
+  },
+  "max-jobs": {
+    syntax: "--max-jobs <count>",
+    summary: "Exit cleanly after claiming and completing this many jobs total",
     kind: "string",
   },
   "subagent-concurrency": {
@@ -169,10 +204,11 @@ export type CliOptionName = keyof typeof CLI_OPTION_DEFINITIONS
 export type LocalCommandId =
   | "connect"
   | "dev"
+  | "serve"
   | "serve:web"
   | "serve:orchestrator"
   | "serve:worker"
-  | "serve:worker-group"
+  | "serve:branches"
   | "check"
   | "run"
   | "typegen"
@@ -227,8 +263,23 @@ const commandTree: readonly CommandNode[] = [
   }),
   {
     name: "serve",
-    summary: "Run production roles: web, orchestrator, worker, worker-group",
-    usage: "sixb serve <web|orchestrator|worker|worker-group> [options]",
+    id: "serve",
+    summary: "Run all production roles together, or one role: web, orchestrator, worker, branches",
+    usage: "sixb serve [web|orchestrator|worker|branches] [options]",
+    options: [
+      "entry",
+      "no-migrate",
+      "port",
+      "host",
+      "public-origin",
+      "api-only",
+      "trusted-proxies",
+      "realtime-concurrency",
+      "compute-concurrency",
+      "subagent-concurrency",
+      "subagent-concurrency-per-run",
+    ],
+    maximumPositionals: 0,
     children: [
       command("serve:web", "Start the production web server: app, API, docs, and event stream", {
         path: ["serve", "web"],
@@ -252,35 +303,31 @@ const commandTree: readonly CommandNode[] = [
       ),
       command(
         "serve:worker",
-        "Start one queue worker: sync, agent, pipeline, projection, workflow",
+        "Start the unified worker (all, realtime, or compute; optional sizing and scale-to-zero)",
         {
           path: ["serve", "worker"],
-          usage: "sixb serve worker <sync|agent|pipeline|projection|workflow> [options]",
+          usage: "sixb serve worker [options]",
           options: [
             "entry",
             "no-migrate",
+            "class",
+            "kinds",
+            "size",
             "public-origin",
             "concurrency",
+            "realtime-concurrency",
+            "compute-concurrency",
+            "idle-timeout",
+            "max-jobs",
             "subagent-concurrency",
             "subagent-concurrency-per-run",
           ],
-          minimumPositionals: 1,
-          maximumPositionals: 1,
         }
       ),
-      command("serve:worker-group", "Run several queue workers in one process", {
-        path: ["serve", "worker-group"],
-        usage: "sixb serve worker-group [types...] [options]",
-        options: [
-          "entry",
-          "no-migrate",
-          "public-origin",
-          "concurrency",
-          "subagent-concurrency",
-          "subagent-concurrency-per-run",
-        ],
-        repeatable: ["concurrency"],
-        maximumPositionals: Number.POSITIVE_INFINITY,
+      command("serve:branches", "Start the opt-in preview-branch controller next to production", {
+        path: ["serve", "branches"],
+        usage: "sixb serve branches [options]",
+        options: ["entry", "no-migrate", "public-origin", "concurrency"],
       }),
     ],
   },

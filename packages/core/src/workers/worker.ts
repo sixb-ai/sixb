@@ -7,6 +7,12 @@ const MAX_RESTARTS = 10
 const RESTART_BACKOFF: BackoffPolicy = { initialMs: 100, maxMs: 30_000 }
 const STABLE_RUN_MS = 60_000
 
+/**
+ * A `Worker.run()` that returns `"finished"` ended on purpose (for example `--idle-timeout` or
+ * `--max-jobs`) and must not be restarted by `supervise()`.
+ */
+export type WorkerRunEnd = "finished"
+
 /** Base worker lifecycle with bounded restart supervision. */
 export abstract class Worker {
   private controller: AbortController | null = null
@@ -99,7 +105,7 @@ export abstract class Worker {
     return !controller.signal.aborted
   }
 
-  protected abstract run(signal: AbortSignal): Promise<void>
+  protected abstract run(signal: AbortSignal): Promise<void> | Promise<WorkerRunEnd | undefined>
 
   private async supervise(signal: AbortSignal, drainSignal: AbortSignal): Promise<void> {
     let restartCount = 0
@@ -109,8 +115,8 @@ export abstract class Worker {
       let failure: unknown
 
       try {
-        await this.run(signal)
-        if (signal.aborted || drainSignal.aborted) return
+        const end = await this.run(signal)
+        if (end === "finished" || signal.aborted || drainSignal.aborted) return
         failure = new Error(`[SixbWorker] ${this.constructor.name} stopped unexpectedly.`)
       } catch (error) {
         if (signal.aborted || drainSignal.aborted) return

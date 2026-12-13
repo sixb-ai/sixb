@@ -1,6 +1,7 @@
 import type { ClaimedJob, JobLeaseInput, JobStorage } from "../storage/jobs"
 import { JOB_MAX_ATTEMPTS } from "../storage/jobs"
 import { claimLoop, normalizeSlots } from "./claim-loop"
+import type { WorkerClass, WorkerKind, WorkSource } from "./multiplexed-worker"
 import { keepLease, type RunLease } from "./run-claim-worker"
 import { Worker } from "./worker"
 
@@ -69,6 +70,30 @@ export class JobWorker extends Worker {
   /** Jobs this worker runs at once. */
   get concurrency(): number {
     return this.slots
+  }
+
+  /** Exposes this job worker's claim and hold mechanics for {@link MultiplexedWorker}. */
+  asWorkSource(meta: {
+    readonly kind: WorkerKind
+    readonly class: WorkerClass
+    readonly what?: string
+    readonly maxSlots?: (poolSlots: number) => number
+  }): WorkSource<ClaimedJob> {
+    const kinds = [...this.handlers.keys()]
+    return {
+      kind: meta.kind,
+      class: meta.class,
+      sized: false,
+      what: meta.what ?? `a ${meta.kind} job`,
+      ...(meta.maxSlots ? { maxSlots: meta.maxSlots } : {}),
+      claim: ({ sizes }) =>
+        this.jobs.claimNext({
+          projectId: this.projectId,
+          kinds,
+          ...(sizes !== undefined ? { sizes } : {}),
+        }),
+      hold: (job, claimedAt, signal) => this.hold(job, claimedAt, signal),
+    }
   }
 
   /**

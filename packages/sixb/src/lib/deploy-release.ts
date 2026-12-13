@@ -1,4 +1,5 @@
 import type {
+  DeployBranchesConfig,
   DeployCheck,
   DeployCommand,
   DeployConfig,
@@ -17,6 +18,7 @@ import type {
 import {
   DEPLOY_SERVICES,
   isDeployHttpService,
+  isDeployOptInService,
   isDeploySingletonService,
 } from "@sixb/core/internal/deploy"
 import { SixbCliError } from "./errors"
@@ -27,11 +29,11 @@ import { type ProductionRole, productionRoleFacts } from "./production-roles"
  * compile until it names its service, or `null` for a role a deployment never runs on its own.
  */
 const ROLE_SERVICES = {
+  serve: null,
   web: "web",
   orchestrator: "orchestrator",
-  "worker-group": "workers",
-  // A deployment co-hosts its workers in one `worker-group`; `workers.process.instances` scales it.
-  worker: null,
+  worker: "workers",
+  branches: "branches",
 } as const satisfies Record<ProductionRole, DeployServiceName | null>
 
 type RoleOf<Service extends DeployServiceName> = {
@@ -42,7 +44,8 @@ type RoleOf<Service extends DeployServiceName> = {
 const SERVICE_ROLES: { readonly [Service in DeployServiceName]: RoleOf<Service> } = {
   web: "web",
   orchestrator: "orchestrator",
-  workers: "worker-group",
+  workers: "worker",
+  branches: "branches",
 }
 
 /** The variable each role reads for a surface's public origin. */
@@ -157,7 +160,11 @@ export function deployPublicOrigins(
 }
 
 function enabledServices(config: DeployConfig): DeployServiceName[] {
-  return DEPLOY_SERVICES.filter((service) => config.services?.[service] !== false)
+  return DEPLOY_SERVICES.filter((service) => {
+    const setting = config.services?.[service]
+    if (isDeployOptInService(service)) return setting !== undefined && setting !== false
+    return setting !== false
+  })
 }
 
 function sixbService(
@@ -174,6 +181,7 @@ function sixbService(
   const noMigrate = productionRoleFacts(role).usesStorageSchema ? ["--no-migrate"] : []
 
   const workers = config.services?.workers
+  const branches = config.services?.branches
   const webOverride = config.services?.web
   const apiOnly =
     service === "web" && typeof webOverride === "object" && webOverride.apiOnly === true
@@ -187,8 +195,10 @@ function sixbService(
         ...(apiOnly ? ["--api-only"] : []),
       ]
     : service === "workers"
-      ? workerGroupArgs(typeof workers === "object" ? workers : {})
-      : [role]
+      ? workerArgs(typeof workers === "object" ? workers : {})
+      : service === "branches"
+        ? branchesArgs(typeof branches === "object" ? branches : {})
+        : [role]
 
   const processOptions: DeployScalableProcessOptions = options.process ?? {}
   return {
@@ -213,8 +223,15 @@ function sixbService(
  */
 export function lakeWorkChecks(config: DeployConfig): readonly DeployCheck[] {
   const { orchestrator, workers } = config.services ?? {}
-  const types = typeof workers === "object" ? workers.types : undefined
-  const lakeWorkerOmitted = workers === false || (Array.isArray(types) && !types.includes("lake"))
+  const workerConfig = typeof workers === "object" ? workers : undefined
+  const lakeWorkerOmitted =
+    workers === false ||
+    workerConfig?.class === "realtime" ||
+    (Array.isArray(workerConfig?.kinds) && !workerConfig.kinds.includes("lake")) ||
+    (workerConfig?.size !== undefined &&
+      !(Array.isArray(workerConfig.size)
+        ? workerConfig.size.includes("small")
+        : workerConfig.size === "small"))
 
   const missing = [
     ...(orchestrator === false ? ["the orchestrator requests it"] : []),
@@ -247,12 +264,34 @@ export function lakeWorkChecks(config: DeployConfig): readonly DeployCheck[] {
   ]
 }
 
-function workerGroupArgs(options: DeployWorkersConfig): string[] {
-  const types = options.types === undefined || options.types === "all" ? [] : options.types
-  const args = ["worker-group", ...types]
+function workerArgs(options: DeployWorkersConfig): string[] {
+  const args = ["worker"]
+  if (options.class !== undefined && options.class !== "all") {
+    args.push("--class", options.class)
+  }
+  if (options.kinds !== undefined && options.kinds.length > 0) {
+    args.push("--kinds", options.kinds.join(","))
+  }
+  if (options.size !== undefined) {
+    const sizes = typeof options.size === "string" ? options.size : options.size.join(",")
+    args.push("--size", sizes)
+  }
+  if (options.concurrency !== undefined) {
+    args.push("--concurrency", String(options.concurrency))
+  }
+  if (options.realtimeConcurrency !== undefined) {
+    args.push("--realtime-concurrency", String(options.realtimeConcurrency))
+  }
+  if (options.computeConcurrency !== undefined) {
+    args.push("--compute-concurrency", String(options.computeConcurrency))
+  }
+  return args
+}
 
-  for (const [workerType, concurrency] of Object.entries(options.concurrency ?? {})) {
-    args.push("--concurrency", `${workerType}=${concurrency}`)
+function branchesArgs(options: DeployBranchesConfig): string[] {
+  const args = ["branches"]
+  if (options.concurrency !== undefined) {
+    args.push("--concurrency", String(options.concurrency))
   }
   return args
 }

@@ -80,18 +80,10 @@ export interface RuntimeApiServer {
 
 export interface RunningOrchestratorRuntime {
   readonly orchestratorWorker: OrchestratorWorker | null
-  /** Runs the jobs an agent's work and vector profiles leave, which need no worker of their own. */
-  readonly jobWorker: JobWorker | null
   readonly warnings: readonly string[]
   waitForWorkerFailure(): Promise<never>
   stop(): Promise<void>
 }
-
-/**
- * The orchestrator's jobs at once: embedding calls and video checks wait on the network, so they
- * overlap cheaply, well below a provider's rate limit.
- */
-const ORCHESTRATOR_JOB_SLOTS = 8
 
 /**
  * Tell a worker process's host where the API is reachable, so the code it runs can hand out URLs
@@ -195,18 +187,6 @@ export async function startOrchestratorRuntime(
     await orchestratorWorker.start()
   }
 
-  const kinds = { ...agentJobHandlers(sixb), ...vectorIndexingJobHandlers(sixb) }
-  const jobWorker =
-    Object.keys(kinds).length > 0
-      ? new JobWorker({
-          projectId: sixb.id,
-          jobs: sixb.storage.jobs,
-          kinds,
-          slots: ORCHESTRATOR_JOB_SLOTS,
-        })
-      : null
-  await jobWorker?.start()
-
   // Runs with or without routes: every project commits events, and cron emits what routes consume.
   const maintenance = sixb.startMaintenance(
     createMaintenancePasses({
@@ -235,17 +215,12 @@ export async function startOrchestratorRuntime(
 
   return {
     orchestratorWorker,
-    jobWorker,
     warnings,
     waitForWorkerFailure() {
-      return Promise.race([
-        waitForWorkerFailure(orchestratorWorker),
-        waitForWorkerFailure(jobWorker),
-      ])
+      return waitForWorkerFailure(orchestratorWorker)
     },
     async stop() {
       await stopQuietly(() => maintenance.stop())
-      await stopQuietly(() => jobWorker?.stop() ?? Promise.resolve())
       await stopQuietly(() => orchestratorWorker?.stop() ?? Promise.resolve())
     },
   }
@@ -298,15 +273,18 @@ export async function startSixbRuntime(
   let pipelineWorker: PipelineWorker | null = null
   let workflowWorker: WorkflowWorker | null = null
   let orchestratorWorker: OrchestratorWorker | null = null
-  let jobWorker: JobWorker | null = null
+  let agentJobsWorker: JobWorker | null = null
+  let indexingWorker: JobWorker | null = null
   let projectionWorker: ProjectionWorker | null = null
   const warnings: string[] = []
 
   async function stop() {
     await stopQuietly(() => agentWorker?.stop() ?? Promise.resolve())
+    await stopQuietly(() => renderWorker?.stop() ?? Promise.resolve())
     await stopQuietly(() => options.api?.stop() ?? Promise.resolve())
     await stopQuietly(() => orchestratorRuntime?.stop() ?? Promise.resolve())
-    await stopQuietly(() => renderWorker?.stop() ?? Promise.resolve())
+    await stopQuietly(() => agentJobsWorker?.stop() ?? Promise.resolve())
+    await stopQuietly(() => indexingWorker?.stop() ?? Promise.resolve())
     await stopQuietly(() => lakeWorker?.stop() ?? Promise.resolve())
     await stopQuietly(() => syncWorker?.stop() ?? Promise.resolve())
     await stopQuietly(() => workflowWorker?.stop() ?? Promise.resolve())
@@ -368,17 +346,38 @@ export async function startSixbRuntime(
 
       if (renderWorkerRequired(sixb)) {
         renderWorker = new RenderWorker(sixb, { concurrency: options.workerConcurrency?.render })
-        await renderWorker.start()
+      }
+
+      const agentJobs = agentJobHandlers(sixb)
+      if (Object.keys(agentJobs).length > 0) {
+        agentJobsWorker = new JobWorker({
+          projectId: sixb.id,
+          jobs: sixb.storage.jobs,
+          kinds: agentJobs,
+          slots: options.workerConcurrency?.["agent-jobs"] ?? 4,
+        })
+        await agentJobsWorker.start()
+      }
+
+      const indexingJobs = vectorIndexingJobHandlers(sixb)
+      if (Object.keys(indexingJobs).length > 0) {
+        indexingWorker = new JobWorker({
+          projectId: sixb.id,
+          jobs: sixb.storage.jobs,
+          kinds: indexingJobs,
+          slots: options.workerConcurrency?.indexing ?? 4,
+        })
+        await indexingWorker.start()
       }
 
       orchestratorRuntime = await startOrchestratorRuntime(sixb)
       orchestratorWorker = orchestratorRuntime.orchestratorWorker
-      jobWorker = orchestratorRuntime.jobWorker
       warnings.push(...orchestratorRuntime.warnings)
     }
 
     await options.api?.start()
     await agentWorker?.start()
+    await renderWorker?.start()
   } catch (error) {
     await stop()
     throw error
@@ -394,7 +393,8 @@ export async function startSixbRuntime(
     if (pipelineWorker) workers.push(pipelineWorker)
     if (workflowWorker) workers.push(workflowWorker)
     if (orchestratorWorker) workers.push(orchestratorWorker)
-    if (jobWorker) workers.push(jobWorker)
+    if (agentJobsWorker) workers.push(agentJobsWorker)
+    if (indexingWorker) workers.push(indexingWorker)
     return workers
   }
 

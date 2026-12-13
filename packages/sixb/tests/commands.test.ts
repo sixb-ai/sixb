@@ -69,7 +69,7 @@ describe("sixb command line", () => {
       expect(listed).toContain(command)
       const subcommands = helpFor([command]).commands.map(({ label }) => label.split(" ")[0])
       if (command === "serve") {
-        expect(output).toContain(`Run a production role: ${subcommands.join(", ")}`)
+        expect(output).toContain(`Run all roles together, or one role: ${subcommands.join(", ")}`)
         continue
       }
       for (const subcommand of subcommands) expect(listed).toContain(`${command} ${subcommand}`)
@@ -93,7 +93,7 @@ describe("sixb command line", () => {
   })
 
   test("serves a command's own help without running it", () => {
-    for (const group of ["serve", "db", "lake"]) {
+    for (const group of ["db", "lake"]) {
       expect(parseCliArgs([group])).toMatchObject({ kind: "help", help: { path: [group] } })
     }
     for (const args of [
@@ -108,13 +108,27 @@ describe("sixb command line", () => {
   })
 
   test("renders a command's own help, not the root help", async () => {
-    const serveHelp = parseCliArgs(["serve"])
+    const serveHelp = parseCliArgs(["serve", "--help"])
     if (serveHelp.kind !== "help") throw new Error("Expected help.")
 
     const help = await runInProcess(() => renderHelp(serveHelp.help))
 
-    expect(help.output).toContain("sixb serve <web|orchestrator|worker|worker-group> [options]")
+    expect(help.output).toContain("sixb serve [web|orchestrator|worker|branches] [options]")
     expect(help.output).not.toContain("Real-time digital twin framework")
+  })
+
+  test("parses bare `sixb serve` as the all-in-one production command", () => {
+    expect(parseCliArgs(["serve"])).toMatchObject({ kind: "command", id: "serve", positionals: [] })
+    expect(parseCliArgs(["serve", "worker"])).toMatchObject({
+      kind: "command",
+      id: "serve:worker",
+      positionals: [],
+    })
+    expect(parseCliArgs(["serve", "branches"])).toMatchObject({
+      kind: "command",
+      id: "serve:branches",
+      positionals: [],
+    })
   })
 
   test.each([
@@ -123,10 +137,10 @@ describe("sixb command line", () => {
     [["auth", "status"], "Unknown command 'auth'"],
     [["create", "my-project"], "Unknown command 'create'"],
     [["check", "--unknown-option"], "Unknown option '--unknown-option'"],
-    [["serve", "worker"], "Invalid arguments for 'serve worker'"],
+    [["serve", "worker-group"], "Unknown serve command 'worker-group'"],
     [["serve", "worker", "--type", "pipeline"], "Unknown option '--type'"],
-    [["serve", "worker", "sync", "--concurrency"], "--concurrency requires a value"],
-    [["serve", "worker-group", "sync", "--concurrency"], "--concurrency requires a value"],
+    [["serve", "worker", "--concurrency"], "--concurrency requires a value"],
+    [["serve", "worker", "sync"], "Invalid arguments for 'serve worker'"],
   ])("rejects %j before running a command", (args, message) => {
     const error = usageError(args)
 
@@ -134,15 +148,18 @@ describe("sixb command line", () => {
     expect(error.message).toContain(message)
   })
 
-  test("shows the worker types when the type is missing", () => {
-    expect(usageError(["serve", "worker"]).help?.usage).toContain(
-      "<sync|agent|pipeline|projection|workflow>"
-    )
+  test("shows the unified worker options on help", () => {
+    const parsed = parseCliArgs(["serve", "worker", "--help"])
+    expect(parsed.kind).toBe("help")
+    if (parsed.kind !== "help") return
+    expect(parsed.help.usage).toBe("sixb serve worker [options]")
   })
 
   test("keeps the whole value of an equals-form option", () => {
     // Splitting on every `=` truncates this to 3, which passes validation and starts the worker.
-    expect(parseCliArgs(["serve", "worker", "sync", "--concurrency=3=4"])).toMatchObject({
+    expect(
+      parseCliArgs(["serve", "worker", "--class", "compute", "--concurrency=3=4"])
+    ).toMatchObject({
       options: { concurrency: "3=4" },
     })
   })
@@ -239,10 +256,18 @@ describe("sixb command line", () => {
   // `renderCliError` in its catch.
   test.concurrent("hands a command its flags, and prints the failure it throws", async () => {
     const entry = resolve(import.meta.dir, "fixtures", "valid-project", "sixb.config.ts")
-    const result = await runCli(["serve", "worker", "sync", "--entry", entry, "--concurrency=3=4"])
+    const result = await runCli([
+      "serve",
+      "worker",
+      "--class",
+      "compute",
+      "--entry",
+      entry,
+      "--concurrency=3=4",
+    ])
 
     expect(result.exitCode).toBe(1)
-    expect(result.stdout).toContain("Invalid worker concurrency '3=4'")
+    expect(result.stdout).toContain("--concurrency must be a positive integer, received '3=4'")
     expect(result.stderr).toBe("")
   })
 })

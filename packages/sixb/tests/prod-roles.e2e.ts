@@ -147,8 +147,16 @@ const backgroundRoles: Array<{
   expectProviderClose?: boolean
 }> = [
   { name: "orchestrator", command: ["orchestrator"] },
-  { name: "worker sync", command: ["worker", "sync"], expectProviderClose: true },
-  { name: "worker lake", command: ["worker", "lake"], expectProviderClose: true },
+  {
+    name: "worker --kinds sync",
+    command: ["worker", "--kinds", "sync"],
+    expectProviderClose: true,
+  },
+  {
+    name: "worker --kinds lake",
+    command: ["worker", "--kinds", "lake"],
+    expectProviderClose: true,
+  },
 ]
 
 describe("role startup connection budget", () => {
@@ -257,6 +265,38 @@ describe("role startup connection budget", () => {
       expect(ready).toBe(true)
       expect(healthStatus).toBe(200)
       expect(rootStatus).toBe(404)
+    },
+    ROLE_TIMEOUT_MS
+  )
+
+  test(
+    "sixb serve runs web, orchestrator, and workers together in one process",
+    async () => {
+      const [port] = await getFreePorts(1)
+      let healthStatus = 0
+      const { ready, logEntries } = await startRole(
+        [
+          "--api-only",
+          "--host",
+          "127.0.0.1",
+          "--port",
+          String(port),
+          "--public-origin",
+          `http://localhost:${port}`,
+        ],
+        {
+          whileReady: async () => {
+            const response = await fetch(`http://127.0.0.1:${port}/health`)
+            healthStatus = response.status
+          },
+        }
+      )
+
+      expect(ready).toBe(true)
+      expect(healthStatus).toBe(200)
+      expect(logEntries).toContainEqual({ type: "storage:migrate" })
+      expect(logEntries).toContainEqual({ type: "storage:close" })
+      expect(logEntries).toContainEqual({ type: "lake-storage:close" })
     },
     ROLE_TIMEOUT_MS
   )

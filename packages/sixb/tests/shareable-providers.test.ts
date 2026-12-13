@@ -28,17 +28,17 @@ class ProcessLocalStorage {
   readonly scope = "process" as const
 }
 
-const EVENT_PLANE_ROLES: readonly ProductionRole[] = [
+const SPLIT_EVENT_PLANE_ROLES: readonly ProductionRole[] = [
   "web",
   "orchestrator",
   "worker",
-  "worker-group",
+  "branches",
 ]
 
 describe("assertShareableProviders", () => {
   // Reproduce: drop the storage slot, and a worker starts on rows only its own process writes.
-  test("refuses in-memory storage in every role that touches the event plane", () => {
-    for (const role of EVENT_PLANE_ROLES) {
+  test("refuses in-memory storage in every split role that touches the event plane", () => {
+    for (const role of SPLIT_EVENT_PLANE_ROLES) {
       expect(
         () => assertShareableProviders(sixbWith({ storage: new InMemoryStorage() }), role),
         role
@@ -46,13 +46,19 @@ describe("assertShareableProviders", () => {
     }
   })
 
-  test("refuses an in-memory broker", () => {
-    for (const role of EVENT_PLANE_ROLES) {
+  test("refuses an in-memory broker in split roles, but allows it in single-process `sixb serve`", () => {
+    for (const role of SPLIT_EVENT_PLANE_ROLES) {
       expect(
         () => assertShareableProviders(sixbWith({ broker: new InMemoryBroker() }), role),
         role
       ).toThrow(/requires a broker provider that can be shared across processes/)
     }
+    expect(() =>
+      assertShareableProviders(sixbWith({ broker: new InMemoryBroker() }), "serve")
+    ).not.toThrow()
+    expect(() =>
+      assertShareableProviders(sixbWith({ storage: new InMemoryStorage() }), "serve")
+    ).toThrow(/requires persistent storage/)
   })
 
   test("carries the replacement as a remediation, not buried in the diagnosis", () => {
@@ -82,7 +88,7 @@ describe("assertShareableProviders", () => {
   })
 
   test("accepts providers that are shareable", () => {
-    for (const role of EVENT_PLANE_ROLES) {
+    for (const role of [...SPLIT_EVENT_PLANE_ROLES, "serve" as const]) {
       expect(() => assertShareableProviders(sixbWith({}), role), role).not.toThrow()
     }
   })

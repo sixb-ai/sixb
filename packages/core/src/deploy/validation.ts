@@ -1,6 +1,9 @@
+import { WORKER_CLASS_OF } from "../workers/multiplexed-worker"
+import { isWorkerSize, WORKER_SIZES } from "../workers/sizes"
 import {
   DEPLOY_SERVICES,
-  DEPLOY_WORKER_TYPES,
+  DEPLOY_WORKER_CLASSES,
+  DEPLOY_WORKER_KINDS,
   isDeployHttpService,
   isDeploySingletonService,
 } from "./services"
@@ -95,11 +98,60 @@ function services(value: unknown): void {
           instances: `The ${service} runs exactly one process: a second would duplicate its work.`,
         })
       }
-    } else {
-      knownKeys(options, ["types", "concurrency", "env", "process"], path)
-      if (options.types !== undefined) workerTypes(options.types, `${path}.types`)
+    } else if (service === "branches") {
+      knownKeys(options, ["concurrency", "env", "process"], path)
       if (options.concurrency !== undefined) {
-        workerConcurrency(options.concurrency, `${path}.concurrency`)
+        positiveInteger(options.concurrency, `${path}.concurrency`)
+      }
+      if (options.process !== undefined) {
+        processOptions(options.process, `${path}.process`, SCALABLE_PROCESS_OPTIONS)
+      }
+    } else {
+      knownKeys(
+        options,
+        [
+          "class",
+          "kinds",
+          "size",
+          "concurrency",
+          "realtimeConcurrency",
+          "computeConcurrency",
+          "env",
+          "process",
+        ],
+        path,
+        {
+          types:
+            "Worker selection now uses `class` (`all`, `realtime`, `compute`) and `kinds` (and `services.branches` for preview branches).",
+        }
+      )
+      if (options.class !== undefined) workerClass(options.class, `${path}.class`)
+      if (options.kinds !== undefined) workerKinds(options.kinds, `${path}.kinds`)
+      if (options.size !== undefined) workerSizeOption(options.size, `${path}.size`)
+      if (options.concurrency !== undefined) {
+        if (typeof options.concurrency === "object" && options.concurrency !== null) {
+          throw new Error(
+            `[SixbDeploy] ${path}.concurrency is now a single number for single-class workers; ` +
+              "use `realtimeConcurrency` and `computeConcurrency` when running both classes."
+          )
+        }
+        positiveInteger(options.concurrency, `${path}.concurrency`)
+        const selectedClasses = resolveSelectedClasses(
+          options.class as string | undefined,
+          options.kinds as readonly string[] | undefined
+        )
+        if (selectedClasses.size > 1) {
+          throw new Error(
+            `[SixbDeploy] ${path}.concurrency applies to a single worker class; ` +
+              "set `class` (`realtime` or `compute`) or use `realtimeConcurrency` and `computeConcurrency`."
+          )
+        }
+      }
+      if (options.realtimeConcurrency !== undefined) {
+        positiveInteger(options.realtimeConcurrency, `${path}.realtimeConcurrency`)
+      }
+      if (options.computeConcurrency !== undefined) {
+        positiveInteger(options.computeConcurrency, `${path}.computeConcurrency`)
       }
       if (options.process !== undefined) {
         processOptions(options.process, `${path}.process`, SCALABLE_PROCESS_OPTIONS)
@@ -135,39 +187,78 @@ function processes(value: unknown): void {
   }
 }
 
-function workerTypes(value: unknown, path: string): void {
-  if (value === "all") return
-  if (!Array.isArray(value) || value.length === 0) {
-    throw new Error(`[SixbDeploy] ${path} must be "all" or a non-empty list of worker types.`)
-  }
-  const seen = new Set<string>()
-  for (const workerType of value) {
-    if (workerType === "action") throw removedActionWorker(path)
-    if (!(DEPLOY_WORKER_TYPES as readonly unknown[]).includes(workerType)) {
-      throw new Error(
-        `[SixbDeploy] ${path} has unknown worker type ${JSON.stringify(workerType)}. ` +
-          `Available: ${DEPLOY_WORKER_TYPES.join(", ")}.`
-      )
-    }
-    if (seen.has(workerType)) {
-      throw new Error(`[SixbDeploy] ${path} lists ${workerType} more than once.`)
-    }
-    seen.add(workerType)
+function workerClass(value: unknown, path: string): void {
+  if (!(DEPLOY_WORKER_CLASSES as readonly unknown[]).includes(value)) {
+    throw new Error(`[SixbDeploy] ${path} must be one of ${DEPLOY_WORKER_CLASSES.join(", ")}.`)
   }
 }
 
-function workerConcurrency(value: unknown, path: string): void {
-  const config = record(value, path)
-  for (const [workerType, concurrency] of Object.entries(config)) {
-    if (workerType === "action") throw removedActionWorker(path)
-    if (!(DEPLOY_WORKER_TYPES as readonly string[]).includes(workerType)) {
+function workerKinds(value: unknown, path: string): void {
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new Error(`[SixbDeploy] ${path} must be a non-empty list of worker kinds.`)
+  }
+  const seen = new Set<string>()
+  for (const kind of value) {
+    if (kind === "action") throw removedActionWorker(path)
+    if (kind === "branches") {
       throw new Error(
-        `[SixbDeploy] ${path} has unknown worker type "${workerType}". ` +
-          `Available: ${DEPLOY_WORKER_TYPES.join(", ")}.`
+        `[SixbDeploy] ${path} cannot include "branches"; enable preview branches with \`services.branches: true\`.`
       )
     }
-    positiveInteger(concurrency, `${path}.${workerType}`)
+    if (!(DEPLOY_WORKER_KINDS as readonly unknown[]).includes(kind)) {
+      throw new Error(
+        `[SixbDeploy] ${path} has unknown worker kind ${JSON.stringify(kind)}. ` +
+          `Available: ${DEPLOY_WORKER_KINDS.join(", ")}.`
+      )
+    }
+    if (seen.has(kind)) {
+      throw new Error(`[SixbDeploy] ${path} lists ${kind} more than once.`)
+    }
+    seen.add(kind)
   }
+}
+
+function workerSizeOption(value: unknown, path: string): void {
+  const available = Object.keys(WORKER_SIZES).join(", ")
+  if (typeof value === "string") {
+    if (!isWorkerSize(value)) {
+      throw new Error(`[SixbDeploy] ${path} has unknown size '${value}'. Available: ${available}.`)
+    }
+    return
+  }
+  if (!Array.isArray(value) || value.length === 0) {
+    throw new Error(`[SixbDeploy] ${path} must be a worker size or a non-empty list of sizes.`)
+  }
+  const seen = new Set<string>()
+  for (const item of value) {
+    if (!isWorkerSize(item)) {
+      throw new Error(
+        `[SixbDeploy] ${path} has unknown size ${JSON.stringify(item)}. Available: ${available}.`
+      )
+    }
+    if (seen.has(item)) {
+      throw new Error(`[SixbDeploy] ${path} lists size '${item}' more than once.`)
+    }
+    seen.add(item)
+  }
+}
+
+function resolveSelectedClasses(
+  selectedClass: string | undefined,
+  selectedKinds: readonly string[] | undefined
+): Set<string> {
+  if (selectedKinds && selectedKinds.length > 0) {
+    const classes = new Set<string>()
+    for (const kind of selectedKinds) {
+      const cls = WORKER_CLASS_OF[kind as keyof typeof WORKER_CLASS_OF]
+      if (cls) classes.add(cls)
+    }
+    return classes
+  }
+  if (selectedClass === "realtime" || selectedClass === "compute") {
+    return new Set([selectedClass])
+  }
+  return new Set(["realtime", "compute"])
 }
 
 /** `"action"` was a worker type until Actions ran in the process that requests them. */

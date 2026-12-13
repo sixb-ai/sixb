@@ -2,7 +2,12 @@ import { describe, expect, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import { readLogEntries, startRoleUntilReadyThenStop } from "./shared/cli-process"
+import {
+  FAST_CLI_TIMEOUT_MS,
+  readLogEntries,
+  runCliToCompletion,
+  startRoleUntilReadyThenStop,
+} from "./shared/cli-process"
 
 // These boot worker processes and wait for them to start, so they live as e2e
 // tests: `bun test` skips `*.e2e.ts`, keeping them out of the heavily parallel
@@ -15,20 +20,15 @@ function fixtureEntry(name: string): string {
   return resolve(import.meta.dir, "fixtures", name, "sixb.config.ts")
 }
 
-const WORKER_GROUP_TIMEOUT_MS = 30_000
+const WORKER_TIMEOUT_MS = 30_000
 const CLAIM_TIMEOUT_MS = 10_000
 
-/**
- * Starts the group, waits until each expected worker type has looked for work, then stops
- * it. A worker claims as it starts, before the group reports ready, so the set of types that
- * claimed is final by then: a type missing from it was never started.
- */
 async function startThenStop(
   args: readonly string[],
   fixture: string,
   expectedClaims: readonly string[]
 ) {
-  const tempDir = await mkdtemp(join(tmpdir(), "sixb-cli-wg-"))
+  const tempDir = await mkdtemp(join(tmpdir(), "sixb-cli-worker-"))
   const logPath = join(tempDir, "operations.log")
 
   try {
@@ -41,7 +41,7 @@ async function startThenStop(
         "--entry",
         fixtureEntry(fixture),
         "--public-origin",
-        "http://localhost:3002",
+        "http://localhost:3000",
       ],
       cwd: repoRoot,
       logPath,
@@ -71,12 +71,11 @@ function claimedWorkerTypes(logEntries: Array<Record<string, unknown>>): Set<str
   )
 }
 
-// Each test runs its own process with its own log, so they run together.
-describe("sixb serve worker-group (e2e)", () => {
+describe("sixb serve worker (e2e)", () => {
   test.concurrent(
-    "starts all registered worker types by default",
+    "starts all registered worker kinds by default",
     async () => {
-      const { ready, logEntries } = await startThenStop(["worker-group"], "worker-group", [
+      const { ready, logEntries } = await startThenStop(["worker"], "worker-group", [
         "sync",
         "pipeline",
         "projection",
@@ -84,41 +83,84 @@ describe("sixb serve worker-group (e2e)", () => {
       ])
 
       expect(ready).toBe(true)
-      // Brings the storage schema up to date at startup, like every other role that reads
-      // or writes through it. Co-hosting workers in one process does not change that.
       expect(logEntries).toContainEqual({ type: "storage:migrate" })
-      // Same startup budget the single-purpose roles are held to: co-hosting several
-      // workers in one process must not make that process attach the lake catalog at boot,
-      // which is what made starting every role at once stampede a shared DuckLake.
       expect(logEntries.some((entry) => entry.type === "lake:assert")).toBe(false)
-      // Clean shutdown closes storage and lake storage.
       expect(logEntries).toContainEqual({ type: "storage:close" })
       expect(logEntries).toContainEqual({ type: "lake-storage:close" })
     },
-    WORKER_GROUP_TIMEOUT_MS
+    WORKER_TIMEOUT_MS
   )
 
   test.concurrent(
-    "starts only the selected worker types",
+    "starts only the selected worker kinds",
     async () => {
       const { ready, logEntries } = await startThenStop(
-        ["worker-group", "sync", "agent", "--concurrency", "sync=2", "--concurrency", "agent=6"],
+        [
+          "worker",
+          "--kinds",
+          "sync,agent",
+          "--compute-concurrency",
+          "2",
+          "--realtime-concurrency",
+          "6",
+        ],
         "worker-group",
         ["sync", "agent"]
       )
 
       expect(ready).toBe(true)
-      // Each worker's concurrency is `worker-registry.test.ts`'s to prove: most claim one run at a
-      // time, so a claim no longer shows it.
       const claimed = claimedWorkerTypes(logEntries)
       expect(claimed.has("sync")).toBe(true)
       expect(claimed.has("agent")).toBe(true)
-      // Registered, but not named on the command line.
       expect(claimed.has("pipeline")).toBe(false)
       expect(claimed.has("projection")).toBe(false)
       expect(logEntries).toContainEqual({ type: "storage:close" })
       expect(logEntries).toContainEqual({ type: "lake-storage:close" })
     },
-    WORKER_GROUP_TIMEOUT_MS
+    WORKER_TIMEOUT_MS
+  )
+
+  test.concurrent(
+    "exits 0 cleanly on --idle-timeout while skipping unsized kinds for --size large",
+    async () => {
+      const tempDir = await mkdtemp(join(tmpdir(), "sixb-cli-idle-"))
+      const logPath = join(tempDir, "operations.log")
+      try {
+        const result = await runCliToCompletion({
+          cmd: [
+            "bun",
+            cliEntry,
+            "serve",
+            "worker",
+            "--class",
+            "compute",
+            "--size",
+            "large",
+            "--concurrency",
+            "1",
+            "--idle-timeout",
+            "150ms",
+            "--entry",
+            fixtureEntry("worker-group"),
+          ],
+          cwd: repoRoot,
+          env: { SIXB_CLI_TEST_LOG: logPath },
+          timeoutMs: FAST_CLI_TIMEOUT_MS,
+        })
+
+        expect(result.exitCode).toBe(0)
+        const logEntries = await readLogEntries(logPath)
+        const claimed = claimedWorkerTypes(logEntries)
+        expect(claimed.has("sync")).toBe(true)
+        expect(claimed.has("pipeline")).toBe(true)
+        // Projections are unsized (small), so a --size large worker skips polling them.
+        expect(claimed.has("projection")).toBe(false)
+        expect(logEntries).toContainEqual({ type: "storage:close" })
+        expect(logEntries).toContainEqual({ type: "lake-storage:close" })
+      } finally {
+        await rm(tempDir, { recursive: true, force: true })
+      }
+    },
+    WORKER_TIMEOUT_MS
   )
 })
