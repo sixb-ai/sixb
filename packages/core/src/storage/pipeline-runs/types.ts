@@ -1,10 +1,13 @@
 import type { SixbErrorCode, SixbFailure } from "../../errors/types"
 import type { DatasetVersionRef, DatasetWriteMode } from "../../lake-storage"
+import type { WorkerSize } from "../../workers/sizes"
 import type {
   CancelLostRunInput,
   ClaimNextRunInput,
+  CountReadyInput,
   HandBackRunInput,
   ListLostRunsInput,
+  ReadyCount,
   RenewRunInput,
   RunExecution,
   TakenRun,
@@ -28,6 +31,8 @@ export interface PipelineRunRecord {
   readonly projectId: string
   readonly executionId: string
   readonly pipelineId: string
+  /** The size of worker that claims it, recorded when it is queued: its largest step's. */
+  readonly size: WorkerSize
   readonly status: PipelineRunStatus
   /** Executions this run has used up. 0 until one takes it. */
   readonly attempt: number
@@ -65,6 +70,8 @@ export interface QueuePipelineRunInput {
   readonly projectId: string
   readonly executionId: string
   readonly pipelineId: string
+  /** Defaults to `small`. */
+  readonly size?: WorkerSize
   readonly queuedAt?: Date
 }
 
@@ -188,6 +195,8 @@ export interface PipelineRunStorage {
    * one pipeline may run side by side: each step commits against the version it read.
    */
   claimNext(input: ClaimNextRunInput): Promise<TakenRun<PipelineRunRecord> | null>
+  /** What `claimNext` would take now, per size, as the orchestrator reads it to start workers. */
+  countReady(input: CountReadyInput): Promise<readonly ReadyCount[]>
   /** Extends the lease by `RUN_LEASE_MS`. False once the token no longer holds a running run. */
   renew(input: RenewRunInput): Promise<boolean>
   /**

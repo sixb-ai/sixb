@@ -6,6 +6,7 @@ import type { DatasetVersionRef } from "@sixb/core/lake-storage"
 import type {
   CancelLostRunInput,
   ClaimNextRunInput,
+  CountReadyInput,
   ExecutionStorage,
   FinishPipelineRunInput,
   FinishPipelineStepRunInput,
@@ -22,6 +23,7 @@ import type {
   PipelineRunStorage,
   PipelineStepRunRecord,
   QueuePipelineRunInput,
+  ReadyCount,
   RenewRunInput,
   RequestedRun,
   StartPipelineStepRunInput,
@@ -33,6 +35,7 @@ import type { SqlParameter } from "./pg-client"
 import {
   cancelLostPgRun,
   claimNextPgRun,
+  countReadyPgRuns,
   handBackPgRun,
   holdsPgRun,
   listLostPgRuns,
@@ -51,6 +54,7 @@ import { type PgStoreClient, runPgTransaction } from "./transactions"
 const PIPELINE_RUNS: PgRunTable<PipelineRunDatabaseRow, PipelineRunRecord> = {
   name: "pipeline_runs",
   returning: "*",
+  sized: true,
   toRun: rowToPipelineRunRecord,
   notFound: (projectId, id) =>
     new PipelineRunError(`[SixbPg] Pipeline run '${id}' not found for project '${projectId}'.`),
@@ -89,6 +93,7 @@ export class PgPipelineRunStorage implements PipelineRunStorage {
           id,
           execution_id,
           pipeline_id,
+          size,
           status,
           queued_at,
           started_at
@@ -97,6 +102,7 @@ export class PgPipelineRunStorage implements PipelineRunStorage {
           ${input.id},
           ${input.executionId},
           ${input.pipelineId},
+          ${input.size ?? "small"},
           ${"queued"},
           ${input.queuedAt ?? new Date()},
           ${null}
@@ -117,7 +123,11 @@ export class PgPipelineRunStorage implements PipelineRunStorage {
   }
 
   async claimNext(input: ClaimNextRunInput): Promise<TakenRun<PipelineRunRecord> | null> {
-    return claimNextPgRun(this.sql, PIPELINE_RUNS, input.projectId)
+    return claimNextPgRun(this.sql, PIPELINE_RUNS, input)
+  }
+
+  countReady(input: CountReadyInput): Promise<readonly ReadyCount[]> {
+    return countReadyPgRuns(this.sql, PIPELINE_RUNS, input)
   }
 
   async renew(input: RenewRunInput): Promise<boolean> {
@@ -515,6 +525,7 @@ function rowToPipelineRunRecord(row: PipelineRunDatabaseRow): PipelineRunRecord 
     projectId: row.project_id,
     executionId: row.execution_id,
     pipelineId: row.pipeline_id,
+    size: row.size,
     status: row.status,
     ...pgRunExecutionFields(row),
     availableAt: row.available_at ? new Date(row.available_at) : undefined,
@@ -573,6 +584,7 @@ interface PipelineRunDatabaseRow extends PgRunExecutionColumns {
   id: string
   execution_id: string
   pipeline_id: string
+  size: PipelineRunRecord["size"]
   status: PipelineRunRecord["status"]
   available_at: Date | string | null
   queued_at: Date | string

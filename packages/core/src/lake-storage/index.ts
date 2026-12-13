@@ -9,6 +9,8 @@ export type {
 export { assertDatasetDefinition } from "../datasets/validation"
 export type { JsonValue } from "../json"
 export { assertBranchName, type Branches } from "../provider-branches"
+export type { WorkerDuckDbLimitsInput, WorkerSize } from "../workers/sizes"
+export { WORKER_SIZES, workerDuckDbLimits, workerSizeFromEnv } from "../workers/sizes"
 export { resolveDatasetChangeColumns } from "./changes"
 export type {
   DatasetDefinitionUpdatePlan,

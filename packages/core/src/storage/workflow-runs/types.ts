@@ -9,8 +9,10 @@ import type { DurableExecutionSource } from "../executions/types"
 import type {
   CancelLostRunInput,
   ClaimNextRunInput,
+  CountReadyInput,
   HandBackRunInput,
   ListLostRunsInput,
+  ReadyCount,
   RenewRunInput,
   RunExecution,
   TakenRun,
@@ -280,6 +282,11 @@ export interface QueueWorkflowRunInput {
   readonly queuedAt?: Date
   readonly concurrencyKey?: string
 }
+
+/** `countReady` for workflow runs: what a worker of these workflows, under these limits, takes. */
+export interface CountReadyWorkflowRunsInput
+  extends CountReadyInput,
+    Pick<ClaimNextWorkflowRunInput, "definitionHashes" | "concurrencyLimits"> {}
 
 /** `claimNext` for workflow runs, with what the claiming worker knows of the workflows it runs. */
 export interface ClaimNextWorkflowRunInput extends ClaimNextRunInput {
@@ -766,6 +773,12 @@ export interface WorkflowRunStorage {
    * (`availableAt`) holds a run back until its time. Concurrent claims take different runs.
    */
   claimNext(input: ClaimNextWorkflowRunInput): Promise<TakenRun<WorkflowRunRecord> | null>
+  /**
+   * What `claimNext` would take now, as the orchestrator reads it to start workers: the same
+   * candidates, of the same workflows and under the same limits. A key with room counts its next
+   * run only, as a claim takes only that one.
+   */
+  countReady(input: CountReadyWorkflowRunsInput): Promise<readonly ReadyCount[]>
   /** Extends the lease by `RUN_LEASE_MS` from now. False once the token no longer holds the run. */
   renew(input: RenewRunInput): Promise<boolean>
   /**
@@ -851,6 +864,8 @@ export interface WorkflowAgentNodeRunStorage {
    * The claim holds it for `RUN_LEASE_MS`. Concurrent claims take different nodes.
    */
   claimNext(input: ClaimNextRunInput): Promise<TakenRun<WorkflowAgentNodeRunRecord> | null>
+  /** What `claimNext` would take now, per size, as the orchestrator reads it to start workers. */
+  countReady(input: CountReadyInput): Promise<readonly ReadyCount[]>
   /** Extends the lease by `RUN_LEASE_MS` from now. False once the token no longer holds the node. */
   renew(input: RenewWorkflowAgentNodeRunInput): Promise<boolean>
   /** Ends the lease now, so the next claim takes the node. False once it is not the token's. */

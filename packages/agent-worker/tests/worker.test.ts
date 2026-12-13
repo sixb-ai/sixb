@@ -2732,6 +2732,7 @@ function withFlakyAgentFinishStorage(storage: Storage, failTimes: number): Stora
       listThreadSubagents: (input) => agents.runs.listThreadSubagents(input),
       latestByThread: (input) => agents.runs.latestByThread(input),
       list: (input) => agents.runs.list(input),
+      countReady: (input) => agents.runs.countReady(input),
       finish: (input) => {
         if (fails < failTimes) {
           fails += 1
@@ -2785,6 +2786,7 @@ function withAlwaysFailingTransactionalFinish(storage: Storage): Storage {
       listThreadSubagents: (input) => agents.runs.listThreadSubagents(input),
       latestByThread: (input) => agents.runs.latestByThread(input),
       list: (input) => agents.runs.list(input),
+      countReady: (input) => agents.runs.countReady(input),
       finish: () => Promise.reject(new Error("storage down after message generation")),
     },
   })

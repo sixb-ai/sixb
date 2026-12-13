@@ -6,7 +6,7 @@ import {
   type DuckDBValue,
   type DuckDBAppender as NodeDuckDBAppender,
 } from "@duckdb/node-api"
-import { LakeStorageError } from "@sixb/core/lake-storage"
+import { LakeStorageError, workerDuckDbLimits, workerSizeFromEnv } from "@sixb/core/lake-storage"
 import type { DuckDbRuntimeOptions, DuckLakeStorageOptions } from "../types"
 import { prefetchDuckDbExtensions } from "./duckdb-extensions"
 import { type DuckDbReader, type DuckDbReaderOptions, NodeDuckDbReader } from "./duckdb-reader"
@@ -444,6 +444,19 @@ class NodeDuckDbAppenderAdapter implements DuckDbAppender {
 /**
  * Create the DuckDB runtime used by the provider.
  */
+function workerSizeConfig(): Readonly<Record<string, string>> {
+  const size = workerSizeFromEnv()
+  if (!size) return {}
+
+  const constrainedMemoryBytes =
+    typeof process.constrainedMemory === "function" ? process.constrainedMemory() : undefined
+  return workerDuckDbLimits({
+    size,
+    dedicatedSingleSlot: process.env.SIXB_WORKER_DUCKDB_DEDICATED === "1",
+    constrainedMemoryBytes,
+  })
+}
+
 export async function createDuckDbRuntime(
   options: DuckDbRuntimeOptions = {}
 ): Promise<DuckDbRuntime> {
@@ -461,6 +474,7 @@ export async function createDuckDbRuntime(
   try {
     instance = await DuckDBInstance.create(path, {
       ...DUCKDB_CONFIG_DEFAULTS,
+      ...workerSizeConfig(),
       ...options.config,
       ...(temporaryDirectory ? { temp_directory: temporaryDirectory } : {}),
     })

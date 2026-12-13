@@ -434,16 +434,17 @@ async function waitForReadiness(
   slot: SlotLayout,
   host: ReleaseHost
 ): Promise<void> {
-  const api = releaseForSlot(release, SLOT_PORTS[slot.slot]).services.find(
-    (service) => service.http?.readinessPath
-  )?.http
-  if (!api) return
+  const service = releaseForSlot(release, SLOT_PORTS[slot.slot]).services.find(
+    (candidate) => candidate.http?.readinessPath
+  )
+  const api = service?.http
+  if (!service || !api) return
   const url = `http://${api.host}:${api.port}${api.readinessPath}`
   for (let attempt = 0; attempt < READY_ATTEMPTS; attempt++) {
     if (await host.answers(url)) return
     await host.sleep(1_000)
   }
-  await printLogTail(slot, `${release.name}-api-0.log`, host)
+  await printLogTail(slot, `${release.name}-${service.name}-0.log`, host)
   throw new Error(`[SshTarget] The API did not answer ${url} within ${READY_ATTEMPTS} seconds.`)
 }
 

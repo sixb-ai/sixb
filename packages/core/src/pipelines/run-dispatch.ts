@@ -9,6 +9,7 @@ import {
   hasAutomaticRunProvenance,
   type RunAdmissionPrimitive,
 } from "../workers/run-admission"
+import { pipelineRunSize } from "./builders"
 import { PipelineError } from "./errors"
 import type { PipelineRunRequestOptions, PipelineRunRequestResult } from "./request"
 import type { PipelineDefinition } from "./types"
@@ -143,6 +144,7 @@ function pipelineRunStore(
         id: run.id,
         executionId: run.executionId,
         pipelineId: pipeline.id,
+        size: pipelineRunSize(pipeline),
         queuedAt: run.queuedAt,
       }),
   }

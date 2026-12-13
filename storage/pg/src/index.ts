@@ -235,7 +235,7 @@ export class PostgresStorage implements MigrationCapableStorage, QueryPreparatio
       1,
       Math.round((options.shutdownTimeoutMillis ?? 5000) / 1000)
     )
-    this.poolSize = options.max ?? 10
+    this.poolSize = resolvePgPoolMax(options.max)
 
     const statementTimeoutMillis = resolveTimeoutMillis(
       options.statementTimeoutMillis,
@@ -596,6 +596,27 @@ function resolveTimeoutMillis(value: number | undefined, label: string): number 
   }
 
   return Math.trunc(value)
+}
+
+/**
+ * Resolves the Postgres pool size: explicit `options.max` wins, otherwise `SIXB_PG_POOL_MAX`
+ * when set (used by CLI roles before importing `sixb.config.ts`), otherwise `10`.
+ */
+export function resolvePgPoolMax(
+  explicit: number | undefined,
+  envValue: string | undefined = process.env.SIXB_PG_POOL_MAX
+): number {
+  if (explicit !== undefined) return explicit
+  const raw = envValue?.trim()
+  if (!raw) return 10
+  if (!/^\d+$/.test(raw)) {
+    throw new Error(`[SixbPg] SIXB_PG_POOL_MAX must be a positive integer, received '${raw}'.`)
+  }
+  const parsed = Number(raw)
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
+    throw new Error(`[SixbPg] SIXB_PG_POOL_MAX must be a positive integer, received '${raw}'.`)
+  }
+  return parsed
 }
 
 export { migratePostgresStorage } from "./migrations"

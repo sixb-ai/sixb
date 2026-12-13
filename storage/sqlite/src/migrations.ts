@@ -365,6 +365,7 @@ export const sqliteStorageMigrations = defineStorageMigrations({
     sqliteSql("131-sync-pipeline-run-joins", syncPipelineRunJoinsSql),
     sqliteSql("132-run-claims", runClaimsSql),
     sqliteSql("133-jobs", jobsSql),
+    sqliteSql("134-run-sizes", runSizesSql),
   ],
 })
 
@@ -861,3 +862,4 @@ import syncPipelineRunJoinsSql from "./migrations/131-sync-pipeline-run-joins.sq
 }
 import runClaimsSql from "./migrations/132-run-claims.sql" with { type: "text" }
 import jobsSql from "./migrations/133-jobs.sql" with { type: "text" }
+import runSizesSql from "./migrations/134-run-sizes.sql" with { type: "text" }

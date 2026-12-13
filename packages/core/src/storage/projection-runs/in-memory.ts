@@ -2,9 +2,12 @@ import type { ExecutionStorage } from "../executions"
 import type { AssertSourceMaterializationExecutionInput } from "../ontology/sources"
 import {
   type ClaimNextRunInput,
+  type CountReadyInput,
+  countReadyRuns,
   type HandBackRunInput,
   newRunExecution,
   planRunClaim,
+  type ReadyCount,
   type RenewRunInput,
   RUN_LEASE_MS,
   selectClaimCandidates,
@@ -145,7 +148,7 @@ export class InMemoryProjectionRunStorage implements ProjectionRunStorage {
       const now = new Date()
       const candidates = [...this.rows.values()].map(claimableProjectionRun)
 
-      for (const candidate of selectClaimCandidates(candidates, input.projectId, now, {
+      for (const candidate of selectClaimCandidates(candidates, input, now, {
         resumesLapsedRuns: true,
       })) {
         const plan = planRunClaim(candidate, { execution: newRunExecution(now), claimedAt: now })
@@ -167,6 +170,14 @@ export class InMemoryProjectionRunStorage implements ProjectionRunStorage {
 
       return null
     })
+  }
+
+  async countReady(input: CountReadyInput): Promise<readonly ReadyCount[]> {
+    return this.runRootOperation(() =>
+      countReadyRuns([...this.rows.values()].map(claimableProjectionRun), input, new Date(), {
+        resumesLapsedRuns: true,
+      })
+    )
   }
 
   async renew(input: RenewRunInput): Promise<boolean> {

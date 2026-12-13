@@ -13,6 +13,7 @@ import { isDatasetDefinition } from "../datasets"
 import type { Logger } from "../logging"
 import type { ScheduleDefinition, ScheduleReference } from "../schedules"
 import { isScheduleReference } from "../schedules"
+import type { WorkerResources, WorkerSize } from "../workers/sizes"
 
 /** Blob operations available to sync read handlers. */
 export type SyncBlobContext = Pick<BlobStorage, "put" | "open" | "stat">
@@ -58,12 +59,16 @@ export type SyncReadResult<TMode extends SyncMode = SyncMode> = TMode extends "m
 /** User-facing batch sync options accepted by `defineSync(...)`. */
 export interface BatchSyncConfig<TMode extends SyncMode = SyncMode> {
   readonly mode?: TMode
+  /** The worker it runs in: a size, or `{ cpu, memoryGb }` rounded up to one. Defaults to `small`. */
+  readonly resources?: WorkerResources
 }
 
 /** Normalized batch sync config stored on the final sync definition. */
 export interface BatchSyncDefinitionConfig<TMode extends SyncMode = SyncMode> {
   readonly kind: "batch"
   readonly mode: TMode
+  /** The size of worker each of its runs takes. */
+  readonly size: WorkerSize
 }
 
 /** V1 syncs always target a named raw dataset. */

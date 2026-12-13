@@ -1,5 +1,5 @@
 export { isDatasetPick } from "../datasets/builders"
-export { definePipeline, definePipelineStep } from "./builders"
+export { definePipeline, definePipelineStep, pipelineRunSize } from "./builders"
 export { PipelineError } from "./errors"
 export { runStepLineage, stepInputColumns } from "./lineage"
 export type {
@@ -26,6 +26,7 @@ export type {
   PipelineStepInput,
   PipelineStepInputBuilder,
   PipelineStepNode,
+  PipelineStepOptions,
   PipelineStepOutput,
   PipelineStepOutputBuilder,
   PipelineStepOutputOptions,

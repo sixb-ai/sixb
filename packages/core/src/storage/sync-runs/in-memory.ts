@@ -5,13 +5,16 @@ import type { ExecutionStorage } from "../executions"
 import {
   type CancelLostRunInput,
   type ClaimNextRunInput,
+  type CountReadyInput,
   cancelLostRun,
+  countReadyRuns,
   type HandBackRunInput,
   handedBackRun,
   type ListLostRunsInput,
   mayFinishRun,
   newRunExecution,
   planRunClaim,
+  type ReadyCount,
   type RenewRunInput,
   renewedRun,
   selectClaimCandidates,
@@ -118,6 +121,7 @@ export class InMemorySyncRunStorage implements SyncRunStorage {
       ...(input.connectionId === undefined ? {} : { connectionId: input.connectionId }),
       datasetId: input.datasetId,
       mode: input.mode,
+      size: input.size ?? "small",
       status: "queued",
       attempt: 0,
       queuedAt,
@@ -132,7 +136,7 @@ export class InMemorySyncRunStorage implements SyncRunStorage {
   async claimNext(input: ClaimNextRunInput): Promise<TakenRun<SyncRunRecord> | null> {
     const now = new Date()
 
-    for (const candidate of selectClaimCandidates(this.rows.values(), input.projectId, now)) {
+    for (const candidate of selectClaimCandidates(this.rows.values(), input, now)) {
       const plan = planRunClaim(
         cloneSyncRunRecord(candidate),
         { execution: newRunExecution(now), claimedAt: now },
@@ -142,6 +146,13 @@ export class InMemorySyncRunStorage implements SyncRunStorage {
     }
 
     return null
+  }
+
+  async countReady(input: CountReadyInput): Promise<readonly ReadyCount[]> {
+    return countReadyRuns(this.rows.values(), input, new Date(), {
+      groupOf: (run) => run.syncId,
+      runningSibling: (run) => this.runningSibling(run),
+    })
   }
 
   async renew(input: RenewRunInput): Promise<boolean> {

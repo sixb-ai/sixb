@@ -14,7 +14,9 @@ import type {
 } from "../../projections/types"
 import type {
   ClaimNextRunInput,
+  CountReadyInput,
   HandBackRunInput,
+  ReadyCount,
   RenewRunInput,
   RunExecution,
   TakenRun,
@@ -285,6 +287,8 @@ export interface ProjectionRunStorage {
    * source against its own dataset version, and a stale one is superseded when it is taken.
    */
   claimNext(input: ClaimNextRunInput): Promise<TakenRun<ClaimedProjectionRun> | null>
+  /** What `claimNext` would take now, per size, as the orchestrator reads it to start workers. */
+  countReady(input: CountReadyInput): Promise<readonly ReadyCount[]>
   /** Extends the lease by `RUN_LEASE_MS`. False once the token no longer holds a running run. */
   renew(input: RenewRunInput): Promise<boolean>
   /**

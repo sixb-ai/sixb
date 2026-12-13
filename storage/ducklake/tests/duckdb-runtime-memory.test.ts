@@ -45,6 +45,40 @@ describe("DuckDB runtime memory", () => {
     }
   })
 
+  test("in a sized worker, takes its CPUs and 45%/65% of bounded memory, unless config sets them", async () => {
+    // Red check: drop workerSizeConfig() from createDuckDbRuntime; DuckDB reports every core and
+    // 80% of the machine.
+    const previousSize = process.env.SIXB_WORKER_SIZE
+    const previousDedicated = process.env.SIXB_WORKER_DUCKDB_DEDICATED
+    process.env.SIXB_WORKER_SIZE = "small"
+    delete process.env.SIXB_WORKER_DUCKDB_DEDICATED
+    try {
+      const shared = await createDuckDbRuntime({ config: { temp_directory: "" } })
+      process.env.SIXB_WORKER_DUCKDB_DEDICATED = "1"
+      const dedicated = await createDuckDbRuntime({ config: { temp_directory: "" } })
+      const configured = await createDuckDbRuntime({
+        config: { temp_directory: "", threads: "3", memory_limit: "1GB" },
+      })
+      try {
+        expect(await setting(shared, "threads")).toBe(1n)
+        expect(await setting(shared, "memory_limit")).toBe("921.0 MiB")
+        expect(await setting(dedicated, "threads")).toBe(1n)
+        expect(await setting(dedicated, "memory_limit")).toBe("1.2 GiB")
+        expect(await setting(configured, "threads")).toBe(3n)
+        expect(await setting(configured, "memory_limit")).toBe("953.6 MiB")
+      } finally {
+        await shared.close()
+        await dedicated.close()
+        await configured.close()
+      }
+    } finally {
+      if (previousSize === undefined) delete process.env.SIXB_WORKER_SIZE
+      else process.env.SIXB_WORKER_SIZE = previousSize
+      if (previousDedicated === undefined) delete process.env.SIXB_WORKER_DUCKDB_DEDICATED
+      else process.env.SIXB_WORKER_DUCKDB_DEDICATED = previousDedicated
+    }
+  })
+
   test("releases memory once the runtime has been idle, and again only after new work", async () => {
     // Red check: remove the scheduleIdleRelease() call in enqueue; no release ever happens.
     jest.useFakeTimers()

@@ -1,3 +1,4 @@
+import { matchesWorkerSizes, type ReadyCount, readySince, tallyReady } from "../run-claim"
 import {
   claimedJob,
   holdsJob,
@@ -12,6 +13,7 @@ import {
 import type {
   ClaimedJob,
   ClaimNextJobInput,
+  CountReadyJobsInput,
   JobLeaseInput,
   JobRecord,
   JobRef,
@@ -43,6 +45,7 @@ export class InMemoryJobStorage implements JobStorage {
   }
 
   async claimNext(input: ClaimNextJobInput): Promise<ClaimedJob | null> {
+    if (!matchesWorkerSizes(undefined, input.sizes)) return null
     const now = this.now()
     const candidates = [...this.rows.values()]
       .filter(
@@ -64,6 +67,21 @@ export class InMemoryJobStorage implements JobStorage {
       if (plan.take) return claimedJob(structuredClone(plan.job))
     }
     return null
+  }
+
+  async countReady(input: CountReadyJobsInput): Promise<readonly ReadyCount[]> {
+    const now = this.now()
+    const ready = [...this.rows.values()].filter(
+      (job) =>
+        job.projectId === input.projectId &&
+        input.kinds.includes(job.kind) &&
+        isClaimableJob(job, now)
+    )
+    return tallyReady(
+      ready.map((job) => ({ group: `${job.kind}:${job.key}`, readySince: readySince(job) })),
+      input,
+      now
+    )
   }
 
   async renew(input: JobLeaseInput): Promise<boolean> {

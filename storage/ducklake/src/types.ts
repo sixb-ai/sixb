@@ -59,8 +59,10 @@ export interface DuckDbRuntimeOptions {
   /**
    * DuckDB settings, applied over the provider's defaults. The provider sets
    * `allocator_background_threads` to `"true"` (DuckDB: false) and
-   * `allocator_bulk_deallocation_flush_threshold` to `"32MB"` (DuckDB: 512 MB); everything else is
-   * DuckDB's default.
+   * `allocator_bulk_deallocation_flush_threshold` to `"32MB"` (DuckDB: 512 MB). In a worker started
+   * for a specific size (`SIXB_WORKER_SIZE`), it also sets `threads` to the size's CPUs and
+   * `memory_limit` to 65% of bounded memory for a dedicated single-slot compute worker or 45%
+   * otherwise. Everything else is DuckDB's default.
    */
   readonly config?: Readonly<Record<string, string>>
   /**

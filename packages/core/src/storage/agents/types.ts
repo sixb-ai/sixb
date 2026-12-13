@@ -11,6 +11,7 @@ import type {
   LanguageModelTierProbabilities,
 } from "../../models"
 import type { ActionRunFailure, ActionRunParams } from "../action-runs/types"
+import type { CountReadyInput, ReadyCount } from "../run-claim"
 
 // ── agent_threads — one conversation with an agent ──────────────────────────────────────────────
 
@@ -975,6 +976,11 @@ export interface AgentRunStore {
   /** The newest run of each thread, by creation and id; a thread without one is absent. */
   latestByThread(input: ListLatestAgentRunsInput): Promise<readonly AgentRunRecord[]>
   list(input: ListAgentRunsInput): Promise<ListAgentRunsResult>
+  /**
+   * The queued conversation turns a worker would start, as the orchestrator reads it to start
+   * workers. A turn on a computer is its computer's to claim, so it is left out.
+   */
+  countReady(input: CountReadyInput): Promise<readonly ReadyCount[]>
 }
 
 export interface AgentMessageStore {

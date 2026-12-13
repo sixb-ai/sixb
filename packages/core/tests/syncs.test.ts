@@ -14,7 +14,10 @@ import {
   events,
   noopLogger,
   prop,
+  SixbHost,
+  type WorkerResources,
 } from "../src"
+import { SyncRunDispatcher } from "../src/syncs"
 import { createTestSixb } from "../src/testing"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
@@ -84,6 +87,7 @@ describe("defineSync", () => {
     expect(sync.config).toEqual({
       kind: "batch",
       mode: "snapshot",
+      size: "small",
     })
     expect(sync.target).toEqual({
       kind: "dataset",
@@ -105,8 +109,26 @@ describe("defineSync", () => {
       ])
       .intoDataset(keyedOrdersDataset)
 
-    expect(append.config).toEqual({ kind: "batch", mode: "append" })
-    expect(merge.config).toEqual({ kind: "batch", mode: "merge" })
+    expect(append.config).toEqual({ kind: "batch", mode: "append", size: "small" })
+    expect(merge.config).toEqual({ kind: "batch", mode: "merge", size: "small" })
+  })
+
+  test("runs in the size of worker its resources round up to", () => {
+    const sized = (resources: WorkerResources) =>
+      defineSync("sized", { resources })
+        .from(erpDb)
+        .read(() => [])
+        .intoDataset(rawOrdersDataset).config.size
+
+    expect(sized("large")).toBe("large")
+    expect(sized({ cpu: 2 })).toBe("medium")
+    expect(sized({ cpu: 1, memoryGb: 9 })).toBe("large")
+    expect(sized({ memoryGb: 32 })).toBe("xlarge")
+    expect(() => sized({ cpu: 16 })).toThrow("more than the largest size (8 CPU, 32 GB)")
+    expect(() => sized({ cpu: 0 })).toThrow("resources.cpu 0")
+    expect(() => sized("huge" as WorkerResources)).toThrow(
+      "Use one of small, medium, large, xlarge"
+    )
   })
 
   test("accumulates multiple triggers via .when() (OR semantics)", () => {
@@ -229,6 +251,35 @@ describe("SixbHost sync registration", () => {
     expect(sixb.syncs.list().map((definition) => definition.id)).toEqual(["sync-orders"])
     expect(sixb.syncs.getById("sync-orders")).toBe(sync)
     expect(sixb.syncs.getById("missing-sync")).toBeNull()
+  })
+
+  // Reproduce: drop `size` from the queue input in syncs/run-dispatch.ts; the run records small.
+  test("queues each run at its sync's size", async () => {
+    const sync = defineSync("sync-large", { resources: { cpu: 4 } })
+      .from(erpDb)
+      .read(() => [])
+      .intoDataset(rawOrdersDataset)
+    const host = new SixbHost({
+      ontology: [Room],
+      datasets: [rawOrdersDataset],
+      syncs: [sync],
+      ...createTestRuntimeDeps(),
+    })
+
+    await new SyncRunDispatcher({
+      branch: null,
+      id: host.id,
+      definitions: host.definitions,
+      storage: host.storage,
+    }).dispatch({
+      syncId: "sync-large",
+      runId: "run-large",
+      source: { type: "schedule", eventId: "event-large" },
+      correlationId: "correlation-large",
+    })
+
+    const run = await host.storage.syncRuns?.getById({ projectId: host.id, id: "run-large" })
+    expect(run?.size).toBe("large")
   })
 
   const syncInto = (

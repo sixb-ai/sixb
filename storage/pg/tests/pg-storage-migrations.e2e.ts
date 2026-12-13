@@ -178,6 +178,7 @@ const SHIPPED_MIGRATIONS = [
   "137-sync-pipeline-run-joins",
   "138-run-claims",
   "139-jobs",
+  "140-run-sizes",
 ]
 
 const steps = postgresStorageMigrations.steps

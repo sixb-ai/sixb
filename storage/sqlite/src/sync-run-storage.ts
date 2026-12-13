@@ -6,6 +6,7 @@ import { assertSyncRunExecution } from "@sixb/core/internal/sync-run-storage-pro
 import type {
   CancelLostRunInput,
   ClaimNextRunInput,
+  CountReadyInput,
   ExecutionStorage,
   FinishSyncRunInput,
   HandBackRunInput,
@@ -18,6 +19,7 @@ import type {
   OldestQueuedSyncRunInput,
   PrepareSyncRunCommitInput,
   QueueSyncRunInput,
+  ReadyCount,
   RenewRunInput,
   RequestedRun,
   SyncRunRecord,
@@ -29,6 +31,7 @@ import { queryLatestRunsByOwnerId } from "./latest-run-query"
 import {
   cancelLostSqliteRun,
   claimNextSqliteRun,
+  countReadySqliteRuns,
   handBackSqliteRun,
   listLostSqliteRuns,
   renewSqliteRun,
@@ -62,6 +65,7 @@ export interface SqliteSyncRunStorageOptions {
 
 const SYNC_RUNS: SqliteRunTable<DatabaseRow, SyncRunRecord> = {
   name: "sync_runs",
+  sized: true,
   // One run of a Sync runs at a time (see `SyncRunStorage.claimNext`).
   group: { column: "sync_id", of: (run) => run.syncId },
   toRun: rowToSyncRunRecord,
@@ -112,12 +116,13 @@ export class SqliteSyncRunStorage implements SyncRunStorage {
             connection_id,
             dataset_id,
             mode,
+            size,
             status,
             queued_at,
             started_at,
             expected_latest_version_id,
             commit_message
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)
         `
         )
         .run(
@@ -128,6 +133,7 @@ export class SqliteSyncRunStorage implements SyncRunStorage {
           input.connectionId ?? null,
           input.datasetId,
           input.mode,
+          input.size ?? "small",
           "queued",
           queuedAt.toISOString(),
           input.expectedLatestVersionId ?? null,
@@ -154,7 +160,11 @@ export class SqliteSyncRunStorage implements SyncRunStorage {
   }
 
   async claimNext(input: ClaimNextRunInput): Promise<TakenRun<SyncRunRecord> | null> {
-    return claimNextSqliteRun(this.db, SYNC_RUNS, input.projectId)
+    return claimNextSqliteRun(this.db, SYNC_RUNS, input)
+  }
+
+  async countReady(input: CountReadyInput): Promise<readonly ReadyCount[]> {
+    return countReadySqliteRuns(this.db, SYNC_RUNS, input)
   }
 
   async renew(input: RenewRunInput): Promise<boolean> {
@@ -454,6 +464,7 @@ function rowToSyncRunRecord(row: DatabaseRow): SyncRunRecord {
     ...(row.connection_id === null ? {} : { connectionId: row.connection_id }),
     datasetId: row.dataset_id,
     mode: row.mode,
+    size: row.size,
     status: row.status,
     ...sqliteRunExecutionFields(row),
     availableAt: row.available_at ? new Date(row.available_at) : undefined,
@@ -487,6 +498,7 @@ interface DatabaseRow extends SqliteRunExecutionColumns {
   connection_id: string | null
   dataset_id: string
   mode: SyncRunRecord["mode"]
+  size: SyncRunRecord["size"]
   status: SyncRunRecord["status"]
   available_at: string | null
   commit_prepared_at: string | null

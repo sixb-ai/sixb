@@ -21,6 +21,7 @@ import {
   AgentStorageError,
   type ConfirmAgentRunExecutionOwnershipInput,
   type ConversationAgentRunRecord,
+  type CountReadyInput,
   type CreateAgentRunInput,
   type CreateSubagentRunInput,
   type ExecutionStorage,
@@ -30,12 +31,14 @@ import {
   type ListAgentRunsResult,
   type ListLatestAgentRunsInput,
   type ListThreadSubagentsInput,
+  type ReadyCount,
   type ReclaimAgentRunInput,
   type RequestAgentRunCancelInput,
   type StartAgentRunInput,
   type SubagentRunRecord,
 } from "@sixb/core/storage"
 import type { SQLClient, SqlParameter } from "../pg-client"
+import { type PgReadyCountRow, toReadyCounts, waitedBySql } from "../run-claim-sql"
 import { appendRunListFilters, hasEmptyStatuses, queryRunList } from "../run-list-query"
 import { isUniqueViolation } from "../storage-errors"
 import { type PgStoreClient, runPgTransaction } from "../transactions"
@@ -505,6 +508,20 @@ export class PgAgentRunStore implements AgentRunStore {
     `
 
     return rows.map(rowToRunRecord)
+  }
+
+  async countReady(input: CountReadyInput): Promise<readonly ReadyCount[]> {
+    const rows = await this.sql.unsafe<PgReadyCountRow[]>(
+      `SELECT 'small' AS size, COUNT(*) AS count,
+         COUNT(*) FILTER (WHERE created_at <= ${waitedBySql("$2")}) AS waited,
+         MIN(created_at) AS oldest
+       FROM agent_runs
+       WHERE project_id = $1 AND kind = 'conversation' AND status = 'queued'
+         AND spec->>'runsOn' IS DISTINCT FROM 'computer'
+       HAVING COUNT(*) > 0`,
+      [input.projectId, input.waitedMs]
+    )
+    return toReadyCounts(rows)
   }
 
   async list(input: ListAgentRunsInput): Promise<ListAgentRunsResult> {

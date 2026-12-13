@@ -15,6 +15,7 @@ import {
   prop,
   RuntimeError,
 } from "../src"
+import { pipelineRunSize } from "../src/pipelines/builders"
 import { createTestSixb } from "../src/testing"
 import { createTestRuntimeDeps } from "./test-runtime-deps"
 
@@ -88,6 +89,23 @@ test.each([
 })
 
 describe("definePipelineStep", () => {
+  test("runs in the size its resources round up to, and a pipeline in its largest step's", () => {
+    const sized = (id: string, resources?: { cpu?: number; memoryGb?: number } | "large") =>
+      definePipelineStep(id, resources === undefined ? {} : { resources })
+        .inputs({ rawOrders: rawOrdersDataset })
+        .output(canonicalOrdersDataset)
+        .sql(({ rawOrders }) => `select * from ${rawOrders}`)
+
+    expect(sized("plain").size).toBe("small")
+    expect(sized("join", { cpu: 3, memoryGb: 4 }).size).toBe("large")
+    expect(pipelineRunSize(definePipeline("empty"))).toBe("small")
+    expect(
+      pipelineRunSize(
+        definePipeline("orders").then(sized("a")).then(sized("b", "large")).then(sized("c"))
+      )
+    ).toBe("large")
+  })
+
   test("builds a run step with snapshot output by default, or append when asked", () => {
     const step = makeRunStep()
 
