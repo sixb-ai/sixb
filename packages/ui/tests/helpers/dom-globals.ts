@@ -16,6 +16,8 @@ const globals = [
   "Element",
   "HTMLElement",
   "HTMLInputElement",
+  "HTMLSelectElement",
+  "HTMLTextAreaElement",
   "Event",
   "CustomEvent",
   "FocusEvent",

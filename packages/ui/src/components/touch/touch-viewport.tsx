@@ -194,32 +194,20 @@ export function TouchViewport() {
       nativeFocus.call(this, { preventScroll: true, ...options })
     }
 
-    let touch: { x: number; y: number; at: number } | null = null
-    const onTouchStart = (event: TouchEvent) => {
-      const point = event.touches[0]
-      touch =
-        event.touches.length === 1
-          ? { x: point.clientX, y: point.clientY, at: event.timeStamp }
-          : null
-    }
+    const taps = tapTracker()
     // After the tap is recorded (the effect above listens first), so the focus counts as asked.
     const onTouchEnd = (event: TouchEvent) => {
-      const began = touch
-      const point = event.changedTouches[0]
-      touch = null
-      if (!began || !point || event.touches.length > 0 || event.timeStamp - began.at > TAP_MS)
-        return
-      if (Math.hypot(point.clientX - began.x, point.clientY - began.y) > TAP_SLOP) return
+      if (!taps.end(event)) return
       const field = tappedField(event.target)
       // The browser's click still follows and places the caret where the finger landed.
       if (field && field !== document.activeElement) field.focus()
     }
 
-    window.addEventListener("touchstart", onTouchStart, { capture: true, passive: true })
+    window.addEventListener("touchstart", taps.start, { capture: true, passive: true })
     window.addEventListener("touchend", onTouchEnd, { capture: true, passive: true })
     return () => {
       prototype.focus = nativeFocus
-      window.removeEventListener("touchstart", onTouchStart, { capture: true })
+      window.removeEventListener("touchstart", taps.start, { capture: true })
       window.removeEventListener("touchend", onTouchEnd, { capture: true })
     }
   }, [])
@@ -358,17 +346,22 @@ export function TouchViewport() {
     }
 
     // With the keyboard up iOS lets the whole document be dragged; it springs back on release.
-    const onTouchStart = () => {
+    const taps = tapTracker()
+    const onTouchStart = (event: TouchEvent) => {
+      taps.start(event)
       touching = true
       stopReveal()
     }
     const onTouchEnd = (event: TouchEvent) => {
       touching = false
+      const tapped = taps.end(event)
       if (root.hasAttribute("data-keyboard")) {
         if (window.scrollY !== 0) window.scrollTo(0, 0)
         return
       }
-      // A tap on a field that kept focus after the keyboard left brings it back, with no focus.
+      // A tap on a field that kept focus after the keyboard left brings it back, with no focus; a
+      // swipe over it only scrolls.
+      if (!tapped) return
       const field =
         event.target instanceof Element
           ? event.target.closest("input, textarea, [contenteditable]")
@@ -421,24 +414,31 @@ const RIDING_OVERLAY =
 
 /**
  * Scrolls the focused field clear of the keyboard inside its own scroller, never by moving the
- * document. While the keyboard rises, a field on the page travels with it, so it arrives as the
- * keyboard does; a field in a sheet waits for the sheet to arrive above the keyboard, since until
- * then where it sits says nothing about where it will be. Returns a stop, for a touch that takes
- * over.
+ * document. A rich editor too tall for the room left, such as a document, shows its caret instead:
+ * scrolled to its own end, the words tapped would be gone. While the keyboard rises, a field on the
+ * page travels with it, so it arrives as the keyboard does; a field in a sheet waits for the sheet
+ * to arrive above the keyboard, since until then where it sits says nothing about where it will be.
+ * Returns a stop, for a touch that takes over.
  */
 function revealFocusedField(keyboardTop: () => number, rising: boolean): () => void {
   const field = document.activeElement
-  const scroller = isTextEntry(field) ? scrollParent(field) : null
-  if (!field || !scroller) return () => {}
+  if (!isTextEntry(field)) return () => {}
+  const scroller = scrollParent(field)
+  if (!scroller) return () => {}
   let stopped = false
   let frameId = 0
   let timer = 0
 
   const scroll = (lead: number) => {
-    const fieldRect = field.getBoundingClientRect()
     const frame = scroller.getBoundingClientRect()
     const bottom = Math.min(frame.bottom, keyboardTop()) - 16
     const top = frame.top + 12
+    const whole = field.getBoundingClientRect()
+    const fieldRect =
+      field.isContentEditable && whole.height > bottom - top
+        ? caretRect(field, bottom - top)
+        : whole
+    if (!fieldRect) return
     const distance =
       fieldRect.bottom > bottom
         ? fieldRect.bottom - bottom
@@ -471,6 +471,53 @@ function revealFocusedField(keyboardTop: () => number, rising: boolean): () => v
     stopped = true
     window.clearTimeout(timer)
     cancelAnimationFrame(frameId)
+  }
+}
+
+/**
+ * What a rich editor's selection must show of itself, in a room of `height`: the caret, the empty
+ * block it is in, or as much from the top of a picked block, such as an image, as the room takes.
+ */
+function caretRect(editor: HTMLElement, height: number): { top: number; bottom: number } | null {
+  const selection = document.getSelection()
+  const node = selection?.focusNode
+  if (!selection || !node || !editor.contains(node)) return null
+  const range = document.createRange()
+  range.setStart(node, selection.focusOffset)
+  const block = node.childNodes[selection.focusOffset] ?? node
+  const element = block instanceof Element ? block : block.parentElement
+  const rect =
+    range.getClientRects()[0] ??
+    (selection.isCollapsed
+      ? element !== editor && element?.getBoundingClientRect()
+      : selection.getRangeAt(0).getBoundingClientRect())
+  return rect ? { top: rect.top, bottom: Math.min(rect.bottom, rect.top + height) } : null
+}
+
+/** Tells a tap from a swipe or a long press: `end` answers whether the touch lifting was one. */
+function tapTracker() {
+  let began: { x: number; y: number; at: number } | null = null
+  return {
+    start: (event: TouchEvent) => {
+      const point = event.touches[0]
+      began =
+        event.touches.length === 1
+          ? { x: point.clientX, y: point.clientY, at: event.timeStamp }
+          : null
+    },
+    end: (event: TouchEvent): boolean => {
+      const from = began
+      const point = event.changedTouches[0]
+      began = null
+      return (
+        event.type === "touchend" &&
+        from !== null &&
+        !!point &&
+        event.touches.length === 0 &&
+        event.timeStamp - from.at <= TAP_MS &&
+        Math.hypot(point.clientX - from.x, point.clientY - from.y) <= TAP_SLOP
+      )
+    },
   }
 }
 
