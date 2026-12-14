@@ -257,6 +257,32 @@ make test
     expect(element.getAttribute("contenteditable")).toBe("false")
   })
 
+  // Reproduce by drawing a figure's caption as its field whatever `editable` says in FigureView:
+  // a caption longer than a phone is wide is cut off for a reader.
+  test("shows a figure's caption as words to a reader, and as a field once they may type", async () => {
+    const document = live(`# Plan\n\n![Chart](images/chart.png "Restorations by region")\n`)
+    const editor = (editable: boolean) => (
+      <DocumentEditor
+        fragment={document.fragment}
+        awareness={document.awareness}
+        editable={editable}
+        imageSource={() => null}
+        messages={en.editor}
+      />
+    )
+    const view = render(editor(false))
+    await waitFor(() => {
+      expect(view.container.querySelector("figcaption")?.textContent).toBe("Restorations by region")
+    })
+    expect(view.container.querySelector(".sixb-editor-caption textarea") === null).toBe(true)
+
+    view.rerender(editor(true))
+    expect(
+      view.container.querySelector<HTMLTextAreaElement>(".sixb-editor-caption textarea")?.value
+    ).toBe("Restorations by region")
+    view.unmount()
+  })
+
   // Reproduce by leaving Enter out of the `/` menu's keys: Enter splits the line, and the chosen
   // block is never made.
   test("opens the / menu on a typed slash, and makes the block chosen in its place", async () => {

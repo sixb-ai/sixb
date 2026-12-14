@@ -419,7 +419,9 @@ test("an artifact's page is the whole window, with a way back and no panel contr
       </MemoryRouter>
     </QueryClientProvider>
   )
-  expect(html).toMatch(/class="fixed inset-x-0 top-\[var\(--app-top-inset,0px\)\] bottom-0 /)
+  expect(html).toMatch(
+    /class="fixed inset-x-0 top-\[var\(--app-top-inset,0px\)\] bottom-\[var\(--keyboard-inset,0px\)\] /
+  )
   expect(html).toContain('aria-label="Back"')
   expect(html).not.toContain('aria-label="Close"')
   expect(html).not.toContain('aria-label="Open full page"')
