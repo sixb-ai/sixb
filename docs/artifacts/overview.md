@@ -155,8 +155,10 @@ publishes it when it is what you asked for.
 
 A Markdown document is typed into as it opens, like a page of notes: whoever may change it clicks
 and types, with no **Edit** to press. A canvas is the same: its latest version opens edited, its
-Undo and Redo in the header. Sheets, [designed documents](#design-a-document), and videos are
-edited where they open: press **Edit** on the latest version.
+Undo and Redo in the header. On a phone or a tablet, tap the words of a Markdown document to type
+there; scrolling, opening a link, or checking a to-do leaves the keyboard down. Sheets,
+[designed documents](#design-a-document), and videos are edited where they open: press **Edit** on
+the latest version.
 
 A sheet is edited as a draft. The header becomes a draft bar with Undo, Redo, Discard, and
 **Save**. Saving replaces the current version with your draft; **Create version** keeps it as a

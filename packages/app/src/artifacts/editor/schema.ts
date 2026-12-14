@@ -1,3 +1,4 @@
+import { isArtifactAddress } from "@sixb/core/artifacts"
 import { CALLOUT_KINDS } from "../renderers/document-tree"
 import type { DOMSpec } from "./core/dom"
 import { type Attrs, type Node, Schema } from "./core/model"
@@ -392,6 +393,10 @@ export const documentSchema = new Schema({
             "a",
             {
               href,
+              // An artifact's address is no link of the browser's: the reader opens it.
+              "data-artifact": isArtifactAddress(String(mark.attrs.href ?? ""))
+                ? mark.attrs.href
+                : null,
               target: mark.attrs.target,
               rel: mark.attrs.rel,
               class: mark.attrs.class,

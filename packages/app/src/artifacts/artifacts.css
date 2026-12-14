@@ -587,6 +587,25 @@
   pointer-events: none;
 }
 
+/* On a narrow page, columns as wide as their words: the table scrolls sideways, rather than
+   breaking words to fit. */
+@container (max-width: 32rem) {
+  .sixb-editor .tableWrapper {
+    overflow-x: auto;
+  }
+
+  .sixb-editor table {
+    width: max-content;
+    /* Over the width the table's view sets on it. */
+    min-width: 100% !important;
+    table-layout: auto;
+  }
+
+  .sixb-editor :is(td, th) {
+    max-width: 16rem;
+  }
+}
+
 /* A callout's kind is its icon, which a click changes. */
 .sixb-callout-kind {
   display: flex;
@@ -652,33 +671,66 @@
   box-shadow: 0 0 0 2px var(--background), 0 0 0 4px color-mix(in oklab, var(--primary) 55%, transparent);
 }
 
+.sixb-editor-caption {
+  display: block;
+  margin-top: 0.75rem;
+  color: var(--muted-foreground);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  text-align: center;
+}
+
+/* Typed into, a field over its own words, which give it their height. */
+.sixb-editor-caption.is-field {
+  display: grid;
+}
+
+.sixb-editor-caption.is-field > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+}
+
+.sixb-editor-caption > span {
+  visibility: hidden;
+}
+
+.sixb-editor .sixb-editor-caption > textarea {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  outline: none;
+  overflow: hidden;
+  resize: none;
+}
+
+.sixb-editor-caption > textarea::placeholder {
+  color: color-mix(in oklab, var(--muted-foreground) 70%, transparent);
+}
+
 /* An empty caption says so only where it can be typed into: on the figure, or once picked. */
-.sixb-editor-caption:placeholder-shown {
+.sixb-editor-caption:has(:placeholder-shown) {
   opacity: 0;
   transition: opacity 120ms ease;
 }
 
 .sixb-editor-figure:hover .sixb-editor-caption,
 .sixb-editor-figure.is-selected .sixb-editor-caption,
-.sixb-editor-caption:focus {
+.sixb-editor-caption:focus-within {
   opacity: 1;
 }
 
-.sixb-editor-caption::placeholder {
-  color: color-mix(in oklab, var(--muted-foreground) 70%, transparent);
-}
-
-.sixb-editor-caption {
-  display: block;
-  width: 100%;
-  margin-top: 0.75rem;
-  border: 0;
-  background: none;
-  color: var(--muted-foreground);
-  font-size: 0.8125rem;
-  line-height: 1.5;
-  text-align: center;
-  outline: none;
+/* With no pointer to bring it up, it takes no room either until its figure is picked. */
+@media (hover: none) {
+  .sixb-editor-figure:not(.is-selected) .sixb-editor-caption:has(:placeholder-shown:not(:focus)) {
+    display: none;
+  }
 }
 
 /* Markdown it does not model, kept as written. */

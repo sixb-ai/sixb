@@ -243,6 +243,8 @@ export class Editor {
   }
 
   setEditable(editable: boolean): void {
+    // Left focused, it would keep a phone's keyboard up over a document no longer typed into.
+    if (!editable && this.view.hasFocus()) this.view.dom.blur()
     this.view.setProps({ editable })
     this.emit("transaction", {})
   }

@@ -46,26 +46,31 @@ export function FigureView({
           </div>
         )}
       </div>
-      {!embedded && (editable || caption) ? (
-        <input
-          className="sixb-editor-caption"
-          value={caption}
-          placeholder={captionPlaceholder}
-          readOnly={!editable}
-          aria-label={String(node.attrs.alt ?? "")}
-          onChange={(event) => setCaption(event.target.value)}
-          onBlur={() => {
-            const title = caption.trim() || null
-            if (title !== (node.attrs.title ?? null)) updateAttributes({ title })
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Enter") {
-              event.preventDefault()
-              event.currentTarget.blur()
-              focusEditor()
-            }
-          }}
-        />
+      {embedded ? null : editable ? (
+        // As tall as its words, which lie unseen under it, so typing starts with nothing moving.
+        <div className="sixb-editor-caption is-field">
+          <span aria-hidden="true">{caption || captionPlaceholder}</span>
+          <textarea
+            rows={1}
+            value={caption}
+            placeholder={captionPlaceholder}
+            aria-label={String(node.attrs.alt ?? "")}
+            onChange={(event) => setCaption(event.target.value.replace(/\s*\n\s*/g, " "))}
+            onBlur={() => {
+              const title = caption.trim() || null
+              if (title !== (node.attrs.title ?? null)) updateAttributes({ title })
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                event.preventDefault()
+                event.currentTarget.blur()
+                focusEditor()
+              }
+            }}
+          />
+        </div>
+      ) : caption ? (
+        <figcaption className="sixb-editor-caption">{caption}</figcaption>
       ) : null}
     </NodeViewWrapper>
   )

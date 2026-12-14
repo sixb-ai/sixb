@@ -5,6 +5,7 @@ import { cn } from "@sixb/ui/lib/utils"
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import type { Awareness } from "y-protocols/awareness"
 import type * as Y from "yjs"
+import { useOpenArtifactAddress } from "../references/references"
 import { BlockHandle } from "./block-handle"
 import { blockTypes } from "./blocks"
 import { CalloutView } from "./callout-view"
@@ -26,11 +27,12 @@ import {
 import { documentSchema } from "./schema"
 import { SelectionToolbar } from "./selection-toolbar"
 import { SlashMenu, SlashMenuStore, slashCommand } from "./slash-menu"
+import { useTouchTyping } from "./touch-typing"
 
-// A Markdown document edited as a page of notes: click anywhere and type. It edits the live
-// document's blocks, so everyone editing it at once sees each other's words and carets, and the
-// server writes them back as the document's Markdown. It reads as the document page does, with
-// the same type and column.
+// A Markdown document edited as a page of notes: click anywhere and type; on a touch screen, tap
+// its words (./touch-typing.ts). It edits the live document's blocks, so everyone editing it at
+// once sees each other's words and carets, and the server writes them back as the document's
+// Markdown. It reads as the document page does, with the same type and column.
 
 export interface DocumentEditorProps {
   /** `document.md` as the live document holds it. */
@@ -74,6 +76,10 @@ export function DocumentEditor({
   const slash = useMemo(() => new SlashMenuStore(), [])
   const portals = useMemo(() => new NodeViewPortals(), [])
   const [linkRequest, setLinkRequest] = useState(0)
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
+  const { typing, tap } = useTouchTyping(editor, scroller, editable)
+  const typingRef = useRef(typing)
+  typingRef.current = typing
   const editableRef = useRef(editable)
   editableRef.current = editable
 
@@ -200,7 +206,7 @@ export function DocumentEditor({
       mount,
       fragment,
       schema: documentSchema,
-      editable: editableRef.current,
+      editable: typingRef.current,
       awareness,
       attributes: {
         class: "prose sixb-document sixb-editor",
@@ -211,7 +217,8 @@ export function DocumentEditor({
       nodeViews: {
         callout: reactNodeView(portals, CalloutView),
         image: reactNodeView(portals, FigureView),
-        taskItem: taskItemView,
+        taskItem: (node, view, getPos) =>
+          taskItemView(node, view, getPos, () => editableRef.current),
         table: tableView,
       },
       plugins: [
@@ -250,26 +257,55 @@ export function DocumentEditor({
   }, [fragment, awareness, types, portals, slash, messages, uploads])
 
   useEffect(() => {
-    if (editor && editor.isEditable !== editable) editor.setEditable(editable)
-  }, [editor, editable])
+    if (editor && editor.isEditable !== typing) editor.setEditable(typing)
+  }, [editor, typing])
 
   // A link to one of its sections opens there, as the document page does.
   useEffect(() => {
-    if (!editor || !part) return
-    const slug = createHeadingSlugger()
-    let found: number | null = null
-    editor.state.doc.forEach((node, pos) => {
-      if (found !== null || node.type.name !== "heading") return
-      if (slug(node.textContent.replace(/\s+/g, " ").trim()) === part) found = pos
-    })
-    if (found === null) return
-    const dom = editor.view.nodeDOM(found)
-    if (dom instanceof HTMLElement) dom.scrollIntoView({ block: "start" })
+    if (editor && part) sectionOf(editor, part)?.scrollIntoView({ block: "start" })
   }, [editor, part])
+
+  // While it is not typed into, its links go where the document page's go, and a tap elsewhere may
+  // start typing. While it is, a click puts the caret where it lands.
+  const openArtifact = useOpenArtifactAddress()
+  const onClick = (event: MouseEvent) => {
+    const target = event.target instanceof Element ? event.target : null
+    // An embedded artifact's own links and controls are its own.
+    if (!editor || typing || target?.closest(".sixb-editor-figure-frame")) return
+    const link = target?.closest("a")
+    if (!link) {
+      tap(event)
+      return
+    }
+    const href = link.getAttribute("href") ?? ""
+    if (link.dataset.artifact) {
+      openArtifact(link.dataset.artifact)
+    } else if (href.startsWith("#")) {
+      sectionOf(editor, decodeURIComponent(href.slice(1)))?.scrollIntoView({
+        block: "start",
+        behavior: "smooth",
+      })
+    } else if (href && /^https?:$/.test(link.protocol)) {
+      window.open(link.href, "_blank", "noopener,noreferrer")
+    } else if (href) {
+      return
+    }
+    event.preventDefault()
+  }
+  const onClickRef = useRef(onClick)
+  onClickRef.current = onClick
+  // The page's own listener: React's would miss the blocks drawn through portals.
+  useEffect(() => {
+    if (!scroller) return
+    const listener = (event: MouseEvent) => onClickRef.current(event)
+    scroller.addEventListener("click", listener)
+    return () => scroller.removeEventListener("click", listener)
+  }, [scroller])
 
   return (
     <FigureContext.Provider value={{ source: imageSource, caption: messages.caption }}>
       <div
+        ref={setScroller}
         data-sixb-artifact=""
         className={cn(
           "@container min-h-0 flex-1 overflow-y-auto bg-background text-foreground",
@@ -280,7 +316,7 @@ export function DocumentEditor({
         <div className="sixb-document-page">
           <article className="relative">
             <div ref={host} />
-            {editor && editable ? (
+            {editor && typing ? (
               <>
                 <BlockHandle editor={editor} types={types} messages={messages} />
                 <SelectionToolbar
@@ -295,7 +331,7 @@ export function DocumentEditor({
         </div>
       </div>
       <SlashMenu store={slash} messages={messages} />
-      <NodeViewPortalsHost portals={portals} />
+      <NodeViewPortalsHost portals={portals} editable={typing} />
       {uploadImage ? (
         <input
           ref={picker}
@@ -312,6 +348,18 @@ export function DocumentEditor({
       ) : null}
     </FigureContext.Provider>
   )
+}
+
+/** The heading a section's slug names, as the document page names them; null when none has it. */
+function sectionOf(editor: Editor, part: string): HTMLElement | null {
+  const slug = createHeadingSlugger()
+  let found: number | null = null
+  editor.state.doc.forEach((node, pos) => {
+    if (found !== null || node.type.name !== "heading") return
+    if (slug(node.textContent.replace(/\s+/g, " ").trim()) === part) found = pos
+  })
+  const dom = found === null ? null : editor.view.nodeDOM(found)
+  return dom instanceof HTMLElement ? dom : null
 }
 
 /** The images among the files a drop or a paste carries. */

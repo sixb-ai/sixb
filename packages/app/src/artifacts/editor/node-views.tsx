@@ -64,10 +64,21 @@ export class NodeViewPortals {
   }
 }
 
-export function NodeViewPortalsHost({ portals }: { readonly portals: NodeViewPortals }) {
+/** Whether the document is typed into now: a view stays drawn as editing starts and ends. */
+const EditableContext = createContext(false)
+
+export function NodeViewPortalsHost({
+  portals,
+  editable,
+}: {
+  readonly portals: NodeViewPortals
+  readonly editable: boolean
+}) {
   const list = useSyncExternalStore(portals.subscribe, portals.get, portals.get)
   return (
-    <>{list.map((portal) => createPortal(portal.element, portal.target, String(portal.key)))}</>
+    <EditableContext.Provider value={editable}>
+      {list.map((portal) => createPortal(portal.element, portal.target, String(portal.key)))}
+    </EditableContext.Provider>
   )
 }
 
@@ -130,6 +141,9 @@ export function reactNodeView(
   portals: NodeViewPortals,
   Component: ComponentType<NodeViewProps>
 ): NodeViewFactory {
+  const Drawn = (props: Omit<NodeViewProps, "editable">) => (
+    <Component {...props} editable={useContext(EditableContext)} />
+  )
   return (initial: Node, view: EditorView, getPos: () => number | undefined) => {
     const key = portals.key()
     const document = view.document
@@ -194,10 +208,9 @@ export function reactNodeView(
         key,
         dom,
         <ViewContext.Provider value={context}>
-          <Component
+          <Drawn
             node={node}
             selected={selected}
-            editable={view.editable}
             updateAttributes={(attrs) => {
               const pos = getPos()
               if (pos === undefined) return
@@ -253,11 +266,15 @@ function keepSelection(element: HTMLElement): (() => void) | null {
   }
 }
 
-/** A to-do: its checkbox, which checks it, then its words. */
+/**
+ * A to-do: its checkbox, which checks it for whoever may change the document, typing into it or not,
+ * then its words.
+ */
 export function taskItemView(
   node: Node,
   view: EditorView,
-  getPos: () => number | undefined
+  getPos: () => number | undefined,
+  mayChange: () => boolean
 ): NodeView {
   const document = view.document
   const item = document.createElement("li")
@@ -279,13 +296,13 @@ export function taskItemView(
     checkbox.checked = next.attrs.checked === true
   }
   checkbox.addEventListener("change", () => {
-    if (!view.editable) {
+    if (!mayChange()) {
       checkbox.checked = !checkbox.checked
       return
     }
     const pos = getPos()
     if (pos === undefined) return
-    view.focus()
+    if (view.editable) view.focus()
     view.dispatch(
       view.state.tr.setNodeMarkup(pos, undefined, { ...current.attrs, checked: checkbox.checked })
     )
