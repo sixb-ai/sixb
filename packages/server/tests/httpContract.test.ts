@@ -1021,7 +1021,7 @@ describe("SixbServer HTTP contract", () => {
           phases: {
             validate: false,
             writeback: true,
-            simulate: false,
+            simulate: true,
             edits: true,
             effects: true,
           },
