@@ -12,6 +12,7 @@ import type {
 } from "../materialization/model"
 import type { OntologyRegistry } from "../ontology"
 import type { ProjectionRegistry } from "../projections/registry"
+import type { ProjectionRunRecord } from "../storage"
 import type { OntologySourceRecord } from "../storage/ontology"
 import {
   createMaterializerContext,
@@ -41,7 +42,7 @@ export interface OntologyMaterializerContract {
     replace(
       input: MaterializerCommand<ProjectionSourceReplacement>
     ): Promise<ProjectionCommitResult>
-    finishRun(input: MaterializerCommand<ProjectionRunFinishInput>): Promise<void>
+    finishRun(input: MaterializerCommand<ProjectionRunFinishInput>): Promise<ProjectionRunRecord>
   }
   readonly telemetry: {
     append(input: MaterializerCommand<TelemetryAppend>): Promise<TelemetryCommitResult>
@@ -56,7 +57,7 @@ export interface BoundOntologyMaterializer {
   readonly projections: {
     getActive(source: ProjectionSourceRef): Promise<OntologySourceRecord | null>
     replace(input: ProjectionSourceReplacement): Promise<ProjectionCommitResult>
-    finishRun(input: ProjectionRunFinishInput): Promise<void>
+    finishRun(input: ProjectionRunFinishInput): Promise<ProjectionRunRecord>
   }
   readonly telemetry: {
     append(input: TelemetryAppend): Promise<TelemetryCommitResult>

@@ -9,13 +9,15 @@ import type {
   TelemetryCommitResult,
 } from "../materialization/model"
 import type { BoundOntologyMaterializer } from "../materializer"
+import type { ProjectionRunRecord } from "../storage"
 import type { OntologySourceRecord } from "../storage/ontology"
 
 export interface OntologyMutationRuntime {
   getProjectionSource?(source: ProjectionSourceRef): Promise<OntologySourceRecord | null>
   commitEdits(input: OntologyEditCommit): Promise<EditCommitResult>
   replaceProjection(input: ProjectionSourceReplacement): Promise<ProjectionCommitResult>
-  finishProjection(input: ProjectionRunFinishInput): Promise<void>
+  /** Returns the run as it ended. */
+  finishProjection(input: ProjectionRunFinishInput): Promise<ProjectionRunRecord>
   appendTelemetry(input: TelemetryAppend): Promise<TelemetryCommitResult>
 }
 

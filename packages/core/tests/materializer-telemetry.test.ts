@@ -134,7 +134,7 @@ describe("ontology materializer telemetry", () => {
         execution,
         status: "failed",
       })
-    ).resolves.toBeUndefined()
+    ).resolves.toMatchObject({ status: "failed" })
   })
 
   test("persists telemetry EOF atomically with terminal success", async () => {
@@ -179,7 +179,9 @@ describe("ontology materializer telemetry", () => {
       telemetryCheckpoint: { inputExhausted: false },
     })
     rejectFinish = false
-    await expect(materializer.projections.finishRun(emptyFinish)).resolves.toBeUndefined()
+    await expect(materializer.projections.finishRun(emptyFinish)).resolves.toMatchObject({
+      status: "succeeded",
+    })
     await expect(
       storage.projectionRuns.getById({ projectId: "project", id: emptyExecution.projectionRunId })
     ).resolves.toMatchObject({
@@ -233,7 +235,9 @@ describe("ontology materializer telemetry", () => {
       source: source(1, true),
       points: [{ series, value: 21, at: "2026-01-01T02:00:00Z" }],
     })
-    await expect(materializer.projections.finishRun(finish)).resolves.toBeUndefined()
+    await expect(materializer.projections.finishRun(finish)).resolves.toMatchObject({
+      status: "succeeded",
+    })
   })
 
   test("classifies a large point batch once while bounding provider pages and staged work", async () => {

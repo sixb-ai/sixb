@@ -1540,6 +1540,94 @@ describe("runProjectionJob", () => {
     expect(await room("latest")).toMatchObject({ properties: { name: "Latest room" } })
   })
 
+  describe("a run whose commit landed but whose finish was lost", () => {
+    // Removal proof for both: in `replacementDecision` (core finish-run.ts), return the caller's
+    // decision when the commit exists. The redelivery throws, and every later one does the same.
+    const job = (id: string, versionId: string) => ({
+      id,
+      projectionId: roomProjection.id,
+      projectionKind: "object" as const,
+      datasetId: roomsDataset.id,
+      versionId,
+    })
+
+    /** Commits `job`, then loses its finish, as a worker restart between the two would. */
+    async function commitAndLoseFinish(
+      deps: TestRuntimeDeps,
+      runtime: TestProjectionWorkerContext,
+      committed: ReturnType<typeof job>
+    ): Promise<void> {
+      const lost = new Error("the worker stopped before the run finished")
+      const restore = decorateOperationScopedMethodForTesting(
+        deps.storage.projectionRuns,
+        "finish",
+        () => async () => {
+          throw lost
+        }
+      )
+      try {
+        const failure = await runProjectionJob({ runtime, job: committed }).catch((error) => error)
+        expect(failure).toBe(lost)
+      } finally {
+        restore()
+      }
+    }
+
+    test("succeeds when a later version is queued meanwhile", async () => {
+      const deps = createDeps()
+      const sixb = createSixb({ datasets: [roomsDataset], projections: [roomProjection] }, deps)
+      const runtime = createRuntime(sixb)
+      const older = await commitDatasetVersion(deps.lakeStorage, roomsDataset, [
+        { room_id: "older", room_name: "Older room", building_ref: null },
+      ])
+      const newer = await commitDatasetVersion(deps.lakeStorage, roomsDataset, [
+        { room_id: "newer", room_name: "Newer room", building_ref: null },
+      ])
+      await commitAndLoseFinish(deps, runtime, job("projrun-committed", older.versionId))
+      await queueProjectionJob({ runtime, job: job("projrun-newer", newer.versionId) })
+
+      const redelivered = await runProjectionJob({
+        runtime,
+        job: job("projrun-committed", older.versionId),
+      })
+
+      expect(redelivered).toMatchObject({ replayedTerminal: false, run: { status: "succeeded" } })
+    })
+
+    test("succeeds after a deploy changed its projection", async () => {
+      const deps = createDeps()
+      const before = createSixb({ datasets: [roomsDataset], projections: [roomProjection] }, deps)
+      const version = await commitDatasetVersion(deps.lakeStorage, roomsDataset, [
+        { room_id: "r1", room_name: "Kitchen", building_ref: null },
+      ])
+      await commitAndLoseFinish(
+        deps,
+        createRuntime(before),
+        job("projrun-redeployed", version.versionId)
+      )
+
+      // The worker redelivers the run it holds, pinned to the definition it was queued under.
+      const after = createSixb(
+        { datasets: [roomsDataset], projections: [roomProjectionWithFk] },
+        deps
+      )
+      const run = await deps.storage.projectionRuns.getById({
+        projectId: after.id,
+        id: canonicalRunId("projrun-redeployed"),
+      })
+      if (!run) throw new Error("Expected the committed run.")
+      const failures: unknown[] = []
+      const redelivered = await runCanonicalProjectionJob({
+        runtime: await bindRuntimeToRun(createRuntime(after), run),
+        claim: await claimForDelivery(deps.storage.projectionRuns, run),
+        onRunFailed: (error) => failures.push(error),
+      })
+
+      expect(redelivered).toMatchObject({ replayedTerminal: false, run: { status: "succeeded" } })
+      expect(failures).toEqual([])
+    })
+  })
+
   test("keeps the failure of each retried attempt until the run recovers", async () => {
     // Removal proof: drop `recordAttemptFailure` from the transient branch; the error stays unset.
     const deps = createDeps()
