@@ -10,6 +10,16 @@ export function joinJobId(runId: string): string {
   return `${runId}:join`
 }
 
+/**
+ * One queuing of a run, named by when it was queued. A run queued again after its publication
+ * failed may have had its own job, or its joins', settled already, and so may a run the `runs`
+ * pass finds still queued: this id is new for every queuing, and the same however often it is
+ * asked for while the run waits.
+ */
+export function queuedJobId(runId: string, queuedAt: Date): string {
+  return `${runId}:queued:${queuedAt.getTime()}`
+}
+
 /** A finished run waking the one that waited for it. */
 export function wakeJobId(runId: string, finishedRunId: string): string {
   return `${runId}:wake:${finishedRunId}`

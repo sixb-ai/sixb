@@ -1,6 +1,6 @@
 {
   "name": "@sixb/sixb",
-  "version": "0.2.12",
+  "version": "0.2.13",
   "description": "The sixb command: run, build and deploy a Sixb project, and work with its API",
   "keywords": [
     "sixb",

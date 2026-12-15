@@ -21,6 +21,7 @@ import {
   createTestAutomaticWorkflowExecution,
   createTestSixb,
   queueTestSyncRun,
+  startTestRun,
 } from "../src/testing"
 import {
   callbackUrl,
@@ -809,6 +810,29 @@ describe("sync runs people request", () => {
     const [first, second] = [await request(), await request()]
     expect(second.runs[0]?.runId).toBe(first.runs[0]?.runId)
     expect(second.runs[0]?.created).toBe(false)
+  })
+
+  // Removal proof: make `findRequestedRun` (src/workers/queued-run-dispatch.ts) ignore a join. The
+  // retry then finds no run under its id and nothing queued, and queues a second run.
+  test("a request retried after the run it joined started gets that run back", async () => {
+    const { inbox, as, connectionOf, storage } = await syncHost()
+    const ada = as("user-a", members)
+    const request = (runId: string, commitMessage?: string) =>
+      ada.request({ syncId: inbox.id, connectionId: connectionOf("user-a"), runId, commitMessage })
+
+    await request("import-1")
+    expect((await request("import-2")).runs).toMatchObject([{ runId: "import-1", created: false }])
+    await startTestRun(storage.syncRuns, { projectId, id: "import-1" })
+
+    expect((await request("import-2")).runs).toMatchObject([{ runId: "import-1", created: false }])
+    expect((await storage.syncRuns.list({ projectId })).runs.map(({ id }) => id)).toEqual([
+      "import-1",
+    ])
+
+    // The run id asked for one run: asked again for something else, it is refused.
+    expect(String(await rejectionOf(request("import-2", "another import")))).toContain(
+      "Sync run 'import-2' already exists with a different request payload"
+    )
   })
 
   // Removal proof: drop the `mayRunConnection` filter from accounts.list; Ada sees Ben's account.

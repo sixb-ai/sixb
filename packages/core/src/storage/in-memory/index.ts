@@ -39,6 +39,7 @@ import { ProviderMaterializationTransactionLifecycle } from "../ontology/provide
 import {
   createAgentOperationScope,
   createAuthOperationScope,
+  createJoinableRunOperationScope,
   createObjectOperationScope,
   createOntologyOperationScope,
   createOperationScopedFacade,
@@ -212,8 +213,8 @@ export class InMemoryStorage implements Storage {
     this.aiCosts = createOperationScopedFacade(this.aiCostStorage, scope)
     this.aiLimits = createOperationScopedFacade(this.aiLimitStorage, scope)
     this.actionRuns = createOperationScopedFacade(this.actionRunStorage, scope)
-    this.syncRuns = createOperationScopedFacade(this.syncRunStorage, scope)
-    this.pipelineRuns = createOperationScopedFacade(this.pipelineRunStorage, scope)
+    this.syncRuns = createJoinableRunOperationScope(this.syncRunStorage, scope)
+    this.pipelineRuns = createJoinableRunOperationScope(this.pipelineRunStorage, scope)
     this.projectionRuns = createOperationScopedFacade(this.projectionRunStorage, scope)
     this.workflowRuns = createWorkflowRunOperationScope(this.workflowRunStorage, scope)
     this.webhookRuns = createOperationScopedFacade(this.webhookRunStorage, scope)

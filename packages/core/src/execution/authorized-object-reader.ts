@@ -240,7 +240,7 @@ class AuthorizedObjectReaderImpl {
     const clearance = await this.#security.clearance.current()
     this.#security.assertObjectTypesViewable([request.objectTypeId], clearance)
 
-    const valueKey = uniqueLookupKey(this.#ontology.registry, request)
+    const valueKey = uniqueLookupKey(this.#ontology.registry, request, this.#ontology.discovery)
     const marking = clearance?.missingMarking(request.objectTypeId, request.propertyId)
     if (marking !== undefined) {
       throw new AuthorizationError(

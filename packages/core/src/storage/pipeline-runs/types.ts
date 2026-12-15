@@ -8,6 +8,7 @@ import type {
   RunClaim,
   RunExecution,
 } from "../run-claim"
+import type { RequestedRun, RunJoinStorage } from "../run-joins"
 
 export type PipelineRunStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled"
 export type PipelineStepRunStatus = Exclude<PipelineRunStatus, "queued">
@@ -175,6 +176,9 @@ export interface ListPipelineStepRunsResult {
 }
 
 export interface PipelineRunStorage {
+  /** The requests that joined a run instead of queueing their own, by the run id each asked for. */
+  readonly joins: RunJoinStorage
+
   queue(input: QueuePipelineRunInput): Promise<PipelineRunRecord>
   /** Takes the run for one execution, or says why this delivery cannot. */
   startOrReclaim(input: ClaimRunInput): Promise<RunClaim<PipelineRunRecord>>
@@ -194,4 +198,24 @@ export interface PipelineRunStorage {
   list(input: ListPipelineRunsInput): Promise<ListPipelineRunsResult>
   listLatestByPipelineIds(input: ListLatestPipelineRunsInput): Promise<ListLatestPipelineRunsResult>
   listSteps(input: ListPipelineStepRunsInput): Promise<ListPipelineStepRunsResult>
+
+  /**
+   * The oldest run of this Pipeline that has not started. In a transaction, it also holds the
+   * Pipeline until the transaction ends: requests that join a run are admitted one at a time per
+   * Pipeline, so two cannot each find none and queue two. A store that runs one write transaction
+   * at a time has nothing to hold.
+   */
+  oldestQueued(input: OldestQueuedPipelineRunInput): Promise<PipelineRunRecord | null>
+  /**
+   * In a transaction, holds a run id until the transaction ends: requests for one run id are
+   * admitted one at a time, so a repeat finds the run or the join the first one recorded.
+   */
+  lockRunId(params: { projectId: string; id: string }): Promise<void>
+  /** What a run id names: its run, or the join a request recorded under it. */
+  getRequested(params: { projectId: string; id: string }): Promise<RequestedRun<PipelineRunRecord>>
+}
+
+export interface OldestQueuedPipelineRunInput {
+  readonly projectId: string
+  readonly pipelineId: string
 }

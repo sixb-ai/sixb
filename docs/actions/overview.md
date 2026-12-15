@@ -333,7 +333,8 @@ to the projection.
 ## Concurrent changes
 
 Action runs execute at the same time, including several runs of one action. If data the action
-read through `read` changes before the commit, Sixb runs `.edits()` again against the new data.
+read through `read` changes before the commit, or the database aborts the commit because of a
+concurrent one, Sixb runs `.edits()` again against the new data.
 An action without a writeback also reruns `.validate()`; one with a writeback reuses its result
 and never calls the external system twice. After three conflicting attempts, nothing is committed
 and the run fails with [`action.read_conflict`](../errors/overview.md#error-catalog).

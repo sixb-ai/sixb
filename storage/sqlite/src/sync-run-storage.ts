@@ -18,9 +18,11 @@ import type {
   ListLostRunsInput,
   ListSyncRunsInput,
   ListSyncRunsResult,
+  OldestQueuedSyncRunInput,
   PrepareSyncRunCommitInput,
   QueueSyncRunInput,
   ReleaseRunExecutionInput,
+  RequestedRun,
   RunClaim,
   SyncRunRecord,
   SyncRunStorage,
@@ -38,6 +40,7 @@ import {
   type SqliteRunTable,
   sqliteRunExecutionFields,
 } from "./run-claim-sql"
+import { SqliteRunJoinStorage } from "./run-joins-sql"
 import {
   appendRunListFilters,
   hasEmptyStatuses,
@@ -70,11 +73,20 @@ const SYNC_RUNS: SqliteRunTable<DatabaseRow, SyncRunRecord> = {
 export class SqliteSyncRunStorage implements SyncRunStorage {
   private readonly connection: SqliteStoreConnection
   private readonly db: Database
+  readonly joins: SqliteRunJoinStorage
   private readonly executions: ExecutionStorage
 
   constructor(options: SqliteSyncRunStorageOptions) {
     this.connection = openSqliteStoreConnection(options)
     this.db = this.connection.db
+    this.joins = new SqliteRunJoinStorage(
+      this.db,
+      "sync_run_joins",
+      (join) =>
+        new SyncRunError(
+          `[SixbSqlite] Sync run '${join.runId}' already joined another run in project '${join.projectId}'.`
+        )
+    )
     this.executions = options.executions
   }
 
@@ -351,6 +363,34 @@ export class SqliteSyncRunStorage implements SyncRunStorage {
       runs: rows.map(rowToSyncRunRecord),
       hasMore,
       total,
+    }
+  }
+
+  async oldestQueued(input: OldestQueuedSyncRunInput): Promise<SyncRunRecord | null> {
+    const row = this.db
+      .query(
+        `
+        SELECT * FROM sync_runs
+        WHERE project_id = ? AND sync_id = ? AND connection_id IS ? AND status = 'queued'
+        ORDER BY queued_at, id
+        LIMIT 1
+      `
+      )
+      .get(input.projectId, input.syncId, input.connectionId ?? null) as DatabaseRow | null
+
+    return row ? rowToSyncRunRecord(row) : null
+  }
+
+  // One write transaction runs at a time here: nothing else can be admitted meanwhile.
+  async lockRunId(_params: { projectId: string; id: string }): Promise<void> {}
+
+  async getRequested(params: {
+    projectId: string
+    id: string
+  }): Promise<RequestedRun<SyncRunRecord>> {
+    return {
+      run: await this.getById(params),
+      join: await this.joins.get({ projectId: params.projectId, runId: params.id }),
     }
   }
 

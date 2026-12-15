@@ -226,7 +226,7 @@ describe("beside the `runs` pass", () => {
     const scene = createScene()
     const first = await scene.commit("order-1")
     await scene.run("last", "succeeded", [first])
-    await queueTestPipelineRun(scene.storage, {
+    const lost = await queueTestPipelineRun(scene.storage, {
       id: "lost",
       projectId: "project",
       pipelineId: buildReport.id,
@@ -239,7 +239,9 @@ describe("beside the `runs` pass", () => {
     await pass.run(signal, scene.later())
 
     expect((await queuedRuns(scene.storage)).map((run) => run.id)).toEqual(["lost"])
-    expect((await scene.publishedJobs()).map((claimed) => claimed.job.id)).toEqual(["lost"])
+    expect((await scene.publishedJobs()).map((claimed) => claimed.job.id)).toEqual([
+      `lost:queued:${lost.queuedAt.getTime()}`,
+    ])
   })
 
   // Have the `triggers` pass count a cancelled run as having read to watch this change be lost.

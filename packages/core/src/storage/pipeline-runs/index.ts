@@ -10,6 +10,7 @@ export type {
   ListPipelineRunsResult,
   ListPipelineStepRunsInput,
   ListPipelineStepRunsResult,
+  OldestQueuedPipelineRunInput,
   PipelineRunFailureCode,
   PipelineRunRecord,
   PipelineRunStatus,

@@ -66,16 +66,17 @@ export interface ObjectQueryValidationOptions {
   /** Name the types each traversal and expansion can reach, for a provider. See `ObjectQueryTraverse`. */
   resolveLinkEndpoints?: boolean
   /**
-   * What the caller discovers of the ontology. An unknown-property issue lists the properties it
-   * shows on the type, so a guessed name is fixed on the next try. Without it the issue lists none:
-   * validation reads the complete registry, which holds types the caller may not view.
+   * What the caller discovers of the ontology. An issue that says what a type accepts instead, an
+   * unknown property or one that cannot be filtered, lists only the properties it shows on the
+   * type, so the query is fixed on the next try. Without it the issue lists none: validation reads
+   * the complete registry, which holds types the caller may not view.
    */
   discovery?: ObjectQueryDiscovery
 }
 
 /**
- * The ontology a caller discovers, as an unknown-property issue reads it: a reader's authorized
- * view, or the registry itself for a caller that sees all of it.
+ * The ontology a caller discovers, as an issue that lists a type's properties reads it: a reader's
+ * authorized view, or the registry itself for a caller that sees all of it.
  */
 export interface ObjectQueryDiscovery {
   getObjectTypeById(objectTypeId: string): { readonly properties: readonly { id: string }[] } | null
@@ -794,7 +795,7 @@ function resolveAndValidatePredicateProperty(
         ctx,
         path,
         "property_not_filterable",
-        notFilterableMessage(objectType, property, ctx.valueTypesById)
+        notFilterableMessage(objectType, property, ctx)
       )
       continue
     }
@@ -2014,12 +2015,20 @@ const KNOWN_PROPERTIES_LISTED = 25
  * not view, and only those a share selects.
  */
 function knownProperties(objectTypeId: string, ctx: QueryValidationContext): string {
-  const ids = ctx.discovery?.getObjectTypeById(objectTypeId)?.properties.map(({ id }) => id) ?? []
+  const ids = discoveredPropertyIds(objectTypeId, ctx) ?? []
   if (ids.length === 0) return ""
   const listed = ids.slice(0, KNOWN_PROPERTIES_LISTED).join(", ")
   const more =
     ids.length > KNOWN_PROPERTIES_LISTED ? `, and ${ids.length - KNOWN_PROPERTIES_LISTED} more` : ""
   return `; its properties are ${listed}${more}`
+}
+
+/** The properties the caller's discovery shows on a type, or undefined on a type it does not show. */
+function discoveredPropertyIds(
+  objectTypeId: string,
+  ctx: QueryValidationContext
+): readonly string[] | undefined {
+  return ctx.discovery?.getObjectTypeById(objectTypeId)?.properties.map(({ id }) => id)
 }
 
 function getProperty(objectType: ObjectType, propertyId: string): Property | undefined {
@@ -2105,22 +2114,35 @@ function resolveSchema(
  * A predicate on a property that cannot be filtered. Only the property's author can change its
  * `query` flags, so the message also says what the type does accept: whoever wrote the query, a
  * person or an agent, can then rewrite it in one step.
+ *
+ * Validation runs before the grants are checked, so what the type accepts is read from the
+ * caller's discovery, like an unknown property's list: nothing on a type it does not view, and
+ * only the properties a share selects.
  */
 function notFilterableMessage(
   objectType: ObjectType,
   property: Property,
-  valueTypesById: ReadonlyMap<string, ValueType>
+  ctx: QueryValidationContext
 ): string {
+  const refusal = `Property '${property.id}' on '${objectType.id}' is not filterable, so predicates cannot use it (its definition would need query.searchable: true and query.filterable: true).`
+
+  const discovered = discoveredPropertyIds(objectType.id, ctx)
+  if (discovered === undefined) return refusal
+
+  const shown = new Set(discovered)
   const filterable = objectType.properties
     .filter(
       (candidate) =>
         !candidate.primary &&
-        resolvePropertyQueryCapabilities(candidate, valueTypesById).operators.length > 0
+        shown.has(candidate.id) &&
+        resolvePropertyQueryCapabilities(candidate, ctx.valueTypesById).operators.length > 0
     )
     .map((candidate) => `'${candidate.id}'`)
+
   return [
-    `Property '${property.id}' on '${objectType.id}' is not filterable, so predicates cannot use it (its definition would need query.searchable: true and query.filterable: true).`,
-    ...(resolvePropertyQueryCapabilities(property, valueTypesById).text
+    refusal,
+    ...(shown.has(property.id) &&
+    resolvePropertyQueryCapabilities(property, ctx.valueTypesById).text
       ? [
           `A text query matches it: {"kind":"text","input":...,"query":"<text>","fields":["${property.id}"]}.`,
         ]

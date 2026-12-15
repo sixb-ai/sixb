@@ -1019,6 +1019,7 @@ describe("runSyncJob", () => {
   test("surfaces bookkeeping failures after the lake commit clearly", async () => {
     const delegate = createSyncRunStorage()
     const syncRunsStorage: SyncRunStorage = {
+      joins: delegate.joins,
       queue(input) {
         return delegate.queue(input)
       },
@@ -1055,6 +1056,15 @@ describe("runSyncJob", () => {
       },
       listLatestByConnection(input) {
         return delegate.listLatestByConnection(input)
+      },
+      oldestQueued(input) {
+        return delegate.oldestQueued(input)
+      },
+      lockRunId(params) {
+        return delegate.lockRunId(params)
+      },
+      getRequested(params) {
+        return delegate.getRequested(params)
       },
     }
     registerSyncRunStorage(syncRunsStorage, executionsByRunStorage.get(delegate)!)

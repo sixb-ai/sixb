@@ -2214,6 +2214,57 @@ describe("the diff a review reads", () => {
   })
 })
 
+describe("reading a commit's tree", () => {
+  const tree = {
+    sha: "commit-sha",
+    url: "https://api.github.com/repos/acme/web/git/trees/commit-sha",
+    tree: [
+      { path: "src", mode: "040000", type: "tree", sha: "tree-sha" },
+      { path: "src/login.ts", mode: "100644", type: "blob", sha: "blob-sha", size: 120 },
+    ],
+    truncated: false,
+  }
+
+  // GitHub lists recursively for any value of `recursive`, so a plain read must not send it.
+  test("lists every entry below the tree only when asked", async () => {
+    const calls = record(() => json(tree))
+    const trees = (await connect()).repo(webRepo).git.trees
+
+    const recursive = await trees.get("commit-sha", { recursive: true })
+    await trees.get("commit-sha")
+    await trees.get("commit-sha", { recursive: false })
+
+    expect(calls.map((call) => `${call.url.pathname}${call.url.search}`)).toEqual([
+      "/repos/acme/web/git/trees/commit-sha?recursive=1",
+      "/repos/acme/web/git/trees/commit-sha",
+      "/repos/acme/web/git/trees/commit-sha",
+    ])
+    expect(recursive.tree.map((entry) => [entry.path, entry.type, entry.sha])).toEqual([
+      ["src", "tree", "tree-sha"],
+      ["src/login.ts", "blob", "blob-sha"],
+    ])
+    expect(recursive.truncated).toBe(false)
+  })
+
+  test("reads a branch whose name holds a slash, and reports a listing GitHub cut off", async () => {
+    const calls = record(() => json({ ...tree, truncated: true }))
+
+    const result = await (await connect()).repo(webRepo).git.trees.get("feature/login")
+
+    expect(calls[0]?.url.pathname).toBe("/repos/acme/web/git/trees/feature/login")
+    expect(result.truncated).toBe(true)
+  })
+
+  test("refuses an empty treeish, and a segment that walks up the path", async () => {
+    const calls = record()
+    const trees = (await connect()).repo(webRepo).git.trees
+
+    await expect(trees.get("")).rejects.toThrow("treeish")
+    await expect(trees.get("../acme/other")).rejects.toThrow("segment")
+    expect(calls).toHaveLength(0)
+  })
+})
+
 describe("comparing two refs", () => {
   const compare = {
     status: "ahead",

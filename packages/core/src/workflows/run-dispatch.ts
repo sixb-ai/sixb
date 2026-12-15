@@ -20,6 +20,7 @@ import type {
 } from "../storage"
 import { WORKFLOW_RUN_FAILURE_CODES, WorkflowRunError } from "../storage"
 import { joinJobId } from "../workers/job-ids"
+import { runAdmissionTransaction } from "../workers/queued-run-dispatch"
 import { wakeNextWorkflowRun, workflowRunConcurrencyKey } from "./concurrency"
 import { WorkflowValidationError } from "./errors"
 import type { WorkflowRunRequestResult } from "./request"
@@ -227,9 +228,9 @@ async function persistWorkflowRun(
   const joinKey = input.workflow.concurrency?.join ? request.concurrencyKey : undefined
 
   try {
-    return await workflowAdmissionTransaction(
+    return await runAdmissionTransaction(
       input.storage,
-      { joinsUnderKeyLock: joinKey !== undefined },
+      { joinsQueuedRun: joinKey !== undefined },
       async (tx): Promise<PersistedWorkflowRun> => {
         if (!tx.workflowRuns) {
           throw new WorkflowValidationError("[Sixb] Workflow run storage is not configured.")
@@ -346,24 +347,6 @@ async function answerJoin(
   }
 
   return { run, created: false, joined: true, join, replayed: true }
-}
-
-/**
- * The transaction that admits a run, joining a queued one or queueing its own. A join is decided
- * under its key's lock (`oldestQueued`), at READ COMMITTED, asked for explicitly: each read after
- * the lock must see what the request before it committed, which a snapshot taken earlier (a
- * server defaulting to REPEATABLE READ) would hide. A serializable predicate read would add nothing
- * the lock doesn't, and conflict with the requests of every other key. A request that doesn't join
- * keeps the isolation it has always had.
- */
-function workflowAdmissionTransaction<T>(
-  storage: Storage,
-  options: { readonly joinsUnderKeyLock: boolean },
-  admit: (tx: Storage) => Promise<T>
-): Promise<T> {
-  return storage.transaction(admit, {
-    isolation: options.joinsUnderKeyLock ? "readCommitted" : "serializable",
-  })
 }
 
 /**

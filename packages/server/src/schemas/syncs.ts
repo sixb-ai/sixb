@@ -146,6 +146,8 @@ const RequestedSyncRunSchema = z.object({
   /** The connection the run reads, on a sync of an OAuth connector. */
   connectionId: z.string().optional(),
   queuedAt: z.string(),
+  /** `false` when a run that already existed answers the request: no new run was created. */
+  created: z.boolean(),
 })
 
 /** One run for a static connector's sync; one per connection for an OAuth connector's sync. */

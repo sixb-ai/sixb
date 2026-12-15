@@ -290,6 +290,7 @@ export function registerPipelineRoutes(app: Elysia, host: SixbHostView) {
             jobId: result.jobId ?? "",
             pipelineId: result.pipelineId,
             queuedAt: result.queuedAt,
+            created: result.created,
           }
         } catch (error) {
           return handleRouteError(error, set)

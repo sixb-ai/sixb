@@ -112,7 +112,7 @@ await sixb.syncs.request({ syncId: importVideos.id, connectionId: connection.id 
 Without `connectionId`, a request runs every account you may run: the project's and your own, or
 everyone's with `can.manage` on the connector. `request()` returns one entry in `runs` for each, or
 the one run that reads nothing while no account is connected. A request for an account whose run
-hasn't started yet joins that run.
+hasn't started yet joins that run, and the same `runId` asked again gets that run back.
 
 [Personal connections](../connectors/authentication.md#let-people-connect-their-own-accounts) are
 read too. `connection.owner` is `{ type: "user", id }` for one and `{ type: "project" }`

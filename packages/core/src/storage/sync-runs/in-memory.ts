@@ -13,6 +13,7 @@ import {
   type RunClaim,
   selectLostRuns,
 } from "../run-claim"
+import { InMemoryRunJoins, type RequestedRun, type RunJoinRecord } from "../run-joins"
 import {
   compareStartedAt,
   hasEmptyStatuses,
@@ -32,6 +33,7 @@ import type {
   ListLatestSyncRunsResult,
   ListSyncRunsInput,
   ListSyncRunsResult,
+  OldestQueuedSyncRunInput,
   PrepareSyncRunCommitInput,
   QueueSyncRunInput,
   SyncRunFailureCode,
@@ -60,18 +62,21 @@ function normalizeError(
 
 export class InMemorySyncRunStorage implements SyncRunStorage {
   private readonly rows = new Map<string, SyncRunRecord>()
+  readonly joins = new InMemoryRunJoins("Sync", SyncRunError)
 
   constructor(private readonly executions: ExecutionStorage) {}
 
   snapshot(): InMemorySyncRunStorageSnapshot {
-    return structuredClone(this.rows)
+    return { runs: structuredClone(this.rows), joins: this.joins.snapshot() }
   }
 
   restore(snapshot: InMemorySyncRunStorageSnapshot): void {
     this.rows.clear()
-    for (const [key, record] of structuredClone(snapshot)) {
+    for (const [key, record] of structuredClone(snapshot.runs)) {
       this.rows.set(key, record)
     }
+
+    this.joins.restore(snapshot.joins)
   }
 
   async queue(input: QueueSyncRunInput): Promise<SyncRunRecord> {
@@ -342,6 +347,33 @@ export class InMemorySyncRunStorage implements SyncRunStorage {
     return { runs: [...latest.values()].map(cloneSyncRunRecord) }
   }
 
+  async oldestQueued(input: OldestQueuedSyncRunInput): Promise<SyncRunRecord | null> {
+    const [oldest] = [...this.rows.values()]
+      .filter(
+        (record) =>
+          record.projectId === input.projectId &&
+          record.syncId === input.syncId &&
+          record.connectionId === input.connectionId &&
+          record.status === "queued"
+      )
+      .sort(compareQueuedAt)
+
+    return oldest ? cloneSyncRunRecord(oldest) : null
+  }
+
+  // One transaction runs at a time here: nothing else can be admitted meanwhile.
+  async lockRunId(_params: { projectId: string; id: string }): Promise<void> {}
+
+  async getRequested(params: {
+    projectId: string
+    id: string
+  }): Promise<RequestedRun<SyncRunRecord>> {
+    return {
+      run: await this.getById(params),
+      join: await this.joins.get({ projectId: params.projectId, runId: params.id }),
+    }
+  }
+
   private requireRun(projectId: string, id: string): SyncRunRecord {
     const existing = this.rows.get(syncRunKey(projectId, id))
     if (!existing) {
@@ -380,4 +412,14 @@ function staleExecution(id: string): SyncRunError {
   return new SyncRunError(`[Sixb] Execution token is no longer current on sync run '${id}'.`)
 }
 
-export type InMemorySyncRunStorageSnapshot = Map<string, SyncRunRecord>
+function compareQueuedAt(left: SyncRunRecord, right: SyncRunRecord): number {
+  const byTime = left.queuedAt.getTime() - right.queuedAt.getTime()
+  if (byTime !== 0) return byTime
+
+  return left.id < right.id ? -1 : left.id > right.id ? 1 : 0
+}
+
+export interface InMemorySyncRunStorageSnapshot {
+  readonly runs: Map<string, SyncRunRecord>
+  readonly joins: Map<string, RunJoinRecord>
+}

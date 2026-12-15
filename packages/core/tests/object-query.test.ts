@@ -761,7 +761,8 @@ describe("object query validation", () => {
     expect(issues.map((issue) => issue.code)).toEqual(expect.arrayContaining([...codes]))
   })
 
-  // Whoever wrote the query cannot change a property's flags, so the issue says what works.
+  // Whoever wrote the query cannot change a property's flags, so the issue says what works. What a
+  // reader discovers of the type is owned by query-unknown-property.test.ts.
   test("says what a type accepts when a predicate names a property it cannot filter", () => {
     const messages = (propertyId: string) =>
       collectObjectQueryValidationIssues(
@@ -770,7 +771,7 @@ describe("object query validation", () => {
           input: { kind: "start", objectTypeId: "Customer" },
           predicate: { op: "eq", propertyId, value: "x" },
         },
-        { ontology }
+        { ontology, discovery: ontology }
       )
         .filter((issue) => issue.code === "property_not_filterable")
         .map((issue) => issue.message)
