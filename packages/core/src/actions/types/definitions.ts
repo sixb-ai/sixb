@@ -57,13 +57,18 @@ export type ActionWritebackOf<TAction> =
 
 /**
  * What a request may decide for an action's writeback on a branch: the reply to use, typed as the
- * writeback's, or the failure to fail with. `never` for an action without a writeback.
+ * writeback's, or the failure to fail with. A writeback that returns nothing has no reply to
+ * decide, only a failure; an action without a writeback has nothing to decide: `never`.
  */
 export type ActionSimulationOf<TAction> = [ActionWritebackOf<TAction>] extends [undefined]
   ? never
-  :
-      | { readonly writeback: ActionWritebackOf<TAction>; readonly fail?: never }
-      | { readonly fail: string; readonly writeback?: never }
+  : [ActionWritebackOf<TAction>] extends [null]
+    ? SimulatedWritebackFailure
+    :
+        | { readonly writeback: ActionWritebackOf<TAction>; readonly fail?: never }
+        | SimulatedWritebackFailure
+
+type SimulatedWritebackFailure = { readonly fail: string; readonly writeback?: never }
 
 export interface GlobalActionPhaseDefinitions<TWriteback = unknown> {
   readonly validate: readonly GlobalActionValidator<Record<string, unknown>>[]

@@ -767,10 +767,18 @@ sixb
   .objects(Room)
   .byId("room:1")
   .requestAction({ action: issueReceiptNotified, params: {}, simulate: { fail: "Card declined" } })
+// A writeback that returns nothing has no reply to decide, only a failure.
 sixb.objects(Room).requestAction({
   id: "room:1",
   action: pressRoomButton,
   params: {},
+  simulate: { fail: "The button is stuck" },
+})
+sixb.objects(Room).requestAction({
+  id: "room:1",
+  action: pressRoomButton,
+  params: {},
+  // @ts-expect-error a writeback that returns nothing has no reply to decide
   simulate: { writeback: null },
 })
 sixb.objects(Room).requestAction({
@@ -799,5 +807,11 @@ type _SimulationOfAction = Expect<
     ActionSimulationOf<typeof issueReceiptEdited>,
     | { readonly writeback: Receipt; readonly fail?: never }
     | { readonly fail: string; readonly writeback?: never }
+  >
+>
+type _SimulationOfNoReply = Expect<
+  Equal<
+    ActionSimulationOf<typeof pressRoomButton>,
+    { readonly fail: string; readonly writeback?: never }
   >
 >

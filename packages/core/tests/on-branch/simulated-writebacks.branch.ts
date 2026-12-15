@@ -348,14 +348,13 @@ describe("a request that decides the writeback on a branch", () => {
     expect((await sixb.objects(Invoice).get("inv-1"))?.properties.status).toBe("overdue")
   })
 
+  // Without edits, a writeback that returns a value needs no `.simulate()`; a request still decides
+  // its reply, which the run records.
   test("answers for an action that declares no .simulate()", async () => {
     const send = defineAction("sendInvoice")
       .on(Invoice)
       .params({})
       .writeback(async () => ({ externalId: "real" as string }))
-      .edits(({ objects, subject, writeback }) => {
-        objects(Invoice).byId(subject.primaryId).update({ externalId: writeback.externalId })
-      })
     const host = await branchHost({ actions: [send] })
     const sixb = createTestSixb(host)
     await sixb.objects(Invoice).upsert({ properties: { id: "inv-1" } })
@@ -367,8 +366,10 @@ describe("a request that decides the writeback on a branch", () => {
       simulate: { writeback: { externalId: "qb_7" } },
     })
 
-    expect(run.status).toBe("succeeded")
-    expect((await sixb.objects(Invoice).get("inv-1"))?.properties.externalId).toBe("qb_7")
+    expect(run).toMatchObject({
+      status: "succeeded",
+      writeback: { status: "simulated", source: "request", result: { externalId: "qb_7" } },
+    })
   })
 
   // Guard check: report every failure in `recordFailure` (`actions/run/run-action.ts`): the

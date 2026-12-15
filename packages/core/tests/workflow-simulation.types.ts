@@ -27,13 +27,11 @@ const sendInvoice = defineAction("sendInvoice")
   .on(Invoice)
   .params({})
   .writeback(async () => ({ externalId: "qb_1" as string }))
-  .edits(() => {})
 
 const emailCustomer = defineAction("email-customer")
   .on(Invoice)
   .params({})
   .writeback(async () => ({ messageId: "m_1" as string }))
-  .edits(() => {})
 
 /** No writeback: nothing to decide. */
 const archiveInvoice = defineAction("archiveInvoice")
