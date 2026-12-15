@@ -249,6 +249,17 @@ class GatewaySandbox implements Sandbox {
           .join("\n")
       )
     }
+    if (script.includes("sixb-read-sandbox-files")) {
+      const encodedPaths = (options.env?.SIXB_READ_PATHS ?? "").split("\n").filter(Boolean)
+      const maxBytes = Number(options.env?.SIXB_READ_MAX_BYTES ?? Number.POSITIVE_INFINITY)
+      const lines = encodedPaths.map((encoded) => {
+        const bytes = this.files.get(Buffer.from(encoded, "base64").toString("utf-8"))
+        if (!bytes) return "not_found"
+        if (bytes.byteLength > maxBytes) return "too_large"
+        return `ok\t${bytes.byteLength}\t${Buffer.from(bytes).toString("base64")}`
+      })
+      return ok(`${lines.join("\n")}\n`)
+    }
     if (script.includes("sixb-read-sandbox-file")) {
       const encoded = options.env?.SIXB_READ_PATH_B64 ?? ""
       const bytes = this.files.get(Buffer.from(encoded, "base64").toString("utf-8"))

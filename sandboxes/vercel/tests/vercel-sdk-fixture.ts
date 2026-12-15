@@ -1,3 +1,5 @@
+import { posix } from "node:path"
+import { gunzipSync } from "node:zlib"
 import { Sandbox as VercelSdkSandbox } from "@vercel/sandbox"
 import type { VercelPersistenceOperations } from "../src/vercel-persistence"
 import { createVercelSandbox, VercelSandboxFactory } from "../src/vercel-sandbox-factory"
@@ -36,6 +38,10 @@ export function fixture(setup?: readonly string[]) {
   let stopGate: Promise<void> | undefined
   let sessionCreatedAt = 1
   let sessionTimeout = 60_000
+  const files = new Map<string, Uint8Array>()
+  let commandResult:
+    | { readonly exitCode: number; readonly stdout: string; readonly stderr: string }
+    | undefined
   // Vercel routes each port the sandbox was created with to a subdomain of its own.
   let ports: number[] = []
   const session = () => ({
@@ -131,8 +137,54 @@ export function fixture(setup?: readonly string[]) {
         sessionTimeout += Number(body.duration)
         return Response.json({ session: session() })
       }
-      if (path.endsWith("/fs/write")) return Response.json({})
-      if (path.includes("/cmd")) return failure(410, "session_stopped")
+      if (path.endsWith("/fs/write")) {
+        // A gzipped tarball, its paths relative to the directory it extracts into.
+        if (init?.body instanceof Uint8Array) {
+          const root = new Headers(init.headers).get("x-cwd") ?? "/"
+          for (const [name, contents] of untar(init.body)) {
+            files.set(posix.resolve(root, name), contents)
+          }
+        }
+        return Response.json({})
+      }
+      if (path.endsWith("/fs/read")) {
+        const requested = typeof body.path === "string" ? body.path : ""
+        const stored = files.get(requested)
+        if (stored === undefined) return new Response("not found", { status: 404 })
+        return new Response(Buffer.from(stored), {
+          status: 200,
+          headers: { "content-type": "application/octet-stream" },
+        })
+      }
+      if (path.includes("/cmd")) {
+        if (commandResult) {
+          // A command run to its end in one request: the command, its output, then how it ended.
+          const command = (ended: { readonly exitCode: number | null; durationMs?: number }) =>
+            JSON.stringify({
+              command: {
+                id: `cmd-${requests.length}`,
+                name: String(body.command ?? ""),
+                args: Array.isArray(body.args) ? body.args : [],
+                cwd: String(body.cwd ?? "/vercel/sandbox"),
+                sessionId: session().id,
+                startedAt: 1,
+                ...ended,
+              },
+            })
+          const { exitCode, stdout, stderr } = commandResult
+          const lines = [
+            command({ exitCode: null }),
+            ...(stdout ? [JSON.stringify({ stream: "stdout", data: stdout })] : []),
+            ...(stderr ? [JSON.stringify({ stream: "stderr", data: stderr })] : []),
+            command({ exitCode, durationMs: 1 }),
+          ]
+          return new Response(`${lines.join("\n")}\n`, {
+            status: 200,
+            headers: { "content-type": "application/x-ndjson" },
+          })
+        }
+        return failure(410, "session_stopped")
+      }
       throw new Error(`Unexpected SDK request: ${method} ${path}`)
     },
     { preconnect() {} }
@@ -190,5 +242,41 @@ export function fixture(setup?: readonly string[]) {
     startSessionsNow: () => {
       sessionCreatedAt = Date.now()
     },
+    setFile: (path: string, contents: Uint8Array | string) => {
+      files.set(path, typeof contents === "string" ? new TextEncoder().encode(contents) : contents)
+    },
+    setCommandResult: (result: {
+      readonly exitCode: number
+      readonly stdout: string
+      readonly stderr: string
+    }) => {
+      commandResult = result
+    },
   }
+}
+
+/** The regular files of a gzipped tarball, as the SDK writes them, by their path in it. */
+function untar(gzipped: Uint8Array): Map<string, Uint8Array> {
+  const tar = gunzipSync(gzipped)
+  const text = (from: number, length: number) =>
+    tar
+      .subarray(from, from + length)
+      .toString("utf-8")
+      .replace(/\0.*$/s, "")
+
+  const files = new Map<string, Uint8Array>()
+  for (let at = 0; at + 512 <= tar.length; ) {
+    const name = text(at, 100)
+    if (!name) break
+
+    const prefix = text(at + 345, 155)
+    const size = Number.parseInt(text(at + 124, 12).trim() || "0", 8)
+    const type = text(at + 156, 1)
+    if (type === "" || type === "0") {
+      const contents = new Uint8Array(tar.subarray(at + 512, at + 512 + size))
+      files.set(prefix ? `${prefix}/${name}` : name, contents)
+    }
+    at += 512 + Math.ceil(size / 512) * 512
+  }
+  return files
 }

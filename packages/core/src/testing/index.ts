@@ -231,6 +231,10 @@ export {
   type SandboxCredentialsContractSuiteOptions,
 } from "./sandbox-credentials-contract"
 export {
+  runSandboxFileReadsContractSuite,
+  type SandboxFileReadsContractSuiteOptions,
+} from "./sandbox-file-reads-contract"
+export {
   runSandboxesContractSuite,
   type SandboxesContractCapabilities,
   type SandboxesContractSuiteOptions,

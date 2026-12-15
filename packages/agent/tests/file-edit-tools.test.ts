@@ -1,7 +1,17 @@
 import { afterEach, describe, expect, test } from "bun:test"
-import { chmod, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises"
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join, resolve } from "node:path"
 import type { CommandResult, RunCommandOptions, Sandbox, SandboxFileRecord } from "@sixb/core"
 import type { JsonValue, ModelMessage, ModelTool } from "@sixb/core/models"
 import { exec } from "@sixb/core/sandboxes"
@@ -276,17 +286,50 @@ describe("write", () => {
 
   // Reproduce: send the contents in one environment variable; a file past 128 KiB of base64 then
   // fails on Linux, where one variable is capped there.
+  // Guard proof: remove the writeFiles staging branch in tryCommitSandboxFile; a 300 KiB write
+  // then takes 5 runCommand calls instead of 1 writeFiles + 1 runCommand.
   test("writes a file larger than one command's environment, byte for byte", async () => {
-    const { root, write } = await harness()
+    const { root, sandbox, write } = await harness()
     const content = Array.from(
       { length: 6_000 },
       (_, index) => `line ${index} ${"é".repeat(30)}`
     ).join("\n")
     expect(Buffer.byteLength(content)).toBeGreaterThan(300_000)
 
+    sandbox.commands = 0
+    sandbox.writes = 0
     await write({ path: "big.txt", content })
 
     expect(await readFile(join(root, "big.txt"), "utf8")).toBe(content)
+    expect(sandbox.writes).toBe(1)
+    expect(sandbox.commands).toBe(1)
+  })
+
+  // Reproduce: put back loadSandboxFile in write; each write then takes 2 commands.
+  test("creates and replaces a small file in one command", async () => {
+    const { sandbox, write } = await harness()
+
+    sandbox.commands = 0
+    await write({ path: "small.txt", content: "one\n" })
+    expect(sandbox.commands).toBe(1)
+
+    sandbox.commands = 0
+    await write({ path: "small.txt", content: "two\n" })
+    expect(sandbox.commands).toBe(1)
+  })
+
+  // Reproduce: refuse in write when the first commit finds the file other than expected. A write
+  // through a link to a file the model read whole is then refused, though it saw all of it.
+  test("replaces a file through a link to one the model read whole", async () => {
+    const { root, read, write } = await harness()
+    await writeFile(join(root, "app.ts"), "const retries = 3\n")
+    await symlink("app.ts", join(root, "link.ts"))
+    await read({ path: "app.ts" })
+
+    expect(await write({ path: "link.ts", content: "const retries = 5\n" })).toMatchObject({
+      created: false,
+    })
+    expect(await readFile(join(root, "app.ts"), "utf8")).toBe("const retries = 5\n")
   })
 })
 
@@ -294,6 +337,8 @@ class TestSandbox implements Sandbox {
   readonly id = "test"
   readonly provider = "test"
   readonly status = "running" as const
+  commands = 0
+  writes = 0
   /** Runs after a command, before its caller sees the result. */
   afterCommand: (() => Promise<void>) | undefined
 
@@ -304,6 +349,7 @@ class TestSandbox implements Sandbox {
     args: readonly string[] = [],
     options: RunCommandOptions = {}
   ): Promise<CommandResult> {
+    this.commands += 1
     const result = await exec({
       argv: [command, ...args],
       cwd: options.cwd ?? this.workingDirectory,
@@ -315,7 +361,15 @@ class TestSandbox implements Sandbox {
     return result
   }
 
-  async writeFiles(_files: readonly SandboxFileRecord[]): Promise<void> {}
+  async writeFiles(files: readonly SandboxFileRecord[]): Promise<void> {
+    this.writes += 1
+    for (const file of files) {
+      const target = resolve(this.workingDirectory, file.path)
+      await mkdir(dirname(target), { recursive: true })
+      await writeFile(target, file.contents)
+      if (file.mode !== undefined) await chmod(target, file.mode)
+    }
+  }
   async stop(): Promise<void> {}
   async destroy(): Promise<void> {}
 }
@@ -385,8 +439,10 @@ async function failure(promise: Promise<unknown>): Promise<string> {
   return error instanceof Error ? error.message : String(error)
 }
 
+// Its real path: macOS reaches the temp directory through a link, which a sandbox's working
+// directory is not, and a write through one takes a second command.
 async function tempRoot(): Promise<string> {
-  const root = await mkdtemp(join(tmpdir(), "sixb-file-edit-"))
+  const root = await realpath(await mkdtemp(join(tmpdir(), "sixb-file-edit-")))
   roots.push(root)
   return root
 }

@@ -227,6 +227,24 @@ export interface Sandbox {
    */
   writeFiles(files: readonly SandboxFileRecord[]): Promise<void>
 
+  /**
+   * Stream a file out of the sandbox in one request, for a provider that reads files itself, as
+   * {@link writeFiles} is the way in. Without it, a file comes out through a command's output.
+   *
+   * - a relative path resolves against {@link workingDirectory}; one that leaves it is refused
+   *   with `SandboxRequestRefusedError`;
+   * - resolves to `null` when nothing is at the path;
+   * - symbolic links are followed, so a path someone else could have linked elsewhere needs its
+   *   own check first;
+   * - rejects with `SandboxNotRunningError` if the sandbox is not running.
+   *
+   * `runSandboxFileReadsContractSuite` in `@sixb/core/testing` checks a provider's reads.
+   */
+  readonly readFile?: (
+    path: string,
+    options?: { readonly signal?: AbortSignal }
+  ) => Promise<ReadableStream<Uint8Array> | null>
+
   /** Stop this session; subsequent operations reject. Idempotent.
    * Persistent handles confirm preservation and share the outcome, including failure,
    * across repeated/concurrent calls.

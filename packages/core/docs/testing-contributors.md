@@ -44,6 +44,10 @@ A provider that implements `branches` runs the suite for its kind too:
 `create`, that writes on either side never reach the other, and that `drop` removes the branch
 alone.
 
+A sandbox provider whose sandboxes read files themselves (`Sandbox.readFile`) runs
+`runSandboxFileReadsContractSuite` too. It needs only `writeFiles` and `stop` besides, so it runs
+against a fake transport as well as a live sandbox.
+
 ## Query builder parity
 
 For a lighter check that skips HTTP, compare query IR directly — the client and
