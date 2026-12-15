@@ -150,7 +150,10 @@ const ActionRunWritebackRecordSchema = z.discriminatedUnion("status", [
     status: z.literal("simulated"),
     completedAt: z.string(),
     result: JsonValueSchema,
-    /** Where the simulated reply came from: the action's `.simulate()`, or the run's request. */
+    /**
+     * Where the simulated reply came from: the action, through its `.simulate()` or with no reply
+     * for a writeback that returns nothing, or the run's request.
+     */
     source: z.enum(["declared", "request"]),
   }),
 ])
