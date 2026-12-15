@@ -2,6 +2,20 @@
 
 Sixb packages are versioned independently. Each release entry names the packages that shipped.
 
+## Unreleased
+
+### Breaking changes
+
+- After a writeback that returns a value, `.edits()` compiles only once the action declares
+  `.simulate()`, which answers in the writeback's place on a branch. A writeback that returns
+  nothing needs none: a branch answers it with no reply. See
+  [Test on a branch](docs/actions/overview.md#test-on-a-branch).
+
+### Features
+
+- A branch runs an action without calling its writeback: `.simulate()` returns the reply its edits
+  read, and a writeback that returns nothing gets none.
+
 ## 2026-12-10 — Sixb 0.2.13
 
 0.2.13 lets an object type change under stored objects, with migrations a deploy checks and runs.
