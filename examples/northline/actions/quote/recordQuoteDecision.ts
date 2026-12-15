@@ -46,6 +46,7 @@ export const recordQuoteDecision = defineAction("record-quote-decision", {
       )
     }
 
+    const originatingVisitId = quote.links.originatingVisit?.primaryId
     const now = new Date().toISOString()
     const { properties } = target
 
@@ -55,13 +56,14 @@ export const recordQuoteDecision = defineAction("record-quote-decision", {
       customer_id: customerId,
       facility_id: facilityId,
       service_case_id: params.serviceCase.primaryId,
-      originating_visit_id: quote.links.originatingVisit?.primaryId,
+      ...(originatingVisitId ? { originating_visit_id: originatingVisitId } : {}),
       scope: properties.scope,
       reason: properties.reason,
       amount: properties.amount,
       currency: properties.currency,
       status: params.decision,
-      valid_until: properties.validUntil.toISOString().slice(0, 10),
+      // A stored date can read as text: \`new Date()\` takes either.
+      valid_until: new Date(properties.validUntil).toISOString().slice(0, 10),
       decision_at: now,
       updated_at: now,
     }

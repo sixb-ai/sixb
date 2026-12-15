@@ -45,6 +45,7 @@ export async function simulatedVisit(
 
   const { properties } = visit
 
+  // A reply is JSON: a field the visit doesn't have yet is left out, as the system leaves it out.
   return {
     visit_id: visitId,
     visit_number: properties.number,
@@ -52,11 +53,15 @@ export async function simulatedVisit(
     technician_id: technicianId,
     status: properties.status,
     scheduled_start: isoTimestamp(properties.scheduledStart),
-    started_at: properties.startedAt && isoTimestamp(properties.startedAt),
-    completed_at: properties.completedAt && isoTimestamp(properties.completedAt),
-    work_performed: properties.workPerformed,
-    diagnosis_disposition: properties.diagnosisDisposition,
-    completion_disposition: properties.completionDisposition,
+    ...(properties.startedAt ? { started_at: isoTimestamp(properties.startedAt) } : {}),
+    ...(properties.completedAt ? { completed_at: isoTimestamp(properties.completedAt) } : {}),
+    ...(properties.workPerformed ? { work_performed: properties.workPerformed } : {}),
+    ...(properties.diagnosisDisposition
+      ? { diagnosis_disposition: properties.diagnosisDisposition }
+      : {}),
+    ...(properties.completionDisposition
+      ? { completion_disposition: properties.completionDisposition }
+      : {}),
     updated_at: new Date().toISOString(),
     ...changes,
   }

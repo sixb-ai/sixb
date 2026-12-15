@@ -76,7 +76,7 @@ export const completeServiceVisit = defineAction("complete-service-visit", {
         completedAt: writeback.visit.completed_at,
         workPerformed: writeback.visit.work_performed,
         completionDisposition: writeback.visit.completion_disposition,
-        serviceReport: writeback.serviceReport ?? undefined,
+        ...(writeback.serviceReport ? { serviceReport: writeback.serviceReport } : {}),
         sourceUpdatedAt: writeback.visit.updated_at,
       })
     objects(WorkOrder).byId(params.workOrder.primaryId).update({
