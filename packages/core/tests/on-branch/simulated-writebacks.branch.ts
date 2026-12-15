@@ -10,7 +10,6 @@ import {
 import { drainActionRuns } from "../../src/actions"
 import { createTestSixb } from "../../src/testing"
 import { onBranch } from "../helpers/branchable"
-import { ON_BRANCH } from "../helpers/on-branch"
 import { createTestRuntimeDeps } from "../test-runtime-deps"
 
 // What a branch runs in place of an action's writeback, in a process on the branch as production
@@ -297,16 +296,25 @@ describe("a simulation that fails on a branch", () => {
 })
 
 describe("an action without .simulate() on a branch", () => {
-  test("is refused at its writeback, saying how to simulate it", async () => {
+  // Without edits, nothing reads the reply, so the types ask for no `.simulate()` even when the
+  // writeback returns a value. Guard check: refuse in `simulateWriteback`
+  // (`actions/run/writeback.ts`) when there is no `.simulate()`, and the run fails.
+  test("answers with no reply, without calling the writeback", async () => {
+    let calls = 0
     const send = defineAction("sendInvoice")
       .params({})
-      .writeback(async () => ({ id: "real" }))
+      .writeback(async () => {
+        calls += 1
+        return { id: "real" }
+      })
     const host = await branchHost({ actions: [send] })
 
     const run = await createTestSixb(host).actions.request({ actionId: "sendInvoice", params: {} })
 
-    expect(run).toMatchObject({ status: "failed", error: { code: "branch.refused" } })
-    expect(run.error?.message).toStartWith(`[Sixb] Branch "${ON_BRANCH}": `)
-    expect(run.error?.message).toContain("Declare .simulate() after .writeback()")
+    expect(run).toMatchObject({
+      status: "succeeded",
+      writeback: { status: "simulated", source: "declared", result: null },
+    })
+    expect(calls).toBe(0)
   })
 })

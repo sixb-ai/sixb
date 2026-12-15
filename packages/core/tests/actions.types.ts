@@ -354,6 +354,7 @@ const createInvoice = defineAction("createInvoice")
     void note
     return { externalId: "ext_1" }
   })
+  .simulate(() => ({ externalId: "ext_1" }))
   .edits(({ objects, writeback }) => {
     const externalId: string = writeback.externalId
     objects(Room).byId("room:1").update({ name: externalId })
@@ -437,11 +438,13 @@ const writebackReceipt: WritebackReceipt = {
 }
 globalWriteback
   .writeback(() => writebackReceipt)
+  .simulate(() => writebackReceipt)
   .edits(({ writeback }) => {
     type _result = Expect<Equal<typeof writeback, WritebackReceipt>>
   })
 objectWriteback
   .writeback(async () => ({ receipts: [writebackReceipt] as const }))
+  .simulate(() => ({ receipts: [writebackReceipt] as const }))
   .edits(({ writeback }) => {
     type _result = Expect<
       Equal<typeof writeback, { readonly receipts: readonly [WritebackReceipt] }>
@@ -466,6 +469,7 @@ globalWriteback
     at: writebackDate.toISOString(),
     values: ["paid", 1, true, null] as const,
   }))
+  .simulate(() => ({ at: writebackDate.toISOString(), values: ["paid", 1, true, null] as const }))
   .edits(({ writeback }) => {
     type _result = Expect<
       Equal<
@@ -480,6 +484,7 @@ globalWriteback
 
 objectWriteback
   .writeback(async () => [writebackDate.toISOString(), { status: "paid" }] as const)
+  .simulate(() => [writebackDate.toISOString(), { status: "paid" }] as const)
   .edits(({ writeback }) => {
     type _result = Expect<Equal<typeof writeback, readonly [string, { readonly status: "paid" }]>>
   })
@@ -682,6 +687,47 @@ defineAction("simulateGlobal")
     const chargedCents: number = writeback.chargedCents
     void chargedCents
   })
+
+// Edits that read a reply need `.simulate()` first: on a branch it answers in place of the writeback.
+// A writeback that returns nothing needs none: the branch answers with no reply. Regression check:
+// make `GlobalActionAfterWriteback`/`ObjectActionAfterWriteback` (actions/types/definitions.ts)
+// always the builder for a writeback that returns nothing: the expected errors go unused.
+// @ts-expect-error edits after a writeback that returns a value declare `.simulate()` first
+issueReceipt.edits(() => {})
+defineAction("chargeGlobal")
+  .params({})
+  .writeback(async () => ({ chargedCents: 100 as number }))
+  // @ts-expect-error edits after a writeback that returns a value declare `.simulate()` first
+  .edits(({ writeback }) => {
+    // The handler stays typed, and so does the rest of the chain: one error, at `.edits()`.
+    const chargedCents: number = writeback.chargedCents
+    void chargedCents
+  })
+  .effects(({ writeback }) => {
+    const chargedCents: number = writeback.chargedCents
+    void chargedCents
+  })
+const emailRoom = defineAction("emailRoom")
+  .on(Room)
+  .params({})
+  .writeback(async () => {})
+  .edits(({ writeback }) => {
+    type _reply = Expect<Equal<typeof writeback, null>>
+  })
+const clearRoom = defineAction("clearRoom")
+  .params({})
+  .writeback(() => null)
+  .edits(({ writeback }) => {
+    type _reply = Expect<Equal<typeof writeback, null>>
+  })
+// Without edits, nothing reads the reply: a writeback that returns a value is a whole action.
+const pingRoom: ActionDefinition = defineAction("pingRoom")
+  .on(Room)
+  .params({})
+  .writeback(async () => ({ pongAt: "now" as string }))
+void emailRoom
+void clearRoom
+void pingRoom
 
 // `.simulate()` comes once, right after `.writeback()`.
 const withoutWriteback = defineAction("simulateWithoutWriteback").params({})

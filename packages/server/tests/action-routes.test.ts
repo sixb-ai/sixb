@@ -262,6 +262,7 @@ describe("POST /api/actions/:actionId", () => {
         signal.throwIfAborted()
         return { status: "written" }
       })
+      .simulate(() => ({ status: "written" }))
       .edits(({ objects, subject, writeback }) => {
         objects(Device).byId(subject.primaryId).update({ status: writeback.status })
       })

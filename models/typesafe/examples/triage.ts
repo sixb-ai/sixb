@@ -54,6 +54,17 @@ export const triageTicket = defineAction("triage-ticket")
     })
     return { description, previousCategory: target.properties.category ?? null, output, callId }
   })
+  .simulate(({ target, simulated }) => ({
+    description: target.properties.description,
+    previousCategory: target.properties.category ?? null,
+    // On a branch, the ticket is triaged as "other", for a person to look at.
+    output: {
+      category: { choice: "other", probabilities: { maintenance: 0, billing: 0, other: 1 } },
+      severity: { score: 0, probabilities: [1, 0, 0] },
+      blocked: { probability: 0 },
+    },
+    callId: simulated.id("call"),
+  }))
   .edits(async ({ read, objects, subject, writeback }) => {
     const current = await read.objects(Ticket).get(subject.primaryId)
     if (

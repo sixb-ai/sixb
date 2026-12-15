@@ -48,6 +48,9 @@ const useEditAsMedia = defineAction("useEditAsMedia")
 
     return { media: mp4.file }
   })
+  .simulate(() => {
+    throw new Error("A branch does not export an edit.")
+  })
   .edits(({ objects, subject, writeback }) => {
     objects(Post).byId(subject.primaryId).update({ media: writeback.media })
   })

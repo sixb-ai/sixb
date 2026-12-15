@@ -24,15 +24,6 @@ export const branchRefusals = {
         "production. Manage them in production."
     ),
 
-  writeback: (branch: SixbBranch, actionId: string) =>
-    branchRefusal(
-      branch,
-      `action '${actionId}' has a writeback, which writes to a system outside Sixb, so it does ` +
-        "not run on a branch, and its edits depend on the writeback's reply. Declare " +
-        ".simulate() after .writeback() to answer in its place on a branch, or run the action in " +
-        "production."
-    ),
-
   sync: (branch: SixbBranch, syncId: string) =>
     branchRefusal(
       branch,

@@ -103,37 +103,37 @@ describe("connectors on a branch", () => {
 })
 
 describe("actions on a branch", () => {
-  // Guard check: remove the branch check at the top of `runWritebackPhase`
-  // (`actions/run/writeback.ts`): the writeback runs and the edits apply.
-  test("fail at their writeback, before it runs, and apply no edits", async () => {
+  // A writeback that returns nothing needs no `.simulate()`: the builder's types only require one
+  // when the edits could read a reply. Guard checks: remove the branch check at the top of
+  // `runWritebackPhase` (`actions/run/writeback.ts`), and the writeback runs; refuse there when
+  // the action has no `.simulate()`, and the run fails.
+  test("answer a writeback that returns nothing without calling it, and apply the edits", async () => {
     const written: string[] = []
     const sendInvoice = defineAction("sendInvoice")
       .on(Invoice)
       .params({})
       .writeback(({ run }) => {
         written.push(run.id)
-        return { sentAt: "2026-11-24T10:00:00.000Z" }
       })
-      .edits(({ objects, subject }) => {
-        objects(Invoice).byId(subject.primaryId).update({ status: "sent" })
+      .edits(({ objects, subject, writeback }) => {
+        objects(Invoice)
+          .byId(subject.primaryId)
+          .update({ status: writeback ?? "sent" })
       })
     const host = await branchHost({ ontology: [Invoice], actions: [sendInvoice] })
     const sixb = createTestSixb(host)
     await sixb.objects(Invoice).upsert({ properties: { id: "inv-1", status: "draft" } })
 
-    const refused = await sixb
+    const run = await sixb
       .objects(Invoice)
       .requestAction({ id: "inv-1", actionId: "sendInvoice", params: {} })
 
-    expect(refused).toMatchObject({
-      status: "failed",
-      phase: "writeback",
-      error: { code: "branch.refused" },
-      writeback: { status: "failed", error: { code: "branch.refused" } },
+    expect(run).toMatchObject({
+      status: "succeeded",
+      writeback: { status: "simulated", source: "declared", result: null },
     })
-    expect(refused.error?.message).toContain("action 'sendInvoice' has a writeback")
     expect(written).toEqual([])
-    expect((await sixb.objects(Invoice).get("inv-1"))?.properties.status).toBe("draft")
+    expect((await sixb.objects(Invoice).get("inv-1"))?.properties.status).toBe("sent")
   })
 
   // Guard check: call `callEffects` whatever the branch in `runActionEffects`

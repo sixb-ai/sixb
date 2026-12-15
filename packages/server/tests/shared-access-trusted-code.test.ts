@@ -45,6 +45,7 @@ const declineContract = defineAction("decline-contract")
   .on(Contract)
   .params({})
   .writeback(({ target }) => ({ grantId: target.properties.signingGrantId ?? null }))
+  .simulate(({ target }) => ({ grantId: target.properties.signingGrantId ?? null }))
   .edits(({ objects, subject, client }) => {
     objects(Contract)
       .byId(subject.primaryId)
