@@ -62,7 +62,10 @@ export type ActionRunWritebackRecord =
       readonly status: "simulated"
       readonly completedAt: Date
       readonly result: JsonValue
-      /** Where the simulated reply came from: the action's `.simulate()`, or the run's request. */
+      /**
+       * Where the simulated reply came from: the action, through its `.simulate()` or with no
+       * reply for a writeback that returns nothing, or the run's request.
+       */
       readonly source: "declared" | "request"
       readonly error?: never
     }

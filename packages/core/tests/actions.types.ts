@@ -8,6 +8,7 @@ import {
   defineObjectType,
   type InferActionParams,
   type InferSchemaOrRef,
+  type JsonValue,
   link,
   type ObjectRef,
   type ObjectRefSchema,
@@ -720,6 +721,22 @@ const clearRoom = defineAction("clearRoom")
   .edits(({ writeback }) => {
     type _reply = Expect<Equal<typeof writeback, null>>
   })
+// A reply typed `any` is a reply: any JSON, which the edits read only once `.simulate()` answers.
+// biome-ignore lint/suspicious/noExplicitAny: what an untyped `response.json()` returns
+const untypedReply = (): Promise<any> => Promise.resolve({ id: "ext_1" })
+defineAction("syncRoom")
+  .params({})
+  .writeback(() => untypedReply())
+  // @ts-expect-error edits after a writeback that returns a value declare `.simulate()` first
+  .edits(() => {})
+defineAction("syncRoomSimulated")
+  .params({})
+  .writeback(() => untypedReply())
+  .simulate(() => ({ id: "sim_1" }))
+  .edits(({ writeback }) => {
+    type _reply = Expect<Equal<typeof writeback, JsonValue>>
+  })
+
 // Without edits, nothing reads the reply: a writeback that returns a value is a whole action.
 const pingRoom: ActionDefinition = defineAction("pingRoom")
   .on(Room)

@@ -217,6 +217,8 @@ export const recordPayment = defineAction("recordPayment")
     })
     return { receiptId: receipt.id }
   })
+  // On a branch, which calls no external system: see "Test on a branch".
+  .simulate(({ simulated }) => ({ receiptId: simulated.id("rcpt") }))
   .edits(({ objects, subject, writeback }) => {
     objects(Invoice).byId(subject.primaryId).update({
       status: "paid",
@@ -298,6 +300,10 @@ export const useEditAsMedia = defineAction("useEditAsMedia")
       })
     }
     return { media: mp4.file }
+  })
+  // A branch has no rendered video to hand the post.
+  .simulate(() => {
+    throw new Error("Use an edit as media in production.")
   })
   .edits(({ objects, subject, writeback }) => {
     objects(Post).byId(subject.primaryId).update({ media: writeback.media })
