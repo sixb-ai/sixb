@@ -100,7 +100,7 @@ export class PgObjectReader {
     if (!(await hasPgVectorIndex(this.sql, search.index))) {
       throw new ObjectQueryExecutionError(
         "vector_index_missing",
-        `A search of more than ${search.exactLimit} vectors at this dimension reads the profile's index, which is not built yet. Run \`sixb db migrate\` to build it.`
+        `A search of more than ${search.exactLimit} vectors at this dimension reads the profile's index, which is not built yet: \`sixb db migrate\` builds it, with pgvector 0.8.0 or later.`
       )
     }
     await this.sql`

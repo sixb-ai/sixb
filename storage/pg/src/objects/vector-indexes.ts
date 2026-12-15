@@ -7,6 +7,12 @@ import { identifier, literal } from "./sql-text"
 /** The most dimensions pgvector's HNSW index takes for `halfvec`. */
 export const MAX_INDEXED_VECTOR_DIMENSIONS = 4000
 
+/**
+ * The first pgvector whose index scans keep reading until `k` rows pass a search's filters
+ * (`hnsw.iterative_scan`). Before it, the setting does not exist and setting it fails.
+ */
+export const MIN_INDEXED_PGVECTOR = "0.8.0"
+
 /** One profile's vectors under one configuration, as the index search names them. */
 export interface PgVectorIndexKey {
   readonly projectId: string
@@ -64,9 +70,9 @@ export async function hasPgVectorIndex(sql: SQLClient, key: PgVectorIndexKey): P
  *
  * One HNSW index per project, profile and configuration, partial on those, over the stored
  * `REAL[]` column cast to `halfvec`. Built concurrently; a profile whose model changes gets a new
- * index and the old one is dropped. Needs pgvector: without it, or past 4,000 dimensions, the
- * profile is reported and searches it exactly up to the limit. Runs under the preparation lock,
- * on the connection that holds it.
+ * index and the old one is dropped. Needs pgvector 0.8.0: without it, or past 4,000 dimensions,
+ * the profile is reported and searches it exactly up to the limit. Runs under the preparation
+ * lock, on the connection that holds it.
  */
 export async function preparePgVectorIndexes(
   connection: ReservedSQL,
@@ -83,14 +89,26 @@ export async function preparePgVectorIndexes(
     return false
   })
 
-  if (indexable.length > 0 && !(await hasPgVector(connection))) {
-    // Without pgvector no vector index can exist, so none is dropped either.
-    return {
-      names: [],
-      warnings: [
-        ...warnings,
-        "Vector search needs pgvector (CREATE EXTENSION vector WITH SCHEMA public); prepare again after installing it to index the vector profiles.",
-      ],
+  if (indexable.length > 0) {
+    // Without a pgvector that can search them no vector index was built, so none is dropped.
+    const version = await pgVectorVersion(connection)
+    if (!version) {
+      return {
+        names: [],
+        warnings: [
+          ...warnings,
+          "Vector search needs pgvector (CREATE EXTENSION vector WITH SCHEMA public); prepare again after installing it to index the vector profiles.",
+        ],
+      }
+    }
+    if (!searchesPgVectorIndexes(version)) {
+      return {
+        names: [],
+        warnings: [
+          ...warnings,
+          `Vector profiles are indexed from pgvector ${MIN_INDEXED_PGVECTOR}, and ${version} is installed: searches score at most 10,000 vectors until it is updated (ALTER EXTENSION vector UPDATE) and prepared again.`,
+        ],
+      }
     }
   }
 
@@ -116,12 +134,27 @@ function vectorIndexes(plan: ObjectQueryPreparationPlan): VectorIndex[] {
 
 /** pgvector, in the schema every vector statement names it by. */
 export async function hasPgVector(sql: SQLClient): Promise<boolean> {
-  const [row] = await sql<{ ready: boolean }[]>`
-    SELECT EXISTS (
-      SELECT 1 FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace
-      WHERE e.extname = 'vector' AND n.nspname = 'public'
-    ) AS ready`
-  return row?.ready === true
+  return (await pgVectorVersion(sql)) !== undefined
+}
+
+async function pgVectorVersion(sql: SQLClient): Promise<string | undefined> {
+  const [row] = await sql<{ version: string }[]>`
+    SELECT e.extversion AS version FROM pg_extension e
+    JOIN pg_namespace n ON n.oid = e.extnamespace
+    WHERE e.extname = 'vector' AND n.nspname = 'public'`
+  return row?.version
+}
+
+/** Whether this pgvector version can search a profile's index with filters. */
+export function searchesPgVectorIndexes(version: string): boolean {
+  const parts = (value: string) => value.split(".").map((part) => Number.parseInt(part, 10) || 0)
+  const installed = parts(version)
+  const minimum = parts(MIN_INDEXED_PGVECTOR)
+  for (let i = 0; i < minimum.length; i++) {
+    const difference = (installed[i] ?? 0) - minimum[i]!
+    if (difference !== 0) return difference > 0
+  }
+  return true
 }
 
 async function createVectorIndex(
