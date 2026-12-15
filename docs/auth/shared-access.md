@@ -131,6 +131,7 @@ export const declineInvoice = defineAction("declineInvoice")
   .params({})
   // Pass the stored grant ID on to the effects, which run once the decline is saved.
   .writeback(({ target }) => ({ grantId: target.properties.approvalGrantId ?? null }))
+  .simulate(({ target }) => ({ grantId: target.properties.approvalGrantId ?? null }))
   .edits(({ objects, subject }) => {
     objects(Invoice).byId(subject.primaryId).update({ status: "declined" })
   })

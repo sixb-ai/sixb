@@ -124,6 +124,7 @@ export type {
   GlobalActionValidator,
   GlobalActionWritebackContext,
   GlobalActionWritebackHandler,
+  GlobalActionWritebackReplyBuilder,
   InferActionParams,
   ObjectActionAfterEditsBuilder,
   ObjectActionAfterSimulateBuilder,
@@ -131,6 +132,7 @@ export type {
   ObjectActionDefinition,
   ObjectActionParamsBuilder,
   ObjectActionPhaseBuilder,
+  ObjectActionWritebackReplyBuilder,
   RequestActionInput,
   RequestActionOptions,
 } from "./actions"
