@@ -210,7 +210,14 @@ test("a member who sees few objects reads them before ordering them", async () =
   const plan: ObjectQueryPreparationPlan = {
     projectId: "bench",
     objectTypes: [
-      { objectTypeId: "Ticket", properties: [], indexes: [], links: [], visibility: [keys] },
+      {
+        objectTypeId: "Ticket",
+        properties: [],
+        indexes: [],
+        links: [],
+        visibility: [keys],
+        vectors: [],
+      },
     ],
   }
   const connection = await sql.reserve()

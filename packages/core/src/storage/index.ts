@@ -755,6 +755,7 @@ export {
 export type {
   ObjectQueryPreparationPlan,
   ObjectQueryPreparationResult,
+  ObjectVectorProfilePreparation,
   QueryPreparationCapableStorage,
 } from "./objects/query-preparation"
 export type {
