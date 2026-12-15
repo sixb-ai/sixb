@@ -220,7 +220,7 @@ test("a streamed plan seeks its staged work by key before its links are planned"
         WHERE work_id = ${plan!.version_id} AND entity_kind = 'object'
           AND identity_key = requested.key
       )
-      FROM unnest(${sql.array(keys)}::text[]) AS requested(key)
+      FROM unnest(${keys}::text[]) AS requested(key)
     `
 
     expect(await visitedRows(sql, lookups, "ontology_replacement_plan_work")).toBeLessThan(1_000)

@@ -466,9 +466,7 @@ describe("PostgreSQL vector storage", () => {
       await f.handle.index()
       for (const values of [[], [0, 0, 0], [NaN, 1], [Infinity, 1], [-Infinity, 1], [null, 1]]) {
         await expect(
-          Promise.resolve(
-            f.sql`UPDATE object_vectors SET embedding = ${f.sql.array(values)}::real[]`
-          )
+          Promise.resolve(f.sql`UPDATE object_vectors SET embedding = ${values}::real[]`)
         ).rejects.toThrow()
       }
       await expect(
