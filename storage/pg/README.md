@@ -74,7 +74,8 @@ source-property permissions apply before ranking, whichever way a search ranks:
 Query preparation (`sixb db migrate`) builds one index per profile and embedding model, partial
 on those, over `halfvec` casts of the stored values. Building runs concurrently and takes about a
 minute per 100,000 vectors at 1,536 dimensions; the index holds about 4 KB per vector. A profile
-whose model changes gets a new index and its old one is dropped. A search past the exact limit
+whose model changes gets a new index and its old one is dropped. A build the server ended leaves
+an invalid index, which the next preparation drops and builds again. A search past the exact limit
 fails with `vector_index_missing` until its index is built. Profiles over 4,000 dimensions get no
 index and keep the exact limit.
 

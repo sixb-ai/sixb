@@ -3,7 +3,7 @@ import type { ObjectQuery } from "@sixb/core"
 import { verifyVectorSearch } from "../../../packages/core/tests/fixtures/vector-search"
 import { PostgresStorage } from "../src"
 import { compilePgObjectQuery } from "../src/objects/query-compiler"
-import { hasPgVectorIndex } from "../src/objects/vector-indexes"
+import { hasPgVectorIndex, pgVectorIndexName } from "../src/objects/vector-indexes"
 import { createPgClient } from "../src/pg-client"
 import { createTestStorage, disposeTestStorage } from "./helpers"
 
@@ -62,7 +62,7 @@ test("PostgreSQL vector search ranks exactly up to the cutoff and along the prof
 
     // A changed model gets its own index and the old one is dropped. Past 4,000 dimensions no
     // index can be built, which preparation reports.
-    const prepared = await storage.prepareObjectQueries({
+    const preparation = {
       projectId: key.projectId,
       objectTypes: [
         {
@@ -76,7 +76,8 @@ test("PostgreSQL vector search ranks exactly up to the cutoff and along the prof
           ],
         },
       ],
-    })
+    }
+    const prepared = await storage.prepareObjectQueries(preparation)
     expect(prepared.warnings).toContainEqual(expect.stringContaining("4001 dimensions"))
     expect(await hasPgVectorIndex(data, { ...key, configuration: "changed" })).toBe(true)
     expect(await hasPgVectorIndex(data, key)).toBe(false)
@@ -87,6 +88,17 @@ test("PostgreSQL vector search ranks exactly up to the cutoff and along the prof
       query: search,
     }).catch((error) => error)
     expect(missing.code).toBe("vector_index_missing")
+
+    // A build the server ended leaves an invalid index behind, which the next preparation
+    // rebuilds. Regression proof: skip the drop in createVectorIndex → still invalid.
+    const changed = { ...key, configuration: "changed" }
+    await data.unsafe(
+      `UPDATE pg_index SET indisvalid = false WHERE indexrelid = to_regclass('${pgVectorIndexName(changed)}')`
+    )
+    await data`DELETE FROM object_query_preparation`
+    expect(await hasPgVectorIndex(data, changed)).toBe(false)
+    await storage.prepareObjectQueries(preparation)
+    expect(await hasPgVectorIndex(data, changed)).toBe(true)
   } finally {
     await Promise.all([data.end(), storage.close()])
     await disposeTestStorage(created.storage)
