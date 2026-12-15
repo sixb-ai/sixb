@@ -39,9 +39,9 @@ try {
 // Deferred writes on a closed socket fire on the next turns of the event loop; give them room.
 await new Promise((resolve) => setTimeout(resolve, 200))
 
-// postgres.js 3.4.9 keeps the killed session's error and replays it onto the first query sent on
-// the reconnected slot (porsager/postgres#1241 fixes only the startup variant). That query fails
-// once with the stale FATAL error; the one after it must succeed.
+// postgres.js 3.4.9 replayed the killed session's error onto the first query sent on the
+// reconnected slot, so that query may fail once with the stale FATAL error; the one after it must
+// succeed.
 const ping = () =>
   sql<{ ok: number }[]>`SELECT 1 AS ok`.then(
     ([row]) => (row?.ok === 1 ? "ok" : "unexpected"),

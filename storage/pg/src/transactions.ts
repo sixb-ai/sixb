@@ -2,21 +2,14 @@ import { createHash } from "node:crypto"
 import { PG_LOCK_SCOPE_SETTING, type ReservedSQL, type SQL, type SQLClient } from "./pg-client"
 import { explainPgError, isConnectionLost } from "./storage-errors"
 
-// Why transactions are driven here instead of through porsager's `sql.begin`:
+// Transactions are driven here on a reserved connection, with BEGIN, COMMIT and ROLLBACK sent by
+// hand rather than through porsager's `sql.begin`: the isolation level is part of `BEGIN`, a
+// store's work can join a transaction already open, and a COMMIT that PostgreSQL turned into a
+// rollback is an error (`runPgTransactionOn`).
 //
-// postgres.js 3.4.9 writes to a connection without checking that its socket is still open. When
-// the server or the network drops a connection during a transaction, `sql.begin` answers the
-// failed statement by sending ROLLBACK on it; the write is deferred to `setImmediate` and throws
-// `null is not an object (evaluating 'socket.write')` there, outside any promise, which kills the
-// process. `reserve().release()` has the matching flaw: it hands the connection back to the pool
-// without looking at it, and the next query sent on it crashes the same way.
-//
-// Holding a reserved connection and sending BEGIN/COMMIT/ROLLBACK ourselves lets us act on the
-// loss first. PostgreSQL has already rolled the transaction back and ended the session, so nothing
-// more is sent on that connection and it is never released: the pool reconnects a closed
-// connection on its own. The upstream fix is porsager/postgres#1209; until a release carries it,
-// a connection that drops *between* two statements still crashes, because nothing reports the loss
-// before the next statement's deferred write.
+// A connection lost during a transaction is not handed back to the pool. PostgreSQL has already
+// rolled the transaction back and ended the session, and the pool replaces a closed connection on
+// its own.
 
 export type PgStoreClient = SQL | SQLClient
 

@@ -142,7 +142,7 @@ export function createPgClient(options: CreatePgClientOptions): SQL {
     // server-side connections — without it porsager can hand out a dead socket (porsager#179).
     idle_timeout: idleTimeout,
     connect_timeout: connectTimeout,
-    // `max_lifetime` is intentionally left at porsager's default (a random 45–90 min): it
+    // `max_lifetime` is intentionally left at porsager's default (a random 30–60 min): it
     // cycles connections to avoid server-side memory bloat from long-lived prepared
     // statements and plays nicely with managed databases. Disabling it is discouraged.
     connection,
@@ -223,11 +223,9 @@ function connectionStringParams(connectionString: string | undefined): URLSearch
 }
 
 /**
- * porsager's `socket` factory, called for every connection. It must return at once and never
- * throw: a factory that fails leaves its pool slot stuck in porsager's connecting state for good,
- * and one that returns an already-dead socket stalls the slot's next attempt (postgres.js 3.4.9).
- * Failures are reported by the socket instead, through the `error` and `close` events porsager
- * handles for its own sockets, and its connect timeout covers the handshake.
+ * porsager's `socket` factory, called for every connection. It returns at once and never throws:
+ * failures are reported by the socket, through the `error` and `close` events porsager handles for
+ * its own sockets, and its connect timeout covers the handshake.
  */
 function directTlsSocket(
   verification: DirectTlsVerification

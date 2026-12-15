@@ -13,10 +13,10 @@ function databaseUrl(): string {
 }
 
 describe("PostgreSQL connection loss", () => {
-  // Both guards are needed. To see this test fail, either make `runPgTransaction` call
-  // `sql.begin(...)` again (its ROLLBACK is written to the closed socket) or let
-  // `withReservedPgConnection` release a lost connection (the next query is): with postgres.js
-  // 3.4.9 the child then dies on `null is not an object (evaluating 'socket.write')`.
+  // To see this test fail, pin `postgres` to 3.4.9 and either make `runPgTransaction` call
+  // `sql.begin(...)` (its ROLLBACK is written to the closed socket) or let
+  // `withReservedPgConnection` release a lost connection (the next query is): the child then dies
+  // on `null is not an object (evaluating 'socket.write')`. postgres.js 4 rejects both.
   test("rejects the transaction, survives, and keeps the pool usable", async () => {
     const child = Bun.spawn({
       cmd: [process.execPath, FIXTURE],
