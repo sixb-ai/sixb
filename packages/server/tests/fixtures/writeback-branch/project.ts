@@ -121,14 +121,13 @@ export function billingProject(ledgerUrl: string) {
       })
     })
 
-  // Voiding has no simulation: on a branch it runs for real, or not at all.
+  // Voiding returns nothing, so it declares no simulation: a branch answers with no reply.
   const voidInvoice = defineAction("voidInvoice")
     .on(Invoice)
     .params({})
     .writeback(async ({ sixb, target }) => {
       const client = await sixb.connector(ledger, connection)
       await post(client, "/voids", { invoice: target.properties.id })
-      return {}
     })
     .edits(({ objects, subject }) => {
       objects(Invoice).byId(subject.primaryId).update({ status: "void" })

@@ -432,21 +432,23 @@ describe("a writeback on a branch, against the ledger", () => {
     }
   })
 
-  test("refuses to simulate an action that declares no simulation, and runs it for real", async () => {
-    const refused = await request("voidInvoice", invoiceId(10))
+  test("answers a writeback that returns nothing without .simulate(), and runs it for real", async () => {
+    const simulated = await request("voidInvoice", invoiceId(60))
 
-    expect(refused.run.status).toBe("failed")
-    expect(refused.run.error?.code).toBe("branch.refused")
-    expect(refused.run.error?.message).toContain("request it with simulate: false")
+    expect(simulated.run).toMatchObject({
+      status: "succeeded",
+      writeback: { status: "simulated", source: "declared", result: null },
+    })
     expect(ledger.calls.some((call) => call.path === "/voids")).toBe(false)
+    expect((await onBranch(invoiceId(60))).status).toBe("void")
 
-    const voided = await request("voidInvoice", invoiceId(10), { simulate: false })
+    const voided = await request("voidInvoice", invoiceId(61), { simulate: false })
 
     expect(voided.run.status).toBe("succeeded")
     expect(ledger.calls.filter((call) => call.path === "/voids")).toEqual([
-      { path: "/voids", invoice: invoiceId(10), token: "at-2" },
+      { path: "/voids", invoice: invoiceId(61), token: "at-2" },
     ])
-    expect((await onBranch(invoiceId(10))).status).toBe("void")
+    expect((await onBranch(invoiceId(61))).status).toBe("void")
   })
 
   // Last: it disconnects production.

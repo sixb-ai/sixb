@@ -52,7 +52,6 @@ const sendInvoice = defineAction("sendInvoice")
   .on(Invoice)
   .params({})
   .writeback(async () => ({ externalId: "qb_1" as string }))
-  .edits(() => {})
 
 const billInvoice = defineWorkflow("bill-invoice")
   .input({ invoice: ref(Invoice) })
