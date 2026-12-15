@@ -163,23 +163,26 @@ async function createVectorIndex(
   index: VectorIndex
 ): Promise<void> {
   const name = `${identifier(schema)}.${identifier(index.name)}`
+
+  // A build the server ended (a crash, a restart, a terminated backend) leaves an invalid index
+  // that IF NOT EXISTS would keep. Under the preparation lock it is never one still being built:
+  // a build whose client went away runs to the end and holds the lock until it does.
+  const [existing] = await connection<{ valid: boolean }[]>`
+    SELECT i.indisvalid AS valid FROM pg_index i
+    JOIN pg_class c ON c.oid = i.indexrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = ${schema} AND c.relname = ${index.name}`
+  if (existing?.valid === false) {
+    console.warn(`[SixbPg] Rebuilding vector index ${name}, left invalid by an interrupted build.`)
+    await connection.unsafe(`DROP INDEX CONCURRENTLY IF EXISTS ${name}`)
+  }
+
   await connection.unsafe(
     `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${identifier(index.name)}
       ON ${identifier(schema)}.object_vectors
       USING hnsw (${pgVectorIndexExpression(index.dimensions)} public.halfvec_cosine_ops)
       WHERE ${pgVectorIndexPredicate(index)}`
   )
-
-  const [built] = await connection<{ valid: boolean }[]>`
-    SELECT i.indisvalid AS valid FROM pg_index i
-    JOIN pg_class c ON c.oid = i.indexrelid
-    JOIN pg_namespace n ON n.oid = c.relnamespace
-    WHERE n.nspname = ${schema} AND c.relname = ${index.name}`
-  if (!built?.valid) {
-    throw new Error(
-      `[SixbPg] Vector index ${name} is invalid after an interrupted build. Drop that index concurrently and prepare again.`
-    )
-  }
 
   const comment: VectorIndexComment = { kind: "vector", projectId: index.projectId }
   await connection.unsafe(`COMMENT ON INDEX ${name} IS ${literal(JSON.stringify(comment))}`)
