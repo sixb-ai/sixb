@@ -47,7 +47,7 @@ const sendInvoice = defineAction("sendInvoice")
     objects(Invoice).byId(subject.primaryId).update({ externalId: writeback.externalId })
   })
 
-/** Its writeback would email the customer, and it has no simulation: a branch refuses it. */
+/** Its writeback would email the customer: a run's request decides its reply over `.simulate()`'s. */
 const emailCustomer = defineAction("emailCustomer")
   .on(Invoice)
   .params({})
@@ -55,6 +55,7 @@ const emailCustomer = defineAction("emailCustomer")
     calls.writebacks += 1
     return { messageId: "m_live" as string }
   })
+  .simulate(({ simulated }) => ({ messageId: simulated.id("msg") }))
   .edits(({ objects, subject, writeback }) => {
     objects(Invoice).byId(subject.primaryId).update({ reminder: writeback.messageId })
   })
@@ -132,9 +133,9 @@ async function actionRun(host: SixbHost, actionId: string): Promise<ActionRunRec
 
 describe("a workflow run whose request decides its writebacks on a branch", () => {
   // Guard check: drop `simulate` from the action request in `action-node-executor.ts`: the
-  // accounting reply is `.simulate()`'s, and the child's step is refused for lack of one.
+  // accounting reply is `.simulate()`'s, and so is the child's.
   // Drop the `children` mapping in `runChildren` (`execution/children.ts`): the child run stores
-  // no decision, and its step is refused.
+  // no decision, and its step answers with `.simulate()`.
   test("answers each step's writeback as decided, a child's step through its own", async () => {
     const { host, sixb } = await branchHost()
     await start(host)

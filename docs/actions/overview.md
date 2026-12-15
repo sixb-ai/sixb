@@ -294,8 +294,9 @@ sixb actions request recordPayment --subject inv-1 --writeback '{"receiptId":"rc
 sixb actions request recordPayment --subject inv-1 --fail "Card declined"
 ```
 
-- `writeback` is typed as the writeback's reply. `fail` fails the run as a failed writeback would:
-  in its writeback phase, with no edits.
+- `writeback` is typed as the writeback's reply. A writeback that returns nothing has no reply to
+  decide: only `fail`. `fail` fails the run as a failed writeback would: in its writeback phase,
+  with no edits.
 - It works without `.simulate()` too, and the run records `source: "request"`.
 - Production calls the writeback: it refuses `simulate` with
   [`action.simulated_in_production`](../errors/overview.md#error-catalog).
