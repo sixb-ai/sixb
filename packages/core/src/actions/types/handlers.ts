@@ -1,3 +1,4 @@
+import type { JsonValue } from "../../json"
 import type { ObjectTypeWithPropertyTokens } from "../../ontology/tokens"
 import type {
   ActionEditsContext,
@@ -85,6 +86,12 @@ export type ActionEffectsHandler<
   TResult extends ActionNoResultHandlerResult = ActionNoResultHandlerResult,
 > = (ctx: ActionEffectsContext<TObjectType, TParams, TWriteback>) => TResult
 
-export type ActionWritebackValue<TResult> = [Awaited<TResult>] extends [VoidResult]
-  ? null
-  : Awaited<TResult>
+/**
+ * What the edits get from a writeback: its reply, or `null` for one that returns nothing. A reply
+ * typed `any`, such as an untyped `response.json()`, is still a reply: any JSON.
+ */
+export type ActionWritebackValue<TResult> = 0 extends 1 & Awaited<TResult>
+  ? JsonValue
+  : [Awaited<TResult>] extends [VoidResult]
+    ? null
+    : Awaited<TResult>
