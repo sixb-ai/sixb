@@ -17,6 +17,11 @@ import {
   vectorSearchCandidateLimit,
 } from "@sixb/core/internal/query"
 import type { PgSortIndexRead } from "./query-indexes"
+import {
+  type PgVectorIndexKey,
+  pgVectorIndexExpression,
+  pgVectorIndexPredicate,
+} from "./vector-indexes"
 
 export interface PgObjectQueryPageRow {
   object_type_id: string
@@ -25,9 +30,28 @@ export interface PgObjectQueryPageRow {
   _cursor_properties?: unknown
 }
 
+/** How a vector search ranks: exactly, or along its profile's index. */
+export type PgVectorSearchMethod = "exact" | "index"
+
+/** What the reader needs to choose a vector search's method before running it. */
+export interface CompiledPgVectorSearch {
+  /** Counts the eligible vectors, up to one more than `exactLimit`. */
+  count: { sql: string; args: unknown[] }
+  /** The most eligible vectors an exact search scores; a search over more reads the index. */
+  exactLimit: number
+  index: PgVectorIndexKey
+  k: number
+}
+
+export interface PgAggregateCompileOptions {
+  source?: PgObjectQuerySource
+  /** How a vector search under the aggregate ranks; see `compilePgObjectQuery`. */
+  vectorSearch?: PgVectorSearchMethod
+}
+
 export interface CompiledPgObjectQuery {
   traversalProbe?: { sql: string; args: unknown[]; limit: number }
-  vectorProbe?: { sql: string; args: unknown[]; limit: number }
+  vectorSearch?: CompiledPgVectorSearch
   sql: string
   args: unknown[]
   totalSql: string
@@ -63,6 +87,7 @@ interface CompileContext {
   unordered?: boolean
   correlatedTraversal?: boolean
   source: PgObjectQuerySource
+  vectorSearch?: PgVectorSearchMethod
 }
 
 interface CompiledPredicate {
@@ -125,6 +150,8 @@ export function compilePgObjectQuery(
      * them: for a reader who sees few objects of the type, a walk would check nearly all of them.
      */
     unorderedStart?: boolean
+    /** How a vector search ranks; the reader chooses from the eligible count. Exact by default. */
+    vectorSearch?: PgVectorSearchMethod
   } = {}
 ): CompiledPgObjectQuery {
   if (hasVectorProfile(query) && !isVectorProfileQuery(query)) {
@@ -141,6 +168,7 @@ export function compilePgObjectQuery(
       // The fence that isolates a sort index's overflow rows keeps any index order out of them.
       isolateSortOverflow: options.unorderedStart,
       source,
+      vectorSearch: options.vectorSearch,
     })
   )
   if (options.sortIndex) {
@@ -196,8 +224,14 @@ export function compilePgObjectQuery(
     ...(traversalProbe ? { traversalProbe } : {}),
     sql: numberPlaceholders(compiled.sql),
     totalSql: numberPlaceholders(compiled.totalSql),
-    vectorProbe: compiled.vectorProbe
-      ? { ...compiled.vectorProbe, sql: numberPlaceholders(compiled.vectorProbe.sql) }
+    vectorSearch: compiled.vectorSearch
+      ? {
+          ...compiled.vectorSearch,
+          count: {
+            ...compiled.vectorSearch.count,
+            sql: numberPlaceholders(compiled.vectorSearch.count.sql),
+          },
+        }
       : undefined,
     hasMoreProbe: compiled.hasMoreProbe
       ? {
@@ -285,10 +319,10 @@ function exactContext(ctx: CompileContext): CompileContext {
 export function compilePgObjectCountQuery(
   projectId: string,
   query: ObjectQuery,
-  options: { source?: PgObjectQuerySource } = {}
+  options: PgAggregateCompileOptions = {}
 ): CompiledPgScalarQuery {
   const querySource = options.source ?? DEFAULT_OBJECT_QUERY_SOURCE
-  const source = compileAggregateSource(projectId, query, querySource)
+  const source = compileAggregateSource(projectId, query, querySource, options.vectorSearch)
   return numberCompiledQuery(
     querySource.wrapStatement(
       `
@@ -303,10 +337,10 @@ export function compilePgObjectCountQuery(
 export function compilePgObjectExistsQuery(
   projectId: string,
   query: ObjectQuery,
-  options: { source?: PgObjectQuerySource } = {}
+  options: PgAggregateCompileOptions = {}
 ): CompiledPgScalarQuery {
   const querySource = options.source ?? DEFAULT_OBJECT_QUERY_SOURCE
-  const source = compileAggregateSource(projectId, query, querySource)
+  const source = compileAggregateSource(projectId, query, querySource, options.vectorSearch)
   return numberCompiledQuery(
     querySource.wrapStatement(
       `
@@ -324,10 +358,10 @@ export function compilePgObjectFacetQuery(
   query: ObjectQuery,
   propertyId: string,
   limit: number,
-  options: { source?: PgObjectQuerySource } = {}
+  options: PgAggregateCompileOptions = {}
 ): CompiledPgFacetQuery {
   const querySource = options.source ?? DEFAULT_OBJECT_QUERY_SOURCE
-  const source = compileAggregateSource(projectId, query, querySource)
+  const source = compileAggregateSource(projectId, query, querySource, options.vectorSearch)
   return numberCompiledQuery(
     querySource.wrapStatement(
       `
@@ -353,10 +387,10 @@ export function compilePgObjectFacetsQuery(
   projectId: string,
   query: ObjectQuery,
   facets: readonly { propertyId: string; limit: number }[],
-  options: { source?: PgObjectQuerySource } = {}
+  options: PgAggregateCompileOptions = {}
 ): CompiledPgFacetQuery {
   const querySource = options.source ?? DEFAULT_OBJECT_QUERY_SOURCE
-  const source = compileAggregateSource(projectId, query, querySource)
+  const source = compileAggregateSource(projectId, query, querySource, options.vectorSearch)
   return compilePgFacetSummary(
     numberCompiledQuery(querySource.wrapStatement(source.sql, source.args)),
     facets
@@ -468,7 +502,12 @@ function compileVector(
       "A validated named vector profile is required."
     )
   }
-  const input = compileObjectQueryInternal(projectId, query.input, exactContext(ctx))
+  // Ranking orders the candidates, so they are read in no order of their own. Along the index,
+  // that lets PostgreSQL look up each nearest vector's object as it reaches it.
+  const input = compileObjectQueryInternal(projectId, query.input, {
+    ...exactContext(ctx),
+    unordered: true,
+  })
   const permissions = ctx.source.objectPropertyPermissionsTable
   const permissionJoin = permissions
     ? `JOIN (
@@ -480,34 +519,50 @@ function compileVector(
       AND vector_permissions.primary_id = vectors.primary_id`
     : ""
   const authorized = permissions ? `AND vectors.source <@ vector_permissions.property_ids` : ""
+  // The configuration fixes the dimensions, so counting candidates never reads an embedding.
+  const index = { projectId, profile: query.profile!, configuration: query.configuration }
   const candidates = `FROM (${input.sql}) AS input
     JOIN object_vectors AS vectors ON vectors.project_id = input.project_id
       AND vectors.object_type_id = input.object_type_id AND vectors.primary_id = input.primary_id
     ${permissionJoin}
-    WHERE vectors.profile = ? AND vectors.configuration = ?
-      AND cardinality(vectors.embedding) = ? ${authorized}`
-  const candidateArgs = [...input.args, query.profile!, query.configuration, query.vector.length]
-  // Bound distance work, not just returned rows. Exceeding the envelope fails before ranking.
-  const limit = vectorSearchCandidateLimit(query.vector.length)
+    WHERE ${pgVectorIndexPredicate(index, "vectors")} ${authorized}`
+  const exactLimit = vectorSearchCandidateLimit(query.vector.length)
   const values = normalizeVector(query.vector, query.vector.length)
+  const vector = JSON.stringify(values)
   const order = compileOrder([
     { kind: "column", column: "_vector_score", direction: "desc" },
     ...identityOrderFields().map((field) => ({ ...field, binary: true })),
   ])
-  const sql = `SELECT * FROM (SELECT input.*, 1 - (vectors.embedding::public.vector OPERATOR(public.<=>) ?::public.vector) AS _vector_score
-    ${candidates}) AS ranked ORDER BY ${order.sql} LIMIT ?`
-  const args = [JSON.stringify(values), ...candidateArgs, query.k]
+
+  // Every result is scored at full precision, whichever way it was found.
+  const scored = `SELECT input.*, 1 - (vectors.embedding::public.vector OPERATOR(public.<=>) ?::public.vector) AS _vector_score
+    ${candidates}`
+  // Along the index the k nearest come in about the right order; ranking puts them in exactly.
+  const nearest =
+    ctx.vectorSearch === "index"
+      ? {
+          sql: `${scored}
+    ORDER BY ${pgVectorIndexExpression(values.length, "vectors")} OPERATOR(public.<=>) ?::public.halfvec(${values.length})
+    LIMIT ?`,
+          args: [vector, ...input.args, vector, query.k],
+        }
+      : { sql: scored, args: [vector, ...input.args] }
+
   return {
-    sql,
-    args,
+    sql: `SELECT * FROM (${nearest.sql}) AS ranked ORDER BY ${order.sql} LIMIT ?`,
+    args: [...nearest.args, query.k],
     // Top-k cardinality depends on eligibility, not distances or ranking.
     totalSql: `SELECT COUNT(*)::bigint AS total FROM (SELECT 1 ${candidates} LIMIT ?) AS eligible`,
-    totalArgs: [...candidateArgs, query.k],
+    totalArgs: [...input.args, query.k],
     order,
-    vectorProbe: {
-      sql: `SELECT COUNT(*)::bigint AS total FROM (SELECT 1 ${candidates} LIMIT ?) AS candidates`,
-      args: [...candidateArgs, limit + 1],
-      limit,
+    vectorSearch: {
+      count: {
+        sql: `SELECT COUNT(*)::bigint AS total FROM (SELECT 1 ${candidates} LIMIT ?) AS candidates`,
+        args: [...input.args, exactLimit + 1],
+      },
+      exactLimit,
+      index,
+      k: query.k,
     },
     hasMore: () => false,
     trimRows: identityRows,
@@ -638,7 +693,7 @@ function compileWhere(
       WHERE ${predicate.sql}
     `,
     totalArgs: [...input.args, ...predicate.args],
-    vectorProbe: input.vectorProbe,
+    vectorSearch: input.vectorSearch,
     order: input.order,
     hasMore: () => false,
     trimRows: identityRows,
@@ -688,7 +743,7 @@ function compileSort(
         input.created_at,
         input.updated_at,
         input.version,
-        input.last_commit_id${input.vectorProbe ? ", input._vector_score" : ""}
+        input.last_commit_id${input.vectorSearch ? ", input._vector_score" : ""}
       FROM (${input.sql}) AS input
       ${ctx.unordered ? "" : `ORDER BY ${order.sql}`}
     `,
@@ -718,7 +773,7 @@ function compileLimit(
 
   // A plan bounded for the page must not force correlated probes over the full total.
   const totalInput = ctx.correlatedTraversal
-    ? compileAggregateSource(projectId, inputQuery, ctx.source)
+    ? compileAggregateSource(projectId, inputQuery, ctx.source, ctx.vectorSearch)
     : input
 
   return {
@@ -734,7 +789,7 @@ function compileLimit(
       FROM (${totalInput.sql}) AS input
     `,
     totalArgs: totalInput.args,
-    vectorProbe: input.vectorProbe,
+    vectorSearch: input.vectorSearch,
     order: input.order,
     hasMore: (rowCount, total) =>
       total === undefined ? ctx.probeLimit && rowCount > limit : limit < total,
@@ -774,7 +829,7 @@ function compilePage(
 
   // A plan bounded for the page must not force correlated probes over the full total.
   const totalInput = ctx.correlatedTraversal
-    ? compileAggregateSource(projectId, inputQuery, ctx.source)
+    ? compileAggregateSource(projectId, inputQuery, ctx.source, ctx.vectorSearch)
     : input
 
   return {
@@ -805,7 +860,7 @@ function compilePage(
       FROM (${totalInput.sql}) AS input
     `,
     totalArgs: totalInput.args,
-    vectorProbe: input.vectorProbe,
+    vectorSearch: input.vectorSearch,
     order: input.order,
     hasMore: (rowCount) => rowCount > pageSize,
     trimRows: (rows) => rows.slice(0, pageSize),
@@ -978,7 +1033,7 @@ function compileExpand(
     ...expandRows(input, expansions, ctx),
     totalSql: input.totalSql,
     totalArgs: input.totalArgs,
-    vectorProbe: input.vectorProbe,
+    vectorSearch: input.vectorSearch,
     order: input.order,
     hasMoreProbe: input.hasMoreProbe,
     hasMore: input.hasMore,
@@ -1256,14 +1311,14 @@ function compileProject(
         input.created_at,
         input.updated_at,
         input.version,
-        input.last_commit_id${input.vectorProbe ? ", input._vector_score" : ""}
+        input.last_commit_id${input.vectorSearch ? ", input._vector_score" : ""}
       FROM (${input.sql}) AS input
       ORDER BY ${inputOrder.sql}
     `,
     args: [...projection.args, ...input.args, ...inputOrder.args],
     totalSql: input.totalSql,
     totalArgs: input.totalArgs,
-    vectorProbe: input.vectorProbe,
+    vectorSearch: input.vectorSearch,
     order: outputOrder,
     hasMoreProbe: input.hasMoreProbe,
     hasMore: input.hasMore,
@@ -1275,7 +1330,8 @@ function compileProject(
 function compileAggregateSource(
   projectId: string,
   query: ObjectQuery,
-  source: PgObjectQuerySource
+  source: PgObjectQuerySource,
+  vectorSearch?: PgVectorSearchMethod
 ): CompiledAggregateSource {
   switch (query.kind) {
     case "rerank":
@@ -1310,12 +1366,11 @@ function compileAggregateSource(
     case "project":
     // `expand` is output-shaping, like sort/project: aggregates ignore it.
     case "expand":
-      return compileAggregateSource(projectId, query.input, source)
+      return compileAggregateSource(projectId, query.input, source, vectorSearch)
     case "limit":
     case "page":
-      return compileRowQueryAggregateSource(projectId, query, source)
     case "vector":
-      return compileRowQueryAggregateSource(projectId, query, source)
+      return compileRowQueryAggregateSource(projectId, query, source, vectorSearch)
   }
 }
 
@@ -1467,11 +1522,13 @@ function compileAggregateSet(
 function compileRowQueryAggregateSource(
   projectId: string,
   query: ObjectQuery,
-  source: PgObjectQuerySource
+  source: PgObjectQuerySource,
+  vectorSearch?: PgVectorSearchMethod
 ): CompiledAggregateSource {
   const rowQuery = compileObjectQueryInternal(projectId, query, {
     probeLimit: false,
     source,
+    vectorSearch,
   })
   return {
     sql: `

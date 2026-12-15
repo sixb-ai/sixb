@@ -125,10 +125,10 @@ function scopedQuerySource(
       return {
         ...query,
         ...wrapStatement(query.sql, query.args),
-        vectorProbe: query.vectorProbe
+        vectorSearch: query.vectorSearch
           ? {
-              ...query.vectorProbe,
-              ...wrapStatement(query.vectorProbe.sql, query.vectorProbe.args),
+              ...query.vectorSearch,
+              count: wrapStatement(query.vectorSearch.count.sql, query.vectorSearch.count.args),
             }
           : undefined,
         totalSql: total.sql,

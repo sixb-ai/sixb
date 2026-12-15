@@ -13,7 +13,6 @@ import {
   linkEndpointObjectTypeIds,
   normalizeVector,
   sortTieDirection,
-  vectorSearchCandidateLimit,
 } from "@sixb/core/internal/query"
 import { encodeSqliteVector } from "../vector-encoding"
 
@@ -27,10 +26,10 @@ export interface SqliteObjectQueryPageRow {
 }
 
 export interface CompiledObjectQuery {
-  vectorProbe?: {
-    sql: string
-    args: SqliteValue[]
-    limit: number
+  /** Present for a vector search, whose ranked rows carry the eligible count. */
+  vectorSearch?: {
+    /** Counts the eligible vectors up to `k`, for an outer limit of 0 that returns no row. */
+    count: { sql: string; args: SqliteValue[] }
     /** Maximum returned rows and total before the outermost limit, respectively. */
     rowLimit: number
     totalLimit: number
@@ -251,59 +250,47 @@ function compileVector(
     WHERE required.value NOT IN (SELECT value FROM json_each(vector_permissions.property_ids))
   )`
     : ""
+  // The configuration fixes the dimensions, so an embedding is read only to score it.
   const candidates = `FROM (${input.sql}) AS input
     CROSS JOIN object_vectors AS vectors ON vectors.project_id = input.project_id
       AND vectors.object_type_id = input.object_type_id AND vectors.primary_id = input.primary_id
     ${permissionJoin}
-    WHERE vectors.profile = ? AND vectors.configuration = ?
-      AND length(vectors.embedding) / 4 = ? ${authorized}`
-  const candidateArgs = [...input.args, query.profile!, query.configuration, query.vector.length]
-  // Bound distance work, not just returned rows. Exceeding the envelope fails before ranking.
-  const limit = vectorSearchCandidateLimit(query.vector.length)
+    WHERE vectors.profile = ? AND vectors.configuration = ? ${authorized}`
+  const candidateArgs = [...input.args, query.profile!, query.configuration]
   const values = normalizeVector(query.vector, query.vector.length)
   const order = compileOrder([
     { kind: "column", column: "_vector_score", direction: "desc" },
     ...identityOrderFields().map((field) => ({ ...field, binary: true })),
   ])
   const rankedOrder = compileOrder(order.fields, "ranked")
-  // Materialize only bounded, authorized candidates once. CASE prevents distance evaluation
-  // above the envelope; the reader rejects the count before exposing any rows or scores.
+  // Exact at any size: SQLite has no vector index. Each candidate is scored as it is read and
+  // only the top k are kept, with the count of all of them for the total.
   const sql = `SELECT stored.project_id, stored.object_type_id, stored.primary_id,
     stored.properties, stored.properties AS _cursor_properties,
     stored.created_at, stored.updated_at, stored.version, stored.last_commit_id,
     ranked._vector_candidate_count, ranked._vector_score
     FROM (
-    WITH _sixb_vector_candidates AS MATERIALIZED (
-      SELECT input.project_id, input.object_type_id, input.primary_id,
-        vectors.embedding AS _vector_embedding ${candidates} LIMIT ?
-    ), _sixb_vector_budget AS (
-      SELECT COUNT(*) AS _vector_candidate_count FROM _sixb_vector_candidates
-    )
-    SELECT input.project_id, input.object_type_id, input.primary_id, budget._vector_candidate_count,
-      CASE WHEN budget._vector_candidate_count <= ?
-        THEN max(-1, min(1, 1 - vec_distance_cosine(input._vector_embedding, ?)))
-      END AS _vector_score
-    FROM _sixb_vector_candidates AS input CROSS JOIN _sixb_vector_budget AS budget
+    SELECT input.project_id AS project_id, input.object_type_id AS object_type_id,
+      input.primary_id AS primary_id, COUNT(*) OVER () AS _vector_candidate_count,
+      max(-1, min(1, 1 - vec_distance_cosine(vectors.embedding, ?))) AS _vector_score
+    ${candidates}
     ORDER BY ${order.sql} LIMIT ?
   ) AS ranked CROSS JOIN ${ctx.source.objectsTable} AS stored
     ON stored.project_id = ranked.project_id AND stored.object_type_id = ranked.object_type_id
       AND stored.primary_id = ranked.primary_id
   ORDER BY ${rankedOrder.sql}`
-  const args = [...candidateArgs, limit + 1, limit, encodeSqliteVector(values), query.k]
+  // Top-k cardinality depends on eligibility, not distances or ranking.
+  const total = {
+    sql: `SELECT COUNT(*) AS total FROM (SELECT 1 ${candidates} LIMIT ?) AS eligible`,
+    args: [...candidateArgs, query.k],
+  }
   return {
     sql,
-    args,
-    // Top-k cardinality depends on eligibility, not distances or ranking.
-    totalSql: `SELECT COUNT(*) AS total FROM (SELECT 1 ${candidates} LIMIT ?) AS eligible`,
-    totalArgs: [...candidateArgs, query.k],
+    args: [encodeSqliteVector(values), ...candidateArgs, query.k],
+    totalSql: total.sql,
+    totalArgs: total.args,
     order,
-    vectorProbe: {
-      sql: `SELECT COUNT(*) AS total FROM (SELECT 1 ${candidates} LIMIT ?) AS candidates`,
-      args: [...candidateArgs, limit + 1],
-      limit,
-      rowLimit: query.k,
-      totalLimit: query.k,
-    },
+    vectorSearch: { count: total, rowLimit: query.k, totalLimit: query.k },
     hasMore: () => false,
     trimRows: identityRows,
     nextPageToken: () => undefined,
@@ -421,7 +408,7 @@ function compileWhere(
       WHERE ${predicate.sql}
     `,
     totalArgs: [...input.args, ...predicate.args],
-    vectorProbe: input.vectorProbe,
+    vectorSearch: input.vectorSearch,
     order: input.order,
     hasMore: () => false,
     trimRows: identityRows,
@@ -472,7 +459,7 @@ function compileSort(
         input.created_at,
         input.updated_at,
         input.version,
-        input.last_commit_id${input.vectorProbe ? ", input._vector_score" : ""}
+        input.last_commit_id${input.vectorSearch ? ", input._vector_score" : ""}
       FROM (${input.sql}) AS input
       ORDER BY ${order.sql}
     `,
@@ -510,11 +497,11 @@ function compileLimit(
       FROM (${input.sql}) AS input
     `,
     totalArgs: input.args,
-    vectorProbe: input.vectorProbe
+    vectorSearch: input.vectorSearch
       ? {
-          ...input.vectorProbe,
-          rowLimit: Math.min(input.vectorProbe.rowLimit, rowLimit),
-          totalLimit: input.vectorProbe.rowLimit,
+          ...input.vectorSearch,
+          rowLimit: Math.min(input.vectorSearch.rowLimit, rowLimit),
+          totalLimit: input.vectorSearch.rowLimit,
         }
       : undefined,
     order: input.order,
@@ -554,7 +541,7 @@ function compilePage(
       FROM (${input.sql}) AS input
     `,
     totalArgs: input.args,
-    vectorProbe: input.vectorProbe,
+    vectorSearch: input.vectorSearch,
     order: input.order,
     hasMore: (rowCount) => rowCount > pageSize,
     trimRows: (rows) => rows.slice(0, pageSize),
@@ -678,7 +665,7 @@ function compileExpand(
     args: [...expand.args, ...input.args, ...inputOrder.args],
     totalSql: input.totalSql,
     totalArgs: input.totalArgs,
-    vectorProbe: input.vectorProbe,
+    vectorSearch: input.vectorSearch,
     order: input.order,
     hasMoreProbe: input.hasMoreProbe,
     hasMore: input.hasMore,
@@ -940,14 +927,14 @@ function compileProject(
         input.created_at,
         input.updated_at,
         input.version,
-        input.last_commit_id${input.vectorProbe ? ", input._vector_score, input._vector_candidate_count" : ""}
+        input.last_commit_id${input.vectorSearch ? ", input._vector_score, input._vector_candidate_count" : ""}
       FROM (${input.sql}) AS input
       ORDER BY ${inputOrder.sql}
     `,
     args: [...projection.args, ...input.args, ...inputOrder.args],
     totalSql: input.totalSql,
     totalArgs: input.totalArgs,
-    vectorProbe: input.vectorProbe,
+    vectorSearch: input.vectorSearch,
     order: outputOrder,
     hasMoreProbe: input.hasMoreProbe,
     hasMore: input.hasMore,

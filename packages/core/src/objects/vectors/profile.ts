@@ -65,7 +65,10 @@ export function normalizeVector(values: readonly number[], dimensions: number): 
   return Object.freeze(normalized.map((value) => Math.fround(value / norm)))
 }
 
-/** V1 envelope for exact SQL scoring; exceeding it must fail rather than truncate candidates. */
+/**
+ * The most vectors one exact search scores, about 0.1–0.3 s of PostgreSQL work. Object search
+ * reads the profile's approximate index past it; conversation search scores the newest.
+ */
 export function vectorSearchCandidateLimit(dimensions: number): number {
   return Math.min(10000, Math.floor(16000000 / dimensions))
 }

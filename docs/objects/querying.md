@@ -168,8 +168,11 @@ are relative rankings, not probabilities that a result answers the question.
 
 Storage must support vector search. See [PostgreSQL setup](https://github.com/sixb-ai/sixb/tree/main/storage/pg#vector-profiles)
 or [SQLite setup](https://github.com/sixb-ai/sixb/tree/main/storage/sqlite#vector-profiles), including
-SQLite's macOS requirements. SQL search has candidate limits; narrow filters if you reach them.
-Indexing and each search call count toward [AI usage and limits](../models/usage-and-limits.md#embeddings).
+SQLite's macOS requirements. A search is exact while its filters leave at most 10,000 objects
+(fewer past 1,600 dimensions). On PostgreSQL, a search over more reads the profile's vector index,
+which `sixb db migrate` builds: it is fast at any size, and approximate, so it can miss one of the
+nearest objects. SQLite always searches exactly. Indexing and each search call count toward
+[AI usage and limits](../models/usage-and-limits.md#embeddings).
 
 ### Rerank search results
 
