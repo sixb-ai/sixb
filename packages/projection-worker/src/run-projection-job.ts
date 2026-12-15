@@ -234,15 +234,23 @@ function finishProjection(
 }
 
 /**
- * Keeps the failure of an attempt that will be retried on the run, so a projection that keeps
- * failing says why while it is still running. Best effort: the error that caused the retry is
- * what propagates, and the next attempt records its own failure.
+ * Logs the failure of an attempt that will be retried and keeps it on the run, so a projection
+ * that keeps failing says why while it is still running. A telemetry batch waiting for the
+ * objects its readings name is not logged: it retries on purpose. Keeping it is best effort: the
+ * error that caused the retry is what propagates, and the next attempt records its own failure.
  */
 async function recordAttemptFailure(
   input: HeldProjectionJob,
   execution: ClaimedProjectionExecution,
   error: unknown
 ): Promise<void> {
+  if (!(error instanceof MaterializationObjectNotFoundError)) {
+    console.warn(
+      `[SixbProjectionWorker] Projection run '${input.job.id}' attempt ${execution.run.attempt} failed; it will be retried.`,
+      error
+    )
+  }
+
   try {
     await input.runtime.projectionRunsStorage.recordAttemptFailure({
       projectId: input.runtime.projectId,

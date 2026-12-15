@@ -1,4 +1,4 @@
-import { describe, expect, setSystemTime, test } from "bun:test"
+import { describe, expect, setSystemTime, spyOn, test } from "bun:test"
 import {
   col,
   type DatasetDefinition,
@@ -1629,7 +1629,8 @@ describe("runProjectionJob", () => {
   })
 
   test("keeps the failure of each retried attempt until the run recovers", async () => {
-    // Removal proof: drop `recordAttemptFailure` from the transient branch; the error stays unset.
+    // Removal proof: drop `recordAttemptFailure` from the transient branch; nothing is logged and
+    // the error stays unset.
     const deps = createDeps()
     const lakeStorage = new InterruptibleLakeStorage(deps.lakeStorage)
     const sixb = createSixb(
@@ -1657,7 +1658,17 @@ describe("runProjectionJob", () => {
       })
 
     lakeStorage.failAfterRows = 1
-    await expect(runProjectionJob(input)).rejects.toThrow("lake read interrupted")
+    const warn = spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      const failure = await runProjectionJob(input).catch((error) => error)
+      expect(failure).toBe(lakeStorage.failure)
+      expect(warn).toHaveBeenCalledWith(
+        `[SixbProjectionWorker] Projection run '${canonicalRunId(input.job.id)}' attempt 1 failed; it will be retried.`,
+        lakeStorage.failure
+      )
+    } finally {
+      warn.mockRestore()
+    }
     expect(await run()).toMatchObject({
       status: "running",
       attempt: 1,
