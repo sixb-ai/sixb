@@ -107,9 +107,9 @@ events
   .object(Sensor)
   .telemetry()
   .subscribe((event) => {
-    const value: unknown = event.payload.value
+    const value: unknown = event.payload.latest.value
     // @ts-expect-error — an untyped telemetry value is `unknown`, not `number`.
-    const narrowed: number = event.payload.value
+    const narrowed: number = event.payload.latest.value
     void [value, narrowed]
   })
 
@@ -234,7 +234,7 @@ events
   .telemetry()
   .byId("sensor-1")
   .subscribe((event) => {
-    const value: unknown = event.payload.value
+    const value: unknown = event.payload.latest.value
     void value
   })
 

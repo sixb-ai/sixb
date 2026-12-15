@@ -30930,19 +30930,36 @@ export type ListEventsResponses = {
             objectId: string
             propertyId: string
             /**
-             * Any JSON-compatible value.
+             * How many points the commit appended.
              */
-            value:
-              | string
-              | number
-              | boolean
-              | Array<unknown>
-              | {
-                  [key: string]: unknown
-                }
-              | null
-            unit?: string
-            at: string
+            count: number
+            /**
+             * The earliest of those points.
+             */
+            from: string
+            /**
+             * The latest of those points.
+             */
+            to: string
+            /**
+             * The newest point. Read the series' history for the others.
+             */
+            latest: {
+              /**
+               * Any JSON-compatible value.
+               */
+              value:
+                | string
+                | number
+                | boolean
+                | Array<unknown>
+                | {
+                    [key: string]: unknown
+                  }
+                | null
+              at: string
+              unit?: string
+            }
           }
         }
       | {

@@ -226,10 +226,14 @@ describe("object and link events", () => {
       },
       {
         draft: buildTelemetryMaterializationEventDraft({
-          series: { object: device, propertyId: "temperature" },
-          value: 21.5,
-          at: committedAt,
-          unit: "celsius",
+          count: 3,
+          from: "2026-10-01T07:00:00.000Z",
+          latest: {
+            series: { object: device, propertyId: "temperature" },
+            value: 21.5,
+            at: committedAt,
+            unit: "celsius",
+          },
         }),
         event: {
           type: "telemetry.appended",
@@ -239,9 +243,10 @@ describe("object and link events", () => {
             objectTypeId: "Device",
             objectId: "d-1",
             propertyId: "temperature",
-            value: 21.5,
-            at: committedAt,
-            unit: "celsius",
+            count: 3,
+            from: "2026-10-01T07:00:00.000Z",
+            to: committedAt,
+            latest: { value: 21.5, at: committedAt, unit: "celsius" },
           },
         },
       },
@@ -275,7 +280,7 @@ describe("object and link events", () => {
 })
 
 // Removal proof: return the draft as stored from `currentDraft`; each old draft keeps its
-// properties and no event names its changes.
+// properties and no event names its changes, and a telemetry draft keeps its one point.
 describe("drafts stored before events named their changes", () => {
   test("are read as events written now", () => {
     const legacy = (draft: unknown) => event(draft as OntologyMaterializationEventDraft).payload
@@ -324,6 +329,18 @@ describe("drafts stored before events named their changes", () => {
     expect(
       legacy({ type: "link.created", payload: { ...linkIdentity, properties: { role: "admin" } } })
     ).toStrictEqual({ ...linkIdentity, changes: { role: "created" }, values: { role: "admin" } })
+
+    const series = { objectTypeId: "Device", objectId: "d-1", propertyId: "temperature" }
+    const at = "2026-10-01T07:59:00.000Z"
+    expect(
+      legacy({ type: "telemetry.appended", payload: { ...series, value: 21.5, at, unit: "C" } })
+    ).toStrictEqual({
+      ...series,
+      count: 1,
+      from: at,
+      to: at,
+      latest: { value: 21.5, at, unit: "C" },
+    })
   })
 })
 

@@ -128,6 +128,14 @@ export function linkScopeSortKey(source: OntologyObjectRef, linkId: string): str
   return canonicalIdentitySortKey([source.objectTypeId, source.primaryId, linkId])
 }
 
+export function telemetrySeriesSortKey(series: TelemetrySeriesRef): string {
+  return canonicalIdentitySortKey([
+    series.object.objectTypeId,
+    series.object.primaryId,
+    series.propertyId,
+  ])
+}
+
 export function telemetryPointSortKey(series: TelemetrySeriesRef, at: string): string {
   return canonicalIdentitySortKey([
     series.object.objectTypeId,

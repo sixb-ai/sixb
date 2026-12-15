@@ -392,8 +392,10 @@ function telemetryEnvelope(
       objectTypeId: "device",
       objectId,
       propertyId: "rpm",
-      value,
-      at,
+      count: 1,
+      from: at,
+      to: at,
+      latest: { value, at },
     },
   }
 }

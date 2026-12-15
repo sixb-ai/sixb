@@ -297,8 +297,10 @@ const telemetryEvent: StoredTelemetryAppendedEvent = {
     objectTypeId: "note",
     objectId: "n1",
     propertyId: "temp",
-    value: 1,
-    at: envelope.occurredAt,
+    count: 1,
+    from: envelope.occurredAt,
+    to: envelope.occurredAt,
+    latest: { value: 1, at: envelope.occurredAt },
   },
 }
 

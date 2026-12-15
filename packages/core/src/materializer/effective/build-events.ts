@@ -8,7 +8,11 @@ import type {
   OntologyMaterializationPropertyChangeMap,
   TelemetryPointWrite,
 } from "../../materialization/model"
-import { linkRefSortKey, objectRefSortKey, telemetryPointSortKey } from "../../materialization/refs"
+import {
+  linkRefSortKey,
+  objectRefSortKey,
+  telemetrySeriesSortKey,
+} from "../../materialization/refs"
 import type { OntologyMaterializationEventDraft } from "../../storage/ontology"
 import { materializationEventKindOrdinal } from "../shared/identity"
 
@@ -105,20 +109,29 @@ function ruleValues(
   return previous === undefined ? { values } : { values, previous }
 }
 
+/** The points one commit appended to one series, which its one event summarizes. */
+export interface TelemetrySeriesAppend {
+  readonly count: number
+  /** The earliest point's time; the newest point's is `latest.at`. */
+  readonly from: string
+  readonly latest: TelemetryPointWrite
+}
+
 export function buildTelemetryMaterializationEventDraft(
-  point: TelemetryPointWrite
+  append: TelemetrySeriesAppend
 ): OrderedMaterializationEventDraft {
-  const payload = {
-    objectTypeId: point.series.object.objectTypeId,
-    objectId: point.series.object.primaryId,
-    propertyId: point.series.propertyId,
-    value: point.value,
-    at: point.at,
-    ...(point.unit === undefined ? {} : { unit: point.unit }),
-  }
-  return orderedDraft(telemetryPointSortKey(point.series, point.at), {
+  const { series, value, at, unit } = append.latest
+  return orderedDraft(telemetrySeriesSortKey(series), {
     type: "telemetry.appended",
-    payload,
+    payload: {
+      objectTypeId: series.object.objectTypeId,
+      objectId: series.object.primaryId,
+      propertyId: series.propertyId,
+      count: append.count,
+      from: append.from,
+      to: at,
+      latest: { value, at, ...(unit === undefined ? {} : { unit }) },
+    },
   })
 }
 

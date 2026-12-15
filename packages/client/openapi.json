@@ -89198,42 +89198,66 @@
                                       "propertyId": {
                                         "type": "string"
                                       },
-                                      "value": {
-                                        "description": "Any JSON-compatible value.",
-                                        "nullable": true,
-                                        "anyOf": [
-                                          {
+                                      "count": {
+                                        "type": "integer",
+                                        "exclusiveMinimum": true,
+                                        "minimum": 0,
+                                        "description": "How many points the commit appended."
+                                      },
+                                      "from": {
+                                        "type": "string",
+                                        "description": "The earliest of those points."
+                                      },
+                                      "to": {
+                                        "type": "string",
+                                        "description": "The latest of those points."
+                                      },
+                                      "latest": {
+                                        "type": "object",
+                                        "properties": {
+                                          "value": {
+                                            "description": "Any JSON-compatible value.",
+                                            "nullable": true,
+                                            "anyOf": [
+                                              {
+                                                "type": "string"
+                                              },
+                                              {
+                                                "type": "number"
+                                              },
+                                              {
+                                                "type": "boolean"
+                                              },
+                                              {
+                                                "type": "array",
+                                                "items": {}
+                                              },
+                                              {
+                                                "type": "object",
+                                                "additionalProperties": true
+                                              }
+                                            ]
+                                          },
+                                          "at": {
                                             "type": "string"
                                           },
-                                          {
-                                            "type": "number"
-                                          },
-                                          {
-                                            "type": "boolean"
-                                          },
-                                          {
-                                            "type": "array",
-                                            "items": {}
-                                          },
-                                          {
-                                            "type": "object",
-                                            "additionalProperties": true
+                                          "unit": {
+                                            "type": "string"
                                           }
-                                        ]
-                                      },
-                                      "unit": {
-                                        "type": "string"
-                                      },
-                                      "at": {
-                                        "type": "string"
+                                        },
+                                        "required": ["value", "at"],
+                                        "additionalProperties": false,
+                                        "description": "The newest point. Read the series' history for the others."
                                       }
                                     },
                                     "required": [
                                       "objectTypeId",
                                       "objectId",
                                       "propertyId",
-                                      "value",
-                                      "at"
+                                      "count",
+                                      "from",
+                                      "to",
+                                      "latest"
                                     ],
                                     "additionalProperties": false
                                   }

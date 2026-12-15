@@ -402,6 +402,67 @@ describe("ontology materializer telemetry", () => {
     ).toEqual(["Device:one:temperature", "Device:one:temperature", "Device:one:temperature"])
   })
 
+  // Removal proof: stage an event for each written point in planTelemetryPoint, or start a new
+  // series summary per state page; the commit publishes far more than three events.
+  test("publishes one event per series a commit appends to, with its newest point", async () => {
+    const { materializer, storage } = createMaterializerFixture({
+      dependencies: {
+        batching: { statePageRows: 64, planChunkRows: 64, planChunkBytes: 1_000_000 },
+      },
+    })
+    await materializer.projections.replace(
+      replacement("series-events", "2026-01-01T00:00:00Z", [
+        sourceEntry("one", "one"),
+        sourceEntry("two", "two"),
+      ])
+    )
+    const at = (second: number) => new Date(Date.UTC(2026, 0, 2, 0, 0, second)).toISOString()
+    const otherDevice = { ...series, object: { objectTypeId: "Device", primaryId: "two" } }
+    const points = [
+      { series, count: 400 },
+      { series: humiditySeries, count: 300 },
+      { series: otherDevice, count: 300 },
+    ].flatMap((written) =>
+      Array.from({ length: written.count }, (_, second) => ({
+        series: written.series,
+        value: second,
+        at: at(second),
+      }))
+    )
+
+    const result = await materializer.telemetry.append({
+      source: { kind: "runtime", requestId: "series-events" },
+      points: points.reverse(),
+    })
+
+    expect(result).toMatchObject({ pointsCreated: 1_000, latestObjectsChanged: 2, eventCount: 5 })
+    const claimed = await storage.ontology.outbox.claim({
+      projectId: "project",
+      now: "2027-01-01T00:00:00.000Z",
+      limit: 100,
+      leaseId: "series-events",
+      leaseExpiresAt: "2027-01-01T01:00:00.000Z",
+    })
+    const appended = (objectId: string, propertyId: string, count: number) => ({
+      objectTypeId: "Device",
+      objectId,
+      propertyId,
+      count,
+      from: at(0),
+      to: at(count - 1),
+      latest: { value: count - 1, at: at(count - 1) },
+    })
+    expect(
+      claimed
+        .map((row) => row.envelope)
+        .flatMap((event) => (event.type === "telemetry.appended" ? [event.payload] : []))
+    ).toEqual([
+      appended("one", "humidity", 300),
+      appended("one", "temperature", 400),
+      appended("two", "temperature", 300),
+    ])
+  })
+
   test("validates telemetry property JSON/type/unit and replays idempotently", async () => {
     const { materializer } = createMaterializerFixture()
     await materializer.projections.replace(

@@ -50,8 +50,11 @@ export const ONTOLOGY_EVENT_PAYLOAD_SCHEMAS = {
     objectTypeId: z.string(),
     objectId: z.string(),
     propertyId: z.string(),
-    value: JsonValueSchema,
-    unit: z.string().optional(),
-    at: z.string(),
+    count: z.number().int().positive().describe("How many points the commit appended."),
+    from: z.string().describe("The earliest of those points."),
+    to: z.string().describe("The latest of those points."),
+    latest: z
+      .object({ value: JsonValueSchema, at: z.string(), unit: z.string().optional() })
+      .describe("The newest point. Read the series' history for the others."),
   }),
 } satisfies OntologyEventPayloadSchemas

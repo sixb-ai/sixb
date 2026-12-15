@@ -47,9 +47,10 @@ const telemetryEvent = event({
     objectTypeId: "Sensor",
     objectId: "sensor-1",
     propertyId: "indoorTemperature",
-    value: 21.5,
-    unit: "celsius",
-    at: "2026-01-01T00:00:00.000Z",
+    count: 12,
+    from: "2025-12-31T23:00:00.000Z",
+    to: "2026-01-01T00:00:00.000Z",
+    latest: { value: 21.5, unit: "celsius", at: "2026-01-01T00:00:00.000Z" },
   },
 })
 
@@ -183,7 +184,7 @@ describe("buildEventPredicate", () => {
 })
 
 describe("telemetryUpdateFromEvent", () => {
-  test("maps the appended payload field-by-field and normalizes non-primitive values to JSON", () => {
+  test("maps the newest appended point and normalizes non-primitive values to JSON", () => {
     expect(telemetryUpdateFromEvent(telemetryEvent as never)).toEqual({
       type: "telemetryUpdate",
       projectId: "proj",
@@ -200,7 +201,15 @@ describe("telemetryUpdateFromEvent", () => {
       event({
         type: "telemetry.appended",
         topic: "telemetry",
-        payload: { objectTypeId: "S", objectId: "o", propertyId: "p", value: { a: 1 }, at: "t" },
+        payload: {
+          objectTypeId: "S",
+          objectId: "o",
+          propertyId: "p",
+          count: 1,
+          from: "t",
+          to: "t",
+          latest: { value: { a: 1 }, at: "t" },
+        },
       }) as never
     )
     expect(update.value).toBe('{"a":1}')

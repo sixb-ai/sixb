@@ -4,9 +4,10 @@ import type { PropertyChangeOperation, PropertyChanges } from "./property-change
 import type { StoredDomainEvent } from "./types"
 
 /**
- * Object and link events written before events named what changed carry whole objects: drafts an
- * outbox has yet to publish, and records the events stream still retains. These read them as
- * events written now. Remove them in the release after the one that ships them.
+ * Object and link events written before events named what changed carry whole objects, and
+ * telemetry events one point each: drafts an outbox has yet to publish, and records the events
+ * stream still retains. These read them as events written now. Remove them in the release after
+ * the one that ships them.
  *
  * Their values become the stored rule values, every property included. A property such an event
  * did not set reads as one no rule read then, so rules that read it decide as for an event written
@@ -42,14 +43,32 @@ interface LegacyPayload {
 }
 
 function isLegacyPayload(event: { readonly type: string; readonly payload: unknown }): boolean {
-  const kind = event.type.split(".")[0]
-  if (kind !== "object" && kind !== "link") return false
+  const { type, payload } = event
+  if (typeof payload !== "object" || payload === null) return false
+  if (type === "telemetry.appended") return !("latest" in payload)
 
-  const payload = event.payload as Record<string, unknown> | null
-  return typeof payload === "object" && payload !== null && !("changes" in payload)
+  const kind = type.split(".")[0]
+  return (kind === "object" || kind === "link") && !("changes" in payload)
 }
 
 function currentPayload(type: string, payload: unknown): Record<string, unknown> {
+  return type === "telemetry.appended"
+    ? currentTelemetryPayload(payload)
+    : currentChangesPayload(type, payload)
+}
+
+/** A one-point event is a series append of one point. */
+function currentTelemetryPayload(payload: unknown): Record<string, unknown> {
+  const { value, at, unit, ...series } = payload as {
+    readonly value: JsonValue
+    readonly at: string
+    readonly unit?: string
+  } & Record<string, unknown>
+  const latest = { value, at, ...(unit === undefined ? {} : { unit }) }
+  return { ...series, count: 1, from: at, to: at, latest }
+}
+
+function currentChangesPayload(type: string, payload: unknown): Record<string, unknown> {
   const {
     properties = {},
     propertyChanges,

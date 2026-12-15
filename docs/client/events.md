@@ -45,6 +45,10 @@ Use topic builders such as `events.datasets()` and `events.schedules()` for broa
 
 ## Read live telemetry
 
+A `telemetry.appended` event summarizes what one write appended to one series: `count` points
+from `from` to `to`, and the newest of them as `latest` (`value`, `at`, `unit`). Read the series'
+history for the other points.
+
 `useLatest` keeps the latest received value for each telemetry property:
 
 ```tsx
