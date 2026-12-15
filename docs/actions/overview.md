@@ -249,8 +249,10 @@ recorded, a succeeded run may never get `run.effects`, so do not wait for it ind
 ### Test on a branch
 
 A [branch](../deployment/branches.md) reaches no system outside the project, so it never calls a
-writeback. Add `.simulate()` right after `.writeback()` to answer in its place there: it returns
-what the writeback would, and the edits, and everything that reacts to them, run on that reply.
+writeback. A writeback that returns nothing needs nothing more: the branch answers with no reply,
+and the edits run as in production. When the edits read what the writeback returns, add
+`.simulate()` right after `.writeback()` to answer in its place: it returns what the writeback
+would, and the edits, and everything that reacts to them, run on that reply.
 
 ```ts
 export const recordPayment = defineAction("recordPayment")
@@ -267,12 +269,12 @@ export const recordPayment = defineAction("recordPayment")
   have the writeback's type.
 - `simulated.id("rcpt")` returns an id such as `sim_rcpt_3f9c2a71b04e`, so a simulated id is never
   mistaken for a real one. Each call returns another; a repeated run gets the same ones.
+- After a writeback that returns a value, `.edits()` does not compile until `.simulate()` is
+  declared. Without `.edits()`, nothing reads the reply, and `.simulate()` is optional.
 - In production, `.simulate()` never runs.
-- On a branch, an action with a writeback and no `.simulate()` fails with
-  [`branch.refused`](../errors/overview.md#error-catalog), as before.
 
-The run records its writeback as `{ status: "simulated", source: "declared", result }`. Its effects
-are recorded as skipped, as on any branch.
+The run records its writeback as `{ status: "simulated", source: "declared", result }`, with
+`result: null` when there is no `.simulate()`. Its effects are recorded as skipped, as on any branch.
 
 ### Use an artifact
 

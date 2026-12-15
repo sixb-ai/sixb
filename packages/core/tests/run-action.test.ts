@@ -705,6 +705,7 @@ describe("runAction", () => {
         await duringExternalCall?.()
         return { sensorName: String(sensor?.properties.name ?? "unknown") }
       })
+      .simulate(() => ({ sensorName: "simulated" }))
       .edits(({ objects, subject, writeback }) => {
         edits += 1
         objects(Device).byId(subject.primaryId).update({ status: writeback.sensorName })
@@ -1215,6 +1216,7 @@ describe("runAction model accounting", () => {
         })
         return result.output
       })
+      .simulate(() => ({ status: "simulated" }))
       .edits(({ objects, subject, writeback }) => {
         objects(Device).byId(subject.primaryId).update({ status: writeback.status })
       })
@@ -1363,6 +1365,7 @@ describe("runAction deadline and boundary", () => {
         passDeadline()
         return { status: "written late" }
       })
+      .simulate(() => ({ status: "written late" }))
       .edits(({ objects, subject, writeback }) => {
         objects(Device).byId(subject.primaryId).update({ status: writeback.status })
       })
@@ -1392,6 +1395,7 @@ describe("runAction deadline and boundary", () => {
       .on(Device)
       .params({})
       .writeback(() => ({ status: "written" }))
+      .simulate(() => ({ status: "written" }))
       .edits(({ objects, subject, writeback, signal }) => {
         controller.abort(new Error("caller went away"))
         editsSignalAborted = signal.aborted
@@ -1426,6 +1430,7 @@ describe("runAction deadline and boundary", () => {
       .on(Device)
       .params({})
       .writeback(() => ({ status: "written" }))
+      .simulate(() => ({ status: "written" }))
       .edits(({ objects, subject, writeback, signal }) => {
         editsSignals.push(signal)
         objects(Device).byId(subject.primaryId).update({ status: writeback.status })

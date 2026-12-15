@@ -1,5 +1,3 @@
-import type { SixbBranch } from "../../branch-mode/mode"
-import { branchRefusals } from "../../branch-mode/refusals"
 import type { JsonValue } from "../../json"
 import { assertJsonValue, cloneJsonValue } from "../../json"
 import type { ActionReadRecorder } from "../read-facade"
@@ -41,9 +39,7 @@ export async function runWritebackPhase(input: WritebackPhaseInput): Promise<voi
 
   let result: JsonValue
   try {
-    const reply = branch
-      ? await simulateWriteback(input, branch)
-      : await callWriteback(input, handler)
+    const reply = branch ? await simulateWriteback(input) : await callWriteback(input, handler)
 
     result = normalizeWritebackResult(reply)
   } catch (error) {
@@ -80,12 +76,14 @@ function callWriteback(input: WritebackPhaseInput, handler: RuntimePhaseHandler)
 }
 
 /**
- * A branch reaches no outside system, and the writeback is the Action's call to one. Its edits
- * depend on the reply, so an Action without `.simulate()` fails here, as a failed writeback.
+ * A branch reaches no outside system, and the writeback is the Action's call to one: its
+ * `.simulate()` answers in its place. Without one the writeback returns nothing, which the
+ * builder's types guarantee (edits that read a reply need `.simulate()`), so the branch answers
+ * with no reply, as production gets from it.
  */
-function simulateWriteback(input: WritebackPhaseInput, branch: SixbBranch): unknown {
+function simulateWriteback(input: WritebackPhaseInput): unknown {
   const simulate = input.action.phases.simulate as RuntimePhaseHandler | undefined
-  if (!simulate) throw branchRefusals.writeback(branch, input.action.id)
+  if (!simulate) return undefined
 
   return simulate({
     ...phaseContext(input),

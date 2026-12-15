@@ -170,6 +170,7 @@ const syncDeviceLabel = defineAction("syncDeviceLabel")
   .on(Device)
   .params({ label: param("string") })
   .writeback(async () => ({ externalId: "ext_123" }))
+  .simulate(() => ({ externalId: "ext_123" }))
   .edits(({ objects, params, subject }) => {
     objects(Device).byId(subject.primaryId).update({ label: params.label })
   })

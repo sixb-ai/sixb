@@ -56,6 +56,7 @@ export type {
   GlobalActionValidator,
   GlobalActionWritebackContext,
   GlobalActionWritebackHandler,
+  GlobalActionWritebackReplyBuilder,
   InferActionParams,
   ObjectActionAfterEditsBuilder,
   ObjectActionAfterSimulateBuilder,
@@ -63,6 +64,7 @@ export type {
   ObjectActionDefinition,
   ObjectActionParamsBuilder,
   ObjectActionPhaseBuilder,
+  ObjectActionWritebackReplyBuilder,
 } from "./types"
 export {
   isActionDefinition,

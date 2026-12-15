@@ -725,6 +725,7 @@ describe("requestAction", () => {
         await release.promise
         return { writeback: writebacks }
       })
+      .simulate(() => ({ writeback: 0 }))
       .edits(() => {})
     const hosts = ["first", "second"].map(
       () =>
@@ -1564,6 +1565,7 @@ describe("an Action's target", () => {
       .on(Door)
       .params({})
       .writeback(({ target }) => ({ ...target.properties }))
+      .simulate(({ target }) => ({ ...target.properties }))
       .edits(() => {})
 
     const runtimeDeps = createTestRuntimeDeps()
