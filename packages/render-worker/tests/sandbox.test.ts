@@ -7,6 +7,7 @@ import {
   InMemoryBlobStorage,
   InMemoryStorage,
   type Sandbox,
+  SandboxError,
   type SandboxNetworkPolicy,
 } from "@sixb/core"
 import { resolveFileDownload } from "@sixb/core/internal/blob-storage"
@@ -79,35 +80,23 @@ describe("files read back out of a render's sandbox", () => {
     const filePath = join(local.workingDirectory, "direct.bin")
     writeFileSync(filePath, payload)
     let readFileCalls = 0
-    const withReadFile: Sandbox = {
-      id: local.id,
-      provider: local.provider,
-      get status() {
-        return local.status
-      },
-      workingDirectory: local.workingDirectory,
-      runCommand: (...args) => local.runCommand(...args),
-      writeFiles: (files) => local.writeFiles(files),
-      readFile: async (path) => {
-        readFileCalls += 1
-        try {
-          const bytes = readFileSync(path)
-          return new ReadableStream<Uint8Array>({
-            start(controller) {
-              controller.enqueue(new Uint8Array(bytes))
-              controller.close()
-            },
-          })
-        } catch {
-          return null
-        }
-      },
-      stop: () => local.stop(),
-      destroy: () => local.destroy(),
-    }
+    const direct = withReadFile(local, async (path) => {
+      readFileCalls += 1
+      try {
+        const bytes = readFileSync(path)
+        return new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array(bytes))
+            controller.close()
+          },
+        })
+      } catch {
+        return null
+      }
+    })
 
     const [got, missing] = await readSandboxFiles(
-      withReadFile,
+      direct,
       [
         { path: filePath, bytes: payload.length },
         { path: join(local.workingDirectory, "absent.bin"), bytes: 10 },
@@ -120,7 +109,7 @@ describe("files read back out of a render's sandbox", () => {
     const blobStorage = new InMemoryBlobStorage()
     const stored = await storeSandboxFile(
       blobStorage,
-      withReadFile,
+      direct,
       {
         path: filePath,
         bytes: payload.length,
@@ -133,7 +122,42 @@ describe("files read back out of a render's sandbox", () => {
     expect(readFileCalls).toBe(3)
     expect(printed).toHaveLength(0)
   })
+
+  // A read that fails is not a missing file: thrown, the job tries again. Reproduce: catch what
+  // readFile throws in readExactly and return null; the read then comes back "unreadable", and a
+  // board's preview is dropped for good.
+  test("a provider read that fails throws, as a command that fails does", async () => {
+    const { sandbox: local } = await sandbox()
+    const failing = withReadFile(local, async () => {
+      throw new SandboxError("[Sandbox] the read failed")
+    })
+
+    const error = await readSandboxFiles(
+      failing,
+      [{ path: join(local.workingDirectory, "board.webp"), bytes: 10 }],
+      { maxBytes: 1_000, signal: new AbortController().signal }
+    ).catch((caught: unknown) => caught)
+
+    expect(error).toBeInstanceOf(SandboxError)
+  })
 })
+
+/** `local`, reading its files with `readFile` as a provider that reads files itself does. */
+function withReadFile(local: Sandbox, readFile: NonNullable<Sandbox["readFile"]>): Sandbox {
+  return {
+    id: local.id,
+    provider: local.provider,
+    get status() {
+      return local.status
+    },
+    workingDirectory: local.workingDirectory,
+    runCommand: (...args) => local.runCommand(...args),
+    writeFiles: (files) => local.writeFiles(files),
+    readFile,
+    stop: () => local.stop(),
+    destroy: () => local.destroy(),
+  }
+}
 
 async function downloadHost() {
   const host = {

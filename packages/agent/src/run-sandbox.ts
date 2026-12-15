@@ -173,8 +173,6 @@ export function endsWhenStopped(
     return result
   }
 
-  const readFile = session.readFile?.bind(session)
-
   return {
     id: session.id,
     provider: session.provider,
@@ -188,7 +186,6 @@ export function endsWhenStopped(
     ...(session.credentialedUrl ? { credentialedUrl: session.credentialedUrl.bind(session) } : {}),
     runCommand: (command, args, options) => watch(() => session.runCommand(command, args, options)),
     writeFiles: (files) => watch(() => session.writeFiles(files)),
-    ...(readFile ? { readFile: (path, options) => watch(() => readFile(path, options)) } : {}),
     stop: () => session.stop(),
     destroy: () => session.destroy(),
   }

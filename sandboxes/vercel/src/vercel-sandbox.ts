@@ -293,7 +293,13 @@ export class VercelSandbox implements Sandbox {
       }
       killStarted = true
       void this.killMarkedProcesses(marker)
-      grace = setTimeout(abandon, KILLED_COMMAND_GRACE_MS)
+      // The request that starts the command may still be on its way, and a kill that reaches the
+      // sandbox first finds nothing. A command that has not ended by the end of the grace, long
+      // after its start arrived, is killed once more as it is given up.
+      grace = setTimeout(() => {
+        void this.killMarkedProcesses(marker)
+        abandon()
+      }, KILLED_COMMAND_GRACE_MS)
     }
     this.inFlight.add(abandon)
 

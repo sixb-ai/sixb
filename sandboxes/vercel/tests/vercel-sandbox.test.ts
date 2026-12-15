@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from "bun:test"
 import { SandboxError, SandboxNotRunningError, SandboxRequestRefusedError } from "@sixb/core"
+import { runSandboxFileReadsContractSuite } from "@sixb/core/testing"
 import { APIError } from "@vercel/sandbox"
 import type {
   VercelCommandClient,
@@ -23,6 +24,19 @@ import {
   VercelSandboxFactory,
 } from "../src/vercel-sandbox-factory"
 import { fixture } from "./vercel-sdk-fixture"
+
+// Over the SDK, with a fake transport that keeps what is written.
+runSandboxFileReadsContractSuite("VercelSandbox file reads (ephemeral)", {
+  createFactory: () => fixture().factory,
+})
+runSandboxFileReadsContractSuite("VercelSandbox file reads (persistent)", {
+  createFactory: () => {
+    const { factory } = fixture()
+    return {
+      create: (options) => factory.create({ ...options, persistence: { name: "workspace-1" } }),
+    }
+  },
+})
 
 /** Let pending promise callbacks run: under fake timers, a command starts before its timer does. */
 async function settle(): Promise<void> {
@@ -87,6 +101,8 @@ class FakeVercelClient implements VercelSandboxClient {
   status = "running"
   nextCommandWaitsForKill = false
   nextCommandOutlivesKill = false
+  /** Holds the next command's start, as a request still on its way to the sandbox. */
+  nextStart: Promise<void> | undefined
   /** What the next runCommand and writeFiles throw, as Vercel answers a sandbox it stopped. */
   failWith: unknown
 
@@ -113,6 +129,10 @@ class FakeVercelClient implements VercelSandboxClient {
       }
       return new FakeFinished(0, "", "")
     }
+
+    const start = this.nextStart
+    this.nextStart = undefined
+    await start
     const command = new FakeCommand(
       this.nextCommandWaitsForKill,
       !this.nextCommandOutlivesKill,
@@ -528,6 +548,39 @@ describe("VercelSandbox", () => {
     }
   })
 
+  // One request starts the command and streams its output, so a stop can come while it is on its
+  // way, and the kill reach the sandbox before the command does. Removal proof: give up at the
+  // end of the grace without killing again; the command is left running.
+  test("kills a command stopped before it started once more as it gives it up", async () => {
+    jest.useFakeTimers()
+    try {
+      const client = new FakeVercelClient()
+      client.nextCommandWaitsForKill = true
+      let start = () => {}
+      client.nextStart = new Promise((resolve) => {
+        start = resolve
+      })
+      const sandbox = new VercelSandbox({ client })
+      const stop = new AbortController()
+
+      const result = sandbox.runCommand("bash", ["-lc", "bun server.ts"], { signal: stop.signal })
+      await settle()
+      stop.abort()
+      await settle()
+      start()
+      await settle()
+      expect(client.commandHandles[0]?.killed).toBe(false)
+
+      jest.advanceTimersByTime(KILLED_COMMAND_GRACE_MS)
+      expect(await result).toMatchObject({ exitCode: 137 })
+      await settle()
+      expect(client.commandHandles[0]?.killed).toBe(true)
+      expect(client.commands.filter((command) => command.cmd === "sh")).toHaveLength(2)
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
   // Vercel stopped the session, at its time limit: the handle still reads running and each call
   // answers 410. Removal proof: drop isSessionStopped from runCommand; the error stays a generic
   // SandboxError that nothing upstream can tell from a failed command.
@@ -654,12 +707,13 @@ describe("VercelSandbox", () => {
     await sandbox.destroy()
   })
 
-  // Removal proof: omit `readFile` from createVercelSandbox or bindPersistentSandbox; sandbox.readFile
-  // is undefined and callers fall back to base64 over runCommand.
+  // What the contract does not say: a read is one request. Removal proof: omit `readFile` from
+  // createVercelSandbox or bindPersistentSandbox; sandbox.readFile is then undefined, and callers
+  // read through commands instead.
   test.each([
     ["ephemeral", undefined],
     ["persistent", { name: "workspace-1" }],
-  ] as const)("readFile streams raw bytes in one HTTP request on %s sandboxes", async (_label, persistence) => {
+  ] as const)("readFile reads a file in one request on %s sandboxes", async (_label, persistence) => {
     const f = fixture()
     const bytes = new Uint8Array([0, 1, 2, 254, 255])
     f.setFile("/vercel/sandbox/bin/out.bin", bytes)
@@ -667,17 +721,12 @@ describe("VercelSandbox", () => {
     const before = f.requests.length
 
     const stream = await sandbox.readFile?.("bin/out.bin")
-    expect(stream).not.toBeNull()
     expect(new Uint8Array(await new Response(stream).arrayBuffer())).toEqual(bytes)
-    expect(await sandbox.readFile?.("missing.bin")).toBeNull()
-    const escaped = await sandbox.readFile?.("../../etc/passwd").catch((error) => error)
-    expect(escaped).toBeInstanceOf(SandboxRequestRefusedError)
 
-    const readRequests = f.requests
+    const requests = f.requests
       .slice(before)
       .filter((request) => !request.path.includes("/extend-timeout"))
-    expect(readRequests.map((r) => `${r.method} ${r.path.split("?")[0]}`)).toEqual([
-      "POST /v2/sandboxes/sessions/session-1/fs/read",
+    expect(requests.map((request) => `${request.method} ${request.path.split("?")[0]}`)).toEqual([
       "POST /v2/sandboxes/sessions/session-1/fs/read",
     ])
     await sandbox.destroy()

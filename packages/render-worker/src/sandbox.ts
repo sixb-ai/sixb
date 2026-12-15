@@ -236,32 +236,32 @@ export async function readSandboxFiles(
   return read
 }
 
-/** All of a file, by the provider's own read, when it holds exactly `bytes`; otherwise null. */
+/**
+ * All of a file, by the provider's own read, when it holds exactly `bytes`; null when it is
+ * missing or holds something else. A read that fails throws, as a command that fails does, so
+ * the job tries again instead of losing the file.
+ */
 async function readExactly(
   readFile: NonNullable<Sandbox["readFile"]>,
   path: string,
   bytes: number,
   signal: AbortSignal
 ): Promise<Uint8Array | null> {
-  try {
-    const stream = await readFile(path, { signal })
-    if (!stream) return null
-    const into = new Uint8Array(bytes)
-    let at = 0
-    const reader = stream.getReader()
-    for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
-      if (at + chunk.value.byteLength > bytes) {
-        await reader.cancel()
-        return null
-      }
-      into.set(chunk.value, at)
-      at += chunk.value.byteLength
+  const stream = await readFile(path, { signal })
+  if (!stream) return null
+
+  const into = new Uint8Array(bytes)
+  let at = 0
+  const reader = stream.getReader()
+  for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+    if (at + chunk.value.byteLength > bytes) {
+      await reader.cancel()
+      return null
     }
-    return at === bytes ? into : null
-  } catch {
-    signal.throwIfAborted()
-    return null
+    into.set(chunk.value, at)
+    at += chunk.value.byteLength
   }
+  return at === bytes ? into : null
 }
 
 /** What fetching files by download URL takes from the host: the API's grants and blobs. */
