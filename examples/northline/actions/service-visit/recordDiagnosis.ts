@@ -1,6 +1,7 @@
 import { defineAction, param, ref } from "@sixb/core"
 import { stringEnum } from "@sixb/core/ontology"
 import { fieldServiceConnector } from "../../connectors/field-service"
+import { simulatedFieldNote } from "../../lib/simulated-rows"
 import { Equipment } from "../../ontology/equipment/equipment"
 import { FieldNote } from "../../ontology/field-service/field-note"
 import { ServiceVisit } from "../../ontology/field-service/service-visit"
@@ -38,6 +39,15 @@ export const recordDiagnosis = defineAction("record-diagnosis", {
       run.idempotencyKey ?? run.id
     )
   })
+  .simulate(({ params, simulated, target }) =>
+    simulatedFieldNote(simulated.id("note"), {
+      visitId: target.primaryId,
+      equipmentId: params.equipment.primaryId,
+      technicianId: params.technician.primaryId,
+      noteType: "diagnostic",
+      body: params.finding,
+    })
+  )
   .edits(({ objects, params, subject, writeback }) => {
     objects(ServiceVisit).byId(subject.primaryId).update({
       diagnosisDisposition: params.disposition,

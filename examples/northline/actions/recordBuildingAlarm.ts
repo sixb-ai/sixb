@@ -46,6 +46,37 @@ export const recordBuildingAlarm = defineAction("record-building-alarm", {
       majorComponentsExcluded: contract.major_components_excluded,
     }
   })
+  .simulate(async ({ params, read }) => {
+    // The business system's facilities and contracts are projected into the ontology.
+    const facility = await read
+      .objects(Facility)
+      .query()
+      .where((item) => item.p.id.eq(params.facilityId))
+      .expand(Facility.l.customer)
+      .first()
+    const contract = await read
+      .objects(Facility)
+      .query()
+      .where((item) => item.p.id.eq(params.facilityId))
+      .traverse(ServiceContract.l.coveredFacilities, { direction: "incoming" })
+      .where((item) => item.p.status.eq("active"))
+      .first()
+
+    const customerId = facility?.links.customer?.primaryId
+    if (!customerId || !contract) {
+      throw new Error(
+        `[Northline] Cannot record alarm: facility '${params.facilityId}' has no active service context.`
+      )
+    }
+
+    return {
+      customerId,
+      contractId: contract.primaryId,
+      responseTargetMinutes: contract.properties.responseTargetMinutes,
+      resolutionTargetMinutes: contract.properties.resolutionTargetMinutes,
+      majorComponentsExcluded: contract.properties.majorComponentsExcluded,
+    }
+  })
   .edits(async ({ objects, params, read, writeback }) => {
     const existingAlarm = await read.objects(BuildingAlarm).get(params.alarmId)
 

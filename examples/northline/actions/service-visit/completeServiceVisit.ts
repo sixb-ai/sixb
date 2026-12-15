@@ -1,11 +1,18 @@
-import { defineAction, param, ref } from "@sixb/core"
+import { defineAction, type FileRef, param, ref } from "@sixb/core"
 import { stringEnum } from "@sixb/core/ontology"
 import { buildingControlsConnector } from "../../connectors/building-controls"
 import { fieldServiceConnector } from "../../connectors/field-service"
+import { simulatedVisit } from "../../lib/simulated-rows"
+import type { VisitRow } from "../../lib/sources/contracts"
 import { Equipment } from "../../ontology/equipment/equipment"
 import { ServiceVisit } from "../../ontology/field-service/service-visit"
 import { WorkOrder } from "../../ontology/field-service/work-order"
 import { ServiceCase } from "../../ontology/service-case"
+
+interface CompletedVisit {
+  readonly visit: VisitRow
+  readonly serviceReport: FileRef | null
+}
 
 export const completeServiceVisit = defineAction("complete-service-visit", {
   description: "Complete documented field work and return the case for recovery verification.",
@@ -26,7 +33,7 @@ export const completeServiceVisit = defineAction("complete-service-visit", {
       return { error: "Cannot complete visit: work performed is required." }
     }
   })
-  .writeback(async ({ params, run, sixb, target }) => {
+  .writeback(async ({ params, run, sixb, target }): Promise<CompletedVisit> => {
     const fieldService = await sixb.connector(fieldServiceConnector)
     const visit = await fieldService.completeVisit(
       target.primaryId,
@@ -47,15 +54,31 @@ export const completeServiceVisit = defineAction("complete-service-visit", {
     })
     return { visit, serviceReport }
   })
-  .edits(({ objects, params, subject, writeback }) => {
-    objects(ServiceVisit).byId(subject.primaryId).update({
+  .simulate(async ({ params, read, target }) => {
+    const now = new Date().toISOString()
+
+    const visit = await simulatedVisit(read, target.primaryId, params.workOrder.primaryId, {
       status: "completed",
-      completedAt: writeback.visit.completed_at,
-      workPerformed: writeback.visit.work_performed,
-      completionDisposition: writeback.visit.completion_disposition,
-      serviceReport: writeback.serviceReport,
-      sourceUpdatedAt: writeback.visit.updated_at,
+      completed_at: now,
+      work_performed: params.workPerformed,
+      completion_disposition: params.disposition,
+      updated_at: now,
     })
+
+    // Simulations reach no blob storage: on a branch, the visit completes without a report.
+    return { visit, serviceReport: null }
+  })
+  .edits(({ objects, params, subject, writeback }) => {
+    objects(ServiceVisit)
+      .byId(subject.primaryId)
+      .update({
+        status: "completed",
+        completedAt: writeback.visit.completed_at,
+        workPerformed: writeback.visit.work_performed,
+        completionDisposition: writeback.visit.completion_disposition,
+        serviceReport: writeback.serviceReport ?? undefined,
+        sourceUpdatedAt: writeback.visit.updated_at,
+      })
     objects(WorkOrder).byId(params.workOrder.primaryId).update({
       status: "completed",
       completedAt: writeback.visit.completed_at,
