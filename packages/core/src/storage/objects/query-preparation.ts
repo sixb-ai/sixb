@@ -1,5 +1,6 @@
 import { compareStrings } from "../../json"
 import type { QueryScalarKind } from "../../objects/query/ir"
+import { vectorConfiguration } from "../../objects/vectors/profile"
 import { linkTargetObjectTypeIds } from "../../ontology/link-targets"
 import {
   queryScalarKindForSchema,
@@ -36,7 +37,15 @@ export interface ObjectQueryPreparationPlan {
      * conditions, and a provider then leaves what it prepared for them as it is.
      */
     readonly visibility?: readonly ObjectVisibilityKeys[]
+    /** Each vector profile, under the configuration its vectors are stored with. */
+    readonly vectors: readonly ObjectVectorProfilePreparation[]
   }[]
+}
+
+export interface ObjectVectorProfilePreparation {
+  readonly profile: string
+  readonly configuration: string
+  readonly dimensions: number
 }
 
 export interface ObjectQueryPreparationResult {
@@ -99,6 +108,11 @@ export async function prepareObjectQueries(input: {
       targetObjectTypeIds: linkTargetObjectTypeIds(link.targetObjectTypeId, input.ontology),
     })),
     ...(visibility ? { visibility: visibility.get(type.id) ?? [] } : {}),
+    vectors: Object.entries(type.search?.vectors ?? {}).map(([profile, definition]) => ({
+      profile,
+      configuration: vectorConfiguration(definition),
+      dimensions: definition.model.definition.dimensions,
+    })),
   }))
   const result = await input.storage.prepareObjectQueries({
     projectId: input.projectId,

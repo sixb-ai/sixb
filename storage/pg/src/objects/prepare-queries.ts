@@ -8,6 +8,7 @@ import { ensureObjectPartition } from "./partitions"
 import { lockPgPreparation } from "./preparation-lock"
 import { ensurePgObjectQueryIndexes, type PgObjectQueryIndex } from "./query-indexes"
 import { type PgObjectTextCountIndex, preparePgObjectTextCounts } from "./text-count-index"
+import { preparePgVectorIndexes } from "./vector-indexes"
 import { compilePgVisibilityKeys } from "./visibility"
 import { preparePgVisibilityIndexes } from "./visibility-indexes"
 
@@ -65,11 +66,12 @@ function preparationFingerprint(plan: ObjectQueryPreparationPlan): string {
       links: [...type.links].sort((a, b) => a.linkId.localeCompare(b.linkId)),
       // The SQL each condition's index is built on, so a change to its compilation rebuilds it.
       ...(type.visibility ? { visibility: type.visibility.map(compilePgVisibilityKeys) } : {}),
+      vectors: [...type.vectors].sort((a, b) => a.profile.localeCompare(b.profile)),
     }))
     .sort((a, b) => a.objectTypeId.localeCompare(b.objectTypeId))
 
   // Bump the version when physical generation changes, even if the ontology stays the same.
-  const definition = { version: 5, projectId: plan.projectId, objectTypes }
+  const definition = { version: 6, projectId: plan.projectId, objectTypes }
   return createHash("sha256").update(JSON.stringify(definition)).digest("hex")
 }
 
@@ -122,11 +124,12 @@ async function prepareStructures(
   const names = await ensurePgObjectQueryIndexes(sql, schema, indexes)
   const texts = await preparePgObjectTextCounts(sql, schema, textCounts)
   const visibility = await preparePgVisibilityIndexes(sql, schema, plan)
+  const vectors = await preparePgVectorIndexes(sql, schema, plan)
   return {
     status: "prepared",
     objectTypes: plan.objectTypes.length,
-    indexes: new Set([...names, ...texts, ...visibility.names]).size,
-    warnings: [...warnings, ...visibility.warnings],
+    indexes: new Set([...names, ...texts, ...visibility.names, ...vectors.names]).size,
+    warnings: [...warnings, ...visibility.warnings, ...vectors.warnings],
   }
 }
 

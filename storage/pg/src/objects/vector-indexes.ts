@@ -1,0 +1,191 @@
+import { createHash } from "node:crypto"
+import { vectorSearchCandidateLimit } from "@sixb/core/internal/query"
+import type { ObjectQueryPreparationPlan } from "@sixb/core/storage"
+import type { ReservedSQL, SQLClient } from "../pg-client"
+import { identifier, literal } from "./sql-text"
+
+/** The most dimensions pgvector's HNSW index takes for `halfvec`. */
+export const MAX_INDEXED_VECTOR_DIMENSIONS = 4000
+
+/** One profile's vectors under one configuration, as the index search names them. */
+export interface PgVectorIndexKey {
+  readonly projectId: string
+  readonly profile: string
+  readonly configuration: string
+}
+
+interface VectorIndex extends PgVectorIndexKey {
+  readonly name: string
+  readonly dimensions: number
+}
+
+/** What an index comment records, so a later preparation finds the indexes it no longer needs. */
+interface VectorIndexComment {
+  readonly kind: "vector"
+  readonly projectId: string
+}
+
+export function pgVectorIndexName(key: PgVectorIndexKey): string {
+  const digest = createHash("sha256")
+    .update(JSON.stringify([key.projectId, key.profile, key.configuration]))
+    .digest("hex")
+  return `sixb_vector_${digest.slice(0, 32)}`
+}
+
+/**
+ * The rows one profile's index holds. A search repeats it with the same literals, which is how
+ * PostgreSQL knows the partial index covers the search, on every run of a prepared statement.
+ */
+export function pgVectorIndexPredicate(key: PgVectorIndexKey, table?: string): string {
+  const column = (name: string) => (table ? `${table}.${name}` : name)
+  return [
+    `${column("project_id")} = ${literal(key.projectId)}`,
+    `${column("profile")} = ${literal(key.profile)}`,
+    `${column("configuration")} = ${literal(key.configuration)}`,
+  ].join(" AND ")
+}
+
+/** The indexed expression: half precision halves the index and reaches 4,000 dimensions. */
+export function pgVectorIndexExpression(dimensions: number, table?: string): string {
+  return `(${table ? `${table}.` : ""}embedding::public.halfvec(${dimensions}))`
+}
+
+/** Whether a search can read this profile's index: built, and not left invalid by a failed build. */
+export async function hasPgVectorIndex(sql: SQLClient, key: PgVectorIndexKey): Promise<boolean> {
+  const [row] = await sql<{ valid: boolean }[]>`
+    SELECT i.indisvalid AS valid FROM pg_index i
+    WHERE i.indexrelid = to_regclass(${pgVectorIndexName(key)})`
+  return row?.valid === true
+}
+
+/**
+ * Index each vector profile, so a search over more vectors than an exact search scores reads the
+ * nearest ones instead of comparing every one.
+ *
+ * One HNSW index per project, profile and configuration, partial on those, over the stored
+ * `REAL[]` column cast to `halfvec`. Built concurrently; a profile whose model changes gets a new
+ * index and the old one is dropped. Needs pgvector: without it, or past 4,000 dimensions, the
+ * profile is reported and searches it exactly up to the limit. Runs under the preparation lock,
+ * on the connection that holds it.
+ */
+export async function preparePgVectorIndexes(
+  connection: ReservedSQL,
+  schema: string,
+  plan: ObjectQueryPreparationPlan
+): Promise<{ readonly names: readonly string[]; readonly warnings: readonly string[] }> {
+  const wanted = vectorIndexes(plan)
+  const warnings: string[] = []
+  const indexable = wanted.filter((index) => {
+    if (index.dimensions <= MAX_INDEXED_VECTOR_DIMENSIONS) return true
+    warnings.push(
+      `Vector profile '${index.profile}' has ${index.dimensions} dimensions, more than the ${MAX_INDEXED_VECTOR_DIMENSIONS} an index takes: a search of it scores at most ${vectorSearchCandidateLimit(index.dimensions)} vectors.`
+    )
+    return false
+  })
+
+  if (indexable.length > 0 && !(await hasPgVector(connection))) {
+    // Without pgvector no vector index can exist, so none is dropped either.
+    return {
+      names: [],
+      warnings: [
+        ...warnings,
+        "Vector search needs pgvector (CREATE EXTENSION vector WITH SCHEMA public); prepare again after installing it to index the vector profiles.",
+      ],
+    }
+  }
+
+  for (const index of indexable) await createVectorIndex(connection, schema, index)
+  await dropUnusedVectorIndexes(connection, schema, plan.projectId, indexable)
+
+  return { names: indexable.map((index) => index.name), warnings }
+}
+
+function vectorIndexes(plan: ObjectQueryPreparationPlan): VectorIndex[] {
+  // Types that share a profile name, sources and model store their vectors under one
+  // configuration: one index serves them all, and a search narrows it to its own type.
+  const indexes = new Map<string, VectorIndex>()
+  for (const type of plan.objectTypes) {
+    for (const vector of type.vectors) {
+      const key = { projectId: plan.projectId, ...vector }
+      const name = pgVectorIndexName(key)
+      indexes.set(name, { ...key, name })
+    }
+  }
+  return [...indexes.values()]
+}
+
+/** pgvector, in the schema every vector statement names it by. */
+export async function hasPgVector(sql: SQLClient): Promise<boolean> {
+  const [row] = await sql<{ ready: boolean }[]>`
+    SELECT EXISTS (
+      SELECT 1 FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace
+      WHERE e.extname = 'vector' AND n.nspname = 'public'
+    ) AS ready`
+  return row?.ready === true
+}
+
+async function createVectorIndex(
+  connection: ReservedSQL,
+  schema: string,
+  index: VectorIndex
+): Promise<void> {
+  const name = `${identifier(schema)}.${identifier(index.name)}`
+  await connection.unsafe(
+    `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${identifier(index.name)}
+      ON ${identifier(schema)}.object_vectors
+      USING hnsw (${pgVectorIndexExpression(index.dimensions)} public.halfvec_cosine_ops)
+      WHERE ${pgVectorIndexPredicate(index)}`
+  )
+
+  const [built] = await connection<{ valid: boolean }[]>`
+    SELECT i.indisvalid AS valid FROM pg_index i
+    JOIN pg_class c ON c.oid = i.indexrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = ${schema} AND c.relname = ${index.name}`
+  if (!built?.valid) {
+    throw new Error(
+      `[SixbPg] Vector index ${name} is invalid after an interrupted build. Drop that index concurrently and prepare again.`
+    )
+  }
+
+  const comment: VectorIndexComment = { kind: "vector", projectId: index.projectId }
+  await connection.unsafe(`COMMENT ON INDEX ${name} IS ${literal(JSON.stringify(comment))}`)
+}
+
+/** Drop this project's vector indexes no profile reads any more: writes would keep maintaining them. */
+async function dropUnusedVectorIndexes(
+  connection: ReservedSQL,
+  schema: string,
+  projectId: string,
+  current: readonly VectorIndex[]
+): Promise<void> {
+  const currentNames = new Set(current.map((index) => index.name))
+  const rows = await connection<{ name: string; definition: string }[]>`
+    SELECT c.relname AS name, d.description AS definition
+    FROM pg_index i
+    JOIN pg_class c ON c.oid = i.indexrelid
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    JOIN pg_description d
+      ON d.objoid = c.oid AND d.classoid = 'pg_class'::regclass AND d.objsubid = 0
+    WHERE n.nspname = ${schema} AND c.relname LIKE 'sixb_vector_%'`
+
+  for (const row of rows) {
+    if (currentNames.has(row.name) || parseComment(row.definition)?.projectId !== projectId) {
+      continue
+    }
+    await connection.unsafe(
+      `DROP INDEX CONCURRENTLY IF EXISTS ${identifier(schema)}.${identifier(row.name)}`
+    )
+  }
+}
+
+function parseComment(definition: string): VectorIndexComment | undefined {
+  try {
+    const comment = JSON.parse(definition) as Partial<VectorIndexComment> | null
+    return comment?.kind === "vector" && typeof comment.projectId === "string"
+      ? (comment as VectorIndexComment)
+      : undefined
+  } catch {
+    return undefined
+  }
+}
