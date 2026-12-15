@@ -34,36 +34,97 @@ const Invoice = defineObjectType({
 })
 
 describe("evaluateEventSchedule", () => {
-  test("returns the typed post-mutation context only on a false-to-true edge", async () => {
+  // Removal proof: evaluate the condition on the event's `changes` instead of its stored values;
+  // no case fires.
+  test("fires on a false-to-true edge of the values the event stores, with ids", async () => {
     const schedule = defineSchedule("invoice.high-value")
       .on(events.object(Invoice).updated())
       .where((event) => event.object.p.amount.gt(500))
     const runtime = new DomainEventService({ projectId: "test", broker: new InMemoryBroker() })
-    const [crossed] = await runtime.publishEnvelopes([
+    const [crossed, remainedTrue, unchanged, beforeTheRule] = await runtime.publishEnvelopes([
       objectUpdatedFact("event-crossed", {
         objectTypeId: Invoice.id,
         primaryId: "inv-1",
-        properties: { id: "inv-1", amount: 700 },
-        propertyChanges: {
-          amount: { operation: "updated", before: 400, after: 700 },
-        },
+        changes: { amount: "updated" },
+        values: { amount: 700 },
+        previous: { amount: 400 },
       }),
-    ])
-    const [remainedTrue] = await runtime.publishEnvelopes([
       objectUpdatedFact("event-remained", {
         objectTypeId: Invoice.id,
         primaryId: "inv-1",
-        properties: { id: "inv-1", amount: 800 },
-        propertyChanges: {
-          amount: { operation: "updated", before: 700, after: 800 },
-        },
+        changes: { amount: "updated" },
+        values: { amount: 800 },
+        previous: { amount: 700 },
+      }),
+      // Another property changed: the amount was already above 500.
+      objectUpdatedFact("event-unchanged", {
+        objectTypeId: Invoice.id,
+        primaryId: "inv-1",
+        changes: { id: "updated" },
+        values: { amount: 800 },
+      }),
+      // Stored before the rule read the amount.
+      objectUpdatedFact("event-before-rule", {
+        objectTypeId: Invoice.id,
+        primaryId: "inv-1",
+        changes: { amount: "updated" },
       }),
     ])
 
     expect(evaluateEventSchedule(schedule, crossed!)).toMatchObject({
-      event: { object: { primaryId: "inv-1", p: { id: "inv-1", amount: 700 } } },
+      event: { object: { objectTypeId: Invoice.id, primaryId: "inv-1" } },
+    })
+    expect(evaluateEventSchedule(schedule, crossed!)?.event).toEqual({
+      object: { objectTypeId: Invoice.id, primaryId: "inv-1" },
     })
     expect(evaluateEventSchedule(schedule, remainedTrue!)).toBeNull()
+    expect(evaluateEventSchedule(schedule, unchanged!)).toBeNull()
+    expect(evaluateEventSchedule(schedule, beforeTheRule!)).toBeNull()
+  })
+
+  // Removal proof: drop the `holdsEvery` check from evaluateEventSchedule; the old creation fires.
+  test("an event stored before its rule read a property fires nothing", async () => {
+    const schedule = defineSchedule("invoice.unpriced")
+      .on(events.object(Invoice).created())
+      .where((event) => event.object.p.amount.isMissing())
+    const runtime = new DomainEventService({ projectId: "test", broker: new InMemoryBroker() })
+    const [unpriced, beforeTheRule] = await runtime.publishEnvelopes([
+      objectUpdatedFact(
+        "event-unpriced",
+        {
+          objectTypeId: Invoice.id,
+          primaryId: "inv-1",
+          changes: { id: "created" },
+          values: { amount: null },
+        },
+        "object.created"
+      ),
+      objectUpdatedFact(
+        "event-old",
+        { objectTypeId: Invoice.id, primaryId: "inv-2", changes: { id: "created" } },
+        "object.created"
+      ),
+    ])
+
+    expect(evaluateEventSchedule(schedule, unpriced!)).not.toBeNull()
+    expect(evaluateEventSchedule(schedule, beforeTheRule!)).toBeNull()
+  })
+
+  test("a property an update sets was unset before it", async () => {
+    const schedule = defineSchedule("invoice.priced")
+      .on(events.object(Invoice).updated())
+      .where((event) => event.object.p.amount.isPresent())
+    const runtime = new DomainEventService({ projectId: "test", broker: new InMemoryBroker() })
+    const [priced] = await runtime.publishEnvelopes([
+      objectUpdatedFact("event-priced", {
+        objectTypeId: Invoice.id,
+        primaryId: "inv-1",
+        changes: { amount: "created" },
+        values: { amount: 120 },
+      }),
+    ])
+
+    expect(evaluateEventSchedule(schedule, priced!)).not.toBeNull()
   })
 
   test("builds dataset occurrence context from the selected event", async () => {
@@ -164,7 +225,8 @@ describe("evaluateEventSchedule", () => {
 
 function objectUpdatedFact(
   id: string,
-  payload: (OntologyMaterializationEvent & { readonly type: "object.updated" })["payload"]
+  payload: (OntologyMaterializationEvent & { readonly type: "object.updated" })["payload"],
+  type: "object.created" | "object.updated" = "object.updated"
 ): OntologyMaterializationEvent {
   return {
     id,
@@ -172,11 +234,8 @@ function objectUpdatedFact(
     projectId: "test",
     occurredAt: "2026-01-01T00:00:00.000Z",
     correlationId: `correlation-${id}`,
-    origin: { kind: "runtime", requestId: id },
-    executor: { type: "request", requestId: id },
     commitId: `commit-${id}`,
-    commitOrdinal: 0,
-    type: "object.updated",
+    type,
     topic: "objects",
     partitionKey: `${payload.objectTypeId}:${payload.primaryId}`,
     payload,

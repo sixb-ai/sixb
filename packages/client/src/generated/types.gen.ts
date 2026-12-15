@@ -30843,177 +30843,21 @@ export type ListEventsResponses = {
           projectId: string
           occurredAt: string
           partitionKey: string
-          origin:
-            | {
-                kind: "action"
-                actionId: string
-                runId: string
-              }
-            | {
-                kind: "runtime"
-                requestId: string
-              }
-            | {
-                kind: "projection"
-                projectionId: string
-                projectionRunId: string
-                datasetId: string
-                datasetVersionId: string
-              }
-            | {
-                kind: "telemetry"
-                source:
-                  | {
-                      kind: "runtime"
-                      requestId: string
-                    }
-                  | {
-                      kind: "projection"
-                      projectionId: string
-                      projectionRunId: string
-                      datasetId: string
-                      datasetVersionId: string
-                      batchOrdinal: number
-                    }
-              }
+          correlationId: string
           /**
-           * Principal on whose behalf the write ran; absent for automatic or anonymous work.
+           * The commit that made the change. Its lineage says who asked for it and what ran.
            */
-          requestedBy?: {
-            type: "user" | "serviceAccount"
-            id: string
-          }
-          executor:
-            | {
-                type: "request"
-                requestId: string
-              }
-            | {
-                type: "primitive"
-                kind: "action" | "pipeline" | "projection" | "sync" | "webhook" | "workflow"
-                id: string
-                runId: string
-              }
-            | {
-                type: "agent"
-                runId: string
-              }
-            | {
-                type: "kernel"
-                operation:
-                  | {
-                      type: "ontology.recover"
-                      recoveryId: string
-                    }
-                  | {
-                      type: "ontology.indexVectors"
-                      indexingId: string
-                    }
-                  | {
-                      type: "artifacts.transcribeMedia"
-                      digest: string
-                    }
-                  | {
-                      type: "agents.indexTurns"
-                      threadId: string
-                    }
-                  | {
-                      type: "storage.createBranch"
-                      copyId: string
-                    }
-                  | {
-                      type: "ontology.migrate"
-                      runId: string
-                    }
-              }
-            | {
-                type: "script"
-                runId: string
-                path: string
-              }
           commitId: string
-          commitOrdinal: number
           type: "object.created"
           topic: "objects"
           payload: {
             objectTypeId: string
             primaryId: string
-            properties: {
-              [key: string]:
-                | string
-                | number
-                | boolean
-                | Array<unknown>
-                | {
-                    [key: string]: unknown
-                  }
-                | null
-            }
-            propertyChanges: {
-              [key: string]:
-                | {
-                    operation: "created"
-                    /**
-                     * Any JSON-compatible value.
-                     */
-                    after:
-                      | string
-                      | number
-                      | boolean
-                      | Array<unknown>
-                      | {
-                          [key: string]: unknown
-                        }
-                      | null
-                  }
-                | {
-                    operation: "updated"
-                    /**
-                     * Any JSON-compatible value.
-                     */
-                    before:
-                      | string
-                      | number
-                      | boolean
-                      | Array<unknown>
-                      | {
-                          [key: string]: unknown
-                        }
-                      | null
-                    /**
-                     * Any JSON-compatible value.
-                     */
-                    after:
-                      | string
-                      | number
-                      | boolean
-                      | Array<unknown>
-                      | {
-                          [key: string]: unknown
-                        }
-                      | null
-                  }
-                | {
-                    operation: "cleared"
-                    /**
-                     * Any JSON-compatible value.
-                     */
-                    before:
-                      | string
-                      | number
-                      | boolean
-                      | Array<unknown>
-                      | {
-                          [key: string]: unknown
-                        }
-                      | null
-                    after: null
-                  }
-            }
-            redactions?: {
-              [key: string]: {
-                reason: "missing_clearance"
-              }
+            /**
+             * The properties the event changed, and how: a creation names each property it sets, a deletion each the object or link held. Values are not included: read the object.
+             */
+            changes: {
+              [key: string]: "created" | "updated" | "cleared"
             }
           }
         }
@@ -31024,177 +30868,21 @@ export type ListEventsResponses = {
           projectId: string
           occurredAt: string
           partitionKey: string
-          origin:
-            | {
-                kind: "action"
-                actionId: string
-                runId: string
-              }
-            | {
-                kind: "runtime"
-                requestId: string
-              }
-            | {
-                kind: "projection"
-                projectionId: string
-                projectionRunId: string
-                datasetId: string
-                datasetVersionId: string
-              }
-            | {
-                kind: "telemetry"
-                source:
-                  | {
-                      kind: "runtime"
-                      requestId: string
-                    }
-                  | {
-                      kind: "projection"
-                      projectionId: string
-                      projectionRunId: string
-                      datasetId: string
-                      datasetVersionId: string
-                      batchOrdinal: number
-                    }
-              }
+          correlationId: string
           /**
-           * Principal on whose behalf the write ran; absent for automatic or anonymous work.
+           * The commit that made the change. Its lineage says who asked for it and what ran.
            */
-          requestedBy?: {
-            type: "user" | "serviceAccount"
-            id: string
-          }
-          executor:
-            | {
-                type: "request"
-                requestId: string
-              }
-            | {
-                type: "primitive"
-                kind: "action" | "pipeline" | "projection" | "sync" | "webhook" | "workflow"
-                id: string
-                runId: string
-              }
-            | {
-                type: "agent"
-                runId: string
-              }
-            | {
-                type: "kernel"
-                operation:
-                  | {
-                      type: "ontology.recover"
-                      recoveryId: string
-                    }
-                  | {
-                      type: "ontology.indexVectors"
-                      indexingId: string
-                    }
-                  | {
-                      type: "artifacts.transcribeMedia"
-                      digest: string
-                    }
-                  | {
-                      type: "agents.indexTurns"
-                      threadId: string
-                    }
-                  | {
-                      type: "storage.createBranch"
-                      copyId: string
-                    }
-                  | {
-                      type: "ontology.migrate"
-                      runId: string
-                    }
-              }
-            | {
-                type: "script"
-                runId: string
-                path: string
-              }
           commitId: string
-          commitOrdinal: number
           type: "object.updated"
           topic: "objects"
           payload: {
             objectTypeId: string
             primaryId: string
-            properties: {
-              [key: string]:
-                | string
-                | number
-                | boolean
-                | Array<unknown>
-                | {
-                    [key: string]: unknown
-                  }
-                | null
-            }
-            propertyChanges: {
-              [key: string]:
-                | {
-                    operation: "created"
-                    /**
-                     * Any JSON-compatible value.
-                     */
-                    after:
-                      | string
-                      | number
-                      | boolean
-                      | Array<unknown>
-                      | {
-                          [key: string]: unknown
-                        }
-                      | null
-                  }
-                | {
-                    operation: "updated"
-                    /**
-                     * Any JSON-compatible value.
-                     */
-                    before:
-                      | string
-                      | number
-                      | boolean
-                      | Array<unknown>
-                      | {
-                          [key: string]: unknown
-                        }
-                      | null
-                    /**
-                     * Any JSON-compatible value.
-                     */
-                    after:
-                      | string
-                      | number
-                      | boolean
-                      | Array<unknown>
-                      | {
-                          [key: string]: unknown
-                        }
-                      | null
-                  }
-                | {
-                    operation: "cleared"
-                    /**
-                     * Any JSON-compatible value.
-                     */
-                    before:
-                      | string
-                      | number
-                      | boolean
-                      | Array<unknown>
-                      | {
-                          [key: string]: unknown
-                        }
-                      | null
-                    after: null
-                  }
-            }
-            redactions?: {
-              [key: string]: {
-                reason: "missing_clearance"
-              }
+            /**
+             * The properties the event changed, and how: a creation names each property it sets, a deletion each the object or link held. Values are not included: read the object.
+             */
+            changes: {
+              [key: string]: "created" | "updated" | "cleared"
             }
           }
         }
@@ -31205,166 +30893,21 @@ export type ListEventsResponses = {
           projectId: string
           occurredAt: string
           partitionKey: string
-          origin:
-            | {
-                kind: "action"
-                actionId: string
-                runId: string
-              }
-            | {
-                kind: "runtime"
-                requestId: string
-              }
-            | {
-                kind: "projection"
-                projectionId: string
-                projectionRunId: string
-                datasetId: string
-                datasetVersionId: string
-              }
-            | {
-                kind: "telemetry"
-                source:
-                  | {
-                      kind: "runtime"
-                      requestId: string
-                    }
-                  | {
-                      kind: "projection"
-                      projectionId: string
-                      projectionRunId: string
-                      datasetId: string
-                      datasetVersionId: string
-                      batchOrdinal: number
-                    }
-              }
+          correlationId: string
           /**
-           * Principal on whose behalf the write ran; absent for automatic or anonymous work.
+           * The commit that made the change. Its lineage says who asked for it and what ran.
            */
-          requestedBy?: {
-            type: "user" | "serviceAccount"
-            id: string
-          }
-          executor:
-            | {
-                type: "request"
-                requestId: string
-              }
-            | {
-                type: "primitive"
-                kind: "action" | "pipeline" | "projection" | "sync" | "webhook" | "workflow"
-                id: string
-                runId: string
-              }
-            | {
-                type: "agent"
-                runId: string
-              }
-            | {
-                type: "kernel"
-                operation:
-                  | {
-                      type: "ontology.recover"
-                      recoveryId: string
-                    }
-                  | {
-                      type: "ontology.indexVectors"
-                      indexingId: string
-                    }
-                  | {
-                      type: "artifacts.transcribeMedia"
-                      digest: string
-                    }
-                  | {
-                      type: "agents.indexTurns"
-                      threadId: string
-                    }
-                  | {
-                      type: "storage.createBranch"
-                      copyId: string
-                    }
-                  | {
-                      type: "ontology.migrate"
-                      runId: string
-                    }
-              }
-            | {
-                type: "script"
-                runId: string
-                path: string
-              }
           commitId: string
-          commitOrdinal: number
           type: "object.deleted"
           topic: "objects"
           payload: {
             objectTypeId: string
             primaryId: string
-            propertyChanges: {
-              [key: string]:
-                | {
-                    operation: "created"
-                    /**
-                     * Any JSON-compatible value.
-                     */
-                    after:
-                      | string
-                      | number
-                      | boolean
-                      | Array<unknown>
-                      | {
-                          [key: string]: unknown
-                        }
-                      | null
-                  }
-                | {
-                    operation: "updated"
-                    /**
-                     * Any JSON-compatible value.
-                     */
-                    before:
-                      | string
-                      | number
-                      | boolean
-                      | Array<unknown>
-                      | {
-                          [key: string]: unknown
-                        }
-                      | null
-                    /**
-                     * Any JSON-compatible value.
-                     */
-                    after:
-                      | string
-                      | number
-                      | boolean
-                      | Array<unknown>
-                      | {
-                          [key: string]: unknown
-                        }
-                      | null
-                  }
-                | {
-                    operation: "cleared"
-                    /**
-                     * Any JSON-compatible value.
-                     */
-                    before:
-                      | string
-                      | number
-                      | boolean
-                      | Array<unknown>
-                      | {
-                          [key: string]: unknown
-                        }
-                      | null
-                    after: null
-                  }
-            }
-            redactions?: {
-              [key: string]: {
-                reason: "missing_clearance"
-              }
+            /**
+             * The properties the event changed, and how: a creation names each property it sets, a deletion each the object or link held. Values are not included: read the object.
+             */
+            changes: {
+              [key: string]: "created" | "updated" | "cleared"
             }
           }
         }
@@ -31375,96 +30918,11 @@ export type ListEventsResponses = {
           projectId: string
           occurredAt: string
           partitionKey: string
-          origin:
-            | {
-                kind: "action"
-                actionId: string
-                runId: string
-              }
-            | {
-                kind: "runtime"
-                requestId: string
-              }
-            | {
-                kind: "projection"
-                projectionId: string
-                projectionRunId: string
-                datasetId: string
-                datasetVersionId: string
-              }
-            | {
-                kind: "telemetry"
-                source:
-                  | {
-                      kind: "runtime"
-                      requestId: string
-                    }
-                  | {
-                      kind: "projection"
-                      projectionId: string
-                      projectionRunId: string
-                      datasetId: string
-                      datasetVersionId: string
-                      batchOrdinal: number
-                    }
-              }
+          correlationId: string
           /**
-           * Principal on whose behalf the write ran; absent for automatic or anonymous work.
+           * The commit that made the change. Its lineage says who asked for it and what ran.
            */
-          requestedBy?: {
-            type: "user" | "serviceAccount"
-            id: string
-          }
-          executor:
-            | {
-                type: "request"
-                requestId: string
-              }
-            | {
-                type: "primitive"
-                kind: "action" | "pipeline" | "projection" | "sync" | "webhook" | "workflow"
-                id: string
-                runId: string
-              }
-            | {
-                type: "agent"
-                runId: string
-              }
-            | {
-                type: "kernel"
-                operation:
-                  | {
-                      type: "ontology.recover"
-                      recoveryId: string
-                    }
-                  | {
-                      type: "ontology.indexVectors"
-                      indexingId: string
-                    }
-                  | {
-                      type: "artifacts.transcribeMedia"
-                      digest: string
-                    }
-                  | {
-                      type: "agents.indexTurns"
-                      threadId: string
-                    }
-                  | {
-                      type: "storage.createBranch"
-                      copyId: string
-                    }
-                  | {
-                      type: "ontology.migrate"
-                      runId: string
-                    }
-              }
-            | {
-                type: "script"
-                runId: string
-                path: string
-              }
           commitId: string
-          commitOrdinal: number
           type: "telemetry.appended"
           topic: "telemetry"
           payload: {
@@ -31494,96 +30952,11 @@ export type ListEventsResponses = {
           projectId: string
           occurredAt: string
           partitionKey: string
-          origin:
-            | {
-                kind: "action"
-                actionId: string
-                runId: string
-              }
-            | {
-                kind: "runtime"
-                requestId: string
-              }
-            | {
-                kind: "projection"
-                projectionId: string
-                projectionRunId: string
-                datasetId: string
-                datasetVersionId: string
-              }
-            | {
-                kind: "telemetry"
-                source:
-                  | {
-                      kind: "runtime"
-                      requestId: string
-                    }
-                  | {
-                      kind: "projection"
-                      projectionId: string
-                      projectionRunId: string
-                      datasetId: string
-                      datasetVersionId: string
-                      batchOrdinal: number
-                    }
-              }
+          correlationId: string
           /**
-           * Principal on whose behalf the write ran; absent for automatic or anonymous work.
+           * The commit that made the change. Its lineage says who asked for it and what ran.
            */
-          requestedBy?: {
-            type: "user" | "serviceAccount"
-            id: string
-          }
-          executor:
-            | {
-                type: "request"
-                requestId: string
-              }
-            | {
-                type: "primitive"
-                kind: "action" | "pipeline" | "projection" | "sync" | "webhook" | "workflow"
-                id: string
-                runId: string
-              }
-            | {
-                type: "agent"
-                runId: string
-              }
-            | {
-                type: "kernel"
-                operation:
-                  | {
-                      type: "ontology.recover"
-                      recoveryId: string
-                    }
-                  | {
-                      type: "ontology.indexVectors"
-                      indexingId: string
-                    }
-                  | {
-                      type: "artifacts.transcribeMedia"
-                      digest: string
-                    }
-                  | {
-                      type: "agents.indexTurns"
-                      threadId: string
-                    }
-                  | {
-                      type: "storage.createBranch"
-                      copyId: string
-                    }
-                  | {
-                      type: "ontology.migrate"
-                      runId: string
-                    }
-              }
-            | {
-                type: "script"
-                runId: string
-                path: string
-              }
           commitId: string
-          commitOrdinal: number
           type: "link.created"
           topic: "links"
           payload: {
@@ -31592,77 +30965,11 @@ export type ListEventsResponses = {
             linkId: string
             targetTypeId: string
             targetId: string
-            properties?: {
-              [key: string]:
-                | string
-                | number
-                | boolean
-                | Array<unknown>
-                | {
-                    [key: string]: unknown
-                  }
-                | null
-            }
-            propertyChanges: {
-              [key: string]:
-                | {
-                    operation: "created"
-                    /**
-                     * Any JSON-compatible value.
-                     */
-                    after:
-                      | string
-                      | number
-                      | boolean
-                      | Array<unknown>
-                      | {
-                          [key: string]: unknown
-                        }
-                      | null
-                  }
-                | {
-                    operation: "updated"
-                    /**
-                     * Any JSON-compatible value.
-                     */
-                    before:
-                      | string
-                      | number
-                      | boolean
-                      | Array<unknown>
-                      | {
-                          [key: string]: unknown
-                        }
-                      | null
-                    /**
-                     * Any JSON-compatible value.
-                     */
-                    after:
-                      | string
-                      | number
-                      | boolean
-                      | Array<unknown>
-                      | {
-                          [key: string]: unknown
-                        }
-                      | null
-                  }
-                | {
-                    operation: "cleared"
-                    /**
-                     * Any JSON-compatible value.
-                     */
-                    before:
-                      | string
-                      | number
-                      | boolean
-                      | Array<unknown>
-                      | {
-                          [key: string]: unknown
-                        }
-                      | null
-                    after: null
-                  }
+            /**
+             * The properties the event changed, and how: a creation names each property it sets, a deletion each the object or link held. Values are not included: read the object.
+             */
+            changes: {
+              [key: string]: "created" | "updated" | "cleared"
             }
           }
         }
@@ -31673,96 +30980,11 @@ export type ListEventsResponses = {
           projectId: string
           occurredAt: string
           partitionKey: string
-          origin:
-            | {
-                kind: "action"
-                actionId: string
-                runId: string
-              }
-            | {
-                kind: "runtime"
-                requestId: string
-              }
-            | {
-                kind: "projection"
-                projectionId: string
-                projectionRunId: string
-                datasetId: string
-                datasetVersionId: string
-              }
-            | {
-                kind: "telemetry"
-                source:
-                  | {
-                      kind: "runtime"
-                      requestId: string
-                    }
-                  | {
-                      kind: "projection"
-                      projectionId: string
-                      projectionRunId: string
-                      datasetId: string
-                      datasetVersionId: string
-                      batchOrdinal: number
-                    }
-              }
+          correlationId: string
           /**
-           * Principal on whose behalf the write ran; absent for automatic or anonymous work.
+           * The commit that made the change. Its lineage says who asked for it and what ran.
            */
-          requestedBy?: {
-            type: "user" | "serviceAccount"
-            id: string
-          }
-          executor:
-            | {
-                type: "request"
-                requestId: string
-              }
-            | {
-                type: "primitive"
-                kind: "action" | "pipeline" | "projection" | "sync" | "webhook" | "workflow"
-                id: string
-                runId: string
-              }
-            | {
-                type: "agent"
-                runId: string
-              }
-            | {
-                type: "kernel"
-                operation:
-                  | {
-                      type: "ontology.recover"
-                      recoveryId: string
-                    }
-                  | {
-                      type: "ontology.indexVectors"
-                      indexingId: string
-                    }
-                  | {
-                      type: "artifacts.transcribeMedia"
-                      digest: string
-                    }
-                  | {
-                      type: "agents.indexTurns"
-                      threadId: string
-                    }
-                  | {
-                      type: "storage.createBranch"
-                      copyId: string
-                    }
-                  | {
-                      type: "ontology.migrate"
-                      runId: string
-                    }
-              }
-            | {
-                type: "script"
-                runId: string
-                path: string
-              }
           commitId: string
-          commitOrdinal: number
           type: "link.updated"
           topic: "links"
           payload: {
@@ -31771,77 +30993,11 @@ export type ListEventsResponses = {
             linkId: string
             targetTypeId: string
             targetId: string
-            properties?: {
-              [key: string]:
-                | string
-                | number
-                | boolean
-                | Array<unknown>
-                | {
-                    [key: string]: unknown
-                  }
-                | null
-            }
-            propertyChanges: {
-              [key: string]:
-                | {
-                    operation: "created"
-                    /**
-                     * Any JSON-compatible value.
-                     */
-                    after:
-                      | string
-                      | number
-                      | boolean
-                      | Array<unknown>
-                      | {
-                          [key: string]: unknown
-                        }
-                      | null
-                  }
-                | {
-                    operation: "updated"
-                    /**
-                     * Any JSON-compatible value.
-                     */
-                    before:
-                      | string
-                      | number
-                      | boolean
-                      | Array<unknown>
-                      | {
-                          [key: string]: unknown
-                        }
-                      | null
-                    /**
-                     * Any JSON-compatible value.
-                     */
-                    after:
-                      | string
-                      | number
-                      | boolean
-                      | Array<unknown>
-                      | {
-                          [key: string]: unknown
-                        }
-                      | null
-                  }
-                | {
-                    operation: "cleared"
-                    /**
-                     * Any JSON-compatible value.
-                     */
-                    before:
-                      | string
-                      | number
-                      | boolean
-                      | Array<unknown>
-                      | {
-                          [key: string]: unknown
-                        }
-                      | null
-                    after: null
-                  }
+            /**
+             * The properties the event changed, and how: a creation names each property it sets, a deletion each the object or link held. Values are not included: read the object.
+             */
+            changes: {
+              [key: string]: "created" | "updated" | "cleared"
             }
           }
         }
@@ -31852,96 +31008,11 @@ export type ListEventsResponses = {
           projectId: string
           occurredAt: string
           partitionKey: string
-          origin:
-            | {
-                kind: "action"
-                actionId: string
-                runId: string
-              }
-            | {
-                kind: "runtime"
-                requestId: string
-              }
-            | {
-                kind: "projection"
-                projectionId: string
-                projectionRunId: string
-                datasetId: string
-                datasetVersionId: string
-              }
-            | {
-                kind: "telemetry"
-                source:
-                  | {
-                      kind: "runtime"
-                      requestId: string
-                    }
-                  | {
-                      kind: "projection"
-                      projectionId: string
-                      projectionRunId: string
-                      datasetId: string
-                      datasetVersionId: string
-                      batchOrdinal: number
-                    }
-              }
+          correlationId: string
           /**
-           * Principal on whose behalf the write ran; absent for automatic or anonymous work.
+           * The commit that made the change. Its lineage says who asked for it and what ran.
            */
-          requestedBy?: {
-            type: "user" | "serviceAccount"
-            id: string
-          }
-          executor:
-            | {
-                type: "request"
-                requestId: string
-              }
-            | {
-                type: "primitive"
-                kind: "action" | "pipeline" | "projection" | "sync" | "webhook" | "workflow"
-                id: string
-                runId: string
-              }
-            | {
-                type: "agent"
-                runId: string
-              }
-            | {
-                type: "kernel"
-                operation:
-                  | {
-                      type: "ontology.recover"
-                      recoveryId: string
-                    }
-                  | {
-                      type: "ontology.indexVectors"
-                      indexingId: string
-                    }
-                  | {
-                      type: "artifacts.transcribeMedia"
-                      digest: string
-                    }
-                  | {
-                      type: "agents.indexTurns"
-                      threadId: string
-                    }
-                  | {
-                      type: "storage.createBranch"
-                      copyId: string
-                    }
-                  | {
-                      type: "ontology.migrate"
-                      runId: string
-                    }
-              }
-            | {
-                type: "script"
-                runId: string
-                path: string
-              }
           commitId: string
-          commitOrdinal: number
           type: "link.deleted"
           topic: "links"
           payload: {
@@ -31950,66 +31021,11 @@ export type ListEventsResponses = {
             linkId: string
             targetTypeId: string
             targetId: string
-            propertyChanges: {
-              [key: string]:
-                | {
-                    operation: "created"
-                    /**
-                     * Any JSON-compatible value.
-                     */
-                    after:
-                      | string
-                      | number
-                      | boolean
-                      | Array<unknown>
-                      | {
-                          [key: string]: unknown
-                        }
-                      | null
-                  }
-                | {
-                    operation: "updated"
-                    /**
-                     * Any JSON-compatible value.
-                     */
-                    before:
-                      | string
-                      | number
-                      | boolean
-                      | Array<unknown>
-                      | {
-                          [key: string]: unknown
-                        }
-                      | null
-                    /**
-                     * Any JSON-compatible value.
-                     */
-                    after:
-                      | string
-                      | number
-                      | boolean
-                      | Array<unknown>
-                      | {
-                          [key: string]: unknown
-                        }
-                      | null
-                  }
-                | {
-                    operation: "cleared"
-                    /**
-                     * Any JSON-compatible value.
-                     */
-                    before:
-                      | string
-                      | number
-                      | boolean
-                      | Array<unknown>
-                      | {
-                          [key: string]: unknown
-                        }
-                      | null
-                    after: null
-                  }
+            /**
+             * The properties the event changed, and how: a creation names each property it sets, a deletion each the object or link held. Values are not included: read the object.
+             */
+            changes: {
+              [key: string]: "created" | "updated" | "cleared"
             }
           }
         }

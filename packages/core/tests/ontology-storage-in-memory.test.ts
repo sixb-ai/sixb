@@ -570,8 +570,7 @@ describe("in-memory ontology storage", () => {
               payload: {
                 objectTypeId: "Device",
                 primaryId: "b",
-                properties: { name: "b" },
-                propertyChanges: {},
+                changes: { name: "updated" },
               },
             },
           },
@@ -585,7 +584,7 @@ describe("in-memory ontology storage", () => {
               payload: {
                 objectTypeId: "Device",
                 primaryId: "a",
-                properties: { name: "a" },
+                changes: { name: "created" },
               },
             },
           },
@@ -635,11 +634,9 @@ describe("in-memory ontology storage", () => {
       leaseId: "work-lease",
       leaseExpiresAt: "2026-01-01T01:00:00.000Z",
     })
-    expect(
-      events.map(({ envelope }) => [envelope.commitOrdinal, envelope.partitionKey, envelope.id])
-    ).toEqual([
-      [0, "Device:a", createEventId("project", "work-commit", 0)],
-      [1, "Device:b", createEventId("project", "work-commit", 1)],
+    expect(events.map(({ envelope }) => [envelope.partitionKey, envelope.id])).toEqual([
+      ["Device:a", createEventId("project", "work-commit", 0)],
+      ["Device:b", createEventId("project", "work-commit", 1)],
     ])
   })
 
@@ -1573,7 +1570,7 @@ describe("in-memory ontology storage", () => {
                 payload: {
                   objectTypeId: "Device",
                   primaryId: "one",
-                  properties: { name: "one" },
+                  changes: { name: "created" },
                 },
               },
             },
@@ -2017,7 +2014,6 @@ describe("in-memory ontology storage", () => {
       id: createEventId("project", result.commitId, 0),
       commitId: result.commitId,
       occurredAt: "2026-01-01T00:00:00.000Z",
-      commitOrdinal: 0,
     })
   })
 })

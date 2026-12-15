@@ -1,13 +1,7 @@
 import { createRuntimeArtifactAccessRule } from "../artifacts/execution"
 import { type AuthorizationContext, assertPrivileged, canViewEvent } from "../authorization"
 import { resolveRuntimeAuthorizationForProject } from "../execution/authorization"
-import {
-  type AuthorizedObjectReader,
-  readerClearance,
-  readerEventClearance,
-  readerViewConditions,
-} from "../execution/authorized-object-reader"
-import type { EventSources } from "../execution/object-reader-clearance"
+import { readerClearance, readerViewConditions } from "../execution/authorized-object-reader"
 import { redactDomainEvent } from "../objects/clearance-redaction"
 import {
   declaredProperties,
@@ -31,10 +25,9 @@ import {
 export interface EventsRuntime {
   /**
    * The events this execution may read, in order: hidden events are dropped, the others redacted.
-   * A shared link's session reads only the events of the artifacts it reads.
-   * Markings apply as they are now, with those of the versions an object event's values came from:
-   * the version a projection's event applied, and every marking a column declares for projected
-   * values that came from earlier versions.
+   * A shared link's session reads only the events of the artifacts it reads. Events carry no
+   * values, so markings apply as they do to the objects now: an object event names only the
+   * changed properties the reader may read.
    */
   visible(events: readonly StoredDomainEvent[]): Promise<readonly StoredDomainEvent[]>
   append(input: EventsAppendInput): Promise<readonly StoredDomainEvent[]>
@@ -43,8 +36,7 @@ export interface EventsRuntime {
   latestCursor(): Promise<string | undefined>
   /**
    * Deliver the events this execution may read as they are appended. A batch whose markings cannot
-   * be enforced, because the versions projections applied cannot be read, is dropped with a
-   * warning: read it again with `read({ afterCursor })`.
+   * be resolved is dropped with a warning: read it again with `read({ afterCursor })`.
    */
   subscribe(
     input: EventsSubscribeInput,
@@ -132,18 +124,15 @@ export function createEventsRuntime(
     if (viewable.length === 0) return viewable
 
     const clearance = await readerClearance(reader)
-    const clearanceFor = await eventClearances(reader, viewable, clearance)
-
     const readable = clearance
       ? viewable.filter((event) => !readsUnreadable(event, clearance))
       : viewable
-    const shown = await visibleUnderConditions(reader, readable, conditions, clearanceFor, history)
+    const shown = await visibleUnderConditions(reader, readable, conditions, clearance, history)
 
-    return shown.map((event) => {
-      const readable = readableUnder(runtime.ontology, clearanceFor(event))
-      const redacted = redactDomainEvent(event, readable)
-      return withoutHiddenPriorState(event, redacted, conditions)
-    })
+    const properties = readableUnder(runtime.ontology, clearance)
+    return shown.map((event) =>
+      withoutHiddenPriorState(event, redactDomainEvent(event, properties), conditions)
+    )
   }
 
   return {
@@ -264,64 +253,6 @@ async function withoutHiddenSyncRuns(
     const connectionId = connectionOf(event)
     return connectionId === undefined || shown.has(connectionId)
   })
-}
-
-/**
- * The clearance each event is redacted with, resolved once per kind of event for the whole batch.
- * An event that holds only values the current markings describe uses the reader's clearance.
- */
-async function eventClearances(
-  reader: AuthorizedObjectReader,
-  events: readonly StoredDomainEvent[],
-  clearance: PropertyClearance | undefined
-): Promise<(event: StoredDomainEvent) => PropertyClearance | undefined> {
-  const kinds = new Map<string, EventSources>()
-  for (const event of events) {
-    const kind = eventSources(event)
-    if (kind) kinds.set(kind.key, kind.sources)
-  }
-
-  const resolved = await Promise.all(
-    [...kinds].map(
-      async ([key, sources]) => [key, await readerEventClearance(reader, sources)] as const
-    )
-  )
-  const byKind = new Map(resolved)
-
-  return (event) => {
-    const kind = eventSources(event)
-    return kind ? byKind.get(kind.key) : clearance
-  }
-}
-
-/**
- * Where an object event's values came from, when the current markings do not describe them all.
- *
- * - A projection's event holds the values of the version it applied.
- * - An update or a deletion also holds the values it replaced. An action's or a direct write's
- *   record of an object holds the values projections had applied then. Both came from versions
- *   applied before the event, which it does not name: they read like a version that cannot be read.
- * - Only an object created by an action or a direct write holds nothing but its own values.
- */
-function eventSources(
-  event: StoredDomainEvent
-): { readonly key: string; readonly sources: EventSources } | undefined {
-  if (event.topic !== "objects") return undefined
-
-  const objectTypeId = event.payload.objectTypeId
-  const earlier = event.type !== "object.created"
-
-  if (event.origin?.kind !== "projection") {
-    if (!earlier) return undefined
-    return { key: JSON.stringify([objectTypeId]), sources: { objectTypeId, earlier } }
-  }
-
-  const { projectionId, datasetId, datasetVersionId } = event.origin
-  const origin = { projectionId, datasetId, datasetVersionId, objectTypeId }
-  return {
-    key: JSON.stringify([objectTypeId, projectionId, datasetId, datasetVersionId, earlier]),
-    sources: { objectTypeId, origin, earlier },
-  }
 }
 
 /**

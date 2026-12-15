@@ -90,7 +90,7 @@ a trigger then joins the run of its key that has not started.
 ## Run on an event
 
 Use `.on(...)` to select a typed event. Object and link events can also have a `.where(...)`
-condition on the event's data:
+condition on the object's or link's properties:
 
 ```ts
 // schedules/invoices.ts
@@ -102,9 +102,13 @@ export const highValueInvoice = defineSchedule("high-value-invoice")
   .where((event) => event.object.p.amount.gt(500))
 ```
 
+A condition is decided on the values the write left. On an update, it fires only when the condition
+becomes true, so an invoice that stays above 500 does not fire again.
+
 Attach it with `.when(highValueInvoice)`, just like a timer. For workflows that need input,
-use `.when(schedule, mapper)` to turn event data into that input. See
-[workflow event schedules](../workflows/overview.md#start-a-workflow) for an example.
+use `.when(schedule, mapper)` to map the event's ids into that input; a step reads the object's
+values when it runs. See [workflow event schedules](../workflows/overview.md#start-a-workflow) for
+an example.
 
 You can also select link changes, dataset updates, sync or pipeline outcomes,
 [member changes](../auth/members.md#react-to-member-changes) such as `events.users().joined()`, and
@@ -119,4 +123,4 @@ Conditions are supported on object and link events only.
 
 - [Syncs](../syncs/overview.md): Import data on a schedule.
 - [Pipelines](../pipelines/overview.md): Transform datasets on a schedule.
-- [Workflows](../workflows/overview.md): Coordinate steps and map event data into workflow input.
+- [Workflows](../workflows/overview.md): Coordinate steps and map events into workflow input.

@@ -18,7 +18,6 @@ export {
   MaterializationValidationError,
   UniqueValueViolationError,
 } from "./errors"
-export type { OntologyMaterializationEventSequence } from "./event-envelopes"
 export { eventAttribution, materializationEvent } from "./event-envelopes"
 export type {
   OntologyMaterializationEvent,

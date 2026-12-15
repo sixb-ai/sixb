@@ -160,53 +160,6 @@ export function assembleAppliedMarkings(
 }
 
 /**
- * The snapshot with these properties' markings added: what an object event reads under, given the
- * markings its origin version carries on them.
- */
-export function withPropertyMarkings(
-  snapshot: AppliedMarkingsSnapshot,
-  added: AppliedContribution["properties"]
-): AppliedMarkingsSnapshot {
-  if (added.length === 0) return snapshot
-
-  const properties = new Map<string, Map<string, Set<string>>>(
-    [...snapshot.properties].map(([objectTypeId, byProperty]) => [
-      objectTypeId,
-      new Map([...byProperty].map(([propertyId, set]) => [propertyId, new Set(set)])),
-    ])
-  )
-
-  const markings = new Set(snapshot.markings)
-  for (const { objectTypeId, propertyId, markings: ids } of added) {
-    const byProperty = properties.get(objectTypeId) ?? new Map<string, Set<string>>()
-    properties.set(objectTypeId, byProperty)
-
-    const set = byProperty.get(propertyId) ?? new Set<string>()
-    byProperty.set(propertyId, set)
-
-    for (const markingId of ids) {
-      set.add(markingId)
-      markings.add(markingId)
-    }
-  }
-
-  return Object.freeze({
-    ...snapshot,
-    properties: readonlyMap(
-      new Map(
-        [...properties].map(([objectTypeId, byProperty]) => [
-          objectTypeId,
-          readonlyMap(
-            new Map([...byProperty].map(([propertyId, set]) => [propertyId, readonlySet(set)]))
-          ),
-        ])
-      )
-    ),
-    markings: readonlySet(markings),
-  })
-}
-
-/**
  * A map that refuses writes. `Object.freeze` alone leaves a map's entries writable through its
  * methods, so they are shadowed by ones that throw, and then frozen.
  */

@@ -67,16 +67,13 @@ const highValueInvoice = defineSchedule("invoice.high-value")
   .where((event) => event.object.p.amount.gt(500))
 
 const captureInvoice = defineWorkflowStep("capture-invoice")
-  .input({ invoiceId: "string", amount: "double" })
+  .input({ invoiceId: "string" })
   .output({})
   .run(() => ({}))
 
 const highValueInvoiceWorkflow = defineWorkflow("notify-high-value-invoice")
-  .input({ invoiceId: "string", amount: "double" })
-  .when(highValueInvoice, ({ event }) => ({
-    invoiceId: event.object.primaryId,
-    amount: event.object.p.amount,
-  }))
+  .input({ invoiceId: "string" })
+  .when(highValueInvoice, ({ event }) => ({ invoiceId: event.object.primaryId }))
   .then(captureInvoice)
 
 const emptyStep = defineWorkflowStep("empty-step")
@@ -123,20 +120,16 @@ function makeInvoiceUpdatedEvent(
     projectId,
     occurredAt: "2026-04-18T02:00:00.000Z",
     correlationId: `correlation-${amountBefore}-${amountAfter}`,
-    origin: { kind: "runtime", requestId: `request-${amountBefore}-${amountAfter}` },
-    executor: { type: "request", requestId: `request-${amountBefore}-${amountAfter}` },
     commitId: `commit-${amountBefore}-${amountAfter}`,
-    commitOrdinal: 0,
     type: "object.updated",
     topic: "objects",
     partitionKey: "Invoice:inv-1",
     payload: {
       objectTypeId: "Invoice",
       primaryId: "inv-1",
-      properties: { id: "inv-1", amount: amountAfter },
-      propertyChanges: {
-        amount: { operation: "updated", before: amountBefore, after: amountAfter },
-      },
+      changes: { amount: "updated" },
+      values: { amount: amountAfter },
+      previous: { amount: amountBefore },
     },
   }
 }
@@ -539,7 +532,7 @@ describe("OrchestratorWorker", () => {
     expect(dispatches).toEqual([
       expect.objectContaining({
         workflowId: highValueInvoiceWorkflow.id,
-        input: { invoiceId: "inv-1", amount: 700 },
+        input: { invoiceId: "inv-1" },
         scheduleId: highValueInvoice.id,
         source: { type: "event", eventId: sourceEvent!.id },
         correlationId: sourceEvent!.correlationId ?? sourceEvent!.id,

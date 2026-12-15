@@ -310,26 +310,32 @@ describe("markings on writes and events", () => {
     expect(batched?.ok && batched.value.properties.amount).toBeUndefined()
   })
 
-  test("object events omit marked properties from properties and changes", async () => {
+  test("object events name only the changed properties a reader may read", async () => {
     const host = createHost()
     const { salesReader, financeReader } = await seed(host)
+    const created = async (reader: typeof salesReader) =>
+      (await reader.events.read()).find(
+        (event) => event.type === "object.created" && event.payload.primaryId === "inv-1"
+      )
 
-    const created = (await salesReader.events.read()).find(
-      (event) => event.type === "object.created" && event.payload.primaryId === "inv-1"
-    )
-    expect(created?.type).toBe("object.created")
-    if (created?.type !== "object.created") return
-    expect(created.payload.properties).toEqual({ id: "inv-1", title: "Alpha" })
-    expect(Object.keys(created.payload.propertyChanges).sort()).toEqual(["id", "title"])
-    expect(created.payload.redactions).toMatchObject({ amount: { reason: "missing_clearance" } })
+    const sales = await created(salesReader)
+    expect(sales?.topic === "objects" && sales.payload.changes).toEqual({
+      id: "created",
+      title: "created",
+    })
+    // Events carry no values, marked or not.
+    expect(sales?.payload).not.toHaveProperty("properties")
 
-    const cleared = (await financeReader.events.read()).find(
-      (event) => event.type === "object.created" && event.payload.primaryId === "inv-1"
-    )
-    expect(cleared?.type === "object.created" && cleared.payload.properties.amount).toBe(120)
+    const finance = await created(financeReader)
+    expect(finance?.topic === "objects" && finance.payload.changes).toEqual({
+      amount: "created",
+      id: "created",
+      notes: "created",
+      title: "created",
+    })
   })
 
-  test("redacted events share one frozen redactions record and copy only own keys", async () => {
+  test("a redacted event copies only own keys", async () => {
     const host = createHost()
     const { trusted } = await seed(host)
     // Invoice declares `__proto__` here, as an id may: only a declared key is kept.
@@ -347,32 +353,24 @@ describe("markings on writes and events", () => {
     const stored = (await trusted.events.read()).find(
       (event) => event.type === "object.created" && event.payload.primaryId === "inv-1"
     )
-    if (!clearance || stored?.type !== "object.created") {
+    if (!clearance || stored?.topic !== "objects") {
       throw new Error("expected a clearance and the created invoice event")
     }
 
     // A parsed `__proto__` key is an own property: it must stay one through the copy that leaves
     // out the marked `amount`, not become the copy's prototype.
-    const properties: typeof stored.payload.properties = JSON.parse(
-      '{"id":"inv-1","__proto__":{"amount":1},"amount":120}'
+    const changes: typeof stored.payload.changes = JSON.parse(
+      '{"id":"created","__proto__":"created","amount":"created"}'
     )
     const redacted = redactDomainEvent(
-      { ...stored, payload: { ...stored.payload, properties } },
+      { ...stored, payload: { ...stored.payload, changes } },
       clearance
     )
-    if (redacted.type !== "object.created") throw new Error("expected an object event")
+    if (redacted.topic !== "objects") throw new Error("expected an object event")
 
-    expect(JSON.stringify(redacted.payload.properties)).toBe(
-      '{"id":"inv-1","__proto__":{"amount":1}}'
-    )
-    expect(Object.getPrototypeOf(redacted.payload.properties)).toBe(Object.prototype)
-    expect(properties.amount).toBe(120)
-
-    const again = redactDomainEvent(stored, clearance)
-    expect(again.type === "object.created" && again.payload.redactions).toBe(
-      redacted.payload.redactions
-    )
-    expect(Object.isFrozen(redacted.payload.redactions)).toBe(true)
+    expect(JSON.stringify(redacted.payload.changes)).toBe('{"id":"created","__proto__":"created"}')
+    expect(Object.getPrototypeOf(redacted.payload.changes)).toBe(Object.prototype)
+    expect(changes.amount).toBe("created")
   })
 })
 

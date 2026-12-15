@@ -13,10 +13,7 @@ const base = {
 
 const materialization = {
   correlationId: "correlation-1",
-  origin: { kind: "runtime", requestId: "request-1" },
-  executor: { type: "request", requestId: "request-1" },
   commitId: "commit-1",
-  commitOrdinal: 0,
 } as const
 
 const cases: readonly [string, StoredDomainEvent, readonly OrchestratorRouteKey[]][] = [
@@ -71,8 +68,7 @@ const cases: readonly [string, StoredDomainEvent, readonly OrchestratorRouteKey[
       payload: {
         objectTypeId: "Invoice",
         primaryId: "inv-1",
-        properties: { amount: 700 },
-        propertyChanges: { amount: { operation: "updated", before: 400, after: 700 } },
+        changes: { amount: "updated" },
       },
     },
     ["event-schedule:object.updated:Invoice"],
@@ -92,8 +88,7 @@ const cases: readonly [string, StoredDomainEvent, readonly OrchestratorRouteKey[
         linkId: "payments",
         targetTypeId: "Payment",
         targetId: "pay-1",
-        properties: {},
-        propertyChanges: {},
+        changes: {},
       },
     },
     ["event-schedule:link.created:Invoice:payments"],

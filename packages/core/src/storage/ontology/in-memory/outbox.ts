@@ -67,7 +67,9 @@ export class InMemoryOntologyOutboxStorage implements OntologyOutboxStorage {
     for (const commitId of new Set(claimed.map((row) => row.commitId))) {
       const commit = this.state.commitsById.get(commitKey(input.projectId, commitId))
       const execution = commit && (await this.readExecution(input.projectId, commit.executionId))
-      if (commit && execution) contexts.set(commitId, { commit, execution })
+      if (commit && execution) {
+        contexts.set(commitId, { commit, correlationId: execution.correlationId })
+      }
     }
     const records = claimedOutboxRows(structuredClone(claimed), (commitId) =>
       contexts.get(commitId)

@@ -1,3 +1,4 @@
+import type { PropertyChangeOperation } from "../property-changes"
 import { scopeKeysForEvent } from "../scope"
 import type { DomainEvent } from "../types"
 import type { EventSelectorSpec } from "./types"
@@ -80,25 +81,27 @@ function matchesPropertyChange(event: DomainEvent, filter: EventSelectorSpec): b
     return filter.propertyOperation === undefined
   }
 
-  if (!hasPropertyChanges(event)) {
+  const operation = propertyOperation(event, filter.propertyId)
+  if (operation === null) {
     const scope = scopeKeysForEvent(event)
     return filter.propertyOperation === undefined && scope.propertyId === filter.propertyId
   }
 
-  const change = event.payload.propertyChanges[filter.propertyId]
-  if (!change) {
-    return false
-  }
-
-  return filter.propertyOperation === undefined || change.operation === filter.propertyOperation
+  return (
+    operation !== undefined &&
+    (filter.propertyOperation === undefined || operation === filter.propertyOperation)
+  )
 }
 
-function hasPropertyChanges(event: DomainEvent): event is DomainEvent & {
-  payload: { propertyChanges: Record<string, { operation: string }> }
-} {
-  return (
-    event.payload !== null &&
-    typeof event.payload === "object" &&
-    "propertyChanges" in event.payload
-  )
+/**
+ * How an object or link event changed a property: undefined when it did not. Null for any other
+ * event, which names no property changes.
+ */
+function propertyOperation(
+  event: DomainEvent,
+  propertyId: string
+): PropertyChangeOperation | undefined | null {
+  return event.topic === "objects" || event.topic === "links"
+    ? event.payload.changes[propertyId]
+    : null
 }

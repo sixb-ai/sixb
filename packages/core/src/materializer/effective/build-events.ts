@@ -1,6 +1,11 @@
+import type { PropertyChangeOperation, PropertyChanges } from "../../events/property-changes"
+import type { RuleProperties } from "../../events/rule-properties"
+import type { JsonValue } from "../../json"
+import type { StoredRuleValues } from "../../materialization/events"
 import type {
   EffectiveLinkChange,
   EffectiveObjectChange,
+  OntologyMaterializationPropertyChangeMap,
   TelemetryPointWrite,
 } from "../../materialization/model"
 import { linkRefSortKey, objectRefSortKey, telemetryPointSortKey } from "../../materialization/refs"
@@ -14,65 +19,90 @@ export interface OrderedMaterializationEventDraft {
 }
 
 export function buildObjectMaterializationEventDraft(
-  change: EffectiveObjectChange
+  change: EffectiveObjectChange,
+  rules: RuleProperties
 ): OrderedMaterializationEventDraft {
-  return orderedDraft(objectRefSortKey(change.ref), buildObjectEventDraft(change))
+  return orderedDraft(objectRefSortKey(change.ref), buildObjectEventDraft(change, rules))
 }
 
-function buildObjectEventDraft(change: EffectiveObjectChange): OntologyMaterializationEventDraft {
-  const identity = { objectTypeId: change.ref.objectTypeId, primaryId: change.ref.primaryId }
-  switch (change.kind) {
-    case "created":
-      return {
-        type: "object.created",
-        payload: { ...identity, properties: change.after.properties },
-      }
-    case "updated":
-      return {
-        type: "object.updated",
-        payload: {
-          ...identity,
-          properties: change.after.properties,
-          propertyChanges: change.propertyChanges,
-        },
-      }
-    case "deleted":
-      return {
-        type: "object.deleted",
-        payload: { ...identity, propertyChanges: change.propertyChanges },
-      }
+function buildObjectEventDraft(
+  change: EffectiveObjectChange,
+  rules: RuleProperties
+): OntologyMaterializationEventDraft {
+  const payload = {
+    objectTypeId: change.ref.objectTypeId,
+    primaryId: change.ref.primaryId,
+    changes: operations(change.propertyChanges),
+    ...ruleValues(
+      rules.object(change.ref.objectTypeId),
+      (change.after ?? change.before).properties,
+      change
+    ),
   }
+  return { type: `object.${change.kind}`, payload }
 }
 
 export function buildLinkMaterializationEventDraft(
-  change: EffectiveLinkChange
+  change: EffectiveLinkChange,
+  rules: RuleProperties
 ): OrderedMaterializationEventDraft {
-  return orderedDraft(linkRefSortKey(change.ref), buildLinkEventDraft(change))
+  return orderedDraft(linkRefSortKey(change.ref), buildLinkEventDraft(change, rules))
 }
 
-function buildLinkEventDraft(change: EffectiveLinkChange): OntologyMaterializationEventDraft {
-  const identity = {
-    sourceTypeId: change.ref.source.objectTypeId,
-    sourceId: change.ref.source.primaryId,
-    linkId: change.ref.linkId,
-    targetTypeId: change.ref.target.objectTypeId,
-    targetId: change.ref.target.primaryId,
+function buildLinkEventDraft(
+  change: EffectiveLinkChange,
+  rules: RuleProperties
+): OntologyMaterializationEventDraft {
+  const { source, linkId, target } = change.ref
+  const payload = {
+    sourceTypeId: source.objectTypeId,
+    sourceId: source.primaryId,
+    linkId,
+    targetTypeId: target.objectTypeId,
+    targetId: target.primaryId,
+    changes: operations(change.propertyChanges),
+    ...ruleValues(
+      rules.link(source.objectTypeId, linkId),
+      (change.after ?? change.before).properties ?? {},
+      change
+    ),
   }
-  if (change.kind === "deleted") {
-    return {
-      type: "link.deleted",
-      payload: { ...identity, propertyChanges: change.propertyChanges },
-    }
+  return { type: `link.${change.kind}`, payload }
+}
+
+/** What each changed property's change was, in the key order the diff wrote them. */
+function operations(changes: OntologyMaterializationPropertyChangeMap): PropertyChanges {
+  const operations: Record<string, PropertyChangeOperation> = {}
+  for (const [propertyId, change] of Object.entries(changes)) {
+    operations[propertyId] = change.operation
   }
-  const properties =
-    change.after.properties === undefined ? {} : { properties: change.after.properties }
-  if (change.kind === "created") {
-    return { type: "link.created", payload: { ...identity, ...properties } }
+  return operations
+}
+
+/**
+ * The rule properties' values the event stores: as the change left them, or as a deletion found
+ * them, each unset one null; and an update's values before it, of those it updated or cleared.
+ */
+function ruleValues(
+  read: readonly string[] | undefined,
+  properties: Readonly<Record<string, JsonValue>>,
+  change: EffectiveObjectChange | EffectiveLinkChange
+): StoredRuleValues {
+  if (read === undefined) return {}
+
+  const values: Record<string, JsonValue> = {}
+  for (const propertyId of read) values[propertyId] = properties[propertyId] ?? null
+  if (change.kind !== "updated") return { values }
+
+  let previous: Record<string, JsonValue> | undefined
+  for (const propertyId of read) {
+    const prior = change.propertyChanges[propertyId]
+    if (prior === undefined || prior.operation === "created") continue
+
+    previous ??= {}
+    previous[propertyId] = prior.before
   }
-  return {
-    type: "link.updated",
-    payload: { ...identity, ...properties, propertyChanges: change.propertyChanges },
-  }
+  return previous === undefined ? { values } : { values, previous }
 }
 
 export function buildTelemetryMaterializationEventDraft(

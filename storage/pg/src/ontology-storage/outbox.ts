@@ -2,7 +2,6 @@ import { serializeSixbFailure } from "@sixb/core/internal/errors"
 import {
   MaterializationConflictError,
   MaterializationValidationError,
-  type OntologyMaterializationEventCommit,
 } from "@sixb/core/internal/materialization"
 import {
   claimedOutboxRows,
@@ -19,7 +18,6 @@ import type {
   SummarizeOntologyOutboxInput,
 } from "@sixb/core/storage"
 import { ONTOLOGY_OUTBOX_FAILURE_CODES } from "@sixb/core/storage"
-import { type PgExecutionRow, pgExecutionRecord } from "../pg-execution-storage"
 import {
   assertNonblank,
   assertPositiveInteger,
@@ -30,11 +28,11 @@ import {
   toIsoString,
 } from "./shared"
 
-/** A commit's own fields, prefixed, beside every column of the execution it ran under. */
-interface PgOutboxContextRow extends PgExecutionRow {
+/** A commit's own fields, and the correlation id of the execution it ran under. */
+interface PgOutboxContextRow {
   readonly commit_id: string
   readonly commit_committed_at: Date | string
-  readonly commit_origin: OntologyMaterializationEventCommit["origin"]
+  readonly correlation_id: string
 }
 
 export class PgOntologyOutboxStorage implements OntologyOutboxStorage {
@@ -78,11 +76,11 @@ export class PgOntologyOutboxStorage implements OntologyOutboxStorage {
         SELECT * FROM claimed ORDER BY created_at, commit_id, commit_ordinal
       `
       if (rows.length === 0) return []
-      // Each commit and its execution are read once, however many of its events the batch holds.
+      // Each commit is read once, however many of its events the batch holds.
       const commitIds = [...new Set(rows.map((row) => row.commit_id))]
       const contexts = await sql<PgOutboxContextRow[]>`
         SELECT commits.id AS commit_id, commits.committed_at AS commit_committed_at,
-          commits.origin AS commit_origin, executions.*
+          executions.correlation_id
         FROM ontology_commits AS commits
         JOIN executions
           ON executions.project_id = commits.project_id AND executions.id = commits.execution_id
@@ -217,9 +215,8 @@ function outboxEventContext(projectId: string, row: PgOutboxContextRow): OutboxE
       projectId,
       id: row.commit_id,
       committedAt: toIsoString(row.commit_committed_at),
-      origin: row.commit_origin,
     },
-    execution: pgExecutionRecord(row),
+    correlationId: row.correlation_id,
   }
 }
 

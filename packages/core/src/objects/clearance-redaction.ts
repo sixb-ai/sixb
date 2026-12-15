@@ -86,33 +86,23 @@ function redactLinkValue(
 }
 
 /**
- * Keep only the readable properties of an object event, under the same contract as rows. Other
- * events carry no markable value: link properties and telemetry properties cannot be marked.
+ * An event as a reader receives it. An object or link event drops the rule values it stores, and
+ * an object event names only the changed properties the reader may read. Link properties cannot
+ * be marked, and other events carry no stored values.
  */
 export function redactDomainEvent(
   event: StoredDomainEvent,
   readable: ReadableProperties
 ): StoredDomainEvent {
+  if (event.topic === "links") {
+    const { values: _values, previous: _previous, ...payload } = event.payload
+    return { ...event, payload }
+  }
   if (event.topic !== "objects") return event
 
-  const objectTypeId = event.payload.objectTypeId
-  const ids = readable.ids(objectTypeId)
-  const hidden = readable.hiddenProperties(objectTypeId)
-  const redactions = hidden === undefined ? {} : { redactions: hidden.redactions }
-
-  const propertyChanges = readableOnly(event.payload.propertyChanges, ids)
-  const changesKept = propertyChanges === event.payload.propertyChanges
-
-  if (event.type === "object.deleted") {
-    if (changesKept && hidden === undefined) return event
-
-    return { ...event, payload: { ...event.payload, propertyChanges, ...redactions } }
-  }
-
-  const properties = readableOnly(event.payload.properties, ids)
-  if (changesKept && properties === event.payload.properties && hidden === undefined) return event
-
-  return { ...event, payload: { ...event.payload, properties, propertyChanges, ...redactions } }
+  const { values: _values, previous: _previous, ...payload } = event.payload
+  const changes = readableOnly(payload.changes, readable.ids(payload.objectTypeId))
+  return { ...event, payload: { ...payload, changes } }
 }
 
 /**

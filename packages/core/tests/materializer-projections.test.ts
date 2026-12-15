@@ -175,9 +175,8 @@ describe("ontology materializer projection replacement", () => {
         streamCalls,
         classifications,
         buffers,
-        events: claimed
-          .map((row) => row.envelope)
-          .sort((a, b) => a.commitOrdinal - b.commitOrdinal),
+        // A claim returns a commit's events in the order it wrote them.
+        events: claimed.map((row) => row.envelope),
       }
     }
 
@@ -1193,7 +1192,6 @@ describe("ontology materializer projection replacement", () => {
     expect(
       events
         .map((row) => row.envelope)
-        .sort((left, right) => left.commitOrdinal - right.commitOrdinal)
         .flatMap((event) => (event.type === "link.created" ? [event.payload.sourceId] : []))
     ).toEqual(["one", "two"])
 

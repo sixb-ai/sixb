@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test"
+import { NO_RULE_PROPERTIES, type RuleProperties } from "../src/events/rule-properties"
 import { eventAttribution, materializationEvent } from "../src/materialization/event-envelopes"
 import type {
-  OntologyMaterializationEventAttribution,
   OntologyMaterializationEventCommit,
+  OntologyMaterializationEventDraft,
 } from "../src/materialization/events"
 import type { EffectiveLinkSnapshot, EffectiveObjectSnapshot } from "../src/materialization/model"
 import {
@@ -16,14 +17,7 @@ const commit: OntologyMaterializationEventCommit = {
   projectId: "project",
   id: "commit-1",
   committedAt,
-  origin: { kind: "runtime", requestId: "request-1" },
 }
-const attribution: OntologyMaterializationEventAttribution = {
-  correlationId: "correlation-1",
-  requestedBy: { type: "user", id: "user-1" },
-  executor: { type: "request", requestId: "request-1" },
-}
-const sequence = { id: "event-1", commitOrdinal: 3 }
 
 /** Every event of `commit` carries this, whatever changed. */
 const context = {
@@ -32,11 +26,7 @@ const context = {
   projectId: "project",
   occurredAt: committedAt,
   correlationId: "correlation-1",
-  origin: { kind: "runtime", requestId: "request-1" },
-  requestedBy: { type: "user", id: "user-1" },
-  executor: { type: "request", requestId: "request-1" },
   commitId: "commit-1",
-  commitOrdinal: 3,
 } as const
 
 const device = { objectTypeId: "Device", primaryId: "d-1" }
@@ -49,6 +39,13 @@ const linkIdentity = {
   targetTypeId: "User",
   targetId: "u-1",
 } as const
+
+/** Rules read a Device's status and owner, and the role of its owner link. */
+const rules: RuleProperties = {
+  object: (objectTypeId) => (objectTypeId === "Device" ? ["owner", "status"] : undefined),
+  link: (sourceTypeId, linkId) =>
+    sourceTypeId === "Device" && linkId === "owner" ? ["role"] : undefined,
+}
 
 function object(properties: Record<string, unknown>): EffectiveObjectSnapshot {
   return {
@@ -73,140 +70,158 @@ function link(properties?: Record<string, unknown>): EffectiveLinkSnapshot {
   }
 }
 
-// Removal proof: drop the property changes `materializationEvent` derives for a creation, or a
-// context field it copies from the commit; the matching case no longer equals the event core
-// built in one piece before drafts.
-describe("materializationEvent", () => {
-  test("rebuilds every event kind exactly as it was built in one piece", () => {
+function event(draft: OntologyMaterializationEventDraft) {
+  return materializationEvent(draft, "event-1", commit, "correlation-1")
+}
+
+const body = "x".repeat(50_000)
+
+// Removal proof: write `change.after.properties` into the draft, or drop `ruleValues`; the
+// matching case no longer equals its event.
+describe("object and link events", () => {
+  test("name what changed and store only the values rules read", () => {
     const cases = [
       {
-        draft: buildObjectMaterializationEventDraft({
-          kind: "created",
-          ref: device,
-          before: null,
-          after: object({ status: "on", name: "A" }),
-          propertyChanges: {
-            name: { operation: "created", after: "A" },
-            status: { operation: "created", after: "on" },
+        draft: buildObjectMaterializationEventDraft(
+          {
+            kind: "created",
+            ref: device,
+            before: null,
+            after: object({ status: "on", body }),
+            propertyChanges: {
+              body: { operation: "created", after: body },
+              status: { operation: "created", after: "on" },
+            },
           },
-        }),
+          rules
+        ),
         event: {
           type: "object.created",
           topic: "objects",
           partitionKey: "Device:d-1",
           payload: {
             ...objectIdentity,
-            properties: { status: "on", name: "A" },
-            propertyChanges: {
-              name: { operation: "created", after: "A" },
-              status: { operation: "created", after: "on" },
-            },
+            changes: { body: "created", status: "created" },
+            // A rule property the object does not set is stored unset.
+            values: { owner: null, status: "on" },
           },
         },
       },
       {
-        draft: buildObjectMaterializationEventDraft({
-          kind: "updated",
-          ref: device,
-          before: object({ status: "on" }),
-          after: object({ status: "off" }),
-          propertyChanges: { status: { operation: "updated", before: "on", after: "off" } },
-        }),
+        // An update that changes no rule property still stores their values: a rule compares
+        // them before and after.
+        draft: buildObjectMaterializationEventDraft(
+          {
+            kind: "updated",
+            ref: device,
+            before: object({ status: "on", owner: "u-1", body: "old" }),
+            after: object({ status: "on", owner: "u-1", body }),
+            propertyChanges: { body: { operation: "updated", before: "old", after: body } },
+          },
+          rules
+        ),
         event: {
           type: "object.updated",
           topic: "objects",
           partitionKey: "Device:d-1",
           payload: {
             ...objectIdentity,
-            properties: { status: "off" },
-            propertyChanges: { status: { operation: "updated", before: "on", after: "off" } },
+            changes: { body: "updated" },
+            values: { owner: "u-1", status: "on" },
           },
         },
       },
       {
-        draft: buildObjectMaterializationEventDraft({
-          kind: "deleted",
-          ref: device,
-          before: object({ status: "off" }),
-          after: null,
-          propertyChanges: { status: { operation: "cleared", before: "off", after: null } },
-        }),
+        draft: buildObjectMaterializationEventDraft(
+          {
+            kind: "updated",
+            ref: device,
+            before: object({ status: "on", owner: "u-1" }),
+            after: object({ status: "off" }),
+            propertyChanges: {
+              owner: { operation: "cleared", before: "u-1", after: null },
+              status: { operation: "updated", before: "on", after: "off" },
+            },
+          },
+          rules
+        ),
+        event: {
+          type: "object.updated",
+          topic: "objects",
+          partitionKey: "Device:d-1",
+          payload: {
+            ...objectIdentity,
+            changes: { owner: "cleared", status: "updated" },
+            values: { owner: null, status: "off" },
+            previous: { owner: "u-1", status: "on" },
+          },
+        },
+      },
+      {
+        draft: buildObjectMaterializationEventDraft(
+          {
+            kind: "deleted",
+            ref: device,
+            before: object({ status: "off", body }),
+            after: null,
+            propertyChanges: {
+              body: { operation: "cleared", before: body, after: null },
+              status: { operation: "cleared", before: "off", after: null },
+            },
+          },
+          rules
+        ),
         event: {
           type: "object.deleted",
           topic: "objects",
           partitionKey: "Device:d-1",
           payload: {
             ...objectIdentity,
-            propertyChanges: { status: { operation: "cleared", before: "off", after: null } },
+            changes: { body: "cleared", status: "cleared" },
+            // What the object held, for a rule to decide its deletion on.
+            values: { owner: null, status: "off" },
           },
         },
       },
       {
-        draft: buildLinkMaterializationEventDraft({
-          kind: "created",
-          ref: link().ref,
-          before: null,
-          after: link({ role: "admin" }),
-          propertyChanges: { role: { operation: "created", after: "admin" } },
-        }),
-        event: {
-          type: "link.created",
-          topic: "links",
-          partitionKey: "Device:d-1:owner",
-          payload: {
-            ...linkIdentity,
-            properties: { role: "admin" },
-            propertyChanges: { role: { operation: "created", after: "admin" } },
+        draft: buildLinkMaterializationEventDraft(
+          {
+            kind: "updated",
+            ref: link().ref,
+            before: link({ role: "admin" }),
+            after: link({ role: "viewer" }),
+            propertyChanges: { role: { operation: "updated", before: "admin", after: "viewer" } },
           },
-        },
-      },
-      {
-        draft: buildLinkMaterializationEventDraft({
-          kind: "created",
-          ref: link().ref,
-          before: null,
-          after: link(),
-          propertyChanges: {},
-        }),
-        event: {
-          type: "link.created",
-          topic: "links",
-          partitionKey: "Device:d-1:owner",
-          payload: { ...linkIdentity, propertyChanges: {} },
-        },
-      },
-      {
-        draft: buildLinkMaterializationEventDraft({
-          kind: "updated",
-          ref: link().ref,
-          before: link({ role: "admin" }),
-          after: link({ role: "viewer" }),
-          propertyChanges: { role: { operation: "updated", before: "admin", after: "viewer" } },
-        }),
+          rules
+        ),
         event: {
           type: "link.updated",
           topic: "links",
           partitionKey: "Device:d-1:owner",
           payload: {
             ...linkIdentity,
-            properties: { role: "viewer" },
-            propertyChanges: { role: { operation: "updated", before: "admin", after: "viewer" } },
+            changes: { role: "updated" },
+            values: { role: "viewer" },
+            previous: { role: "admin" },
           },
         },
       },
       {
-        draft: buildLinkMaterializationEventDraft({
-          kind: "deleted",
-          ref: link().ref,
-          before: link(),
-          after: null,
-          propertyChanges: {},
-        }),
+        draft: buildLinkMaterializationEventDraft(
+          {
+            kind: "created",
+            ref: link().ref,
+            before: null,
+            after: link(),
+            propertyChanges: {},
+          },
+          NO_RULE_PROPERTIES
+        ),
         event: {
-          type: "link.deleted",
+          type: "link.created",
           topic: "links",
           partitionKey: "Device:d-1:owner",
-          payload: { ...linkIdentity, propertyChanges: {} },
+          payload: { ...linkIdentity, changes: {} },
         },
       },
       {
@@ -232,33 +247,83 @@ describe("materializationEvent", () => {
       },
     ] as const
 
-    for (const { draft, event } of cases) {
-      expect(materializationEvent(draft.draft, sequence, commit, attribution)).toStrictEqual({
-        ...context,
-        ...event,
-      })
+    for (const { draft, event: expected } of cases) {
+      const built = event(draft.draft)
+      expect(built).toStrictEqual({ ...context, ...expected })
+      // However large a value, the event does not carry it.
+      expect(JSON.stringify(built).length).toBeLessThan(1_000)
     }
   })
 
-  test("shares no state with the commit and execution it was rebuilt from", () => {
-    const { draft } = buildLinkMaterializationEventDraft({
-      kind: "deleted",
-      ref: link().ref,
-      before: link(),
-      after: null,
-      propertyChanges: {},
-    })
-    const first = materializationEvent(draft, sequence, commit, attribution)
-    const second = materializationEvent(
-      draft,
-      { id: "event-2", commitOrdinal: 4 },
-      commit,
-      attribution
+  test("a type no rule reads stores no values", () => {
+    const { draft } = buildObjectMaterializationEventDraft(
+      {
+        kind: "updated",
+        ref: device,
+        before: object({ status: "on" }),
+        after: object({ status: "off" }),
+        propertyChanges: { status: { operation: "updated", before: "on", after: "off" } },
+      },
+      NO_RULE_PROPERTIES
     )
 
-    expect(first.origin).not.toBe(commit.origin)
-    expect(first.executor).not.toBe(second.executor)
-    expect(first.requestedBy).not.toBe(attribution.requestedBy)
+    expect(event(draft).payload).toStrictEqual({
+      ...objectIdentity,
+      changes: { status: "updated" },
+    })
+  })
+})
+
+// Removal proof: return the draft as stored from `currentDraft`; each old draft keeps its
+// properties and no event names its changes.
+describe("drafts stored before events named their changes", () => {
+  test("are read as events written now", () => {
+    const legacy = (draft: unknown) => event(draft as OntologyMaterializationEventDraft).payload
+
+    expect(
+      legacy({
+        type: "object.created",
+        payload: { ...objectIdentity, properties: { status: "on", body } },
+      })
+    ).toStrictEqual({
+      ...objectIdentity,
+      changes: { body: "created", status: "created" },
+      values: { status: "on", body },
+    })
+    expect(
+      legacy({
+        type: "object.updated",
+        payload: {
+          ...objectIdentity,
+          properties: { status: "off", owner: "u-2" },
+          propertyChanges: {
+            owner: { operation: "created", after: "u-2" },
+            status: { operation: "updated", before: "on", after: "off" },
+          },
+        },
+      })
+    ).toStrictEqual({
+      ...objectIdentity,
+      changes: { owner: "created", status: "updated" },
+      values: { status: "off", owner: "u-2" },
+      previous: { status: "on" },
+    })
+    expect(
+      legacy({
+        type: "object.deleted",
+        payload: {
+          ...objectIdentity,
+          propertyChanges: { status: { operation: "cleared", before: "off", after: null } },
+        },
+      })
+    ).toStrictEqual({
+      ...objectIdentity,
+      changes: { status: "cleared" },
+      values: { status: "off" },
+    })
+    expect(
+      legacy({ type: "link.created", payload: { ...linkIdentity, properties: { role: "admin" } } })
+    ).toStrictEqual({ ...linkIdentity, changes: { role: "created" }, values: { role: "admin" } })
   })
 })
 

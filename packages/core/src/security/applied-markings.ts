@@ -6,9 +6,7 @@ import type { OntologySourceStorage } from "../storage/ontology"
 import {
   type AppliedVersionRead,
   appliedContribution,
-  type EventOriginRef,
   errorMessage,
-  eventOriginMarkings,
   producingPipelines,
   type SourceProjection,
   sentence,
@@ -19,7 +17,6 @@ import {
   assembleAppliedMarkings,
   NO_APPLIED_MARKINGS,
   NO_CONTRIBUTION,
-  withPropertyMarkings,
 } from "./applied-markings-snapshot"
 import type { DatasetVersionMarkings } from "./dataset-version-markings"
 
@@ -51,24 +48,6 @@ export interface AppliedMarkings {
   current(): Promise<AppliedMarkingsSnapshot>
   /** A projection applied a version in this process: the next read refreshes first. */
   invalidate(): void
-  /**
-   * The snapshot with the markings an object event's origin version carries on the properties
-   * its projection maps: the event holds that version's values, whatever version the projection
-   * applied since. Reads each version once, keeping the last few.
-   */
-  forEventOrigin(
-    snapshot: AppliedMarkingsSnapshot,
-    origin: EventOriginRef
-  ): Promise<AppliedMarkingsSnapshot>
-  /**
-   * The snapshot with every marking a column declares on each property a projection maps to this
-   * type: what an object event's earlier values read under. They are the values an update or a
-   * deletion replaced, and the projected values an action or a direct write recorded. They came
-   * from versions projections applied before, which no event records, so they read like a version
-   * that cannot be read. Like the objects they wrote, a projection the code no longer declares
-   * marks nothing.
-   */
-  forEarlierValues(snapshot: AppliedMarkingsSnapshot, objectTypeId: string): AppliedMarkingsSnapshot
 }
 
 export interface AppliedMarkingsOptions {
@@ -86,9 +65,6 @@ export interface AppliedMarkingsOptions {
   /** For this repo's tests: the bound past which a read waits, and a refresh fails. */
   readonly maxAgeMs?: number
 }
-
-/** Origin versions, and snapshots combined with them, kept for the events read next. */
-const EVENT_ORIGINS_KEPT = 64
 
 /** A read uses a snapshot younger than this as it is. */
 export const APPLIED_MARKINGS_FRESH_MS = 5_000
@@ -289,98 +265,7 @@ export function createAppliedMarkings(options: AppliedMarkingsOptions): AppliedM
     return snapshot
   }
 
-  // A version's classification never changes. One that could not be read is read again.
-  const originVersions = new Map<string, Promise<AppliedVersionRead>>()
-  const readOriginVersion = (origin: EventOriginRef): Promise<AppliedVersionRead> => {
-    const key = JSON.stringify([origin.datasetId, origin.datasetVersionId])
-    let version = originVersions.get(key)
-
-    if (version) {
-      originVersions.delete(key)
-    } else {
-      const read = readVersion({ datasetId: origin.datasetId, versionId: origin.datasetVersionId })
-      void read.then((result) => {
-        if (result.kind === "failed" && originVersions.get(key) === read) originVersions.delete(key)
-      })
-      version = read
-    }
-
-    keep(originVersions, key, version)
-    return version
-  }
-
-  const combined = new WeakMap<AppliedMarkingsSnapshot, Map<string, AppliedMarkingsSnapshot>>()
-  const forEventOrigin = async (snapshot: AppliedMarkingsSnapshot, origin: EventOriginRef) => {
-    const projection = options.projections
-      .listObjects()
-      .find((candidate) => candidate.id === origin.projectionId)
-
-    // Like the objects it wrote, an event of a projection the code no longer declares is read
-    // under the markings the code declares.
-    if (!projection) return snapshot
-
-    const read = await readOriginVersion(origin)
-    const key = JSON.stringify([
-      origin.projectionId,
-      origin.datasetId,
-      origin.datasetVersionId,
-      origin.objectTypeId,
-      read.kind,
-    ])
-
-    let bySnapshot = combined.get(snapshot)
-    const cached = bySnapshot?.get(key)
-    if (cached) return cached
-
-    const result = withPropertyMarkings(
-      snapshot,
-      eventOriginMarkings(projection, origin, read, {
-        ontology: options.ontology,
-        everyMarking: versionMarkings.everyMarking(),
-      })
-    )
-
-    // Equal snapshots share resolved clearances; a failed read is not kept.
-    if (read.kind !== "failed") {
-      bySnapshot ??= new Map()
-      combined.set(snapshot, bySnapshot)
-      keep(bySnapshot, key, result)
-    }
-
-    return result
-  }
-
-  const earlier = new WeakMap<AppliedMarkingsSnapshot, Map<string, AppliedMarkingsSnapshot>>()
-  const forEarlierValues = (snapshot: AppliedMarkingsSnapshot, objectTypeId: string) => {
-    let byType = earlier.get(snapshot)
-    const cached = byType?.get(objectTypeId)
-    if (cached) return cached
-
-    const primary = options.ontology
-      .getObjectTypeById(objectTypeId)
-      ?.properties.find((property) => property.primary)?.id
-    const projected = options.projections
-      .listObjects()
-      .filter((projection) => projection.objectTypeId === objectTypeId)
-      .flatMap((projection) => Object.keys(projection.properties))
-
-    const markings = [...versionMarkings.everyMarking()].sort()
-    const result = withPropertyMarkings(
-      snapshot,
-      [...new Set(projected)]
-        .filter((propertyId) => propertyId !== primary)
-        .map((propertyId) => ({ objectTypeId, propertyId, markings }))
-    )
-
-    byType ??= new Map()
-    earlier.set(snapshot, byType)
-    keep(byType, objectTypeId, result)
-    return result
-  }
-
   return {
-    forEventOrigin,
-    forEarlierValues,
     affects: (clearances) => {
       for (const markingId of versionMarkings.everyMarking()) {
         if (!clearances.has(markingId)) return true
@@ -393,13 +278,4 @@ export function createAppliedMarkings(options: AppliedMarkingsOptions): AppliedM
       generation += 1
     },
   }
-}
-
-/** Insert as the newest entry, dropping the oldest past the bound. */
-function keep<TValue>(map: Map<string, TValue>, key: string, value: TValue): void {
-  map.set(key, value)
-  if (map.size <= EVENT_ORIGINS_KEPT) return
-
-  const oldest = map.keys().next().value
-  if (oldest !== undefined) map.delete(oldest)
 }

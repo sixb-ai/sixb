@@ -157,8 +157,7 @@ Reads return only the properties an object type declares. A value an object stil
 | `getBy` on a unique `amount` | Rejected with `403` |
 | Upsert a value for a unique `amount` | Rejected with `403`, whether or not the value is taken |
 | Search without `fields` | Searches the other default text fields |
-| Object events | `amount` omitted from `properties` and `propertyChanges` |
-| Object updates and deletions, when a dataset column is marked | Projected properties omitted unless the reader holds every marking a column declares |
+| Object events | `amount` not named in `changes` |
 | Events and action runs on a type or link the reader cannot read | Not delivered or listed |
 | File stored in `amount` | Not found |
 
@@ -174,7 +173,7 @@ Dataset rows follow the same contract. Marked columns are left out of `columns` 
 
 [Shared access](shared-access.md) links carry no clearance for now: marked properties are always omitted from shared sessions.
 
-Events are redacted with the markings in force when they are read, and with those of the versions their values came from. An event a projection emitted keeps the markings of the version it applied. An update or a deletion also holds the values it replaced, and an event an action or a direct write emitted holds the projected values of its object; no event records which versions those came from. So in a project that marks dataset columns, a reader who lacks any of those markings does not receive projected properties in updates and deletions. Read the object for its current values.
+Events carry no property values, so there is no marked value in an event to hide. An object event names only the changed properties the reader can read under the markings in force when the event is delivered. Read the object for its current values.
 
 In TypeScript, a marked property is optional when read, even if it is required. Writes still require it. A property that keeps a marking from its applied version can be absent too.
 

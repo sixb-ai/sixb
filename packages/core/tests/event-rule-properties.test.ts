@@ -12,6 +12,7 @@ import {
   ref,
 } from "../src"
 import { NO_RULE_PROPERTIES, ruleProperties } from "../src/events/rule-properties"
+import type { GrantDefinition } from "../src/security/types"
 import { resolveViewCondition, type ViewCondition } from "../src/security/view-conditions"
 
 const filterable = { query: { searchable: true, filterable: true } } as const
@@ -48,7 +49,7 @@ const ontology = new OntologyRegistry({
   ],
 })
 
-function viewCondition(roleId: string, grant: ReturnType<typeof can.view>): ViewCondition {
+function viewCondition(roleId: string, grant: GrantDefinition): ViewCondition {
   const condition = resolveViewCondition(roleId, grant, ontology)
   if (!condition) throw new Error("expected a view condition")
   return condition

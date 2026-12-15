@@ -128,7 +128,7 @@ async function stageLinkSlot(
     appendEffectiveLinkWork(effectiveItems, change)
     const sortKey = linkRefSortKey(change.ref)
     work.push(...effectiveItems.map((item) => planWork(item, sortKey)))
-    work.push(eventWork(buildLinkMaterializationEventDraft(change)))
+    work.push(eventWork(buildLinkMaterializationEventDraft(change, context.ruleProperties)))
   }
   await stageWorkBounded(context, storage, session, work)
   return changes
@@ -162,7 +162,7 @@ async function stageObject(
   if (change) {
     appendUniqueValueWork(work, change, context.ontology)
     appendArtifactHolderWork(work, change, context.ontology)
-    work.push(eventWork(buildObjectMaterializationEventDraft(change)))
+    work.push(eventWork(buildObjectMaterializationEventDraft(change, context.ruleProperties)))
   }
   await stageWorkBounded(context, storage, session, work)
   return change
@@ -194,7 +194,7 @@ async function stageLinkEdge(
     ...items.map((item) => planWork(item, sortKey)),
   ]
   if (change) {
-    work.push(eventWork(buildLinkMaterializationEventDraft(change)))
+    work.push(eventWork(buildLinkMaterializationEventDraft(change, context.ruleProperties)))
   }
   await stageWorkBounded(context, storage, session, work)
   return change

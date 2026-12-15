@@ -173,7 +173,7 @@ describe("events follow view conditions", () => {
 
   // Reproduce: drop withoutHiddenPriorState from events/execution.ts, and the update that opens
   // t-2 tells the reader what it held while closed.
-  test("an update that reveals an object carries none of the values it held hidden", async () => {
+  test("an update that reveals an object says nothing of the state it held hidden", async () => {
     const deployment = await deploy()
     const { trusted, sixbFor } = deployment
 
@@ -204,20 +204,14 @@ describe("events follow view conditions", () => {
           event.topic === "objects" &&
           event.payload.primaryId === primaryId
       )
-      return updated?.topic === "objects" ? updated.payload.propertyChanges : undefined
+      return updated?.topic === "objects" ? updated.payload.changes : undefined
     }
 
-    // t-2 appears to this reader with its new values, and nothing of its closed state.
-    expect(await changes("t-2")).toEqual({
-      status: { operation: "created", after: "open" },
-      notes: { operation: "created", after: "shown" },
-      owner: { operation: "created", after: null },
-    })
+    // t-2 appears to this reader as created, with nothing of its closed state.
+    expect(await changes("t-2")).toEqual({ notes: "created", owner: "created", status: "created" })
 
-    // An update of an object the reader saw before keeps what it replaced.
-    expect(await changes("t-1")).toEqual({
-      notes: { operation: "updated", before: "first", after: "second" },
-    })
+    // An update of an object the reader saw before stays one.
+    expect(await changes("t-1")).toEqual({ notes: "updated" })
   })
 
   // Reproduce: rewrite a cleared change as created in withoutHiddenPriorState, and the reader
@@ -236,22 +230,14 @@ describe("events follow view conditions", () => {
     // the real one: it reopens t-1 and clears its notes. The event stream shows a batch the same way.
     const [real] = await host.events.read({ types: ["object.updated"] })
     if (real?.type !== "object.updated") throw new Error("[Test] Expected the reopening update.")
-    const { notes: _notes, ...properties } = real.payload.properties
     const clearing = {
       ...real,
-      payload: {
-        ...real.payload,
-        properties,
-        propertyChanges: {
-          ...real.payload.propertyChanges,
-          notes: { operation: "cleared" as const, before: "hidden", after: null },
-        },
-      },
+      payload: { ...real.payload, changes: { ...real.payload.changes, notes: "cleared" as const } },
     }
 
     const [shown] = await sixbFor(["open"]).events.visible([clearing])
-    expect(shown?.topic === "objects" ? shown.payload.propertyChanges : undefined).toEqual({
-      status: { operation: "created", after: "open" },
+    expect(shown?.topic === "objects" ? shown.payload.changes : undefined).toEqual({
+      status: "created",
     })
   })
 
@@ -445,7 +431,31 @@ describe("events follow view conditions", () => {
     expect(await shown(sixbFor(["mine"], reports))).toEqual([])
   })
 
-  test("markings redact what a conditioned reader is shown", async () => {
+  // Reproduce: return false from matchesStored() in events/view-conditions.ts for an event that
+  // stores no value of the condition's property; t-1's event, open now, is withheld.
+  test("an event stored before its condition is decided on the object as it is now", async () => {
+    const deployment = await deploy()
+    const { host, trusted, sixbFor } = deployment
+
+    await createTicket(deployment, { id: "t-1", status: "closed" })
+    await createTicket(deployment, { id: "t-2", status: "open" })
+    await logged(deployment, ["object.created t-1", "object.created t-2"])
+    await trusted.objects(Ticket).upsert({ properties: { id: "t-1", status: "open" } })
+    await trusted.objects(Ticket).upsert({ properties: { id: "t-2", status: "closed" } })
+
+    // As written before any rule read the status: no values stored.
+    const stored = await host.events.read({ types: ["object.created"] })
+    const unrecorded = stored.flatMap((event) => {
+      if (event.topic !== "objects" || event.payload.objectTypeId !== Ticket.id) return []
+      const { values: _values, ...payload } = event.payload
+      return [{ ...event, payload }]
+    })
+
+    const visible = await sixbFor(["open"]).events.visible(unrecorded)
+    expect(visible.map(describeEvent)).toEqual(["object.created t-1"])
+  })
+
+  test("a conditioned reader is shown only the changes its markings let it read", async () => {
     const deployment = await deploy()
     const { trusted, sixbFor } = deployment
 
@@ -455,9 +465,11 @@ describe("events follow view conditions", () => {
     const created = (await sixbFor(["open"]).events.read()).find(
       (event) => event.type === "object.created" && event.payload.primaryId === "t-1"
     )
-    expect(created?.topic === "objects" && created.payload).toMatchObject({
-      properties: { id: "t-1", status: "open" },
-      redactions: { cost: { reason: "missing_clearance" } },
+    // And none of the values the condition was decided on.
+    expect(created?.topic === "objects" && created.payload).toEqual({
+      objectTypeId: Ticket.id,
+      primaryId: "t-1",
+      changes: { id: "created", status: "created" },
     })
   })
 
@@ -626,7 +638,6 @@ function markAppliedNotes(host: SixbHost): void {
 
   spyOn(applied, "affects").mockReturnValue(true)
   spyOn(applied, "current").mockResolvedValue(marked)
-  spyOn(applied, "forEarlierValues").mockImplementation((snapshot) => snapshot)
 }
 
 /** Count the object batch reads of a conditional reader, by the number of objects each reads. */

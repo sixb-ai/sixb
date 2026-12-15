@@ -1,4 +1,3 @@
-import type { ProjectionEventOrigin } from "../events/envelope"
 import type { DatasetVersion } from "../lake-storage/types"
 import type { OntologyDefinitionCatalog } from "../ontology/registry"
 import type { PipelineDefinition } from "../pipelines/types"
@@ -146,46 +145,6 @@ export function appliedVersionMarkings(
 
   const { columns } = read.classification
   return [...new Set([...columns.values()].flatMap((set) => [...set]))].sort()
-}
-
-/** An object event a projection emitted: the version its values came from, and its type. */
-export type EventOriginRef = Pick<
-  ProjectionEventOrigin,
-  "projectionId" | "datasetId" | "datasetVersionId"
-> & { readonly objectTypeId: string }
-
-/**
- * The markings an object event's origin version carries on each property its projection maps.
- * When the projection now maps another dataset or type, or the version cannot be read, every
- * property but the primary one carries every marking it could, as objects written under an
- * earlier definition do.
- */
-export function eventOriginMarkings(
-  projection: ObjectProjectionDefinition,
-  origin: EventOriginRef,
-  read: AppliedVersionRead,
-  context: Pick<AppliedContributionContext, "ontology" | "everyMarking">
-): AppliedContribution["properties"] {
-  const { objectTypeId } = origin
-
-  if (
-    read.kind === "read" &&
-    projection.datasetId === origin.datasetId &&
-    projection.objectTypeId === objectTypeId
-  ) {
-    const { columns } = read.classification
-    return Object.entries(projection.properties).flatMap(([propertyId, column]) => {
-      const markings = [...(columns.get(column) ?? [])].sort()
-      return markings.length === 0 ? [] : [{ objectTypeId, propertyId, markings }]
-    })
-  }
-
-  const markings = appliedVersionMarkings(read, context.everyMarking)
-  if (markings.length === 0) return []
-
-  return (context.ontology.getObjectTypeById(objectTypeId)?.properties ?? [])
-    .filter((property) => !property.primary)
-    .map((property) => ({ objectTypeId, propertyId: property.id, markings }))
 }
 
 /** The pipeline that writes each dataset in the current code. */

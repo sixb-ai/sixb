@@ -145,7 +145,7 @@ function objectUpdated(type: string) {
     type: "object.updated",
     topic: "objects",
     partitionKey: `${type}:1`,
-    payload: { objectTypeId: type, primaryId: "1", properties: {}, propertyChanges: {} },
+    payload: { objectTypeId: type, primaryId: "1", changes: {} },
   }
 }
 
@@ -165,7 +165,7 @@ function linkCreated(sourceTypeId: string, targetTypeId: string) {
       linkId: "customer",
       targetTypeId,
       targetId: "2",
-      propertyChanges: {},
+      changes: {},
     },
   }
 }

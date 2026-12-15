@@ -194,7 +194,6 @@ export function claimedOutboxDraft(row: SqliteOntologyOutboxRow): ClaimedOutboxD
   return {
     id: row.id,
     commitId: row.commit_id,
-    commitOrdinal: row.commit_ordinal,
     event: parseJson<ClaimedOutboxDraft["event"]>(row.event),
     availableAt: row.available_at,
     attempts: row.attempts,

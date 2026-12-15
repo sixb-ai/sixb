@@ -105,14 +105,10 @@ const StoredAuthorableEventBaseSchema = StoredEventBaseSchema.extend({
 })
 
 const StoredOntologyEventBaseSchema = StoredEventBaseSchema.extend({
-  origin: EventOriginSchema,
-  requestedBy: z
-    .object({ type: z.enum(["user", "serviceAccount"]), id: z.string() })
-    .optional()
-    .describe("Principal on whose behalf the write ran; absent for automatic or anonymous work."),
-  executor: EventExecutorSchema,
-  commitId: z.string(),
-  commitOrdinal: z.number().int().nonnegative(),
+  correlationId: z.string(),
+  commitId: z
+    .string()
+    .describe("The commit that made the change. Its lineage says who asked for it and what ran."),
 })
 
 const ontologyEventTypes = EVENT_TYPES.filter(isOntologyFactType)

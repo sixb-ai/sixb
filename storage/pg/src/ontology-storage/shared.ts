@@ -216,7 +216,6 @@ export function claimedOutboxDraft(row: PgOntologyOutboxRow): ClaimedOutboxDraft
   return {
     id: row.id,
     commitId: row.commit_id,
-    commitOrdinal: databaseSafeInteger(row.commit_ordinal, "Ontology outbox commit ordinal"),
     event: structuredClone(row.event) as ClaimedOutboxDraft["event"],
     availableAt: toIsoString(row.available_at),
     attempts: databaseSafeInteger(row.attempts, "Ontology outbox attempts"),

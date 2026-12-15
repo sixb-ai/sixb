@@ -86,7 +86,11 @@ function linkKey(sourceTypeId: string, linkId: string): string {
   return `${sourceTypeId}\u0000${linkId}`
 }
 
-function predicateProperties(predicate: Predicate, read: Set<string> = new Set()): Set<string> {
+/** The properties a schedule condition's predicate reads. */
+export function predicateProperties(
+  predicate: Predicate,
+  read: Set<string> = new Set()
+): Set<string> {
   switch (predicate.kind) {
     case "all":
     case "any":
@@ -105,7 +109,8 @@ function predicateProperties(predicate: Predicate, read: Set<string> = new Set()
   return read
 }
 
-function queryPredicateProperties(
+/** The properties an object query predicate reads. */
+export function queryPredicateProperties(
   predicate: ObjectQueryPredicate,
   read: Set<string> = new Set()
 ): Set<string> {

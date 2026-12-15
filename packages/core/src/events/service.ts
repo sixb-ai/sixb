@@ -13,6 +13,7 @@ import {
   resolveEventStorage,
 } from "./definitions"
 import { EventsError } from "./errors"
+import { currentEvent } from "./legacy"
 import type {
   DomainEvent,
   EventDraft,
@@ -402,10 +403,7 @@ function hydrateEventRecord(record: BrokerRecord): StoredDomainEvent {
     )
   }
 
-  return {
-    ...payload,
-    cursor: record.cursor,
-  } as StoredDomainEvent
+  return currentEvent({ ...payload, cursor: record.cursor } as StoredDomainEvent)
 }
 
 function resolveTypeFilter(input: {

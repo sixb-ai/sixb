@@ -323,7 +323,7 @@ async function stageTelemetryObjectPlan(
     work.push(...items.map((item) => planWork(item, sortKey)))
     appendUniqueValueWork(work, change, context.ontology)
     appendArtifactHolderWork(work, change, context.ontology)
-    work.push(eventWork(buildObjectMaterializationEventDraft(change)))
+    work.push(eventWork(buildObjectMaterializationEventDraft(change, context.ruleProperties)))
   }
   await stageWorkBounded(context, storage, session, work)
 }

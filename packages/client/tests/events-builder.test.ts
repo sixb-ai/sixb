@@ -162,34 +162,22 @@ describe("events builder filter spec", () => {
 })
 
 describe("buildEventPredicate", () => {
-  test("property selectors match propertyChanges", () => {
+  test("property selectors match the changes an event names", () => {
     const matches = buildEventPredicate(events.object(Sensor).p.status.updated().ir)
     const changed = event({
       type: "object.updated",
       topic: "objects",
-      payload: {
-        objectTypeId: "Sensor",
-        primaryId: "sensor-1",
-        properties: { status: "online" },
-        propertyChanges: {
-          status: { operation: "updated", before: "offline", after: "online" },
-        },
-      },
+      payload: { objectTypeId: "Sensor", primaryId: "sensor-1", changes: { status: "updated" } },
     })
 
     expect(matches(changed)).toBe(true)
     expect(
       matches(
-        event({
-          ...changed,
-          payload: {
-            ...changed.payload,
-            propertyChanges: {
-              status: { operation: "created", after: "online" },
-            },
-          },
-        })
+        event({ ...changed, payload: { ...changed.payload, changes: { status: "created" } } })
       )
+    ).toBe(false)
+    expect(
+      matches(event({ ...changed, payload: { ...changed.payload, changes: { name: "updated" } } }))
     ).toBe(false)
   })
 })

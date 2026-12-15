@@ -109,7 +109,7 @@ export async function commitExactObject(
     payload: {
       objectTypeId: ref.objectTypeId,
       primaryId: ref.primaryId,
-      properties: row.properties,
+      changes: { name: "created" as const },
     },
   }
   const work: readonly MaterializationWorkRecord[] = [

@@ -28,6 +28,7 @@ export type {
   PropertyChange,
   PropertyChangeMap,
   PropertyChangeOperation,
+  PropertyChanges,
 } from "../property-changes"
 export type { ArtifactCommentedEvent, ArtifactEvent, ArtifactUpdatedEvent } from "./artifacts"
 export type {

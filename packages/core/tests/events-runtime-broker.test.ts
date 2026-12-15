@@ -145,10 +145,42 @@ describe("DomainEventService broker backing", () => {
 
     expect(await before(afterUpdate)).toMatchObject({
       type: "object.updated",
-      payload: { properties: { name: "second" } },
+      payload: { values: { name: "second" } },
     })
     expect((await before(afterDeletion))?.type).toBe("object.deleted")
     expect(await before(afterOther)).toBeUndefined()
+  })
+
+  // Removal proof: return the record as stored from `currentEvent`; the old event keeps its
+  // properties and attribution.
+  test("reads a record retained from before events named their changes as one written now", async () => {
+    const runtime = new DomainEventService({ projectId: "project-a", broker: new InMemoryBroker() })
+    const current = deviceEvent("object.updated", "Device", "d-1", "new")
+    const legacy = {
+      ...current,
+      origin: { kind: "runtime", requestId: "request-1" },
+      executor: { type: "request", requestId: "request-1" },
+      commitOrdinal: 0,
+      payload: {
+        objectTypeId: "Device",
+        primaryId: "d-1",
+        properties: { name: "new", status: "on" },
+        propertyChanges: { name: { operation: "updated", before: "old", after: "new" } },
+      },
+    } as unknown as OntologyMaterializationEvent
+    await runtime.publishEnvelopes([legacy])
+
+    const [read] = await runtime.read()
+    const { payload, cursor: _cursor, ...envelope } = read!
+    const { payload: _payload, ...written } = current
+    expect(envelope).toEqual(written)
+    expect(payload).toEqual({
+      objectTypeId: "Device",
+      primaryId: "d-1",
+      changes: { name: "updated" },
+      values: { name: "new", status: "on" },
+      previous: { name: "old" },
+    })
   })
 
   test("returns the latest event cursor without reading retained events", async () => {
@@ -358,40 +390,21 @@ function deviceEvent(
   primaryId: string,
   name: string
 ): OntologyMaterializationEvent {
-  const context = {
+  return {
     id: `${type}:${objectTypeId}:${primaryId}:${name}`,
-    schemaVersion: 1 as const,
+    schemaVersion: 1,
     projectId: "project-a",
     occurredAt: "2026-05-20T10:00:00.000Z",
     correlationId: "correlation-1",
-    origin: { kind: "runtime" as const, requestId: "request-1" },
-    executor: { type: "request" as const, requestId: "request-1" },
     commitId: `commit:${type}`,
-    commitOrdinal: 0,
-    topic: "objects" as const,
-    partitionKey: objectPartitionKey({ objectTypeId, primaryId }),
-  }
-
-  if (type === "object.deleted") {
-    return {
-      ...context,
-      type,
-      payload: {
-        objectTypeId,
-        primaryId,
-        propertyChanges: { name: { operation: "cleared", before: name, after: null } },
-      },
-    }
-  }
-
-  return {
-    ...context,
     type,
+    topic: "objects",
+    partitionKey: objectPartitionKey({ objectTypeId, primaryId }),
     payload: {
       objectTypeId,
       primaryId,
-      properties: { name },
-      propertyChanges: { name: { operation: "created", after: name } },
+      changes: { name: type === "object.deleted" ? "cleared" : "updated" },
+      values: { name },
     },
   }
 }

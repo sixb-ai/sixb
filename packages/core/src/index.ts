@@ -306,6 +306,7 @@ export type {
   PropertyChange,
   PropertyChangeMap,
   PropertyChangeOperation,
+  PropertyChanges,
   RunEventSelectorOperation,
   RuntimeMutationEventOrigin,
   ScheduleEvent,

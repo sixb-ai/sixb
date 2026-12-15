@@ -1,4 +1,4 @@
-import { compareStrings, type JsonValue } from "../json"
+import { currentDraft } from "../events/legacy"
 import type { ExecutionRecord } from "../storage/executions/types"
 import type {
   EventExecutor,
@@ -7,7 +7,6 @@ import type {
   OntologyMaterializationEventCommit,
   OntologyMaterializationEventDraft,
 } from "./events"
-import type { OntologyMaterializationPropertyChangeMap } from "./model"
 
 /** The partition key of an object's events, which the log can be read by. */
 export function objectPartitionKey(object: {
@@ -17,57 +16,29 @@ export function objectPartitionKey(object: {
   return `${object.objectTypeId}:${object.primaryId}`
 }
 
-/** Where an event sits in its commit: its id and its ordinal. */
-export interface OntologyMaterializationEventSequence {
-  readonly id: string
-  readonly commitOrdinal: number
-}
-
 /**
  * The event consumers receive, rebuilt from the draft storage keeps, the commit it belongs to and
- * the execution that commit ran under. It is the exact event core would have built in one piece,
- * so storing drafts changes nothing a consumer can observe.
+ * the correlation id of the execution that commit ran under. It is the exact event core would
+ * have built in one piece, so storing drafts changes nothing a consumer can observe.
  */
 export function materializationEvent(
-  draft: OntologyMaterializationEventDraft,
-  sequence: OntologyMaterializationEventSequence,
+  stored: OntologyMaterializationEventDraft,
+  id: string,
   commit: OntologyMaterializationEventCommit,
-  attribution: OntologyMaterializationEventAttribution
+  correlationId: string
 ): OntologyMaterializationEvent {
+  const draft = currentDraft(stored)
   const context = {
-    id: sequence.id,
+    id,
     schemaVersion: 1 as const,
     projectId: commit.projectId,
     occurredAt: commit.committedAt,
-    correlationId: attribution.correlationId,
-    origin: structuredClone(commit.origin),
-    ...(attribution.requestedBy === undefined
-      ? {}
-      : { requestedBy: { ...attribution.requestedBy } }),
-    executor: structuredClone(attribution.executor),
+    correlationId,
     commitId: commit.id,
-    commitOrdinal: sequence.commitOrdinal,
   }
   switch (draft.type) {
     case "object.created":
-      return {
-        ...context,
-        type: draft.type,
-        topic: "objects",
-        partitionKey: objectPartitionKey(draft.payload),
-        payload: {
-          ...draft.payload,
-          propertyChanges: createdPropertyChanges(draft.payload.properties),
-        },
-      }
     case "object.updated":
-      return {
-        ...context,
-        type: draft.type,
-        topic: "objects",
-        partitionKey: objectPartitionKey(draft.payload),
-        payload: draft.payload,
-      }
     case "object.deleted":
       return {
         ...context,
@@ -77,24 +48,7 @@ export function materializationEvent(
         payload: draft.payload,
       }
     case "link.created":
-      return {
-        ...context,
-        type: draft.type,
-        topic: "links",
-        partitionKey: `${draft.payload.sourceTypeId}:${draft.payload.sourceId}:${draft.payload.linkId}`,
-        payload: {
-          ...draft.payload,
-          propertyChanges: createdPropertyChanges(draft.payload.properties ?? {}),
-        },
-      }
     case "link.updated":
-      return {
-        ...context,
-        type: draft.type,
-        topic: "links",
-        partitionKey: `${draft.payload.sourceTypeId}:${draft.payload.sourceId}:${draft.payload.linkId}`,
-        payload: draft.payload,
-      }
     case "link.deleted":
       return {
         ...context,
@@ -167,15 +121,4 @@ function eventExecutor(
         runId: executor.runId,
       }
   }
-}
-
-/** A creation changes every property it sets, from nothing to its value, in key order. */
-function createdPropertyChanges(
-  properties: Readonly<Record<string, JsonValue>>
-): OntologyMaterializationPropertyChangeMap {
-  const changes: Record<string, { readonly operation: "created"; readonly after: JsonValue }> = {}
-  for (const id of Object.keys(properties).sort(compareStrings)) {
-    changes[id] = { operation: "created", after: properties[id] as JsonValue }
-  }
-  return changes
 }

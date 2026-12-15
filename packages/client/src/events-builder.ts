@@ -13,7 +13,6 @@
 
 import type {
   DatasetDefinition,
-  InferObjectReadProperties,
   InferPropertyValue,
   PipelineDefinition,
   SyncDefinition,
@@ -57,6 +56,7 @@ type Override<TBase, TPatch> = Omit<TBase, keyof TPatch> & TPatch
 type StoredTelemetryEvent = SixbEventOfType<"telemetry.appended">
 type StoredObjectCreatedEvent = SixbEventOfType<"object.created">
 type StoredObjectUpdatedEvent = SixbEventOfType<"object.updated">
+type StoredObjectDeletedEvent = SixbEventOfType<"object.deleted">
 
 type DatasetUpdatedEventOf<TDataset extends DatasetDefinition> = Override<
   SixbEventOfType<"dataset.version.committed">,
@@ -108,23 +108,18 @@ type TelemetryEventForProperty<TToken extends PropertyToken | undefined> =
       >
     : StoredTelemetryEvent
 
-/** An object created/updated fact with ontology-typed `payload.properties`. */
-type ObjectPropertiesEventOf<
-  TObjectType extends ObjectTypeWithTokens,
-  TEvent extends SixbEvent,
-> = Override<
+/** An object fact of one type. It names the properties it changed, not their values. */
+type ObjectEventOf<TObjectType extends ObjectTypeWithTokens, TEvent extends SixbEvent> = Override<
   TEvent,
-  {
-    payload: Override<TEvent["payload"], { properties: InferObjectReadProperties<TObjectType> }>
-  }
+  { payload: Override<TEvent["payload"], { objectTypeId: TObjectType["id"] }> }
 >
 
-type ObjectCreatedEventOf<TObjectType extends ObjectTypeWithTokens> = ObjectPropertiesEventOf<
+type ObjectCreatedEventOf<TObjectType extends ObjectTypeWithTokens> = ObjectEventOf<
   TObjectType,
   StoredObjectCreatedEvent
 >
 
-type ObjectUpdatedEventOf<TObjectType extends ObjectTypeWithTokens> = ObjectPropertiesEventOf<
+type ObjectUpdatedEventOf<TObjectType extends ObjectTypeWithTokens> = ObjectEventOf<
   TObjectType,
   StoredObjectUpdatedEvent
 >
@@ -194,7 +189,7 @@ export interface EventsBuilder<
   updated(): EventsBuilder<TObjectType, ObjectUpdatedEventOf<TObjectType>>
 
   /** Object deletion facts. */
-  deleted(): EventsBuilder<TObjectType, SixbEventOfType<"object.deleted">>
+  deleted(): EventsBuilder<TObjectType, ObjectEventOf<TObjectType, StoredObjectDeletedEvent>>
 
   /** Outgoing link mutation facts scoped to one link token. */
   link<TLink extends LinkToken<TObjectType["id"]>>(

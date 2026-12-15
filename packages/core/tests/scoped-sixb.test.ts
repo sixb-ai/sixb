@@ -20,6 +20,7 @@ import {
   defineWorkflowStep,
   every,
   link,
+  type ObjectLineage,
   type PipelineDefinition,
   param,
   prop,
@@ -29,7 +30,6 @@ import {
   type SixbErrorContext,
   SixbHost,
   type Storage,
-  type StoredDomainEvent,
   type WorkflowDefinition,
 } from "../src"
 import { agentServiceAccountId } from "../src/agents/authority"
@@ -1244,23 +1244,14 @@ describe("bound Sixb telemetry appends", () => {
 })
 
 describe("direct writes are attributable", () => {
-  // Takes the event log, not the runtime: naming `ReturnType<typeof createRuntime>` in a type
+  // Takes the object API, not the runtime: naming `ReturnType<typeof createRuntime>` in a type
   // position is exactly the TS2589 trap the note above `createRuntime` describes.
-  async function objectCreatedEvent(
-    events: { read(): Promise<readonly StoredDomainEvent[]> },
+  async function editSource(
+    objects: { lineage(primaryId: string): Promise<ObjectLineage | null> },
     primaryId: string
   ) {
-    const isMatch = (
-      event: StoredDomainEvent
-    ): event is Extract<StoredDomainEvent, { type: "object.created" | "object.updated" }> =>
-      event.type === "object.created" && event.partitionKey.endsWith(primaryId)
-
-    return (
-      await waitFor(
-        () => events.read(),
-        (published) => published.some(isMatch)
-      )
-    ).find(isMatch)
+    const lineage = await objects.lineage(primaryId)
+    return Object.values(lineage?.sources ?? {}).find((source) => source.kind === "edit")
   }
 
   test("a principal write names its requester, an auth-disabled one names nobody", async () => {
@@ -1271,19 +1262,21 @@ describe("direct writes are attributable", () => {
     // Auth-disabled execution: nobody requested it. The absence is the signal — this write came
     // from an explicitly unrestricted project, not a caller. The executor still says what ran.
     await sixb.objects(Contract).upsert({ properties: { id: "system-write" } })
-    const systemEvent = await objectCreatedEvent(sixb.events, "system-write")
-    expect(systemEvent?.origin).toMatchObject({ kind: "runtime" })
-    expect(systemEvent?.requestedBy).toBeUndefined()
-    expect(systemEvent?.executor).toMatchObject({ type: "request" })
+    const system = await editSource(sixb.objects(Contract), "system-write")
+    expect(system).not.toHaveProperty("requestedBy")
+    expect(system).toMatchObject({ executor: { type: "request" } })
+    expect(system).not.toHaveProperty("action")
 
-    // The principal travels onto the event, while `origin` still says the write bypassed an action.
-    // Governed and direct writes stay distinguishable, and a direct write is now traceable.
+    // The principal travels onto the commit's lineage, which still says the write bypassed an
+    // action. Governed and direct writes stay distinguishable, and a direct write is traceable.
     const editor = bindPrincipal(host, contextFor(host, ["editors"]))
     await editor.objects(Contract).upsert({ properties: { id: "user-write" } })
-    const userEvent = await objectCreatedEvent(sixb.events, "user-write")
-    expect(userEvent?.origin).toMatchObject({ kind: "runtime" })
-    expect(userEvent?.requestedBy).toEqual({ type: "user", id: "adam" })
-    expect(userEvent?.executor).toMatchObject({ type: "request" })
+    const user = await editSource(sixb.objects(Contract), "user-write")
+    expect(user).toMatchObject({
+      requestedBy: { type: "user", id: "adam" },
+      executor: { type: "request" },
+    })
+    expect(user).not.toHaveProperty("action")
   })
 
   test("a service account is recorded as the requester", async () => {
@@ -1301,9 +1294,8 @@ describe("direct writes are attributable", () => {
       .upsert({ properties: { id: "svc-write" } })
 
     // The requester literals are `Principal["type"]`, so no translation happens on the way in.
-    expect((await objectCreatedEvent(sixb.events, "svc-write"))?.requestedBy).toEqual({
-      type: "serviceAccount",
-      id: "svc_ingest",
+    expect(await editSource(sixb.objects(Contract), "svc-write")).toMatchObject({
+      requestedBy: { type: "serviceAccount", id: "svc_ingest" },
     })
   })
 })

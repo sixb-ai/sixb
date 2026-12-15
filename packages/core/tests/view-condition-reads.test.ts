@@ -393,8 +393,6 @@ describe("reads through view conditions", () => {
       affects: () => true,
       current: async () => marked,
       invalidate: () => {},
-      forEventOrigin: async (snapshot) => snapshot,
-      forEarlierValues: (snapshot) => snapshot,
     }
     const reader = readerFor(["open"], alice, applied)
 
