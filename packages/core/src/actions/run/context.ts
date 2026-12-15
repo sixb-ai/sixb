@@ -1,8 +1,9 @@
 import { createSixbError } from "../../errors/internal"
 import { uniqueLookupKeyOf } from "../../execution/unique-lookup"
 import type { Logger } from "../../logging"
-import { readableOnly } from "../../objects/clearance-redaction"
+import type { Property, ValueType } from "../../ontology"
 import type { ObjectTypeWithPropertyTokens } from "../../ontology/tokens"
+import { coerceSchemaValueToTyped } from "../../ontology/validation"
 import { ObjectNotFoundError, type ObjectRow } from "../../storage"
 import type { ActionReadRecorder } from "../read-facade"
 import { createActionReadFacade } from "../read-facade"
@@ -88,12 +89,26 @@ function toActionTargetObject(
     updatedAt: Date
   },
   declaredObjectTypeId: string,
-  declaredPropertyIds: ReadonlySet<string>
+  declaredProperties: readonly Property[],
+  valueTypesById: ReadonlyMap<string, ValueType>
 ): ActionTargetObject {
+  // Properties are stored as JSON (date/timestamp -> ISO string); the target's type promises
+  // `Date`, as a handler's params do, so re-hydrate them before a handler sees them.
+  const properties: Record<string, unknown> = {}
+  for (const property of declaredProperties) {
+    if (!Object.hasOwn(row.properties, property.id)) continue
+
+    properties[property.id] = coerceSchemaValueToTyped(
+      property.schema,
+      row.properties[property.id],
+      valueTypesById
+    )
+  }
+
   return {
     primaryId: row.primaryId,
     objectTypeId: declaredObjectTypeId,
-    properties: readableOnly(row.properties, declaredPropertyIds),
+    properties,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   }
@@ -183,11 +198,15 @@ export async function loadObjectTarget(input: {
   // holds under a property the code no longer has is refused if the handler writes it back. The
   // commit fences on the row as stored.
   const rowType = input.runtime.sixb.objects.resolveType(targetRow.objectTypeId)
-  const declared = new Set(rowType.properties.map((property) => property.id))
 
   return {
     subjectObjectType,
-    snapshot: toActionTargetObject(targetRow, input.action.binding.objectType.id, declared),
+    snapshot: toActionTargetObject(
+      targetRow,
+      input.action.binding.objectType.id,
+      rowType.properties,
+      input.runtime.sixb.objects.getValueTypesById()
+    ),
     row: targetRow,
   }
 }

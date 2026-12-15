@@ -1127,6 +1127,54 @@ describe("runAction", () => {
     expect((seen?.dueDate as Date).toISOString()).toBe("2026-06-20T12:34:56.000Z")
     expect(seen?.reviewedAt).toBeNull()
   })
+
+  // Reverting the coercion in `toActionTargetObject` hands both phases the stored strings, and
+  // `toISOString()` throws.
+  test("hands the target's stored date and timestamp properties to every phase as Dates", async () => {
+    const Quote = defineObjectType({
+      id: "Quote",
+      name: "Quote",
+      properties: [
+        prop("id", "string", { required: true, primary: true }),
+        prop("validUntil", "date", { required: true }),
+        prop("sentAt", "timestamp"),
+        prop("acceptedAt", "timestamp", { nullable: true }),
+      ],
+    })
+    const observed: string[] = []
+    const recordDecision = defineAction("recordDecision")
+      .on(Quote)
+      .params({})
+      .validate(({ target }) => {
+        observed.push(`validate ${target.properties.validUntil.toISOString()}`)
+      })
+      .writeback(({ target }) => {
+        observed.push(`writeback ${target.properties.sentAt?.toISOString()}`)
+        observed.push(`writeback ${target.properties.acceptedAt}`)
+      })
+    const { host, sixb } = createSixb([recordDecision], [Quote])
+    await sixb.objects.upsert("Quote", {
+      id: "quote-1",
+      validUntil: "2026-03-01",
+      sentAt: "2026-02-01T09:30:00.000Z",
+      acceptedAt: null,
+    })
+    await prepareActionRun(host, {
+      id: "act_quote",
+      actionId: "recordDecision",
+      subject: { kind: "object", objectTypeId: "Quote", primaryId: "quote-1" },
+      params: {},
+    })
+
+    const result = await executePreparedRun({ host, runId: "act_quote" })
+
+    expect(result.status).toBe("succeeded")
+    expect(observed).toEqual([
+      "validate 2026-03-01T00:00:00.000Z",
+      "writeback 2026-02-01T09:30:00.000Z",
+      "writeback null",
+    ])
+  })
 })
 
 describe("runAction model accounting", () => {
