@@ -85,7 +85,9 @@ bound SQL execution time.
 Projections refresh embeddings in the background. Use `index()` to index existing objects after
 adding or changing a profile, or to retry explicitly.
 
-Tested with pgvector 0.8.1.
+The index search needs pgvector 0.8.0 or later, whose index scans keep reading until enough
+vectors pass a filter. With an older one, preparation says so and searches stay exact, up to the
+limit. Tested with pgvector 0.8.1.
 
 ## Pooling and timeouts
 
