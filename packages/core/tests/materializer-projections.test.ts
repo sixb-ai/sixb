@@ -41,7 +41,9 @@ import {
 const ref = (primaryId: string) => ({ objectTypeId: "Device", primaryId })
 
 describe("ontology materializer projection replacement", () => {
-  test("guards replacement terminal decisions with the authoritative ontology commit", async () => {
+  test("lets the ontology commit decide how a replacement run ends", async () => {
+    // Removal proof: in `replacementDecision` (finish-run.ts), return the caller's decision when the
+    // commit exists; the run ends `failed` although its version is applied.
     const { materializer, storage, projections } = createMaterializerFixture()
     const datasetVersion = {
       datasetId: "devices",
@@ -70,11 +72,10 @@ describe("ontology materializer projection replacement", () => {
       execution,
       entries: entries([sourceEntry("one", "one")]),
     })
-    await expect(finish("failed")).rejects.toThrow("after its ontology commit exists")
-    await expect(finish("succeeded")).resolves.toBeUndefined()
-    await expect(
-      storage.projectionRuns.getById({ projectId: "project", id: execution.projectionRunId })
-    ).resolves.toMatchObject({ status: "succeeded" })
+    await expect(finish("failed")).resolves.toMatchObject({ status: "succeeded" })
+    expect(
+      await storage.projectionRuns.getById({ projectId: "project", id: execution.projectionRunId })
+    ).toMatchObject({ status: "succeeded", error: undefined })
   })
 
   test("rejects a run whose durable target types do not match the projection", async () => {
@@ -624,7 +625,7 @@ describe("ontology materializer projection replacement", () => {
     await expect(
       storage.projectionRuns.getById({ projectId: "project", id: run.run.id })
     ).resolves.toMatchObject({ status: "failed" })
-    // Success still has to match the deployed definition.
+    // Success still needs the run's commit, and only the deployed definition can commit.
     const other = await startTestProjectionRun(storage, {
       id: "before-deploy-success",
       projectId: "project",
@@ -642,7 +643,7 @@ describe("ontology materializer projection replacement", () => {
         execution: other.execution,
         status: "succeeded",
       })
-    ).rejects.toThrow("materialization identity does not match")
+    ).rejects.toThrow("cannot succeed before its ontology commit exists")
   })
 
   test("supersedes a run only while a later version still stands to replace it", async () => {

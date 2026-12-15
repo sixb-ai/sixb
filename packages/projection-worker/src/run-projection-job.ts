@@ -54,28 +54,34 @@ export async function runProjectionJob(input: RunProjectionJobInput): Promise<Pr
 
   // Outside the try below: a supersession that fails is retried by the next claim, never turned
   // into a failed run.
-  if (await supersedeStaleRun(held, execution)) {
-    return { run: await requireRun(held), replayedTerminal: false }
-  }
+  const superseded = await supersedeStaleRun(held, execution)
+  if (superseded) return { run: superseded, replayedTerminal: false }
+
   try {
     assertProjectionJobId(input.runtime.projectId, held.job)
     const validated = await validateProjectionJob(input.runtime, held.job)
     const completion = await materializeProjection(held, validated, execution, signal)
-    await finishProjection(held, execution, { ...completion, status: "succeeded" })
-    return { run: await requireRun(held), replayedTerminal: false }
+    const run = await finishProjection(held, execution, { ...completion, status: "succeeded" })
+    return { run, replayedTerminal: false }
   } catch (error) {
     const settled = await findSettledRun(held)
     if (settled) return terminalResult(settled)
 
     if (isExplicitCancellation(error)) {
-      await finishProjection(held, execution, projectionFailure(held, error, "cancelled"))
+      const run = await finishProjection(
+        held,
+        execution,
+        projectionFailure(held, error, "cancelled")
+      )
+      if (run.status === "succeeded") return { run, replayedTerminal: false }
       throw error
     }
     const permanent = await isPermanentFailure(held, execution, error)
     if (permanent && !signal.aborted) {
       const decision = projectionFailure(held, error, "failed")
-      await finishProjection(held, execution, decision)
-      const run = await requireRun(held)
+      const run = await finishProjection(held, execution, decision)
+      // A run whose commit landed ends `succeeded` instead (see `finishProjection`).
+      if (run.status === "succeeded") return { run, replayedTerminal: false }
       input.onRunFailed?.(error, run, decision.error)
     } else if (!signal.aborted) {
       await recordAttemptFailure(held, execution, error)
@@ -95,19 +101,18 @@ export async function runProjectionJob(input: RunProjectionJobInput): Promise<Pr
 async function supersedeStaleRun(
   input: HeldProjectionJob,
   execution: ClaimedProjectionExecution
-): Promise<boolean> {
-  if (input.job.protocol !== "replacement") return false
+): Promise<ProjectionRunRecord | null> {
+  if (input.job.protocol !== "replacement") return null
   const newer = await input.runtime.projectionRunsStorage.findSupersedingRun({
     projectId: input.runtime.projectId,
     id: input.job.id,
   })
-  if (!newer) return false
-  await finishProjection(input, execution, {
+  if (!newer) return null
+  return finishProjection(input, execution, {
     protocol: "replacement",
     status: "superseded",
     finishedAt: new Date(input.now?.() ?? Date.now()),
   })
-  return true
 }
 
 async function materializeProjection(
@@ -212,14 +217,15 @@ async function replacementEntries(
 /**
  * Every terminal transition goes through the materializer, including a failure found before
  * materialization began: an earlier attempt of the same run may have left a candidate, and only
- * the materializer's finish releases it in the same transaction.
+ * the materializer's finish releases it in the same transaction. Returns the run as it ended: one
+ * whose commit landed in an earlier attempt ends `succeeded`, whatever `decision` says.
  */
-async function finishProjection(
+function finishProjection(
   input: HeldProjectionJob,
   execution: ClaimedProjectionExecution,
   decision: ProjectionRunTerminalDecision & { readonly finishedAt?: Date }
-): Promise<void> {
-  await getOntologyMutationRuntime(input.runtime).finishProjection({
+): Promise<ProjectionRunRecord> {
+  return getOntologyMutationRuntime(input.runtime).finishProjection({
     source: { projectionId: input.job.projectionId },
     datasetVersion: input.job.datasetVersion,
     execution: execution.execution,
@@ -343,15 +349,6 @@ async function findSettledRun(input: HeldProjectionJob): Promise<ProjectionRunRe
   } catch {
     return null
   }
-}
-
-async function requireRun(input: HeldProjectionJob): Promise<ProjectionRunRecord> {
-  const run = await input.runtime.projectionRunsStorage.getById({
-    projectId: input.runtime.projectId,
-    id: input.job.id,
-  })
-  if (run) return run
-  throw new Error(`[SixbProjectionWorker] Projection run '${input.job.id}' disappeared.`)
 }
 
 function terminalResult(run: ProjectionRunRecord): ProjectionJobResult {

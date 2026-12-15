@@ -9,6 +9,7 @@ import type {
   ProjectionRunTerminalDecision,
 } from "../../materialization/model"
 import type { ProjectionDefinition, ResolvedProjection } from "../../projections/types"
+import type { ProjectionRunRecord } from "../../storage"
 import type { OntologyCommitRecord } from "../../storage/ontology"
 import type { MaterializerContext, MaterializerStorage } from "../context"
 import { withSerializationRetry } from "../execution/commit-lifecycle"
@@ -35,9 +36,10 @@ interface PreparedProjectionRunFinish {
   readonly projectId: string
   readonly input: ProjectionRunFinishInput
   /**
-   * The deployed definition a success must match. A failure needs none: it only has to hold the
-   * run's execution token, and it must stay possible after a deploy changed or removed the
-   * projection, or the run and its candidate could never end.
+   * The deployed definition a telemetry success must match. Every other decision needs none: it
+   * only has to hold the run's execution token, and it must stay possible after a deploy changed
+   * or removed the projection, or the run could never end. A replacement success is proven by its
+   * commit instead, which was checked against the deployed definition when it landed.
    */
   readonly deployed: DeployedProjectionIdentity | null
   readonly finishedAt: Date
@@ -49,12 +51,13 @@ interface DeployedProjectionIdentity {
   readonly resolved: ResolvedProjection<ProjectionDefinition>
 }
 
+/** Ends the run and returns it as it ended, which for a replacement run its commit decides. */
 export async function finishProjectionRun(
   context: MaterializerContext,
   raw: MaterializerCommand<ProjectionRunFinishInput>
-): Promise<void> {
+): Promise<ProjectionRunRecord> {
   const command = prepareProjectionRunFinish(context, raw)
-  await withSerializationRetry(context, () =>
+  return withSerializationRetry(context, () =>
     context.storage.transaction((storage) => finishProjectionRunTransaction(storage, command), {
       isolation: "serializable",
     })
@@ -73,20 +76,20 @@ function prepareProjectionRunFinish(
   return {
     projectId: context.projectId,
     input,
-    deployed: input.status === "succeeded" ? resolveDeployedProjection(context, input) : null,
+    deployed:
+      input.protocol === "telemetry" && input.status === "succeeded"
+        ? resolveDeployedTelemetry(context, input)
+        : null,
     finishedAt: new Date(raw.input.finishedAt ?? context.clock()),
     execution: prepareMaterializerExecution(context.projectId, raw.scope),
   }
 }
 
-function resolveDeployedProjection(
+function resolveDeployedTelemetry(
   context: Pick<MaterializerContext, "projectionRegistry">,
   input: ProjectionRunFinishInput
 ): DeployedProjectionIdentity {
-  const resolved =
-    input.protocol === "replacement"
-      ? context.projectionRegistry.resolveSource(input.source.projectionId)
-      : context.projectionRegistry.resolveTelemetry(input.source.projectionId)
+  const resolved = context.projectionRegistry.resolveTelemetry(input.source.projectionId)
   if (resolved.datasetId !== input.datasetVersion.datasetId) {
     throw new MaterializationValidationError(
       `Projection '${resolved.projectionId}' requires dataset '${resolved.datasetId}'.`
@@ -102,7 +105,7 @@ function resolveDeployedProjection(
 async function finishProjectionRunTransaction(
   storage: MaterializerStorage,
   command: PreparedProjectionRunFinish
-): Promise<void> {
+): Promise<ProjectionRunRecord> {
   await ensureMaterializerExecution(storage.executions, command.execution)
   assertTrustedPrimitiveMutationExecution(command.execution, {
     kind: "projection",
@@ -120,31 +123,60 @@ async function finishProjectionRunTransaction(
     : await lockProjectionRunAsStored(storage, command)
   assertMaterializerRunExecution(command.execution, run.executionId, `Projection run '${run.id}'`)
 
-  if (command.input.protocol === "replacement") {
-    await assertReplacementTerminalDecision(storage, command)
-    if (command.input.status === "superseded") {
-      await assertRunSuperseded(projectionRuns, command)
-    }
-    if (command.input.status !== "succeeded") {
-      // The candidate belongs to the run: once the run ends, nothing may adopt or activate it.
-      await storage.ontology.sources.abandon({
-        kind: "run",
-        projectId: command.projectId,
-        source: command.input.source,
-        execution: command.input.execution,
-        abandonedAt: command.finishedAt.toISOString(),
-      })
-    }
+  const decision =
+    command.input.protocol === "replacement"
+      ? await replacementDecision(storage, projectionRuns, run, command)
+      : terminalDecision(command.input)
+
+  if (decision.protocol === "replacement" && decision.status !== "succeeded") {
+    // The candidate belongs to the run: once the run ends, nothing may adopt or activate it.
+    await storage.ontology.sources.abandon({
+      kind: "run",
+      projectId: command.projectId,
+      source: command.input.source,
+      execution: command.input.execution,
+      abandonedAt: command.finishedAt.toISOString(),
+    })
   }
 
-  await projectionRuns.finish({
+  return projectionRuns.finish({
     id: command.input.execution.projectionRunId,
     projectId: command.projectId,
     executionToken: command.input.execution.executionToken,
     identity: run.identity,
-    ...terminalDecision(command.input),
+    ...decision,
     finishedAt: command.finishedAt,
   })
+}
+
+/**
+ * Once its commit landed, a replacement run applied its version and ends `succeeded`, whatever
+ * the caller decided. Otherwise a run whose finish was lost could never end: a redelivery that
+ * finds it stale, a deploy that changed its projection or a run that gave up all decide something
+ * else. Without a commit, the run cannot succeed.
+ */
+async function replacementDecision(
+  storage: MaterializerStorage,
+  projectionRuns: LockedProjectionExecution["projectionRuns"],
+  run: ProjectionRunRecord,
+  command: PreparedProjectionRunFinish
+): Promise<ProjectionRunTerminalDecision> {
+  const commit = await storage.ontology.commits.getByOrigin({
+    projectId: command.projectId,
+    origin: { kind: "projection", projectionRunId: run.id },
+  })
+  if (commit) {
+    assertReplacementCommitCorrelation(commit, run, command)
+    return { protocol: "replacement", status: "succeeded" }
+  }
+  if (command.input.status === "succeeded") {
+    throw new MaterializationConflictError(
+      "run-correlation",
+      `Projection replacement run '${run.id}' cannot succeed before its ontology commit exists.`
+    )
+  }
+  if (command.input.status === "superseded") await assertRunSuperseded(projectionRuns, command)
+  return terminalDecision(command.input)
 }
 
 /**
@@ -249,48 +281,20 @@ function terminalDecision(input: ProjectionRunFinishInput): ProjectionRunTermina
   return { protocol: "replacement", status: "succeeded" }
 }
 
-async function assertReplacementTerminalDecision(
-  storage: MaterializerStorage,
-  command: PreparedProjectionRunFinish
-): Promise<void> {
-  const commit = await storage.ontology.commits.getByOrigin({
-    projectId: command.projectId,
-    origin: {
-      kind: "projection",
-      projectionRunId: command.input.execution.projectionRunId,
-    },
-  })
-  if (command.input.status === "succeeded") {
-    if (!commit) {
-      throw new MaterializationConflictError(
-        "run-correlation",
-        `Projection replacement run '${command.input.execution.projectionRunId}' cannot succeed before its ontology commit exists.`
-      )
-    }
-    assertReplacementCommitCorrelation(commit, command)
-    return
-  }
-  if (commit) {
-    throw new MaterializationConflictError(
-      "run-correlation",
-      `Projection replacement run '${command.input.execution.projectionRunId}' cannot finish as '${command.input.status}' after its ontology commit exists.`
-    )
-  }
-}
-
+/** The commit is the run's own: made by its execution, for its version, under its identity. */
 function assertReplacementCommitCorrelation(
   commit: OntologyCommitRecord,
+  run: ProjectionRunRecord,
   command: PreparedProjectionRunFinish
 ): void {
   const { input } = command
-  const identity = command.deployed?.identity
+  const { identity } = run
   if (
-    !identity ||
     commit.origin.kind !== "projection" ||
     commit.executionId !== command.execution.executionId ||
     commit.intent.kind !== "projection" ||
     commit.result.kind !== "projection" ||
-    commit.origin.projectionRunId !== input.execution.projectionRunId ||
+    commit.origin.projectionRunId !== run.id ||
     commit.origin.projectionId !== input.source.projectionId ||
     commit.intent.source.projectionId !== input.source.projectionId ||
     !datasetVersionsEqual(commit.intent.datasetVersion, input.datasetVersion) ||
@@ -300,7 +304,7 @@ function assertReplacementCommitCorrelation(
   ) {
     throw new MaterializationConflictError(
       "run-correlation",
-      `Projection replacement run '${input.execution.projectionRunId}' commit identity does not match.`
+      `Projection replacement run '${run.id}' commit identity does not match.`
     )
   }
 }

@@ -9,7 +9,7 @@ function materializerWithEventCount(eventCount: number): BoundOntologyMaterializ
     projections: {
       getActive: async () => null,
       replace: async () => result,
-      finishRun: async () => undefined,
+      finishRun: async () => result,
     },
     telemetry: { append: async () => result },
   }
