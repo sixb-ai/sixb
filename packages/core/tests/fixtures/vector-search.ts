@@ -15,10 +15,19 @@ import {
   compileSelectedObjectReadScope,
   type Storage,
 } from "../../src/storage"
+import {
+  isQueryPreparationCapableStorage,
+  prepareObjectQueries,
+} from "../../src/storage/objects/query-preparation"
 import { createTestSixb } from "../../src/testing"
 import { createTestRuntimeDeps } from "../test-runtime-deps"
 
-/** Shared semantic checks for actual SQL engines; no engine or distance mocks. */
+/**
+ * Shared semantic checks for actual SQL engines; no engine or distance mocks.
+ *
+ * `fill` copies object `c` 10,001 times, each with a vector short of North, past the most an exact
+ * search scores.
+ */
 export async function verifyVectorSearch(
   storage: Storage,
   fill?: () => Promise<void>
@@ -296,11 +305,59 @@ export async function verifyVectorSearch(
   )
   if (fill) {
     await fill()
-    // Regression proof: disable the vectorProbe count check; this assertion must fail.
-    await assert.rejects(
-      () => objects.query().vector("content", "North", { k: 1 }).list(),
-      /vector.*limit|at most/i
+    // As a deploy does after the data grew: PostgreSQL indexes the profile here.
+    if (isQueryPreparationCapableStorage(storage)) {
+      await prepareObjectQueries({
+        projectId: host.id,
+        ontology: host.definitions.ontology,
+        storage,
+      })
+    }
+
+    // Regression proof: refuse past `vectorSearchCandidateLimit()` again; this search fails.
+    // The five North objects are the nearest; which three of them come first is up to the index.
+    const broad = await objects.query().vector("content", "North", { k: 3 }).list()
+    assert.equal(broad.objects.length, 3)
+    assert.equal(broad.total, 3)
+    for (const object of broad.objects) {
+      assert.equal(object.properties.title, "North")
+      assert.ok(Math.abs(object.score! - 1) < 1e-3)
+    }
+    assert.equal(await objects.query().vector("content", "North", { k: 3 }).count(), 3)
+
+    // A reader's condition holds past the cutoff too: `d` is the one North object it shows.
+    // Regression proof: drop the condition from the index search; the `tie` objects come first.
+    const untied = storage.objects.createConditionalReadScope({
+      projectId: "vector-search",
+      scope: compileConditionalObjectReadScope({
+        kind: "conditional",
+        conditions: [
+          {
+            objectTypeId: Product.id,
+            predicate: { op: "neq", propertyId: "status", value: "tie", scalarKind: "string" },
+          },
+        ],
+      }),
+    })
+    const seen = await untied.queryObjects!({
+      projectId: "vector-search",
+      query: { ...query, k: 3 },
+    })
+    assert.equal(seen.objects.length, 3)
+    assert.equal(seen.objects[0]!.primaryId, "d")
+    for (const object of seen.objects) assert.notEqual(object.properties.status, "tie")
+
+    // A filter that leaves 4 of the 10,008 is searched exactly: all four, in exact order.
+    const narrow = await objects
+      .query()
+      .where((p) => p.p.status.eq("tie"))
+      .vector("content", "North", { k: 10 })
+      .list()
+    assert.deepEqual(
+      narrow.objects.map((o) => o.primaryId),
+      ["A", "a-2", "\uE000", "𐀀"]
     )
+    assert.equal(narrow.total, 4)
   }
   console.log(
     "Vector search: ranking, normalization, filters, limits, terminals, authorization, configuration and invalidation passed"

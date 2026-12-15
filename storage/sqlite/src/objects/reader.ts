@@ -46,16 +46,11 @@ export class SqliteObjectReader {
     private readonly source: SqliteObjectQuerySource | SqliteSelectedObjectReadSource
   ) {}
 
-  private assertVectorSearch(
+  /** Vector scoring and ranking need the vector extension on this connection. */
+  private prepareVectorSearch(
     params: QueryObjectsInput | CountObjectsInput | ExistsObjectsInput | FacetObjectsInput
   ): void {
-    if (!hasVectorProfile(params.query)) return
-    const compiled = compileObjectQuery(params.projectId, params.query, { source: this.source })
-    if (!compiled.vectorProbe) return
-    ensureSqliteVectorSearch(this.db)
-    const probe = compiled.vectorProbe
-    const row = this.db.query<{ total: number }, SqliteValue[]>(probe.sql).get(...probe.args)
-    assertVectorCandidateCount(row?.total, probe.limit)
+    if (hasVectorProfile(params.query)) ensureSqliteVectorSearch(this.db)
   }
 
   queryObjects(params: QueryObjectsInput): QueryObjectsResult {
@@ -64,9 +59,9 @@ export class SqliteObjectReader {
       includeTotal: params.includeTotal,
       source,
     })
-    if (compiled.vectorProbe) ensureSqliteVectorSearch(this.db)
+    if (compiled.vectorSearch) ensureSqliteVectorSearch(this.db)
     const ordinaryTotal =
-      params.includeTotal === false || compiled.vectorProbe
+      params.includeTotal === false || compiled.vectorSearch
         ? undefined
         : readTotal(this.db, compiled)
     const rawRows = this.db.query(compiled.sql).all(...compiled.args) as ObjectQueryDatabaseRow[]
@@ -92,24 +87,30 @@ export class SqliteObjectReader {
     compiled: CompiledObjectQuery,
     rows: readonly ObjectQueryDatabaseRow[]
   ): number | undefined {
-    const probe = compiled.vectorProbe
-    if (!probe) return undefined
+    const search = compiled.vectorSearch
+    if (!search) return undefined
 
-    // A zero outer limit can hide the count row. Keep admission and total semantics for that
-    // uncommon case, without rescanning candidates for ordinary vector queries.
+    // A zero outer limit hides the count row; only then is the count read on its own.
     let count = rows[0]?._vector_candidate_count
     if (rows.length === 0) {
       count =
-        probe.rowLimit === 0
-          ? this.db.query<{ total: number }, SqliteValue[]>(probe.sql).get(...probe.args)?.total
+        search.rowLimit === 0
+          ? this.db
+              .query<{ total: number }, SqliteValue[]>(search.count.sql)
+              .get(...search.count.args)?.total
           : 0
     }
-    assertVectorCandidateCount(count, probe.limit)
-    return Math.min(count, probe.totalLimit)
+    if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) {
+      throw new ObjectQueryExecutionError(
+        "invalid_vector_candidate_count",
+        "Storage did not return a valid vector candidate count."
+      )
+    }
+    return Math.min(count, search.totalLimit)
   }
 
   countObjects(params: CountObjectsInput): CountObjectsResult {
-    this.assertVectorSearch(params)
+    this.prepareVectorSearch(params)
     const source = this.source
     return {
       count: readTotal(
@@ -122,7 +123,7 @@ export class SqliteObjectReader {
   }
 
   existsObjects(params: ExistsObjectsInput): ExistsObjectsResult {
-    this.assertVectorSearch(params)
+    this.prepareVectorSearch(params)
     const source = this.source
     const compiled = compileObjectQuery(params.projectId, existsProbeQuery(params.query), {
       source,
@@ -131,7 +132,7 @@ export class SqliteObjectReader {
   }
 
   facetObjects(params: FacetObjectsInput): FacetObjectsResult {
-    this.assertVectorSearch(params)
+    this.prepareVectorSearch(params)
     const source = this.source
     const compiled = compileObjectQuery(params.projectId, stripOuterRowShape(params.query), {
       source,
@@ -571,21 +572,6 @@ function sqliteFacetValue(valueType: string | null, value: unknown): unknown {
     return JSON.parse(value)
   }
   return value
-}
-
-function assertVectorCandidateCount(count: unknown, limit: number): asserts count is number {
-  if (typeof count !== "number" || !Number.isSafeInteger(count) || count < 0) {
-    throw new ObjectQueryExecutionError(
-      "invalid_vector_candidate_count",
-      "Storage did not return a valid vector candidate count."
-    )
-  }
-  if (count > limit) {
-    throw new ObjectQueryExecutionError(
-      "vector_work_limit_exceeded",
-      `Exact vector search supports at most ${limit} eligible vectors at this dimension. Narrow the query filters.`
-    )
-  }
 }
 
 function existsProbeQuery(query: ObjectQuery): ObjectQuery {

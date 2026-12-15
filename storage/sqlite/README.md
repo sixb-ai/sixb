@@ -64,9 +64,9 @@ const result = await sixb.objects(Product).query()
 ```
 
 Exact cosine search uses normalized vectors and applies filters and source permissions before
-ranking. It rejects more than 10,000 eligible vectors or 16 million coordinates per search.
-SQLite reads remain synchronous: these bounds limit scoring work, not wall-clock time;
-`busy_timeout` only bounds lock waits. Existing numeric arrays are not promoted to profiles.
+ranking. SQLite has no vector index, so a search scores every eligible vector, keeping only the
+top `k`; its time grows with them. SQLite reads remain synchronous; `busy_timeout` only bounds
+lock waits. Existing numeric arrays are not promoted to profiles.
 
 Run vector integration tests with `bun run test:e2e`. On macOS, set `SIXB_TEST_SQLITE_LIBRARY`
 to the SQLite library path; tests use a separate process for library selection.

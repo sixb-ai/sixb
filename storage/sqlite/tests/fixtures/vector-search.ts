@@ -4,7 +4,7 @@ import { rm } from "node:fs/promises"
 import { verifyVectorSearch } from "../../../../packages/core/tests/fixtures/vector-search"
 import { SqliteStorage } from "../../src"
 import { sqliteStoragePath } from "../../src/migrations"
-import { compileObjectQuery, DEFAULT_OBJECT_QUERY_SOURCE } from "../../src/objects/query-compiler"
+import { DEFAULT_OBJECT_QUERY_SOURCE } from "../../src/objects/query-compiler"
 import { SqliteObjectReader } from "../../src/objects/reader"
 import { ensureSqliteVectorSearch } from "../../src/objects/vector-extension"
 import { freshStorageDirectory } from "./fresh-storage-directory"
@@ -22,13 +22,13 @@ try {
   await verifyVectorSearch(storage, async () => {
     db.run(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<10001)
       INSERT INTO objects SELECT project_id,object_type_id,'bulk-' || i, properties,created_at,updated_at,version,last_commit_id
-      FROM objects, n WHERE primary_id='d'`)
+      FROM objects, n WHERE primary_id='c'`)
     db.run(`INSERT INTO object_vectors SELECT v.project_id,v.object_type_id,o.primary_id,profile,configuration,source,source_fingerprint,embedding,v.last_commit_id
       FROM object_vectors v JOIN objects o ON o.project_id=v.project_id AND o.object_type_id=v.object_type_id
-      WHERE v.primary_id='d' AND o.primary_id LIKE 'bulk-%'`)
+      WHERE v.primary_id='c' AND o.primary_id LIKE 'bulk-%'`)
   })
-  // Removal proof: restore the separate vector probe/total reads in queryObjects; reads becomes 3.
-  // The guard and top-k total must come from the same bounded candidate scan as ranking.
+  // Removal proof: read the total on its own in queryObjects; reads becomes 2.
+  // The top-k total comes from the same candidate scan as ranking.
   ensureSqliteVectorSearch(db)
   const state = db
     .query<{ configuration: string }, []>(
@@ -92,25 +92,15 @@ try {
     })
     assert.deepEqual(result.objects, [])
     if (includeTotal) assert.equal(result.total, 4)
-    assert.throws(
-      () =>
-        reader.queryObjects({
-          projectId: "vector-search",
-          query: { kind: "limit", input: { ...query, input: query.input.input }, limit: 0 },
-          includeTotal,
-        }),
-      /at most/
-    )
+    // Past the most PostgreSQL scores exactly, SQLite still does: the total is k.
+    const everything = reader.queryObjects({
+      projectId: "vector-search",
+      query: { kind: "limit", input: { ...query, input: query.input.input }, limit: 0 },
+      includeTotal,
+    })
+    assert.deepEqual(everything.objects, [])
+    if (includeTotal) assert.equal(everything.total, 4)
   }
-  // Admission must skip distance work completely on overflow. Replace it with an expression
-  // that throws if evaluated, retaining its parameter slot. Removal proof: remove the CASE guard.
-  const overBudget = compileObjectQuery("vector-search", { ...query, input: query.input.input })
-  const guardedSql = overBudget.sql.replace(
-    "vec_distance_cosine(input._vector_embedding, ?)",
-    "json_extract('invalid-json', ?)"
-  )
-  assert.notEqual(guardedSql, overBudget.sql)
-  assert.doesNotThrow(() => db.query(guardedSql).all(...overBudget.args))
 } finally {
   db.close()
   await storage.close()

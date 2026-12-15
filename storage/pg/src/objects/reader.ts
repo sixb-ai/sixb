@@ -30,6 +30,7 @@ import {
   compilePgObjectStatement,
   DEFAULT_OBJECT_QUERY_SOURCE,
   type PgObjectQuerySource,
+  type PgVectorSearchMethod,
   pgObjectsOfType,
 } from "./query-compiler"
 import { findPgSortIndexRead, type PgSortIndexCatalog } from "./query-indexes"
@@ -48,6 +49,10 @@ import {
   rowToObject,
 } from "./rows"
 import { compilePgIndexedTextCount, compilePgIndexedTextFacets } from "./text-count-index"
+import { hasPgVector, hasPgVectorIndex } from "./vector-indexes"
+
+/** Candidates an index search keeps as it walks toward the nearest: pgvector's default is 40. */
+const HNSW_EF_SEARCH = 100
 
 /** Execute object and link reads, using prepared access paths when the query shape allows it. */
 export class PgObjectReader {
@@ -64,37 +69,50 @@ export class PgObjectReader {
     private readonly readsFewObjects?: (sql: SQLClient, objectTypeId: string) => Promise<boolean>
   ) {}
 
-  private async assertVectorSearch(
+  /**
+   * Choose how a vector search ranks: exactly while its eligible vectors are few enough to score
+   * each, along its profile's index past that. Undefined for a query without one.
+   *
+   * The index search reads nearest vectors until `k` of them pass the query's filters. Its
+   * options last for the transaction each vector read runs in alone.
+   */
+  private async planVectorSearch(
     params: QueryObjectsInput | CountObjectsInput | ExistsObjectsInput | FacetObjectsInput
-  ): Promise<void> {
-    if (!hasVectorProfile(params.query)) return
-    const compiled = compilePgObjectQuery(params.projectId, params.query, { source: this.source })
-    if (!compiled.vectorProbe) return
-    const extensions = await this.sql.unsafe<{ ready: boolean }[]>(
-      "SELECT EXISTS (SELECT 1 FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'vector' AND n.nspname = 'public') AS ready"
-    )
-    if (!extensions[0]?.ready)
+  ): Promise<PgVectorSearchMethod | undefined> {
+    if (!hasVectorProfile(params.query)) return undefined
+    const search = compilePgObjectQuery(params.projectId, params.query, {
+      source: this.source,
+    }).vectorSearch
+    if (!search) return undefined
+
+    if (!(await hasPgVector(this.sql))) {
       throw new ObjectQueryExecutionError(
         "vector_extension_missing",
         "PostgreSQL vector search requires pgvector installed in schema public (CREATE EXTENSION vector WITH SCHEMA public)."
       )
-    const probe = compiled.vectorProbe
+    }
     const [row] = await this.sql.unsafe<{ total: string | number }[]>(
-      probe.sql,
-      probe.args as SqlParameter[]
+      search.count.sql,
+      search.count.args as SqlParameter[]
     )
-    if (Number(row?.total ?? 0) > probe.limit) {
+    if (Number(row?.total ?? 0) <= search.exactLimit) return "exact"
+
+    if (!(await hasPgVectorIndex(this.sql, search.index))) {
       throw new ObjectQueryExecutionError(
-        "vector_work_limit_exceeded",
-        `Exact vector search supports at most ${probe.limit} eligible vectors at this dimension. Narrow the query filters.`
+        "vector_index_missing",
+        `A search of more than ${search.exactLimit} vectors at this dimension reads the profile's index, which is not built yet. Run \`sixb db migrate\` to build it.`
       )
     }
+    await this.sql`
+      SELECT set_config('hnsw.iterative_scan', 'relaxed_order', true),
+        set_config('hnsw.ef_search', ${String(Math.max(HNSW_EF_SEARCH, search.k))}, true)`
+    return "index"
   }
 
   async queryObjects(params: QueryObjectsInput): Promise<QueryObjectsResult> {
-    await this.assertVectorSearch(params)
+    const vectorSearch = await this.planVectorSearch(params)
     const sql = this.sql
-    const compiled = await this.compilePageQuery(params)
+    const compiled = await this.compilePageQuery(params, vectorSearch)
     const total = await this.readQueryTotal(params, compiled)
 
     const rawRows = await sql.unsafe<ObjectQueryDatabaseRow[]>(
@@ -118,7 +136,10 @@ export class PgObjectReader {
   }
 
   /** Use the ordered traversal path only when its bounded probe finds a broad fanout. */
-  private async compilePageQuery(params: QueryObjectsInput): Promise<CompiledPgObjectQuery> {
+  private async compilePageQuery(
+    params: QueryObjectsInput,
+    vectorSearch: PgVectorSearchMethod | undefined
+  ): Promise<CompiledPgObjectQuery> {
     const sql = this.sql
     const source = this.source
     let sortIndex = this.sortIndexes
@@ -136,6 +157,7 @@ export class PgObjectReader {
       unorderedStart,
       includeTotal: params.includeTotal,
       source,
+      vectorSearch,
     })
     if (compiled.traversalProbe) {
       const probe = compiled.traversalProbe
@@ -147,6 +169,7 @@ export class PgObjectReader {
           correlatedTraversal: true,
           sortIndex,
           unorderedStart,
+          vectorSearch,
         })
       }
     }
@@ -185,7 +208,7 @@ export class PgObjectReader {
       )
     }
 
-    await this.assertVectorSearch(params)
+    const vectorSearch = await this.planVectorSearch(params)
     const sql = this.sql
     const source = this.source
     const indexed =
@@ -196,6 +219,7 @@ export class PgObjectReader {
       indexed ??
       compilePgObjectCountQuery(params.projectId, stripOuterRowShape(params.query), {
         source,
+        vectorSearch,
       })
     const [row] = await sql.unsafe<{ count: string | number | bigint }[]>(
       compiled.sql,
@@ -205,13 +229,13 @@ export class PgObjectReader {
   }
 
   async existsObjects(params: ExistsObjectsInput): Promise<ExistsObjectsResult> {
-    await this.assertVectorSearch(params)
+    const vectorSearch = await this.planVectorSearch(params)
     const sql = this.sql
     const source = this.source
     const compiled = compilePgObjectExistsQuery(
       params.projectId,
       stripOuterRowShape(params.query),
-      { source }
+      { source, vectorSearch }
     )
     const [row] = await sql.unsafe<unknown[]>(compiled.sql, compiled.args as SqlParameter[])
     return { exists: row !== undefined }
@@ -224,7 +248,7 @@ export class PgObjectReader {
       )
     }
 
-    await this.assertVectorSearch(params)
+    const vectorSearch = await this.planVectorSearch(params)
     const sql = this.sql
     const source = this.source
     const indexed =
@@ -242,7 +266,7 @@ export class PgObjectReader {
         params.projectId,
         stripOuterRowShape(params.query),
         params.facets,
-        { source }
+        { source, vectorSearch }
       )
     const rows = await sql.unsafe<(FacetDatabaseRow & { facet_index: number })[]>(
       compiled.sql,

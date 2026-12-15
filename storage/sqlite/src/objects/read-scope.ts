@@ -112,8 +112,11 @@ function scopedQuerySource(compiled: CompiledReadScopeCte): SqliteObjectQuerySou
     wrapQuery: (query: CompiledObjectQuery): CompiledObjectQuery => ({
       ...query,
       ...wrapStatement(query.sql, query.args),
-      vectorProbe: query.vectorProbe
-        ? { ...query.vectorProbe, ...wrapStatement(query.vectorProbe.sql, query.vectorProbe.args) }
+      vectorSearch: query.vectorSearch
+        ? {
+            ...query.vectorSearch,
+            count: wrapStatement(query.vectorSearch.count.sql, query.vectorSearch.count.args),
+          }
         : undefined,
       totalSql: `${compiled.sql}\n${query.totalSql}`,
       totalArgs: [...compiled.args, ...query.totalArgs],

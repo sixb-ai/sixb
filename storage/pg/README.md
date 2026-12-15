@@ -63,15 +63,29 @@ const result = await sixb.objects(Product).query()
   .vector("content", "lightweight running shoes", { k: 10 }).list()
 ```
 
-The exact cosine search applies filters and source-property permissions before ranking.
-Sixb normalizes stored and query vectors to unit length. At most 10,000 eligible vectors and
-16 million coordinates may be scored per search; larger queries fail explicitly. Configure
-`statementTimeoutMillis` to bound SQL execution time.
+Sixb normalizes stored and query vectors to unit length. Filters, read scopes and
+source-property permissions apply before ranking, whichever way a search ranks:
+
+| Eligible vectors | Search |
+| --- | --- |
+| Up to 10,000 (16 million coordinates) | Exact cosine over each one |
+| More | The profile's HNSW index, approximate: pgvector reads nearest vectors until `k` of them pass the filters |
+
+Query preparation (`sixb db migrate`) builds one index per profile and embedding model, partial
+on those, over `halfvec` casts of the stored values. Building runs concurrently and takes about a
+minute per 100,000 vectors at 1,536 dimensions; the index holds about 4 KB per vector. A profile
+whose model changes gets a new index and its old one is dropped. A search past the exact limit
+fails with `vector_index_missing` until its index is built. Profiles over 4,000 dimensions get no
+index and keep the exact limit.
+
+Approximate search finds about nine in ten of the true nearest, and can return fewer than `k`
+when a filter keeps only a small share of a large profile. Configure `statementTimeoutMillis` to
+bound SQL execution time.
 
 Projections refresh embeddings in the background. Use `index()` to index existing objects after
 adding or changing a profile, or to retry explicitly.
 
-Tested with pgvector 0.8.1; no approximate index is created.
+Tested with pgvector 0.8.1.
 
 ## Pooling and timeouts
 
