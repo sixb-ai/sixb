@@ -1,3 +1,4 @@
+import type { RuleProperties } from "../events/rule-properties"
 import type { ExecutionScope } from "../execution"
 import type {
   EditCommitResult,
@@ -102,20 +103,8 @@ export class OntologyMaterializer implements OntologyMaterializerContract {
 
   private readonly context: MaterializerContext
 
-  constructor(
-    projectId: string,
-    ontology: OntologyRegistry,
-    projectionRegistry: ProjectionRegistry,
-    storage: MaterializerStorage,
-    dependencies: OntologyMaterializerDependencies = {}
-  ) {
-    this.context = createMaterializerContext({
-      projectId,
-      ontology,
-      projections: projectionRegistry,
-      storage,
-      dependencies,
-    })
+  constructor(context: MaterializerContext) {
+    this.context = context
   }
 }
 
@@ -124,13 +113,9 @@ export function createOntologyMaterializer(input: {
   readonly ontology: OntologyRegistry
   readonly projections: ProjectionRegistry
   readonly storage: MaterializerStorage
+  /** What the project's rules read, which object and link events store. None by default. */
+  readonly ruleProperties?: RuleProperties
   readonly dependencies?: OntologyMaterializerDependencies
 }): OntologyMaterializer {
-  return new OntologyMaterializer(
-    input.projectId,
-    input.ontology,
-    input.projections,
-    input.storage,
-    input.dependencies
-  )
+  return new OntologyMaterializer(createMaterializerContext(input))
 }

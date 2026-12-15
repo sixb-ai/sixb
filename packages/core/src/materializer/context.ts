@@ -1,3 +1,4 @@
+import { NO_RULE_PROPERTIES, type RuleProperties } from "../events/rule-properties"
 import { MaterializationValidationError } from "../materialization/errors"
 import type { OntologyRegistry } from "../ontology"
 import type { ProjectionRegistry } from "../projections/registry"
@@ -21,6 +22,7 @@ export interface OntologyMaterializerDependencies {
 export interface MaterializerContext {
   readonly projectId: string
   readonly ontology: OntologyRegistry
+  readonly ruleProperties: RuleProperties
   readonly projectionRegistry: ProjectionRegistry
   readonly storage: MaterializerStorage
   readonly batching: MaterializationBatching
@@ -36,6 +38,7 @@ export function createMaterializerContext(input: {
   readonly ontology: OntologyRegistry
   readonly projections: ProjectionRegistry
   readonly storage: MaterializerStorage
+  readonly ruleProperties?: RuleProperties
   readonly dependencies?: OntologyMaterializerDependencies
 }): MaterializerContext {
   if (input.projectId.trim().length === 0) {
@@ -69,6 +72,7 @@ export function createMaterializerContext(input: {
   return {
     projectId: input.projectId,
     ontology: input.ontology,
+    ruleProperties: input.ruleProperties ?? NO_RULE_PROPERTIES,
     projectionRegistry: input.projections,
     storage: input.storage,
     batching: resolveMaterializationBatching(dependencies.batching),

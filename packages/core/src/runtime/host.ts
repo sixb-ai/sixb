@@ -67,6 +67,7 @@ import {
   type EventsAppendInput,
   OntologyOutboxDispatcher,
 } from "../events"
+import { ruleProperties } from "../events/rule-properties"
 import {
   captureExecutionScope,
   resolveExecutionScopeAuthorization,
@@ -382,6 +383,11 @@ export class SixbHost<in out TParams extends ParamsConfig = ParamsConfig> {
       ontology: definitions.ontology,
       projections: definitions.projections,
       storage: this.storage,
+      ruleProperties: ruleProperties({
+        ontology: definitions.ontology,
+        viewConditions: definitions.security.listViewConditions(),
+        schedules: definitions.schedules.list(),
+      }),
     })
     this.committedFacts = new OntologyOutboxDispatcher({
       projectId: this.projectId,
