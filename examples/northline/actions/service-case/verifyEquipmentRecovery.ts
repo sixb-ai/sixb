@@ -4,6 +4,7 @@ import { operatingLimits } from "../../lib/operating-limits"
 import { allRows } from "../../lib/sources/client-utils"
 import type { ReadingRow } from "../../lib/sources/contracts"
 import { Equipment } from "../../ontology/equipment/equipment"
+import { ServiceVisit } from "../../ontology/field-service/service-visit"
 import { ServiceCase } from "../../ontology/service-case"
 
 export const verifyEquipmentRecovery = defineAction("verify-equipment-recovery", {
@@ -32,12 +33,16 @@ export const verifyEquipmentRecovery = defineAction("verify-equipment-recovery",
     const recovered =
       supplyTemperature < operatingLimits.supplyAirUnhealthy &&
       latest.compressor_current < operatingLimits.compressorUnhealthy
-    return {
-      recovered,
-      evidence: recovered
-        ? "Supply-air temperature and compressor current returned to expected range."
-        : "Latest controls readings remain outside the expected operating range.",
-    }
+    return { recovered, evidence: recoveryEvidence(recovered) }
+  })
+  .simulate(async ({ read, target }) => {
+    // A branch never reaches the controls system, where completing a resolved visit records the
+    // recovered readings: the case's current visit stands in for them.
+    const visitId = target.properties.currentVisitId
+    const visit = visitId ? await read.objects(ServiceVisit).get(visitId) : null
+    const recovered = visit?.properties.completionDisposition === "resolved"
+
+    return { recovered, evidence: recoveryEvidence(recovered) }
   })
   .edits(({ objects, params, run, subject, writeback }) => {
     objects(ServiceCase)
@@ -66,3 +71,9 @@ export const verifyEquipmentRecovery = defineAction("verify-equipment-recovery",
       })
     }
   })
+
+function recoveryEvidence(recovered: boolean): string {
+  return recovered
+    ? "Supply-air temperature and compressor current returned to expected range."
+    : "Latest controls readings remain outside the expected operating range."
+}

@@ -1,6 +1,7 @@
 import { defineAction, param, ref } from "@sixb/core"
 import { stringEnum } from "@sixb/core/ontology"
 import { fieldServiceConnector } from "../../connectors/field-service"
+import { simulatedFieldNote } from "../../lib/simulated-rows"
 import { Equipment } from "../../ontology/equipment/equipment"
 import { FieldNote } from "../../ontology/field-service/field-note"
 import { ServiceVisit } from "../../ontology/field-service/service-visit"
@@ -44,6 +45,15 @@ export const addFieldNote = defineAction("add-field-note", {
       run.idempotencyKey ?? run.id
     )
   })
+  .simulate(({ params, simulated, target }) =>
+    simulatedFieldNote(simulated.id("note"), {
+      visitId: target.primaryId,
+      equipmentId: params.equipment.primaryId,
+      technicianId: params.technician.primaryId,
+      noteType: params.noteType,
+      body: params.body,
+    })
+  )
   .edits(({ objects, params, subject, writeback }) => {
     const note = objects(FieldNote).create({
       id: writeback.note_id,

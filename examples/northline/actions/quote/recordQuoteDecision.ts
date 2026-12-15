@@ -27,6 +27,45 @@ export const recordQuoteDecision = defineAction("record-quote-decision", {
       run.idempotencyKey ?? run.id
     )
   })
+  .simulate(async ({ params, read, target }) => {
+    const quote = await read
+      .objects(Quote)
+      .query()
+      .where((item) => item.p.id.eq(target.primaryId))
+      .expand(Quote.l.customer)
+      .expand(Quote.l.facility)
+      .expand(Quote.l.originatingVisit)
+      .first()
+
+    const customerId = quote?.links.customer?.primaryId
+    const facilityId = quote?.links.facility?.primaryId
+    if (!customerId || !facilityId) {
+      throw new Error(
+        `[Northline] Cannot simulate the decision on ${target.properties.number}: ` +
+          "the quote has no customer or facility."
+      )
+    }
+
+    const now = new Date().toISOString()
+    const { properties } = target
+
+    return {
+      quote_id: target.primaryId,
+      quote_number: properties.number,
+      customer_id: customerId,
+      facility_id: facilityId,
+      service_case_id: params.serviceCase.primaryId,
+      originating_visit_id: quote.links.originatingVisit?.primaryId,
+      scope: properties.scope,
+      reason: properties.reason,
+      amount: properties.amount,
+      currency: properties.currency,
+      status: params.decision,
+      valid_until: properties.validUntil.toISOString().slice(0, 10),
+      decision_at: now,
+      updated_at: now,
+    }
+  })
   .edits(({ objects, params, subject, writeback }) => {
     objects(Quote).byId(subject.primaryId).update({
       status: writeback.status,
