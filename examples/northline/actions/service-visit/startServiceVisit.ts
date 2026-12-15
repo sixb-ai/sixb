@@ -1,5 +1,6 @@
 import { defineAction, param, ref } from "@sixb/core"
 import { fieldServiceConnector } from "../../connectors/field-service"
+import { simulatedVisit } from "../../lib/simulated-rows"
 import { ServiceVisit } from "../../ontology/field-service/service-visit"
 import { WorkOrder } from "../../ontology/field-service/work-order"
 import { ServiceCase } from "../../ontology/service-case"
@@ -19,6 +20,15 @@ export const startServiceVisit = defineAction("start-service-visit", {
   .writeback(async ({ run, sixb, target }) => {
     const fieldService = await sixb.connector(fieldServiceConnector)
     return fieldService.startVisit(target.primaryId, run.idempotencyKey ?? run.id)
+  })
+  .simulate(({ params, read, target }) => {
+    const now = new Date().toISOString()
+
+    return simulatedVisit(read, target.primaryId, params.workOrder.primaryId, {
+      status: "in_progress",
+      started_at: now,
+      updated_at: now,
+    })
   })
   .edits(({ objects, params, subject, writeback }) => {
     objects(ServiceVisit).byId(subject.primaryId).update({

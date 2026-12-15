@@ -43,6 +43,25 @@ export const prepareRepairQuote = defineAction("prepare-repair-quote", {
       run.idempotencyKey ?? run.id
     )
   })
+  .simulate(({ params, simulated, target }) => {
+    const quoteId = simulated.id("quote")
+
+    return {
+      quote_id: quoteId,
+      quote_number: `Q-${quoteId.slice(-6).toUpperCase()}`,
+      customer_id: params.customer.primaryId,
+      facility_id: params.facility.primaryId,
+      service_case_id: target.primaryId,
+      originating_visit_id: params.originatingVisit.primaryId,
+      scope: params.scope,
+      reason: params.reason,
+      amount: params.amount,
+      currency: "USD",
+      status: "sent",
+      valid_until: params.validUntil.toISOString().slice(0, 10),
+      updated_at: new Date().toISOString(),
+    }
+  })
   .edits(({ objects, params, subject, writeback }) => {
     const quote = objects(Quote).create({
       id: writeback.quote_id,
